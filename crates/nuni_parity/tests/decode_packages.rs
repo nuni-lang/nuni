@@ -10,18 +10,15 @@ use nuni_parity::docscheck::{DocsModule, compare_expanded, compare_package};
 use nuni_parity::elmbin::{DependencyInterface, read_artifacts_ifaces};
 
 fn package_dir(author: &str, project: &str, version: &str) -> Option<PathBuf> {
-    let home = std::env::var_os("ELM_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".elm")))?;
-    let dir = home.join("0.19.1/packages").join(author).join(project).join(version);
-    if dir.join("artifacts.dat").exists() && dir.join("docs.json").exists() {
-        return Some(dir);
+    let dir = nuni_parity::elm_package_dir(author, project, version);
+    if dir.is_none() {
+        assert!(
+            !nuni_parity::oracle_required_env(),
+            "NUNI_REQUIRE_ORACLE=1 but {author}/{project} {version} is not installed"
+        );
+        eprintln!("SKIPPED: {author}/{project} {version} not installed");
     }
-    if std::env::var_os("NUNI_REQUIRE_ORACLE").is_some_and(|v| v == "1") {
-        panic!("NUNI_REQUIRE_ORACLE=1 but {} is missing", dir.display());
-    }
-    eprintln!("SKIPPED: {} not found", dir.display());
-    None
+    dir
 }
 
 fn load_docs(dir: &std::path::Path) -> Vec<DocsModule> {

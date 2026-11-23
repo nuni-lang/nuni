@@ -709,18 +709,15 @@ mod tests {
 
     #[test]
     fn elmi_truncations_and_trailing_bytes_are_errors() {
-        let Some(home) = std::env::var_os("HOME") else { return };
-        let path = std::path::PathBuf::from(home)
-            .join(".elm/0.19.1/packages/elm/core/1.0.5/artifacts.dat");
-        let Ok(bytes) = std::fs::read(&path) else {
+        let Some(dir) = crate::elm_package_dir("elm", "core", "1.0.5") else {
             assert!(
                 !crate::oracle_required_env(),
-                "NUNI_REQUIRE_ORACLE=1 but {} is missing",
-                path.display()
+                "NUNI_REQUIRE_ORACLE=1 but elm/core 1.0.5 is not installed"
             );
-            eprintln!("SKIPPED: {} not found", path.display());
+            eprintln!("SKIPPED: elm/core 1.0.5 not installed");
             return;
         };
+        let bytes = std::fs::read(dir.join("artifacts.dat")).expect("artifacts.dat");
         let spans = public_interface_spans(&bytes).unwrap();
         assert!(spans.len() >= 17);
         crate::on_big_stack(|| {
