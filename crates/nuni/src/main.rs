@@ -31,8 +31,9 @@ const HELP: &str = "nuni: an Elm-syntax compiler frontend (milestone 1).
 
 COMMANDS
   nuni dump tokens <file> [--json]
-      Every token of the file, trivia included, in order. Concatenating their text
-      reproduces the file exactly.
+      Every token of the file, trivia included, in order. Their byte ranges tile the
+      file, so the bytes they cover reproduce it exactly; the text column shows
+      invalid UTF-8 as U+FFFD.
       text:  one line per token: KIND, then the byte range START..END, then the text
              as a quoted, escaped string. Example: `LowerName      0..1 \"x\"`
       json:  [{\"kind\": KIND, \"start\": N, \"end\": N, \"text\": STRING}, ...]
@@ -57,10 +58,13 @@ COMMANDS
       `Module: ok` or `Module: rejected (PHASE)`, `limit`, `blocked`, ... per module,
       and every diagnostic on stderr as `FILE:LINE:COLUMN: KIND [PHASE CODE]: MESSAGE`.
 
-`dump` treats the file as the single module of an application. Diagnostics go to stderr.
+`dump` treats the file as a standalone module, named after its header or `Main` if it
+has none (as Elm allows for a file outside the source directories; `check` requires a
+header). `--json` may come before or after <file>. Diagnostics go to stderr.
 
 EXIT CODES
-  0  success (for check: every module accepted)
+  0  success (for check: every module accepted; dump exits 0 even when the file has
+     errors, which it reports on stderr)
   1  check found a rejected module
   2  usage or input errors";
 
@@ -239,10 +243,10 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             println!("{HELP}");
             Ok(ExitCode::SUCCESS)
         }
-        ["dump", what @ ("tokens" | "cst" | "types"), file, rest @ ..] => {
-            let json = match rest {
-                [] => false,
-                ["--json"] => true,
+        ["dump", what @ ("tokens" | "cst" | "types"), rest @ ..] => {
+            let json = rest.contains(&"--json");
+            let file = match rest.iter().filter(|a| **a != "--json").collect::<Vec<_>>()[..] {
+                [file] if rest.len() <= 2 => *file,
                 _ => return Err(USAGE.into()),
             };
             let result = single_module(Path::new(file))?;

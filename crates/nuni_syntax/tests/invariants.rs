@@ -86,10 +86,12 @@ fn seeded_inputs_round_trip() {
                         let i = r.below(out.len());
                         out.insert(i, out[i]);
                     }
-                    _ => {
+                    // An empty base (the empty-module fixture) has no pieces to insert.
+                    _ if !pieces.is_empty() => {
                         let i = r.below(out.len() + 1);
                         out.insert(i, pieces[r.below(pieces.len())]);
                     }
+                    _ => {}
                 }
             }
             check(&out.concat());

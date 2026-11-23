@@ -36,8 +36,8 @@ pub struct Report {
     pub not_comparable: Vec<String>,
     /// Modules whose verdict and types matched.
     pub matched: usize,
-    /// First-error positions that differ (metric only).
-    pub first_error_differs: usize,
+    /// Rejected modules whose first-error positions differ, one line each (metric only).
+    pub first_error_differs: Vec<String>,
     /// The oracle's records.
     pub oracle: Vec<Record>,
     /// nuni's records.
@@ -284,6 +284,33 @@ fn project(r: &Record, through: Phase) -> (Verdict, Option<Phase>) {
     }
 }
 
+/// A verdict as people read it: `accept`, `reject (types)`, `excluded`.
+fn show((v, p): (Verdict, Option<Phase>)) -> String {
+    let name = match v {
+        Verdict::Accept => "accept",
+        Verdict::Reject => "reject",
+        Verdict::Blocked => "blocked",
+        Verdict::ProjectError => "project-error",
+        Verdict::Limit => "limit",
+        Verdict::Internal => "internal",
+        Verdict::Excluded => "excluded",
+    };
+    match p {
+        Some(p) if v == Verdict::Reject => format!("{name} ({})", p.as_str()),
+        _ => name.to_owned(),
+    }
+}
+
+/// The first line of a reason, at most 160 characters: an oracle failure's reason can hold
+/// Elm's whole JSON report, which stays in the records.
+fn brief(reason: &str) -> String {
+    let line = reason.lines().next().unwrap_or("").trim_end();
+    match line.char_indices().nth(160) {
+        Some((cut, _)) => format!("{}…", &line[..cut]),
+        None => line.to_owned(),
+    }
+}
+
 fn not_comparable(v: Verdict) -> bool {
     matches!(v, Verdict::Excluded | Verdict::Limit | Verdict::Internal)
 }
@@ -302,13 +329,11 @@ pub fn compare(oracle: &[Record], nuni: &[Record], through: Phase, report: &mut 
             continue;
         };
         if not_comparable(or.verdict) || not_comparable(nr.verdict) {
-            report.not_comparable.push(format!(
-                "{m}: oracle {:?} {}, nuni {:?} {}",
-                or.verdict,
-                or.reason.as_deref().unwrap_or(""),
-                nr.verdict,
-                nr.reason.as_deref().unwrap_or("")
-            ));
+            let side = |r: &Record| match &r.reason {
+                Some(why) => format!("{} ({})", show((r.verdict, r.phase)), brief(why)),
+                None => show((r.verdict, r.phase)),
+            };
+            report.not_comparable.push(format!("{m}: oracle {}, nuni {}", side(or), side(nr)));
             continue;
         }
         // Both sides are projected: a rejection in a phase after `through` counts as accept.
@@ -316,11 +341,15 @@ pub fn compare(oracle: &[Record], nuni: &[Record], through: Phase, report: &mut 
         let nv = project(nr, through);
         let projected = ov != (or.verdict, or.phase) || nv != (nr.verdict, nr.phase);
         if ov != nv {
-            report.mismatches.push(format!("{m}: oracle {ov:?}, nuni {nv:?}"));
+            report.mismatches.push(format!("{m}: oracle {}, nuni {}", show(ov), show(nv)));
             continue;
         }
         if or.first_error != nr.first_error && ov.0 == Verdict::Reject {
-            report.first_error_differs += 1;
+            let at = |r: &Record| match r.first_error {
+                Some(Region { start: [l, c], .. }) => format!("{l}:{c}"),
+                None => "none".to_owned(),
+            };
+            report.first_error_differs.push(format!("{m}: oracle {}, nuni {}", at(or), at(nr)));
         }
         // Gate B: accepted modules whose types are known on both sides (not projected).
         if ov.0 == Verdict::Accept && !projected {

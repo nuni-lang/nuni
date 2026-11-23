@@ -37,6 +37,7 @@ fn x_equals_one_dumps_as_number() {
         nuni(&["dump", "types", &f, "--json"]).0,
         "[{\"name\":\"x\",\"type\":\"number\"}]\n"
     );
+    assert_eq!(nuni(&["dump", "types", "--json", &f]).0, nuni(&["dump", "types", &f, "--json"]).0);
 }
 
 #[test]
@@ -69,5 +70,7 @@ fn help_documents_every_dump_format() {
 #[test]
 fn usage_errors_exit_2() {
     assert_eq!(nuni(&["dump"]).2, 2);
+    assert_eq!(nuni(&["dump", "types", "--json"]).2, 2);
+    assert_eq!(nuni(&["dump", "types", "a.elm", "b.elm"]).2, 2);
     assert_eq!(nuni(&["check", "/nonexistent/dir"]).2, 2);
 }

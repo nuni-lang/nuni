@@ -61,8 +61,25 @@ const USAGE: &str = "usage:
   nuni_parity conformance [<dir>]
   nuni_parity spec-coverage
 
-run exits 0 when everything matched, 1 on any mismatch, 2 when nothing mismatched but some
-records could not be compared (excluded, limit, internal, oracle failure).";
+decode prints one `Module.name : type` line per exposed value, operator (`Basics.(+)`) and
+constructor. Types are normalized: constructors are qualified as `package:Module.Name`
+(`elm/core:Basics.Int`), variables are numbered in order of appearance with their class
+(`t0`, `number0`, `comparable1`), record fields are sorted and aliases expanded.
+
+run checks <dir> (an Elm project with an elm.json) with nuni and with elm 0.19.1, which the
+harness downloads, verifies and runs offline itself. --through stops the comparison after a
+phase: syntax, imports, names, types (the default), patterns or main; a rejection in a later
+phase counts as accept on both sides. The parity records (JSON lines) go to the directory it
+prints. The cache lives in $NUNI_CACHE (default ~/.cache/nuni): oracle/ holds Elm's cached
+outputs, records/ the records, elm-home/ Elm's isolated package cache.
+
+conformance runs every test under <dir> (default tests/conformance) against nuni and Elm;
+spec-coverage checks docs/spec against tests/conformance. Without arguments both read paths
+relative to the current directory, so run them from the repository root.
+
+Exit codes: 0 everything matched; 1 a mismatch (or, for spec-coverage, a problem); 2 nothing
+mismatched but something could not be compared (excluded, limit, internal, oracle failure,
+no tests), or the command could not run (usage, a missing path, a bad elm.json).";
 
 fn print_report(label: &str, r: &nuni_parity::run::Report) {
     for m in &r.mismatches {
@@ -71,17 +88,24 @@ fn print_report(label: &str, r: &nuni_parity::run::Report) {
     for n in &r.not_comparable {
         println!("NOT COMPARED {label}: {n}");
     }
+    for f in &r.first_error_differs {
+        println!("FIRST ERROR {label}: {f}");
+    }
     println!(
         "{label}: {} matched, {} mismatched, {} not compared, {} first-error positions differ (metric)",
         r.matched,
         r.mismatches.len(),
         r.not_comparable.len(),
-        r.first_error_differs
+        r.first_error_differs.len()
     );
 }
 
-fn write_records(oracle: &Oracle, r: &nuni_parity::run::Report) -> Result<(), String> {
-    let Some(first) = r.oracle.first().or(r.nuni.first()) else { return Ok(()) };
+/// Writes both sides' records and returns their directory.
+fn write_records(
+    oracle: &Oracle,
+    r: &nuni_parity::run::Report,
+) -> Result<Option<std::path::PathBuf>, String> {
+    let Some(first) = r.oracle.first().or(r.nuni.first()) else { return Ok(None) };
     let dir = oracle.root.join("records").join(first.project.replace(['/', ':', '@'], "_"));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     for (name, recs) in [("oracle.jsonl", &r.oracle), ("nuni.jsonl", &r.nuni)] {
@@ -92,7 +116,7 @@ fn write_records(oracle: &Oracle, r: &nuni_parity::run::Report) -> Result<(), St
         std::fs::write(&staged, buf).map_err(|e| e.to_string())?;
         std::fs::rename(&staged, dir.join(name)).map_err(|e| e.to_string())?;
     }
-    Ok(())
+    Ok(Some(dir))
 }
 
 fn run(dir: &str, through: Phase) -> Result<u8, String> {
@@ -101,12 +125,21 @@ fn run(dir: &str, through: Phase) -> Result<u8, String> {
         nuni_parity::run::run_project(&oracle, Path::new(dir), through, &Default::default())
     })
     .map_err(|e| e.to_string())?;
-    write_records(&oracle, &report)?;
+    let records = write_records(&oracle, &report)?;
     print_report(dir, &report);
+    if let Some(records) = records {
+        println!("records: {}", records.display());
+    }
     Ok(report.exit_code())
 }
 
+fn existing(path: &str) -> Result<&Path, String> {
+    let p = Path::new(path);
+    if p.exists() { Ok(p) } else { Err(format!("{path}: no such file or directory")) }
+}
+
 fn conformance(dir: &str) -> Result<u8, String> {
+    existing(dir)?;
     let oracle = Oracle::from_env().map_err(|e| e.to_string())?;
     let outcomes = nuni_base::on_big_stack(|| {
         nuni_parity::conformance::run_all(&oracle, Path::new(dir), Phase::Types)
@@ -116,11 +149,16 @@ fn conformance(dir: &str) -> Result<u8, String> {
         print_report(&o.name, &o.report);
         code = code.max(o.report.exit_code());
     }
+    if outcomes.is_empty() {
+        return Err(format!("{dir}: no conformance tests"));
+    }
     println!("{} conformance tests, exit {code}", outcomes.len());
     Ok(code)
 }
 
 fn spec_coverage(spec: &str, tests: &str) -> Result<u8, String> {
+    existing(spec)?;
+    existing(tests)?;
     let problems = nuni_parity::conformance::spec_coverage(Path::new(spec), Path::new(tests))?;
     for p in &problems {
         println!("{p}");
@@ -136,7 +174,10 @@ fn main() -> ExitCode {
         ["run", "--project", dir] => run(dir, Phase::Types),
         ["run", "--project", dir, "--through", p] => match Phase::parse(p) {
             Some(phase) => run(dir, phase),
-            None => Err(format!("unknown phase {p:?}")),
+            None => Err(format!(
+                "unknown phase {p:?}; the phases are {}",
+                Phase::ALL.map(Phase::as_str).join(", ")
+            )),
         },
         ["conformance"] => conformance("tests/conformance"),
         ["conformance", dir] => conformance(dir),
@@ -147,7 +188,8 @@ fn main() -> ExitCode {
         Ok(code) => ExitCode::from(code),
         Err(e) => {
             eprintln!("nuni_parity: {e}");
-            ExitCode::FAILURE
+            // 1 is reserved for a real mismatch.
+            ExitCode::from(2)
         }
     }
 }
