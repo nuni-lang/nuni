@@ -28,3 +28,11 @@ Benchmarks: none recorded yet (no docs/perf-log.md); M1 has no gated workloads.
 - simplify: `nuni_elm_project::load_with_paths` returns each module's relative path. `run` no longer reads and parses `elm.json` a second time, nor rebuilds paths by probing source directories with a silent fallback. Paths keep the `src/A/B.elm` form, so oracle cache keys are unchanged.
 - test (before restructuring): `a_header_naming_another_module_is_a_syntax_error_at_the_name` pins the MODULE_NAME_MISMATCH span; passes on the old code.
 - simplify: the driver's `Slot.tree` is owned outright, no longer an always-`Some` `Option` unwrapped later. `header_name` returns a real `Span` in the module's file instead of a placeholder `FileId(0)` that the caller rebuilt. The parser's unsupported-keyword set is matched once for both the code and the message (same commit).
+- polish: seven unnecessary path qualifications removed (`size_of` is in the prelude, imported names); `conformance.rs` now has its code first and one test module last (the runner and spec coverage had been appended after a test module), and its module doc says it covers all three.
+- recorded, not done (direction question, see below): `nuni dump` takes the module name from the first text line starting `module `, while the driver reads the CST header.
+
+### Deferred to full pass
+- None beyond the direction question.
+
+### Direction questions
+- D1: `nuni dump` should read the module name the way the driver does (from the CST header) instead of scanning text lines; a block-comment line starting with `module X` gives a spurious Syntax rejection in `dump` today. Doing so needs a small driver API addition (a "name the module from its header" option or an exported `header_name`). Recommendation: revisit with single-file and project loading in M3.
