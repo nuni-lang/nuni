@@ -336,23 +336,13 @@ impl<'s> Lexer<'s> {
             self.col_at = self.line_start;
             self.col_val = 1;
         }
-        let mut col = self.col_val;
-        let mut i = self.col_at;
-        let comments = &self.out.cr_ranges;
-        // Ranges where `\r` counts, from here on.
-        let mut c = comments.partition_point(|&(_, e)| (e as usize) <= i);
-        while i < at {
-            let b = self.src[i];
-            while c < comments.len() && (comments[c].1 as usize) <= i {
-                c += 1;
-            }
-            let in_comment = c < comments.len() && (comments[c].0 as usize) <= i;
-            let starts_char = b & 0b1100_0000 != 0b1000_0000;
-            if starts_char && !(b == b'\r' && !in_comment) {
-                col += 1;
-            }
-            i += 1;
-        }
+        let col = nuni_base::line_index::advance_elm_col(
+            self.src,
+            self.col_at,
+            at,
+            &self.out.cr_ranges,
+            self.col_val,
+        );
         self.col_at = at;
         self.col_val = col;
         col

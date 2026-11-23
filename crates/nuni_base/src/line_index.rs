@@ -16,6 +16,32 @@
 //! Construction is O(n). A lookup is a binary search for the line plus a scan of the line
 //! prefix, O(log lines + column).
 
+/// Advances an Elm column from byte `from` to byte `to` of one line, starting at `col`:
+/// one per character, except a `\r` outside `cr_ranges` (sorted, disjoint, half-open). The
+/// lexer calls this incrementally with its own cursor, and [`LineIndex::elm_position`] from
+/// the line start, so layout and reported positions follow one rule.
+pub fn advance_elm_col(
+    text: &[u8],
+    from: usize,
+    to: usize,
+    cr_ranges: &[(u32, u32)],
+    mut col: u32,
+) -> u32 {
+    let mut r = cr_ranges.partition_point(|&(_, e)| (e as usize) <= from);
+    for (i, &b) in text[from..to].iter().enumerate() {
+        let at = from + i;
+        while r < cr_ranges.len() && (cr_ranges[r].1 as usize) <= at {
+            r += 1;
+        }
+        let starts_char = b & 0b1100_0000 != 0b1000_0000;
+        let counted_cr = r < cr_ranges.len() && (cr_ranges[r].0 as usize) <= at;
+        if starts_char && (b != b'\r' || counted_cr) {
+            col += 1;
+        }
+    }
+    col
+}
+
 /// Maps byte offsets of one file to lines and columns.
 #[derive(Clone, Debug)]
 pub struct LineIndex {
@@ -55,24 +81,11 @@ impl LineIndex {
         self.line_starts.partition_point(|&s| s <= offset) - 1
     }
 
-    fn in_cr_range(&self, offset: u32) -> bool {
-        let i = self.cr_ranges.partition_point(|&(_, end)| end <= offset);
-        self.cr_ranges.get(i).is_some_and(|&(start, _)| start <= offset)
-    }
-
     /// The Elm position of `offset` in `text` (the text the index was built from).
     pub fn elm_position(&self, text: &[u8], offset: u32) -> ElmPosition {
         let line = self.line_of(offset);
-        let start = self.line_starts[line];
-        let mut col = 1u32;
-        for (i, &b) in text[start as usize..offset as usize].iter().enumerate() {
-            let at = start + i as u32;
-            let starts_char = b & 0b1100_0000 != 0b1000_0000;
-            if !starts_char || (b == b'\r' && !self.in_cr_range(at)) {
-                continue;
-            }
-            col += 1;
-        }
+        let start = self.line_starts[line] as usize;
+        let col = advance_elm_col(text, start, offset as usize, &self.cr_ranges, 1);
         ElmPosition { line: line as u32 + 1, col }
     }
 
