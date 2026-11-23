@@ -57,24 +57,18 @@ impl<'a> Lower<'a> {
     /// excluded).
     fn node_bytes(&self, id: NodeId) -> (u32, u32) {
         let t = self.c.tree;
-        let n = t.node(id);
-        let first = t.tokens.sig.partition_point(|&s| s < n.first_token);
-        let last = t.tokens.sig.partition_point(|&s| s < n.end_token);
-        if first >= last {
-            let at = t.tokens.start[n.first_token as usize];
-            return (at, at);
+        match (t.first_significant(id), t.last_significant(id)) {
+            (Some(first), Some(last)) => (t.tokens.range(first).0, t.tokens.range(last).1),
+            _ => {
+                let at = t.tokens.start[t.node(id).first_token as usize];
+                (at, at)
+            }
         }
-        let (s, _) = t.tokens.range(t.tokens.sig[first]);
-        let (_, e) = t.tokens.range(t.tokens.sig[last - 1]);
-        (s, e)
     }
 
     /// The first significant token of a node.
     fn first_sig(&self, id: NodeId) -> Option<u32> {
-        let t = self.c.tree;
-        let n = t.node(id);
-        let i = t.tokens.sig.partition_point(|&s| s < n.first_token);
-        t.tokens.sig.get(i).copied().filter(|&s| s < n.end_token)
+        self.c.tree.first_significant(id)
     }
 
     fn sym_of(&self, token: u32) -> Option<(Option<Symbol>, Symbol)> {

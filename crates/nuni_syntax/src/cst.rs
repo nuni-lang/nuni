@@ -117,6 +117,20 @@ impl SyntaxTree {
         &self.nodes[id.index()]
     }
 
+    /// The first significant token of `id`, if it has one. A node starts right after the
+    /// previous significant token, so only its leading trivia is skipped: O(trivia).
+    pub fn first_significant(&self, id: NodeId) -> Option<u32> {
+        let n = self.node(id);
+        (n.first_token..n.end_token).find(|&t| !self.tokens.kind[t as usize].is_trivia())
+    }
+
+    /// The last significant token of `id`, if it has one. Nodes end at the last token they
+    /// consumed, so this is normally `end_token - 1`.
+    pub fn last_significant(&self, id: NodeId) -> Option<u32> {
+        let n = self.node(id);
+        (n.first_token..n.end_token).rev().find(|&t| !self.tokens.kind[t as usize].is_trivia())
+    }
+
     /// The children of `id`, in source order.
     pub fn children(&self, id: NodeId) -> Vec<NodeId> {
         let n = self.node(id);

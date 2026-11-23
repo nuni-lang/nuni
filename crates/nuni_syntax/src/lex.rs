@@ -134,6 +134,12 @@ pub enum TokenKind {
 }
 
 impl TokenKind {
+    /// Whether the parser skips this token (whitespace, newlines, comments, tabs).
+    #[inline]
+    pub fn is_trivia(self) -> bool {
+        self < TokenKind::Invalid
+    }
+
     /// Whether this token carries a name in [`NameSyms`].
     #[inline]
     pub fn is_name(self) -> bool {
