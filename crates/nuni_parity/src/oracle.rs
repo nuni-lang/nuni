@@ -108,16 +108,17 @@ pub fn default_cache_root() -> Result<PathBuf, OracleError> {
 
 static STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// A fresh, uniquely named path beside `dest`.
-fn stage_path(dest: &Path) -> PathBuf {
+/// A fresh, uniquely named path beside `dest` (unique across the threads of one process):
+/// every persistent harness write is staged here, then renamed into place.
+pub(crate) fn stage_path(dest: &Path) -> PathBuf {
     let n = STAGE_COUNTER.fetch_add(1, Ordering::Relaxed);
     let name = dest.file_name().and_then(|s| s.to_str()).unwrap_or("x");
     dest.with_file_name(format!(".{name}.stage-{}-{n}", std::process::id()))
 }
 
-/// Publishes `staged` at `dest` with `rename`. An existing destination is success (another
-/// writer won the race); the staged copy is removed.
-fn publish(staged: &Path, dest: &Path) -> Result<(), OracleError> {
+/// Renames `staged` to `dest`. An existing destination is success (another writer won the
+/// race, and its copy is equivalent); the staged copy is removed.
+pub(crate) fn rename_into(staged: &Path, dest: &Path) -> Result<(), String> {
     match std::fs::rename(staged, dest) {
         Ok(()) => Ok(()),
         Err(_) if dest.exists() => {
@@ -128,8 +129,13 @@ fn publish(staged: &Path, dest: &Path) -> Result<(), OracleError> {
             };
             Ok(())
         }
-        Err(e) => Err(OracleError::Setup(format!("publishing {}: {e}", dest.display()))),
+        Err(e) => Err(format!("publishing {}: {e}", dest.display())),
     }
+}
+
+/// [`rename_into`], as an oracle setup error.
+fn publish(staged: &Path, dest: &Path) -> Result<(), OracleError> {
+    rename_into(staged, dest).map_err(OracleError::Setup)
 }
 
 /// The SHA-256 of `bytes`, lowercase hex.
@@ -340,6 +346,12 @@ struct Input {
 fn source_dirs(dir: &Path) -> Result<Option<Vec<String>>, OracleError> {
     let Ok(text) = std::fs::read(dir.join("elm.json")) else { return Ok(None) };
     let Ok(json) = serde_json::from_slice::<serde_json::Value>(&text) else { return Ok(None) };
+    source_dirs_of(&json).map_err(OracleError::Setup)
+}
+
+/// The source directories an `elm.json` names (`src` for a package), or `None` when it is
+/// neither an application nor a package. A directory outside the project is an error.
+pub(crate) fn source_dirs_of(json: &serde_json::Value) -> Result<Option<Vec<String>>, String> {
     let dirs: Vec<String> = match json.get("type").and_then(|t| t.as_str()) {
         Some("package") => vec!["src".to_owned()],
         Some("application") => match json.get("source-directories").and_then(|d| d.as_array()) {
@@ -355,7 +367,7 @@ fn source_dirs(dir: &Path) -> Result<Option<Vec<String>>, OracleError> {
                 !matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir)
             })
         {
-            return Err(OracleError::Setup(format!("source directory {d:?} escapes the project")));
+            return Err(format!("source directory {d:?} escapes the project"));
         }
     }
     Ok(Some(dirs))
@@ -536,20 +548,14 @@ impl Oracle {
         modules: &[String],
         spec: &RunSpec<'_>,
     ) -> Result<Outcome, OracleError> {
-        let elm = self.ensure_binary()?;
-        if !self.unshare_checked() {
-            return Err(OracleError::Setup(
-                "`unshare -rn` does not work here (user namespaces disabled?); the oracle must run offline".into(),
-            ));
-        }
+        let elm = self.runnable_binary()?;
         let elm_home = match spec.elm_home {
             Some(h) => h.to_path_buf(),
             None => self.ensure_elm_home()?,
         };
         let input = read_project(dir, variant)?;
-        let key = cache_key(&input, variant, modules, spec.key_extra);
+        let entry = self.entry(&input, variant, modules, spec.key_extra);
         let root = &self.root;
-        let entry = root.join("oracle").join(&ELM_0_19_1_SHA256[..12]).join(&key[..12]);
         if entry.join("outcome.json").exists() {
             let mut o = load_entry(&entry)?;
             o.cached = true;
@@ -559,7 +565,7 @@ impl Oracle {
         // Fresh copy of exactly the hashed bytes, with no elm-stuff.
         let work_root = root.join("work");
         std::fs::create_dir_all(&work_root).map_err(setup("creating work dir"))?;
-        let work = stage_path(&work_root.join(&key[..12]));
+        let work = stage_path(&work_root.join(entry.file_name().expect("a key")));
         for (path, bytes) in &input.files {
             let p = work.join(path);
             std::fs::create_dir_all(p.parent().expect("parent"))
@@ -603,9 +609,30 @@ impl Oracle {
         let _ = std::fs::remove_dir_all(&work);
         load_entry(&entry)
     }
-}
 
-impl Oracle {
+    /// The cache entry of a run: `oracle/<binary>/<key>` under the root.
+    fn entry(
+        &self,
+        input: &Input,
+        variant: Variant,
+        modules: &[String],
+        key_extra: &str,
+    ) -> PathBuf {
+        let key = cache_key(input, variant, modules, key_extra);
+        self.root.join("oracle").join(&ELM_0_19_1_SHA256[..12]).join(&key[..12])
+    }
+
+    /// The oracle binary, once `unshare -rn` is known to work (the oracle must run offline).
+    fn runnable_binary(&self) -> Result<PathBuf, OracleError> {
+        let elm = self.ensure_binary()?;
+        if !self.unshare_checked() {
+            return Err(OracleError::Setup(
+                "`unshare -rn` does not work here (user namespaces disabled?); the oracle must run offline".into(),
+            ));
+        }
+        Ok(elm)
+    }
+
     /// The cached outcome of a run, if there is one: no Elm, no staging.
     pub fn cached(
         &self,
@@ -615,8 +642,7 @@ impl Oracle {
         key_extra: &str,
     ) -> Result<Option<Outcome>, OracleError> {
         let input = read_project(dir, variant)?;
-        let key = cache_key(&input, variant, modules, key_extra);
-        let entry = self.root.join("oracle").join(&ELM_0_19_1_SHA256[..12]).join(&key[..12]);
+        let entry = self.entry(&input, variant, modules, key_extra);
         if !entry.join("outcome.json").exists() {
             return Ok(None);
         }
@@ -634,19 +660,13 @@ impl Oracle {
         modules: &[String],
         timeout: Duration,
     ) -> Result<Outcome, OracleError> {
-        let elm = self.ensure_binary()?;
-        if !self.unshare_checked() {
-            return Err(OracleError::Setup("`unshare -rn` does not work here".into()));
-        }
         let elm_home = self.ensure_elm_home()?;
         let _ = std::fs::remove_dir_all(dir.join("elm-stuff"));
-        let out = invoke(&elm, &elm_home, dir, modules, timeout);
+        let out = self.timed_in_place(dir, &elm_home, modules, timeout).map(|(_, o)| o);
         let _ = std::fs::remove_dir_all(dir.join("elm-stuff"));
         out
     }
-}
 
-impl Oracle {
     /// Runs elm 0.19.1 on `modules` of `work` in place with `elm_home`, keeping `elm-stuff`
     /// (so a second run is a rebuild), and returns its wall time. Not cached: for the phase
     /// profile.
@@ -657,10 +677,7 @@ impl Oracle {
         modules: &[String],
         timeout: Duration,
     ) -> Result<(Duration, Outcome), OracleError> {
-        let elm = self.ensure_binary()?;
-        if !self.unshare_checked() {
-            return Err(OracleError::Setup("`unshare -rn` does not work here".into()));
-        }
+        let elm = self.runnable_binary()?;
         let started = Instant::now();
         let out = invoke(&elm, elm_home, work, modules, timeout)?;
         Ok((started.elapsed(), out))

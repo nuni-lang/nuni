@@ -231,14 +231,7 @@ pub fn module_paths(dir: &Path) -> Result<Vec<String>, String> {
     let text =
         std::fs::read(dir.join("elm.json")).map_err(|e| format!("{}: {e}", dir.display()))?;
     let json: serde_json::Value = serde_json::from_slice(&text).map_err(|e| e.to_string())?;
-    let dirs: Vec<String> = if json["type"] == "package" {
-        vec!["src".into()]
-    } else {
-        json["source-directories"]
-            .as_array()
-            .map(|a| a.iter().filter_map(|d| d.as_str().map(str::to_owned)).collect())
-            .unwrap_or_default()
-    };
+    let dirs = crate::oracle::source_dirs_of(&json)?.unwrap_or_default();
     fn walk(root: &Path, d: &Path, out: &mut Vec<String>) -> std::io::Result<()> {
         for e in std::fs::read_dir(d)? {
             let p = e?.path();
@@ -254,14 +247,6 @@ pub fn module_paths(dir: &Path) -> Result<Vec<String>, String> {
             }
         }
         Ok(())
-    }
-    for d in &dirs {
-        if Path::new(d)
-            .components()
-            .any(|c| !matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir))
-        {
-            return Err(format!("source directory {d:?} escapes the project"));
-        }
     }
     let mut out = Vec::new();
     for d in dirs {
@@ -929,8 +914,7 @@ fn has_glsl_block(b: &[u8]) -> bool {
 
 /// Fetches exactly `commit` of `repo` into `dest` (git verifies the commit hash).
 fn git_fetch(repo: &str, commit: &str, dest: &Path) -> Result<(), String> {
-    let staged = dest.with_extension("stage");
-    let _ = std::fs::remove_dir_all(&staged);
+    let staged = crate::oracle::stage_path(dest);
     std::fs::create_dir_all(&staged).map_err(|e| e.to_string())?;
     let git = |args: &[&str]| -> Result<(), String> {
         let st = std::process::Command::new("git")
@@ -946,7 +930,7 @@ fn git_fetch(repo: &str, commit: &str, dest: &Path) -> Result<(), String> {
     git(&["fetch", "-q", "--depth", "1", &format!("https://github.com/{repo}"), commit])?;
     git(&["checkout", "-q", "FETCH_HEAD"])?;
     let _ = std::fs::remove_dir_all(staged.join(".git"));
-    std::fs::rename(&staged, dest).map_err(|e| format!("{}: {e}", dest.display()))
+    crate::oracle::rename_into(&staged, dest)
 }
 
 #[cfg(test)]

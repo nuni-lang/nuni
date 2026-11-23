@@ -116,9 +116,7 @@ impl Home {
             }
             let parent = dest.parent().expect("parent");
             std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-            static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let tmp = parent.join(format!(".{}-{n}.tmp", std::process::id()));
+            let tmp = crate::oracle::stage_path(&dest);
             std::fs::copy(&built, &tmp).map_err(|e| format!("{}: {e}", built.display()))?;
             // `hard_link` fails if `dest` exists: the first writer wins.
             let _ = std::fs::hard_link(&tmp, &dest);

@@ -101,13 +101,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let dir = path.parent().expect("a parent");
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     // Unique per write: threads of one process may write the same path at once.
-    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = dir.join(format!(
-        ".{}.tmp-{}-{n}",
-        path.file_name().expect("a name").to_string_lossy(),
-        std::process::id()
-    ));
+    let tmp = crate::oracle::stage_path(path);
     std::fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -125,10 +119,7 @@ pub struct Unsafe(pub String);
 pub fn extract_zip(zip: &[u8], dest: &Path) -> Result<(), String> {
     let mut archive =
         zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(|e| format!("zip: {e}"))?;
-    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let staged = dest.with_extension(format!("stage-{}-{n}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&staged);
+    let staged = crate::oracle::stage_path(dest);
     let result = (|| -> Result<(), String> {
         for i in 0..archive.len() {
             let mut entry = archive.by_index(i).map_err(|e| format!("zip entry {i}: {e}"))?;
@@ -158,15 +149,8 @@ pub fn extract_zip(zip: &[u8], dest: &Path) -> Result<(), String> {
         return Err(e);
     }
     std::fs::create_dir_all(dest.parent().expect("parent")).map_err(|e| e.to_string())?;
-    match std::fs::rename(&staged, dest) {
-        Ok(()) => Ok(()),
-        // Another fetcher finished first; its copy is identical.
-        Err(_) if dest.exists() => {
-            let _ = std::fs::remove_dir_all(&staged);
-            Ok(())
-        }
-        Err(e) => Err(format!("{}: {e}", dest.display())),
-    }
+    // Another fetcher may have finished first; its copy is identical.
+    crate::oracle::rename_into(&staged, dest)
 }
 
 /// The path of an archive entry below the stripped top folder: `None` for the top folder

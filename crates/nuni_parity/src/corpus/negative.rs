@@ -302,8 +302,7 @@ impl Corpus {
         if !root.exists() {
             let zip =
                 super::fetch::get(&format!("https://codeload.github.com/{repo}/zip/{commit}"))?;
-            let stage = root.with_extension("stage");
-            let _ = std::fs::remove_dir_all(&stage);
+            let stage = crate::oracle::stage_path(&root);
             let mut archive =
                 zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(|e| e.to_string())?;
             let mut n = 0;
@@ -325,7 +324,7 @@ impl Corpus {
                 std::fs::write(&path, &src).map_err(|e| e.to_string())?;
                 n += 1;
             }
-            std::fs::rename(&stage, &root).map_err(|e| format!("{}: {e}", root.display()))?;
+            crate::oracle::rename_into(&stage, &root)?;
         }
         let mut dirs: Vec<PathBuf> = std::fs::read_dir(&root)
             .map_err(|e| format!("{}: {e}", root.display()))?

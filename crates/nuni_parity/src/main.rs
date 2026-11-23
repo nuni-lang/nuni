@@ -125,14 +125,11 @@ fn write_records(
 ) -> Result<Option<std::path::PathBuf>, String> {
     let Some(first) = r.oracle.first().or(r.nuni.first()) else { return Ok(None) };
     let dir = oracle.root.join("records").join(first.project.replace(['/', ':', '@'], "_"));
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     for (name, recs) in [("oracle.jsonl", &r.oracle), ("nuni.jsonl", &r.nuni)] {
         let mut buf = Vec::new();
         record::write_jsonl(&mut buf, recs).map_err(|e| e.to_string())?;
-        // Stage beside the destination and rename, so a reader never sees a partial file.
-        let staged = dir.join(format!(".{name}.stage-{}", std::process::id()));
-        std::fs::write(&staged, buf).map_err(|e| e.to_string())?;
-        std::fs::rename(&staged, dir.join(name)).map_err(|e| e.to_string())?;
+        // A reader never sees a partial file.
+        nuni_parity::corpus::fetch::write_atomic(&dir.join(name), &buf)?;
     }
     Ok(Some(dir))
 }
