@@ -169,7 +169,36 @@ fn application_deps(elm_json: &serde_json::Value) -> Result<Vec<String>, String>
     Ok(out.into_iter().collect())
 }
 
-/// The `.elm` files under a project's source directories, relative paths, sorted.
+/// Whether `path` (relative to a source directory) names a module: every component is an
+/// upper name (`A/B.elm`).
+fn is_module_path(path: &str) -> bool {
+    let Some(stem) = path.strip_suffix(".elm") else { return false };
+    stem.split('/').all(|part| {
+        let mut chars = part.chars();
+        chars.next().is_some_and(char::is_uppercase)
+            && chars.all(|c| c.is_alphanumeric() || c == '_')
+    })
+}
+
+/// Whether an exclusion was recorded by `build` (and so is re-judged when the runner changes).
+fn is_build_exclusion(e: &Entry) -> bool {
+    !e.included()
+        && e.reason.as_deref().is_some_and(|r| {
+            ["unbuildable: ", "oracle-crash", "oracle-timeout", "project-error"]
+                .iter()
+                .any(|p| r.starts_with(p))
+                && !r.starts_with("unbuildable: solver: no solution")
+                && !r.starts_with("unbuildable: solver: step limit")
+                && !r.contains("both a dependency and a test-dependency")
+        })
+}
+
+fn current_runner(e: &Entry) -> bool {
+    e.runner.as_deref() == Some(crate::oracle::RUNNER_VERSION)
+}
+
+/// The module files under a project's source directories (paths relative to the project),
+/// sorted.
 pub fn module_paths(dir: &Path) -> Result<Vec<String>, String> {
     let text =
         std::fs::read(dir.join("elm.json")).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -193,11 +222,29 @@ pub fn module_paths(dir: &Path) -> Result<Vec<String>, String> {
         }
         Ok(())
     }
+    for d in &dirs {
+        if Path::new(d)
+            .components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir))
+        {
+            return Err(format!("source directory {d:?} escapes the project"));
+        }
+    }
     let mut out = Vec::new();
     for d in dirs {
         let from = dir.join(&d);
         if from.is_dir() {
-            walk(dir, &from, &mut out).map_err(|e| format!("{}: {e}", from.display()))?;
+            let mut found = Vec::new();
+            walk(&from, &from, &mut found).map_err(|e| format!("{}: {e}", from.display()))?;
+            // Only paths that name a module (`A/B.elm`); Elm rejects others as UNEXPECTED FILE
+            // NAME, and Elm users never build them (templates, scripts).
+            let base = Path::new(&d);
+            out.extend(
+                found
+                    .into_iter()
+                    .filter(|f| is_module_path(f))
+                    .map(|f| base.join(f).to_string_lossy().into_owned()),
+            );
         }
     }
     out.sort();
@@ -356,6 +403,15 @@ impl Corpus {
                 }
             };
             e.fields.insert("commit".into(), commit);
+            let dirs: Vec<String> = if json["type"] == "application" {
+                json["source-directories"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(|d| d.as_str().map(str::to_owned)).collect())
+                    .unwrap_or_default()
+            } else {
+                vec!["src".into()]
+            };
+            e.fields.insert("source-directories".into(), dirs.join(","));
             let keep = m
                 .projects
                 .get(*repo)
@@ -505,7 +561,13 @@ impl Corpus {
         e: &Entry,
     ) -> Result<Result<Option<String>, String>, String> {
         let dir = self.member_dir(k, e);
-        let modules = module_paths(&dir)?;
+        let modules = match module_paths(&dir) {
+            Ok(m) => m,
+            Err(why) if why.contains("escapes the project") => {
+                return Ok(Ok(Some(format!("unbuildable: {why}"))));
+            }
+            Err(why) => return Err(why),
+        };
         if modules.is_empty() {
             return Ok(Ok(Some("unbuildable: no modules".into())));
         }
@@ -533,6 +595,10 @@ impl Corpus {
                 }
                 let title = o.report.get("title").and_then(|t| t.as_str());
                 Ok(Ok(match (o.report.get("type").and_then(|t| t.as_str()), title) {
+                    // Elm's offline `NoOfflineSolution` (no solution among the staged versions).
+                    (Some("error"), Some(t @ "TROUBLE VERIFYING DEPENDENCIES")) => {
+                        Some(format!("unbuildable: solver: {t}"))
+                    }
                     (Some("error"), Some(t)) if t != "IMPORT CYCLE" => {
                         Some(format!("unbuildable: {t}"))
                     }
@@ -545,7 +611,7 @@ impl Corpus {
     }
 
     /// `build`: the oracle side of every included member.
-    pub fn build(&self, jobs: usize) -> Result<String, String> {
+    pub fn build(&self, jobs: usize, retry_excluded: bool) -> Result<String, String> {
         let meta = self.meta();
         let mut m = self.load()?;
         let registry_dat = self.registry_dat(&m)?;
@@ -554,7 +620,9 @@ impl Corpus {
             .packages
             .iter()
             .chain(m.projects.iter())
-            .filter(|(_, e)| e.included())
+            .filter(|(_, e)| {
+                e.included() || (is_build_exclusion(e) && (retry_excluded || !current_runner(e)))
+            })
             .map(|(k, e)| (k.clone(), e.clone()))
             .collect();
         let alone = |k: &str| BUILD_ALONE.iter().any(|a| k.starts_with(&format!("{a}@")));
@@ -586,14 +654,33 @@ impl Corpus {
             self.record(&mut m, outcome)?;
             return Err(format!("oracle setup failed: {s}"));
         }
-        // Failures are retried once, alone; so are the large gate projects.
-        for (k, e) in retry.iter().chain(later.iter()) {
-            let x = match self.build_one(&meta, &registry_dat, &snapshot, k, e)? {
-                Ok(x) => x,
-                Err(why) if why.starts_with("timeout") => Some(format!("oracle-timeout: {why}")),
-                Err(why) => Some(format!("oracle-crash: {}", why.lines().next().unwrap_or(""))),
+        // Failures are retried once, alone. The large gate projects build alone, with the same
+        // single retry.
+        let once = |k: &str, e: &Entry| self.build_one(&meta, &registry_dat, &snapshot, k, e);
+        let mut final_failures = Vec::new();
+        for (k, e) in &later {
+            match once(k, e)? {
+                Ok(x) => {
+                    outcome.insert(k.clone(), x);
+                }
+                Err(_) => retry.push((k.clone(), e.clone())),
+            }
+        }
+        for (k, e) in &retry {
+            match once(k, e)? {
+                Ok(x) => {
+                    outcome.insert(k.clone(), x);
+                }
+                Err(why) => final_failures.push((k.clone(), why)),
+            }
+        }
+        for (k, why) in final_failures {
+            let reason = if why.starts_with("timeout") {
+                format!("oracle-timeout: {why}")
+            } else {
+                format!("oracle-crash: {}", why.lines().next().unwrap_or(""))
             };
-            outcome.insert(k.clone(), x);
+            outcome.insert(k, Some(reason));
         }
         let excluded_now = self.record(&mut m, outcome)?;
         Ok(format!("built {} members; {excluded_now} excluded", first.len() + later.len()))
@@ -607,15 +694,19 @@ impl Corpus {
     ) -> Result<usize, String> {
         let mut excluded_now = 0;
         for (k, x) in outcome {
-            if let Some(reason) = x {
-                excluded_now += 1;
-                let table =
-                    if m.packages.contains_key(&k) { &mut m.packages } else { &mut m.projects };
-                let e = table.get_mut(&k).expect("a member");
-                let fields = std::mem::take(&mut e.fields);
-                *e = excluded(reason, e.deps.clone());
-                e.fields = fields;
-            }
+            let table = if m.packages.contains_key(&k) { &mut m.packages } else { &mut m.projects };
+            let e = table.get_mut(&k).expect("a member");
+            let fields = std::mem::take(&mut e.fields);
+            *e = match x {
+                Some(reason) => {
+                    excluded_now += 1;
+                    excluded(reason, e.deps.clone())
+                }
+                None => {
+                    Entry { deps: e.deps.clone(), status: "included".into(), ..Entry::default() }
+                }
+            };
+            e.fields = fields;
         }
         self.save(m)?;
         Ok(excluded_now)
@@ -653,7 +744,8 @@ impl Corpus {
     }
 }
 
-/// Whether any module under `src` contains a GLSL block.
+/// Whether any module under `src` contains a GLSL block: `[glsl|` outside comments and string
+/// and char literals (Elm parsers and docs mention it in strings and comments).
 fn uses_glsl(src: &Path) -> bool {
     fn walk(d: &Path) -> bool {
         let Ok(rd) = std::fs::read_dir(d) else { return false };
@@ -663,11 +755,57 @@ fn uses_glsl(src: &Path) -> bool {
                 walk(&p)
             } else {
                 p.extension().is_some_and(|x| x == "elm")
-                    && std::fs::read(&p).is_ok_and(|b| b.windows(6).any(|w| w == b"[glsl|"))
+                    && std::fs::read(&p).is_ok_and(|b| has_glsl_block(&b))
             }
         })
     }
     walk(src)
+}
+
+/// Scans Elm source for `[glsl|` in code, skipping `--` and nested `{- -}` comments and
+/// `"…"`, `"""…"""` and `'…'` literals.
+fn has_glsl_block(b: &[u8]) -> bool {
+    let mut i = 0;
+    while i < b.len() {
+        let rest = &b[i..];
+        if rest.starts_with(b"--") {
+            i += rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
+        } else if rest.starts_with(b"{-") {
+            let mut depth = 0usize;
+            while i < b.len() {
+                if b[i..].starts_with(b"{-") {
+                    depth += 1;
+                    i += 2;
+                } else if b[i..].starts_with(b"-}") {
+                    depth -= 1;
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+        } else if rest.starts_with(b"\"\"\"") {
+            i += 3;
+            while i < b.len() && !b[i..].starts_with(b"\"\"\"") {
+                i += if b[i] == b'\\' { 2 } else { 1 };
+            }
+            i += 3;
+        } else if rest[0] == b'"' || rest[0] == b'\'' {
+            let q = rest[0];
+            i += 1;
+            while i < b.len() && b[i] != q && b[i] != b'\n' {
+                i += if b[i] == b'\\' { 2 } else { 1 };
+            }
+            i += 1;
+        } else if rest.starts_with(b"[glsl|") {
+            return true;
+        } else {
+            i += 1;
+        }
+    }
+    false
 }
 
 /// Fetches exactly `commit` of `repo` into `dest` (git verifies the commit hash).
@@ -715,6 +853,26 @@ mod tests {
         )
         .unwrap();
         assert!(package_roots(&dup).is_err());
+    }
+
+    #[test]
+    fn glsl_in_strings_and_comments_does_not_count() {
+        assert!(has_glsl_block(b"x = [glsl| void main() {} |]"));
+        assert!(!has_glsl_block(b"x = \"[glsl|\""));
+        assert!(!has_glsl_block(b"-- [glsl|\nx = 1"));
+        assert!(!has_glsl_block(b"{-| docs {- [glsl| -} -}\nx = 1"));
+        assert!(!has_glsl_block(b"x = \"\"\"\n[glsl|\n\"\"\""));
+        assert!(!has_glsl_block(b"x = \"\\\"[glsl|\""));
+        assert!(has_glsl_block(b"x = \"a\" ++ [glsl| |]"));
+    }
+
+    #[test]
+    fn module_paths_name_modules() {
+        assert!(is_module_path("A.elm") && is_module_path("Html/Attributes.elm"));
+        assert!(!is_module_path("cli/src/templates/add/advanced.elm"));
+        assert!(
+            !is_module_path("A/b.elm") && !is_module_path("A-B.elm") && !is_module_path("A.js")
+        );
     }
 
     #[test]

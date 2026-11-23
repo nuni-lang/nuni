@@ -376,8 +376,12 @@ fn read_project(dir: &Path, variant: Variant) -> Result<Input, OracleError> {
             if path.file_name().is_some_and(|n| n == "elm-stuff") {
                 continue;
             }
-            // `metadata` follows symlinks, so a symlinked source tree is read through.
-            if std::fs::metadata(&path)?.is_dir() {
+            // Symlinks are never followed: a checkout must not read files outside itself.
+            let ty = std::fs::symlink_metadata(&path)?.file_type();
+            if ty.is_symlink() {
+                continue;
+            }
+            if ty.is_dir() {
                 walk(root, &path, keep, out)?;
             } else if keep(&path) {
                 let rel =
@@ -492,6 +496,7 @@ pub const ENVIRONMENT_TITLES: &[&str] = &[
     "PROBLEM DOWNLOADING PACKAGE",
     "CORRUPT CACHE",
     "CORRUPT PACKAGE DATA",
+    "PROBLEM SOLVING PACKAGE CONSTRAINTS",
 ];
 
 /// How one oracle run differs from the default (the shared `ELM_HOME`, the default timeout).
@@ -607,8 +612,9 @@ fn invoke(
     modules: &[String],
     timeout: Duration,
 ) -> Result<Outcome, OracleError> {
-    let mut child = Command::new("unshare")
-        .arg("-rn")
+    // At the lowest CPU priority: this is a desktop, and corpus runs are long.
+    let mut child = Command::new("nice")
+        .args(["-n", "19", "unshare", "-rn"])
         .arg(elm)
         .arg("make")
         .args(modules)
@@ -917,6 +923,29 @@ mod tests {
         assert!(is_cacheable(&o(1, serde_json::json!({"type": "error", "title": "BAD JSON"}))));
         assert!(!is_cacheable(&o(1, serde_json::Value::Null)));
         assert!(!is_cacheable(&o(2, serde_json::json!({"type": "compile-errors"}))));
+    }
+
+    #[test]
+    fn inputs_are_elm_json_and_source_directories_with_kernel_js() {
+        let dir = std::env::temp_dir().join(format!("nuni-inputs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src/Elm/Kernel")).unwrap();
+        std::fs::create_dir_all(dir.join("tests")).unwrap();
+        std::fs::write(dir.join("elm.json"), br#"{"type":"package"}"#).unwrap();
+        std::fs::write(dir.join("src/A.elm"), b"a").unwrap();
+        std::fs::write(dir.join("src/Elm/Kernel/A.js"), b"js").unwrap();
+        std::fs::write(dir.join("tests/T.elm"), b"t").unwrap();
+        std::os::unix::fs::symlink("/etc", dir.join("src/escape")).unwrap();
+        let files: Vec<String> =
+            read_project(&dir, Variant::Pristine).unwrap().files.into_keys().collect();
+        assert_eq!(files, ["elm.json", "src/A.elm", "src/Elm/Kernel/A.js"]);
+        std::fs::write(
+            dir.join("elm.json"),
+            br#"{"type":"application","source-directories":["../outside"]}"#,
+        )
+        .unwrap();
+        assert!(read_project(&dir, Variant::Pristine).is_err(), "an escaping source directory");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -15,6 +15,8 @@ fn repo() -> PathBuf {
 #[test]
 fn a_package_root_builds_offline_against_a_written_registry() {
     let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("corpus-stage");
+    // Start empty, so the build really runs Elm and the store really fills.
+    let _ = std::fs::remove_dir_all(&tmp);
     let Some(o) = nuni_parity::testing::oracle_or_skip(tmp.join("oracle")) else { return };
     let Some(core) = nuni_parity::elm_package_dir("elm", "core", "1.0.5") else {
         assert!(!nuni_parity::oracle_required_env(), "elm/core 1.0.5 is not installed");
@@ -31,8 +33,10 @@ fn a_package_root_builds_offline_against_a_written_registry() {
     copy_dir(&core.join("src"), &dest.join("src"));
     // The registry, decoded from Elm's own file and re-encoded by nuni.
     let user = nuni_parity::user_elm_home().unwrap().join("0.19.1/packages/registry.dat");
-    let reg = Registry::decode(&std::fs::read(user).unwrap()).unwrap();
-    assert!(reg.get(&pkg).len() > 1, "the registry lists versions newer and older than staged");
+    let mut reg = Registry::decode(&std::fs::read(user).unwrap()).unwrap();
+    // The registry also lists a newer, unstaged elm/core 1.0.6: offline Elm must skip it and
+    // use the staged 1.0.5 (it would fail looking for 1.0.6 otherwise).
+    reg.versions.get_mut(&pkg).unwrap().insert(0, Version(1, 0, 6));
     let registry_dat = tmp.join("registry.dat");
     std::fs::write(&registry_dat, reg.encode()).unwrap();
     let staged = vec![Staged { pkg, version: v, fingerprint: BTreeMap::new() }];
@@ -50,9 +54,14 @@ fn a_package_root_builds_offline_against_a_written_registry() {
         )
         .expect("builds");
     assert_eq!(out.exit, 0, "{}", out.report);
-    // Elm built elm/core in the private home; it is written back to the store once.
+    assert!(!out.cached, "the build ran");
+    let pkgdir = home.dir.join("0.19.1/packages/elm/core");
+    assert!(pkgdir.join("1.0.5/artifacts.dat").exists(), "Elm built elm/core in the home");
+    assert!(!pkgdir.join("1.0.6").exists());
+    // It is written back to the store once.
+    assert_eq!(walk_count(&tmp.join("store")), 0);
     home.write_back(&tmp.join("store")).unwrap();
-    assert!(walk_count(&tmp.join("store")) == 1, "one artifacts.dat stored");
+    assert_eq!(walk_count(&tmp.join("store")), 1, "one artifacts.dat stored");
 }
 
 fn copy_dir(from: &Path, to: &Path) {

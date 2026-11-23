@@ -94,7 +94,7 @@ At load 1.1–1.5, 8x: W1 79.49 ms, W2 165.14 ms, W3 253.52 ms. Against the fina
 ## Milestone 2 — corpus yield (checkpoint 1, 2026-11-23)
 Snapshot 2026-11-23: 3,044 packages, 17,021 versions; 953 newest versions do not admit 0.19.1.
 Candidates: the newest version of the other 2,091 packages, plus 3 git-pinned projects.
-- Included: 1,894 of 2,094 (90.4%): 13,721 modules, 5,191,842 lines.
-- Excluded: 184 `unfetchable` (zipball SHA-1 no longer matches `endpoint.json`, which Elm refuses too, or the repository is gone; most are dependents of ryannhg/date-format 2.3.0); 14 `glsl`; 2 `unbuildable` (UNEXPECTED FILE NAME).
-- Fetch: 2,232 versions, 1.7 GB extracted. Oracle builds: 1,894, at 2 concurrent under `nice`; a re-run fetches and builds nothing (3.6 s).
+- Included: 1,902 of 2,094 (90.8%): 13,988 modules, 5,282,521 lines.
+- Excluded: 184 `unfetchable` (zipball SHA-1 no longer matches `endpoint.json`, which Elm refuses too, or the repository is gone; most are dependents of ryannhg/date-format 2.3.0); 8 `glsl` (a `[glsl|` block in code, not in strings or comments).
+- Fetch: 2,232 versions, 1.7 GB extracted. Oracle builds: 1,902, at 2 concurrent under `nice`; a re-run fetches and builds nothing.
 - The share of unannotated top-level definitions needs the full parser; it is reported from CP5.
