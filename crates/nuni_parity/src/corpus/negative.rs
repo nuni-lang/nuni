@@ -216,20 +216,30 @@ const ELM_JSON: &str = r#"{
 }
 "#;
 
-/// The module name a file's header gives (`module A.B exposing …`), if it gives one.
+/// The module name a file's header gives (`module A.B exposing …`), if it gives one: the
+/// first significant tokens, so comments anywhere in the header are skipped.
 fn header_name(src: &[u8]) -> Option<String> {
-    let text = String::from_utf8_lossy(src);
-    let mut words = text.split_whitespace().skip_while(|w| w.starts_with("--"));
-    let mut w = words.next()?;
-    if w == "port" || w == "effect" {
-        w = words.next()?;
+    use nuni_syntax::TokenKind;
+    let text = nuni_syntax::SourceText::new(src.to_vec()).ok()?;
+    let lexed = nuni_syntax::lex(&text, nuni_base::FileId(0));
+    let t = &lexed.tokens;
+    let word = |i: usize| {
+        t.sig.get(i).map(|&k| {
+            let (s, e) = t.range(k);
+            (t.kind[k as usize], &src[s as usize..e as usize])
+        })
+    };
+    let mut i = 0;
+    if matches!(word(0), Some((_, b"port" | b"effect"))) {
+        i = 1;
     }
-    let name = (w == "module").then(|| words.next())??;
-    let ok = name.split('.').all(|p| {
-        p.chars().next().is_some_and(|c| c.is_ascii_uppercase())
-            && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-    });
-    ok.then(|| name.to_owned())
+    match (word(i), word(i + 1)) {
+        (
+            Some((TokenKind::KwModule, _)),
+            Some((TokenKind::UpperName | TokenKind::QualUpper, name)),
+        ) => Some(String::from_utf8_lossy(name).into_owned()),
+        _ => None,
+    }
 }
 
 impl Corpus {
@@ -550,5 +560,7 @@ mod tests {
         assert_eq!(header_name(b"port module P exposing (..)"), Some("P".into()));
         assert_eq!(header_name(b"x = 1"), None);
         assert_eq!(header_name(b"module a exposing (..)"), None);
+        assert_eq!(header_name(b"module {- A -} B.C exposing (..)"), Some("B.C".into()));
+        assert_eq!(header_name(b"-- x\nmodule\n  -- y\n  D exposing (..)"), Some("D".into()));
     }
 }
