@@ -10,7 +10,9 @@ pub mod infer;
 use std::sync::Arc;
 
 use nuni_base::{Diagnostic, FileId, Interner, ModuleId};
-use nuni_ir::{DefIndex, IValue, Interface, ItemKind, ItemRef, TypedIr};
+use nuni_ir::{
+    DefIndex, IValue, Interface, ItemKind, ItemRef, TypeId, TypeNode, TypeTable, TypedIr,
+};
 use nuni_syntax::SyntaxTree;
 
 /// What [`analyze`] reads.
@@ -46,6 +48,46 @@ pub fn analyze(input: &ModuleInput<'_>) -> ModuleOutput {
     ModuleOutput { interface: Arc::new(interface), typed, diagnostics }
 }
 
+/// The interface's own type table: only the types its values' schemes reach, copied once
+/// each (sharing preserved) from the module's table, with the schemes rewritten to the new
+/// IDs (architecture: Types, "Interfaces"). Linear in the interface's types.
+fn interface_types(module: &TypeTable, values: &mut [IValue]) -> TypeTable {
+    fn copy(
+        src: &TypeTable,
+        out: &mut Vec<TypeNode>,
+        map: &mut [Option<TypeId>],
+        id: TypeId,
+    ) -> TypeId {
+        if let Some(t) = map[id.0 as usize] {
+            return t;
+        }
+        let node = match src.get(id).clone() {
+            TypeNode::Con(c, args) => {
+                TypeNode::Con(c, args.into_iter().map(|a| copy(src, out, map, a)).collect())
+            }
+            TypeNode::Fn(a, b) => {
+                let a = copy(src, out, map, a);
+                TypeNode::Fn(a, copy(src, out, map, b))
+            }
+            leaf @ (TypeNode::Var { .. } | TypeNode::Unit | TypeNode::Error) => leaf,
+        };
+        // Distinct source nodes map to distinct copies, so no dedup is needed.
+        let t = TypeId(out.len() as u32);
+        out.push(node);
+        map[id.0 as usize] = Some(t);
+        t
+    }
+    let mut out = Vec::new();
+    let mut map = vec![None; module.len()];
+    for v in values {
+        v.scheme.ty = copy(module, &mut out, &mut map, v.scheme.ty);
+        for var in &mut v.scheme.vars {
+            *var = copy(module, &mut out, &mut map, *var);
+        }
+    }
+    TypeTable::frozen(out)
+}
+
 fn interface(input: &ModuleInput<'_>, typed: &TypedIr) -> Interface {
     let values: Vec<IValue> = typed
         .hir
@@ -63,7 +105,9 @@ fn interface(input: &ModuleInput<'_>, typed: &TypedIr) -> Interface {
         .map(|(i, v)| (v.name, ItemRef::new(ItemKind::Value, i as u32)))
         .collect();
     by_name.sort_by_key(|(s, r)| (*s, r.index()));
-    Interface { module: input.module, values, by_name, types: Arc::new(typed.types.clone()) }
+    let mut values = values;
+    let types = interface_types(&typed.types, &mut values);
+    Interface { module: input.module, values, by_name, types: Arc::new(types) }
 }
 
 #[cfg(test)]
@@ -110,6 +154,41 @@ mod tests {
     }
 
     use nuni_base::on_big_stack;
+
+    #[test]
+    fn the_interface_table_holds_only_the_schemes_types() {
+        let src = "id x =\n    x\n\na =\n    id 1\n\nb =\n    (\\p q -> q) \"s\" 1.5\n";
+        let text = nuni_syntax::SourceText::new(src.as_bytes().to_vec()).unwrap();
+        let (mut tree, local) = nuni_syntax::parse(nuni_syntax::lex(&text, FileId(0)), FileId(0));
+        let mut interner = Interner::new();
+        tree.name_syms.remap(&interner.merge(&local));
+        let input = crate::ModuleInput {
+            module: ModuleId(0),
+            file: FileId(0),
+            tree: &tree,
+            interner: &interner,
+        };
+        let out = crate::analyze(&input);
+        let (iface, typed) = (&out.interface, &out.typed);
+        assert!(
+            iface.types.len() < typed.types.len(),
+            "{} vs {}",
+            iface.types.len(),
+            typed.types.len()
+        );
+        for (i, v) in iface.values.iter().enumerate() {
+            let module_ty = nuni_ir::display_type(
+                &typed.types,
+                typed.def_scheme[nuni_ir::DefIndex(i as u32)].ty,
+                &interner,
+            );
+            assert_eq!(nuni_ir::display_type(&iface.types, v.scheme.ty, &interner), module_ty);
+            assert_eq!(
+                v.scheme.vars.len(),
+                typed.def_scheme[nuni_ir::DefIndex(i as u32)].vars.len()
+            );
+        }
+    }
 
     #[test]
     fn number_meets_comparable_as_number() {

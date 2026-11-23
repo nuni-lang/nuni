@@ -325,16 +325,29 @@ pub enum TypeNode {
     Error,
 }
 
-/// An immutable, hash-consed type table: equal types have equal [`TypeId`]s.
+/// A hash-consed type table: equal types have equal [`TypeId`]s.
+///
+/// A module's table is built by [`TypeTable::intern`]. An interface's table is *frozen*
+/// ([`TypeTable::frozen`]): its nodes are copied from a hash-consed table, so they are already
+/// distinct, it keeps no dedup map, and it is never interned into.
 #[derive(Clone, Debug, Default)]
 pub struct TypeTable {
     nodes: IndexVec<TypeId, TypeNode>,
     dedup: HashMap<TypeNode, TypeId>,
+    frozen: bool,
 }
 
 impl TypeTable {
-    /// Interns a node.
+    /// A frozen table of `nodes`, which must be pairwise distinct (as a subset copied from a
+    /// hash-consed table is), so that equal types still have equal IDs.
+    pub fn frozen(nodes: Vec<TypeNode>) -> TypeTable {
+        TypeTable { nodes: nodes.into_iter().collect(), dedup: HashMap::default(), frozen: true }
+    }
+
+    /// Interns a node. Panics on a frozen table (an internal invariant: interfaces are never
+    /// extended).
     pub fn intern(&mut self, node: TypeNode) -> TypeId {
+        assert!(!self.frozen, "interning into a frozen type table");
         if let Some(&id) = self.dedup.get(&node) {
             return id;
         }
