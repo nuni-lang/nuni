@@ -276,10 +276,19 @@ impl Parser<'_> {
         };
         if accessible {
             // `e.field`: the `.` touches the term (no check of indentation: Elm's `word1`).
+            // Each access wraps the previous one, one CST level each, so each counts.
+            let mut levels = 0;
             while self.peek() == Some(TokenKind::Dot) && self.adjacent(0) {
+                levels += 1;
+                if !self.enter() {
+                    break;
+                }
                 self.bump();
                 self.field_name();
                 self.finish(SyntaxKind::EAccess, m);
+            }
+            for _ in 0..levels {
+                self.leave();
             }
         }
     }

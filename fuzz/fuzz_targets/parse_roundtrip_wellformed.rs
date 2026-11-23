@@ -4,7 +4,15 @@
 //! the driver's `catch_unwind` could turn it into an `Internal` diagnostic), and so does any
 //! `Internal` diagnostic.
 //!
-//! The first byte picks the parse options (kernel package, package); the rest is the source.
+//! The first byte picks the parse options (bit 0: kernel package; bits 0–1: package); the rest
+//! is the source. Seeds are the conformance tests and parity fixtures, each behind the flag
+//! bytes 0, 1 and 2:
+//!
+//! ```sh
+//! find tests/conformance tests/parity-fixtures -name '*.elm' -size -20k | while read f; do
+//!   for b in 0 1 2; do { printf "\\x0$b"; cat "$f"; } > fuzz/corpus/parse_roundtrip_wellformed/$b-$(echo "$f" | tr / _); done
+//! done
+//! ```
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;

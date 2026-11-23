@@ -348,27 +348,56 @@ fn strings_step_over_whole_characters() {
     assert_eq!(diags, [UNTERMINATED_LITERAL]);
 }
 
+/// The tree's depth in nodes, the root included, by plain recursion (independent of the
+/// parser's own measure).
+fn depth(t: &nuni_syntax::SyntaxTree, id: nuni_syntax::NodeId) -> usize {
+    1 + t.children(id).into_iter().map(|c| depth(t, c)).max().unwrap_or(0)
+}
+
 #[test]
-fn the_nesting_limit_counts_one_level_per_construct() {
-    // A definition's body is one level, each wrapper one more: `MAX_DEPTH - 1` wrappers fit
-    // and one more is beyond the limit, for every way of nesting.
+fn the_tree_is_never_deeper_than_the_limit_and_the_limit_is_tight() {
+    // I5: a tree without `Limit` is at most `MAX_DEPTH` deep, whatever nests (wrapper nodes
+    // such as `ECall`, `ENegate`, `EAccess` included); and the limit fires only near
+    // `MAX_DEPTH`, not early: the deepest unlimited instance of each shape is at least
+    // `MAX_DEPTH - 8` deep.
     on_big_stack(|| {
         let max = nuni_syntax::MAX_DEPTH as usize;
         type Form = (&'static str, fn(usize) -> String);
-        let forms: [Form; 6] = [
+        let forms: [Form; 12] = [
             ("parens", |n| format!("x =\n    {}1{}\n", "(".repeat(n), ")".repeat(n))),
             ("lists", |n| format!("x =\n    {}1{}\n", "[".repeat(n), "]".repeat(n))),
             ("records", |n| format!("x =\n    {}1{}\n", "{ a = ".repeat(n), " }".repeat(n))),
             ("lambdas", |n| format!("x =\n    {}1\n", "\\a -> ".repeat(n))),
             ("patterns", |n| format!("f {}a{} =\n    1\n", "(".repeat(n), ")".repeat(n))),
             ("types", |n| format!("x : {}Int{}\nx =\n    1\n", "(".repeat(n), ")".repeat(n))),
+            ("calls", |n| format!("x =\n    {}1{}\n", "f (".repeat(n), ")".repeat(n))),
+            ("mixed", |n| format!("x =\n    {}1{}\n", "1 + f -(".repeat(n), ").a".repeat(n))),
+            ("accesses", |n| format!("x =\n    r{}\n", ".a".repeat(n))),
+            ("constructor patterns", |n| {
+                format!("f {}a{} =\n    1\n", "(A ".repeat(n), ")".repeat(n))
+            }),
+            ("type applications", |n| {
+                format!("x : {}Int{}\nx =\n    1\n", "(M ".repeat(n), ")".repeat(n))
+            }),
+            ("cons patterns", |n| format!("f {}a{} =\n    1\n", "(a :: ".repeat(n), ")".repeat(n))),
         ];
         for (name, form) in forms {
-            let limited =
-                |n| check(form(n).as_bytes()).diagnostics.iter().any(|d| d.kind == DiagKind::Limit);
-            assert!(!limited(500), "{name}: 500 deep is not beyond the limit");
-            assert!(!limited(max - 1), "{name}: {} wrappers fit", max - 1);
-            assert!(limited(max), "{name}: {max} wrappers are beyond the limit");
+            let limited = |n: usize| {
+                let t = check(form(n).as_bytes());
+                let deep = depth(&t, t.root());
+                let lim = t.diagnostics.iter().any(|d| d.kind == DiagKind::Limit);
+                assert!(lim || deep <= max, "{name} x{n}: {deep} deep without Limit");
+                (lim, deep)
+            };
+            // The largest unlimited size, by bisection (depth grows with n).
+            let (mut lo, mut hi) = (1, 4 * max);
+            assert!(!limited(lo).0 && limited(hi).0, "{name}: no limit at {hi}");
+            while hi - lo > 1 {
+                let mid = (lo + hi) / 2;
+                if limited(mid).0 { hi = mid } else { lo = mid }
+            }
+            let (_, deep) = limited(lo);
+            assert!(deep + 8 >= max, "{name}: the limit fires early, at {hi} ({deep} deep before)");
         }
     });
 }

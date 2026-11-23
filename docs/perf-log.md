@@ -172,3 +172,7 @@ for k in (1, 2, 4, 8):
     # a `case` of 20,000·k branches
     put(f"s5-case-{k}x", "f n =\n    case n of\n" + "".join(f"        {i} ->\n            {i}\n\n" for i in range(20_000 * k)) + "        _ ->\n            0\n")
 ```
+- After the exact depth pass (CP7 review, load 1.2–1.3): W1 8x 78.89, W2 800k 32.66, W3 16k 245.83 ms
+  (unchanged); S5 8x: nest 48.72 (+6%), chain 109.35 (+7%), line 165.70, case 40.83 ms. The pass
+  is one walk of the node array plus a `u32` per node; the chain (800k nodes in one file) shows
+  it most. Taken at a higher load than the table above; recheck at the milestone's guard.

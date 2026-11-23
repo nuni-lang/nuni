@@ -19,10 +19,13 @@
 //! **Operator characters** are one token each; the parser groups byte-adjacent ones
 //! ([`Parser::at_word`]), as Elm's `word1`/`word2` and `chompOps` do by context.
 //!
-//! Nesting deeper than [`MAX_DEPTH`] gives a `Limit` diagnostic (I5). The depth counts nested
-//! expressions, patterns and types (`expr`, `pattern`, `tipe`): every recursion of the parser
-//! passes through one of them, so the count bounds the stack, and `(((x)))` is three levels,
-//! as in the CST.
+//! **Depth (I5).** A CST deeper than [`MAX_DEPTH`] gives a `Limit` diagnostic. Two mechanisms
+//! enforce it. While parsing, a counter of nested expressions, patterns, types, parameters and
+//! field accesses stops descending past [`MAX_DEPTH`]: every recursion of the parser, and the
+//! one iterative wrap (`r.a.b`), passes through one of them, so the stack and the tree stay
+//! bounded (each counted level adds at most a few wrapper nodes: `EBinOps`, `ECall`, `ENegate`).
+//! After parsing, the exact height of each top-level item is measured in one pass over the
+//! postorder array, and an item that makes the tree deeper than [`MAX_DEPTH`] gets `Limit`.
 
 mod expr;
 mod module;
@@ -31,7 +34,7 @@ mod types;
 
 use nuni_base::{DiagCode, Diagnostic, FileId, LocalInterner, LocalSym, Phase, Span, codes};
 
-use crate::cst::{Node, SyntaxKind, SyntaxTree};
+use crate::cst::{Node, NodeId, SyntaxKind, SyntaxTree};
 use crate::lex::{COL_MASK, Lexed, NO_QUALIFIER, POS_ADJACENT, TokenKind, Tokens};
 
 /// The deepest syntactic nesting the parser accepts (architecture I5).
@@ -522,10 +525,54 @@ pub fn parse(
         last_port: None,
     };
     p.file();
-    let Parser { nodes, diags, .. } = p;
+    let Parser { nodes, diags, file, .. } = p;
     let mut all = diagnostics;
     all.extend(diags);
-    let tree = SyntaxTree { tokens, nodes, name_syms, diagnostics: all };
+    let mut tree = SyntaxTree { tokens, nodes, name_syms, diagnostics: all };
+    limit_depth(&mut tree, file);
     debug_assert_eq!(tree.verify(), Ok(()));
     (tree, names)
+}
+
+/// Gives `Limit` to every top-level item that makes the tree deeper than [`MAX_DEPTH`] nodes
+/// (the root counts), unless the parser already limited it. One pass: in postorder a node's
+/// children precede it, so its height is known from theirs.
+fn limit_depth(tree: &mut SyntaxTree, file: FileId) {
+    let n = tree.nodes.len();
+    let mut height = vec![0u32; n];
+    for i in 0..n {
+        let first = i + 1 - tree.nodes[i].subtree_size as usize;
+        let (mut c, mut h) = (i, 0);
+        while c > first {
+            let child = c - 1;
+            h = h.max(height[child]);
+            c = child + 1 - tree.nodes[child].subtree_size as usize;
+        }
+        height[i] = h + 1;
+    }
+    let items: Vec<NodeId> = crate::ast::Syntax::root(tree).children_rev().collect();
+    for item in items.into_iter().rev() {
+        if height[item.0 as usize] < MAX_DEPTH {
+            continue;
+        }
+        let node = *tree.node(item);
+        let (start, end) = (
+            tree.tokens.start[node.first_token as usize],
+            tree.tokens.start[node.end_token as usize],
+        );
+        let limited = tree.diagnostics.iter().any(|d| {
+            d.kind == nuni_base::DiagKind::Limit
+                && d.primary.start >= start
+                && d.primary.start < end.max(start + 1)
+        });
+        if !limited {
+            let at = tree.first_significant(item).map_or((start, start), |t| tree.tokens.range(t));
+            tree.diagnostics.push(Diagnostic::limit(
+                Phase::Syntax,
+                codes::NESTING_LIMIT,
+                Span::new(file, at.0, at.1),
+                format!("this is nested more than {MAX_DEPTH} levels deep"),
+            ));
+        }
+    }
 }

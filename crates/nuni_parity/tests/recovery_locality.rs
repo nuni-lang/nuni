@@ -10,29 +10,13 @@
 //! where a construct the next item cuts off is reported, in Elm and in nuni. Needs the fetched
 //! corpus, like `corpus_lex`.
 
+use nuni_base::rng::SplitMix64;
 use nuni_base::{DiagKind, FileId, Phase};
 use nuni_parity::corpus::Corpus;
 use nuni_syntax::{COL_MASK, ParseOptions, SourceText, SyntaxKind, SyntaxTree, TokenKind};
 
 const MUTANTS: usize = 10_000;
 const SEED: u64 = 0x1209_2026;
-
-/// SplitMix64: a fixed, dependency-free sequence.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
-}
 
 fn parse(bytes: &[u8], opts: ParseOptions) -> SyntaxTree {
     let text = SourceText::new(bytes.to_vec()).expect("under 4 GiB");
@@ -154,7 +138,7 @@ fn syntax_recovery_is_local() {
         }
     }
 
-    let mut rng = Rng(SEED);
+    let mut rng = SplitMix64::new(SEED);
     let (mut kept, mut tried, mut erroneous) = (0usize, 0usize, 0usize);
     let mut problems = Vec::new();
     while kept < MUTANTS {
