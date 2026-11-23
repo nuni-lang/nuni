@@ -36,3 +36,11 @@ Benchmarks: none recorded yet (no docs/perf-log.md); M1 has no gated workloads.
 
 ### Direction questions
 - D1: `nuni dump` should read the module name the way the driver does (from the CST header) instead of scanning text lines; a block-comment line starting with `module X` gives a spurious Syntax rejection in `dump` today. Doing so needs a small driver API addition (a "name the module from its header" option or an exported `header_name`). Recommendation: revisit with single-file and project loading in M3.
+- review fix (B1): `#[serde(default, with = "phase_name")]` restores reading a record without a `phase` key as `None`, which the adapter had silently turned into an error; pinned by a test that fails without `default`. The harness's re-export of `on_big_stack` is dropped: every caller names `nuni_base::on_big_stack`, as the conventions say.
+
+### Result
+After (HEAD): lines per crate nuni 366, nuni_base 1210, nuni_driver 420, nuni_elm_project 373, nuni_ir 504, nuni_parity 4908, nuni_recheck 36, nuni_sema 1444, nuni_syntax 1688 — total 10949 (from 10,999; the new tests and the
+shared helpers are included). Warnings: 0 compiler, 0 clippy, 0 strict lints (was 1 unused
+dependency + 5 unnecessary qualifications). Dependency edges: 3 fewer.
+Full gate: 115 tests pass, 0 fail, with `NUNI_REQUIRE_ORACLE=1`; no fuzz targets exist yet
+(M2 adds cargo-fuzz). Review: one blocker found and fixed (above).
