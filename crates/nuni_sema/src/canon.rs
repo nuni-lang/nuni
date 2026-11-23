@@ -243,24 +243,30 @@ impl<'a> Lower<'a> {
     // ---- definitions and expressions ----
 
     fn value_decl(&mut self, d: NodeId) -> (Range, ExprId) {
+        self.function(d, false)
+    }
+
+    /// Lowers the parameters and body of a definition or a lambda (`id`'s pattern children,
+    /// then its one other child). A lambda's body is `delayed`: references in it do not count
+    /// as direct uses for the cycle check.
+    fn function(&mut self, id: NodeId, delayed: bool) -> (Range, ExprId) {
         let t = self.c.tree;
-        let children = t.children(d);
+        let is_pattern =
+            |c: &NodeId| matches!(t.node(*c).kind, SyntaxKind::PVar | SyntaxKind::PAnything);
+        let (pats, rest): (Vec<NodeId>, Vec<NodeId>) =
+            t.children(id).into_iter().partition(is_pattern);
         let mark = self.scope.len();
-        let mut params = Vec::new();
-        let mut body = None;
-        let pats: Vec<NodeId> = children
-            .iter()
-            .copied()
-            .filter(|&c| matches!(t.node(c).kind, SyntaxKind::PVar | SyntaxKind::PAnything))
-            .collect();
-        params.extend(self.binders(&pats));
-        for c in children {
-            if !matches!(t.node(c).kind, SyntaxKind::PVar | SyntaxKind::PAnything) {
-                body = Some(self.expr(c));
+        let params = self.binders(&pats);
+        self.lambda_depth += u32::from(delayed);
+        let body = match rest.first() {
+            Some(&b) => self.expr(b),
+            None => {
+                let at = self.node_bytes(id);
+                self.error_expr(at)
             }
-        }
+        };
+        self.lambda_depth -= u32::from(delayed);
         self.exit_scope(mark);
-        let body = body.unwrap_or_else(|| self.error_expr((0, 0)));
         (self.hir.push_extra(params.into_iter().map(|p| p.0)), body)
     }
 
@@ -374,25 +380,7 @@ impl<'a> Lower<'a> {
                 self.error_expr(at)
             }
             SyntaxKind::ELambda => {
-                let children = t.children(id);
-                let pats: Vec<NodeId> = children
-                    .iter()
-                    .copied()
-                    .filter(|&c| matches!(t.node(c).kind, SyntaxKind::PVar | SyntaxKind::PAnything))
-                    .collect();
-                let mark = self.scope.len();
-                let params = self.binders(&pats);
-                self.lambda_depth += 1;
-                let body =
-                    match children.iter().copied().find(|&c| {
-                        !matches!(t.node(c).kind, SyntaxKind::PVar | SyntaxKind::PAnything)
-                    }) {
-                        Some(b) => self.expr(b),
-                        None => self.error_expr(at),
-                    };
-                self.lambda_depth -= 1;
-                self.exit_scope(mark);
-                let params = self.hir.push_extra(params.into_iter().map(|p| p.0));
+                let (params, body) = self.function(id, true);
                 self.push_expr(ExprKind::Lambda { params, body }, at)
             }
             SyntaxKind::ECall => {
