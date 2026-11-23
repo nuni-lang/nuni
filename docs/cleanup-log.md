@@ -35,7 +35,7 @@ Benchmarks: none recorded yet (no docs/perf-log.md); M1 has no gated workloads.
 - None beyond the direction question.
 
 ### Direction questions
-- D1: `nuni dump` should read the module name the way the driver does (from the CST header) instead of scanning text lines; a block-comment line starting with `module X` gives a spurious Syntax rejection in `dump` today. Doing so needs a small driver API addition (a "name the module from its header" option or an exported `header_name`). Recommendation: revisit with single-file and project loading in M3.
+- D1: `nuni dump` should read the module name the way the driver does (from the CST header) instead of scanning text lines; a block-comment line starting with `module X` gives a spurious Syntax rejection in `dump` today. Doing so needs a small driver API addition (a "name the module from its header" option or an exported `header_name`). Recommendation: revisit with single-file and project loading in M3. **User decision (2026-11-23): do it in M3.**
 - review fix (B1): `#[serde(default, with = "phase_name")]` restores reading a record without a `phase` key as `None`, which the adapter had silently turned into an error; pinned by a test that fails without `default`. The harness's re-export of `on_big_stack` is dropped: every caller names `nuni_base::on_big_stack`, as the conventions say.
 
 ### Result
