@@ -11,7 +11,8 @@
 //!   `"UNFINISHED "`, in `Reporting/Error/Syntax.hs`) match by prefix.
 //! - `TOO MANY ARGS` exists in both Canonicalize (a type given too many arguments:
 //!   "The `X` type needs N arguments, but I see M instead") and Type (a value applied to too
-//!   many arguments). The message decides.
+//!   many arguments). The message decides, with whitespace collapsed because Elm wraps it;
+//!   a message matching neither wording is unmapped.
 //! - A title the table does not know is never guessed: [`phase_of`] returns `None`, and the
 //!   record becomes `excluded` with reason `unmapped-title`.
 
@@ -47,10 +48,17 @@ pub fn phase_of(title: &str, message: &str) -> Option<Phase> {
     match table().get(title).map(Vec::as_slice) {
         Some([one]) => Some(*one),
         Some(_) if title == "TOO MANY ARGS" => {
-            if message.contains("needs") && message.contains("but I see") {
-                Some(Phase::Names)
+            // Elm wraps messages at 80 columns (`Reporting/Doc.hs:274`), so match on the
+            // text with whitespace collapsed.
+            let text = message.split_whitespace().collect::<Vec<_>>().join(" ");
+            if text.contains("needs") && text.contains("but I see") {
+                Some(Phase::Names) // Canonicalize: a type given too many arguments
+            } else if (text.contains("expects") && text.contains("but it got"))
+                || text.contains("is not a function, but it was given")
+            {
+                Some(Phase::Types) // Type: a value applied to too many arguments
             } else {
-                Some(Phase::Types)
+                None
             }
         }
         Some(_) => None,
@@ -110,6 +118,12 @@ mod tests {
         let types = "The `f` function expects 1 argument, but it got 2 instead.";
         assert_eq!(phase_of("TOO MANY ARGS", names), Some(Phase::Names));
         assert_eq!(phase_of("TOO MANY ARGS", types), Some(Phase::Types));
+        // Wrapped at 80 columns by Elm's pretty printer.
+        let wrapped = "The `ThisIsAQuiteLongTypeAliasNameForTestingXYZWV` type needs 1 argument, but I\nsee 2 instead:";
+        assert_eq!(phase_of("TOO MANY ARGS", wrapped), Some(Phase::Names));
+        let not_fn = "This value is not a function, but it\nwas given 1 argument.";
+        assert_eq!(phase_of("TOO MANY ARGS", not_fn), Some(Phase::Types));
+        assert_eq!(phase_of("TOO MANY ARGS", "some other wording"), None);
     }
 
     #[test]

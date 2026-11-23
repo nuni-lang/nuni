@@ -17,14 +17,16 @@ fn fixtures() -> PathBuf {
 
 /// An oracle rooted in this test binary's scratch area, or `None` (with a visible skip).
 fn oracle(name: &str) -> Option<Oracle> {
-    if !platform_supported() || !unshare_available() {
+    // Skipping is allowed only off Linux x86-64; there, a missing `unshare` is a failure.
+    if !platform_supported() {
         assert!(
             !nuni_parity::oracle_required_env(),
-            "NUNI_REQUIRE_ORACLE=1 but the oracle cannot run here"
+            "NUNI_REQUIRE_ORACLE=1 but the oracle needs Linux x86-64"
         );
-        eprintln!("SKIPPED: the elm 0.19.1 oracle cannot run on this machine");
+        eprintln!("SKIPPED: the elm 0.19.1 oracle needs Linux x86-64");
         return None;
     }
+    assert!(unshare_available(), "`unshare -rn` must work on Linux x86-64 for the offline oracle");
     Some(Oracle::new(PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name)))
 }
 
@@ -177,8 +179,10 @@ fn verdict_method_b_on_blocked_and_cycle_fixtures() {
     assert_eq!(v[2].1, OracleVerdict::Accept, "{v:?}");
 
     let dir = fixtures().join("verdict-method/cycle");
-    let out =
-        o.run(&dir, Variant::Pristine, &["src/X.elm".into(), "src/Y.elm".into()]).expect("run");
-    let v = module_verdicts(&out, &["X".into(), "Y".into()]);
-    assert!(v.iter().all(|(_, v)| *v == OracleVerdict::ProjectError), "{v:?}");
+    let paths: Vec<String> = ["src/X.elm", "src/Y.elm", "src/Z.elm"].map(String::from).to_vec();
+    let out = o.run(&dir, Variant::Pristine, &paths).expect("run");
+    let v = module_verdicts(&out, &["X".into(), "Y".into(), "Z".into()]);
+    assert_eq!(v[0].1, OracleVerdict::ProjectError, "{v:?}");
+    assert_eq!(v[1].1, OracleVerdict::ProjectError, "{v:?}");
+    assert_eq!(v[2].1, OracleVerdict::Excluded("build-failed".into()), "{v:?}");
 }

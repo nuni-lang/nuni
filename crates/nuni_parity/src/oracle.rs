@@ -147,6 +147,10 @@ pub fn platform_supported() -> bool {
 pub struct Oracle {
     /// The cache root (`$NUNI_CACHE` by default).
     pub root: PathBuf,
+    /// The verified binary, once checked (the check reads and hashes 28 MB).
+    binary: std::sync::OnceLock<PathBuf>,
+    /// Whether `unshare -rn` works, once checked.
+    unshare: std::sync::OnceLock<bool>,
     /// Test hook: fail after staging a cache entry but before publishing it, to check that an
     /// interrupted write leaves no entry. Always `false` outside tests.
     pub fail_before_publish: bool,
@@ -160,11 +164,33 @@ impl Oracle {
 
     /// The oracle rooted at `root`.
     pub fn new(root: PathBuf) -> Self {
-        Oracle { root, fail_before_publish: false }
+        Oracle {
+            root,
+            binary: std::sync::OnceLock::new(),
+            unshare: std::sync::OnceLock::new(),
+            fail_before_publish: false,
+        }
     }
 
-    /// The verified elm 0.19.1 binary, downloading it on first use.
+    /// The verified elm 0.19.1 binary, downloading it on first use. Verified once per oracle.
     pub fn ensure_binary(&self) -> Result<PathBuf, OracleError> {
+        if let Some(p) = self.binary.get() {
+            return Ok(p.clone());
+        }
+        let p = self.fetch_binary()?;
+        Ok(self.binary.get_or_init(|| p).clone())
+    }
+
+    /// Whether `unshare -rn` works, checked once per oracle.
+    fn unshare_checked(&self) -> bool {
+        *self.unshare.get_or_init(unshare_available)
+    }
+
+    fn fetch_binary(&self) -> Result<PathBuf, OracleError> {
+        // One download at a time in this process: a concurrent writer could otherwise hold a
+        // write descriptor that a forked child inherits while another thread execs (ETXTBSY).
+        static DOWNLOAD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = DOWNLOAD.lock().unwrap_or_else(|e| e.into_inner());
         if !platform_supported() {
             return Err(OracleError::Unavailable(
                 "the elm 0.19.1 oracle binary needs Linux x86-64".into(),
@@ -415,16 +441,16 @@ impl Oracle {
         modules: &[String],
     ) -> Result<Outcome, OracleError> {
         let elm = self.ensure_binary()?;
-        if !unshare_available() {
-            return Err(OracleError::Unavailable(
-                "`unshare -rn` is not available (user namespaces disabled?)".into(),
+        if !self.unshare_checked() {
+            return Err(OracleError::Setup(
+                "`unshare -rn` does not work here (user namespaces disabled?); the oracle must run offline".into(),
             ));
         }
         let elm_home = self.ensure_elm_home()?;
         let input = read_project(dir, variant)?;
         let key = cache_key(&input, variant, modules);
         let root = &self.root;
-        let entry = root.join("oracle").join(&ELM_0_19_1_SHA256[..12]).join(&key[..24]);
+        let entry = root.join("oracle").join(&ELM_0_19_1_SHA256[..12]).join(&key[..12]);
         if entry.join("outcome.json").exists() {
             let mut o = load_entry(&entry)?;
             o.cached = true;
@@ -434,7 +460,7 @@ impl Oracle {
         // Fresh copy of exactly the hashed bytes, with no elm-stuff.
         let work_root = root.join("work");
         std::fs::create_dir_all(&work_root).map_err(setup("creating work dir"))?;
-        let work = stage_path(&work_root.join(&key[..24]));
+        let work = stage_path(&work_root.join(&key[..12]));
         for (path, bytes) in &input.files {
             let p = work.join(path);
             std::fs::create_dir_all(p.parent().expect("parent"))
@@ -567,6 +593,18 @@ pub enum OracleVerdict {
     Excluded(String),
 }
 
+/// The module names in an `IMPORT CYCLE` report: the yellow styled chunks of its message.
+pub fn cycle_members(report: &serde_json::Value) -> Vec<String> {
+    report
+        .get("message")
+        .and_then(|m| m.as_array())
+        .into_iter()
+        .flatten()
+        .filter(|chunk| chunk.get("color").and_then(|c| c.as_str()) == Some("yellow"))
+        .filter_map(|chunk| chunk.get("string").and_then(|s| s.as_str()).map(str::to_owned))
+        .collect()
+}
+
 /// The `.elmi` file name Elm writes for a module (`Foo.Bar` → `Foo-Bar.elmi`).
 pub fn elmi_name(module: &str) -> String {
     format!("{}.elmi", module.replace('.', "-"))
@@ -575,10 +613,24 @@ pub fn elmi_name(module: &str) -> String {
 /// Per-module verdicts from one invocation that listed every module (verdict method (b),
 /// milestone 1 checkpoint 4): a module with an entry in the error report is rejected in the
 /// phase of its first problem; otherwise a produced `.elmi` means accepted; otherwise the
-/// module was blocked by a failed import. A cycle report makes every module `ProjectError`.
+/// module was blocked by a failed import. A cycle report makes the modules Elm names in the
+/// cycle `ProjectError` and every other module `Excluded("build-failed")`.
 pub fn module_verdicts(outcome: &Outcome, modules: &[String]) -> Vec<(String, OracleVerdict)> {
     if outcome.report.get("type").and_then(|t| t.as_str()) == Some("error") {
-        return modules.iter().map(|m| (m.clone(), OracleVerdict::ProjectError)).collect();
+        // Elm fails the whole build and names one cycle. Its members are the highlighted
+        // (yellow) module names in the message box; every other module is not comparable.
+        let members = cycle_members(&outcome.report);
+        return modules
+            .iter()
+            .map(|m| {
+                let v = if members.contains(m) {
+                    OracleVerdict::ProjectError
+                } else {
+                    OracleVerdict::Excluded("build-failed".into())
+                };
+                (m.clone(), v)
+            })
+            .collect();
     }
     let errors =
         outcome.report.get("errors").and_then(|e| e.as_array()).cloned().unwrap_or_default();
@@ -663,15 +715,57 @@ mod tests {
         );
     }
 
-    #[test]
-    fn cacheable_outcomes_are_exactly_three() {
-        let o = |exit: i32, report: serde_json::Value| Outcome {
-            exit,
+    fn outcome(report: serde_json::Value, elmi: &[&str]) -> Outcome {
+        Outcome {
+            exit: 1,
             report,
-            elmi: BTreeMap::new(),
+            elmi: elmi.iter().map(|n| ((*n).to_owned(), Vec::new())).collect(),
             elmo: BTreeMap::new(),
             cached: false,
-        };
+        }
+    }
+
+    #[test]
+    fn unmapped_titles_become_excluded_records() {
+        let report = serde_json::json!({"type": "compile-errors", "errors": [
+            {"path": "src/A.elm", "name": "A", "problems": [
+                {"title": "A TITLE ELM NEVER WROTE", "region": {"start": {"line": 1, "column": 1}, "end": {"line": 1, "column": 2}}, "message": ["?"]}
+            ]},
+            {"path": "src/B.elm", "name": "B", "problems": [
+                {"title": "NAMING ERROR", "region": {"start": {"line": 3, "column": 5}, "end": {"line": 3, "column": 6}}, "message": ["x"]}
+            ]}
+        ]});
+        let v = module_verdicts(
+            &outcome(report, &["C.elmi"]),
+            &["A".into(), "B".into(), "C".into(), "D".into()],
+        );
+        assert!(
+            matches!(&v[0].1, OracleVerdict::Excluded(r) if r.starts_with("unmapped-title")),
+            "{v:?}"
+        );
+        assert_eq!(v[1].1, OracleVerdict::Reject(nuni_base::Phase::Names, ((3, 5), (3, 6))));
+        assert_eq!(v[2].1, OracleVerdict::Accept);
+        assert_eq!(v[3].1, OracleVerdict::Blocked);
+    }
+
+    #[test]
+    fn a_cycle_names_its_members_and_excludes_the_rest() {
+        let report = serde_json::json!({"type": "error", "title": "IMPORT CYCLE", "path": null, "message": [
+            "Your module imports form a cycle:\n    ",
+            {"bold": false, "color": "yellow", "string": "Y", "underline": false},
+            "\n    ",
+            {"bold": false, "color": "yellow", "string": "X", "underline": false},
+            "\n\nLearn more"
+        ]});
+        let v = module_verdicts(&outcome(report, &[]), &["X".into(), "Y".into(), "Z".into()]);
+        assert_eq!(v[0].1, OracleVerdict::ProjectError);
+        assert_eq!(v[1].1, OracleVerdict::ProjectError);
+        assert_eq!(v[2].1, OracleVerdict::Excluded("build-failed".into()));
+    }
+
+    #[test]
+    fn cacheable_outcomes_are_exactly_three() {
+        let o = |exit: i32, report: serde_json::Value| Outcome { exit, ..outcome(report, &[]) };
         assert!(is_cacheable(&o(0, serde_json::Value::Null)));
         assert!(is_cacheable(&o(1, serde_json::json!({"type": "compile-errors", "errors": []}))));
         assert!(is_cacheable(&o(1, serde_json::json!({"type": "error", "title": "IMPORT CYCLE"}))));
