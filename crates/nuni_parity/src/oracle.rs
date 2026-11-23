@@ -646,6 +646,27 @@ impl Oracle {
     }
 }
 
+impl Oracle {
+    /// Runs elm 0.19.1 on `modules` of `work` in place with `elm_home`, keeping `elm-stuff`
+    /// (so a second run is a rebuild), and returns its wall time. Not cached: for the phase
+    /// profile.
+    pub fn timed_in_place(
+        &self,
+        work: &Path,
+        elm_home: &Path,
+        modules: &[String],
+        timeout: Duration,
+    ) -> Result<(Duration, Outcome), OracleError> {
+        let elm = self.ensure_binary()?;
+        if !self.unshare_checked() {
+            return Err(OracleError::Setup("`unshare -rn` does not work here".into()));
+        }
+        let started = Instant::now();
+        let out = invoke(&elm, elm_home, work, modules, timeout)?;
+        Ok((started.elapsed(), out))
+    }
+}
+
 fn invoke(
     elm: &Path,
     elm_home: &Path,

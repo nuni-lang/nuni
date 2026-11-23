@@ -1,0 +1,79 @@
+//! `negative check` on a scratch repository: its output and exit codes, pinned.
+//!
+//! The suite here is two conformance tests and no elm-format files or mutants (those need the
+//! fetched corpus; `negative check` on the real suite runs them, and the mutation operators
+//! have unit tests). Needs the oracle (see `oracle_runner.rs`).
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn repo(name: &str) -> Option<(PathBuf, PathBuf)> {
+    let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let cache = tmp.join("cache");
+    nuni_parity::testing::oracle_or_skip(cache.clone())?;
+    let repo = tmp.join("repo");
+    let tests = repo.join("tests/conformance/grammar");
+    std::fs::create_dir_all(&tests).unwrap();
+    std::fs::create_dir_all(repo.join("parity")).unwrap();
+    std::fs::write(
+        tests.join("ok.elm"),
+        "-- nuni-test: grammar.module.header\n-- expect: accept\nmodule Main exposing (..)\n\n\nx =\n    1\n",
+    )
+    .unwrap();
+    std::fs::write(
+        tests.join("bad.elm"),
+        "-- nuni-test: grammar.module.header\n-- expect: reject syntax\nmodule Main exposing (..)\n\n\nx =\n    (\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("parity/negative.toml"),
+        "# no elm-format files, no mutants\nmutants = [\n]\n",
+    )
+    .unwrap();
+    Some((repo, cache))
+}
+
+fn negative_check(repo: &Path, cache: &Path, args: &[&str], inject: Option<&str>) -> (i32, String) {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_nuni_parity"));
+    cmd.args(["negative", "check"]).args(args).current_dir(repo).env("NUNI_CACHE", cache);
+    match inject {
+        Some(m) => cmd.env("NUNI_PARITY_INJECT_INTERNAL", m),
+        None => cmd.env_remove("NUNI_PARITY_INJECT_INTERNAL"),
+    };
+    let out = cmd.output().expect("run nuni_parity");
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    (out.status.code().expect("an exit code"), text)
+}
+
+const TAIL: &str = "  elm-format: 0 cases, 0 modules match, 0 mismatches, 0 not compared\n\
+                    \x20 conformance: 2 cases, 2 modules match, 0 mismatches, 0 not compared\n\
+                    \x20 mutants: 0 cases, 0 modules match, 0 mismatches, 0 not compared\n\
+                    \x20 sanity: the oracle rejects 0 of 0 mutants at Syntax (0.0%; at least 15% needed)\n";
+
+#[test]
+fn a_matching_suite_exits_0() {
+    let Some((repo, cache)) = repo("negative-match") else { return };
+    let (code, out) = negative_check(&repo, &cache, &[], None);
+    assert_eq!(
+        (code, out.as_str()),
+        (
+            0,
+            format!("negative check through syntax: 0 mismatches, 0 not compared\n{TAIL}").as_str()
+        )
+    );
+}
+
+#[test]
+fn an_internal_error_fails_the_run_and_bad_arguments_exit_2() {
+    let Some((repo, cache)) = repo("negative-internal") else { return };
+    let (code, out) = negative_check(&repo, &cache, &[], Some("Main"));
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(out.matches("nuni internal error (after syntax)").count(), 2, "{out}");
+    assert!(out.starts_with("MISMATCH grammar/"), "{out}");
+    assert_eq!(negative_check(&repo, &cache, &["--jobs", "x"], None).0, 2);
+    std::fs::remove_file(repo.join("parity/negative.toml")).unwrap();
+    let (code, out) = negative_check(&repo, &cache, &[], None);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("parity/negative.toml"), "{out}");
+}

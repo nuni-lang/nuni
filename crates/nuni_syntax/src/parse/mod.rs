@@ -288,8 +288,10 @@ impl<'t> Parser<'t> {
         }
         let closed =
             n > 0 && self.peek_at(1 + n) == Some(TokenKind::RParen) && self.adjacent(1 + n);
-        // A reserved run has no name (see `lex`).
-        (closed && self.sym_at(1) != NO_SYM).then_some(n)
+        // A reserved run has no name (see `lex`); `..` has none either, but it is an operator
+        // to Elm's `Symbol.operator`, which reserves only `.`, `|`, `->`, `=` and `:`.
+        let dot_dot = n == 2 && self.peek_at(1) == Some(TokenKind::Dot);
+        (closed && (dot_dot || self.sym_at(1) != NO_SYM)).then_some(n)
     }
 
     fn span_of_current(&self) -> Span {

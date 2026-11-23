@@ -9,8 +9,10 @@
 //!
 //! Every step records into `parity/corpus.toml` and skips what is already done.
 
+pub mod bench;
 pub mod fetch;
 pub mod manifest;
+pub mod negative;
 pub mod registry;
 pub mod solver;
 pub mod stage;
@@ -582,6 +584,47 @@ impl Corpus {
         }
     }
 
+    /// The oracle's pristine build of `modules` of `dir` (a member's sources, or a copy of them)
+    /// in a private home named `name`, holding exactly `e`'s solution. A cached build is read
+    /// without staging a home.
+    #[allow(clippy::too_many_arguments)]
+    fn run_staged(
+        &self,
+        meta: &Meta,
+        registry_dat: &Path,
+        snapshot: &str,
+        name: &str,
+        e: &Entry,
+        dir: &Path,
+        modules: &[String],
+    ) -> Result<crate::oracle::Outcome, OracleError> {
+        let key_extra = key_extra(snapshot, e);
+        if let Some(o) = self.oracle.cached(dir, Variant::Pristine, modules, &key_extra)? {
+            return Ok(o);
+        }
+        let staged = self.staged(meta, &e.deps).map_err(OracleError::Setup)?;
+        let home = Home::create(
+            &self.cache.join("homes"),
+            &self.cache,
+            &self.cache.join("artifacts"),
+            registry_dat,
+            name,
+            staged,
+        )
+        .map_err(OracleError::Setup)?;
+        let secs = (120 + 2 * modules.len() as u64).min(1200);
+        let spec = RunSpec {
+            elm_home: Some(&home.dir),
+            key_extra: &key_extra,
+            timeout: Duration::from_secs(secs),
+        };
+        let o = self.oracle.run_with(dir, Variant::Pristine, modules, &spec)?;
+        if !o.cached {
+            home.write_back(&self.cache.join("artifacts")).map_err(OracleError::Setup)?;
+        }
+        Ok(o)
+    }
+
     /// Builds one member with the oracle in a private home. `Ok(None)`: included.
     fn build_one(
         &self,
@@ -602,28 +645,9 @@ impl Corpus {
         if modules.is_empty() {
             return Ok(Ok(Some("unbuildable: no modules".into())));
         }
-        let staged = self.staged(meta, &e.deps)?;
         let name = k.replace(['/', '@'], "_");
-        let home = Home::create(
-            &self.cache.join("homes"),
-            &self.cache,
-            &self.cache.join("artifacts"),
-            registry_dat,
-            &name,
-            staged,
-        )?;
-        let key_extra = key_extra(snapshot, e);
-        let secs = (120 + 2 * modules.len() as u64).min(1200);
-        let spec = RunSpec {
-            elm_home: Some(&home.dir),
-            key_extra: &key_extra,
-            timeout: Duration::from_secs(secs),
-        };
-        match self.oracle.run_with(&dir, Variant::Pristine, &modules, &spec) {
+        match self.run_staged(meta, registry_dat, snapshot, &name, e, &dir, &modules) {
             Ok(o) => {
-                if !o.cached {
-                    home.write_back(&self.cache.join("artifacts"))?;
-                }
                 let title = o.report.get("title").and_then(|t| t.as_str());
                 Ok(Ok(match (o.report.get("type").and_then(|t| t.as_str()), title) {
                     // Elm's offline `NoOfflineSolution` (no solution among the staged versions).

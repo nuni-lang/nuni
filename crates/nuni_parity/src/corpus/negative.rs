@@ -1,0 +1,554 @@
+//! The syntax negative suite (milestone 2 plan, "Negative suite"): `nuni_parity negative check`.
+//!
+//! Three sources of cases, each judged by the oracle and compared with nuni through Syntax:
+//!
+//! - **elm-format's `tests/test-files`** at a pinned commit, each file a one-module application
+//!   at its module's path (GLSL excluded). Many are old (0.16–0.18) syntax, so many are
+//!   rejected.
+//! - **The conformance tests** (hand-written, one per rule), through Syntax.
+//! - **Corpus mutants**, fixed by `(seed, count)` per operator in `parity/negative.toml`: one
+//!   module of a corpus package changed by deleting, duplicating or swapping a token, inserting
+//!   one from the same file, re-indenting a line by 1–4 columns, splitting or joining lines, or
+//!   inserting a comment between tokens. Each is one package build in a private home holding
+//!   the member's solution, cached by content. **Sanity rule:** at least 15% of the mutants are
+//!   rejected at Syntax by the oracle, or the suite is too tame to judge (exit 2).
+
+use std::path::{Path, PathBuf};
+
+use nuni_base::Phase;
+use nuni_base::rng::SplitMix64;
+
+use super::{Corpus, has_glsl_block, module_paths};
+use crate::oracle::{OracleVerdict, Variant, module_verdicts};
+use crate::run::{Hooks, Report, compare_project};
+
+/// A mutation operator.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Operator {
+    /// Delete a token.
+    Delete,
+    /// Duplicate a token.
+    Duplicate,
+    /// Swap a token with the next one.
+    Swap,
+    /// Insert a token copied from elsewhere in the file.
+    Insert,
+    /// Move a line 1–4 columns left or right.
+    Reindent,
+    /// Split a line before a token, or join a line to the previous one.
+    SplitJoin,
+    /// Insert a comment between two tokens.
+    Comment,
+}
+
+impl Operator {
+    /// Every operator, in manifest order.
+    pub const ALL: [Operator; 7] = [
+        Operator::Delete,
+        Operator::Duplicate,
+        Operator::Swap,
+        Operator::Insert,
+        Operator::Reindent,
+        Operator::SplitJoin,
+        Operator::Comment,
+    ];
+
+    /// The manifest name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Operator::Delete => "delete",
+            Operator::Duplicate => "duplicate",
+            Operator::Swap => "swap",
+            Operator::Insert => "insert",
+            Operator::Reindent => "reindent",
+            Operator::SplitJoin => "split-join",
+            Operator::Comment => "comment",
+        }
+    }
+}
+
+/// One operator's share of the mutants.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MutantSpec {
+    /// The operator.
+    pub op: Operator,
+    /// The seed of its random sequence.
+    pub seed: u64,
+    /// How many mutants it makes.
+    pub count: usize,
+}
+
+/// `parity/negative.toml`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Spec {
+    /// `(repo, commit)` of elm-format, whose `tests/test-files` join the suite.
+    pub elm_format: Option<(String, String)>,
+    /// The mutants.
+    pub mutants: Vec<MutantSpec>,
+}
+
+/// The value of `name = …` in `line`: a quoted string or a bare word.
+fn field<'a>(line: &'a str, name: &str) -> Option<&'a str> {
+    let at = line.find(&format!("{name} = "))? + name.len() + 3;
+    let rest = &line[at..];
+    match rest.strip_prefix('"') {
+        Some(q) => q.split('"').next(),
+        None => rest.split([',', ' ', '}']).next(),
+    }
+}
+
+/// Parses the manifest: `elm_format = { repo = "…", commit = "…" }` and, inside
+/// `mutants = [ … ]`, one `{ operator = "…", seed = N, count = N }` per line.
+pub fn parse_spec(text: &str) -> Result<Spec, String> {
+    let mut spec = Spec::default();
+    for (n, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.starts_with("elm_format") {
+            let (Some(repo), Some(commit)) = (field(line, "repo"), field(line, "commit")) else {
+                return Err(format!("line {}: elm_format needs repo and commit", n + 1));
+            };
+            spec.elm_format = Some((repo.to_owned(), commit.to_owned()));
+        } else if let Some(op) = field(line, "operator") {
+            let op = Operator::ALL
+                .into_iter()
+                .find(|o| o.name() == op)
+                .ok_or_else(|| format!("line {}: unknown operator {op:?}", n + 1))?;
+            let num = |k: &str| -> Result<u64, String> {
+                field(line, k)
+                    .and_then(|v| v.parse().ok())
+                    .ok_or_else(|| format!("line {}: {k} must be a number", n + 1))
+            };
+            spec.mutants.push(MutantSpec { op, seed: num("seed")?, count: num("count")? as usize });
+        }
+    }
+    Ok(spec)
+}
+
+/// Applies `op` once to `src` at a place `rng` picks, or `None` when the file offers none (or
+/// the result equals the input).
+pub fn mutate(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u8>> {
+    let text = nuni_syntax::SourceText::new(src.to_vec()).ok()?;
+    let toks = nuni_syntax::lex(&text, nuni_base::FileId(0)).tokens;
+    let sig: &[u32] = &toks.sig;
+    if sig.len() < 2 {
+        return None;
+    }
+    let range = |t: u32| {
+        let (s, e) = toks.range(t);
+        (s as usize, e as usize)
+    };
+    let splice = |at: usize, cut: usize, put: &[u8]| -> Vec<u8> {
+        let mut out = Vec::with_capacity(src.len() + put.len());
+        out.extend_from_slice(&src[..at]);
+        out.extend_from_slice(put);
+        out.extend_from_slice(&src[cut..]);
+        out
+    };
+    let k = rng.below(sig.len() - 1);
+    let (s, e) = range(sig[k]);
+    let out = match op {
+        Operator::Delete => splice(s, e, b""),
+        Operator::Duplicate => {
+            let mut put = src[s..e].to_vec();
+            put.push(b' ');
+            splice(s, s, &put)
+        }
+        Operator::Swap => {
+            let (s2, e2) = range(sig[k + 1]);
+            let mut put = src[s2..e2].to_vec();
+            put.extend_from_slice(&src[e..s2]);
+            put.extend_from_slice(&src[s..e]);
+            splice(s, e2, &put)
+        }
+        Operator::Insert => {
+            let (os, oe) = range(sig[rng.below(sig.len())]);
+            let mut put = src[os..oe].to_vec();
+            put.push(b' ');
+            splice(s, s, &put)
+        }
+        Operator::Reindent => {
+            let line_start = src[..s].iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+            let indent = src[line_start..].iter().take_while(|&&b| b == b' ').count();
+            let by = 1 + rng.below(4);
+            if rng.below(2) == 0 {
+                splice(line_start, line_start, &b" ".repeat(by))
+            } else if indent >= by {
+                splice(line_start, line_start + by, b"")
+            } else {
+                return None;
+            }
+        }
+        Operator::SplitJoin => {
+            if rng.below(2) == 0 {
+                // Split before the token, indented 0–8 columns.
+                let mut put = b"\n".to_vec();
+                put.extend(std::iter::repeat_n(b' ', rng.below(9)));
+                splice(s, s, &put)
+            } else {
+                // Join the token's line to the previous one.
+                let nl = src[..s].iter().rposition(|&b| b == b'\n')?;
+                let indent_end = nl + 1 + src[nl + 1..].iter().take_while(|&&b| b == b' ').count();
+                splice(nl, indent_end, b" ")
+            }
+        }
+        Operator::Comment => {
+            let put: &[u8] = if rng.below(2) == 0 { b"{- c -} " } else { b"-- c\n" };
+            splice(s, s, put)
+        }
+    };
+    (out != src).then_some(out)
+}
+
+/// One case's comparison.
+struct Case {
+    id: String,
+    report: Result<Report, String>,
+    /// For a mutant: whether the oracle rejected its mutated module at Syntax.
+    syntax_rejected: Option<bool>,
+}
+
+const ELM_JSON: &str = r#"{
+    "type": "application",
+    "source-directories": ["src"],
+    "elm-version": "0.19.1",
+    "dependencies": {"direct": {"elm/core": "1.0.5", "elm/json": "1.1.3"}, "indirect": {}},
+    "test-dependencies": {"direct": {}, "indirect": {}}
+}
+"#;
+
+/// The module name a file's header gives (`module A.B exposing …`), if it gives one.
+fn header_name(src: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(src);
+    let mut words = text.split_whitespace().skip_while(|w| w.starts_with("--"));
+    let mut w = words.next()?;
+    if w == "port" || w == "effect" {
+        w = words.next()?;
+    }
+    let name = (w == "module").then(|| words.next())??;
+    let ok = name.split('.').all(|p| {
+        p.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+            && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    });
+    ok.then(|| name.to_owned())
+}
+
+impl Corpus {
+    /// The modules that the dependencies of [`ELM_JSON`] expose (from the oracle's home).
+    fn app_dependency_modules(&self) -> Result<std::collections::BTreeSet<String>, String> {
+        let home = self.oracle.ensure_elm_home().map_err(|e| e.to_string())?;
+        let mut out = std::collections::BTreeSet::new();
+        for pkg in ["elm/core/1.0.5", "elm/json/1.1.3"] {
+            let path = home.join("0.19.1/packages").join(pkg).join("elm.json");
+            let text =
+                std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+            // `exposed-modules` is a list, or an object of labelled lists.
+            let exposed = &json["exposed-modules"];
+            let lists: Vec<&serde_json::Value> = match exposed.as_object() {
+                Some(o) => o.values().collect(),
+                None => vec![exposed],
+            };
+            for l in lists {
+                out.extend(
+                    l.as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|m| m.as_str().map(str::to_owned)),
+                );
+            }
+        }
+        Ok(out)
+    }
+
+    /// elm-format's test files as one-module applications under the cache, fetched once.
+    fn elm_format_cases(&self, repo: &str, commit: &str) -> Result<Vec<PathBuf>, String> {
+        let root = self.cache.join("negative/elm-format").join(commit);
+        if !root.exists() {
+            let zip =
+                super::fetch::get(&format!("https://codeload.github.com/{repo}/zip/{commit}"))?;
+            let stage = root.with_extension("stage");
+            let _ = std::fs::remove_dir_all(&stage);
+            let mut archive =
+                zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(|e| e.to_string())?;
+            let mut n = 0;
+            for i in 0..archive.len() {
+                let mut f = archive.by_index(i).map_err(|e| e.to_string())?;
+                let name = f.name().map_err(|e| e.to_string())?.into_owned();
+                let Some((_, rel)) = name.split_once("/tests/test-files/") else { continue };
+                if !rel.ends_with(".elm") || f.is_dir() {
+                    continue;
+                }
+                let mut src = Vec::new();
+                std::io::Read::read_to_end(&mut f, &mut src).map_err(|e| e.to_string())?;
+                let module = header_name(&src).unwrap_or_else(|| "Main".to_owned());
+                let dir = stage.join(format!("{n:03}-{}", rel.replace(['/', '.'], "_")));
+                let path = dir.join("src").join(module.replace('.', "/") + ".elm");
+                std::fs::create_dir_all(path.parent().expect("a parent"))
+                    .map_err(|e| e.to_string())?;
+                std::fs::write(dir.join("elm.json"), ELM_JSON).map_err(|e| e.to_string())?;
+                std::fs::write(&path, &src).map_err(|e| e.to_string())?;
+                n += 1;
+            }
+            std::fs::rename(&stage, &root).map_err(|e| format!("{}: {e}", root.display()))?;
+        }
+        let mut dirs: Vec<PathBuf> = std::fs::read_dir(&root)
+            .map_err(|e| format!("{}: {e}", root.display()))?
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        dirs.sort();
+        Ok(dirs)
+    }
+
+    /// `negative check`: the whole suite through Syntax, building what is not cached (at most
+    /// `jobs` oracle builds at once). Returns the output and the exit code: 1 on any mismatch
+    /// or nuni internal error, else 2 if anything was not comparable or the sanity rule fails,
+    /// else 0.
+    pub fn negative_check(
+        &self,
+        spec: &Spec,
+        jobs: usize,
+        hooks: &Hooks,
+    ) -> Result<(String, u8), String> {
+        let through = Phase::Syntax;
+        let mut cases: Vec<(&str, Case)> = Vec::new();
+        let skipped = || Err(crate::oracle::OracleError::Setup("types not needed".into()));
+
+        // elm-format's files.
+        let (mut glsl, mut shadowing) = (0, 0);
+        if let Some((repo, commit)) = &spec.elm_format {
+            let deps = self.app_dependency_modules()?;
+            for dir in self.elm_format_cases(repo, commit)? {
+                let id = dir.file_name().expect("a name").to_string_lossy().into_owned();
+                let modules = module_paths(&dir)?;
+                let src = std::fs::read(dir.join(&modules[0])).map_err(|e| e.to_string())?;
+                if has_glsl_block(&src) {
+                    glsl += 1;
+                    continue;
+                }
+                // Elm 0.19.1 builds a module named like one of a dependency's (elm/core's
+                // `Basics`) from the dependency, without parsing the file; nuni loads no
+                // dependencies until milestone 3, so such a case is not comparable yet.
+                let name = modules[0]
+                    .trim_start_matches("src/")
+                    .trim_end_matches(".elm")
+                    .replace('/', ".");
+                if deps.contains(&name) {
+                    shadowing += 1;
+                    continue;
+                }
+                let report =
+                    nuni_elm_project::load(&dir).map_err(|e| e.to_string()).and_then(|p| {
+                        let o = self.oracle.run(&dir, Variant::Pristine, &modules);
+                        compare_project(&p, &id, o, skipped(), through, hooks)
+                            .map_err(|e| e.to_string())
+                    });
+                cases.push(("elm-format", Case { id, report, syntax_rejected: None }));
+            }
+        }
+
+        // The conformance tests.
+        let conformance = self.repo.join("tests/conformance");
+        for t in crate::conformance::run_all(&self.oracle, &conformance, through, hooks)? {
+            cases.push((
+                "conformance",
+                Case { id: t.name, report: Ok(t.report), syntax_rejected: None },
+            ));
+        }
+
+        // The mutants.
+        let m = self.load()?;
+        let members: Vec<_> = self
+            .members()?
+            .into_iter()
+            .filter(|x| x.key.contains('@') && x.outcome.is_some() && x.modules.len() <= 30)
+            .filter_map(|mut x| {
+                x.modules.sort();
+                let clean: Vec<String> = x.syntax_clean().into_iter().cloned().collect();
+                (!clean.is_empty()).then_some((x, clean))
+            })
+            .collect();
+        if members.is_empty() && !spec.mutants.is_empty() {
+            return Err("no built corpus package to mutate (run `corpus build`)".into());
+        }
+        let mut planned = Vec::new();
+        for ms in &spec.mutants {
+            let mut rng = SplitMix64::new(ms.seed);
+            for i in 0..ms.count {
+                let mutant = (0..1000).find_map(|_| {
+                    let (member, clean) = &members[rng.below(members.len())];
+                    let path = &clean[rng.below(clean.len())];
+                    let src = std::fs::read(member.dir.join(path)).ok()?;
+                    mutate(&src, ms.op, &mut rng).map(|b| (member, path.clone(), b))
+                });
+                let (member, path, bytes) = mutant.ok_or("no mutable module found")?;
+                let id = format!("{}-{}-{i}", ms.op.name(), ms.seed);
+                let dir = self.cache.join("negative/mutants").join(&id);
+                for p in member.modules.iter().map(String::as_str).chain(["elm.json"]) {
+                    let to = dir.join(p);
+                    let want = if p == path {
+                        bytes.clone()
+                    } else {
+                        std::fs::read(member.dir.join(p)).map_err(|e| e.to_string())?
+                    };
+                    if std::fs::read(&to).ok().as_ref() != Some(&want) {
+                        super::fetch::write_atomic(&to, &want)?;
+                    }
+                }
+                planned.push((id, member, path, dir));
+            }
+        }
+        let mut outcomes = std::collections::BTreeMap::new();
+        if !planned.is_empty() {
+            let meta = self.meta();
+            let registry_dat = self.registry_dat(&m)?;
+            let mut built = 0usize;
+            super::parallel(
+                &planned,
+                jobs,
+                |(id, member, _, dir)| {
+                    let e = &m.packages[&member.key];
+                    self.run_staged(
+                        &meta,
+                        &registry_dat,
+                        &m.snapshot_sha256,
+                        id,
+                        e,
+                        dir,
+                        &member.modules,
+                    )
+                },
+                |(id, ..), r| {
+                    built += 1;
+                    if built % 100 == 0 {
+                        eprintln!("judged {built} of {} mutants", planned.len());
+                    }
+                    outcomes.insert(id.clone(), r);
+                },
+            );
+        }
+        for (id, _, path, dir) in &planned {
+            let outcome = outcomes.remove(id).expect("every mutant was judged");
+            let name =
+                nuni_elm_project::module_name(Path::new(path.strip_prefix("src/").unwrap_or(path)))
+                    .unwrap_or_default();
+            let syntax_rejected = outcome.as_ref().ok().map(|o| {
+                module_verdicts(o, std::slice::from_ref(&name))
+                    .iter()
+                    .any(|(_, v)| matches!(v, OracleVerdict::Reject(Phase::Syntax, _)))
+            });
+            let report = nuni_elm_project::load(dir).map_err(|e| e.to_string()).and_then(|p| {
+                compare_project(&p, id, outcome, skipped(), through, hooks)
+                    .map_err(|e| e.to_string())
+            });
+            cases.push(("mutants", Case { id: id.clone(), report, syntax_rejected }));
+        }
+
+        // The report.
+        let (mut out, mut lines) = (String::new(), Vec::new());
+        let (mut mismatches, mut not_compared) = (0usize, 0usize);
+        for source in ["elm-format", "conformance", "mutants"] {
+            let (mut n, mut matched, mut bad, mut nc) = (0usize, 0usize, 0usize, 0usize);
+            for (_, c) in cases.iter().filter(|(s, _)| *s == source) {
+                n += 1;
+                match &c.report {
+                    Ok(r) => {
+                        matched += r.matched;
+                        bad += r.mismatches.len();
+                        nc += r.not_comparable.len();
+                        out.extend(r.mismatches.iter().map(|l| format!("MISMATCH {} {l}\n", c.id)));
+                        out.extend(
+                            r.not_comparable.iter().map(|l| format!("NOT COMPARED {} {l}\n", c.id)),
+                        );
+                    }
+                    Err(e) => {
+                        nc += 1;
+                        out.push_str(&format!("NOT COMPARED {}: {e}\n", c.id));
+                    }
+                }
+            }
+            mismatches += bad;
+            not_compared += nc;
+            lines.push(format!(
+                "  {source}: {n} cases, {matched} modules match, {bad} mismatches, {nc} not compared\n"
+            ));
+        }
+        let judged: Vec<bool> = cases.iter().filter_map(|(_, c)| c.syntax_rejected).collect();
+        let rejected = judged.iter().filter(|&&r| r).count();
+        let share = 100.0 * rejected as f64 / judged.len().max(1) as f64;
+        let sane = judged.is_empty() || share >= 15.0;
+        out.push_str(&format!(
+            "negative check through syntax: {mismatches} mismatches, {not_compared} not compared\n"
+        ));
+        out.extend(lines);
+        if glsl > 0 {
+            out.push_str(&format!("  excluded glsl: {glsl}\n"));
+        }
+        if shadowing > 0 {
+            out.push_str(&format!(
+                "  excluded, named like a dependency's module (milestone 3): {shadowing}\n"
+            ));
+        }
+        out.push_str(&format!(
+            "  sanity: the oracle rejects {rejected} of {} mutants at Syntax ({share:.1}%; at least 15% needed)\n",
+            judged.len()
+        ));
+        let code = if mismatches > 0 {
+            1
+        } else if not_compared > 0 || !sane {
+            2
+        } else {
+            0
+        };
+        Ok((out, code))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_manifest_parses() {
+        let spec = parse_spec(
+            "# x\nelm_format = { repo = \"avh4/elm-format\", commit = \"abc\" }\nmutants = [\n  { operator = \"delete\", seed = 1, count = 3 },\n  { operator = \"split-join\", seed = 6, count = 2 },\n]\n",
+        )
+        .unwrap();
+        assert_eq!(spec.elm_format, Some(("avh4/elm-format".into(), "abc".into())));
+        assert_eq!(
+            spec.mutants,
+            [
+                MutantSpec { op: Operator::Delete, seed: 1, count: 3 },
+                MutantSpec { op: Operator::SplitJoin, seed: 6, count: 2 },
+            ]
+        );
+        assert!(parse_spec("{ operator = \"bogus\", seed = 1, count = 1 }").is_err());
+    }
+
+    #[test]
+    fn each_operator_changes_the_file_as_named() {
+        let src = b"module M exposing (..)\n\n\nx =\n    f a b\n";
+        let count = |b: &[u8], c: u8| b.iter().filter(|&&x| x == c).count();
+        for op in Operator::ALL {
+            let mut rng = SplitMix64::new(7);
+            let out = (0..50).find_map(|_| mutate(src, op, &mut rng)).expect("a mutant");
+            assert_ne!(out, src, "{op:?}");
+            match op {
+                Operator::Delete => assert!(out.len() < src.len()),
+                Operator::Duplicate | Operator::Insert => assert!(out.len() > src.len()),
+                Operator::Swap => assert_eq!(out.len(), src.len()),
+                Operator::Reindent => assert_eq!(count(&out, b'\n'), count(src, b'\n')),
+                Operator::SplitJoin => assert_ne!(count(&out, b'\n'), count(src, b'\n')),
+                Operator::Comment => assert!(out.windows(2).any(|w| w == b"--" || w == b"{-")),
+            }
+        }
+    }
+
+    #[test]
+    fn header_names_are_read_like_elm_paths() {
+        assert_eq!(header_name(b"module A.B exposing (..)"), Some("A.B".into()));
+        assert_eq!(header_name(b"port module P exposing (..)"), Some("P".into()));
+        assert_eq!(header_name(b"x = 1"), None);
+        assert_eq!(header_name(b"module a exposing (..)"), None);
+    }
+}

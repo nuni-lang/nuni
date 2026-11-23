@@ -193,6 +193,15 @@ impl<'a> Lower<'a> {
             }
             return;
         }
+        // Exposed operators come with infix declarations, beyond milestone 1 (M2-D6).
+        let ops: Vec<NodeId> = exp
+            .syntax()
+            .children_rev()
+            .filter(|&c| t.node(c).kind == SyntaxKind::ExposedOperator)
+            .collect();
+        for op in ops.into_iter().rev() {
+            self.unsupported(op, SyntaxKind::ExposedOperator);
+        }
         let mut seen: HashSet<Symbol> = HashSet::default();
         let mut items = Vec::new();
         exp.names_into(&mut items);

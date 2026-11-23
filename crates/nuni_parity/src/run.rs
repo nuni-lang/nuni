@@ -236,7 +236,8 @@ pub fn compare_project(
                 ));
             }
         }
-        for (def, want) in &header.types {
+        // Types are known only when the comparison goes through Types.
+        for (def, want) in header.types.iter().filter(|_| through >= Phase::Types) {
             match o.types.get(def) {
                 Some(got) if same(got, want).unwrap_or(false) => {}
                 got => report.mismatches.push(format!(

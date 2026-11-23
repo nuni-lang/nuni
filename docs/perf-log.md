@@ -176,3 +176,24 @@ for k in (1, 2, 4, 8):
   (unchanged); S5 8x: nest 48.72 (+6%), chain 109.35 (+7%), line 165.70, case 40.83 ms. The pass
   is one walk of the node array plus a `u32` per node; the chain (800k nodes in one file) shows
   it most. Taken at a higher load than the table above; recheck at the milestone's guard.
+
+### M2 checkpoint 8: `bench parse`, D4, and the oracle phase profile (2026-11-23, load 0.9–1.3)
+`nuni_parity bench parse` (every included module in memory, then lex and parse on one thread,
+file-local interning and the depth pass included; median of 5 runs; under the memory cap and
+`nice`): 13,988 modules, 5,282,521 lines, 176.5 MB: lex 0.992 s + parse 0.197 s = 1.189 s, so
+**4.44M lines/s, 148.4 MB/s** (target ≥ 1M lines/s). Lexing is **83.4%** of lex+parse.
+- **D4 rule** (architecture: keep SIMD only for comments and strings if lexing is under 15% of
+  lex+parse): lexing is 83%, so the rule does not apply; the SIMD lexer stays as it is.
+- **Deferred to the guard pass:** lexing costs 5× parsing (178 MB/s), which is unusual for a
+  lexer; profile where `lex` spends its time (interning, `NameSyms`, column bookkeeping) before
+  M3 builds on it.
+
+Oracle phase profile (`nuni_parity bench oracle-phases`, Elm in a kept work directory, its own
+parallelism; logged, not gated):
+| Member | modules | full build | rebuild | every module a parse error |
+|---|---|---|---|---|
+| NoRedInk/noredink-ui@35.9.3 | 99 | 0.36 s | 0.10 s | 0.64 s (99 reports) |
+| dillonkearns/elm-pages@12.4.0 | 111 | 0.48 s | 0.10 s | 0.74 s (111 reports) |
+
+Elm's parse-error build is slower than its full build: rendering one report per module costs
+more than type checking. The rebuild (nothing changed) is 0.10 s in both.

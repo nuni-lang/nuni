@@ -2,6 +2,8 @@
 # Generated from the all-caps string literals in compiler/src/Reporting/Error/{Syntax,Import,Canonicalize,Type,Pattern,Main}.hs
 # at tag 0.19.1. Syntax titles built at runtime ("UNEXPECTED " ++ …, "STRAY ", "PROBLEM IN ", "UNFINISHED ") are prefix rules in
 # crates/nuni_parity/src/phase.rs. A title in two classes lists both; phase.rs decides it from the message.
+# One title ends in `?` ("MISSING COLON?", Syntax.hs), which the generator's all-caps pattern
+# missed; it was added by hand when the negative suite met it (milestone 2, checkpoint 8).
 # format: TITLE<TAB>phase[,phase]
 ALIAS PROBLEM	names
 AMBIGUOUS IMPORT	imports
@@ -40,6 +42,7 @@ LEADING ZEROS	syntax
 LET PROBLEM	syntax
 MISSING ARGUMENT	syntax
 MISSING ARROW	syntax
+MISSING COLON?	syntax
 MISSING EXPRESSION	syntax
 MISSING PATTERNS	patterns
 MISSING SINGLE QUOTE	syntax

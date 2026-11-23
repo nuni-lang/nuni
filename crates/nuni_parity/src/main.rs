@@ -62,6 +62,9 @@ const USAGE: &str = "usage:
   nuni_parity spec-coverage
   nuni_parity corpus snapshot|solve|fetch|build|report [--jobs N] [--retry]
   nuni_parity corpus check [--through <phase>]
+  nuni_parity negative check [--jobs N]
+  nuni_parity bench parse
+  nuni_parity bench oracle-phases <member>...
   nuni_parity unicode-oracle
   nuni_parity unicode-tables <unicode-version> [--write]
 
@@ -88,7 +91,9 @@ downloads and verifies every needed version into $NUNI_CACHE/corpus; build runs 
 each member offline, in a private ELM_HOME holding exactly its solved versions (2 at a time;
 --retry re-judges members that earlier builds excluded);
 report prints the yield; check compares nuni with every member's cached build, through
---through (default syntax; at most names). Results are recorded in parity/corpus.toml; re-runs skip what is done.
+--through (default syntax; at most names). negative check judges the syntax negative suite in
+parity/negative.toml (elm-format's test files, the conformance tests, corpus mutants) and
+compares nuni with it through syntax. Results are recorded in parity/corpus.toml; re-runs skip what is done.
 
 Exit codes: 0 everything matched; 1 a mismatch (or, for spec-coverage, a problem); 2 nothing
 mismatched but something could not be compared (excluded, limit, internal, oracle failure,
@@ -155,7 +160,12 @@ fn conformance(dir: &str) -> Result<u8, String> {
     existing(dir)?;
     let oracle = Oracle::from_env().map_err(|e| e.to_string())?;
     let outcomes = nuni_base::on_big_stack(|| {
-        nuni_parity::conformance::run_all(&oracle, Path::new(dir), Phase::Types)
+        nuni_parity::conformance::run_all(
+            &oracle,
+            Path::new(dir),
+            Phase::Types,
+            &Default::default(),
+        )
     })?;
     let mut code = 0;
     for o in &outcomes {
@@ -223,6 +233,57 @@ fn corpus(step: &str, rest: &[&str]) -> Result<u8, String> {
         _ => return Err(USAGE.to_owned()),
     };
     println!("{}", out.trim_end());
+    Ok(0)
+}
+
+/// `negative check [--jobs N]`: the syntax negative suite (`parity/negative.toml`), from the
+/// repository root.
+fn negative_check(rest: &[&str]) -> Result<u8, String> {
+    let jobs = match rest {
+        [] => 2,
+        ["--jobs", n] => n.parse::<usize>().map_err(|_| format!("bad --jobs {n:?}"))?,
+        _ => return Err(USAGE.to_owned()),
+    };
+    let text = std::fs::read_to_string("parity/negative.toml")
+        .map_err(|e| format!("parity/negative.toml: {e} (run from the repository root)"))?;
+    let spec = nuni_parity::corpus::negative::parse_spec(&text)?;
+    let oracle = Oracle::from_env().map_err(|e| e.to_string())?;
+    let c = nuni_parity::corpus::Corpus {
+        repo: std::path::PathBuf::from("."),
+        cache: oracle.root.join("corpus"),
+        oracle,
+    };
+    let hooks = nuni_parity::run::Hooks {
+        inject_internal: std::env::var("NUNI_PARITY_INJECT_INTERNAL").ok(),
+        ..Default::default()
+    };
+    let (out, code) = c.negative_check(&spec, jobs, &hooks)?;
+    print!("{out}");
+    Ok(code)
+}
+
+/// `bench parse`: lex and parse every corpus module in memory on one thread.
+fn bench_parse() -> Result<u8, String> {
+    let oracle = Oracle::from_env().map_err(|e| e.to_string())?;
+    let c = nuni_parity::corpus::Corpus {
+        repo: std::path::PathBuf::from("."),
+        cache: oracle.root.join("corpus"),
+        oracle,
+    };
+    print!("{}", c.bench_parse(5)?);
+    Ok(0)
+}
+
+/// `bench oracle-phases <member>…`: the oracle phase profile of corpus members.
+fn oracle_phases(keys: &[&str]) -> Result<u8, String> {
+    let oracle = Oracle::from_env().map_err(|e| e.to_string())?;
+    let c = nuni_parity::corpus::Corpus {
+        repo: std::path::PathBuf::from("."),
+        cache: oracle.root.join("corpus"),
+        oracle,
+    };
+    let keys: Vec<String> = keys.iter().map(|k| (*k).to_owned()).collect();
+    print!("{}", c.phase_profile(&keys)?);
     Ok(0)
 }
 
@@ -316,6 +377,9 @@ fn main() -> ExitCode {
         ["conformance", dir] => conformance(dir),
         ["spec-coverage"] => spec_coverage("docs/spec", "tests/conformance"),
         ["corpus", step, rest @ ..] => corpus(step, rest),
+        ["negative", "check", rest @ ..] => negative_check(rest),
+        ["bench", "parse"] => bench_parse(),
+        ["bench", "oracle-phases", keys @ ..] if !keys.is_empty() => oracle_phases(keys),
         ["unicode-oracle"] => unicode_oracle(),
         ["unicode-tables", version] => unicode_tables(version, false),
         ["unicode-tables", version, "--write"] => unicode_tables(version, true),

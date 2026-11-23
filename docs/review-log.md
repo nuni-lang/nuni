@@ -47,3 +47,6 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 ## M2 CP7: recovery and robustness
 - N4: I9 drops every diagnostic at the first token after the mutated declaration, in both trees; the item-tree comparison covers swallowed or split items. Count how often the exclusion fires and print it with the kept/erroneous line.
 - N1 (round 2): `limit_depth` walks every node on every parse (+6–7% on S5 nest/chain 8x). If `bench parse` needs it back, skip the pass when the parser's deepest counter value proves the tree cannot pass 512 (needs the per-level wrapper constant, about 5, and a test).
+
+## M2 CP8: negative suite and speed
+- For M3: Elm 0.19.1 compiles a root module named like a dependency's module from the dependency and never parses the file (`elm make src/List.elm` with garbage inside: exit 0). The driver must mirror it once it loads dependencies (`Build.hs` `crawlModule` looks the name up in the foreign modules first); then drop the negative suite's exclusion and add a conformance test.

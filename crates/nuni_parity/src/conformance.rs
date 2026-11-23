@@ -206,6 +206,7 @@ pub fn run_all(
     oracle: &crate::oracle::Oracle,
     dir: &Path,
     cap: Phase,
+    hooks: &crate::run::Hooks,
 ) -> Result<Vec<TestOutcome>, String> {
     let mut out = Vec::new();
     for case in test_cases(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
@@ -229,9 +230,8 @@ pub fn run_all(
                 project
             }
         };
-        let report =
-            crate::run::run_project(oracle, &project, through, &crate::run::Hooks::default())
-                .map_err(|e| format!("{rel}: {e}"))?;
+        let report = crate::run::run_project(oracle, &project, through, hooks)
+            .map_err(|e| format!("{rel}: {e}"))?;
         out.push(TestOutcome { name: rel, report });
     }
     Ok(out)

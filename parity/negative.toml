@@ -1,0 +1,13 @@
+# The syntax negative suite (milestone 2 plan, "Negative suite"): `nuni_parity negative check`.
+# elm-format's tests/test-files at a pinned commit, the conformance tests, and corpus mutants:
+# per operator, a seed and a count (2,000 in all). Changing a line changes the suite.
+elm_format = { repo = "avh4/elm-format", commit = "e7e5da37716acbfb4954a88128b5cc72b2c911d9" }
+mutants = [
+  { operator = "delete", seed = 1, count = 286 },
+  { operator = "duplicate", seed = 2, count = 286 },
+  { operator = "swap", seed = 3, count = 286 },
+  { operator = "insert", seed = 4, count = 286 },
+  { operator = "reindent", seed = 5, count = 286 },
+  { operator = "split-join", seed = 6, count = 285 },
+  { operator = "comment", seed = 7, count = 285 },
+]

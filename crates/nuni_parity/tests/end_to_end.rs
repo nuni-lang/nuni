@@ -80,7 +80,12 @@ fn a_module_missing_from_one_side_is_a_mismatch() {
 fn conformance_tests_pass_against_nuni_and_the_oracle() {
     let Some(o) = oracle() else { return };
     let outcomes = nuni_base::on_big_stack(|| {
-        nuni_parity::conformance::run_all(&o, &repo().join("tests/conformance"), Phase::Types)
+        nuni_parity::conformance::run_all(
+            &o,
+            &repo().join("tests/conformance"),
+            Phase::Types,
+            &Default::default(),
+        )
     })
     .expect("conformance");
     assert!(outcomes.len() >= 3);
