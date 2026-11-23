@@ -234,7 +234,7 @@ fn oracle_record(
         OracleVerdict::Accept => {
             let mut r = Record::new(id, name, Verdict::Accept);
             let bytes = typed.and_then(|t| t.elmi.get(&elmi_name(name)));
-            match bytes.map(|b| crate::on_big_stack(|| elmbin::read_elmi(b))) {
+            match bytes.map(|b| nuni_base::on_big_stack(|| elmbin::read_elmi(b))) {
                 Some(Ok(iface)) => {
                     for (n, ann) in &iface.values {
                         r.types.insert(

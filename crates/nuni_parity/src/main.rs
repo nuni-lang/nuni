@@ -83,7 +83,7 @@ fn write_records(oracle: &Oracle, r: &nuni_parity::run::Report) -> Result<(), St
 
 fn run(dir: &str, through: Phase) -> Result<u8, String> {
     let oracle = Oracle::from_env().map_err(|e| e.to_string())?;
-    let report = nuni_parity::on_big_stack(|| {
+    let report = nuni_base::on_big_stack(|| {
         nuni_parity::run::run_project(&oracle, Path::new(dir), through, &Default::default())
     })
     .map_err(|e| e.to_string())?;
@@ -94,7 +94,7 @@ fn run(dir: &str, through: Phase) -> Result<u8, String> {
 
 fn conformance(dir: &str) -> Result<u8, String> {
     let oracle = Oracle::from_env().map_err(|e| e.to_string())?;
-    let outcomes = nuni_parity::on_big_stack(|| {
+    let outcomes = nuni_base::on_big_stack(|| {
         nuni_parity::conformance::run_all(&oracle, Path::new(dir), Phase::Types)
     })?;
     let mut code = 0;
@@ -118,7 +118,7 @@ fn spec_coverage(spec: &str, tests: &str) -> Result<u8, String> {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        ["decode", path] => nuni_parity::on_big_stack(|| decode(path)).map(|()| 0),
+        ["decode", path] => nuni_base::on_big_stack(|| decode(path)).map(|()| 0),
         ["run", "--project", dir] => run(dir, Phase::Types),
         ["run", "--project", dir, "--through", p] => match Phase::parse(p) {
             Some(phase) => run(dir, phase),

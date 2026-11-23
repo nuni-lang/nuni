@@ -27,7 +27,7 @@
 //!
 //! Every read is bounds-checked, and no preallocation exceeds the bytes that remain. Type
 //! terms deeper than [`MAX_TYPE_DEPTH`] are an error. Decoding recurses, so callers run it on
-//! a 64 MiB-stack thread ([`crate::on_big_stack`]); there, malformed input gives a
+//! a 64 MiB-stack thread ([`nuni_base::on_big_stack`]); there, malformed input gives a
 //! [`DecodeError`] and nothing panics or overflows.
 
 use std::collections::HashMap;
@@ -327,7 +327,7 @@ impl<'a> Reader<'a> {
     /// Decodes a `Can.Type`. The recursion passes through this function at every level, so
     /// its frame is kept small: each constructor is decoded by a separate non-inlined helper,
     /// and the depth limit (I5: type-term depth at most [`MAX_TYPE_DEPTH`]) fits in the
-    /// 64 MiB stack every decoding thread runs on (see [`crate::on_big_stack`]).
+    /// 64 MiB stack every decoding thread runs on (see [`nuni_base::on_big_stack`]).
     fn tipe(&mut self, depth: u32) -> Result<Type> {
         if depth >= MAX_TYPE_DEPTH {
             return self.too_deep();
@@ -696,7 +696,7 @@ mod tests {
 
     #[test]
     fn deepest_allowed_type_decodes_normalizes_and_prints() {
-        crate::on_big_stack(|| {
+        nuni_base::on_big_stack(|| {
             let deepest = deep_elmi(MAX_TYPE_DEPTH as usize - 1);
             let iface = read_elmi(&deepest).expect("depth 10,000 is allowed");
             let t = crate::normtype::normalize(&to_raw(&iface.values[0].1.tipe, Aliases::Expand));
@@ -720,7 +720,7 @@ mod tests {
         let bytes = std::fs::read(dir.join("artifacts.dat")).expect("artifacts.dat");
         let spans = public_interface_spans(&bytes).unwrap();
         assert!(spans.len() >= 17);
-        crate::on_big_stack(|| {
+        nuni_base::on_big_stack(|| {
             for (module, range) in &spans {
                 let elmi = &bytes[range.clone()];
                 read_elmi(elmi).unwrap_or_else(|e| panic!("{module}: {e}"));

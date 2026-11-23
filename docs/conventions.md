@@ -4,14 +4,9 @@ Rules for code in this repository that the plans don't spell out. The architectu
 (`docs/architecture.md`) wins over this file.
 
 ## Crates and dependencies
-- Crate graph: as in the architecture plan's Components table. Never add an edge it forbids.
-  In particular, `nuni_recheck` depends only on `nuni_base` and `nuni_ir`, and nothing
-  depends on `nuni_parity` or the `nuni` binary.
-- Frontend crates (`nuni_base` … `nuni_driver`), `nuni_elm_project` and `nuni` use `std`
-  only. Dev-dependencies are allowed everywhere. `nuni_parity` may use crates; add them with
-  `cargo add`.
-- Toolchain: the pinned nightly in `rust-toolchain.toml`. Feature gates are allowed where they
-  earn their place (`portable_simd`); name the reason next to the `#![feature]`.
+- Crate graph as in the architecture's Components table (enforced by `tests/crate_graph.rs`).
+- Only `nuni_parity` uses external crates (add with `cargo add`); dev-dependencies are allowed.
+- Toolchain: the pinned nightly; a `#![feature]` names its reason next to it.
 
 ## Safety and panics
 - `unsafe_code` is denied workspace-wide. Only `nuni_base` and `nuni_syntax::lex` may opt out,
@@ -20,7 +15,10 @@ Rules for code in this repository that the plans don't spell out. The architectu
   and the driver catches them per module (`Internal` verdict). Every profile keeps
   `panic = "unwind"`.
 - Deep recursion is bounded: CST nesting ≤ 512 and type-term depth ≤ 10,000, giving `Limit`
-  diagnostics. Work that parses or analyzes runs on a thread spawned with a 64 MiB stack.
+  diagnostics. Work that parses, analyzes, decodes or prints types runs inside
+  `nuni_base::on_big_stack` (64 MiB); never spawn such threads by hand.
+- Walks over types built by unification carry visit marks: those types are DAGs, and a tree
+  walk is exponential (`nuni_sema::infer`, `new_walk`/`visited`). Printers cap expansion.
 
 ## Errors and diagnostics
 - User-facing problems are `nuni_base::Diagnostic` values with a stable `DiagCode` from
@@ -32,7 +30,7 @@ Rules for code in this repository that the plans don't spell out. The architectu
 - Store data in flat arrays addressed by `u32` newtype IDs (`newtype_index!`), not in pointer
   trees. Variable-length children go in a shared `extra` array as `(start, len)`.
 - Spans are byte offsets. Convert to lines and columns only at the output edge, through
-  `LineIndex`.
+  `LineIndex`; the Elm column rule lives only in `nuni_base::line_index::advance_elm_col`.
 - Never let the numeric order of `Symbol`s reach output (I12): sort user-visible lists by
   string.
 
@@ -48,10 +46,14 @@ Rules for code in this repository that the plans don't spell out. The architectu
 - Every test must be able to fail: break the code it covers once and watch it go red.
   Expected values come from an independent source (a table, the oracle, a hand calculation),
   never from the code under test.
-- Oracle tests need the Linux x86-64 elm binary. Elsewhere they skip visibly;
-  `NUNI_REQUIRE_ORACLE=1` turns a skip into a failure.
+- Oracle tests get their oracle from `nuni_parity::testing::oracle_or_skip` (skips only off
+  Linux x86-64; `NUNI_REQUIRE_ORACLE=1` turns a skip into a failure).
+- Seeded randomness in tests and generators uses `nuni_base::rng::SplitMix64`.
+- Persistent harness writes stage beside the destination and `rename` (`oracle::publish`).
 
 ## Naming and style
 - `rustfmt` with the repository's `rustfmt.toml`; `cargo clippy --workspace --all-targets -- -D warnings` is clean.
 - Types `UpperCamelCase`, IDs end in `Id`, constructors are `new`/`from_*`, fallible
   conversions are `try_*` or return `Option`.
+- Scripted edits (sed/Python) must assert that each target text matched exactly once:
+  `rustfmt` rewraps lines, and a silent miss has already shipped stale code twice.

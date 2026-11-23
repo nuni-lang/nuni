@@ -25,7 +25,7 @@ fn m1_fixtures() -> Vec<PathBuf> {
 #[test]
 fn every_m1_fixture_matches_the_oracle() {
     let Some(o) = oracle() else { return };
-    nuni_parity::on_big_stack(|| {
+    nuni_base::on_big_stack(|| {
         for dir in m1_fixtures() {
             let r = run_project(&o, &dir, Phase::Types, &Hooks::default()).expect("run");
             assert_eq!(
@@ -45,7 +45,7 @@ fn every_m1_fixture_matches_the_oracle() {
 fn x_equals_one_is_number0_on_both_sides() {
     let Some(o) = oracle() else { return };
     let dir = repo().join("tests/parity-fixtures/m1-literals");
-    let r = nuni_parity::on_big_stack(|| run_project(&o, &dir, Phase::Types, &Hooks::default()))
+    let r = nuni_base::on_big_stack(|| run_project(&o, &dir, Phase::Types, &Hooks::default()))
         .expect("run");
     for side in [&r.oracle, &r.nuni] {
         assert_eq!(side[0].types.get("x").map(String::as_str), Some("number0"), "{side:?}");
@@ -57,7 +57,7 @@ fn a_corrupted_nuni_record_is_a_mismatch() {
     let Some(o) = oracle() else { return };
     let dir = repo().join("tests/parity-fixtures/m1-identity");
     let hooks = Hooks { corrupt_nuni_types: true, ..Hooks::default() };
-    let r = nuni_parity::on_big_stack(|| run_project(&o, &dir, Phase::Types, &hooks)).expect("run");
+    let r = nuni_base::on_big_stack(|| run_project(&o, &dir, Phase::Types, &hooks)).expect("run");
     assert_eq!(r.exit_code(), 1);
     assert!(r.mismatches.iter().any(|m| m.starts_with("Main.")), "{:?}", r.mismatches);
 }
@@ -67,7 +67,7 @@ fn a_module_missing_from_one_side_is_a_mismatch() {
     let Some(o) = oracle() else { return };
     let dir = repo().join("tests/parity-fixtures/m1-literals");
     let hooks = Hooks { drop_nuni_module: Some("Main".into()), ..Hooks::default() };
-    let r = nuni_parity::on_big_stack(|| run_project(&o, &dir, Phase::Types, &hooks)).expect("run");
+    let r = nuni_base::on_big_stack(|| run_project(&o, &dir, Phase::Types, &hooks)).expect("run");
     assert_eq!(r.exit_code(), 1);
     assert!(
         r.mismatches.iter().any(|m| m.starts_with("Main: no record from nuni")),
@@ -79,7 +79,7 @@ fn a_module_missing_from_one_side_is_a_mismatch() {
 #[test]
 fn conformance_tests_pass_against_nuni_and_the_oracle() {
     let Some(o) = oracle() else { return };
-    let outcomes = nuni_parity::on_big_stack(|| {
+    let outcomes = nuni_base::on_big_stack(|| {
         nuni_parity::conformance::run_all(&o, &repo().join("tests/conformance"), Phase::Types)
     })
     .expect("conformance");
@@ -110,7 +110,7 @@ fn every_spec_rule_is_tested_and_every_cited_rule_exists() {
 fn ordinary_leading_comments_are_not_headers() {
     let Some(o) = oracle() else { return };
     let dir = repo().join("tests/parity-fixtures/plain-leading-comment");
-    let r = nuni_parity::on_big_stack(|| run_project(&o, &dir, Phase::Types, &Hooks::default()))
+    let r = nuni_base::on_big_stack(|| run_project(&o, &dir, Phase::Types, &Hooks::default()))
         .expect("run");
     assert_eq!(r.exit_code(), 0, "{:?}", r.mismatches);
 }

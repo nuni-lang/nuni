@@ -75,7 +75,7 @@ pub struct Record {
     /// The verdict.
     pub verdict: Verdict,
     /// The rejecting phase for `reject`, else `null`.
-    #[serde(with = "phase_name")]
+    #[serde(default, with = "phase_name")]
     pub phase: Option<Phase>,
     /// Why the record is excluded, failed or limited, else `null`.
     pub reason: Option<String>,
@@ -175,5 +175,9 @@ mod tests {
         }
         let bad = r#"{"project":"p","module":"M","verdict":"reject","phase":"Syntax","reason":null,"first_error":null}"#;
         assert!(read_jsonl(bad.as_bytes()).is_err(), "a wrongly cased phase must not be accepted");
+        // A missing `phase` reads as `None`, like the other optional fields.
+        let no_phase =
+            r#"{"project":"p","module":"M","verdict":"accept","reason":null,"first_error":null}"#;
+        assert_eq!(read_jsonl(no_phase.as_bytes()).unwrap()[0].phase, None);
     }
 }

@@ -13,9 +13,6 @@ pub mod phase;
 pub mod record;
 pub mod run;
 
-/// Runs work that recurses (decoding, normalizing, printing types) on a 64 MiB stack.
-pub use nuni_base::on_big_stack;
-
 /// Whether oracle-backed tests must run rather than skip (`NUNI_REQUIRE_ORACLE=1`).
 pub fn oracle_required_env() -> bool {
     std::env::var_os("NUNI_REQUIRE_ORACLE").is_some_and(|v| v == "1")

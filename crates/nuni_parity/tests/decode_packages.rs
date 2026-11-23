@@ -62,17 +62,17 @@ fn check(author: &str, project: &str, version: &str) {
 
 #[test]
 fn elm_core_matches_docs() {
-    nuni_parity::on_big_stack(|| check("elm", "core", "1.0.5"));
+    nuni_base::on_big_stack(|| check("elm", "core", "1.0.5"));
 }
 
 #[test]
 fn elm_json_matches_docs() {
-    nuni_parity::on_big_stack(|| check("elm", "json", "1.1.3"));
+    nuni_base::on_big_stack(|| check("elm", "json", "1.1.3"));
 }
 
 #[test]
 fn truncation_and_corruption_never_panic() {
-    nuni_parity::on_big_stack(truncation_and_corruption)
+    nuni_base::on_big_stack(truncation_and_corruption)
 }
 
 fn truncation_and_corruption() {

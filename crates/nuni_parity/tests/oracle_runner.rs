@@ -50,7 +50,7 @@ fn accepted_module_yields_decodable_elmi() {
     let out = o.run(&dir, Variant::RewriteExposing, &["src/Main.elm".into()]).expect("oracle run");
     assert_eq!(out.exit, 0, "report: {}", out.report);
     let bytes = out.elmi.get("Main.elmi").expect("Main.elmi produced");
-    let iface = nuni_parity::on_big_stack(|| elmbin::read_elmi(bytes)).expect("decodes");
+    let iface = nuni_base::on_big_stack(|| elmbin::read_elmi(bytes)).expect("decodes");
     let types: Vec<(String, String)> = iface
         .values
         .iter()
@@ -74,7 +74,7 @@ fn produced_elmi_truncations_are_errors() {
         .run(&fixtures().join("m1-literals"), Variant::Pristine, &["src/Main.elm".into()])
         .expect("run");
     let bytes = out.elmi.get("Main.elmi").expect("Main.elmi").clone();
-    nuni_parity::on_big_stack(|| {
+    nuni_base::on_big_stack(|| {
         for cut in 0..bytes.len() {
             assert!(elmbin::read_elmi(&bytes[..cut]).is_err(), "truncation at {cut} decoded");
         }
