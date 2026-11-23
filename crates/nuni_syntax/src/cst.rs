@@ -171,11 +171,6 @@ impl SyntaxKind {
     pub fn is_pattern(self) -> bool {
         (SyntaxKind::PVar..=SyntaxKind::PRecord).contains(&self)
     }
-
-    /// Whether this is an expression node.
-    pub fn is_expr(self) -> bool {
-        (SyntaxKind::ELiteral..=SyntaxKind::EGlsl).contains(&self)
-    }
 }
 
 /// One CST node: 16 bytes.

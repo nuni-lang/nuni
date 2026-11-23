@@ -70,12 +70,9 @@ impl Meta {
 
     /// A version's `elm.json`.
     pub fn elm_json(&self, pkg: &PkgName, v: Version) -> Result<serde_json::Value, String> {
-        let (a, p) = (&pkg.author, &pkg.project);
-        let bytes = self.cached(
-            &format!("{a}/{p}/{v}/elm.json"),
-            &format!("{SITE}/packages/{a}/{p}/{v}/elm.json"),
-        )?;
-        serde_json::from_slice(&bytes).map_err(|e| format!("{a}/{p}@{v} elm.json: {e}"))
+        let bytes = self.elm_json_bytes(pkg, v)?;
+        serde_json::from_slice(&bytes)
+            .map_err(|e| format!("{}/{}@{v} elm.json: {e}", pkg.author, pkg.project))
     }
 
     /// A version's zipball URL and SHA-1 (`endpoint.json`).

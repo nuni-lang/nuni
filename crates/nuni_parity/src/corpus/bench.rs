@@ -73,8 +73,7 @@ impl Corpus {
         for k in keys {
             let e = m.packages.get(k).ok_or_else(|| format!("{k}: not in the manifest"))?;
             let dir = self.member_dir(k, e);
-            let mut modules = module_paths(&dir)?;
-            modules.sort();
+            let modules = module_paths(&dir)?;
             let name = format!("profile-{}", k.replace(['/', '@'], "_"));
             let home = Home::create(
                 &self.cache.join("homes"),

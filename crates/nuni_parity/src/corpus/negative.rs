@@ -372,8 +372,7 @@ impl Corpus {
             .members()?
             .into_iter()
             .filter(|x| x.key.contains('@') && x.outcome.is_some() && x.modules.len() <= 30)
-            .filter_map(|mut x| {
-                x.modules.sort();
+            .filter_map(|x| {
                 let clean: Vec<String> = x.syntax_clean().into_iter().cloned().collect();
                 (!clean.is_empty()).then_some((x, clean))
             })

@@ -43,11 +43,6 @@ impl Constraint {
         })
     }
 
-    /// Exactly `v`.
-    pub fn exactly(v: Version) -> Constraint {
-        Constraint { lower: v, lower_inclusive: true, upper_inclusive: true, upper: v }
-    }
-
     /// Whether `v` satisfies the constraint.
     pub fn satisfies(&self, v: Version) -> bool {
         let lo = if self.lower_inclusive { self.lower <= v } else { self.lower < v };
