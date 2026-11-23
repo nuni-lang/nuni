@@ -55,7 +55,7 @@ fn types_shared_by_unification_are_walked_once() {
     std::thread::spawn(move || {
         let r = check(
             &project(src),
-            &nuni_driver::Options { retain: nuni_driver::Retain::TypedIr, ..Options::default() },
+            &Options { retain: nuni_driver::Retain::TypedIr, ..Options::default() },
         );
         let _ = tx.send(r);
     });

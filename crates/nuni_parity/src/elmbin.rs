@@ -288,7 +288,7 @@ impl<'a> Reader<'a> {
     fn list<T>(&mut self, what: &str, mut f: impl FnMut(&mut Self) -> Result<T>) -> Result<Vec<T>> {
         let n = self.count(what)?;
         // Never reserve more memory than the input could describe.
-        let mut out = Vec::with_capacity(n.min(self.remaining() / std::mem::size_of::<T>().max(1)));
+        let mut out = Vec::with_capacity(n.min(self.remaining() / size_of::<T>().max(1)));
         for _ in 0..n {
             out.push(f(self)?);
         }

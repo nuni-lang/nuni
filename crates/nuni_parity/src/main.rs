@@ -35,7 +35,7 @@ fn decode(path: &str) -> Result<(), String> {
     } else {
         let iface = elmbin::read_elmi(&bytes).map_err(|e| e.to_string())?;
         // Elm names `.elmi` files by hyphenated module name (`Foo-Bar.elmi` is `Foo.Bar`).
-        let stem = std::path::Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("?");
+        let stem = Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("?");
         print_values(&stem.replace('-', "."), &iface);
     }
     Ok(())

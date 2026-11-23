@@ -1,4 +1,5 @@
-//! Conformance-test headers (architecture: Data formats, "Conformance tests").
+//! Conformance tests (architecture: Data formats, "Conformance tests"): their headers, the
+//! runner that checks each test against nuni and the oracle, and spec coverage.
 //!
 //! A test file (or a test directory's `Main.elm`) starts with header comment lines:
 //!
@@ -11,6 +12,8 @@
 //! ```
 //!
 //! Header lines are leading `--` comments; the header ends at the first other line.
+
+use std::path::{Path, PathBuf};
 
 use nuni_base::Phase;
 
@@ -79,36 +82,6 @@ pub fn parse_header(text: &str) -> Result<Header, String> {
     Ok(h)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_every_header_key() {
-        let h = parse_header("-- nuni-test: lex.comment.nested, lex.x\n-- expect: reject types\n-- expect-type: f : t0 -> t0\n-- ledger: some-id\nmodule Main exposing (..)\n").unwrap();
-        assert_eq!(h.rules, ["lex.comment.nested", "lex.x"]);
-        assert_eq!(h.expect, Some(Expect::Reject(Phase::Types)));
-        assert_eq!(h.types, [("f".to_owned(), "t0 -> t0".to_owned())]);
-        assert_eq!(h.ledger.as_deref(), Some("some-id"));
-    }
-
-    #[test]
-    fn rejects_unknown_keys_and_phases() {
-        assert!(parse_header("-- expcet: accept\n").is_err());
-        assert!(parse_header("-- expect: reject typos\n").is_err());
-        assert!(parse_header("-- expect: maybe\n").is_err());
-    }
-
-    #[test]
-    fn the_header_ends_at_the_first_other_line() {
-        let h = parse_header(
-            "-- expect: accept\nmodule Main exposing (..)\n-- expect: reject syntax\n",
-        )
-        .unwrap();
-        assert_eq!(h.expect, Some(Expect::Accept));
-    }
-}
-
 /// One conformance test's outcome.
 #[derive(Debug)]
 pub struct TestOutcome {
@@ -119,7 +92,7 @@ pub struct TestOutcome {
 }
 
 /// All conformance tests (`*.elm` under `dir`), in path order.
-pub fn test_files(dir: &std::path::Path) -> std::io::Result<Vec<std::path::PathBuf>> {
+pub fn test_files(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
@@ -150,8 +123,8 @@ const TEST_ELM_JSON: &str = r#"{
 /// against each other and against its header.
 pub fn run_all(
     oracle: &crate::oracle::Oracle,
-    dir: &std::path::Path,
-    through: nuni_base::Phase,
+    dir: &Path,
+    through: Phase,
 ) -> Result<Vec<TestOutcome>, String> {
     let mut out = Vec::new();
     for file in test_files(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
@@ -199,10 +172,7 @@ pub fn spec_rules(markdown: &str) -> Vec<String> {
 
 /// Checks that every rule in `spec_dir/*.md` is cited by at least one test under `tests_dir`,
 /// and every cited rule exists. Returns the problems found.
-pub fn spec_coverage(
-    spec_dir: &std::path::Path,
-    tests_dir: &std::path::Path,
-) -> Result<Vec<String>, String> {
+pub fn spec_coverage(spec_dir: &Path, tests_dir: &Path) -> Result<Vec<String>, String> {
     let mut rules = std::collections::BTreeMap::<String, usize>::new();
     let mut chapters: Vec<_> = std::fs::read_dir(spec_dir)
         .map_err(|e| e.to_string())?
@@ -238,8 +208,33 @@ pub fn spec_coverage(
 }
 
 #[cfg(test)]
-mod coverage_tests {
-    use super::spec_rules;
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_every_header_key() {
+        let h = parse_header("-- nuni-test: lex.comment.nested, lex.x\n-- expect: reject types\n-- expect-type: f : t0 -> t0\n-- ledger: some-id\nmodule Main exposing (..)\n").unwrap();
+        assert_eq!(h.rules, ["lex.comment.nested", "lex.x"]);
+        assert_eq!(h.expect, Some(Expect::Reject(Phase::Types)));
+        assert_eq!(h.types, [("f".to_owned(), "t0 -> t0".to_owned())]);
+        assert_eq!(h.ledger.as_deref(), Some("some-id"));
+    }
+
+    #[test]
+    fn rejects_unknown_keys_and_phases() {
+        assert!(parse_header("-- expcet: accept\n").is_err());
+        assert!(parse_header("-- expect: reject typos\n").is_err());
+        assert!(parse_header("-- expect: maybe\n").is_err());
+    }
+
+    #[test]
+    fn the_header_ends_at_the_first_other_line() {
+        let h = parse_header(
+            "-- expect: accept\nmodule Main exposing (..)\n-- expect: reject syntax\n",
+        )
+        .unwrap();
+        assert_eq!(h.expect, Some(Expect::Accept));
+    }
 
     #[test]
     fn finds_rule_ids_and_ignores_other_bold_text() {

@@ -90,7 +90,7 @@ pub struct Node {
     pub subtree_size: u32,
 }
 
-const _: () = assert!(std::mem::size_of::<Node>() == 16);
+const _: () = assert!(size_of::<Node>() == 16);
 
 /// A parsed file: tokens, nodes, names and syntax diagnostics.
 #[derive(Debug)]

@@ -151,7 +151,7 @@ pub enum ExprKind {
     Error,
 }
 
-const _: () = assert!(std::mem::size_of::<ExprKind>() <= 16);
+const _: () = assert!(size_of::<ExprKind>() <= 16);
 
 /// A pattern.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

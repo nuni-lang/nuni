@@ -163,7 +163,7 @@ mod tests {
 
     #[test]
     fn phases_are_a_closed_set() {
-        for p in nuni_base::Phase::ALL {
+        for p in Phase::ALL {
             let mut r = Record::new("p", "M", Verdict::Reject);
             r.phase = Some(p);
             let mut buf = Vec::new();
