@@ -17,8 +17,7 @@ pub mod unicode;
 
 pub use cst::{Node, NodeId, SyntaxKind, SyntaxTree};
 pub use lex::{
-    COL_MASK, LINE_START, Lexed, NO_QUALIFIER, NameSyms, POS_ADJACENT, TokenKind, Tokens, lex,
-    lex_scalar,
+    COL_MASK, Lexed, NO_QUALIFIER, NameSyms, POS_ADJACENT, TokenKind, Tokens, lex, lex_scalar,
 };
 pub use parse::{MAX_DEPTH, ParseOptions, parse};
 

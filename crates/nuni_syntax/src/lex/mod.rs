@@ -216,16 +216,14 @@ pub struct Tokens {
     /// Kind of each significant token.
     pub sig_kind: Vec<TokenKind>,
     /// Per significant token: its Elm column as a `u16` in bits 0–15 (Elm's columns are
-    /// `Word16` and wrap, `Parse/Primitives.hs`), [`POS_ADJACENT`] and [`LINE_START`].
+    /// `Word16` and wrap, `Parse/Primitives.hs`) and [`POS_ADJACENT`]. Layout needs no
+    /// line-start bit: a boundary is any token at column 1 (M2-D8).
     pub sig_col: Vec<u32>,
     /// Byte ranges where a `\r` advances the Elm column: comments and single-line string and
     /// char literals (`Parse/Space.hs:170,234`, `Parse/String.hs:213`). Elsewhere (whitespace,
     /// multi-line strings) it does not. Sorted and disjoint; feeds [`nuni_base::LineIndex`].
     pub cr_ranges: Vec<(u32, u32)>,
 }
-
-/// Bit 31 of `sig_col`: first significant token on its line.
-pub const LINE_START: u32 = 1 << 31;
 
 /// Bit 16 of `sig_col`: the token's Elm position (row, column, both `Word16`) equals the end
 /// position of the previous significant token. Only `\r`s, which advance no column, can lie
@@ -473,8 +471,6 @@ struct Lexer<'s, S: Scan> {
     diags: Vec<Diagnostic>,
     /// Byte offset where the current line starts.
     line_start: usize,
-    /// Whether a significant token was already seen on the current line.
-    seen_sig_on_line: bool,
     /// The byte offset up to which the current line's column was last measured, and the
     /// column there: columns are computed incrementally, so each line is scanned once.
     col_at: usize,
@@ -553,20 +549,12 @@ impl<'s, S: Scan> Lexer<'s, S> {
         if self.prev_end == Some(pos) {
             bits |= POS_ADJACENT;
         }
-        if !self.seen_sig_on_line {
-            bits |= LINE_START;
-            self.seen_sig_on_line = true;
-        }
         self.out.sig.push(idx);
         self.out.sig_kind.push(kind);
         self.out.sig_col.push(bits);
         // The token's end position: multi-line tokens (doc comments, `"""` strings) move the
         // line on.
-        let line = self.line_start;
         self.lines_in(start, end);
-        if self.line_start != line {
-            self.seen_sig_on_line = true;
-        }
         let end_col = self.elm_col(end);
         self.prev_end = Some((self.row as u16, end_col as u16));
     }
@@ -616,7 +604,6 @@ impl<'s, S: Scan> Lexer<'s, S> {
                     self.push(TokenKind::Newline, start);
                     self.row = self.row.wrapping_add(1);
                     self.line_start = i;
-                    self.seen_sig_on_line = false;
                 }
                 b' ' | b'\r' => {
                     i = S::spaces_end(self.padded, n, i);
@@ -868,11 +855,7 @@ impl<'s, S: Scan> Lexer<'s, S> {
         } else {
             self.push(TokenKind::BlockComment, start);
             // A newline inside the comment starts a new line for layout purposes.
-            let line = self.line_start;
             self.lines_in(start, end);
-            if self.line_start != line {
-                self.seen_sig_on_line = false;
-            }
         }
         if depth > 0 {
             self.diag(
@@ -1166,7 +1149,6 @@ fn lex_with<'s, S: Scan>(src: &'s SourceText, file: FileId) -> Lexed<'s> {
         name_syms: NameSyms::default(),
         diags: Vec::new(),
         line_start: 0,
-        seen_sig_on_line: false,
         col_at: 0,
         col_val: 1,
         row: 0,
