@@ -280,32 +280,25 @@ impl<'a> Infer<'a> {
             self.limit(codes::WORK_LIMIT, at, "type inference exceeded its work budget");
             return;
         }
-        match self.unify(actual, expected, 0) {
-            Ok(()) => {}
-            Err(Fail::Mismatch) => {
-                self.report(
-                    codes::TYPE_MISMATCH,
-                    at,
-                    "this expression has a type that does not match what is expected here",
-                );
-                self.poison(actual);
-                self.poison(expected);
+        let Err(fail) = self.unify(actual, expected, 0) else { return };
+        match fail {
+            Fail::Mismatch => self.report(
+                codes::TYPE_MISMATCH,
+                at,
+                "this expression has a type that does not match what is expected here",
+            ),
+            Fail::Infinite => {
+                self.report(codes::INFINITE_TYPE, at, "this would need an infinite type")
             }
-            Err(Fail::Infinite) => {
-                self.report(codes::INFINITE_TYPE, at, "this would need an infinite type");
-                self.poison(actual);
-                self.poison(expected);
-            }
-            Err(Fail::TooDeep) => {
-                self.limit(
-                    codes::TYPE_DEPTH_LIMIT,
-                    at,
-                    "this type is nested more than 10,000 levels deep",
-                );
-                self.poison(actual);
-                self.poison(expected);
-            }
+            Fail::TooDeep => self.limit(
+                codes::TYPE_DEPTH_LIMIT,
+                at,
+                "this type is nested more than 10,000 levels deep",
+            ),
         }
+        // Both sides become the poison type, so the failure is reported once.
+        self.poison(actual);
+        self.poison(expected);
     }
 
     fn poison(&mut self, v: u32) {
@@ -452,15 +445,7 @@ impl<'a> Infer<'a> {
                     dv
                 }
             }
-            ExprKind::Lambda { params, body } => {
-                let ps: Vec<PatId> = self.hir.extra(params).iter().map(|&p| PatId(p)).collect();
-                let pvs: Vec<u32> = ps.iter().map(|&p| self.pattern(p)).collect();
-                let mut t = self.expr(body);
-                for &pv in pvs.iter().rev() {
-                    t = self.fresh(Content::Fn(pv, t));
-                }
-                t
-            }
+            ExprKind::Lambda { params, body } => self.function_type(params, body),
             ExprKind::Call { func, args } => {
                 let mut f = self.expr(func);
                 for &a in self.hir.extra(args).to_vec().iter() {
@@ -493,15 +478,21 @@ impl<'a> Infer<'a> {
         v
     }
 
-    fn def_body(&mut self, d: DefIndex) -> u32 {
-        let def = self.hir.defs[d];
-        let ps: Vec<PatId> = self.hir.extra(def.params).iter().map(|&p| PatId(p)).collect();
+    /// The type of `\params -> body`: the parameters' types, then the body's, folded into
+    /// arrows from the right.
+    fn function_type(&mut self, params: nuni_ir::Range, body: ExprId) -> u32 {
+        let ps: Vec<PatId> = self.hir.extra(params).iter().map(|&p| PatId(p)).collect();
         let pvs: Vec<u32> = ps.iter().map(|&p| self.pattern(p)).collect();
-        let mut t = self.expr(def.body);
+        let mut t = self.expr(body);
         for &pv in pvs.iter().rev() {
             t = self.fresh(Content::Fn(pv, t));
         }
         t
+    }
+
+    fn def_body(&mut self, d: DefIndex) -> u32 {
+        let def = self.hir.defs[d];
+        self.function_type(def.params, def.body)
     }
 
     fn group(&mut self, group: &[DefIndex]) {
