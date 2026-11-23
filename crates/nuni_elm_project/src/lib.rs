@@ -116,7 +116,7 @@ pub fn load_with_paths(dir: &Path) -> Result<(Project, Vec<String>), LoadError> 
             let rel_path: Vec<&str> =
                 rel.components().filter_map(|c| c.as_os_str().to_str()).collect();
             paths.push(format!("{sd}/{}", rel_path.join("/")));
-            modules.push(ModuleSource { name, bytes });
+            modules.push(ModuleSource { name, bytes, in_source_dir: true });
         }
     }
     let name = if elm.kind == "package" { "package".to_owned() } else { "app".to_owned() };

@@ -7,7 +7,11 @@ fn project(src: String) -> Project {
     Project {
         packages: vec![Package {
             name: "app".into(),
-            modules: vec![ModuleSource { name: "Main".into(), bytes: src.into_bytes() }],
+            modules: vec![ModuleSource {
+                name: "Main".into(),
+                bytes: src.into_bytes(),
+                in_source_dir: true,
+            }],
             ..Package::default()
         }],
         root: 0,
@@ -84,4 +88,26 @@ fn a_header_naming_another_module_is_a_syntax_error_at_the_name() {
         .expect("mismatch");
     // `Other` is bytes 7..12 of the file, in the module's own file.
     assert_eq!((d.primary.file, d.primary.start, d.primary.end), (m.file, 7, 12));
+}
+
+#[test]
+fn a_source_directory_module_needs_a_header() {
+    for src in ["", "x =\n    1\n", "-- a comment\nx =\n    1\n"] {
+        let result = check(&project(src.to_owned()), &Options::default());
+        let m = &result.modules[0];
+        assert_eq!(m.verdict, Verdict::Reject(nuni_base::Phase::Syntax), "{src:?}");
+        assert!(
+            m.diagnostics.iter().any(|d| d.code == nuni_base::codes::MODULE_NAME_MISSING),
+            "{src:?}: {:?}",
+            m.diagnostics
+        );
+    }
+}
+
+#[test]
+fn a_standalone_file_needs_no_header() {
+    let mut p = project("x =\n    1\n".to_owned());
+    p.packages[0].modules[0].in_source_dir = false;
+    let result = check(&p, &Options::default());
+    assert_eq!(result.modules[0].verdict, Verdict::Accept, "{:?}", result.modules[0].diagnostics);
 }

@@ -108,7 +108,7 @@ fn single_module(path: &Path) -> Result<ProjectResult, String> {
     let project = Project {
         packages: vec![Package {
             name: "app".into(),
-            modules: vec![ModuleSource { name, bytes }],
+            modules: vec![ModuleSource { name, bytes, in_source_dir: false }],
             ..Package::default()
         }],
         root: 0,

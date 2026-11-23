@@ -114,3 +114,14 @@ fn ordinary_leading_comments_are_not_headers() {
         .expect("run");
     assert_eq!(r.exit_code(), 0, "{:?}", r.mismatches);
 }
+
+#[test]
+fn an_empty_module_is_rejected_on_both_sides() {
+    // An empty file can carry no `-- expect:` header, so it is not an `m1-*` fixture.
+    let Some(o) = oracle() else { return };
+    let dir = repo().join("tests/parity-fixtures/empty-module");
+    let r = nuni_base::on_big_stack(|| run_project(&o, &dir, Phase::Types, &Hooks::default()))
+        .expect("run");
+    assert_eq!(r.exit_code(), 0, "{:?} {:?}", r.mismatches, r.not_comparable);
+    assert!(r.matched >= 1);
+}

@@ -28,6 +28,12 @@ pub struct ModuleSource {
     pub name: String,
     /// The file's bytes.
     pub bytes: Vec<u8>,
+    /// Whether the file was found in a source directory, as every module of a project is.
+    /// Such a module must have a `module` header naming it. A file checked on its own
+    /// (`nuni dump`) need not: Elm 0.19.1 accepts a headerless file outside the source
+    /// directories as `Main` (`builder/src/Build.hs`: `LInside` modules go through
+    /// `crawlModule`, which rejects a missing name; `LOutside` roots do not).
+    pub in_source_dir: bool,
 }
 
 /// A package (or the root application) and its modules.
@@ -226,7 +232,23 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
         tree.name_syms.remap(&interner.merge(&local));
         drop(local);
         diags.append(&mut tree.diagnostics);
+        let has_header = tree
+            .children(tree.root())
+            .iter()
+            .any(|&c| tree.node(c).kind == SyntaxKind::ModuleHeader);
+        if module.in_source_dir && !has_header {
+            diags.push(Diagnostic::error(
+                Phase::Syntax,
+                codes::MODULE_NAME_MISSING,
+                Span::new(file, 0, 0),
+                format!(
+                    "this module needs a header, such as `module {} exposing (..)`",
+                    module.name
+                ),
+            ));
+        }
         if let Some((written, span)) = header_name(&tree, source.bytes(), file)
+            && module.in_source_dir
             && written != module.name
         {
             diags.push(Diagnostic::error(

@@ -88,6 +88,8 @@ pub mod codes {
     pub const MODULE_NAME_MISMATCH: DiagCode = DiagCode(1008);
     /// A declaration that does not start at column 1.
     pub const DECLARATION_INDENTED: DiagCode = DiagCode(1009);
+    /// A module in a source directory with no `module` header (Elm: MODULE NAME MISSING).
+    pub const MODULE_NAME_MISSING: DiagCode = DiagCode(1010);
 
     // 3xxx — names.
     /// A variable that is not bound.
