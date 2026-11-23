@@ -1,3 +1,6 @@
-//! Parity harness against the official Elm compiler.
+//! `nuni_parity`: the parity harness command line.
 
-fn main() {}
+fn main() {
+    eprintln!("nuni_parity: no command yet");
+    std::process::exit(2);
+}
