@@ -6,8 +6,10 @@
 //! - `fetch` downloads and verifies every needed version, and excludes GLSL packages.
 //! - `build` runs the oracle on every included member in a private `ELM_HOME`.
 //! - `report` prints the yield.
+//! - `check` compares nuni with every member's cached build, through Syntax (or Names).
 //!
-//! Every step records into `parity/corpus.toml` and skips what is already done.
+//! Every step records into `parity/corpus.toml` and skips what is already done. The syntax
+//! negative suite (`negative`) and the measurements (`bench`) build on the same members.
 
 pub mod bench;
 pub mod fetch;
@@ -84,7 +86,6 @@ impl Member {
     }
 }
 
-/// The cache-key material of a member's build: the snapshot and its solved versions.
 /// The oracle cache-key material of a member's build: the snapshot and its solution.
 pub fn key_extra(snapshot: &str, e: &Entry) -> String {
     format!("snapshot {snapshot}\n{}", e.deps.join("\n"))

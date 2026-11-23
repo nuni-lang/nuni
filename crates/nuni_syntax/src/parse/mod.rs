@@ -7,13 +7,12 @@
 //!   `Parse/Declaration.hs`), including every Syntax-phase rule there: annotation and definition
 //!   pairing, doc comment slots, and the `checkEffects` table for ports and effect modules;
 //! - [`types`] (`Parse/Type.hs`) and [`patterns`] (`Parse/Pattern.hs`);
-//! - [`expr`]: the milestone 1 expression subset, until the full expression grammar
-//!   (milestone 2, checkpoint 5).
+//! - [`expr`]: expressions, with `case` and `let` layout (`Parse/Expression.hs`).
 //!
-//! **Layout.** A top-level declaration starts at column 1 of a fresh line, and every other
-//! token of it is past column 1 (`Parse/Space.hs` `checkFreshLine`, `checkIndent`). A token at
-//! column 1 that starts its line therefore ends the current declaration; it is also the
-//! recovery point: tokens of a declaration that do not parse are wrapped in an
+//! **Layout.** A top-level declaration starts at column 1, and every other token of it is past
+//! the indent and past column 1 (`Parse/Space.hs` `checkFreshLine`, `checkIndent`), on Elm's
+//! `Word16` columns, so a token 65,536 columns further also counts as column 1. A token at
+//! column 1 therefore ends the current declaration; it is also the recovery point: tokens of a declaration that do not parse are wrapped in an
 //! [`SyntaxKind::Error`] node up to there, and the next declaration parses normally.
 //!
 //! **Operator characters** are one token each; the parser groups byte-adjacent ones
