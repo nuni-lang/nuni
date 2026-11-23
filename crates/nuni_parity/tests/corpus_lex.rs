@@ -64,6 +64,10 @@ fn the_corpus_lexes_and_tiles() {
             if let Err(e) = lexed.same_as(&scalar) {
                 problems.push(format!("{} {path}: I4: {e}", m.key));
             }
+            // Members with GLSL are excluded at fetch (the same token decides).
+            if lexed.tokens.sig_kind.contains(&nuni_syntax::TokenKind::Glsl) {
+                problems.push(format!("{} {path}: GLSL in an included member", m.key));
+            }
             // The parser on every corpus module: I2 (exact reprint), I3 (a well-formed tree), and
             // no Syntax diagnostic in a module whose syntax the oracle accepted.
             // The options the loader would give: from the member's own `elm.json`.

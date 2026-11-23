@@ -524,7 +524,7 @@ impl Corpus {
                 continue;
             }
             let (p, v) = parse_key(&k).expect("manifest keys parse");
-            if uses_glsl(&source_dir(&self.cache, &p, v).join("src")) {
+            if uses_glsl(&source_dir(&self.cache, &p, v)) {
                 *e = excluded("glsl".into(), e.deps.clone());
                 glsl += 1;
             }
@@ -920,68 +920,23 @@ fn top_level_definitions(bytes: Vec<u8>, opts: nuni_syntax::ParseOptions) -> (us
     (decls.len(), bare)
 }
 
-/// Whether any module under `src` contains a GLSL block: `[glsl|` outside comments and string
-/// and char literals (Elm parsers and docs mention it in strings and comments).
-fn uses_glsl(src: &Path) -> bool {
-    fn walk(d: &Path) -> bool {
-        let Ok(rd) = std::fs::read_dir(d) else { return false };
-        rd.flatten().any(|e| {
-            let p = e.path();
-            if p.is_dir() {
-                walk(&p)
-            } else {
-                p.extension().is_some_and(|x| x == "elm")
-                    && std::fs::read(&p).is_ok_and(|b| has_glsl_block(&b))
-            }
-        })
-    }
-    walk(src)
+/// Whether any module of the package at `dir` contains a GLSL block (the lexer's `Glsl` token,
+/// so `[glsl|` in comments and strings does not count).
+fn uses_glsl(dir: &Path) -> bool {
+    module_paths(dir)
+        .unwrap_or_default()
+        .iter()
+        .any(|p| std::fs::read(dir.join(p)).is_ok_and(|b| has_glsl_block(&b)))
 }
 
-/// Scans Elm source for `[glsl|` in code, skipping `--` and nested `{- -}` comments and
-/// `"…"`, `"""…"""` and `'…'` literals.
+/// Whether Elm source contains a GLSL block, by the lexer's rules.
 fn has_glsl_block(b: &[u8]) -> bool {
-    let mut i = 0;
-    while i < b.len() {
-        let rest = &b[i..];
-        if rest.starts_with(b"--") {
-            i += rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
-        } else if rest.starts_with(b"{-") {
-            let mut depth = 0usize;
-            while i < b.len() {
-                if b[i..].starts_with(b"{-") {
-                    depth += 1;
-                    i += 2;
-                } else if b[i..].starts_with(b"-}") {
-                    depth -= 1;
-                    i += 2;
-                    if depth == 0 {
-                        break;
-                    }
-                } else {
-                    i += 1;
-                }
-            }
-        } else if rest.starts_with(b"\"\"\"") {
-            i += 3;
-            while i < b.len() && !b[i..].starts_with(b"\"\"\"") {
-                i += if b[i] == b'\\' { 2 } else { 1 };
-            }
-            i += 3;
-        } else if rest[0] == b'"' || rest[0] == b'\'' {
-            let q = rest[0];
-            i += 1;
-            while i < b.len() && b[i] != q && b[i] != b'\n' {
-                i += if b[i] == b'\\' { 2 } else { 1 };
-            }
-            i += 1;
-        } else if rest.starts_with(b"[glsl|") {
-            return true;
-        } else {
-            i += 1;
-        }
-    }
-    false
+    nuni_syntax::SourceText::new(b.to_vec()).is_ok_and(|text| {
+        nuni_syntax::lex(&text, nuni_base::FileId(0))
+            .tokens
+            .sig_kind
+            .contains(&nuni_syntax::TokenKind::Glsl)
+    })
 }
 
 /// Fetches exactly `commit` of `repo` into `dest` (git verifies the commit hash).
