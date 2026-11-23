@@ -1,0 +1,726 @@
+//! The corpus: the latest version of every package elm 0.19.1 builds, plus git-pinned projects
+//! (plan M2, "Corpus").
+//!
+//! - `snapshot` fetches `/all-packages` into `parity/all-packages.json`.
+//! - `solve` picks the candidates and solves each one's dependencies as Elm would.
+//! - `fetch` downloads and verifies every needed version, and excludes GLSL packages.
+//! - `build` runs the oracle on every included member in a private `ELM_HOME`.
+//! - `report` prints the yield.
+//!
+//! Every step records into `parity/corpus.toml` and skips what is already done.
+
+pub mod fetch;
+pub mod manifest;
+pub mod registry;
+pub mod solver;
+pub mod stage;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use fetch::Meta;
+use manifest::{Entry, Manifest};
+use registry::{Registry, Version, parse_pkg};
+use solver::{Constraint, Outline, Outlines, Unsolved};
+use stage::{Home, Staged, source_dir};
+
+use crate::elmbin::PkgName;
+use crate::oracle::{Oracle, OracleError, RunSpec, Variant};
+
+/// The git-pinned projects (the brief's apps), as `(owner/repo, commit)`. noredink-ui and
+/// elm-pages are registry packages, so they are corpus members already.
+pub const PROJECTS: &[(&str, &str)] = &[
+    ("rtfeldman/elm-spa-example", "cb32acd73c3d346d0064e7923049867d8ce67193"),
+    ("elm-in-elm/compiler", "d74bcadeba8b4b9ce4afe70945e63dca3934c8c5"),
+    // The most-starred repository named elm-conduit (41 stars, maintained in 2026).
+    ("dwayne/elm-conduit", "57f82561c6a97138ace79a58359b800ba8bb3c47"),
+];
+
+/// Members built alone, after the parallel pass: the large gate projects.
+pub const BUILD_ALONE: &[&str] = &["noredink/noredink-ui", "dillonkearns/elm-pages"];
+
+/// The corpus's files and the oracle.
+pub struct Corpus {
+    /// The repository root (`parity/` lives there).
+    pub repo: PathBuf,
+    /// `$NUNI_CACHE/corpus`.
+    pub cache: PathBuf,
+    /// The oracle.
+    pub oracle: Oracle,
+}
+
+/// `name@version`.
+pub fn key(pkg: &PkgName, v: Version) -> String {
+    format!("{}/{}@{v}", pkg.author, pkg.project)
+}
+
+/// Parses `name@version`.
+pub fn parse_key(s: &str) -> Option<(PkgName, Version)> {
+    let (n, v) = s.split_once('@')?;
+    Some((parse_pkg(n)?, Version::parse(v)?))
+}
+
+fn today_utc() -> String {
+    let days = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() / 86_400) as i64;
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+struct MetaOutlines<'a>(&'a Meta);
+
+impl Outlines for MetaOutlines<'_> {
+    fn outline(&mut self, pkg: &PkgName, v: Version) -> Result<Option<Outline>, String> {
+        let json = self.0.elm_json(pkg, v)?;
+        solver::outline_of(&json).map(Some).map_err(|e| format!("{}: {e}", key(pkg, v)))
+    }
+}
+
+/// Runs `f` over `items` on `jobs` threads, handing each result to `done` on this thread.
+fn parallel<T: Sync, R: Send>(
+    items: &[T],
+    jobs: usize,
+    f: impl Fn(&T) -> R + Sync,
+    mut done: impl FnMut(&T, R),
+) {
+    let next = Mutex::new(0usize);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::scope(|s| {
+        for _ in 0..jobs.max(1) {
+            let tx = tx.clone();
+            let (next, f) = (&next, &f);
+            s.spawn(move || {
+                loop {
+                    let i = {
+                        let mut n = next.lock().expect("queue");
+                        let i = *n;
+                        *n += 1;
+                        i
+                    };
+                    if i >= items.len() || tx.send((i, f(&items[i]))).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(tx);
+        for (i, r) in rx {
+            done(&items[i], r);
+        }
+    });
+}
+
+fn excluded(reason: String, deps: Vec<String>) -> Entry {
+    Entry {
+        deps,
+        status: "excluded".into(),
+        reason: Some(reason),
+        runner: Some(crate::oracle::RUNNER_VERSION.into()),
+        ..Entry::default()
+    }
+}
+
+/// The roots a package `elm.json` solves over: `dependencies` plus `test-dependencies`
+/// (`Elm/Details.hs` `verifyPkg`, `union noDups`).
+fn package_roots(elm_json: &serde_json::Value) -> Result<BTreeMap<PkgName, Constraint>, String> {
+    let deps = solver::parse_constraints(&elm_json["dependencies"])?;
+    let tests = solver::parse_constraints(&elm_json["test-dependencies"])?;
+    let mut roots = deps;
+    for (p, c) in tests {
+        if roots.insert(p.clone(), c).is_some() {
+            return Err(format!(
+                "{}/{} is both a dependency and a test-dependency",
+                p.author, p.project
+            ));
+        }
+    }
+    Ok(roots)
+}
+
+/// The exact versions an application `elm.json` states (all four maps).
+fn application_deps(elm_json: &serde_json::Value) -> Result<Vec<String>, String> {
+    let mut out = BTreeSet::new();
+    for (section, part) in [
+        ("dependencies", "direct"),
+        ("dependencies", "indirect"),
+        ("test-dependencies", "direct"),
+        ("test-dependencies", "indirect"),
+    ] {
+        if let Some(obj) = elm_json[section][part].as_object() {
+            for (k, v) in obj {
+                let s = format!("{k}@{}", v.as_str().unwrap_or(""));
+                parse_key(&s).ok_or_else(|| format!("bad dependency {s}"))?;
+                out.insert(s);
+            }
+        }
+    }
+    Ok(out.into_iter().collect())
+}
+
+/// The `.elm` files under a project's source directories, relative paths, sorted.
+pub fn module_paths(dir: &Path) -> Result<Vec<String>, String> {
+    let text =
+        std::fs::read(dir.join("elm.json")).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let json: serde_json::Value = serde_json::from_slice(&text).map_err(|e| e.to_string())?;
+    let dirs: Vec<String> = if json["type"] == "package" {
+        vec!["src".into()]
+    } else {
+        json["source-directories"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|d| d.as_str().map(str::to_owned)).collect())
+            .unwrap_or_default()
+    };
+    fn walk(root: &Path, d: &Path, out: &mut Vec<String>) -> std::io::Result<()> {
+        for e in std::fs::read_dir(d)? {
+            let p = e?.path();
+            if std::fs::metadata(&p)?.is_dir() {
+                walk(root, &p, out)?;
+            } else if p.extension().is_some_and(|x| x == "elm") {
+                out.push(p.strip_prefix(root).expect("under root").to_string_lossy().into_owned());
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    for d in dirs {
+        let from = dir.join(&d);
+        if from.is_dir() {
+            walk(dir, &from, &mut out).map_err(|e| format!("{}: {e}", from.display()))?;
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+impl Corpus {
+    fn manifest_path(&self) -> PathBuf {
+        self.repo.join("parity/corpus.toml")
+    }
+
+    fn snapshot_path(&self) -> PathBuf {
+        self.repo.join("parity/all-packages.json")
+    }
+
+    fn meta(&self) -> Meta {
+        Meta { root: self.cache.join("meta") }
+    }
+
+    /// The manifest, or an empty one.
+    pub fn load(&self) -> Result<Manifest, String> {
+        match std::fs::read_to_string(self.manifest_path()) {
+            Ok(t) => Manifest::parse(&t),
+            Err(_) => Ok(Manifest::default()),
+        }
+    }
+
+    fn save(&self, m: &Manifest) -> Result<(), String> {
+        fetch::write_atomic(&self.manifest_path(), m.render().as_bytes())
+    }
+
+    fn registry(&self) -> Result<Registry, String> {
+        let bytes = std::fs::read(self.snapshot_path()).map_err(|e| {
+            format!("{}: {e} (run `corpus snapshot`)", self.snapshot_path().display())
+        })?;
+        Registry::from_all_packages(&bytes)
+    }
+
+    /// `snapshot`: fetches `/all-packages`.
+    pub fn snapshot(&self) -> Result<String, String> {
+        let bytes = fetch::get("https://package.elm-lang.org/all-packages")?;
+        let reg = Registry::from_all_packages(&bytes)?;
+        fetch::write_atomic(&self.snapshot_path(), &bytes)?;
+        let mut m = self.load()?;
+        m.snapshot_date = today_utc();
+        m.snapshot_sha256 = crate::oracle::sha256_hex(&bytes);
+        self.save(&m)?;
+        Ok(format!(
+            "snapshot {}: {} packages, {} versions",
+            m.snapshot_date,
+            reg.versions.len(),
+            reg.count()
+        ))
+    }
+
+    /// `solve`: candidates and their solutions.
+    pub fn solve(&self, jobs: usize) -> Result<String, String> {
+        let reg = self.registry()?;
+        let meta = self.meta();
+        let mut m = self.load()?;
+        let newest: Vec<(PkgName, Version)> =
+            reg.versions.iter().map(|(p, vs)| (p.clone(), vs[0])).collect();
+        let (mut candidates, mut skipped) = (0usize, 0usize);
+        parallel(
+            &newest,
+            jobs,
+            |(pkg, v)| -> Result<Option<Entry>, String> {
+                let json = meta.elm_json(pkg, *v)?;
+                let outline = solver::outline_of(&json)?;
+                if !outline.elm.satisfies(solver::COMPILER) {
+                    return Ok(None);
+                }
+                let roots = match package_roots(&json) {
+                    Ok(r) => r,
+                    Err(e) => return Ok(Some(excluded(format!("unbuildable: {e}"), vec![]))),
+                };
+                Ok(Some(match solver::solve(&reg, &mut MetaOutlines(&meta), &roots) {
+                    Ok(sol) => Entry {
+                        deps: sol.iter().map(|(p, v)| key(p, *v)).collect(),
+                        status: "included".into(),
+                        ..Entry::default()
+                    },
+                    Err(Unsolved::NoSolution) => {
+                        excluded("unbuildable: solver: no solution".into(), vec![])
+                    }
+                    Err(Unsolved::TooManySteps) => {
+                        excluded("unbuildable: solver: step limit".into(), vec![])
+                    }
+                    Err(Unsolved::Error(e)) => excluded(format!("unfetchable: {e}"), vec![]),
+                }))
+            },
+            |(pkg, v), r| match r {
+                Ok(Some(e)) => {
+                    candidates += 1;
+                    let k = key(pkg, *v);
+                    // Keep a recorded build result when the solution is unchanged; fetch
+                    // failures and the GLSL scan are redone.
+                    let keep = m.packages.get(&k).is_some_and(|old| {
+                        old.deps == e.deps
+                            && !e.deps.is_empty()
+                            && !old
+                                .reason
+                                .as_deref()
+                                .is_some_and(|r| r.starts_with("unfetchable") || r == "glsl")
+                    });
+                    if !keep {
+                        m.packages.insert(k, e);
+                    }
+                }
+                Ok(None) => skipped += 1,
+                Err(e) => {
+                    candidates += 1;
+                    m.packages.insert(key(pkg, *v), excluded(format!("unfetchable: {e}"), vec![]));
+                }
+            },
+        );
+        // Drop entries for versions that are no longer the newest.
+        let current: BTreeSet<String> = newest.iter().map(|(p, v)| key(p, *v)).collect();
+        m.packages.retain(|k, _| current.contains(k));
+        self.solve_projects(&reg, &meta, &mut m)?;
+        self.save(&m)?;
+        Ok(format!("{candidates} candidates ({skipped} packages do not admit 0.19.1)"))
+    }
+
+    fn project_dir(&self, repo: &str, commit: &str) -> PathBuf {
+        self.cache.join("projects").join(repo).join(commit)
+    }
+
+    fn solve_projects(&self, reg: &Registry, meta: &Meta, m: &mut Manifest) -> Result<(), String> {
+        for (repo, pinned) in PROJECTS {
+            let commit = (*pinned).to_owned();
+            let dir = self.project_dir(repo, &commit);
+            if !dir.join("elm.json").exists() {
+                git_fetch(repo, &commit, &dir)?;
+            }
+            let json: serde_json::Value = serde_json::from_slice(
+                &std::fs::read(dir.join("elm.json")).map_err(|e| format!("{repo}: {e}"))?,
+            )
+            .map_err(|e| format!("{repo} elm.json: {e}"))?;
+            let mut e = if json["type"] == "application" {
+                match application_deps(&json) {
+                    Ok(deps) => Entry { deps, status: "included".into(), ..Entry::default() },
+                    Err(err) => excluded(format!("unbuildable: {err}"), vec![]),
+                }
+            } else {
+                match package_roots(&json).and_then(|r| {
+                    solver::solve(reg, &mut MetaOutlines(meta), &r)
+                        .map_err(|u| format!("solver: {u:?}"))
+                }) {
+                    Ok(sol) => Entry {
+                        deps: sol.iter().map(|(p, v)| key(p, *v)).collect(),
+                        status: "included".into(),
+                        ..Entry::default()
+                    },
+                    Err(err) => excluded(format!("unbuildable: {err}"), vec![]),
+                }
+            };
+            e.fields.insert("commit".into(), commit);
+            let keep = m
+                .projects
+                .get(*repo)
+                .is_some_and(|old| old.deps == e.deps && old.fields == e.fields);
+            if !keep {
+                m.projects.insert((*repo).to_owned(), e);
+            }
+        }
+        Ok(())
+    }
+
+    /// `fetch`: every needed version, verified; then the GLSL exclusion.
+    pub fn fetch(&self, jobs: usize) -> Result<String, String> {
+        let meta = self.meta();
+        let mut m = self.load()?;
+        let mut needed: BTreeSet<String> = BTreeSet::new();
+        for (k, e) in m.packages.iter().chain(m.projects.iter()) {
+            if e.included() {
+                if m.packages.contains_key(k) {
+                    needed.insert(k.clone());
+                }
+                needed.extend(e.deps.iter().cloned());
+            }
+        }
+        let todo: Vec<String> = needed
+            .into_iter()
+            .filter(|k| {
+                let (p, v) = parse_key(k).expect("manifest keys parse");
+                !m.sources.contains_key(k)
+                    || !source_dir(&self.cache, &p, v).join("elm.json").exists()
+            })
+            .collect();
+        let mut failed: BTreeMap<String, String> = BTreeMap::new();
+        let total = todo.len();
+        parallel(
+            &todo,
+            jobs,
+            |k| -> Result<String, String> {
+                let (p, v) = parse_key(k).expect("manifest keys parse");
+                let (url, hash) = meta.endpoint(&p, v)?;
+                let dest = source_dir(&self.cache, &p, v);
+                if !dest.join("elm.json").exists() {
+                    let zip = fetch::get(&url)?;
+                    let got = fetch::sha1_hex(&zip);
+                    if got != hash {
+                        return Err(format!("{k}: SHA-1 {got}, endpoint says {hash}"));
+                    }
+                    fetch::extract_zip(&zip, &dest)?;
+                }
+                // Elm's solver writes the website's `elm.json` into the package directory
+                // before extracting the zipball over it (`Deps/Solver.hs` `getConstraints`), so a
+                // zipball without one still installs: use the website's.
+                if !dest.join("elm.json").exists() {
+                    fetch::write_atomic(&dest.join("elm.json"), &meta.elm_json_bytes(&p, v)?)?;
+                }
+                Ok(hash)
+            },
+            |k, r| match r {
+                Ok(hash) => {
+                    m.sources.insert(k.clone(), hash);
+                }
+                Err(e) => {
+                    failed.insert(k.clone(), e);
+                }
+            },
+        );
+        // A member whose own source or a dependency failed is unfetchable.
+        let mut glsl = 0;
+        let names: Vec<String> = m.packages.keys().cloned().collect();
+        for k in names {
+            let e = m.packages.get_mut(&k).expect("present");
+            if !e.included() {
+                continue;
+            }
+            if let Some(f) = std::iter::once(&k).chain(e.deps.iter()).find_map(|d| failed.get(d)) {
+                *e = excluded(format!("unfetchable: {f}"), e.deps.clone());
+                continue;
+            }
+            let (p, v) = parse_key(&k).expect("manifest keys parse");
+            if uses_glsl(&source_dir(&self.cache, &p, v).join("src")) {
+                *e = excluded("glsl".into(), e.deps.clone());
+                glsl += 1;
+            }
+        }
+        for e in m.projects.values_mut() {
+            if e.included()
+                && let Some(f) = e.deps.iter().find_map(|d| failed.get(d))
+            {
+                *e = excluded(format!("unfetchable: {f}"), e.deps.clone());
+            }
+        }
+        self.save(&m)?;
+        Ok(format!(
+            "fetched {} of {total} versions; {} failed; {glsl} GLSL packages excluded",
+            total - failed.len(),
+            failed.len()
+        ))
+    }
+
+    fn registry_dat(&self, m: &Manifest) -> Result<PathBuf, String> {
+        let path = self.cache.join(format!(
+            "registry-{}.dat",
+            &m.snapshot_sha256[..12.min(m.snapshot_sha256.len())]
+        ));
+        if !path.exists() {
+            fetch::write_atomic(&path, &self.registry()?.encode())?;
+        }
+        Ok(path)
+    }
+
+    /// The staged versions of a solution, with their fingerprints.
+    fn staged(&self, meta: &Meta, deps: &[String]) -> Result<Vec<Staged>, String> {
+        let solution: BTreeMap<PkgName, Version> =
+            deps.iter().map(|d| parse_key(d).expect("manifest keys parse")).collect();
+        solution
+            .iter()
+            .map(|(p, v)| {
+                let outline = solver::outline_of(&meta.elm_json(p, *v)?)?;
+                let fingerprint = outline
+                    .deps
+                    .keys()
+                    .filter_map(|d| solution.get(d).map(|dv| (d.clone(), *dv)))
+                    .collect();
+                Ok(Staged { pkg: p.clone(), version: *v, fingerprint })
+            })
+            .collect()
+    }
+
+    /// Where a member's sources are.
+    fn member_dir(&self, k: &str, e: &Entry) -> PathBuf {
+        match e.fields.get("commit") {
+            Some(commit) => self.project_dir(k, commit),
+            None => {
+                let (p, v) = parse_key(k).expect("package keys parse");
+                source_dir(&self.cache, &p, v)
+            }
+        }
+    }
+
+    /// Builds one member with the oracle in a private home. `Ok(None)`: included.
+    fn build_one(
+        &self,
+        meta: &Meta,
+        registry_dat: &Path,
+        snapshot: &str,
+        k: &str,
+        e: &Entry,
+    ) -> Result<Result<Option<String>, String>, String> {
+        let dir = self.member_dir(k, e);
+        let modules = module_paths(&dir)?;
+        if modules.is_empty() {
+            return Ok(Ok(Some("unbuildable: no modules".into())));
+        }
+        let staged = self.staged(meta, &e.deps)?;
+        let name = k.replace(['/', '@'], "_");
+        let home = Home::create(
+            &self.cache.join("homes"),
+            &self.cache,
+            &self.cache.join("artifacts"),
+            registry_dat,
+            &name,
+            staged,
+        )?;
+        let key_extra = format!("snapshot {snapshot}\n{}", e.deps.join("\n"));
+        let secs = (120 + 2 * modules.len() as u64).min(1200);
+        let spec = RunSpec {
+            elm_home: Some(&home.dir),
+            key_extra: &key_extra,
+            timeout: Duration::from_secs(secs),
+        };
+        match self.oracle.run_with(&dir, Variant::Pristine, &modules, &spec) {
+            Ok(o) => {
+                if !o.cached {
+                    home.write_back(&self.cache.join("artifacts"))?;
+                }
+                let title = o.report.get("title").and_then(|t| t.as_str());
+                Ok(Ok(match (o.report.get("type").and_then(|t| t.as_str()), title) {
+                    (Some("error"), Some(t)) if t != "IMPORT CYCLE" => {
+                        Some(format!("unbuildable: {t}"))
+                    }
+                    _ => None,
+                }))
+            }
+            Err(OracleError::Failure(why)) => Ok(Err(why)),
+            Err(e @ (OracleError::Setup(_) | OracleError::Unavailable(_))) => Err(e.to_string()),
+        }
+    }
+
+    /// `build`: the oracle side of every included member.
+    pub fn build(&self, jobs: usize) -> Result<String, String> {
+        let meta = self.meta();
+        let mut m = self.load()?;
+        let registry_dat = self.registry_dat(&m)?;
+        let snapshot = m.snapshot_sha256.clone();
+        let members: Vec<(String, Entry)> = m
+            .packages
+            .iter()
+            .chain(m.projects.iter())
+            .filter(|(_, e)| e.included())
+            .map(|(k, e)| (k.clone(), e.clone()))
+            .collect();
+        let alone = |k: &str| BUILD_ALONE.iter().any(|a| k.starts_with(&format!("{a}@")));
+        let (first, later): (Vec<_>, Vec<_>) = members.into_iter().partition(|(k, _)| !alone(k));
+        let mut retry = Vec::new();
+        let mut outcome: BTreeMap<String, Option<String>> = BTreeMap::new();
+        let mut setup: Option<String> = None;
+        let mut n = 0usize;
+        parallel(
+            &first,
+            jobs,
+            |(k, e)| self.build_one(&meta, &registry_dat, &snapshot, k, e),
+            |(k, e), r| {
+                n += 1;
+                if n % 100 == 0 {
+                    eprintln!("built {n} of {}", first.len());
+                }
+                match r {
+                    Ok(Ok(x)) => {
+                        outcome.insert(k.clone(), x);
+                    }
+                    Ok(Err(_)) => retry.push((k.clone(), e.clone())),
+                    Err(s) => setup = Some(s),
+                }
+            },
+        );
+        if let Some(s) = setup {
+            // Keep what was learned before stopping.
+            self.record(&mut m, outcome)?;
+            return Err(format!("oracle setup failed: {s}"));
+        }
+        // Failures are retried once, alone; so are the large gate projects.
+        for (k, e) in retry.iter().chain(later.iter()) {
+            let x = match self.build_one(&meta, &registry_dat, &snapshot, k, e)? {
+                Ok(x) => x,
+                Err(why) if why.starts_with("timeout") => Some(format!("oracle-timeout: {why}")),
+                Err(why) => Some(format!("oracle-crash: {}", why.lines().next().unwrap_or(""))),
+            };
+            outcome.insert(k.clone(), x);
+        }
+        let excluded_now = self.record(&mut m, outcome)?;
+        Ok(format!("built {} members; {excluded_now} excluded", first.len() + later.len()))
+    }
+
+    /// Records build outcomes (`Some(reason)` excludes) and saves; returns the exclusions.
+    fn record(
+        &self,
+        m: &mut Manifest,
+        outcome: BTreeMap<String, Option<String>>,
+    ) -> Result<usize, String> {
+        let mut excluded_now = 0;
+        for (k, x) in outcome {
+            if let Some(reason) = x {
+                excluded_now += 1;
+                let table =
+                    if m.packages.contains_key(&k) { &mut m.packages } else { &mut m.projects };
+                let e = table.get_mut(&k).expect("a member");
+                let fields = std::mem::take(&mut e.fields);
+                *e = excluded(reason, e.deps.clone());
+                e.fields = fields;
+            }
+        }
+        self.save(m)?;
+        Ok(excluded_now)
+    }
+
+    /// `report`: the yield.
+    pub fn report(&self) -> Result<String, String> {
+        let m = self.load()?;
+        let mut by_reason: BTreeMap<String, usize> = BTreeMap::new();
+        let (mut included, mut modules, mut lines) = (0usize, 0usize, 0usize);
+        for (k, e) in m.packages.iter().chain(m.projects.iter()) {
+            if e.included() {
+                included += 1;
+                let dir = self.member_dir(k, e);
+                for path in module_paths(&dir).unwrap_or_default() {
+                    modules += 1;
+                    lines += std::fs::read(dir.join(&path))
+                        .map_or(0, |b| b.iter().filter(|&&c| c == b'\n').count());
+                }
+            } else {
+                let r = e.reason.clone().unwrap_or_default();
+                let class = r.split(':').next().unwrap_or("").to_owned();
+                *by_reason.entry(class).or_default() += 1;
+            }
+        }
+        let total = m.packages.len() + m.projects.len();
+        let mut out = format!(
+            "corpus: {included} of {total} members included ({:.1}%), {modules} modules, {lines} lines\n",
+            100.0 * included as f64 / total.max(1) as f64
+        );
+        for (r, n) in by_reason {
+            out.push_str(&format!("  excluded {r}: {n}\n"));
+        }
+        Ok(out)
+    }
+}
+
+/// Whether any module under `src` contains a GLSL block.
+fn uses_glsl(src: &Path) -> bool {
+    fn walk(d: &Path) -> bool {
+        let Ok(rd) = std::fs::read_dir(d) else { return false };
+        rd.flatten().any(|e| {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p)
+            } else {
+                p.extension().is_some_and(|x| x == "elm")
+                    && std::fs::read(&p).is_ok_and(|b| b.windows(6).any(|w| w == b"[glsl|"))
+            }
+        })
+    }
+    walk(src)
+}
+
+/// Fetches exactly `commit` of `repo` into `dest` (git verifies the commit hash).
+fn git_fetch(repo: &str, commit: &str, dest: &Path) -> Result<(), String> {
+    let staged = dest.with_extension("stage");
+    let _ = std::fs::remove_dir_all(&staged);
+    std::fs::create_dir_all(&staged).map_err(|e| e.to_string())?;
+    let git = |args: &[&str]| -> Result<(), String> {
+        let st = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&staged)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map_err(|e| format!("git: {e}"))?;
+        if st.success() { Ok(()) } else { Err(format!("git {} failed for {repo}", args[0])) }
+    };
+    git(&["init", "-q"])?;
+    git(&["fetch", "-q", "--depth", "1", &format!("https://github.com/{repo}"), commit])?;
+    git(&["checkout", "-q", "FETCH_HEAD"])?;
+    let _ = std::fs::remove_dir_all(staged.join(".git"));
+    std::fs::rename(&staged, dest).map_err(|e| format!("{}: {e}", dest.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_round_trip() {
+        let (p, v) = parse_key("elm/core@1.0.5").unwrap();
+        assert_eq!(key(&p, v), "elm/core@1.0.5");
+        assert!(parse_key("elm/core").is_none());
+    }
+
+    #[test]
+    fn package_roots_join_dependencies_and_test_dependencies() {
+        let j: serde_json::Value = serde_json::from_str(
+            r#"{"dependencies":{"elm/core":"1.0.0 <= v < 2.0.0"},"test-dependencies":{"elm-explorations/test":"2.0.0 <= v < 3.0.0"}}"#,
+        )
+        .unwrap();
+        assert_eq!(package_roots(&j).unwrap().len(), 2);
+        let dup: serde_json::Value = serde_json::from_str(
+            r#"{"dependencies":{"elm/core":"1.0.0 <= v < 2.0.0"},"test-dependencies":{"elm/core":"1.0.0 <= v < 2.0.0"}}"#,
+        )
+        .unwrap();
+        assert!(package_roots(&dup).is_err());
+    }
+
+    #[test]
+    fn today_is_a_civil_date() {
+        let d = today_utc();
+        assert_eq!(d.len(), 10);
+        assert!(d.starts_with("20"));
+    }
+}

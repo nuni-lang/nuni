@@ -132,7 +132,8 @@ fn publish(staged: &Path, dest: &Path) -> Result<(), OracleError> {
     }
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+/// The SHA-256 of `bytes`, lowercase hex.
+pub fn sha256_hex(bytes: &[u8]) -> String {
     let d = Sha256::digest(bytes);
     d.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -334,19 +335,51 @@ struct Input {
     files: BTreeMap<String, Vec<u8>>,
 }
 
+/// The source directories `elm.json` names (`src` for a package), or `None` when it cannot be
+/// read (Elm then judges the project itself). A directory that escapes the project is an error.
+fn source_dirs(dir: &Path) -> Result<Option<Vec<String>>, OracleError> {
+    let Ok(text) = std::fs::read(dir.join("elm.json")) else { return Ok(None) };
+    let Ok(json) = serde_json::from_slice::<serde_json::Value>(&text) else { return Ok(None) };
+    let dirs: Vec<String> = match json.get("type").and_then(|t| t.as_str()) {
+        Some("package") => vec!["src".to_owned()],
+        Some("application") => match json.get("source-directories").and_then(|d| d.as_array()) {
+            Some(ds) => ds.iter().filter_map(|d| d.as_str().map(str::to_owned)).collect(),
+            None => return Ok(None),
+        },
+        _ => return Ok(None),
+    };
+    for d in &dirs {
+        let p = Path::new(d);
+        if p.is_absolute()
+            || p.components().any(|c| {
+                !matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir)
+            })
+        {
+            return Err(OracleError::Setup(format!("source directory {d:?} escapes the project")));
+        }
+    }
+    Ok(Some(dirs))
+}
+
 fn read_project(dir: &Path, variant: Variant) -> Result<Input, OracleError> {
-    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) -> std::io::Result<()> {
-        for entry in std::fs::read_dir(dir)? {
-            let entry = entry?;
+    /// Collects files under `from` whose extension `keep` accepts, keyed relative to `root`.
+    fn walk(
+        root: &Path,
+        from: &Path,
+        keep: &dyn Fn(&Path) -> bool,
+        out: &mut BTreeMap<String, Vec<u8>>,
+    ) -> std::io::Result<()> {
+        let mut entries: Vec<_> = std::fs::read_dir(from)?.collect::<Result<_, _>>()?;
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
             let path = entry.path();
             if path.file_name().is_some_and(|n| n == "elm-stuff") {
                 continue;
             }
-            if entry.file_type()?.is_dir() {
-                walk(root, &path, out)?;
-            } else if path.extension().is_some_and(|e| e == "elm" || e == "json")
-                && path.file_name() != Some(std::ffi::OsStr::new("expect.json"))
-            {
+            // `metadata` follows symlinks, so a symlinked source tree is read through.
+            if std::fs::metadata(&path)?.is_dir() {
+                walk(root, &path, keep, out)?;
+            } else if keep(&path) {
                 let rel =
                     path.strip_prefix(root).expect("under root").to_string_lossy().into_owned();
                 out.insert(rel, std::fs::read(&path)?);
@@ -354,8 +387,27 @@ fn read_project(dir: &Path, variant: Variant) -> Result<Input, OracleError> {
         }
         Ok(())
     }
+    let ext = |p: &Path, e: &str| p.extension().is_some_and(|x| x == e);
     let mut files = BTreeMap::new();
-    walk(dir, dir, &mut files).map_err(setup("reading project"))?;
+    match source_dirs(dir)? {
+        // `elm.json` plus its source directories: modules and kernel JavaScript.
+        Some(dirs) => {
+            files.insert(
+                "elm.json".to_owned(),
+                std::fs::read(dir.join("elm.json")).map_err(setup("reading elm.json"))?,
+            );
+            for d in dirs {
+                let from = dir.join(&d);
+                if from.is_dir() {
+                    walk(dir, &from, &|p| ext(p, "elm") || ext(p, "js"), &mut files)
+                        .map_err(setup("reading project"))?;
+                }
+            }
+        }
+        // An unreadable `elm.json`: hand Elm every `.elm` and `.json` file to judge.
+        None => walk(dir, dir, &|p| ext(p, "elm") || ext(p, "json"), &mut files)
+            .map_err(setup("reading project"))?,
+    }
     if !files.contains_key("elm.json") {
         return Err(OracleError::Setup(format!("{} has no elm.json", dir.display())));
     }
@@ -372,9 +424,11 @@ fn read_project(dir: &Path, variant: Variant) -> Result<Input, OracleError> {
     Ok(Input { files })
 }
 
-fn cache_key(input: &Input, variant: Variant, modules: &[String]) -> String {
+fn cache_key(input: &Input, variant: Variant, modules: &[String], extra: &str) -> String {
     let mut h = Sha256::new();
     h.update(RUNNER_VERSION.as_bytes());
+    h.update([0]);
+    h.update(extra.as_bytes());
     h.update([0]);
     h.update(ELM_0_19_1_SHA256.as_bytes());
     h.update(format!("\0{variant:?}\0").as_bytes());
@@ -417,15 +471,43 @@ fn load_entry(entry: &Path) -> Result<Outcome, OracleError> {
     Ok(o)
 }
 
-/// Whether an outcome carries a verdict and may be cached.
+/// Whether an outcome is deterministic and may be cached: success, compile errors, or a
+/// project-level report (an import cycle, a bad `elm.json`, an unsolvable dependency set).
+/// Timeouts, crashes and unparsable output never reach here: they are failures.
 pub fn is_cacheable(o: &Outcome) -> bool {
     match (o.exit, o.report.get("type").and_then(|t| t.as_str())) {
-        (0, _) => true,
-        (1, Some("compile-errors")) => true,
+        (0, _) | (1, Some("compile-errors")) => true,
         (1, Some("error")) => {
-            o.report.get("title").and_then(|t| t.as_str()) == Some("IMPORT CYCLE")
+            let title = o.report.get("title").and_then(|t| t.as_str()).unwrap_or("");
+            !ENVIRONMENT_TITLES.contains(&title)
         }
         _ => false,
+    }
+}
+
+/// Project-level reports that describe the environment (the network, the package cache),
+/// not the project: they are failures, never cached.
+pub const ENVIRONMENT_TITLES: &[&str] = &[
+    "PROBLEM LOADING PACKAGE LIST",
+    "PROBLEM DOWNLOADING PACKAGE",
+    "CORRUPT CACHE",
+    "CORRUPT PACKAGE DATA",
+];
+
+/// How one oracle run differs from the default (the shared `ELM_HOME`, the default timeout).
+#[derive(Clone, Copy, Debug)]
+pub struct RunSpec<'a> {
+    /// A private `ELM_HOME` (the corpus stages one per build).
+    pub elm_home: Option<&'a Path>,
+    /// Extra cache-key material: what the home holds (the solved versions, the snapshot).
+    pub key_extra: &'a str,
+    /// The time limit.
+    pub timeout: Duration,
+}
+
+impl Default for RunSpec<'_> {
+    fn default() -> Self {
+        RunSpec { elm_home: None, key_extra: "", timeout: TIMEOUT }
     }
 }
 
@@ -438,15 +520,29 @@ impl Oracle {
         variant: Variant,
         modules: &[String],
     ) -> Result<Outcome, OracleError> {
+        self.run_with(dir, variant, modules, &RunSpec::default())
+    }
+
+    /// [`Oracle::run`], under `spec`.
+    pub fn run_with(
+        &self,
+        dir: &Path,
+        variant: Variant,
+        modules: &[String],
+        spec: &RunSpec<'_>,
+    ) -> Result<Outcome, OracleError> {
         let elm = self.ensure_binary()?;
         if !self.unshare_checked() {
             return Err(OracleError::Setup(
                 "`unshare -rn` does not work here (user namespaces disabled?); the oracle must run offline".into(),
             ));
         }
-        let elm_home = self.ensure_elm_home()?;
+        let elm_home = match spec.elm_home {
+            Some(h) => h.to_path_buf(),
+            None => self.ensure_elm_home()?,
+        };
         let input = read_project(dir, variant)?;
-        let key = cache_key(&input, variant, modules);
+        let key = cache_key(&input, variant, modules, spec.key_extra);
         let root = &self.root;
         let entry = root.join("oracle").join(&ELM_0_19_1_SHA256[..12]).join(&key[..12]);
         if entry.join("outcome.json").exists() {
@@ -467,7 +563,7 @@ impl Oracle {
         }
         assert!(!work.join("elm-stuff").exists(), "fresh copy must not contain elm-stuff");
 
-        let result = invoke(&elm, &elm_home, &work, modules);
+        let result = invoke(&elm, &elm_home, &work, modules, spec.timeout);
         let outcome = match result {
             Ok(o) => o,
             Err(e) => {
@@ -509,6 +605,7 @@ fn invoke(
     elm_home: &Path,
     work: &Path,
     modules: &[String],
+    timeout: Duration,
 ) -> Result<Outcome, OracleError> {
     let mut child = Command::new("unshare")
         .arg("-rn")
@@ -542,10 +639,10 @@ fn invoke(
         {
             break s;
         }
-        if started.elapsed() > TIMEOUT {
+        if started.elapsed() > timeout {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(OracleError::Failure(format!("timeout after {}s", TIMEOUT.as_secs())));
+            return Err(OracleError::Failure(format!("timeout after {}s", timeout.as_secs())));
         }
         std::thread::sleep(Duration::from_millis(20));
     };
@@ -641,8 +738,16 @@ pub fn elmi_name(module: &str) -> String {
 /// cycle `ProjectError` and every other module `Excluded("build-failed")`.
 pub fn module_verdicts(outcome: &Outcome, modules: &[String]) -> Vec<(String, OracleVerdict)> {
     if outcome.report.get("type").and_then(|t| t.as_str()) == Some("error") {
-        // Elm fails the whole build and names one cycle. Its members are the highlighted
-        // (yellow) module names in the message box; every other module is not comparable.
+        // Elm fails the whole build. For a cycle it names one; its members are the
+        // highlighted (yellow) module names in the message box, and every other module is not
+        // comparable. Any other project-level report excludes every module.
+        let title = outcome.report.get("title").and_then(|t| t.as_str()).unwrap_or("");
+        if title != "IMPORT CYCLE" {
+            return modules
+                .iter()
+                .map(|m| (m.clone(), OracleVerdict::Excluded(format!("project-error: {title}"))))
+                .collect();
+        }
         let members = cycle_members(&outcome.report);
         return modules
             .iter()
@@ -800,7 +905,7 @@ mod tests {
     }
 
     #[test]
-    fn cacheable_outcomes_are_exactly_three() {
+    fn cacheable_outcomes_are_verdicts_and_project_reports() {
         let o = |exit: i32, report: serde_json::Value| Outcome { exit, ..outcome(report, &[]) };
         assert!(is_cacheable(&o(0, serde_json::Value::Null)));
         assert!(is_cacheable(&o(1, serde_json::json!({"type": "compile-errors", "errors": []}))));
@@ -809,6 +914,7 @@ mod tests {
             1,
             serde_json::json!({"type": "error", "title": "PROBLEM LOADING PACKAGE LIST"})
         )));
+        assert!(is_cacheable(&o(1, serde_json::json!({"type": "error", "title": "BAD JSON"}))));
         assert!(!is_cacheable(&o(1, serde_json::Value::Null)));
         assert!(!is_cacheable(&o(2, serde_json::json!({"type": "compile-errors"}))));
     }
@@ -819,18 +925,20 @@ mod tests {
         files.insert("elm.json".to_owned(), b"{}".to_vec());
         files.insert("src/Main.elm".to_owned(), b"module Main exposing (..)\n".to_vec());
         let input = Input { files };
-        let base = cache_key(&input, Variant::Pristine, &["src/Main.elm".into()]);
-        assert_ne!(base, cache_key(&input, Variant::RewriteExposing, &["src/Main.elm".into()]));
+        let base = cache_key(&input, Variant::Pristine, &["src/Main.elm".into()], "");
+        assert_ne!(base, cache_key(&input, Variant::RewriteExposing, &["src/Main.elm".into()], ""));
         assert_ne!(
             base,
-            cache_key(&input, Variant::Pristine, &["src/Main.elm".into(), "src/B.elm".into()])
+            cache_key(&input, Variant::Pristine, &["src/Main.elm".into(), "src/B.elm".into()], "")
         );
         let mut changed = input.files.clone();
         changed.insert("src/Main.elm".to_owned(), b"module Main exposing (x)\n".to_vec());
         assert_ne!(
             base,
-            cache_key(&Input { files: changed }, Variant::Pristine, &["src/Main.elm".into()])
+            cache_key(&Input { files: changed }, Variant::Pristine, &["src/Main.elm".into()], "")
         );
-        assert_eq!(base, cache_key(&input, Variant::Pristine, &["src/Main.elm".into()]));
+        assert_eq!(base, cache_key(&input, Variant::Pristine, &["src/Main.elm".into()], ""));
+        // The extra key (what a private home holds) is part of the address.
+        assert_ne!(base, cache_key(&input, Variant::Pristine, &["src/Main.elm".into()], "deps"));
     }
 }

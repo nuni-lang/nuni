@@ -240,6 +240,10 @@ in bytes (2x to 8x scaling); lex+CST ≥ 1M lines/s. Gate: W1–W3 against their
    logged.
 
 ## Amendments
+- CP1: extraction mirrors Elm's `File.writePackage` (keep `src/`, `LICENSE`, `README.md`, `elm.json`; write a symlink entry as a regular file holding its target) instead of refusing symlinks: 46 packages with symlinked README or test files were refused, while Elm installs them. No link is ever created.
+- CP1: a zipball whose SHA-1 differs from `endpoint.json` stays `unfetchable`: Elm refuses it too (`Details.hs:768`, `PP_BadArchiveHash`), so no 0.19.1 user can install it.
+- CP1: project-level reports are cached, except titles that describe the environment (`oracle::ENVIRONMENT_TITLES`, such as PROBLEM LOADING PACKAGE LIST); a bad `elm.json` is now a cached `project-error: <title>` exclusion, not an `oracle-failure`.
+- CP1: pinned projects may be packages (elm-in-elm/compiler is one), which are solved like registry packages; applications use their stated versions.
 
 ## Review history
 - Round 1 (4 lenses): 17 blockers, 11 distinct, all fixed; 2 cuts. Doc comments significant; 14

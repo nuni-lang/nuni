@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use nuni_parity::elmbin::{self, Aliases};
 use nuni_parity::normtype::normalize;
-use nuni_parity::oracle::{Oracle, OracleError, Variant};
+use nuni_parity::oracle::{Oracle, OracleError, OracleVerdict, Variant};
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/parity-fixtures")
@@ -93,11 +93,35 @@ fn environment_failures_are_not_cached() {
     let Some(o) = oracle("failures") else { return };
     let _ = std::fs::remove_dir_all(&o.root);
     let before = entries(&o.root);
+    // A timeout is an environment failure: never cached.
+    let spec =
+        nuni_parity::oracle::RunSpec { timeout: std::time::Duration::ZERO, ..Default::default() };
     let err = o
-        .run(&fixtures().join("oracle-bad-elm-json"), Variant::Pristine, &["src/Main.elm".into()])
+        .run_with(
+            &fixtures().join("m1-literals"),
+            Variant::Pristine,
+            &["src/Main.elm".into()],
+            &spec,
+        )
         .unwrap_err();
     assert!(matches!(err, OracleError::Failure(_)), "expected an oracle-failure, got {err}");
     assert_eq!(entries(&o.root), before, "a failure must not create a cache entry");
+}
+
+#[test]
+fn a_project_level_report_is_cached_and_excludes_every_module() {
+    let Some(o) = oracle("project-error") else { return };
+    let _ = std::fs::remove_dir_all(&o.root);
+    let dir = fixtures().join("oracle-bad-elm-json");
+    let modules = ["src/Main.elm".to_owned()];
+    let first = o.run(&dir, Variant::Pristine, &modules).expect("a deterministic report");
+    assert_eq!(first.report["type"], "error");
+    assert!(o.run(&dir, Variant::Pristine, &modules).unwrap().cached);
+    let verdicts = nuni_parity::oracle::module_verdicts(&first, &["Main".to_owned()]);
+    assert!(
+        matches!(&verdicts[0].1, OracleVerdict::Excluded(r) if r.starts_with("project-error: ")),
+        "{verdicts:?}"
+    );
 }
 
 #[test]

@@ -4,6 +4,7 @@
 //! the modules. Nothing outside this crate may depend on it.
 
 pub mod conformance;
+pub mod corpus;
 pub mod docscheck;
 pub mod elmbin;
 pub mod normtype;

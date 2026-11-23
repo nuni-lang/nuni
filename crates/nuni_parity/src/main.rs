@@ -60,6 +60,7 @@ const USAGE: &str = "usage:
   nuni_parity run --project <dir> [--through <phase>]
   nuni_parity conformance [<dir>]
   nuni_parity spec-coverage
+  nuni_parity corpus snapshot|solve|fetch|build|report [--jobs N]
 
 decode prints one `Module.name : type` line per exposed value, operator (`Basics.(+)`) and
 constructor. Types are normalized: constructors are qualified as `package:Module.Name`
@@ -76,6 +77,13 @@ outputs, records/ the records, elm-home/ Elm's isolated package cache.
 conformance runs every test under <dir> (default tests/conformance) against nuni and Elm;
 spec-coverage checks docs/spec against tests/conformance. Without arguments both read paths
 relative to the current directory, so run them from the repository root.
+
+corpus pins and builds the parity corpus (run from the repository root, in order):
+snapshot fetches the package registry into parity/all-packages.json; solve picks the newest
+version of every package that admits elm 0.19.1 and solves its dependencies as Elm does; fetch
+downloads and verifies every needed version into $NUNI_CACHE/corpus; build runs elm 0.19.1 on
+each member offline, in a private ELM_HOME holding exactly its solved versions (2 at a time);
+report prints the yield. Results are recorded in parity/corpus.toml; re-runs skip what is done.
 
 Exit codes: 0 everything matched; 1 a mismatch (or, for spec-coverage, a problem); 2 nothing
 mismatched but something could not be compared (excluded, limit, internal, oracle failure,
@@ -167,6 +175,32 @@ fn spec_coverage(spec: &str, tests: &str) -> Result<u8, String> {
     Ok(u8::from(!problems.is_empty()))
 }
 
+/// `corpus <step> [--jobs N]`, from the repository root.
+fn corpus(step: &str, rest: &[&str]) -> Result<u8, String> {
+    let jobs = match rest {
+        [] => None,
+        ["--jobs", n] => Some(n.parse::<usize>().map_err(|_| format!("bad --jobs {n:?}"))?),
+        _ => return Err(USAGE.to_owned()),
+    };
+    existing("parity")?;
+    let oracle = Oracle::from_env().map_err(|e| e.to_string())?;
+    let c = nuni_parity::corpus::Corpus {
+        repo: std::path::PathBuf::from("."),
+        cache: oracle.root.join("corpus"),
+        oracle,
+    };
+    let out = match step {
+        "snapshot" => c.snapshot()?,
+        "solve" => c.solve(jobs.unwrap_or(8))?,
+        "fetch" => c.fetch(jobs.unwrap_or(8))?,
+        "build" => c.build(jobs.unwrap_or(2))?,
+        "report" => c.report()?,
+        _ => return Err(USAGE.to_owned()),
+    };
+    println!("{}", out.trim_end());
+    Ok(0)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
@@ -182,6 +216,7 @@ fn main() -> ExitCode {
         ["conformance"] => conformance("tests/conformance"),
         ["conformance", dir] => conformance(dir),
         ["spec-coverage"] => spec_coverage("docs/spec", "tests/conformance"),
+        ["corpus", step, rest @ ..] => corpus(step, rest),
         _ => Err(USAGE.to_owned()),
     };
     match result {
