@@ -764,10 +764,11 @@ impl Corpus {
         }
         let mut tally = crate::run::Tally::default();
         for m in self.members()? {
-            let report = match (m.outcome, nuni_elm_project::load(&m.dir)) {
-                (None, _) => Err("never built (run `corpus build`)".to_owned()),
-                (_, Err(e)) => Err(format!("nuni cannot load it: {e}")),
-                (Some(outcome), Ok(project)) => {
+            let loaded = m.outcome.map(|o| (o, nuni_elm_project::load(&m.dir)));
+            let report = match loaded {
+                None => Err("never built (run `corpus build`)".to_owned()),
+                Some((_, Err(e))) => Err(format!("nuni cannot load it: {e}")),
+                Some((outcome, Ok(project))) => {
                     let skipped = Err(OracleError::Setup("types not needed".into()));
                     Ok(crate::run::compare_project(
                         &project,
@@ -909,23 +910,24 @@ fn has_glsl_block(b: &[u8]) -> bool {
 
 /// Fetches exactly `commit` of `repo` into `dest` (git verifies the commit hash).
 fn git_fetch(repo: &str, commit: &str, dest: &Path) -> Result<(), String> {
-    let staged = crate::oracle::stage_path(dest);
-    std::fs::create_dir_all(&staged).map_err(|e| e.to_string())?;
-    let git = |args: &[&str]| -> Result<(), String> {
-        let st = std::process::Command::new("git")
-            .args(args)
-            .current_dir(&staged)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map_err(|e| format!("git: {e}"))?;
-        if st.success() { Ok(()) } else { Err(format!("git {} failed for {repo}", args[0])) }
-    };
-    git(&["init", "-q"])?;
-    git(&["fetch", "-q", "--depth", "1", &format!("https://github.com/{repo}"), commit])?;
-    git(&["checkout", "-q", "FETCH_HEAD"])?;
-    let _ = std::fs::remove_dir_all(staged.join(".git"));
-    crate::oracle::rename_into(&staged, dest)
+    crate::oracle::stage_then_publish(dest, |staged| {
+        std::fs::create_dir_all(staged).map_err(|e| e.to_string())?;
+        let git = |args: &[&str]| -> Result<(), String> {
+            let st = std::process::Command::new("git")
+                .args(args)
+                .current_dir(staged)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .map_err(|e| format!("git: {e}"))?;
+            if st.success() { Ok(()) } else { Err(format!("git {} failed for {repo}", args[0])) }
+        };
+        git(&["init", "-q"])?;
+        git(&["fetch", "-q", "--depth", "1", &format!("https://github.com/{repo}"), commit])?;
+        git(&["checkout", "-q", "FETCH_HEAD"])?;
+        let _ = std::fs::remove_dir_all(staged.join(".git"));
+        Ok(())
+    })
 }
 
 #[cfg(test)]

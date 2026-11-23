@@ -164,21 +164,22 @@ impl<'a> Lower<'a> {
         self.first_sig(d).and_then(|tok| self.sym_of(tok))
     }
 
+    fn expose_all(&mut self) {
+        for i in 0..self.hir.defs.len() {
+            self.hir.defs[DefIndex::from_usize(i)].exposed = true;
+        }
+    }
+
     fn exposing(&mut self, header: Option<NodeId>) {
         let t = self.c.tree;
-        // No header means `module Main exposing (..)`; a header without a list exposes nothing.
-        let listed = match header.map(|h| ast::ModuleHeader::cast(t, h).and_then(|h| h.exposing()))
-        {
-            Some(None) => return,
-            Some(Some(exp)) if !exp.exposes_all() => Some(exp),
-            _ => None,
-        };
-        let Some(exp) = listed else {
-            for i in 0..self.hir.defs.len() {
-                self.hir.defs[DefIndex::from_usize(i)].exposed = true;
-            }
+        // No header means `module Main exposing (..)`.
+        let Some(h) = header else { return self.expose_all() };
+        let Some(exp) = ast::ModuleHeader::cast(t, h).and_then(|h| h.exposing()) else {
             return;
         };
+        if exp.exposes_all() {
+            return self.expose_all();
+        }
         // Exposed operators come with infix declarations, beyond milestone 1 (M2-D6).
         let ops: Vec<NodeId> = exp
             .syntax()

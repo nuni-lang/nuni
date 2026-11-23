@@ -119,8 +119,8 @@ pub struct Unsafe(pub String);
 pub fn extract_zip(zip: &[u8], dest: &Path) -> Result<(), String> {
     let mut archive =
         zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(|e| format!("zip: {e}"))?;
-    let staged = crate::oracle::stage_path(dest);
-    let result = (|| -> Result<(), String> {
+    // Another fetcher may have finished first; its copy is identical.
+    crate::oracle::stage_then_publish(dest, |staged| {
         for i in 0..archive.len() {
             let mut entry = archive.by_index(i).map_err(|e| format!("zip entry {i}: {e}"))?;
             let name = String::from_utf8_lossy(entry.name_raw()).into_owned();
@@ -142,15 +142,8 @@ pub fn extract_zip(zip: &[u8], dest: &Path) -> Result<(), String> {
             entry.read_to_end(&mut bytes).map_err(|e| format!("{name}: {e}"))?;
             std::fs::write(&out, bytes).map_err(|e| format!("{}: {e}", out.display()))?;
         }
-        Ok(())
-    })();
-    if let Err(e) = result {
-        let _ = std::fs::remove_dir_all(&staged);
-        return Err(e);
-    }
-    std::fs::create_dir_all(dest.parent().expect("parent")).map_err(|e| e.to_string())?;
-    // Another fetcher may have finished first; its copy is identical.
-    crate::oracle::rename_into(&staged, dest)
+        std::fs::create_dir_all(dest.parent().expect("parent")).map_err(|e| e.to_string())
+    })
 }
 
 /// The path of an archive entry below the stripped top folder: `None` for the top folder

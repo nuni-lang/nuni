@@ -9,11 +9,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use nuni_parity::conformance::TEST_ELM_JSON;
 use nuni_parity::corpus::manifest::{Entry, Manifest};
 use nuni_parity::corpus::{key_extra, module_paths};
 use nuni_parity::oracle::{RunSpec, Variant};
-
-use nuni_parity::conformance::TEST_ELM_JSON as ELM_JSON;
 
 /// The scratch cache and repository, with the fixture built; `None` when the oracle is skipped.
 fn fixture(name: &str) -> Option<(PathBuf, PathBuf, PathBuf)> {
@@ -22,7 +21,7 @@ fn fixture(name: &str) -> Option<(PathBuf, PathBuf, PathBuf)> {
     let oracle = nuni_parity::testing::oracle_or_skip(cache.clone())?;
     let dir = cache.join("corpus/projects/fixture/app/c0");
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    std::fs::write(dir.join("elm.json"), ELM_JSON).unwrap();
+    std::fs::write(dir.join("elm.json"), TEST_ELM_JSON).unwrap();
     std::fs::write(
         dir.join("src/Main.elm"),
         "module Main exposing (..)\n\n\nx : Int\nx =\n    1\n",

@@ -19,6 +19,7 @@ use nuni_base::Phase;
 use nuni_base::rng::SplitMix64;
 
 use super::{Corpus, has_glsl_block, module_paths};
+use crate::conformance::{TEST_APP_DEPENDENCIES, TEST_ELM_JSON};
 use crate::oracle::{OracleVerdict, Variant, module_verdicts};
 use crate::run::{Hooks, Report, compare_project};
 
@@ -240,8 +241,6 @@ struct Case {
     syntax_rejected: Option<bool>,
 }
 
-use crate::conformance::{TEST_APP_DEPENDENCIES, TEST_ELM_JSON as ELM_JSON};
-
 /// The module name a file's header gives (`module A.B exposing …`), if it gives one: the
 /// first significant tokens, so comments anywhere in the header are skipped.
 fn header_name(src: &[u8]) -> Option<String> {
@@ -269,7 +268,7 @@ fn header_name(src: &[u8]) -> Option<String> {
 }
 
 impl Corpus {
-    /// The modules that the dependencies of [`ELM_JSON`] expose (from the oracle's home).
+    /// The modules that the dependencies of [`TEST_ELM_JSON`] expose (from the oracle's home).
     fn app_dependency_modules(&self) -> Result<std::collections::BTreeSet<String>, String> {
         let home = self.oracle.ensure_elm_home().map_err(|e| e.to_string())?;
         let mut out = std::collections::BTreeSet::new();
@@ -302,29 +301,31 @@ impl Corpus {
         if !root.exists() {
             let zip =
                 super::fetch::get(&format!("https://codeload.github.com/{repo}/zip/{commit}"))?;
-            let stage = crate::oracle::stage_path(&root);
-            let mut archive =
-                zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(|e| e.to_string())?;
-            let mut n = 0;
-            for i in 0..archive.len() {
-                let mut f = archive.by_index(i).map_err(|e| e.to_string())?;
-                let name = f.name().map_err(|e| e.to_string())?.into_owned();
-                let Some((_, rel)) = name.split_once("/tests/test-files/") else { continue };
-                if !rel.ends_with(".elm") || f.is_dir() {
-                    continue;
+            crate::oracle::stage_then_publish(&root, |stage| {
+                let mut archive =
+                    zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(|e| e.to_string())?;
+                let mut n = 0;
+                for i in 0..archive.len() {
+                    let mut f = archive.by_index(i).map_err(|e| e.to_string())?;
+                    let name = f.name().map_err(|e| e.to_string())?.into_owned();
+                    let Some((_, rel)) = name.split_once("/tests/test-files/") else { continue };
+                    if !rel.ends_with(".elm") || f.is_dir() {
+                        continue;
+                    }
+                    let mut src = Vec::new();
+                    std::io::Read::read_to_end(&mut f, &mut src).map_err(|e| e.to_string())?;
+                    let module = header_name(&src).unwrap_or_else(|| "Main".to_owned());
+                    let dir = stage.join(format!("{n:03}-{}", rel.replace(['/', '.'], "_")));
+                    let path = dir.join("src").join(module.replace('.', "/") + ".elm");
+                    std::fs::create_dir_all(path.parent().expect("a parent"))
+                        .map_err(|e| e.to_string())?;
+                    std::fs::write(dir.join("elm.json"), TEST_ELM_JSON)
+                        .map_err(|e| e.to_string())?;
+                    std::fs::write(&path, &src).map_err(|e| e.to_string())?;
+                    n += 1;
                 }
-                let mut src = Vec::new();
-                std::io::Read::read_to_end(&mut f, &mut src).map_err(|e| e.to_string())?;
-                let module = header_name(&src).unwrap_or_else(|| "Main".to_owned());
-                let dir = stage.join(format!("{n:03}-{}", rel.replace(['/', '.'], "_")));
-                let path = dir.join("src").join(module.replace('.', "/") + ".elm");
-                std::fs::create_dir_all(path.parent().expect("a parent"))
-                    .map_err(|e| e.to_string())?;
-                std::fs::write(dir.join("elm.json"), ELM_JSON).map_err(|e| e.to_string())?;
-                std::fs::write(&path, &src).map_err(|e| e.to_string())?;
-                n += 1;
-            }
-            crate::oracle::rename_into(&stage, &root)?;
+                Ok(())
+            })?;
         }
         let mut dirs: Vec<PathBuf> = std::fs::read_dir(&root)
             .map_err(|e| format!("{}: {e}", root.display()))?
@@ -434,6 +435,8 @@ impl Corpus {
         }
         let mut outcomes = std::collections::BTreeMap::new();
         if !planned.is_empty() {
+            // Fail once, early, when there is no snapshot to write `registry.dat` from.
+            self.registry_dat(&m)?;
             let mut built = 0usize;
             super::parallel(
                 &planned,

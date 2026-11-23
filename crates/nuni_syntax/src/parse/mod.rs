@@ -12,8 +12,9 @@
 //! **Layout.** A top-level declaration starts at column 1, and every other token of it is past
 //! the indent and past column 1 (`Parse/Space.hs` `checkFreshLine`, `checkIndent`), on Elm's
 //! `Word16` columns, so a token 65,536 columns further also counts as column 1. A token at
-//! column 1 therefore ends the current declaration; it is also the recovery point: tokens of a declaration that do not parse are wrapped in an
-//! [`SyntaxKind::Error`] node up to there, and the next declaration parses normally.
+//! column 1 therefore ends the current declaration; it is also the recovery point: tokens of
+//! a declaration that do not parse are wrapped in an [`SyntaxKind::Error`] node up to there,
+//! and the next declaration parses normally.
 //!
 //! **Operator characters** are one token each; the parser groups byte-adjacent ones
 //! ([`Parser::at_word`]), as Elm's `word1`/`word2` and `chompOps` do by context.

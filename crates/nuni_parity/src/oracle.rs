@@ -133,6 +133,20 @@ pub(crate) fn rename_into(staged: &Path, dest: &Path) -> Result<(), String> {
     }
 }
 
+/// Builds a directory at a fresh stage beside `dest` with `fill`, then publishes it with
+/// [`rename_into`]; a failed `fill` leaves nothing behind.
+pub(crate) fn stage_then_publish(
+    dest: &Path,
+    fill: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    let staged = stage_path(dest);
+    if let Err(e) = fill(&staged) {
+        let _ = std::fs::remove_dir_all(&staged);
+        return Err(e);
+    }
+    rename_into(&staged, dest)
+}
+
 /// [`rename_into`], as an oracle setup error.
 fn publish(staged: &Path, dest: &Path) -> Result<(), OracleError> {
     rename_into(staged, dest).map_err(OracleError::Setup)
@@ -660,6 +674,7 @@ impl Oracle {
         modules: &[String],
         timeout: Duration,
     ) -> Result<Outcome, OracleError> {
+        self.runnable_binary()?;
         let elm_home = self.ensure_elm_home()?;
         let _ = std::fs::remove_dir_all(dir.join("elm-stuff"));
         let out = self.timed_in_place(dir, &elm_home, modules, timeout).map(|(_, o)| o);
