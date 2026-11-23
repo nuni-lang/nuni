@@ -70,3 +70,18 @@ fn types_shared_by_unification_are_walked_once() {
         nuni_ir::display_type(&t.types, t.def_scheme[nuni_ir::DefIndex(1)].ty, &result.interner);
     assert!(ty.len() < 10_000_000, "printed {} bytes", ty.len());
 }
+
+#[test]
+fn a_header_naming_another_module_is_a_syntax_error_at_the_name() {
+    let src = "module Other exposing (..)\n\n\nx =\n    1\n".to_owned();
+    let result = check(&project(src), &Options::default());
+    let m = &result.modules[0];
+    assert_eq!(m.verdict, Verdict::Reject(nuni_base::Phase::Syntax));
+    let d = m
+        .diagnostics
+        .iter()
+        .find(|d| d.code == nuni_base::codes::MODULE_NAME_MISMATCH)
+        .expect("mismatch");
+    // `Other` is bytes 7..12 of the file, in the module's own file.
+    assert_eq!((d.primary.file, d.primary.start, d.primary.end), (m.file, 7, 12));
+}
