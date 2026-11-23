@@ -65,6 +65,24 @@ fn the_corpus_lexes_and_tiles() {
                 if let Some(bad) = dirty_header_or_infix(&tree) {
                     problems.push(format!("{} {path}: {bad}", m.key));
                 }
+                // A wrong kernel flag would parse `infix …` as a value declaration: every line
+                // of the source that starts with `infix ` must be an `InfixDecl`.
+                let want = text
+                    .bytes()
+                    .split(|&b| b == b'\n')
+                    .filter(|l| l.starts_with(b"infix "))
+                    .count();
+                let got = tree
+                    .children(tree.root())
+                    .into_iter()
+                    .filter(|&c| tree.node(c).kind == nuni_syntax::SyntaxKind::InfixDecl)
+                    .count();
+                if want != got {
+                    problems.push(format!(
+                        "{} {path}: {want} infix lines, {got} InfixDecl nodes",
+                        m.key
+                    ));
+                }
             }
             if clean_set.contains(path) {
                 clean += 1;

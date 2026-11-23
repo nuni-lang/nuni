@@ -34,3 +34,6 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 
 ## M2 checkpoint 2 (scalar lexer)
 - N4 (done in CP4: `grammar/annotation-doc-between.elm`, rejected by both): a doc comment between an annotation and its definition.
+
+## M2 checkpoint 4 (module structure)
+- N2 (for M3/M4): `tests/conformance/grammar/kernel-effect-module` matches the oracle at Names only because nuni reports UNSUPPORTED for the custom type, while Elm rejects for missing effect-manager functions. When sema handles custom types, nuni needs Elm's effect-manager checks for this test to keep passing.
