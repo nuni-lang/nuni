@@ -16,6 +16,9 @@ fn check(bytes: &[u8]) -> SyntaxTree {
         .tokens
         .verify(src.len())
         .unwrap_or_else(|e| panic!("I1 on {:?}: {e}", String::from_utf8_lossy(bytes)));
+    lexed
+        .same_as(&nuni_syntax::lex_scalar(&src, FileId(0)))
+        .unwrap_or_else(|e| panic!("I4 on {:?}: {e}", String::from_utf8_lossy(bytes)));
     let (tree, _) = parse(lexed, FileId(0));
     tree.verify().unwrap_or_else(|e| panic!("I3 on {:?}: {e}", String::from_utf8_lossy(bytes)));
     assert_eq!(tree.print(src.bytes()), bytes, "I2");

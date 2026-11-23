@@ -28,6 +28,8 @@
 
 use nuni_base::{Diagnostic, FileId, LocalInterner, LocalSym, Phase, Span, codes};
 
+mod simd;
+
 use crate::SourceText;
 use crate::unicode;
 
@@ -172,7 +174,7 @@ impl TokenKind {
 /// of the `k`th name-bearing token. A qualified name gives `(qualifier, name)`, and the first
 /// character of an operator run gives `(NO_QUALIFIER, run)` with the whole run's text (runs that
 /// are only punctuation, `= : | -> . ..`, carry none).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct NameSyms {
     /// Token indices of name-bearing tokens, ascending.
     pub tokens: Vec<u32>,
@@ -203,7 +205,7 @@ impl NameSyms {
 }
 
 /// The token stream of one file plus the parser's significant-token view.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Tokens {
     /// Kind of each token.
     pub kind: Vec<TokenKind>,
@@ -280,6 +282,31 @@ pub struct Lexed<'s> {
     pub name_syms: NameSyms,
     /// Lexical diagnostics (tabs, unterminated comments and literals, invalid bytes).
     pub diagnostics: Vec<Diagnostic>,
+}
+
+impl Lexed<'_> {
+    /// Whether `other` is exactly the same lexing (I4): tokens and the significant view,
+    /// `\r` ranges, names (by text), and diagnostics. Returns the first difference.
+    pub fn same_as(&self, other: &Lexed<'_>) -> Result<(), String> {
+        let (a, b) = (&self.tokens, &other.tokens);
+        let field = |name: &str, eq: bool| if eq { Ok(()) } else { Err(format!("{name} differ")) };
+        field("token kinds", a.kind == b.kind)?;
+        field("token starts", a.start == b.start)?;
+        field("significant tokens", a.sig == b.sig && a.sig_kind == b.sig_kind)?;
+        field("columns", a.sig_col == b.sig_col)?;
+        field("\\r ranges", a.cr_ranges == b.cr_ranges)?;
+        field("name tokens", self.name_syms.tokens == other.name_syms.tokens)?;
+        let text = |l: &Lexed<'_>| -> Vec<(Option<String>, String)> {
+            let r = |s: u32| l.names.resolve(LocalSym::from_u32(s)).to_owned();
+            l.name_syms
+                .syms
+                .iter()
+                .map(|&(q, n)| ((q != NO_QUALIFIER).then(|| r(q)), r(n)))
+                .collect()
+        };
+        field("names", text(self) == text(other))?;
+        field("diagnostics", self.diagnostics == other.diagnostics)
+    }
 }
 
 /// Elm's operator characters (`Parse/Symbol.hs` `binopCharSet`).
@@ -388,18 +415,54 @@ fn inner(src: &[u8], i: usize) -> usize {
     }
 }
 
-/// The end of the name-continuing characters from `i` (`chompInnerChars`).
-fn inner_end(src: &[u8], mut i: usize) -> usize {
-    loop {
-        match inner(src, i) {
-            0 => return i,
-            w => i += w,
-        }
+/// The byte scans the lexer's hot loops make, in two implementations that must agree (I4):
+/// [`Scalar`] and the `std::simd` twin [`simd::Simd`]. Each takes the padded buffer (at least
+/// [`crate::PADDING`] bytes past `len`, all zero, so a 64-byte load at any `i < len` is in
+/// bounds), the text's length, and a start `i < len`, and returns an index in `i..=len`.
+pub(crate) trait Scan {
+    /// The first index whose byte is neither a space nor `\r`.
+    fn spaces_end(p: &[u8], len: usize, i: usize) -> usize;
+    /// The first index whose byte is `\n`.
+    fn line_end(p: &[u8], len: usize, i: usize) -> usize;
+    /// The first index whose byte is `{`, `-` or a tab (what a block comment's body must look
+    /// at).
+    fn comment_next(p: &[u8], len: usize, i: usize) -> usize;
+    /// The first index whose byte is not an ASCII letter, digit or `_`.
+    fn ascii_ident_end(p: &[u8], len: usize, i: usize) -> usize;
+    /// The first index whose byte is `"`, `\` or `\n` (what a string's body must look at).
+    fn string_next(p: &[u8], len: usize, i: usize) -> usize;
+}
+
+/// The scalar scans: the twin's oracle.
+pub(crate) struct Scalar;
+
+fn scalar_find(p: &[u8], len: usize, i: usize, stop: impl Fn(u8) -> bool) -> usize {
+    p[i..len].iter().position(|&b| stop(b)).map_or(len, |k| i + k)
+}
+
+impl Scan for Scalar {
+    fn spaces_end(p: &[u8], len: usize, i: usize) -> usize {
+        scalar_find(p, len, i, |b| b != b' ' && b != b'\r')
+    }
+    fn line_end(p: &[u8], len: usize, i: usize) -> usize {
+        scalar_find(p, len, i, |b| b == b'\n')
+    }
+    fn comment_next(p: &[u8], len: usize, i: usize) -> usize {
+        scalar_find(p, len, i, |b| matches!(b, b'{' | b'-' | b'\t'))
+    }
+    fn ascii_ident_end(p: &[u8], len: usize, i: usize) -> usize {
+        scalar_find(p, len, i, |b| !(b.is_ascii_alphanumeric() || b == b'_'))
+    }
+    fn string_next(p: &[u8], len: usize, i: usize) -> usize {
+        scalar_find(p, len, i, |b| matches!(b, b'"' | b'\\' | b'\n'))
     }
 }
 
-struct Lexer<'s> {
+struct Lexer<'s, S: Scan> {
     src: &'s [u8],
+    /// `src` plus its zero padding, for the scans.
+    padded: &'s [u8],
+    scan: std::marker::PhantomData<S>,
     file: FileId,
     out: Tokens,
     names: LocalInterner<'s>,
@@ -420,7 +483,21 @@ struct Lexer<'s> {
     prev_end: Option<(u16, u16)>,
 }
 
-impl<'s> Lexer<'s> {
+impl<'s, S: Scan> Lexer<'s, S> {
+    /// The end of the name-continuing characters from `i` (`chompInnerChars`): ASCII runs by
+    /// scan, other characters one at a time.
+    fn inner_end(&self, mut i: usize) -> usize {
+        loop {
+            if i < self.src.len() {
+                i = S::ascii_ident_end(self.padded, self.src.len(), i);
+            }
+            match inner(self.src, i) {
+                0 => return i,
+                w => i += w,
+            }
+        }
+    }
+
     fn push(&mut self, kind: TokenKind, start: usize) {
         self.out.kind.push(kind);
         self.out.start.push(start as u32);
@@ -539,9 +616,7 @@ impl<'s> Lexer<'s> {
                     self.seen_sig_on_line = false;
                 }
                 b' ' | b'\r' => {
-                    while i < n && (src[i] == b' ' || src[i] == b'\r') {
-                        i += 1;
-                    }
+                    i = S::spaces_end(self.padded, n, i);
                     self.push(TokenKind::Whitespace, start);
                 }
                 b'\t' => {
@@ -552,9 +627,7 @@ impl<'s> Lexer<'s> {
                     self.tab_diag(start, i);
                 }
                 b'-' if src.get(i + 1) == Some(&b'-') => {
-                    while i < n && src[i] != b'\n' {
-                        i += 1;
-                    }
+                    i = S::line_end(self.padded, n, i);
                     self.push(TokenKind::LineComment, start);
                     self.out.cr_ranges.push((start as u32, i as u32));
                 }
@@ -588,7 +661,7 @@ impl<'s> Lexer<'s> {
                     if inner(src, i) > 0 {
                         // `_x`: Elm rejects a name starting with `_` everywhere
                         // (`Parse/Pattern.hs` `PWildcardNotVar`; `Var.lower` fails on `_`).
-                        i = inner_end(src, i);
+                        i = self.inner_end(i);
                         self.token(TokenKind::Invalid, start, i);
                         self.diag(codes::BAD_NAME, start, i, "names cannot start with `_`");
                     } else {
@@ -704,7 +777,7 @@ impl<'s> Lexer<'s> {
     /// A lower name or a keyword at `*i`.
     fn lower(&mut self, i: &mut usize) {
         let start = *i;
-        *i = inner_end(self.src, start + lower_start(self.src, start));
+        *i = self.inner_end(start + lower_start(self.src, start));
         match keyword(&self.src[start..*i]) {
             Some(k) => self.token(k, start, *i),
             None => {
@@ -721,14 +794,14 @@ impl<'s> Lexer<'s> {
     fn upper(&mut self, i: &mut usize) {
         let src = self.src;
         let start = *i;
-        *i = inner_end(src, start + upper_start(src, start));
+        *i = self.inner_end(start + upper_start(src, start));
         let mut kind = TokenKind::UpperName;
         while *i < src.len() && src[*i] == b'.' {
             if let w @ 1.. = upper_start(src, *i + 1) {
-                *i = inner_end(src, *i + 1 + w);
+                *i = self.inner_end(*i + 1 + w);
                 kind = TokenKind::QualUpper;
             } else if let w @ 1.. = lower_start(src, *i + 1) {
-                *i = inner_end(src, *i + 1 + w);
+                *i = self.inner_end(*i + 1 + w);
                 kind = TokenKind::QualLower;
                 break;
             } else {
@@ -753,6 +826,15 @@ impl<'s> Lexer<'s> {
         let mut depth = 1u32;
         let mut tabs: Option<usize> = None;
         while *i < n && depth > 0 {
+            // Skip to the next byte that matters; a pending run of tabs ends before it.
+            let next = S::comment_next(self.padded, n, *i);
+            if next > *i {
+                if let Some(t) = tabs.take() {
+                    self.tab_diag(t, *i);
+                }
+                *i = next;
+                continue;
+            }
             if src[*i] == b'{' && src.get(*i + 1) == Some(&b'-') {
                 depth += 1;
                 *i += 2;
@@ -964,6 +1046,11 @@ impl<'s> Lexer<'s> {
             if *i >= n {
                 break false;
             }
+            let next = S::string_next(self.padded, n, *i);
+            if next > *i {
+                *i = next;
+                continue;
+            }
             match src[*i] {
                 b'\\' => match self.escape(*i) {
                     Some(e) => *i = e,
@@ -1053,11 +1140,23 @@ impl<'s> Lexer<'s> {
 }
 
 /// Lexes `src`. Never fails: problems are reported as diagnostics and invalid bytes become
-/// [`TokenKind::Invalid`] tokens.
+/// [`TokenKind::Invalid`] tokens. Uses the `std::simd` scans.
 pub fn lex<'s>(src: &'s SourceText, file: FileId) -> Lexed<'s> {
+    lex_with::<simd::Simd>(src, file)
+}
+
+/// [`lex`] with the scalar scans: the SIMD lexer's oracle (I4). Its output must equal
+/// [`lex`]'s exactly.
+pub fn lex_scalar<'s>(src: &'s SourceText, file: FileId) -> Lexed<'s> {
+    lex_with::<Scalar>(src, file)
+}
+
+fn lex_with<'s, S: Scan>(src: &'s SourceText, file: FileId) -> Lexed<'s> {
     let bytes = src.bytes();
-    let mut lx = Lexer {
+    let mut lx = Lexer::<S> {
         src: bytes,
+        padded: src.padded(),
+        scan: std::marker::PhantomData,
         file,
         out: Tokens::default(),
         names: LocalInterner::new(),

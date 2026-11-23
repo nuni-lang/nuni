@@ -1,5 +1,6 @@
-//! The lexer on the whole corpus (milestone 2, checkpoint 2): I1 on every module, and no
-//! Syntax diagnostic from the lexer in any module whose syntax the oracle accepted.
+//! The lexer on the whole corpus (milestone 2, checkpoints 2 and 3): I1 and I4 (the SIMD and
+//! scalar lexers agree) on every module, and no Syntax diagnostic from the lexer in any module
+//! whose syntax the oracle accepted.
 //!
 //! Needs the fetched and built corpus (`nuni_parity corpus …`); without it the test skips
 //! visibly, and `NUNI_REQUIRE_ORACLE=1` turns the skip into a failure.
@@ -34,6 +35,9 @@ fn the_corpus_lexes_and_tiles() {
             files += 1;
             if let Err(e) = lexed.tokens.verify(text.bytes().len() as u32) {
                 problems.push(format!("{} {path}: I1: {e}", m.key));
+            }
+            if let Err(e) = lexed.same_as(&nuni_syntax::lex_scalar(&text, FileId(0))) {
+                problems.push(format!("{} {path}: I4: {e}", m.key));
             }
             if clean_set.contains(path) {
                 clean += 1;

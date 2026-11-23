@@ -5,6 +5,8 @@
 //! [`lex`] produces [`Tokens`]; [`parse`] produces a [`SyntaxTree`] that always covers every
 //! byte and carries its own diagnostics; [`SyntaxTree::print`] reproduces the input exactly.
 
+#![feature(portable_simd)]
+
 pub mod cst;
 pub mod lex;
 pub mod parse;
@@ -13,6 +15,7 @@ pub mod unicode;
 pub use cst::{Node, NodeId, SyntaxKind, SyntaxTree};
 pub use lex::{
     COL_MASK, LINE_START, Lexed, NO_QUALIFIER, NameSyms, POS_ADJACENT, TokenKind, Tokens, lex,
+    lex_scalar,
 };
 pub use parse::{MAX_DEPTH, parse};
 

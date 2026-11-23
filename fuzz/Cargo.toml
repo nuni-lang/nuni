@@ -1,0 +1,31 @@
+[package]
+name = "nuni-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Not part of the main workspace: cargo-fuzz builds it with its own flags.
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+nuni_base = { path = "../crates/nuni_base" }
+nuni_syntax = { path = "../crates/nuni_syntax" }
+
+[[bin]]
+name = "lex_roundtrip"
+path = "fuzz_targets/lex_roundtrip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lex_simd_vs_scalar"
+path = "fuzz_targets/lex_simd_vs_scalar.rs"
+test = false
+doc = false
+bench = false
