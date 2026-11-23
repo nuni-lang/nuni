@@ -599,6 +599,8 @@ mod tests {
             "{ x }",
             "t0 t1",
             "elm/core:Basics.Int -> ",
+            "app:Main",
+            "elm/core:Basics.int",
         ] {
             assert!(parse(bad).is_err(), "{bad:?} should not parse");
         }
@@ -681,9 +683,9 @@ mod tests {
     /// occurrence split off, two variable occurrences swapped, changed arity, a field renamed
     /// or removed. Some are alpha-equivalent to `t` (renaming a variable that occurs once);
     /// [`alpha_equivalent`] tells which.
-    fn mutants(t: &NType) -> Vec<NType> {
+    fn mutants(t: &NType) -> Vec<(NType, bool)> {
         let mut out = Vec::new();
-        mutate(t, &mut |m| out.push(m), &|x| x.clone());
+        mutate(t, &mut |m| out.push((m, false)), &|x| x.clone());
         // Swap two occurrences holding different variables.
         let vs = vars(t);
         for i in 0..vs.len() {
@@ -691,7 +693,7 @@ mod tests {
                 if vs[i] != vs[j] {
                     let mut swapped = vs.clone();
                     swapped.swap(i, j);
-                    out.push(with_vars(t, &mut swapped.into_iter()));
+                    out.push((with_vars(t, &mut swapped.into_iter()), true));
                 }
             }
         }
@@ -901,24 +903,18 @@ mod tests {
         for _ in 0..2_000 {
             let t = direct(&gen_type(&mut r, 3));
             let s = t.to_string();
-            let n_vars = vars(&t).len();
-            for m in mutants(&t) {
+            for (m, is_swap) in mutants(&t) {
                 let ms = m.renormalize().to_string();
                 let expect_same = alpha_equivalent(&t, &m);
                 assert_eq!(same(&s, &ms).unwrap(), expect_same, "{s}  vs mutant  {ms}");
                 if !expect_same {
                     unequal += 1;
-                    if vars(&m).len() == n_vars
-                        && with_vars(&m, &mut std::iter::repeat(NVar { class: None, n: 0 }))
-                            == with_vars(&t, &mut std::iter::repeat(NVar { class: None, n: 0 }))
-                    {
-                        swaps += 1;
-                    }
+                    swaps += usize::from(is_swap);
                 }
             }
         }
         assert!(unequal > 10_000, "too few unequal mutants: {unequal}");
-        assert!(swaps > 1_000, "too few variable-only mutants: {swaps}");
+        assert!(swaps > 1_000, "too few unequal swap mutants: {swaps}");
     }
 
     #[test]
