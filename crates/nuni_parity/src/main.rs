@@ -61,6 +61,7 @@ const USAGE: &str = "usage:
   nuni_parity conformance [<dir>]
   nuni_parity spec-coverage
   nuni_parity corpus snapshot|solve|fetch|build|report [--jobs N] [--retry]
+  nuni_parity corpus check [--through <phase>]
   nuni_parity unicode-oracle
   nuni_parity unicode-tables <unicode-version> [--write]
 
@@ -86,7 +87,8 @@ version of every package that admits elm 0.19.1 and solves its dependencies as E
 downloads and verifies every needed version into $NUNI_CACHE/corpus; build runs elm 0.19.1 on
 each member offline, in a private ELM_HOME holding exactly its solved versions (2 at a time;
 --retry re-judges members that earlier builds excluded);
-report prints the yield. Results are recorded in parity/corpus.toml; re-runs skip what is done.
+report prints the yield; check compares nuni with every member's cached build, through
+--through (default syntax; at most names). Results are recorded in parity/corpus.toml; re-runs skip what is done.
 
 Exit codes: 0 everything matched; 1 a mismatch (or, for spec-coverage, a problem); 2 nothing
 mismatched but something could not be compared (excluded, limit, internal, oracle failure,
@@ -180,10 +182,14 @@ fn spec_coverage(spec: &str, tests: &str) -> Result<u8, String> {
 
 /// `corpus <step> [--jobs N] [--retry]`, from the repository root.
 fn corpus(step: &str, rest: &[&str]) -> Result<u8, String> {
-    let (mut jobs, mut retry) = (None, false);
+    let (mut jobs, mut retry, mut through) = (None, false, Phase::Syntax);
     let mut args = rest.iter();
     while let Some(a) = args.next() {
         match *a {
+            "--through" if step == "check" => {
+                let p = args.next().ok_or(USAGE)?;
+                through = Phase::parse(p).ok_or_else(|| format!("unknown phase {p:?}"))?;
+            }
             "--jobs" => {
                 let n = args.next().ok_or(USAGE)?;
                 jobs = Some(n.parse::<usize>().map_err(|_| format!("bad --jobs {n:?}"))?);
@@ -205,6 +211,15 @@ fn corpus(step: &str, rest: &[&str]) -> Result<u8, String> {
         "fetch" => c.fetch(jobs.unwrap_or(8))?,
         "build" => c.build(jobs.unwrap_or(2), retry)?,
         "report" => c.report()?,
+        "check" => {
+            let hooks = nuni_parity::run::Hooks {
+                inject_internal: std::env::var("NUNI_PARITY_INJECT_INTERNAL").ok(),
+                ..Default::default()
+            };
+            let (out, code) = c.check(through, &hooks)?;
+            print!("{out}");
+            return Ok(code);
+        }
         _ => return Err(USAGE.to_owned()),
     };
     println!("{}", out.trim_end());

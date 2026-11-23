@@ -1,0 +1,141 @@
+//! `corpus check` on a one-member fixture corpus: its output and exit codes, pinned.
+//!
+//! The fixture is an application with an accepted module and a syntax error, built by the
+//! oracle into a scratch cache under the cache key `corpus build` would use; the command then
+//! finds that build, as it finds the real corpus's. `Bad`'s first error is reported at a
+//! different position by the two sides (a metric, counted in the summary). Needs the oracle (see `oracle_runner.rs`).
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use nuni_parity::corpus::manifest::{Entry, Manifest};
+use nuni_parity::corpus::{key_extra, module_paths};
+use nuni_parity::oracle::{RunSpec, Variant};
+
+const ELM_JSON: &str = r#"{
+    "type": "application",
+    "source-directories": ["src"],
+    "elm-version": "0.19.1",
+    "dependencies": {"direct": {"elm/core": "1.0.5", "elm/json": "1.1.3"}, "indirect": {}},
+    "test-dependencies": {"direct": {}, "indirect": {}}
+}
+"#;
+
+/// The scratch cache and repository, with the fixture built; `None` when the oracle is skipped.
+fn fixture(name: &str) -> Option<(PathBuf, PathBuf, PathBuf)> {
+    let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let cache = tmp.join("cache");
+    let oracle = nuni_parity::testing::oracle_or_skip(cache.clone())?;
+    let dir = cache.join("corpus/projects/fixture/app/c0");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("elm.json"), ELM_JSON).unwrap();
+    std::fs::write(
+        dir.join("src/Main.elm"),
+        "module Main exposing (..)\n\n\nx : Int\nx =\n    1\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/Bad.elm"), "module Bad exposing (..)\n\n\nx =\n    (\n").unwrap();
+
+    let entry = Entry {
+        fields: BTreeMap::from([("commit".to_owned(), "c0".to_owned())]),
+        deps: vec!["elm/core@1.0.5".into(), "elm/json@1.1.3".into()],
+        status: "included".into(),
+        ..Entry::default()
+    };
+    let manifest = Manifest {
+        snapshot_date: "2026-11-23".into(),
+        snapshot_sha256: "0".repeat(64),
+        projects: BTreeMap::from([("fixture/app".to_owned(), entry.clone())]),
+        ..Manifest::default()
+    };
+    let modules = module_paths(&dir).unwrap();
+    let extra = key_extra(&manifest.snapshot_sha256, &entry);
+    let spec = RunSpec { key_extra: &extra, ..RunSpec::default() };
+    oracle
+        .run_with(&dir, Variant::Pristine, &modules, &spec)
+        .expect("the oracle builds the fixture");
+
+    let repo = tmp.join("repo");
+    std::fs::create_dir_all(repo.join("parity")).unwrap();
+    std::fs::write(repo.join("parity/corpus.toml"), manifest.render()).unwrap();
+    Some((repo, cache, dir))
+}
+
+fn corpus_check(repo: &Path, cache: &Path, args: &[&str], inject: Option<&str>) -> (i32, String) {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_nuni_parity"));
+    cmd.args(["corpus", "check"]).args(args).current_dir(repo).env("NUNI_CACHE", cache);
+    match inject {
+        Some(m) => cmd.env("NUNI_PARITY_INJECT_INTERNAL", m),
+        None => cmd.env_remove("NUNI_PARITY_INJECT_INTERNAL"),
+    };
+    let out = cmd.output().expect("run nuni_parity");
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    (out.status.code().expect("an exit code"), text)
+}
+
+const SUMMARY: &str = "corpus check through syntax: 1 members, 2 modules match, 0 mismatches, \
+                       0 not compared (1 rejections differ in first-error position)\n";
+
+#[test]
+fn a_matching_corpus_exits_0() {
+    let Some((repo, cache, _)) = fixture("corpus-check-match") else { return };
+    assert_eq!(corpus_check(&repo, &cache, &[], None), (0, SUMMARY.to_owned()));
+    // Through Names too: neither module imports anything.
+    let (code, out) = corpus_check(&repo, &cache, &["--through", "names"], None);
+    assert_eq!((code, out.as_str()), (0, SUMMARY.replace("syntax", "names").as_str()));
+}
+
+#[test]
+fn a_names_phase_internal_error_is_projected_away_but_fails_the_run() {
+    let Some((repo, cache, _)) = fixture("corpus-check-internal") else { return };
+    let (code, out) = corpus_check(&repo, &cache, &[], Some("Main"));
+    assert_eq!(
+        (code, out.as_str()),
+        (
+            1,
+            "MISMATCH fixture/app Main: nuni internal error (after syntax)\n\
+             corpus check through syntax: 1 members, 2 modules match, 1 mismatches, \
+             0 not compared (1 rejections differ in first-error position)\n"
+        )
+    );
+}
+
+#[test]
+fn an_unbuilt_member_is_not_compared_and_types_cannot_be_checked() {
+    let Some((repo, cache, dir)) = fixture("corpus-check-unbuilt") else { return };
+    // A changed source has no cached build under its new key.
+    std::fs::write(dir.join("src/Main.elm"), "module Main exposing (..)\n\n\nx =\n    2\n")
+        .unwrap();
+    let (code, out) = corpus_check(&repo, &cache, &[], None);
+    assert_eq!(
+        (code, out.as_str()),
+        (
+            2,
+            "NOT COMPARED fixture/app: never built (run `corpus build`)\n\
+             corpus check through syntax: 1 members, 0 modules match, 0 mismatches, \
+             1 not compared (0 rejections differ in first-error position)\n"
+        )
+    );
+    let (code, out) = corpus_check(&repo, &cache, &["--through", "types"], None);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("through names at most"), "{out}");
+}
+
+#[test]
+fn corpus_report_gives_the_yield_and_the_unannotated_share() {
+    let Some((repo, cache, _)) = fixture("corpus-report") else { return };
+    let out = Command::new(env!("CARGO_BIN_EXE_nuni_parity"))
+        .args(["corpus", "report"])
+        .current_dir(&repo)
+        .env("NUNI_CACHE", &cache)
+        .output()
+        .expect("run nuni_parity");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "corpus: 1 of 1 members included (100.0%), 2 modules, 11 lines\n\
+         \x20 top-level definitions: 2, unannotated: 1 (50.0%)\n"
+    );
+    assert_eq!(out.status.code(), Some(0));
+}

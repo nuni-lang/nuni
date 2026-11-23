@@ -83,7 +83,8 @@ impl Member {
 }
 
 /// The cache-key material of a member's build: the snapshot and its solved versions.
-fn key_extra(snapshot: &str, e: &Entry) -> String {
+/// The oracle cache-key material of a member's build: the snapshot and its solution.
+pub fn key_extra(snapshot: &str, e: &Entry) -> String {
     format!("snapshot {snapshot}\n{}", e.deps.join("\n"))
 }
 
@@ -740,6 +741,68 @@ impl Corpus {
         }
         self.save(m)?;
         Ok(excluded_now)
+    }
+
+    /// `check`: nuni against every included member's cached oracle build, through `through`
+    /// (at most Names: the corpus has no typed oracle builds). Returns the output and the exit
+    /// code: 1 on any mismatch or nuni internal error, else 2 if anything was not comparable,
+    /// else 0.
+    pub fn check(
+        &self,
+        through: nuni_base::Phase,
+        hooks: &crate::run::Hooks,
+    ) -> Result<(String, u8), String> {
+        if through >= nuni_base::Phase::Types {
+            return Err(
+                "corpus check goes through names at most: the corpus has no typed oracle builds"
+                    .into(),
+            );
+        }
+        let (mut mismatches, mut not_comparable) = (Vec::new(), Vec::new());
+        let (mut members, mut matched, mut first_error_differs) = (0usize, 0usize, 0usize);
+        for m in self.members()? {
+            members += 1;
+            let Some(outcome) = m.outcome else {
+                not_comparable.push(format!("{}: never built (run `corpus build`)", m.key));
+                continue;
+            };
+            let project = match nuni_elm_project::load(&m.dir) {
+                Ok(p) => p,
+                Err(e) => {
+                    not_comparable.push(format!("{}: nuni cannot load it: {e}", m.key));
+                    continue;
+                }
+            };
+            let skipped = Err(crate::oracle::OracleError::Setup("types not needed".into()));
+            let r =
+                crate::run::compare_project(&project, &m.key, Ok(outcome), skipped, through, hooks)
+                    .map_err(|e| e.to_string())?;
+            mismatches.extend(r.mismatches.iter().map(|l| format!("{} {l}", m.key)));
+            not_comparable.extend(r.not_comparable.iter().map(|l| format!("{} {l}", m.key)));
+            matched += r.matched;
+            first_error_differs += r.first_error_differs.len();
+        }
+        let mut out = String::new();
+        for l in &mismatches {
+            out.push_str(&format!("MISMATCH {l}\n"));
+        }
+        for l in &not_comparable {
+            out.push_str(&format!("NOT COMPARED {l}\n"));
+        }
+        out.push_str(&format!(
+            "corpus check through {}: {members} members, {matched} modules match, {} mismatches, {} not compared ({first_error_differs} rejections differ in first-error position)\n",
+            through.as_str(),
+            mismatches.len(),
+            not_comparable.len(),
+        ));
+        let code = if !mismatches.is_empty() {
+            1
+        } else if !not_comparable.is_empty() {
+            2
+        } else {
+            0
+        };
+        Ok((out, code))
     }
 
     /// Every included member with its sources' directory, its module paths, and its cached

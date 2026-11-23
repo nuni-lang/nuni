@@ -83,3 +83,114 @@ fn check_names_the_file_of_each_diagnostic() {
     let file = std::path::Path::new(dir).join("src/Main.elm").display().to_string();
     assert!(stderr.starts_with(&format!("{file}:5:1: error [syntax 1001]")), "{stderr}");
 }
+
+/// Every node kind but `InfixDecl` (kernel packages only; `cst_shapes` covers it), by name.
+const KINDS: &[&str] = &[
+    "File",
+    "ModuleHeader",
+    "ModuleName",
+    "EffectManager",
+    "ManagerField",
+    "Exposing",
+    "ExposeAll",
+    "ExposedName",
+    "ExposedOperator",
+    "Import",
+    "ImportAlias",
+    "Annotation",
+    "ValueDecl",
+    "TypeAlias",
+    "CustomType",
+    "Variant",
+    "PortDecl",
+    "PVar",
+    "PAnything",
+    "PLiteral",
+    "PCtor",
+    "PUnit",
+    "PParen",
+    "PTuple",
+    "PList",
+    "PCons",
+    "PAs",
+    "PRecord",
+    "ELiteral",
+    "EVar",
+    "ELambda",
+    "ECall",
+    "EParen",
+    "ENegate",
+    "EBinOps",
+    "EOperatorRef",
+    "EAccess",
+    "EAccessor",
+    "EList",
+    "ETuple",
+    "EUnit",
+    "ERecord",
+    "ERecordUpdate",
+    "EIf",
+    "ECase",
+    "ELet",
+    "EGlsl",
+    "Operator",
+    "EField",
+    "CaseBranch",
+    "LetDestructure",
+    "TVar",
+    "TCon",
+    "TArrow",
+    "TParen",
+    "TUnit",
+    "TTuple",
+    "TRecord",
+    "TField",
+    "Error",
+    "Missing",
+    "Eof",
+];
+
+#[test]
+fn dump_cst_shows_every_node_kind() {
+    // An effect header outside the kernel still parses (the rule is a diagnostic); the GLSL
+    // block, the `Error` (a stray `)`) and the `Missing` (no body) are errors, as intended.
+    let everything = "effect module Main where { command = C } exposing (..)\n\
+        \n\
+        import A.B as C exposing (Maybe(..), (+), x)\n\
+        \n\
+        \n\
+        type alias R a = { a | f : (a), g : ( Int, () ) }\n\
+        \n\
+        \n\
+        type T = A Int | B\n\
+        \n\
+        \n\
+        port p : Int -> Cmd msg\n\
+        \n\
+        \n\
+        f : a -> a\n\
+        f _ (x :: xs as l) (A 1) () (y) ( a, b ) [] { r } =\n\
+        \x20   let\n\
+        \x20       ( u, v ) = t\n\
+        \x20       w = (+)\n\
+        \x20   in\n\
+        \x20   case -x of\n\
+        \x20       _ -> if r.a then \\z -> f (z) .b else [ { o | g = () } , { h = (1, 2) } ] ++ g y\n\
+        \n\
+        \n\
+        s =\n\
+        \x20   [glsl| |]\n\
+        \n\
+        \n\
+        e = )\n\
+        \n\
+        \n\
+        m =\n";
+    let f = write("every-kind.elm", everything);
+    let (out, err, code) = nuni(&["dump", "cst", &f]);
+    assert_eq!(code, 0, "{err}");
+    let seen: std::collections::BTreeSet<&str> =
+        out.lines().filter_map(|l| l.split_whitespace().next()).collect();
+    let missing: Vec<&&str> = KINDS.iter().filter(|k| !seen.contains(**k)).collect();
+    assert!(missing.is_empty(), "kinds not dumped: {missing:?}\n{out}");
+}

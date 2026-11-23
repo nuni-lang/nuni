@@ -9,6 +9,7 @@
 // pinned nightly.
 #![feature(portable_simd)]
 
+pub mod ast;
 pub mod cst;
 pub mod lex;
 pub mod parse;

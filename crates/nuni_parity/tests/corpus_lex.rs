@@ -35,14 +35,7 @@ fn the_corpus_lexes_and_tiles() {
         // The modules the oracle rejects in the Syntax phase (its per-module verdicts).
         let syntax_rejected: std::collections::HashSet<&String> = match &m.outcome {
             Some(o) => {
-                let names: Vec<String> = m
-                    .modules
-                    .iter()
-                    .map(|p| {
-                        let rel = p.split_once('/').map_or(p.as_str(), |(_, r)| r);
-                        nuni_elm_project::module_name(std::path::Path::new(rel)).unwrap_or_default()
-                    })
-                    .collect();
+                let names: Vec<String> = m.modules.iter().map(|p| module_of(&m.dir, p)).collect();
                 nuni_parity::oracle::module_verdicts(o, &names)
                     .iter()
                     .zip(&m.modules)
@@ -89,9 +82,7 @@ fn the_corpus_lexes_and_tiles() {
             }
             // The driver adds the header checks (a header, naming the file's path).
             let header_ok = {
-                let rel = path.split_once('/').map_or(path.as_str(), |(_, r)| r);
-                let want =
-                    nuni_elm_project::module_name(std::path::Path::new(rel)).unwrap_or_default();
+                let want = module_of(&m.dir, path);
                 tree.children(tree.root())
                     .into_iter()
                     .find(|&c| tree.node(c).kind == nuni_syntax::SyntaxKind::ModuleHeader)
@@ -213,4 +204,16 @@ fn dirty_header_or_infix(tree: &nuni_syntax::SyntaxTree) -> Option<String> {
         }
     }
     None
+}
+
+/// The module name of `path` (relative to the member `dir`): the path under the source
+/// directory of `elm.json` that holds it (a package's is `src`).
+fn module_of(dir: &std::path::Path, path: &str) -> String {
+    let json = std::fs::read_to_string(dir.join("elm.json")).unwrap_or_default();
+    let dirs = nuni_elm_project::parse_elm_json(&json).map_or_else(|_| vec![], |e| e.source_dirs);
+    let path = std::path::Path::new(path);
+    dirs.iter()
+        .find_map(|d| path.strip_prefix(std::path::Path::new(d)).ok())
+        .and_then(nuni_elm_project::module_name)
+        .unwrap_or_default()
 }

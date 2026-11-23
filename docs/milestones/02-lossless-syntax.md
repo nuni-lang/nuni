@@ -262,6 +262,8 @@ in bytes (2x to 8x scaling); lex+CST ≥ 1M lines/s. Gate: W1–W3 against their
 - CP5: under the column wrap, W2's single line reaches column 1 every 65,536 columns, so W2 now fails in Syntax (as in Elm) and is re-recorded as a Syntax workload (perf log).
 - CP5: `corpus_lex` also asserts the converse: every module the oracle rejects in Syntax (32) is rejected by nuni's parser or its header checks. elm/core's effect modules now parse, so `checkEffects` on them is covered by the no-Syntax-diagnostic check.
 - CP5: fuzzing is unchanged (the lexer did not change); the parser fuzz target is CP7's.
+- CP6: `corpus check` goes through Names at most: `corpus build` caches only the pristine builds, so the corpus has no typed oracle side (through Types, it refuses with exit 2). It reuses `run`'s comparison (`run::compare_project`, split out of `run_project`). The CLI test's Names-phase `Internal` comes from a harness hook, `NUNI_PARITY_INJECT_INTERNAL=<module>`, which adds the diagnostic a panic in analysis gives.
+- CP6: `dump cst` is tested on every kind except `InfixDecl`, which only a kernel package parses (`dump` reads a lone file as an application); `cst_shapes` covers it. `SyntaxTree::children` (a `Vec`, source order) stays for `dump`, tests and the harness; canon uses only the views.
 
 ## Review history
 - Round 1 (4 lenses): 17 blockers, 11 distinct, all fixed; 2 cuts. Doc comments significant; 14

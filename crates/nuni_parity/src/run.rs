@@ -64,6 +64,9 @@ pub struct Hooks {
     pub corrupt_nuni_types: bool,
     /// Drop this module's nuni record before comparing.
     pub drop_nuni_module: Option<String>,
+    /// Add a Names-phase internal error to this module's nuni diagnostics, as a panic in
+    /// analysis would (`NUNI_PARITY_INJECT_INTERNAL`, for the CLI tests).
+    pub inject_internal: Option<String>,
 }
 
 /// Runs and compares one project. `through` is the last phase this milestone checks.
@@ -75,28 +78,42 @@ pub fn run_project(
 ) -> Result<Report, OracleError> {
     let (project, paths) =
         nuni_elm_project::load_with_paths(dir).map_err(|e| OracleError::Setup(e.to_string()))?;
+    let id = project_id(dir, &project.packages[project.root].modules);
+    let pristine = oracle.run(dir, Variant::Pristine, &paths);
+    // Types come from the `exposing (..)` rewrite; a comparison through Syntax needs none, so
+    // that build is skipped.
+    let typed = if pristine.is_ok() && through >= Phase::Types {
+        oracle.run(dir, Variant::RewriteExposing, &paths)
+    } else {
+        Err(OracleError::Setup("types not needed".into()))
+    };
+    compare_project(&project, &id, pristine, typed, through, hooks)
+}
+
+/// Compares nuni on `project` with the oracle's outcomes for it: the pristine build and, when
+/// comparing through Types, the `exposing (..)` rewrite. `id` names the project in records.
+pub fn compare_project(
+    project: &nuni_driver::Project,
+    id: &str,
+    pristine: Result<crate::oracle::Outcome, OracleError>,
+    typed: Result<crate::oracle::Outcome, OracleError>,
+    through: Phase,
+    hooks: &Hooks,
+) -> Result<Report, OracleError> {
     let root = &project.packages[project.root];
     let names: Vec<String> = root.modules.iter().map(|m| m.name.clone()).collect();
-    let id = project_id(dir, &root.modules);
 
     // Oracle side.
     let mut report = Report::default();
-    let oracle_records = match oracle.run(dir, Variant::Pristine, &paths) {
+    let oracle_records = match pristine {
         Ok(pristine) => {
             let verdicts = module_verdicts(&pristine, &names);
-            // Types come from the `exposing (..)` rewrite; a comparison through Syntax needs
-            // none, so that build is skipped.
-            let typed = if through >= Phase::Types {
-                oracle.run(dir, Variant::RewriteExposing, &paths)
-            } else {
-                Err(OracleError::Setup("types not needed".into()))
-            };
             let typed_error = typed.as_ref().err().map(ToString::to_string);
             names
                 .iter()
                 .zip(verdicts)
                 .map(|(name, (_, v))| {
-                    let mut r = oracle_record(&id, name, v, typed.as_ref().ok(), through);
+                    let mut r = oracle_record(id, name, v, typed.as_ref().ok(), through);
                     // Explain a missing `.elmi` by the failed build; keep any other reason
                     // (such as `unmapped-title`) as it is.
                     if let (Some(e), Verdict::Excluded) = (&typed_error, r.verdict)
@@ -112,7 +129,7 @@ pub fn run_project(
         Err(OracleError::Failure(why)) => names
             .iter()
             .map(|n| {
-                let mut r = Record::new(&id, n, Verdict::Excluded);
+                let mut r = Record::new(id, n, Verdict::Excluded);
                 r.reason = Some(format!("oracle-failure: {why}"));
                 r
             })
@@ -121,7 +138,17 @@ pub fn run_project(
     };
 
     // nuni side.
-    let result = check(&project, &Options { retain: Retain::TypedIr, ..Options::default() });
+    let mut result = check(project, &Options { retain: Retain::TypedIr, ..Options::default() });
+    if let Some(name) = &hooks.inject_internal {
+        for m in result.modules.iter_mut().filter(|m| &m.name == name) {
+            m.diagnostics.push(nuni_base::Diagnostic::internal(
+                Phase::Names,
+                nuni_base::Span::new(m.file, 0, 0),
+                "internal error: injected by NUNI_PARITY_INJECT_INTERNAL".to_owned(),
+            ));
+            m.verdict = nuni_driver::verdict(&m.diagnostics);
+        }
+    }
     let mut internal_late = Vec::new();
     let mut nuni_records: Vec<Record> = result
         .modules
@@ -144,7 +171,7 @@ pub fn run_project(
                 NuniVerdict::Limit => (Verdict::Limit, None),
                 NuniVerdict::Internal => (Verdict::Internal, None),
             };
-            let mut r = Record::new(&id, &m.name, verdict);
+            let mut r = Record::new(id, &m.name, verdict);
             r.phase = phase;
             r.first_error = m.diagnostics.iter().find(|d| d.kind == DiagKind::Error).map(|d| {
                 let s = m.line_index.elm_position(m.source.bytes(), d.primary.start);

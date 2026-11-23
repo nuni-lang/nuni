@@ -24,6 +24,7 @@ use nuni_ir::{
     AnnId, AnnKind, Def, DefIndex, ExprId, ExprKind, GlobalRef, Hir, ItemKind, ItemRef, Literal,
     LocalId, PatId, PatKind, Range, TyCon,
 };
+use nuni_syntax::ast::{self, Syntax};
 use nuni_syntax::{NodeId, SyntaxKind, TokenKind};
 
 use crate::ModuleInput;
@@ -41,6 +42,8 @@ struct Lower<'a> {
     deps: IndexVec<DefIndex, (Vec<DefIndex>, Vec<DefIndex>)>,
     current: Option<DefIndex>,
     lambda_depth: u32,
+    /// Scratch child lists for the views' `*_into` helpers, reused across the recursion.
+    scratch: Vec<Vec<NodeId>>,
 }
 
 impl<'a> Lower<'a> {
@@ -90,11 +93,24 @@ impl<'a> Lower<'a> {
 
     // ---- top level ----
 
+    /// A scratch list from the pool.
+    fn take(&mut self) -> Vec<NodeId> {
+        self.scratch.pop().unwrap_or_default()
+    }
+
+    /// Returns a scratch list to the pool.
+    fn give(&mut self, mut v: Vec<NodeId>) {
+        v.clear();
+        self.scratch.push(v);
+    }
+
     fn module(&mut self) {
         let t = self.c.tree;
         let mut decls: Vec<NodeId> = Vec::new();
         let mut header = None;
-        for child in t.children(t.root()) {
+        let mut items = Vec::new();
+        Syntax::root(t).children_into(&mut items);
+        for child in items {
             match t.node(child).kind {
                 SyntaxKind::ModuleHeader => header = Some(child),
                 SyntaxKind::ValueDecl => decls.push(child),
@@ -108,8 +124,9 @@ impl<'a> Lower<'a> {
         let defs: Vec<(NodeId, Option<NodeId>)> = decls
             .into_iter()
             .map(|d| {
-                let ann =
-                    t.children(d).into_iter().find(|&c| t.node(c).kind == SyntaxKind::Annotation);
+                let ann = ast::ValueDecl::cast(t, d)
+                    .and_then(|v| v.annotation())
+                    .map(|a| a.syntax().id());
                 (d, ann)
             })
             .collect();
@@ -167,19 +184,19 @@ impl<'a> Lower<'a> {
             }
             return;
         };
-        let Some(exp) = t.children(h).into_iter().find(|&c| t.node(c).kind == SyntaxKind::Exposing)
-        else {
+        let Some(exp) = ast::ModuleHeader::cast(t, h).and_then(|h| h.exposing()) else {
             return;
         };
-        let items = t.children(exp);
-        if items.iter().any(|&c| t.node(c).kind == SyntaxKind::ExposeAll) {
+        if exp.exposes_all() {
             for i in 0..self.hir.defs.len() {
                 self.hir.defs[DefIndex::from_usize(i)].exposed = true;
             }
             return;
         }
         let mut seen: HashSet<Symbol> = HashSet::default();
-        for item in items.into_iter().filter(|&c| t.node(c).kind == SyntaxKind::ExposedName) {
+        let mut items = Vec::new();
+        exp.names_into(&mut items);
+        for item in items {
             let Some(tok) = self.first_sig(item) else { continue };
             let Some((_, name)) = self.sym_of(tok) else { continue };
             let at = self.node_bytes(item);
@@ -213,19 +230,22 @@ impl<'a> Lower<'a> {
     /// as direct uses for the cycle check.
     fn function(&mut self, id: NodeId, delayed: bool) -> (Range, ExprId) {
         let t = self.c.tree;
-        let children = t.children(id);
-        let pats: Vec<NodeId> =
-            children.iter().copied().filter(|&c| t.node(c).kind.is_pattern()).collect();
-        let rest: Vec<NodeId> = children
-            .iter()
-            .copied()
-            .filter(|&c| !t.node(c).kind.is_pattern() && t.node(c).kind != SyntaxKind::Annotation)
-            .collect();
+        let mut pats = self.take();
+        let body_node = if let Some(d) = ast::ValueDecl::cast(t, id) {
+            d.params_into(&mut pats);
+            d.body()
+        } else if let Some(l) = ast::ELambda::cast(t, id) {
+            l.params_into(&mut pats);
+            l.body()
+        } else {
+            None
+        };
         let mark = self.scope.len();
         let params = self.binders(&pats);
+        self.give(pats);
         self.lambda_depth += u32::from(delayed);
-        let body = match rest.first() {
-            Some(&b) => self.expr(b),
+        let body = match body_node {
+            Some(b) => self.expr(b),
             None => {
                 let at = self.node_bytes(id);
                 self.error_expr(at)
@@ -353,14 +373,16 @@ impl<'a> Lower<'a> {
                 self.push_expr(ExprKind::Lambda { params, body }, at)
             }
             SyntaxKind::ECall => {
-                let children = t.children(id);
-                let func = self.expr(children[0]);
-                let args: Vec<ExprId> = children[1..].iter().map(|&c| self.expr(c)).collect();
+                let mut parts = self.take();
+                ast::ECall::cast(t, id).expect("kind checked").parts_into(&mut parts);
+                let func = self.expr(parts[0]);
+                let args: Vec<ExprId> = parts[1..].iter().map(|&c| self.expr(c)).collect();
+                self.give(parts);
                 let args = self.hir.push_extra(args.into_iter().map(|a| a.0));
                 self.push_expr(ExprKind::Call { func, args }, at)
             }
-            SyntaxKind::EParen => match t.children(id).first() {
-                Some(&inner) => self.expr(inner),
+            SyntaxKind::EParen => match ast::EParen::cast(t, id).and_then(|p| p.inner()) {
+                Some(inner) => self.expr(inner),
                 None => self.error_expr(at),
             },
             SyntaxKind::EUnit => self.push_expr(ExprKind::Literal(Literal::Unit), at),
@@ -373,8 +395,7 @@ impl<'a> Lower<'a> {
     }
 
     fn annotation(&mut self, a: NodeId) -> Option<AnnId> {
-        let t = self.c.tree;
-        let ty = t.children(a).into_iter().next()?;
+        let ty = ast::Annotation::cast(self.c.tree, a)?.tipe()?;
         Some(self.ann(ty))
     }
 
@@ -388,7 +409,7 @@ impl<'a> Lower<'a> {
             }
             SyntaxKind::TUnit => AnnKind::Unit,
             // A type with arguments is beyond milestone 1's types.
-            SyntaxKind::TCon if !t.children(id).is_empty() => {
+            SyntaxKind::TCon if ast::TCon::cast(t, id).is_some_and(|c| c.has_args()) => {
                 self.unsupported(id, SyntaxKind::TCon);
                 AnnKind::Error
             }
@@ -409,8 +430,10 @@ impl<'a> Lower<'a> {
             }
             SyntaxKind::TArrow => {
                 // A flat chain `a -> b -> c` is right-associative: `a -> (b -> c)`.
-                let cs = t.children(id);
+                let mut cs = self.take();
+                ast::TArrow::cast(t, id).expect("kind checked").parts_into(&mut cs);
                 let mut parts: Vec<AnnId> = cs.iter().map(|&c| self.ann(c)).collect();
+                self.give(cs);
                 let mut result = parts.pop().unwrap_or_else(|| self.push_ann(AnnKind::Error, at));
                 while let Some(arg) = parts.pop() {
                     let span = (self.hir.ann_span[arg].0, at.1);
@@ -418,8 +441,8 @@ impl<'a> Lower<'a> {
                 }
                 return result;
             }
-            SyntaxKind::TParen => match t.children(id).first() {
-                Some(&inner) => return self.ann(inner),
+            SyntaxKind::TParen => match ast::TParen::cast(t, id).and_then(|p| p.inner()) {
+                Some(inner) => return self.ann(inner),
                 None => AnnKind::Error,
             },
             SyntaxKind::Missing | SyntaxKind::Error => AnnKind::Error,
@@ -555,6 +578,7 @@ pub fn canonicalize(c: &ModuleInput<'_>) -> (Hir, Vec<Diagnostic>) {
         deps: IndexVec::new(),
         current: None,
         lambda_depth: 0,
+        scratch: Vec::new(),
     };
     l.module();
     (l.hir, l.diags)

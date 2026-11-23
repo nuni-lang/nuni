@@ -114,3 +114,8 @@ declaration (Syntax 1001), as Elm's would. W2 is now a Syntax-phase adversarial 
 Medians (ms, 15 runs, under the memory cap and `nice`): W2 100k 10.56, 200k 14.53, 400k 24.68,
 800k 45.29 (linear; the new gate for W2). W1 8x 79.02 and W3 16k 247.74, against the M1 close
 gate 79.49 and 253.52: unchanged.
+
+### M2 checkpoint 6: canon on views (2026-11-23, load 0.7)
+W1 1x 10.05 / 8x 78.57 ms, W2 100k 10.63 / 800k 44.52 ms, W3 16k 247.42 ms: within the 4% noise
+of CP5 (78.57 vs 79.02, 44.52 vs 45.29). `corpus check --through syntax` (full `nuni check` of
+13,988 modules, 5.28M lines, one thread, oracle results from the cache): 3.4 s wall.
