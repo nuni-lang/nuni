@@ -227,3 +227,17 @@ W1 −8–10%, `bench parse` lexing −10% or more.
   generators check every token's lexer column against `LineIndex` (a scan from the line
   start); skipping one range too many fails two generator tests (the corpus has too few `\r`
   in comments and strings to notice). 101 conformance tests and the corpus I4 pass.
+
+### After G1 (callgrind)
+W1 8x: `analyze` 60.6%, `lex` 25.6% (was 33.3%), `advance_elm_col` 2.5% inclusive (was 14.6%),
+`parse` 1.3%. No frame over 20% that the plan does not explain; every workload is linear.
+
+### Deferred to full pass
+- `advance_elm_col`'s per-byte loop: 14.0% self on S5 case 8x, 9.5% on S5 chain 8x (deep
+  indentation: each byte of a line's prefix is classified once, about 13 instructions a byte).
+  A fast path for a stretch without `\r` (count the bytes that are not UTF-8 continuation
+  bytes, SIMD or `count_ones` over 8-byte words) should cut it several times.
+- `Lexer::<Simd>::run` 13.7–14.4% self on S5 case and chain: the per-token dispatch loop.
+- `limit_depth` walks every node of every file (review-log CP7 round 2 N1): S5 chain and case
+  8x are 7–8% slower than before CP7's depth pass. Skip it when the parser's deepest counter
+  proves the tree cannot reach 512 (needs the per-level wrapper constant and a test).
