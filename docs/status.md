@@ -1,7 +1,7 @@
 # Status — 2026-11-23
-Milestone: 1 Vertical slice and the oracle      Phase: done (tag milestone-1)
-Done: 6 checkpoints; cleanup; guard optimize (5 kept, 2 rejected); acceptance (2 rounds, 4 bugs fixed)
-Now: nothing
+Milestone: 2 Lossless syntax at speed            Phase: work (checkpoint 1 of 8)
+Done: plan final (commit f45f4ae; 3 review rounds, architecture amended)
+Now: checkpoint 1, the corpus (snapshot, solver, fetch, private staging, oracle builds)
 Waiting on user: nothing
-Open items: D1 (nuni dump module name, M3); deferred perf items (docs/perf-log.md); acceptance deferrals (docs/review-log.md)
-Next: /build-milestone for milestone 2
+Open items: none
+Next: checkpoint 2, the full scalar lexer
