@@ -62,3 +62,7 @@ of instructions.
 - W2 costs about 3× more per byte than W1. It is dominated by canonicalization
   (`node_bytes`, `expr`) and inference on 200k arguments of one call; linear, so nothing to fix
   in guard mode.
+
+### Audit (perf-auditor, guard) and follow-up
+Noise threshold raised to **6%**: the auditor measured up to 5.8% spread at load 0.5–0.8.
+- B1 **kept** (`perf: interfaces publish a frozen table`): the interface cloned the whole module table and its dedup map, against the architecture's "only the types they reference"; the clones and their drops were about 65% of W2's last-level read misses. A first version that walked the schemes into a new interned table regressed W3 by 34% (446→597 ms), because it re-hashed nearly every node. The kept version copies distinct nodes into a frozen table with no dedup map. Results against the FxHash numbers at 8x: W1 103.86→98.64 ms (−5%), W2 345.60→319.26 ms (−8%), W3 445.80→418.28 ms (−6%), load 0.9. 116 tests pass with the oracle.
