@@ -1,16 +1,15 @@
 //! Canonicalization: the CST of one module to its HIR.
 //!
 //! Resolves every name (locals by lexical scope, then the module's top-level definitions),
-//! checks the binding rules Elm checks in its Names phase, pairs annotations with their
-//! definitions, and orders the definitions for inference.
+//! checks the binding rules Elm checks in its Names phase, and orders the definitions for
+//! inference. Annotations arrive inside their definitions: the parser pairs them, since a
+//! mismatch is a *syntax* error in Elm (`Parse/Declaration.hs:107`).
 //!
 //! Binding rules, as in elm 0.19.1:
 //! - A parameter or lambda binder may not shadow a local or a top-level name
 //!   (`Canonicalize/Environment.hs:140`, `addLocalBoth`), nor repeat within one pattern list.
 //! - A top-level name may be defined once (NAME CLASH).
 //! - `exposing` may list only defined names, each once (`Canonicalize/Module.hs:225-277`).
-//! - An annotation must be followed by the definition of the same name; a mismatch is a
-//!   *syntax* error in Elm (`Parse/Declaration.hs:107`).
 //!
 //! Definition order (`Canonicalize/Module.hs:70-117,187-202`): strongly connected components
 //! over *all* references give the inference order (Tarjan, dependencies first). Each cyclic
@@ -119,21 +118,9 @@ impl<'a> Lower<'a> {
             }
         }
 
-        // An annotation is the definition's own child; the parser checks that it names the
-        // definition (`Parse/Declaration.hs` `chompMatchingName`).
-        let defs: Vec<(NodeId, Option<NodeId>)> = decls
-            .into_iter()
-            .map(|d| {
-                let ann = ast::ValueDecl::cast(t, d)
-                    .and_then(|v| v.annotation())
-                    .map(|a| a.syntax().id());
-                (d, ann)
-            })
-            .collect();
-
         // Register top-level names first, so bodies can refer to later definitions.
-        let mut lowered: Vec<(DefIndex, NodeId, Option<NodeId>)> = Vec::new();
-        for (d, ann) in defs {
+        let mut lowered: Vec<(DefIndex, NodeId)> = Vec::new();
+        for d in decls {
             let Some((_, name)) = self.decl_name(d) else { continue };
             let name_tok = self.first_sig(d).expect("named decl has a token");
             let name_span = self.c.tree.tokens.range(name_tok);
@@ -153,13 +140,15 @@ impl<'a> Lower<'a> {
                     format!("there are multiple top-level definitions of `{}`", self.text(name));
                 self.names(codes::NAME_CLASH, name_span, msg);
             }
-            lowered.push((idx, d, ann));
+            lowered.push((idx, d));
         }
 
-        for (idx, d, ann) in lowered {
+        for (idx, d) in lowered {
             self.current = Some(idx);
-            let annotation = ann.and_then(|a| self.annotation(a));
-            let (params, body) = self.value_decl(d);
+            // An annotation is the definition's own child (`chompMatchingName` in the parser).
+            let ann = ast::ValueDecl::cast(t, d).and_then(|v| v.annotation());
+            let annotation = ann.and_then(|a| self.annotation(a.syntax().id()));
+            let (params, body) = self.function(d, false);
             let def = &mut self.hir.defs[idx];
             def.params = params;
             def.body = body;
@@ -177,22 +166,19 @@ impl<'a> Lower<'a> {
 
     fn exposing(&mut self, header: Option<NodeId>) {
         let t = self.c.tree;
-        // No header means `module Main exposing (..)`.
-        let Some(h) = header else {
+        // No header means `module Main exposing (..)`; a header without a list exposes nothing.
+        let listed = match header.map(|h| ast::ModuleHeader::cast(t, h).and_then(|h| h.exposing()))
+        {
+            Some(None) => return,
+            Some(Some(exp)) if !exp.exposes_all() => Some(exp),
+            _ => None,
+        };
+        let Some(exp) = listed else {
             for i in 0..self.hir.defs.len() {
                 self.hir.defs[DefIndex::from_usize(i)].exposed = true;
             }
             return;
         };
-        let Some(exp) = ast::ModuleHeader::cast(t, h).and_then(|h| h.exposing()) else {
-            return;
-        };
-        if exp.exposes_all() {
-            for i in 0..self.hir.defs.len() {
-                self.hir.defs[DefIndex::from_usize(i)].exposed = true;
-            }
-            return;
-        }
         // Exposed operators come with infix declarations, beyond milestone 1 (M2-D6).
         let ops: Vec<NodeId> = exp
             .syntax()
@@ -229,10 +215,6 @@ impl<'a> Lower<'a> {
     }
 
     // ---- definitions and expressions ----
-
-    fn value_decl(&mut self, d: NodeId) -> (Range, ExprId) {
-        self.function(d, false)
-    }
 
     /// Lowers the parameters and body of a definition or a lambda (`id`'s pattern children,
     /// then its one other child). A lambda's body is `delayed`: references in it do not count
