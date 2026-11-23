@@ -199,6 +199,39 @@ pub fn mutate(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u8>>
     (out != src).then_some(out)
 }
 
+/// The sanity rule's inputs: of the judged mutants, how many the oracle rejected at Syntax.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Sanity {
+    judged: usize,
+    rejected: usize,
+    share: f64,
+}
+
+impl Sanity {
+    fn of(judged: &[bool]) -> Sanity {
+        let rejected = judged.iter().filter(|&&r| r).count();
+        Sanity {
+            judged: judged.len(),
+            rejected,
+            share: 100.0 * rejected as f64 / judged.len().max(1) as f64,
+        }
+    }
+
+    /// At least 15% rejected at Syntax (or no mutants at all).
+    fn holds(&self) -> bool {
+        self.judged == 0 || self.share >= 15.0
+    }
+}
+
+/// `negative check`'s exit code: the harness rule, with a failed sanity rule counting as
+/// "cannot judge" (2).
+fn negative_exit_code(all: &crate::run::Tally, sanity: &Sanity) -> u8 {
+    crate::run::exit_code(
+        !all.mismatches.is_empty(),
+        !all.not_comparable.is_empty() || !sanity.holds(),
+    )
+}
+
 /// One case's comparison.
 struct Case {
     id: String,
@@ -454,42 +487,34 @@ impl Corpus {
         }
 
         // The report.
-        let (mut out, mut lines) = (String::new(), Vec::new());
-        let (mut mismatches, mut not_compared) = (0usize, 0usize);
-        for source in ["elm-format", "conformance", "mutants"] {
-            let (mut n, mut matched, mut bad, mut nc) = (0usize, 0usize, 0usize, 0usize);
-            for (_, c) in cases.iter().filter(|(s, _)| *s == source) {
-                n += 1;
-                match &c.report {
-                    Ok(r) => {
-                        matched += r.matched;
-                        bad += r.mismatches.len();
-                        nc += r.not_comparable.len();
-                        out.extend(r.mismatches.iter().map(|l| format!("MISMATCH {} {l}\n", c.id)));
-                        out.extend(
-                            r.not_comparable.iter().map(|l| format!("NOT COMPARED {} {l}\n", c.id)),
-                        );
-                    }
-                    Err(e) => {
-                        nc += 1;
-                        out.push_str(&format!("NOT COMPARED {}: {e}\n", c.id));
-                    }
-                }
-            }
-            mismatches += bad;
-            not_compared += nc;
-            lines.push(format!(
-                "  {source}: {n} cases, {matched} modules match, {bad} mismatches, {nc} not compared\n"
-            ));
-        }
         let judged: Vec<bool> = cases.iter().filter_map(|(_, c)| c.syntax_rejected).collect();
-        let rejected = judged.iter().filter(|&&r| r).count();
-        let share = 100.0 * rejected as f64 / judged.len().max(1) as f64;
-        let sane = judged.is_empty() || share >= 15.0;
+        const SOURCES: [&str; 3] = ["elm-format", "conformance", "mutants"];
+        let mut tallies: [crate::run::Tally; 3] = Default::default();
+        for (source, c) in cases {
+            let k = SOURCES.iter().position(|&s| s == source).expect("a known source");
+            tallies[k].absorb(&c.id, c.report);
+        }
+        let (mut out, mut lines, mut all) =
+            (String::new(), String::new(), crate::run::Tally::default());
+        for (source, t) in SOURCES.iter().zip(tallies) {
+            out.push_str(&t.listing());
+            lines.push_str(&format!(
+                "  {source}: {} cases, {} modules match, {} mismatches, {} not compared\n",
+                t.cases,
+                t.matched,
+                t.mismatches.len(),
+                t.not_comparable.len()
+            ));
+            all.mismatches.extend(t.mismatches);
+            all.not_comparable.extend(t.not_comparable);
+        }
+        let sanity = Sanity::of(&judged);
         out.push_str(&format!(
-            "negative check through syntax: {mismatches} mismatches, {not_compared} not compared\n"
+            "negative check through syntax: {} mismatches, {} not compared\n",
+            all.mismatches.len(),
+            all.not_comparable.len()
         ));
-        out.extend(lines);
+        out.push_str(&lines);
         if glsl > 0 {
             out.push_str(&format!("  excluded glsl: {glsl}\n"));
         }
@@ -499,17 +524,10 @@ impl Corpus {
             ));
         }
         out.push_str(&format!(
-            "  sanity: the oracle rejects {rejected} of {} mutants at Syntax ({share:.1}%; at least 15% needed)\n",
-            judged.len()
+            "  sanity: the oracle rejects {} of {} mutants at Syntax ({:.1}%; at least 15% needed)\n",
+            sanity.rejected, sanity.judged, sanity.share
         ));
-        let code = if mismatches > 0 {
-            1
-        } else if not_compared > 0 || !sane {
-            2
-        } else {
-            0
-        };
-        Ok((out, code))
+        Ok((out, negative_exit_code(&all, &sanity)))
     }
 }
 
@@ -551,6 +569,31 @@ mod tests {
                 Operator::Comment => assert!(out.windows(2).any(|w| w == b"--" || w == b"{-")),
             }
         }
+    }
+
+    #[test]
+    fn the_exit_code_covers_mismatches_not_comparable_cases_and_the_sanity_rule() {
+        use crate::run::{Report, Tally};
+        let rejecting =
+            |n: usize, of: usize| Sanity::of(&(0..of).map(|i| i < n).collect::<Vec<_>>());
+        let ok = Tally::default();
+        assert_eq!(negative_exit_code(&ok, &rejecting(150, 1000)), 0);
+        assert_eq!(negative_exit_code(&ok, &rejecting(149, 1000)), 2, "14.9% is too tame");
+        assert_eq!(negative_exit_code(&ok, &rejecting(0, 0)), 0, "no mutants");
+        let mut nc = Tally::default();
+        nc.absorb("x", Err("cannot load".into()));
+        assert_eq!(nc.not_comparable, ["x: cannot load"]);
+        assert_eq!(negative_exit_code(&nc, &rejecting(500, 1000)), 2);
+        let mut bad = Tally::default();
+        bad.absorb(
+            "y",
+            Ok(Report {
+                mismatches: vec!["M: oracle accept, nuni reject".into()],
+                ..Report::default()
+            }),
+        );
+        assert_eq!(bad.listing(), "MISMATCH y M: oracle accept, nuni reject\n");
+        assert_eq!(negative_exit_code(&bad, &rejecting(149, 1000)), 1, "a mismatch wins");
     }
 
     #[test]

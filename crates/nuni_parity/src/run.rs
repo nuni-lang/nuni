@@ -47,13 +47,68 @@ pub struct Report {
 impl Report {
     /// The exit code: 1 on any mismatch, else 2 if anything was not comparable, else 0.
     pub fn exit_code(&self) -> u8 {
-        if !self.mismatches.is_empty() {
-            1
-        } else if !self.not_comparable.is_empty() {
-            2
-        } else {
-            0
+        exit_code(!self.mismatches.is_empty(), !self.not_comparable.is_empty())
+    }
+}
+
+/// The harness's exit code: 1 on any mismatch, else 2 if anything was not comparable, else 0.
+pub fn exit_code(mismatch: bool, not_comparable: bool) -> u8 {
+    if mismatch {
+        1
+    } else if not_comparable {
+        2
+    } else {
+        0
+    }
+}
+
+/// Many cases' comparisons combined (`corpus check`, `negative check`): each case's lines are
+/// prefixed with its ID, and a case that could not be compared at all counts as one
+/// not-comparable line.
+#[derive(Clone, Debug, Default)]
+pub struct Tally {
+    /// Cases absorbed.
+    pub cases: usize,
+    /// Modules that matched.
+    pub matched: usize,
+    /// Rejections whose first-error positions differ (a metric).
+    pub first_error_differs: usize,
+    /// Mismatch lines, prefixed.
+    pub mismatches: Vec<String>,
+    /// Not-comparable lines, prefixed.
+    pub not_comparable: Vec<String>,
+}
+
+impl Tally {
+    /// Adds one case.
+    pub fn absorb(&mut self, id: &str, report: Result<Report, String>) {
+        self.cases += 1;
+        match report {
+            Ok(r) => {
+                self.matched += r.matched;
+                self.first_error_differs += r.first_error_differs.len();
+                self.mismatches.extend(r.mismatches.iter().map(|l| format!("{id} {l}")));
+                self.not_comparable.extend(r.not_comparable.iter().map(|l| format!("{id} {l}")));
+            }
+            Err(e) => self.not_comparable.push(format!("{id}: {e}")),
         }
+    }
+
+    /// The `MISMATCH …` lines, then the `NOT COMPARED …` lines.
+    pub fn listing(&self) -> String {
+        let mut out = String::new();
+        for l in &self.mismatches {
+            out.push_str(&format!("MISMATCH {l}\n"));
+        }
+        for l in &self.not_comparable {
+            out.push_str(&format!("NOT COMPARED {l}\n"));
+        }
+        out
+    }
+
+    /// The exit code ([`exit_code`]).
+    pub fn exit_code(&self) -> u8 {
+        exit_code(!self.mismatches.is_empty(), !self.not_comparable.is_empty())
     }
 }
 
