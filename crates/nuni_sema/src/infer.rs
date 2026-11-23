@@ -36,6 +36,9 @@ pub const MAX_TYPE_DEPTH: u32 = 10_000;
 
 const GENERIC: u32 = u32::MAX;
 
+/// "No variable" in flat per-variable arrays.
+const NONE: u32 = u32::MAX;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Content {
     Flex(Option<Class>),
@@ -69,7 +72,13 @@ struct Infer<'a> {
     /// The type variable of each expression, pattern and local.
     expr_var: IndexVec<ExprId, u32>,
     pat_var: IndexVec<PatId, u32>,
-    local_var: HashMap<LocalId, u32>,
+    /// The type variable of each local, or [`NONE`] before its binder is inferred.
+    local_var: IndexVec<LocalId, u32>,
+    /// Instantiation scratch, indexed by type variable: `copy[v]` is valid in the current
+    /// instantiation when `copy_mark[v] == copy_epoch` (flat arrays, no per-use map).
+    copy: Vec<u32>,
+    copy_mark: Vec<u32>,
+    copy_epoch: u32,
     /// Per definition: its type variable (monomorphic inside its group, generalized after).
     def_var: IndexVec<DefIndex, u32>,
     def_done: IndexVec<DefIndex, bool>,
@@ -88,7 +97,23 @@ impl<'a> Infer<'a> {
         self.level.push(self.cur_level);
         self.content.push(c);
         self.mark.push(0);
+        self.copy.push(NONE);
+        self.copy_mark.push(0);
         v
+    }
+
+    /// Starts an instantiation: no variable has a copy yet.
+    fn new_instance(&mut self) {
+        self.copy_epoch += 1;
+    }
+
+    fn set_copy(&mut self, r: u32, c: u32) {
+        self.copy[r as usize] = c;
+        self.copy_mark[r as usize] = self.copy_epoch;
+    }
+
+    fn copy_of(&self, r: u32) -> Option<u32> {
+        (self.copy_mark[r as usize] == self.copy_epoch).then(|| self.copy[r as usize])
     }
 
     /// Starts a new walk: every variable becomes unvisited.
@@ -373,15 +398,15 @@ impl<'a> Infer<'a> {
         }
     }
 
-    /// Copies `v` with its generic variables replaced as in `map` (fresh, non-generic). Every
-    /// copied node is recorded in `map` too, so a shared subterm is copied once and sharing
-    /// is preserved.
-    fn instantiate(&mut self, v: u32, map: &mut HashMap<u32, u32>, depth: u32) -> u32 {
+    /// Copies `v` with its generic variables replaced by their copies in the current
+    /// instantiation (see [`Infer::new_instance`]). Every copied node is recorded as a copy
+    /// too, so a shared subterm is copied once and sharing is preserved.
+    fn instantiate(&mut self, v: u32, depth: u32) -> u32 {
         if depth >= MAX_TYPE_DEPTH {
             return self.fresh(Content::Error);
         }
         let r = self.find(v);
-        if let Some(&fresh) = map.get(&r) {
+        if let Some(fresh) = self.copy_of(r) {
             return fresh;
         }
         // Non-generic structure is shared, not copied.
@@ -391,13 +416,13 @@ impl<'a> Infer<'a> {
         self.work += 1;
         let copy = match self.content[r as usize] {
             Content::Fn(a, b) => {
-                let a = self.instantiate(a, map, depth + 1);
-                let b = self.instantiate(b, map, depth + 1);
+                let a = self.instantiate(a, depth + 1);
+                let b = self.instantiate(b, depth + 1);
                 self.fresh(Content::Fn(a, b))
             }
             other => self.fresh(other),
         };
-        map.insert(r, copy);
+        self.set_copy(r, copy);
         copy
     }
 
@@ -411,9 +436,10 @@ impl<'a> Infer<'a> {
             ExprKind::Literal(Literal::String) => self.fresh(Content::Con(TyCon::STRING)),
             ExprKind::Literal(Literal::Char) => self.fresh(Content::Con(TyCon::CHAR)),
             ExprKind::Literal(Literal::Unit) => self.fresh(Content::Unit),
-            ExprKind::Local(l) => {
-                self.local_var.get(&l).copied().unwrap_or_else(|| self.fresh(Content::Error))
-            }
+            ExprKind::Local(l) => match self.local_var[l] {
+                NONE => self.fresh(Content::Error),
+                v => v,
+            },
             ExprKind::Global(g) => {
                 debug_assert_eq!(g.item.kind(), ItemKind::Value);
                 let def = DefIndex(g.item.index());
@@ -437,10 +463,12 @@ impl<'a> Infer<'a> {
                             self.fresh(c)
                         })
                         .collect();
-                    let mut map: HashMap<u32, u32> =
-                        vars.iter().copied().zip(fresh.iter().copied()).collect();
+                    self.new_instance();
+                    for (&g, &f) in vars.iter().zip(&fresh) {
+                        self.set_copy(g, f);
+                    }
                     self.inst.push((e, fresh));
-                    self.instantiate(dv, &mut map, 0)
+                    self.instantiate(dv, 0)
                 } else {
                     dv
                 }
@@ -468,7 +496,7 @@ impl<'a> Infer<'a> {
         let v = match self.hir.pats[p] {
             PatKind::Var(l) => {
                 let v = self.fresh(Content::Flex(None));
-                self.local_var.insert(l, v);
+                self.local_var[l] = v;
                 v
             }
             PatKind::Anything => self.fresh(Content::Flex(None)),
@@ -527,8 +555,11 @@ impl<'a> Infer<'a> {
                     self.generic_vars(ann, &mut vars, 0);
                     let skolems: Vec<u32> =
                         vars.iter().map(|&g| self.fresh(self.content[g as usize])).collect();
-                    let mut map: HashMap<u32, u32> = vars.iter().copied().zip(skolems).collect();
-                    let expected = self.instantiate(ann, &mut map, 0);
+                    self.new_instance();
+                    for (&g, &s) in vars.iter().zip(&skolems) {
+                        self.set_copy(g, s);
+                    }
+                    let expected = self.instantiate(ann, 0);
                     self.expect(body, expected, at);
                 }
                 None => {
@@ -554,11 +585,11 @@ impl<'a> Infer<'a> {
         &mut self,
         v: u32,
         table: &mut TypeTable,
-        memo: &mut HashMap<u32, TypeId>,
+        memo: &mut [Option<TypeId>],
         depth: u32,
     ) -> TypeId {
         let r = self.find(v);
-        if let Some(&t) = memo.get(&r) {
+        if let Some(t) = memo[r as usize] {
             return t;
         }
         let node = if depth >= MAX_TYPE_DEPTH {
@@ -578,7 +609,7 @@ impl<'a> Infer<'a> {
             }
         };
         let t = table.intern(node);
-        memo.insert(r, t);
+        memo[r as usize] = Some(t);
         t
     }
 }
@@ -598,7 +629,10 @@ pub fn infer(hir: Hir, file: FileId, interner: &Interner) -> (TypedIr, Vec<Diagn
         cur_level: 0,
         expr_var: IndexVec::from_iter(std::iter::repeat_n(0, n_exprs)),
         pat_var: IndexVec::from_iter(std::iter::repeat_n(0, hir.pats.len())),
-        local_var: HashMap::default(),
+        local_var: IndexVec::from_iter(std::iter::repeat_n(NONE, hir.locals.len())),
+        copy: Vec::new(),
+        copy_mark: Vec::new(),
+        copy_epoch: 0,
         def_var: IndexVec::from_iter(std::iter::repeat_n(0, hir.defs.len())),
         def_done: IndexVec::from_iter(std::iter::repeat_n(false, hir.defs.len())),
         inst: Vec::new(),
@@ -617,7 +651,8 @@ pub fn infer(hir: Hir, file: FileId, interner: &Interner) -> (TypedIr, Vec<Diagn
     }
 
     let mut table = TypeTable::default();
-    let mut memo = HashMap::default();
+    // Freezing creates no variables, so the memo is sized once, indexed by variable.
+    let mut memo = vec![None; inf.parent.len()];
     let expr_type = (0..n_exprs)
         .map(|i| {
             let v = inf.expr_var[ExprId(i as u32)];
