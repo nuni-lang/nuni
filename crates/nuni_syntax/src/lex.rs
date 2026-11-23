@@ -162,6 +162,17 @@ pub struct NameSyms {
 pub const NO_QUALIFIER: u32 = u32::MAX;
 
 impl NameSyms {
+    /// Rewrites the file-local name IDs to session IDs (the driver's phase 2).
+    pub fn remap(&mut self, remap: &nuni_base::Remap) {
+        let global = |local: u32| remap.get(LocalSym::from_u32(local)).as_u32();
+        for (q, n) in &mut self.syms {
+            if *q != NO_QUALIFIER {
+                *q = global(*q);
+            }
+            *n = global(*n);
+        }
+    }
+
     /// The `(qualifier, name)` of the name-bearing token at token index `token`.
     pub fn get(&self, token: u32) -> Option<(u32, u32)> {
         let k = self.tokens.binary_search(&token).ok()?;

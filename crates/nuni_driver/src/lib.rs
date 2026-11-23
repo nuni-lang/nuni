@@ -19,7 +19,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use nuni_base::{DiagKind, Diagnostic, FileId, Interner, LineIndex, ModuleId, Phase, Span, codes};
 use nuni_ir::TypedIr;
-use nuni_syntax::{NO_QUALIFIER, SourceText, SyntaxKind, SyntaxTree};
+use nuni_syntax::{SourceText, SyntaxKind, SyntaxTree};
 
 /// One module's source.
 #[derive(Clone, Debug)]
@@ -224,13 +224,7 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
         };
         let lexed = nuni_syntax::lex(&source, file);
         let (mut tree, local) = nuni_syntax::parse(lexed, file);
-        let remap = interner.merge(&local);
-        for (q, n) in tree.name_syms.syms.iter_mut() {
-            if *q != NO_QUALIFIER {
-                *q = remap.get(nuni_base::LocalSym::from_u32(*q)).as_u32();
-            }
-            *n = remap.get(nuni_base::LocalSym::from_u32(*n)).as_u32();
-        }
+        tree.name_syms.remap(&interner.merge(&local));
         drop(local);
         diags.append(&mut tree.diagnostics);
         if let Some((written, span, _)) = header_name(&tree, source.bytes())

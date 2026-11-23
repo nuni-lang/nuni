@@ -85,13 +85,7 @@ mod tests {
         let text = nuni_syntax::SourceText::new(src.as_bytes().to_vec()).unwrap();
         let (mut tree, local) = nuni_syntax::parse(nuni_syntax::lex(&text, FileId(0)), FileId(0));
         let mut interner = Interner::new();
-        let remap = interner.merge(&local);
-        for (q, n) in tree.name_syms.syms.iter_mut() {
-            if *q != nuni_syntax::NO_QUALIFIER {
-                *q = remap.get(nuni_base::LocalSym::from_u32(*q)).as_u32();
-            }
-            *n = remap.get(nuni_base::LocalSym::from_u32(*n)).as_u32();
-        }
+        tree.name_syms.remap(&interner.merge(&local));
         let input = crate::ModuleInput {
             module: ModuleId(0),
             file: FileId(0),
