@@ -6,6 +6,8 @@
 pub mod docscheck;
 pub mod elmbin;
 pub mod normtype;
+pub mod oracle;
+pub mod phase;
 pub mod record;
 
 /// The stack size for threads that decode, normalize or print types, or parse and analyze

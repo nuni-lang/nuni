@@ -497,7 +497,7 @@ disagreement it finds is appended to the negative suite.
 |---|---|
 | `.elmo` `Opt.Expr` differs systematically from a source-level reading: generated port encoders and decoders, `VarEnum`/`VarBox` constructors, effect managers. | The M3 plan starts by decoding elm-spa-example plus one port module and diffing them by hand against a canonical reading. Each systematic difference becomes a `normalize` rule before Check R gates anything. |
 | `.elmi` and `.elmo` formats (Haskell `Data.Binary`) are hard to decode, or differ by version. | M1 decodes `.elmi` for 0.19.1 first. If 0.19.2 or 0.19.3 differ, decode each version, or take types from 0.19.1 and only verdicts from the others. |
-| Verdicts per module are ambiguous: which modules compiled, which were blocked. | M1 fixes the method: run `elm make` on each module path and check whether an `.elmi` was produced. If that proves unreliable, build in topological order and treat a failed import as `blocked`. |
+| Verdicts per module are ambiguous: which modules compiled, which were blocked. | Settled in M1: one `elm make` listing every module path. A report entry means reject, else an `.elmi` means accept, else blocked; a cycle is project-level (pinned by an oracle test). |
 | Low corpus yield. | M2 reports it. Below 80%, investigate the top causes before M3. Kernel packages are compared against `artifacts.dat`. |
 | 10x is missed. | M2 profiles the oracle; M3 and M4 track nuni. If M4's ratio is under 10x and less than 2x headroom remains, the M6 plan starts with: interface instantiation, allocation in inference, then scheduling. The gate stays. |
 | Type normalization disagrees legitimately. | Aliases are expanded and variables renumbered; any remaining known difference becomes a `normalize` ledger rule with a test. |
@@ -598,4 +598,5 @@ garbage, S6 look up a rule.
 - Closing check (DRY-RUN): 5 blockers, all fixed. Verdict precedence (own syntax > own imports > cycle > blocked > internal/limit > reject > accept) and milestone projection; per-file `NameSyms` handoff; `Diagnostic.kind`; a `.elmo`-compatible Check R digest; append-only interner after phase 3. 3 cuts applied.
 - ASK 1 answered: the small app is reported, not gated.
 - M1 planning: the toolchain pin is corrected to `nightly-2026-11-04` (the verified build 708c94ef0; `nightly-2026-11-03` is 1c3a65069). The elm SHA-256 is of the unzipped binary.
+- M1 checkpoint 4: the verdict-method risk is settled (method (b), one invocation for all modules); the Risks row is updated.
 - blueprint final

@@ -1,7 +1,7 @@
 # Status — 2026-11-23
-Milestone: 1 Vertical slice and the oracle      Phase: work (checkpoint 3 of 6)
-Done: checkpoints 1-2 approved (dfad6c7)
-Now: checkpoint 3 (elmbin decoder) in review
+Milestone: 1 Vertical slice and the oracle      Phase: work (checkpoint 4 of 6)
+Done: checkpoints 1-3 approved
+Now: checkpoint 4 (oracle runner, cache, phase table) in review
 Waiting on user: nothing
-Open items: 3 amendments (internal)
-Next: checkpoint 4 (oracle runner, cache, phase table)
+Open items: 5 amendments (internal), 1 architecture risk row updated
+Next: checkpoint 5 (frontend slice)

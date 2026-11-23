@@ -1,0 +1,706 @@
+//! Running the official elm 0.19.1 compiler as an oracle, reproducibly and offline.
+//!
+//! - **Binary.** Downloaded once from the 0.19.1 GitHub release, gunzipped, and verified
+//!   against a pinned SHA-256 of the *gunzipped* binary before it is published to
+//!   `$NUNI_CACHE/bin/elm-0.19.1`.
+//! - **Environment.** `ELM_HOME=$NUNI_CACHE/elm-home`, holding a one-time copy of the user's
+//!   `~/.elm/0.19.1` (elm resolves packages at `$ELM_HOME/<version>/packages`,
+//!   `builder/src/Stuff.hs:166-179`). Every run is `unshare -rn` (no network) with a timeout,
+//!   so a missing package fails instead of downloading.
+//! - **Inputs.** Each run copies the project into a fresh directory without `elm-stuff/`,
+//!   applies the variant (`pristine`, or `rewrite-exposing`: every module header becomes
+//!   `exposing (..)`), and runs `elm make <paths> --output=/dev/null --report=json`.
+//! - **Cache.** Content-addressed by the binary hash and a hash of the exact bytes handed to
+//!   elm (after the rewrite, `elm.json` included), the variant, the invocation and the runner
+//!   version. An entry holds the raw outcome: exit code, report, and every `.elmi`/`.elmo`
+//!   produced. Only verdict-bearing outcomes are cached: exit 0; exit 1 with a
+//!   `compile-errors` report; and an `error` report titled `IMPORT CYCLE`. Anything else is an
+//!   [`OracleError::Failure`] and is never cached.
+//! - **Publication.** Every persistent write stages in a uniquely named directory beside its
+//!   destination and is published with `rename`; a destination that already exists counts
+//!   as success, so concurrent cold runs are safe.
+
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+/// The pinned SHA-256 of the gunzipped elm 0.19.1 linux-x64 binary.
+pub const ELM_0_19_1_SHA256: &str =
+    "f8f12a61a61f64ac71a85d57284cc4d14fb81f1cbebb8b150839d9731034092e";
+const ELM_0_19_1_URL: &str =
+    "https://github.com/elm/compiler/releases/download/0.19.1/binary-for-linux-64-bit.gz";
+/// Bumped whenever what the runner does changes, so old cache entries are not reused.
+pub const RUNNER_VERSION: &str = "nuni-oracle-1";
+/// The per-run timeout.
+pub const TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Why the oracle could not give an answer.
+#[derive(Debug)]
+pub enum OracleError {
+    /// The oracle cannot run on this machine (not Linux x86-64). Tests skip visibly unless
+    /// `NUNI_REQUIRE_ORACLE=1`.
+    Unavailable(String),
+    /// A run produced no verdict (timeout, crash, network, unexpected report). Never cached.
+    Failure(String),
+    /// Setting up the oracle failed (IO, download, checksum).
+    Setup(String),
+}
+
+impl std::fmt::Display for OracleError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            OracleError::Unavailable(s) => write!(f, "oracle unavailable: {s}"),
+            OracleError::Failure(s) => write!(f, "oracle-failure: {s}"),
+            OracleError::Setup(s) => write!(f, "oracle setup failed: {s}"),
+        }
+    }
+}
+
+impl std::error::Error for OracleError {}
+
+fn setup<E: std::fmt::Display>(what: &str) -> impl FnOnce(E) -> OracleError + '_ {
+    move |e| OracleError::Setup(format!("{what}: {e}"))
+}
+
+/// Which source the oracle sees.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Variant {
+    /// The project as written: verdicts and errors come from here.
+    Pristine,
+    /// Every module header rewritten to `exposing (..)`: types come from here.
+    RewriteExposing,
+}
+
+/// A raw oracle outcome, as cached.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Outcome {
+    /// The process exit code.
+    pub exit: i32,
+    /// The parsed `--report=json` output, `null` on success.
+    pub report: serde_json::Value,
+    /// `.elmi` bytes by file name (`Foo-Bar.elmi`), read back from the cache directory.
+    #[serde(skip)]
+    pub elmi: BTreeMap<String, Vec<u8>>,
+    /// `.elmo` bytes by file name.
+    #[serde(skip)]
+    pub elmo: BTreeMap<String, Vec<u8>>,
+    /// Whether this outcome was served from the cache rather than a fresh run.
+    #[serde(skip)]
+    pub cached: bool,
+}
+
+/// The harness cache root: `$NUNI_CACHE`, or `~/.cache/nuni`.
+pub fn default_cache_root() -> Result<PathBuf, OracleError> {
+    if let Some(p) = std::env::var_os("NUNI_CACHE") {
+        return Ok(PathBuf::from(p));
+    }
+    let home =
+        std::env::var_os("HOME").ok_or_else(|| OracleError::Setup("HOME is not set".into()))?;
+    Ok(PathBuf::from(home).join(".cache/nuni"))
+}
+
+static STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// A fresh, uniquely named path beside `dest`.
+fn stage_path(dest: &Path) -> PathBuf {
+    let n = STAGE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let name = dest.file_name().and_then(|s| s.to_str()).unwrap_or("x");
+    dest.with_file_name(format!(".{name}.stage-{}-{n}", std::process::id()))
+}
+
+/// Publishes `staged` at `dest` with `rename`. An existing destination is success (another
+/// writer won the race); the staged copy is removed.
+fn publish(staged: &Path, dest: &Path) -> Result<(), OracleError> {
+    match std::fs::rename(staged, dest) {
+        Ok(()) => Ok(()),
+        Err(_) if dest.exists() => {
+            let _ = if staged.is_dir() {
+                std::fs::remove_dir_all(staged)
+            } else {
+                std::fs::remove_file(staged)
+            };
+            Ok(())
+        }
+        Err(e) => Err(OracleError::Setup(format!("publishing {}: {e}", dest.display()))),
+    }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let d = Sha256::digest(bytes);
+    d.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Whether the oracle can run here at all.
+pub fn platform_supported() -> bool {
+    cfg!(all(target_os = "linux", target_arch = "x86_64"))
+}
+
+/// The oracle, rooted at a cache directory.
+#[derive(Clone, Debug)]
+pub struct Oracle {
+    /// The cache root (`$NUNI_CACHE` by default).
+    pub root: PathBuf,
+    /// Test hook: fail after staging a cache entry but before publishing it, to check that an
+    /// interrupted write leaves no entry. Always `false` outside tests.
+    pub fail_before_publish: bool,
+}
+
+impl Oracle {
+    /// The oracle at the default cache root.
+    pub fn from_env() -> Result<Self, OracleError> {
+        Ok(Oracle::new(default_cache_root()?))
+    }
+
+    /// The oracle rooted at `root`.
+    pub fn new(root: PathBuf) -> Self {
+        Oracle { root, fail_before_publish: false }
+    }
+
+    /// The verified elm 0.19.1 binary, downloading it on first use.
+    pub fn ensure_binary(&self) -> Result<PathBuf, OracleError> {
+        if !platform_supported() {
+            return Err(OracleError::Unavailable(
+                "the elm 0.19.1 oracle binary needs Linux x86-64".into(),
+            ));
+        }
+        let dir = self.root.join("bin");
+        std::fs::create_dir_all(&dir).map_err(setup("creating bin dir"))?;
+        let dest = dir.join("elm-0.19.1");
+        if dest.exists() {
+            let bytes = std::fs::read(&dest).map_err(setup("reading cached binary"))?;
+            if sha256_hex(&bytes) == ELM_0_19_1_SHA256 {
+                return Ok(dest);
+            }
+            return Err(OracleError::Setup(format!(
+                "{} exists but fails its checksum; delete it",
+                dest.display()
+            )));
+        }
+        let mut gz = Vec::new();
+        ureq::get(ELM_0_19_1_URL)
+            .call()
+            .map_err(setup("downloading elm 0.19.1"))?
+            .into_body()
+            .into_reader()
+            .read_to_end(&mut gz)
+            .map_err(setup("downloading elm 0.19.1"))?;
+        let mut bin = Vec::new();
+        flate2::read::GzDecoder::new(&gz[..])
+            .read_to_end(&mut bin)
+            .map_err(setup("gunzipping elm 0.19.1"))?;
+        let got = sha256_hex(&bin);
+        if got != ELM_0_19_1_SHA256 {
+            return Err(OracleError::Setup(format!("elm 0.19.1 checksum mismatch: got {got}")));
+        }
+        let staged = stage_path(&dest);
+        std::fs::write(&staged, &bin).map_err(setup("writing binary"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))
+                .map_err(setup("chmod"))?;
+        }
+        publish(&staged, &dest)?;
+        Ok(dest)
+    }
+}
+
+fn copy_tree(from: &Path, to: &Path, skip: &dyn Fn(&Path) -> bool) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let path = entry.path();
+        if skip(&path) {
+            continue;
+        }
+        let target = to.join(entry.file_name());
+        let ty = entry.file_type()?;
+        if ty.is_dir() {
+            copy_tree(&path, &target, skip)?;
+        } else if ty.is_file() {
+            std::fs::copy(&path, &target)?;
+        }
+    }
+    Ok(())
+}
+
+impl Oracle {
+    /// The isolated `ELM_HOME`, seeded once from the user's `~/.elm/0.19.1` (or
+    /// `$ELM_HOME/0.19.1`).
+    pub fn ensure_elm_home(&self) -> Result<PathBuf, OracleError> {
+        let home = self.root.join("elm-home");
+        let dest = home.join("0.19.1");
+        if dest.exists() {
+            return Ok(home);
+        }
+        let source = std::env::var_os("ELM_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".elm")))
+            .ok_or_else(|| OracleError::Setup("cannot locate ~/.elm".into()))?
+            .join("0.19.1");
+        if !source.join("packages").exists() {
+            return Err(OracleError::Setup(format!(
+                "{} has no packages to seed ELM_HOME from",
+                source.display()
+            )));
+        }
+        std::fs::create_dir_all(&home).map_err(setup("creating elm-home"))?;
+        let staged = stage_path(&dest);
+        copy_tree(&source, &staged, &|p| p.file_name().is_some_and(|n| n == "lock"))
+            .map_err(setup("seeding ELM_HOME"))?;
+        publish(&staged, &dest)?;
+        Ok(home)
+    }
+}
+
+/// Whether `unshare -rn` works here (user namespaces enabled).
+pub fn unshare_available() -> bool {
+    Command::new("unshare")
+        .args(["-rn", "true"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Rewrites a module header's exposing list to `(..)`. Returns `None` when the file has no
+/// `module` header (it is passed through unchanged).
+pub fn rewrite_exposing(src: &str) -> Option<String> {
+    let bytes = src.as_bytes();
+    // The header is the first `module`/`port module`/`effect module` at the start of a line.
+    let mut at = 0;
+    let header = loop {
+        let line = &src[at..];
+        let trimmed_kw =
+            ["module ", "port module ", "effect module "].iter().any(|k| line.starts_with(k));
+        if trimmed_kw {
+            break at;
+        }
+        at += line.find('\n')? + 1;
+    };
+    let exp = header + src[header..].find("exposing")?;
+    let open = exp + src[exp..].find('(')?;
+    let mut depth = 0usize;
+    let mut i = open;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(format!("{}(..){}", &src[..open], &src[i + 1..]));
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// A project as handed to the oracle: its files (relative paths → bytes) after the variant.
+struct Input {
+    files: BTreeMap<String, Vec<u8>>,
+}
+
+fn read_project(dir: &Path, variant: Variant) -> Result<Input, OracleError> {
+    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            if path.file_name().is_some_and(|n| n == "elm-stuff") {
+                continue;
+            }
+            if entry.file_type()?.is_dir() {
+                walk(root, &path, out)?;
+            } else if path.extension().is_some_and(|e| e == "elm" || e == "json")
+                && path.file_name() != Some(std::ffi::OsStr::new("expect.json"))
+            {
+                let rel =
+                    path.strip_prefix(root).expect("under root").to_string_lossy().into_owned();
+                out.insert(rel, std::fs::read(&path)?);
+            }
+        }
+        Ok(())
+    }
+    let mut files = BTreeMap::new();
+    walk(dir, dir, &mut files).map_err(setup("reading project"))?;
+    if !files.contains_key("elm.json") {
+        return Err(OracleError::Setup(format!("{} has no elm.json", dir.display())));
+    }
+    if variant == Variant::RewriteExposing {
+        for (path, bytes) in files.iter_mut() {
+            if path.ends_with(".elm")
+                && let Ok(text) = std::str::from_utf8(bytes)
+                && let Some(new) = rewrite_exposing(text)
+            {
+                *bytes = new.into_bytes();
+            }
+        }
+    }
+    Ok(Input { files })
+}
+
+fn cache_key(input: &Input, variant: Variant, modules: &[String]) -> String {
+    let mut h = Sha256::new();
+    h.update(RUNNER_VERSION.as_bytes());
+    h.update([0]);
+    h.update(ELM_0_19_1_SHA256.as_bytes());
+    h.update(format!("\0{variant:?}\0").as_bytes());
+    for m in modules {
+        h.update(m.as_bytes());
+        h.update([0]);
+    }
+    h.update([1]);
+    for (path, bytes) in &input.files {
+        h.update((path.len() as u64).to_be_bytes());
+        h.update(path.as_bytes());
+        h.update((bytes.len() as u64).to_be_bytes());
+        h.update(bytes);
+    }
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn read_artifacts(dir: &Path, ext: &str) -> std::io::Result<BTreeMap<String, Vec<u8>>> {
+    let mut out = BTreeMap::new();
+    if !dir.exists() {
+        return Ok(out);
+    }
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|e| e == ext) {
+            let name = path.file_name().expect("file name").to_string_lossy().into_owned();
+            out.insert(name, std::fs::read(&path)?);
+        }
+    }
+    Ok(out)
+}
+
+fn load_entry(entry: &Path) -> Result<Outcome, OracleError> {
+    let json = std::fs::read(entry.join("outcome.json")).map_err(setup("reading cache entry"))?;
+    let mut o: Outcome = serde_json::from_slice(&json).map_err(setup("parsing cache entry"))?;
+    o.elmi =
+        read_artifacts(&entry.join("artifacts"), "elmi").map_err(setup("reading cached .elmi"))?;
+    o.elmo =
+        read_artifacts(&entry.join("artifacts"), "elmo").map_err(setup("reading cached .elmo"))?;
+    Ok(o)
+}
+
+/// Whether an outcome carries a verdict and may be cached.
+pub fn is_cacheable(o: &Outcome) -> bool {
+    match (o.exit, o.report.get("type").and_then(|t| t.as_str())) {
+        (0, _) => true,
+        (1, Some("compile-errors")) => true,
+        (1, Some("error")) => {
+            o.report.get("title").and_then(|t| t.as_str()) == Some("IMPORT CYCLE")
+        }
+        _ => false,
+    }
+}
+
+impl Oracle {
+    /// Runs elm 0.19.1 on `modules` (paths relative to the project) of the project at `dir`, in
+    /// `variant`, returning the cached or fresh outcome.
+    pub fn run(
+        &self,
+        dir: &Path,
+        variant: Variant,
+        modules: &[String],
+    ) -> Result<Outcome, OracleError> {
+        let elm = self.ensure_binary()?;
+        if !unshare_available() {
+            return Err(OracleError::Unavailable(
+                "`unshare -rn` is not available (user namespaces disabled?)".into(),
+            ));
+        }
+        let elm_home = self.ensure_elm_home()?;
+        let input = read_project(dir, variant)?;
+        let key = cache_key(&input, variant, modules);
+        let root = &self.root;
+        let entry = root.join("oracle").join(&ELM_0_19_1_SHA256[..12]).join(&key[..24]);
+        if entry.join("outcome.json").exists() {
+            let mut o = load_entry(&entry)?;
+            o.cached = true;
+            return Ok(o);
+        }
+
+        // Fresh copy of exactly the hashed bytes, with no elm-stuff.
+        let work_root = root.join("work");
+        std::fs::create_dir_all(&work_root).map_err(setup("creating work dir"))?;
+        let work = stage_path(&work_root.join(&key[..24]));
+        for (path, bytes) in &input.files {
+            let p = work.join(path);
+            std::fs::create_dir_all(p.parent().expect("parent"))
+                .map_err(setup("copying project"))?;
+            std::fs::write(&p, bytes).map_err(setup("copying project"))?;
+        }
+        assert!(!work.join("elm-stuff").exists(), "fresh copy must not contain elm-stuff");
+
+        let result = invoke(&elm, &elm_home, &work, modules);
+        let outcome = match result {
+            Ok(o) => o,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&work);
+                return Err(e);
+            }
+        };
+        if !is_cacheable(&outcome) {
+            let _ = std::fs::remove_dir_all(&work);
+            return Err(OracleError::Failure(format!(
+                "exit {} with report {}",
+                outcome.exit, outcome.report
+            )));
+        }
+
+        // Stage the entry beside its destination, then publish.
+        std::fs::create_dir_all(entry.parent().expect("parent"))
+            .map_err(setup("creating cache dir"))?;
+        let staged = stage_path(&entry);
+        let artifacts = staged.join("artifacts");
+        std::fs::create_dir_all(&artifacts).map_err(setup("staging cache entry"))?;
+        for (name, bytes) in outcome.elmi.iter().chain(&outcome.elmo) {
+            std::fs::write(artifacts.join(name), bytes).map_err(setup("staging cache entry"))?;
+        }
+        let json = serde_json::to_vec_pretty(&outcome).map_err(setup("serializing outcome"))?;
+        std::fs::write(staged.join("outcome.json"), json).map_err(setup("staging cache entry"))?;
+        if self.fail_before_publish {
+            let _ = std::fs::remove_dir_all(&work);
+            return Err(OracleError::Setup("test hook: interrupted before publishing".into()));
+        }
+        publish(&staged, &entry)?;
+        let _ = std::fs::remove_dir_all(&work);
+        load_entry(&entry)
+    }
+}
+
+fn invoke(
+    elm: &Path,
+    elm_home: &Path,
+    work: &Path,
+    modules: &[String],
+) -> Result<Outcome, OracleError> {
+    let mut child = Command::new("unshare")
+        .arg("-rn")
+        .arg(elm)
+        .arg("make")
+        .args(modules)
+        .args(["--output=/dev/null", "--report=json"])
+        .env("ELM_HOME", elm_home)
+        .current_dir(work)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| OracleError::Failure(format!("spawning elm: {e}")))?;
+    let mut stdout = child.stdout.take().expect("piped");
+    let mut stderr = child.stderr.take().expect("piped");
+    let out_t = std::thread::spawn(move || {
+        let mut v = Vec::new();
+        let _ = stdout.read_to_end(&mut v);
+        v
+    });
+    let err_t = std::thread::spawn(move || {
+        let mut v = Vec::new();
+        let _ = stderr.read_to_end(&mut v);
+        v
+    });
+    let started = Instant::now();
+    let status = loop {
+        if let Some(s) =
+            child.try_wait().map_err(|e| OracleError::Failure(format!("waiting for elm: {e}")))?
+        {
+            break s;
+        }
+        if started.elapsed() > TIMEOUT {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(OracleError::Failure(format!("timeout after {}s", TIMEOUT.as_secs())));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let _stdout = out_t.join().unwrap_or_default();
+    let stderr = err_t.join().unwrap_or_default();
+    let Some(exit) = status.code() else {
+        return Err(OracleError::Failure("elm was killed by a signal".into()));
+    };
+    let report = if exit == 0 {
+        serde_json::Value::Null
+    } else {
+        serde_json::from_slice(&stderr).map_err(|_| {
+            OracleError::Failure(format!(
+                "exit {exit} with non-JSON output: {}",
+                String::from_utf8_lossy(&stderr)
+            ))
+        })?
+    };
+    let stuff = work.join("elm-stuff/0.19.1");
+    Ok(Outcome {
+        exit,
+        report,
+        cached: false,
+        elmi: read_artifacts(&stuff, "elmi")
+            .map_err(|e| OracleError::Failure(format!("reading .elmi: {e}")))?,
+        elmo: read_artifacts(&stuff, "elmo")
+            .map_err(|e| OracleError::Failure(format!("reading .elmo: {e}")))?,
+    })
+}
+
+/// The oracle's judgement of one module.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum OracleVerdict {
+    /// Compiled: an `.elmi` was produced and no problem was reported for it.
+    Accept,
+    /// Rejected in `phase`; the first problem's region as `((line, col), (line, col))`.
+    Reject(nuni_base::Phase, ((u32, u32), (u32, u32))),
+    /// Neither reported nor compiled: a transitive import failed.
+    Blocked,
+    /// The build failed with an import cycle (Elm reports it for the whole project).
+    ProjectError,
+    /// Not comparable, with the reason (e.g. `unmapped-title: …`).
+    Excluded(String),
+}
+
+/// The `.elmi` file name Elm writes for a module (`Foo.Bar` → `Foo-Bar.elmi`).
+pub fn elmi_name(module: &str) -> String {
+    format!("{}.elmi", module.replace('.', "-"))
+}
+
+/// Per-module verdicts from one invocation that listed every module (verdict method (b),
+/// milestone 1 checkpoint 4): a module with an entry in the error report is rejected in the
+/// phase of its first problem; otherwise a produced `.elmi` means accepted; otherwise the
+/// module was blocked by a failed import. A cycle report makes every module `ProjectError`.
+pub fn module_verdicts(outcome: &Outcome, modules: &[String]) -> Vec<(String, OracleVerdict)> {
+    if outcome.report.get("type").and_then(|t| t.as_str()) == Some("error") {
+        return modules.iter().map(|m| (m.clone(), OracleVerdict::ProjectError)).collect();
+    }
+    let errors =
+        outcome.report.get("errors").and_then(|e| e.as_array()).cloned().unwrap_or_default();
+    modules
+        .iter()
+        .map(|m| {
+            let entry =
+                errors.iter().find(|e| e.get("name").and_then(|n| n.as_str()) == Some(m.as_str()));
+            let verdict = match entry
+                .and_then(|e| e.get("problems"))
+                .and_then(|p| p.as_array())
+                .and_then(|p| p.first())
+            {
+                Some(problem) => {
+                    let title = problem.get("title").and_then(|t| t.as_str()).unwrap_or("");
+                    let text = crate::phase::message_text(
+                        problem.get("message").unwrap_or(&serde_json::Value::Null),
+                    );
+                    let pos = |k: &str| {
+                        let p = &problem["region"][k];
+                        (
+                            p["line"].as_u64().unwrap_or(0) as u32,
+                            p["column"].as_u64().unwrap_or(0) as u32,
+                        )
+                    };
+                    match crate::phase::phase_of(title, &text) {
+                        Some(phase) => OracleVerdict::Reject(phase, (pos("start"), pos("end"))),
+                        None => OracleVerdict::Excluded(format!("unmapped-title: {title}")),
+                    }
+                }
+                None if entry.is_some() => {
+                    OracleVerdict::Excluded("error entry without problems".into())
+                }
+                None if outcome.elmi.contains_key(&elmi_name(m)) => OracleVerdict::Accept,
+                None => OracleVerdict::Blocked,
+            };
+            (m.clone(), verdict)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn publishing_over_an_existing_entry_is_success_and_cleans_up() {
+        let root = std::env::temp_dir().join(format!("nuni-publish-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dest = root.join("entry");
+        std::fs::create_dir_all(dest.join("artifacts")).unwrap();
+        std::fs::write(dest.join("outcome.json"), b"first").unwrap();
+        let staged = stage_path(&dest);
+        std::fs::create_dir_all(staged.join("artifacts")).unwrap();
+        std::fs::write(staged.join("outcome.json"), b"second").unwrap();
+        publish(&staged, &dest).expect("an existing destination is success");
+        assert!(!staged.exists(), "the losing stage is removed");
+        assert_eq!(std::fs::read(dest.join("outcome.json")).unwrap(), b"first");
+        // A destination that cannot be created is an error.
+        let bad = root.join("missing-parent/entry");
+        let staged = stage_path(&root.join("other"));
+        std::fs::create_dir_all(&staged).unwrap();
+        assert!(publish(&staged, &bad).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rewrites_multiline_exposing_lists() {
+        let src = "module Main exposing\n    ( a\n    , b\n    )\n\na = 1\n";
+        // Whitespace before the list is kept: `exposing\n    (..)` is valid Elm.
+        assert_eq!(rewrite_exposing(src).unwrap(), "module Main exposing\n    (..)\n\na = 1\n");
+        let port = "-- comment\nport module P exposing (x)\nx = 1\n";
+        assert_eq!(
+            rewrite_exposing(port).unwrap(),
+            "-- comment\nport module P exposing (..)\nx = 1\n"
+        );
+        assert_eq!(rewrite_exposing("x = 1\n"), None);
+        // Nested parentheses in the list: `exposing (Maybe(..), f)`.
+        assert_eq!(
+            rewrite_exposing("module M exposing (T(..), f)\n").unwrap(),
+            "module M exposing (..)\n"
+        );
+    }
+
+    #[test]
+    fn cacheable_outcomes_are_exactly_three() {
+        let o = |exit: i32, report: serde_json::Value| Outcome {
+            exit,
+            report,
+            elmi: BTreeMap::new(),
+            elmo: BTreeMap::new(),
+            cached: false,
+        };
+        assert!(is_cacheable(&o(0, serde_json::Value::Null)));
+        assert!(is_cacheable(&o(1, serde_json::json!({"type": "compile-errors", "errors": []}))));
+        assert!(is_cacheable(&o(1, serde_json::json!({"type": "error", "title": "IMPORT CYCLE"}))));
+        assert!(!is_cacheable(&o(
+            1,
+            serde_json::json!({"type": "error", "title": "PROBLEM LOADING PACKAGE LIST"})
+        )));
+        assert!(!is_cacheable(&o(1, serde_json::Value::Null)));
+        assert!(!is_cacheable(&o(2, serde_json::json!({"type": "compile-errors"}))));
+    }
+
+    #[test]
+    fn key_changes_with_invocation_variant_and_bytes() {
+        let mut files = BTreeMap::new();
+        files.insert("elm.json".to_owned(), b"{}".to_vec());
+        files.insert("src/Main.elm".to_owned(), b"module Main exposing (..)\n".to_vec());
+        let input = Input { files };
+        let base = cache_key(&input, Variant::Pristine, &["src/Main.elm".into()]);
+        assert_ne!(base, cache_key(&input, Variant::RewriteExposing, &["src/Main.elm".into()]));
+        assert_ne!(
+            base,
+            cache_key(&input, Variant::Pristine, &["src/Main.elm".into(), "src/B.elm".into()])
+        );
+        let mut changed = input.files.clone();
+        changed.insert("src/Main.elm".to_owned(), b"module Main exposing (x)\n".to_vec());
+        assert_ne!(
+            base,
+            cache_key(&Input { files: changed }, Variant::Pristine, &["src/Main.elm".into()])
+        );
+        assert_eq!(base, cache_key(&input, Variant::Pristine, &["src/Main.elm".into()]));
+    }
+}
