@@ -5,8 +5,9 @@
 //! - **Elm column** (1-based), used for parity with elm 0.19.1. Elm's parser advances the
 //!   column by one per *character*, whatever its UTF-8 width (`Parse/Variable.hs:308`), with
 //!   one exception: a `\r` in whitespace adds nothing (`Parse/Space.hs:146`), while a `\r`
-//!   inside a comment adds one (`Parse/Space.hs:170,234`). Telling the two apart needs the
-//!   comment ranges, which the lexer supplies.
+//!   inside a comment or a single-line string or char literal adds one
+//!   (`Parse/Space.hs:170,234`, `Parse/String.hs:213`). Telling them apart needs those
+//!   ranges, which the lexer supplies (`Tokens::cr_ranges`).
 //! - **UTF-16 column** (0-based), the LSP default.
 //!
 //! Bytes that are not valid UTF-8 count as one character each, except continuation bytes
@@ -20,8 +21,8 @@
 pub struct LineIndex {
     /// Byte offset of the first byte of each line.
     line_starts: Vec<u32>,
-    /// Sorted, disjoint byte ranges of comments, half-open.
-    comments: Vec<(u32, u32)>,
+    /// Sorted, disjoint, half-open byte ranges where a `\r` advances the column.
+    cr_ranges: Vec<(u32, u32)>,
 }
 
 /// A 1-based line and Elm column.
@@ -34,11 +35,11 @@ pub struct ElmPosition {
 }
 
 impl LineIndex {
-    /// Builds the index for `text`. `comment_ranges` are the ranges where a `\r` advances the
+    /// Builds the index for `text`. `cr_ranges` are the ranges where a `\r` advances the
     /// column (comments and single-line string and char literals; see the lexer's
     /// `cr_ranges`). They must be sorted and disjoint.
-    pub fn new(text: &[u8], comment_ranges: &[(u32, u32)]) -> Self {
-        debug_assert!(comment_ranges.windows(2).all(|w| w[0].1 <= w[1].0));
+    pub fn new(text: &[u8], cr_ranges: &[(u32, u32)]) -> Self {
+        debug_assert!(cr_ranges.windows(2).all(|w| w[0].1 <= w[1].0));
         let mut line_starts = vec![0u32];
         line_starts.extend(
             text.iter()
@@ -46,7 +47,7 @@ impl LineIndex {
                 .filter(|&(_, &b)| b == b'\n')
                 .map(|(i, _)| u32::try_from(i + 1).expect("file under 4 GiB")),
         );
-        LineIndex { line_starts, comments: comment_ranges.to_vec() }
+        LineIndex { line_starts, cr_ranges: cr_ranges.to_vec() }
     }
 
     /// The 0-based line containing `offset`.
@@ -54,9 +55,9 @@ impl LineIndex {
         self.line_starts.partition_point(|&s| s <= offset) - 1
     }
 
-    fn in_comment(&self, offset: u32) -> bool {
-        let i = self.comments.partition_point(|&(_, end)| end <= offset);
-        self.comments.get(i).is_some_and(|&(start, _)| start <= offset)
+    fn in_cr_range(&self, offset: u32) -> bool {
+        let i = self.cr_ranges.partition_point(|&(_, end)| end <= offset);
+        self.cr_ranges.get(i).is_some_and(|&(start, _)| start <= offset)
     }
 
     /// The Elm position of `offset` in `text` (the text the index was built from).
@@ -67,7 +68,7 @@ impl LineIndex {
         for (i, &b) in text[start as usize..offset as usize].iter().enumerate() {
             let at = start + i as u32;
             let starts_char = b & 0b1100_0000 != 0b1000_0000;
-            if !starts_char || (b == b'\r' && !self.in_comment(at)) {
+            if !starts_char || (b == b'\r' && !self.in_cr_range(at)) {
                 continue;
             }
             col += 1;

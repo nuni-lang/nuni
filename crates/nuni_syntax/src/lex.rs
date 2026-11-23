@@ -188,8 +188,6 @@ pub struct Tokens {
     pub sig_kind: Vec<TokenKind>,
     /// Elm column of each significant token; bit 31 marks the first on its line.
     pub sig_col: Vec<u32>,
-    /// Byte ranges of comments.
-    pub comments: Vec<(u32, u32)>,
     /// Byte ranges where a `\r` advances the Elm column: comments and single-line string and
     /// char literals (`Parse/Space.hs:170,234`, `Parse/String.hs:213`). Elsewhere (whitespace,
     /// multi-line strings) it does not. Sorted and disjoint; feeds [`nuni_base::LineIndex`].
@@ -410,7 +408,6 @@ impl<'s> Lexer<'s> {
                         i += 1;
                     }
                     self.push(TokenKind::LineComment, start);
-                    self.out.comments.push((start as u32, i as u32));
                     self.out.cr_ranges.push((start as u32, i as u32));
                 }
                 b'{' if src.get(i + 1) == Some(&b'-') => {
@@ -450,7 +447,6 @@ impl<'s> Lexer<'s> {
                         if doc { TokenKind::DocComment } else { TokenKind::BlockComment },
                         start,
                     );
-                    self.out.comments.push((start as u32, i as u32));
                     self.out.cr_ranges.push((start as u32, i as u32));
                     if depth > 0 {
                         self.diag(
