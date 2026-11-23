@@ -476,7 +476,9 @@ impl<'a> Infer<'a> {
             ExprKind::Lambda { params, body } => self.function_type(params, body),
             ExprKind::Call { func, args } => {
                 let mut f = self.expr(func);
-                for &a in self.hir.extra(args).to_vec().iter() {
+                // The HIR is borrowed for `'a`, independently of `self`: no copy is needed.
+                let hir = self.hir;
+                for &a in hir.extra(args) {
                     let av = self.expr(ExprId(a));
                     let r = self.fresh(Content::Flex(None));
                     let want = self.fresh(Content::Fn(av, r));
@@ -650,8 +652,8 @@ pub fn infer(hir: Hir, file: FileId, interner: &Interner) -> (TypedIr, Vec<Diagn
     // Placeholder variable 0 so unvisited entries have a valid target.
     let placeholder = inf.fresh(Content::Error);
     debug_assert_eq!(placeholder, 0);
-    for group in hir.sccs.clone() {
-        inf.group(&group);
+    for group in &hir.sccs {
+        inf.group(group);
     }
 
     let mut table = TypeTable::default();
