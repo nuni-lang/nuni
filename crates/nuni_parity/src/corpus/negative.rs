@@ -240,14 +240,7 @@ struct Case {
     syntax_rejected: Option<bool>,
 }
 
-const ELM_JSON: &str = r#"{
-    "type": "application",
-    "source-directories": ["src"],
-    "elm-version": "0.19.1",
-    "dependencies": {"direct": {"elm/core": "1.0.5", "elm/json": "1.1.3"}, "indirect": {}},
-    "test-dependencies": {"direct": {}, "indirect": {}}
-}
-"#;
+use crate::conformance::{TEST_APP_DEPENDENCIES, TEST_ELM_JSON as ELM_JSON};
 
 /// The module name a file's header gives (`module A.B exposing …`), if it gives one: the
 /// first significant tokens, so comments anywhere in the header are skipped.
@@ -280,7 +273,7 @@ impl Corpus {
     fn app_dependency_modules(&self) -> Result<std::collections::BTreeSet<String>, String> {
         let home = self.oracle.ensure_elm_home().map_err(|e| e.to_string())?;
         let mut out = std::collections::BTreeSet::new();
-        for pkg in ["elm/core/1.0.5", "elm/json/1.1.3"] {
+        for pkg in TEST_APP_DEPENDENCIES {
             let path = home.join("0.19.1/packages").join(pkg).join("elm.json");
             let text =
                 std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;

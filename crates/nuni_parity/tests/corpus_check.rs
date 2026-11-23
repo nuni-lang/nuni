@@ -13,14 +13,7 @@ use nuni_parity::corpus::manifest::{Entry, Manifest};
 use nuni_parity::corpus::{key_extra, module_paths};
 use nuni_parity::oracle::{RunSpec, Variant};
 
-const ELM_JSON: &str = r#"{
-    "type": "application",
-    "source-directories": ["src"],
-    "elm-version": "0.19.1",
-    "dependencies": {"direct": {"elm/core": "1.0.5", "elm/json": "1.1.3"}, "indirect": {}},
-    "test-dependencies": {"direct": {}, "indirect": {}}
-}
-"#;
+use nuni_parity::conformance::TEST_ELM_JSON as ELM_JSON;
 
 /// The scratch cache and repository, with the fixture built; `None` when the oracle is skipped.
 fn fixture(name: &str) -> Option<(PathBuf, PathBuf, PathBuf)> {

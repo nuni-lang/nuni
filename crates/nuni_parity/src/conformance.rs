@@ -189,7 +189,9 @@ pub fn test_phase(header: &Header, cap: Phase) -> Phase {
     phase.min(cap)
 }
 
-const TEST_ELM_JSON: &str = r#"{
+/// The `elm.json` of a one-module test application: elm/core and elm/json, which the oracle's
+/// shared home holds ([`TEST_APP_DEPENDENCIES`]).
+pub const TEST_ELM_JSON: &str = r#"{
     "type": "application",
     "source-directories": ["src"],
     "elm-version": "0.19.1",
@@ -197,6 +199,9 @@ const TEST_ELM_JSON: &str = r#"{
     "test-dependencies": {"direct": {}, "indirect": {}}
 }
 "#;
+
+/// The packages of [`TEST_ELM_JSON`], as `author/project/version`.
+pub const TEST_APP_DEPENDENCIES: [&str; 2] = ["elm/core/1.0.5", "elm/json/1.1.3"];
 
 /// Runs every conformance test under `dir`, each through its [`test_phase`] (at most `cap`):
 /// a single file becomes the `Main` module of a one-module application under
