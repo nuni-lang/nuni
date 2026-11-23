@@ -26,17 +26,25 @@ fn the_corpus_lexes_and_tiles() {
         }
     };
     let (mut files, mut clean, mut problems) = (0usize, 0usize, Vec::new());
+    let (mut simd_time, mut scalar_time, mut bytes_total) =
+        (std::time::Duration::ZERO, std::time::Duration::ZERO, 0usize);
     for m in &members {
         let clean_set: std::collections::HashSet<&String> = m.syntax_clean().into_iter().collect();
         for path in &m.modules {
             let bytes = std::fs::read(m.dir.join(path)).expect("a corpus file");
             let text = nuni_syntax::SourceText::new(bytes).expect("under 4 GiB");
+            let t0 = std::time::Instant::now();
             let lexed = nuni_syntax::lex(&text, FileId(0));
+            simd_time += t0.elapsed();
+            let t0 = std::time::Instant::now();
+            let scalar = nuni_syntax::lex_scalar(&text, FileId(0));
+            scalar_time += t0.elapsed();
+            bytes_total += text.bytes().len();
             files += 1;
             if let Err(e) = lexed.tokens.verify(text.bytes().len() as u32) {
                 problems.push(format!("{} {path}: I1: {e}", m.key));
             }
-            if let Err(e) = lexed.same_as(&nuni_syntax::lex_scalar(&text, FileId(0))) {
+            if let Err(e) = lexed.same_as(&scalar) {
                 problems.push(format!("{} {path}: I4: {e}", m.key));
             }
             if clean_set.contains(path) {
@@ -51,6 +59,9 @@ fn the_corpus_lexes_and_tiles() {
         }
     }
     eprintln!("lexed {files} corpus modules, {clean} syntax-clean per the oracle");
+    eprintln!(
+        "{bytes_total} bytes: lex (SIMD scans) {simd_time:?}, lex_scalar {scalar_time:?} (time only meaningful in --release)"
+    );
     assert!(files > 10_000, "only {files} corpus modules");
     // Guards against a drifted cache key, which would leave no outcome and check nothing.
     assert!(clean > 10_000, "only {clean} modules have oracle verdicts");

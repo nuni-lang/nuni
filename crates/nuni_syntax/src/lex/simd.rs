@@ -5,7 +5,7 @@
 //!
 //! The classes are: spaces (` `, `\r`); newline; a block comment's interesting bytes (`{`,
 //! `-`, tab); ASCII name characters (`A`–`Z`, `a`–`z`, `0`–`9`, `_`); and a string's
-//! interesting bytes (`"`, `\`, newline). Loads start at any `i < len`; the source's zero
+//! interesting bytes (`"`, `\`, newline, UTF-8 start bytes). Loads start at any `i < len`; the source's zero
 //! padding ([`crate::PADDING`] bytes) keeps them in bounds, and a stop found at or beyond `len`
 //! is clamped to `len`. No `unsafe` is needed.
 
@@ -68,7 +68,9 @@ impl Scan for Simd {
     }
 
     fn string_next(p: &[u8], len: usize, i: usize) -> usize {
-        find(p, len, i, |v| eq(v, b'"') | eq(v, b'\\') | eq(v, b'\n'))
+        find(p, len, i, |v| {
+            eq(v, b'"') | eq(v, b'\\') | eq(v, b'\n') | v.simd_ge(u8x64::splat(0xC0)).to_bitmask()
+        })
     }
 }
 

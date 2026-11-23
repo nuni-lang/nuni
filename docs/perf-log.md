@@ -98,3 +98,11 @@ Candidates: the newest version of the other 2,091 packages, plus 3 git-pinned pr
 - Excluded: 184 `unfetchable` (zipball SHA-1 no longer matches `endpoint.json`, which Elm refuses too, or the repository is gone; most are dependents of ryannhg/date-format 2.3.0); 8 `glsl` (a `[glsl|` block in code, not in strings or comments).
 - Fetch: 2,232 versions, 1.7 GB extracted. Oracle builds: 1,902, at 2 concurrent under `nice`; a re-run fetches and builds nothing.
 - The share of unannotated top-level definitions needs the full parser; it is reported from CP5.
+
+### M2 checkpoint 3: SIMD scans against scalar (2026-11-23)
+Whole corpus in memory, release, one thread, file-local interning included: 13,988 modules,
+176,517,975 bytes (5.28M lines). `lex` (std::simd scans) 1.030 s, `lex_scalar` 1.063 s:
+the SIMD scans save 3%. Each scan loads a fresh unaligned 64-byte block for runs that are
+usually 1–8 bytes, so little is gained; lexing alone runs at about 171 MB/s (5.1M lines/s).
+Input for D4 at M2 close (keep SIMD for comments and strings only if lexing is under 15% of
+lex+parse) and for CP8.

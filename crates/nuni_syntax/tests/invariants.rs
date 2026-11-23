@@ -310,3 +310,37 @@ fn operator_runs_are_named_on_their_first_character() {
     // `::--` is the uncut run (Elm's `chompOps`), though `--` starts a comment here.
     assert_eq!(ops, ["<|.", "::--"]);
 }
+
+/// Strings step over whole characters by the start byte's width, as Elm does (`Parse/String.hs`
+/// `getCharWidth`), even when a byte inside the step is `"`, `\` or a newline. Expected tokens
+/// are worked by hand: `\xE0` is 3 wide, `\xF0` 4 wide.
+#[test]
+fn strings_step_over_whole_characters() {
+    use nuni_base::codes::UNTERMINATED_LITERAL;
+    use nuni_syntax::TokenKind::*;
+    let tokens = |src: &[u8]| {
+        let text = SourceText::new(src.to_vec()).unwrap();
+        let l = lex(&text, FileId(0));
+        let t = &l.tokens;
+        let sig: Vec<(nuni_syntax::TokenKind, u32, u32)> =
+            t.sig.iter().map(|&i| (t.kind[i as usize], t.range(i).0, t.range(i).1)).collect();
+        (sig, l.diagnostics.iter().map(|d| d.code).collect::<Vec<_>>())
+    };
+    // `"\xE0" ++ "a"`: the 3-wide step from \xE0 swallows `" +`, so the string closes at the
+    // second literal's opening quote; `a` is then a name and `"` an unterminated string.
+    let (sig, diags) = tokens(b"x = \"\xE0\" ++ \"a\"\ny = 1\n");
+    assert_eq!(sig[..4], [(LowerName, 0, 1), (Equals, 2, 3), (String, 4, 12), (LowerName, 12, 13)]);
+    assert_eq!(diags, [UNTERMINATED_LITERAL]);
+    // A step over `\`: no escape is seen.
+    // Bytes: `"` at 4, \xE0 steps over 5..=7 (`\xE0 \\ q`), the closing `"` is at 8.
+    let (sig, diags) = tokens(b"x = \"\xE0\\q\"");
+    assert_eq!(sig[2], (String, 4, 9));
+    assert!(diags.is_empty(), "{diags:?}");
+    // A step over a newline keeps a single-line string open across it.
+    let (sig, _) = tokens(b"x = \"\xE0\nb\"");
+    assert_eq!(sig[2], (String, 4, 9));
+    // In a `"""` string, a 4-wide step swallows the closing quotes.
+    let (sig, diags) = tokens(b"x = \"\"\"\xF0\"\"\"\n");
+    assert_eq!(sig[2], (MultiString, 4, 12));
+    assert_eq!(diags, [UNTERMINATED_LITERAL]);
+}

@@ -429,7 +429,10 @@ pub(crate) trait Scan {
     fn comment_next(p: &[u8], len: usize, i: usize) -> usize;
     /// The first index whose byte is not an ASCII letter, digit or `_`.
     fn ascii_ident_end(p: &[u8], len: usize, i: usize) -> usize;
-    /// The first index whose byte is `"`, `\` or `\n` (what a string's body must look at).
+    /// The first index whose byte is `"`, `\`, `\n`, or a UTF-8 start byte (`0xC0` and up): what
+    /// a string's body must look at. Start bytes are included because Elm steps over a whole
+    /// character by its start byte's width (`getCharWidth`), even when a later byte of it is `"`;
+    /// continuation bytes (`0x80`-`0xBF`) have width 1 and are skipped.
     fn string_next(p: &[u8], len: usize, i: usize) -> usize;
 }
 
@@ -454,7 +457,7 @@ impl Scan for Scalar {
         scalar_find(p, len, i, |b| !(b.is_ascii_alphanumeric() || b == b'_'))
     }
     fn string_next(p: &[u8], len: usize, i: usize) -> usize {
-        scalar_find(p, len, i, |b| matches!(b, b'"' | b'\\' | b'\n'))
+        scalar_find(p, len, i, |b| matches!(b, b'"' | b'\\' | b'\n') || b >= 0xC0)
     }
 }
 

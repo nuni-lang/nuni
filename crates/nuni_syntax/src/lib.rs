@@ -5,6 +5,8 @@
 //! [`lex`] produces [`Tokens`]; [`parse`] produces a [`SyntaxTree`] that always covers every
 //! byte and carries its own diagnostics; [`SyntaxTree::print`] reproduces the input exactly.
 
+// `std::simd` for the lexer's block scans (architecture D4, `lex/simd.rs`); the toolchain is the
+// pinned nightly.
 #![feature(portable_simd)]
 
 pub mod cst;
