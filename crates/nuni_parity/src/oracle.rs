@@ -266,9 +266,7 @@ impl Oracle {
         if dest.exists() {
             return Ok(home);
         }
-        let source = std::env::var_os("ELM_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".elm")))
+        let source = crate::user_elm_home()
             .ok_or_else(|| OracleError::Setup("cannot locate ~/.elm".into()))?
             .join("0.19.1");
         if !source.join("packages").exists() {

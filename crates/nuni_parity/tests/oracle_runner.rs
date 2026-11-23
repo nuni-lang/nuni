@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use nuni_parity::elmbin::{self, Aliases};
 use nuni_parity::normtype::normalize;
-use nuni_parity::oracle::{Oracle, OracleError, Variant, platform_supported, unshare_available};
+use nuni_parity::oracle::{Oracle, OracleError, Variant};
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/parity-fixtures")
@@ -17,17 +17,7 @@ fn fixtures() -> PathBuf {
 
 /// An oracle rooted in this test binary's scratch area, or `None` (with a visible skip).
 fn oracle(name: &str) -> Option<Oracle> {
-    // Skipping is allowed only off Linux x86-64; there, a missing `unshare` is a failure.
-    if !platform_supported() {
-        assert!(
-            !nuni_parity::oracle_required_env(),
-            "NUNI_REQUIRE_ORACLE=1 but the oracle needs Linux x86-64"
-        );
-        eprintln!("SKIPPED: the elm 0.19.1 oracle needs Linux x86-64");
-        return None;
-    }
-    assert!(unshare_available(), "`unshare -rn` must work on Linux x86-64 for the offline oracle");
-    Some(Oracle::new(PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name)))
+    nuni_parity::testing::oracle_or_skip(PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name))
 }
 
 /// Published cache entries (stages are dot-prefixed and never count).

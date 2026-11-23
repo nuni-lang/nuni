@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use nuni_base::Phase;
-use nuni_parity::oracle::{Oracle, platform_supported, unshare_available};
+use nuni_parity::oracle::Oracle;
 use nuni_parity::run::{Hooks, run_project};
 
 fn repo() -> PathBuf {
@@ -15,27 +15,11 @@ fn repo() -> PathBuf {
 }
 
 fn oracle() -> Option<Oracle> {
-    if !platform_supported() {
-        assert!(
-            !nuni_parity::oracle_required_env(),
-            "NUNI_REQUIRE_ORACLE=1 but the oracle needs Linux x86-64"
-        );
-        eprintln!("SKIPPED: the elm 0.19.1 oracle needs Linux x86-64");
-        return None;
-    }
-    assert!(unshare_available(), "`unshare -rn` must work on Linux x86-64 for the offline oracle");
-    Some(Oracle::new(PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("e2e")))
+    nuni_parity::testing::oracle_or_skip(PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("e2e"))
 }
 
 fn m1_fixtures() -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = std::fs::read_dir(repo().join("tests/parity-fixtures"))
-        .unwrap()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("m1-")))
-        .collect();
-    out.sort();
-    out
+    nuni_parity::testing::m1_fixtures(&repo())
 }
 
 #[test]

@@ -9,14 +9,8 @@ use nuni_parity::normtype::same;
 use nuni_parity::nuni_side::module_types;
 
 fn fixtures() -> Vec<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/parity-fixtures");
-    let mut out: Vec<PathBuf> = std::fs::read_dir(&root)
-        .expect("fixtures dir")
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("m1-")))
-        .collect();
-    out.sort();
+    let out =
+        nuni_parity::testing::m1_fixtures(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     assert!(out.len() >= 14, "expected the M1 fixtures, found {}", out.len());
     out
 }
