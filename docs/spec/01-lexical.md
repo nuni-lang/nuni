@@ -96,9 +96,9 @@ qualified name (and an unresolved one). A dot after an upper name that no name d
 follows (`Foo.` followed by a space) is a syntax error.
 
 <a id="lex.name.field"></a>
-**[lex.name.field]** A dot directly followed by a lower name is a field token, `.field`, used
-both for record access (`point.x`) and for accessor functions (`.x`). A reserved word cannot be
-a field name.
+**[lex.name.field]** A `.` directly followed by a lower name, with no space between, names a
+field: in record access (`point.x`, where the `.` also directly follows the record) and in an
+accessor function (`.x`). A reserved word cannot be a field name (`.if` is a syntax error).
 
 ## 1.5 String and character literals
 

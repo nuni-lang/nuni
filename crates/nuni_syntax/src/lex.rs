@@ -649,8 +649,11 @@ impl<'s> Lexer<'s> {
     /// operator sites.
     ///
     /// A `--` inside a run is a comment when what precedes it in the run is a punctuation word
-    /// Elm follows with whitespace (`=`, `->`, `:`, `|`, `::`), as in `x =-- note`; otherwise it
-    /// belongs to the operator (an operator site's `a +-- b` is the operator `+--`).
+    /// Elm follows with whitespace (`=`, `->`, `:`, `|`, `::`, `..`), as in `x =-- note`;
+    /// otherwise it belongs to the operator (`a +-- b` is the operator `+--`). Either way the
+    /// first token's name is the *uncut* run, Elm's `chompOps` from that character: at an
+    /// operator site `1 ::-- c` is then the unknown operator `::--` (a Names error), as in Elm,
+    /// while punctuation sites ignore the name.
     fn operator_run(&mut self, i: &mut usize) {
         let src = self.src;
         let start = *i;
@@ -658,11 +661,15 @@ impl<'s> Lexer<'s> {
         while end < src.len() && op_char(src[end]) {
             if end > start
                 && src[end..].starts_with(b"--")
-                && matches!(&src[start..end], b"=" | b"->" | b":" | b"|" | b"::")
+                && matches!(&src[start..end], b"=" | b"->" | b":" | b"|" | b"::" | b"..")
             {
                 break;
             }
             end += 1;
+        }
+        let mut uncut = end;
+        while uncut < src.len() && op_char(src[uncut]) {
+            uncut += 1;
         }
         for at in start..end {
             let kind = match src[at] {
@@ -683,10 +690,11 @@ impl<'s> Lexer<'s> {
                 _ => TokenKind::Bang,
             };
             self.token(kind, at, at + 1);
-            if at == start && !matches!(&src[start..end], b"=" | b":" | b"|" | b"->" | b"." | b"..")
+            if at == start
+                && !matches!(&src[start..uncut], b"=" | b":" | b"|" | b"->" | b"." | b"..")
             {
                 let idx = self.out.kind.len() as u32 - 1;
-                let run = std::str::from_utf8(&src[start..end]).expect("ASCII");
+                let run = std::str::from_utf8(&src[start..uncut]).expect("ASCII");
                 self.intern_name(idx, NO_QUALIFIER, run);
             }
         }

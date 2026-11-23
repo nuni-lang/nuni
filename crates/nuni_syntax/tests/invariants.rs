@@ -274,6 +274,10 @@ fn token_classes() {
     );
     // `--` inside a run: a comment after punctuation, an operator character otherwise.
     assert_eq!(kinds("x =-- note"), [LowerName, Equals]);
+    assert_eq!(kinds("(..-- c\n )"), [LParen, Dot, Dot, RParen]);
+    assert_eq!(kinds("x = 1 ::-- c"), [LowerName, Equals, Int, Colon, Colon]);
+    // The hex accumulator wrapping to exactly -1 ends the literal before that digit.
+    assert_eq!(kinds("0xFFFFFFFFFFFFFFFF"), [Int, UpperName]);
     assert_eq!(kinds("a +-- b"), [LowerName, Plus, Minus, Minus, LowerName]);
     assert_eq!(kinds("a -- b"), [LowerName]);
     assert_eq!(
@@ -290,7 +294,7 @@ fn token_classes() {
 /// An operator run's first token carries the whole run's name; punctuation runs carry none.
 #[test]
 fn operator_runs_are_named_on_their_first_character() {
-    let text = SourceText::new(b"a <|. b = c -> d".to_vec()).unwrap();
+    let text = SourceText::new(b"a <|. b = c -> d\ne = 1 ::-- c\n".to_vec()).unwrap();
     let lexed = lex(&text, FileId(0));
     let ops: Vec<String> = lexed
         .name_syms
@@ -300,5 +304,6 @@ fn operator_runs_are_named_on_their_first_character() {
         .filter(|(t, _)| lexed.tokens.kind[**t as usize].is_op_char())
         .map(|(_, &(_, n))| lexed.names.resolve(nuni_base::LocalSym::from_u32(n)).to_owned())
         .collect();
-    assert_eq!(ops, ["<|."]);
+    // `::--` is the uncut run (Elm's `chompOps`), though `--` starts a comment here.
+    assert_eq!(ops, ["<|.", "::--"]);
 }
