@@ -1,7 +1,7 @@
 # Status — 2026-11-23
-Milestone: 1 Vertical slice and the oracle      Phase: close (full gate, acceptance tester)
-Done: 6 checkpoints approved; cleanup (16 commits); guard optimize (5 kept, 2 rejected)
-Now: closing milestone 1
+Milestone: 1 Vertical slice and the oracle      Phase: done (tag milestone-1)
+Done: 6 checkpoints; cleanup; guard optimize (5 kept, 2 rejected); acceptance (2 rounds, 4 bugs fixed)
+Now: nothing
 Waiting on user: nothing
-Open items: 1 direction question (nuni dump module name, M3); deferred perf items in docs/perf-log.md
-Next: acceptance tester, review-log triage and Lessons, tag milestone-1
+Open items: D1 (nuni dump module name, M3); deferred perf items (docs/perf-log.md); acceptance deferrals (docs/review-log.md)
+Next: /build-milestone for milestone 2

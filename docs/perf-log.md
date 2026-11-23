@@ -87,3 +87,6 @@ All three are linear in wall time; W2's superlinear wall time (cache traffic fro
 interface-table copy) is gone. W1 8x is 120,000 lines in 73 ms on one thread, about 1.6M
 lines/s for the whole check. Regression gate: none yet (first milestone); these numbers are
 the gate for M2. 116 tests pass with the oracle.
+
+### Milestone 1 close: regression gate (after the acceptance fixes)
+At load 1.1–1.5, 8x: W1 79.49 ms, W2 165.14 ms, W3 253.52 ms. Against the final numbers above (load 0.9) W1 looked +8%, but the pre-fix commit 9836780 measured in the same conditions gives W1 76.03 ms and W3 254.86 ms: +4.5% and −0.5%, inside the 6% noise. The fixes add one header and one declaration check per file. No regression.

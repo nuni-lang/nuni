@@ -12,3 +12,22 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 ## M1 — checkpoint 6 (end to end)
 - **Ledgered conformance tests (reviewer N3).** With `-- ledger:`, `run` skips only the header-vs-oracle check, and `compare` still checks nuni against the oracle. A ledgered test (nuni follows the header, the oracle disagrees) would fail, and nuni is never checked against the header directly. Before the first ledger entry (M2+): check nuni against the header, and the header against the oracle unless a ledger entry is cited.
 - **Conformance project IDs (reviewer N5).** Conformance projects are materialized under `$NUNI_CACHE/conformance/`, so their project ID uses that absolute path, not the test's path in the repo. No conformance records are persisted yet; fix before they are.
+
+## Acceptance (milestone 1), deferred
+- Parity record directories are keyed by the project path as typed (`.`, `p1` and `$PWD` give three) and never cleaned. Key them by the canonical path, and prune old ones.
+- An oracle failure's reason is Elm's raw JSON report, cut to 160 characters; render its message text instead.
+- `decode` errors on empty or truncated input read as decoder internals (`values: bad count 65536`); say "truncated" when the reader runs out of input.
+- A SIGKILL during `run` leaves `~/.cache/nuni/work/.<hash>.stage-*` directories; harmless, but sweep stale ones at startup.
+- The spec has no module chapter yet: the header rule (MODULE NAME MISSING, path-name match) and "at least one declaration" need rules and conformance tests when the module grammar is specified.
+
+## Lessons — milestone 1
+- Walk every type built by unification with visit marks or a memo: they are DAGs, and a tree walk was exponential (1 KB module hung). Cap tree-expanding printers.
+- Count every inference step against the work budget, instantiation copies included; otherwise chained definitions cost O(N²) time and memory.
+- Never recompute per-token data from the start of a line or file (columns, spans): compute incrementally or from neighbours. Twice this was O(n²) or O(n log n).
+- Use `FxHashMap` from `nuni_base` and flat arrays over dense IDs; std's SipHash was 25–35% of all instructions. Never clone a whole table into an interface.
+- Read the Elm source for every rule nuni copies (tabs in comments, `\r` columns, class meets, verdict precedence, headers); reviewers caught guesses each time. Elm's `--report=json` has raw control characters: escape before parsing.
+- Build a test's expected values independently: a comparator test built on `normalize` hid a broken `normalize`.
+- Scripted edits must assert each match; `rustfmt` rewraps lines and silent misses shipped twice. Never use a fuzzy regex fallback (one deleted a function body).
+- After a mutation check, `touch` the restored file: an older mtime lets cargo reuse the mutated build.
+- Test the empty and degenerate shapes of every input (empty file, no header, header only, comments only) against the oracle; every fixture had a header and a declaration, so three Elm rejections went unnoticed until acceptance.
+- Test each command's printed output and exit codes, not only the library underneath: decode's printer and run's exit code were wrong over correct, tested libraries.

@@ -131,7 +131,7 @@ Signatures are shapes only. Private names are left to the milestones.
 
 **`nuni_driver`**: `check(&Project, &Options) -> ProjectResult`.
 - **`Project`** is a list of packages plus the root application or package:
-  - `Package { name, direct_deps: Vec<PackageIdx>, exposed: Vec<ModuleName>, kernel_modules: Vec<ModuleName>, modules: Vec<ModuleSource { name, bytes }> }`;
+  - `Package { name, direct_deps: Vec<PackageIdx>, exposed: Vec<ModuleName>, kernel_modules: Vec<ModuleName>, modules: Vec<ModuleSource { name, bytes, in_source_dir }> }`; `in_source_dir` is true for every module found in a source directory, which must have a header naming it, and false for a standalone file (`nuni dump`), which Elm accepts headerless as `Main`;
   - the root's imports resolve against its own modules and its direct dependencies' exposed
     modules. Each package's imports resolve the same way.
 - **`Options`** are `{ threads, retain: Retain::{InterfacesOnly, TypedIr} }`.
@@ -532,7 +532,7 @@ garbage, S6 look up a rule.
   - Three conformance tests pass against nuni and the oracle.
   - The verdict method is decided and written into the M2 plan.
   - `cargo test` passes.
-- **Status:** planned.
+- **Status:** done (milestone-1).
 
 ### M2 — Lossless syntax at speed
 - **Goal.** The full 0.19.1 syntax except GLSL: lossless, recovering, at target speed. The corpus exists.
@@ -600,4 +600,5 @@ garbage, S6 look up a rule.
 - M1 planning: the toolchain pin is corrected to `nightly-2026-11-04` (the verified build 708c94ef0; `nightly-2026-11-03` is 1c3a65069). The elm SHA-256 is of the unzipped binary.
 - M1 checkpoint 4: the verdict-method risk is settled (method (b), one invocation for all modules); the Risks row is updated.
 - M1 checkpoint 6: the patterns-plus-bad-`main` conformance case moves to M5, because neither phase exists in the M1 subset.
+- M1 close: `ModuleSource` gains `in_source_dir` (evidence: Elm 0.19.1 rejects a headerless module in a source directory as MODULE NAME MISSING but accepts a standalone headerless file; `builder/src/Build.hs`, `LInside` vs `LOutside`). Found by the milestone 1 acceptance tester.
 - blueprint final
