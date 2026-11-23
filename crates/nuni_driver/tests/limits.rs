@@ -50,11 +50,18 @@ fn types_shared_by_unification_are_walked_once() {
         params.join(" "),
         args.join(" ")
     );
-    let start = std::time::Instant::now();
-    let result = check(
-        &project(src),
-        &nuni_driver::Options { retain: nuni_driver::Retain::TypedIr, ..Options::default() },
-    );
+    // Run on a thread so that a regression fails after 30 s instead of hanging the suite.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let r = check(
+            &project(src),
+            &nuni_driver::Options { retain: nuni_driver::Retain::TypedIr, ..Options::default() },
+        );
+        let _ = tx.send(r);
+    });
+    let result = rx
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("checking took over 30 s: type walks are not linear in shared nodes");
     let m = &result.modules[0];
     assert!(matches!(m.verdict, Verdict::Accept | Verdict::Limit), "{:?}", m.diagnostics);
     // Printing the exponential tree is bounded too.
@@ -62,5 +69,4 @@ fn types_shared_by_unification_are_walked_once() {
     let ty =
         nuni_ir::display_type(&t.types, t.def_scheme[nuni_ir::DefIndex(1)].ty, &result.interner);
     assert!(ty.len() < 10_000_000, "printed {} bytes", ty.len());
-    assert!(start.elapsed().as_secs() < 30, "took {:?}", start.elapsed());
 }
