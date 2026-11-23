@@ -14,7 +14,9 @@
 //! (`0b10xx_xxxx`), which never start a character.
 //!
 //! Construction is O(n). A lookup is a binary search for the line plus a scan of the line
-//! prefix, O(log lines + column).
+//! prefix, O(log lines + column). Lines longer than [`CHECKPOINT`] bytes keep the Elm column
+//! every [`CHECKPOINT`] bytes, so an Elm lookup scans at most that much: many diagnostics on
+//! one very long line (the S5 10 MB line) stay linear in total.
 
 /// Advances an Elm column from byte `from` to byte `to` of one line, starting at `col`:
 /// one per character, except a `\r` outside `cr_ranges` (sorted, disjoint, half-open). The
@@ -42,6 +44,9 @@ pub fn advance_elm_col(
     col
 }
 
+/// The spacing, in bytes, of the Elm-column checkpoints on long lines.
+pub const CHECKPOINT: usize = 4096;
+
 /// Maps byte offsets of one file to lines and columns.
 #[derive(Clone, Debug)]
 pub struct LineIndex {
@@ -49,6 +54,9 @@ pub struct LineIndex {
     line_starts: Vec<u32>,
     /// Sorted, disjoint, half-open byte ranges where a `\r` advances the column.
     cr_ranges: Vec<(u32, u32)>,
+    /// `(offset, Elm column)` every [`CHECKPOINT`] bytes from the start of each longer line,
+    /// sorted by offset.
+    checkpoints: Vec<(u32, u32)>,
 }
 
 /// A 1-based line and Elm column.
@@ -73,7 +81,17 @@ impl LineIndex {
                 .filter(|&(_, &b)| b == b'\n')
                 .map(|(i, _)| u32::try_from(i + 1).expect("file under 4 GiB")),
         );
-        LineIndex { line_starts, cr_ranges: cr_ranges.to_vec() }
+        let mut checkpoints = Vec::new();
+        let ends = line_starts.iter().skip(1).map(|&s| s as usize - 1).chain([text.len()]);
+        for (&start, end) in line_starts.iter().zip(ends) {
+            let (mut at, mut col) = (start as usize, 1);
+            while end - at > CHECKPOINT {
+                col = advance_elm_col(text, at, at + CHECKPOINT, cr_ranges, col);
+                at += CHECKPOINT;
+                checkpoints.push((at as u32, col));
+            }
+        }
+        LineIndex { line_starts, cr_ranges: cr_ranges.to_vec(), checkpoints }
     }
 
     /// The 0-based line containing `offset`.
@@ -84,8 +102,14 @@ impl LineIndex {
     /// The Elm position of `offset` in `text` (the text the index was built from).
     pub fn elm_position(&self, text: &[u8], offset: u32) -> ElmPosition {
         let line = self.line_of(offset);
-        let start = self.line_starts[line] as usize;
-        let col = advance_elm_col(text, start, offset as usize, &self.cr_ranges, 1);
+        let start = self.line_starts[line];
+        // The last checkpoint at or before `offset` on this line, else the line start.
+        let k = self.checkpoints.partition_point(|&(o, _)| o <= offset);
+        let (from, col) = match k.checked_sub(1).map(|i| self.checkpoints[i]) {
+            Some((o, c)) if o >= start => (o, c),
+            _ => (start, 1),
+        };
+        let col = advance_elm_col(text, from as usize, offset as usize, &self.cr_ranges, col);
         ElmPosition { line: line as u32 + 1, col }
     }
 
@@ -131,6 +155,30 @@ mod tests {
     fn lines_split_on_newline_only() {
         assert_eq!(pos("a\nbc\nd", &[], 5), (3, 1));
         assert_eq!(pos("a\nbc\nd", &[], 3), (2, 2));
+    }
+
+    #[test]
+    fn long_lines_agree_with_a_scan_from_the_line_start() {
+        // Multi-byte characters straddle checkpoints, and a comment's `\r`s count.
+        let mut text = String::from("ab\n");
+        for i in 0..5 * CHECKPOINT {
+            text.push(match i % 7 {
+                0 => 'é',
+                1 => '\r',
+                2 => '😀',
+                _ => 'x',
+            });
+        }
+        text.push_str("\nz");
+        let crs = [(100, 2 * CHECKPOINT as u32 + 13)];
+        let idx = LineIndex::new(text.as_bytes(), &crs);
+        assert!(!idx.checkpoints.is_empty());
+        for offset in (0..text.len() as u32).step_by(97).chain([text.len() as u32 - 1]) {
+            let line = idx.line_of(offset);
+            let start = idx.line_starts[line] as usize;
+            let want = advance_elm_col(text.as_bytes(), start, offset as usize, &crs, 1);
+            assert_eq!(idx.elm_position(text.as_bytes(), offset).col, want, "offset {offset}");
+        }
     }
 
     #[test]
