@@ -19,7 +19,7 @@ pub use lex::{
     COL_MASK, LINE_START, Lexed, NO_QUALIFIER, NameSyms, POS_ADJACENT, TokenKind, Tokens, lex,
     lex_scalar,
 };
-pub use parse::{MAX_DEPTH, parse};
+pub use parse::{MAX_DEPTH, ParseOptions, parse};
 
 /// Padding after the text, so block-wise (SIMD) loads never need a tail path.
 pub const PADDING: usize = 64;

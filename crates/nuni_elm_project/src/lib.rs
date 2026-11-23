@@ -32,6 +32,8 @@ pub struct ElmJson {
     pub source_dirs: Vec<String>,
     /// Direct dependencies as `(name, version or range)`.
     pub dependencies: Vec<(String, String)>,
+    /// A package's `author/project` name (`None` for an application).
+    pub name: Option<String>,
 }
 
 /// Parses `elm.json` text.
@@ -64,7 +66,19 @@ pub fn parse_elm_json(text: &str) -> Result<ElmJson, LoadError> {
             o.iter().filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_owned()))).collect()
         })
         .unwrap_or_default();
-    Ok(ElmJson { kind, source_dirs, dependencies })
+    let name = match kind.as_str() {
+        "package" => Some(
+            v.get("name")
+                .and_then(json::Value::as_str)
+                .filter(|n| n.contains('/'))
+                .ok_or_else(|| {
+                    LoadError("elm.json: a package needs \"name\": \"author/project\"".into())
+                })?
+                .to_owned(),
+        ),
+        _ => None,
+    };
+    Ok(ElmJson { kind, source_dirs, dependencies, name })
 }
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
@@ -90,6 +104,20 @@ pub fn module_name(rel: &Path) -> Option<String> {
     Some(parts?.join("."))
 }
 
+/// Whether every component of `rel` (a path under a source directory) is an upper name, so
+/// the file is a module Elm can build (`A/B.elm`); other `.elm` files (templates, scripts) are
+/// not part of the project.
+pub fn is_module_path(rel: &Path) -> bool {
+    let stem = rel.with_extension("");
+    stem.components().all(|c| {
+        c.as_os_str().to_str().is_some_and(|part| {
+            let mut chars = part.chars();
+            chars.next().is_some_and(char::is_uppercase)
+                && chars.all(|ch| ch.is_alphanumeric() || ch == '_')
+        })
+    })
+}
+
 /// Loads the project rooted at `dir` (the directory holding `elm.json`).
 pub fn load(dir: &Path) -> Result<Project, LoadError> {
     load_with_paths(dir).map(|(project, _)| project)
@@ -109,6 +137,9 @@ pub fn load_with_paths(dir: &Path) -> Result<(Project, Vec<String>), LoadError> 
         walk(&root, &mut files).map_err(|e| LoadError(format!("{}: {e}", root.display())))?;
         for f in files {
             let rel = f.strip_prefix(&root).expect("under its source directory");
+            if !is_module_path(rel) {
+                continue;
+            }
             let name = module_name(rel)
                 .ok_or_else(|| LoadError(format!("{}: non-UTF-8 path", f.display())))?;
             let bytes =
@@ -119,7 +150,9 @@ pub fn load_with_paths(dir: &Path) -> Result<(Project, Vec<String>), LoadError> 
             modules.push(ModuleSource { name, bytes, in_source_dir: true });
         }
     }
-    let name = if elm.kind == "package" { "package".to_owned() } else { "app".to_owned() };
+    // A package keeps its `author/project` name (it decides `ParseOptions`); an application's
+    // name has no `/`.
+    let name = elm.name.clone().unwrap_or_else(|| "app".to_owned());
     let project =
         Project { packages: vec![Package { name, modules, ..Package::default() }], root: 0 };
     Ok((project, paths))

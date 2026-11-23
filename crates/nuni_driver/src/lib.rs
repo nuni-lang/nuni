@@ -168,6 +168,17 @@ struct Slot {
     diagnostics: Vec<Diagnostic>,
 }
 
+/// What the parser must know about a package, from its name (`Elm/Package.hs:83`): a name
+/// with a `/` is a package, and its author `elm` or `elm-explorations` makes it a kernel
+/// package. Applications are named without a `/`.
+pub fn parse_options(package_name: &str) -> nuni_syntax::ParseOptions {
+    let author = package_name.split_once('/').map(|(a, _)| a);
+    nuni_syntax::ParseOptions {
+        package: author.is_some(),
+        kernel: matches!(author, Some("elm" | "elm-explorations")),
+    }
+}
+
 /// The module name written in a header, if any.
 fn header_name(tree: &SyntaxTree, src: &[u8], file: FileId) -> Option<(String, Span)> {
     let header = tree
@@ -228,7 +239,8 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
             ),
         };
         let lexed = nuni_syntax::lex(&source, file);
-        let (mut tree, local) = nuni_syntax::parse(lexed, file);
+        let opts = parse_options(&project.packages[p].name);
+        let (mut tree, local) = nuni_syntax::parse(lexed, file, opts);
         tree.name_syms.remap(&interner.merge(&local));
         drop(local);
         diags.append(&mut tree.diagnostics);

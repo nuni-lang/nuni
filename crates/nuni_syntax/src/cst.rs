@@ -25,30 +25,73 @@ newtype_index!(
     pub struct NodeId;
 );
 
-/// The kind of a CST node.
+/// The kind of a CST node. Tokens are not nodes: a node's own tokens (keywords, names,
+/// punctuation) are the ones in its range that lie in no child. The grammar chapter of the
+/// spec (`docs/spec/03-grammar.md`) gives each kind's shape.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 #[repr(u16)]
 pub enum SyntaxKind {
-    /// The whole file.
+    /// The whole file: `ModuleHeader?`, `Import*`, `InfixDecl*`, declarations, `Eof`.
     File,
-    /// `module M exposing (…)`.
+    /// `module M exposing (…)`, `port module …`, or `effect module M where { … } exposing (…)`;
+    /// the keywords are its tokens, and the module doc comment (if any) is its last token.
     ModuleHeader,
-    /// The module name in a header.
+    /// A module name (`A.B`).
     ModuleName,
-    /// `exposing (…)`.
+    /// `where { command = C, subscription = S }` in an effect module header.
+    EffectManager,
+    /// `command = C` or `subscription = S`.
+    ManagerField,
+    /// `exposing (…)`'s parenthesized list.
     Exposing,
     /// `(..)` in an exposing list.
     ExposeAll,
-    /// One name in an exposing list.
+    /// A lower or upper name in an exposing list, with `(..)` for a type's constructors.
     ExposedName,
-    /// `name : type`.
+    /// `(op)` in an exposing list.
+    ExposedOperator,
+    /// `import A.B as C exposing (…)`.
+    Import,
+    /// `as C` in an import.
+    ImportAlias,
+    /// `infix left 6 (op) = name` (kernel packages only).
+    InfixDecl,
+    /// `name : type`, inside the `ValueDecl` it annotates.
     Annotation,
-    /// `name p … = expr`.
+    /// `[doc] [Annotation] name p … = expr`.
     ValueDecl,
+    /// `type alias Name a = type`.
+    TypeAlias,
+    /// `type Name a = Variant | …`.
+    CustomType,
+    /// `Ctor t …` in a custom type.
+    Variant,
+    /// `port name : type`.
+    PortDecl,
+
     /// A variable pattern.
     PVar,
     /// `_`.
     PAnything,
+    /// A literal pattern: an int, string or char.
+    PLiteral,
+    /// `Ctor p …` (qualified or not).
+    PCtor,
+    /// `()`.
+    PUnit,
+    /// `(p)`.
+    PParen,
+    /// `(p, q, …)`.
+    PTuple,
+    /// `[p, …]`.
+    PList,
+    /// `p :: q :: …`, flat.
+    PCons,
+    /// `p as name`.
+    PAs,
+    /// `{ a, b }`.
+    PRecord,
+
     /// A literal expression.
     ELiteral,
     /// A variable reference.
@@ -59,20 +102,42 @@ pub enum SyntaxKind {
     ECall,
     /// `(e)`.
     EParen,
+
     /// A type variable.
     TVar,
-    /// A named type.
+    /// A named type with its arguments: `Maybe a`, `Dict.Dict k v`.
     TCon,
-    /// `a -> b`.
+    /// `a -> b -> c`, flat.
     TArrow,
     /// `(t)`.
     TParen,
+    /// `()`.
+    TUnit,
+    /// `(t, u, …)`.
+    TTuple,
+    /// `{ f : t, … }` or `{ r | f : t, … }`; an extension variable is the record's own token.
+    TRecord,
+    /// `f : t` in a record type.
+    TField,
+
     /// Skipped tokens.
     Error,
     /// A required child that is absent (empty range).
     Missing,
     /// The end of the file, owning trailing trivia.
     Eof,
+}
+
+impl SyntaxKind {
+    /// Whether this is a pattern node.
+    pub fn is_pattern(self) -> bool {
+        (SyntaxKind::PVar..=SyntaxKind::PRecord).contains(&self)
+    }
+
+    /// Whether this is an expression node.
+    pub fn is_expr(self) -> bool {
+        (SyntaxKind::ELiteral..=SyntaxKind::EParen).contains(&self)
+    }
 }
 
 /// One CST node: 16 bytes.

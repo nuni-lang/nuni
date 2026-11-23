@@ -91,22 +91,102 @@ pub struct TestOutcome {
     pub report: crate::run::Report,
 }
 
-/// All conformance tests (`*.elm` under `dir`), in path order.
-pub fn test_files(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+/// One conformance test: a single `.elm` file (the `Main` module of a one-module application),
+/// or a directory with its own `elm.json` (an application or a package, any `name`), whose
+/// header is in the module that starts with `-- nuni-test:`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum TestCase {
+    /// A single-file test.
+    File(PathBuf),
+    /// A directory test.
+    Dir(PathBuf),
+}
+
+impl TestCase {
+    /// The test's path.
+    pub fn path(&self) -> &Path {
+        match self {
+            TestCase::File(p) | TestCase::Dir(p) => p,
+        }
+    }
+
+    /// The source text carrying the header.
+    pub fn header_source(&self) -> Result<String, String> {
+        match self {
+            TestCase::File(p) => {
+                std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))
+            }
+            TestCase::Dir(d) => {
+                let mut files = Vec::new();
+                collect_elm(d, &mut files).map_err(|e| format!("{}: {e}", d.display()))?;
+                files.sort();
+                files
+                    .iter()
+                    .filter_map(|f| std::fs::read_to_string(f).ok())
+                    .find(|t| t.starts_with("-- nuni-test:"))
+                    .ok_or_else(|| {
+                        format!("{}: no module starts with `-- nuni-test:`", d.display())
+                    })
+            }
+        }
+    }
+}
+
+fn collect_elm(d: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for e in std::fs::read_dir(d)? {
+        let p = e?.path();
+        if p.is_dir() {
+            collect_elm(&p, out)?;
+        } else if p.extension().is_some_and(|x| x == "elm") {
+            out.push(p);
+        }
+    }
+    Ok(())
+}
+
+/// All conformance tests under `dir`, in path order: directories with an `elm.json` are one
+/// test each; other `.elm` files are single-file tests.
+pub fn test_cases(dir: &Path) -> std::io::Result<Vec<TestCase>> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
+        if d != dir && d.join("elm.json").exists() {
+            out.push(TestCase::Dir(d));
+            continue;
+        }
         for e in std::fs::read_dir(&d)? {
             let p = e?.path();
             if p.is_dir() {
                 stack.push(p);
             } else if p.extension().is_some_and(|x| x == "elm") {
-                out.push(p);
+                out.push(TestCase::File(p));
             }
         }
     }
-    out.sort();
+    out.sort_by(|a, b| a.path().cmp(b.path()));
     Ok(out)
+}
+
+/// The phase a test is compared through (plan M2-D4): the last phase its cited rules' spec
+/// chapters cover (lexical structure, layout and grammar are Syntax), its expected rejection's
+/// phase, and Types when it states types; never beyond `cap`.
+pub fn test_phase(header: &Header, cap: Phase) -> Phase {
+    let chapter = |rule: &str| match rule.split('.').next().unwrap_or("") {
+        "lex" | "layout" | "grammar" => Phase::Syntax,
+        "modules" | "imports" => Phase::Imports,
+        "names" => Phase::Names,
+        "patterns" => Phase::Patterns,
+        "main" => Phase::Main,
+        _ => Phase::Types,
+    };
+    let mut phase = header.rules.iter().map(|r| chapter(r)).max().unwrap_or(Phase::Types);
+    if let Some(Expect::Reject(p)) = header.expect {
+        phase = phase.max(p);
+    }
+    if !header.types.is_empty() {
+        phase = phase.max(Phase::Types);
+    }
+    phase.min(cap)
 }
 
 const TEST_ELM_JSON: &str = r#"{
@@ -118,29 +198,37 @@ const TEST_ELM_JSON: &str = r#"{
 }
 "#;
 
-/// Runs every single-file conformance test under `dir`: each file becomes the `Main` module of
-/// a one-module application under `$NUNI_CACHE/conformance/`, checked by nuni and the oracle
-/// against each other and against its header.
+/// Runs every conformance test under `dir`, each through its [`test_phase`] (at most `cap`):
+/// a single file becomes the `Main` module of a one-module application under
+/// `$NUNI_CACHE/conformance/`; a directory test is used as it is. nuni and the oracle are
+/// checked against each other and against the header.
 pub fn run_all(
     oracle: &crate::oracle::Oracle,
     dir: &Path,
-    through: Phase,
+    cap: Phase,
 ) -> Result<Vec<TestOutcome>, String> {
     let mut out = Vec::new();
-    for file in test_files(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
-        let rel = file.strip_prefix(dir).expect("under dir").to_string_lossy().into_owned();
-        let src = std::fs::read(&file).map_err(|e| format!("{rel}: {e}"))?;
-        let header =
-            parse_header(&String::from_utf8_lossy(&src)).map_err(|e| format!("{rel}: {e}"))?;
+    for case in test_cases(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+        let rel = case.path().strip_prefix(dir).expect("under dir").to_string_lossy().into_owned();
+        let header = parse_header(&case.header_source()?).map_err(|e| format!("{rel}: {e}"))?;
         if header.rules.is_empty() || header.expect.is_none() {
             return Err(format!(
                 "{rel}: a conformance test needs `-- nuni-test:` and `-- expect:` lines"
             ));
         }
-        let project = oracle.root.join("conformance").join(rel.replace(['/', '.'], "_"));
-        std::fs::create_dir_all(project.join("src")).map_err(|e| e.to_string())?;
-        std::fs::write(project.join("elm.json"), TEST_ELM_JSON).map_err(|e| e.to_string())?;
-        std::fs::write(project.join("src/Main.elm"), &src).map_err(|e| e.to_string())?;
+        let through = test_phase(&header, cap);
+        let project = match &case {
+            TestCase::Dir(d) => d.clone(),
+            TestCase::File(file) => {
+                let src = std::fs::read(file).map_err(|e| format!("{rel}: {e}"))?;
+                let project = oracle.root.join("conformance").join(rel.replace(['/', '.'], "_"));
+                std::fs::create_dir_all(project.join("src")).map_err(|e| e.to_string())?;
+                std::fs::write(project.join("elm.json"), TEST_ELM_JSON)
+                    .map_err(|e| e.to_string())?;
+                std::fs::write(project.join("src/Main.elm"), &src).map_err(|e| e.to_string())?;
+                project
+            }
+        };
         let report =
             crate::run::run_project(oracle, &project, through, &crate::run::Hooks::default())
                 .map_err(|e| format!("{rel}: {e}"))?;
@@ -188,9 +276,10 @@ pub fn spec_coverage(spec_dir: &Path, tests_dir: &Path) -> Result<Vec<String>, S
             }
         }
     }
-    for t in test_files(tests_dir).map_err(|e| e.to_string())? {
-        let header = parse_header(&std::fs::read_to_string(&t).map_err(|e| e.to_string())?)
-            .map_err(|e| format!("{}: {e}", t.display()))?;
+    for case in test_cases(tests_dir).map_err(|e| e.to_string())? {
+        let t = case.path().to_path_buf();
+        let header =
+            parse_header(&case.header_source()?).map_err(|e| format!("{}: {e}", t.display()))?;
         for r in header.rules {
             match rules.get_mut(&r) {
                 Some(n) => *n += 1,
@@ -234,6 +323,29 @@ mod tests {
         )
         .unwrap();
         assert_eq!(h.expect, Some(Expect::Accept));
+    }
+
+    #[test]
+    fn a_test_is_compared_through_its_chapters_phase() {
+        let h = |rules: &[&str], expect: Expect, types: bool| Header {
+            rules: rules.iter().map(|r| r.to_string()).collect(),
+            expect: Some(expect),
+            types: if types { vec![("x".into(), "number0".into())] } else { vec![] },
+            ..Header::default()
+        };
+        assert_eq!(
+            test_phase(&h(&["grammar.decl.value"], Expect::Accept, false), Phase::Types),
+            Phase::Syntax
+        );
+        assert_eq!(
+            test_phase(&h(&["lex.a"], Expect::Reject(Phase::Names), false), Phase::Types),
+            Phase::Names
+        );
+        assert_eq!(test_phase(&h(&["lex.a"], Expect::Accept, true), Phase::Types), Phase::Types);
+        assert_eq!(
+            test_phase(&h(&["types.x"], Expect::Accept, false), Phase::Syntax),
+            Phase::Syntax
+        );
     }
 
     #[test]

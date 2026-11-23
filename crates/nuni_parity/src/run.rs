@@ -84,13 +84,19 @@ pub fn run_project(
     let oracle_records = match oracle.run(dir, Variant::Pristine, &paths) {
         Ok(pristine) => {
             let verdicts = module_verdicts(&pristine, &names);
-            let typed = oracle.run(dir, Variant::RewriteExposing, &paths);
+            // Types come from the `exposing (..)` rewrite; a comparison through Syntax needs
+            // none, so that build is skipped.
+            let typed = if through >= Phase::Types {
+                oracle.run(dir, Variant::RewriteExposing, &paths)
+            } else {
+                Err(OracleError::Setup("types not needed".into()))
+            };
             let typed_error = typed.as_ref().err().map(ToString::to_string);
             names
                 .iter()
                 .zip(verdicts)
                 .map(|(name, (_, v))| {
-                    let mut r = oracle_record(&id, name, v, typed.as_ref().ok());
+                    let mut r = oracle_record(&id, name, v, typed.as_ref().ok(), through);
                     // Explain a missing `.elmi` by the failed build; keep any other reason
                     // (such as `unmapped-title`) as it is.
                     if let (Some(e), Verdict::Excluded) = (&typed_error, r.verdict)
@@ -116,11 +122,30 @@ pub fn run_project(
 
     // nuni side.
     let result = check(&project, &Options { retain: Retain::TypedIr, ..Options::default() });
+    let mut internal_late = Vec::new();
     let mut nuni_records: Vec<Record> = result
         .modules
         .iter()
         .map(|m| {
-            let (verdict, phase) = match m.verdict {
+            // Milestone projection on the nuni side (plan M2-D4): a `Limit` or `Internal` raised
+            // in a phase after `through` does not decide the verdict. An `Internal` is still a
+            // bug, listed below.
+            let late = |d: &nuni_base::Diagnostic| d.kind != DiagKind::Error && d.phase > through;
+            let projected = if m.diagnostics.iter().any(late) {
+                let kept: Vec<_> = m.diagnostics.iter().filter(|d| !late(d)).cloned().collect();
+                nuni_driver::verdict(&kept)
+            } else {
+                m.verdict
+            };
+            if m.diagnostics.iter().any(|d| d.kind == DiagKind::Internal) && projected != m.verdict
+            {
+                internal_late.push(format!(
+                    "{}: nuni internal error (after {})",
+                    m.name,
+                    through.as_str()
+                ));
+            }
+            let (verdict, phase) = match projected {
                 NuniVerdict::Accept => (Verdict::Accept, None),
                 NuniVerdict::Reject(p) => (Verdict::Reject, Some(p)),
                 NuniVerdict::Blocked => (Verdict::Blocked, None),
@@ -135,7 +160,7 @@ pub fn run_project(
                 let e = m.line_index.elm_position(m.source.bytes(), d.primary.end);
                 Region { start: [s.line, s.col], end: [e.line, e.col] }
             });
-            if verdict == Verdict::Accept {
+            if verdict == Verdict::Accept && through >= Phase::Types {
                 r.types = module_types(m, &result.interner);
             }
             r
@@ -153,6 +178,7 @@ pub fn run_project(
     }
 
     compare(&oracle_records, &nuni_records, through, &mut report);
+    report.mismatches.extend(internal_late);
 
     // Headers versus the oracle.
     for (m, src) in root.modules.iter().map(|m| (m, String::from_utf8_lossy(&m.bytes).into_owned()))
@@ -229,6 +255,7 @@ fn oracle_record(
     name: &str,
     v: OracleVerdict,
     typed: Option<&crate::oracle::Outcome>,
+    through: Phase,
 ) -> Record {
     match v {
         OracleVerdict::Accept => {
@@ -251,6 +278,7 @@ fn oracle_record(
                     r.verdict = Verdict::Excluded;
                     r.reason = Some(format!("oracle-failure: undecodable .elmi: {e}"));
                 }
+                None if through < Phase::Types => {}
                 None => {
                     r.verdict = Verdict::Excluded;
                     r.reason =
@@ -280,6 +308,12 @@ fn oracle_record(
 fn project(r: &Record, through: Phase) -> (Verdict, Option<Phase>) {
     match (r.verdict, r.phase) {
         (Verdict::Reject, Some(p)) if p > through => (Verdict::Accept, None),
+        // Through Syntax, a blocked module and a cycle member parsed: Elm reports every
+        // bad-syntax module (plan M2-D4). `excluded` stays excluded: a cycle hides others'
+        // syntax (`Build.hs:574-585`).
+        (Verdict::Blocked | Verdict::ProjectError, _) if through < Phase::Imports => {
+            (Verdict::Accept, None)
+        }
         (v, p) => (v, p),
     }
 }
@@ -351,8 +385,9 @@ pub fn compare(oracle: &[Record], nuni: &[Record], through: Phase, report: &mut 
             };
             report.first_error_differs.push(format!("{m}: oracle {}, nuni {}", at(or), at(nr)));
         }
-        // Gate B: accepted modules whose types are known on both sides (not projected).
-        if ov.0 == Verdict::Accept && !projected {
+        // Gate B: accepted modules whose types are known on both sides (not projected), when
+        // the comparison goes through Types.
+        if ov.0 == Verdict::Accept && !projected && through >= Phase::Types {
             let defs: BTreeSet<&String> = or.types.keys().chain(nr.types.keys()).collect();
             let mut ok = true;
             for d in defs {

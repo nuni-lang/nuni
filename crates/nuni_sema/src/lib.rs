@@ -121,7 +121,11 @@ mod tests {
     /// Every definition's displayed type, and the diagnostics.
     fn infer(src: &str) -> (Vec<String>, Vec<nuni_base::Diagnostic>) {
         let text = nuni_syntax::SourceText::new(src.as_bytes().to_vec()).unwrap();
-        let (mut tree, local) = nuni_syntax::parse(nuni_syntax::lex(&text, FileId(0)), FileId(0));
+        let (mut tree, local) = nuni_syntax::parse(
+            nuni_syntax::lex(&text, FileId(0)),
+            FileId(0),
+            nuni_syntax::ParseOptions::default(),
+        );
         let mut interner = Interner::new();
         tree.name_syms.remap(&interner.merge(&local));
         let input = crate::ModuleInput {
@@ -159,7 +163,11 @@ mod tests {
     fn the_interface_table_holds_only_the_schemes_types() {
         let src = "id x =\n    x\n\na =\n    id 1\n\nb =\n    (\\p q -> q) \"s\" 1.5\n";
         let text = nuni_syntax::SourceText::new(src.as_bytes().to_vec()).unwrap();
-        let (mut tree, local) = nuni_syntax::parse(nuni_syntax::lex(&text, FileId(0)), FileId(0));
+        let (mut tree, local) = nuni_syntax::parse(
+            nuni_syntax::lex(&text, FileId(0)),
+            FileId(0),
+            nuni_syntax::ParseOptions::default(),
+        );
         let mut interner = Interner::new();
         tree.name_syms.remap(&interner.merge(&local));
         let input = crate::ModuleInput {

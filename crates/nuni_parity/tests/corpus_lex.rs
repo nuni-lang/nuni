@@ -47,6 +47,16 @@ fn the_corpus_lexes_and_tiles() {
             if let Err(e) = lexed.same_as(&scalar) {
                 problems.push(format!("{} {path}: I4: {e}", m.key));
             }
+            // The parser on every corpus module: I2 (exact reprint) and I3 (a well-formed tree).
+            // Expressions beyond milestone 1 are not parsed yet, so diagnostics are not checked.
+            let opts = nuni_driver::parse_options(m.key.split('@').next().unwrap_or(""));
+            let (tree, _) = nuni_syntax::parse(scalar, FileId(0), opts);
+            if tree.print(text.bytes()) != text.bytes() {
+                problems.push(format!("{} {path}: I2: the tree does not reprint the file", m.key));
+            }
+            if let Err(e) = tree.verify() {
+                problems.push(format!("{} {path}: I3: {e}", m.key));
+            }
             if clean_set.contains(path) {
                 clean += 1;
                 if let Some(d) = lexed.diagnostics.iter().find(|d| d.phase == Phase::Syntax) {

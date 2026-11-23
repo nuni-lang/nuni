@@ -1,0 +1,494 @@
+//! The parser: significant tokens to a postorder CST, with recovery.
+//!
+//! Recursive descent over the significant-token view of [`Tokens`], following elm 0.19.1's
+//! `Parse/*.hs` (read as a spec, never translated):
+//!
+//! - [`module`]: the header, imports, infix declarations and declarations (`Parse/Module.hs`,
+//!   `Parse/Declaration.hs`), including every Syntax-phase rule there: annotation and definition
+//!   pairing, doc comment slots, and the `checkEffects` table for ports and effect modules;
+//! - [`types`] (`Parse/Type.hs`) and [`patterns`] (`Parse/Pattern.hs`);
+//! - [`expr`]: the milestone 1 expression subset, until the full expression grammar
+//!   (milestone 2, checkpoint 5).
+//!
+//! **Layout.** A top-level declaration starts at column 1 of a fresh line, and every other
+//! token of it is past column 1 (`Parse/Space.hs` `checkFreshLine`, `checkIndent`). A token at
+//! column 1 that starts its line therefore ends the current declaration; it is also the
+//! recovery point: tokens of a declaration that do not parse are wrapped in an
+//! [`SyntaxKind::Error`] node up to there, and the next declaration parses normally.
+//!
+//! **Operator characters** are one token each; the parser groups byte-adjacent ones
+//! ([`Parser::at_word`]), as Elm's `word1`/`word2` and `chompOps` do by context.
+//!
+//! Nesting deeper than [`MAX_DEPTH`] gives a `Limit` diagnostic (I5).
+
+mod expr;
+mod module;
+mod patterns;
+mod types;
+
+use nuni_base::{DiagCode, Diagnostic, FileId, LocalInterner, LocalSym, Phase, Span, codes};
+
+use crate::cst::{Node, SyntaxKind, SyntaxTree};
+use crate::lex::{COL_MASK, LINE_START, Lexed, NO_QUALIFIER, TokenKind, Tokens};
+
+/// The deepest syntactic nesting the parser accepts (architecture I5).
+pub const MAX_DEPTH: u32 = 512;
+
+/// What the parser must know about the module's package (`Parse/Module.hs` `ProjectType`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct ParseOptions {
+    /// A kernel package (author `elm` or `elm-explorations`): infix declarations and effect
+    /// modules are allowed.
+    pub kernel: bool,
+    /// A package rather than an application: port modules and ports are not allowed.
+    pub package: bool,
+}
+
+/// Words that are keywords only in position (`Parse/Keyword.hs`); they lex as lower names.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(usize)]
+enum Ctx {
+    Alias,
+    Infix,
+    Left,
+    Right,
+    Non,
+    Effect,
+    Command,
+    Subscription,
+}
+
+const CTX_WORDS: [&str; 8] =
+    ["alias", "infix", "left", "right", "non", "effect", "command", "subscription"];
+
+/// The module's effects, as the header declares them (`Parse/Module.hs` `Effects`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Effects {
+    /// No header.
+    Headerless,
+    /// `module …`, with the header's span.
+    Plain(Span),
+    /// `port module …`.
+    Ports(Span),
+    /// `effect module …`.
+    Manager(Span),
+}
+
+struct Parser<'t> {
+    toks: &'t Tokens,
+    file: FileId,
+    opts: ParseOptions,
+    pos: usize,
+    nodes: Vec<Node>,
+    diags: Vec<Diagnostic>,
+    depth: u32,
+    /// Whether the current declaration already reported an error.
+    decl_errored: bool,
+    /// Whether the nesting limit fired in the current declaration.
+    limited: bool,
+    /// The local name symbol of each significant token, or [`NO_SYM`].
+    sig_sym: Vec<u32>,
+    /// The local symbols of [`CTX_WORDS`].
+    ctx_syms: [u32; 8],
+    effects: Effects,
+    /// The span of the first port declaration's name, if any.
+    first_port: Option<Span>,
+}
+
+/// No name at this significant token.
+const NO_SYM: u32 = u32::MAX;
+
+/// Where a node started: the node count and its first token.
+#[derive(Clone, Copy)]
+struct Mark {
+    nodes: usize,
+    first: u32,
+}
+
+/// `->`.
+const ARROW: &[TokenKind] = &[TokenKind::Minus, TokenKind::Gt];
+/// `..`.
+const DOT_DOT: &[TokenKind] = &[TokenKind::Dot, TokenKind::Dot];
+/// `::`.
+const CONS: &[TokenKind] = &[TokenKind::Colon, TokenKind::Colon];
+
+impl<'t> Parser<'t> {
+    fn n_sig(&self) -> usize {
+        self.toks.sig.len()
+    }
+
+    fn at_end(&self) -> bool {
+        self.pos >= self.n_sig()
+    }
+
+    fn peek(&self) -> Option<TokenKind> {
+        self.toks.sig_kind.get(self.pos).copied()
+    }
+
+    fn peek_at(&self, k: usize) -> Option<TokenKind> {
+        self.toks.sig_kind.get(self.pos + k).copied()
+    }
+
+    /// Whether the current token starts a new top-level declaration.
+    fn at_boundary(&self) -> bool {
+        match self.toks.sig_col.get(self.pos) {
+            None => true,
+            Some(&c) => c & LINE_START != 0 && c & COL_MASK == 1,
+        }
+    }
+
+    /// Whether the current declaration continues at the current token.
+    fn continues(&self) -> bool {
+        !self.at_boundary()
+    }
+
+    /// Whether the token at `self.pos + k` directly follows the one before it (no trivia).
+    fn adjacent(&self, k: usize) -> bool {
+        let at = self.pos + k;
+        at > 0 && at < self.n_sig() && self.toks.sig[at - 1] + 1 == self.toks.sig[at]
+    }
+
+    /// Whether the current token is the contextual keyword `w`.
+    fn at_ctx(&self, w: Ctx) -> bool {
+        self.at_ctx_at(0, w)
+    }
+
+    fn at_ctx_at(&self, k: usize, w: Ctx) -> bool {
+        self.peek_at(k) == Some(TokenKind::LowerName)
+            && self.sig_sym[self.pos + k] == self.ctx_syms[w as usize]
+    }
+
+    /// The name symbol of the significant token at `self.pos + k`.
+    fn sym_at(&self, k: usize) -> u32 {
+        self.sig_sym.get(self.pos + k).copied().unwrap_or(NO_SYM)
+    }
+
+    /// The token index just after the last consumed significant token.
+    fn after_prev(&self) -> u32 {
+        if self.pos == 0 { 0 } else { self.toks.sig[self.pos - 1] + 1 }
+    }
+
+    fn mark(&self) -> Mark {
+        Mark { nodes: self.nodes.len(), first: self.after_prev() }
+    }
+
+    fn finish(&mut self, kind: SyntaxKind, m: Mark) {
+        let end = self.after_prev().max(m.first);
+        let subtree_size = (self.nodes.len() - m.nodes + 1) as u32;
+        self.nodes.push(Node {
+            kind,
+            flags: 0,
+            first_token: m.first,
+            end_token: end,
+            subtree_size,
+        });
+    }
+
+    fn missing(&mut self) {
+        let at = self.after_prev();
+        self.nodes.push(Node {
+            kind: SyntaxKind::Missing,
+            flags: 0,
+            first_token: at,
+            end_token: at,
+            subtree_size: 1,
+        });
+    }
+
+    fn bump(&mut self) {
+        self.pos += 1;
+    }
+
+    /// Whether the significant tokens at `self.pos + k` match `word`, each byte-adjacent to
+    /// the one before (Elm's `word2`: a punctuation word made of operator characters, such as
+    /// `->` or `..`).
+    fn at_word(&self, k: usize, word: &[TokenKind]) -> bool {
+        word.iter()
+            .enumerate()
+            .all(|(j, &kind)| self.peek_at(k + j) == Some(kind) && (j == 0 || self.adjacent(k + j)))
+    }
+
+    /// Consumes the punctuation word `word` if it is next and continues the declaration.
+    fn eat_word(&mut self, word: &[TokenKind]) -> bool {
+        if self.at_word(0, word) && self.continues() {
+            for _ in word {
+                self.bump();
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    fn eat(&mut self, k: TokenKind) -> bool {
+        if self.peek() == Some(k) && self.continues() {
+            self.bump();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Requires `k` next, in the current declaration.
+    fn expect(&mut self, k: TokenKind, what: &str) -> bool {
+        if self.eat(k) {
+            true
+        } else {
+            self.error(codes::PARSE_ERROR, &format!("expected {what}"));
+            self.missing();
+            false
+        }
+    }
+
+    /// Whether the next tokens are an operator in parentheses, `(op)`, all adjacent (Elm:
+    /// `word1 '('`, `Symbol.operator`, `word1 ')'`), and not a reserved one (`.`, `|`, `->`,
+    /// `=`, `:`, `Parse/Symbol.hs`). Returns the number of operator characters.
+    fn paren_operator(&self) -> Option<usize> {
+        if self.peek() != Some(TokenKind::LParen) || !self.continues() {
+            return None;
+        }
+        let mut n = 0;
+        while self.peek_at(1 + n).is_some_and(TokenKind::is_op_char) && self.adjacent(1 + n) {
+            n += 1;
+        }
+        let closed =
+            n > 0 && self.peek_at(1 + n) == Some(TokenKind::RParen) && self.adjacent(1 + n);
+        // A reserved run has no name (see `lex`).
+        (closed && self.sym_at(1) != NO_SYM).then_some(n)
+    }
+
+    fn span_of_current(&self) -> Span {
+        match self.toks.sig.get(self.pos) {
+            Some(&t) => {
+                let (s, e) = self.toks.range(t);
+                Span::new(self.file, s, e)
+            }
+            None => {
+                let end = *self.toks.start.last().unwrap_or(&0);
+                Span::new(self.file, end, end)
+            }
+        }
+    }
+
+    /// The span of the significant token at `self.pos + k`.
+    fn span_at(&self, k: usize) -> Span {
+        match self.toks.sig.get(self.pos + k) {
+            Some(&t) => {
+                let (s, e) = self.toks.range(t);
+                Span::new(self.file, s, e)
+            }
+            None => self.span_of_current(),
+        }
+    }
+
+    fn error(&mut self, code: DiagCode, msg: &str) {
+        if !self.decl_errored {
+            self.decl_errored = true;
+            let span = self.span_of_current();
+            self.diags.push(Diagnostic::error(Phase::Syntax, code, span, msg));
+        }
+    }
+
+    /// Wraps every remaining token of the current declaration in an `Error` node.
+    fn skip_to_boundary(&mut self) {
+        if self.at_boundary() {
+            return;
+        }
+        let m = self.mark();
+        while !self.at_boundary() {
+            self.bump();
+        }
+        self.finish(SyntaxKind::Error, m);
+    }
+
+    fn enter(&mut self) -> bool {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            if !self.limited {
+                self.limited = true;
+                self.decl_errored = true;
+                let span = self.span_of_current();
+                self.diags.push(Diagnostic::limit(
+                    Phase::Syntax,
+                    codes::NESTING_LIMIT,
+                    span,
+                    format!("this is nested more than {MAX_DEPTH} levels deep"),
+                ));
+            }
+            return false;
+        }
+        true
+    }
+
+    fn leave(&mut self) {
+        self.depth -= 1;
+    }
+
+    /// Starts a new top-level item: its errors are its own.
+    fn begin_item(&mut self) {
+        self.decl_errored = false;
+        self.limited = false;
+    }
+
+    /// Ends a top-level item: anything left before the next column-1 token is an error.
+    fn end_item(&mut self) {
+        if !self.at_boundary() {
+            self.error(
+                codes::PARSE_ERROR,
+                "I got stuck here: this does not continue the declaration",
+            );
+            self.skip_to_boundary();
+        }
+    }
+
+    // ---- file structure ----
+
+    fn file(&mut self) {
+        let m = Mark { nodes: 0, first: 0 };
+        // The header and every declaration start on a fresh line at column 1
+        // (`Parse/Module.hs` `freshLine`); an indented first token is a syntax error.
+        if !self.at_end() && !self.at_boundary() {
+            self.begin_item();
+            self.error(
+                codes::DECLARATION_INDENTED,
+                "declarations must start at the left edge (column 1)",
+            );
+            self.skip_to_boundary();
+        }
+        // `chompHeader`: `module`, `port module`, or `effect module` (the `port` and `effect`
+        // keywords commit to a header, so a headerless file cannot start with them).
+        if matches!(self.peek(), Some(TokenKind::KwModule | TokenKind::KwPort))
+            || self.at_ctx(Ctx::Effect)
+        {
+            self.begin_item();
+            self.header();
+            self.end_item();
+        }
+        while self.peek() == Some(TokenKind::KwImport) {
+            self.begin_item();
+            self.import();
+            self.end_item();
+        }
+        // `chompInfixes` runs only in kernel packages, between the imports and the
+        // declarations; elsewhere `infix …` parses as (and fails as) a value declaration.
+        if self.opts.kernel {
+            while self.at_ctx(Ctx::Infix) {
+                self.begin_item();
+                self.infix();
+                self.end_item();
+            }
+        }
+        // A module has at least one declaration (`chompDecls` parses one before looping).
+        if self.at_end() && self.diags.is_empty() {
+            self.begin_item();
+            self.error(codes::PARSE_ERROR, "expected a declaration, such as `x = 1`");
+        }
+        while !self.at_end() {
+            self.begin_item();
+            self.decl();
+            self.end_item();
+        }
+        self.check_effects();
+        // Eof owns the trailing trivia.
+        let eof_first = self.after_prev();
+        let n_tokens = self.toks.len() as u32;
+        self.nodes.push(Node {
+            kind: SyntaxKind::Eof,
+            flags: 0,
+            first_token: eof_first,
+            end_token: n_tokens,
+            subtree_size: 1,
+        });
+        let subtree_size = self.nodes.len() as u32 + 1;
+        self.nodes.push(Node {
+            kind: SyntaxKind::File,
+            flags: 0,
+            first_token: m.first,
+            end_token: n_tokens,
+            subtree_size,
+        });
+    }
+
+    /// Elm's `checkEffects` (`Parse/Module.hs:108-137`), after the whole module parsed: which
+    /// headers may have ports, and where effect modules are allowed. A module that already has
+    /// a syntax error gets none of these (Elm checks only a module that parsed).
+    fn check_effects(&mut self) {
+        if self.diags.iter().any(|d| d.phase == Phase::Syntax) {
+            return;
+        }
+        let (opts, port) = (self.opts, self.first_port);
+        let problem = match self.effects {
+            Effects::Headerless => None,
+            Effects::Plain(header) => port.map(|p| {
+                if opts.package {
+                    (codes::PORTS_IN_PACKAGE, p, "packages cannot declare ports")
+                } else {
+                    (codes::UNEXPECTED_PORT, header, "only a `port module` can declare ports")
+                }
+            }),
+            Effects::Ports(header) if opts.package => {
+                Some((codes::PORTS_IN_PACKAGE, header, "packages cannot have port modules"))
+            }
+            Effects::Ports(header) => port.is_none().then_some((
+                codes::NO_PORTS,
+                header,
+                "this `port module` declares no ports",
+            )),
+            Effects::Manager(header) if !opts.kernel => Some((
+                codes::EFFECT_OUTSIDE_KERNEL,
+                header,
+                "effect modules are allowed only in elm and elm-explorations packages",
+            )),
+            Effects::Manager(header) => port
+                .map(|_| (codes::UNEXPECTED_PORT, header, "an effect module cannot declare ports")),
+        };
+        if let Some((code, span, msg)) = problem {
+            self.diags.push(Diagnostic::error(Phase::Syntax, code, span, msg));
+        }
+    }
+}
+
+/// Parses a lexed file. Never fails: problems become diagnostics plus `Error`/`Missing`
+/// nodes, and the tree always covers every token.
+pub fn parse(
+    lexed: Lexed<'_>,
+    file: FileId,
+    opts: ParseOptions,
+) -> (SyntaxTree, LocalInterner<'_>) {
+    let Lexed { tokens, mut names, name_syms, diagnostics } = lexed;
+    // The name symbol of each significant token, by one merge of the two ascending lists.
+    let mut sig_sym = vec![NO_SYM; tokens.sig.len()];
+    let mut k = 0;
+    for (n, &tok) in name_syms.tokens.iter().enumerate() {
+        while k < tokens.sig.len() && tokens.sig[k] < tok {
+            k += 1;
+        }
+        if k < tokens.sig.len() && tokens.sig[k] == tok {
+            let (q, name) = name_syms.syms[n];
+            sig_sym[k] = if q == NO_QUALIFIER { name } else { NO_SYM - 1 };
+        }
+    }
+    let ctx_syms = CTX_WORDS.map(|w| LocalSym::as_u32(names.intern(w)));
+    let mut p = Parser {
+        toks: &tokens,
+        file,
+        opts,
+        pos: 0,
+        nodes: Vec::new(),
+        diags: Vec::new(),
+        depth: 0,
+        decl_errored: false,
+        limited: false,
+        sig_sym,
+        ctx_syms,
+        effects: Effects::Headerless,
+        first_port: None,
+    };
+    p.file();
+    let Parser { nodes, diags, .. } = p;
+    let mut all = diagnostics;
+    all.extend(diags);
+    let tree = SyntaxTree { tokens, nodes, name_syms, diagnostics: all };
+    debug_assert_eq!(tree.verify(), Ok(()));
+    (tree, names)
+}

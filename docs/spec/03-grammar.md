@@ -1,0 +1,107 @@
+# 3. Grammar
+
+The grammar is given over tokens (chapter 1). A top-level item (the header, an import, a
+declaration) starts at column 1 of a fresh line, and every other token of it is past column
+1 (chapter 2). Operator characters are single tokens (`lex.name.field`, chapter 1); a
+punctuation word such as `->`, `..` or `::` is written with its characters touching.
+
+This chapter is written alongside the parser: module structure, declarations, types and
+patterns (this section); expressions follow.
+
+## 3.1 Modules
+
+```ebnf
+Module   ::= Header? Import* Infix* Decl+
+Header   ::= ( "module" | "port" "module" ) ModName "exposing" Exposing DocComment?
+           | "effect" "module" ModName "where" Manager "exposing" Exposing DocComment?
+Manager  ::= "{" Field ( "," Field )? "}"         /* command = C, subscription = S */
+Exposing ::= "(" ( ".." | Item ( "," Item )* ) ")"
+Item     ::= lower | "(" Operator ")" | Upper ( "(" ".." ")" )?
+Import   ::= "import" ModName ( "as" Upper )? ( "exposing" Exposing )?
+```
+
+<a id="grammar.module.header"></a>
+**[grammar.module.header]** A module starts with its header: `module`, `port module` or
+`effect module`, the module name, and `exposing` with its list. An exposed type may be followed
+by `(..)` to expose its constructors, with or without spaces (`Maybe(..)`, `Maybe ( .. )`); an
+exposed operator is written in parentheses with no spaces (`(+)`). A file that starts with
+`port` or `effect` commits to a header.
+
+<a id="grammar.module.doc"></a>
+**[grammar.module.doc]** The first documentation comment after the header, on a fresh line, is
+the module's documentation, even when a documented declaration follows it.
+
+<a id="grammar.module.import"></a>
+**[grammar.module.import]** Imports come after the header and before every declaration, each
+on its own lines: `import` a module name, an optional `as` alias, and an optional exposing
+list. An import after a declaration is a syntax error.
+
+<a id="grammar.module.declarations"></a>
+**[grammar.module.declarations]** A module has at least one declaration.
+
+<a id="grammar.module.effects"></a>
+**[grammar.module.effects]** Ports and effect modules follow these rules (elm 0.19.1
+`Parse/Module.hs` `checkEffects`); breaking any is a syntax error:
+- only a `port module` may declare ports, and a `port module` must declare at least one;
+- a package may have neither ports nor port modules;
+- an `effect module` is allowed only in the `elm` and `elm-explorations` packages, and
+  declares no ports.
+
+## 3.2 Declarations
+
+```ebnf
+Decl       ::= DocComment? ( Value | TypeAlias | Custom | Port )
+Value      ::= ( lower ":" Type )? lower PatternTerm* "=" Expr
+TypeAlias  ::= "type" "alias" Upper lower* "=" Type
+Custom     ::= "type" Upper lower* "=" Variant ( "|" Variant )*
+Variant    ::= Upper TypeTerm*
+Port       ::= "port" lower ":" Type
+Infix      ::= "infix" ( "left" | "right" | "non" ) Digit "(" Operator ")" "=" lower
+```
+
+<a id="grammar.decl.doc"></a>
+**[grammar.decl.doc]** A documentation comment before a declaration documents it; the
+declaration must start on a fresh line after it. A documentation comment followed by anything
+other than a declaration is a syntax error.
+
+<a id="grammar.decl.annotation"></a>
+**[grammar.decl.annotation]** A type annotation `name : type` must be followed, on a fresh
+line, by the definition of the same name; nothing else may come between them, not even a
+documentation comment. A different name, or no definition, is a syntax error.
+
+<a id="grammar.decl.type"></a>
+**[grammar.decl.type]** `type alias Name a … = type` names a type; `type Name a … = Ctor … |
+…` declares a custom type with its constructors.
+
+<a id="grammar.decl.infix"></a>
+**[grammar.decl.infix]** An infix declaration gives an operator its function, associativity
+and precedence (a single digit). Infix declarations are allowed only in the `elm` and
+`elm-explorations` packages, after the imports and before the other declarations; elsewhere
+`infix …` is read as a value declaration (and fails as one).
+
+## 3.3 Types
+
+```ebnf
+Type     ::= TypeApp ( "->" TypeApp )*
+TypeApp  ::= Upper TypeTerm* | TypeTerm
+TypeTerm ::= Upper | lower | "()" | "(" Type ( "," Type )* ")" | "{" Record? "}"
+Record   ::= ( lower "|" )? lower ":" Type ( "," lower ":" Type )*
+```
+
+<a id="grammar.type.unit"></a>
+**[grammar.type.unit]** The unit type is `()`, with nothing between the parentheses; `( )` is a
+syntax error in a type.
+
+## 3.4 Patterns
+
+```ebnf
+Pattern     ::= PatternPart ( "::" PatternPart )* ( "as" lower )?
+PatternPart ::= Upper PatternTerm* | PatternTerm
+PatternTerm ::= "_" | lower | Upper | Int | String | Char
+              | "(" ")" | "(" Pattern ( "," Pattern )* ")" | "[" ( Pattern ( "," Pattern )* )? "]"
+              | "{" ( lower ( "," lower )* )? "}"
+```
+
+<a id="grammar.pattern.literal"></a>
+**[grammar.pattern.literal]** Integer, string and character literals are patterns; a float
+literal is a syntax error in a pattern. Unit may be written `()` or `( )` in a pattern.

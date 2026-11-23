@@ -98,6 +98,14 @@ pub mod codes {
     pub const BAD_ESCAPE: DiagCode = DiagCode(1013);
     /// A char literal that does not hold exactly one character.
     pub const BAD_CHAR: DiagCode = DiagCode(1014);
+    /// A port in a module that is not a `port module` (or in an effect module).
+    pub const UNEXPECTED_PORT: DiagCode = DiagCode(1015);
+    /// A `port module` that declares no ports.
+    pub const NO_PORTS: DiagCode = DiagCode(1016);
+    /// A port or a `port module` in a package.
+    pub const PORTS_IN_PACKAGE: DiagCode = DiagCode(1017);
+    /// An `effect module` outside the elm and elm-explorations packages.
+    pub const EFFECT_OUTSIDE_KERNEL: DiagCode = DiagCode(1018);
 
     // 3xxx — names.
     /// A variable that is not bound.

@@ -90,37 +90,21 @@ impl<'a> Lower<'a> {
         for child in t.children(t.root()) {
             match t.node(child).kind {
                 SyntaxKind::ModuleHeader => header = Some(child),
-                SyntaxKind::Annotation | SyntaxKind::ValueDecl => decls.push(child),
+                SyntaxKind::ValueDecl => decls.push(child),
                 _ => {}
             }
         }
 
-        // Pair annotations with the definition that must follow them.
-        let mut defs: Vec<(NodeId, Option<NodeId>)> = Vec::new();
-        let mut pending: Option<NodeId> = None;
-        for d in decls {
-            match t.node(d).kind {
-                SyntaxKind::Annotation => {
-                    if let Some(a) = pending.replace(d) {
-                        self.annotation_mismatch(a);
-                    }
-                }
-                _ => {
-                    let ann = pending.take();
-                    if let Some(a) = ann
-                        && self.decl_name(a) != self.decl_name(d)
-                    {
-                        self.annotation_mismatch(a);
-                        defs.push((d, None));
-                        continue;
-                    }
-                    defs.push((d, ann));
-                }
-            }
-        }
-        if let Some(a) = pending {
-            self.annotation_mismatch(a);
-        }
+        // An annotation is the definition's own child; the parser checks that it names the
+        // definition (`Parse/Declaration.hs` `chompMatchingName`).
+        let defs: Vec<(NodeId, Option<NodeId>)> = decls
+            .into_iter()
+            .map(|d| {
+                let ann =
+                    t.children(d).into_iter().find(|&c| t.node(c).kind == SyntaxKind::Annotation);
+                (d, ann)
+            })
+            .collect();
 
         // Register top-level names first, so bodies can refer to later definitions.
         let mut lowered: Vec<(DefIndex, NodeId, Option<NodeId>)> = Vec::new();
@@ -164,18 +148,6 @@ impl<'a> Lower<'a> {
 
     fn decl_name(&self, d: NodeId) -> Option<(Option<Symbol>, Symbol)> {
         self.first_sig(d).and_then(|tok| self.sym_of(tok))
-    }
-
-    fn annotation_mismatch(&mut self, a: NodeId) {
-        let at = self.node_bytes(a);
-        let name = self.decl_name(a).map(|(_, n)| self.text(n).to_owned()).unwrap_or_default();
-        let span = self.span(at);
-        self.diags.push(Diagnostic::error(
-            Phase::Syntax,
-            codes::ANNOTATION_NAME_MISMATCH,
-            span,
-            format!("the type annotation for `{name}` must be followed by its definition"),
-        ));
     }
 
     fn exposing(&mut self, header: Option<NodeId>) {
@@ -233,10 +205,14 @@ impl<'a> Lower<'a> {
     /// as direct uses for the cycle check.
     fn function(&mut self, id: NodeId, delayed: bool) -> (Range, ExprId) {
         let t = self.c.tree;
-        let is_pattern =
-            |c: &NodeId| matches!(t.node(*c).kind, SyntaxKind::PVar | SyntaxKind::PAnything);
-        let (pats, rest): (Vec<NodeId>, Vec<NodeId>) =
-            t.children(id).into_iter().partition(is_pattern);
+        let children = t.children(id);
+        let pats: Vec<NodeId> =
+            children.iter().copied().filter(|&c| t.node(c).kind.is_pattern()).collect();
+        let rest: Vec<NodeId> = children
+            .iter()
+            .copied()
+            .filter(|&c| !t.node(c).kind.is_pattern() && t.node(c).kind != SyntaxKind::Annotation)
+            .collect();
         let mark = self.scope.len();
         let params = self.binders(&pats);
         self.lambda_depth += u32::from(delayed);
@@ -394,10 +370,13 @@ impl<'a> Lower<'a> {
                 let tok = self.first_sig(id).expect("type variable token");
                 AnnKind::Var(self.sym_of(tok).expect("name").1)
             }
+            SyntaxKind::TUnit => AnnKind::Unit,
+            // A type with arguments is beyond milestone 1's types.
+            SyntaxKind::TCon if !t.children(id).is_empty() => AnnKind::Error,
             SyntaxKind::TCon => {
                 let tok = self.first_sig(id).expect("type token");
                 match self.sym_of(tok) {
-                    None => AnnKind::Unit, // `()`
+                    None => AnnKind::Error,
                     Some((None, n)) if n == Symbol::INT => AnnKind::Con(TyCon::INT),
                     Some((None, n)) if n == Symbol::FLOAT => AnnKind::Con(TyCon::FLOAT),
                     Some((None, n)) if n == Symbol::STRING => AnnKind::Con(TyCon::STRING),
@@ -410,13 +389,15 @@ impl<'a> Lower<'a> {
                 }
             }
             SyntaxKind::TArrow => {
+                // A flat chain `a -> b -> c` is right-associative: `a -> (b -> c)`.
                 let cs = t.children(id);
-                let a = self.ann(cs[0]);
-                let b = match cs.get(1) {
-                    Some(&c) => self.ann(c),
-                    None => self.push_ann(AnnKind::Error, at),
-                };
-                AnnKind::Arrow(a, b)
+                let mut parts: Vec<AnnId> = cs.iter().map(|&c| self.ann(c)).collect();
+                let mut result = parts.pop().unwrap_or_else(|| self.push_ann(AnnKind::Error, at));
+                while let Some(arg) = parts.pop() {
+                    let span = (self.hir.ann_span[arg].0, at.1);
+                    result = self.push_ann(AnnKind::Arrow(arg, result), span);
+                }
+                return result;
             }
             SyntaxKind::TParen => match t.children(id).first() {
                 Some(&inner) => return self.ann(inner),

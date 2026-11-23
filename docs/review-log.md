@@ -33,4 +33,4 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - Test each command's printed output and exit codes, not only the library underneath: decode's printer and run's exit code were wrong over correct, tested libraries.
 
 ## M2 checkpoint 2 (scalar lexer)
-- N4 (for CP4): a doc comment between an annotation and its definition (`f : Int` / `{-| b -}` / `f = 1`) is attached to the definition; Elm likely rejects it (`Parse/Declaration.hs` expects the name right after the annotation). Cover it in CP4's slot and pairing conformance tests.
+- N4 (done in CP4: `grammar/annotation-doc-between.elm`, rejected by both): a doc comment between an annotation and its definition.
