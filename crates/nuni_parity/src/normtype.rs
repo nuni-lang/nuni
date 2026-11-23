@@ -608,19 +608,7 @@ mod tests {
 
     // ---- generated round-trip and mutation-inequality tests ----
 
-    struct Rng(u64);
-    impl Rng {
-        fn next(&mut self) -> u64 {
-            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-            let mut z = self.0;
-            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-            z ^ (z >> 31)
-        }
-        fn below(&mut self, n: u64) -> u64 {
-            self.next() % n
-        }
-    }
+    use nuni_base::rng::SplitMix64 as Rng;
 
     const CONS: &[&str] = &[
         "elm/core:Basics.Int",
@@ -635,31 +623,28 @@ mod tests {
         let leaf = depth == 0 || r.below(3) == 0;
         if leaf {
             return match r.below(3) {
-                0 => var(VARS[r.below(VARS.len() as u64) as usize]),
+                0 => var(VARS[r.below(VARS.len())]),
                 1 => RawType::Unit,
-                _ => con(CONS[r.below(CONS.len() as u64) as usize], vec![]),
+                _ => con(CONS[r.below(CONS.len())], vec![]),
             };
         }
         match r.below(4) {
             0 => fun(gen_type(r, depth - 1), gen_type(r, depth - 1)),
             1 => {
                 let n = r.below(3);
-                con(
-                    CONS[r.below(CONS.len() as u64) as usize],
-                    (0..n).map(|_| gen_type(r, depth - 1)).collect(),
-                )
+                con(CONS[r.below(CONS.len())], (0..n).map(|_| gen_type(r, depth - 1)).collect())
             }
             2 => RawType::Tuple((0..2 + r.below(2)).map(|_| gen_type(r, depth - 1)).collect()),
             _ => {
                 let mut names: Vec<&str> = FIELDS.to_vec();
-                let n = 1 + r.below(3) as usize;
+                let n = 1 + r.below(3);
                 let fields = (0..n)
                     .map(|_| {
-                        let k = r.below(names.len() as u64) as usize;
+                        let k = r.below(names.len());
                         (names.remove(k).to_owned(), gen_type(r, depth - 1))
                     })
                     .collect();
-                let ext = (r.below(2) == 0).then(|| VARS[r.below(2) as usize].to_owned());
+                let ext = (r.below(2) == 0).then(|| VARS[r.below(2)].to_owned());
                 RawType::Record(ext, fields)
             }
         }
@@ -667,7 +652,7 @@ mod tests {
 
     #[test]
     fn print_then_parse_is_identity_on_10000_types() {
-        let mut r = Rng(42);
+        let mut r = Rng::new(42);
         for _ in 0..10_000 {
             let t = normalize(&gen_type(&mut r, 4));
             let printed = t.to_string();
@@ -898,7 +883,7 @@ mod tests {
 
     #[test]
     fn comparator_equality_is_exactly_alpha_equivalence() {
-        let mut r = Rng(7);
+        let mut r = Rng::new(7);
         let (mut unequal, mut swaps) = (0, 0);
         for _ in 0..2_000 {
             let t = direct(&gen_type(&mut r, 3));

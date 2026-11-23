@@ -88,12 +88,11 @@ fn produced_elmi_truncations_are_errors() {
         for cut in 0..bytes.len() {
             assert!(elmbin::read_elmi(&bytes[..cut]).is_err(), "truncation at {cut} decoded");
         }
-        let mut state = 7u64;
+        let mut rng = nuni_base::rng::SplitMix64::new(7);
         for _ in 0..500 {
-            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
             let mut copy = bytes.clone();
-            let at = (state >> 33) as usize % copy.len();
-            copy[at] ^= ((state >> 13) as u8) | 1;
+            let at = rng.below(copy.len());
+            copy[at] ^= (rng.next_u64() as u8) | 1;
             let _ = elmbin::read_elmi(&copy);
         }
     });

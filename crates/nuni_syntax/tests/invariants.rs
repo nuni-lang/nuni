@@ -6,11 +6,8 @@ use std::path::Path;
 use nuni_base::{DiagKind, FileId};
 use nuni_syntax::{SourceText, SyntaxTree, lex, parse};
 
-fn on_big_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
-    std::thread::scope(|s| {
-        std::thread::Builder::new().stack_size(64 << 20).spawn_scoped(s, f).unwrap().join().unwrap()
-    })
-}
+use nuni_base::on_big_stack;
+use nuni_base::rng::SplitMix64 as Rng;
 
 fn check(bytes: &[u8]) -> SyntaxTree {
     let src = SourceText::new(bytes.to_vec()).expect("small input");
@@ -44,20 +41,6 @@ fn fixture_sources() -> Vec<Vec<u8>> {
     out
 }
 
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
-    }
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
-}
-
 #[test]
 fn fixtures_round_trip() {
     on_big_stack(|| {
@@ -72,11 +55,11 @@ fn seeded_inputs_round_trip() {
     on_big_stack(|| {
         let fixtures = fixture_sources();
         let alphabet: &[u8] = b" \n\r\t=:->\\(){}[],._'\"xyzABC019+-*{-|-}--\0\xff\xc3\xa9";
-        let mut r = Rng(1);
+        let mut r = Rng::new(1);
         // Uniform random bytes (every byte value, control bytes and broken UTF-8 included).
         for _ in 0..1000 {
             let n = r.below(120);
-            let bytes: Vec<u8> = (0..n).map(|_| r.next() as u8).collect();
+            let bytes: Vec<u8> = (0..n).map(|_| r.next_u64() as u8).collect();
             check(&bytes);
         }
         // Bytes from an Elm-flavoured alphabet, which reach deeper into the grammar.

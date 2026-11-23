@@ -22,6 +22,7 @@
 //! Well-known names keep their fixed IDs in every mode.
 
 use crate::hash::hash_bytes;
+use crate::rng::SplitMix64;
 
 /// An interned name. Compare and hash freely; never order by it in user-visible output.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -218,8 +219,8 @@ pub struct Interner {
     ends: Vec<u32>,
     hashes: Vec<u64>,
     table: Vec<u32>,
-    /// `Some` in the I12 test mode: the state of a seeded shuffle.
-    shuffle: Option<u64>,
+    /// `Some` in the I12 test mode: the generator of a seeded shuffle.
+    shuffle: Option<SplitMix64>,
 }
 
 impl Default for Interner {
@@ -248,12 +249,12 @@ impl Interner {
     /// and merge order, so symbol numbers differ between seeds while names do not.
     pub fn with_seed(seed: u64) -> Self {
         let mut i = Interner::new();
-        let mut state = seed;
-        let junk = (splitmix(&mut state) % 97) as usize;
+        let mut rng = SplitMix64::new(seed);
+        let junk = rng.below(97);
         for n in 0..junk {
             i.intern(&format!("\0junk{seed}:{n}"));
         }
-        i.shuffle = Some(state);
+        i.shuffle = Some(rng);
         i
     }
 
@@ -290,10 +291,10 @@ impl Interner {
     /// Merges a file's local table, returning the remap for its IDs.
     pub fn merge(&mut self, local: &LocalInterner<'_>) -> Remap {
         let mut order: Vec<u32> = (0..local.len() as u32).collect();
-        if let Some(state) = self.shuffle.as_mut() {
+        if let Some(rng) = self.shuffle.as_mut() {
             // Fisher–Yates with the seeded generator.
             for i in (1..order.len()).rev() {
-                let j = (splitmix(state) % (i as u64 + 1)) as usize;
+                let j = rng.below(i + 1);
                 order.swap(i, j);
             }
         }
@@ -326,15 +327,6 @@ fn entry_str<'a>(buf: &'a str, ends: &[u32], e: u32) -> &'a str {
     let e = e as usize;
     let start = if e == 0 { 0 } else { ends[e - 1] as usize };
     &buf[start..ends[e] as usize]
-}
-
-/// SplitMix64, a small, well-distributed generator (Steele, Lea, Flood 2014).
-fn splitmix(state: &mut u64) -> u64 {
-    *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^ (z >> 31)
 }
 
 #[cfg(test)]

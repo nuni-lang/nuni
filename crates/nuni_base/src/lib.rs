@@ -9,10 +9,13 @@ pub mod hash;
 pub mod index;
 pub mod interner;
 pub mod line_index;
+pub mod rng;
 pub mod span;
+pub mod stack;
 
 pub use diag::{DiagCode, DiagKind, Diagnostic, Phase, codes};
 pub use index::{Idx, IndexVec};
 pub use interner::{Interner, LocalInterner, LocalSym, Remap, Symbol};
 pub use line_index::{ElmPosition, LineIndex};
 pub use span::{FileId, ModuleId, Span};
+pub use stack::{STACK_SIZE, on_big_stack};

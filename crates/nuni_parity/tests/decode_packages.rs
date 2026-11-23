@@ -95,13 +95,11 @@ fn truncation_and_corruption() {
         }
     }
     // Seeded byte flips in the interface prefix: any result is fine except a panic.
-    let mut state = 0x5eed_u64;
+    let mut rng = nuni_base::rng::SplitMix64::new(0x5eed);
     for _ in 0..500 {
-        state =
-            state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
         let mut copy = bytes[..end].to_vec();
-        let at = (state >> 33) as usize % end;
-        copy[at] ^= ((state >> 13) as u8) | 1;
+        let at = rng.below(end);
+        copy[at] ^= (rng.next_u64() as u8) | 1;
         let _ = read_artifacts_ifaces(&copy);
     }
     // Public interfaces dominate elm/core.

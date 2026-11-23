@@ -21,9 +21,6 @@ use nuni_base::{DiagKind, Diagnostic, FileId, Interner, LineIndex, ModuleId, Pha
 use nuni_ir::TypedIr;
 use nuni_syntax::{NO_QUALIFIER, SourceText, SyntaxKind, SyntaxTree};
 
-/// The stack size of threads that parse or analyze (`docs/conventions.md`).
-pub const STACK_SIZE: usize = 64 << 20;
-
 /// One module's source.
 #[derive(Clone, Debug)]
 pub struct ModuleSource {
@@ -186,14 +183,7 @@ fn header_name(tree: &SyntaxTree, src: &[u8]) -> Option<(String, Span, FileId)> 
 
 /// Checks a project. Never fails: every problem is a diagnostic or a verdict.
 pub fn check(project: &Project, options: &Options) -> ProjectResult {
-    std::thread::scope(|s| {
-        std::thread::Builder::new()
-            .stack_size(STACK_SIZE)
-            .spawn_scoped(s, || check_on_this_thread(project, options))
-            .expect("spawning the driver thread")
-            .join()
-            .unwrap_or_else(|p| std::panic::resume_unwind(p))
-    })
+    nuni_base::on_big_stack(|| check_on_this_thread(project, options))
 }
 
 fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {

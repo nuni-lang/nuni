@@ -121,16 +121,7 @@ mod tests {
         d.iter().filter(|d| d.phase == Phase::Types && d.kind == DiagKind::Error).count()
     }
 
-    fn on_big_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
-        std::thread::scope(|s| {
-            std::thread::Builder::new()
-                .stack_size(64 << 20)
-                .spawn_scoped(s, f)
-                .unwrap()
-                .join()
-                .unwrap()
-        })
-    }
+    use nuni_base::on_big_stack;
 
     #[test]
     fn number_meets_comparable_as_number() {
