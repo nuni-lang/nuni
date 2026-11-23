@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
 
+use nuni_base::Phase;
 use serde::{Deserialize, Serialize};
 
 /// A module's verdict.
@@ -31,34 +32,26 @@ pub enum Verdict {
     Excluded,
 }
 
-/// The rejecting phase, as written in records and conformance headers.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum RecordPhase {
-    /// Syntax.
-    Syntax,
-    /// Imports.
-    Imports,
-    /// Names.
-    Names,
-    /// Types.
-    Types,
-    /// Patterns.
-    Patterns,
-    /// `main` checks.
-    Main,
-}
+/// Serializes an optional [`Phase`] by its lowercase name (`Phase::as_str`), rejecting any
+/// other spelling on input, so a misspelled phase fails to read instead of surfacing later
+/// as a Gate A mismatch.
+mod phase_name {
+    use nuni_base::Phase;
+    use serde::{Deserialize, Deserializer, Serializer};
 
-impl From<nuni_base::Phase> for RecordPhase {
-    fn from(p: nuni_base::Phase) -> Self {
-        use nuni_base::Phase as P;
+    pub(super) fn serialize<S: Serializer>(p: &Option<Phase>, s: S) -> Result<S::Ok, S::Error> {
         match p {
-            P::Syntax => RecordPhase::Syntax,
-            P::Imports => RecordPhase::Imports,
-            P::Names => RecordPhase::Names,
-            P::Types => RecordPhase::Types,
-            P::Patterns => RecordPhase::Patterns,
-            P::Main => RecordPhase::Main,
+            Some(p) => s.serialize_some(p.as_str()),
+            None => s.serialize_none(),
+        }
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Phase>, D::Error> {
+        match Option::<String>::deserialize(d)? {
+            None => Ok(None),
+            Some(name) => Phase::parse(&name)
+                .map(Some)
+                .ok_or_else(|| serde::de::Error::custom(format!("unknown phase {name:?}"))),
         }
     }
 }
@@ -82,7 +75,8 @@ pub struct Record {
     /// The verdict.
     pub verdict: Verdict,
     /// The rejecting phase for `reject`, else `null`.
-    pub phase: Option<RecordPhase>,
+    #[serde(with = "phase_name")]
+    pub phase: Option<Phase>,
     /// Why the record is excluded, failed or limited, else `null`.
     pub reason: Option<String>,
     /// The first error's region (a metric, never compared as a gate).
@@ -148,7 +142,7 @@ mod tests {
         let mut a = Record::new("test:m1-literals@0123456789ab", "Main", Verdict::Accept);
         a.types.insert("x".into(), "number0".into());
         let mut b = Record::new("test:m1-syntax@0123456789ab", "Main", Verdict::Reject);
-        b.phase = Some(RecordPhase::Syntax);
+        b.phase = Some(Phase::Syntax);
         b.first_error = Some(Region { start: [1, 5], end: [1, 6] });
         let mut buf = Vec::new();
         write_jsonl(&mut buf, &[a.clone(), b.clone()]).unwrap();
@@ -170,8 +164,14 @@ mod tests {
     #[test]
     fn phases_are_a_closed_set() {
         for p in nuni_base::Phase::ALL {
-            let json = serde_json::to_string(&RecordPhase::from(p)).unwrap();
-            assert_eq!(json, format!("\"{}\"", p.as_str()));
+            let mut r = Record::new("p", "M", Verdict::Reject);
+            r.phase = Some(p);
+            let mut buf = Vec::new();
+            write_jsonl(&mut buf, &[r.clone()]).unwrap();
+            assert!(
+                String::from_utf8_lossy(&buf).contains(&format!("\"phase\":\"{}\"", p.as_str()))
+            );
+            assert_eq!(read_jsonl(&buf[..]).unwrap(), vec![r]);
         }
         let bad = r#"{"project":"p","module":"M","verdict":"reject","phase":"Syntax","reason":null,"first_error":null}"#;
         assert!(read_jsonl(bad.as_bytes()).is_err(), "a wrongly cased phase must not be accepted");

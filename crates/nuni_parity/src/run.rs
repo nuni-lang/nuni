@@ -25,7 +25,7 @@ use crate::elmbin::{self, Aliases};
 use crate::normtype::{normalize, same};
 use crate::nuni_side::module_types;
 use crate::oracle::{Oracle, OracleError, OracleVerdict, Variant, elmi_name, module_verdicts};
-use crate::record::{Record, RecordPhase, Region, Verdict};
+use crate::record::{Record, Region, Verdict};
 
 /// How a run ended.
 #[derive(Clone, Debug, Default)]
@@ -137,7 +137,7 @@ pub fn run_project(
         .map(|m| {
             let (verdict, phase) = match m.verdict {
                 NuniVerdict::Accept => (Verdict::Accept, None),
-                NuniVerdict::Reject(p) => (Verdict::Reject, Some(RecordPhase::from(p))),
+                NuniVerdict::Reject(p) => (Verdict::Reject, Some(p)),
                 NuniVerdict::Blocked => (Verdict::Blocked, None),
                 NuniVerdict::ProjectError => (Verdict::ProjectError, None),
                 NuniVerdict::Limit => (Verdict::Limit, None),
@@ -191,7 +191,7 @@ pub fn run_project(
         if let Some(expect) = &header.expect {
             let (want_v, want_p) = match expect {
                 Expect::Accept => (Verdict::Accept, None),
-                Expect::Reject(p) => (Verdict::Reject, Some(RecordPhase::from(*p))),
+                Expect::Reject(p) => (Verdict::Reject, Some(*p)),
             };
             if o.verdict == Verdict::Excluded {
                 continue; // already counted as not comparable
@@ -276,7 +276,7 @@ fn oracle_record(
         }
         OracleVerdict::Reject(phase, ((sl, sc), (el, ec))) => {
             let mut r = Record::new(id, name, Verdict::Reject);
-            r.phase = Some(RecordPhase::from(phase));
+            r.phase = Some(phase);
             r.first_error = Some(Region { start: [sl, sc], end: [el, ec] });
             r
         }
@@ -292,9 +292,9 @@ fn oracle_record(
 
 /// Applies the milestone projection to an oracle record: a rejection in a phase this
 /// milestone does not check yet counts as accept (its types are then unknown).
-fn project(r: &Record, through: Phase) -> (Verdict, Option<RecordPhase>) {
+fn project(r: &Record, through: Phase) -> (Verdict, Option<Phase>) {
     match (r.verdict, r.phase) {
-        (Verdict::Reject, Some(p)) if p > RecordPhase::from(through) => (Verdict::Accept, None),
+        (Verdict::Reject, Some(p)) if p > through => (Verdict::Accept, None),
         (v, p) => (v, p),
     }
 }
@@ -362,7 +362,7 @@ pub fn compare(oracle: &[Record], nuni: &[Record], through: Phase, report: &mut 
 mod tests {
     use super::*;
 
-    fn rec(module: &str, v: Verdict, phase: Option<RecordPhase>, types: &[(&str, &str)]) -> Record {
+    fn rec(module: &str, v: Verdict, phase: Option<Phase>, types: &[(&str, &str)]) -> Record {
         let mut r = Record::new("p", module, v);
         r.phase = phase;
         r.types = types.iter().map(|(a, b)| ((*a).to_owned(), (*b).to_owned())).collect();
@@ -373,14 +373,14 @@ mod tests {
     fn matching_records_match_and_mismatches_are_named() {
         let o = [
             rec("A", Verdict::Accept, None, &[("x", "number0")]),
-            rec("B", Verdict::Reject, Some(RecordPhase::Names), &[]),
+            rec("B", Verdict::Reject, Some(Phase::Names), &[]),
         ];
         let mut r = Report::default();
         compare(&o, &o, Phase::Types, &mut r);
         assert_eq!((r.matched, r.mismatches.len(), r.exit_code()), (2, 0, 0));
         let n = [
             rec("A", Verdict::Accept, None, &[("x", "t0")]),
-            rec("B", Verdict::Reject, Some(RecordPhase::Types), &[]),
+            rec("B", Verdict::Reject, Some(Phase::Types), &[]),
         ];
         let mut r = Report::default();
         compare(&o, &n, Phase::Types, &mut r);
@@ -391,18 +391,18 @@ mod tests {
     #[test]
     fn both_sides_are_projected_and_projected_types_are_not_compared() {
         // Checking only syntax: a names rejection on either side counts as accept.
-        let o = [rec("A", Verdict::Reject, Some(RecordPhase::Names), &[])];
+        let o = [rec("A", Verdict::Reject, Some(Phase::Names), &[])];
         let n = [rec("A", Verdict::Accept, None, &[("x", "t0")])];
         let mut r = Report::default();
         compare(&o, &n, Phase::Syntax, &mut r);
         assert!(r.mismatches.is_empty(), "{:?}", r.mismatches);
-        let n = [rec("A", Verdict::Reject, Some(RecordPhase::Names), &[])];
+        let n = [rec("A", Verdict::Reject, Some(Phase::Names), &[])];
         let o = [rec("A", Verdict::Accept, None, &[("x", "t0")])];
         let mut r = Report::default();
         compare(&o, &n, Phase::Syntax, &mut r);
         assert!(r.mismatches.is_empty(), "{:?}", r.mismatches);
         // A syntax rejection is still compared.
-        let n = [rec("A", Verdict::Reject, Some(RecordPhase::Syntax), &[])];
+        let n = [rec("A", Verdict::Reject, Some(Phase::Syntax), &[])];
         let mut r = Report::default();
         compare(&o, &n, Phase::Syntax, &mut r);
         assert_eq!(r.mismatches.len(), 1);
@@ -420,7 +420,7 @@ mod tests {
     #[test]
     fn later_phases_are_projected_and_excluded_records_exit_2() {
         let o = [
-            rec("A", Verdict::Reject, Some(RecordPhase::Patterns), &[]),
+            rec("A", Verdict::Reject, Some(Phase::Patterns), &[]),
             rec("B", Verdict::Excluded, None, &[]),
         ];
         let n = [rec("A", Verdict::Accept, None, &[]), rec("B", Verdict::Accept, None, &[])];
