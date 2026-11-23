@@ -70,3 +70,13 @@ unicode_tables.rs), no unused dependency. Benchmarks: docs/perf-log.md (M2 CP5â€
 - simplify: `Parser::repeat` (the no-progress loop guard, written six times), `Parser::definition` (the name-params-`=`-body tail shared by `value_decl` and `let_def`), and `eat` at ten sites that spelled it out. `bench parse` 1.188 s (unchanged). Kept separate on purpose: the `(op)` rule in exposing lists (byte adjacency) and in expressions (Elm's position test after `(`), two Elm sites.
 - polish: seven unnecessary path qualifications; stale docs (the parser's layout paragraph and expression bullet, canon's "pairs annotations", the corpus step list, a doubled doc line).
 - not done (milestone 3, D1): one module-name reader for the driver, `negative check` and `dump` (O15).
+- review (simplicity-auditor, REVIEW): three blockers, fixed in 2733ed4. `negative check` fails once, early, on a missing registry snapshot again (the manifest refactor had moved the call into every build). `oracle::stage_then_publish` removes a failed stage: `git_fetch` and the elm-format extraction had lost their cleanup when they moved off a fixed `.stage` name, and `extract_zip` now uses the helper too. Canon's exposing is three guard clauses over one `expose_all` again (the nested-`Option` match read worse). Notes also fixed: `run_in_place` checks the binary first again; `corpus check` loads only built members; `TEST_ELM_JSON` is imported plainly; a long doc line is wrapped.
+
+### After
+Rust files changed since milestone-1: 15742 lines (baseline 15,865). Strict lints: only the 3
+`unreachable_pub` items in the generated unicode_tables.rs. No dependency added or removed.
+`bench parse` 1.188 s (baseline 1.189 s). Full gate: 35 test binaries green with the oracle,
+conformance 101/101, `corpus check` 13,988/13,988, `negative check` byte-identical output
+(0 mismatches), fuzz short budgets clean (lex_roundtrip 30 s, lex_simd_vs_scalar 30 s,
+parse_roundtrip_wellformed 60 s). Conventions updated (`ast` views, `Parser::repeat`,
+`stage_path`/`rename_into`, `Tally`, `corpus_members_or_skip`).
