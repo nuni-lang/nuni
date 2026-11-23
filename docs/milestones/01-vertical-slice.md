@@ -208,6 +208,8 @@ None gated. Lexing, parsing and decoding are O(n); inference is near-linear for 
      - `spec-coverage` passes.
 
 ## Amendments
+- Checkpoint 3: the truncation and byte-flip tests on an *oracle-produced `.elmi`* move to checkpoint 4, because no `.elmi` exists before the oracle runner does. The `artifacts.dat` robustness tests stay in checkpoint 3.
+- Checkpoint 3: added a second decoder oracle for Gate B's alias-*expanded* form: every exposed value's `docs.json` type, expanded by an independent alias expander over the `docs.json` alias definitions, must equal the decoder's expansion. Plus unit cases for Holey and Filled aliases and extension-record merging, because elm/core and elm/json barely use parametric aliases.
 - Checkpoint 2: the plan counts "`oracle-failure` records", but the architecture's verdict enum has none. An oracle failure is recorded as `excluded` with a reason starting `oracle-failure`, so `run`'s exit 2 covers it. (Internal: the format is unchanged.)
 
 ## Review history
