@@ -39,13 +39,7 @@ pub struct ModuleOutput {
 
 /// Canonicalizes, infers and extracts the interface of one module.
 pub fn analyze(input: &ModuleInput<'_>) -> ModuleOutput {
-    let c = canon::Canon {
-        module: input.module,
-        file: input.file,
-        tree: input.tree,
-        interner: input.interner,
-    };
-    let (hir, mut diagnostics) = canon::canonicalize(&c);
+    let (hir, mut diagnostics) = canon::canonicalize(input);
     let (typed, type_diags) = infer::infer(hir, input.file, input.interner);
     diagnostics.extend(type_diags);
     let interface = interface(input, &typed);

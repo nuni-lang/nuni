@@ -19,29 +19,17 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nuni_base::{
-    Diagnostic, FileId, Idx, IndexVec, Interner, ModuleId, Phase, Span, Symbol, codes,
-};
+use nuni_base::{Diagnostic, Idx, IndexVec, Phase, Span, Symbol, codes};
 use nuni_ir::{
     AnnId, AnnKind, Def, DefIndex, ExprId, ExprKind, GlobalRef, Hir, ItemKind, ItemRef, Literal,
     LocalId, PatId, PatKind, Range, TyCon,
 };
-use nuni_syntax::{NodeId, SyntaxKind, SyntaxTree, TokenKind};
+use nuni_syntax::{NodeId, SyntaxKind, TokenKind};
 
-/// Inputs canonicalization reads.
-pub struct Canon<'a> {
-    /// The module being canonicalized.
-    pub module: ModuleId,
-    /// Its file, for spans.
-    pub file: FileId,
-    /// The parsed tree, with `name_syms` remapped to session symbols.
-    pub tree: &'a SyntaxTree,
-    /// The session interner (read-only).
-    pub interner: &'a Interner,
-}
+use crate::ModuleInput;
 
 struct Lower<'a> {
-    c: &'a Canon<'a>,
+    c: &'a ModuleInput<'a>,
     hir: Hir,
     diags: Vec<Diagnostic>,
     top: HashMap<Symbol, DefIndex>,
@@ -558,7 +546,7 @@ pub fn tarjan(n: usize, edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
 }
 
 /// Canonicalizes one module.
-pub fn canonicalize(c: &Canon<'_>) -> (Hir, Vec<Diagnostic>) {
+pub fn canonicalize(c: &ModuleInput<'_>) -> (Hir, Vec<Diagnostic>) {
     let mut l = Lower {
         c,
         hir: Hir { module: c.module, ..Hir::default() },
