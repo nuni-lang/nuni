@@ -184,7 +184,6 @@ dependencies = [
  "nuni_driver",
  "nuni_elm_project",
  "nuni_ir",
- "nuni_sema",
  "nuni_syntax",
 ]
 
@@ -226,7 +225,6 @@ dependencies = [
  "nuni_driver",
  "nuni_elm_project",
  "nuni_ir",
- "nuni_recheck",
  "nuni_sema",
  "nuni_syntax",
  "serde",

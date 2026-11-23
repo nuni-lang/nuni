@@ -11,7 +11,6 @@ nuni_base.workspace = true
 nuni_syntax.workspace = true
 nuni_ir.workspace = true
 nuni_sema.workspace = true
-nuni_recheck.workspace = true
 nuni_driver.workspace = true
 nuni_elm_project.workspace = true
 serde = { version = "1.0.229", features = ["derive"] }

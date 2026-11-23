@@ -12,8 +12,5 @@ nuni_syntax.workspace = true
 nuni_ir.workspace = true
 nuni_sema.workspace = true
 
-[dev-dependencies]
-nuni_ir.workspace = true
-
 [lints]
 workspace = true
