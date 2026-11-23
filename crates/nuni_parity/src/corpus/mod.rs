@@ -214,7 +214,12 @@ pub fn module_paths(dir: &Path) -> Result<Vec<String>, String> {
     fn walk(root: &Path, d: &Path, out: &mut Vec<String>) -> std::io::Result<()> {
         for e in std::fs::read_dir(d)? {
             let p = e?.path();
-            if std::fs::metadata(&p)?.is_dir() {
+            // As in `oracle::read_project`: symlinks are never followed.
+            let ty = std::fs::symlink_metadata(&p)?.file_type();
+            if ty.is_symlink() {
+                continue;
+            }
+            if ty.is_dir() {
                 walk(root, &p, out)?;
             } else if p.extension().is_some_and(|x| x == "elm") {
                 out.push(p.strip_prefix(root).expect("under root").to_string_lossy().into_owned());

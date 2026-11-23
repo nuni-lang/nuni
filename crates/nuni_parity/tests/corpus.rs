@@ -15,8 +15,11 @@ fn repo() -> PathBuf {
 #[test]
 fn a_package_root_builds_offline_against_a_written_registry() {
     let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("corpus-stage");
-    // Start empty, so the build really runs Elm and the store really fills.
-    let _ = std::fs::remove_dir_all(&tmp);
+    // Start with an empty cache and store (the downloaded binary is kept), so the build really
+    // runs Elm and the store really fills.
+    for d in ["oracle/oracle", "oracle/work", "store", "homes", "corpus"] {
+        let _ = std::fs::remove_dir_all(tmp.join(d));
+    }
     let Some(o) = nuni_parity::testing::oracle_or_skip(tmp.join("oracle")) else { return };
     let Some(core) = nuni_parity::elm_package_dir("elm", "core", "1.0.5") else {
         assert!(!nuni_parity::oracle_required_env(), "elm/core 1.0.5 is not installed");
