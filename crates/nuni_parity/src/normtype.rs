@@ -140,29 +140,6 @@ fn normalize_in(t: &RawType, names: &mut HashMap<String, NVar>) -> NType {
     }
 }
 
-impl NType {
-    /// Renumbers an already-normalized type, so that any `NType` (parsed by hand, or edited
-    /// by a test) is in canonical numbering.
-    pub fn renormalize(&self) -> NType {
-        normalize(&self.to_raw())
-    }
-
-    fn to_raw(&self) -> RawType {
-        let var = |v: &NVar| format!("{}{}", v.class.map_or("t", Class::prefix), v.n);
-        match self {
-            NType::Var(v) => RawType::Var(var(v)),
-            NType::Con(c, a) => RawType::Con(c.clone(), a.iter().map(NType::to_raw).collect()),
-            NType::Fn(a, b) => RawType::Fn(Box::new(a.to_raw()), Box::new(b.to_raw())),
-            NType::Unit => RawType::Unit,
-            NType::Tuple(ts) => RawType::Tuple(ts.iter().map(NType::to_raw).collect()),
-            NType::Record(e, fs) => RawType::Record(
-                e.as_ref().map(var),
-                fs.iter().map(|(n, t)| (n.clone(), t.to_raw())).collect(),
-            ),
-        }
-    }
-}
-
 impl fmt::Display for NVar {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}{}", self.class.map_or("t", Class::prefix), self.n)
@@ -520,6 +497,29 @@ pub fn same(a: &str, b: &str) -> Result<bool, ParseError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl NType {
+        /// Renumbers an already-normalized type, so that any `NType` (parsed by hand, or edited
+        /// by a test) is in canonical numbering.
+        fn renormalize(&self) -> NType {
+            normalize(&self.to_raw())
+        }
+
+        fn to_raw(&self) -> RawType {
+            let var = |v: &NVar| format!("{}{}", v.class.map_or("t", Class::prefix), v.n);
+            match self {
+                NType::Var(v) => RawType::Var(var(v)),
+                NType::Con(c, a) => RawType::Con(c.clone(), a.iter().map(NType::to_raw).collect()),
+                NType::Fn(a, b) => RawType::Fn(Box::new(a.to_raw()), Box::new(b.to_raw())),
+                NType::Unit => RawType::Unit,
+                NType::Tuple(ts) => RawType::Tuple(ts.iter().map(NType::to_raw).collect()),
+                NType::Record(e, fs) => RawType::Record(
+                    e.as_ref().map(var),
+                    fs.iter().map(|(n, t)| (n.clone(), t.to_raw())).collect(),
+                ),
+            }
+        }
+    }
 
     const INT: &str = "elm/core:Basics.Int";
 

@@ -84,11 +84,6 @@ impl LineIndex {
         let col: usize = String::from_utf8_lossy(prefix).chars().map(char::len_utf16).sum();
         (line as u32, col as u32)
     }
-
-    /// The number of lines.
-    pub fn line_count(&self) -> usize {
-        self.line_starts.len()
-    }
 }
 
 #[cfg(test)]

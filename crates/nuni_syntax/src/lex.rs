@@ -26,7 +26,7 @@ use nuni_base::{Diagnostic, FileId, LocalInterner, LocalSym, Phase, Span, codes}
 
 use crate::SourceText;
 
-/// The kind of a token. Trivia kinds come first; see [`TokenKind::is_trivia`].
+/// The kind of a token. Trivia kinds (whitespace, newlines, comments, tabs) come first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 #[repr(u8)]
 pub enum TokenKind {
@@ -134,12 +134,6 @@ pub enum TokenKind {
 }
 
 impl TokenKind {
-    /// Whether the parser skips this token.
-    #[inline]
-    pub fn is_trivia(self) -> bool {
-        self < TokenKind::Invalid
-    }
-
     /// Whether this token carries a name in [`NameSyms`].
     #[inline]
     pub fn is_name(self) -> bool {
