@@ -1,0 +1,391 @@
+//! `nuni_parity run`: one project through nuni and through the oracle, compared.
+//!
+//! - **Oracle side.** One pristine `elm make` listing every module gives verdicts and phases
+//!   (verdict method (b)); one `rewrite-exposing` run gives the `.elmi` of every accepted
+//!   module, decoded and normalized into types.
+//! - **nuni side.** `nuni_driver::check` with the typed IR retained.
+//! - **Comparison** (milestone 1 plan, `run`): records are joined per module, and a module on
+//!   one side only is a mismatch. Gate A compares `verdict` and `phase` after the milestone
+//!   projection (an oracle rejection in a phase after `through` counts as accept). Gate B
+//!   compares `types` of accepted modules. `first_error` is reported as a metric only.
+//!   Records that are `excluded`, `limit` or `internal` on either side are counted and
+//!   listed, never matched.
+//! - **Headers.** When a module carries a conformance header, the oracle's verdict, phase and
+//!   types are also checked against it, unless it cites a ledger entry.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use nuni_base::{DiagKind, Phase};
+use nuni_driver::{Options, Retain, Verdict as NuniVerdict, check};
+use sha2::{Digest, Sha256};
+
+use crate::conformance::{Expect, parse_header};
+use crate::elmbin::{self, Aliases};
+use crate::normtype::{normalize, same};
+use crate::nuni_side::module_types;
+use crate::oracle::{Oracle, OracleError, OracleVerdict, Variant, elmi_name, module_verdicts};
+use crate::record::{Record, RecordPhase, Region, Verdict};
+
+/// How a run ended.
+#[derive(Clone, Debug, Default)]
+pub struct Report {
+    /// Gate mismatches and header disagreements, one line each.
+    pub mismatches: Vec<String>,
+    /// Records that could not be compared (excluded, limit, internal, oracle failure).
+    pub not_comparable: Vec<String>,
+    /// Modules whose verdict and types matched.
+    pub matched: usize,
+    /// First-error positions that differ (metric only).
+    pub first_error_differs: usize,
+    /// The oracle's records.
+    pub oracle: Vec<Record>,
+    /// nuni's records.
+    pub nuni: Vec<Record>,
+}
+
+impl Report {
+    /// The exit code: 1 on any mismatch, else 2 if anything was not comparable, else 0.
+    pub fn exit_code(&self) -> u8 {
+        if !self.mismatches.is_empty() {
+            1
+        } else if !self.not_comparable.is_empty() {
+            2
+        } else {
+            0
+        }
+    }
+}
+
+/// Test hooks, all off in normal runs.
+#[derive(Clone, Debug, Default)]
+pub struct Hooks {
+    /// Replace every nuni type with a wrong one before comparing.
+    pub corrupt_nuni_types: bool,
+    /// Drop this module's nuni record before comparing.
+    pub drop_nuni_module: Option<String>,
+}
+
+/// Runs and compares one project. `through` is the last phase this milestone checks.
+pub fn run_project(
+    oracle: &Oracle,
+    dir: &Path,
+    through: Phase,
+    hooks: &Hooks,
+) -> Result<Report, OracleError> {
+    let project = nuni_elm_project::load(dir).map_err(|e| OracleError::Setup(e.to_string()))?;
+    let elm = std::fs::read_to_string(dir.join("elm.json"))
+        .map_err(|e| OracleError::Setup(e.to_string()))?;
+    let source_dirs = nuni_elm_project::parse_elm_json(&elm)
+        .map_err(|e| OracleError::Setup(e.to_string()))?
+        .source_dirs;
+    let root = &project.packages[project.root];
+    let names: Vec<String> = root.modules.iter().map(|m| m.name.clone()).collect();
+    let paths: Vec<String> = names
+        .iter()
+        .map(|n| {
+            let rel = format!("{}.elm", n.replace('.', "/"));
+            source_dirs
+                .iter()
+                .map(|sd| format!("{sd}/{rel}"))
+                .find(|p| dir.join(p).exists())
+                .unwrap_or(rel)
+        })
+        .collect();
+    let id = project_id(dir, &root.modules);
+
+    // Oracle side.
+    let mut report = Report::default();
+    let oracle_records = match oracle.run(dir, Variant::Pristine, &paths) {
+        Ok(pristine) => {
+            let verdicts = module_verdicts(&pristine, &names);
+            let typed = oracle.run(dir, Variant::RewriteExposing, &paths);
+            names
+                .iter()
+                .zip(verdicts)
+                .map(|(name, (_, v))| oracle_record(&id, name, v, typed.as_ref().ok()))
+                .collect::<Vec<_>>()
+        }
+        Err(OracleError::Failure(why)) => names
+            .iter()
+            .map(|n| {
+                let mut r = Record::new(&id, n, Verdict::Excluded);
+                r.reason = Some(format!("oracle-failure: {why}"));
+                r
+            })
+            .collect(),
+        Err(e) => return Err(e),
+    };
+
+    // nuni side.
+    let result = check(&project, &Options { retain: Retain::TypedIr, ..Options::default() });
+    let mut nuni_records: Vec<Record> = result
+        .modules
+        .iter()
+        .map(|m| {
+            let (verdict, phase) = match m.verdict {
+                NuniVerdict::Accept => (Verdict::Accept, None),
+                NuniVerdict::Reject(p) => (Verdict::Reject, Some(RecordPhase::from(p))),
+                NuniVerdict::Blocked => (Verdict::Blocked, None),
+                NuniVerdict::ProjectError => (Verdict::ProjectError, None),
+                NuniVerdict::Limit => (Verdict::Limit, None),
+                NuniVerdict::Internal => (Verdict::Internal, None),
+            };
+            let mut r = Record::new(&id, &m.name, verdict);
+            r.phase = phase;
+            r.first_error = m.diagnostics.iter().find(|d| d.kind == DiagKind::Error).map(|d| {
+                let s = m.line_index.elm_position(m.source.bytes(), d.primary.start);
+                let e = m.line_index.elm_position(m.source.bytes(), d.primary.end);
+                Region { start: [s.line, s.col], end: [e.line, e.col] }
+            });
+            if verdict == Verdict::Accept {
+                r.types = module_types(m, &result.interner);
+            }
+            r
+        })
+        .collect();
+    if hooks.corrupt_nuni_types {
+        for r in &mut nuni_records {
+            for t in r.types.values_mut() {
+                *t = "elm/core:Basics.Never".into();
+            }
+        }
+    }
+    if let Some(drop) = &hooks.drop_nuni_module {
+        nuni_records.retain(|r| &r.module != drop);
+    }
+
+    compare(&oracle_records, &nuni_records, through, &mut report);
+
+    // Headers versus the oracle.
+    for (m, src) in root.modules.iter().map(|m| (m, String::from_utf8_lossy(&m.bytes).into_owned()))
+    {
+        let Ok(header) = parse_header(&src) else {
+            report.mismatches.push(format!("{}: malformed conformance header", m.name));
+            continue;
+        };
+        if header.ledger.is_some() {
+            continue;
+        }
+        let Some(o) = oracle_records.iter().find(|r| r.module == m.name) else { continue };
+        if let Some(expect) = &header.expect {
+            let (want_v, want_p) = match expect {
+                Expect::Accept => (Verdict::Accept, None),
+                Expect::Reject(p) => (Verdict::Reject, Some(RecordPhase::from(*p))),
+            };
+            if o.verdict == Verdict::Excluded {
+                continue; // already counted as not comparable
+            }
+            if (o.verdict, o.phase) != (want_v, want_p) {
+                report.mismatches.push(format!(
+                    "{}: the oracle says {:?} {:?}, the header says {expect:?}",
+                    m.name, o.verdict, o.phase
+                ));
+            }
+        }
+        for (def, want) in &header.types {
+            match o.types.get(def) {
+                Some(got) if same(got, want).unwrap_or(false) => {}
+                got => report.mismatches.push(format!(
+                    "{}.{def}: the oracle says {got:?}, the header says {want}",
+                    m.name
+                )),
+            }
+        }
+    }
+
+    report.oracle = oracle_records;
+    report.nuni = nuni_records;
+    Ok(report)
+}
+
+fn project_id(dir: &Path, modules: &[nuni_driver::ModuleSource]) -> String {
+    let mut h = Sha256::new();
+    for m in modules {
+        h.update(m.name.as_bytes());
+        h.update([0]);
+        h.update(&m.bytes);
+        h.update([0]);
+    }
+    let digest: String = h.finalize().iter().take(6).map(|b| format!("{b:02x}")).collect();
+    let rel = dir
+        .canonicalize()
+        .ok()
+        .and_then(|d| {
+            let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().ok()?;
+            d.strip_prefix(repo).ok().map(|p| p.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| dir.to_string_lossy().into_owned());
+    format!("test:{rel}@{digest}")
+}
+
+fn oracle_record(
+    id: &str,
+    name: &str,
+    v: OracleVerdict,
+    typed: Option<&crate::oracle::Outcome>,
+) -> Record {
+    match v {
+        OracleVerdict::Accept => {
+            let mut r = Record::new(id, name, Verdict::Accept);
+            let bytes = typed.and_then(|t| t.elmi.get(&elmi_name(name)));
+            match bytes.map(|b| crate::on_big_stack(|| elmbin::read_elmi(b))) {
+                Some(Ok(iface)) => {
+                    for (n, ann) in &iface.values {
+                        r.types.insert(
+                            n.clone(),
+                            normalize(&elmbin::to_raw(&ann.tipe, Aliases::Expand)).to_string(),
+                        );
+                        r.types_alias.insert(
+                            n.clone(),
+                            normalize(&elmbin::to_raw(&ann.tipe, Aliases::Keep)).to_string(),
+                        );
+                    }
+                }
+                Some(Err(e)) => {
+                    r.verdict = Verdict::Excluded;
+                    r.reason = Some(format!("oracle-failure: undecodable .elmi: {e}"));
+                }
+                None => {
+                    r.verdict = Verdict::Excluded;
+                    r.reason =
+                        Some("oracle-failure: no .elmi from the rewrite-exposing build".into());
+                }
+            }
+            r
+        }
+        OracleVerdict::Reject(phase, ((sl, sc), (el, ec))) => {
+            let mut r = Record::new(id, name, Verdict::Reject);
+            r.phase = Some(RecordPhase::from(phase));
+            r.first_error = Some(Region { start: [sl, sc], end: [el, ec] });
+            r
+        }
+        OracleVerdict::Blocked => Record::new(id, name, Verdict::Blocked),
+        OracleVerdict::ProjectError => Record::new(id, name, Verdict::ProjectError),
+        OracleVerdict::Excluded(why) => {
+            let mut r = Record::new(id, name, Verdict::Excluded);
+            r.reason = Some(why);
+            r
+        }
+    }
+}
+
+/// Applies the milestone projection to an oracle record: a rejection in a phase this
+/// milestone does not check yet counts as accept (its types are then unknown).
+fn project(r: &Record, through: Phase) -> (Verdict, Option<RecordPhase>) {
+    match (r.verdict, r.phase) {
+        (Verdict::Reject, Some(p)) if p > RecordPhase::from(through) => (Verdict::Accept, None),
+        (v, p) => (v, p),
+    }
+}
+
+fn not_comparable(v: Verdict) -> bool {
+    matches!(v, Verdict::Excluded | Verdict::Limit | Verdict::Internal)
+}
+
+/// Joins and compares records, appending to `report`.
+pub fn compare(oracle: &[Record], nuni: &[Record], through: Phase, report: &mut Report) {
+    let by = |rs: &[Record]| -> BTreeMap<String, Record> {
+        rs.iter().map(|r| (r.module.clone(), r.clone())).collect()
+    };
+    let (o, n) = (by(oracle), by(nuni));
+    let modules: BTreeSet<&String> = o.keys().chain(n.keys()).collect();
+    for m in modules {
+        let (Some(or), Some(nr)) = (o.get(m), n.get(m)) else {
+            let side = if o.contains_key(m) { "nuni" } else { "the oracle" };
+            report.mismatches.push(format!("{m}: no record from {side}"));
+            continue;
+        };
+        if not_comparable(or.verdict) || not_comparable(nr.verdict) {
+            report.not_comparable.push(format!(
+                "{m}: oracle {:?} {}, nuni {:?} {}",
+                or.verdict,
+                or.reason.as_deref().unwrap_or(""),
+                nr.verdict,
+                nr.reason.as_deref().unwrap_or("")
+            ));
+            continue;
+        }
+        let ov = project(or, through);
+        let nv = (nr.verdict, nr.phase);
+        if ov != nv {
+            report.mismatches.push(format!("{m}: oracle {ov:?}, nuni {nv:?}"));
+            continue;
+        }
+        if or.first_error != nr.first_error && ov.0 == Verdict::Reject {
+            report.first_error_differs += 1;
+        }
+        // Gate B: accepted modules, when the oracle's types are known (not projected).
+        if ov.0 == Verdict::Accept && or.verdict == Verdict::Accept {
+            let defs: BTreeSet<&String> = or.types.keys().chain(nr.types.keys()).collect();
+            let mut ok = true;
+            for d in defs {
+                match (or.types.get(d), nr.types.get(d)) {
+                    (Some(a), Some(b)) if same(a, b).unwrap_or(false) => {}
+                    (a, b) => {
+                        ok = false;
+                        report.mismatches.push(format!("{m}.{d}: oracle {a:?}, nuni {b:?}"));
+                    }
+                }
+            }
+            if !ok {
+                continue;
+            }
+        }
+        report.matched += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rec(module: &str, v: Verdict, phase: Option<RecordPhase>, types: &[(&str, &str)]) -> Record {
+        let mut r = Record::new("p", module, v);
+        r.phase = phase;
+        r.types = types.iter().map(|(a, b)| ((*a).to_owned(), (*b).to_owned())).collect();
+        r
+    }
+
+    #[test]
+    fn matching_records_match_and_mismatches_are_named() {
+        let o = [
+            rec("A", Verdict::Accept, None, &[("x", "number0")]),
+            rec("B", Verdict::Reject, Some(RecordPhase::Names), &[]),
+        ];
+        let mut r = Report::default();
+        compare(&o, &o, Phase::Types, &mut r);
+        assert_eq!((r.matched, r.mismatches.len(), r.exit_code()), (2, 0, 0));
+        let n = [
+            rec("A", Verdict::Accept, None, &[("x", "t0")]),
+            rec("B", Verdict::Reject, Some(RecordPhase::Types), &[]),
+        ];
+        let mut r = Report::default();
+        compare(&o, &n, Phase::Types, &mut r);
+        assert_eq!(r.mismatches.len(), 2, "{:?}", r.mismatches);
+        assert_eq!(r.exit_code(), 1);
+    }
+
+    #[test]
+    fn a_module_on_one_side_only_is_a_mismatch() {
+        let o = [rec("A", Verdict::Accept, None, &[]), rec("B", Verdict::Accept, None, &[])];
+        let n = [rec("A", Verdict::Accept, None, &[])];
+        let mut r = Report::default();
+        compare(&o, &n, Phase::Types, &mut r);
+        assert!(r.mismatches.iter().any(|m| m.starts_with("B:")), "{:?}", r.mismatches);
+    }
+
+    #[test]
+    fn later_phases_are_projected_and_excluded_records_exit_2() {
+        let o = [
+            rec("A", Verdict::Reject, Some(RecordPhase::Patterns), &[]),
+            rec("B", Verdict::Excluded, None, &[]),
+        ];
+        let n = [rec("A", Verdict::Accept, None, &[]), rec("B", Verdict::Accept, None, &[])];
+        let mut r = Report::default();
+        compare(&o, &n, Phase::Types, &mut r);
+        assert!(r.mismatches.is_empty(), "{:?}", r.mismatches);
+        assert_eq!(r.not_comparable.len(), 1);
+        assert_eq!(r.exit_code(), 2);
+    }
+}

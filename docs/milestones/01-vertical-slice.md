@@ -208,6 +208,8 @@ None gated. Lexing, parsing and decoding are O(n); inference is near-linear for 
      - `spec-coverage` passes.
 
 ## Amendments
+- Checkpoint 6: elm 0.19.1 writes source excerpts into `--report=json` messages without escaping raw tabs and other control characters, which strict JSON forbids. The runner escapes raw control bytes inside JSON strings before parsing (`escape_raw_controls`); without this both tab conformance tests were `oracle-failure`. No failure had been cached, because failures never are.
+- Checkpoint 6: the conformance runner checks nuni against the oracle and the oracle against the header. nuni therefore matches the header too, except where a header cites a ledger entry, which M1 has none of.
 - Checkpoint 5 (review): every inference type walk (occurs check, generalization, generic-variable collection) carries visit marks, and instantiation records copied nodes. Walks are linear in the distinct nodes of a shared type: a 1 KB module whose type is a DAG doubling per parameter took 2.6 s at K=22 and hung at K=40, and now checks at K=40 in well under a second. The type printers (`display_type`, the harness `to_raw`) cap the tree expansion, at 100,000 and 1,000,000 nodes.
 - Checkpoint 5 (review): `\r` advances the Elm column inside single-line string and char literals as well as comments (`Parse/String.hs:213`). The lexer exposes these ranges as `cr_ranges`, which feed `LineIndex`.
 - Checkpoint 5: the architecture's signature `recheck(&TypedIr, &DepInterfaces) -> Result<(), Vec<RecheckError>>` returns a `RecheckStatus` in M1 (`Consistent` or `NotImplemented`), so a caller can never mistake the skeleton for a passed check. M4 may drop the status once recheck is complete.

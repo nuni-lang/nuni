@@ -11,6 +11,7 @@ pub mod nuni_side;
 pub mod oracle;
 pub mod phase;
 pub mod record;
+pub mod run;
 
 /// The stack size for threads that decode, normalize or print types, or parse and analyze
 /// source (`docs/conventions.md`: bounded recursion on a 64 MiB stack).

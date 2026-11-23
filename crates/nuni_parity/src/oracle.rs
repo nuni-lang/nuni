@@ -559,7 +559,7 @@ fn invoke(
     let report = if exit == 0 {
         serde_json::Value::Null
     } else {
-        serde_json::from_slice(&stderr).map_err(|_| {
+        serde_json::from_slice(&escape_raw_controls(&stderr)).map_err(|_| {
             OracleError::Failure(format!(
                 "exit {exit} with non-JSON output: {}",
                 String::from_utf8_lossy(&stderr)
@@ -591,6 +591,32 @@ pub enum OracleVerdict {
     ProjectError,
     /// Not comparable, with the reason (e.g. `unmapped-title: …`).
     Excluded(String),
+}
+
+/// Escapes raw control bytes inside JSON strings. elm 0.19.1 writes source excerpts into its
+/// `--report=json` messages without escaping tabs and other control characters, which strict
+/// JSON forbids; outside strings the bytes are left alone.
+pub fn escape_raw_controls(json: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(json.len());
+    let (mut in_string, mut escaped) = (false, false);
+    for &b in json {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            } else if b < 0x20 {
+                out.extend_from_slice(format!("\\u{b:04x}").as_bytes());
+                continue;
+            }
+        } else if b == b'"' {
+            in_string = true;
+        }
+        out.push(b);
+    }
+    out
 }
 
 /// The module names in an `IMPORT CYCLE` report: the yellow styled chunks of its message.
@@ -761,6 +787,18 @@ mod tests {
         assert_eq!(v[0].1, OracleVerdict::ProjectError);
         assert_eq!(v[1].1, OracleVerdict::ProjectError);
         assert_eq!(v[2].1, OracleVerdict::Excluded("build-failed".into()));
+    }
+
+    #[test]
+    fn raw_tabs_in_report_strings_are_escaped() {
+        let raw = b"{\"message\": [\"5| {- a\ttab -}\"],\n \"x\": \"a\\\"\tb\"}";
+        let v: serde_json::Value = serde_json::from_slice(&escape_raw_controls(raw)).unwrap();
+        assert_eq!(v["message"][0], "5| {- a\ttab -}");
+        assert_eq!(v["x"], "a\"\tb");
+        assert!(
+            serde_json::from_slice::<serde_json::Value>(raw).is_err(),
+            "the raw form is invalid JSON"
+        );
     }
 
     #[test]
