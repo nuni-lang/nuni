@@ -5,8 +5,7 @@ declaration) starts at column 1 of a fresh line, and every other token of it is 
 1 (chapter 2). Operator characters are single tokens (`lex.name.field`, chapter 1); a
 punctuation word such as `->`, `..` or `::` is written with its characters touching.
 
-This chapter is written alongside the parser: module structure, declarations, types and
-patterns (this section); expressions follow.
+Each section ends with the syntax tree's node kinds for its constructs (`nuni dump cst`).
 
 ## 3.1 Modules
 
@@ -52,6 +51,9 @@ list. An import after a declaration is a syntax error.
 - an `effect module` is allowed only in the `elm` and `elm-explorations` packages, and
   declares no ports.
 
+Node kinds: `File`, `ModuleHeader`, `ModuleName`, `EffectManager`, `ManagerField`, `Exposing`,
+`ExposeAll`, `ExposedName`, `ExposedOperator`, `Import`, `ImportAlias`.
+
 ## 3.2 Declarations
 
 ```ebnf
@@ -84,6 +86,9 @@ and precedence (a single digit). Infix declarations are allowed only in the `elm
 `elm-explorations` packages, after the imports and before the other declarations; elsewhere
 `infix …` is read as a value declaration (and fails as one).
 
+Node kinds: `ValueDecl` (with its `Annotation` inside), `TypeAlias`, `CustomType` with
+`Variant` children, `PortDecl`, `InfixDecl`; `Error` and `Missing` mark recovery.
+
 ## 3.3 Types
 
 ```ebnf
@@ -96,6 +101,9 @@ Record   ::= ( lower "|" )? lower ":" Type ( "," lower ":" Type )*
 <a id="grammar.type.unit"></a>
 **[grammar.type.unit]** The unit type is `()`, with nothing between the parentheses; `( )` is a
 syntax error in a type.
+
+Node kinds: `TVar`, `TCon` (with its arguments), `TArrow` (flat), `TParen`, `TUnit`,
+`TTuple`, `TRecord` with `TField` children.
 
 ## 3.4 Patterns
 
@@ -111,6 +119,9 @@ PatternTerm ::= "_" | lower | Upper | Int | String | Char
 **[grammar.pattern.literal]** Integer, string and character literals are patterns; a float
 literal is a syntax error in a pattern. Unit may be written `()` or `( )` in a pattern.
 
+Node kinds: `PVar`, `PAnything`, `PLiteral`, `PCtor` (with its arguments), `PCons` (flat),
+`PAs`, `PUnit`, `PParen`, `PTuple`, `PList`, `PRecord`.
+
 ## 3.5 Expressions
 
 ```ebnf
@@ -121,7 +132,7 @@ NegTerm  ::= "-" Term | Term                 /* the "-" touching the term */
 Term     ::= ( Var | Record | Paren ) ( "." lower )* | String | Number | Char | List | "." lower
 Paren    ::= "()" | "(" Operator ")" | "(" Expr ( "," Expr )* ")"
 Record   ::= "{" "}" | "{" ( lower "|" )? lower "=" Expr ( "," lower "=" Expr )* "}"
-Let      ::= "let" ( Def | Pattern "=" Expr )+ "in" Expr
+Let      ::= "let" ( Def | PatternTerm "=" Expr )+ "in" Expr
 If       ::= "if" Expr "then" Expr "else" Expr
 Case     ::= "case" Expr "of" ( Pattern "->" Expr )+
 Lambda   ::= "\" PatternTerm+ "->" Expr
@@ -131,13 +142,16 @@ Lambda   ::= "\" PatternTerm+ "->" Expr
 **[grammar.expr.operator]** After an operand, an operator is the longest run of touching
 operator characters, so `a =- b` uses the operator `=-` and `1 ::-- c` the operator `::--`.
 After the punctuation of a definition, a lambda or a `case` (`=`, `->`), the next character may
-start an expression: `x=-1`, `\y->-y` and `g=.name` are definitions. A run that is only
-punctuation (`=`, `|`, `->`, `:`, `.`, `..`) is never an operator.
+start an expression: `x=-1`, `\y->-y` and `g=.name` are definitions. The runs `=`, `|`, `->`,
+`:` and `.` are never operators. `..` is an operator name only in parentheses (`(..)`, which no
+module defines); between operands its `.` starts an accessor.
 
 <a id="grammar.expr.negation"></a>
 **[grammar.expr.negation]** A `-` touching the term after it negates that term where an
 expression starts, after an operator, and right after `(`. In an application, `a -b` (a space
 before the `-` and none after it) passes `-b` as an argument, while `a - b` and `a-b` subtract.
+Such a `-` must be followed by a term: `f -if …` and `f -\x -> x` are syntax errors. Positions
+ignore carriage returns, so `f -\r1` passes `-1`, while `-\r1` (the `-` not touching) is an error.
 
 <a id="grammar.expr.access"></a>
 **[grammar.expr.access]** `r.field` accesses a field of a variable, record or parenthesized
@@ -150,3 +164,11 @@ the accessor).
 operator as a function, its characters and `)` touching. With anything in between, the
 parentheses hold an expression or a tuple, so `( )` and `( + )` are syntax errors. A carriage
 return counts as nothing in between.
+
+Node kinds: `ELiteral`, `EVar` (qualified or not), `ENegate`, `ECall` (function, then
+arguments), `EBinOps` (operands with `Operator` nodes between them, flat; precedence is resolved
+later), `EOperatorRef`, `EAccess` (record, then the field token), `EAccessor`, `EList`,
+`ETuple`, `EUnit`, `EParen`, `ERecord` and `ERecordUpdate` (with `EField` children), `EIf` (flat:
+conditions and branches alternating, then the final `else`), `ECase` (scrutinee, then
+`CaseBranch` nodes), `ELet` (`ValueDecl` and `LetDestructure` nodes, then the body), `ELambda`,
+`EGlsl`.

@@ -133,15 +133,14 @@ impl Parser<'_> {
     }
 
     /// `chompExprEnd`'s negative argument: the operator is exactly `-`, does not touch what
-    /// precedes it, and touches what follows (Elm compares positions), and a term follows.
+    /// precedes it, and touches what follows (Elm compares positions). Elm then commits: a
+    /// term must follow ([`Parser::application`]).
     fn at_negated_argument(&self) -> bool {
         self.continues()
             && self.peek() == Some(TokenKind::Minus)
             && self.sym_at(0) == self.minus_sym
             && !self.pos_adjacent(0)
             && self.pos_adjacent(1)
-            && self.continues_at(1)
-            && self.term_start_at(1)
     }
 
     /// An operand with its arguments: one `ECall` when there are arguments.
@@ -154,7 +153,12 @@ impl Parser<'_> {
             if self.at_negated_argument() {
                 let n = self.mark();
                 self.bump();
-                self.term();
+                if self.continues() && self.term_start_at(0) {
+                    self.term();
+                } else {
+                    self.error(codes::PARSE_ERROR, "expected a term right after this `-`");
+                    self.missing();
+                }
                 self.finish(SyntaxKind::ENegate, n);
             } else if self.starts_term() {
                 self.term();
@@ -260,7 +264,8 @@ impl Parser<'_> {
             Some(TokenKind::LParen) => {
                 let kind = self.paren();
                 self.finish(kind, m);
-                kind != SyntaxKind::EOperatorRef
+                // Elm applies `accessible` to every `tuple` result, `(+)` included.
+                true
             }
             Some(TokenKind::Dot) => {
                 self.bump();
@@ -299,7 +304,13 @@ impl Parser<'_> {
     /// operator branch, the operator's characters and its `)` touch.
     fn paren(&mut self) -> SyntaxKind {
         self.bump(); // (
-        if self.pos_adjacent(0) && !self.at_end() {
+        // `chompAndCheckIndent`: whatever follows continues the construct, touching or not.
+        if !self.continues() {
+            self.error(codes::PARSE_ERROR, "expected an expression after `(`");
+            self.missing();
+            return SyntaxKind::EParen;
+        }
+        if self.pos_adjacent(0) {
             if self.peek() == Some(TokenKind::RParen) {
                 self.bump();
                 return SyntaxKind::EUnit;
@@ -307,7 +318,10 @@ impl Parser<'_> {
             if self.peek().is_some_and(TokenKind::is_op_char) {
                 let n = self.op_run(0);
                 let closed = self.peek_at(n) == Some(TokenKind::RParen) && self.adjacent(n);
-                if closed && !self.reserved_run(0) {
+                // `..` is an operator to Elm's `Symbol.operator`, though the lexer names no
+                // punctuation run.
+                let dot_dot = n == 2 && self.peek() == Some(TokenKind::Dot);
+                if closed && (dot_dot || !self.reserved_run(0)) {
                     for _ in 0..=n {
                         self.bump();
                     }

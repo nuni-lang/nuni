@@ -124,3 +124,25 @@ fn if_case_and_let_blocks() {
          Eof\n"
     );
 }
+
+#[test]
+fn a_negated_argument_is_decided_by_position() {
+    // `\r` does not move Elm's position: `f -\r1` passes `-1`, `f\r-1` subtracts.
+    assert_eq!(
+        app("x =\n    f -\r1\n"),
+        "ValueDecl\n  ECall\n    EVar\n    ENegate\n      ELiteral\nEof\n"
+    );
+    assert_eq!(
+        app("x =\n    f\r-1\n"),
+        "ValueDecl\n  EBinOps\n    EVar\n    Operator\n    ELiteral\nEof\n"
+    );
+}
+
+#[test]
+fn access_needs_byte_adjacency() {
+    // A `\r` between the record and the `.` makes `.a` an accessor argument (Elm: `r\r.a` is a
+    // call; the oracle rejects it in Types, which conformance cannot reach yet).
+    assert_eq!(app("x =\n    r\r.a\n"), "ValueDecl\n  ECall\n    EVar\n    EAccessor\nEof\n");
+    assert_eq!(app("x =\n    r.a\n"), "ValueDecl\n  EAccess\n    EVar\nEof\n");
+    assert_eq!(app("x =\n    (+).a\n"), "ValueDecl\n  EAccess\n    EOperatorRef\nEof\n");
+}
