@@ -15,6 +15,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4.13"
 nuni_base = { path = "../crates/nuni_base" }
 nuni_syntax = { path = "../crates/nuni_syntax" }
+nuni_driver = { path = "../crates/nuni_driver" }
 
 [[bin]]
 name = "lex_roundtrip"
@@ -26,6 +27,13 @@ bench = false
 [[bin]]
 name = "lex_simd_vs_scalar"
 path = "fuzz_targets/lex_simd_vs_scalar.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_roundtrip_wellformed"
+path = "fuzz_targets/parse_roundtrip_wellformed.rs"
 test = false
 doc = false
 bench = false

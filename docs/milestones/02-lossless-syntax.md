@@ -264,6 +264,10 @@ in bytes (2x to 8x scaling); lex+CST ≥ 1M lines/s. Gate: W1–W3 against their
 - CP5: fuzzing is unchanged (the lexer did not change); the parser fuzz target is CP7's.
 - CP6: `corpus check` goes through Names at most: `corpus build` caches only the pristine builds, so the corpus has no typed oracle side (through Types, it refuses with exit 2). It reuses `run`'s comparison (`run::compare_project`, split out of `run_project`). The CLI test's Names-phase `Internal` comes from a harness hook, `NUNI_PARITY_INJECT_INTERNAL=<module>`, which adds the diagnostic a panic in analysis gives.
 - CP6: `dump cst` is tested on every kind except `InfixDecl`, which only a kernel package parses (`dump` reads a lone file as an application); `cst_shapes` covers it. `SyntaxTree::children` (a `Vec`, source order) stays for `dump`, tests and the harness; canon uses only the views.
+- CP7: the nesting depth counts `expr`, `pattern`, `tipe` and parameters, not their terms (CP5 review N2): every parser recursion passes through one of them, and one wrapper is one level, so 511 wrappers fit in a body and 512 give `Limit`, for every construct.
+- CP7: I9 also compares the other items' trees (kind, first significant token, end, size), since a recovery that swallows an error-free item changes no diagnostic. Items are keyed by their first significant token: a mutation at the end of a declaration hands its trailing trivia to the next item. A diagnostic at the first token after the declaration (or at the end of the file) belongs to it: Elm and nuni report a construct the next item cuts off there.
+- CP7: `parse_roundtrip_wellformed` runs the whole driver (so `analyze` too) on each input, with the first byte choosing kernel/package options; libFuzzer's panic hook makes any panic a crash, and an `Internal` diagnostic fails too.
+- CP7: S5 found `LineIndex::elm_position` quadratic on long lines (diagnostics × line length); it now keeps Elm-column checkpoints every 4,096 bytes of a longer line (perf log).
 
 ## Review history
 - Round 1 (4 lenses): 17 blockers, 11 distinct, all fixed; 2 cuts. Doc comments significant; 14

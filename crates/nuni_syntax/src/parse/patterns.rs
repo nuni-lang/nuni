@@ -87,13 +87,19 @@ impl Parser<'_> {
         }
     }
 
-    /// One pattern term (`Parse/Pattern.hs` `term`).
-    pub(super) fn pattern_term(&mut self) {
-        if !self.enter() {
+    /// A parameter or `let` destructuring: one pattern term, counted as a nesting level like a
+    /// whole pattern (the terms inside a pattern are counted by [`Parser::pattern`]).
+    pub(super) fn param(&mut self) {
+        if self.enter() {
+            self.pattern_term();
+        } else {
             self.missing();
-            self.leave();
-            return;
         }
+        self.leave();
+    }
+
+    /// One pattern term (`Parse/Pattern.hs` `term`).
+    fn pattern_term(&mut self) {
         let m = self.mark();
         match self.peek() {
             _ if !self.continues() => {
@@ -172,6 +178,5 @@ impl Parser<'_> {
                 self.missing();
             }
         }
-        self.leave();
     }
 }

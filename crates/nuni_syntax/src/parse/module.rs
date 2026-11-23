@@ -310,7 +310,7 @@ impl Parser<'_> {
         self.bump(); // the defined name
         while self.continues() && self.starts_pattern_term() {
             let before = self.pos;
-            self.pattern_term();
+            self.param();
             if self.pos == before {
                 break; // the nesting limit fired: nothing was consumed
             }

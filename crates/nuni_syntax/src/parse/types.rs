@@ -71,11 +71,6 @@ impl Parser<'_> {
 
     /// One type term (`Parse/Type.hs` `term`).
     pub(super) fn type_term(&mut self) {
-        if !self.enter() {
-            self.missing();
-            self.leave();
-            return;
-        }
         let m = self.mark();
         match self.peek() {
             Some(TokenKind::UpperName | TokenKind::QualUpper) if self.continues() => {
@@ -112,7 +107,6 @@ impl Parser<'_> {
                 self.missing();
             }
         }
-        self.leave();
     }
 
     /// After `{`: `}`, or `ext | field, …}`, or `field, …}`.

@@ -19,7 +19,10 @@
 //! **Operator characters** are one token each; the parser groups byte-adjacent ones
 //! ([`Parser::at_word`]), as Elm's `word1`/`word2` and `chompOps` do by context.
 //!
-//! Nesting deeper than [`MAX_DEPTH`] gives a `Limit` diagnostic (I5).
+//! Nesting deeper than [`MAX_DEPTH`] gives a `Limit` diagnostic (I5). The depth counts nested
+//! expressions, patterns and types (`expr`, `pattern`, `tipe`): every recursion of the parser
+//! passes through one of them, so the count bounds the stack, and `(((x)))` is three levels,
+//! as in the CST.
 
 mod expr;
 mod module;
@@ -330,6 +333,7 @@ impl<'t> Parser<'t> {
         self.finish(SyntaxKind::Error, m);
     }
 
+    /// Enters one level of nesting; `false` (after one `Limit` diagnostic) beyond [`MAX_DEPTH`].
     fn enter(&mut self) -> bool {
         self.depth += 1;
         if self.depth > MAX_DEPTH {

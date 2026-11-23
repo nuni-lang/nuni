@@ -39,7 +39,6 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - N2 (for M3/M4): `tests/conformance/grammar/kernel-effect-module` matches the oracle at Names only because nuni reports UNSUPPORTED for the custom type, while Elm rejects for missing effect-manager functions. When sema handles custom types, nuni needs Elm's effect-manager checks for this test to keep passing.
 
 ## M2 CP5: expressions and layout
-- N2: each parenthesis level enters the depth counter twice (`term`, then `expr`), so about 256 nested parentheses give `Limit`. CP7 must count CST depth to meet "nesting 500 deep" and I5.
 
 ## M2 CP6: views, driver, projection
 - N2: nothing checks that every `SyntaxKind` has an `ast` view; add a kind-to-view test when the next kind is added (CP7 recovery may add none).

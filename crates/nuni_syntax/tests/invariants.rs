@@ -347,3 +347,75 @@ fn strings_step_over_whole_characters() {
     assert_eq!(sig[2], (MultiString, 4, 12));
     assert_eq!(diags, [UNTERMINATED_LITERAL]);
 }
+
+#[test]
+fn the_nesting_limit_counts_one_level_per_construct() {
+    // A definition's body is one level, each wrapper one more: `MAX_DEPTH - 1` wrappers fit
+    // and one more is beyond the limit, for every way of nesting.
+    on_big_stack(|| {
+        let max = nuni_syntax::MAX_DEPTH as usize;
+        type Form = (&'static str, fn(usize) -> String);
+        let forms: [Form; 6] = [
+            ("parens", |n| format!("x =\n    {}1{}\n", "(".repeat(n), ")".repeat(n))),
+            ("lists", |n| format!("x =\n    {}1{}\n", "[".repeat(n), "]".repeat(n))),
+            ("records", |n| format!("x =\n    {}1{}\n", "{ a = ".repeat(n), " }".repeat(n))),
+            ("lambdas", |n| format!("x =\n    {}1\n", "\\a -> ".repeat(n))),
+            ("patterns", |n| format!("f {}a{} =\n    1\n", "(".repeat(n), ")".repeat(n))),
+            ("types", |n| format!("x : {}Int{}\nx =\n    1\n", "(".repeat(n), ")".repeat(n))),
+        ];
+        for (name, form) in forms {
+            let limited =
+                |n| check(form(n).as_bytes()).diagnostics.iter().any(|d| d.kind == DiagKind::Limit);
+            assert!(!limited(500), "{name}: 500 deep is not beyond the limit");
+            assert!(!limited(max - 1), "{name}: {} wrappers fit", max - 1);
+            assert!(limited(max), "{name}: {max} wrappers are beyond the limit");
+        }
+    });
+}
+
+#[test]
+fn the_adversarial_shapes_parse_without_diagnostics() {
+    // S5 at the plan's sizes: no `Limit` (I5) and no syntax error, since each is valid Elm.
+    on_big_stack(|| {
+        let shapes = [
+            ("nesting 500 deep", format!("x =\n    {}1{}\n", "(".repeat(500), ")".repeat(500))),
+            (
+                "a 100,000-term operator chain",
+                format!("x =\n    1{}\n", "\n        + 1".repeat(100_000)),
+            ),
+            (
+                "1,000 `else if` branches",
+                format!(
+                    "f n =\n    if n == 0 then\n        0\n{}\n    else\n        1\n",
+                    (1..1000)
+                        .map(|i| format!("\n    else if n == {i} then\n        {i}\n"))
+                        .collect::<String>()
+                ),
+            ),
+            (
+                "a 5,000-field record",
+                format!(
+                    "r =\n    {{ f0 = 0\n{}    }}\n",
+                    (1..5000).map(|i| format!("    , f{i} = {i}\n")).collect::<String>()
+                ),
+            ),
+            (
+                "a 20,000-branch case",
+                format!(
+                    "f n =\n    case n of\n{}        _ ->\n            0\n",
+                    (0..20_000)
+                        .map(|i| format!("        {i} ->\n            {i}\n\n"))
+                        .collect::<String>()
+                ),
+            ),
+        ];
+        for (name, src) in shapes {
+            let tree = check(src.as_bytes());
+            assert!(
+                tree.diagnostics.is_empty(),
+                "{name}: {:?}",
+                &tree.diagnostics[..tree.diagnostics.len().min(3)]
+            );
+        }
+    });
+}

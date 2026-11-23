@@ -214,11 +214,6 @@ impl Parser<'_> {
 
     /// A term, then field accesses for variables, records and tuples (`accessible`).
     fn term(&mut self) {
-        if !self.enter() {
-            self.missing();
-            self.leave();
-            return;
-        }
         let m = self.mark();
         let accessible = match self.peek() {
             Some(
@@ -287,7 +282,6 @@ impl Parser<'_> {
                 self.finish(SyntaxKind::EAccess, m);
             }
         }
-        self.leave();
     }
 
     /// The lower name touching a `.` (`Var.lower`: never a reserved word).
@@ -409,7 +403,7 @@ impl Parser<'_> {
         }
         while self.continues() && self.starts_pattern_term() {
             let before = self.pos;
-            self.pattern_term();
+            self.param();
             if self.pos == before {
                 break; // the nesting limit fired: nothing was consumed
             }
@@ -545,7 +539,7 @@ impl Parser<'_> {
             self.bump(); // the defined name
             while self.continues() && self.starts_pattern_term() {
                 let before = self.pos;
-                self.pattern_term();
+                self.param();
                 if self.pos == before {
                     break; // the nesting limit fired: nothing was consumed
                 }
@@ -558,7 +552,7 @@ impl Parser<'_> {
             }
             self.finish(SyntaxKind::ValueDecl, m);
         } else if self.starts_pattern_term() {
-            self.pattern_term();
+            self.param();
             if self.eat(TokenKind::Equals) {
                 self.expr();
             } else {
