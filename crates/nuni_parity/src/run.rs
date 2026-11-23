@@ -73,25 +73,10 @@ pub fn run_project(
     through: Phase,
     hooks: &Hooks,
 ) -> Result<Report, OracleError> {
-    let project = nuni_elm_project::load(dir).map_err(|e| OracleError::Setup(e.to_string()))?;
-    let elm = std::fs::read_to_string(dir.join("elm.json"))
-        .map_err(|e| OracleError::Setup(e.to_string()))?;
-    let source_dirs = nuni_elm_project::parse_elm_json(&elm)
-        .map_err(|e| OracleError::Setup(e.to_string()))?
-        .source_dirs;
+    let (project, paths) =
+        nuni_elm_project::load_with_paths(dir).map_err(|e| OracleError::Setup(e.to_string()))?;
     let root = &project.packages[project.root];
     let names: Vec<String> = root.modules.iter().map(|m| m.name.clone()).collect();
-    let paths: Vec<String> = names
-        .iter()
-        .map(|n| {
-            let rel = format!("{}.elm", n.replace('.', "/"));
-            source_dirs
-                .iter()
-                .map(|sd| format!("{sd}/{rel}"))
-                .find(|p| dir.join(p).exists())
-                .unwrap_or(rel)
-        })
-        .collect();
     let id = project_id(dir, &root.modules);
 
     // Oracle side.

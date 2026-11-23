@@ -92,10 +92,17 @@ pub fn module_name(rel: &Path) -> Option<String> {
 
 /// Loads the project rooted at `dir` (the directory holding `elm.json`).
 pub fn load(dir: &Path) -> Result<Project, LoadError> {
+    load_with_paths(dir).map(|(project, _)| project)
+}
+
+/// Like [`load`], and also returns each root module's path relative to `dir`
+/// (`src/A/B.elm`, with `/` separators), in the order of the root package's modules.
+pub fn load_with_paths(dir: &Path) -> Result<(Project, Vec<String>), LoadError> {
     let text = std::fs::read_to_string(dir.join("elm.json"))
         .map_err(|e| LoadError(format!("{}: {e}", dir.join("elm.json").display())))?;
     let elm = parse_elm_json(&text)?;
     let mut modules = Vec::new();
+    let mut paths = Vec::new();
     for sd in &elm.source_dirs {
         let root = dir.join(sd);
         let mut files = Vec::new();
@@ -106,11 +113,16 @@ pub fn load(dir: &Path) -> Result<Project, LoadError> {
                 .ok_or_else(|| LoadError(format!("{}: non-UTF-8 path", f.display())))?;
             let bytes =
                 std::fs::read(&f).map_err(|e| LoadError(format!("{}: {e}", f.display())))?;
+            let rel_path: Vec<&str> =
+                rel.components().filter_map(|c| c.as_os_str().to_str()).collect();
+            paths.push(format!("{sd}/{}", rel_path.join("/")));
             modules.push(ModuleSource { name, bytes });
         }
     }
     let name = if elm.kind == "package" { "package".to_owned() } else { "app".to_owned() };
-    Ok(Project { packages: vec![Package { name, modules, ..Package::default() }], root: 0 })
+    let project =
+        Project { packages: vec![Package { name, modules, ..Package::default() }], root: 0 };
+    Ok((project, paths))
 }
 
 #[cfg(test)]
