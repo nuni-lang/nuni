@@ -71,3 +71,147 @@ fn interface(input: &ModuleInput<'_>, typed: &TypedIr) -> Interface {
     by_name.sort_by_key(|(s, r)| (*s, r.index()));
     Interface { module: input.module, values, by_name, types: Arc::new(typed.types.clone()) }
 }
+
+#[cfg(test)]
+mod tests {
+    //! Inference through the whole module pipeline. Expected values come from Elm 0.19.1's
+    //! `compiler/src/Type/Unify.hs` (`unifyFlexSuper`, `combineRigidSupers`,
+    //! `atomMatchesSuper`), not from this crate.
+
+    use nuni_base::{DiagKind, FileId, Interner, ModuleId, Phase, codes};
+
+    /// Every definition's displayed type, and the diagnostics.
+    fn infer(src: &str) -> (Vec<String>, Vec<nuni_base::Diagnostic>) {
+        let text = nuni_syntax::SourceText::new(src.as_bytes().to_vec()).unwrap();
+        let (mut tree, local) = nuni_syntax::parse(nuni_syntax::lex(&text, FileId(0)), FileId(0));
+        let mut interner = Interner::new();
+        let remap = interner.merge(&local);
+        for (q, n) in tree.name_syms.syms.iter_mut() {
+            if *q != nuni_syntax::NO_QUALIFIER {
+                *q = remap.get(nuni_base::LocalSym::from_u32(*q)).as_u32();
+            }
+            *n = remap.get(nuni_base::LocalSym::from_u32(*n)).as_u32();
+        }
+        let input = crate::ModuleInput {
+            module: ModuleId(0),
+            file: FileId(0),
+            tree: &tree,
+            interner: &interner,
+        };
+        let out = crate::analyze(&input);
+        let mut diags = tree.diagnostics.clone();
+        diags.extend(out.diagnostics);
+        let t = &out.typed;
+        let types = t
+            .hir
+            .defs
+            .iter_enumerated()
+            .map(|(i, d)| {
+                format!(
+                    "{} : {}",
+                    interner.resolve(d.name),
+                    nuni_ir::display_type(&t.types, t.def_scheme[i].ty, &interner)
+                )
+            })
+            .collect();
+        (types, diags)
+    }
+
+    fn type_errors(d: &[nuni_base::Diagnostic]) -> usize {
+        d.iter().filter(|d| d.phase == Phase::Types && d.kind == DiagKind::Error).count()
+    }
+
+    fn on_big_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+        std::thread::scope(|s| {
+            std::thread::Builder::new()
+                .stack_size(64 << 20)
+                .spawn_scoped(s, f)
+                .unwrap()
+                .join()
+                .unwrap()
+        })
+    }
+
+    #[test]
+    fn number_meets_comparable_as_number() {
+        let (t, d) = infer("f : comparable -> comparable\nf x =\n    x\n\ng =\n    f 1\n");
+        assert_eq!(t, ["f : comparable -> comparable", "g : number"]);
+        assert!(d.is_empty(), "{d:?}");
+    }
+
+    #[test]
+    fn appendable_admits_string() {
+        let (t, d) = infer("f : appendable -> appendable\nf x =\n    x\n\ng =\n    f \"s\"\n");
+        assert_eq!(t[1], "g : String");
+        assert!(d.is_empty(), "{d:?}");
+    }
+
+    #[test]
+    fn comparable_meets_appendable_as_compappend() {
+        let src = "f : comparable -> comparable\nf x =\n    x\n\nh : appendable -> appendable\nh x =\n    x\n\nk x =\n    f (h x)\n";
+        let (t, d) = infer(src);
+        assert_eq!(t[2], "k : compappend -> compappend");
+        assert!(d.is_empty(), "{d:?}");
+    }
+
+    #[test]
+    fn number_and_appendable_do_not_meet() {
+        let src = "f : number -> number\nf x =\n    x\n\nh : appendable -> appendable\nh x =\n    x\n\nk x =\n    f (h x)\n";
+        let (_, d) = infer(src);
+        assert_eq!(type_errors(&d), 1, "{d:?}");
+        assert!(d.iter().any(|d| d.code == codes::TYPE_MISMATCH));
+    }
+
+    #[test]
+    fn a_rigid_compappend_satisfies_comparable() {
+        let src = "g : comparable -> comparable\ng x =\n    x\n\nf : compappend -> compappend\nf x =\n    g x\n";
+        let (t, d) = infer(src);
+        assert_eq!(t[1], "f : compappend -> compappend");
+        assert!(d.is_empty(), "{d:?}");
+    }
+
+    #[test]
+    fn a_rigid_number_does_not_satisfy_appendable() {
+        let src =
+            "h : appendable -> appendable\nh x =\n    x\n\nf : number -> number\nf x =\n    h x\n";
+        assert_eq!(type_errors(&infer(src).1), 1);
+    }
+
+    #[test]
+    fn a_rigid_variable_does_not_accept_a_literal() {
+        assert_eq!(type_errors(&infer("x : a\nx =\n    1\n").1), 1);
+    }
+
+    #[test]
+    fn errors_do_not_cascade_into_types() {
+        // The unbound name is a Names error; its poison type unifies silently.
+        let (_, d) = infer("f =\n    nowhere 1\n\ng =\n    f \"s\" 2\n");
+        assert_eq!(type_errors(&d), 0, "{d:?}");
+        assert!(d.iter().any(|d| d.code == codes::UNBOUND_VARIABLE));
+    }
+
+    #[test]
+    fn an_annotation_permits_polymorphic_recursion() {
+        let (t, d) = infer("f : a -> a\nf x =\n    (\\_ -> x) (f 1)\n");
+        assert_eq!(t, ["f : a -> a"]);
+        assert!(d.is_empty(), "{d:?}");
+        // Without the annotation, the recursive use fixes the parameter's type.
+        let (t, d) = infer("g x =\n    (\\_ -> x) (g 1)\n");
+        assert_eq!(t, ["g : number -> number"]);
+        assert!(d.is_empty(), "{d:?}");
+    }
+
+    #[test]
+    fn a_very_deep_type_hits_the_depth_limit() {
+        on_big_stack(|| {
+            let params: Vec<String> = (0..20_000).map(|i| format!("a{i}")).collect();
+            let src = format!("x =\n    \\{} -> a0\n", params.join(" "));
+            let (_, d) = infer(&src);
+            assert!(
+                d.iter().any(|d| d.kind == DiagKind::Limit && d.code == codes::TYPE_DEPTH_LIMIT),
+                "{:?}",
+                d.first()
+            );
+        });
+    }
+}

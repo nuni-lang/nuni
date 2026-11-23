@@ -35,3 +35,32 @@ fn short_chains_are_accepted() {
     let result = check(&project(src), &Options::default());
     assert_eq!(result.modules[0].verdict, Verdict::Accept, "{:?}", result.modules[0].diagnostics);
 }
+
+#[test]
+fn types_shared_by_unification_are_walked_once() {
+    // Each `sel p_i (\z -> sel z p_(i+1))` unifies p_i with p_(i+1) -> p_(i+1): the type of
+    // `h` is a DAG whose tree expansion doubles per parameter. Walking it as a tree would take
+    // 2^40 steps.
+    let k = 40;
+    let params: Vec<String> = (0..=k).map(|i| format!("p{i}")).collect();
+    let args: Vec<String> =
+        (0..k).map(|i| format!("(sel p{i} (\\z -> sel z p{}))", i + 1)).collect();
+    let src = format!(
+        "module Main exposing (..)\n\n\nsel : a -> a -> a\nsel x y =\n    x\n\n\nh q {} =\n    q {}\n",
+        params.join(" "),
+        args.join(" ")
+    );
+    let start = std::time::Instant::now();
+    let result = check(
+        &project(src),
+        &nuni_driver::Options { retain: nuni_driver::Retain::TypedIr, ..Options::default() },
+    );
+    let m = &result.modules[0];
+    assert!(matches!(m.verdict, Verdict::Accept | Verdict::Limit), "{:?}", m.diagnostics);
+    // Printing the exponential tree is bounded too.
+    let t = m.typed.as_ref().unwrap();
+    let ty =
+        nuni_ir::display_type(&t.types, t.def_scheme[nuni_ir::DefIndex(1)].ty, &result.interner);
+    assert!(ty.len() < 10_000_000, "printed {} bytes", ty.len());
+    assert!(start.elapsed().as_secs() < 30, "took {:?}", start.elapsed());
+}

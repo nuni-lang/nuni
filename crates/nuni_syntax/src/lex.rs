@@ -188,8 +188,12 @@ pub struct Tokens {
     pub sig_kind: Vec<TokenKind>,
     /// Elm column of each significant token; bit 31 marks the first on its line.
     pub sig_col: Vec<u32>,
-    /// Byte ranges of comments (for [`nuni_base::LineIndex`]).
+    /// Byte ranges of comments.
     pub comments: Vec<(u32, u32)>,
+    /// Byte ranges where a `\r` advances the Elm column: comments and single-line string and
+    /// char literals (`Parse/Space.hs:170,234`, `Parse/String.hs:213`). Elsewhere (whitespace,
+    /// multi-line strings) it does not. Sorted and disjoint; feeds [`nuni_base::LineIndex`].
+    pub cr_ranges: Vec<(u32, u32)>,
 }
 
 /// Bit 31 of `sig_col`: first significant token on its line.
@@ -331,8 +335,8 @@ impl<'s> Lexer<'s> {
         }
         let mut col = self.col_val;
         let mut i = self.col_at;
-        let comments = &self.out.comments;
-        // Comments from here on, for the `\r` rule.
+        let comments = &self.out.cr_ranges;
+        // Ranges where `\r` counts, from here on.
         let mut c = comments.partition_point(|&(_, e)| (e as usize) <= i);
         while i < at {
             let b = self.src[i];
@@ -407,11 +411,13 @@ impl<'s> Lexer<'s> {
                     }
                     self.push(TokenKind::LineComment, start);
                     self.out.comments.push((start as u32, i as u32));
+                    self.out.cr_ranges.push((start as u32, i as u32));
                 }
                 b'{' if src.get(i + 1) == Some(&b'-') => {
                     let doc = src.get(i + 2) == Some(&b'|');
                     i += 2;
                     let mut depth = 1u32;
+                    let mut tabs: Option<usize> = None;
                     while i < n && depth > 0 {
                         if src[i] == b'{' && src.get(i + 1) == Some(&b'-') {
                             depth += 1;
@@ -420,14 +426,32 @@ impl<'s> Lexer<'s> {
                             depth -= 1;
                             i += 2;
                         } else {
+                            // Elm rejects tabs inside block and doc comments (`MultiTab`,
+                            // `Parse/Space.hs:221`); report each run of tabs once.
+                            if src[i] == b'\t' && tabs.is_none() {
+                                tabs = Some(i);
+                            } else if src[i] != b'\t'
+                                && let Some(t) = tabs.take()
+                            {
+                                self.diag(
+                                    codes::TAB,
+                                    t,
+                                    i,
+                                    "tab characters are not allowed; use spaces",
+                                );
+                            }
                             i += 1;
                         }
+                    }
+                    if let Some(t) = tabs {
+                        self.diag(codes::TAB, t, i, "tab characters are not allowed; use spaces");
                     }
                     self.push(
                         if doc { TokenKind::DocComment } else { TokenKind::BlockComment },
                         start,
                     );
                     self.out.comments.push((start as u32, i as u32));
+                    self.out.cr_ranges.push((start as u32, i as u32));
                     if depth > 0 {
                         self.diag(
                             codes::UNTERMINATED_COMMENT,
@@ -495,6 +519,9 @@ impl<'s> Lexer<'s> {
                         if multi { self.multi_string(&mut i) } else { self.quoted(&mut i, b'"') };
                     self.push(kind, start);
                     self.significant(kind, start);
+                    if !multi {
+                        self.out.cr_ranges.push((start as u32, i as u32));
+                    }
                     if !closed {
                         self.diag(
                             codes::UNTERMINATED_LITERAL,
@@ -512,6 +539,7 @@ impl<'s> Lexer<'s> {
                     let closed = self.quoted(&mut i, b'\'');
                     self.push(TokenKind::Char, start);
                     self.significant(TokenKind::Char, start);
+                    self.out.cr_ranges.push((start as u32, i as u32));
                     if !closed {
                         self.diag(
                             codes::UNTERMINATED_LITERAL,

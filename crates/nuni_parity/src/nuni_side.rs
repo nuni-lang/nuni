@@ -8,12 +8,29 @@ use nuni_ir::{TypeId, TypeNode, TypeTable};
 
 use crate::normtype::{RawType, normalize};
 
+/// The most nodes [`to_raw`] expands: a shared type can be exponential as a tree. A larger
+/// type becomes the marker `nuni:Internal.TooLarge`, which never matches the oracle.
+pub const RAW_NODE_LIMIT: usize = 1_000_000;
+
 /// Converts a type of nuni's table to a [`RawType`]. Variables are named by identity and
 /// class (`number<id>`, `t<id>`), so normalization renumbers them in Gate B's canonical way.
 pub fn to_raw(table: &TypeTable, ty: TypeId, interner: &Interner, depth: u32) -> RawType {
-    if depth > 10_000 {
-        return RawType::Con("nuni:Internal.TooDeep".into(), Vec::new());
+    let mut budget = RAW_NODE_LIMIT;
+    to_raw_in(table, ty, interner, depth, &mut budget)
+}
+
+fn to_raw_in(
+    table: &TypeTable,
+    ty: TypeId,
+    interner: &Interner,
+    depth: u32,
+    budget: &mut usize,
+) -> RawType {
+    if depth > 10_000 || *budget == 0 {
+        return RawType::Con("nuni:Internal.TooLarge".into(), Vec::new());
     }
+    *budget -= 1;
+    let go = |t: TypeId, budget: &mut usize| to_raw_in(table, t, interner, depth + 1, budget);
     match table.get(ty) {
         TypeNode::Var { id, class, .. } => {
             RawType::Var(format!("{}{id}", class.map_or("t", |c| c.name())))
@@ -26,15 +43,12 @@ pub fn to_raw(table: &TypeTable, ty: TypeId, interner: &Interner, depth: u32) ->
                 interner.resolve(c.module),
                 interner.resolve(c.name)
             );
-            RawType::Con(
-                name,
-                args.iter().map(|a| to_raw(table, *a, interner, depth + 1)).collect(),
-            )
+            RawType::Con(name, args.iter().map(|a| go(*a, budget)).collect())
         }
-        TypeNode::Fn(a, b) => RawType::Fn(
-            Box::new(to_raw(table, *a, interner, depth + 1)),
-            Box::new(to_raw(table, *b, interner, depth + 1)),
-        ),
+        TypeNode::Fn(a, b) => {
+            let a = go(*a, budget);
+            RawType::Fn(Box::new(a), Box::new(go(*b, budget)))
+        }
         TypeNode::Unit => RawType::Unit,
         TypeNode::Error => RawType::Con("nuni:Internal.Error".into(), Vec::new()),
     }

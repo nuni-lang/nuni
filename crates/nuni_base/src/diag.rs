@@ -120,6 +120,8 @@ pub mod codes {
     pub const TYPE_DEPTH_LIMIT: DiagCode = DiagCode(9002);
     /// Inference work beyond the budget.
     pub const WORK_LIMIT: DiagCode = DiagCode(9003);
+    /// A source file of 4 GiB or more (offsets are 32-bit).
+    pub const FILE_TOO_LARGE: DiagCode = DiagCode(9004);
     /// An internal compiler error.
     pub const INTERNAL: DiagCode = DiagCode(9900);
 }

@@ -24,7 +24,45 @@ const USAGE: &str = "usage:
   nuni dump tokens <file> [--json]
   nuni dump cst <file> [--json]
   nuni dump types <file> [--json]
-  nuni check <dir>";
+  nuni check <dir>
+  nuni --help";
+
+const HELP: &str = "nuni: an Elm-syntax compiler frontend (milestone 1).
+
+COMMANDS
+  nuni dump tokens <file> [--json]
+      Every token of the file, trivia included, in order. Concatenating their text
+      reproduces the file exactly.
+      text:  one line per token: KIND, then the byte range START..END, then the text
+             as a quoted, escaped string. Example: `LowerName      0..1 \"x\"`
+      json:  [{\"kind\": KIND, \"start\": N, \"end\": N, \"text\": STRING}, ...]
+
+  nuni dump cst <file> [--json]
+      The lossless syntax tree. Each node covers a half-open range of token indices
+      FIRST..END (see `dump tokens`) and owns the trivia before its first token.
+      text:  one line per node, indented two spaces per level: KIND FIRST..END
+      json:  {\"kind\": KIND, \"first_token\": N, \"end_token\": N, \"children\": [...]}
+
+  nuni dump types <file> [--json]
+      The inferred type of every top-level definition, in source order, written as
+      Elm writes types: variables a, b, ... in order of appearance, constrained ones
+      number, comparable, appendable, compappend (then number1, ...), annotation
+      variables under their written names. `?` stands for the type of a part that has
+      an error; a type larger than 100,000 nodes ends in `…`.
+      text:  `name : type`, one per line
+      json:  [{\"name\": STRING, \"type\": STRING}, ...]
+
+  nuni check <dir>
+      Checks the Elm application or package whose elm.json is in <dir>. Prints
+      `Module: ok` or `Module: rejected (PHASE)`, `limit`, `blocked`, ... per module,
+      and every diagnostic on stderr as `FILE:LINE:COLUMN: KIND [PHASE CODE]: MESSAGE`.
+
+`dump` treats the file as the single module of an application. Diagnostics go to stderr.
+
+EXIT CODES
+  0  success (for check: every module accepted)
+  1  check found a rejected module
+  2  usage or input errors";
 
 /// Escapes a string as a JSON string literal.
 fn json_str(s: &str) -> String {
@@ -197,6 +235,10 @@ fn diagnostics_text(m: &ModuleOutcome, path: &str) -> String {
 fn run(args: &[String]) -> Result<ExitCode, String> {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     match a.as_slice() {
+        ["--help" | "-h" | "help"] => {
+            println!("{HELP}");
+            Ok(ExitCode::SUCCESS)
+        }
         ["dump", what @ ("tokens" | "cst" | "types"), file, rest @ ..] => {
             let json = match rest {
                 [] => false,

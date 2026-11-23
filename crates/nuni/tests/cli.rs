@@ -50,6 +50,23 @@ fn dump_tokens_and_cst_of_a_small_file() {
 }
 
 #[test]
+fn help_documents_every_dump_format() {
+    let (out, _, code) = nuni(&["--help"]);
+    assert_eq!(code, 0);
+    for needle in [
+        "dump tokens",
+        "dump cst",
+        "dump types",
+        "first_token",
+        "\"name\"",
+        "check <dir>",
+        "EXIT CODES",
+    ] {
+        assert!(out.contains(needle), "--help lacks {needle:?}");
+    }
+}
+
+#[test]
 fn usage_errors_exit_2() {
     assert_eq!(nuni(&["dump"]).2, 2);
     assert_eq!(nuni(&["check", "/nonexistent/dir"]).2, 2);

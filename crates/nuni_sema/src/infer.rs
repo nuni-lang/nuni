@@ -60,6 +60,11 @@ struct Infer<'a> {
     parent: Vec<u32>,
     level: Vec<u32>,
     content: Vec<Content>,
+    /// Visit marks for type walks: a variable is visited in the current walk when its mark
+    /// equals `epoch`. Walks are linear in the distinct nodes of a shared type (a DAG), never
+    /// in its tree expansion.
+    mark: Vec<u32>,
+    epoch: u32,
     cur_level: u32,
     /// The type variable of each expression, pattern and local.
     expr_var: IndexVec<ExprId, u32>,
@@ -82,7 +87,20 @@ impl<'a> Infer<'a> {
         self.parent.push(v);
         self.level.push(self.cur_level);
         self.content.push(c);
+        self.mark.push(0);
         v
+    }
+
+    /// Starts a new walk: every variable becomes unvisited.
+    fn new_walk(&mut self) {
+        self.epoch += 1;
+    }
+
+    /// Marks `r` visited in the current walk; returns whether it already was.
+    fn visited(&mut self, r: u32) -> bool {
+        let seen = self.mark[r as usize] == self.epoch;
+        self.mark[r as usize] = self.epoch;
+        seen
     }
 
     fn find(&mut self, mut v: u32) -> u32 {
@@ -121,6 +139,9 @@ impl<'a> Infer<'a> {
         let r = self.find(t);
         if r == v {
             return Err(Fail::Infinite);
+        }
+        if self.visited(r) {
+            return Ok(());
         }
         if self.level[r as usize] != GENERIC && self.level[r as usize] > lvl {
             self.level[r as usize] = lvl;
@@ -173,6 +194,7 @@ impl<'a> Infer<'a> {
 
     fn bind(&mut self, v: u32, to: u32) -> Result<(), Fail> {
         let lvl = self.level[v as usize];
+        self.new_walk();
         self.occurs_adjust(v, to, lvl, 0)?;
         self.parent[v as usize] = to;
         Ok(())
@@ -321,6 +343,9 @@ impl<'a> Infer<'a> {
             return;
         }
         let r = self.find(v);
+        if self.visited(r) {
+            return;
+        }
         let lvl = self.level[r as usize];
         if lvl != GENERIC && lvl > outer {
             self.level[r as usize] = GENERIC;
@@ -338,9 +363,12 @@ impl<'a> Infer<'a> {
             return;
         }
         let r = self.find(v);
+        if self.visited(r) {
+            return;
+        }
         match self.content[r as usize] {
             Content::Flex(_) | Content::Rigid(..) => {
-                if self.level[r as usize] == GENERIC && !out.contains(&r) {
+                if self.level[r as usize] == GENERIC {
                     out.push(r);
                 }
             }
@@ -352,8 +380,10 @@ impl<'a> Infer<'a> {
         }
     }
 
-    /// Copies `v` with its generic variables replaced as in `map` (fresh, non-generic).
-    fn instantiate(&mut self, v: u32, map: &HashMap<u32, u32>, depth: u32) -> u32 {
+    /// Copies `v` with its generic variables replaced as in `map` (fresh, non-generic). Every
+    /// copied node is recorded in `map` too, so a shared subterm is copied once and sharing
+    /// is preserved.
+    fn instantiate(&mut self, v: u32, map: &mut HashMap<u32, u32>, depth: u32) -> u32 {
         if depth >= MAX_TYPE_DEPTH {
             return self.fresh(Content::Error);
         }
@@ -366,14 +396,16 @@ impl<'a> Infer<'a> {
             return r;
         }
         self.work += 1;
-        match self.content[r as usize] {
+        let copy = match self.content[r as usize] {
             Content::Fn(a, b) => {
                 let a = self.instantiate(a, map, depth + 1);
                 let b = self.instantiate(b, map, depth + 1);
                 self.fresh(Content::Fn(a, b))
             }
             other => self.fresh(other),
-        }
+        };
+        map.insert(r, copy);
+        copy
     }
 
     // ---- expressions ----
@@ -398,6 +430,7 @@ impl<'a> Infer<'a> {
                     self.fresh(Content::Error)
                 } else if self.def_done[def] {
                     let mut vars = Vec::new();
+                    self.new_walk();
                     self.generic_vars(dv, &mut vars, 0);
                     let fresh: Vec<u32> = vars
                         .iter()
@@ -411,10 +444,10 @@ impl<'a> Infer<'a> {
                             self.fresh(c)
                         })
                         .collect();
-                    let map: HashMap<u32, u32> =
+                    let mut map: HashMap<u32, u32> =
                         vars.iter().copied().zip(fresh.iter().copied()).collect();
                     self.inst.push((e, fresh));
-                    self.instantiate(dv, &map, 0)
+                    self.instantiate(dv, &mut map, 0)
                 } else {
                     dv
                 }
@@ -487,6 +520,7 @@ impl<'a> Infer<'a> {
         }
         // Annotated definitions are usable polymorphically while the group is checked.
         for (&d, &t) in &rigid_of {
+            self.new_walk();
             self.generalize(t, outer, 0);
             self.def_var[d] = t;
             self.def_done[d] = true;
@@ -498,11 +532,12 @@ impl<'a> Infer<'a> {
                 Some(&ann) => {
                     // Check the body against a rigid (non-generic) copy of the annotation.
                     let mut vars = Vec::new();
+                    self.new_walk();
                     self.generic_vars(ann, &mut vars, 0);
                     let skolems: Vec<u32> =
                         vars.iter().map(|&g| self.fresh(self.content[g as usize])).collect();
-                    let map: HashMap<u32, u32> = vars.iter().copied().zip(skolems).collect();
-                    let expected = self.instantiate(ann, &map, 0);
+                    let mut map: HashMap<u32, u32> = vars.iter().copied().zip(skolems).collect();
+                    let expected = self.instantiate(ann, &mut map, 0);
                     self.expect(body, expected, at);
                 }
                 None => {
@@ -515,6 +550,7 @@ impl<'a> Infer<'a> {
         for &d in group {
             if !rigid_of.contains_key(&d) {
                 let dv = self.def_var[d];
+                self.new_walk();
                 self.generalize(dv, outer, 0);
                 self.def_done[d] = true;
             }
@@ -566,6 +602,8 @@ pub fn infer(hir: Hir, file: FileId, interner: &Interner) -> (TypedIr, Vec<Diagn
         parent: Vec::new(),
         level: Vec::new(),
         content: Vec::new(),
+        mark: Vec::new(),
+        epoch: 0,
         cur_level: 0,
         expr_var: IndexVec::from_iter(std::iter::repeat_n(0, n_exprs)),
         pat_var: IndexVec::from_iter(std::iter::repeat_n(0, hir.pats.len())),
@@ -605,6 +643,7 @@ pub fn infer(hir: Hir, file: FileId, interner: &Interner) -> (TypedIr, Vec<Diagn
         .map(|i| {
             let dv = inf.def_var[DefIndex(i as u32)];
             let mut vars = Vec::new();
+            inf.new_walk();
             inf.generic_vars(dv, &mut vars, 0);
             let ty = inf.freeze(dv, &mut table, &mut memo, 0);
             let vars = vars.into_iter().map(|g| inf.freeze(g, &mut table, &mut memo, 0)).collect();

@@ -226,7 +226,7 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
                 SourceText::new(Vec::new()).expect("empty input"),
                 vec![Diagnostic::limit(
                     Phase::Syntax,
-                    codes::NESTING_LIMIT,
+                    codes::FILE_TOO_LARGE,
                     Span::new(file, 0, 0),
                     e.to_string(),
                 )],
@@ -298,7 +298,7 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
             }
         };
         diagnostics.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
-        let line_index = LineIndex::new(slot.source.bytes(), &tree.tokens.comments);
+        let line_index = LineIndex::new(slot.source.bytes(), &tree.tokens.cr_ranges);
         let keep = options.retain == Retain::TypedIr;
         modules.push(ModuleOutcome {
             package: slot.package,

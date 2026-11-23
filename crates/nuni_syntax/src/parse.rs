@@ -183,6 +183,16 @@ impl<'t> Parser<'t> {
 
     fn file(&mut self) {
         let m = Mark { nodes: 0, first: 0 };
+        // The header and every declaration start on a fresh line at column 1
+        // (`Parse/Module.hs:256`, `freshLine`); an indented first token is a syntax error.
+        if self.pos < self.n_sig() && !self.at_boundary() {
+            self.decl_errored = false;
+            self.error(
+                codes::DECLARATION_INDENTED,
+                "declarations must start at the left edge (column 1)",
+            );
+            self.skip_to_boundary();
+        }
         if self.peek() == Some(TokenKind::KwModule) {
             self.decl_errored = false;
             self.header();

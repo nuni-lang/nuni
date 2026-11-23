@@ -412,6 +412,10 @@ pub struct Interface {
     pub types: Arc<TypeTable>,
 }
 
+/// The most type nodes [`display_type`] prints; a larger expansion of a shared type ends in
+/// `…` (a type that is small as a DAG can be exponential as a tree).
+pub const DISPLAY_NODE_LIMIT: usize = 100_000;
+
 /// Prints a type in Elm's style: arrows right-associative, a function argument parenthesized,
 /// annotation variables under their written names, other variables named `a`, `b`, … in order
 /// of first appearance, and constrained ones `number`, `number1`, … (as `elm repl` does).
@@ -419,6 +423,7 @@ pub fn display_type(table: &TypeTable, ty: TypeId, interner: &nuni_base::Interne
     struct Names<'a> {
         interner: &'a nuni_base::Interner,
         given: HashMap<u32, String>,
+        nodes: usize,
         plain: usize,
         classed: HashMap<Class, usize>,
     }
@@ -448,8 +453,11 @@ pub fn display_type(table: &TypeTable, ty: TypeId, interner: &nuni_base::Interne
         }
     }
     fn go(t: &TypeTable, ty: TypeId, names: &mut Names<'_>, out: &mut String, depth: u32) {
-        if depth > 10_000 {
-            out.push('…');
+        names.nodes += 1;
+        if depth > 10_000 || names.nodes > DISPLAY_NODE_LIMIT {
+            if !out.ends_with('…') {
+                out.push('…');
+            }
             return;
         }
         match t.get(ty) {
@@ -488,7 +496,8 @@ pub fn display_type(table: &TypeTable, ty: TypeId, interner: &nuni_base::Interne
             TypeNode::Error => out.push('?'),
         }
     }
-    let mut names = Names { interner, given: HashMap::new(), plain: 0, classed: HashMap::new() };
+    let mut names =
+        Names { interner, given: HashMap::new(), nodes: 0, plain: 0, classed: HashMap::new() };
     let mut out = String::new();
     go(table, ty, &mut names, &mut out, 0);
     out

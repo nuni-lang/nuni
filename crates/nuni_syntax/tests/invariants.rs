@@ -73,7 +73,14 @@ fn seeded_inputs_round_trip() {
         let fixtures = fixture_sources();
         let alphabet: &[u8] = b" \n\r\t=:->\\(){}[],._'\"xyzABC019+-*{-|-}--\0\xff\xc3\xa9";
         let mut r = Rng(1);
+        // Uniform random bytes (every byte value, control bytes and broken UTF-8 included).
         for _ in 0..1000 {
+            let n = r.below(120);
+            let bytes: Vec<u8> = (0..n).map(|_| r.next() as u8).collect();
+            check(&bytes);
+        }
+        // Bytes from an Elm-flavoured alphabet, which reach deeper into the grammar.
+        for _ in 0..500 {
             let n = r.below(80);
             let bytes: Vec<u8> = (0..n).map(|_| alphabet[r.below(alphabet.len())]).collect();
             check(&bytes);
@@ -125,4 +132,47 @@ fn deep_nesting_hits_the_limit_without_crashing() {
         let tree = check(comments.as_bytes());
         assert!(tree.diagnostics.is_empty(), "nested comments: {:?}", tree.diagnostics);
     });
+}
+
+#[test]
+fn tabs_are_errors_in_whitespace_and_block_comments_only() {
+    use nuni_base::codes;
+    let tab_errors = |src: &str| {
+        check(src.as_bytes()).diagnostics.iter().filter(|d| d.code == codes::TAB).count()
+    };
+    assert_eq!(tab_errors("x =\n\t1\n"), 1);
+    assert_eq!(tab_errors("{- a\tb -}\nx = 1\n"), 1);
+    assert_eq!(tab_errors("{-| a\t\tb\tc -}\nx = 1\n"), 2, "each run of tabs once");
+    assert_eq!(tab_errors("-- a\tb\nx = 1\n"), 0);
+    assert_eq!(tab_errors("x = \"a\tb\"\n"), 0);
+}
+
+#[test]
+fn the_first_declaration_must_start_at_column_1() {
+    use nuni_base::codes;
+    for src in [" x = 1\n", " module Main exposing (..)\n\nx = 1\n"] {
+        let tree = check(src.as_bytes());
+        assert!(tree.diagnostics.iter().any(|d| d.code == codes::DECLARATION_INDENTED), "{src:?}");
+    }
+    assert!(check(b"x = 1\n").diagnostics.is_empty());
+}
+
+#[test]
+fn a_carriage_return_counts_inside_single_line_strings_only() {
+    // Elm: `\r` in whitespace adds no column; in a single-line string or a comment it adds one.
+    let src = SourceText::new(b"x = \"a\rb\" y\n".to_vec()).unwrap();
+    let lexed = lex(&src, FileId(0));
+    let y = lexed
+        .tokens
+        .sig
+        .iter()
+        .position(|&t| {
+            &src.bytes()[lexed.tokens.range(t).0 as usize..lexed.tokens.range(t).1 as usize] == b"y"
+        })
+        .unwrap();
+    // Columns: x=1, ' '=2, '='=3, ' '=4, '"'=5, a=6, \r=7, b=8, '"'=9, ' '=10, y=11.
+    assert_eq!(lexed.tokens.sig_col[y] & !nuni_syntax::LINE_START, 11);
+    let ws = SourceText::new(b"x =\r y\n".to_vec()).unwrap();
+    let lexed = lex(&ws, FileId(0));
+    assert_eq!(*lexed.tokens.sig_col.last().unwrap() & !nuni_syntax::LINE_START, 5);
 }

@@ -17,7 +17,7 @@
 //! component is split again using only *direct* references, those not under a lambda, and
 //! only from zero-parameter definitions; a cycle there would never terminate (CYCLIC VALUE).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use nuni_base::{
     Diagnostic, FileId, Idx, IndexVec, Interner, ModuleId, Phase, Span, Symbol, codes,
@@ -45,7 +45,10 @@ struct Lower<'a> {
     hir: Hir,
     diags: Vec<Diagnostic>,
     top: HashMap<Symbol, DefIndex>,
-    scope: Vec<(Symbol, LocalId)>,
+    /// Binders in scope, innermost last, for truncation at scope exit.
+    scope: Vec<Symbol>,
+    /// The bindings of each name in scope, innermost last: O(1) lookup and shadowing checks.
+    in_scope: HashMap<Symbol, Vec<LocalId>>,
     /// Per definition: every top-level it references, and those referenced directly.
     deps: IndexVec<DefIndex, (Vec<DefIndex>, Vec<DefIndex>)>,
     current: Option<DefIndex>,
@@ -213,7 +216,7 @@ impl<'a> Lower<'a> {
             }
             return;
         }
-        let mut seen: Vec<Symbol> = Vec::new();
+        let mut seen: HashSet<Symbol> = HashSet::new();
         for item in items.into_iter().filter(|&c| t.node(c).kind == SyntaxKind::ExposedName) {
             let Some(tok) = self.first_sig(item) else { continue };
             let Some((_, name)) = self.sym_of(tok) else { continue };
@@ -223,7 +226,7 @@ impl<'a> Lower<'a> {
                 self.names(codes::EXPORT_DUPLICATE, at, msg);
                 continue;
             }
-            seen.push(name);
+            seen.insert(name);
             match self.top.get(&name) {
                 Some(&idx) if t.tokens.kind[tok as usize] == TokenKind::LowerName => {
                     self.hir.defs[idx].exposed = true
@@ -256,7 +259,7 @@ impl<'a> Lower<'a> {
                 body = Some(self.expr(c));
             }
         }
-        self.scope.truncate(mark);
+        self.exit_scope(mark);
         let body = body.unwrap_or_else(|| self.error_expr((0, 0)));
         (self.hir.push_extra(params.into_iter().map(|p| p.0)), body)
     }
@@ -265,7 +268,7 @@ impl<'a> Lower<'a> {
     /// within the list and shadowing of anything in scope.
     fn binders(&mut self, pats: &[NodeId]) -> Vec<PatId> {
         let t = self.c.tree;
-        let mut bound_here: Vec<Symbol> = Vec::new();
+        let mut bound_here: HashSet<Symbol> = HashSet::new();
         let mut out = Vec::new();
         for &p in pats {
             let at = self.node_bytes(p);
@@ -279,7 +282,7 @@ impl<'a> Lower<'a> {
                             self.text(name)
                         );
                         self.names(codes::DUPLICATE_PARAMETER, at, msg);
-                    } else if self.scope.iter().any(|(s, _)| *s == name)
+                    } else if self.in_scope.get(&name).is_some_and(|b| !b.is_empty())
                         || self.top.contains_key(&name)
                     {
                         let msg = format!(
@@ -288,9 +291,10 @@ impl<'a> Lower<'a> {
                         );
                         self.names(codes::SHADOWING, at, msg);
                     }
-                    bound_here.push(name);
+                    bound_here.insert(name);
                     let local = self.hir.locals.push((name, at));
-                    self.scope.push((name, local));
+                    self.scope.push(name);
+                    self.in_scope.entry(name).or_default().push(local);
                     PatKind::Var(local)
                 }
                 SyntaxKind::PAnything => PatKind::Anything,
@@ -301,6 +305,15 @@ impl<'a> Lower<'a> {
             out.push(id);
         }
         out
+    }
+
+    /// Leaves every scope entered since `mark`.
+    fn exit_scope(&mut self, mark: usize) {
+        for name in self.scope.drain(mark..) {
+            if let Some(b) = self.in_scope.get_mut(&name) {
+                b.pop();
+            }
+        }
     }
 
     fn push_expr(&mut self, kind: ExprKind, at: (u32, u32)) -> ExprId {
@@ -332,7 +345,7 @@ impl<'a> Lower<'a> {
                 let kind = t.tokens.kind[tok as usize];
                 let (qual, name) = self.sym_of(tok).expect("variable is a name");
                 if kind == TokenKind::LowerName && qual.is_none() {
-                    if let Some(&(_, local)) = self.scope.iter().rev().find(|(s, _)| *s == name) {
+                    if let Some(&local) = self.in_scope.get(&name).and_then(|b| b.last()) {
                         return self.push_expr(ExprKind::Local(local), at);
                     }
                     if let Some(&def) = self.top.get(&name) {
@@ -378,7 +391,7 @@ impl<'a> Lower<'a> {
                         None => self.error_expr(at),
                     };
                 self.lambda_depth -= 1;
-                self.scope.truncate(mark);
+                self.exit_scope(mark);
                 let params = self.hir.push_extra(params.into_iter().map(|p| p.0));
                 self.push_expr(ExprKind::Lambda { params, body }, at)
             }
@@ -564,6 +577,7 @@ pub fn canonicalize(c: &Canon<'_>) -> (Hir, Vec<Diagnostic>) {
         diags: Vec::new(),
         top: HashMap::new(),
         scope: Vec::new(),
+        in_scope: HashMap::new(),
         deps: IndexVec::new(),
         current: None,
         lambda_depth: 0,

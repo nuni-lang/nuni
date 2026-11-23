@@ -34,7 +34,9 @@ pub struct ElmPosition {
 }
 
 impl LineIndex {
-    /// Builds the index for `text`. `comment_ranges` must be sorted and disjoint.
+    /// Builds the index for `text`. `comment_ranges` are the ranges where a `\r` advances the
+    /// column (comments and single-line string and char literals; see the lexer's
+    /// `cr_ranges`). They must be sorted and disjoint.
     pub fn new(text: &[u8], comment_ranges: &[(u32, u32)]) -> Self {
         debug_assert!(comment_ranges.windows(2).all(|w| w[0].1 <= w[1].0));
         let mut line_starts = vec![0u32];
