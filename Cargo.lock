@@ -291,6 +291,7 @@ version = "0.1.0"
 dependencies = [
  "nuni_base",
  "nuni_driver",
+ "nuni_syntax",
 ]
 
 [[package]]

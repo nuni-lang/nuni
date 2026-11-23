@@ -29,7 +29,7 @@ mod types;
 use nuni_base::{DiagCode, Diagnostic, FileId, LocalInterner, LocalSym, Phase, Span, codes};
 
 use crate::cst::{Node, SyntaxKind, SyntaxTree};
-use crate::lex::{COL_MASK, LINE_START, Lexed, NO_QUALIFIER, TokenKind, Tokens};
+use crate::lex::{COL_MASK, Lexed, NO_QUALIFIER, POS_ADJACENT, TokenKind, Tokens};
 
 /// The deepest syntactic nesting the parser accepts (architecture I5).
 pub const MAX_DEPTH: u32 = 512;
@@ -91,6 +91,14 @@ struct Parser<'t> {
     /// The local symbols of [`CTX_WORDS`].
     ctx_syms: [u32; 8],
     effects: Effects,
+    /// The layout indent: a token continues a construct when its column is greater
+    /// (`Parse/Primitives.hs` state `_indent`); 0 at the top level.
+    indent: u16,
+    /// The local symbol of the operator `-`, or [`NO_SYM`].
+    minus_sym: u32,
+    /// The significant index of the first token of a `case` branch or `let` definition: it
+    /// sits at the indent (its alignment was checked), so it is exempt from the indent check.
+    first_ok: Option<usize>,
     /// The span of the last port declaration's name, if any.
     last_port: Option<Span>,
 }
@@ -129,25 +137,38 @@ impl<'t> Parser<'t> {
         self.toks.sig_kind.get(self.pos + k).copied()
     }
 
-    /// Whether the current token starts a new top-level declaration.
+    /// The Elm column of the significant token at `self.pos + k` (Elm's `Word16`, wrapping).
+    fn col_at(&self, k: usize) -> Option<u16> {
+        self.toks.sig_col.get(self.pos + k).map(|&c| (c & COL_MASK) as u16)
+    }
+
+    /// Whether the current token starts a new top-level item: it is at column 1 (Elm's
+    /// `checkFreshLine`, on its `Word16` column) or the file ended.
     fn at_boundary(&self) -> bool {
-        match self.toks.sig_col.get(self.pos) {
-            None => true,
-            Some(&c) => c & LINE_START != 0 && c & COL_MASK == 1,
-        }
+        self.col_at(0).is_none_or(|c| c == 1)
     }
 
-    /// Whether the current declaration continues at the current token.
+    /// Whether the current token continues the current construct: Elm's `checkIndent`, a
+    /// column past the indent and past 1.
     fn continues(&self) -> bool {
-        !self.at_boundary()
+        self.continues_at(0)
     }
 
-    /// Whether the token at `self.pos + k` continues the current declaration.
+    /// Whether the token at `self.pos + k` continues the current construct.
     fn continues_at(&self, k: usize) -> bool {
-        match self.toks.sig_col.get(self.pos + k) {
-            None => false,
-            Some(&c) => !(c & LINE_START != 0 && c & COL_MASK == 1),
-        }
+        let first = self.first_ok == Some(self.pos + k);
+        self.col_at(k).is_some_and(|c| (first || c > self.indent) && c > 1)
+    }
+
+    /// Whether the current token is aligned with the block (Elm's `checkAligned`).
+    fn aligned(&self) -> bool {
+        self.col_at(0) == Some(self.indent)
+    }
+
+    /// Whether the token at `self.pos + k` starts at Elm's end position of the token before
+    /// it (only `\r`s between): the lexer's position bit.
+    fn pos_adjacent(&self, k: usize) -> bool {
+        self.toks.sig_col.get(self.pos + k).is_some_and(|&c| c & POS_ADJACENT != 0)
     }
 
     /// Whether the token at `self.pos + k` directly follows the one before it (no trivia).
@@ -477,6 +498,7 @@ pub fn parse(
         }
     }
     let ctx_syms = CTX_WORDS.map(|w| LocalSym::as_u32(names.intern(w)));
+    let minus_sym = LocalSym::as_u32(names.intern("-"));
     let mut p = Parser {
         toks: &tokens,
         file,
@@ -490,6 +512,9 @@ pub fn parse(
         sig_sym,
         ctx_syms,
         effects: Effects::Headerless,
+        indent: 0,
+        minus_sym,
+        first_ok: None,
         last_port: None,
     };
     p.file();

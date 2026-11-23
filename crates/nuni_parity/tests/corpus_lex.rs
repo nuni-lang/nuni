@@ -27,10 +27,33 @@ fn the_corpus_lexes_and_tiles() {
     };
     let (mut files, mut clean, mut problems) = (0usize, 0usize, Vec::new());
     let mut core_checked = 0usize;
+    let (mut rejected, mut caught, mut uncaught) = (0usize, 0usize, Vec::new());
     let (mut simd_time, mut scalar_time, mut bytes_total) =
         (std::time::Duration::ZERO, std::time::Duration::ZERO, 0usize);
     for m in &members {
         let clean_set: std::collections::HashSet<&String> = m.syntax_clean().into_iter().collect();
+        // The modules the oracle rejects in the Syntax phase (its per-module verdicts).
+        let syntax_rejected: std::collections::HashSet<&String> = match &m.outcome {
+            Some(o) => {
+                let names: Vec<String> = m
+                    .modules
+                    .iter()
+                    .map(|p| {
+                        let rel = p.split_once('/').map_or(p.as_str(), |(_, r)| r);
+                        nuni_elm_project::module_name(std::path::Path::new(rel)).unwrap_or_default()
+                    })
+                    .collect();
+                nuni_parity::oracle::module_verdicts(o, &names)
+                    .iter()
+                    .zip(&m.modules)
+                    .filter(|((_, v), _)| {
+                        matches!(v, nuni_parity::oracle::OracleVerdict::Reject(Phase::Syntax, _))
+                    })
+                    .map(|(_, p)| p)
+                    .collect()
+            }
+            None => Default::default(),
+        };
         for path in &m.modules {
             let bytes = std::fs::read(m.dir.join(path)).expect("a corpus file");
             let text = nuni_syntax::SourceText::new(bytes).expect("under 4 GiB");
@@ -48,15 +71,58 @@ fn the_corpus_lexes_and_tiles() {
             if let Err(e) = lexed.same_as(&scalar) {
                 problems.push(format!("{} {path}: I4: {e}", m.key));
             }
-            // The parser on every corpus module: I2 (exact reprint) and I3 (a well-formed tree).
-            // Expressions beyond milestone 1 are not parsed yet, so diagnostics are not checked.
-            let opts = nuni_driver::parse_options(m.key.split('@').next().unwrap_or(""));
+            // The parser on every corpus module: I2 (exact reprint), I3 (a well-formed tree), and
+            // no Syntax diagnostic in a module whose syntax the oracle accepted.
+            // The options the loader would give: from the member's own `elm.json`.
+            let name = std::fs::read_to_string(m.dir.join("elm.json"))
+                .ok()
+                .and_then(|t| nuni_elm_project::parse_elm_json(&t).ok())
+                .and_then(|e| e.name)
+                .unwrap_or_else(|| "app".to_owned());
+            let opts = nuni_driver::parse_options(&name);
             let (tree, _) = nuni_syntax::parse(scalar, FileId(0), opts);
             if tree.print(text.bytes()) != text.bytes() {
                 problems.push(format!("{} {path}: I2: the tree does not reprint the file", m.key));
             }
             if let Err(e) = tree.verify() {
                 problems.push(format!("{} {path}: I3: {e}", m.key));
+            }
+            // The driver adds the header checks (a header, naming the file's path).
+            let header_ok = {
+                let rel = path.split_once('/').map_or(path.as_str(), |(_, r)| r);
+                let want =
+                    nuni_elm_project::module_name(std::path::Path::new(rel)).unwrap_or_default();
+                tree.children(tree.root())
+                    .into_iter()
+                    .find(|&c| tree.node(c).kind == nuni_syntax::SyntaxKind::ModuleHeader)
+                    .is_some_and(|h| {
+                        tree.children(h)
+                            .into_iter()
+                            .find(|&c| tree.node(c).kind == nuni_syntax::SyntaxKind::ModuleName)
+                            .is_some_and(|n| {
+                                let (s, e) = (
+                                    tree.tokens.start[tree.node(n).first_token as usize],
+                                    tree.tokens.start[tree.node(n).end_token as usize],
+                                );
+                                text.bytes()[s as usize..e as usize].trim_ascii() == want.as_bytes()
+                            })
+                    })
+            };
+            let nuni_syntax_error =
+                tree.diagnostics.iter().any(|d| d.phase == Phase::Syntax) || !header_ok;
+            if syntax_rejected.contains(path) {
+                rejected += 1;
+                caught += usize::from(nuni_syntax_error);
+                if !nuni_syntax_error {
+                    uncaught.push(format!("{} {path}", m.key));
+                }
+            }
+            if clean_set.contains(path)
+                && let Some(d) = tree.diagnostics.iter().find(|d| d.phase == Phase::Syntax)
+            {
+                let at = d.primary.start as usize;
+                let line = text.bytes()[..at].iter().filter(|&&b| b == b'\n').count() + 1;
+                problems.push(format!("{} {path}:{line}: parse: {}", m.key, d.message));
             }
             // elm/core's headers (effect modules among them) and infix declarations parse
             // cleanly as a kernel package. (Its effects are checked once expressions parse.)
@@ -97,6 +163,14 @@ fn the_corpus_lexes_and_tiles() {
     }
     assert!(core_checked > 10, "elm/core was not checked ({core_checked} modules)");
     eprintln!("lexed {files} corpus modules, {clean} syntax-clean per the oracle");
+    eprintln!("oracle syntax rejections: {rejected}, nuni also rejects at Syntax: {caught}");
+    assert!(rejected > 0, "no oracle syntax rejection was checked");
+    assert!(
+        uncaught.is_empty(),
+        "nuni accepts {} modules the oracle rejects at Syntax: {:?}",
+        uncaught.len(),
+        &uncaught[..uncaught.len().min(8)]
+    );
     eprintln!(
         "{bytes_total} bytes: lex (SIMD scans) {simd_time:?}, lex_scalar {scalar_time:?} (time only meaningful in --release)"
     );

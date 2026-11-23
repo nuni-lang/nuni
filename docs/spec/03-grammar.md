@@ -110,3 +110,43 @@ PatternTerm ::= "_" | lower | Upper | Int | String | Char
 <a id="grammar.pattern.literal"></a>
 **[grammar.pattern.literal]** Integer, string and character literals are patterns; a float
 literal is a syntax error in a pattern. Unit may be written `()` or `( )` in a pattern.
+
+## 3.5 Expressions
+
+```ebnf
+Expr     ::= Let | If | Case | Lambda
+           | Operand ( Operator ( Operand | Let | If | Case | Lambda ) )*
+Operand  ::= NegTerm ( Term | NegArg )*
+NegTerm  ::= "-" Term | Term                 /* the "-" touching the term */
+Term     ::= ( Var | Record | Paren ) ( "." lower )* | String | Number | Char | List | "." lower
+Paren    ::= "()" | "(" Operator ")" | "(" Expr ( "," Expr )* ")"
+Record   ::= "{" "}" | "{" ( lower "|" )? lower "=" Expr ( "," lower "=" Expr )* "}"
+Let      ::= "let" ( Def | Pattern "=" Expr )+ "in" Expr
+If       ::= "if" Expr "then" Expr "else" Expr
+Case     ::= "case" Expr "of" ( Pattern "->" Expr )+
+Lambda   ::= "\" PatternTerm+ "->" Expr
+```
+
+<a id="grammar.expr.operator"></a>
+**[grammar.expr.operator]** After an operand, an operator is the longest run of touching
+operator characters, so `a =- b` uses the operator `=-` and `1 ::-- c` the operator `::--`.
+After the punctuation of a definition, a lambda or a `case` (`=`, `->`), the next character may
+start an expression: `x=-1`, `\y->-y` and `g=.name` are definitions. A run that is only
+punctuation (`=`, `|`, `->`, `:`, `.`, `..`) is never an operator.
+
+<a id="grammar.expr.negation"></a>
+**[grammar.expr.negation]** A `-` touching the term after it negates that term where an
+expression starts, after an operator, and right after `(`. In an application, `a -b` (a space
+before the `-` and none after it) passes `-b` as an argument, while `a - b` and `a-b` subtract.
+
+<a id="grammar.expr.access"></a>
+**[grammar.expr.access]** `r.field` accesses a field of a variable, record or parenthesized
+expression: the `.` touches the expression and the field name touches the `.` (`r. f` is a
+syntax error). With a space before it, `.field` is an accessor function (`f .x` applies `f` to
+the accessor).
+
+<a id="grammar.expr.paren"></a>
+**[grammar.expr.paren]** Right after `(`, with nothing in between: `()` is unit and `(+)` is an
+operator as a function, its characters and `)` touching. With anything in between, the
+parentheses hold an expression or a tuple, so `( )` and `( + )` are syntax errors. A carriage
+return counts as nothing in between.

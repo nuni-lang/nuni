@@ -767,14 +767,19 @@ impl Corpus {
         let m = self.load()?;
         let mut by_reason: BTreeMap<String, usize> = BTreeMap::new();
         let (mut included, mut modules, mut lines) = (0usize, 0usize, 0usize);
+        let (mut defs, mut unannotated) = (0usize, 0usize);
         for (k, e) in m.packages.iter().chain(m.projects.iter()) {
             if e.included() {
                 included += 1;
                 let dir = self.member_dir(k, e);
+                let opts = nuni_driver::parse_options(&member_name(&dir));
                 for path in module_paths(&dir).unwrap_or_default() {
                     modules += 1;
-                    lines += std::fs::read(dir.join(&path))
-                        .map_or(0, |b| b.iter().filter(|&&c| c == b'\n').count());
+                    let Ok(bytes) = std::fs::read(dir.join(&path)) else { continue };
+                    lines += bytes.iter().filter(|&&c| c == b'\n').count();
+                    let (d, u) = top_level_definitions(bytes, opts);
+                    defs += d;
+                    unannotated += u;
                 }
             } else {
                 let r = e.reason.clone().unwrap_or_default();
@@ -790,8 +795,42 @@ impl Corpus {
         for (r, n) in by_reason {
             out.push_str(&format!("  excluded {r}: {n}\n"));
         }
+        out.push_str(&format!(
+            "  top-level definitions: {defs}, unannotated: {unannotated} ({:.1}%)\n",
+            100.0 * unannotated as f64 / defs.max(1) as f64
+        ));
         Ok(out)
     }
+}
+
+/// The package name a member's own `elm.json` declares, or `app` (the loader's rule).
+fn member_name(dir: &Path) -> String {
+    std::fs::read_to_string(dir.join("elm.json"))
+        .ok()
+        .and_then(|t| nuni_elm_project::parse_elm_json(&t).ok())
+        .and_then(|e| e.name)
+        .unwrap_or_else(|| "app".to_owned())
+}
+
+/// The top-level value definitions of a module, and how many have no type annotation.
+fn top_level_definitions(bytes: Vec<u8>, opts: nuni_syntax::ParseOptions) -> (usize, usize) {
+    use nuni_syntax::SyntaxKind;
+    let Ok(text) = nuni_syntax::SourceText::new(bytes) else { return (0, 0) };
+    let file = nuni_base::FileId(0);
+    let (tree, _) = nuni_syntax::parse(nuni_syntax::lex(&text, file), file, opts);
+    let root = tree.root();
+    let decls: Vec<_> = tree
+        .children(root)
+        .into_iter()
+        .filter(|&c| tree.node(c).kind == SyntaxKind::ValueDecl)
+        .collect();
+    let bare = decls
+        .iter()
+        .filter(|&&d| {
+            !tree.children(d).into_iter().any(|c| tree.node(c).kind == SyntaxKind::Annotation)
+        })
+        .count();
+    (decls.len(), bare)
 }
 
 /// Whether any module under `src` contains a GLSL block: `[glsl|` outside comments and string

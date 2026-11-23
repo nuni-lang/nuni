@@ -92,3 +92,35 @@ fn infix_declarations_in_kernel_packages() {
         "ModuleHeader\n  ModuleName\n  Exposing\n    ExposedOperator\nInfixDecl\nValueDecl\n  PVar\n  PVar\n  EVar\nEof\n"
     );
 }
+
+#[test]
+fn operator_chains_are_flat_and_applications_take_negated_arguments() {
+    let src = "x =\n    f a -b + g (-c) .d * r.e.f\n";
+    assert_eq!(
+        app(src),
+        "ValueDecl\n  EBinOps\n    ECall\n      EVar\n      EVar\n      ENegate\n        EVar\n    Operator\n    ECall\n      EVar\n      EParen\n        ENegate\n          EVar\n      EAccessor\n    Operator\n    EAccess\n      EAccess\n        EVar\n\
+         Eof\n"
+    );
+}
+
+#[test]
+fn records_tuples_lists_and_operator_references() {
+    let src = "x =\n    ( { a = 1 }, { r | b = [ 1, 2 ] }, (+), () )\n";
+    assert_eq!(
+        app(src),
+        "ValueDecl\n  ETuple\n    ERecord\n      EField\n        ELiteral\n    ERecordUpdate\n      EField\n        EList\n          ELiteral\n          ELiteral\n    EOperatorRef\n    EUnit\n\
+         Eof\n"
+    );
+}
+
+#[test]
+fn if_case_and_let_blocks() {
+    let src = "x =\n    let\n        a = 1\n        ( b, c ) = t\n    in\n    case a of\n        0 -> if b then 1 else if c then 2 else 3\n        _ -> \\y -> y\n";
+    assert_eq!(
+        app(src),
+        "ValueDecl\n  ELet\n    ValueDecl\n      ELiteral\n    LetDestructure\n      PTuple\n        PVar\n        PVar\n      EVar\n\
+         \x20   ECase\n      EVar\n      CaseBranch\n        PLiteral\n        EIf\n          EVar\n          ELiteral\n          EVar\n          ELiteral\n          ELiteral\n\
+         \x20     CaseBranch\n        PAnything\n        ELambda\n          PVar\n          EVar\n\
+         Eof\n"
+    );
+}

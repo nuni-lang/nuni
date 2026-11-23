@@ -106,3 +106,11 @@ the SIMD scans save 3%. Each scan loads a fresh unaligned 64-byte block for runs
 usually 1–8 bytes, so little is gained; lexing alone runs at about 171 MB/s (5.1M lines/s).
 Input for D4 at M2 close (keep SIMD for comments and strings only if lexing is under 15% of
 lex+parse) and for CP8.
+
+### M2 checkpoint 5: W2 re-recorded under the `u16` layout (2026-11-23, load 0.7–0.8)
+Columns now wrap at 65,536 as in Elm (`layout.column.wrap`): W2's one line reaches column 1
+again every 65,536 columns, so the application ends there and each wrapped piece fails as a
+declaration (Syntax 1001), as Elm's would. W2 is now a Syntax-phase adversarial input.
+Medians (ms, 15 runs, under the memory cap and `nice`): W2 100k 10.56, 200k 14.53, 400k 24.68,
+800k 45.29 (linear; the new gate for W2). W1 8x 79.02 and W3 16k 247.74, against the M1 close
+gate 79.49 and 253.52: unchanged.

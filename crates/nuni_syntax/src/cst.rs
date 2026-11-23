@@ -94,14 +94,52 @@ pub enum SyntaxKind {
 
     /// A literal expression.
     ELiteral,
-    /// A variable reference.
+    /// A variable or constructor reference, qualified or not.
     EVar,
     /// `\p … -> e`.
     ELambda,
-    /// `f a b`.
+    /// `f a b`: the function, then the arguments.
     ECall,
     /// `(e)`.
     EParen,
+    /// `-e`: negation of a term.
+    ENegate,
+    /// `a + b * c`, flat: operands with `Operator` nodes between them; precedence is
+    /// resolved by canonicalization.
+    EBinOps,
+    /// `(+)`: an operator as a function.
+    EOperatorRef,
+    /// `e.field`: the record, then the field name (its own token).
+    EAccess,
+    /// `.field`: an accessor function.
+    EAccessor,
+    /// `[e, …]`.
+    EList,
+    /// `(e, f, …)`.
+    ETuple,
+    /// `()`.
+    EUnit,
+    /// `{ f = e, … }`.
+    ERecord,
+    /// `{ r | f = e, … }`: the record name is the node's own token.
+    ERecordUpdate,
+    /// `if c then e else …`, flat: conditions and branches alternating, then the final else.
+    EIf,
+    /// `case e of p -> e …`: the scrutinee, then `CaseBranch` nodes.
+    ECase,
+    /// `let defs in e`: `ValueDecl` and `LetDestructure` nodes, then the body.
+    ELet,
+    /// `[glsl| … |]` (rejected: GLSL is not supported).
+    EGlsl,
+
+    /// An operator in a chain: one or more touching operator-character tokens.
+    Operator,
+    /// `field = e` in a record or an update.
+    EField,
+    /// `p -> e` in a `case`.
+    CaseBranch,
+    /// `pattern = e` in a `let`.
+    LetDestructure,
 
     /// A type variable.
     TVar,
@@ -136,7 +174,7 @@ impl SyntaxKind {
 
     /// Whether this is an expression node.
     pub fn is_expr(self) -> bool {
-        (SyntaxKind::ELiteral..=SyntaxKind::EParen).contains(&self)
+        (SyntaxKind::ELiteral..=SyntaxKind::EGlsl).contains(&self)
     }
 }
 

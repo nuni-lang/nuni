@@ -258,6 +258,10 @@ in bytes (2x to 8x scaling); lex+CST ≥ 1M lines/s. Gate: W1–W3 against their
 - CP4 (review): canon reads the CST's new shapes (an annotation nested in its `ValueDecl`, every pattern kind as a parameter, a flat `TArrow`, `TUnit`); its pairing check is gone, since the parser owns `chompMatchingName`.
 - CP4 (review): elm/core's effect modules are checked against the oracle once expressions parse (CP5/CP6): Elm runs `checkEffects` only on a module that parsed, and every elm/core module still has expressions beyond the M1 subset. CP4 checks that every elm/core header and infix declaration parses cleanly as a kernel package (`corpus_lex`), and tests the kernel `checkEffects` branches with `elm/…`-named directory tests.
 - CP4 (review): the loader (and the corpus) decide module paths with `nuni_syntax::unicode::is_upper_name` (elm 0.19.1's Unicode 7 tables), so `nuni_elm_project` now depends on `nuni_syntax` (crate graph widened).
+- CP5: the layout is Elm's indent model on the `u16` column (`continues` = column past the indent and past 1; a boundary is column 1). The first token of a `case` branch or `let` definition is exempt from the indent check, since its alignment was checked (Elm's `withIndent` then `checkAligned`). A `case` or `let` block ends at an aligned token that starts no pattern (`chompCaseEnd`), found by graphicsvg's `)` aligned with its branches.
+- CP5: under the column wrap, W2's single line reaches column 1 every 65,536 columns, so W2 now fails in Syntax (as in Elm) and is re-recorded as a Syntax workload (perf log).
+- CP5: `corpus_lex` also asserts the converse: every module the oracle rejects in Syntax (32) is rejected by nuni's parser or its header checks. elm/core's effect modules now parse, so `checkEffects` on them is covered by the no-Syntax-diagnostic check.
+- CP5: fuzzing is unchanged (the lexer did not change); the parser fuzz target is CP7's.
 
 ## Review history
 - Round 1 (4 lenses): 17 blockers, 11 distinct, all fixed; 2 cuts. Doc comments significant; 14

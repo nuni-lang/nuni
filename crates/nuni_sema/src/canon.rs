@@ -363,7 +363,12 @@ impl<'a> Lower<'a> {
                 Some(&inner) => self.expr(inner),
                 None => self.error_expr(at),
             },
-            _ => self.error_expr(at),
+            SyntaxKind::EUnit => self.push_expr(ExprKind::Literal(Literal::Unit), at),
+            SyntaxKind::Missing | SyntaxKind::Error => self.error_expr(at),
+            kind => {
+                self.unsupported(id, kind);
+                self.error_expr(at)
+            }
         }
     }
 
