@@ -209,12 +209,7 @@ fn corpus(step: &str, rest: &[&str]) -> Result<u8, String> {
         }
     }
     existing("parity")?;
-    let oracle = Oracle::from_env().map_err(|e| e.to_string())?;
-    let c = nuni_parity::corpus::Corpus {
-        repo: std::path::PathBuf::from("."),
-        cache: oracle.root.join("corpus"),
-        oracle,
-    };
+    let c = corpus_here()?;
     let out = match step {
         "snapshot" => c.snapshot()?,
         "solve" => c.solve(jobs.unwrap_or(8))?,
@@ -222,10 +217,7 @@ fn corpus(step: &str, rest: &[&str]) -> Result<u8, String> {
         "build" => c.build(jobs.unwrap_or(2), retry)?,
         "report" => c.report()?,
         "check" => {
-            let hooks = nuni_parity::run::Hooks {
-                inject_internal: std::env::var("NUNI_PARITY_INJECT_INTERNAL").ok(),
-                ..Default::default()
-            };
+            let hooks = env_hooks();
             let (out, code) = c.check(through, &hooks)?;
             print!("{out}");
             return Ok(code);
@@ -247,16 +239,8 @@ fn negative_check(rest: &[&str]) -> Result<u8, String> {
     let text = std::fs::read_to_string("parity/negative.toml")
         .map_err(|e| format!("parity/negative.toml: {e} (run from the repository root)"))?;
     let spec = nuni_parity::corpus::negative::parse_spec(&text)?;
-    let oracle = Oracle::from_env().map_err(|e| e.to_string())?;
-    let c = nuni_parity::corpus::Corpus {
-        repo: std::path::PathBuf::from("."),
-        cache: oracle.root.join("corpus"),
-        oracle,
-    };
-    let hooks = nuni_parity::run::Hooks {
-        inject_internal: std::env::var("NUNI_PARITY_INJECT_INTERNAL").ok(),
-        ..Default::default()
-    };
+    let c = corpus_here()?;
+    let hooks = env_hooks();
     let (out, code) = c.negative_check(&spec, jobs, &hooks)?;
     print!("{out}");
     Ok(code)
@@ -264,27 +248,32 @@ fn negative_check(rest: &[&str]) -> Result<u8, String> {
 
 /// `bench parse`: lex and parse every corpus module in memory on one thread.
 fn bench_parse() -> Result<u8, String> {
-    let oracle = Oracle::from_env().map_err(|e| e.to_string())?;
-    let c = nuni_parity::corpus::Corpus {
-        repo: std::path::PathBuf::from("."),
-        cache: oracle.root.join("corpus"),
-        oracle,
-    };
+    let c = corpus_here()?;
     print!("{}", c.bench_parse(5)?);
     Ok(0)
 }
 
 /// `bench oracle-phases <member>…`: the oracle phase profile of corpus members.
 fn oracle_phases(keys: &[&str]) -> Result<u8, String> {
-    let oracle = Oracle::from_env().map_err(|e| e.to_string())?;
-    let c = nuni_parity::corpus::Corpus {
-        repo: std::path::PathBuf::from("."),
-        cache: oracle.root.join("corpus"),
-        oracle,
-    };
+    let c = corpus_here()?;
     let keys: Vec<String> = keys.iter().map(|k| (*k).to_owned()).collect();
     print!("{}", c.phase_profile(&keys)?);
     Ok(0)
+}
+
+/// The corpus of the repository in the current directory, with the oracle from the environment.
+fn corpus_here() -> Result<nuni_parity::corpus::Corpus, String> {
+    let oracle = Oracle::from_env().map_err(|e| e.to_string())?;
+    let cache = oracle.root.join("corpus");
+    Ok(nuni_parity::corpus::Corpus { repo: std::path::PathBuf::from("."), cache, oracle })
+}
+
+/// The test hooks the environment asks for: `NUNI_PARITY_INJECT_INTERNAL=<module>`.
+fn env_hooks() -> nuni_parity::run::Hooks {
+    nuni_parity::run::Hooks {
+        inject_internal: std::env::var("NUNI_PARITY_INJECT_INTERNAL").ok(),
+        ..Default::default()
+    }
 }
 
 /// `unicode-oracle`: the oracle's identifier classes for every non-ASCII code point.
