@@ -1,0 +1,18 @@
+-- nuni-test: lex.name.reserved
+-- expect: accept
+-- expect-type: alias : number0
+-- expect-type: infix : number0
+-- expect-type: effect : number0
+module Main exposing (..)
+
+
+alias =
+    1
+
+
+infix =
+    2
+
+
+effect =
+    3

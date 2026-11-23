@@ -6,25 +6,30 @@
 //! equal to the input length.
 //!
 //! The parser does not walk trivia. It reads the *significant-token view*: the index of each
-//! non-trivia token (`sig`), its kind (`sig_kind`), and its Elm column with bit 31 set when it
-//! is the first significant token on its line (`sig_col`). Elm's layout rules compare only
-//! these columns (`Parse/Space.hs`), so the parser's inner loop never touches text.
+//! non-trivia token (`sig`), its kind (`sig_kind`), and its Elm column with flags (`sig_col`).
+//! Elm's layout rules compare only these columns (`Parse/Space.hs`), so the parser's inner loop
+//! never touches text. Doc comments are significant: they are syntax in Elm.
+//!
+//! The token rules are elm 0.19.1's (`Parse/Variable.hs`, `Symbol.hs`, `Number.hs`,
+//! `String.hs`, `Space.hs`), read as a spec:
+//! - names: a lower name starts with `a`–`z` or a lowercase letter, an upper name with
+//!   `A`–`Z` or an uppercase or titlecase letter, and both continue with ASCII letters, digits,
+//!   `_` or any letter (the GHC `Data.Char` tables in [`crate::unicode`]); only 14 words are
+//!   reserved, and only unqualified names are checked against them;
+//! - operators are maximal runs of `+-/*=.<>:&|^?%!`; a run starting with `--` is a comment;
+//! - numbers, strings, chars and escapes are checked as Elm checks them; every lexical error is
+//!   a Syntax diagnostic, and the token still covers its bytes.
 //!
 //! Elm columns count characters, not bytes (`Parse/Variable.hs:308`), and a `\r` in
 //! whitespace adds no column while a `\r` in a comment adds one (`Parse/Space.hs:146,170,234`).
 //!
-//! The lexer is context-free: everything the parser needs to decide (negation by adjacency,
-//! field access, qualified names) is visible from token kinds and adjacency. This milestone's
-//! lexer is scalar; the SIMD block classifier (architecture D4) comes in M2 with this lexer
-//! as its oracle.
-//!
-//! Name-bearing tokens (lower and upper names, qualified names) are interned into a
-//! file-local table as they are lexed (architecture: Symbols, phase 1), together with their
-//! dotted qualifier prefix.
+//! Name-bearing tokens are interned into a file-local table as they are lexed (architecture:
+//! Symbols, phase 1). This is the scalar lexer; the SIMD twin must match it exactly (I4).
 
 use nuni_base::{Diagnostic, FileId, LocalInterner, LocalSym, Phase, Span, codes};
 
 use crate::SourceText;
+use crate::unicode;
 
 /// The kind of a token. Trivia kinds (whitespace, newlines, comments, tabs) come first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -38,21 +43,25 @@ pub enum TokenKind {
     LineComment,
     /// A `{- -}` comment, nested comments included.
     BlockComment,
-    /// A `{-| -}` documentation comment.
-    DocComment,
     /// A tab: always an error in Elm, kept as trivia so layout is unaffected.
     Tab,
-    /// Bytes that start no token.
+
+    /// A `{-| -}` documentation comment. Significant: Elm's whitespace stops at `{-|`
+    /// (`Parse/Space.hs`), so a doc comment is syntax, allowed only in its slots.
+    DocComment,
+    /// Characters that start no token, and malformed names (`_x`, `.if`, `A.`).
     Invalid,
 
-    /// A name starting with a lowercase letter or `_` (a lone `_` is [`Underscore`](Self::Underscore)).
+    /// A name starting with a lowercase letter.
     LowerName,
     /// A name starting with an uppercase letter.
     UpperName,
-    /// `A.B.c`: a qualified lowercase name.
+    /// `A.B.c`: a qualified lowercase name (the last segment may be a keyword, as in Elm).
     QualLower,
     /// `A.B.C`: a qualified uppercase name.
     QualUpper,
+    /// `.field`: a dot directly followed by a lower name (record access or an accessor).
+    Field,
     /// An integer literal (decimal or `0x` hex).
     Int,
     /// A float literal.
@@ -63,6 +72,8 @@ pub enum TokenKind {
     MultiString,
     /// A `'…'` char literal.
     Char,
+    /// A `[glsl| … |]` block.
+    Glsl,
     /// An operator other than the reserved ones below.
     Operator,
 
@@ -121,41 +132,24 @@ pub enum TokenKind {
     KwOf,
     /// `type`.
     KwType,
-    /// `alias`.
-    KwAlias,
     /// `port`.
     KwPort,
     /// `where`.
     KwWhere,
-    /// `infix`.
-    KwInfix,
-    /// `effect`.
-    KwEffect,
 }
 
 impl TokenKind {
     /// Whether the parser skips this token (whitespace, newlines, comments, tabs).
     #[inline]
     pub fn is_trivia(self) -> bool {
-        self < TokenKind::Invalid
-    }
-
-    /// Whether this token carries a name in [`NameSyms`].
-    #[inline]
-    pub fn is_name(self) -> bool {
-        matches!(
-            self,
-            TokenKind::LowerName
-                | TokenKind::UpperName
-                | TokenKind::QualLower
-                | TokenKind::QualUpper
-        )
+        self < TokenKind::DocComment
     }
 }
 
 /// The interned names of one file's name-bearing tokens, in token order: `(qualifier, name)`
 /// local symbols, with [`NO_QUALIFIER`] for unqualified names. `tokens[k]` is the token index
-/// of the `k`th name-bearing token.
+/// of the `k`th name-bearing token. A qualified name gives `(qualifier, name)`, `.field` gives
+/// `(NO_QUALIFIER, field)` (without the dot), and an operator `(NO_QUALIFIER, op)`.
 #[derive(Clone, Debug, Default)]
 pub struct NameSyms {
     /// Token indices of name-bearing tokens, ascending.
@@ -197,7 +191,8 @@ pub struct Tokens {
     pub sig: Vec<u32>,
     /// Kind of each significant token.
     pub sig_kind: Vec<TokenKind>,
-    /// Elm column of each significant token; bit 31 marks the first on its line.
+    /// Per significant token: its Elm column as a `u16` in bits 0–15 (Elm's columns are
+    /// `Word16` and wrap, `Parse/Primitives.hs`), [`POS_ADJACENT`] and [`LINE_START`].
     pub sig_col: Vec<u32>,
     /// Byte ranges where a `\r` advances the Elm column: comments and single-line string and
     /// char literals (`Parse/Space.hs:170,234`, `Parse/String.hs:213`). Elsewhere (whitespace,
@@ -207,6 +202,15 @@ pub struct Tokens {
 
 /// Bit 31 of `sig_col`: first significant token on its line.
 pub const LINE_START: u32 = 1 << 31;
+
+/// Bit 16 of `sig_col`: the token's Elm position (row, column, both `Word16`) equals the end
+/// position of the previous significant token. Only `\r`s, which advance no column, can lie
+/// between. Elm decides minus versus a negated argument, and the `(` operator-reference branch,
+/// by comparing positions (`Parse/Expression.hs` `chompExprEnd`, `tuple`).
+pub const POS_ADJACENT: u32 = 1 << 16;
+
+/// Bits 0–15 of `sig_col`: the Elm column.
+pub const COL_MASK: u32 = 0xFFFF;
 
 impl Tokens {
     /// The number of tokens.
@@ -256,6 +260,7 @@ pub struct Lexed<'s> {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// Elm's operator characters (`Parse/Symbol.hs` `binopCharSet`).
 const fn op_char(b: u8) -> bool {
     matches!(
         b,
@@ -276,10 +281,8 @@ const fn op_char(b: u8) -> bool {
     )
 }
 
-const fn ident_char(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
-
+/// Elm's 14 reserved words (`Parse/Variable.hs` `reservedWords`). `alias`, `infix`, `effect`,
+/// `left`, `right` and `non` are ordinary lower names, recognized by the parser in position.
 fn keyword(s: &[u8]) -> Option<TokenKind> {
     use TokenKind::*;
     Some(match s {
@@ -295,13 +298,83 @@ fn keyword(s: &[u8]) -> Option<TokenKind> {
         b"case" => KwCase,
         b"of" => KwOf,
         b"type" => KwType,
-        b"alias" => KwAlias,
         b"port" => KwPort,
         b"where" => KwWhere,
-        b"infix" => KwInfix,
-        b"effect" => KwEffect,
         _ => return None,
     })
+}
+
+/// The width of the character at `src[i..]` by its lead byte, as Elm steps characters
+/// (`Parse/Primitives.hs` `getCharWidth`), never past the end.
+fn char_width(src: &[u8], i: usize) -> usize {
+    let w = match src[i] {
+        b if b < 0xC0 => 1,
+        b if b < 0xE0 => 2,
+        b if b < 0xF0 => 3,
+        b if b < 0xF8 => 4,
+        _ => 1,
+    };
+    w.min(src.len() - i)
+}
+
+/// The code point of a well-formed multi-byte UTF-8 sequence at `src[i..]` (lead byte at least
+/// `0xC0`), with its width. Overlong forms, surrogates and values above U+10FFFF are refused, so
+/// a name is always valid UTF-8. (Elm decodes such bytes without checking; files with malformed
+/// UTF-8 in names are not specified.)
+fn decode(src: &[u8], i: usize) -> Option<(u32, usize)> {
+    let width = match src[i] {
+        0xC0..=0xDF => 2,
+        0xE0..=0xEF => 3,
+        0xF0..=0xF7 => 4,
+        _ => return None,
+    };
+    let bytes = src.get(i..i + width)?;
+    let c = std::str::from_utf8(bytes).ok()?.chars().next()?;
+    Some((c as u32, width))
+}
+
+
+/// The width of a lower-name start at `i`, or 0 (`getLowerWidth`).
+fn lower_start(src: &[u8], i: usize) -> usize {
+    match src.get(i) {
+        Some(b'a'..=b'z') => 1,
+        Some(&b) if b >= 0xC0 => {
+            decode(src, i).filter(|&(c, _)| unicode::is_lower_start(c)).map_or(0, |(_, w)| w)
+        }
+        _ => 0,
+    }
+}
+
+/// The width of an upper-name start at `i`, or 0 (`getUpperWidth`).
+fn upper_start(src: &[u8], i: usize) -> usize {
+    match src.get(i) {
+        Some(b'A'..=b'Z') => 1,
+        Some(&b) if b >= 0xC0 => {
+            decode(src, i).filter(|&(c, _)| unicode::is_upper_start(c)).map_or(0, |(_, w)| w)
+        }
+        _ => 0,
+    }
+}
+
+/// The width of a name-continuing character at `i`, or 0 (`getInnerWidth`).
+fn inner(src: &[u8], i: usize) -> usize {
+    match src.get(i) {
+        Some(b) if b.is_ascii_alphanumeric() || *b == b'_' => 1,
+        Some(&b) if b >= 0xC0 => {
+            decode(src, i).filter(|&(c, _)| unicode::is_continue(c)).map_or(0, |(_, w)| w)
+        }
+        _ => 0,
+    }
+}
+
+/// The end of the name-continuing characters from `i` (`chompInnerChars`).
+fn inner_end(src: &[u8], mut i: usize) -> usize {
+    loop {
+        match inner(src, i) {
+            0 => return i,
+            w => i += w,
+        }
+    }
 }
 
 struct Lexer<'s> {
@@ -319,6 +392,11 @@ struct Lexer<'s> {
     /// column there: columns are computed incrementally, so each line is scanned once.
     col_at: usize,
     col_val: u32,
+    /// Lines started so far (Elm's row, minus one).
+    row: u32,
+    /// The Elm position `(row, column)` where the previous significant token ended, as
+    /// `Word16`s.
+    prev_end: Option<(u16, u16)>,
 }
 
 impl<'s> Lexer<'s> {
@@ -354,27 +432,75 @@ impl<'s> Lexer<'s> {
         col
     }
 
-    fn significant(&mut self, kind: TokenKind, start: usize) {
+    /// Notes the lines that `start..end` (a token's text) begins.
+    fn lines_in(&mut self, start: usize, end: usize) {
+        let text = &self.src[start..end];
+        let n = text.iter().filter(|&&c| c == b'\n').count();
+        if n > 0 {
+            self.row = self.row.wrapping_add(n as u32);
+            let last = text.iter().rposition(|&c| c == b'\n').expect("a newline");
+            self.line_start = start + last + 1;
+        }
+    }
+
+    /// Records the token just pushed (spanning `start..end`) in the significant view.
+    fn significant(&mut self, kind: TokenKind, start: usize, end: usize) {
         let idx = self.out.kind.len() as u32 - 1;
-        let mut col = self.elm_col(start);
+        let col = self.elm_col(start);
+        let pos = (self.row as u16, col as u16);
+        let mut bits = col & COL_MASK;
+        if self.prev_end == Some(pos) {
+            bits |= POS_ADJACENT;
+        }
         if !self.seen_sig_on_line {
-            col |= LINE_START;
+            bits |= LINE_START;
             self.seen_sig_on_line = true;
         }
         self.out.sig.push(idx);
         self.out.sig_kind.push(kind);
-        self.out.sig_col.push(col);
+        self.out.sig_col.push(bits);
+        // The token's end position: multi-line tokens (doc comments, `"""` strings) move the
+        // line on.
+        let line = self.line_start;
+        self.lines_in(start, end);
+        if self.line_start != line {
+            self.seen_sig_on_line = true;
+        }
+        let end_col = self.elm_col(end);
+        self.prev_end = Some((self.row as u16, end_col as u16));
     }
 
-    fn name(&mut self, start: usize, end: usize) {
-        let idx = self.out.kind.len() as u32 - 1;
-        let s = std::str::from_utf8(&self.src[start..end]).expect("names are ASCII");
-        let (qual, name) = match s.rfind('.') {
-            Some(dot) => (self.names.intern(&s[..dot]).as_u32(), self.names.intern(&s[dot + 1..])),
-            None => (NO_QUALIFIER, self.names.intern(s)),
-        };
+    /// Pushes a significant token `start..end`.
+    fn token(&mut self, kind: TokenKind, start: usize, end: usize) {
+        self.push(kind, start);
+        self.significant(kind, start, end);
+    }
+
+    fn intern_name(&mut self, idx: u32, qual: u32, name: &'s str) {
+        let name = self.names.intern(name);
         self.name_syms.tokens.push(idx);
         self.name_syms.syms.push((qual, LocalSym::as_u32(name)));
+    }
+
+    /// Interns the name of the token just pushed, spanning `start..end`.
+    fn name(&mut self, kind: TokenKind, start: usize, end: usize) {
+        let idx = self.out.kind.len() as u32 - 1;
+        let src = self.src;
+        // Names are built from ASCII and well-formed UTF-8 sequences only (see `decode`).
+        let s = std::str::from_utf8(&src[start..end]).expect("names are well-formed UTF-8");
+        match kind {
+            TokenKind::Field => self.intern_name(idx, NO_QUALIFIER, &s[1..]),
+            TokenKind::QualLower | TokenKind::QualUpper => {
+                let dot = s.rfind('.').expect("a qualified name has a dot");
+                let q = self.names.intern(&s[..dot]).as_u32();
+                self.intern_name(idx, q, &s[dot + 1..]);
+            }
+            _ => self.intern_name(idx, NO_QUALIFIER, s),
+        }
+    }
+
+    fn tab_diag(&mut self, start: usize, end: usize) {
+        self.diag(codes::TAB, start, end, "tab characters are not allowed; use spaces");
     }
 
     fn run(&mut self) {
@@ -388,6 +514,7 @@ impl<'s> Lexer<'s> {
                 b'\n' => {
                     i += 1;
                     self.push(TokenKind::Newline, start);
+                    self.row = self.row.wrapping_add(1);
                     self.line_start = i;
                     self.seen_sig_on_line = false;
                 }
@@ -402,7 +529,7 @@ impl<'s> Lexer<'s> {
                         i += 1;
                     }
                     self.push(TokenKind::Tab, start);
-                    self.diag(codes::TAB, start, i, "tab characters are not allowed; use spaces");
+                    self.tab_diag(start, i);
                 }
                 b'-' if src.get(i + 1) == Some(&b'-') => {
                     while i < n && src[i] != b'\n' {
@@ -411,146 +538,70 @@ impl<'s> Lexer<'s> {
                     self.push(TokenKind::LineComment, start);
                     self.out.cr_ranges.push((start as u32, i as u32));
                 }
-                b'{' if src.get(i + 1) == Some(&b'-') => {
-                    let doc = src.get(i + 2) == Some(&b'|');
-                    i += 2;
-                    let mut depth = 1u32;
-                    let mut tabs: Option<usize> = None;
-                    while i < n && depth > 0 {
-                        if src[i] == b'{' && src.get(i + 1) == Some(&b'-') {
-                            depth += 1;
-                            i += 2;
-                        } else if src[i] == b'-' && src.get(i + 1) == Some(&b'}') {
-                            depth -= 1;
-                            i += 2;
-                        } else {
-                            // Elm rejects tabs inside block and doc comments (`MultiTab`,
-                            // `Parse/Space.hs:221`); report each run of tabs once.
-                            if src[i] == b'\t' && tabs.is_none() {
-                                tabs = Some(i);
-                            } else if src[i] != b'\t'
-                                && let Some(t) = tabs.take()
-                            {
-                                self.diag(
-                                    codes::TAB,
-                                    t,
-                                    i,
-                                    "tab characters are not allowed; use spaces",
-                                );
-                            }
-                            i += 1;
+                b'{' if src.get(i + 1) == Some(&b'-') => self.block_comment(&mut i),
+                b'[' if src[i..].starts_with(b"[glsl|") => {
+                    i += 6;
+                    let closed = loop {
+                        if i >= n {
+                            break false;
                         }
-                    }
-                    if let Some(t) = tabs {
-                        self.diag(codes::TAB, t, i, "tab characters are not allowed; use spaces");
-                    }
-                    self.push(
-                        if doc { TokenKind::DocComment } else { TokenKind::BlockComment },
-                        start,
-                    );
+                        if src[i..].starts_with(b"|]") {
+                            i += 2;
+                            break true;
+                        }
+                        i += 1;
+                    };
+                    self.push(TokenKind::Glsl, start);
                     self.out.cr_ranges.push((start as u32, i as u32));
-                    if depth > 0 {
+                    self.significant(TokenKind::Glsl, start, i);
+                    if !closed {
                         self.diag(
-                            codes::UNTERMINATED_COMMENT,
+                            codes::UNTERMINATED_LITERAL,
                             start,
                             i,
-                            "this block comment is never closed with -}",
+                            "this GLSL block is never closed with |]",
                         );
                     }
-                    // A newline inside the comment starts a new line for layout purposes.
-                    if let Some(nl) = src[start..i].iter().rposition(|&c| c == b'\n') {
-                        self.line_start = start + nl + 1;
-                        self.seen_sig_on_line = false;
+                }
+                b'_' => {
+                    i += 1;
+                    if inner(src, i) > 0 {
+                        // `_x`: Elm rejects a name starting with `_` everywhere
+                        // (`Parse/Pattern.hs` `PWildcardNotVar`; `Var.lower` fails on `_`).
+                        i = inner_end(src, i);
+                        self.token(TokenKind::Invalid, start, i);
+                        self.diag(codes::BAD_NAME, start, i, "names cannot start with `_`");
+                    } else {
+                        self.token(TokenKind::Underscore, start, i);
                     }
                 }
-                b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
-                    while i < n && ident_char(src[i]) {
-                        i += 1;
-                    }
-                    let mut kind = if b.is_ascii_uppercase() {
-                        TokenKind::UpperName
-                    } else if &src[start..i] == b"_" {
-                        TokenKind::Underscore
-                    } else if let Some(k) = keyword(&src[start..i]) {
-                        k
+                b'.' if lower_start(src, i + 1) > 0 => {
+                    let w = lower_start(src, i + 1);
+                    i = inner_end(src, i + 1 + w);
+                    if keyword(&src[start + 1..i]).is_some() {
+                        // `Var.lower` rejects reserved words, so `.if` is never a field.
+                        self.token(TokenKind::Invalid, start, i);
+                        self.diag(
+                            codes::BAD_NAME,
+                            start,
+                            i,
+                            "a reserved word cannot be a field name",
+                        );
                     } else {
-                        TokenKind::LowerName
-                    };
-                    // `A.B.c` / `A.B.C`: qualified names continue after an uppercase segment.
-                    if kind == TokenKind::UpperName {
-                        while i + 1 < n
-                            && src[i] == b'.'
-                            && (src[i + 1].is_ascii_alphabetic() || src[i + 1] == b'_')
-                        {
-                            let seg = i + 1;
-                            let mut j = seg;
-                            while j < n && ident_char(src[j]) {
-                                j += 1;
-                            }
-                            let upper = src[seg].is_ascii_uppercase();
-                            if !upper && keyword(&src[seg..j]).is_some() {
-                                break;
-                            }
-                            i = j;
-                            kind = if upper { TokenKind::QualUpper } else { TokenKind::QualLower };
-                            if !upper {
-                                break;
-                            }
-                        }
-                    }
-                    self.push(kind, start);
-                    self.significant(kind, start);
-                    if kind.is_name() {
-                        self.name(start, i);
+                        self.token(TokenKind::Field, start, i);
+                        self.name(TokenKind::Field, start, i);
                     }
                 }
                 b'0'..=b'9' => {
                     let kind = self.number(&mut i);
-                    self.push(kind, start);
-                    self.significant(kind, start);
+                    self.token(kind, start, i);
                 }
-                b'"' => {
-                    let multi = src.get(i + 1) == Some(&b'"') && src.get(i + 2) == Some(&b'"');
-                    let kind = if multi { TokenKind::MultiString } else { TokenKind::String };
-                    let closed =
-                        if multi { self.multi_string(&mut i) } else { self.quoted(&mut i, b'"') };
-                    self.push(kind, start);
-                    self.significant(kind, start);
-                    if !multi {
-                        self.out.cr_ranges.push((start as u32, i as u32));
-                    }
-                    if !closed {
-                        self.diag(
-                            codes::UNTERMINATED_LITERAL,
-                            start,
-                            i,
-                            "this string is never closed",
-                        );
-                    }
-                    if multi && let Some(nl) = src[start..i].iter().rposition(|&c| c == b'\n') {
-                        self.line_start = start + nl + 1;
-                        self.seen_sig_on_line = true;
-                    }
-                }
-                b'\'' => {
-                    let closed = self.quoted(&mut i, b'\'');
-                    self.push(TokenKind::Char, start);
-                    self.significant(TokenKind::Char, start);
-                    self.out.cr_ranges.push((start as u32, i as u32));
-                    if !closed {
-                        self.diag(
-                            codes::UNTERMINATED_LITERAL,
-                            start,
-                            i,
-                            "this character literal is never closed",
-                        );
-                    }
-                }
+                b'"' => self.string(&mut i),
+                b'\'' => self.char_literal(&mut i),
                 _ if op_char(b) => {
-                    while i < n
-                        && op_char(src[i])
-                        && !(src[i] == b'-' && src.get(i + 1) == Some(&b'-') && i > start)
-                    {
+                    // Maximal munch: a `--` inside a run is part of the operator; only a run
+                    // that starts with `--` is a comment (handled above).
+                    while i < n && op_char(src[i]) {
                         i += 1;
                     }
                     let kind = match &src[start..i] {
@@ -562,8 +613,10 @@ impl<'s> Lexer<'s> {
                         b".." => TokenKind::DotDot,
                         _ => TokenKind::Operator,
                     };
-                    self.push(kind, start);
-                    self.significant(kind, start);
+                    self.token(kind, start, i);
+                    if kind == TokenKind::Operator {
+                        self.name(kind, start, i);
+                    }
                 }
                 b'(' | b')' | b'[' | b']' | b'{' | b'}' | b',' | b'\\' => {
                     i += 1;
@@ -577,51 +630,182 @@ impl<'s> Lexer<'s> {
                         b',' => TokenKind::Comma,
                         _ => TokenKind::Backslash,
                     };
-                    self.push(kind, start);
-                    self.significant(kind, start);
+                    self.token(kind, start, i);
                 }
                 _ => {
-                    // One invalid character: a UTF-8 sequence or a single stray byte.
-                    i += 1;
-                    while i < n && src[i] & 0b1100_0000 == 0b1000_0000 && i - start < 4 {
-                        i += 1;
+                    if lower_start(src, i) > 0 {
+                        self.lower(&mut i);
+                    } else if upper_start(src, i) > 0 {
+                        self.upper(&mut i);
+                    } else {
+                        // One invalid character.
+                        i += char_width(src, i);
+                        self.token(TokenKind::Invalid, start, i);
+                        self.diag(
+                            codes::INVALID_CHARACTER,
+                            start,
+                            i,
+                            "this character cannot appear here",
+                        );
                     }
-                    self.push(TokenKind::Invalid, start);
-                    self.significant(TokenKind::Invalid, start);
-                    self.diag(
-                        codes::INVALID_CHARACTER,
-                        start,
-                        i,
-                        "this character cannot appear here",
-                    );
                 }
             }
         }
         self.out.start.push(n as u32);
     }
 
-    /// Lexes a number at `*i`. Elm: decimal digits, an optional fraction and exponent, or
-    /// `0x` hex digits (`Parse/Number.hs`).
+    /// A lower name or a keyword at `*i`.
+    fn lower(&mut self, i: &mut usize) {
+        let start = *i;
+        *i = inner_end(self.src, start + lower_start(self.src, start));
+        match keyword(&self.src[start..*i]) {
+            Some(k) => self.token(k, start, *i),
+            None => {
+                self.token(TokenKind::LowerName, start, *i);
+                self.name(TokenKind::LowerName, start, *i);
+            }
+        }
+    }
+
+    /// An upper name, possibly qualified (`A.B.C`, `A.B.c`), at `*i` (`Var.foreignAlpha`,
+    /// `foreignUpper`). The last lower segment may be a keyword: Elm checks reserved words only
+    /// on unqualified names. A dot after an upper segment that no name follows is an error in
+    /// every position Elm parses an upper name.
+    fn upper(&mut self, i: &mut usize) {
+        let src = self.src;
+        let start = *i;
+        *i = inner_end(src, start + upper_start(src, start));
+        let mut kind = TokenKind::UpperName;
+        while *i < src.len() && src[*i] == b'.' {
+            if let w @ 1.. = upper_start(src, *i + 1) {
+                *i = inner_end(src, *i + 1 + w);
+                kind = TokenKind::QualUpper;
+            } else if let w @ 1.. = lower_start(src, *i + 1) {
+                *i = inner_end(src, *i + 1 + w);
+                kind = TokenKind::QualLower;
+                break;
+            } else {
+                let dot = *i;
+                *i += 1;
+                self.token(TokenKind::Invalid, start, *i);
+                self.diag(codes::BAD_NAME, dot, *i, "expected a name after this dot");
+                return;
+            }
+        }
+        self.token(kind, start, *i);
+        self.name(kind, start, *i);
+    }
+
+    /// A `{- -}` or `{-| -}` comment at `*i`.
+    fn block_comment(&mut self, i: &mut usize) {
+        let src = self.src;
+        let n = src.len();
+        let start = *i;
+        let doc = src.get(*i + 2) == Some(&b'|');
+        *i += 2;
+        let mut depth = 1u32;
+        let mut tabs: Option<usize> = None;
+        while *i < n && depth > 0 {
+            if src[*i] == b'{' && src.get(*i + 1) == Some(&b'-') {
+                depth += 1;
+                *i += 2;
+            } else if src[*i] == b'-' && src.get(*i + 1) == Some(&b'}') {
+                depth -= 1;
+                *i += 2;
+            } else {
+                // Elm rejects tabs inside block and doc comments (`MultiTab`,
+                // `Parse/Space.hs:221`); report each run of tabs once.
+                if src[*i] == b'\t' && tabs.is_none() {
+                    tabs = Some(*i);
+                } else if src[*i] != b'\t'
+                    && let Some(t) = tabs.take()
+                {
+                    self.tab_diag(t, *i);
+                }
+                *i += 1;
+            }
+        }
+        if let Some(t) = tabs {
+            self.tab_diag(t, *i);
+        }
+        let end = *i;
+        self.out.cr_ranges.push((start as u32, end as u32));
+        if doc {
+            self.push(TokenKind::DocComment, start);
+            self.significant(TokenKind::DocComment, start, end);
+        } else {
+            self.push(TokenKind::BlockComment, start);
+            // A newline inside the comment starts a new line for layout purposes.
+            let line = self.line_start;
+            self.lines_in(start, end);
+            if self.line_start != line {
+                self.seen_sig_on_line = false;
+            }
+        }
+        if depth > 0 {
+            self.diag(
+                codes::UNTERMINATED_COMMENT,
+                start,
+                end,
+                "this block comment is never closed with -}",
+            );
+        }
+    }
+
+    /// Lexes a number at `*i` as Elm does (`Parse/Number.hs`): decimal digits with an optional
+    /// fraction and exponent, or `0x` hex digits. A number must not run into a name character,
+    /// `1.` needs a digit after the dot, `01` has a leading zero, and an exponent needs digits;
+    /// each is a Syntax error at the offending character.
     fn number(&mut self, i: &mut usize) -> TokenKind {
         let src = self.src;
         let n = src.len();
+        let start = *i;
+        let digits = |j: &mut usize| {
+            while *j < n && src[*j].is_ascii_digit() {
+                *j += 1;
+            }
+        };
+        let bad = |lx: &mut Self, at: usize, msg: &str| {
+            lx.diag(codes::BAD_NUMBER, at, (at + 1).min(n), msg);
+        };
         if src[*i] == b'0' && src.get(*i + 1) == Some(&b'x') {
             *i += 2;
+            let digits_start = *i;
             while *i < n && src[*i].is_ascii_hexdigit() {
                 *i += 1;
             }
+            if *i == digits_start {
+                bad(self, *i, "expected hexadecimal digits after 0x");
+            } else if inner(src, *i) > 0 {
+                bad(self, *i, "a number cannot run into a name");
+            }
             return TokenKind::Int;
         }
-        while *i < n && src[*i].is_ascii_digit() {
+        if src[*i] == b'0' && src.get(*i + 1).is_some_and(u8::is_ascii_digit) {
             *i += 1;
+            bad(self, *i, "a number cannot start with a leading zero");
+            digits(i);
+            return TokenKind::Int;
         }
+        digits(i);
         let mut kind = TokenKind::Int;
-        if *i + 1 < n && src[*i] == b'.' && src[*i + 1].is_ascii_digit() {
-            *i += 1;
-            while *i < n && src[*i].is_ascii_digit() {
-                *i += 1;
+        // `chompZero`: after a lone `0`, only `x`, `.` or a non-name character may follow, so
+        // `0e5` is an error, unlike `1e5`.
+        if *i == start + 1 && src[start] == b'0' && *i < n && src[*i] != b'.' {
+            if inner(src, *i) > 0 {
+                bad(self, *i, "a number cannot run into a name");
             }
-            kind = TokenKind::Float;
+            return kind;
+        }
+        if *i < n && src[*i] == b'.' {
+            if src.get(*i + 1).is_some_and(u8::is_ascii_digit) {
+                *i += 1;
+                digits(i);
+                kind = TokenKind::Float;
+            } else {
+                bad(self, *i, "expected a digit after the dot");
+                return kind;
+            }
         }
         if *i < n && (src[*i] == b'e' || src[*i] == b'E') {
             let mut j = *i + 1;
@@ -629,50 +813,161 @@ impl<'s> Lexer<'s> {
                 j += 1;
             }
             if j < n && src[j].is_ascii_digit() {
-                while j < n && src[j].is_ascii_digit() {
-                    j += 1;
-                }
+                digits(&mut j);
                 *i = j;
-                kind = TokenKind::Float;
+                return TokenKind::Float;
             }
+            bad(self, *i, "expected digits in this exponent");
+            *i += 1;
+            return TokenKind::Float;
+        }
+        if inner(src, *i) > 0 {
+            bad(self, *i, "a number cannot run into a name");
         }
         kind
     }
 
-    /// Lexes a `quote`-delimited literal on one line, with `\` escapes. Returns whether it
-    /// was closed; an unclosed literal stops before the newline.
-    fn quoted(&mut self, i: &mut usize, quote: u8) -> bool {
+    /// An escape after the `\` at `at` (`Parse/String.hs` `eatEscape`): returns its end, and
+    /// reports a bad one. `None` at end of file.
+    fn escape(&mut self, at: usize) -> Option<usize> {
         let src = self.src;
-        *i += 1;
-        while *i < src.len() {
-            match src[*i] {
-                b'\\' => *i = (*i + 2).min(src.len()),
-                b'\n' => return false,
-                c if c == quote => {
-                    *i += 1;
-                    return true;
+        match src.get(at + 1)? {
+            b'n' | b'r' | b't' | b'"' | b'\'' | b'\\' => Some(at + 2),
+            b'u' => {
+                // `\u{XXXX}`: 4 to 6 hex digits, at most 0x10FFFF.
+                let open = at + 2;
+                if src.get(open) != Some(&b'{') {
+                    self.diag(codes::BAD_ESCAPE, at, open.min(src.len()), "expected `{` after \\u");
+                    return Some(open.min(src.len()));
                 }
-                _ => *i += 1,
+                let mut j = open + 1;
+                while j < src.len() && src[j].is_ascii_hexdigit() {
+                    j += 1;
+                }
+                let digits = j - open - 1;
+                let close_ok = src.get(j) == Some(&b'}');
+                let code =
+                    u32::from_str_radix(std::str::from_utf8(&src[open + 1..j]).expect("hex"), 16)
+                        .unwrap_or(u32::MAX);
+                if !close_ok || !(4..=6).contains(&digits) || code > 0x10FFFF {
+                    self.diag(
+                        codes::BAD_ESCAPE,
+                        at,
+                        j.min(src.len()),
+                        "a unicode escape is \\u{XXXX}, 4 to 6 hex digits",
+                    );
+                }
+                Some(if close_ok { j + 1 } else { j })
+            }
+            _ => {
+                let end = (at + 1 + char_width(src, at + 1)).min(src.len());
+                self.diag(
+                    codes::BAD_ESCAPE,
+                    at,
+                    end,
+                    "unknown escape; use \\n \\r \\t \\\" \\' \\\\ or \\u{XXXX}",
+                );
+                Some(end)
             }
         }
-        false
     }
 
-    /// Lexes a `"""…"""` literal. Returns whether it was closed.
-    fn multi_string(&mut self, i: &mut usize) -> bool {
+    /// A string literal at `*i`: `"…"` on one line, or `"""…"""`.
+    fn string(&mut self, i: &mut usize) {
         let src = self.src;
-        *i += 3;
-        while *i < src.len() {
-            if src[*i] == b'\\' {
-                *i = (*i + 2).min(src.len());
-            } else if src[*i..].starts_with(b"\"\"\"") {
-                *i += 3;
-                return true;
-            } else {
-                *i += 1;
+        let n = src.len();
+        let start = *i;
+        let multi = src[*i..].starts_with(b"\"\"\"");
+        *i += if multi { 3 } else { 1 };
+        let closed = loop {
+            if *i >= n {
+                break false;
             }
+            match src[*i] {
+                b'\\' => match self.escape(*i) {
+                    Some(e) => *i = e,
+                    None => {
+                        *i = n;
+                        break false;
+                    }
+                },
+                b'"' if !multi => {
+                    *i += 1;
+                    break true;
+                }
+                b'"' if src[*i..].starts_with(b"\"\"\"") => {
+                    *i += 3;
+                    break true;
+                }
+                b'\n' if !multi => break false,
+                _ => *i += char_width(src, *i),
+            }
+        };
+        let kind = if multi { TokenKind::MultiString } else { TokenKind::String };
+        self.push(kind, start);
+        // A `\r` adds a column in a single-line string but not in a `"""` one
+        // (`Parse/String.hs`).
+        if !multi {
+            self.out.cr_ranges.push((start as u32, *i as u32));
         }
-        false
+        self.significant(kind, start, *i);
+        if !closed {
+            self.diag(codes::UNTERMINATED_LITERAL, start, *i, "this string is never closed");
+        }
+    }
+
+    /// A char literal at `*i`: exactly one character or escape between `'`s
+    /// (`Parse/String.hs` `character`).
+    fn char_literal(&mut self, i: &mut usize) {
+        let src = self.src;
+        let n = src.len();
+        let start = *i;
+        *i += 1;
+        let mut chars = 0;
+        let closed = loop {
+            if *i >= n {
+                break false;
+            }
+            match src[*i] {
+                b'\'' => {
+                    *i += 1;
+                    break true;
+                }
+                b'\n' => break false,
+                b'\\' => match self.escape(*i) {
+                    Some(e) => {
+                        *i = e;
+                        chars += 1;
+                    }
+                    None => {
+                        *i = n;
+                        break false;
+                    }
+                },
+                _ => {
+                    *i += char_width(src, *i);
+                    chars += 1;
+                }
+            }
+        };
+        self.push(TokenKind::Char, start);
+        self.out.cr_ranges.push((start as u32, *i as u32));
+        self.significant(TokenKind::Char, start, *i);
+        if !closed {
+            self.diag(
+                codes::UNTERMINATED_LITERAL,
+                start,
+                *i,
+                "this character literal is never closed",
+            );
+        } else if chars != 1 {
+            self.diag(
+                codes::BAD_CHAR,
+                start,
+                *i,
+                "a character literal holds exactly one character",
+            );
+        }
     }
 }
 
@@ -691,6 +986,8 @@ pub fn lex<'s>(src: &'s SourceText, file: FileId) -> Lexed<'s> {
         seen_sig_on_line: false,
         col_at: 0,
         col_val: 1,
+        row: 0,
+        prev_end: None,
     };
     lx.run();
     debug_assert_eq!(lx.out.verify(bytes.len() as u32), Ok(()));

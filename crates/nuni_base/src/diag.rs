@@ -90,6 +90,14 @@ pub mod codes {
     pub const DECLARATION_INDENTED: DiagCode = DiagCode(1009);
     /// A module in a source directory with no `module` header (Elm: MODULE NAME MISSING).
     pub const MODULE_NAME_MISSING: DiagCode = DiagCode(1010);
+    /// A malformed name: `_x`, `.if`, or a dot after an upper name with no name after it.
+    pub const BAD_NAME: DiagCode = DiagCode(1011);
+    /// A malformed number literal (`Parse/Number.hs`).
+    pub const BAD_NUMBER: DiagCode = DiagCode(1012);
+    /// An unknown or malformed escape in a string or char literal.
+    pub const BAD_ESCAPE: DiagCode = DiagCode(1013);
+    /// A char literal that does not hold exactly one character.
+    pub const BAD_CHAR: DiagCode = DiagCode(1014);
 
     // 3xxx — names.
     /// A variable that is not bound.

@@ -1,0 +1,57 @@
+//! The lexer on the whole corpus (milestone 2, checkpoint 2): I1 on every module, and no
+//! Syntax diagnostic from the lexer in any module whose syntax the oracle accepted.
+//!
+//! Needs the fetched and built corpus (`nuni_parity corpus …`); without it the test skips
+//! visibly, and `NUNI_REQUIRE_ORACLE=1` turns the skip into a failure.
+
+use nuni_base::{FileId, Phase};
+use nuni_parity::corpus::Corpus;
+
+#[test]
+fn the_corpus_lexes_and_tiles() {
+    let Some(oracle) = nuni_parity::testing::oracle_or_skip(
+        nuni_parity::oracle::default_cache_root().expect("a cache root"),
+    ) else {
+        return;
+    };
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let corpus = Corpus { repo, cache: oracle.root.join("corpus"), oracle };
+    let members = match corpus.members() {
+        Ok(m) if !m.is_empty() && corpus.cache.join("src").exists() => m,
+        _ => {
+            assert!(!nuni_parity::oracle_required_env(), "NUNI_REQUIRE_ORACLE=1 but no corpus");
+            eprintln!("SKIPPED: the corpus is not fetched");
+            return;
+        }
+    };
+    let (mut files, mut clean, mut problems) = (0usize, 0usize, Vec::new());
+    for m in &members {
+        let clean_set: std::collections::HashSet<&String> = m.syntax_clean().into_iter().collect();
+        for path in &m.modules {
+            let bytes = std::fs::read(m.dir.join(path)).expect("a corpus file");
+            let text = nuni_syntax::SourceText::new(bytes).expect("under 4 GiB");
+            let lexed = nuni_syntax::lex(&text, FileId(0));
+            files += 1;
+            if let Err(e) = lexed.tokens.verify(text.bytes().len() as u32) {
+                problems.push(format!("{} {path}: I1: {e}", m.key));
+            }
+            if clean_set.contains(path) {
+                clean += 1;
+                if let Some(d) = lexed.diagnostics.iter().find(|d| d.phase == Phase::Syntax) {
+                    problems.push(format!(
+                        "{} {path}: {} at {}: {}",
+                        m.key, d.code.0, d.primary.start, d.message
+                    ));
+                }
+            }
+        }
+    }
+    eprintln!("lexed {files} corpus modules, {clean} syntax-clean per the oracle");
+    assert!(files > 10_000, "only {files} corpus modules");
+    assert!(
+        problems.is_empty(),
+        "{} problems, first: {:#?}",
+        problems.len(),
+        &problems[..problems.len().min(10)]
+    );
+}

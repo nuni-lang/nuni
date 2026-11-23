@@ -27,7 +27,7 @@
 use nuni_base::{DiagCode, Diagnostic, FileId, Phase, Span, codes};
 
 use crate::cst::{Node, SyntaxKind, SyntaxTree};
-use crate::lex::{LINE_START, Lexed, TokenKind, Tokens};
+use crate::lex::{COL_MASK, LINE_START, Lexed, TokenKind, Tokens};
 
 /// The deepest syntactic nesting the parser accepts (architecture I5).
 pub const MAX_DEPTH: u32 = 512;
@@ -69,7 +69,7 @@ impl<'t> Parser<'t> {
     fn at_boundary(&self) -> bool {
         match self.toks.sig_col.get(self.pos) {
             None => true,
-            Some(&c) => c & LINE_START != 0 && c & !LINE_START == 1,
+            Some(&c) => c & LINE_START != 0 && c & COL_MASK == 1,
         }
     }
 
@@ -311,6 +311,16 @@ impl<'t> Parser<'t> {
 
     fn decl(&mut self) {
         let m = self.mark();
+        // A doc comment belongs to the declaration after it (`Parse/Declaration.hs:55-62`);
+        // the full slot rules come with the module grammar.
+        if self.peek() == Some(TokenKind::DocComment) {
+            self.bump();
+            if self.pos >= self.n_sig() {
+                self.error(codes::PARSE_ERROR, "expected a declaration after this doc comment");
+                self.finish(SyntaxKind::Error, m);
+                return;
+            }
+        }
         match self.peek() {
             Some(TokenKind::LowerName) if self.peek_at(1) == Some(TokenKind::Colon) => {
                 self.bump();
@@ -335,12 +345,9 @@ impl<'t> Parser<'t> {
             }
             _ => {
                 let (code, msg) = match self.peek() {
-                    Some(
-                        TokenKind::KwImport
-                        | TokenKind::KwType
-                        | TokenKind::KwPort
-                        | TokenKind::KwInfix,
-                    ) => (codes::UNSUPPORTED_SYNTAX, "this declaration is not supported yet"),
+                    Some(TokenKind::KwImport | TokenKind::KwType | TokenKind::KwPort) => {
+                        (codes::UNSUPPORTED_SYNTAX, "this declaration is not supported yet")
+                    }
                     Some(TokenKind::KwModule) => {
                         (codes::PARSE_ERROR, "the module header must come first")
                     }

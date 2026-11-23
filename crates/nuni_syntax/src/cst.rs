@@ -18,7 +18,7 @@
 
 use nuni_base::{Diagnostic, Idx, newtype_index};
 
-use crate::lex::{NameSyms, Tokens};
+use crate::lex::{NameSyms, TokenKind, Tokens};
 
 newtype_index!(
     /// A node in a [`SyntaxTree`].
@@ -121,7 +121,11 @@ impl SyntaxTree {
     /// previous significant token, so only its leading trivia is skipped: O(trivia).
     pub fn first_significant(&self, id: NodeId) -> Option<u32> {
         let n = self.node(id);
-        (n.first_token..n.end_token).find(|&t| !self.tokens.kind[t as usize].is_trivia())
+        // A documented declaration starts after its doc comment, as in Elm.
+        (n.first_token..n.end_token).find(|&t| {
+            let k = self.tokens.kind[t as usize];
+            !k.is_trivia() && k != TokenKind::DocComment
+        })
     }
 
     /// The last significant token of `id`, if it has one. Nodes end at the last token they

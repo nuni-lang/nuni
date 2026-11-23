@@ -605,6 +605,47 @@ impl Oracle {
     }
 }
 
+impl Oracle {
+    /// The cached outcome of a run, if there is one: no Elm, no staging.
+    pub fn cached(
+        &self,
+        dir: &Path,
+        variant: Variant,
+        modules: &[String],
+        key_extra: &str,
+    ) -> Result<Option<Outcome>, OracleError> {
+        let input = read_project(dir, variant)?;
+        let key = cache_key(&input, variant, modules, key_extra);
+        let entry = self.root.join("oracle").join(&ELM_0_19_1_SHA256[..12]).join(&key[..12]);
+        if !entry.join("outcome.json").exists() {
+            return Ok(None);
+        }
+        let mut o = load_entry(&entry)?;
+        o.cached = true;
+        Ok(Some(o))
+    }
+
+    /// Runs elm 0.19.1 on `modules` of the project at `dir` *in place* (no copy, no cache),
+    /// with the shared `ELM_HOME`. For large generated projects whose results the caller
+    /// stores itself (the Unicode differential).
+    pub fn run_in_place(
+        &self,
+        dir: &Path,
+        modules: &[String],
+        timeout: Duration,
+    ) -> Result<Outcome, OracleError> {
+        let elm = self.ensure_binary()?;
+        if !self.unshare_checked() {
+            return Err(OracleError::Setup("`unshare -rn` does not work here".into()));
+        }
+        let elm_home = self.ensure_elm_home()?;
+        let _ = std::fs::remove_dir_all(dir.join("elm-stuff"));
+        let out = invoke(&elm, &elm_home, dir, modules, timeout);
+        let _ = std::fs::remove_dir_all(dir.join("elm-stuff"));
+        out
+    }
+}
+
 fn invoke(
     elm: &Path,
     elm_home: &Path,

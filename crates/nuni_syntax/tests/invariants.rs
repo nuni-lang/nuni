@@ -156,10 +156,10 @@ fn a_carriage_return_counts_inside_single_line_strings_only() {
         })
         .unwrap();
     // Columns: x=1, ' '=2, '='=3, ' '=4, '"'=5, a=6, \r=7, b=8, '"'=9, ' '=10, y=11.
-    assert_eq!(lexed.tokens.sig_col[y] & !nuni_syntax::LINE_START, 11);
+    assert_eq!(lexed.tokens.sig_col[y] & nuni_syntax::COL_MASK, 11);
     let ws = SourceText::new(b"x =\r y\n".to_vec()).unwrap();
     let lexed = lex(&ws, FileId(0));
-    assert_eq!(*lexed.tokens.sig_col.last().unwrap() & !nuni_syntax::LINE_START, 5);
+    assert_eq!(*lexed.tokens.sig_col.last().unwrap() & nuni_syntax::COL_MASK, 5);
 }
 
 #[test]
@@ -173,4 +173,79 @@ fn a_module_needs_a_declaration() {
             "{src:?}"
         );
     }
+}
+
+/// `sig_col`'s position bit: set when a token starts exactly where the previous significant
+/// token ended in Elm's (row, column) coordinates; a bare `\r` adds no column.
+#[test]
+fn the_position_bit_follows_elm_positions() {
+    let bit = |src: &str, nth: usize| {
+        let text = SourceText::new(src.as_bytes().to_vec()).unwrap();
+        lex(&text, FileId(0)).tokens.sig_col[nth] & nuni_syntax::POS_ADJACENT != 0
+    };
+    assert!(bit("x-1", 1), "touching tokens");
+    assert!(bit("x\r-1", 1), "a bare \\r adds no column");
+    assert!(!bit("x -1", 1), "a space separates");
+    assert!(!bit("x{- -}-1", 1), "a comment separates");
+    assert!(!bit("x\n-1", 1), "a newline separates");
+    assert!(!bit("x", 0), "the first token has no predecessor");
+    // After a multi-line string, positions continue from its last line.
+    assert!(bit("\"\"\"a\nb\"\"\"x", 1));
+}
+
+/// Fields and operators carry names; qualified names split at the last dot.
+#[test]
+fn name_syms_cover_fields_and_operators() {
+    let text = SourceText::new(b"a.b |> List.map .c".to_vec()).unwrap();
+    let lexed = lex(&text, FileId(0));
+    let names: Vec<(Option<String>, String)> = lexed
+        .name_syms
+        .syms
+        .iter()
+        .map(|&(q, n)| {
+            let r = |s: u32| lexed.names.resolve(nuni_base::LocalSym::from_u32(s)).to_owned();
+            ((q != nuni_syntax::NO_QUALIFIER).then(|| r(q)), r(n))
+        })
+        .collect();
+    let want = [(None, "a"), (None, "b"), (None, "|>"), (Some("List"), "map"), (None, "c")];
+    assert_eq!(names, want.map(|(q, n)| (q.map(str::to_owned), n.to_owned())));
+}
+
+/// Each lexical rule, by the diagnostic the lexer alone gives (no parser involved). Expected
+/// codes come from elm 0.19.1's lexical rules (`Parse/Number.hs`, `String.hs`, `Variable.hs`).
+#[test]
+fn lexical_errors_by_rule() {
+    use nuni_base::codes::*;
+    let cases: &[(&str, Option<nuni_base::DiagCode>)] = &[
+        ("x = .if", Some(BAD_NAME)),
+        ("x = .iff", None),
+        ("x = Foo. 1", Some(BAD_NAME)),
+        ("x = Foo.Bar.baz", None),
+        ("x = Foo.if", None),
+        ("x = _a", Some(BAD_NAME)),
+        ("x = _", None),
+        ("x = 1.", Some(BAD_NUMBER)),
+        ("x = 1.5", None),
+        ("x = 01", Some(BAD_NUMBER)),
+        ("x = 0e5", Some(BAD_NUMBER)),
+        ("x = 1e5", None),
+        ("x = 1e", Some(BAD_NUMBER)),
+        ("x = 1x", Some(BAD_NUMBER)),
+        ("x = 0x", Some(BAD_NUMBER)),
+        ("x = 0x1F", None),
+        ("x = \"a\nb\"", Some(UNTERMINATED_LITERAL)),
+        ("x = \"\"\"a\nb\"\"\"", None),
+        ("x = \"\\q\"", Some(BAD_ESCAPE)),
+        ("x = \"\\u{FF}\"", Some(BAD_ESCAPE)),
+        ("x = \"\\u{1F600}\"", None),
+        ("x = ''", Some(BAD_CHAR)),
+        ("x = 'ab'", Some(BAD_CHAR)),
+        ("x = '\\n'", None),
+    ];
+    for (src, want) in cases {
+        let text = SourceText::new(src.as_bytes().to_vec()).unwrap();
+        let got = lex(&text, FileId(0)).diagnostics.first().map(|d| d.code);
+        assert_eq!(got, *want, "{src:?}");
+    }
+    assert!(!nuni_syntax::TokenKind::DocComment.is_trivia(), "doc comments are significant");
 }

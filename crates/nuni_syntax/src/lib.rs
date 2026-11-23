@@ -8,9 +8,12 @@
 pub mod cst;
 pub mod lex;
 pub mod parse;
+pub mod unicode;
 
 pub use cst::{Node, NodeId, SyntaxKind, SyntaxTree};
-pub use lex::{LINE_START, Lexed, NO_QUALIFIER, NameSyms, TokenKind, Tokens, lex};
+pub use lex::{
+    COL_MASK, LINE_START, Lexed, NO_QUALIFIER, NameSyms, POS_ADJACENT, TokenKind, Tokens, lex,
+};
 pub use parse::{MAX_DEPTH, parse};
 
 /// Padding after the text, so block-wise (SIMD) loads never need a tail path.

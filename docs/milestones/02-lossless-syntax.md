@@ -244,6 +244,9 @@ in bytes (2x to 8x scaling); lex+CST ≥ 1M lines/s. Gate: W1–W3 against their
 - CP1: a zipball whose SHA-1 differs from `endpoint.json` stays `unfetchable`: Elm refuses it too (`Details.hs:768`, `PP_BadArchiveHash`), so no 0.19.1 user can install it.
 - CP1: project-level reports are cached, except titles that describe the environment (`oracle::ENVIRONMENT_TITLES`, such as PROBLEM LOADING PACKAGE LIST); a bad `elm.json` is now a cached `project-error: <title>` exclusion, not an `oracle-failure`.
 - CP1: pinned projects may be packages (elm-in-elm/compiler is one), which are solved like registry packages; applications use their stated versions.
+- CP2: the identifier tables are Unicode 7.0.0 (`unicode::PINNED_UCD`): GHC 8.4.3's `base`, which built elm 0.19.1, carries Unicode 7.0 tables. UCD 6.3 and 8.0 to 11.0 each differ from the oracle; 7.0.0 agrees on all 1,111,936 tested code points in all three classes. The oracle verdicts are stored as bitsets in `$NUNI_CACHE/unicode/` (not in the oracle cache: a rejected 8,192-module build reports about 10 MB).
+- CP2: malformed UTF-8 (overlong forms, surrogates) never forms a name: the decoder is strict, where Elm decodes such bytes unchecked. Files with malformed UTF-8 in names stay unspecified.
+- CP2: `TokenKind::is_name` was removed (no user; the lexer interns by kind).
 
 ## Review history
 - Round 1 (4 lenses): 17 blockers, 11 distinct, all fixed; 2 cuts. Doc comments significant; 14

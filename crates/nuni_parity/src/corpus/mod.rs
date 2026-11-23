@@ -51,6 +51,42 @@ pub struct Corpus {
     pub oracle: Oracle,
 }
 
+/// An included corpus member, ready for comparison.
+pub struct Member {
+    /// `name@version`, or `owner/repo` for a project.
+    pub key: String,
+    /// Its sources.
+    pub dir: PathBuf,
+    /// Its module paths, relative to `dir`.
+    pub modules: Vec<String>,
+    /// The cached oracle outcome.
+    pub outcome: Option<crate::oracle::Outcome>,
+}
+
+impl Member {
+    /// The modules whose syntax the oracle accepted: those it did not report (accepted or
+    /// blocked; Elm reports every bad-syntax module).
+    pub fn syntax_clean(&self) -> Vec<&String> {
+        let Some(o) = &self.outcome else { return Vec::new() };
+        if o.report.get("type").and_then(|t| t.as_str()) == Some("error") {
+            return Vec::new();
+        }
+        let reported: BTreeSet<&str> = o.report["errors"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|e| e["path"].as_str()).collect())
+            .unwrap_or_default();
+        self.modules
+            .iter()
+            .filter(|m| !reported.iter().any(|r| r.ends_with(&format!("/{m}"))))
+            .collect()
+    }
+}
+
+/// The cache-key material of a member's build: the snapshot and its solved versions.
+fn key_extra(snapshot: &str, e: &Entry) -> String {
+    format!("snapshot {snapshot}\n{}", e.deps.join("\n"))
+}
+
 /// `name@version`.
 pub fn key(pkg: &PkgName, v: Version) -> String {
     format!("{}/{}@{v}", pkg.author, pkg.project)
@@ -586,7 +622,7 @@ impl Corpus {
             &name,
             staged,
         )?;
-        let key_extra = format!("snapshot {snapshot}\n{}", e.deps.join("\n"));
+        let key_extra = key_extra(snapshot, e);
         let secs = (120 + 2 * modules.len() as u64).min(1200);
         let spec = RunSpec {
             elm_home: Some(&home.dir),
@@ -715,6 +751,26 @@ impl Corpus {
         }
         self.save(m)?;
         Ok(excluded_now)
+    }
+
+    /// Every included member with its sources' directory, its module paths, and its cached
+    /// oracle outcome (`None` when it was never built).
+    pub fn members(&self) -> Result<Vec<Member>, String> {
+        let m = self.load()?;
+        let mut out = Vec::new();
+        for (k, e) in m.packages.iter().chain(m.projects.iter()) {
+            if !e.included() {
+                continue;
+            }
+            let dir = self.member_dir(k, e);
+            let modules = module_paths(&dir)?;
+            let outcome = self
+                .oracle
+                .cached(&dir, Variant::Pristine, &modules, &key_extra(&m.snapshot_sha256, e))
+                .map_err(|e| e.to_string())?;
+            out.push(Member { key: k.clone(), dir, modules, outcome });
+        }
+        Ok(out)
     }
 
     /// `report`: the yield.

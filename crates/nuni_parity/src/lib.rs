@@ -13,6 +13,7 @@ pub mod oracle;
 pub mod phase;
 pub mod record;
 pub mod run;
+pub mod unicode;
 
 /// Whether oracle-backed tests must run rather than skip (`NUNI_REQUIRE_ORACLE=1`).
 pub fn oracle_required_env() -> bool {

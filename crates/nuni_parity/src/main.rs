@@ -61,6 +61,8 @@ const USAGE: &str = "usage:
   nuni_parity conformance [<dir>]
   nuni_parity spec-coverage
   nuni_parity corpus snapshot|solve|fetch|build|report [--jobs N] [--retry]
+  nuni_parity unicode-oracle
+  nuni_parity unicode-tables <unicode-version> [--write]
 
 decode prints one `Module.name : type` line per exposed value, operator (`Basics.(+)`) and
 constructor. Types are normalized: constructors are qualified as `package:Module.Name`
@@ -209,6 +211,80 @@ fn corpus(step: &str, rest: &[&str]) -> Result<u8, String> {
     Ok(0)
 }
 
+/// `unicode-oracle`: the oracle's identifier classes for every non-ASCII code point.
+fn unicode_oracle() -> Result<u8, String> {
+    use nuni_parity::unicode::{Class, oracle_bits};
+    let oracle = Oracle::from_env().map_err(|e| e.to_string())?;
+    for class in Class::ALL {
+        let b = oracle_bits(&oracle, class)?;
+        println!(
+            "{class:?}: {} code points",
+            b.ranges().iter().map(|(l, h)| h - l + 1).sum::<u32>()
+        );
+    }
+    Ok(0)
+}
+
+/// `unicode-tables <version> [--write]`: compares the UCD `version` with the oracle and, with
+/// `--write`, writes the lexer's tables (only when they agree).
+fn unicode_tables(version: &str, write: bool) -> Result<u8, String> {
+    use nuni_parity::unicode::{
+        Class, cached_oracle_bits, categories, diff, from_categories, render_tables,
+    };
+    let oracle = Oracle::from_env().map_err(|e| e.to_string())?;
+    let path = oracle.root.join("unicode").join(format!("UnicodeData-{version}.txt"));
+    let bytes = match std::fs::read(&path) {
+        Ok(b) => b,
+        Err(_) => {
+            let url = format!("https://www.unicode.org/Public/{version}/ucd/UnicodeData.txt");
+            let b = nuni_parity::corpus::fetch::get(&url)?;
+            nuni_parity::corpus::fetch::write_atomic(&path, &b)?;
+            b
+        }
+    };
+    let sha = nuni_parity::oracle::sha256_hex(&bytes);
+    let cats = categories(std::str::from_utf8(&bytes).map_err(|e| e.to_string())?)?;
+    let mut sets = Vec::new();
+    let mut agree = true;
+    for class in Class::ALL {
+        let ucd = from_categories(&cats, class);
+        match cached_oracle_bits(&oracle.root, class) {
+            Some(o) => {
+                let d = diff(&ucd, &o);
+                println!("{class:?}: {} differences from the oracle", d.len());
+                for (cp, in_ucd) in d.iter().take(5) {
+                    println!("  U+{cp:04X}: UCD {in_ucd}, oracle {}", !in_ucd);
+                }
+                agree &= d.is_empty();
+            }
+            None => {
+                println!("{class:?}: no oracle bits (run `unicode-oracle`)");
+                agree = false;
+            }
+        }
+        sets.push((class, ucd));
+    }
+    println!("UnicodeData {version}: sha256 {sha}");
+    if write {
+        if (version, sha.as_str()) != nuni_parity::unicode::PINNED_UCD {
+            return Err(format!(
+                "only the pinned UCD {:?} may be written",
+                nuni_parity::unicode::PINNED_UCD
+            ));
+        }
+        if !agree {
+            return Err("the tables disagree with the oracle; not written".into());
+        }
+        let source = format!(
+            "Unicode {version} UnicodeData.txt (sha256 {sha}), equal to elm 0.19.1's verdicts on every non-ASCII code point"
+        );
+        std::fs::write("crates/nuni_syntax/src/unicode_tables.rs", render_tables(&source, &sets))
+            .map_err(|e| e.to_string())?;
+        println!("wrote crates/nuni_syntax/src/unicode_tables.rs");
+    }
+    Ok(u8::from(!agree))
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
@@ -225,6 +301,9 @@ fn main() -> ExitCode {
         ["conformance", dir] => conformance(dir),
         ["spec-coverage"] => spec_coverage("docs/spec", "tests/conformance"),
         ["corpus", step, rest @ ..] => corpus(step, rest),
+        ["unicode-oracle"] => unicode_oracle(),
+        ["unicode-tables", version] => unicode_tables(version, false),
+        ["unicode-tables", version, "--write"] => unicode_tables(version, true),
         _ => Err(USAGE.to_owned()),
     };
     match result {
