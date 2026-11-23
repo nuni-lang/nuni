@@ -17,7 +17,7 @@
 //! component is split again using only *direct* references, those not under a lambda, and
 //! only from zero-parameter definitions; a cycle there would never terminate (CYCLIC VALUE).
 
-use std::collections::{HashMap, HashSet};
+use nuni_base::hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use nuni_base::{Diagnostic, Idx, IndexVec, Phase, Span, Symbol, codes};
 use nuni_ir::{
@@ -204,7 +204,7 @@ impl<'a> Lower<'a> {
             }
             return;
         }
-        let mut seen: HashSet<Symbol> = HashSet::new();
+        let mut seen: HashSet<Symbol> = HashSet::default();
         for item in items.into_iter().filter(|&c| t.node(c).kind == SyntaxKind::ExposedName) {
             let Some(tok) = self.first_sig(item) else { continue };
             let Some((_, name)) = self.sym_of(tok) else { continue };
@@ -262,7 +262,7 @@ impl<'a> Lower<'a> {
     /// within the list and shadowing of anything in scope.
     fn binders(&mut self, pats: &[NodeId]) -> Vec<PatId> {
         let t = self.c.tree;
-        let mut bound_here: HashSet<Symbol> = HashSet::new();
+        let mut bound_here: HashSet<Symbol> = HashSet::default();
         let mut out = Vec::new();
         for &p in pats {
             let at = self.node_bytes(p);
@@ -551,9 +551,9 @@ pub fn canonicalize(c: &ModuleInput<'_>) -> (Hir, Vec<Diagnostic>) {
         c,
         hir: Hir { module: c.module, ..Hir::default() },
         diags: Vec::new(),
-        top: HashMap::new(),
+        top: HashMap::default(),
         scope: Vec::new(),
-        in_scope: HashMap::new(),
+        in_scope: HashMap::default(),
         deps: IndexVec::new(),
         current: None,
         lambda_depth: 0,

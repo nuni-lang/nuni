@@ -23,7 +23,7 @@
 //! silently (I6). Type terms deeper than [`MAX_TYPE_DEPTH`] and work beyond the budget give
 //! `Limit` diagnostics (I5).
 
-use std::collections::HashMap;
+use nuni_base::hash::FxHashMap as HashMap;
 
 use nuni_base::{DiagCode, Diagnostic, FileId, IndexVec, Interner, Phase, Span, Symbol, codes};
 use nuni_ir::{
@@ -499,10 +499,10 @@ impl<'a> Infer<'a> {
         let outer = self.cur_level;
         self.cur_level = outer + 1;
         // Annotated members: their schemes come from the annotations, generalized first.
-        let mut rigid_of: HashMap<DefIndex, u32> = HashMap::new();
+        let mut rigid_of: HashMap<DefIndex, u32> = HashMap::default();
         for &d in group {
             if let Some(ann) = self.hir.defs[d].annotation {
-                let mut rigids = HashMap::new();
+                let mut rigids = HashMap::default();
                 let t = self.annotation_type(ann, &mut rigids);
                 rigid_of.insert(d, t);
             } else {
@@ -598,7 +598,7 @@ pub fn infer(hir: Hir, file: FileId, interner: &Interner) -> (TypedIr, Vec<Diagn
         cur_level: 0,
         expr_var: IndexVec::from_iter(std::iter::repeat_n(0, n_exprs)),
         pat_var: IndexVec::from_iter(std::iter::repeat_n(0, hir.pats.len())),
-        local_var: HashMap::new(),
+        local_var: HashMap::default(),
         def_var: IndexVec::from_iter(std::iter::repeat_n(0, hir.defs.len())),
         def_done: IndexVec::from_iter(std::iter::repeat_n(false, hir.defs.len())),
         inst: Vec::new(),
@@ -617,7 +617,7 @@ pub fn infer(hir: Hir, file: FileId, interner: &Interner) -> (TypedIr, Vec<Diagn
     }
 
     let mut table = TypeTable::default();
-    let mut memo = HashMap::new();
+    let mut memo = HashMap::default();
     let expr_type = (0..n_exprs)
         .map(|i| {
             let v = inf.expr_var[ExprId(i as u32)];

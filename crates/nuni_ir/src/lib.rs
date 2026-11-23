@@ -6,7 +6,7 @@
 //! `extra` array as `(start, len)` ranges. This crate holds no algorithms beyond construction
 //! and traversal: inference lives in `nuni_sema`, verification in `nuni_recheck`.
 
-use std::collections::HashMap;
+use nuni_base::hash::FxHashMap as HashMap;
 use std::sync::Arc;
 
 use nuni_base::{IndexVec, ModuleId, Symbol, newtype_index};
@@ -496,8 +496,13 @@ pub fn display_type(table: &TypeTable, ty: TypeId, interner: &nuni_base::Interne
             TypeNode::Error => out.push('?'),
         }
     }
-    let mut names =
-        Names { interner, given: HashMap::new(), nodes: 0, plain: 0, classed: HashMap::new() };
+    let mut names = Names {
+        interner,
+        given: HashMap::default(),
+        nodes: 0,
+        plain: 0,
+        classed: HashMap::default(),
+    };
     let mut out = String::new();
     go(table, ty, &mut names, &mut out, 0);
     out
