@@ -84,6 +84,10 @@ pub mod codes {
     pub const INVALID_CHARACTER: DiagCode = DiagCode(1006);
     /// A construct outside the grammar nuni currently implements.
     pub const UNSUPPORTED_SYNTAX: DiagCode = DiagCode(1007);
+    /// A module header whose name does not match the file's path.
+    pub const MODULE_NAME_MISMATCH: DiagCode = DiagCode(1008);
+    /// A declaration that does not start at column 1.
+    pub const DECLARATION_INDENTED: DiagCode = DiagCode(1009);
 
     // 3xxx — names.
     /// A variable that is not bound.

@@ -3,9 +3,11 @@
 //! This crate is a binary with an internal library so that its integration tests can reach
 //! the modules. Nothing outside this crate may depend on it.
 
+pub mod conformance;
 pub mod docscheck;
 pub mod elmbin;
 pub mod normtype;
+pub mod nuni_side;
 pub mod oracle;
 pub mod phase;
 pub mod record;

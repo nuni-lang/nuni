@@ -29,7 +29,7 @@ pub trait Idx: Copy + Eq + Ord + std::hash::Hash + fmt::Debug {
 macro_rules! newtype_index {
     ($(#[$meta:meta])* $vis:vis struct $name:ident;) => {
         $(#[$meta])*
-        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
         #[repr(transparent)]
         $vis struct $name(pub u32);
 

@@ -1,0 +1,628 @@
+//! Type inference: Hindley–Milner with level-based generalization.
+//!
+//! The algorithm infers directly over the HIR, with no constraint tree (architecture D6).
+//! Generalization uses levels (Rémy 1992; Kiselyov, "How OCaml type checker works"): each
+//! type variable records the let-level at which it was created, binding a variable lowers the
+//! levels in the bound structure to its own, and at the end of a definition group only
+//! variables above the outer level are generalized. Elm achieves the same with ranks and pools
+//! (`compiler/src/Type/Solve.hs`).
+//!
+//! Type variables live in a union-find over flat arrays (`parent`, `level`, `content`), with
+//! path halving. Constrained variables follow Elm's classes, joined as in
+//! `compiler/src/Type/Unify.hs`: `number` admits `Int` and `Float`; `comparable` numbers,
+//! `Char` and `String`; `appendable` `String`; `compappend` `String`. Two classes unify to the
+//! more specific one where one exists (`number ⊓ comparable = number`,
+//! `comparable ⊓ appendable = compappend`), and fail otherwise.
+//!
+//! Top-level groups are inferred in dependency order. Inside a group, unannotated definitions
+//! are monomorphic; an annotated definition's scheme comes from its annotation before its body
+//! is checked, which permits polymorphic recursion as in Elm. Annotation variables are rigid.
+//!
+//! The occurs check runs when a variable is bound, so no cyclic type is ever built; a failure
+//! is INFINITE TYPE. Erroneous parts get the poison type `Error`, which unifies with anything
+//! silently (I6). Type terms deeper than [`MAX_TYPE_DEPTH`] and work beyond the budget give
+//! `Limit` diagnostics (I5).
+
+use std::collections::HashMap;
+
+use nuni_base::{DiagCode, Diagnostic, FileId, IndexVec, Interner, Phase, Span, Symbol, codes};
+use nuni_ir::{
+    AnnId, AnnKind, Class, DefIndex, ExprId, ExprKind, Hir, ItemKind, Literal, LocalId, PatId,
+    PatKind, Scheme, TyCon, TypeId, TypeNode, TypeTable, TypedIr,
+};
+
+/// The deepest type term inference builds (architecture I5).
+pub const MAX_TYPE_DEPTH: u32 = 10_000;
+
+const GENERIC: u32 = u32::MAX;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Content {
+    Flex(Option<Class>),
+    Rigid(Symbol, Option<Class>),
+    Fn(u32, u32),
+    Con(TyCon),
+    Unit,
+    Error,
+}
+
+/// Why unification failed.
+enum Fail {
+    Mismatch,
+    Infinite,
+    TooDeep,
+}
+
+struct Infer<'a> {
+    hir: &'a Hir,
+    file: FileId,
+    interner: &'a Interner,
+    parent: Vec<u32>,
+    level: Vec<u32>,
+    content: Vec<Content>,
+    cur_level: u32,
+    /// The type variable of each expression, pattern and local.
+    expr_var: IndexVec<ExprId, u32>,
+    pat_var: IndexVec<PatId, u32>,
+    local_var: HashMap<LocalId, u32>,
+    /// Per definition: its type variable (monomorphic inside its group, generalized after).
+    def_var: IndexVec<DefIndex, u32>,
+    def_done: IndexVec<DefIndex, bool>,
+    /// `(expr, fresh vars of the instantiation)`, in visit order.
+    inst: Vec<(ExprId, Vec<u32>)>,
+    diags: Vec<Diagnostic>,
+    work: u64,
+    budget: u64,
+    limited: bool,
+}
+
+impl<'a> Infer<'a> {
+    fn fresh(&mut self, c: Content) -> u32 {
+        let v = self.parent.len() as u32;
+        self.parent.push(v);
+        self.level.push(self.cur_level);
+        self.content.push(c);
+        v
+    }
+
+    fn find(&mut self, mut v: u32) -> u32 {
+        while self.parent[v as usize] != v {
+            let gp = self.parent[self.parent[v as usize] as usize];
+            self.parent[v as usize] = gp;
+            v = gp;
+        }
+        v
+    }
+
+    fn span(&self, (s, e): (u32, u32)) -> Span {
+        Span::new(self.file, s, e)
+    }
+
+    fn report(&mut self, code: DiagCode, at: (u32, u32), msg: &str) {
+        let span = self.span(at);
+        self.diags.push(Diagnostic::error(Phase::Types, code, span, msg));
+    }
+
+    fn limit(&mut self, code: DiagCode, at: (u32, u32), msg: &str) {
+        if !self.limited {
+            self.limited = true;
+            let span = self.span(at);
+            self.diags.push(Diagnostic::limit(Phase::Types, code, span, msg));
+        }
+    }
+
+    /// Checks that `v` does not occur in the structure of `root`, and lowers the levels of
+    /// the variables there to `lvl` (Rémy's level adjustment). Depth-bounded.
+    fn occurs_adjust(&mut self, v: u32, t: u32, lvl: u32, depth: u32) -> Result<(), Fail> {
+        self.work += 1;
+        if depth >= MAX_TYPE_DEPTH {
+            return Err(Fail::TooDeep);
+        }
+        let r = self.find(t);
+        if r == v {
+            return Err(Fail::Infinite);
+        }
+        if self.level[r as usize] != GENERIC && self.level[r as usize] > lvl {
+            self.level[r as usize] = lvl;
+        }
+        if let Content::Fn(a, b) = self.content[r as usize] {
+            self.occurs_adjust(v, a, lvl, depth + 1)?;
+            self.occurs_adjust(v, b, lvl, depth + 1)?;
+        }
+        Ok(())
+    }
+
+    fn class_admits(class: Option<Class>, con: TyCon) -> bool {
+        match class {
+            None => true,
+            Some(Class::Number) => con == TyCon::INT || con == TyCon::FLOAT,
+            Some(Class::Comparable) => {
+                [TyCon::INT, TyCon::FLOAT, TyCon::CHAR, TyCon::STRING].contains(&con)
+            }
+            Some(Class::Appendable | Class::CompAppend) => con == TyCon::STRING,
+        }
+    }
+
+    /// The meet of two classes, or `Err` when no type satisfies both.
+    fn meet(a: Option<Class>, b: Option<Class>) -> Result<Option<Class>, ()> {
+        use Class::*;
+        Ok(match (a, b) {
+            (None, x) | (x, None) => x,
+            (Some(x), Some(y)) if x == y => Some(x),
+            (Some(Number), Some(Comparable)) | (Some(Comparable), Some(Number)) => Some(Number),
+            (Some(Comparable), Some(Appendable)) | (Some(Appendable), Some(Comparable)) => {
+                Some(CompAppend)
+            }
+            (Some(CompAppend), Some(Comparable | Appendable))
+            | (Some(Comparable | Appendable), Some(CompAppend)) => Some(CompAppend),
+            _ => return Err(()),
+        })
+    }
+
+    /// Whether a rigid variable of class `rigid` satisfies the flexible class `flex`.
+    fn rigid_satisfies(rigid: Option<Class>, flex: Option<Class>) -> bool {
+        use Class::*;
+        match (flex, rigid) {
+            (None, _) => true,
+            (Some(f), Some(r)) if f == r => true,
+            (Some(Comparable), Some(Number | CompAppend)) => true,
+            (Some(Appendable), Some(CompAppend)) => true,
+            _ => false,
+        }
+    }
+
+    fn bind(&mut self, v: u32, to: u32) -> Result<(), Fail> {
+        let lvl = self.level[v as usize];
+        self.occurs_adjust(v, to, lvl, 0)?;
+        self.parent[v as usize] = to;
+        Ok(())
+    }
+
+    fn unify(&mut self, a: u32, b: u32, depth: u32) -> Result<(), Fail> {
+        self.work += 1;
+        if depth >= MAX_TYPE_DEPTH {
+            return Err(Fail::TooDeep);
+        }
+        let (a, b) = (self.find(a), self.find(b));
+        if a == b {
+            return Ok(());
+        }
+        let (ca, cb) = (self.content[a as usize], self.content[b as usize]);
+        use Content::*;
+        match (ca, cb) {
+            (Error, _) | (_, Error) => {
+                self.content[a as usize] = Error;
+                self.content[b as usize] = Error;
+                self.parent[b as usize] = a;
+                Ok(())
+            }
+            (Flex(x), Flex(y)) => {
+                let class = Self::meet(x, y).map_err(|()| Fail::Mismatch)?;
+                let lvl = self.level[a as usize].min(self.level[b as usize]);
+                self.parent[a as usize] = b;
+                self.level[b as usize] = lvl;
+                self.content[b as usize] = Flex(class);
+                Ok(())
+            }
+            (Flex(x), Rigid(_, r)) => {
+                if Self::rigid_satisfies(r, x) {
+                    self.bind(a, b)
+                } else {
+                    Err(Fail::Mismatch)
+                }
+            }
+            (Rigid(_, r), Flex(x)) => {
+                if Self::rigid_satisfies(r, x) {
+                    self.bind(b, a)
+                } else {
+                    Err(Fail::Mismatch)
+                }
+            }
+            (Flex(x), Con(c)) => {
+                if Self::class_admits(x, c) {
+                    self.bind(a, b)
+                } else {
+                    Err(Fail::Mismatch)
+                }
+            }
+            (Con(c), Flex(x)) => {
+                if Self::class_admits(x, c) {
+                    self.bind(b, a)
+                } else {
+                    Err(Fail::Mismatch)
+                }
+            }
+            (Flex(None), _) => self.bind(a, b),
+            (_, Flex(None)) => self.bind(b, a),
+            (Flex(Some(_)), _) | (_, Flex(Some(_))) => Err(Fail::Mismatch),
+            (Fn(a1, a2), Fn(b1, b2)) => {
+                self.parent[a as usize] = b;
+                self.unify(a1, b1, depth + 1)?;
+                self.unify(a2, b2, depth + 1)
+            }
+            (Con(x), Con(y)) if x == y => {
+                self.parent[a as usize] = b;
+                Ok(())
+            }
+            (Unit, Unit) => {
+                self.parent[a as usize] = b;
+                Ok(())
+            }
+            _ => Err(Fail::Mismatch),
+        }
+    }
+
+    /// Unifies and reports a failure at `at`; the parts become `Error` so it is reported once.
+    fn expect(&mut self, actual: u32, expected: u32, at: (u32, u32)) {
+        if self.work > self.budget {
+            self.limit(codes::WORK_LIMIT, at, "type inference exceeded its work budget");
+            return;
+        }
+        match self.unify(actual, expected, 0) {
+            Ok(()) => {}
+            Err(Fail::Mismatch) => {
+                self.report(
+                    codes::TYPE_MISMATCH,
+                    at,
+                    "this expression has a type that does not match what is expected here",
+                );
+                self.poison(actual);
+                self.poison(expected);
+            }
+            Err(Fail::Infinite) => {
+                self.report(codes::INFINITE_TYPE, at, "this would need an infinite type");
+                self.poison(actual);
+                self.poison(expected);
+            }
+            Err(Fail::TooDeep) => {
+                self.limit(
+                    codes::TYPE_DEPTH_LIMIT,
+                    at,
+                    "this type is nested more than 10,000 levels deep",
+                );
+                self.poison(actual);
+                self.poison(expected);
+            }
+        }
+    }
+
+    fn poison(&mut self, v: u32) {
+        let r = self.find(v);
+        self.content[r as usize] = Content::Error;
+    }
+
+    // ---- annotations, generalization, instantiation ----
+
+    fn annotation_type(&mut self, ann: AnnId, rigids: &mut HashMap<Symbol, u32>) -> u32 {
+        match self.hir.anns[ann] {
+            AnnKind::Var(name) => {
+                if let Some(&v) = rigids.get(&name) {
+                    return v;
+                }
+                let class = Class::of_name(self.interner.resolve(name));
+                let v = self.fresh(Content::Rigid(name, class));
+                rigids.insert(name, v);
+                v
+            }
+            AnnKind::Con(c) => self.fresh(Content::Con(c)),
+            AnnKind::Arrow(a, b) => {
+                let a = self.annotation_type(a, rigids);
+                let b = self.annotation_type(b, rigids);
+                self.fresh(Content::Fn(a, b))
+            }
+            AnnKind::Unit => self.fresh(Content::Unit),
+            AnnKind::Error => self.fresh(Content::Error),
+        }
+    }
+
+    /// Marks every variable above `outer` in the structure of `v` generic.
+    fn generalize(&mut self, v: u32, outer: u32, depth: u32) {
+        if depth >= MAX_TYPE_DEPTH {
+            return;
+        }
+        let r = self.find(v);
+        let lvl = self.level[r as usize];
+        if lvl != GENERIC && lvl > outer {
+            self.level[r as usize] = GENERIC;
+        }
+        if let Content::Fn(a, b) = self.content[r as usize] {
+            self.generalize(a, outer, depth + 1);
+            self.generalize(b, outer, depth + 1);
+        }
+    }
+
+    /// The generic variables of `v`'s structure, in preorder of first occurrence.
+    fn generic_vars(&mut self, v: u32, out: &mut Vec<u32>, depth: u32) {
+        self.work += 1;
+        if depth >= MAX_TYPE_DEPTH {
+            return;
+        }
+        let r = self.find(v);
+        match self.content[r as usize] {
+            Content::Flex(_) | Content::Rigid(..) => {
+                if self.level[r as usize] == GENERIC && !out.contains(&r) {
+                    out.push(r);
+                }
+            }
+            Content::Fn(a, b) => {
+                self.generic_vars(a, out, depth + 1);
+                self.generic_vars(b, out, depth + 1);
+            }
+            _ => {}
+        }
+    }
+
+    /// Copies `v` with its generic variables replaced as in `map` (fresh, non-generic).
+    fn instantiate(&mut self, v: u32, map: &HashMap<u32, u32>, depth: u32) -> u32 {
+        if depth >= MAX_TYPE_DEPTH {
+            return self.fresh(Content::Error);
+        }
+        let r = self.find(v);
+        if let Some(&fresh) = map.get(&r) {
+            return fresh;
+        }
+        // Non-generic structure is shared, not copied.
+        if self.level[r as usize] != GENERIC {
+            return r;
+        }
+        self.work += 1;
+        match self.content[r as usize] {
+            Content::Fn(a, b) => {
+                let a = self.instantiate(a, map, depth + 1);
+                let b = self.instantiate(b, map, depth + 1);
+                self.fresh(Content::Fn(a, b))
+            }
+            other => self.fresh(other),
+        }
+    }
+
+    // ---- expressions ----
+
+    fn expr(&mut self, e: ExprId) -> u32 {
+        let at = self.hir.expr_span[e];
+        let v = match self.hir.exprs[e] {
+            ExprKind::Literal(Literal::Int) => self.fresh(Content::Flex(Some(Class::Number))),
+            ExprKind::Literal(Literal::Float) => self.fresh(Content::Con(TyCon::FLOAT)),
+            ExprKind::Literal(Literal::String) => self.fresh(Content::Con(TyCon::STRING)),
+            ExprKind::Literal(Literal::Char) => self.fresh(Content::Con(TyCon::CHAR)),
+            ExprKind::Literal(Literal::Unit) => self.fresh(Content::Unit),
+            ExprKind::Local(l) => {
+                self.local_var.get(&l).copied().unwrap_or_else(|| self.fresh(Content::Error))
+            }
+            ExprKind::Global(g) => {
+                debug_assert_eq!(g.item.kind(), ItemKind::Value);
+                let def = DefIndex(g.item.index());
+                let dv = self.def_var[def];
+                if self.work > self.budget {
+                    self.limit(codes::WORK_LIMIT, at, "type inference exceeded its work budget");
+                    self.fresh(Content::Error)
+                } else if self.def_done[def] {
+                    let mut vars = Vec::new();
+                    self.generic_vars(dv, &mut vars, 0);
+                    let fresh: Vec<u32> = vars
+                        .iter()
+                        .map(|&g| {
+                            let c = match self.content[g as usize] {
+                                Content::Rigid(_, class) | Content::Flex(class) => {
+                                    Content::Flex(class)
+                                }
+                                other => other,
+                            };
+                            self.fresh(c)
+                        })
+                        .collect();
+                    let map: HashMap<u32, u32> =
+                        vars.iter().copied().zip(fresh.iter().copied()).collect();
+                    self.inst.push((e, fresh));
+                    self.instantiate(dv, &map, 0)
+                } else {
+                    dv
+                }
+            }
+            ExprKind::Lambda { params, body } => {
+                let ps: Vec<PatId> = self.hir.extra(params).iter().map(|&p| PatId(p)).collect();
+                let pvs: Vec<u32> = ps.iter().map(|&p| self.pattern(p)).collect();
+                let mut t = self.expr(body);
+                for &pv in pvs.iter().rev() {
+                    t = self.fresh(Content::Fn(pv, t));
+                }
+                t
+            }
+            ExprKind::Call { func, args } => {
+                let mut f = self.expr(func);
+                for &a in self.hir.extra(args).to_vec().iter() {
+                    let av = self.expr(ExprId(a));
+                    let r = self.fresh(Content::Flex(None));
+                    let want = self.fresh(Content::Fn(av, r));
+                    let at_arg = (self.hir.expr_span[func].0, self.hir.expr_span[ExprId(a)].1);
+                    self.expect(f, want, at_arg);
+                    f = r;
+                }
+                f
+            }
+            ExprKind::Error => self.fresh(Content::Error),
+        };
+        self.expr_var[e] = v;
+        v
+    }
+
+    fn pattern(&mut self, p: PatId) -> u32 {
+        let v = match self.hir.pats[p] {
+            PatKind::Var(l) => {
+                let v = self.fresh(Content::Flex(None));
+                self.local_var.insert(l, v);
+                v
+            }
+            PatKind::Anything => self.fresh(Content::Flex(None)),
+            PatKind::Error => self.fresh(Content::Error),
+        };
+        self.pat_var[p] = v;
+        v
+    }
+
+    fn def_body(&mut self, d: DefIndex) -> u32 {
+        let def = self.hir.defs[d];
+        let ps: Vec<PatId> = self.hir.extra(def.params).iter().map(|&p| PatId(p)).collect();
+        let pvs: Vec<u32> = ps.iter().map(|&p| self.pattern(p)).collect();
+        let mut t = self.expr(def.body);
+        for &pv in pvs.iter().rev() {
+            t = self.fresh(Content::Fn(pv, t));
+        }
+        t
+    }
+
+    fn group(&mut self, group: &[DefIndex]) {
+        let outer = self.cur_level;
+        self.cur_level = outer + 1;
+        // Annotated members: their schemes come from the annotations, generalized first.
+        let mut rigid_of: HashMap<DefIndex, u32> = HashMap::new();
+        for &d in group {
+            if let Some(ann) = self.hir.defs[d].annotation {
+                let mut rigids = HashMap::new();
+                let t = self.annotation_type(ann, &mut rigids);
+                rigid_of.insert(d, t);
+            } else {
+                self.def_var[d] = self.fresh(Content::Flex(None));
+            }
+        }
+        // Annotated definitions are usable polymorphically while the group is checked.
+        for (&d, &t) in &rigid_of {
+            self.generalize(t, outer, 0);
+            self.def_var[d] = t;
+            self.def_done[d] = true;
+        }
+        for &d in group {
+            let body = self.def_body(d);
+            let at = self.hir.defs[d].name_span;
+            match rigid_of.get(&d) {
+                Some(&ann) => {
+                    // Check the body against a rigid (non-generic) copy of the annotation.
+                    let mut vars = Vec::new();
+                    self.generic_vars(ann, &mut vars, 0);
+                    let skolems: Vec<u32> =
+                        vars.iter().map(|&g| self.fresh(self.content[g as usize])).collect();
+                    let map: HashMap<u32, u32> = vars.iter().copied().zip(skolems).collect();
+                    let expected = self.instantiate(ann, &map, 0);
+                    self.expect(body, expected, at);
+                }
+                None => {
+                    let dv = self.def_var[d];
+                    self.expect(body, dv, at);
+                }
+            }
+        }
+        self.cur_level = outer;
+        for &d in group {
+            if !rigid_of.contains_key(&d) {
+                let dv = self.def_var[d];
+                self.generalize(dv, outer, 0);
+                self.def_done[d] = true;
+            }
+        }
+    }
+
+    // ---- freezing into the type table ----
+
+    fn freeze(
+        &mut self,
+        v: u32,
+        table: &mut TypeTable,
+        memo: &mut HashMap<u32, TypeId>,
+        depth: u32,
+    ) -> TypeId {
+        let r = self.find(v);
+        if let Some(&t) = memo.get(&r) {
+            return t;
+        }
+        let node = if depth >= MAX_TYPE_DEPTH {
+            TypeNode::Error
+        } else {
+            match self.content[r as usize] {
+                Content::Flex(class) => TypeNode::Var { id: r, class, name: None },
+                Content::Rigid(name, class) => TypeNode::Var { id: r, class, name: Some(name) },
+                Content::Fn(a, b) => {
+                    let a = self.freeze(a, table, memo, depth + 1);
+                    let b = self.freeze(b, table, memo, depth + 1);
+                    TypeNode::Fn(a, b)
+                }
+                Content::Con(c) => TypeNode::Con(c, Vec::new()),
+                Content::Unit => TypeNode::Unit,
+                Content::Error => TypeNode::Error,
+            }
+        };
+        let t = table.intern(node);
+        memo.insert(r, t);
+        t
+    }
+}
+
+/// Infers the types of a canonicalized module.
+pub fn infer(hir: Hir, file: FileId, interner: &Interner) -> (TypedIr, Vec<Diagnostic>) {
+    let n_exprs = hir.exprs.len();
+    let mut inf = Infer {
+        hir: &hir,
+        file,
+        interner,
+        parent: Vec::new(),
+        level: Vec::new(),
+        content: Vec::new(),
+        cur_level: 0,
+        expr_var: IndexVec::from_iter(std::iter::repeat_n(0, n_exprs)),
+        pat_var: IndexVec::from_iter(std::iter::repeat_n(0, hir.pats.len())),
+        local_var: HashMap::new(),
+        def_var: IndexVec::from_iter(std::iter::repeat_n(0, hir.defs.len())),
+        def_done: IndexVec::from_iter(std::iter::repeat_n(false, hir.defs.len())),
+        inst: Vec::new(),
+        diags: Vec::new(),
+        work: 0,
+        // I5: work (unification steps, occurs checks, type walks and instantiation copies) is
+        // bounded by a constant times the module's size.
+        budget: 64 * (n_exprs as u64 + hir.anns.len() as u64 + hir.pats.len() as u64) + 100_000,
+        limited: false,
+    };
+    // Placeholder variable 0 so unvisited entries have a valid target.
+    let placeholder = inf.fresh(Content::Error);
+    debug_assert_eq!(placeholder, 0);
+    for group in hir.sccs.clone() {
+        inf.group(&group);
+    }
+
+    let mut table = TypeTable::default();
+    let mut memo = HashMap::new();
+    let expr_type = (0..n_exprs)
+        .map(|i| {
+            let v = inf.expr_var[ExprId(i as u32)];
+            inf.freeze(v, &mut table, &mut memo, 0)
+        })
+        .collect();
+    let pat_type = (0..hir.pats.len())
+        .map(|i| {
+            let v = inf.pat_var[PatId(i as u32)];
+            inf.freeze(v, &mut table, &mut memo, 0)
+        })
+        .collect();
+    let def_scheme = (0..hir.defs.len())
+        .map(|i| {
+            let dv = inf.def_var[DefIndex(i as u32)];
+            let mut vars = Vec::new();
+            inf.generic_vars(dv, &mut vars, 0);
+            let ty = inf.freeze(dv, &mut table, &mut memo, 0);
+            let vars = vars.into_iter().map(|g| inf.freeze(g, &mut table, &mut memo, 0)).collect();
+            Scheme { vars, ty }
+        })
+        .collect();
+    let mut inst_rows: Vec<(ExprId, Vec<u32>)> = std::mem::take(&mut inf.inst);
+    inst_rows.sort_by_key(|(e, _)| *e);
+    let mut inst = Vec::with_capacity(inst_rows.len());
+    let mut inst_args = Vec::new();
+    for (e, vars) in inst_rows {
+        let start = inst_args.len() as u32;
+        for v in vars {
+            inst_args.push(inf.freeze(v, &mut table, &mut memo, 0));
+        }
+        inst.push((e, start, inst_args.len() as u32 - start));
+    }
+    let diags = std::mem::take(&mut inf.diags);
+    drop(inf);
+    (TypedIr { hir, types: table, expr_type, pat_type, def_scheme, inst, inst_args }, diags)
+}

@@ -34,6 +34,13 @@ impl Symbol {
     pub fn as_u32(self) -> u32 {
         self.0
     }
+
+    /// Rebuilds a symbol from [`Symbol::as_u32`] output (for IDs stored in flat arrays, such
+    /// as a syntax tree's remapped name symbols). Never invent raw values.
+    #[inline]
+    pub fn from_raw(raw: u32) -> Self {
+        Symbol(raw)
+    }
 }
 
 /// A file-local name ID, valid only with the [`LocalInterner`] that issued it.
