@@ -37,8 +37,9 @@ the start of each line. A carriage return in whitespace or inside a multi-line s
 advance the column; one inside a comment or a single-line string or char literal does.
 
 <a id="lex.comment.any-content"></a>
-**[lex.comment.any-content]** A comment may contain any byte except as stated in
-`lex.whitespace.tab-forbidden`; in particular a NUL byte is ordinary comment content.
+**[lex.comment.any-content]** A comment may contain any character other than those
+`lex.whitespace.tab-forbidden` excludes, including NUL (a line comment ends at the first
+newline). Invalid UTF-8 inside comments is not yet specified.
 
 ## 1.3 Number literals
 

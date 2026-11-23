@@ -106,7 +106,11 @@ pub fn run_project(
                 .zip(verdicts)
                 .map(|(name, (_, v))| {
                     let mut r = oracle_record(&id, name, v, typed.as_ref().ok());
-                    if let (Some(e), Verdict::Excluded) = (&typed_error, r.verdict) {
+                    // Explain a missing `.elmi` by the failed build; keep any other reason
+                    // (such as `unmapped-title`) as it is.
+                    if let (Some(e), Verdict::Excluded) = (&typed_error, r.verdict)
+                        && r.reason.as_deref().is_some_and(|why| why.contains("no .elmi"))
+                    {
                         r.reason =
                             Some(format!("oracle-failure: the rewrite-exposing build failed: {e}"));
                     }
