@@ -179,6 +179,21 @@ pub fn parse_options(package_name: &str) -> nuni_syntax::ParseOptions {
     }
 }
 
+#[cfg(test)]
+mod options_tests {
+    #[test]
+    fn options_follow_the_package_name() {
+        let o = super::parse_options("elm/core");
+        assert!(o.package && o.kernel);
+        let o = super::parse_options("elm-explorations/test");
+        assert!(o.package && o.kernel);
+        let o = super::parse_options("rtfeldman/elm-css");
+        assert!(o.package && !o.kernel);
+        let o = super::parse_options("app");
+        assert!(!o.package && !o.kernel);
+    }
+}
+
 /// The module name written in a header, if any.
 fn header_name(tree: &SyntaxTree, src: &[u8], file: FileId) -> Option<(String, Span)> {
     let header = tree

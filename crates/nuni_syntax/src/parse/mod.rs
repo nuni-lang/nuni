@@ -91,8 +91,8 @@ struct Parser<'t> {
     /// The local symbols of [`CTX_WORDS`].
     ctx_syms: [u32; 8],
     effects: Effects,
-    /// The span of the first port declaration's name, if any.
-    first_port: Option<Span>,
+    /// The span of the last port declaration's name, if any.
+    last_port: Option<Span>,
 }
 
 /// No name at this significant token.
@@ -140,6 +140,14 @@ impl<'t> Parser<'t> {
     /// Whether the current declaration continues at the current token.
     fn continues(&self) -> bool {
         !self.at_boundary()
+    }
+
+    /// Whether the token at `self.pos + k` continues the current declaration.
+    fn continues_at(&self, k: usize) -> bool {
+        match self.toks.sig_col.get(self.pos + k) {
+            None => false,
+            Some(&c) => !(c & LINE_START != 0 && c & COL_MASK == 1),
+        }
     }
 
     /// Whether the token at `self.pos + k` directly follows the one before it (no trivia).
@@ -416,7 +424,7 @@ impl<'t> Parser<'t> {
         if self.diags.iter().any(|d| d.phase == Phase::Syntax) {
             return;
         }
-        let (opts, port) = (self.opts, self.first_port);
+        let (opts, port) = (self.opts, self.last_port);
         let problem = match self.effects {
             Effects::Headerless => None,
             Effects::Plain(header) => port.map(|p| {
@@ -482,7 +490,7 @@ pub fn parse(
         sig_sym,
         ctx_syms,
         effects: Effects::Headerless,
-        first_port: None,
+        last_port: None,
     };
     p.file();
     let Parser { nodes, diags, .. } = p;

@@ -48,6 +48,13 @@ impl<'a> Lower<'a> {
         Span::new(self.c.file, s, e)
     }
 
+    /// A construct the parser accepts and canon does not handle yet (plan M2-D6): a Names
+    /// error, so the module is never accepted by mistake.
+    fn unsupported(&mut self, id: NodeId, kind: SyntaxKind) {
+        let at = self.node_bytes(id);
+        self.names(codes::UNSUPPORTED, at, format!("{kind:?} is not supported yet"));
+    }
+
     fn names(&mut self, code: nuni_base::DiagCode, at: (u32, u32), msg: String) {
         let span = self.span(at);
         self.diags.push(Diagnostic::error(Phase::Names, code, span, msg));
@@ -91,7 +98,8 @@ impl<'a> Lower<'a> {
             match t.node(child).kind {
                 SyntaxKind::ModuleHeader => header = Some(child),
                 SyntaxKind::ValueDecl => decls.push(child),
-                _ => {}
+                SyntaxKind::Error | SyntaxKind::Eof => {}
+                kind => self.unsupported(child, kind),
             }
         }
 
@@ -262,7 +270,10 @@ impl<'a> Lower<'a> {
                     PatKind::Var(local)
                 }
                 SyntaxKind::PAnything => PatKind::Anything,
-                _ => PatKind::Error,
+                kind => {
+                    self.unsupported(p, kind);
+                    PatKind::Error
+                }
             };
             let id = self.hir.pats.push(kind);
             self.hir.pat_span.push(at);
@@ -372,7 +383,10 @@ impl<'a> Lower<'a> {
             }
             SyntaxKind::TUnit => AnnKind::Unit,
             // A type with arguments is beyond milestone 1's types.
-            SyntaxKind::TCon if !t.children(id).is_empty() => AnnKind::Error,
+            SyntaxKind::TCon if !t.children(id).is_empty() => {
+                self.unsupported(id, SyntaxKind::TCon);
+                AnnKind::Error
+            }
             SyntaxKind::TCon => {
                 let tok = self.first_sig(id).expect("type token");
                 match self.sym_of(tok) {
@@ -403,7 +417,11 @@ impl<'a> Lower<'a> {
                 Some(&inner) => return self.ann(inner),
                 None => AnnKind::Error,
             },
-            _ => AnnKind::Error,
+            SyntaxKind::Missing | SyntaxKind::Error => AnnKind::Error,
+            kind => {
+                self.unsupported(id, kind);
+                AnnKind::Error
+            }
         };
         self.push_ann(kind, at)
     }

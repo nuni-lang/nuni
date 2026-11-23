@@ -109,13 +109,10 @@ pub fn module_name(rel: &Path) -> Option<String> {
 /// not part of the project.
 pub fn is_module_path(rel: &Path) -> bool {
     let stem = rel.with_extension("");
-    stem.components().all(|c| {
-        c.as_os_str().to_str().is_some_and(|part| {
-            let mut chars = part.chars();
-            chars.next().is_some_and(char::is_uppercase)
-                && chars.all(|ch| ch.is_alphanumeric() || ch == '_')
-        })
-    })
+    rel.extension().is_some_and(|e| e == "elm")
+        && stem
+            .components()
+            .all(|c| c.as_os_str().to_str().is_some_and(nuni_syntax::unicode::is_upper_name))
 }
 
 /// Loads the project rooted at `dir` (the directory holding `elm.json`).
@@ -169,6 +166,33 @@ mod tests {
         .unwrap();
         assert_eq!(e.source_dirs, ["src", "lib"]);
         assert_eq!(e.dependencies, [("elm/core".to_owned(), "1.0.5".to_owned())]);
+    }
+
+    #[test]
+    fn module_paths_are_upper_names() {
+        assert!(
+            is_module_path(Path::new("A.elm")) && is_module_path(Path::new("Html/Attributes.elm"))
+        );
+        assert!(is_module_path(Path::new("Élan/B.elm")), "Unicode 7 uppercase starts");
+        assert!(!is_module_path(Path::new("cli/src/templates/add/advanced.elm")));
+        assert!(!is_module_path(Path::new("A/b.elm")) && !is_module_path(Path::new("A-B.elm")));
+        assert!(!is_module_path(Path::new("A.js")));
+    }
+
+    #[test]
+    fn a_package_keeps_its_name() {
+        let pkg =
+            parse_elm_json(r#"{"type":"package","name":"elm/core","dependencies":{}}"#).unwrap();
+        assert_eq!(pkg.name.as_deref(), Some("elm/core"));
+        assert!(
+            parse_elm_json(r#"{"type":"package","dependencies":{}}"#).is_err(),
+            "a package needs a name"
+        );
+        let app = parse_elm_json(
+            r#"{"type":"application","source-directories":["src"],"dependencies":{"direct":{}}}"#,
+        )
+        .unwrap();
+        assert_eq!(app.name, None);
     }
 
     #[test]

@@ -124,6 +124,9 @@ pub mod codes {
     pub const EXPORT_DUPLICATE: DiagCode = DiagCode(3007);
     /// A type name that is not defined.
     pub const UNKNOWN_TYPE: DiagCode = DiagCode(3008);
+    /// A construct the parser accepts but sema does not handle yet (plan M2-D6): it lowers to
+    /// the poison type with this diagnostic, so the module is never accepted by mistake.
+    pub const UNSUPPORTED: DiagCode = DiagCode(3009);
 
     // 4xxx — types.
     /// Two types that do not unify.

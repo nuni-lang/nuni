@@ -111,3 +111,25 @@ fn a_standalone_file_needs_no_header() {
     let result = check(&p, &Options::default());
     assert_eq!(result.modules[0].verdict, Verdict::Accept, "{:?}", result.modules[0].diagnostics);
 }
+
+/// Constructs the parser accepts but sema does not handle yet are Names errors (plan M2-D6),
+/// never a false accept.
+#[test]
+fn unsupported_constructs_are_names_errors() {
+    for src in [
+        "module Main exposing (..)\n\n\nf : List Int -> Int\nf x =\n    x\n",
+        "module Main exposing (..)\n\nimport Dict\n\n\nx =\n    1\n",
+        "module Main exposing (..)\n\n\ntype alias R =\n    { a : Int }\n\n\nx =\n    1\n",
+        "module Main exposing (..)\n\n\nf ( a, b ) =\n    a\n",
+    ] {
+        let result = check(&project(src.to_owned()), &Options::default());
+        let m = &result.modules[0];
+        assert_eq!(
+            m.verdict,
+            Verdict::Reject(nuni_base::Phase::Names),
+            "{src:?}: {:?}",
+            m.diagnostics
+        );
+        assert!(m.diagnostics.iter().any(|d| d.code == nuni_base::codes::UNSUPPORTED), "{src:?}");
+    }
+}

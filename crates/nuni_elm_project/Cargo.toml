@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 nuni_base.workspace = true
 nuni_driver.workspace = true
+nuni_syntax.workspace = true
 
 [lints]
 workspace = true

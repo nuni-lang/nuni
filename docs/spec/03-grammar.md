@@ -27,6 +27,11 @@ by `(..)` to expose its constructors, with or without spaces (`Maybe(..)`, `Mayb
 exposed operator is written in parentheses with no spaces (`(+)`). A file that starts with
 `port` or `effect` commits to a header.
 
+<a id="grammar.module.name"></a>
+**[grammar.module.name]** A module in a source directory must have a header, and its name must
+match its path: `src/A/B.elm` is `module A.B`. A file checked on its own (outside the source
+directories) may omit the header and is then `Main`.
+
 <a id="grammar.module.doc"></a>
 **[grammar.module.doc]** The first documentation comment after the header, on a fresh line, is
 the module's documentation, even when a documented declaration follows it.

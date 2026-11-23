@@ -205,17 +205,6 @@ fn application_deps(elm_json: &serde_json::Value) -> Result<Vec<String>, String>
     Ok(out.into_iter().collect())
 }
 
-/// Whether `path` (relative to a source directory) names a module: every component is an
-/// upper name (`A/B.elm`).
-fn is_module_path(path: &str) -> bool {
-    let Some(stem) = path.strip_suffix(".elm") else { return false };
-    stem.split('/').all(|part| {
-        let mut chars = part.chars();
-        chars.next().is_some_and(char::is_uppercase)
-            && chars.all(|c| c.is_alphanumeric() || c == '_')
-    })
-}
-
 /// Whether an exclusion was recorded by `build` (and so is re-judged when the runner changes).
 fn is_build_exclusion(e: &Entry) -> bool {
     !e.included()
@@ -283,7 +272,7 @@ pub fn module_paths(dir: &Path) -> Result<Vec<String>, String> {
             out.extend(
                 found
                     .into_iter()
-                    .filter(|f| is_module_path(f))
+                    .filter(|f| nuni_elm_project::is_module_path(Path::new(f)))
                     .map(|f| base.join(f).to_string_lossy().into_owned()),
             );
         }
@@ -925,15 +914,6 @@ mod tests {
         assert!(!has_glsl_block(b"x = \"\"\"\n[glsl|\n\"\"\""));
         assert!(!has_glsl_block(b"x = \"\\\"[glsl|\""));
         assert!(has_glsl_block(b"x = \"a\" ++ [glsl| |]"));
-    }
-
-    #[test]
-    fn module_paths_name_modules() {
-        assert!(is_module_path("A.elm") && is_module_path("Html/Attributes.elm"));
-        assert!(!is_module_path("cli/src/templates/add/advanced.elm"));
-        assert!(
-            !is_module_path("A/b.elm") && !is_module_path("A-B.elm") && !is_module_path("A.js")
-        );
     }
 
     #[test]

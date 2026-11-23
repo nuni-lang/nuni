@@ -285,7 +285,9 @@ impl Parser<'_> {
     /// line, by the definition of the same name (`chompMatchingName`).
     fn value_decl(&mut self, m: super::Mark) {
         let name = self.sym_at(0);
-        if self.peek_at(1) == Some(TokenKind::Colon) {
+        // `Space.chompAndCheckIndent` runs before the `:`, so a `:` at column 1 is no
+        // annotation (and fails as a definition).
+        if self.peek_at(1) == Some(TokenKind::Colon) && self.continues_at(1) {
             let a = self.mark();
             self.bump(); // name
             self.bump(); // :
@@ -376,7 +378,9 @@ impl Parser<'_> {
         self.bump(); // port
         if self.peek() == Some(TokenKind::LowerName) && self.continues() {
             let span = self.span_at(0);
-            self.first_port.get_or_insert(span);
+            // Elm's `categorizeDecls` conses ports onto a list, so `NoPortsInPackage` names
+            // the last one.
+            self.last_port = Some(span);
             self.bump();
         } else {
             self.error(codes::PARSE_ERROR, "expected the port's name");

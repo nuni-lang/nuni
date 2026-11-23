@@ -123,6 +123,7 @@ impl Parser<'_> {
         if self.peek() == Some(TokenKind::LowerName)
             && self.peek_at(1) == Some(TokenKind::Bar)
             && self.continues()
+            && self.continues_at(1)
         {
             // `{ r | … }`: the extension variable and `|` are the record's own tokens.
             self.bump();

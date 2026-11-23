@@ -127,16 +127,7 @@ pub fn run_project(
         .modules
         .iter()
         .map(|m| {
-            // Milestone projection on the nuni side (plan M2-D4): a `Limit` or `Internal` raised
-            // in a phase after `through` does not decide the verdict. An `Internal` is still a
-            // bug, listed below.
-            let late = |d: &nuni_base::Diagnostic| d.kind != DiagKind::Error && d.phase > through;
-            let projected = if m.diagnostics.iter().any(late) {
-                let kept: Vec<_> = m.diagnostics.iter().filter(|d| !late(d)).cloned().collect();
-                nuni_driver::verdict(&kept)
-            } else {
-                m.verdict
-            };
+            let projected = project_nuni(m.verdict, &m.diagnostics, through);
             if m.diagnostics.iter().any(|d| d.kind == DiagKind::Internal) && projected != m.verdict
             {
                 internal_late.push(format!(
@@ -300,6 +291,23 @@ fn oracle_record(
             r.reason = Some(why);
             r
         }
+    }
+}
+
+/// The milestone projection on the nuni side (plan M2-D4): a `Limit` or `Internal` raised in a
+/// phase after `through` does not decide the verdict. (An `Internal` is still listed as a bug
+/// by the caller.)
+fn project_nuni(
+    verdict: NuniVerdict,
+    diags: &[nuni_base::Diagnostic],
+    through: Phase,
+) -> NuniVerdict {
+    let late = |d: &nuni_base::Diagnostic| d.kind != DiagKind::Error && d.phase > through;
+    if diags.iter().any(late) {
+        let kept: Vec<_> = diags.iter().filter(|d| !late(d)).cloned().collect();
+        nuni_driver::verdict(&kept)
+    } else {
+        verdict
     }
 }
 
@@ -478,5 +486,58 @@ mod tests {
         assert!(r.mismatches.is_empty(), "{:?}", r.mismatches);
         assert_eq!(r.not_comparable.len(), 1);
         assert_eq!(r.exit_code(), 2);
+    }
+
+    #[test]
+    fn late_limits_and_internals_do_not_decide_the_nuni_verdict() {
+        use nuni_base::{Diagnostic, FileId, Span, codes};
+        let at = Span::new(FileId(0), 0, 0);
+        let limit = Diagnostic::limit(Phase::Types, codes::NESTING_LIMIT, at, "x");
+        let internal = Diagnostic::internal(Phase::Names, at, "x");
+        let syntax = Diagnostic::error(Phase::Syntax, codes::PARSE_ERROR, at, "x");
+        assert_eq!(
+            project_nuni(NuniVerdict::Limit, std::slice::from_ref(&limit), Phase::Syntax),
+            NuniVerdict::Accept
+        );
+        assert_eq!(
+            project_nuni(NuniVerdict::Limit, std::slice::from_ref(&limit), Phase::Types),
+            NuniVerdict::Limit
+        );
+        assert_eq!(
+            project_nuni(NuniVerdict::Internal, std::slice::from_ref(&internal), Phase::Syntax),
+            NuniVerdict::Accept
+        );
+        assert_eq!(
+            project_nuni(NuniVerdict::Reject(Phase::Syntax), &[internal, syntax], Phase::Syntax),
+            NuniVerdict::Reject(Phase::Syntax)
+        );
+    }
+
+    /// Plan M2-D4: through Syntax an oracle `blocked` or `project-error` counts as accept, and
+    /// types are not compared below Types.
+    #[test]
+    fn through_syntax_blocked_and_cycles_accept_and_types_are_skipped() {
+        let o = [
+            rec("A", Verdict::Blocked, None, &[]),
+            rec("B", Verdict::ProjectError, None, &[]),
+            rec("C", Verdict::Accept, None, &[("x", "number0")]),
+        ];
+        let n = [
+            rec("A", Verdict::Accept, None, &[]),
+            rec("B", Verdict::Accept, None, &[]),
+            rec("C", Verdict::Accept, None, &[("x", "elm/core:Basics.Never")]),
+        ];
+        let mut r = Report::default();
+        compare(&o, &n, Phase::Syntax, &mut r);
+        assert!(r.mismatches.is_empty(), "{:?}", r.mismatches);
+        assert_eq!(r.matched, 3);
+        // Through Imports, a blocked module is compared as blocked again.
+        let mut r = Report::default();
+        compare(&o[..1], &n[..1], Phase::Imports, &mut r);
+        assert_eq!(r.mismatches.len(), 1, "{:?}", r.mismatches);
+        // Through Types, the wrong type is a mismatch.
+        let mut r = Report::default();
+        compare(&o[2..], &n[2..], Phase::Types, &mut r);
+        assert_eq!(r.mismatches.len(), 1, "{:?}", r.mismatches);
     }
 }
