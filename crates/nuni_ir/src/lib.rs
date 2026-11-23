@@ -356,6 +356,14 @@ impl TypeTable {
         id
     }
 
+    /// Adds a type variable without hashing it. A variable is identified by its `id`, so
+    /// equal-types-equal-IDs holds as long as each variable is added once; inference's freeze
+    /// memo guarantees that. Only structural nodes need [`TypeTable::intern`].
+    pub fn push_var(&mut self, id: u32, class: Option<Class>, name: Option<Symbol>) -> TypeId {
+        assert!(!self.frozen, "pushing into a frozen type table");
+        self.nodes.push(TypeNode::Var { id, class, name })
+    }
+
     /// The node of `id`.
     pub fn get(&self, id: TypeId) -> &TypeNode {
         &self.nodes[id]

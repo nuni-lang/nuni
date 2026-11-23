@@ -608,7 +608,11 @@ impl<'a> Infer<'a> {
                 Content::Error => TypeNode::Error,
             }
         };
-        let t = table.intern(node);
+        // Variables are unique by identity and frozen once each (the memo): no hashing.
+        let t = match node {
+            TypeNode::Var { id, class, name } => table.push_var(id, class, name),
+            other => table.intern(other),
+        };
         memo[r as usize] = Some(t);
         t
     }
