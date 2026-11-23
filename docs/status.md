@@ -1,7 +1,7 @@
 # Status — 2026-11-23
-Milestone: 1 Vertical slice and the oracle      Phase: work (checkpoint 6 of 6)
-Done: checkpoints 1-5 approved (a568a0e)
-Now: checkpoint 6 (end to end, conformance, spec) in review
+Milestone: 1 Vertical slice and the oracle      Phase: right (cleanup, milestone mode)
+Done: all 6 checkpoints approved (latest: review nits on checkpoint 6)
+Now: cleanup pass over milestone 1
 Waiting on user: nothing
-Open items: 9 amendments (internal), 1 architecture risk row updated
-Next: cleanup, guard optimize, close
+Open items: 13 amendments recorded in the plan; 6 deferred notes in docs/review-log.md
+Next: optimize (guard), then close: full gate, acceptance tester, lessons, tag milestone-1
