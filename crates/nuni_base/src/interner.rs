@@ -93,11 +93,22 @@ well_known! {
     MAIN = "main",
 }
 
+/// The home slot of `hash` in a power-of-two table of `len` slots.
+///
+/// Fx hashing ends with a multiply, so its entropy is in the *high* bits; the low bits of
+/// short keys depend on little more than their first byte. Taking the top `log2(len)` bits
+/// (Fibonacci hashing; Knuth, TAOCP vol. 3, §6.4) spreads names that share a prefix.
+#[inline]
+fn home_slot(hash: u64, len: usize) -> usize {
+    debug_assert!(len.is_power_of_two() && len >= 2);
+    (hash >> (64 - len.trailing_zeros())) as usize
+}
+
 /// Finds the slot for `hash` whose entry satisfies `eq`, or the empty slot to insert at.
 #[inline]
 fn probe(table: &[u32], hash: u64, mut eq: impl FnMut(u32) -> bool) -> (usize, Option<u32>) {
     let mask = table.len() - 1;
-    let mut slot = (hash as usize) & mask;
+    let mut slot = home_slot(hash, table.len());
     loop {
         match table[slot] {
             0 => return (slot, None),
@@ -117,7 +128,7 @@ fn grow(table: &mut Vec<u32>, hashes: &[u64]) {
     let mut bigger = vec![0u32; table.len() * 2];
     let mask = bigger.len() - 1;
     for (entry, &h) in hashes.iter().enumerate() {
-        let mut slot = (h as usize) & mask;
+        let mut slot = home_slot(h, bigger.len());
         while bigger[slot] != 0 {
             slot = (slot + 1) & mask;
         }
@@ -230,7 +241,7 @@ impl Interner {
     /// and merge order, so symbol numbers differ between seeds while names do not.
     pub fn with_seed(seed: u64) -> Self {
         let mut i = Interner::new();
-        let mut state = seed | 1;
+        let mut state = seed;
         let junk = (splitmix(&mut state) % 97) as usize;
         for n in 0..junk {
             i.intern(&format!("\0junk{seed}:{n}"));
@@ -359,18 +370,48 @@ mod tests {
     }
 
     #[test]
-    fn merge_is_deterministic_and_shares_names() {
-        let run = || {
-            let mut i = Interner::new();
-            let (a, b) = (file_a(), file_b());
-            let ra = i.merge(&a);
-            let rb = i.merge(&b);
-            (ra, rb, i.len())
+    fn merge_assigns_ids_in_file_then_first_occurrence_order() {
+        // Hand-computed: 18 well-known names take 0..=17, then file A's names in local
+        // order, then file B's new names. "view" is shared.
+        assert_eq!(WELL_KNOWN.len(), 18);
+        let mut i = Interner::new();
+        let (a, b) = (file_a(), file_b());
+        let ra = i.merge(&a);
+        let rb = i.merge(&b);
+        let ids = |r: &Remap, l: &LocalInterner<'_>| -> Vec<u32> {
+            (0..l.len() as u32).map(|k| r.get(LocalSym(k)).as_u32()).collect()
         };
-        let (ra, rb, n) = run();
-        assert_eq!(run(), (ra.clone(), rb.clone(), n));
-        // "view" is local 3 in file A and local 0 in file B; both map to one symbol.
-        assert_eq!(ra.get(LocalSym(3)), rb.get(LocalSym(0)));
+        assert_eq!(ids(&ra, &a), [18, 19, 20, 21]); // x, update, Model, view
+        assert_eq!(ids(&rb, &b), [21, 22, 23]); // view, Html.Attributes, y
+        assert_eq!(i.len(), 24);
+    }
+
+    #[test]
+    fn adjacent_seeds_number_differently() {
+        let a = file_a();
+        for (s1, s2) in [(0, 1), (2, 3), (10, 11)] {
+            let n1: Vec<u32> = {
+                let mut i = Interner::with_seed(s1);
+                let r = i.merge(&a);
+                (0..a.len() as u32).map(|k| r.get(LocalSym(k)).as_u32()).collect()
+            };
+            let n2: Vec<u32> = {
+                let mut i = Interner::with_seed(s2);
+                let r = i.merge(&a);
+                (0..a.len() as u32).map(|k| r.get(LocalSym(k)).as_u32()).collect()
+            };
+            assert_ne!(n1, n2, "seeds {s1} and {s2} give the same numbering");
+        }
+    }
+
+    #[test]
+    fn prefix_sharing_names_spread_over_home_slots() {
+        // Names like x0..xN must not cluster: Fx's low bits would put them in a handful of
+        // slots, making linear probing quadratic.
+        let len = 1 << 17;
+        let slots: std::collections::HashSet<usize> =
+            (0..100_000).map(|n| home_slot(hash_bytes(format!("x{n}").as_bytes()), len)).collect();
+        assert!(slots.len() > 60_000, "only {} distinct home slots", slots.len());
     }
 
     #[test]

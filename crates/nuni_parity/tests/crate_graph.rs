@@ -21,14 +21,27 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// The names listed under `[dependencies]` in a manifest.
+/// The `nuni_parity` crate may use external crates and every workspace crate.
+const UNCHECKED: &[&str] = &["nuni_parity"];
+
+/// The names of normal, build and target-specific dependencies in a manifest (every
+/// `…dependencies` section and `[…dependencies.<name>]` table, but not dev-dependencies).
 fn dependencies(manifest: &str) -> BTreeSet<String> {
     let mut in_deps = false;
     let mut out = BTreeSet::new();
     for line in manifest.lines() {
         let line = line.trim();
-        if line.starts_with('[') {
-            in_deps = line == "[dependencies]";
+        if let Some(header) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            let header = header.trim();
+            let is_dev = header.contains("dev-dependencies");
+            in_deps = !is_dev && header.ends_with("dependencies");
+            // `[dependencies.foo]` or `[target.'cfg(x)'.dependencies.foo]` names one crate.
+            if !is_dev
+                && let Some((section, name)) = header.rsplit_once('.')
+                && section.ends_with("dependencies")
+            {
+                out.insert(name.trim_matches(['"', '\'']).to_owned());
+            }
             continue;
         }
         if in_deps && !line.is_empty() && !line.starts_with('#') {
@@ -42,14 +55,29 @@ fn dependencies(manifest: &str) -> BTreeSet<String> {
 #[test]
 fn crate_graph_matches_architecture() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("crates dir");
-    for (name, allowed) in ALLOWED {
-        let manifest = std::fs::read_to_string(crates.join(name).join("Cargo.toml"))
+    let mut seen = BTreeSet::new();
+    for entry in std::fs::read_dir(crates).expect("reading crates/") {
+        let dir = entry.expect("dir entry").path();
+        let Some(name) = dir.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
+            continue;
+        };
+        if !dir.join("Cargo.toml").exists() || UNCHECKED.contains(&name.as_str()) {
+            continue;
+        }
+        let allowed = ALLOWED
+            .iter()
+            .find(|(n, _)| *n == name)
+            .unwrap_or_else(|| panic!("crate {name} is not in the architecture's crate table"))
+            .1;
+        let manifest = std::fs::read_to_string(dir.join("Cargo.toml"))
             .unwrap_or_else(|e| panic!("reading {name}/Cargo.toml: {e}"));
         let allowed: BTreeSet<String> = allowed.iter().map(|s| (*s).to_owned()).collect();
         let actual = dependencies(&manifest);
         let forbidden: Vec<_> = actual.difference(&allowed).collect();
         assert!(forbidden.is_empty(), "{name} has forbidden dependencies: {forbidden:?}");
+        seen.insert(name);
     }
+    assert_eq!(seen.len(), ALLOWED.len(), "crates in ALLOWED but missing on disk");
 }
 
 #[test]
@@ -57,4 +85,11 @@ fn reader_sees_dependencies() {
     let m = "[package]\nname = \"x\"\n\n[dependencies]\nnuni_base.workspace = true\nserde = \"1\"\n\n[lints]\nworkspace = true\n";
     let deps = dependencies(m);
     assert_eq!(deps, ["nuni_base", "serde"].iter().map(|s| (*s).to_owned()).collect());
+}
+
+#[test]
+fn reader_sees_every_dependency_form_but_dev() {
+    let m = "[dependencies.alpha]\nversion = \"1\"\n\n[build-dependencies]\nbeta = \"1\"\n\n[target.'cfg(unix)'.dependencies]\ngamma = \"1\"\n\n[dev-dependencies]\ndelta = \"1\"\n";
+    let deps = dependencies(m);
+    assert_eq!(deps, ["alpha", "beta", "gamma"].iter().map(|s| (*s).to_owned()).collect());
 }

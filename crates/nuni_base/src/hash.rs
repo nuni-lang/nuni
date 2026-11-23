@@ -1,9 +1,10 @@
 //! A fast, non-cryptographic hasher for compiler-internal tables.
 //!
 //! The algorithm is the "Fx" hash used by rustc and Firefox: each word is folded into the
-//! state with a rotate, xor and multiply by a fixed odd constant. It is not resistant to
-//! adversarial collisions, which is acceptable because every table keyed by it is bounded
-//! by the input size and lookups fall back to probing, never to unbounded work.
+//! state with a rotate, xor and multiply by a fixed odd constant. The multiply leaves the
+//! entropy in the *high* bits: tables must take their slot from the top bits (see
+//! `interner::home_slot`), never from `hash & mask`. Fx is not resistant to adversarial
+//! collisions; that is acceptable for compiler-internal tables keyed by source names.
 //!
 //! Reference: rustc-hash (<https://github.com/rust-lang/rustc-hash>), the original FxHasher.
 
