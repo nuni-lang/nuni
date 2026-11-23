@@ -190,7 +190,7 @@ fn corpus(step: &str, rest: &[&str]) -> Result<u8, String> {
                 let p = args.next().ok_or(USAGE)?;
                 through = Phase::parse(p).ok_or_else(|| format!("unknown phase {p:?}"))?;
             }
-            "--jobs" => {
+            "--jobs" if step != "check" => {
                 let n = args.next().ok_or(USAGE)?;
                 jobs = Some(n.parse::<usize>().map_err(|_| format!("bad --jobs {n:?}"))?);
             }

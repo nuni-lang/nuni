@@ -211,9 +211,15 @@ fn dirty_header_or_infix(tree: &nuni_syntax::SyntaxTree) -> Option<String> {
 fn module_of(dir: &std::path::Path, path: &str) -> String {
     let json = std::fs::read_to_string(dir.join("elm.json")).unwrap_or_default();
     let dirs = nuni_elm_project::parse_elm_json(&json).map_or_else(|_| vec![], |e| e.source_dirs);
-    let path = std::path::Path::new(path);
+    // `./src` and `src` name the same directory: compare without `.` components.
+    let plain = |p: &std::path::Path| -> std::path::PathBuf {
+        p.components().filter(|c| *c != std::path::Component::CurDir).collect()
+    };
+    let path = plain(std::path::Path::new(path));
     dirs.iter()
-        .find_map(|d| path.strip_prefix(std::path::Path::new(d)).ok())
+        .find_map(|d| path.strip_prefix(plain(std::path::Path::new(d))).ok())
         .and_then(nuni_elm_project::module_name)
-        .unwrap_or_default()
+        .unwrap_or_else(|| {
+            panic!("{}: {} is in no source directory of {dirs:?}", dir.display(), path.display())
+        })
 }

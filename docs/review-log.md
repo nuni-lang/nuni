@@ -40,3 +40,7 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 
 ## M2 CP5: expressions and layout
 - N2: each parenthesis level enters the depth counter twice (`term`, then `expr`), so about 256 nested parentheses give `Limit`. CP7 must count CST depth to meet "nesting 500 deep" and I5.
+
+## M2 CP6: views, driver, projection
+- N2: nothing checks that every `SyntaxKind` has an `ast` view; add a kind-to-view test when the next kind is added (CP7 recovery may add none).
+- N4: a module with a late `Internal` counts as matched and as a mismatch in the `corpus check` summary; give internal errors their own count before CP8 pins `negative check`.

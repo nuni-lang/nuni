@@ -139,3 +139,21 @@ fn corpus_report_gives_the_yield_and_the_unannotated_share() {
     );
     assert_eq!(out.status.code(), Some(0));
 }
+
+#[test]
+fn an_internal_error_on_a_syntax_rejected_module_still_fails_the_run() {
+    let Some((repo, cache, _)) = fixture("corpus-check-internal-bad") else { return };
+    // `Bad` is rejected in Syntax, so the internal error decides nothing, but it is a bug.
+    let (code, out) = corpus_check(&repo, &cache, &[], Some("Bad"));
+    assert_eq!(
+        (code, out.as_str()),
+        (
+            1,
+            "MISMATCH fixture/app Bad: nuni internal error (after syntax)\n\
+             corpus check through syntax: 1 members, 2 modules match, 1 mismatches, \
+             0 not compared (1 rejections differ in first-error position)\n"
+        )
+    );
+    // `check` takes no build options.
+    assert_eq!(corpus_check(&repo, &cache, &["--jobs", "2"], None).0, 2);
+}

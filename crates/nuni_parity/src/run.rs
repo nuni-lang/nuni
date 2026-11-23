@@ -155,7 +155,11 @@ pub fn compare_project(
         .iter()
         .map(|m| {
             let projected = project_nuni(m.verdict, &m.diagnostics, through);
-            if m.diagnostics.iter().any(|d| d.kind == DiagKind::Internal) && projected != m.verdict
+            // Every internal error fails the run (M2-D4), even on a module rejected earlier
+            // (the driver analyzes syntax-broken modules too); one that still decides the
+            // verdict is reported by the comparison instead.
+            if m.diagnostics.iter().any(|d| d.kind == DiagKind::Internal)
+                && projected != NuniVerdict::Internal
             {
                 internal_late.push(format!(
                     "{}: nuni internal error (after {})",
