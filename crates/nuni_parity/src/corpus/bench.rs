@@ -14,12 +14,7 @@ impl Corpus {
         use std::time::{Duration, Instant};
         let mut inputs = Vec::new();
         for m in self.members()? {
-            let name = std::fs::read_to_string(m.dir.join("elm.json"))
-                .ok()
-                .and_then(|t| nuni_elm_project::parse_elm_json(&t).ok())
-                .and_then(|e| e.name)
-                .unwrap_or_else(|| "app".to_owned());
-            let opts = nuni_driver::parse_options(&name);
+            let opts = super::parse_options_of(&m.dir);
             for p in &m.modules {
                 let bytes = std::fs::read(m.dir.join(p)).map_err(|e| format!("{p}: {e}"))?;
                 inputs

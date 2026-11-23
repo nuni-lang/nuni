@@ -845,7 +845,7 @@ impl Corpus {
             if e.included() {
                 included += 1;
                 let dir = self.member_dir(k, e);
-                let opts = nuni_driver::parse_options(&member_name(&dir));
+                let opts = parse_options_of(&dir);
                 for path in module_paths(&dir).unwrap_or_default() {
                     modules += 1;
                     let Ok(bytes) = std::fs::read(dir.join(&path)) else { continue };
@@ -876,13 +876,15 @@ impl Corpus {
     }
 }
 
-/// The package name a member's own `elm.json` declares, or `app` (the loader's rule).
-fn member_name(dir: &Path) -> String {
-    std::fs::read_to_string(dir.join("elm.json"))
+/// The parse options of the sources at `dir`: from the package name its own `elm.json`
+/// declares, or `app` (the loader's rule).
+pub fn parse_options_of(dir: &Path) -> nuni_syntax::ParseOptions {
+    let name = std::fs::read_to_string(dir.join("elm.json"))
         .ok()
         .and_then(|t| nuni_elm_project::parse_elm_json(&t).ok())
         .and_then(|e| e.name)
-        .unwrap_or_else(|| "app".to_owned())
+        .unwrap_or_else(|| "app".to_owned());
+    nuni_driver::parse_options(&name)
 }
 
 /// The top-level value definitions of a module, and how many have no type annotation.

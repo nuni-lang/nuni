@@ -6,25 +6,10 @@
 //! visibly, and `NUNI_REQUIRE_ORACLE=1` turns the skip into a failure.
 
 use nuni_base::{FileId, Phase};
-use nuni_parity::corpus::Corpus;
 
 #[test]
 fn the_corpus_lexes_and_tiles() {
-    let Some(oracle) = nuni_parity::testing::oracle_or_skip(
-        nuni_parity::oracle::default_cache_root().expect("a cache root"),
-    ) else {
-        return;
-    };
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let corpus = Corpus { repo, cache: oracle.root.join("corpus"), oracle };
-    let members = match corpus.members() {
-        Ok(m) if !m.is_empty() && corpus.cache.join("src").exists() => m,
-        _ => {
-            assert!(!nuni_parity::oracle_required_env(), "NUNI_REQUIRE_ORACLE=1 but no corpus");
-            eprintln!("SKIPPED: the corpus is not fetched");
-            return;
-        }
-    };
+    let Some(members) = nuni_parity::testing::corpus_members_or_skip() else { return };
     let (mut files, mut clean, mut problems) = (0usize, 0usize, Vec::new());
     let mut core_checked = 0usize;
     let (mut rejected, mut caught, mut uncaught) = (0usize, 0usize, Vec::new());
@@ -71,12 +56,7 @@ fn the_corpus_lexes_and_tiles() {
             // The parser on every corpus module: I2 (exact reprint), I3 (a well-formed tree), and
             // no Syntax diagnostic in a module whose syntax the oracle accepted.
             // The options the loader would give: from the member's own `elm.json`.
-            let name = std::fs::read_to_string(m.dir.join("elm.json"))
-                .ok()
-                .and_then(|t| nuni_elm_project::parse_elm_json(&t).ok())
-                .and_then(|e| e.name)
-                .unwrap_or_else(|| "app".to_owned());
-            let opts = nuni_driver::parse_options(&name);
+            let opts = nuni_parity::corpus::parse_options_of(&m.dir);
             let (tree, _) = nuni_syntax::parse(scalar, FileId(0), opts);
             if tree.print(text.bytes()) != text.bytes() {
                 problems.push(format!("{} {path}: I2: the tree does not reprint the file", m.key));

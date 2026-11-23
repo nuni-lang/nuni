@@ -61,6 +61,23 @@ pub mod testing {
         Some(Oracle::new(root))
     }
 
+    /// The included members of the fetched corpus (in the default cache, with the repository's
+    /// manifest), or `None` with a visible skip; `NUNI_REQUIRE_ORACLE=1` makes a skip fail.
+    pub fn corpus_members_or_skip() -> Option<Vec<crate::corpus::Member>> {
+        let root = crate::oracle::default_cache_root().expect("a cache root");
+        let oracle = oracle_or_skip(root)?;
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let corpus = crate::corpus::Corpus { repo, cache: oracle.root.join("corpus"), oracle };
+        match corpus.members() {
+            Ok(m) if !m.is_empty() && corpus.cache.join("src").exists() => Some(m),
+            _ => {
+                assert!(!crate::oracle_required_env(), "NUNI_REQUIRE_ORACLE=1 but no corpus");
+                eprintln!("SKIPPED: the corpus is not fetched");
+                None
+            }
+        }
+    }
+
     /// The `tests/parity-fixtures/m1-*` directories under `repo`, sorted.
     pub fn m1_fixtures(repo: &Path) -> Vec<PathBuf> {
         let mut out: Vec<PathBuf> = std::fs::read_dir(repo.join("tests/parity-fixtures"))
