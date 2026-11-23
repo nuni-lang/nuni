@@ -2,9 +2,15 @@
 //!
 //! The algorithm is the "Fx" hash used by rustc and Firefox: each word is folded into the
 //! state with a rotate, xor and multiply by a fixed odd constant. The multiply leaves the
-//! entropy in the *high* bits: tables must take their slot from the top bits (see
-//! `interner::home_slot`), never from `hash & mask`. Fx is not resistant to adversarial
-//! collisions; that is acceptable for compiler-internal tables keyed by source names.
+//! entropy in the *high* bits: tables of our own take their slot from the top bits (see
+//! `interner::home_slot`), never from `hash & mask`.
+//!
+//! `FxHashMap` (over `std::collections::HashMap`, which does take slots from the low bits) is
+//! safe for the keys the frontend uses: small dense integers (IDs, symbols), whose low bits
+//! vary, and structural type nodes, which hash several words. It is **not** safe for keys
+//! that differ only in their high bits (such as `n << 40`): those share their low hash bits
+//! and collide. Fx is not resistant to adversarial collisions either; that is acceptable for
+//! compiler-internal tables keyed by source names.
 //!
 //! Reference: rustc-hash (<https://github.com/rust-lang/rustc-hash>), the original FxHasher.
 
