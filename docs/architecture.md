@@ -30,10 +30,10 @@ As in the brief:
 Parity scaffolding is isolated and marked for removal: kernel imports, effect modules, ports, infix declarations, `main` checks and the Elm project loader.
 
 ## Constraints
-- **Toolchain.** `rust-toolchain.toml` pins `nightly-2026-11-03` with the components `rustc`,
+- **Toolchain.** `rust-toolchain.toml` pins `nightly-2026-11-04` with the components `rustc`,
   `cargo`, `rust-std`, `rust-src`, `miri`, `rustfmt` and `clippy`.
-  - The floating `nightly` installed today is that date: rustc 1.101.0-nightly 708c94ef0.
-    The pin installs it as a named toolchain.
+  - That pin is rustc 1.101.0-nightly 708c94ef0 (2026-11-03), the build Polonius was verified on.
+    Nightlies are named by publication date, one day after the commit date.
   - Edition 2024.
   - That nightly's borrow checker defaults to Polonius (`-Z help` shows `polonius` with
     default `next`). Code may rely on it.
@@ -597,4 +597,5 @@ garbage, S6 look up a rule.
 - Round 2: 8 new blockers, 6 distinct. All fixed: phase order back to `Patterns < Main` (evaluation order); interface instantiation preserves sharing; when names are interned; a project-level Gate A rule for cycles; a type-depth limit; the invocation in the cache key.
 - Closing check (DRY-RUN): 5 blockers, all fixed. Verdict precedence (own syntax > own imports > cycle > blocked > internal/limit > reject > accept) and milestone projection; per-file `NameSyms` handoff; `Diagnostic.kind`; a `.elmo`-compatible Check R digest; append-only interner after phase 3. 3 cuts applied.
 - ASK 1 answered: the small app is reported, not gated.
+- M1 planning: the toolchain pin is corrected to `nightly-2026-11-04` (the verified build 708c94ef0; `nightly-2026-11-03` is 1c3a65069). The elm SHA-256 is of the unzipped binary.
 - blueprint final
