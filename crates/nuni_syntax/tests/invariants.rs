@@ -168,12 +168,9 @@ fn a_carriage_return_counts_inside_single_line_strings_only() {
 #[test]
 fn a_module_needs_a_declaration() {
     for src in ["module Main exposing (..)\n", "module Main exposing (..)\n\n-- nothing\n", ""] {
-        let text = nuni_syntax::SourceText::new(src.as_bytes().to_vec()).unwrap();
-        let (tree, _) = nuni_syntax::parse(
-            nuni_syntax::lex(&text, nuni_base::FileId(0)),
-            nuni_base::FileId(0),
-            nuni_syntax::ParseOptions::default(),
-        );
+        let text = SourceText::new(src.as_bytes().to_vec()).unwrap();
+        let (tree, _) =
+            parse(lex(&text, FileId(0)), FileId(0), nuni_syntax::ParseOptions::default());
         assert!(
             tree.diagnostics.iter().any(|d| d.code == nuni_base::codes::PARSE_ERROR),
             "{src:?}"
@@ -350,7 +347,7 @@ fn strings_step_over_whole_characters() {
 
 /// The tree's depth in nodes, the root included, by plain recursion (independent of the
 /// parser's own measure).
-fn depth(t: &nuni_syntax::SyntaxTree, id: nuni_syntax::NodeId) -> usize {
+fn depth(t: &SyntaxTree, id: nuni_syntax::NodeId) -> usize {
     1 + t.children(id).into_iter().map(|c| depth(t, c)).max().unwrap_or(0)
 }
 

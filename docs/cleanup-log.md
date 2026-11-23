@@ -44,3 +44,15 @@ shared helpers are included). Warnings: 0 compiler, 0 clippy, 0 strict lints (wa
 dependency + 5 unnecessary qualifications). Dependency edges: 3 fewer.
 Full gate: 115 tests pass, 0 fail, with `NUNI_REQUIRE_ORACLE=1`; no fuzz targets exist yet
 (M2 adds cargo-fuzz). Review: one blocker found and fixed (above).
+
+## milestone mode — milestone 2 (scope: `git diff milestone-1..HEAD`, plus what it made dead)
+
+### Baseline (32b7593)
+Full suite green with the oracle (35 test binaries), conformance 101/101, `corpus check` and
+`negative check` 100%, clippy `-D warnings` clean. Rust files changed since milestone-1: 40,
+15,865 lines (the largest: lex/mod.rs 1,178 — unicode_tables.rs 1,800 is generated —
+corpus/mod.rs 1,051, oracle.rs 1,035, canon.rs 621, parse/mod.rs 580, expr.rs 577,
+run.rs 575, negative.rs 566). Cargo.lock: 811 lines. Strict lints (`unused_crate_dependencies`,
+`unreachable_pub`, `unused_qualifications`, `unused_lifetimes`): 7 unnecessary qualifications
+(6 in syntax tests, 1 in corpus/mod.rs), 3 unreachable `pub` items (the generated
+unicode_tables.rs), no unused dependency. Benchmarks: docs/perf-log.md (M2 CP5–CP8).

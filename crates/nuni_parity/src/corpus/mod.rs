@@ -797,7 +797,7 @@ impl Corpus {
                     continue;
                 }
             };
-            let skipped = Err(crate::oracle::OracleError::Setup("types not needed".into()));
+            let skipped = Err(OracleError::Setup("types not needed".into()));
             let r =
                 crate::run::compare_project(&project, &m.key, Ok(outcome), skipped, through, hooks)
                     .map_err(|e| e.to_string())?;
