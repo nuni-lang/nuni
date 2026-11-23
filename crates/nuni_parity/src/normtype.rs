@@ -128,9 +128,8 @@ fn normalize_in(t: &RawType, names: &mut HashMap<String, NVar>) -> NType {
         RawType::Unit => NType::Unit,
         RawType::Tuple(ts) => NType::Tuple(ts.iter().map(|a| normalize_in(a, names)).collect()),
         RawType::Record(ext, fields) => {
-            // Preorder: the extension variable comes first, then fields in source order.
-            // Numbering happens before sorting, so it follows the written order of the
-            // canonical printer, which prints fields sorted: sort first to make it so.
+            // Preorder: the extension variable first, then the fields. Fields are sorted
+            // before numbering so that numbering follows the printed (sorted) order.
             let ext = ext.as_ref().map(|e| var(e, names));
             let mut sorted: Vec<&(String, RawType)> = fields.iter().collect();
             sorted.sort_by(|a, b| a.0.cmp(&b.0));
@@ -335,10 +334,28 @@ fn lex(s: &str) -> Result<Vec<(usize, Tok)>, ParseError> {
                 {
                     j += 1;
                 }
-                if j < b.len() && b[j] == b':' && j + 1 < b.len() && b[j + 1].is_ascii_uppercase() {
+                let pkg = &b[i..j];
+                let is_pkg = pkg.contains(&b'/') || pkg == b"app";
+                if is_pkg
+                    && j < b.len()
+                    && b[j] == b':'
+                    && j + 1 < b.len()
+                    && b[j + 1].is_ascii_uppercase()
+                {
                     let mut k = j + 1;
                     while k < b.len() && (ident(b[k]) || b[k] == b'.') {
                         k += 1;
+                    }
+                    // `ModName "." Upper`: at least one dot, and an uppercase last segment.
+                    let path = &s[j + 1..k];
+                    match path.rsplit_once('.') {
+                        Some((_, last)) if last.starts_with(|c: char| c.is_ascii_uppercase()) => {}
+                        _ => {
+                            return Err(ParseError {
+                                at: start,
+                                what: "a constructor `pkg:Mod.Name`",
+                            });
+                        }
                     }
                     i = k;
                     Tok::Con(s[start..k].to_owned())
@@ -562,6 +579,12 @@ mod tests {
         let spaced = "  ( t0->number1 )->{t2|x:(t0,( ))}  ";
         assert_eq!(parse(canonical).unwrap(), parse(spaced).unwrap());
         assert_eq!(parse(spaced).unwrap().to_string(), canonical);
+        // Packages with uppercase authors, with no space after a field colon.
+        let tight = "{x:NoRedInk/elm-json-decode-pipeline:Json.Decode.Pipeline.T}";
+        assert_eq!(
+            parse(tight).unwrap().to_string(),
+            "{ x : NoRedInk/elm-json-decode-pipeline:Json.Decode.Pipeline.T }"
+        );
     }
 
     #[test]
@@ -654,20 +677,119 @@ mod tests {
         }
     }
 
-    /// Every way to change `t` at one point. Each must compare unequal to `t`.
+    /// Every way to change `t` at one point: changed constructor, changed class, a variable
+    /// occurrence split off, two variable occurrences swapped, changed arity, a field renamed
+    /// or removed. Some are alpha-equivalent to `t` (renaming a variable that occurs once);
+    /// [`alpha_equivalent`] tells which.
     fn mutants(t: &NType) -> Vec<NType> {
         let mut out = Vec::new();
         mutate(t, &mut |m| out.push(m), &|x| x.clone());
+        // Swap two occurrences holding different variables.
+        let vs = vars(t);
+        for i in 0..vs.len() {
+            for j in i + 1..vs.len() {
+                if vs[i] != vs[j] {
+                    let mut swapped = vs.clone();
+                    swapped.swap(i, j);
+                    out.push(with_vars(t, &mut swapped.into_iter()));
+                }
+            }
+        }
         out
+    }
+
+    /// Variable occurrences in preorder (a record's extension before its fields).
+    fn vars(t: &NType) -> Vec<NVar> {
+        fn go(t: &NType, out: &mut Vec<NVar>) {
+            match t {
+                NType::Var(v) => out.push(*v),
+                NType::Con(_, a) | NType::Tuple(a) => a.iter().for_each(|x| go(x, out)),
+                NType::Fn(a, b) => {
+                    go(a, out);
+                    go(b, out);
+                }
+                NType::Unit => {}
+                NType::Record(e, fs) => {
+                    out.extend(e.iter().copied());
+                    fs.iter().for_each(|(_, x)| go(x, out));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        go(t, &mut out);
+        out
+    }
+
+    /// `t` with its variable occurrences replaced, in preorder, by `vs`.
+    fn with_vars(t: &NType, vs: &mut impl Iterator<Item = NVar>) -> NType {
+        match t {
+            NType::Var(_) => NType::Var(vs.next().expect("enough variables")),
+            NType::Con(c, a) => NType::Con(c.clone(), a.iter().map(|x| with_vars(x, vs)).collect()),
+            NType::Tuple(a) => NType::Tuple(a.iter().map(|x| with_vars(x, vs)).collect()),
+            NType::Fn(a, b) => {
+                let a = with_vars(a, vs);
+                NType::Fn(Box::new(a), Box::new(with_vars(b, vs)))
+            }
+            NType::Unit => NType::Unit,
+            NType::Record(e, fs) => {
+                let e = e.map(|_| vs.next().expect("enough variables"));
+                NType::Record(e, fs.iter().map(|(n, x)| (n.clone(), with_vars(x, vs))).collect())
+            }
+        }
+    }
+
+    /// Alpha-equivalence decided without `normalize`: the same skeleton once variables are
+    /// erased, and a class-preserving bijection between the two variable sequences. Records
+    /// compare with fields in their stored order, so both sides must be sorted (normalized
+    /// types and their mutants always are, except the field-rename mutant, which changes a
+    /// name and therefore the skeleton).
+    fn alpha_equivalent(a: &NType, b: &NType) -> bool {
+        let erase = |t: &NType| with_vars(t, &mut std::iter::repeat(NVar { class: None, n: 0 }));
+        let mut fields_sorted = true;
+        fn sorted(t: &NType, ok: &mut bool) {
+            match t {
+                NType::Con(_, a) | NType::Tuple(a) => a.iter().for_each(|x| sorted(x, ok)),
+                NType::Fn(x, y) => {
+                    sorted(x, ok);
+                    sorted(y, ok);
+                }
+                NType::Record(_, fs) => {
+                    *ok &= fs.windows(2).all(|w| w[0].0 < w[1].0);
+                    fs.iter().for_each(|(_, x)| sorted(x, ok));
+                }
+                NType::Var(_) | NType::Unit => {}
+            }
+        }
+        sorted(a, &mut fields_sorted);
+        sorted(b, &mut fields_sorted);
+        if !fields_sorted || erase(a) != erase(b) {
+            return false;
+        }
+        let (va, vb) = (vars(a), vars(b));
+        let mut ab = HashMap::new();
+        let mut ba = HashMap::new();
+        va.iter().zip(&vb).all(|(x, y)| {
+            x.class == y.class
+                && *ab.entry(*x).or_insert(*y) == *y
+                && *ba.entry(*y).or_insert(*x) == *x
+        })
     }
 
     fn mutate(t: &NType, emit: &mut dyn FnMut(NType), rebuild: &dyn Fn(NType) -> NType) {
         match t {
             NType::Var(v) => {
-                // Change the class.
-                let other = if v.class.is_none() { Some(Class::Number) } else { None };
-                emit(rebuild(NType::Var(NVar { class: other, n: v.n })));
-                // Merge with another variable: rename this occurrence to a fresh-free name.
+                // Change the class, to every other class (or none).
+                let classes = [
+                    None,
+                    Some(Class::Number),
+                    Some(Class::Comparable),
+                    Some(Class::Appendable),
+                    Some(Class::CompAppend),
+                ];
+                for class in classes.into_iter().filter(|c| *c != v.class) {
+                    emit(rebuild(NType::Var(NVar { class, n: v.n })));
+                }
+                // Split this occurrence off into a fresh variable.
                 emit(rebuild(NType::Var(NVar { class: v.class, n: v.n + 1000 })));
             }
             NType::Con(c, args) => {
@@ -725,51 +847,88 @@ mod tests {
         }
     }
 
-    #[test]
-    fn single_point_mutations_compare_unequal() {
-        let mut r = Rng(7);
-        let mut checked = 0;
-        for _ in 0..2_000 {
-            let t = normalize(&gen_type(&mut r, 3));
-            let s = t.to_string();
-            for m in mutants(&t) {
-                let ms = m.renormalize().to_string();
-                // A mutation that only renames a variable that occurs once is a true
-                // alpha-equivalent: skip exactly those, verified by counting occurrences.
-                if ms == s && renamed_singleton(&t, &m) {
-                    continue;
-                }
-                assert!(!same(&s, &ms).unwrap(), "mutant equal to original: {s}  vs  {ms}");
-                checked += 1;
+    /// Builds an `NType` straight from a generated `RawType`, without `normalize`: each
+    /// generator variable name gets a fixed number and class, and record fields are sorted.
+    /// The oracle below must not depend on the code under test.
+    fn direct(t: &RawType) -> NType {
+        let var = |v: &str| {
+            let n = VARS.iter().position(|x| *x == v).expect("generator variable") as u32;
+            let class = [
+                None,
+                None,
+                Some(Class::Number),
+                Some(Class::Comparable),
+                Some(Class::Appendable),
+                Some(Class::CompAppend),
+            ][n as usize];
+            NVar { class, n }
+        };
+        match t {
+            RawType::Var(v) => NType::Var(var(v)),
+            RawType::Con(c, a) => NType::Con(c.clone(), a.iter().map(direct).collect()),
+            RawType::Fn(a, b) => NType::Fn(Box::new(direct(a)), Box::new(direct(b))),
+            RawType::Unit => NType::Unit,
+            RawType::Tuple(a) => NType::Tuple(a.iter().map(direct).collect()),
+            RawType::Record(e, fs) => {
+                let mut fs: Vec<(String, NType)> =
+                    fs.iter().map(|(n, x)| (n.clone(), direct(x))).collect();
+                fs.sort_by(|a, b| a.0.cmp(&b.0));
+                NType::Record(e.as_deref().map(var), fs)
             }
         }
-        assert!(checked > 10_000, "too few mutants checked: {checked}");
     }
 
-    /// Whether `m` differs from `t` only by renaming a variable that occurs once in `t`.
-    fn renamed_singleton(t: &NType, m: &NType) -> bool {
-        fn vars(t: &NType, out: &mut Vec<NVar>) {
-            match t {
-                NType::Var(v) => out.push(*v),
-                NType::Con(_, a) | NType::Tuple(a) => a.iter().for_each(|x| vars(x, out)),
-                NType::Fn(a, b) => {
-                    vars(a, out);
-                    vars(b, out);
-                }
-                NType::Unit => {}
-                NType::Record(e, fs) => {
-                    out.extend(e.iter().copied());
-                    fs.iter().for_each(|(_, x)| vars(x, out));
+    #[test]
+    fn comparator_respects_variable_sharing_and_classes() {
+        let cases = [
+            ("t0 -> t0", "t0 -> t1", false),
+            ("t0 -> t1 -> t0", "t0 -> t1 -> t1", false),
+            ("t5 -> t3", "t0 -> t1", true),
+            ("t7 -> t7", "t0 -> t0", true),
+            ("number0", "t0", false),
+            ("comparable3 -> comparable3", "comparable0 -> comparable0", true),
+            ("comparable0 -> appendable1", "comparable0 -> comparable1", false),
+        ];
+        for (a, b, expect) in cases {
+            assert_eq!(same(a, b).unwrap(), expect, "{a} vs {b}");
+        }
+    }
+
+    #[test]
+    fn comparator_equality_is_exactly_alpha_equivalence() {
+        let mut r = Rng(7);
+        let (mut unequal, mut swaps) = (0, 0);
+        for _ in 0..2_000 {
+            let t = direct(&gen_type(&mut r, 3));
+            let s = t.to_string();
+            let n_vars = vars(&t).len();
+            for m in mutants(&t) {
+                let ms = m.renormalize().to_string();
+                let expect_same = alpha_equivalent(&t, &m);
+                assert_eq!(same(&s, &ms).unwrap(), expect_same, "{s}  vs mutant  {ms}");
+                if !expect_same {
+                    unequal += 1;
+                    if vars(&m).len() == n_vars
+                        && with_vars(&m, &mut std::iter::repeat(NVar { class: None, n: 0 }))
+                            == with_vars(&t, &mut std::iter::repeat(NVar { class: None, n: 0 }))
+                    {
+                        swaps += 1;
+                    }
                 }
             }
         }
-        let (mut a, mut b) = (Vec::new(), Vec::new());
-        vars(t, &mut a);
-        vars(m, &mut b);
-        a.len() == b.len()
-            && a.iter().zip(&b).filter(|(x, y)| x != y).count() == 1
-            && a.iter().zip(&b).any(|(x, y)| {
-                x != y && x.class == y.class && a.iter().filter(|z| *z == x).count() == 1
-            })
+        assert!(unequal > 10_000, "too few unequal mutants: {unequal}");
+        assert!(swaps > 1_000, "too few variable-only mutants: {swaps}");
+    }
+
+    #[test]
+    fn swapping_variables_is_detected() {
+        let t = parse("t0 -> t1 -> t0").unwrap();
+        let swapped = parse("t1 -> t0 -> t0").unwrap();
+        assert_ne!(t, swapped);
+        assert!(
+            !alpha_equivalent(&t, &with_vars(&t, &mut vars(&swapped).into_iter())) || t == swapped
+        );
+        assert!(alpha_equivalent(&parse("t0 -> t1").unwrap(), &parse("t1 -> t0").unwrap()));
     }
 }

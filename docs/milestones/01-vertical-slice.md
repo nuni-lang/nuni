@@ -208,6 +208,7 @@ None gated. Lexing, parsing and decoding are O(n); inference is near-linear for 
      - `spec-coverage` passes.
 
 ## Amendments
+- Checkpoint 2: the plan counts "`oracle-failure` records", but the architecture's verdict enum has none. An oracle failure is recorded as `excluded` with a reason starting `oracle-failure`, so `run`'s exit 2 covers it. (Internal: the format is unchanged.)
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES): 12 blockers raised, 11 distinct. All fixed, 4 cuts applied, none rejected. Two spikes were run: the pin moved to `nightly-2026-11-04`, and the SHA was confirmed to be of the unzipped binary. Changes: Names and Syntax rules that the subset reaches; the class-by-prefix rule; the title→phase table; cacheable outcomes, offline runs, timeout and exact-bytes key; fresh copies, and separate verdict-method fixtures; atomic publication beside the destination; `ELM_HOME` layout; truncation semantics; checks that can fail; the 64 MiB thread and the nesting limit.

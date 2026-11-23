@@ -25,8 +25,42 @@ pub enum Verdict {
     Limit,
     /// An internal error (a caught panic on the nuni side).
     Internal,
-    /// Excluded from comparison, with a `reason`.
+    /// Excluded from comparison, with a `reason`. An oracle failure (a run that produced no
+    /// verdict: timeout, crash, network, unexpected report) is recorded as `excluded` with a
+    /// reason starting `oracle-failure`.
     Excluded,
+}
+
+/// The rejecting phase, as written in records and conformance headers.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RecordPhase {
+    /// Syntax.
+    Syntax,
+    /// Imports.
+    Imports,
+    /// Names.
+    Names,
+    /// Types.
+    Types,
+    /// Patterns.
+    Patterns,
+    /// `main` checks.
+    Main,
+}
+
+impl From<nuni_base::Phase> for RecordPhase {
+    fn from(p: nuni_base::Phase) -> Self {
+        use nuni_base::Phase as P;
+        match p {
+            P::Syntax => RecordPhase::Syntax,
+            P::Imports => RecordPhase::Imports,
+            P::Names => RecordPhase::Names,
+            P::Types => RecordPhase::Types,
+            P::Patterns => RecordPhase::Patterns,
+            P::Main => RecordPhase::Main,
+        }
+    }
 }
 
 /// A 1-based (line, Elm column) region.
@@ -48,7 +82,7 @@ pub struct Record {
     /// The verdict.
     pub verdict: Verdict,
     /// The rejecting phase for `reject`, else `null`.
-    pub phase: Option<String>,
+    pub phase: Option<RecordPhase>,
     /// Why the record is excluded, failed or limited, else `null`.
     pub reason: Option<String>,
     /// The first error's region (a metric, never compared as a gate).
@@ -114,7 +148,7 @@ mod tests {
         let mut a = Record::new("test:m1-literals@0123456789ab", "Main", Verdict::Accept);
         a.types.insert("x".into(), "number0".into());
         let mut b = Record::new("test:m1-syntax@0123456789ab", "Main", Verdict::Reject);
-        b.phase = Some("syntax".into());
+        b.phase = Some(RecordPhase::Syntax);
         b.first_error = Some(Region { start: [1, 5], end: [1, 6] });
         let mut buf = Vec::new();
         write_jsonl(&mut buf, &[a.clone(), b.clone()]).unwrap();
@@ -131,5 +165,15 @@ mod tests {
             .map(|v| serde_json::to_string(v).unwrap())
             .collect();
         assert_eq!(names, [r#""project-error""#, r#""excluded""#]);
+    }
+
+    #[test]
+    fn phases_are_a_closed_set() {
+        for p in nuni_base::Phase::ALL {
+            let json = serde_json::to_string(&RecordPhase::from(p)).unwrap();
+            assert_eq!(json, format!("\"{}\"", p.as_str()));
+        }
+        let bad = r#"{"project":"p","module":"M","verdict":"reject","phase":"Syntax","reason":null,"first_error":null}"#;
+        assert!(read_jsonl(bad.as_bytes()).is_err(), "a wrongly cased phase must not be accepted");
     }
 }
