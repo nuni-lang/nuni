@@ -49,6 +49,21 @@ fn the_corpus_lexes_and_tiles() {
             if let Err(e) = lexed.same_as(&scalar) {
                 problems.push(format!("{} {path}: I4: {e}", m.key));
             }
+            // The lexer's incremental columns against `LineIndex`, which scans from each line's
+            // start (an independent path through the same column rule).
+            let index = nuni_base::LineIndex::new(text.bytes(), &lexed.tokens.cr_ranges);
+            for (k, &t) in lexed.tokens.sig.iter().enumerate() {
+                let start = lexed.tokens.start[t as usize];
+                let want = index.elm_position(text.bytes(), start).col as u16;
+                let got = (lexed.tokens.sig_col[k] & nuni_syntax::COL_MASK) as u16;
+                if got != want {
+                    problems.push(format!(
+                        "{} {path}: token at byte {start}: column {got}, LineIndex {want}",
+                        m.key
+                    ));
+                    break;
+                }
+            }
             // Members with GLSL are excluded at fetch (the same token decides).
             if lexed.tokens.sig_kind.contains(&nuni_syntax::TokenKind::Glsl) {
                 problems.push(format!("{} {path}: GLSL in an included member", m.key));

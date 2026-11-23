@@ -471,6 +471,8 @@ struct Lexer<'s, S: Scan> {
     diags: Vec<Diagnostic>,
     /// Byte offset where the current line starts.
     line_start: usize,
+    /// The first `cr_ranges` entry that does not end before `col_at` (see `elm_col`).
+    cr_next: usize,
     /// The byte offset up to which the current line's column was last measured, and the
     /// column there: columns are computed incrementally, so each line is scanned once.
     col_at: usize,
@@ -517,11 +519,18 @@ impl<'s, S: Scan> Lexer<'s, S> {
             self.col_at = self.line_start;
             self.col_val = 1;
         }
+        // Ranges are appended in order and the lexer only moves forward, so the ones that end
+        // before the measured position never matter again: skip them once, here, instead of
+        // searching the whole list on every call.
+        let crs = &self.out.cr_ranges;
+        while self.cr_next < crs.len() && crs[self.cr_next].1 as usize <= self.col_at {
+            self.cr_next += 1;
+        }
         let col = nuni_base::line_index::advance_elm_col(
             self.src,
             self.col_at,
             at,
-            &self.out.cr_ranges,
+            &crs[self.cr_next..],
             self.col_val,
         );
         self.col_at = at;
@@ -1150,6 +1159,7 @@ fn lex_with<'s, S: Scan>(src: &'s SourceText, file: FileId) -> Lexed<'s> {
         diags: Vec::new(),
         line_start: 0,
         col_at: 0,
+        cr_next: 0,
         col_val: 1,
         row: 0,
         prev_end: None,

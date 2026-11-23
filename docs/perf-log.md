@@ -197,3 +197,33 @@ parallelism; logged, not gated):
 
 Elm's parse-error build is slower than its full build: rendering one report per module costs
 more than type checking. The rebuild (nothing changed) is 0.10 s in both.
+
+## guard mode — milestone 2 (scope: `git diff milestone-1..HEAD`)
+
+### Regression gate (2026-11-23, load 2.2–2.5, same harness and flags as above)
+W1 1x 10.74 / 8x 79.09 ms (M1 close 79.49), W2 100k 10.15 / 800k 32.80 ms (CP7 gate 32.16),
+W3 2k 35.48 / 16k 246.38 ms (M1 close 253.52): no regression. S5 at 8x: nest 47.45, line
+164.98, chain 109.55, elseif 5.09, record 13.91, case 43.38 ms (CP7, before its depth pass and
+at load 0.5–1.0: 46.02, 164.46, 101.77, 5.02, 13.67, 40.21).
+
+### Profiles (callgrind, instructions)
+- W1 8x: `nuni_sema::analyze` 54%, `nuni_syntax::lex` 33%, `nuni_syntax::parse` 1.2%. In the
+  lexer, `significant` is 19.4% inclusive, of which `advance_elm_col` is 14.6% (544,022 calls,
+  about 192 instructions each).
+- S5 chain 8x: the lexer about 40% (`run` 14.4% self, `advance_elm_col` 9.5% self).
+
+### G1 hypothesis: the column rule re-searches every `\r` range on each call
+`advance_elm_col` starts with `cr_ranges.partition_point(...)` over the whole file's ranges,
+and the lexer calls it twice per significant token: repeated work (W1 has a doc comment per
+definition, so thousands of ranges). The lexer only moves forward and only appends ranges, so
+it can keep a cursor and pass only the ranges not yet behind it; the search then sees 0–1
+entries. Expected: `advance_elm_col` from about 192 to about 60 instructions per call,
+W1 −8–10%, `bench parse` lexing −10% or more.
+- G1 **kept** (`perf: the lexer keeps a cursor into the \r ranges`): `Lexer::elm_col` skips
+  the ranges that end before its measured position once, and passes `advance_elm_col` only the
+  rest. Load 2.6–3.0 (higher than the gate run): W1 8x 79.09 → 72.70 ms (−8%), W1 1x 10.74 →
+  9.78 ms, `bench parse` lex 0.993 → 0.836 s (−16%; total 1.188 → 1.032 s, 5.12M lines/s).
+  W2, W3 and S5 unchanged (few ranges). New oracles: `corpus_lex` and the `invariants`
+  generators check every token's lexer column against `LineIndex` (a scan from the line
+  start); skipping one range too many fails two generator tests (the corpus has too few `\r`
+  in comments and strings to notice). 101 conformance tests and the corpus I4 pass.

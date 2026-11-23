@@ -19,6 +19,19 @@ fn check(bytes: &[u8]) -> SyntaxTree {
     lexed
         .same_as(&nuni_syntax::lex_scalar(&src, FileId(0)))
         .unwrap_or_else(|e| panic!("I4 on {:?}: {e}", String::from_utf8_lossy(bytes)));
+    // The lexer's incremental Elm columns equal `LineIndex`'s, which scans from the line start.
+    let index = nuni_base::LineIndex::new(src.bytes(), &lexed.tokens.cr_ranges);
+    for (k, &t) in lexed.tokens.sig.iter().enumerate() {
+        let at = lexed.tokens.start[t as usize];
+        let want = index.elm_position(src.bytes(), at).col as u16;
+        let got = (lexed.tokens.sig_col[k] & nuni_syntax::COL_MASK) as u16;
+        assert_eq!(
+            got,
+            want,
+            "column of the token at byte {at} in {:?}",
+            String::from_utf8_lossy(bytes)
+        );
+    }
     let (tree, _) = parse(lexed, FileId(0), nuni_syntax::ParseOptions::default());
     tree.verify().unwrap_or_else(|e| panic!("I3 on {:?}: {e}", String::from_utf8_lossy(bytes)));
     assert_eq!(tree.print(src.bytes()), bytes, "I2");
