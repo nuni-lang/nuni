@@ -50,18 +50,20 @@ three. DHAT on W1 2,000: 44.9 MB in 160,728 blocks, peak 18.7 MB; allocator work
 of instructions.
 
 ### Deferred to full pass
-- `SyntaxTree::children` allocates a `Vec` per call: 36,042 of W1 2,000's 160,728 blocks.
-  The postorder CST makes forward iteration need either an inline small buffer or
-  per-node start information (a layout question for the CST's typed views, M2).
-- Instantiation builds a fresh `FxHashMap` per polymorphic use (20,039 blocks plus hashbrown
-  `reserve_rehash` at 2.2% on W3), and `generic_vars` a fresh `Vec` (16,001 blocks). A
-  stamped scratch array indexed by type variable would remove both.
-- `canon::Lower::node_bytes` does two binary searches over `sig` per node: 9.7% of W2's
-  instructions and 5% of W1's. Carry token ranges as byte spans once, or compute the span
-  from the node's first and last significant token indices recorded at parse time.
-- W2 costs about 3× more per byte than W1. It is dominated by canonicalization
-  (`node_bytes`, `expr`) and inference on 200k arguments of one call; linear, so nothing to fix
-  in guard mode.
+- `SyntaxTree::children` allocates a `Vec` per call (36,042 of W1 2,000's 160,728 blocks). An
+  inline buffer was measured and rejected (no change); revisit with the CST views' layout in
+  M2, for example per-node child ranges.
+- `generic_vars` returns a fresh `Vec` per polymorphic use (about 16,000 blocks on W1 2,000).
+- The SCC lists are nested `Vec`s (`hir.sccs`), and `tarjan` allocates per definition. A flat
+  members-plus-offsets layout would match the HIR's `extra` style.
+- (auditor, full pass) `TypeNode::Con(TyCon, Vec<TypeId>)`: nodes are about 32 bytes, with a heap
+  `Vec` for every applied constructor. A flat argument array would give 12–16-byte nodes.
+- (auditor, full pass) `advance_elm_col` is 5.6% and `lex` 14.7% inclusive on W1; the SIMD lexer
+  is planned for M2.
+- (auditor, full pass) inference arrays grow by `push`; reserving from the expression and
+  pattern counts would avoid reallocation and peak doubling (`Content` was 26.9% of W2's
+  peak).
+- Add a multi-module workload at M3, when imports arrive.
 
 ### Audit (perf-auditor, guard) and follow-up
 Noise threshold raised to **6%**: the auditor measured up to 5.8% spread at load 0.5–0.8.
@@ -73,3 +75,15 @@ Noise threshold raised to **6%**: the auditor measured up to 5.8% spread at load
 - O3b **rejected**: `SyntaxTree::children` returning an inline-buffer `Children` (8 inline, heap beyond), which removes 36,042 of W1 2,000's allocations. At 8x against O3a: W1 72.60→72.71 ms, W2 161.32→161.86 ms, W3 245.03→245.89 ms, no change. The allocator serves these short-lived small vectors cheaply; about 70 extra lines of code are not worth it. Reverted.
 - O5 **rejected** (robustness, not speed): folding the high bits down in `FxHasher::finish` with `rotate_left(26)` (rustc-hash 2's finish) broke the interner's slot-spread test, since the interner takes its slot from the top bits, which the rotation fills with weaker bits. It also does not help keys like `n << 40`, whose product has zero low bits before the rotation. A full finalizer (murmur `fmix64`) would fix both, at a cost on every hash, for a hazard no current key has. Instead, `hash.rs` documents which key sets are safe under `FxHashMap` (dense integers, multi-word nodes) and which are not (keys differing only in high bits).
 - O4 applied: noise threshold 6% (above).
+
+### Final (2026-11-23, load 0.9), medians in ms, 15 runs each
+| Workload | 1x | 2x | 4x | 8x | Baseline 8x | Change at 8x |
+|---|---|---|---|---|---|---|
+| W1 typical | 9.75 | 17.92 | 35.53 | 73.46 | 124.93 | −41% |
+| W2 long line | 22.29 | 41.02 | 82.90 | 161.90 | 422.26 | −62% |
+| W3 chain | 33.32 | 66.35 | 129.23 | 243.90 | 659.03 | −63% |
+
+All three are linear in wall time; W2's superlinear wall time (cache traffic from the
+interface-table copy) is gone. W1 8x is 120,000 lines in 73 ms on one thread, about 1.6M
+lines/s for the whole check. Regression gate: none yet (first milestone); these numbers are
+the gate for M2. 116 tests pass with the oracle.
