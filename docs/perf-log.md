@@ -241,3 +241,21 @@ W1 8x: `analyze` 60.6%, `lex` 25.6% (was 33.3%), `advance_elm_col` 2.5% inclusiv
 - `limit_depth` walks every node of every file (review-log CP7 round 2 N1): S5 chain and case
   8x are 7–8% slower than before CP7's depth pass. Skip it when the parser's deepest counter
   proves the tree cannot reach 512 (needs the per-level wrapper constant and a test).
+
+### Guard audit (perf-auditor, GUARD): PASS, no blockers
+Gate confirmed at load 1.2–1.5: W1 8x 71.66, W2 800k 32.75, W3 16k 246.14 ms. G1 re-measured
+side by side (7e63d62 vs HEAD, 25 runs): W1 8x 80.1 → 73.3 ms (−8.5%). Every workload linear,
+including five extra adversarial shapes (deep items with `Limit`, one error per declaration,
+junk after an error, unclosed parentheses, CRLF W1). DHAT: no allocation per token or node in
+lex or parse; W1 2000 blocks 160,728 → 96,763 since M1 (views do not allocate children).
+Added to **Deferred to full pass** (auditor's O1–O6):
+- per-token bookkeeping in `Lexer::significant` (31–41% inclusive on S5 chain/case, 10% on
+  W1): fast column path without pending `\r`, end column from length for single-line ASCII
+  tokens, skip `lines_in` for kinds that cannot hold a newline (est. −30% lexing);
+- `LineIndex::new` rescans the file (10.3% on S5 case 8x): build `line_starts` from the
+  lexer's newline tokens, or lazily;
+- `limit_depth` (+8% wall on S5 chain 8x, memory-bound): skip via the parser's deepest count;
+- reserve the lexer and parser arrays from the input size (DHAT: ~18 reallocations each,
+  peak 29.5 MB for a 2.4 MB chain);
+- `limit_depth`'s diagnostic scan per deep item: one merged cursor;
+- canon's per-call `args` vector: push straight into `hir.extra` (M1 code).
