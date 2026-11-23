@@ -158,12 +158,12 @@ struct Slot {
     name: String,
     file: FileId,
     source: SourceText,
-    tree: Option<SyntaxTree>,
+    tree: SyntaxTree,
     diagnostics: Vec<Diagnostic>,
 }
 
 /// The module name written in a header, if any.
-fn header_name(tree: &SyntaxTree, src: &[u8]) -> Option<(String, Span, FileId)> {
+fn header_name(tree: &SyntaxTree, src: &[u8], file: FileId) -> Option<(String, Span)> {
     let header = tree
         .children(tree.root())
         .into_iter()
@@ -176,8 +176,7 @@ fn header_name(tree: &SyntaxTree, src: &[u8]) -> Option<(String, Span, FileId)> 
     let (s, e) = tree.tokens.range(tok);
     Some((
         String::from_utf8_lossy(&src[s as usize..e as usize]).into_owned(),
-        Span::new(FileId(0), s, e),
-        FileId(0),
+        Span::new(file, s, e),
     ))
 }
 
@@ -227,13 +226,13 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
         tree.name_syms.remap(&interner.merge(&local));
         drop(local);
         diags.append(&mut tree.diagnostics);
-        if let Some((written, span, _)) = header_name(&tree, source.bytes())
+        if let Some((written, span)) = header_name(&tree, source.bytes(), file)
             && written != module.name
         {
             diags.push(Diagnostic::error(
                 Phase::Syntax,
                 codes::MODULE_NAME_MISMATCH,
-                Span::new(file, span.start, span.end),
+                span,
                 format!(
                     "this file should be named after `{written}`, but its path says `{}`",
                     module.name
@@ -245,15 +244,15 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
             name: module.name.clone(),
             file,
             source,
-            tree: Some(tree),
+            tree,
             diagnostics: diags,
         });
     }
 
     // Phase 3.
     let mut modules = Vec::with_capacity(slots.len());
-    for (i, mut slot) in slots.into_iter().enumerate() {
-        let tree = slot.tree.take().expect("parsed");
+    for (i, slot) in slots.into_iter().enumerate() {
+        let tree = slot.tree;
         let input = nuni_sema::ModuleInput {
             module: ModuleId(i as u32),
             file: slot.file,

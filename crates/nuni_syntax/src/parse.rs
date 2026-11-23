@@ -328,28 +328,17 @@ impl<'t> Parser<'t> {
                 self.finish(SyntaxKind::ValueDecl, m);
             }
             _ => {
-                let msg = match self.peek() {
+                let (code, msg) = match self.peek() {
                     Some(
                         TokenKind::KwImport
                         | TokenKind::KwType
                         | TokenKind::KwPort
                         | TokenKind::KwInfix,
-                    ) => "this declaration is not supported yet",
-                    Some(TokenKind::KwModule) => "the module header must come first",
-                    _ => "expected a declaration",
-                };
-                let code = if matches!(
-                    self.peek(),
-                    Some(
-                        TokenKind::KwImport
-                            | TokenKind::KwType
-                            | TokenKind::KwPort
-                            | TokenKind::KwInfix
-                    )
-                ) {
-                    codes::UNSUPPORTED_SYNTAX
-                } else {
-                    codes::PARSE_ERROR
+                    ) => (codes::UNSUPPORTED_SYNTAX, "this declaration is not supported yet"),
+                    Some(TokenKind::KwModule) => {
+                        (codes::PARSE_ERROR, "the module header must come first")
+                    }
+                    _ => (codes::PARSE_ERROR, "expected a declaration"),
                 };
                 self.error(code, msg);
                 // Consume at least the boundary token itself.
