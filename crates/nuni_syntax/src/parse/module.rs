@@ -104,9 +104,7 @@ impl Parser<'_> {
         };
         self.bump();
         self.expect(TokenKind::Equals, "`=`");
-        if self.peek() == Some(TokenKind::UpperName) && self.continues() {
-            self.bump();
-        } else {
+        if !self.eat(TokenKind::UpperName) {
             self.error(codes::PARSE_ERROR, "expected a type name");
             self.missing();
         }
@@ -185,9 +183,7 @@ impl Parser<'_> {
         if self.continues() && self.peek() == Some(TokenKind::KwAs) {
             let a = self.mark();
             self.bump();
-            if self.peek() == Some(TokenKind::UpperName) && self.continues() {
-                self.bump();
-            } else {
+            if !self.eat(TokenKind::UpperName) {
                 self.error(codes::PARSE_ERROR, "expected a module alias after `as`");
                 self.missing();
             }
@@ -229,9 +225,7 @@ impl Parser<'_> {
             None => self.error(codes::PARSE_ERROR, "expected an operator in parentheses"),
         }
         self.expect(TokenKind::Equals, "`=`");
-        if self.peek() == Some(TokenKind::LowerName) && self.continues() {
-            self.bump();
-        } else {
+        if !self.eat(TokenKind::LowerName) {
             self.error(codes::PARSE_ERROR, "expected the operator's function");
         }
         self.finish(SyntaxKind::InfixDecl, m);
@@ -307,21 +301,7 @@ impl Parser<'_> {
                 return;
             }
         }
-        self.bump(); // the defined name
-        while self.continues() && self.starts_pattern_term() {
-            let before = self.pos;
-            self.param();
-            if self.pos == before {
-                break; // the nesting limit fired: nothing was consumed
-            }
-        }
-        if self.eat(TokenKind::Equals) {
-            self.expr();
-        } else {
-            self.error(codes::PARSE_ERROR, "expected `=` in this definition");
-            self.missing();
-        }
-        self.finish(SyntaxKind::ValueDecl, m);
+        self.definition(m);
     }
 
     /// `type alias Name a … = type` or `type Name a … = Ctor … | …` (`typeDecl`).
@@ -331,14 +311,10 @@ impl Parser<'_> {
         if alias {
             self.bump();
         }
-        if self.peek() == Some(TokenKind::UpperName) && self.continues() {
-            self.bump();
-        } else {
+        if !self.eat(TokenKind::UpperName) {
             self.error(codes::PARSE_ERROR, "expected a type name");
         }
-        while self.peek() == Some(TokenKind::LowerName) && self.continues() {
-            self.bump();
-        }
+        while self.eat(TokenKind::LowerName) {}
         self.expect(TokenKind::Equals, "`=` in this type declaration");
         if alias {
             self.tipe();
@@ -357,15 +333,8 @@ impl Parser<'_> {
     /// `Ctor t …` (`Parse/Type.hs` `variant`).
     fn variant(&mut self) {
         let m = self.mark();
-        if self.peek() == Some(TokenKind::UpperName) && self.continues() {
-            self.bump();
-            while self.continues() && self.starts_type_term() {
-                let before = self.pos;
-                self.type_term();
-                if self.pos == before {
-                    break; // the nesting limit fired: nothing was consumed
-                }
-            }
+        if self.eat(TokenKind::UpperName) {
+            self.repeat(Self::starts_type_term, Self::type_term);
         } else {
             self.error(codes::PARSE_ERROR, "expected a constructor name");
             self.missing();

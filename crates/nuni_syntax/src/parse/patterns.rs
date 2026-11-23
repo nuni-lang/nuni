@@ -56,9 +56,7 @@ impl Parser<'_> {
             self.finish(SyntaxKind::PCons, m);
         }
         if self.eat(TokenKind::KwAs) {
-            if self.peek() == Some(TokenKind::LowerName) && self.continues() {
-                self.bump();
-            } else {
+            if !self.eat(TokenKind::LowerName) {
                 self.error(codes::PARSE_ERROR, "expected a name after `as`");
                 self.missing();
             }
@@ -74,13 +72,7 @@ impl Parser<'_> {
         {
             let m = self.mark();
             self.bump();
-            while self.continues() && self.starts_pattern_term() {
-                let before = self.pos;
-                self.pattern_term();
-                if self.pos == before {
-                    break; // the nesting limit fired: nothing was consumed
-                }
-            }
+            self.repeat(Self::starts_pattern_term, Self::pattern_term);
             self.finish(SyntaxKind::PCtor, m);
         } else {
             self.pattern_term();
@@ -159,9 +151,7 @@ impl Parser<'_> {
                 self.bump();
                 if !self.eat(TokenKind::RBrace) {
                     loop {
-                        if self.peek() == Some(TokenKind::LowerName) && self.continues() {
-                            self.bump();
-                        } else {
+                        if !self.eat(TokenKind::LowerName) {
                             self.error(codes::PARSE_ERROR, "expected a field name");
                             break;
                         }

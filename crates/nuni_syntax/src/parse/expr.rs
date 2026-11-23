@@ -385,8 +385,7 @@ impl Parser<'_> {
         }
         loop {
             let f = self.mark();
-            if self.peek() == Some(TokenKind::LowerName) && self.continues() {
-                self.bump();
+            if self.eat(TokenKind::LowerName) {
                 if self.expect(TokenKind::Equals, "`=` after the field name") {
                     self.expr();
                 }
@@ -410,13 +409,7 @@ impl Parser<'_> {
         if !(self.continues() && self.starts_pattern_term()) {
             self.error(codes::PARSE_ERROR, "expected a pattern after `\\`");
         }
-        while self.continues() && self.starts_pattern_term() {
-            let before = self.pos;
-            self.param();
-            if self.pos == before {
-                break; // the nesting limit fired: nothing was consumed
-            }
-        }
+        self.repeat(Self::starts_pattern_term, Self::param);
         if self.eat_word(ARROW) {
             self.expr();
         } else {
@@ -545,21 +538,7 @@ impl Parser<'_> {
                     return;
                 }
             }
-            self.bump(); // the defined name
-            while self.continues() && self.starts_pattern_term() {
-                let before = self.pos;
-                self.param();
-                if self.pos == before {
-                    break; // the nesting limit fired: nothing was consumed
-                }
-            }
-            if self.eat(TokenKind::Equals) {
-                self.expr();
-            } else {
-                self.error(codes::PARSE_ERROR, "expected `=` in this definition");
-                self.missing();
-            }
-            self.finish(SyntaxKind::ValueDecl, m);
+            self.definition(m);
         } else if self.starts_pattern_term() {
             self.param();
             if self.eat(TokenKind::Equals) {

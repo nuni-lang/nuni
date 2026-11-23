@@ -56,13 +56,7 @@ impl Parser<'_> {
         {
             let m = self.mark();
             self.bump();
-            while self.continues() && self.starts_type_term() {
-                let before = self.pos;
-                self.type_term();
-                if self.pos == before {
-                    break; // the nesting limit fired: nothing was consumed
-                }
-            }
+            self.repeat(Self::starts_type_term, Self::type_term);
             self.finish(SyntaxKind::TCon, m);
         } else {
             self.type_term();
@@ -125,8 +119,7 @@ impl Parser<'_> {
         }
         loop {
             let f = self.mark();
-            if self.peek() == Some(TokenKind::LowerName) && self.continues() {
-                self.bump();
+            if self.eat(TokenKind::LowerName) {
                 if self.expect(TokenKind::Colon, "`:` after the field name") {
                     self.tipe();
                 }

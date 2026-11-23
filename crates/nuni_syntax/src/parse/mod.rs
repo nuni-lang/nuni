@@ -264,6 +264,33 @@ impl<'t> Parser<'t> {
         }
     }
 
+    /// Parses `one` while `starts` holds at a token that continues the current construct. It
+    /// stops when `one` consumes nothing (the nesting limit fired), so it always ends.
+    fn repeat(&mut self, starts: fn(&Self) -> bool, one: fn(&mut Self)) {
+        while self.continues() && starts(self) {
+            let before = self.pos;
+            one(self);
+            if self.pos == before {
+                break;
+            }
+        }
+    }
+
+    /// The rest of a definition after its annotation: the name, the parameters, `=` and the
+    /// body, closed as a `ValueDecl` begun at `m` (Elm's `definition`, the same at the top
+    /// level and in `let`).
+    fn definition(&mut self, m: Mark) {
+        self.bump(); // the defined name
+        self.repeat(Self::starts_pattern_term, Self::param);
+        if self.eat(TokenKind::Equals) {
+            self.expr();
+        } else {
+            self.error(codes::PARSE_ERROR, "expected `=` in this definition");
+            self.missing();
+        }
+        self.finish(SyntaxKind::ValueDecl, m);
+    }
+
     /// Requires `k` next, in the current declaration.
     fn expect(&mut self, k: TokenKind, what: &str) -> bool {
         if self.eat(k) {
