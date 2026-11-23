@@ -120,3 +120,14 @@ an empty one (`''`) or one holding more than one character (`'ab'`) is a syntax 
 **[lex.comment.doc]** A documentation comment, `{-| … -}`, is not whitespace: it may appear
 only where the grammar allows it (chapter 3), right before a declaration or after the module
 header. Anywhere else, such as inside an expression, it is a syntax error.
+
+## 1.6 Other characters
+
+<a id="lex.whitespace.invalid-character"></a>
+**[lex.whitespace.invalid-character]** Outside comments and literals, a character that starts
+no token (any character other than a letter, a digit, `_`, an operator character, a quote, the
+brackets `( ) [ ] { }`, `,`, `\`, a space, a newline or a carriage return) is a syntax error.
+
+For `lex.number.form`, a hexadecimal literal's digits accumulate in a signed 64-bit integer
+that wraps: a digit after which the value is negative is a syntax error (`0x8000000000000000`),
+except that a digit after which it is exactly −1 ends the literal before that digit.

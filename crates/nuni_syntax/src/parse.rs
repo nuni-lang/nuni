@@ -52,6 +52,11 @@ struct Mark {
     first: u32,
 }
 
+/// `->`.
+const ARROW: &[TokenKind] = &[TokenKind::Minus, TokenKind::Gt];
+/// `..`.
+const DOT_DOT: &[TokenKind] = &[TokenKind::Dot, TokenKind::Dot];
+
 impl<'t> Parser<'t> {
     fn n_sig(&self) -> usize {
         self.toks.sig.len()
@@ -112,6 +117,29 @@ impl<'t> Parser<'t> {
 
     fn bump(&mut self) {
         self.pos += 1;
+    }
+
+    /// Whether the significant tokens at `self.pos + k` matches `word`, each byte-adjacent to
+    /// the one before (Elm's `word2`: a punctuation word made of operator characters, such as
+    /// `->` or `..`).
+    fn at_word(&self, k: usize, word: &[TokenKind]) -> bool {
+        let at = self.pos + k;
+        word.iter().enumerate().all(|(j, &kind)| {
+            self.toks.sig_kind.get(at + j) == Some(&kind)
+                && (j == 0 || self.toks.sig[at + j - 1] + 1 == self.toks.sig[at + j])
+        })
+    }
+
+    /// Consumes the punctuation word `word` if it is next and continues the declaration.
+    fn eat_word(&mut self, word: &[TokenKind]) -> bool {
+        if self.at_word(0, word) && self.continues() {
+            for _ in word {
+                self.bump();
+            }
+            true
+        } else {
+            false
+        }
     }
 
     fn eat(&mut self, k: TokenKind) -> bool {
@@ -258,6 +286,12 @@ impl<'t> Parser<'t> {
             self.error(codes::PARSE_ERROR, "expected `exposing` after the module name");
             self.missing();
         }
+        // The first doc comment after the header, on a fresh line, is the module's
+        // documentation (`Parse/Module.hs` `chompModuleDocCommentSpace`), even when a
+        // documented declaration follows it.
+        if self.peek() == Some(TokenKind::DocComment) && self.at_boundary() {
+            self.bump();
+        }
         self.finish(SyntaxKind::ModuleHeader, m);
     }
 
@@ -269,9 +303,9 @@ impl<'t> Parser<'t> {
             self.finish(SyntaxKind::Exposing, m);
             return;
         }
-        if self.peek() == Some(TokenKind::DotDot) && self.continues() {
+        if self.at_word(0, DOT_DOT) && self.continues() {
             let all = self.mark();
-            self.bump();
+            self.eat_word(DOT_DOT);
             self.finish(SyntaxKind::ExposeAll, all);
         } else {
             loop {
@@ -280,11 +314,9 @@ impl<'t> Parser<'t> {
                     Some(TokenKind::LowerName | TokenKind::UpperName) if self.continues() => {
                         self.bump();
                         // `Type(..)` exposes constructors.
-                        if self.peek() == Some(TokenKind::LParen)
-                            && self.peek_at(1) == Some(TokenKind::DotDot)
-                        {
+                        if self.peek() == Some(TokenKind::LParen) && self.at_word(1, DOT_DOT) {
                             self.bump();
-                            self.bump();
+                            self.eat_word(DOT_DOT);
                             if !self.eat(TokenKind::RParen) {
                                 self.error(codes::PARSE_ERROR, "expected `)` after `(..`");
                             }
@@ -390,7 +422,7 @@ impl<'t> Parser<'t> {
         }
         let m = self.mark();
         self.btype();
-        if self.eat(TokenKind::Arrow) {
+        if self.eat_word(ARROW) {
             self.tipe();
             self.finish(SyntaxKind::TArrow, m);
         }
@@ -471,7 +503,7 @@ impl<'t> Parser<'t> {
             {
                 self.pattern();
             }
-            if self.eat(TokenKind::Arrow) {
+            if self.eat_word(ARROW) {
                 self.expr();
             } else {
                 self.error(codes::PARSE_ERROR, "expected `->` in this lambda");
@@ -489,7 +521,7 @@ impl<'t> Parser<'t> {
             if args > 0 {
                 self.finish(SyntaxKind::ECall, m);
             }
-            if matches!(self.peek(), Some(TokenKind::Operator | TokenKind::Backslash))
+            if self.peek().is_some_and(|k| k.is_op_char() || k == TokenKind::Backslash)
                 && self.continues()
             {
                 self.error(codes::UNSUPPORTED_SYNTAX, "operators are not supported yet");
@@ -503,9 +535,8 @@ impl<'t> Parser<'t> {
                         | TokenKind::KwCase
                         | TokenKind::LBracket
                         | TokenKind::LBrace
-                        | TokenKind::Operator
                 )
-            );
+            ) || self.peek().is_some_and(TokenKind::is_op_char);
             if unsupported && self.continues() {
                 self.error(codes::UNSUPPORTED_SYNTAX, "this expression is not supported yet");
             } else {

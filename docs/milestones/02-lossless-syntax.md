@@ -46,16 +46,17 @@ versions, 224 KB; per-version `elm.json` needs `Accept-Encoding`.
 - **Reserved words** are only `if then else case of let in type module where import exposing as
   port` (`Parse/Variable.hs:70-81`). `alias`, `infix`, `effect`, `left`, `right` and `non` lex
   as lower names; the parser recognizes them in position.
-- **Significant tokens:** lower, upper and qualified names; `.field` (a dot plus a lower name, no
-  gap: `a.b.c` is `a`, `.b`, `.c`); int, hex, float, char, string, triple-quoted string, GLSL;
-  one token per operator run; punctuation; keywords; `Invalid`; and **doc comments**. Elm's
+- **Significant tokens:** lower, upper and qualified names; int, hex, float, char, string,
+  triple-quoted string, GLSL; one token per operator *character* (amended at CP2: the parser
+  groups byte-adjacent ones; `.field` is a `.` touching a lower name); punctuation; keywords;
+  `Invalid`; and **doc comments**. Elm's
   whitespace stops at `{-|` (`Parse/Space.hs:187-190`), so a misplaced doc comment is a syntax
   error. This amends architecture D3: the parser sees doc comments, and no other trivia.
 - **Trivia:** whitespace, newlines, line and block comments, tabs. Unterminated: a single-line
   literal ends at its line end, a block comment at EOF, each with a Syntax error.
 - **`NameSyms`** keeps its M1 shape, one entry per name-bearing token, so sema never re-hashes
-  text: a qualified name gives `(qualifier, name)`, `.field` gives `(NONE, field)`, an operator
-  `(NONE, op)`.
+  text: a qualified name gives `(qualifier, name)`; the first character of an operator run
+  gives `(NONE, run)` (amended at CP2).
 - **`sig_col`** holds the `u16` Elm column, plus a bit set when the token's Elm position (row,
   `Word16` column) equals the previous significant token's end, computed by both lexers (I4).
 - **Identifiers** follow GHC `Data.Char` in the 0.19.1 build. `nuni_parity unicode-tables`
@@ -247,6 +248,9 @@ in bytes (2x to 8x scaling); lex+CST ≥ 1M lines/s. Gate: W1–W3 against their
 - CP2: the identifier tables are Unicode 7.0.0 (`unicode::PINNED_UCD`): GHC 8.4.3's `base`, which built elm 0.19.1, carries Unicode 7.0 tables. UCD 6.3 and 8.0 to 11.0 each differ from the oracle; 7.0.0 agrees on all 1,111,936 tested code points in all three classes. The oracle verdicts are stored as bitsets in `$NUNI_CACHE/unicode/` (not in the oracle cache: a rejected 8,192-module build reports about 10 MB).
 - CP2: malformed UTF-8 (overlong forms, surrogates) never forms a name: the decoder is strict, where Elm decodes such bytes unchecked. Files with malformed UTF-8 in names stay unspecified.
 - CP2: `TokenKind::is_name` was removed (no user; the lexer interns by kind).
+- CP2 (review): operator characters are one token each, and the parser groups byte-adjacent ones; `.field` is no token (`.` then a lower name). The plan said one token per operator run and a `.field` token. Evidence: Elm matches `=`, `->`, `:` and `|` with `word1`/`word2` at punctuation sites, so the next character may start a term (`x=-1`, `\y->-y` and `g=.name` all compile), while its operator sites take the maximal run (`chompOps`: `a =- b` is the unknown operator `=-`, and `|.` is an operator). A context-free lexer cannot choose. The run's first token carries the run's name, for operator sites. One unrepresentable case remains: a `--` after punctuation inside a run is a comment (`x =-- note`, as Elm reads it at punctuation sites), so an operator site's `a =-- b` (Elm: the unknown operator `=--`, a Names error) is a Syntax error in nuni. CP5 adds the operator spec rule and the conformance tests `x=-1`, `\y->-y`, `g=.name` and `a =- b`.
+- CP2 (review): hex literals follow Elm's wrapping 64-bit accumulator (`chompHex`): `0x8000000000000000` is an error, and a digit that wraps to −1 ends the literal.
+- CP2 (review): the first doc comment after the header is the module's (`chompModuleDocCommentSpace`), attached to the header node.
 
 ## Review history
 - Round 1 (4 lenses): 17 blockers, 11 distinct, all fixed; 2 cuts. Doc comments significant; 14

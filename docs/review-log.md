@@ -31,3 +31,6 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - After a mutation check, `touch` the restored file: an older mtime lets cargo reuse the mutated build.
 - Test the empty and degenerate shapes of every input (empty file, no header, header only, comments only) against the oracle; every fixture had a header and a declaration, so three Elm rejections went unnoticed until acceptance.
 - Test each command's printed output and exit codes, not only the library underneath: decode's printer and run's exit code were wrong over correct, tested libraries.
+
+## M2 checkpoint 2 (scalar lexer)
+- N4 (for CP4): a doc comment between an annotation and its definition (`f : Int` / `{-| b -}` / `f = 1`) is attached to the definition; Elm likely rejects it (`Parse/Declaration.hs` expects the name right after the annotation). Cover it in CP4's slot and pairing conformance tests.

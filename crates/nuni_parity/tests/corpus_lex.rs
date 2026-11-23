@@ -48,6 +48,8 @@ fn the_corpus_lexes_and_tiles() {
     }
     eprintln!("lexed {files} corpus modules, {clean} syntax-clean per the oracle");
     assert!(files > 10_000, "only {files} corpus modules");
+    // Guards against a drifted cache key, which would leave no outcome and check nothing.
+    assert!(clean > 10_000, "only {clean} modules have oracle verdicts");
     assert!(
         problems.is_empty(),
         "{} problems, first: {:#?}",

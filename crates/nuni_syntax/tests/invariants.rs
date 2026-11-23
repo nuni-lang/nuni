@@ -217,8 +217,12 @@ fn name_syms_cover_fields_and_operators() {
 fn lexical_errors_by_rule() {
     use nuni_base::codes::*;
     let cases: &[(&str, Option<nuni_base::DiagCode>)] = &[
-        ("x = .if", Some(BAD_NAME)),
-        ("x = .iff", None),
+        ("x = 0x8000000000000000", Some(BAD_NUMBER)),
+        ("x = 0x7FFFFFFFFFFFFFFF", None),
+        ("x = \"a\\\nb\"", Some(BAD_ESCAPE)),
+        ("x = §", Some(INVALID_CHARACTER)),
+        ("x = [glsl| void main() {} |]", None),
+        ("x = [glsl| void", Some(UNTERMINATED_LITERAL)),
         ("x = Foo. 1", Some(BAD_NAME)),
         ("x = Foo.Bar.baz", None),
         ("x = Foo.if", None),
@@ -248,4 +252,53 @@ fn lexical_errors_by_rule() {
         assert_eq!(got, *want, "{src:?}");
     }
     assert!(!nuni_syntax::TokenKind::DocComment.is_trivia(), "doc comments are significant");
+}
+
+/// One token per kind of input, by kind (the parser's significant view).
+#[test]
+fn token_classes() {
+    use nuni_syntax::TokenKind::*;
+    let kinds = |src: &str| {
+        let text = SourceText::new(src.as_bytes().to_vec()).unwrap();
+        lex(&text, FileId(0)).tokens.sig_kind
+    };
+    // Operator characters are one token each; the parser groups them (`x=-1` is `x`, `=`, `-1`
+    // at a declaration, while `|.` stays one operator at an operator site).
+    assert_eq!(kinds("x=-1"), [LowerName, Equals, Minus, Int]);
+    assert_eq!(kinds("a |. b"), [LowerName, Bar, Dot, LowerName]);
+    assert_eq!(kinds("\\y->-y"), [Backslash, LowerName, Minus, Gt, Minus, LowerName]);
+    assert_eq!(kinds("g=.name"), [LowerName, Equals, Dot, LowerName]);
+    assert_eq!(
+        kinds("+/*<>:&^?%!"),
+        [Plus, Slash, Star, Lt, Gt, Colon, Amp, Caret, Question, Percent, Bang]
+    );
+    // `--` inside a run: a comment after punctuation, an operator character otherwise.
+    assert_eq!(kinds("x =-- note"), [LowerName, Equals]);
+    assert_eq!(kinds("a +-- b"), [LowerName, Plus, Minus, Minus, LowerName]);
+    assert_eq!(kinds("a -- b"), [LowerName]);
+    assert_eq!(
+        kinds("( ) [ ] { } , \\ _"),
+        [LParen, RParen, LBracket, RBracket, LBrace, RBrace, Comma, Backslash, Underscore]
+    );
+    assert_eq!(kinds("x = [glsl| a |]"), [LowerName, Equals, Glsl]);
+    assert_eq!(kinds("{-| d -} x"), [DocComment, LowerName]);
+    assert_eq!(kinds("A.B.c D.E"), [QualLower, QualUpper]);
+    assert_eq!(kinds("§"), [Invalid]);
+    assert_eq!(kinds("1 1.5 \"s\" \"\"\"m\"\"\" 'c'"), [Int, Float, String, MultiString, Char]);
+}
+
+/// An operator run's first token carries the whole run's name; punctuation runs carry none.
+#[test]
+fn operator_runs_are_named_on_their_first_character() {
+    let text = SourceText::new(b"a <|. b = c -> d".to_vec()).unwrap();
+    let lexed = lex(&text, FileId(0));
+    let ops: Vec<String> = lexed
+        .name_syms
+        .tokens
+        .iter()
+        .zip(&lexed.name_syms.syms)
+        .filter(|(t, _)| lexed.tokens.kind[**t as usize].is_op_char())
+        .map(|(_, &(_, n))| lexed.names.resolve(nuni_base::LocalSym::from_u32(n)).to_owned())
+        .collect();
+    assert_eq!(ops, ["<|."]);
 }

@@ -60,8 +60,6 @@ pub enum TokenKind {
     QualLower,
     /// `A.B.C`: a qualified uppercase name.
     QualUpper,
-    /// `.field`: a dot directly followed by a lower name (record access or an accessor).
-    Field,
     /// An integer literal (decimal or `0x` hex).
     Int,
     /// A float literal.
@@ -74,9 +72,6 @@ pub enum TokenKind {
     Char,
     /// A `[glsl| … |]` block.
     Glsl,
-    /// An operator other than the reserved ones below.
-    Operator,
-
     /// `(`.
     LParen,
     /// `)`.
@@ -91,22 +86,42 @@ pub enum TokenKind {
     RBrace,
     /// `,`.
     Comma,
-    /// `=`.
-    Equals,
-    /// `->`.
-    Arrow,
-    /// `:`.
-    Colon,
-    /// `|`.
-    Bar,
     /// `\`.
     Backslash,
-    /// `.`.
-    Dot,
-    /// `..`.
-    DotDot,
     /// `_`.
     Underscore,
+
+    // Operator characters, one token each (see the module docs): `+ - / * = . < > : & | ^ ? % !`.
+    /// `+`.
+    Plus,
+    /// `-`.
+    Minus,
+    /// `/`.
+    Slash,
+    /// `*`.
+    Star,
+    /// `=`.
+    Equals,
+    /// `.`.
+    Dot,
+    /// `<`.
+    Lt,
+    /// `>`.
+    Gt,
+    /// `:`.
+    Colon,
+    /// `&`.
+    Amp,
+    /// `|`.
+    Bar,
+    /// `^`.
+    Caret,
+    /// `?`.
+    Question,
+    /// `%`.
+    Percent,
+    /// `!`.
+    Bang,
 
     /// `module`.
     KwModule,
@@ -144,12 +159,19 @@ impl TokenKind {
     pub fn is_trivia(self) -> bool {
         self < TokenKind::DocComment
     }
+
+    /// Whether this is one operator character.
+    #[inline]
+    pub fn is_op_char(self) -> bool {
+        (TokenKind::Plus..=TokenKind::Bang).contains(&self)
+    }
 }
 
 /// The interned names of one file's name-bearing tokens, in token order: `(qualifier, name)`
 /// local symbols, with [`NO_QUALIFIER`] for unqualified names. `tokens[k]` is the token index
-/// of the `k`th name-bearing token. A qualified name gives `(qualifier, name)`, `.field` gives
-/// `(NO_QUALIFIER, field)` (without the dot), and an operator `(NO_QUALIFIER, op)`.
+/// of the `k`th name-bearing token. A qualified name gives `(qualifier, name)`, and the first
+/// character of an operator run gives `(NO_QUALIFIER, run)` with the whole run's text (runs that
+/// are only punctuation, `= : | -> . ..`, carry none).
 #[derive(Clone, Debug, Default)]
 pub struct NameSyms {
     /// Token indices of name-bearing tokens, ascending.
@@ -333,7 +355,6 @@ fn decode(src: &[u8], i: usize) -> Option<(u32, usize)> {
     Some((c as u32, width))
 }
 
-
 /// The width of a lower-name start at `i`, or 0 (`getLowerWidth`).
 fn lower_start(src: &[u8], i: usize) -> usize {
     match src.get(i) {
@@ -489,7 +510,6 @@ impl<'s> Lexer<'s> {
         // Names are built from ASCII and well-formed UTF-8 sequences only (see `decode`).
         let s = std::str::from_utf8(&src[start..end]).expect("names are well-formed UTF-8");
         match kind {
-            TokenKind::Field => self.intern_name(idx, NO_QUALIFIER, &s[1..]),
             TokenKind::QualLower | TokenKind::QualUpper => {
                 let dot = s.rfind('.').expect("a qualified name has a dot");
                 let q = self.names.intern(&s[..dot]).as_u32();
@@ -575,49 +595,13 @@ impl<'s> Lexer<'s> {
                         self.token(TokenKind::Underscore, start, i);
                     }
                 }
-                b'.' if lower_start(src, i + 1) > 0 => {
-                    let w = lower_start(src, i + 1);
-                    i = inner_end(src, i + 1 + w);
-                    if keyword(&src[start + 1..i]).is_some() {
-                        // `Var.lower` rejects reserved words, so `.if` is never a field.
-                        self.token(TokenKind::Invalid, start, i);
-                        self.diag(
-                            codes::BAD_NAME,
-                            start,
-                            i,
-                            "a reserved word cannot be a field name",
-                        );
-                    } else {
-                        self.token(TokenKind::Field, start, i);
-                        self.name(TokenKind::Field, start, i);
-                    }
-                }
                 b'0'..=b'9' => {
                     let kind = self.number(&mut i);
                     self.token(kind, start, i);
                 }
                 b'"' => self.string(&mut i),
                 b'\'' => self.char_literal(&mut i),
-                _ if op_char(b) => {
-                    // Maximal munch: a `--` inside a run is part of the operator; only a run
-                    // that starts with `--` is a comment (handled above).
-                    while i < n && op_char(src[i]) {
-                        i += 1;
-                    }
-                    let kind = match &src[start..i] {
-                        b"=" => TokenKind::Equals,
-                        b"->" => TokenKind::Arrow,
-                        b":" => TokenKind::Colon,
-                        b"|" => TokenKind::Bar,
-                        b"." => TokenKind::Dot,
-                        b".." => TokenKind::DotDot,
-                        _ => TokenKind::Operator,
-                    };
-                    self.token(kind, start, i);
-                    if kind == TokenKind::Operator {
-                        self.name(kind, start, i);
-                    }
-                }
+                _ if op_char(b) => self.operator_run(&mut i),
                 b'(' | b')' | b'[' | b']' | b'{' | b'}' | b',' | b'\\' => {
                     i += 1;
                     let kind = match b {
@@ -652,6 +636,61 @@ impl<'s> Lexer<'s> {
             }
         }
         self.out.start.push(n as u32);
+    }
+
+    /// A run of operator characters at `*i`, one token per character.
+    ///
+    /// Elm groups operator characters by context: at an operator site it takes the maximal run
+    /// (`Parse/Symbol.hs` `chompOps`, so `+--` and `|.` are operators), while at a punctuation
+    /// site it matches exactly the characters it needs and the next one may start a term (`x=-1`,
+    /// `\y->-y`, `g=.name`; `word1`/`word2` in `Parse/Declaration.hs` and `Expression.hs`). A
+    /// context-free lexer cannot decide which, so each character is its own token and the parser
+    /// groups byte-adjacent ones. The run's first token carries the whole run's name, for the
+    /// operator sites.
+    ///
+    /// A `--` inside a run is a comment when what precedes it in the run is a punctuation word
+    /// Elm follows with whitespace (`=`, `->`, `:`, `|`, `::`), as in `x =-- note`; otherwise it
+    /// belongs to the operator (an operator site's `a +-- b` is the operator `+--`).
+    fn operator_run(&mut self, i: &mut usize) {
+        let src = self.src;
+        let start = *i;
+        let mut end = start;
+        while end < src.len() && op_char(src[end]) {
+            if end > start
+                && src[end..].starts_with(b"--")
+                && matches!(&src[start..end], b"=" | b"->" | b":" | b"|" | b"::")
+            {
+                break;
+            }
+            end += 1;
+        }
+        for at in start..end {
+            let kind = match src[at] {
+                b'+' => TokenKind::Plus,
+                b'-' => TokenKind::Minus,
+                b'/' => TokenKind::Slash,
+                b'*' => TokenKind::Star,
+                b'=' => TokenKind::Equals,
+                b'.' => TokenKind::Dot,
+                b'<' => TokenKind::Lt,
+                b'>' => TokenKind::Gt,
+                b':' => TokenKind::Colon,
+                b'&' => TokenKind::Amp,
+                b'|' => TokenKind::Bar,
+                b'^' => TokenKind::Caret,
+                b'?' => TokenKind::Question,
+                b'%' => TokenKind::Percent,
+                _ => TokenKind::Bang,
+            };
+            self.token(kind, at, at + 1);
+            if at == start && !matches!(&src[start..end], b"=" | b":" | b"|" | b"->" | b"." | b"..")
+            {
+                let idx = self.out.kind.len() as u32 - 1;
+                let run = std::str::from_utf8(&src[start..end]).expect("ASCII");
+                self.intern_name(idx, NO_QUALIFIER, run);
+            }
+        }
+        *i = end;
     }
 
     /// A lower name or a keyword at `*i`.
@@ -770,16 +809,39 @@ impl<'s> Lexer<'s> {
         };
         if src[*i] == b'0' && src.get(*i + 1) == Some(&b'x') {
             *i += 2;
-            let digits_start = *i;
-            while *i < n && src[*i].is_ascii_hexdigit() {
+            // `chompHex` accumulates in a 64-bit `Int`: a digit that wraps the value to -1 ends
+            // the literal before it, and any other negative value is an error, as is a name
+            // character after the digits or no digit at all.
+            let mut acc: i64 = -1;
+            loop {
+                let d = match src.get(*i) {
+                    Some(&c) if c.is_ascii_hexdigit() => {
+                        (c as char).to_digit(16).expect("hex") as i64
+                    }
+                    _ => {
+                        if inner(src, *i) > 0 {
+                            bad(self, *i, "a number cannot run into a name");
+                        } else if acc < 0 {
+                            bad(self, *i, "expected hexadecimal digits after 0x");
+                        }
+                        return TokenKind::Int;
+                    }
+                };
+                let next = acc.max(0).wrapping_mul(16).wrapping_add(d);
+                if next == -1 {
+                    return TokenKind::Int;
+                }
+                if next < 0 {
+                    bad(self, *i, "this hexadecimal number is too large");
+                    *i += 1;
+                    while *i < n && src[*i].is_ascii_hexdigit() {
+                        *i += 1;
+                    }
+                    return TokenKind::Int;
+                }
+                acc = next;
                 *i += 1;
             }
-            if *i == digits_start {
-                bad(self, *i, "expected hexadecimal digits after 0x");
-            } else if inner(src, *i) > 0 {
-                bad(self, *i, "a number cannot run into a name");
-            }
-            return TokenKind::Int;
         }
         if src[*i] == b'0' && src.get(*i + 1).is_some_and(u8::is_ascii_digit) {
             *i += 1;
@@ -858,6 +920,17 @@ impl<'s> Lexer<'s> {
                     );
                 }
                 Some(if close_ok { j + 1 } else { j })
+            }
+            // A `\` at a line end: the bad escape stops before the newline, so a single-line
+            // literal still ends on its line.
+            b'\n' => {
+                self.diag(
+                    codes::BAD_ESCAPE,
+                    at,
+                    at + 1,
+                    "unknown escape; use \\n \\r \\t \\\" \\' \\\\ or \\u{XXXX}",
+                );
+                Some(at + 1)
             }
             _ => {
                 let end = (at + 1 + char_width(src, at + 1)).min(src.len());

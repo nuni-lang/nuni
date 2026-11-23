@@ -92,8 +92,7 @@ impl Bits {
         self.0.iter().flat_map(|w| w.to_le_bytes()).collect()
     }
     fn from_bytes(b: &[u8]) -> Option<Bits> {
-        let words: Vec<u64> =
-            b.as_chunks::<8>().0.iter().map(|c| u64::from_le_bytes(*c)).collect();
+        let words: Vec<u64> = b.as_chunks::<8>().0.iter().map(|c| u64::from_le_bytes(*c)).collect();
         (words.len() == Bits::new().0.len()).then_some(Bits(words))
     }
     /// Maximal ranges `(lo, hi)` (inclusive) of members.
