@@ -434,23 +434,13 @@ impl Corpus {
         }
         let mut outcomes = std::collections::BTreeMap::new();
         if !planned.is_empty() {
-            let meta = self.meta();
-            let registry_dat = self.registry_dat(&m)?;
             let mut built = 0usize;
             super::parallel(
                 &planned,
                 jobs,
                 |(id, member, _, dir)| {
                     let e = &m.packages[&member.key];
-                    self.run_staged(
-                        &meta,
-                        &registry_dat,
-                        &m.snapshot_sha256,
-                        id,
-                        e,
-                        dir,
-                        &member.modules,
-                    )
+                    self.run_staged(&m, id, e, dir, &member.modules)
                 },
                 |(id, ..), r| {
                     built += 1;

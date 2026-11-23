@@ -572,27 +572,24 @@ impl Corpus {
     /// The oracle's pristine build of `modules` of `dir` (a member's sources, or a copy of them)
     /// in a private home named `name`, holding exactly `e`'s solution. A cached build is read
     /// without staging a home.
-    #[allow(clippy::too_many_arguments)]
     fn run_staged(
         &self,
-        meta: &Meta,
-        registry_dat: &Path,
-        snapshot: &str,
+        m: &Manifest,
         name: &str,
         e: &Entry,
         dir: &Path,
         modules: &[String],
     ) -> Result<crate::oracle::Outcome, OracleError> {
-        let key_extra = key_extra(snapshot, e);
+        let key_extra = key_extra(&m.snapshot_sha256, e);
         if let Some(o) = self.oracle.cached(dir, Variant::Pristine, modules, &key_extra)? {
             return Ok(o);
         }
-        let staged = self.staged(meta, &e.deps).map_err(OracleError::Setup)?;
+        let staged = self.staged(&self.meta(), &e.deps).map_err(OracleError::Setup)?;
         let home = Home::create(
             &self.cache.join("homes"),
             &self.cache,
             &self.cache.join("artifacts"),
-            registry_dat,
+            &self.registry_dat(m).map_err(OracleError::Setup)?,
             name,
             staged,
         )
@@ -613,9 +610,7 @@ impl Corpus {
     /// Builds one member with the oracle in a private home. `Ok(None)`: included.
     fn build_one(
         &self,
-        meta: &Meta,
-        registry_dat: &Path,
-        snapshot: &str,
+        m: &Manifest,
         k: &str,
         e: &Entry,
     ) -> Result<Result<Option<String>, String>, String> {
@@ -631,7 +626,7 @@ impl Corpus {
             return Ok(Ok(Some("unbuildable: no modules".into())));
         }
         let name = k.replace(['/', '@'], "_");
-        match self.run_staged(meta, registry_dat, snapshot, &name, e, &dir, &modules) {
+        match self.run_staged(m, &name, e, &dir, &modules) {
             Ok(o) => {
                 let title = o.report.get("title").and_then(|t| t.as_str());
                 Ok(Ok(match (o.report.get("type").and_then(|t| t.as_str()), title) {
@@ -652,10 +647,9 @@ impl Corpus {
 
     /// `build`: the oracle side of every included member.
     pub fn build(&self, jobs: usize, retry_excluded: bool) -> Result<String, String> {
-        let meta = self.meta();
         let mut m = self.load()?;
-        let registry_dat = self.registry_dat(&m)?;
-        let snapshot = m.snapshot_sha256.clone();
+        // Fail early when there is no snapshot to write `registry.dat` from.
+        self.registry_dat(&m)?;
         let members: Vec<(String, Entry)> = m
             .packages
             .iter()
@@ -674,7 +668,7 @@ impl Corpus {
         parallel(
             &first,
             jobs,
-            |(k, e)| self.build_one(&meta, &registry_dat, &snapshot, k, e),
+            |(k, e)| self.build_one(&m, k, e),
             |(k, e), r| {
                 n += 1;
                 if n % 100 == 0 {
@@ -696,7 +690,7 @@ impl Corpus {
         }
         // Failures are retried once, alone. The large gate projects build alone, with the same
         // single retry.
-        let once = |k: &str, e: &Entry| self.build_one(&meta, &registry_dat, &snapshot, k, e);
+        let once = |k: &str, e: &Entry| self.build_one(&m, k, e);
         let mut final_failures = Vec::new();
         for (k, e) in &later {
             match once(k, e)? {
