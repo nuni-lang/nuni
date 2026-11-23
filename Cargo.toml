@@ -1,0 +1,33 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+nuni_base = { path = "crates/nuni_base" }
+nuni_syntax = { path = "crates/nuni_syntax" }
+nuni_ir = { path = "crates/nuni_ir" }
+nuni_sema = { path = "crates/nuni_sema" }
+nuni_recheck = { path = "crates/nuni_recheck" }
+nuni_driver = { path = "crates/nuni_driver" }
+nuni_elm_project = { path = "crates/nuni_elm_project" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# `catch_unwind` in the driver relies on unwinding panics (architecture: Concurrency model).
+[profile.dev]
+panic = "unwind"
+
+[profile.release]
+panic = "unwind"
+debug = "line-tables-only"

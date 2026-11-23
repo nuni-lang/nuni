@@ -1,0 +1,131 @@
+//! Byte offset → (line, column) conversion.
+//!
+//! Lines are separated by `\n` only. Two column conventions are served:
+//!
+//! - **Elm column** (1-based), used for parity with elm 0.19.1. Elm's parser advances the
+//!   column by one per *character*, whatever its UTF-8 width (`Parse/Variable.hs:308`), with
+//!   one exception: a `\r` in whitespace adds nothing (`Parse/Space.hs:146`), while a `\r`
+//!   inside a comment adds one (`Parse/Space.hs:170,234`). Telling the two apart needs the
+//!   comment ranges, which the lexer supplies.
+//! - **UTF-16 column** (0-based), the LSP default.
+//!
+//! Bytes that are not valid UTF-8 count as one character each, except continuation bytes
+//! (`0b10xx_xxxx`), which never start a character.
+//!
+//! Construction is O(n). A lookup is a binary search for the line plus a scan of the line
+//! prefix, O(log lines + column).
+
+/// Maps byte offsets of one file to lines and columns.
+#[derive(Clone, Debug)]
+pub struct LineIndex {
+    /// Byte offset of the first byte of each line.
+    line_starts: Vec<u32>,
+    /// Sorted, disjoint byte ranges of comments, half-open.
+    comments: Vec<(u32, u32)>,
+}
+
+/// A 1-based line and Elm column.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct ElmPosition {
+    /// 1-based line.
+    pub line: u32,
+    /// 1-based Elm column.
+    pub col: u32,
+}
+
+impl LineIndex {
+    /// Builds the index for `text`. `comment_ranges` must be sorted and disjoint.
+    pub fn new(text: &[u8], comment_ranges: &[(u32, u32)]) -> Self {
+        debug_assert!(comment_ranges.windows(2).all(|w| w[0].1 <= w[1].0));
+        let mut line_starts = vec![0u32];
+        line_starts.extend(
+            text.iter()
+                .enumerate()
+                .filter(|&(_, &b)| b == b'\n')
+                .map(|(i, _)| u32::try_from(i + 1).expect("file under 4 GiB")),
+        );
+        LineIndex { line_starts, comments: comment_ranges.to_vec() }
+    }
+
+    /// The 0-based line containing `offset`.
+    fn line_of(&self, offset: u32) -> usize {
+        self.line_starts.partition_point(|&s| s <= offset) - 1
+    }
+
+    fn in_comment(&self, offset: u32) -> bool {
+        let i = self.comments.partition_point(|&(_, end)| end <= offset);
+        self.comments.get(i).is_some_and(|&(start, _)| start <= offset)
+    }
+
+    /// The Elm position of `offset` in `text` (the text the index was built from).
+    pub fn elm_position(&self, text: &[u8], offset: u32) -> ElmPosition {
+        let line = self.line_of(offset);
+        let start = self.line_starts[line];
+        let mut col = 1u32;
+        for (i, &b) in text[start as usize..offset as usize].iter().enumerate() {
+            let at = start + i as u32;
+            let starts_char = b & 0b1100_0000 != 0b1000_0000;
+            if !starts_char || (b == b'\r' && !self.in_comment(at)) {
+                continue;
+            }
+            col += 1;
+        }
+        ElmPosition { line: line as u32 + 1, col }
+    }
+
+    /// The 0-based line and UTF-16 column of `offset`.
+    pub fn utf16_position(&self, text: &[u8], offset: u32) -> (u32, u32) {
+        let line = self.line_of(offset);
+        let start = self.line_starts[line] as usize;
+        let prefix = &text[start..offset as usize];
+        let col: usize = String::from_utf8_lossy(prefix).chars().map(char::len_utf16).sum();
+        (line as u32, col as u32)
+    }
+
+    /// The number of lines.
+    pub fn line_count(&self) -> usize {
+        self.line_starts.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pos(text: &str, comments: &[(u32, u32)], offset: u32) -> (u32, u32) {
+        let idx = LineIndex::new(text.as_bytes(), comments);
+        let p = idx.elm_position(text.as_bytes(), offset);
+        (p.line, p.col)
+    }
+
+    #[test]
+    fn counts_code_points_not_bytes() {
+        // "é" is two bytes but one column.
+        assert_eq!(pos("x = \"é\" y", &[], 9), (1, 9));
+    }
+
+    #[test]
+    fn cr_in_whitespace_adds_no_column() {
+        // `x =\r y`: the `y` is at byte 5; the `\r` (byte 3) is whitespace.
+        assert_eq!(pos("x =\r y", &[], 5), (1, 5));
+    }
+
+    #[test]
+    fn cr_in_comment_adds_one_column() {
+        // `{-\r-} y`: the `\r` at byte 2 is inside the comment 0..5.
+        assert_eq!(pos("{-\r-} y", &[(0, 5)], 6), (1, 7));
+    }
+
+    #[test]
+    fn lines_split_on_newline_only() {
+        assert_eq!(pos("a\nbc\nd", &[], 5), (3, 1));
+        assert_eq!(pos("a\nbc\nd", &[], 3), (2, 2));
+    }
+
+    #[test]
+    fn utf16_counts_surrogate_pairs() {
+        let text = "😀x";
+        let idx = LineIndex::new(text.as_bytes(), &[]);
+        assert_eq!(idx.utf16_position(text.as_bytes(), 4), (0, 2));
+    }
+}

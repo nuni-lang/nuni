@@ -1,0 +1,198 @@
+//! Diagnostics: what every phase reports, and the phase order verdicts are built on.
+//!
+//! The phase order is the order in which Elm 0.19.1 *evaluates* its checks, each one
+//! short-circuiting the next (`compiler/src/Compile.hs:44-45`): syntax, imports,
+//! canonicalization (names), type checking, pattern exhaustiveness ("nitpick"), and the
+//! `main` checks done during optimization. A module's verdict is derived from the earliest
+//! phase that reported an error (see `nuni_driver`), so this order is load-bearing for parity.
+
+use crate::Span;
+
+/// A checking phase, totally ordered by evaluation order.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Phase {
+    /// Lexing, layout and parsing.
+    Syntax,
+    /// Resolving `import` declarations against package scopes.
+    Imports,
+    /// Canonicalization: name resolution, operator precedence, definition order.
+    Names,
+    /// Type inference.
+    Types,
+    /// Pattern-match exhaustiveness and redundancy.
+    Patterns,
+    /// The Elm-compatibility checks on `main`.
+    Main,
+}
+
+impl Phase {
+    /// Every phase, in order.
+    pub const ALL: [Phase; 6] =
+        [Phase::Syntax, Phase::Imports, Phase::Names, Phase::Types, Phase::Patterns, Phase::Main];
+
+    /// The lowercase name used in parity records and conformance headers.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Phase::Syntax => "syntax",
+            Phase::Imports => "imports",
+            Phase::Names => "names",
+            Phase::Types => "types",
+            Phase::Patterns => "patterns",
+            Phase::Main => "main",
+        }
+    }
+
+    /// Parses [`Phase::as_str`] output.
+    pub fn parse(s: &str) -> Option<Phase> {
+        Phase::ALL.into_iter().find(|p| p.as_str() == s)
+    }
+}
+
+/// What kind of outcome a diagnostic records.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum DiagKind {
+    /// An error in the program.
+    Error,
+    /// A resource limit fired (nesting depth, type depth, inference work). Not a verdict on
+    /// the program: the module's verdict becomes `Limit`.
+    Limit,
+    /// An internal compiler error, such as a caught panic. Always a nuni bug.
+    Internal,
+}
+
+/// A stable diagnostic code. The numeric value is part of the spec's diagnostics appendix
+/// and never changes meaning; ranges are grouped by phase.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct DiagCode(pub u16);
+
+/// The registry of diagnostic codes.
+pub mod codes {
+    use super::DiagCode;
+
+    // 1xxx — syntax.
+    /// A token sequence that does not parse.
+    pub const PARSE_ERROR: DiagCode = DiagCode(1001);
+    /// A tab character outside comments and literals.
+    pub const TAB: DiagCode = DiagCode(1002);
+    /// A type annotation not followed by a definition of the same name.
+    pub const ANNOTATION_NAME_MISMATCH: DiagCode = DiagCode(1003);
+    /// A block comment with no closing `-}`.
+    pub const UNTERMINATED_COMMENT: DiagCode = DiagCode(1004);
+    /// A string or char literal with no closing quote.
+    pub const UNTERMINATED_LITERAL: DiagCode = DiagCode(1005);
+    /// A byte sequence that is not part of any token.
+    pub const INVALID_CHARACTER: DiagCode = DiagCode(1006);
+    /// A construct outside the grammar nuni currently implements.
+    pub const UNSUPPORTED_SYNTAX: DiagCode = DiagCode(1007);
+
+    // 3xxx — names.
+    /// A variable that is not bound.
+    pub const UNBOUND_VARIABLE: DiagCode = DiagCode(3001);
+    /// A binder that shadows another name in scope.
+    pub const SHADOWING: DiagCode = DiagCode(3002);
+    /// The same name bound twice in one pattern list.
+    pub const DUPLICATE_PARAMETER: DiagCode = DiagCode(3003);
+    /// A cycle of definitions that would evaluate forever.
+    pub const CYCLIC_VALUE: DiagCode = DiagCode(3004);
+    /// Two top-level definitions with the same name.
+    pub const NAME_CLASH: DiagCode = DiagCode(3005);
+    /// An `exposing` entry with no matching definition.
+    pub const EXPORT_NOT_FOUND: DiagCode = DiagCode(3006);
+    /// An `exposing` entry listed twice.
+    pub const EXPORT_DUPLICATE: DiagCode = DiagCode(3007);
+    /// A type name that is not defined.
+    pub const UNKNOWN_TYPE: DiagCode = DiagCode(3008);
+
+    // 4xxx — types.
+    /// Two types that do not unify.
+    pub const TYPE_MISMATCH: DiagCode = DiagCode(4001);
+    /// A type that would have to contain itself.
+    pub const INFINITE_TYPE: DiagCode = DiagCode(4002);
+
+    // 9xxx — limits and internal errors.
+    /// Syntactic nesting deeper than the limit.
+    pub const NESTING_LIMIT: DiagCode = DiagCode(9001);
+    /// A type term deeper than the limit.
+    pub const TYPE_DEPTH_LIMIT: DiagCode = DiagCode(9002);
+    /// Inference work beyond the budget.
+    pub const WORK_LIMIT: DiagCode = DiagCode(9003);
+    /// An internal compiler error.
+    pub const INTERNAL: DiagCode = DiagCode(9900);
+}
+
+/// One reported problem.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Diagnostic {
+    /// Error, limit or internal error.
+    pub kind: DiagKind,
+    /// The phase that was running when the diagnostic was raised.
+    pub phase: Phase,
+    /// The stable code.
+    pub code: DiagCode,
+    /// The main location.
+    pub primary: Span,
+    /// Secondary locations with their own short messages.
+    pub labels: Vec<(Span, String)>,
+    /// The human-readable explanation.
+    pub message: String,
+}
+
+impl Diagnostic {
+    /// An error in `phase` at `primary`.
+    pub fn error(phase: Phase, code: DiagCode, primary: Span, message: impl Into<String>) -> Self {
+        Diagnostic {
+            kind: DiagKind::Error,
+            phase,
+            code,
+            primary,
+            labels: Vec::new(),
+            message: message.into(),
+        }
+    }
+
+    /// A resource limit that fired in `phase`.
+    pub fn limit(phase: Phase, code: DiagCode, primary: Span, message: impl Into<String>) -> Self {
+        Diagnostic { kind: DiagKind::Limit, ..Diagnostic::error(phase, code, primary, message) }
+    }
+
+    /// An internal compiler error.
+    pub fn internal(phase: Phase, primary: Span, message: impl Into<String>) -> Self {
+        Diagnostic {
+            kind: DiagKind::Internal,
+            ..Diagnostic::error(phase, codes::INTERNAL, primary, message)
+        }
+    }
+
+    /// Adds a secondary label.
+    pub fn with_label(mut self, span: Span, message: impl Into<String>) -> Self {
+        self.labels.push((span, message.into()));
+        self
+    }
+
+    /// The total order used to make outputs deterministic: (span, phase, code, message).
+    /// The driver prepends the module.
+    pub fn sort_key(&self) -> (Span, Phase, DiagCode, &str) {
+        (self.primary, self.phase, self.code, self.message.as_str())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn phase_order_is_elm_evaluation_order() {
+        // Patterns (nitpick) runs before the `main` checks (optimize) in Compile.hs.
+        assert!(Phase::Types < Phase::Patterns);
+        assert!(Phase::Patterns < Phase::Main);
+        assert!(Phase::Syntax < Phase::Imports && Phase::Imports < Phase::Names);
+    }
+
+    #[test]
+    fn phase_names_round_trip() {
+        for p in Phase::ALL {
+            assert_eq!(Phase::parse(p.as_str()), Some(p));
+        }
+        assert_eq!(Phase::parse("nope"), None);
+    }
+}

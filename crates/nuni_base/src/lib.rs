@@ -1,0 +1,18 @@
+//! Foundations shared by every nuni crate: byte spans, file and module IDs, diagnostics and
+//! the phase order, the line index, the deterministic symbol interner, a fast hasher and
+//! typed index vectors.
+//!
+//! This crate knows no syntax. Everything here is small, `std`-only and allocation-light.
+
+pub mod diag;
+pub mod hash;
+pub mod index;
+pub mod interner;
+pub mod line_index;
+pub mod span;
+
+pub use diag::{DiagCode, DiagKind, Diagnostic, Phase, codes};
+pub use index::{Idx, IndexVec};
+pub use interner::{Interner, LocalInterner, LocalSym, Remap, Symbol};
+pub use line_index::{ElmPosition, LineIndex};
+pub use span::{FileId, ModuleId, Span};
