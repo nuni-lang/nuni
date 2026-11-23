@@ -65,16 +65,20 @@ fn check(author: &str, project: &str, version: &str) {
 
 #[test]
 fn elm_core_matches_docs() {
-    check("elm", "core", "1.0.5");
+    nuni_parity::on_big_stack(|| check("elm", "core", "1.0.5"));
 }
 
 #[test]
 fn elm_json_matches_docs() {
-    check("elm", "json", "1.1.3");
+    nuni_parity::on_big_stack(|| check("elm", "json", "1.1.3"));
 }
 
 #[test]
 fn truncation_and_corruption_never_panic() {
+    nuni_parity::on_big_stack(truncation_and_corruption)
+}
+
+fn truncation_and_corruption() {
     let Some(dir) = package_dir("elm", "core", "1.0.5") else { return };
     let bytes = std::fs::read(dir.join("artifacts.dat")).expect("artifacts.dat");
     let (full, end) = read_artifacts_ifaces(&bytes).expect("decoding artifacts.dat");

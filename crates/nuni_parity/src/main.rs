@@ -26,8 +26,9 @@ fn decode(path: &str) -> Result<(), String> {
         }
     } else {
         let iface = elmbin::read_elmi(&bytes).map_err(|e| e.to_string())?;
-        let module = std::path::Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("?");
-        print_values(module, &iface);
+        // Elm names `.elmi` files by hyphenated module name (`Foo-Bar.elmi` is `Foo.Bar`).
+        let stem = std::path::Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("?");
+        print_values(&stem.replace('-', "."), &iface);
     }
     Ok(())
 }
@@ -35,7 +36,7 @@ fn decode(path: &str) -> Result<(), String> {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        ["decode", path] => decode(path),
+        ["decode", path] => nuni_parity::on_big_stack(|| decode(path)),
         _ => Err("usage: nuni_parity decode <file.elmi|artifacts.dat>".to_owned()),
     };
     match result {

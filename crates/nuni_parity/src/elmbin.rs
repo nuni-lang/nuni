@@ -25,13 +25,18 @@
 //!   interfaces come before the object graph, so [`read_artifacts_ifaces`] stops after them
 //!   and reports where they end.
 //!
-//! Every read is bounds-checked, and no allocation is sized by a count larger than the bytes
-//! that remain. Malformed input gives a [`DecodeError`]; nothing panics.
+//! Every read is bounds-checked, and no preallocation exceeds the bytes that remain. Type
+//! terms deeper than [`MAX_TYPE_DEPTH`] are an error. Decoding recurses, so callers run it on
+//! a 64 MiB-stack thread ([`crate::on_big_stack`]); there, malformed input gives a
+//! [`DecodeError`] and nothing panics or overflows.
 
 use std::collections::HashMap;
 use std::fmt;
 
 use crate::normtype::RawType;
+
+/// The deepest type term the decoder accepts (architecture I5: type-term depth).
+pub const MAX_TYPE_DEPTH: u32 = 10_000;
 
 /// Why decoding failed, and where.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -282,7 +287,8 @@ impl<'a> Reader<'a> {
 
     fn list<T>(&mut self, what: &str, mut f: impl FnMut(&mut Self) -> Result<T>) -> Result<Vec<T>> {
         let n = self.count(what)?;
-        let mut out = Vec::with_capacity(n.min(self.remaining()));
+        // Never reserve more memory than the input could describe.
+        let mut out = Vec::with_capacity(n.min(self.remaining() / std::mem::size_of::<T>().max(1)));
         for _ in 0..n {
             out.push(f(self)?);
         }
@@ -318,53 +324,87 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Decodes a `Can.Type`. The recursion passes through this function at every level, so
+    /// its frame is kept small: each constructor is decoded by a separate non-inlined helper,
+    /// and the depth limit (I5: type-term depth at most [`MAX_TYPE_DEPTH`]) fits in the
+    /// 64 MiB stack every decoding thread runs on (see [`crate::on_big_stack`]).
     fn tipe(&mut self, depth: u32) -> Result<Type> {
-        if depth > 10_000 {
-            return self.err("type nested deeper than 10,000");
+        if depth >= MAX_TYPE_DEPTH {
+            return self.too_deep();
         }
         let d = depth + 1;
-        let tag = self.u8("type tag")?;
-        Ok(match tag {
-            0 => Type::Lambda(Box::new(self.tipe(d)?), Box::new(self.tipe(d)?)),
-            1 => Type::Var(self.name("type variable")?),
-            2 => {
-                let fields = self.list("record fields", |r| {
-                    let name = r.name("field name")?;
-                    let order = r.u16("field order")?;
-                    Ok((name, order, r.tipe(d)?))
-                })?;
-                Type::Record(fields, self.maybe("record extension", |r| r.name("extension"))?)
-            }
-            3 => Type::Unit,
-            4 => {
-                let a = self.tipe(d)?;
-                let b = self.tipe(d)?;
-                let c = self.maybe("tuple third", |r| r.tipe(d))?;
-                Type::Tuple(Box::new(a), Box::new(b), c.map(Box::new))
-            }
-            5 => {
-                let home = self.canonical()?;
-                let name = self.name("alias name")?;
-                let args = self.list("alias args", |r| Ok((r.name("alias param")?, r.tipe(d)?)))?;
-                let body = match self.u8("alias type tag")? {
-                    0 => AliasType::Holey(Box::new(self.tipe(d)?)),
-                    1 => AliasType::Filled(Box::new(self.tipe(d)?)),
-                    t => return self.err(format!("alias type tag {t}")),
-                };
-                Type::Alias(home, name, args, body)
-            }
-            6 => {
-                let home = self.canonical()?;
-                let name = self.name("type name")?;
-                Type::Type(home, name, self.list("type args", |r| r.tipe(d))?)
-            }
-            n => {
-                let home = self.canonical()?;
-                let name = self.name("type name")?;
-                let args = (0..n - 7).map(|_| self.tipe(d)).collect::<Result<_>>()?;
-                Type::Type(home, name, args)
-            }
-        })
+        match self.u8("type tag")? {
+            0 => self.t_lambda(d),
+            1 => Ok(Type::Var(self.name("type variable")?)),
+            2 => self.t_record(d),
+            3 => Ok(Type::Unit),
+            4 => self.t_tuple(d),
+            5 => self.t_alias(d),
+            6 => self.t_type_list(d),
+            n => self.t_type_inline(d, n - 7),
+        }
+    }
+
+    #[inline(never)]
+    #[cold]
+    fn too_deep(&self) -> Result<Type> {
+        self.err(format!("type nested deeper than {MAX_TYPE_DEPTH}"))
+    }
+
+    #[inline(never)]
+    fn t_lambda(&mut self, d: u32) -> Result<Type> {
+        let a = self.tipe(d)?;
+        let b = self.tipe(d)?;
+        Ok(Type::Lambda(Box::new(a), Box::new(b)))
+    }
+
+    #[inline(never)]
+    fn t_record(&mut self, d: u32) -> Result<Type> {
+        let fields = self.list("record fields", |r| {
+            let name = r.name("field name")?;
+            let order = r.u16("field order")?;
+            Ok((name, order, r.tipe(d)?))
+        })?;
+        Ok(Type::Record(fields, self.maybe("record extension", |r| r.name("extension"))?))
+    }
+
+    #[inline(never)]
+    fn t_tuple(&mut self, d: u32) -> Result<Type> {
+        let a = self.tipe(d)?;
+        let b = self.tipe(d)?;
+        let c = self.maybe("tuple third", |r| r.tipe(d))?;
+        Ok(Type::Tuple(Box::new(a), Box::new(b), c.map(Box::new)))
+    }
+
+    #[inline(never)]
+    fn t_alias(&mut self, d: u32) -> Result<Type> {
+        let home = self.canonical()?;
+        let name = self.name("alias name")?;
+        let args = self.list("alias args", |r| Ok((r.name("alias param")?, r.tipe(d)?)))?;
+        let body = match self.u8("alias type tag")? {
+            0 => AliasType::Holey(Box::new(self.tipe(d)?)),
+            1 => AliasType::Filled(Box::new(self.tipe(d)?)),
+            t => return self.err(format!("alias type tag {t}")),
+        };
+        Ok(Type::Alias(home, name, args, body))
+    }
+
+    #[inline(never)]
+    fn t_type_list(&mut self, d: u32) -> Result<Type> {
+        let home = self.canonical()?;
+        let name = self.name("type name")?;
+        Ok(Type::Type(home, name, self.list("type args", |r| r.tipe(d))?))
+    }
+
+    #[inline(never)]
+    fn t_type_inline(&mut self, d: u32, n: u8) -> Result<Type> {
+        let home = self.canonical()?;
+        let name = self.name("type name")?;
+        let mut args = Vec::with_capacity(usize::from(n));
+        for _ in 0..n {
+            args.push(self.tipe(d)?);
+        }
+        Ok(Type::Type(home, name, args))
     }
 
     fn annotation(&mut self) -> Result<Annotation> {
@@ -469,6 +509,20 @@ pub fn read_artifacts_ifaces(bytes: &[u8]) -> Result<(Vec<(String, DependencyInt
     let ifaces =
         r.list("interfaces", |r| Ok((r.name("module name")?, r.dependency_interface()?)))?;
     Ok((ifaces, r.pos))
+}
+
+/// The byte range of every `Public` interface inside a package's `artifacts.dat`. Each range
+/// is a complete `.elmi` body (an `Interface`), which tests use as `.elmi` samples.
+pub fn public_interface_spans(bytes: &[u8]) -> Result<Vec<(String, std::ops::Range<usize>)>> {
+    let mut r = Reader { buf: bytes, pos: 0 };
+    let _ = r.list("fingerprints", |r| r.list("fingerprint", |r| Ok((r.pkg()?, r.version()?))))?;
+    let entries = r.list("interfaces", |r| {
+        let name = r.name("module name")?;
+        let tag_at = r.pos;
+        let dep = r.dependency_interface()?;
+        Ok((name, tag_at + 1..r.pos, matches!(dep, DependencyInterface::Public(_))))
+    })?;
+    Ok(entries.into_iter().filter(|e| e.2).map(|(n, range, _)| (n, range)).collect())
 }
 
 /// How [`to_raw`] treats aliases.
@@ -619,6 +673,71 @@ mod tests {
             crate::normtype::normalize(&to_raw(&named, Aliases::Expand)).to_string(),
             "{ age : elm/core:Basics.Int, name : elm/core:String.String }"
         );
+    }
+
+    /// An `.elmi` whose only value has type `() -> () -> … -> ()` with `lambdas` arrows: a
+    /// term of depth `lambdas + 1` (every arrow nests in the argument position).
+    fn deep_elmi(lambdas: usize) -> Vec<u8> {
+        let mut b = Vec::new();
+        for s in ["author", "project"] {
+            b.push(s.len() as u8);
+            b.extend_from_slice(s.as_bytes());
+        }
+        b.extend_from_slice(&1i64.to_be_bytes()); // one value
+        b.extend_from_slice(&[1, b'x']);
+        b.extend_from_slice(&0i64.to_be_bytes()); // no free variables
+        b.extend(std::iter::repeat_n(0u8, lambdas)); // TLambda tags, left-nested
+        b.extend(std::iter::repeat_n(3u8, lambdas + 1)); // TUnit leaves
+        for _ in 0..3 {
+            b.extend_from_slice(&0i64.to_be_bytes()); // no unions, aliases, binops
+        }
+        b
+    }
+
+    #[test]
+    fn deepest_allowed_type_decodes_normalizes_and_prints() {
+        crate::on_big_stack(|| {
+            let deepest = deep_elmi(MAX_TYPE_DEPTH as usize - 1);
+            let iface = read_elmi(&deepest).expect("depth 10,000 is allowed");
+            let t = crate::normtype::normalize(&to_raw(&iface.values[0].1.tipe, Aliases::Expand));
+            let printed = t.to_string();
+            assert!(printed.starts_with("((((") && printed.ends_with("-> ()"));
+            let e = read_elmi(&deep_elmi(MAX_TYPE_DEPTH as usize)).unwrap_err();
+            assert!(e.what.contains("deeper than"), "{e}");
+        });
+    }
+
+    #[test]
+    fn elmi_truncations_and_trailing_bytes_are_errors() {
+        let Some(home) = std::env::var_os("HOME") else { return };
+        let path = std::path::PathBuf::from(home)
+            .join(".elm/0.19.1/packages/elm/core/1.0.5/artifacts.dat");
+        let Ok(bytes) = std::fs::read(&path) else {
+            assert!(
+                !crate::oracle_required_env(),
+                "NUNI_REQUIRE_ORACLE=1 but {} is missing",
+                path.display()
+            );
+            eprintln!("SKIPPED: {} not found", path.display());
+            return;
+        };
+        let spans = public_interface_spans(&bytes).unwrap();
+        assert!(spans.len() >= 17);
+        crate::on_big_stack(|| {
+            for (module, range) in &spans {
+                let elmi = &bytes[range.clone()];
+                read_elmi(elmi).unwrap_or_else(|e| panic!("{module}: {e}"));
+                for cut in (0..elmi.len()).step_by(13) {
+                    assert!(
+                        read_elmi(&elmi[..cut]).is_err(),
+                        "{module}: truncation at {cut} decoded"
+                    );
+                }
+                let mut trailing = elmi.to_vec();
+                trailing.push(0);
+                assert!(read_elmi(&trailing).is_err(), "{module}: trailing byte accepted");
+            }
+        });
     }
 
     #[test]
