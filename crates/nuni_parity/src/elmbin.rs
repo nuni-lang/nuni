@@ -150,6 +150,19 @@ pub struct Union {
     pub opts: u8,
 }
 
+impl Union {
+    /// The type of constructor `ctor` of this union, named `name` and defined in `home`:
+    /// its arguments, then the union applied to its parameters (`Just : a -> Maybe a`).
+    pub fn ctor_type(&self, home: Canonical, name: &str, ctor: &Ctor) -> Type {
+        let result =
+            Type::Type(home, name.to_owned(), self.vars.iter().cloned().map(Type::Var).collect());
+        ctor.args
+            .iter()
+            .rev()
+            .fold(result, |acc, arg| Type::Lambda(Box::new(arg.clone()), Box::new(acc)))
+    }
+}
+
 /// `Can.Alias`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Alias {

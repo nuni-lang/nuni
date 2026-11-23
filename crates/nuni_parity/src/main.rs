@@ -1,8 +1,8 @@
 //! `nuni_parity`: the parity harness command line.
 //!
 //! Commands:
-//! - `decode <file>`: decode an `.elmi` or `artifacts.dat` and print every value's
-//!   normalized type, one `Module.name : type` per line (aliases expanded).
+//! - `decode <file>`: decode an `.elmi` or `artifacts.dat` and print the normalized type of
+//!   every exposed value, operator and constructor, one `Module.name : type` per line.
 //! - `run --project <dir> [--through <phase>]`: compare nuni with elm 0.19.1 on one project.
 //! - `conformance [<dir>]`: run the conformance tests (`tests/conformance` by default).
 //! - `spec-coverage`: check that every spec rule has a test and every cited rule exists.
@@ -17,9 +17,23 @@ use nuni_parity::normtype::normalize;
 use nuni_parity::oracle::Oracle;
 use nuni_parity::record;
 
+/// Prints every exposed value, operator (`Basics.(+)`) and constructor of an open union.
 fn print_values(module: &str, iface: &Interface) {
+    let show = |t: &elmbin::Type| normalize(&elmbin::to_raw(t, Aliases::Expand));
     for (name, ann) in &iface.values {
-        println!("{module}.{name} : {}", normalize(&elmbin::to_raw(&ann.tipe, Aliases::Expand)));
+        println!("{module}.{name} : {}", show(&ann.tipe));
+    }
+    for (op, b) in &iface.binops {
+        println!("{module}.({op}) : {}", show(&b.annotation.tipe));
+    }
+    for (name, vis, u) in &iface.unions {
+        if *vis != elmbin::UnionVis::Open {
+            continue;
+        }
+        let home = elmbin::Canonical { pkg: iface.home.clone(), module: module.to_owned() };
+        for c in &u.ctors {
+            println!("{module}.{} : {}", c.name, show(&u.ctor_type(home.clone(), name, c)));
+        }
     }
 }
 

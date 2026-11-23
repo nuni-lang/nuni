@@ -105,3 +105,32 @@ fn truncation_and_corruption() {
     // Public interfaces dominate elm/core.
     assert!(full.iter().filter(|(_, d)| matches!(d, DependencyInterface::Public(_))).count() >= 17);
 }
+
+/// `nuni_parity decode` prints a line for every value, operator and constructor that the
+/// package's `docs.json` documents, and nothing else.
+#[test]
+fn the_decode_command_prints_everything_the_docs_document() {
+    for (author, project, version) in [("elm", "core", "1.0.5"), ("elm", "json", "1.1.3")] {
+        let Some(dir) = package_dir(author, project, version) else { return };
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_nuni_parity"))
+            .arg("decode")
+            .arg(dir.join("artifacts.dat"))
+            .output()
+            .expect("run nuni_parity");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let printed: std::collections::BTreeSet<String> = String::from_utf8(out.stdout)
+            .expect("UTF-8")
+            .lines()
+            .map(|l| l.split(" : ").next().expect("a name").to_owned())
+            .collect();
+        let mut documented = std::collections::BTreeSet::new();
+        for m in load_docs(&dir) {
+            documented.extend(m.values.iter().map(|v| format!("{}.{}", m.name, v.name)));
+            documented.extend(m.binops.iter().map(|b| format!("{}.({})", m.name, b.name)));
+            for u in &m.unions {
+                documented.extend(u.cases.iter().map(|(c, _)| format!("{}.{c}", m.name)));
+            }
+        }
+        assert_eq!(printed, documented, "{author}/{project}");
+    }
+}
