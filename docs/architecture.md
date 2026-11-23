@@ -421,7 +421,7 @@ shifted spans.
 | Check R (`.elmo` of the pristine build) | wrong name binding, precedence and associativity where types coincide | M3 |
 | `nuni_recheck` (I7) | wrong types below top level | M4 |
 | Negative suite: elm-format `tests/test-files` (good and bad); hand-written cases per phase; mutants stratified by targeted phase, fixed by `(seed, count)` in `parity/negative.toml`, each judged by the oracle. Sanity rule: at least 15% of mutants land in each targeted phase | over- and under-acceptance, layout permissiveness | M2, grows each milestone |
-| Conformance tests, including oracle-checked NUL-in-comment, bare-CR column, and patterns-plus-bad-`main` (expects `reject patterns`) cases | spec ≠ code ≠ oracle | M1 |
+| Conformance tests, including oracle-checked NUL-in-comment and bare-CR column cases (M1), and a patterns-plus-bad-`main` case expecting `reject patterns` (M5, when both phases exist) | spec ≠ code ≠ oracle | M1 |
 | Recovery locality (I9) | cascading recovery | syntax M2, names M3, types M4, all M5 |
 | Determinism (I8) and symbol-order (I12) | scheduling or interning-order leaks | M3 |
 | Driver robustness test: cycles, missing imports, an injected panic, under a timeout | hangs | M3 |
@@ -599,4 +599,5 @@ garbage, S6 look up a rule.
 - ASK 1 answered: the small app is reported, not gated.
 - M1 planning: the toolchain pin is corrected to `nightly-2026-11-04` (the verified build 708c94ef0; `nightly-2026-11-03` is 1c3a65069). The elm SHA-256 is of the unzipped binary.
 - M1 checkpoint 4: the verdict-method risk is settled (method (b), one invocation for all modules); the Risks row is updated.
+- M1 checkpoint 6: the patterns-plus-bad-`main` conformance case moves to M5, because neither phase exists in the M1 subset.
 - blueprint final

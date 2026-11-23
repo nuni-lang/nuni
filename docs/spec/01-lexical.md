@@ -12,9 +12,12 @@ Block comments nest: inside a block comment, every `{-` opens a further level th
 `-}` must close. A block comment that is not closed by the end of the file is a syntax error.
 
 ```ebnf
-BlockComment ::= "{-" ( BlockComment | [^-{] | "-" [^}] | "{" [^-] )* "-}"
+BlockComment ::= "{-" ( BlockComment | ( Char - ( "{-" | "-}" ) ) )* "-}"
 LineComment  ::= "--" [^#xA]*
 ```
+
+Inside a block comment, the first `-}` that does not close a nested comment closes the
+comment: `{- a --}` is one complete comment.
 
 A line comment starts with `--` and runs to the end of the line. A block comment that starts
 with `{-|` is a documentation comment.
@@ -26,9 +29,16 @@ with `{-|` is a documentation comment.
 or inside a block or documentation comment; either is a syntax error. A tab MAY appear inside
 a line comment or a string literal, where it is part of the comment or of the string.
 
-Whitespace is made of spaces, carriage returns and newlines. For layout (chapter 2), a
-column counts characters from 1 at the start of each line; a carriage return in whitespace
-does not advance the column, while one inside a comment does.
+Whitespace is made of spaces, carriage returns and newlines.
+
+<a id="lex.whitespace.cr-column"></a>
+**[lex.whitespace.cr-column]** For layout (chapter 2), a column counts characters from 1 at
+the start of each line. A carriage return in whitespace or inside a multi-line string does not
+advance the column; one inside a comment or a single-line string or char literal does.
+
+<a id="lex.comment.any-content"></a>
+**[lex.comment.any-content]** A comment may contain any byte except as stated in
+`lex.whitespace.tab-forbidden`; in particular a NUL byte is ordinary comment content.
 
 ## 1.3 Number literals
 

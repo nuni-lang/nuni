@@ -100,10 +100,18 @@ pub fn run_project(
         Ok(pristine) => {
             let verdicts = module_verdicts(&pristine, &names);
             let typed = oracle.run(dir, Variant::RewriteExposing, &paths);
+            let typed_error = typed.as_ref().err().map(ToString::to_string);
             names
                 .iter()
                 .zip(verdicts)
-                .map(|(name, (_, v))| oracle_record(&id, name, v, typed.as_ref().ok()))
+                .map(|(name, (_, v))| {
+                    let mut r = oracle_record(&id, name, v, typed.as_ref().ok());
+                    if let (Some(e), Verdict::Excluded) = (&typed_error, r.verdict) {
+                        r.reason =
+                            Some(format!("oracle-failure: the rewrite-exposing build failed: {e}"));
+                    }
+                    r
+                })
                 .collect::<Vec<_>>()
         }
         Err(OracleError::Failure(why)) => names
@@ -160,9 +168,17 @@ pub fn run_project(
     // Headers versus the oracle.
     for (m, src) in root.modules.iter().map(|m| (m, String::from_utf8_lossy(&m.bytes).into_owned()))
     {
-        let Ok(header) = parse_header(&src) else {
-            report.mismatches.push(format!("{}: malformed conformance header", m.name));
+        // Only a module that starts with a conformance key carries a header; any other
+        // leading comment (`-- Note: …`) is ordinary source.
+        if !(src.starts_with("-- nuni-test:") || src.starts_with("-- expect:")) {
             continue;
+        }
+        let header = match parse_header(&src) {
+            Ok(h) => h,
+            Err(e) => {
+                report.mismatches.push(format!("{}: malformed conformance header: {e}", m.name));
+                continue;
+            }
         };
         if header.ledger.is_some() {
             continue;
@@ -306,8 +322,10 @@ pub fn compare(oracle: &[Record], nuni: &[Record], through: Phase, report: &mut 
             ));
             continue;
         }
+        // Both sides are projected: a rejection in a phase after `through` counts as accept.
         let ov = project(or, through);
-        let nv = (nr.verdict, nr.phase);
+        let nv = project(nr, through);
+        let projected = ov != (or.verdict, or.phase) || nv != (nr.verdict, nr.phase);
         if ov != nv {
             report.mismatches.push(format!("{m}: oracle {ov:?}, nuni {nv:?}"));
             continue;
@@ -315,8 +333,8 @@ pub fn compare(oracle: &[Record], nuni: &[Record], through: Phase, report: &mut 
         if or.first_error != nr.first_error && ov.0 == Verdict::Reject {
             report.first_error_differs += 1;
         }
-        // Gate B: accepted modules, when the oracle's types are known (not projected).
-        if ov.0 == Verdict::Accept && or.verdict == Verdict::Accept {
+        // Gate B: accepted modules whose types are known on both sides (not projected).
+        if ov.0 == Verdict::Accept && !projected {
             let defs: BTreeSet<&String> = or.types.keys().chain(nr.types.keys()).collect();
             let mut ok = true;
             for d in defs {
@@ -364,6 +382,26 @@ mod tests {
         compare(&o, &n, Phase::Types, &mut r);
         assert_eq!(r.mismatches.len(), 2, "{:?}", r.mismatches);
         assert_eq!(r.exit_code(), 1);
+    }
+
+    #[test]
+    fn both_sides_are_projected_and_projected_types_are_not_compared() {
+        // Checking only syntax: a names rejection on either side counts as accept.
+        let o = [rec("A", Verdict::Reject, Some(RecordPhase::Names), &[])];
+        let n = [rec("A", Verdict::Accept, None, &[("x", "t0")])];
+        let mut r = Report::default();
+        compare(&o, &n, Phase::Syntax, &mut r);
+        assert!(r.mismatches.is_empty(), "{:?}", r.mismatches);
+        let n = [rec("A", Verdict::Reject, Some(RecordPhase::Names), &[])];
+        let o = [rec("A", Verdict::Accept, None, &[("x", "t0")])];
+        let mut r = Report::default();
+        compare(&o, &n, Phase::Syntax, &mut r);
+        assert!(r.mismatches.is_empty(), "{:?}", r.mismatches);
+        // A syntax rejection is still compared.
+        let n = [rec("A", Verdict::Reject, Some(RecordPhase::Syntax), &[])];
+        let mut r = Report::default();
+        compare(&o, &n, Phase::Syntax, &mut r);
+        assert_eq!(r.mismatches.len(), 1);
     }
 
     #[test]

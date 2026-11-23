@@ -73,7 +73,10 @@ fn write_records(oracle: &Oracle, r: &nuni_parity::run::Report) -> Result<(), St
     for (name, recs) in [("oracle.jsonl", &r.oracle), ("nuni.jsonl", &r.nuni)] {
         let mut buf = Vec::new();
         record::write_jsonl(&mut buf, recs).map_err(|e| e.to_string())?;
-        std::fs::write(dir.join(name), buf).map_err(|e| e.to_string())?;
+        // Stage beside the destination and rename, so a reader never sees a partial file.
+        let staged = dir.join(format!(".{name}.stage-{}", std::process::id()));
+        std::fs::write(&staged, buf).map_err(|e| e.to_string())?;
+        std::fs::rename(&staged, dir.join(name)).map_err(|e| e.to_string())?;
     }
     Ok(())
 }

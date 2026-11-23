@@ -121,3 +121,12 @@ fn every_spec_rule_is_tested_and_every_cited_rule_exists() {
     .expect("spec coverage");
     assert!(problems.is_empty(), "{problems:?}");
 }
+
+#[test]
+fn ordinary_leading_comments_are_not_headers() {
+    let Some(o) = oracle() else { return };
+    let dir = repo().join("tests/parity-fixtures/plain-leading-comment");
+    let r = nuni_parity::on_big_stack(|| run_project(&o, &dir, Phase::Types, &Hooks::default()))
+        .expect("run");
+    assert_eq!(r.exit_code(), 0, "{:?}", r.mismatches);
+}
