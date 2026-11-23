@@ -74,3 +74,12 @@ fn usage_errors_exit_2() {
     assert_eq!(nuni(&["dump", "types", "a.elm", "b.elm"]).2, 2);
     assert_eq!(nuni(&["check", "/nonexistent/dir"]).2, 2);
 }
+
+#[test]
+fn check_names_the_file_of_each_diagnostic() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/parity-fixtures/m1-header-only");
+    let (stdout, stderr, code) = nuni(&["check", dir]);
+    assert_eq!((stdout.as_str(), code), ("Main: rejected (syntax)\n", 1));
+    let file = std::path::Path::new(dir).join("src/Main.elm").display().to_string();
+    assert!(stderr.starts_with(&format!("{file}:5:1: error [syntax 1001]")), "{stderr}");
+}

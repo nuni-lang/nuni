@@ -201,6 +201,12 @@ impl<'t> Parser<'t> {
                 self.skip_to_boundary();
             }
         }
+        // A module has at least one declaration (`Parse/Module.hs`, `chompDecls` parses one
+        // before looping), so a header alone is an error at the end of the file.
+        if self.pos >= self.n_sig() && self.diags.is_empty() {
+            self.decl_errored = false;
+            self.error(codes::PARSE_ERROR, "expected a declaration, such as `x = 1`");
+        }
         while self.pos < self.n_sig() {
             self.decl_errored = false;
             self.limited = false;

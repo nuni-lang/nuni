@@ -262,11 +262,22 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         ["check", dir] => {
-            let project = nuni_elm_project::load(Path::new(dir)).map_err(|e| e.to_string())?;
+            let (project, paths) =
+                nuni_elm_project::load_with_paths(Path::new(dir)).map_err(|e| e.to_string())?;
+            // The loader returns one relative path per module of the root package, in order.
+            let path_of: std::collections::HashMap<&str, &str> = project.packages[project.root]
+                .modules
+                .iter()
+                .zip(&paths)
+                .map(|(m, p)| (m.name.as_str(), p.as_str()))
+                .collect();
             let result = check(&project, &Options::default());
             let mut failed = false;
             for m in &result.modules {
-                let label = format!("{dir}:{}", m.name);
+                let label = match path_of.get(m.name.as_str()) {
+                    Some(p) => Path::new(dir).join(p).display().to_string(),
+                    None => format!("{dir}:{}", m.name),
+                };
                 eprint!("{}", diagnostics_text(m, &label));
                 let v = match m.verdict {
                     Verdict::Accept => "ok".to_owned(),
