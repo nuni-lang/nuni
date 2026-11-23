@@ -46,3 +46,4 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 
 ## M2 CP7: recovery and robustness
 - N4: I9 drops every diagnostic at the first token after the mutated declaration, in both trees; the item-tree comparison covers swallowed or split items. Count how often the exclusion fires and print it with the kept/erroneous line.
+- N1 (round 2): `limit_depth` walks every node on every parse (+6–7% on S5 nest/chain 8x). If `bench parse` needs it back, skip the pass when the parser's deepest counter value proves the tree cannot pass 512 (needs the per-level wrapper constant, about 5, and a test).
