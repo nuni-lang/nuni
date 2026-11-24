@@ -210,3 +210,12 @@ a decision. libc is likely, so TLS, crypto, compression and DNS come from existi
 Cranelift is the likely code generator (fast compilation, a solid register allocator, SIMD
 types; no auto-vectorization and fewer loop optimizations than LLVM, roughly 70–90% of
 LLVM `-O2` on ordinary code). The brief and architecture change when the backend is planned.
+
+Cranelift also means nuni need not be Linux-only (it emits x86-64, ARM64 and RISC-V code as
+ELF, Mach-O or COFF). The line between portable and platform-specific: the language, `Task`,
+sockets, files and `Simd` are one API with identical results everywhere; underneath, the
+runtime has a per-OS I/O backend (`io_uring` on Linux, `kqueue` on macOS and BSD, IOCP on
+Windows) and per-CPU `Simd` lowering (SSE/AVX, NEON, scalar). The runtime's I/O interface
+would be completion-based, the model `io_uring` and IOCP share, so `kqueue` is the one that
+adapts. Semantics are the same on every platform and the test suite proves it per platform;
+only performance differs, and Linux (where servers run) is tuned first.
