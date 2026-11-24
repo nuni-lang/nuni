@@ -91,3 +91,15 @@ unreachable `pub` items (`pub fn` on crate-private types in canon/env.rs, types.
 driver/imports.rs), 3 unnecessary qualifications (sema/lib.rs), and the 3 generated
 unicode_tables.rs items. Full gate green at b8331b0 (41 binaries, corpus and negative checks
 0 mismatches). Benchmarks: docs/perf-log.md (M3 CP8).
+- delete: `nuni_elm_project::load` and `load_with_paths`, `TypeTable::frozen` (no caller in any target since M3; loaders use `load_with`, interface tables `from_distinct` + `freeze`).
+- dedup: exposing entries are `env::Exposed` (canon's `Entry` mirrored it variant for variant and was converted per import).
+- dedup: `own_token`, `record_ext` and `field_name` on a non-allocating reverse walk that `own_tokens` also uses (nine sites collected a vector to find one token; the child-skipping rule is written once). Break test: conformance fails when the walk stops skipping children. S5 record 8x 19.0 → 18.9 ms, W1 8x 78.7 → 78.0, S5 chain 8x 205.0 → 204.2 against the CP8 build: unchanged.
+- dedup: `Tally::merge` and `Tally::exit_code_with` (negative check merged five fields by hand and restated the exit rule's composition).
+- dedup: `Expect::record` (the expectation table was in run.rs and conformance.rs, both grown by M3's three variants).
+- dedup: one `analyze_src` setup for sema's tests (three copies of 25 lines).
+- dedup: the elm-format cases are named by `nuni_driver::parse_file` (M2's deferred O15: a third module-name reader). Same names on the pinned cases and on all 170 staged files.
+- flatten: `compare_project` takes the dependency targets (every caller passed `Some`); `Foreign::new()` holds the built-in `List` (one caller passed `Some(LIST)`; the scope was built twice).
+- simplify: mutants carry their stratum (`path_op` reparsed it from the ID; `negative check` output unchanged); `ctors_seen` a `HashSet`, the incoming-port message one const, `op_at` and `LetNodes` inlined, the ports' poison type a plain `if`.
+- polish: `Case::stratum_hit` (was `syntax_rejected` since CP7), stale milestone notes (canon's module doc, CLI help, `DEPENDENCY_CEILING`, robustness reasons, a misplaced comment), 17 `pub fn` on crate-private types made `pub(crate)`.
+- rejected: making the test wrapper `run::compare` take `unjudged` (O9): ten test calls would pass an empty set for nothing.
+- direction question (D1, plan interface): `ProjectResult::interfaces` holds `(ModuleName, Arc<Interface>)` while `Interface::canonical` holds the same name. Recommendation: `Vec<Arc<Interface>>`, with the plan amended; left as specified.
