@@ -171,10 +171,7 @@ impl Lower<'_> {
                     Some(&c) => self.pattern(c, binds),
                     None => self.push_pat(PatKind::Error, at),
                 };
-                let name = self
-                    .own_tokens(id)
-                    .into_iter()
-                    .find(|&k| t.tokens.kind[k as usize] == TokenKind::LowerName);
+                let name = self.own_token(id, TokenKind::LowerName);
                 match name.and_then(|k| self.bind(k, binds)) {
                     Some(l) => PatKind::Alias(inner, l),
                     None => PatKind::Error,
@@ -498,11 +495,7 @@ impl Lower<'_> {
                         self.push_expr(ExprKind::Record(fields), at)
                     }
                     SyntaxKind::ERecordUpdate => {
-                        let tok = self
-                            .own_tokens(id)
-                            .into_iter()
-                            .find(|&k| t.tokens.kind[k as usize] == TokenKind::LowerName);
-                        let record = match tok {
+                        let record = match self.own_token(id, TokenKind::LowerName) {
                             Some(k) => {
                                 let a = self.token_bytes(k);
                                 self.var(k, a)
@@ -517,29 +510,15 @@ impl Lower<'_> {
                             Some(&r) => self.expr(r),
                             None => self.error_expr(at),
                         };
-                        let field = self
-                            .own_tokens(id)
-                            .into_iter()
-                            .find(|&k| t.tokens.kind[k as usize] == TokenKind::LowerName)
-                            .and_then(|k| self.sym_of(k))
-                            .map(|s| s.1);
-                        match field {
+                        match self.field_name(id) {
                             Some(field) => self.push_expr(ExprKind::Access { record, field }, at),
                             None => self.error_expr(at),
                         }
                     }
-                    SyntaxKind::EAccessor => {
-                        let field = self
-                            .own_tokens(id)
-                            .into_iter()
-                            .find(|&k| t.tokens.kind[k as usize] == TokenKind::LowerName)
-                            .and_then(|k| self.sym_of(k))
-                            .map(|s| s.1);
-                        match field {
-                            Some(f) => self.push_expr(ExprKind::Accessor(f), at),
-                            None => self.error_expr(at),
-                        }
-                    }
+                    SyntaxKind::EAccessor => match self.field_name(id) {
+                        Some(f) => self.push_expr(ExprKind::Accessor(f), at),
+                        None => self.error_expr(at),
+                    },
                     SyntaxKind::EIf => {
                         let parts = t.children(id);
                         let ids: Vec<ExprId> = parts.iter().map(|&c| self.expr(c)).collect();
@@ -828,6 +807,11 @@ impl Lower<'_> {
             self.reduce(&mut out, &mut stack);
         }
         out.pop().expect("one expression remains")
+    }
+
+    /// The field of `r.field` or `.field`: the node's own lower name.
+    fn field_name(&self, id: NodeId) -> Option<Symbol> {
+        self.own_token(id, TokenKind::LowerName).and_then(|k| self.sym_of(k)).map(|s| s.1)
     }
 
     /// An operator node's span: its run of characters, which has no trivia inside.

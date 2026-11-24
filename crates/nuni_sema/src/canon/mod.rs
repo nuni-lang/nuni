@@ -131,29 +131,53 @@ impl<'a> Lower<'a> {
 
     /// The significant tokens of a node that lie in none of its children, in order.
     fn own_tokens(&self, id: NodeId) -> Vec<u32> {
+        let mut out: Vec<u32> = self.own_tokens_rev(id).collect();
+        out.reverse();
+        out
+    }
+
+    /// [`Lower::own_tokens`] last first, without allocating.
+    fn own_tokens_rev(&self, id: NodeId) -> impl Iterator<Item = u32> + use<'_> {
         let t = self.c.tree;
         let n = t.node(id);
-        let kids = t.children(id);
-        let mut out = Vec::new();
-        let mut k = 0;
-        let mut tok = n.first_token;
-        while tok < n.end_token {
-            if let Some(&c) = kids.get(k) {
-                let cn = t.node(c);
-                if tok >= cn.first_token {
-                    tok = cn.end_token;
-                    k += 1;
-                    continue;
+        let mut kids = Syntax::new(t, id).children_rev().peekable();
+        let mut tok = n.end_token;
+        std::iter::from_fn(move || {
+            while tok > n.first_token {
+                let prev = tok - 1;
+                if let Some(&c) = kids.peek() {
+                    let cn = t.node(c);
+                    if cn.first_token >= cn.end_token || prev < cn.first_token {
+                        // An empty child, or one already passed.
+                        kids.next();
+                        continue;
+                    }
+                    if prev < cn.end_token {
+                        tok = cn.first_token;
+                        kids.next();
+                        continue;
+                    }
+                }
+                tok = prev;
+                let k = t.tokens.kind[prev as usize];
+                if !k.is_trivia() && k != TokenKind::DocComment {
+                    return Some(prev);
                 }
             }
-            if !t.tokens.kind[tok as usize].is_trivia()
-                && t.tokens.kind[tok as usize] != TokenKind::DocComment
-            {
-                out.push(tok);
-            }
-            tok += 1;
-        }
-        out
+            None
+        })
+    }
+
+    /// The first of `id`'s own tokens of `kind`.
+    fn own_token(&self, id: NodeId, kind: TokenKind) -> Option<u32> {
+        let kinds = &self.c.tree.tokens.kind;
+        self.own_tokens_rev(id).filter(|&k| kinds[k as usize] == kind).last()
+    }
+
+    /// A record type's or pattern's extension variable token (`{ r | … }`), if it has one.
+    fn record_ext(&self, id: NodeId) -> Option<u32> {
+        self.own_token(id, TokenKind::Bar)?;
+        self.own_token(id, TokenKind::LowerName)
     }
 
     fn sym_of(&self, token: u32) -> Option<(Option<Symbol>, Symbol)> {
@@ -471,12 +495,7 @@ impl<'a> Lower<'a> {
             named.push((name, name_span));
         }
         for &p in ports {
-            let toks = self.own_tokens(p);
-            let Some(&k) =
-                toks.iter().find(|&&k| self.c.tree.tokens.kind[k as usize] == TokenKind::LowerName)
-            else {
-                continue;
-            };
+            let Some(k) = self.own_token(p, TokenKind::LowerName) else { continue };
             let Some((_, name)) = self.sym_of(k) else { continue };
             let name_span = self.token_bytes(k);
             self.hir.other_values.push(nuni_ir::OtherValue {

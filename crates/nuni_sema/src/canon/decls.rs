@@ -191,7 +191,9 @@ impl Lower<'_> {
             // A record alias (not extensible) has a constructor, its fields in declaration
             // order (`Local.hs` `canonicalizeAlias`).
             let inner = self.unparen(body);
-            if t.node(inner).kind == SyntaxKind::TRecord && !self.record_has_ext(inner) {
+            if t.node(inner).kind == SyntaxKind::TRecord
+                && self.own_token(inner, TokenKind::Bar).is_none()
+            {
                 let fields = self.record_field_names(inner);
                 self.hir.aliases[i].record_fields = Some(fields);
                 let at = self.hir.aliases[i].name_span;
@@ -258,10 +260,6 @@ impl Lower<'_> {
         id
     }
 
-    fn record_has_ext(&self, r: NodeId) -> bool {
-        self.own_tokens(r).iter().any(|&k| self.c.tree.tokens.kind[k as usize] == TokenKind::Bar)
-    }
-
     fn record_field_names(&self, r: NodeId) -> Vec<Symbol> {
         let t = self.c.tree;
         t.children(r)
@@ -300,11 +298,8 @@ impl Lower<'_> {
                         out.push((v, self.token_bytes(k)));
                     }
                 }
-                SyntaxKind::TRecord if self.record_has_ext(n) => {
-                    if let Some(&k) = self
-                        .own_tokens(n)
-                        .iter()
-                        .find(|&&k| t.tokens.kind[k as usize] == TokenKind::LowerName)
+                SyntaxKind::TRecord => {
+                    if let Some(k) = self.record_ext(n)
                         && let Some((_, v)) = self.sym_of(k)
                     {
                         out.push((v, self.token_bytes(k)));
@@ -418,15 +413,10 @@ impl Lower<'_> {
                 }
             }
             SyntaxKind::TRecord => {
-                let ext = if self.record_has_ext(id) {
-                    self.own_tokens(id)
-                        .into_iter()
-                        .find(|&k| t.tokens.kind[k as usize] == TokenKind::LowerName)
-                        .and_then(|k| self.sym_of(k))
-                        .map_or(u32::MAX, |s| s.1.as_u32())
-                } else {
-                    u32::MAX
-                };
+                let ext = self
+                    .record_ext(id)
+                    .and_then(|k| self.sym_of(k))
+                    .map_or(u32::MAX, |s| s.1.as_u32());
                 let mut seen = HashSet::default();
                 let mut pairs = Vec::new();
                 for f in
@@ -499,11 +489,7 @@ impl Lower<'_> {
                 break;
             }
             // Ports without a name token were skipped by `declare_values`.
-            let has_name = self
-                .own_tokens(p)
-                .iter()
-                .any(|&t| self.c.tree.tokens.kind[t as usize] == TokenKind::LowerName);
-            if !has_name {
+            if self.own_token(p, TokenKind::LowerName).is_none() {
                 continue;
             }
             k += 1;
