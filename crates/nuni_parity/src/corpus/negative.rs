@@ -391,32 +391,6 @@ struct Case {
     stratum_hit: Option<(bool, bool)>,
 }
 
-/// The module name a file's header gives (`module A.B exposing …`), if it gives one: the
-/// first significant tokens, so comments anywhere in the header are skipped.
-fn header_name(src: &[u8]) -> Option<String> {
-    use nuni_syntax::TokenKind;
-    let text = nuni_syntax::SourceText::new(src.to_vec()).ok()?;
-    let lexed = nuni_syntax::lex(&text, nuni_base::FileId(0));
-    let t = &lexed.tokens;
-    let word = |i: usize| {
-        t.sig.get(i).map(|&k| {
-            let (s, e) = t.range(k);
-            (t.kind[k as usize], &src[s as usize..e as usize])
-        })
-    };
-    let mut i = 0;
-    if matches!(word(0), Some((_, b"port" | b"effect"))) {
-        i = 1;
-    }
-    match (word(i), word(i + 1)) {
-        (
-            Some((TokenKind::KwModule, _)),
-            Some((TokenKind::UpperName | TokenKind::QualUpper, name)),
-        ) => Some(String::from_utf8_lossy(name).into_owned()),
-        _ => None,
-    }
-}
-
 impl Corpus {
     /// elm-format's test files as one-module applications under the cache, fetched once.
     fn elm_format_cases(&self, repo: &str, commit: &str) -> Result<Vec<PathBuf>, String> {
@@ -437,7 +411,7 @@ impl Corpus {
                     }
                     let mut src = Vec::new();
                     std::io::Read::read_to_end(&mut f, &mut src).map_err(|e| e.to_string())?;
-                    let module = header_name(&src).unwrap_or_else(|| "Main".to_owned());
+                    let module = nuni_driver::parse_file(src.clone()).name;
                     let dir = stage.join(format!("{n:03}-{}", rel.replace(['/', '.'], "_")));
                     let path = dir.join("src").join(module.replace('.', "/") + ".elm");
                     std::fs::create_dir_all(path.parent().expect("a parent"))
@@ -769,12 +743,14 @@ mod tests {
     }
 
     #[test]
-    fn header_names_are_read_like_elm_paths() {
-        assert_eq!(header_name(b"module A.B exposing (..)"), Some("A.B".into()));
-        assert_eq!(header_name(b"port module P exposing (..)"), Some("P".into()));
-        assert_eq!(header_name(b"x = 1"), None);
-        assert_eq!(header_name(b"module a exposing (..)"), None);
-        assert_eq!(header_name(b"module {- A -} B.C exposing (..)"), Some("B.C".into()));
-        assert_eq!(header_name(b"-- x\nmodule\n  -- y\n  D exposing (..)"), Some("D".into()));
+    fn elm_format_cases_are_named_like_elm_paths() {
+        // The driver's header reader, as the elm-format cases use it ("Main" without one).
+        let name = |s: &[u8]| nuni_driver::parse_file(s.to_vec()).name;
+        assert_eq!(name(b"module A.B exposing (..)"), "A.B");
+        assert_eq!(name(b"port module P exposing (..)"), "P");
+        assert_eq!(name(b"x = 1"), "Main");
+        assert_eq!(name(b"module a exposing (..)"), "Main");
+        assert_eq!(name(b"module {- A -} B.C exposing (..)"), "B.C");
+        assert_eq!(name(b"-- x\nmodule\n  -- y\n  D exposing (..)"), "D");
     }
 }
