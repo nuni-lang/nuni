@@ -4,12 +4,72 @@
 use std::process::Command;
 
 fn nuni(args: &[&str]) -> (String, String, i32) {
-    let out = Command::new(env!("CARGO_BIN_EXE_nuni")).args(args).output().expect("running nuni");
+    let out = Command::new(env!("CARGO_BIN_EXE_nuni"))
+        .args(args)
+        .env("ELM_HOME", elm_home())
+        .output()
+        .expect("running nuni");
     (
         String::from_utf8_lossy(&out.stdout).into_owned(),
         String::from_utf8_lossy(&out.stderr).into_owned(),
         out.status.code().unwrap_or(-1),
     )
+}
+
+/// The modules of Elm's default imports (`Elm/Compiler/Imports.hs`).
+const CORE_MODULES: [&str; 11] = [
+    "Basics",
+    "Debug",
+    "List",
+    "Maybe",
+    "Result",
+    "String",
+    "Char",
+    "Tuple",
+    "Platform",
+    "Platform.Cmd",
+    "Platform.Sub",
+];
+
+/// A scratch `ELM_HOME` whose packages hold a stand-in elm/core 1.0.5: one module per default
+/// import, so `dump types` resolves them without the real package installed. Built once:
+/// the tests run on parallel threads.
+fn elm_home() -> &'static str {
+    static HOME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    HOME.get_or_init(build_elm_home)
+}
+
+fn build_elm_home() -> String {
+    let home = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("elm-home");
+    let packages = home.join("0.19.1/packages");
+    stub_package(&packages, "elm/core", "1.0.5", &CORE_MODULES, "");
+    // Every application lists elm/json too.
+    let core = "\"elm/core\": \"1.0.0 <= v < 2.0.0\"";
+    stub_package(&packages, "elm/json", "1.1.3", &["Json.Decode", "Json.Encode"], core);
+    home.to_string_lossy().into_owned()
+}
+
+/// A package whose modules each define one value.
+fn stub_package(
+    packages: &std::path::Path,
+    name: &str,
+    version: &str,
+    modules: &[&str],
+    deps: &str,
+) {
+    let dir = packages.join(name).join(version);
+    let exposed: Vec<String> = modules.iter().map(|m| format!("\"{m}\"")).collect();
+    let json = format!(
+        "{{\"type\": \"package\", \"name\": \"{name}\", \"summary\": \"\", \"license\": \"BSD-3-Clause\", \"version\": \"{version}\", \"exposed-modules\": [{}], \"elm-version\": \"0.19.0 <= v < 0.20.0\", \"dependencies\": {{{deps}}}, \"test-dependencies\": {{}}}}",
+        exposed.join(", ")
+    );
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("elm.json"), json).unwrap();
+    for m in modules {
+        let path = dir.join("src").join(format!("{}.elm", m.replace('.', "/")));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, format!("module {m} exposing (..)\n\n\nstub =\n    0\n")).unwrap();
+    }
 }
 
 fn write(name: &str, text: &str) -> String {

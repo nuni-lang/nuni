@@ -109,6 +109,16 @@ pub mod codes {
     /// A source file that is not valid UTF-8 (Elm refuses to read it).
     pub const NOT_UTF8: DiagCode = DiagCode(1019);
 
+    // 2xxx — imports (`builder/src/Build.hs:268-309`).
+    /// An import of a module that no source directory, direct dependency or kernel file has.
+    pub const IMPORT_NOT_FOUND: DiagCode = DiagCode(2001);
+    /// An import of a name that is both a local module and a dependency's exposed module.
+    pub const IMPORT_AMBIGUOUS: DiagCode = DiagCode(2002);
+    /// An import of a module that several source directories define.
+    pub const IMPORT_AMBIGUOUS_LOCAL: DiagCode = DiagCode(2003);
+    /// An import of a module that several direct dependencies expose.
+    pub const IMPORT_AMBIGUOUS_FOREIGN: DiagCode = DiagCode(2004);
+
     // 3xxx — names.
     /// A variable that is not bound.
     pub const UNBOUND_VARIABLE: DiagCode = DiagCode(3001);

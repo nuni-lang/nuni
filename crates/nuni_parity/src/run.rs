@@ -131,8 +131,12 @@ pub fn run_project(
     through: Phase,
     hooks: &Hooks,
 ) -> Result<Report, OracleError> {
-    let (project, paths) =
-        nuni_elm_project::load_with_paths(dir).map_err(|e| OracleError::Setup(e.to_string()))?;
+    let packages = oracle.ensure_elm_home()?.join("0.19.1/packages");
+    let (project, paths) = nuni_elm_project::load_with(
+        dir,
+        &nuni_elm_project::Packages { root: &packages, solution: None },
+    )
+    .map_err(|e| OracleError::Setup(e.to_string()))?;
     let id = project_id(dir, &project.packages[project.root].modules);
     let pristine = oracle.run(dir, Variant::Pristine, &paths);
     // Types come from the `exposing (..)` rewrite; a comparison through Syntax needs none, so
@@ -193,7 +197,19 @@ pub fn compare_project(
     };
 
     // nuni side.
-    let mut result = check(project, &Options { retain: Retain::TypedIr, ..Options::default() });
+    let mut result =
+        check(project, &Options { retain: Retain::TypedIr, through, ..Options::default() });
+    // Elm built every dependency module: one nuni does not accept is a mismatch.
+    for m in result.modules.iter().filter(|m| m.package != project.root) {
+        if m.verdict != NuniVerdict::Accept {
+            let first = m.diagnostics.first().map_or(String::new(), |d| format!(": {}", d.message));
+            report.mismatches.push(format!(
+                "dependency {} {}: nuni says {:?}, but Elm built it{first}",
+                project.packages[m.package].name, m.name, m.verdict
+            ));
+        }
+    }
+    result.modules.retain(|m| m.package == project.root);
     if let Some(name) = &hooks.inject_internal {
         for m in result.modules.iter_mut().filter(|m| &m.name == name) {
             m.diagnostics.push(nuni_base::Diagnostic::internal(
@@ -280,6 +296,8 @@ pub fn compare_project(
             let (want_v, want_p) = match expect {
                 Expect::Accept => (Verdict::Accept, None),
                 Expect::Reject(p) => (Verdict::Reject, Some(*p)),
+                Expect::Blocked => (Verdict::Blocked, None),
+                Expect::ProjectError => (Verdict::ProjectError, None),
             };
             if o.verdict == Verdict::Excluded {
                 continue; // already counted as not comparable

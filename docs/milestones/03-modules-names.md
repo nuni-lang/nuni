@@ -269,6 +269,34 @@ Pattern, Expression, Effects) and reports their errors as Names diagnostics:
   choice is an error even when another version would satisfy both): the CLI's convenience only,
   since the harness always passes the corpus solution.
 
+- CP3: phases 1–2 crawl as Elm's builder does (parse the root package, resolve, parse what that
+  reaches, repeat) instead of parsing every dependency module and dropping the unreachable ones:
+  a dependency module nothing imports is never read (corpus check: 10.5 s with dependencies).
+- CP3: the dependency ceiling is `Imports` (`nuni_driver::DEPENDENCY_CEILING`), not `Names`,
+  until canonicalization covers elm/core (CP5): through Names, milestone 1's canonicalization
+  rejects every elm/core module and would block every root module.
+- CP3 (Elm's rules, each with a test): a dependency's `Elm.Kernel.X` import always resolves
+  (`Details.hs` `SKernelForeign`: elm/html imports `Elm.Kernel.VirtualDom`), the root's needs its
+  `.js`; a cycle member with import errors is `ProjectError` (cycles are checked before any
+  module: the architecture's verdict order is amended); a shadowed module is `Blocked` with no
+  diagnostics even when its syntax is broken; an exposed module listed twice is one module.
+- CP3: ambiguous-local and ambiguous-foreign are driver unit tests only: the harness gives Elm
+  every module as a root, and two roots of one name are a project problem before any import.
+- CP3: spec chapter 4's import rules are written now (`spec-coverage` needs every cited rule);
+  CP7 completes chapters 4 and 5. Headers gain `expect: blocked | project-error`.
+- CP3: default imports are added only when elm/core is a direct dependency (in-memory test
+  projects have none); `nuni dump types` loads the newest elm/core from `$ELM_HOME`.
+- CP3: `Options.inject` (hidden) injects panics and limits for the robustness test.
+- CP3: phase 1 and 3 worker counts follow the work (a parsing worker per 256 KiB; phase 3 counts
+  only modules analyzed past Imports): a worker per module made W1 7.7% slower with 24 threads.
+  `nuni check` uses every core. Loading elm/core and elm/json costs 2.5 ms per check (M3-D2).
+- CP3 (corpus): members depending on a GLSL package are excluded at `corpus fetch` (8 members);
+  mutant directories are keyed by member (a reused mutant ID kept another member's files). The
+  new mutants found a parser gap: between operands a `.` always starts an accessor in Elm, so
+  `a .| b` is a syntax error (fixed, spec `grammar.expr.operator`).
+- CP3: `corpus check --through imports` still has 12 "oracle blocked, nuni accept" modules (an
+  import rejected after Imports): the unjudged category, CP6.
+
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 14 blockers (13 distinct), all fixed;
   M3-D7 decided; a spike folded into checkpoint 1. Interfaces carry union, constructor and

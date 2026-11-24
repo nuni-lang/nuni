@@ -147,8 +147,9 @@ Lambda   ::= "\" PatternTerm+ "->" Expr
 operator characters, so `a =- b` uses the operator `=-` and `1 ::-- c` the operator `::--`.
 After the punctuation of a definition, a lambda or a `case` (`=`, `->`), the next character may
 start an expression: `x=-1`, `\y->-y` and `g=.name` are definitions. The runs `=`, `|`, `->`,
-`:` and `.` are never operators. `..` is an operator name only in parentheses (`(..)`, which no
-module defines); between operands its `.` starts an accessor.
+`:` and `.` are never operators. Between operands a `.` always starts an accessor, so an
+operator whose name starts with `.` can be named only in parentheses: `a .| b` and `a .. b` are
+syntax errors, and `(..)` is an operator name, which no module defines.
 
 <a id="grammar.expr.negation"></a>
 **[grammar.expr.negation]** A `-` touching the term after it negates that term where an

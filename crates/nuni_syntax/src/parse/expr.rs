@@ -160,7 +160,12 @@ impl Parser<'_> {
                     self.missing();
                 }
                 self.finish(SyntaxKind::ENegate, n);
-            } else if self.starts_term() {
+            } else if self.starts_term()
+                || (self.continues() && self.peek() == Some(TokenKind::Dot))
+            {
+                // A `.` here is an accessor to Elm, which commits to it at the dot
+                // (`Parse/Expression.hs` `accessor`): `a .| b` is a syntax error, so an
+                // operator that starts with `.` is never usable infix.
                 self.term();
             } else {
                 break;

@@ -26,6 +26,8 @@ fn every_m1_fixture_matches_its_header() {
         let want = match header.expect.expect("every fixture states its verdict") {
             Expect::Accept => Verdict::Accept,
             Expect::Reject(p) => Verdict::Reject(p),
+            Expect::Blocked => Verdict::Blocked,
+            Expect::ProjectError => Verdict::ProjectError,
         };
         assert_eq!(m.verdict, want, "{}: diagnostics {:?}", dir.display(), m.diagnostics);
         let types = module_types(m, &result.interner);

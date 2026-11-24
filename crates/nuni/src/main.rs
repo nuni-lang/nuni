@@ -4,7 +4,7 @@
 //! nuni dump tokens <file> [--json]   every token: kind, byte range, text
 //! nuni dump cst <file> [--json]      the syntax tree: kind and token range, indented
 //! nuni dump types <file> [--json]    `name : type` for every top-level definition
-//! nuni check <dir>                   check the Elm project in <dir> (its elm.json)
+//! nuni check <dir> [--through PHASE] check the Elm project in <dir> (its elm.json)
 //! ```
 //!
 //! `dump` treats the file as the single module of an application, named after its header
@@ -14,17 +14,15 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
 
-use nuni_base::{DiagKind, Diagnostic, LineIndex};
-use nuni_driver::{
-    ModuleOutcome, ModuleSource, Options, Package, Project, ProjectResult, Retain, Verdict, check,
-};
+use nuni_base::{DiagKind, Diagnostic, LineIndex, Phase};
+use nuni_driver::{ModuleOutcome, Options, ProjectResult, Retain, Verdict, check};
 use nuni_syntax::{SyntaxTree, TokenKind};
 
 const USAGE: &str = "usage:
   nuni dump tokens <file> [--json]
   nuni dump cst <file> [--json]
   nuni dump types <file> [--json]
-  nuni check <dir>
+  nuni check <dir> [--through PHASE]
   nuni --help";
 
 const HELP: &str = "nuni: an Elm-syntax compiler frontend (milestone 2: the full syntax; names and
@@ -55,15 +53,24 @@ COMMANDS
       text:  `name : type`, one per line
       json:  [{\"name\": STRING, \"type\": STRING}, ...]
 
-  nuni check <dir>
-      Checks the Elm application or package whose elm.json is in <dir>. Prints
-      `Module: ok` or `Module: rejected (PHASE)`, `limit`, `blocked`, ... per module,
-      and every diagnostic on stderr as `FILE:LINE:COLUMN: KIND [PHASE CODE]: MESSAGE`.
+  nuni check <dir> [--through PHASE]
+      Checks the Elm application or package whose elm.json is in <dir>, with its
+      dependencies' sources from $ELM_HOME/0.19.1/packages (ELM_HOME defaults to
+      ~/.elm; `elm make` installs them there). Prints `Module: ok` or
+      `Module: rejected (PHASE)`, `limit`, `blocked`, `import cycle`, ... per module
+      of the project, and every diagnostic on stderr as
+      `FILE:LINE:COLUMN: KIND [PHASE CODE]: MESSAGE`. A dependency module nuni does not
+      accept is listed as `dependency PACKAGE Module: VERDICT` (a nuni bug: Elm built it).
+      PHASE is the last phase checked: syntax, imports, names (the default until type
+      inference covers the whole language), types, patterns or main.
 
 `dump` treats the file as a standalone module, named after its header or `Main` if it
 has none (as Elm allows for a file outside the source directories; `check` requires a
-header). `--json` may come before or after <file>. Diagnostics go to stderr: `dump tokens`
-and `dump cst` report only syntax diagnostics, `dump types` and `check` all of them.
+header). `dump types` checks it as the one module of an application depending on the
+newest elm/core under $ELM_HOME/0.19.1/packages, so the default imports resolve.
+`--json` may come before or after <file>. Diagnostics go to stderr: `dump tokens` and
+`dump cst` only parse, so they report syntax diagnostics; `dump types` and `check` report
+all of them.
 
 LIMITS
   A syntax tree deeper than 512 nodes, or a type nested more than 10,000 levels, gives a
@@ -100,35 +107,18 @@ fn kind_name(k: TokenKind) -> String {
     format!("{k:?}")
 }
 
-/// The module name written in a file's header, or `Main`.
-fn header_module_name(bytes: &[u8]) -> String {
-    let text = String::from_utf8_lossy(bytes);
-    for line in text.lines() {
-        if let Some(rest) = line.strip_prefix("module ")
-            && let Some(name) = rest.split_whitespace().next()
-        {
-            return name.to_owned();
-        }
-    }
-    "Main".to_owned()
-}
-
-fn single_module(path: &Path) -> Result<ProjectResult, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let name = header_module_name(&bytes);
-    let project = Project {
-        packages: vec![Package {
-            name: "app".into(),
-            modules: vec![ModuleSource { name, bytes, in_source_dir: false }],
-            ..Package::default()
-        }],
-        root: 0,
+/// `$ELM_HOME/0.19.1/packages` (`ELM_HOME` defaults to `~/.elm`), where Elm installs
+/// package sources.
+fn packages_root() -> Result<std::path::PathBuf, String> {
+    let home = match std::env::var_os("ELM_HOME") {
+        Some(h) => std::path::PathBuf::from(h),
+        None => std::path::PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?)
+            .join(".elm"),
     };
-    Ok(check(&project, &Options { retain: Retain::TypedIr, ..Options::default() }))
+    Ok(home.join("0.19.1/packages"))
 }
 
-fn dump_tokens(m: &ModuleOutcome, tree: &SyntaxTree, json: bool) -> String {
-    let src = m.source.bytes();
+fn dump_tokens(src: &[u8], tree: &SyntaxTree, json: bool) -> String {
     let mut out = String::new();
     if json {
         out.push('[');
@@ -236,13 +226,21 @@ fn render_diagnostic(path: &str, src: &[u8], index: &LineIndex, d: &Diagnostic) 
     )
 }
 
-/// The module's diagnostics, rendered; with `syntax_only`, only the Syntax phase's.
-fn diagnostics_text(m: &ModuleOutcome, path: &str, syntax_only: bool) -> String {
-    m.diagnostics
-        .iter()
-        .filter(|d| !syntax_only || d.phase == nuni_base::Phase::Syntax)
-        .map(|d| render_diagnostic(path, m.source.bytes(), &m.line_index, d))
-        .collect()
+/// Diagnostics, rendered.
+fn diagnostics_text(diags: &[Diagnostic], src: &[u8], index: &LineIndex, path: &str) -> String {
+    diags.iter().map(|d| render_diagnostic(path, src, index, d)).collect()
+}
+
+/// A verdict as `check` prints it.
+fn verdict_text(v: Verdict) -> String {
+    match v {
+        Verdict::Accept => "ok".to_owned(),
+        Verdict::Reject(p) => format!("rejected ({})", p.as_str()),
+        Verdict::Blocked => "blocked".to_owned(),
+        Verdict::ProjectError => "import cycle".to_owned(),
+        Verdict::Limit => "limit".to_owned(),
+        Verdict::Internal => "internal error".to_owned(),
+    }
 }
 
 fn run(args: &[String]) -> Result<ExitCode, String> {
@@ -258,21 +256,46 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 [file] if rest.len() <= 2 => *file,
                 _ => return Err(USAGE.into()),
             };
-            let result = single_module(Path::new(file))?;
-            let m = result.modules.first().ok_or("no module")?;
-            let tree = m.tree.as_ref().ok_or("no syntax tree")?;
-            let out = match *what {
-                "tokens" => dump_tokens(m, tree, json),
-                "cst" => dump_cst(tree, json),
-                _ => dump_types(&result, m, json),
-            };
-            print!("{out}");
-            eprint!("{}", diagnostics_text(m, file, *what != "types"));
+            let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+            if *what == "types" {
+                let project = nuni_elm_project::load_file(bytes, &packages_root()?)
+                    .map_err(|e| e.to_string())?;
+                let options = Options { retain: Retain::TypedIr, ..Options::default() };
+                let result = check(&project, &options);
+                let m = result.modules.iter().find(|m| m.package == 0).ok_or("no module")?;
+                print!("{}", dump_types(&result, m, json));
+                eprint!(
+                    "{}",
+                    diagnostics_text(&m.diagnostics, m.source.bytes(), &m.line_index, file)
+                );
+            } else {
+                let p = nuni_driver::parse_file(bytes);
+                let out = match *what {
+                    "tokens" => dump_tokens(p.source.bytes(), &p.tree, json),
+                    _ => dump_cst(&p.tree, json),
+                };
+                print!("{out}");
+                eprint!(
+                    "{}",
+                    diagnostics_text(&p.diagnostics, p.source.bytes(), &p.line_index, file)
+                );
+            }
             Ok(ExitCode::SUCCESS)
         }
-        ["check", dir] => {
-            let (project, paths) =
-                nuni_elm_project::load_with_paths(Path::new(dir)).map_err(|e| e.to_string())?;
+        ["check", dir, rest @ ..] => {
+            let through = match rest {
+                [] => Phase::Names,
+                ["--through", p] => {
+                    Phase::parse(p).ok_or_else(|| format!("unknown phase {p:?}\n{USAGE}"))?
+                }
+                _ => return Err(USAGE.into()),
+            };
+            let packages = packages_root()?;
+            let (project, paths) = nuni_elm_project::load_with(
+                Path::new(dir),
+                &nuni_elm_project::Packages { root: &packages, solution: None },
+            )
+            .map_err(|e| e.to_string())?;
             // The loader returns one relative path per module of the root package, in order.
             let path_of: std::collections::HashMap<&str, &str> = project.packages[project.root]
                 .modules
@@ -280,24 +303,34 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 .zip(&paths)
                 .map(|(m, p)| (m.name.as_str(), p.as_str()))
                 .collect();
-            let result = check(&project, &Options::default());
+            let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+            let result = check(&project, &Options { through, threads, ..Options::default() });
             let mut failed = false;
             for m in &result.modules {
+                let root = m.package == project.root;
                 let label = match path_of.get(m.name.as_str()) {
-                    Some(p) => Path::new(dir).join(p).display().to_string(),
-                    None => format!("{dir}:{}", m.name),
-                };
-                eprint!("{}", diagnostics_text(m, &label, false));
-                let v = match m.verdict {
-                    Verdict::Accept => "ok".to_owned(),
-                    Verdict::Reject(p) => format!("rejected ({})", p.as_str()),
-                    Verdict::Blocked => "blocked".to_owned(),
-                    Verdict::ProjectError => "import cycle".to_owned(),
-                    Verdict::Limit => "limit".to_owned(),
-                    Verdict::Internal => "internal error".to_owned(),
+                    Some(p) if root => Path::new(dir).join(p).display().to_string(),
+                    _ => format!("{}:{}", project.packages[m.package].name, m.name),
                 };
                 failed |= m.verdict != Verdict::Accept;
-                println!("{}: {v}", m.name);
+                // Elm built every dependency: one that nuni rejects is a nuni bug, reported
+                // with its diagnostics; accepted dependency modules are not listed.
+                if root || m.verdict != Verdict::Accept {
+                    eprint!(
+                        "{}",
+                        diagnostics_text(&m.diagnostics, m.source.bytes(), &m.line_index, &label)
+                    );
+                }
+                if root {
+                    println!("{}: {}", m.name, verdict_text(m.verdict));
+                } else if m.verdict != Verdict::Accept {
+                    println!(
+                        "dependency {} {}: {}",
+                        project.packages[m.package].name,
+                        m.name,
+                        verdict_text(m.verdict)
+                    );
+                }
             }
             Ok(if failed { ExitCode::from(1) } else { ExitCode::SUCCESS })
         }

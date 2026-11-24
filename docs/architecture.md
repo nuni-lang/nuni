@@ -143,10 +143,12 @@ Signatures are shapes only. Private names are left to the milestones.
 - **Verdicts.** The first matching rule wins, which mirrors `Build.hs:323-492`:
   1. `Reject(Syntax)`, for the module's own syntax errors, including a header whose name does
      not match the file path.
-  2. `Reject(Imports)`, for its own import errors.
-  3. `ProjectError`, for a member of an import cycle. Cycles are computed only over modules
-     that have no syntax errors.
-  4. `Blocked`, when any import is `Reject`, `Blocked`, `ProjectError`, `Limit` or `Internal`.
+  2. `ProjectError`, for a member of an import cycle. Cycles are computed only over modules
+     that have no syntax errors, and before any module is checked (`Build.hs:574-585`), so a
+     cycle member's own import errors do not decide its verdict.
+  3. `Reject(Imports)`, for its own import errors.
+  4. `Blocked`, when any import is `Reject`, `Blocked`, `ProjectError`, `Limit` or `Internal`,
+     and for a module that a direct dependency's exposed module shadows (Elm never reads it).
      Names, types, patterns and `main` are then not compared.
   5. `Internal`, if any diagnostic has kind `Internal`.
   6. `Limit`, if any diagnostic has kind `Limit`.
@@ -624,4 +626,5 @@ garbage, S6 look up a rule.
 - M2 planning: doc comments are significant (D3); `sig_col` is a `u16` column plus a position bit; the projection covers `blocked`, `project-error` and later-phase nuni limits; the port and effect rules move into the parser; `unfetchable`, the committed registry snapshot and the corpus source path; SHA-1 for zipballs; the merge decision moves to M3. Evidence: elm 0.19.1 `Parse/Space.hs`, `Parse/Primitives.hs`, `Build.hs:574-585`, and the M2 staging spikes.
 - M3 planning: `Options.through` and the richer `ProjectResult` (a dependency rejected at Types before M4 would block every importer; the harness needs each module's imports); the Check R digest made order-free (`.elmo` reorders fields, `let`s and `case` branches); dependencies load from an explicit packages root (the corpus sources are not in an `ELM_HOME`). Evidence: the M3 plan review and `AST/Optimized.hs`.
 - M2 close: I5's CST depth is enforced on the tree (a post-parse height pass), not only by the parser's recursion counter, which wrapper nodes and the iterative `r.a.b` wrap escaped; D4 applied (SIMD kept); a file that is not UTF-8 is a Syntax error, as elm refuses it. Evidence: the CP7 review's 2,557-deep tree without `Limit`, `bench parse`, the M2 acceptance tester.
+- M3 CP3: verdict rules 2 and 3 swapped (a cycle member with import errors is a project error: Elm checks cycles first, `tests/conformance/imports/cycle-and-missing`); a shadowed module is `Blocked`.
 - blueprint final

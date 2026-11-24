@@ -118,7 +118,9 @@ fn a_standalone_file_needs_no_header() {
 fn unsupported_constructs_are_names_errors() {
     for src in [
         "module Main exposing (..)\n\n\nf : List Int -> Int\nf x =\n    x\n",
-        "module Main exposing (..)\n\nimport Dict\n\n\nx =\n    1\n",
+        // (An import is resolved by the driver since milestone 3: `import Dict` with no
+        // dependencies is an Imports error.)
+        "module Main exposing (..)\n\n\nx =\n    case 1 of\n        _ ->\n            1\n",
         "module Main exposing (..)\n\n\ntype alias R =\n    { a : Int }\n\n\nx =\n    1\n",
         "module Main exposing (..)\n\n\nf ( a, b ) =\n    a\n",
     ] {

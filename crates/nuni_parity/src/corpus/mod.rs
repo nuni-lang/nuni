@@ -366,10 +366,9 @@ impl Corpus {
                     let keep = m.packages.get(&k).is_some_and(|old| {
                         old.deps == e.deps
                             && !e.deps.is_empty()
-                            && !old
-                                .reason
-                                .as_deref()
-                                .is_some_and(|r| r.starts_with("unfetchable") || r == "glsl")
+                            && !old.reason.as_deref().is_some_and(|r| {
+                                r.starts_with("unfetchable") || r.starts_with("glsl")
+                            })
                     });
                     if !keep {
                         m.packages.insert(k, e);
@@ -499,8 +498,17 @@ impl Corpus {
                 }
             },
         );
-        // A member whose own source or a dependency failed is unfetchable.
+        // A member whose own source or a dependency failed is unfetchable. GLSL is outside
+        // nuni's language (it rejects every `[glsl| … |]` block), so a member using it, or
+        // depending on a package that does, is excluded: nuni checks dependencies too.
         let mut glsl = 0;
+        let mut glsl_of: BTreeMap<String, bool> = BTreeMap::new();
+        let mut uses = |k: &str| -> bool {
+            *glsl_of.entry(k.to_owned()).or_insert_with(|| {
+                let (p, v) = parse_key(k).expect("manifest keys parse");
+                uses_glsl(&source_dir(&self.cache, &p, v))
+            })
+        };
         let names: Vec<String> = m.packages.keys().cloned().collect();
         for k in names {
             let e = m.packages.get_mut(&k).expect("present");
@@ -511,22 +519,28 @@ impl Corpus {
                 *e = excluded(format!("unfetchable: {f}"), e.deps.clone());
                 continue;
             }
-            let (p, v) = parse_key(&k).expect("manifest keys parse");
-            if uses_glsl(&source_dir(&self.cache, &p, v)) {
+            if uses(&k) {
                 *e = excluded("glsl".into(), e.deps.clone());
+                glsl += 1;
+            } else if let Some(d) = e.deps.iter().find(|d| uses(d)) {
+                *e = excluded(format!("glsl: a dependency uses it ({d})"), e.deps.clone());
                 glsl += 1;
             }
         }
         for e in m.projects.values_mut() {
-            if e.included()
-                && let Some(f) = e.deps.iter().find_map(|d| failed.get(d))
-            {
+            if !e.included() {
+                continue;
+            }
+            if let Some(f) = e.deps.iter().find_map(|d| failed.get(d)) {
                 *e = excluded(format!("unfetchable: {f}"), e.deps.clone());
+            } else if let Some(d) = e.deps.iter().find(|d| uses(d)) {
+                *e = excluded(format!("glsl: a dependency uses it ({d})"), e.deps.clone());
+                glsl += 1;
             }
         }
         self.save(&m)?;
         Ok(format!(
-            "fetched {} of {total} versions; {} failed; {glsl} GLSL packages excluded",
+            "fetched {} of {total} versions; {} failed; {glsl} members excluded for GLSL",
             total - failed.len(),
             failed.len()
         ))
@@ -765,8 +779,11 @@ impl Corpus {
             );
         }
         let mut tally = crate::run::Tally::default();
+        let src = self.cache.join("src");
         for m in self.members()? {
-            let loaded = m.outcome.map(|o| (o, nuni_elm_project::load(&m.dir)));
+            let pkgs = nuni_elm_project::Packages { root: &src, solution: Some(&m.solution) };
+            let loaded =
+                m.outcome.map(|o| (o, nuni_elm_project::load_with(&m.dir, &pkgs).map(|(p, _)| p)));
             let report = match loaded {
                 None => Err("never built (run `corpus build`)".to_owned()),
                 Some((_, Err(e))) => Err(format!("nuni cannot load it: {e}")),

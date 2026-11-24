@@ -1,0 +1,366 @@
+//! The driver's robustness (milestone 3, checkpoint 3): import errors, cycles, shadowing,
+//! injected panics and limits, empty and fully decided projects, and every thread count. Each
+//! check runs under a timeout: the pool must drain and every module must get a verdict. I8:
+//! the result never depends on the thread count.
+
+use std::time::Duration;
+
+use nuni_base::{Phase, codes};
+use nuni_driver::{Inject, ModuleSource, Options, Package, Project, ProjectResult, Verdict, check};
+
+fn module(name: &str, src: &str) -> ModuleSource {
+    ModuleSource { name: name.into(), bytes: src.as_bytes().to_vec(), in_source_dir: true }
+}
+
+/// `module NAME exposing (..)`, its imports, and one definition.
+fn src(name: &str, imports: &[&str], body: &str) -> String {
+    let imports: String = imports.iter().map(|i| format!("import {i}\n")).collect();
+    format!("module {name} exposing (..)\n\n{imports}\n\nx =\n    {body}\n")
+}
+
+fn app(modules: Vec<ModuleSource>) -> Package {
+    Package { name: "app".into(), modules, ..Package::default() }
+}
+
+fn package(name: &str, exposed: &[&str], modules: Vec<ModuleSource>) -> Package {
+    Package {
+        name: name.into(),
+        exposed: exposed.iter().map(|s| (*s).to_owned()).collect(),
+        modules,
+        ..Package::default()
+    }
+}
+
+/// Checks under a 60 s timeout.
+fn run(project: Project, options: Options) -> ProjectResult {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(check(&project, &options));
+    });
+    rx.recv_timeout(Duration::from_secs(60)).expect("the check did not finish: the pool hangs")
+}
+
+fn verdicts(r: &ProjectResult) -> Vec<(String, Verdict)> {
+    r.modules.iter().map(|m| (m.name.clone(), m.verdict)).collect()
+}
+
+fn verdict_of(r: &ProjectResult, name: &str) -> Verdict {
+    r.modules.iter().find(|m| m.name == name).unwrap_or_else(|| panic!("no {name}")).verdict
+}
+
+fn codes_of(r: &ProjectResult, name: &str) -> Vec<u16> {
+    let m = r.modules.iter().find(|m| m.name == name).unwrap_or_else(|| panic!("no {name}"));
+    m.diagnostics.iter().map(|d| d.code.0).collect()
+}
+
+/// Everything a result says, messages included, for I8 comparisons.
+fn fingerprint(r: &ProjectResult) -> Vec<String> {
+    r.modules
+        .iter()
+        .map(|m| {
+            let diags: Vec<String> = m
+                .diagnostics
+                .iter()
+                .map(|d| {
+                    format!("{:?} {:?} {} {:?} {}", d.kind, d.phase, d.code.0, d.primary, d.message)
+                })
+                .collect();
+            format!("{} {} {:?} {:?} {:?} {diags:?}", m.package, m.name, m.id, m.verdict, m.imports)
+        })
+        .collect()
+}
+
+#[test]
+fn import_errors_cycles_and_blocking() {
+    let project = Project {
+        packages: vec![app(vec![
+            module("Main", &src("Main", &["Ok", "Missing"], "1")),
+            module("Ok", &src("Ok", &[], "1")),
+            module("UsesMain", &src("UsesMain", &["Main"], "1")),
+            // A cycle, a module importing it, and a cycle member that also has an import
+            // error (the cycle wins, as in Elm).
+            module("A", &src("A", &["B"], "1")),
+            module("B", &src("B", &["A", "Missing"], "1")),
+            module("UsesA", &src("UsesA", &["A"], "1")),
+            module("Selfish", &src("Selfish", &["Selfish"], "1")),
+            // Syntax errors decide first, and block importers; such a module has no imports.
+            module("Broken", "module Broken exposing (..)\n\nimport Missing\n\n\nx =\n"),
+            module("UsesBroken", &src("UsesBroken", &["Broken"], "1")),
+            // A names error blocks importers.
+            module("Unbound", &src("Unbound", &[], "nope")),
+            module("UsesUnbound", &src("UsesUnbound", &["Unbound"], "1")),
+        ])],
+        root: 0,
+    };
+    let r = run(project, Options::default());
+    let want = [
+        ("A", Verdict::ProjectError),
+        ("B", Verdict::ProjectError),
+        ("Broken", Verdict::Reject(Phase::Syntax)),
+        ("Main", Verdict::Reject(Phase::Imports)),
+        ("Ok", Verdict::Accept),
+        ("Selfish", Verdict::ProjectError),
+        ("Unbound", Verdict::Reject(Phase::Names)),
+        ("UsesA", Verdict::Blocked),
+        ("UsesBroken", Verdict::Blocked),
+        ("UsesMain", Verdict::Blocked),
+        ("UsesUnbound", Verdict::Blocked),
+    ];
+    let got = verdicts(&r);
+    assert_eq!(got, want.map(|(n, v)| (n.to_owned(), v)));
+    assert_eq!(codes_of(&r, "Main"), [codes::IMPORT_NOT_FOUND.0]);
+    assert!(!codes_of(&r, "Broken").contains(&codes::IMPORT_NOT_FOUND.0));
+    // Resolved imports are listed by id, failed ones are not.
+    let main = r.modules.iter().find(|m| m.name == "Main").unwrap();
+    let ok = r.modules.iter().find(|m| m.name == "Ok").unwrap();
+    assert_eq!(main.imports, [ok.id]);
+    // One interface per module, by id.
+    assert_eq!(r.interfaces.len(), r.modules.len());
+}
+
+#[test]
+fn ambiguous_shadowed_and_unreachable_modules() {
+    // Root `app` depends on p1 and p2, which both expose `X`; p1 also exposes `Shadow`, which
+    // the root defines too; p2 has a module nothing imports.
+    let project = Project {
+        packages: vec![
+            Package {
+                direct_deps: vec![1, 2],
+                ..app(vec![
+                    module("Main", &src("Main", &["X"], "1")),
+                    module("Importer", &src("Importer", &["Shadow"], "1")),
+                    // Never read: its syntax error is not reported.
+                    module("Shadow", "module Shadow exposing (..)\n\n\nx =\n"),
+                    // Two files of one name, from two source directories.
+                    module("Twice", &src("Twice", &[], "1")),
+                    module("Twice", &src("Twice", &[], "2")),
+                    module("UsesTwice", &src("UsesTwice", &["Twice"], "1")),
+                    module("UsesP1", &src("UsesP1", &["P1"], "1")),
+                ])
+            },
+            package(
+                "a/p1",
+                &["X", "Shadow", "P1"],
+                vec![
+                    module("X", &src("X", &[], "1")),
+                    module("Shadow", &src("Shadow", &[], "1")),
+                    module("P1", &src("P1", &["Inner"], "1")),
+                    module("Inner", &src("Inner", &[], "1")),
+                ],
+            ),
+            package(
+                "b/p2",
+                &["X"],
+                vec![module("X", &src("X", &[], "1")), module("Unused", &src("Unused", &[], "1"))],
+            ),
+        ],
+        root: 0,
+    };
+    // Through Imports: canonicalization handles import declarations from checkpoint 4 on.
+    let r = run(project, Options { through: Phase::Imports, ..Options::default() });
+    assert_eq!(codes_of(&r, "Main"), [codes::IMPORT_AMBIGUOUS_FOREIGN.0]);
+    assert_eq!(verdict_of(&r, "Importer"), Verdict::Reject(Phase::Imports));
+    assert_eq!(codes_of(&r, "Importer"), [codes::IMPORT_AMBIGUOUS.0]);
+    let shadow = r.modules.iter().find(|m| m.name == "Shadow" && m.package == 0).unwrap();
+    assert_eq!((shadow.verdict, shadow.diagnostics.len()), (Verdict::Blocked, 0));
+    assert_eq!(codes_of(&r, "UsesTwice"), [codes::IMPORT_AMBIGUOUS_LOCAL.0]);
+    assert_eq!(verdict_of(&r, "UsesP1"), Verdict::Accept);
+    // Only the dependency modules the root reaches are read: p1's P1 and Inner, not p1's X
+    // and Shadow (the imports of them failed) nor anything of p2.
+    let deps: Vec<(usize, &str)> =
+        r.modules.iter().filter(|m| m.package != 0).map(|m| (m.package, m.name.as_str())).collect();
+    assert_eq!(deps, [(1, "Inner"), (1, "P1")]);
+}
+
+#[test]
+fn kernel_imports() {
+    let kernel = |root_has_js: bool| {
+        // Not named elm/core, so it brings no default imports.
+        let mut core = package(
+            "elm/kernel",
+            &["Basics"],
+            vec![module("Basics", &src("Basics", &["Elm.Kernel.Basics", "Elm.Kernel.Other"], "1"))],
+        );
+        core.kernel_modules = vec!["Elm.Kernel.Basics".into()];
+        let mut root = package(
+            "elm/html",
+            &[],
+            vec![module("Html", &src("Html", &["Basics", "Elm.Kernel.Html"], "1"))],
+        );
+        root.direct_deps = vec![1];
+        if root_has_js {
+            root.kernel_modules = vec!["Elm.Kernel.Html".into()];
+        }
+        Project { packages: vec![root, core], root: 0 }
+    };
+    // The root needs its own `.js`; a dependency's kernel imports always resolve. Through
+    // Imports: canonicalization handles import declarations from checkpoint 4 on.
+    let imports = || Options { through: Phase::Imports, ..Options::default() };
+    let r = run(kernel(true), imports());
+    assert_eq!(
+        verdicts(&r),
+        [("Html".into(), Verdict::Accept), ("Basics".into(), Verdict::Accept)]
+    );
+    let r = run(kernel(false), imports());
+    assert_eq!(verdict_of(&r, "Html"), Verdict::Reject(Phase::Imports));
+    // Outside kernel packages, a kernel import is not found.
+    let p = Project {
+        packages: vec![app(vec![module("Main", &src("Main", &["Elm.Kernel.List"], "1"))])],
+        root: 0,
+    };
+    assert_eq!(verdict_of(&run(p, Options::default()), "Main"), Verdict::Reject(Phase::Imports));
+}
+
+#[test]
+fn injected_panics_and_limits_block_dependents_and_the_pool_drains() {
+    let project = || Project {
+        packages: vec![app(vec![
+            module("Panics", &src("Panics", &[], "1")),
+            module("Limited", &src("Limited", &[], "1")),
+            module("UsesPanics", &src("UsesPanics", &["Panics"], "1")),
+            module("UsesLimited", &src("UsesLimited", &["Limited"], "1")),
+            module("Fine", &src("Fine", &[], "1")),
+        ])],
+        root: 0,
+    };
+    for threads in [0, 1, 3, 64] {
+        let options = Options {
+            threads,
+            inject: Inject { panic: vec!["Panics".into()], limit: vec!["Limited".into()] },
+            ..Options::default()
+        };
+        let r = run(project(), options);
+        let want = [
+            ("Fine", Verdict::Accept),
+            ("Limited", Verdict::Limit),
+            ("Panics", Verdict::Internal),
+            ("UsesLimited", Verdict::Blocked),
+            ("UsesPanics", Verdict::Blocked),
+        ];
+        assert_eq!(verdicts(&r), want.map(|(n, v)| (n.to_owned(), v)), "threads {threads}");
+    }
+}
+
+#[test]
+fn empty_and_fully_decided_projects() {
+    let r = run(Project { packages: vec![app(vec![])], root: 0 }, Options::default());
+    assert!(r.modules.is_empty() && r.interfaces.is_empty());
+    let r = run(Project::default(), Options { threads: 8, ..Options::default() });
+    assert!(r.modules.is_empty());
+    // Nothing to schedule: every module is decided in phase 2.
+    let project = Project {
+        packages: vec![app(vec![
+            module("A", &src("A", &["B"], "1")),
+            module("B", &src("B", &["A"], "1")),
+            module("C", "module C exposing (..)\n\n\nx =\n"),
+        ])],
+        root: 0,
+    };
+    for threads in [0, 1, 8] {
+        let r = run(project.clone(), Options { threads, ..Options::default() });
+        let want = [
+            ("A", Verdict::ProjectError),
+            ("B", Verdict::ProjectError),
+            ("C", Verdict::Reject(Phase::Syntax)),
+        ];
+        assert_eq!(verdicts(&r), want.map(|(n, v)| (n.to_owned(), v)));
+    }
+}
+
+#[test]
+fn through_stops_analysis() {
+    let project = Project {
+        packages: vec![app(vec![
+            module("Unbound", &src("Unbound", &[], "nope")),
+            module("Mismatch", &src("Mismatch", &[], "1 2")),
+        ])],
+        root: 0,
+    };
+    let at = |through| {
+        let r = run(
+            project.clone(),
+            Options { through, retain: nuni_driver::Retain::TypedIr, ..Options::default() },
+        );
+        (verdict_of(&r, "Unbound"), verdict_of(&r, "Mismatch"), r.modules[0].typed.is_some())
+    };
+    assert_eq!(at(Phase::Imports), (Verdict::Accept, Verdict::Accept, false));
+    assert_eq!(at(Phase::Names), (Verdict::Reject(Phase::Names), Verdict::Accept, true));
+    assert_eq!(
+        at(Phase::Main),
+        (Verdict::Reject(Phase::Names), Verdict::Reject(Phase::Types), true)
+    );
+}
+
+/// A splitmix64 stream, for the generated project.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+/// A project of `n` modules, each importing a few earlier ones (some later ones too, making
+/// cycles), with syntax, import, names and type errors sprinkled in, plus a dependency.
+fn generated(seed: u64, n: usize) -> Project {
+    let mut rng = Rng(seed);
+    let mut modules = Vec::new();
+    for i in 0..n {
+        let name = format!("M{i}");
+        let mut imports: Vec<String> = Vec::new();
+        for _ in 0..rng.below(4) {
+            let j = if i > 0 && rng.below(20) > 0 { rng.below(i) } else { rng.below(n) };
+            imports.push(format!("M{j}"));
+        }
+        if rng.below(10) == 0 {
+            imports.push("Dep".into());
+        }
+        if rng.below(40) == 0 {
+            imports.push("Missing".into());
+        }
+        let refs: Vec<&str> = imports.iter().map(String::as_str).collect();
+        let body = match rng.below(12) {
+            0 => "nope".to_owned(),
+            1 => "1 2".to_owned(),
+            _ => "\\a -> a".to_owned(),
+        };
+        let mut text = src(&name, &refs, &body);
+        if rng.below(25) == 0 {
+            text.push_str("\n\ny =\n");
+        }
+        modules.push(module(&name, &text));
+    }
+    Project {
+        packages: vec![
+            Package { direct_deps: vec![1], ..app(modules) },
+            package("d/dep", &["Dep"], vec![module("Dep", &src("Dep", &[], "1"))]),
+        ],
+        root: 0,
+    }
+}
+
+#[test]
+fn results_do_not_depend_on_the_thread_count() {
+    for seed in 0..6 {
+        let project = generated(seed, 300);
+        let one = fingerprint(&run(project.clone(), Options { threads: 1, ..Options::default() }));
+        for threads in [2, 7, 24] {
+            let many =
+                fingerprint(&run(project.clone(), Options { threads, ..Options::default() }));
+            assert_eq!(one, many, "seed {seed}, threads {threads}");
+        }
+        // Every verdict occurs, so the comparison covers each path through the scheduler.
+        let r = run(project, Options::default());
+        let kinds: std::collections::BTreeSet<String> =
+            r.modules.iter().map(|m| format!("{:?}", m.verdict)).collect();
+        assert!(kinds.len() >= 5, "seed {seed}: only {kinds:?}");
+    }
+}

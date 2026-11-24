@@ -1,0 +1,52 @@
+# 4. Modules and imports
+
+A project is a set of modules: the root application's or package's own, found under its source
+directories (`src/A/B.elm` is module `A.B`), and its dependencies', which `elm.json` names. This
+chapter says which module an import names and when a module is not compiled at all because of
+its imports (elm 0.19.1 `builder/src/Build.hs`, `builder/src/Elm/Details.hs`). Each rule is an
+Imports-phase rule.
+
+## Imports
+
+<a id="imports.default"></a>
+**[imports.default]** Every module outside elm/core imports, before its own imports, `Basics`
+(exposing everything), `Debug`, `List` (exposing `(::)`), `Maybe` (exposing `Maybe(..)`),
+`Result` (exposing `Result(..)`), `String` (exposing the type `String`), `Char` (the type `Char`),
+`Tuple`, `Platform` (the type `Program`), `Platform.Cmd as Cmd` (the type `Cmd`) and
+`Platform.Sub as Sub` (the type `Sub`). These imports resolve like written ones: a project module
+named `List` makes every module's default import of `List` ambiguous (`imports.ambiguous`).
+
+<a id="imports.resolve"></a>
+**[imports.resolve]** An import in a module of package `P` names a module of `P` (from any of
+its source directories) or a module that one of `P`'s *direct* dependencies lists in its
+`exposed-modules`. Modules of indirect dependencies, and unexposed modules of direct ones, cannot
+be imported. Two files of one module name in different source directories make an import of it
+ambiguous, as do two direct dependencies exposing one name; elm 0.19.1 cannot be asked to judge
+the first case on its own, since it rejects two roots of one name before reading any import.
+
+<a id="imports.not-found"></a>
+**[imports.not-found]** An import that names no such module is an error on the importing module
+(`MODULE NOT FOUND`), at the import's module name.
+
+<a id="imports.ambiguous"></a>
+**[imports.ambiguous]** A module of `P` whose name a direct dependency of `P` also exposes is
+never read: an import of that name is an error on the importer (`AMBIGUOUS IMPORT`), and the
+module itself is not compiled (blocked), whatever its contents.
+
+<a id="imports.kernel"></a>
+**[imports.kernel]** `import Elm.Kernel.X` is allowed only in a kernel package (author `elm` or
+`elm-explorations`). In the package being built it needs `src/Elm/Kernel/X.js`; in a dependency
+it always resolves, since the JavaScript may belong to another kernel package (elm/html imports
+`Elm.Kernel.VirtualDom`). Anywhere else the import is not found. A kernel module is not part of
+the import graph.
+
+<a id="imports.cycle"></a>
+**[imports.cycle]** Modules whose imports form a cycle (a module importing itself included) are
+an error of the whole project (`IMPORT CYCLE`), found before any module is checked: a cycle
+member with an import error is reported as part of the cycle, and no other module of the
+project is reported. A module with syntax errors has no imports in this graph.
+
+<a id="imports.blocked"></a>
+**[imports.blocked]** A module is compiled only when every module it imports compiled. Otherwise
+it is blocked: Elm reports nothing about it. A module's own import errors are reported even when
+another of its imports failed.

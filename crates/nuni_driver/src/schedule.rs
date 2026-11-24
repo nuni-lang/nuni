@@ -1,0 +1,224 @@
+//! Phase 3: a ready queue behind one mutex and condvar (architecture: Concurrency model).
+//!
+//! A module decided in phase 2 finishes at once. Any other waits for its imports to finish;
+//! then it is `Blocked` if one of them did not finish `Accept`, and otherwise it is analyzed.
+//! Its interface is stored before its dependents are released. Cycle members are decided, so
+//! the rest of the graph is acyclic and the pool always drains. A syntax-broken module is also
+//! analyzed, against no imports, for its diagnostics; nothing waits for that analysis.
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Arc, Condvar, Mutex};
+
+use nuni_base::{Diagnostic, Interner, ModuleId, Phase, Span, codes};
+use nuni_ir::{Interface, TypedIr};
+
+use crate::{Options, Slot, Verdict, verdict};
+
+/// What phase 3 produced for one module.
+#[derive(Default)]
+pub(crate) struct Analyzed {
+    pub verdict: Option<Verdict>,
+    pub diagnostics: Vec<Diagnostic>,
+    pub typed: Option<TypedIr>,
+    pub interface: Option<Arc<Interface>>,
+}
+
+struct Queue {
+    /// Modules whose imports all finished `Accept`, to analyze.
+    ready: Vec<usize>,
+    /// Syntax-broken modules to analyze for their diagnostics only.
+    extra: Vec<usize>,
+    /// Modules without a verdict yet.
+    unfinished: usize,
+    /// Per module: imports not finished yet.
+    waiting: Vec<u32>,
+    /// Per module: whether an import finished with a verdict other than `Accept`.
+    blocked: Vec<bool>,
+    results: Vec<Analyzed>,
+}
+
+/// Gives every slot a verdict; results are indexed like `slots`.
+pub(crate) fn run(
+    slots: &[Slot],
+    interner: &Interner,
+    options: &Options,
+    threads: usize,
+) -> Vec<Analyzed> {
+    let n = slots.len();
+    let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (i, s) in slots.iter().enumerate() {
+        for m in &s.imports {
+            dependents[m.0 as usize].push(i);
+        }
+    }
+    let mut q = Queue {
+        ready: Vec::new(),
+        extra: Vec::new(),
+        unfinished: n,
+        waiting: slots.iter().map(|s| s.imports.len() as u32).collect(),
+        blocked: vec![false; n],
+        results: (0..n).map(|_| Analyzed::default()).collect(),
+    };
+    for (i, s) in slots.iter().enumerate() {
+        match s.decided {
+            Some(v) => {
+                if v == Verdict::Reject(Phase::Syntax) && s.through >= Phase::Names {
+                    q.extra.push(i);
+                }
+                finish(&mut q, &dependents, slots, i, v);
+            }
+            None if s.imports.is_empty() => q.ready.push(i),
+            None => {}
+        }
+    }
+    // Pop in module order (I8 holds regardless; this keeps one-thread runs predictable).
+    q.ready.reverse();
+    q.extra.reverse();
+
+    let queue = Mutex::new(q);
+    let wake = Condvar::new();
+    let work = || {
+        loop {
+            let job = {
+                let mut g = queue.lock().unwrap_or_else(|e| e.into_inner());
+                loop {
+                    if let Some(i) = g.ready.pop() {
+                        break Some((i, true));
+                    }
+                    if let Some(i) = g.extra.pop() {
+                        break Some((i, false));
+                    }
+                    if g.unfinished == 0 {
+                        break None;
+                    }
+                    g = wake.wait(g).unwrap_or_else(|e| e.into_inner());
+                }
+            };
+            let Some((i, counted)) = job else {
+                wake.notify_all();
+                return;
+            };
+            let out = analyze(&slots[i], i, interner, options);
+            let mut g = queue.lock().unwrap_or_else(|e| e.into_inner());
+            if counted {
+                // The module's own phase 1–2 diagnostics (a size limit) count too.
+                let all: Vec<Diagnostic> =
+                    slots[i].diagnostics.iter().chain(&out.diagnostics).cloned().collect();
+                g.results[i] = out;
+                finish(&mut g, &dependents, slots, i, verdict(&all));
+            } else {
+                let r = &mut g.results[i];
+                r.diagnostics = out.diagnostics;
+                r.typed = out.typed;
+            }
+            drop(g);
+            wake.notify_all();
+        }
+    };
+    // Workers for the modules that are analyzed (not decided, and checked past Imports):
+    // a thread for a module whose analysis is a no-op costs more than it saves.
+    let analyzed = slots
+        .iter()
+        .filter(|s| {
+            s.through >= Phase::Names
+                && s.decided.is_none_or(|v| v == Verdict::Reject(Phase::Syntax))
+        })
+        .count();
+    let workers = threads.clamp(1, analyzed.max(1));
+    if workers == 1 {
+        work();
+    } else {
+        std::thread::scope(|s| {
+            for _ in 0..workers {
+                std::thread::Builder::new()
+                    .stack_size(nuni_base::STACK_SIZE)
+                    .spawn_scoped(s, work)
+                    .expect("spawning a worker");
+            }
+        });
+    }
+    let q = queue.into_inner().unwrap_or_else(|e| e.into_inner());
+    debug_assert!(q.unfinished == 0 && q.ready.is_empty() && q.extra.is_empty());
+    q.results
+}
+
+/// Records module `i`'s verdict and releases the dependents whose last import it was.
+/// Iterative: a long chain of blocked modules must not recurse.
+fn finish(q: &mut Queue, dependents: &[Vec<usize>], slots: &[Slot], i: usize, v: Verdict) {
+    let mut stack = vec![(i, v)];
+    while let Some((i, v)) = stack.pop() {
+        debug_assert!(q.results[i].verdict.is_none(), "a module finishes once");
+        q.results[i].verdict = Some(v);
+        q.unfinished -= 1;
+        for &d in &dependents[i] {
+            if slots[d].decided.is_some() {
+                continue;
+            }
+            q.blocked[d] |= v != Verdict::Accept;
+            q.waiting[d] -= 1;
+            if q.waiting[d] == 0 {
+                if q.blocked[d] {
+                    stack.push((d, Verdict::Blocked));
+                } else {
+                    q.ready.push(d);
+                }
+            }
+        }
+    }
+}
+
+/// Analyzes one module through its `through` phase, under `catch_unwind`.
+fn analyze(slot: &Slot, i: usize, interner: &Interner, options: &Options) -> Analyzed {
+    if slot.through < Phase::Names {
+        return Analyzed::default();
+    }
+    let input = nuni_sema::ModuleInput {
+        module: ModuleId(i as u32),
+        file: slot.file,
+        tree: &slot.tree,
+        interner,
+        canonical: slot.canonical,
+        through: slot.through,
+    };
+    let inject = &options.inject;
+    let run = || {
+        if inject.panic.contains(&slot.name) {
+            panic!("injected by the robustness test");
+        }
+        let mut out = nuni_sema::analyze(&input);
+        if inject.limit.contains(&slot.name) {
+            out.diagnostics.push(Diagnostic::limit(
+                Phase::Names,
+                codes::WORK_LIMIT,
+                Span::new(slot.file, 0, 0),
+                "injected by the robustness test".to_owned(),
+            ));
+        }
+        out
+    };
+    match catch_unwind(AssertUnwindSafe(run)) {
+        Ok(out) => Analyzed {
+            verdict: None,
+            diagnostics: out.diagnostics.into_iter().filter(|d| d.phase <= slot.through).collect(),
+            typed: Some(out.typed),
+            interface: Some(out.interface),
+        },
+        Err(panic) => {
+            let what = panic
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_owned())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "a panic".to_owned());
+            Analyzed {
+                verdict: None,
+                diagnostics: vec![Diagnostic::internal(
+                    Phase::Names,
+                    Span::new(slot.file, 0, 0),
+                    format!("internal error: {what}"),
+                )],
+                typed: None,
+                interface: None,
+            }
+        }
+    }
+}

@@ -48,10 +48,29 @@ fn fixture(name: &str) -> Option<(PathBuf, PathBuf, PathBuf)> {
         .run_with(&dir, Variant::Pristine, &modules, &spec)
         .expect("the oracle builds the fixture");
 
+    // The dependencies' sources, where `corpus fetch` puts them (nuni checks them too).
+    let packages = oracle.ensure_elm_home().expect("the oracle's home").join("0.19.1/packages");
+    for dep in nuni_parity::conformance::TEST_APP_DEPENDENCIES {
+        copy_dir(&packages.join(dep), &cache.join("corpus/src").join(dep));
+    }
+
     let repo = tmp.join("repo");
     std::fs::create_dir_all(repo.join("parity")).unwrap();
     std::fs::write(repo.join("parity/corpus.toml"), manifest.render()).unwrap();
     Some((repo, cache, dir))
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let (src, dst) = (e.path(), to.join(e.file_name()));
+        if src.is_dir() {
+            copy_dir(&src, &dst);
+        } else {
+            std::fs::copy(&src, &dst).unwrap();
+        }
+    }
 }
 
 fn corpus_check(repo: &Path, cache: &Path, args: &[&str], inject: Option<&str>) -> (i32, String) {

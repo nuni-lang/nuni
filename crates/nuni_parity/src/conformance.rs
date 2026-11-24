@@ -5,7 +5,7 @@
 //!
 //! ```text
 //! -- nuni-test: <rule-id>[, <rule-id>]*
-//! -- expect: accept | reject <phase>
+//! -- expect: accept | reject <phase> | blocked | project-error
 //! -- expect-type: <def> : <normalized type>          (zero or more)
 //! -- expect-resolved: <def> = <resolution digest>     (zero or more)
 //! -- ledger: <id>                                     (when the oracle disagrees)
@@ -24,6 +24,10 @@ pub enum Expect {
     Accept,
     /// The module is rejected in this phase.
     Reject(Phase),
+    /// An import of the module did not compile (or a dependency's module shadows it).
+    Blocked,
+    /// The module is in an import cycle.
+    ProjectError,
 }
 
 /// A parsed header.
@@ -57,6 +61,8 @@ pub fn parse_header(text: &str) -> Result<Header, String> {
                 let mut words = value.split_whitespace();
                 h.expect = Some(match (words.next(), words.next(), words.next()) {
                     (Some("accept"), None, None) => Expect::Accept,
+                    (Some("blocked"), None, None) => Expect::Blocked,
+                    (Some("project-error"), None, None) => Expect::ProjectError,
                     (Some("reject"), Some(p), None) => Expect::Reject(
                         Phase::parse(p).ok_or_else(|| at(format!("unknown phase {p:?}")))?,
                     ),
@@ -180,8 +186,11 @@ pub fn test_phase(header: &Header, cap: Phase) -> Phase {
         _ => Phase::Types,
     };
     let mut phase = header.rules.iter().map(|r| chapter(r)).max().unwrap_or(Phase::Types);
-    if let Some(Expect::Reject(p)) = header.expect {
-        phase = phase.max(p);
+    match header.expect {
+        Some(Expect::Reject(p)) => phase = phase.max(p),
+        // Elm decides both from the import graph.
+        Some(Expect::Blocked | Expect::ProjectError) => phase = phase.max(Phase::Imports),
+        _ => {}
     }
     if !header.types.is_empty() {
         phase = phase.max(Phase::Types);
@@ -319,6 +328,11 @@ mod tests {
         assert!(parse_header("-- expcet: accept\n").is_err());
         assert!(parse_header("-- expect: reject typos\n").is_err());
         assert!(parse_header("-- expect: maybe\n").is_err());
+        assert_eq!(parse_header("-- expect: blocked\n").unwrap().expect, Some(Expect::Blocked));
+        assert_eq!(
+            parse_header("-- expect: project-error\n").unwrap().expect,
+            Some(Expect::ProjectError)
+        );
     }
 
     #[test]

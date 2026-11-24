@@ -275,3 +275,14 @@ hyperfine, 15 runs, CP1 build (749de6e) against CP2: a second inline-`Vec` varia
 cost `App` its niche (40 → 48 bytes): W3 16k 248.3 → 275.6 ms (+11.0%), memory 198.3 → 229.6 MiB
 (+15.8%). Boxing `Tuple`/`Record`/`Alias` (a `const` assert keeps 40 bytes): W3 244.5 → 252.1 ms
 (+3.1%, within noise), memory 198.4 → 197.7 MiB; W1 8x 71.4 → 68.2 ms (−4.5%, the name cursor).
+
+### CP3: the parallel driver with dependencies (2026-11-24, load 0.5–1.1)
+`bench.sh` now runs `nuni check DIR --through main` (the CLI defaults to `--through names`
+until M4) and `nuni check` uses every core. Medians, 15 runs: W1 8x 69.98 ms (CP2 68.2), W2 800k
+33.69 (M2 32.75), W3 16k 254.63 (CP2 252.1), S5 chain 8x 114.03, S5 case 8x 43.19. Side by side
+against the CP1 build (25 runs): S5 chain 110.7 → 112.7 ms (+1.8%). The difference is the
+dependency sources each check now reads and parses (M3-D2): a one-module project takes 3.7 ms
+against 1.0 ms. A parsing worker per module made W1 7.7% slower with 24 threads (75.2 against
+69.8 ms on one); one worker per 256 KiB of a wave, and phase 3 workers only for modules analyzed
+past Imports, bring it to 70.8 (one thread: 71.7, within noise). `corpus check` through Syntax,
+now with dependencies: 10.5 s, 436 MB.

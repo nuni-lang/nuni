@@ -253,6 +253,36 @@ pub fn load_with(dir: &Path, pkgs: &Packages<'_>) -> Result<(Project, Vec<String
     Ok((Project { packages, root: 0 }, paths))
 }
 
+/// A standalone file as the one module of an application that depends on the newest elm/core
+/// under `root` (`nuni dump types`), so its default imports resolve. The driver names the
+/// module after its header.
+pub fn load_file(bytes: Vec<u8>, root: &Path) -> Result<Project, LoadError> {
+    let core = root.join("elm/core");
+    let newest = std::fs::read_dir(&core)
+        .map_err(|e| LoadError(format!("elm/core is not installed under {}: {e}", root.display())))?
+        .flatten()
+        .filter_map(|e| Version::parse(e.file_name().to_str()?))
+        .max()
+        .ok_or_else(|| LoadError(format!("elm/core is not installed under {}", root.display())))?;
+    let pdir = core.join(newest.to_string());
+    let pjson = read_elm_json(&pdir)?;
+    let (modules, _) = read_modules(&pdir, &pjson.source_dirs)?;
+    let app = Package {
+        name: "app".to_owned(),
+        direct_deps: vec![1],
+        modules: vec![ModuleSource { name: "Main".to_owned(), bytes, in_source_dir: false }],
+        ..Package::default()
+    };
+    let core = Package {
+        name: "elm/core".to_owned(),
+        direct_deps: Vec::new(),
+        exposed: pjson.exposed,
+        kernel_modules: kernel_modules(&pdir),
+        modules,
+    };
+    Ok(Project { packages: vec![app, core], root: 0 })
+}
+
 fn read_elm_json(dir: &Path) -> Result<ElmJson, LoadError> {
     let text = std::fs::read_to_string(dir.join("elm.json"))
         .map_err(|e| LoadError(format!("{}: {e}", dir.join("elm.json").display())))?;

@@ -40,6 +40,11 @@ is written rather than language design.
   in 2014 (`nuni_syntax::unicode_tables`). Move to a current Unicode version and the
   `XID_Start`/`XID_Continue` definitions.
 
+- **Operators that start with `.` cannot be used infix.** Between operands Elm commits to an
+  accessor at the `.` (`Parse/Expression.hs` `accessor`), so `a .| b` is a syntax error although
+  `.|` lexes as an operator, and such an operator can only be applied as `(.|) a b`. Found by a
+  M3 mutant (spec `grammar.expr.operator`). Either reserve the names or parse them.
+
 ## Build and tooling behaviour
 
 - **Silent module shadowing.** A local module named like a dependency's module is never parsed:
@@ -51,6 +56,17 @@ is written rather than language design.
   declaration; keep that.
 - **Two parsers.** Elm's AST keeps only positions, so elm-format carries its own parser and the
   two sometimes disagree. nuni's lossless CST serves the compiler and the formatter; keep one.
+
+- **A crash on an ambiguous default import.** A project module named like a default import
+  (`src/List.elm`) makes every module's implicit `import List` ambiguous, and elm 0.19.1 dies
+  reporting it (`Prelude.last: empty list`: the implicit import has no source region). Found in
+  M3 CP3 (`tests/conformance/imports/explicit-list`). Report it at the module that shadows.
+- **A cycle hides everything else.** Import cycles are checked before any module
+  (`Build.hs:574-585`): a cycle member's own import errors, and every other module's errors, go
+  unreported until the cycle is fixed (spec `imports.cycle`). Report both.
+- **Kernel imports differ between the root and its dependencies.** A dependency may import
+  another kernel package's JavaScript (`SKernelForeign`, `Elm/Details.hs:633`), while the same
+  package built as the root must have the `.js` itself (`Build.hs:302-305`). One rule for both.
 
 ## Keep
 

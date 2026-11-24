@@ -23,7 +23,7 @@ cargo test --workspace       # oracle tests skip off Linux x86-64; NUNI_REQUIRE_
 nuni dump tokens File.elm    # every token, trivia included (they reproduce the file)
 nuni dump cst File.elm       # the lossless syntax tree
 nuni dump types File.elm     # inferred top-level types (milestone 1 subset)
-nuni check path/to/project   # every module of the elm.json project there
+nuni check path/to/project   # every module of the elm.json project there (--through PHASE)
 ```
 
 `nuni --help` describes the output formats, the exit codes and the limits.

@@ -373,8 +373,12 @@ impl Corpus {
                     shadowing += 1;
                     continue;
                 }
-                let report =
-                    nuni_elm_project::load(&dir).map_err(|e| e.to_string()).and_then(|p| {
+                let packages = self.oracle.ensure_elm_home().map_err(|e| e.to_string())?;
+                let packages = packages.join("0.19.1/packages");
+                let pkgs = nuni_elm_project::Packages { root: &packages, solution: None };
+                let report = nuni_elm_project::load_with(&dir, &pkgs)
+                    .map_err(|e| e.to_string())
+                    .and_then(|(p, _)| {
                         let o = self.oracle.run(&dir, Variant::Pristine, &modules);
                         compare_project(&p, &id, o, skipped(), through, hooks)
                             .map_err(|e| e.to_string())
@@ -418,7 +422,14 @@ impl Corpus {
                 });
                 let (member, path, bytes) = mutant.ok_or("no mutable module found")?;
                 let id = format!("{}-{}-{i}", ms.op.name(), ms.seed);
-                let dir = self.cache.join("negative/mutants").join(&id);
+                // One directory per (member, mutant): a mutant ID can draw another member when
+                // the corpus changes, and the old member's files must not be read with the
+                // new one's (Elm builds only the modules it is given; nuni reads `src/`).
+                let dir = self
+                    .cache
+                    .join("negative/mutants")
+                    .join(member.key.replace(['/', '@'], "_"))
+                    .join(&id);
                 for p in member.modules.iter().map(String::as_str).chain(["elm.json"]) {
                     let to = dir.join(p);
                     let want = if p == path {
@@ -454,7 +465,7 @@ impl Corpus {
                 },
             );
         }
-        for (id, _, path, dir) in &planned {
+        for (id, member, path, dir) in &planned {
             let outcome = outcomes.remove(id).expect("every mutant was judged");
             let name =
                 nuni_elm_project::module_name(Path::new(path.strip_prefix("src/").unwrap_or(path)))
@@ -464,10 +475,14 @@ impl Corpus {
                     .iter()
                     .any(|(_, v)| matches!(v, OracleVerdict::Reject(Phase::Syntax, _)))
             });
-            let report = nuni_elm_project::load(dir).map_err(|e| e.to_string()).and_then(|p| {
-                compare_project(&p, id, outcome, skipped(), through, hooks)
-                    .map_err(|e| e.to_string())
-            });
+            let src = self.cache.join("src");
+            let pkgs = nuni_elm_project::Packages { root: &src, solution: Some(&member.solution) };
+            let report = nuni_elm_project::load_with(dir, &pkgs)
+                .map_err(|e| e.to_string())
+                .and_then(|(p, _)| {
+                    compare_project(&p, id, outcome, skipped(), through, hooks)
+                        .map_err(|e| e.to_string())
+                });
             cases.push(("mutants", Case { id: id.clone(), report, syntax_rejected }));
         }
 

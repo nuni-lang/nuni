@@ -722,3 +722,17 @@ pub fn infer(hir: Hir, file: FileId, interner: &Interner) -> (TypedIr, Vec<Diagn
     drop(inf);
     (TypedIr { hir, types: table, expr_type, pat_type, def_scheme, inst, inst_args }, diags)
 }
+
+/// The typed IR of a module analyzed only through Names: every expression, pattern and
+/// definition has the poison type, so importers type-check against it silently (I6).
+pub fn untyped(hir: Hir) -> TypedIr {
+    let mut types = TypeTable::default();
+    let error = types.intern(TypeNode::Error);
+    let expr_type = IndexVec::from_iter(std::iter::repeat_n(error, hir.exprs.len()));
+    let pat_type = IndexVec::from_iter(std::iter::repeat_n(error, hir.pats.len()));
+    let def_scheme = IndexVec::from_iter(std::iter::repeat_n(
+        Scheme { vars: Vec::new(), ty: error },
+        hir.defs.len(),
+    ));
+    TypedIr { hir, types, expr_type, pat_type, def_scheme, inst: Vec::new(), inst_args: Vec::new() }
+}
