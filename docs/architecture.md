@@ -138,7 +138,8 @@ Signatures are shapes only. Private names are left to the milestones.
   analysis stops after `through` (default `Main`), and verdicts use diagnostics up to it (M3).
 - **`ProjectResult`** is, per analyzed module, its package, its resolved imports and
   `ModuleOutcome { verdict, diagnostics, typed: Option<TypedIr> }`, plus a
-  `ModuleId → (canonical name, Arc<Interface>)` table and project errors (M3).
+  `ModuleId → Arc<Interface>` table (each interface names its module) and project errors
+  (M3).
   Gate B needs `Retain::TypedIr`.
 - **Verdicts.** The first matching rule wins, which mirrors `Build.hs:323-492`:
   1. `Reject(Syntax)`, for the module's own syntax errors, including a header whose name does

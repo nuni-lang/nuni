@@ -38,7 +38,7 @@ fn core() -> Option<&'static Core> {
         let modules = result
             .modules
             .iter()
-            .map(|m| (m.name.clone(), (m.id, result.interfaces[m.id.0 as usize].1.clone())))
+            .map(|m| (m.name.clone(), (m.id, result.interfaces[m.id.0 as usize].clone())))
             .collect();
         Some(Core { interner: result.interner, modules })
     })

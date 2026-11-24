@@ -177,9 +177,9 @@ pub struct ProjectResult {
     /// Every analyzed module (the root package's, and the dependency modules they reach),
     /// sorted by (package name, module name).
     pub modules: Vec<ModuleOutcome>,
-    /// Per [`ModuleId`]: the module's canonical name and interface (empty for a module that
-    /// was not analyzed).
-    pub interfaces: Vec<(nuni_ir::ModuleName, Arc<Interface>)>,
+    /// Per [`ModuleId`]: the module's interface (empty for a module that was not analyzed),
+    /// which names it ([`Interface::canonical`]).
+    pub interfaces: Vec<Arc<Interface>>,
     /// The session interner, for resolving symbols in outputs.
     pub interner: Interner,
 }
@@ -681,7 +681,8 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
         diagnostics.extend(out.diagnostics);
         diagnostics.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
         let interface = out.interface.unwrap_or_else(|| empty_interface(id, slot.canonical));
-        interfaces.push((slot.canonical, interface));
+        debug_assert_eq!(interface.canonical, slot.canonical, "an interface names its module");
+        interfaces.push(interface);
         let line_index = LineIndex::new(slot.source.bytes(), &slot.tree.tokens.cr_ranges);
         modules.push(ModuleOutcome {
             package: slot.package,

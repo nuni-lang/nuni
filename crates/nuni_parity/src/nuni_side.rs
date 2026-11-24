@@ -106,7 +106,8 @@ pub fn module_digests(
         if a == "author" && p == "project" { "app".to_owned() } else { format!("{a}/{p}") }
     };
     let name_of = |g: GlobalRef| -> Option<String> {
-        let (canonical, iface) = result.interfaces.get(g.module.0 as usize)?;
+        let iface = result.interfaces.get(g.module.0 as usize)?;
+        let canonical = &iface.canonical;
         let i = g.item.index() as usize;
         let name = match g.item.kind() {
             ItemKind::Value => iface.values.get(i)?.name,
@@ -129,7 +130,7 @@ pub fn module_digests(
         .interfaces
         .iter()
         .enumerate()
-        .flat_map(|(i, (_, iface))| {
+        .flat_map(|(i, iface)| {
             iface.binops.iter().map(move |b| GlobalRef {
                 module: ModuleId(i as u32),
                 item: ItemRef::new(ItemKind::Value, b.func),

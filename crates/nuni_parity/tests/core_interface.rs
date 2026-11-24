@@ -19,9 +19,9 @@ fn elm_core_operators_have_their_documented_fixity() {
     let options = Options { through: nuni_base::Phase::Names, ..Options::default() };
     let result = check(&project, &options);
     let mut got = std::collections::BTreeMap::new();
-    for (name, iface) in &result.interfaces {
+    for iface in &result.interfaces {
         for b in &iface.binops {
-            let module = result.interner.resolve(name.module).to_owned();
+            let module = result.interner.resolve(iface.canonical.module).to_owned();
             got.insert(result.interner.resolve(b.name).to_owned(), (module, b.assoc, b.prec));
         }
     }
