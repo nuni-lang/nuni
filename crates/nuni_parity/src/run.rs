@@ -38,6 +38,11 @@ pub struct Report {
     pub matched: usize,
     /// Rejected modules whose first-error positions differ, one line each (metric only).
     pub first_error_differs: Vec<String>,
+    /// Ledger entries that decided a module (a ledgered conformance test), with repeats.
+    pub ledger_fired: Vec<String>,
+    /// nuni internal errors raised after the compared phase, one line each: always a nuni bug
+    /// (exit 1), counted apart from the comparison (the module may still match).
+    pub internal: Vec<String>,
     /// Modules the oracle blocked only by imports rejected after the compared phase, one line
     /// each: neither matches nor mismatches (plan M3, "Harness projection through Names").
     pub unjudged: Vec<String>,
@@ -50,7 +55,10 @@ pub struct Report {
 impl Report {
     /// The exit code: 1 on any mismatch, else 2 if anything was not comparable, else 0.
     pub fn exit_code(&self) -> u8 {
-        exit_code(!self.mismatches.is_empty(), !self.not_comparable.is_empty())
+        exit_code(
+            !self.mismatches.is_empty() || !self.internal.is_empty(),
+            !self.not_comparable.is_empty(),
+        )
     }
 }
 
@@ -78,6 +86,10 @@ pub struct Tally {
     pub first_error_differs: usize,
     /// Unjudged lines, prefixed.
     pub unjudged: Vec<String>,
+    /// Internal-error lines, prefixed.
+    pub internal: Vec<String>,
+    /// Ledger entries that fired, with repeats.
+    pub ledger_fired: Vec<String>,
     /// Mismatch lines, prefixed.
     pub mismatches: Vec<String>,
     /// Not-comparable lines, prefixed.
@@ -93,6 +105,8 @@ impl Tally {
                 self.matched += r.matched;
                 self.first_error_differs += r.first_error_differs.len();
                 self.unjudged.extend(r.unjudged.iter().map(|l| format!("{id} {l}")));
+                self.internal.extend(r.internal.iter().map(|l| format!("{id} {l}")));
+                self.ledger_fired.extend(r.ledger_fired.iter().cloned());
                 self.mismatches.extend(r.mismatches.iter().map(|l| format!("{id} {l}")));
                 self.not_comparable.extend(r.not_comparable.iter().map(|l| format!("{id} {l}")));
             }
@@ -112,12 +126,18 @@ impl Tally {
         for l in &self.unjudged {
             out.push_str(&format!("UNJUDGED {l}\n"));
         }
+        for l in &self.internal {
+            out.push_str(&format!("INTERNAL {l}\n"));
+        }
         out
     }
 
     /// The exit code ([`exit_code`]).
     pub fn exit_code(&self) -> u8 {
-        exit_code(!self.mismatches.is_empty(), !self.not_comparable.is_empty())
+        exit_code(
+            !self.mismatches.is_empty() || !self.internal.is_empty(),
+            !self.not_comparable.is_empty(),
+        )
     }
 }
 
@@ -336,7 +356,7 @@ pub fn compare_project(
 
     let unjudged = unjudged(&oracle_records, &imports, through);
     compare_judged(&oracle_records, &nuni_records, through, &unjudged, &mut report);
-    report.mismatches.extend(internal_late);
+    report.internal.extend(internal_late);
 
     // Headers versus the oracle.
     for (m, src) in root.modules.iter().map(|m| (m, String::from_utf8_lossy(&m.bytes).into_owned()))
@@ -363,6 +383,7 @@ pub fn compare_project(
                 Expect::Reject(p) => (Verdict::Reject, Some(*p)),
                 Expect::Blocked => (Verdict::Blocked, None),
                 Expect::ProjectError => (Verdict::ProjectError, None),
+                Expect::Limit => (Verdict::Limit, None),
             };
             if o.verdict == Verdict::Excluded {
                 continue; // already counted as not comparable

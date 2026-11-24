@@ -1,0 +1,11 @@
+# The deviations ledger (architecture: Data formats, "Deviations ledger"): every place nuni
+# knowingly differs from elm 0.19.1. A conformance test citing an entry (`-- ledger: <id>`)
+# is checked against nuni and its header only; the oracle's disagreement is expected.
+# Kinds: normalize, adopt-fix, decline-bug, exclude.
+
+[[entry]]
+id = "nesting-limit"
+kind = "exclude"
+versions = "0.19.1"
+description = "nuni gives a `limit` for a syntax tree deeper than 512 nodes (I5); elm 0.19.1 has no limit and accepts such a program."
+test = "grammar/nesting-limit.elm"

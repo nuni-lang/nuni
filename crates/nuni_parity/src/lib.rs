@@ -8,6 +8,7 @@ pub mod corpus;
 pub mod docscheck;
 pub mod elmbin;
 pub mod elmo;
+pub mod ledger;
 pub mod normtype;
 pub mod nuni_side;
 pub mod oracle;

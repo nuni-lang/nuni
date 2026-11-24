@@ -806,11 +806,12 @@ impl Corpus {
         }
         let mut out = tally.listing();
         out.push_str(&format!(
-            "corpus check through {}: {} members, {} modules match, {} mismatches, {} not compared, {} unjudged ({} rejections differ in first-error position)\n",
+            "corpus check through {}: {} members, {} modules match, {} mismatches, {} internal errors, {} not compared, {} unjudged ({} rejections differ in first-error position)\n",
             through.as_str(),
             tally.cases,
             tally.matched,
             tally.mismatches.len(),
+            tally.internal.len(),
             tally.not_comparable.len(),
             tally.unjudged.len(),
             tally.first_error_differs,

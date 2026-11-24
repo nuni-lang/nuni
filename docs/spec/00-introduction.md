@@ -14,10 +14,11 @@ informatively until a backend exists. Features kept only for parity with Elm —
 imports, effect modules, ports and infix declarations — are specified only as far as checking
 existing Elm code needs (chapter 3 marks them), and will be removed; GLSL is not supported.
 
-**Implementation limits.** A syntax tree deeper than 512 nodes, or a type nested more than
-10,000 levels, gives a `limit` diagnostic instead of a verdict. elm 0.19.1 has no such limits,
-so it accepts some programs nuni refuses this way (600 nested parentheses, say); no published
-package comes near them.
+<a id="limits.nesting"></a>
+**[limits.nesting]** **Implementation limits.** A syntax tree deeper than 512 nodes, or a type
+nested more than 10,000 levels, gives a `limit` diagnostic instead of a verdict. elm 0.19.1 has
+no such limits, so it accepts some programs nuni refuses this way (600 nested parentheses,
+say); no published package comes near them. The deviation is the ledger's `nesting-limit`.
 
 ## Relation to Elm
 

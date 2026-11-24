@@ -125,10 +125,14 @@ fn print_report(label: &str, r: &nuni_parity::run::Report) {
     for u in &r.unjudged {
         println!("UNJUDGED {label}: {u}");
     }
+    for i in &r.internal {
+        println!("INTERNAL {label}: {i}");
+    }
     println!(
-        "{label}: {} matched, {} mismatched, {} not compared, {} unjudged, {} first-error positions differ (metric)",
+        "{label}: {} matched, {} mismatched, {} internal errors, {} not compared, {} unjudged, {} first-error positions differ (metric)",
         r.matched,
         r.mismatches.len(),
+        r.internal.len(),
         r.not_comparable.len(),
         r.unjudged.len(),
         r.first_error_differs.len()
@@ -188,6 +192,13 @@ fn conformance(dir: &str) -> Result<u8, String> {
     }
     if outcomes.is_empty() {
         return Err(format!("{dir}: no conformance tests"));
+    }
+    let mut fired: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+    for id in outcomes.iter().flat_map(|o| &o.report.ledger_fired) {
+        *fired.entry(id.as_str()).or_default() += 1;
+    }
+    for (id, n) in fired {
+        println!("ledger {id}: fired {n} time{}", if n == 1 { "" } else { "s" });
     }
     println!("{} conformance tests, exit {code}", outcomes.len());
     Ok(code)

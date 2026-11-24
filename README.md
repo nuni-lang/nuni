@@ -4,10 +4,12 @@ A compiler frontend for the Elm language, in Rust. It reproduces elm 0.19.1's ve
 (every module accepted or rejected, in the same phase) and is checked against the official
 compiler on the whole package ecosystem; native code generation comes later.
 
-**Status (milestone 2):** the full 0.19.1 syntax except GLSL — a lossless, error-recovering
-parser at about 5M lines/s — matching elm 0.19.1 on all 13,988 corpus modules and the syntax
-negative suite. Names and types cover only literals, variables, lambdas and calls so far
-(milestones 3–4). Plans: `docs/architecture.md`, `docs/milestones/`; the language spec:
+**Status (milestone 3, in progress):** the full 0.19.1 syntax except GLSL — a lossless,
+error-recovering parser at about 5M lines/s — plus imports and name resolution for the whole
+language, matching elm 0.19.1 on the corpus (13,931 of 13,934 modules judged through Names,
+with each definition's name bindings and operator grouping compared against Elm's output) and
+the negative suite. Type inference covers only literals, variables, lambdas and calls so far
+(milestone 4). Plans: `docs/architecture.md`, `docs/milestones/`; the language spec:
 `docs/spec/`.
 
 ## Build
@@ -40,7 +42,7 @@ nuni_parity conformance                           # tests/conformance against bo
 nuni_parity spec-coverage                         # every spec rule has a test
 nuni_parity corpus snapshot|solve|fetch|build     # pin and build the corpus (hours, once)
 nuni_parity corpus check | corpus report          # compare on the corpus; its yield
-nuni_parity negative check                        # the syntax negative suite
+nuni_parity negative check                        # the negative suite (syntax and names)
 nuni_parity bench parse                           # lex+parse throughput on the corpus
 ```
 
@@ -57,6 +59,9 @@ home (seeded from `~/.elm/0.19.1`). The smallest application that Elm accepts li
     "test-dependencies": {"direct": {}, "indirect": {}}
 }
 ```
+
+Known, deliberate differences from elm 0.19.1 are listed in `parity/ledger.toml`, each with
+the conformance test that shows it.
 
 Exit codes: 0 everything matched, 1 a mismatch (or a nuni internal error), 2 something could
 not be compared or the command could not run.

@@ -19,7 +19,7 @@ use nuni_base::Phase;
 use nuni_base::rng::SplitMix64;
 
 use super::{Corpus, has_glsl_block, module_paths};
-use crate::conformance::{TEST_APP_DEPENDENCIES, TEST_ELM_JSON};
+use crate::conformance::TEST_ELM_JSON;
 use crate::oracle::{OracleVerdict, Variant, module_verdicts};
 use crate::run::{Hooks, Report, compare_project};
 
@@ -40,11 +40,21 @@ pub enum Operator {
     SplitJoin,
     /// Insert a comment between two tokens.
     Comment,
+    /// Rename a lower-case name (append `_`): the names stratum.
+    Rename,
+    /// Swap the case of a name's first letter.
+    SwapCase,
+    /// Delete an `import` line.
+    DropImport,
+    /// Delete one entry of an import's `exposing` list.
+    DropExposing,
+    /// Repeat a top-level definition.
+    DuplicateDefinition,
 }
 
 impl Operator {
     /// Every operator, in manifest order.
-    pub const ALL: [Operator; 7] = [
+    pub const ALL: [Operator; 12] = [
         Operator::Delete,
         Operator::Duplicate,
         Operator::Swap,
@@ -52,7 +62,25 @@ impl Operator {
         Operator::Reindent,
         Operator::SplitJoin,
         Operator::Comment,
+        Operator::Rename,
+        Operator::SwapCase,
+        Operator::DropImport,
+        Operator::DropExposing,
+        Operator::DuplicateDefinition,
     ];
+
+    /// Whether it belongs to the names stratum (judged by Imports and Names rejections)
+    /// rather than the syntax one.
+    pub fn names(self) -> bool {
+        matches!(
+            self,
+            Operator::Rename
+                | Operator::SwapCase
+                | Operator::DropImport
+                | Operator::DropExposing
+                | Operator::DuplicateDefinition
+        )
+    }
 
     /// The manifest name.
     pub fn name(self) -> &'static str {
@@ -64,6 +92,11 @@ impl Operator {
             Operator::Reindent => "reindent",
             Operator::SplitJoin => "split-join",
             Operator::Comment => "comment",
+            Operator::Rename => "rename",
+            Operator::SwapCase => "swap-case",
+            Operator::DropImport => "drop-import",
+            Operator::DropExposing => "drop-exposing",
+            Operator::DuplicateDefinition => "duplicate-definition",
         }
     }
 }
@@ -128,6 +161,9 @@ pub fn parse_spec(text: &str) -> Result<Spec, String> {
 /// Applies `op` once to `src` at a place `rng` picks, or `None` when the file offers none (or
 /// the result equals the input).
 pub fn mutate(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u8>> {
+    if op.names() {
+        return mutate_names(src, op, rng);
+    }
     let text = nuni_syntax::SourceText::new(src.to_vec()).ok()?;
     let toks = nuni_syntax::lex(&text, nuni_base::FileId(0)).tokens;
     let sig: &[u32] = &toks.sig;
@@ -196,8 +232,131 @@ pub fn mutate(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u8>>
             let put: &[u8] = if rng.below(2) == 0 { b"{- c -} " } else { b"-- c\n" };
             splice(s, s, put)
         }
+        // The names stratum, handled by `mutate_names`.
+        _ => return None,
     };
     (out != src).then_some(out)
+}
+
+/// The names stratum's operators, on the parsed module: each touches a name, an import or a
+/// definition, so most mutants break a Names (or Imports) rule rather than the syntax.
+fn mutate_names(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u8>> {
+    use nuni_syntax::{SyntaxKind, TokenKind};
+    let text = nuni_syntax::SourceText::new(src.to_vec()).ok()?;
+    let (tree, _) = nuni_syntax::parse(
+        nuni_syntax::lex(&text, nuni_base::FileId(0)),
+        nuni_base::FileId(0),
+        Default::default(),
+    );
+    let toks = &tree.tokens;
+    let bytes = |t: u32| {
+        let (s, e) = toks.range(t);
+        (s as usize, e as usize)
+    };
+    let splice = |at: usize, cut: usize, put: &[u8]| -> Vec<u8> {
+        let mut out = Vec::with_capacity(src.len() + put.len());
+        out.extend_from_slice(&src[..at]);
+        out.extend_from_slice(put);
+        out.extend_from_slice(&src[cut..]);
+        out
+    };
+    let node_bytes = |n: nuni_syntax::NodeId| -> Option<(usize, usize)> {
+        Some((bytes(tree.first_significant(n)?).0, bytes(tree.last_significant(n)?).1))
+    };
+    let top = tree.children(tree.root());
+
+    let out = match op {
+        Operator::Rename | Operator::SwapCase => {
+            let names: Vec<u32> = toks
+                .sig
+                .iter()
+                .copied()
+                .filter(|&t| match toks.kind[t as usize] {
+                    TokenKind::LowerName => true,
+                    TokenKind::UpperName => op == Operator::SwapCase,
+                    _ => false,
+                })
+                .collect();
+            let t = *names.get(rng.below(names.len().max(1)))?;
+            let (s, e) = bytes(t);
+            if op == Operator::Rename {
+                splice(e, e, b"_")
+            } else {
+                let c = src[s];
+                if !c.is_ascii_alphabetic() {
+                    return None;
+                }
+                let flipped = if c.is_ascii_lowercase() {
+                    c.to_ascii_uppercase()
+                } else {
+                    c.to_ascii_lowercase()
+                };
+                splice(s, s + 1, &[flipped])
+            }
+        }
+        Operator::DropImport => {
+            let imports: Vec<_> =
+                top.iter().copied().filter(|&n| tree.node(n).kind == SyntaxKind::Import).collect();
+            let n = *imports.get(rng.below(imports.len().max(1)))?;
+            let (s, e) = node_bytes(n)?;
+            splice(s, e, b"")
+        }
+        Operator::DropExposing => {
+            let mut lists = Vec::new();
+            for &n in top.iter().filter(|&&n| tree.node(n).kind == SyntaxKind::Import) {
+                for e in tree
+                    .children(n)
+                    .into_iter()
+                    .filter(|&c| tree.node(c).kind == SyntaxKind::Exposing)
+                {
+                    let items: Vec<_> = tree
+                        .children(e)
+                        .into_iter()
+                        .filter(|&c| {
+                            matches!(
+                                tree.node(c).kind,
+                                SyntaxKind::ExposedName | SyntaxKind::ExposedOperator
+                            )
+                        })
+                        .collect();
+                    if items.len() >= 2 {
+                        lists.push(items);
+                    }
+                }
+            }
+            let items = &lists.get(rng.below(lists.len().max(1)))?;
+            let k = rng.below(items.len());
+            // The entry and the comma after it, or before it for the last one.
+            let (s, e) = if k + 1 < items.len() {
+                (node_bytes(items[k])?.0, node_bytes(items[k + 1])?.0)
+            } else {
+                (node_bytes(items[k - 1])?.1, node_bytes(items[k])?.1)
+            };
+            splice(s, e, b"")
+        }
+        Operator::DuplicateDefinition => {
+            let defs: Vec<_> = top
+                .iter()
+                .copied()
+                .filter(|&n| tree.node(n).kind == SyntaxKind::ValueDecl)
+                .collect();
+            let n = *defs.get(rng.below(defs.len().max(1)))?;
+            let (s, e) = node_bytes(n)?;
+            let mut put = b"\n\n\n".to_vec();
+            put.extend_from_slice(&src[s..e]);
+            splice(e, e, &put)
+        }
+        _ => return None,
+    };
+    (out != src).then_some(out)
+}
+
+/// The operator a mutant's ID names (`<operator>-<seed>-<i>`).
+fn path_op(id: &str) -> Option<Operator> {
+    Operator::ALL.into_iter().find(|o| {
+        id.strip_prefix(o.name())
+            .is_some_and(|r| r.starts_with('-') && r[1..].starts_with(|c: char| c.is_ascii_digit()))
+    })
 }
 
 /// The sanity rule's inputs: of the judged mutants, how many the oracle rejected at Syntax.
@@ -226,10 +385,10 @@ impl Sanity {
 
 /// `negative check`'s exit code: the harness rule, with a failed sanity rule counting as
 /// "cannot judge" (2).
-fn negative_exit_code(all: &crate::run::Tally, sanity: &Sanity) -> u8 {
+fn negative_exit_code(all: &crate::run::Tally, sanity: &Sanity, names: &Sanity) -> u8 {
     crate::run::exit_code(
-        !all.mismatches.is_empty(),
-        !all.not_comparable.is_empty() || !sanity.holds(),
+        !all.mismatches.is_empty() || !all.internal.is_empty(),
+        !all.not_comparable.is_empty() || !sanity.holds() || !names.holds(),
     )
 }
 
@@ -238,7 +397,9 @@ struct Case {
     id: String,
     report: Result<Report, String>,
     /// For a mutant: whether the oracle rejected its mutated module at Syntax.
-    syntax_rejected: Option<bool>,
+    /// For a mutant: (whether it is of the names stratum, whether the oracle rejected it in
+    /// that stratum's phases).
+    syntax_rejected: Option<(bool, bool)>,
 }
 
 /// The module name a file's header gives (`module A.B exposing …`), if it gives one: the
@@ -268,33 +429,6 @@ fn header_name(src: &[u8]) -> Option<String> {
 }
 
 impl Corpus {
-    /// The modules that the dependencies of [`TEST_ELM_JSON`] expose (from the oracle's home).
-    fn app_dependency_modules(&self) -> Result<std::collections::BTreeSet<String>, String> {
-        let home = self.oracle.ensure_elm_home().map_err(|e| e.to_string())?;
-        let mut out = std::collections::BTreeSet::new();
-        for pkg in TEST_APP_DEPENDENCIES {
-            let path = home.join("0.19.1/packages").join(pkg).join("elm.json");
-            let text =
-                std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-            // `exposed-modules` is a list, or an object of labelled lists.
-            let exposed = &json["exposed-modules"];
-            let lists: Vec<&serde_json::Value> = match exposed.as_object() {
-                Some(o) => o.values().collect(),
-                None => vec![exposed],
-            };
-            for l in lists {
-                out.extend(
-                    l.as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|m| m.as_str().map(str::to_owned)),
-                );
-            }
-        }
-        Ok(out)
-    }
-
     /// elm-format's test files as one-module applications under the cache, fetched once.
     fn elm_format_cases(&self, repo: &str, commit: &str) -> Result<Vec<PathBuf>, String> {
         let root = self.cache.join("negative/elm-format").join(commit);
@@ -346,31 +480,19 @@ impl Corpus {
         jobs: usize,
         hooks: &Hooks,
     ) -> Result<(String, u8), String> {
-        let through = Phase::Syntax;
+        let through = Phase::Names;
         let mut cases: Vec<(&str, Case)> = Vec::new();
         let skipped = || Err(crate::oracle::OracleError::Setup("types not needed".into()));
 
         // elm-format's files.
-        let (mut glsl, mut shadowing) = (0, 0);
+        let mut glsl = 0;
         if let Some((repo, commit)) = &spec.elm_format {
-            let deps = self.app_dependency_modules()?;
             for dir in self.elm_format_cases(repo, commit)? {
                 let id = dir.file_name().expect("a name").to_string_lossy().into_owned();
                 let modules = module_paths(&dir)?;
                 let src = std::fs::read(dir.join(&modules[0])).map_err(|e| e.to_string())?;
                 if has_glsl_block(&src) {
                     glsl += 1;
-                    continue;
-                }
-                // Elm 0.19.1 builds a module named like one of a dependency's (elm/core's
-                // `Basics`) from the dependency, without parsing the file; nuni loads no
-                // dependencies until milestone 3, so such a case is not comparable yet.
-                let name = modules[0]
-                    .trim_start_matches("src/")
-                    .trim_end_matches(".elm")
-                    .replace('/', ".");
-                if deps.contains(&name) {
-                    shadowing += 1;
                     continue;
                 }
                 let packages = self.oracle.ensure_elm_home().map_err(|e| e.to_string())?;
@@ -441,10 +563,64 @@ impl Corpus {
                         super::fetch::write_atomic(&to, &want)?;
                     }
                 }
+                // A kernel package's own `Elm.Kernel.X` imports need its `.js` files.
+                let kernel = member.dir.join("src/Elm/Kernel");
+                for js in std::fs::read_dir(&kernel).into_iter().flatten().flatten() {
+                    let from = js.path();
+                    if from.extension().is_some_and(|x| x == "js") {
+                        let want = std::fs::read(&from).map_err(|e| e.to_string())?;
+                        let to = dir.join("src/Elm/Kernel").join(js.file_name());
+                        if std::fs::read(&to).ok().as_ref() != Some(&want) {
+                            super::fetch::write_atomic(&to, &want)?;
+                        }
+                    }
+                }
                 planned.push((id, member, path, dir));
             }
         }
-        let mut outcomes = std::collections::BTreeMap::new();
+        // Each mutant is compared as soon as its build is judged, and only its comparison is
+        // kept: holding every outcome (each with its member's `.elmi` and `.elmo` bytes) until
+        // the end took more than 6 GiB on 2,500 mutants.
+        let mut judged_cases: std::collections::BTreeMap<String, Case> =
+            std::collections::BTreeMap::new();
+        let judge = |id: &String,
+                     member: &&super::Member,
+                     path: &String,
+                     dir: &PathBuf,
+                     outcome: Result<crate::oracle::Outcome, crate::oracle::OracleError>|
+         -> Case {
+            let name =
+                nuni_elm_project::module_name(Path::new(path.strip_prefix("src/").unwrap_or(path)))
+                    .unwrap_or_default();
+            // The sanity rule: a syntax mutant counts when the oracle rejects it at Syntax, a
+            // names mutant when at Imports or Names.
+            let names = path_op(id).is_some_and(Operator::names);
+            let hit = outcome.as_ref().ok().map(|o: &crate::oracle::Outcome| {
+                module_verdicts(o, std::slice::from_ref(&name)).iter().any(|(_, v)| match v {
+                    OracleVerdict::Reject(p, _) if names => {
+                        matches!(p, Phase::Imports | Phase::Names)
+                    }
+                    OracleVerdict::Reject(p, _) => *p == Phase::Syntax,
+                    _ => false,
+                })
+            });
+            let syntax_rejected = hit.map(|h| (names, h));
+            let src = self.cache.join("src");
+            let pkgs = nuni_elm_project::Packages { root: &src, solution: Some(&member.solution) };
+            let targets = self.dependency_targets(&member.solution);
+            let report = nuni_elm_project::load_with(dir, &pkgs)
+                .map_err(|e| e.to_string())
+                .and_then(|(p, _)| {
+                    compare_project(&p, id, outcome, skipped(), through, hooks, Some(&targets))
+                        .map_err(|e| e.to_string())
+                })
+                .map(|mut r| {
+                    r.oracle.clear();
+                    r.nuni.clear();
+                    r
+                });
+            Case { id: id.clone(), report, syntax_rejected }
+        };
         if !planned.is_empty() {
             // Fail once, early, when there is no snapshot to write `registry.dat` from.
             self.registry_dat(&m)?;
@@ -456,38 +632,26 @@ impl Corpus {
                     let e = &m.packages[&member.key];
                     self.run_staged(&m, id, e, dir, &member.modules)
                 },
-                |(id, ..), r| {
+                |(id, member, path, dir), r| {
                     built += 1;
                     if built % 100 == 0 {
                         eprintln!("judged {built} of {} mutants", planned.len());
                     }
-                    outcomes.insert(id.clone(), r);
+                    judged_cases.insert(id.clone(), judge(id, member, path, dir, r));
                 },
             );
         }
-        for (id, member, path, dir) in &planned {
-            let outcome = outcomes.remove(id).expect("every mutant was judged");
-            let name =
-                nuni_elm_project::module_name(Path::new(path.strip_prefix("src/").unwrap_or(path)))
-                    .unwrap_or_default();
-            let syntax_rejected = outcome.as_ref().ok().map(|o| {
-                module_verdicts(o, std::slice::from_ref(&name))
-                    .iter()
-                    .any(|(_, v)| matches!(v, OracleVerdict::Reject(Phase::Syntax, _)))
-            });
-            let src = self.cache.join("src");
-            let pkgs = nuni_elm_project::Packages { root: &src, solution: Some(&member.solution) };
-            let report = nuni_elm_project::load_with(dir, &pkgs)
-                .map_err(|e| e.to_string())
-                .and_then(|(p, _)| {
-                    compare_project(&p, id, outcome, skipped(), through, hooks, None)
-                        .map_err(|e| e.to_string())
-                });
-            cases.push(("mutants", Case { id: id.clone(), report, syntax_rejected }));
+        for (id, ..) in &planned {
+            let case = judged_cases.remove(id).expect("every mutant was judged");
+            cases.push(("mutants", case));
         }
 
         // The report.
-        let judged: Vec<bool> = cases.iter().filter_map(|(_, c)| c.syntax_rejected).collect();
+        let judged: Vec<(bool, bool)> =
+            cases.iter().filter_map(|(_, c)| c.syntax_rejected).collect();
+        let stratum = |names: bool| -> Vec<bool> {
+            judged.iter().filter(|(n, _)| *n == names).map(|(_, h)| *h).collect()
+        };
         const SOURCES: [&str; 3] = ["elm-format", "conformance", "mutants"];
         let mut tallies: [crate::run::Tally; 3] = Default::default();
         for (source, c) in cases {
@@ -499,35 +663,38 @@ impl Corpus {
         for (source, t) in SOURCES.iter().zip(tallies) {
             out.push_str(&t.listing());
             lines.push_str(&format!(
-                "  {source}: {} cases, {} modules match, {} mismatches, {} not compared\n",
+                "  {source}: {} cases, {} modules match, {} mismatches, {} internal errors, {} not compared\n",
                 t.cases,
                 t.matched,
                 t.mismatches.len(),
+                t.internal.len(),
                 t.not_comparable.len()
             ));
             all.mismatches.extend(t.mismatches);
+            all.internal.extend(t.internal);
             all.not_comparable.extend(t.not_comparable);
         }
-        let sanity = Sanity::of(&judged);
+        let (sanity, names_sanity) = (Sanity::of(&stratum(false)), Sanity::of(&stratum(true)));
         out.push_str(&format!(
-            "negative check through syntax: {} mismatches, {} not compared\n",
+            "negative check through {}: {} mismatches, {} internal errors, {} not compared\n",
+            through.as_str(),
             all.mismatches.len(),
+            all.internal.len(),
             all.not_comparable.len()
         ));
         out.push_str(&lines);
         if glsl > 0 {
             out.push_str(&format!("  excluded glsl: {glsl}\n"));
         }
-        if shadowing > 0 {
-            out.push_str(&format!(
-                "  excluded, named like a dependency's module (milestone 3): {shadowing}\n"
-            ));
-        }
         out.push_str(&format!(
             "  sanity: the oracle rejects {} of {} mutants at Syntax ({:.1}%; at least 15% needed)\n",
             sanity.rejected, sanity.judged, sanity.share
         ));
-        Ok((out, negative_exit_code(&all, &sanity)))
+        out.push_str(&format!(
+            "  sanity (names): the oracle rejects {} of {} names mutants at Imports or Names ({:.1}%; at least 15% needed)\n",
+            names_sanity.rejected, names_sanity.judged, names_sanity.share
+        ));
+        Ok((out, negative_exit_code(&all, &sanity, &names_sanity)))
     }
 }
 
@@ -554,8 +721,9 @@ mod tests {
 
     #[test]
     fn each_operator_changes_the_file_as_named() {
-        let src = b"module M exposing (..)\n\n\nx =\n    f a b\n";
+        let src = b"module M exposing (..)\n\nimport A exposing (b, c)\n\n\nx =\n    f a b\n";
         let count = |b: &[u8], c: u8| b.iter().filter(|&&x| x == c).count();
+        let has = |b: &[u8], w: &[u8]| b.windows(w.len()).filter(|x| *x == w).count();
         for op in Operator::ALL {
             let mut rng = SplitMix64::new(7);
             let out = (0..50).find_map(|_| mutate(src, op, &mut rng)).expect("a mutant");
@@ -567,6 +735,17 @@ mod tests {
                 Operator::Reindent => assert_eq!(count(&out, b'\n'), count(src, b'\n')),
                 Operator::SplitJoin => assert_ne!(count(&out, b'\n'), count(src, b'\n')),
                 Operator::Comment => assert!(out.windows(2).any(|w| w == b"--" || w == b"{-")),
+                Operator::Rename => assert_eq!(count(&out, b'_'), 1),
+                Operator::SwapCase => assert_eq!(out.len(), src.len()),
+                Operator::DropImport => assert_eq!(has(&out, b"import"), 0),
+                Operator::DropExposing => {
+                    assert!(
+                        out.len() < src.len() && has(&out, b"import") == 1,
+                        "{}",
+                        String::from_utf8_lossy(&out)
+                    )
+                }
+                Operator::DuplicateDefinition => assert_eq!(has(&out, b"x ="), 2),
             }
         }
     }
@@ -576,14 +755,18 @@ mod tests {
         use crate::run::{Report, Tally};
         let rejecting =
             |n: usize, of: usize| Sanity::of(&(0..of).map(|i| i < n).collect::<Vec<_>>());
+        let none = rejecting(0, 0);
         let ok = Tally::default();
-        assert_eq!(negative_exit_code(&ok, &rejecting(150, 1000)), 0);
-        assert_eq!(negative_exit_code(&ok, &rejecting(149, 1000)), 2, "14.9% is too tame");
-        assert_eq!(negative_exit_code(&ok, &rejecting(0, 0)), 0, "no mutants");
+        assert_eq!(negative_exit_code(&ok, &rejecting(150, 1000), &none), 0);
+        assert_eq!(negative_exit_code(&ok, &rejecting(149, 1000), &none), 2, "14.9% is too tame");
+        assert_eq!(negative_exit_code(&ok, &rejecting(0, 0), &none), 0, "no mutants");
+        // The names stratum has its own 15%.
+        assert_eq!(negative_exit_code(&ok, &none, &rejecting(149, 1000)), 2, "names too tame");
+        assert_eq!(negative_exit_code(&ok, &none, &rejecting(150, 1000)), 0);
         let mut nc = Tally::default();
         nc.absorb("x", Err("cannot load".into()));
         assert_eq!(nc.not_comparable, ["x: cannot load"]);
-        assert_eq!(negative_exit_code(&nc, &rejecting(500, 1000)), 2);
+        assert_eq!(negative_exit_code(&nc, &rejecting(500, 1000), &none), 2);
         let mut bad = Tally::default();
         bad.absorb(
             "y",
@@ -593,7 +776,7 @@ mod tests {
             }),
         );
         assert_eq!(bad.listing(), "MISMATCH y M: oracle accept, nuni reject\n");
-        assert_eq!(negative_exit_code(&bad, &rejecting(149, 1000)), 1, "a mismatch wins");
+        assert_eq!(negative_exit_code(&bad, &rejecting(149, 1000), &none), 1, "a mismatch wins");
     }
 
     #[test]

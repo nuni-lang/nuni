@@ -46,10 +46,11 @@ fn negative_check(repo: &Path, cache: &Path, args: &[&str], inject: Option<&str>
     (out.status.code().expect("an exit code"), text)
 }
 
-const TAIL: &str = "  elm-format: 0 cases, 0 modules match, 0 mismatches, 0 not compared\n\
-                    \x20 conformance: 2 cases, 2 modules match, 0 mismatches, 0 not compared\n\
-                    \x20 mutants: 0 cases, 0 modules match, 0 mismatches, 0 not compared\n\
-                    \x20 sanity: the oracle rejects 0 of 0 mutants at Syntax (0.0%; at least 15% needed)\n";
+const TAIL: &str = "  elm-format: 0 cases, 0 modules match, 0 mismatches, 0 internal errors, 0 not compared\n\
+                    \x20 conformance: 2 cases, 2 modules match, 0 mismatches, 0 internal errors, 0 not compared\n\
+                    \x20 mutants: 0 cases, 0 modules match, 0 mismatches, 0 internal errors, 0 not compared\n\
+                    \x20 sanity: the oracle rejects 0 of 0 mutants at Syntax (0.0%; at least 15% needed)\n\
+                    \x20 sanity (names): the oracle rejects 0 of 0 names mutants at Imports or Names (0.0%; at least 15% needed)\n";
 
 #[test]
 fn a_matching_suite_exits_0() {
@@ -59,7 +60,7 @@ fn a_matching_suite_exits_0() {
         (code, out.as_str()),
         (
             0,
-            format!("negative check through syntax: 0 mismatches, 0 not compared\n{TAIL}").as_str()
+            format!("negative check through names: 0 mismatches, 0 internal errors, 0 not compared\n{TAIL}").as_str()
         )
     );
     // `--spec` reads another manifest of the same form (mutation fuzzing's fresh seeds).
@@ -75,7 +76,7 @@ fn an_internal_error_fails_the_run_and_bad_arguments_exit_2() {
     let (code, out) = negative_check(&repo, &cache, &[], Some("Main"));
     assert_eq!(code, 1, "{out}");
     assert_eq!(out.matches("nuni internal error (after syntax)").count(), 2, "{out}");
-    assert!(out.starts_with("MISMATCH grammar/"), "{out}");
+    assert!(out.starts_with("INTERNAL grammar/"), "{out}");
     assert_eq!(negative_check(&repo, &cache, &["--jobs", "x"], None).0, 2);
     std::fs::remove_file(repo.join("parity/negative.toml")).unwrap();
     let (code, out) = negative_check(&repo, &cache, &[], None);

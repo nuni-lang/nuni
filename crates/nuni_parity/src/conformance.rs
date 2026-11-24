@@ -5,7 +5,7 @@
 //!
 //! ```text
 //! -- nuni-test: <rule-id>[, <rule-id>]*
-//! -- expect: accept | reject <phase> | blocked | project-error
+//! -- expect: accept | reject <phase> | blocked | project-error | limit
 //! -- expect-type: <def> : <normalized type>          (zero or more)
 //! -- expect-resolved: <def> = <resolution digest>     (zero or more)
 //! -- ledger: <id>                                     (when the oracle disagrees)
@@ -16,6 +16,8 @@
 use std::path::{Path, PathBuf};
 
 use nuni_base::Phase;
+
+use crate::record::Verdict;
 
 /// What a test expects.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -28,6 +30,8 @@ pub enum Expect {
     Blocked,
     /// The module is in an import cycle.
     ProjectError,
+    /// nuni stops at an implementation limit (only with a ledger entry: Elm has none).
+    Limit,
 }
 
 /// A parsed header.
@@ -63,6 +67,7 @@ pub fn parse_header(text: &str) -> Result<Header, String> {
                     (Some("accept"), None, None) => Expect::Accept,
                     (Some("blocked"), None, None) => Expect::Blocked,
                     (Some("project-error"), None, None) => Expect::ProjectError,
+                    (Some("limit"), None, None) => Expect::Limit,
                     (Some("reject"), Some(p), None) => Expect::Reject(
                         Phase::parse(p).ok_or_else(|| at(format!("unknown phase {p:?}")))?,
                     ),
@@ -178,7 +183,7 @@ pub fn test_cases(dir: &Path) -> std::io::Result<Vec<TestCase>> {
 /// phase, and Types when it states types; never beyond `cap`.
 pub fn test_phase(header: &Header, cap: Phase) -> Phase {
     let chapter = |rule: &str| match rule.split('.').next().unwrap_or("") {
-        "lex" | "layout" | "grammar" => Phase::Syntax,
+        "lex" | "layout" | "grammar" | "limits" => Phase::Syntax,
         "modules" | "imports" => Phase::Imports,
         "names" => Phase::Names,
         "patterns" => Phase::Patterns,
@@ -225,6 +230,7 @@ pub fn run_all(
     cap: Phase,
     hooks: &crate::run::Hooks,
 ) -> Result<Vec<TestOutcome>, String> {
+    let ledger = crate::ledger::load(&dir.join("../.."))?;
     let mut out = Vec::new();
     for case in test_cases(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
         let rel = case.path().strip_prefix(dir).expect("under dir").to_string_lossy().into_owned();
@@ -247,11 +253,60 @@ pub fn run_all(
                 project
             }
         };
-        let report = crate::run::run_project(oracle, &project, through, hooks)
+        let mut report = crate::run::run_project(oracle, &project, through, hooks)
             .map_err(|e| format!("{rel}: {e}"))?;
+        if let Some(id) = &header.ledger {
+            judge_ledgered(&ledger, id, &rel, &case, &header, &mut report)?;
+        }
         out.push(TestOutcome { name: rel, report });
     }
     Ok(out)
+}
+
+/// A test citing a ledger entry: the entry must exist and name this test; the oracle's
+/// disagreement on the header module is expected, so that module is judged by nuni against
+/// the header alone (M1 CP6 N3).
+fn judge_ledgered(
+    ledger: &[crate::ledger::Entry],
+    id: &str,
+    rel: &str,
+    case: &TestCase,
+    header: &Header,
+    report: &mut crate::run::Report,
+) -> Result<(), String> {
+    let entry = ledger
+        .iter()
+        .find(|e| e.id == id)
+        .ok_or_else(|| format!("{rel}: unknown ledger entry {id}"))?;
+    if entry.test != rel {
+        return Err(format!("{rel}: ledger entry {id} names the test {}", entry.test));
+    }
+    let module = nuni_driver::parse_file(case.header_source()?.into_bytes()).name;
+    let ours =
+        |l: &String| l.starts_with(&format!("{module}:")) || l.starts_with(&format!("{module}."));
+    report.mismatches.retain(|l| !ours(l));
+    report.not_comparable.retain(|l| !ours(l));
+    let nuni = report.nuni.iter().find(|r| r.module == module);
+    let want = match header.expect {
+        Some(Expect::Accept) => (Verdict::Accept, None),
+        Some(Expect::Reject(p)) => (Verdict::Reject, Some(p)),
+        Some(Expect::Blocked) => (Verdict::Blocked, None),
+        Some(Expect::ProjectError) => (Verdict::ProjectError, None),
+        Some(Expect::Limit) => (Verdict::Limit, None),
+        None => return Err(format!("{rel}: a ledgered test needs `-- expect:`")),
+    };
+    match nuni {
+        Some(r) if (r.verdict, r.phase) == want => {
+            report.matched += 1;
+            report.ledger_fired.push(id.to_owned());
+        }
+        got => report.mismatches.push(format!(
+            "{module}: nuni says {:?}, the header says {:?} (ledger {id})",
+            got.map(|r| (r.verdict, r.phase)),
+            want
+        )),
+    }
+    Ok(())
 }
 
 /// The rule IDs a spec chapter defines: every `**[id]**`.
@@ -310,6 +365,19 @@ pub fn spec_coverage(spec_dir: &Path, tests_dir: &Path) -> Result<Vec<String>, S
             .filter(|(_, n)| **n == 0)
             .map(|(id, _)| format!("rule {id} has no conformance test")),
     );
+    // Every ledger entry's test exists and cites it.
+    for e in crate::ledger::load(&spec_dir.join("../.."))? {
+        let path = tests_dir.join(&e.test);
+        let cites = TestCase::File(path.clone())
+            .header_source()
+            .ok()
+            .or_else(|| TestCase::Dir(path.clone()).header_source().ok())
+            .and_then(|src| parse_header(&src).ok())
+            .is_some_and(|h| h.ledger.as_deref() == Some(e.id.as_str()));
+        if !cites {
+            problems.push(format!("ledger entry {}: its test {} does not cite it", e.id, e.test));
+        }
+    }
     Ok(problems)
 }
 

@@ -339,6 +339,21 @@ Pattern, Expression, Effects) and reports their errors as Names diagnostics:
 - CP6: `corpus check --through names`: 13,931 modules match with Check R on every definition
   of every module both sides accept, 0 mismatches, 3 unjudged.
 
+- CP7: the ledger's first entry is `nesting-limit` (kind `exclude`), shown by
+  `tests/conformance/grammar/nesting-limit.elm` (`-- expect: limit`, a new header form; spec
+  `limits.nesting`, from the introduction's paragraph). A test citing an entry is judged on
+  nuni against its header alone and its oracle lines are dropped; `conformance` prints how
+  often each entry fires, and `spec-coverage` checks each entry's test cites it.
+- CP7: internal errors raised after the compared phase are their own list (`INTERNAL …`,
+  "N internal errors" in the summaries, exit 1), no longer a mismatch of a matched module.
+- CP7: the names stratum's operators are `rename` (append `_` to a lower name), `swap-case`,
+  `drop-import`, `drop-exposing` and `duplicate-definition`, 100 mutants each; mutant
+  directories carry the member's kernel `.js`; the negative suite runs Check R on mutants.
+  `negative check` through Names: 0 mismatches; the syntax stratum 59.2% rejected at Syntax,
+  the names stratum 80.4% at Imports or Names. Each mutant is compared as its build is judged
+  (holding every outcome until the end took over 6 GiB on 2,500 mutants); building many new
+  mutants at `--jobs 4` can still exceed a 6 GiB cap with Elm's own processes in it.
+
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 14 blockers (13 distinct), all fixed;
   M3-D7 decided; a spike folded into checkpoint 1. Interfaces carry union, constructor and

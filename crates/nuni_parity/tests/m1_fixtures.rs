@@ -38,6 +38,7 @@ fn every_m1_fixture_matches_its_header() {
             Expect::Reject(p) => Verdict::Reject(p),
             Expect::Blocked => Verdict::Blocked,
             Expect::ProjectError => Verdict::ProjectError,
+            Expect::Limit => Verdict::Limit,
         };
         assert_eq!(m.verdict, want, "{}: diagnostics {:?}", dir.display(), m.diagnostics);
         let types = module_types(m, &result.interner);
