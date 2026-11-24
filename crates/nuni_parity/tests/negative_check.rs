@@ -62,6 +62,11 @@ fn a_matching_suite_exits_0() {
             format!("negative check through syntax: 0 mismatches, 0 not compared\n{TAIL}").as_str()
         )
     );
+    // `--spec` reads another manifest of the same form (mutation fuzzing's fresh seeds).
+    std::fs::rename(repo.join("parity/negative.toml"), repo.join("other.toml")).unwrap();
+    let (code, out) = negative_check(&repo, &cache, &["--spec", "other.toml", "--jobs", "1"], None);
+    assert_eq!(code, 0, "{out}");
+    std::fs::rename(repo.join("other.toml"), repo.join("parity/negative.toml")).unwrap();
 }
 
 #[test]

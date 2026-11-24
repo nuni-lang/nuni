@@ -259,3 +259,11 @@ Added to **Deferred to full pass** (auditor's O1–O6):
   peak 29.5 MB for a 2.4 MB chain);
 - `limit_depth`'s diagnostic scan per deep item: one merged cursor;
 - canon's per-call `args` vector: push straight into `hir.extra` (M1 code).
+
+## Milestone 2 close: full gate (2026-11-23/24)
+Fuzz at the long budgets, under the memory cap: `lex_roundtrip` 1 h (5,892,701 runs, coverage
+1,184), `lex_simd_vs_scalar` 1 h (6,877,066 runs, 1,904), `parse_roundtrip_wellformed` 2 h
+(3,047,114 runs, 6,496; it was still finding coverage at 60 s, from about 5,900): no crash, no
+artifact. Oracle mutation fuzzing (plan: 30 minutes at close): 1,000 fresh mutants (seeds
+1001–1007, `negative check --spec`), judged by the oracle: 0 disagreements, 59.5% rejected at
+Syntax; nothing joins the negative suite.

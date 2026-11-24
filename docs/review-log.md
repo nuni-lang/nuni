@@ -28,6 +28,17 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - Test the empty and degenerate shapes of every input (empty file, no header, header only, comments only) against the oracle; every fixture had a header and a declaration, so three Elm rejections went unnoticed until acceptance.
 - Test each command's printed output and exit codes, not only the library underneath: decode's printer and run's exit code were wrong over correct, tested libraries.
 
+
+## Lessons — milestone 2
+- Decide every adjacency and position rule site by site from Elm's source (`word1` byte adjacency, `getPosition` comparisons, `chompAndCheckIndent`), and mirror Elm's commit points: where Elm commits after a token (a negated argument, `(`), report an error instead of falling back. Reviewers caught three fall-backs that accepted what Elm rejects.
+- Take reserved-word and reserved-operator lists from Elm's tables, not from intuition: `..` is an operator to `Symbol.operator`, and the same mistake shipped twice (expressions, then exposing lists).
+- Enforce a structural invariant on the structure produced, not on the recursion that produces it: wrapper nodes and the iterative `r.a.b` wrap escaped a recursion counter, so the CST could be 5x (or unboundedly) deeper than I5 said.
+- No per-call search over a whole file's side table: `advance_elm_col` binary-searched every `\r` range per token (W1 −8% once fixed) and `LineIndex` scanned each long line per diagnostic (quadratic). Keep a cursor.
+- When two implementations share code, their differential test cannot see a bug in it: add an independent oracle (lexer columns against `LineIndex`). Locality tests must compare structure too: diagnostics alone missed a recovery that swallowed a clean declaration.
+- Cap every run (`systemd-run MemoryMax`, `timeout`, `nice`) and guard every repeated-item loop against no progress: one uncapped test spun on a non-consuming parser and crashed the desktop.
+- Harness code duplicates fast: cleanup merged six staging copies, three exit-code rules and four corpus constructors. Write the second use as a shared helper.
+- The oracle has quirks worth a test each: a local module named like a dependency's is never parsed, one error title ends in `?`, and a fixed elm-format checkout's 0.17/0.18 files exercise old syntax. Log implementation accidents in `docs/elm-legacy-decisions.md`.
+
 ## M2 checkpoint 4 (module structure)
 - N2 (for M3/M4): `tests/conformance/grammar/kernel-effect-module` matches the oracle at Names only because nuni reports UNSUPPORTED for the custom type, while Elm rejects for missing effect-manager functions. When sema handles custom types, nuni needs Elm's effect-manager checks for this test to keep passing.
 
