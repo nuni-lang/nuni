@@ -103,3 +103,13 @@ unicode_tables.rs items. Full gate green at b8331b0 (41 binaries, corpus and neg
 - polish: `Case::stratum_hit` (was `syntax_rejected` since CP7), stale milestone notes (canon's module doc, CLI help, `DEPENDENCY_CEILING`, robustness reasons, a misplaced comment), 17 `pub fn` on crate-private types made `pub(crate)`.
 - rejected: making the test wrapper `run::compare` take `unjudged` (O9): ten test calls would pass an empty set for nothing.
 - direction question (D1, plan interface): `ProjectResult::interfaces` holds `(ModuleName, Arc<Interface>)` while `Interface::canonical` holds the same name. Recommendation: `Vec<Arc<Interface>>`, with the plan amended; left as specified.
+- review (simplicity-auditor, REVIEW): one blocker, an orphaned `path_op` doc line on `Sanity`, fixed with its notes (`own_tokens_rev`'s impossible branch, `Foreign` without a `Default` that lacks `List`, `ExposedAt`).
+
+### After
+Rust files changed since milestone-2: 18275 lines (baseline 18,398). Strict lints: only the 3
+generated unicode_tables.rs items. No dependency added or removed. Benchmarks unchanged
+against the CP8 build (S5 record and chain 8x, W1 8x). Full gate: 41 test binaries green
+with the oracle, conformance 176/176, spec coverage 0 problems, `corpus check` 13,934 match
+(through Names 13,931, 3 unjudged), `negative check` 0 mismatches, fuzz 60 s per target
+clean (4 targets). Conventions: canonicalization's no-allocation helpers, `pub(crate)`
+methods, no `Default` differing from `new`.
