@@ -248,6 +248,27 @@ types come from the database itself.
   Unicode scalar values, not UTF-16.
 - No arbitrary three-element limit on tuples.
 
+## Editor tooling
+Three pieces, each for a different job, built at the start of divergence (until then the
+syntax is Elm's and existing Elm grammars serve):
+
+| Piece | Gives | Used by |
+|---|---|---|
+| Language server, inside the `nuni` binary (`nuni lsp`, as Gleam does) | hover types, definitions, diagnostics, rename, completion, semantic highlighting | VS Code, Neovim, Helix, Zed, Emacs, Sublime; JetBrains through LSP4IJ |
+| tree-sitter grammar (`nuni-lang/tree-sitter-nuni`) | instant highlighting, folding, structural selection, indentation, without a server | Neovim, Helix, Zed, Emacs 29+, GitHub code navigation |
+| TextMate grammar | highlighting where tree-sitter is not used | VS Code's base layer, Shiki (doc sites), GitHub through Linguist |
+
+The grammars are kept honest the way everything else is: our parser is their oracle. The
+tree-sitter grammar must parse every test and corpus module with no error nodes and with the
+same top-level structure and spans as our CST (layout needs an external scanner, exactly
+where a grammar drifts); the TextMate grammar must cover the same byte ranges as our lexer's
+keywords, strings, comments, numbers and operators. Every syntax change then updates the
+parser, the formatter and both grammars together, and the tests fail until they agree.
+
+Also borrowed: one binary for everything (`build`, `check`, `format`, `test`, `lsp`, `docs`,
+`add`), compiler-generated structured docs rendered by one site, editor support maintained
+by the language team, and the Debug Adapter Protocol once there is a native backend.
+
 ## Order: compiler parity, then formatter parity, then divergence
 After compiler parity (around milestone 6), the formatter is written the way the compiler
 was: our own design, checked against the reference, here elm-format 0.8.x, until its output
