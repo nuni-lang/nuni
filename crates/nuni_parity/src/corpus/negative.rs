@@ -352,13 +352,6 @@ fn mutate_names(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u8
 }
 
 /// The operator a mutant's ID names (`<operator>-<seed>-<i>`).
-fn path_op(id: &str) -> Option<Operator> {
-    Operator::ALL.into_iter().find(|o| {
-        id.strip_prefix(o.name())
-            .is_some_and(|r| r.starts_with('-') && r[1..].starts_with(|c: char| c.is_ascii_digit()))
-    })
-}
-
 /// The sanity rule's inputs: of the judged mutants, how many the oracle rejected at Syntax.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Sanity {
@@ -573,7 +566,7 @@ impl Corpus {
                         }
                     }
                 }
-                planned.push((id, member, path, dir));
+                planned.push((id, member, path, dir, ms.op.names()));
             }
         }
         // Each mutant is compared as soon as its build is judged, and only its comparison is
@@ -585,6 +578,7 @@ impl Corpus {
                      member: &&super::Member,
                      path: &String,
                      dir: &PathBuf,
+                     names: bool,
                      outcome: Result<crate::oracle::Outcome, crate::oracle::OracleError>|
          -> Case {
             let name =
@@ -592,7 +586,6 @@ impl Corpus {
                     .unwrap_or_default();
             // The sanity rule: a syntax mutant counts when the oracle rejects it at Syntax, a
             // names mutant when at Imports or Names.
-            let names = path_op(id).is_some_and(Operator::names);
             let hit = outcome.as_ref().ok().map(|o: &crate::oracle::Outcome| {
                 module_verdicts(o, std::slice::from_ref(&name)).iter().any(|(_, v)| match v {
                     OracleVerdict::Reject(p, _) if names => {
@@ -626,16 +619,16 @@ impl Corpus {
             super::parallel(
                 &planned,
                 jobs,
-                |(id, member, _, dir)| {
+                |(id, member, _, dir, _)| {
                     let e = &m.packages[&member.key];
                     self.run_staged(&m, id, e, dir, &member.modules)
                 },
-                |(id, member, path, dir), r| {
+                |(id, member, path, dir, names), r| {
                     built += 1;
                     if built % 100 == 0 {
                         eprintln!("judged {built} of {} mutants", planned.len());
                     }
-                    judged_cases.insert(id.clone(), judge(id, member, path, dir, r));
+                    judged_cases.insert(id.clone(), judge(id, member, path, dir, *names, r));
                 },
             );
         }
