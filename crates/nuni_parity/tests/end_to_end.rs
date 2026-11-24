@@ -63,6 +63,25 @@ fn a_corrupted_nuni_record_is_a_mismatch() {
 }
 
 #[test]
+fn a_corrupted_nuni_resolution_is_a_mismatch() {
+    let Some(o) = oracle() else { return };
+    let dir = repo().join("tests/parity-fixtures/m1-identity");
+    let hooks = Hooks { corrupt_nuni_resolved: true, ..Hooks::default() };
+    let r = nuni_base::on_big_stack(|| run_project(&o, &dir, Phase::Names, &hooks)).expect("run");
+    assert_eq!(r.exit_code(), 1);
+    assert!(
+        r.mismatches.iter().any(|m| m.starts_with("Main.") && m.contains("resolves")),
+        "{:?}",
+        r.mismatches
+    );
+    // Uncorrupted, the same project matches with Check R run.
+    let r = nuni_base::on_big_stack(|| run_project(&o, &dir, Phase::Names, &Hooks::default()))
+        .expect("run");
+    assert_eq!(r.exit_code(), 0, "{:?}", r.mismatches);
+    assert!(r.nuni.iter().all(|n| !n.resolved.is_empty()), "nuni digested every module");
+}
+
+#[test]
 fn a_module_missing_from_one_side_is_a_mismatch() {
     let Some(o) = oracle() else { return };
     let dir = repo().join("tests/parity-fixtures/m1-literals");

@@ -306,4 +306,4 @@ canonicalization; they are now canonicalized whole (the plan's work). Callgrind,
 canonicalization 97 M Ir of 284 M (about 970 per term, against 1,570 for lexing and parsing);
 `node_bytes` (21 M) and `op_symbol` (20 M) scan for significant tokens per node
 (`first_significant` 16 M, `last_significant` 8 M). Deferred to checkpoint 8 (speed): spans
-from the tree's token positions without the scans, and the per-node child vectors.
+from the tree's token positions without the scans, the per-node child vectors, and the allocations per pattern group or name (`enter`'s set, a `let_node_of` entry per `let` binding, a `TypeBuilder` per annotated function with parameters; the plan's Data layout rule).

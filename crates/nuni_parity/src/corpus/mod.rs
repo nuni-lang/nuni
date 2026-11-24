@@ -824,8 +824,12 @@ impl Corpus {
     fn dependency_targets(&self, solution: &[(String, String)]) -> BTreeSet<String> {
         let dats = solution.iter().filter_map(|(n, v)| {
             let dir = self.cache.join("artifacts").join(n).join(v);
-            let mut files: Vec<_> =
-                std::fs::read_dir(&dir).ok()?.flatten().map(|e| e.path()).collect();
+            let mut files: Vec<_> = std::fs::read_dir(&dir)
+                .ok()?
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "dat"))
+                .collect();
             files.sort();
             let dat = std::fs::read(files.first()?).ok()?;
             Some((n.as_str(), dat))

@@ -126,6 +126,8 @@ impl Tally {
 pub struct Hooks {
     /// Replace every nuni type with a wrong one before comparing.
     pub corrupt_nuni_types: bool,
+    /// Corrupt every nuni resolution digest before comparing (Check R must catch it).
+    pub corrupt_nuni_resolved: bool,
     /// Drop this module's nuni record before comparing.
     pub drop_nuni_module: Option<String>,
     /// Add a Names-phase internal error to this module's nuni diagnostics, as a panic in
@@ -201,7 +203,14 @@ pub fn compare_project(
                     if let Some(targets) = &targets
                         && r.verdict == Verdict::Accept
                     {
-                        r.resolved = oracle_digests(&pristine, name, targets);
+                        // Without a readable `.elmo` Check R cannot run: not comparable.
+                        match oracle_digests(&pristine, name, targets) {
+                            Ok(d) => r.resolved = d,
+                            Err(e) => {
+                                r.verdict = Verdict::Excluded;
+                                r.reason = Some(format!("oracle-failure: check R: {e}"));
+                            }
+                        }
                     }
                     // Explain a missing `.elmi` by the failed build; keep any other reason
                     // (such as `unmapped-title`) as it is.
@@ -307,6 +316,13 @@ pub fn compare_project(
             r
         })
         .collect();
+    if hooks.corrupt_nuni_resolved {
+        for r in &mut nuni_records {
+            for d in r.resolved.values_mut() {
+                d.push_str(" corrupted");
+            }
+        }
+    }
     if hooks.corrupt_nuni_types {
         for r in &mut nuni_records {
             for t in r.types.values_mut() {
@@ -546,15 +562,12 @@ fn oracle_digests(
     pristine: &crate::oracle::Outcome,
     module: &str,
     targets: &BTreeSet<String>,
-) -> BTreeMap<String, String> {
+) -> Result<BTreeMap<String, String>, String> {
     let file = format!("{}.elmo", module.replace('.', "-"));
-    let Some(bytes) = pristine.elmo.get(&file) else { return BTreeMap::new() };
-    match nuni_base::on_big_stack(|| crate::elmo::read_elmo(bytes)) {
-        Ok(defs) => {
-            defs.iter().map(|d| (d.global.name.clone(), crate::elmo::digest(d, targets))).collect()
-        }
-        Err(_) => BTreeMap::new(),
-    }
+    let bytes = pristine.elmo.get(&file).ok_or_else(|| format!("no {file}"))?;
+    let defs = nuni_base::on_big_stack(|| crate::elmo::read_elmo(bytes))
+        .map_err(|e| format!("{file}: {e}"))?;
+    Ok(defs.iter().map(|d| (d.global.name.clone(), crate::elmo::digest(d, targets))).collect())
 }
 
 /// The operator functions of packages, from their `artifacts.dat` files (`(package, bytes)`):
@@ -676,6 +689,13 @@ pub fn compare_judged(
             && through >= Phase::Names
             && !or.resolved.is_empty()
         {
+            // nuni must have digested the module: an empty side is a mismatch, not a pass.
+            if nr.resolved.is_empty() {
+                report
+                    .mismatches
+                    .push(format!("{m}: the oracle resolves its definitions, nuni none"));
+                continue;
+            }
             let mut ok = true;
             for (d, nd) in &nr.resolved {
                 match or.resolved.get(d) {
@@ -761,6 +781,36 @@ mod tests {
             "{:?}",
             r.mismatches
         );
+    }
+
+    #[test]
+    fn check_r_names_a_differing_or_missing_definition() {
+        let mut o = rec("M", Verdict::Accept, None, &[]);
+        o.resolved =
+            [("d", "a ; "), ("e", "b ; ")].map(|(k, v)| (k.to_owned(), v.to_owned())).into();
+        // The same digests match.
+        let mut r = Report::default();
+        compare(std::slice::from_ref(&o), std::slice::from_ref(&o), Phase::Names, &mut r);
+        assert_eq!((r.matched, r.mismatches.len()), (1, 0));
+        // A differing digest, and a definition the oracle lacks, are each named.
+        let mut n = o.clone();
+        n.resolved.insert("d".into(), "other ; ".into());
+        n.resolved.insert("f".into(), "c ; ".into());
+        let mut r = Report::default();
+        compare(std::slice::from_ref(&o), std::slice::from_ref(&n), Phase::Names, &mut r);
+        assert_eq!(r.matched, 0);
+        assert!(r.mismatches.iter().any(|m| m.starts_with("M.d:")), "{:?}", r.mismatches);
+        assert!(r.mismatches.iter().any(|m| m.starts_with("M.f:")), "{:?}", r.mismatches);
+        // nuni without digests is a mismatch, not a pass.
+        let mut n = o.clone();
+        n.resolved.clear();
+        let mut r = Report::default();
+        compare(std::slice::from_ref(&o), std::slice::from_ref(&n), Phase::Names, &mut r);
+        assert_eq!((r.matched, r.mismatches.len()), (0, 1), "{:?}", r.mismatches);
+        // Through Imports, Check R does not run.
+        let mut r = Report::default();
+        compare(std::slice::from_ref(&o), std::slice::from_ref(&n), Phase::Imports, &mut r);
+        assert_eq!(r.matched, 1);
     }
 
     #[test]
