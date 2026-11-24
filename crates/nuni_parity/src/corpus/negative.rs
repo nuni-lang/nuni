@@ -351,7 +351,6 @@ fn mutate_names(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u8
     (out != src).then_some(out)
 }
 
-/// The operator a mutant's ID names (`<operator>-<seed>-<i>`).
 /// The sanity rule's inputs: of the judged mutants, how many the oracle rejected at Syntax.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Sanity {

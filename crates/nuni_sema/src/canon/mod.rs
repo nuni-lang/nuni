@@ -147,8 +147,8 @@ impl<'a> Lower<'a> {
                 let prev = tok - 1;
                 if let Some(&c) = kids.peek() {
                     let cn = t.node(c);
-                    if cn.first_token >= cn.end_token || prev < cn.first_token {
-                        // An empty child, or one already passed.
+                    // Children are ordered and inside the node; an empty one covers nothing.
+                    if cn.first_token >= cn.end_token {
                         kids.next();
                         continue;
                     }
@@ -425,7 +425,7 @@ impl<'a> Lower<'a> {
     }
 
     /// An `exposing` list: whether it is `(..)`, and each entry with its byte range.
-    fn exposing_entries(&self, e: NodeId) -> (bool, Vec<Exposing>) {
+    fn exposing_entries(&self, e: NodeId) -> (bool, Vec<ExposedAt>) {
         let t = self.c.tree;
         let mut out = Vec::new();
         let mut open = false;
@@ -678,7 +678,7 @@ pub fn tarjan(n: usize, edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
 }
 
 /// An entry of an `exposing` list with its byte range.
-type Exposing = (env::Exposed, (u32, u32));
+type ExposedAt = (env::Exposed, (u32, u32));
 
 /// Canonicalizes one module.
 pub fn canonicalize(c: &ModuleInput<'_>) -> (Hir, Vec<Diagnostic>) {

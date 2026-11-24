@@ -68,7 +68,6 @@ impl Namespace {
 }
 
 /// What a module's imports bring into scope.
-#[derive(Default)]
 pub(crate) struct Foreign<'a> {
     pub values: Namespace,
     pub types: Namespace,
@@ -103,7 +102,13 @@ pub(crate) enum ImportProblem {
 impl<'a> Foreign<'a> {
     /// The scope before any import: only the built-in `List` type (`Foreign.hs:62-64`).
     pub(crate) fn new() -> Self {
-        let mut f = Foreign::default();
+        let mut f = Foreign {
+            values: Namespace::default(),
+            types: Namespace::default(),
+            ctors: Namespace::default(),
+            binops: HashMap::default(),
+            interfaces: HashMap::default(),
+        };
         f.types.add(Symbol::LIST, GlobalRef::LIST);
         f
     }
