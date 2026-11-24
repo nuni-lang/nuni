@@ -460,7 +460,8 @@ impl Lower<'_> {
             let kind = |k: u32| t.tokens.kind[k as usize];
             let lowers: Vec<u32> =
                 toks.iter().copied().filter(|&k| kind(k) == TokenKind::LowerName).collect();
-            let (Some(&assoc_tok), Some(&func_tok)) = (lowers.first(), lowers.last()) else {
+            // `infix` itself lexes as a lower name: the associativity is the next one.
+            let (Some(&assoc_tok), Some(&func_tok)) = (lowers.get(1), lowers.last()) else {
                 continue;
             };
             let Some(&op_tok) = toks.iter().find(|&&k| kind(k).is_op_char()) else { continue };
@@ -728,17 +729,20 @@ impl TypeBuilder<'_> {
         let t = self.dealias(t);
         match self.table().get(t).clone() {
             TypeNode::App(c, args) => {
-                let m = self.text(c.module).to_owned();
-                let n = self.text(c.name).to_owned();
-                let core = c.author == Symbol::ELM;
-                let ok0 = (m == "Json.Encode" && n == "Value" && self.text(c.project) == "json")
-                    || (core && m == "String" && n == "String")
-                    || (core && m == "Basics" && matches!(n.as_str(), "Int" | "Float" | "Bool"));
-                let ok1 = core
-                    && matches!(
-                        (m.as_str(), n.as_str()),
-                        ("List", "List") | ("Maybe", "Maybe") | ("Array", "Array")
-                    );
+                // Full canonical names, as Elm compares (`ModuleName.basics`, `jsonEncode`, …).
+                let is = |author: &str, project: &str, module: &str, name: &str| {
+                    self.text(c.author) == author
+                        && self.text(c.project) == project
+                        && self.text(c.module) == module
+                        && self.text(c.name) == name
+                };
+                let core = |module: &str, name: &str| is("elm", "core", module, name);
+                let ok0 = is("elm", "json", "Json.Encode", "Value")
+                    || core("String", "String")
+                    || core("Basics", "Int")
+                    || core("Basics", "Float")
+                    || core("Basics", "Bool");
+                let ok1 = core("List", "List") || core("Maybe", "Maybe") || core("Array", "Array");
                 match args.as_slice() {
                     [] if ok0 => Ok(()),
                     [a] if ok1 => self.payload_ok(*a),

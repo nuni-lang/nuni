@@ -133,3 +133,22 @@ fn unsupported_constructs_are_types_errors() {
         assert!(m.diagnostics.iter().any(|d| d.code == nuni_base::codes::UNSUPPORTED), "{src:?}");
     }
 }
+
+#[test]
+fn aliases_used_twice_by_each_other_are_expanded_once() {
+    // `type alias A_i = ( A_(i-1), A_(i-1) )`: a tree of 2^60 nodes as a DAG of 60. Expanding
+    // each use anew would never finish; the interface records every alias's expansion.
+    let mut src = String::from("module Main exposing (..)\n\n\ntype alias A0 =\n    ()\n");
+    for i in 1..60 {
+        src.push_str(&format!("\n\ntype alias A{i} =\n    ( A{p}, A{p} )\n", p = i - 1));
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let options = Options { through: nuni_base::Phase::Names, ..Options::default() };
+        let _ = tx.send(check(&project(src), &options));
+    });
+    let result = rx
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("over 30 s: alias expansion is not linear in shared aliases");
+    assert_eq!(result.modules[0].verdict, Verdict::Accept, "{:?}", result.modules[0].diagnostics);
+}

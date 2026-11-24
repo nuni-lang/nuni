@@ -77,8 +77,6 @@ pub(crate) struct Foreign<'a> {
     pub binops: HashMap<Symbol, Vec<(ModuleId, u32)>>,
     /// The imported interfaces.
     pub interfaces: HashMap<ModuleId, &'a Interface>,
-    /// Every qualifier an import introduces (aliases and module names).
-    pub prefixes: Vec<Symbol>,
 }
 
 /// A name in an import's `exposing` list.
@@ -123,11 +121,6 @@ impl<'a> Foreign<'a> {
         exposing: &[Exposed],
     ) -> Vec<(usize, ImportProblem)> {
         self.interfaces.insert(module, iface);
-        if let Some(p) = prefix
-            && !self.prefixes.contains(&p)
-        {
-            self.prefixes.push(p);
-        }
         let g = |item| GlobalRef { module, item };
         for &(name, item) in &iface.by_name {
             let ns = match item.kind() {

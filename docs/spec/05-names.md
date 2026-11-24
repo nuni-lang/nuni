@@ -27,6 +27,11 @@ exposed type or operator replaces any earlier import of that name instead of add
 **[names.list]** The type `List` is built in: every module has it unqualified, and no module
 defines or exposes it, so `List.List` and `import List exposing (List)` are errors.
 
+<a id="names.operator"></a>
+**[names.operator]** An operator in an expression must be exposed by exactly one imported module
+(`Basics` brings most through the default imports). A module's own `infix` declarations are not
+in scope in that module, so elm/core's `List` writes `::` only in patterns.
+
 ## Declarations
 
 <a id="names.decl.clash"></a>

@@ -56,6 +56,9 @@ pub(crate) struct TypeBuilder<'a> {
     interner: &'a Interner,
     canonical: ModuleName,
     table: TypeTable,
+    /// Alias expansions by (alias, arguments): types are DAGs, and an alias used twice in
+    /// another's body must not be expanded twice (`type alias A2 = ( A1, A1 )` chains).
+    expanded: HashMap<(GlobalRef, Vec<TypeId>), TypeId>,
 }
 
 impl<'a> TypeBuilder<'a> {
@@ -78,7 +81,15 @@ impl<'a> TypeBuilder<'a> {
         canonical: ModuleName,
         table: TypeTable,
     ) -> Self {
-        TypeBuilder { hir, interfaces, module, interner, canonical, table }
+        TypeBuilder {
+            hir,
+            interfaces,
+            module,
+            interner,
+            canonical,
+            table,
+            expanded: HashMap::default(),
+        }
     }
 
     pub fn table(&self) -> &TypeTable {
@@ -162,6 +173,16 @@ impl<'a> TypeBuilder<'a> {
 
     /// The expansion of alias `g` applied to `args`.
     fn expand(&mut self, g: GlobalRef, args: &[TypeId], depth: u32) -> TypeId {
+        let key = (g, args.to_vec());
+        if let Some(&t) = self.expanded.get(&key) {
+            return t;
+        }
+        let t = self.expand_once(g, args, depth);
+        self.expanded.insert(key, t);
+        t
+    }
+
+    fn expand_once(&mut self, g: GlobalRef, args: &[TypeId], depth: u32) -> TypeId {
         let i = g.item.index() as usize;
         if g.module == self.module {
             let a = &self.hir.aliases[i];

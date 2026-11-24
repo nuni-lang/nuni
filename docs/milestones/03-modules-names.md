@@ -323,6 +323,12 @@ Pattern, Expression, Effects) and reports their errors as Names diagnostics:
 - CP4+5: spec chapter 5's environment, declaration and export rules are written now (CP7
   completes it), with 33 conformance tests.
 
+- CP4+5 (review): a module's own `infix` operators are not in scope in it (Elm's `findBinop`
+  reads only imports; spec `names.operator`); `infix` lexes as a lower name, so the
+  associativity is the next one (a test pins elm/core's fixities); alias expansions are
+  memoized by (alias, arguments), linear on `( A, A )` chains; a syntax-broken module keeps
+  only internal errors and limits from its analysis against no imports.
+
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 14 blockers (13 distinct), all fixed;
   M3-D7 decided; a spike folded into checkpoint 1. Interfaces carry union, constructor and

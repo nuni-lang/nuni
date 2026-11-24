@@ -163,8 +163,9 @@ impl<'a> Lower<'a> {
         (first..=last).find_map(|k| self.sym_of(k)).map(|s| s.1)
     }
 
-    /// Resolves an operator (`Env.findBinop`): the module's own `infix` declarations, then
-    /// the imported ones; the expression itself is checkpoint 6's.
+    /// Resolves an operator (`Env.findBinop`): only imported operators are in scope, never the
+    /// module's own `infix` declarations (`Local.add` leaves binops alone; elm/core's `List`
+    /// uses `::` only in patterns). The expression itself is checkpoint 6's.
     fn binop(&mut self, id: NodeId) {
         let Some(op) = self.op_symbol(id) else {
             let at = self.node_bytes(id);
@@ -173,10 +174,6 @@ impl<'a> Lower<'a> {
         };
         // A chain repeats its operators: each resolves once (failures are reported each time).
         if self.ops_ok.contains(&op) {
-            return;
-        }
-        if self.hir.binops.iter().any(|b| b.name == op) {
-            self.ops_ok.insert(op);
             return;
         }
         let homes = match self.foreign.binops.get(&op).map(Vec::as_slice) {

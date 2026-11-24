@@ -66,3 +66,7 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - N2 (part): the harness's "dependency … but Elm built it" mismatch (`run.rs` `compare_project`) has no test; add one with a fixture whose dependency nuni rejects.
 - N5: cycle members carry no diagnostic, so `nuni check` prints `A: import cycle` without the cycle. Add an Imports-phase diagnostic (or `ProjectResult` project errors) listing Elm's `BP_Cycle` members.
 - N1: an interner overflow in phase 2 panics instead of a `Limit` (unreachable in practice).
+
+## M3 CP4+5: environment, exports, declarations and types
+- N2: `TypeBuilder` turns a type past depth 1,000 into `Error` with no `Limit` (the architecture's type-term limit is 10,000, with `Limit`); a port behind a deeper alias chain would get a false BAD_PORT. Give it the I5 limit and a diagnostic.
+- N5: `ty()` allocates its children and arguments per type node and `own_tokens` per call; the plan says canonicalization allocates nothing per name. Move them to the scratch pool before CP8's speed gate.
