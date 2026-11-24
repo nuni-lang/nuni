@@ -386,10 +386,9 @@ fn negative_exit_code(all: &crate::run::Tally, sanity: &Sanity, names: &Sanity) 
 struct Case {
     id: String,
     report: Result<Report, String>,
-    /// For a mutant: whether the oracle rejected its mutated module at Syntax.
     /// For a mutant: (whether it is of the names stratum, whether the oracle rejected it in
-    /// that stratum's phases).
-    syntax_rejected: Option<(bool, bool)>,
+    /// that stratum's phases: Syntax, or Imports and Names).
+    stratum_hit: Option<(bool, bool)>,
 }
 
 /// The module name a file's header gives (`module A.B exposing …`), if it gives one: the
@@ -496,7 +495,7 @@ impl Corpus {
                         compare_project(&p, &id, o, skipped(), through, hooks, &targets)
                             .map_err(|e| e.to_string())
                     });
-                cases.push(("elm-format", Case { id, report, syntax_rejected: None }));
+                cases.push(("elm-format", Case { id, report, stratum_hit: None }));
             }
         }
 
@@ -505,7 +504,7 @@ impl Corpus {
         for t in crate::conformance::run_all(&self.oracle, &conformance, through, hooks)? {
             cases.push((
                 "conformance",
-                Case { id: t.name, report: Ok(t.report), syntax_rejected: None },
+                Case { id: t.name, report: Ok(t.report), stratum_hit: None },
             ));
         }
 
@@ -595,7 +594,7 @@ impl Corpus {
                     _ => false,
                 })
             });
-            let syntax_rejected = hit.map(|h| (names, h));
+            let stratum_hit = hit.map(|h| (names, h));
             let src = self.cache.join("src");
             let pkgs = nuni_elm_project::Packages { root: &src, solution: Some(&member.solution) };
             let targets = self.dependency_targets(&member.solution);
@@ -610,7 +609,7 @@ impl Corpus {
                     r.nuni.clear();
                     r
                 });
-            Case { id: id.clone(), report, syntax_rejected }
+            Case { id: id.clone(), report, stratum_hit }
         };
         if !planned.is_empty() {
             // Fail once, early, when there is no snapshot to write `registry.dat` from.
@@ -638,8 +637,7 @@ impl Corpus {
         }
 
         // The report.
-        let judged: Vec<(bool, bool)> =
-            cases.iter().filter_map(|(_, c)| c.syntax_rejected).collect();
+        let judged: Vec<(bool, bool)> = cases.iter().filter_map(|(_, c)| c.stratum_hit).collect();
         let stratum = |names: bool| -> Vec<bool> {
             judged.iter().filter(|(n, _)| *n == names).map(|(_, h)| *h).collect()
         };
