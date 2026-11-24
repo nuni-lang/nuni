@@ -402,3 +402,19 @@ Allocator 15% of instructions; DHAT: 53,824 blocks, ~54 per definition. Largest 
   (load 2.1–2.9). Order rule: conformance `names/explicit-type-replaces` fails when an
   explicit type adds instead of replacing; three `env` unit tests (from `Foreign.hs` lines
   119 and 270) fail when an explicit operator adds.
+
+### Guard audit opportunities
+- O1 (W3 16k +4.8% wall, +9.5% Ir against milestone 2; the fixed elm/core cost explains ~26
+  of the 114 M Ir): two of the auditor's proposals measured and rejected against the CP8 build
+  (load 1.4–1.8, 30 runs): skipping the CLI's teardown of `ProjectResult` and `Project`
+  (`mem::forget`): W3 267.1 → 265.0 ms (−0.8%), W1 75.2 → 75.3; dropping un-retained typed
+  IR in the worker: W3 269.2 → 267.9 (−0.5%), W1 77.6 → 74.9, mm-layer 8x 81.7 → 84.0. Both
+  reverted. Deferred to the full pass: `TypeTable::intern` stores a clone of each node as
+  its dedup key (index the map by `TypeId` and hash the node in `nodes`; std has no raw-entry
+  API, so it needs a small custom table), and `drop_glue::<TypeNode>` from the boxed variants.
+- O2 (full pass): `LineIndex::new` serially for every module, dependencies included (4.45% of
+  noredink-ui's Ir, ~5% wall): build it in the parse worker or lazily.
+- O3 (full pass): remaining per-node allocations (DHAT on noredink-ui: `children()` lists
+  10.7% of blocks, ID collects ~10%, `tarjan` and per-definition `deps` 3.2%, `own_tokens`
+  1.7%); `in_scope`'s `Vec` per bound name (a flat binding stack with a shadow chain) and
+  `let_node_of` keyed by a dense ID (a flat array). Re-measure on the multi-module workloads.

@@ -1,7 +1,7 @@
 # Status — 2026-11-24
-Milestone: 3 modules, imports, names        Phase: fast (optimize, guard mode)
-Done: M3 CP1–CP8 approved; cleanup done (last dec8547), full gate green
-Now: guard optimize (scope git diff milestone-2..HEAD): per-name allocations deferred at CP8
+Milestone: 3 modules, imports, names        Phase: close
+Done: M3 CP1–CP8, cleanup, guard optimize (last d13e733: imports resolved at the use)
+Now: close — full gate (fuzz 10 min/target, every workload), acceptance tester, Lessons, tag
 Waiting on user: D1 (ProjectResult stores each interface's name twice; recommend one copy)
-Open items: none blocking
-Next: close (full gate, acceptance tester, Lessons, tag milestone-3)
+Open items: none blocking; full-pass deferrals in perf-log (guard audit O1–O3)
+Next: milestone 4
