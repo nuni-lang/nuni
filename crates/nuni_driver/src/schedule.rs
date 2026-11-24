@@ -55,7 +55,9 @@ pub(crate) fn run(
         ready: Vec::new(),
         extra: Vec::new(),
         unfinished: n,
-        waiting: slots.iter().map(|s| s.imports.len() as u32).collect(),
+        // Through Syntax the graph decides nothing, so nothing waits (cycles are not decided
+        // then, and their members would wait on each other).
+        waiting: slots.iter().map(|s| if waits(s) { s.imports.len() as u32 } else { 0 }).collect(),
         blocked: vec![false; n],
         results: (0..n).map(|_| Analyzed::default()).collect(),
     };
@@ -67,7 +69,7 @@ pub(crate) fn run(
                 }
                 finish(&mut q, &dependents, slots, i, v);
             }
-            None if s.imports.is_empty() => q.ready.push(i),
+            None if s.imports.is_empty() || !waits(s) => q.ready.push(i),
             None => {}
         }
     }
@@ -142,6 +144,11 @@ pub(crate) fn run(
     q.results
 }
 
+/// Whether a module waits for its imports: only when its imports can block it.
+fn waits(s: &Slot) -> bool {
+    s.through >= Phase::Imports
+}
+
 /// Records module `i`'s verdict and releases the dependents whose last import it was.
 /// Iterative: a long chain of blocked modules must not recurse.
 fn finish(q: &mut Queue, dependents: &[Vec<usize>], slots: &[Slot], i: usize, v: Verdict) {
@@ -151,7 +158,7 @@ fn finish(q: &mut Queue, dependents: &[Vec<usize>], slots: &[Slot], i: usize, v:
         q.results[i].verdict = Some(v);
         q.unfinished -= 1;
         for &d in &dependents[i] {
-            if slots[d].decided.is_some() {
+            if slots[d].decided.is_some() || !waits(&slots[d]) {
                 continue;
             }
             q.blocked[d] |= v != Verdict::Accept;

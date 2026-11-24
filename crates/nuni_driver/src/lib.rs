@@ -313,6 +313,11 @@ fn imports_of(
         if tree.node(c).kind == SyntaxKind::Import
             && let Some((name, span)) = module_name(tree, c, src, file)
         {
+            // Elm reports every problem of a name at its written import (`Build.hs:508-526`,
+            // `regionDict`), the default import's included.
+            for d in out.iter_mut().filter(|d| d.name == name && d.span.start == d.span.end) {
+                d.span = span;
+            }
             out.push(Import { name, span });
         }
     }
@@ -588,25 +593,32 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
                 }
             }
         }
-        // Elm never reads a shadowed module (`Build.hs:276-278`): blocked, whatever it holds.
-        let diagnostics = if shadowed[i] { Vec::new() } else { diagnostics };
-        let decided = if shadowed[i] {
-            Some(Verdict::Blocked)
-        } else if !ok {
-            Some(Verdict::Reject(Phase::Syntax))
-        } else if in_cycle[i] {
-            // Elm looks for cycles before checking any module (`Build.hs:574-585`), so a
-            // cycle member is a project error even when it also has import errors.
-            Some(Verdict::ProjectError)
-        } else if targets[i].contains(&Target::Problem) {
-            Some(Verdict::Reject(Phase::Imports))
-        } else {
-            None
-        };
         let through = if pk == project.root {
             options.through
         } else {
             options.through.min(DEPENDENCY_CEILING)
+        };
+        // Through Syntax, the import graph decides nothing: no Imports diagnostics, cycles or
+        // import errors (and, in the scheduler, no blocking).
+        let graph = through >= Phase::Imports;
+        let mut diagnostics = diagnostics;
+        if !graph {
+            diagnostics.retain(|d| d.phase != Phase::Imports);
+        }
+        // Elm never reads a shadowed module (`Build.hs:276-278`): blocked, whatever it holds.
+        let diagnostics = if shadowed[i] { Vec::new() } else { diagnostics };
+        let decided = if shadowed[i] {
+            graph.then_some(Verdict::Blocked).or(Some(Verdict::Accept))
+        } else if !ok {
+            Some(Verdict::Reject(Phase::Syntax))
+        } else if graph && in_cycle[i] {
+            // Elm looks for cycles before checking any module (`Build.hs:574-585`), so a
+            // cycle member is a project error even when it also has import errors.
+            Some(Verdict::ProjectError)
+        } else if graph && targets[i].contains(&Target::Problem) {
+            Some(Verdict::Reject(Phase::Imports))
+        } else {
+            None
         };
         slots.push(Slot {
             package: pk,

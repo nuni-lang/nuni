@@ -254,3 +254,69 @@ fn dump_cst_shows_every_node_kind() {
     let missing: Vec<&&str> = KINDS.iter().filter(|k| !seen.contains(**k)).collect();
     assert!(missing.is_empty(), "kinds not dumped: {missing:?}\n{out}");
 }
+
+/// An application in a scratch directory: `Main` imports `Missing` and `Json.Decode`.
+fn app_dir(name: &str) -> String {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let json = r#"{"type": "application", "source-directories": ["src"], "elm-version": "0.19.1",
+        "dependencies": {"direct": {"elm/core": "1.0.5", "elm/json": "1.1.3"}, "indirect": {}},
+        "test-dependencies": {"direct": {}, "indirect": {}}}"#;
+    std::fs::write(dir.join("elm.json"), json).unwrap();
+    let main = "module Main exposing (..)\n\nimport Missing\nimport Json.Decode\n\n\nx =\n    1\n";
+    std::fs::write(dir.join("src/Main.elm"), main).unwrap();
+    dir.to_string_lossy().into_owned()
+}
+
+#[test]
+fn check_through_a_phase() {
+    let dir = app_dir("through-app");
+    // The default is `names`; the missing import is an Imports error there.
+    let (out, err, code) = nuni(&["check", &dir]);
+    assert_eq!((out.as_str(), code), ("Main: rejected (imports)\n", 1), "{err}");
+    assert!(err.contains("[imports 2001]"), "{err}");
+    assert_eq!(nuni(&["check", &dir, "--through", "names"]).0, out);
+    // Through Syntax, imports decide nothing.
+    let (out, err, code) = nuni(&["check", &dir, "--through", "syntax"]);
+    assert_eq!((out.as_str(), err.as_str(), code), ("Main: ok\n", "", 0));
+    // An unknown phase is a usage error.
+    let (_, err, code) = nuni(&["check", &dir, "--through", "typos"]);
+    assert_eq!(code, 2);
+    assert!(err.contains("unknown phase"), "{err}");
+    assert_eq!(nuni(&["check", &dir, "--through"]).2, 2);
+}
+
+#[test]
+fn check_lists_a_rejected_dependency() {
+    // A home whose elm/json imports a module nobody has: Elm would never have built it, so
+    // nuni reports it as a dependency failure.
+    let home = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("bad-elm-home");
+    let packages = home.join("0.19.1/packages");
+    stub_package(&packages, "elm/core", "1.0.5", &CORE_MODULES, "");
+    let core = "\"elm/core\": \"1.0.0 <= v < 2.0.0\"";
+    stub_package(&packages, "elm/json", "1.1.3", &["Json.Decode", "Json.Encode"], core);
+    std::fs::write(
+        packages.join("elm/json/1.1.3/src/Json/Decode.elm"),
+        "module Json.Decode exposing (..)\n\nimport Nowhere\n\n\nstub =\n    0\n",
+    )
+    .unwrap();
+    let dir = app_dir("dependency-app");
+    std::fs::write(
+        std::path::Path::new(&dir).join("src/Main.elm"),
+        "module Main exposing (..)\n\nimport Json.Decode\n\n\nx =\n    1\n",
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_nuni"))
+        .args(["check", &dir])
+        .env("ELM_HOME", &home)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        stdout,
+        "Main: blocked\ndependency elm/json Json.Decode: rejected (imports)\n",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(1));
+}

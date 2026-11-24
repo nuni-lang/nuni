@@ -297,6 +297,13 @@ Pattern, Expression, Effects) and reports their errors as Names diagnostics:
 - CP3: `corpus check --through imports` still has 12 "oracle blocked, nuni accept" modules (an
   import rejected after Imports): the unjudged category, CP6.
 
+- CP3 (review): through Syntax the import graph decides nothing (no Imports diagnostics, cycles,
+  import errors, shadowing or blocking), as Elm reports every module's syntax errors; a default
+  import takes the span of a written import of the same module (Elm's `regionDict`). An
+  interner overflow in phase 2 still panics (more than 2^32 distinct names; the plan's `Limit`
+  is not built), and cycle members carry no diagnostic naming the cycle: `ProjectResult` has no
+  project-error list yet (review log).
+
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 14 blockers (13 distinct), all fixed;
   M3-D7 decided; a spike folded into checkpoint 1. Interfaces carry union, constructor and

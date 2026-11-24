@@ -61,3 +61,8 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 
 ## M3 CP2: dependencies and IR
 - N3 (for M4): `nuni_side::to_raw` gives `nuni:Internal.BadExtension` for a record whose extension resolves to another record; the oracle side (`elmbin::to_raw_in`) merges the fields. When M4 freezes row-unified records, flatten the same way, or Gate B reports false mismatches.
+
+## M3 CP3: driver
+- N2 (part): the harness's "dependency … but Elm built it" mismatch (`run.rs` `compare_project`) has no test; add one with a fixture whose dependency nuni rejects.
+- N5: cycle members carry no diagnostic, so `nuni check` prints `A: import cycle` without the cycle. Add an Imports-phase diagnostic (or `ProjectResult` project errors) listing Elm's `BP_Cycle` members.
+- N1: an interner overflow in phase 2 panics instead of a `Limit` (unreachable in practice).

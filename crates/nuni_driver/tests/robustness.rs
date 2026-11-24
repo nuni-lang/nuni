@@ -283,6 +283,7 @@ fn through_stops_analysis() {
         );
         (verdict_of(&r, "Unbound"), verdict_of(&r, "Mismatch"), r.modules[0].typed.is_some())
     };
+    assert_eq!(at(Phase::Syntax), (Verdict::Accept, Verdict::Accept, false));
     assert_eq!(at(Phase::Imports), (Verdict::Accept, Verdict::Accept, false));
     assert_eq!(at(Phase::Names), (Verdict::Reject(Phase::Names), Verdict::Accept, true));
     assert_eq!(
@@ -291,27 +292,10 @@ fn through_stops_analysis() {
     );
 }
 
-/// A splitmix64 stream, for the generated project.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
-}
-
 /// A project of `n` modules, each importing a few earlier ones (some later ones too, making
 /// cycles), with syntax, import, names and type errors sprinkled in, plus a dependency.
 fn generated(seed: u64, n: usize) -> Project {
-    let mut rng = Rng(seed);
+    let mut rng = nuni_base::rng::SplitMix64::new(seed);
     let mut modules = Vec::new();
     for i in 0..n {
         let name = format!("M{i}");
@@ -363,4 +347,58 @@ fn results_do_not_depend_on_the_thread_count() {
             r.modules.iter().map(|m| format!("{:?}", m.verdict)).collect();
         assert!(kinds.len() >= 5, "seed {seed}: only {kinds:?}");
     }
+}
+
+#[test]
+fn through_syntax_ignores_the_import_graph() {
+    // Elm reports syntax errors of every module whatever its imports: through Syntax, missing
+    // imports, cycles, shadowing and blocking decide nothing.
+    let project = Project {
+        packages: vec![
+            Package {
+                direct_deps: vec![1],
+                ..app(vec![
+                    module("Main", &src("Main", &["Missing", "Broken"], "1")),
+                    module("A", &src("A", &["B"], "1")),
+                    module("B", &src("B", &["A"], "1")),
+                    module("Broken", "module Broken exposing (..)\n\n\nx =\n"),
+                    module("Dep", "module Dep exposing (..)\n\n\nx =\n"),
+                ])
+            },
+            package("d/dep", &["Dep"], vec![module("Dep", &src("Dep", &[], "1"))]),
+        ],
+        root: 0,
+    };
+    let r = run(project, Options { through: Phase::Syntax, ..Options::default() });
+    let root: Vec<(String, Verdict)> =
+        r.modules.iter().filter(|m| m.package == 0).map(|m| (m.name.clone(), m.verdict)).collect();
+    let want = [
+        ("A", Verdict::Accept),
+        ("B", Verdict::Accept),
+        ("Broken", Verdict::Reject(Phase::Syntax)),
+        ("Dep", Verdict::Accept),
+        ("Main", Verdict::Accept),
+    ];
+    assert_eq!(root, want.map(|(n, v)| (n.to_owned(), v)));
+    assert!(r.modules.iter().all(|m| m.diagnostics.iter().all(|d| d.phase == Phase::Syntax)));
+}
+
+#[test]
+fn a_large_wave_parses_in_parallel_with_the_same_result() {
+    // Over 256 KiB in the first wave, so phase 1 runs several workers (I8 on that path).
+    let modules: Vec<ModuleSource> = (0..40)
+        .map(|i| {
+            let mut text = src(&format!("M{i}"), &[], "1");
+            for k in 0..2500 {
+                text.push_str(&format!("\n\nv{k} =\n    \\a -> a\n"));
+            }
+            module(&format!("M{i}"), &text)
+        })
+        .collect();
+    let bytes: usize = modules.iter().map(|m| m.bytes.len()).sum();
+    assert!(bytes > 4 * (256 << 10), "{bytes} bytes");
+    let project = Project { packages: vec![app(modules)], root: 0 };
+    let one = fingerprint(&run(project.clone(), Options { threads: 1, ..Options::default() }));
+    let many = fingerprint(&run(project, Options { threads: 8, ..Options::default() }));
+    assert_eq!(one, many);
 }
