@@ -1,0 +1,55 @@
+# Elm legacy decisions to revisit
+
+nuni copies elm 0.19.1 exactly first, so the corpus can serve as ground truth. Once the whole
+frontend is built and at parity, revisit these decisions. Each change becomes one entry in the
+deviations ledger (`parity/ledger.toml`, spec chapter 0) with its own conformance tests.
+
+Written at milestone 2 (2026-11-23) from what building the syntax layer exposed. Many of these
+look like accidents of how Elm's parser is written rather than language design.
+
+## Language
+
+- **Comparable custom types.** `number`, `comparable`, `appendable` and `compappend` are
+  built-in special classes, so a custom type can never be a `Dict`/`Set` key or be sorted with
+  `compare`. This is the most common real-world complaint about Elm. First candidate: a small,
+  explicit way to declare comparability (or a minimal trait mechanism).
+- **Negation by whitespace.** `f -x` passes `-x`, `f - x` and `f-x` subtract, and `-` must
+  touch its operand at the start of an expression (`grammar.expr.negation`). A bare `\r`
+  changes the outcome. Make `-x` one rule everywhere.
+- **Layout special cases.** `let` measures from the keyword's own column (`withBacksetIndent
+  3`), `case` branches align on the first, and an aligned token that starts no pattern silently
+  ends the block (spec chapter 2). State one offside rule over tokens.
+- **16-bit columns.** Elm's columns are `Word16`, so a token 65,536 columns along counts as
+  column 1 and can start a new declaration (`layout.column.wrap`). Use plain columns.
+- **`\r` column accounting.** A carriage return adds a column in comments and single-line
+  strings but not in whitespace (`lex.whitespace.cr-column`). Treat `\r` uniformly (or as a
+  line break).
+- **`..` is not reserved.** `Symbol.operator` reserves only `.`, `|`, `->`, `=` and `:`, so
+  `(..)` is a valid operator reference and exposed operator, rejected only later as unknown.
+  Reserve it.
+- **Privileges by package name.** Effect modules and infix declarations are allowed only in
+  packages whose author is `elm` or `elm-explorations`; packages may not have ports. Grant
+  such capabilities through explicit project configuration instead of the author's name.
+- **No nested record update.** There is no `{ model | user.name = … }`.
+- **GLSL in the core grammar.** `[glsl| … |]` is part of the expression grammar. Drop it (the
+  brief already plans this).
+- **Unicode 7.0.0 identifiers.** Identifier classes are frozen at the UCD version GHC shipped
+  in 2014 (`nuni_syntax::unicode_tables`). Move to a current Unicode version and the
+  `XID_Start`/`XID_Continue` definitions.
+
+## Build and tooling behaviour
+
+- **Silent module shadowing.** A local module named like a dependency's module is never parsed:
+  as a root it builds with exit 0 even when it is garbage, and an importer gets `AMBIGUOUS
+  IMPORT` (review log, M2 CP8). Report it at the module.
+- **Silent offline backtracking.** Offline, Elm's solver quietly settles on whatever versions
+  are installed (M2-D1's spike). Say so, or refuse.
+- **First error only.** Elm stops at a module's first syntax error. nuni already recovers per
+  declaration; keep that.
+- **Two parsers.** Elm's AST keeps only positions, so elm-format carries its own parser and the
+  two sometimes disagree. nuni's lossless CST serves the compiler and the formatter; keep one.
+
+## Keep
+
+No runtime exceptions; exhaustive pattern matching; no shadowing; user-defined operators only
+in core libraries; Elm's error-message quality.
