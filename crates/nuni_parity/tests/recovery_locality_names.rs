@@ -6,9 +6,13 @@
 //! duplicated, swapped with the next or preceded by a copy of another token of the file. A
 //! mutant is kept when the module still parses without syntax errors and the edit is local
 //! (the tokens outside the definition re-lex identically, none after the `=` lands in column
-//! 1). Both versions are checked through Names with the member's dependencies; a definition
-//! that refers to the mutated one (in either version) may legitimately gain or lose a cycle
-//! diagnostic. Needs the fetched corpus.
+//! 1). Both versions end with one planted definition, `nuniI9Probe = nuniI9Unbound`, which
+//! nothing refers to and which is never mutated: corpus modules have no Names errors, and this
+//! gives "keep them" something to keep. Both are checked through Names with the member's
+//! dependencies. Besides the diagnostics, every other definition's resolution digest
+//! (`nuni_side::module_digests`) must match, so a canonicalizer that cascades after an error
+//! fails (structure, not only diagnostics: the M2 Lesson). A definition that refers to the
+//! mutated one (in either version) may legitimately change. Needs the fetched corpus.
 
 use std::collections::{BTreeMap, BTreeSet};
 
