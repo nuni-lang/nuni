@@ -797,7 +797,7 @@ impl Corpus {
                         skipped,
                         through,
                         hooks,
-                        Some(&targets),
+                        &targets,
                     )
                     .map_err(|e| e.to_string())?)
                 }

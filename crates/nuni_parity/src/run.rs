@@ -192,7 +192,7 @@ pub fn run_project(
         Err(OracleError::Setup("types not needed".into()))
     };
     let targets = home_targets(dir, &packages);
-    compare_project(&project, &id, pristine, typed, through, hooks, Some(&targets))
+    compare_project(&project, &id, pristine, typed, through, hooks, &targets)
 }
 
 /// The operator functions of the dependencies of the project at `dir`, from the artifacts its
@@ -220,12 +220,12 @@ pub fn compare_project(
     typed: Result<crate::oracle::Outcome, OracleError>,
     through: Phase,
     hooks: &Hooks,
-    dependency_targets: Option<&BTreeSet<String>>,
+    dependency_targets: &BTreeSet<String>,
 ) -> Result<Report, OracleError> {
     let root = &project.packages[project.root];
     let names: Vec<String> = root.modules.iter().map(|m| m.name.clone()).collect();
     // Check R runs through Names and on, given the dependencies' operator functions.
-    let check_r = dependency_targets.filter(|_| through >= Phase::Names);
+    let check_r = through >= Phase::Names;
 
     // Oracle side.
     let mut report = Report::default();
@@ -233,7 +233,8 @@ pub fn compare_project(
         Ok(pristine) => {
             let verdicts = module_verdicts(&pristine, &names);
             let typed_error = typed.as_ref().err().map(ToString::to_string);
-            let targets = check_r.map(|deps| oracle_targets(deps, &pristine, &root.name));
+            let targets =
+                check_r.then(|| oracle_targets(dependency_targets, &pristine, &root.name));
             names
                 .iter()
                 .zip(verdicts)
@@ -349,7 +350,7 @@ pub fn compare_project(
             if verdict == Verdict::Accept && through >= Phase::Types {
                 r.types = module_types(m, &result.interner);
             }
-            if verdict == Verdict::Accept && check_r.is_some() {
+            if verdict == Verdict::Accept && check_r {
                 r.resolved = crate::nuni_side::module_digests(m, &result);
             }
             r
