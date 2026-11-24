@@ -371,6 +371,13 @@ Pattern, Expression, Effects) and reports their errors as Names diagnostics:
   against elm/core's interfaces built once; `parse_roundtrip_wellformed` runs the driver
   through Names with elm/core's sources (both from the corpus cache, `$NUNI_FUZZ_ELM_CORE`).
 
+- Guard: the import scope was built eagerly, one heap list per imported name per module
+  (O(importers × interface size), quadratic on `mm-both`: 106 → 4,368 M Ir over 1x–8x; 19% of
+  noredink-ui's instructions). Imports now keep the interface and their explicit entries (a
+  flat sorted list); a use is resolved by binary search in `by_name`, replaying the imports in
+  order (Elm's `Map.union`/`Map.insert` order rule, unit-tested against `Foreign.hs`);
+  operators, a few per interface, are resolved once per module. Meets the Data layout rule.
+
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 14 blockers (13 distinct), all fixed;
   M3-D7 decided; a spike folded into checkpoint 1. Interfaces carry union, constructor and

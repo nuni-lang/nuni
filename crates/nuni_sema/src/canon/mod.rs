@@ -299,6 +299,7 @@ impl<'a> Lower<'a> {
             }
         }
         self.imports(&imports);
+        self.foreign.finish();
         self.declare_types(&unions, &aliases);
         let effects = self.declare_values(&values, &ports, header);
         self.define_types(&unions, &aliases);

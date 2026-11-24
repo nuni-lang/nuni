@@ -4,6 +4,14 @@
 //! (`Environment.hs` `findType` and friends). The module's own declarations are looked up
 //! first by the canonicalizer: they override imported names, as Elm's `Map.union` and
 //! `Map.insert` in `Environment/Local.hs` do.
+//!
+//! Elm builds the whole scope per module; here an import keeps only its interface, prefix and
+//! the entries its `exposing` list names (a flat sorted list), and a use is resolved when it
+//! is looked up, by binary search in the interfaces' sorted `by_name`. Importing costs
+//! O(imports + exposing entries), not O(imported names), per module (milestone 3 guard).
+//! A lookup replays the imports in order, which keeps Elm's order rule: an explicitly exposed
+//! type or operator (`Map.insert`) replaces the meanings earlier imports gave the name, and
+//! later imports add to it again (`Map.union`).
 
 use nuni_base::hash::FxHashMap as HashMap;
 use nuni_base::{ModuleId, Symbol};
@@ -19,66 +27,75 @@ pub(crate) enum Lookup {
     Missing,
 }
 
-fn lookup(found: Option<&Vec<GlobalRef>>) -> Lookup {
-    match found.map(Vec::as_slice) {
-        Some([one]) => Lookup::Found(*one),
-        Some([]) | None => Lookup::Missing,
-        Some(many) => Lookup::Ambiguous(many.to_vec()),
+/// A namespace of imported names.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(crate) enum Ns {
+    Values,
+    Types,
+    Ctors,
+}
+
+/// Whether `item` of `iface` is named in `ns`: a record alias is a type and a constructor.
+fn in_ns(iface: &Interface, item: ItemRef, ns: Ns) -> bool {
+    match (item.kind(), ns) {
+        (ItemKind::Value, Ns::Values) | (ItemKind::Ctor, Ns::Ctors) => true,
+        (ItemKind::Union | ItemKind::Alias, Ns::Types) => true,
+        (ItemKind::Alias, Ns::Ctors) => {
+            iface.aliases[item.index() as usize].record_fields.is_some()
+        }
+        _ => false,
     }
 }
 
-/// One namespace: values, types or constructors.
-#[derive(Default)]
-pub(crate) struct Namespace {
-    exposed: HashMap<Symbol, Vec<GlobalRef>>,
-    qualified: HashMap<(Symbol, Symbol), Vec<GlobalRef>>,
+/// The items `iface` exports under `name`.
+fn named(iface: &Interface, name: Symbol) -> impl Iterator<Item = ItemRef> + '_ {
+    let at = iface.by_name.partition_point(|(s, _)| *s < name);
+    iface.by_name[at..].iter().take_while(move |(s, _)| *s == name).map(|&(_, r)| r)
 }
 
-impl Namespace {
-    /// Adds a meaning to an unqualified name (`addExposed`, a union of homes).
-    pub(crate) fn add(&mut self, name: Symbol, g: GlobalRef) {
-        let v = self.exposed.entry(name).or_default();
-        if !v.contains(&g) {
-            v.push(g);
+/// The meanings gathered for one name, in import order, without allocating unless a second
+/// distinct meaning appears.
+struct Meanings<T> {
+    first: Option<T>,
+    rest: Vec<T>,
+}
+
+impl<T: Copy + PartialEq> Meanings<T> {
+    fn new() -> Self {
+        Meanings { first: None, rest: Vec::new() }
+    }
+
+    /// Adds a meaning (`addExposed`, a union of homes).
+    fn add(&mut self, x: T) {
+        match self.first {
+            None => self.first = Some(x),
+            Some(f) if f == x || self.rest.contains(&x) => {}
+            Some(_) => self.rest.push(x),
         }
     }
 
-    /// Replaces every meaning of an unqualified name: an explicitly exposed type or operator
-    /// (`Foreign.hs` `Map.insert`), so `import B exposing (T)` hides an earlier import's `T`.
-    pub(crate) fn set(&mut self, name: Symbol, g: GlobalRef) {
-        self.exposed.insert(name, vec![g]);
+    /// Replaces every meaning (`Map.insert`).
+    fn set(&mut self, x: T) {
+        self.first = Some(x);
+        self.rest.clear();
     }
+}
 
-    fn add_qualified(&mut self, prefix: Symbol, name: Symbol, g: GlobalRef) {
-        let v = self.qualified.entry((prefix, name)).or_default();
-        if !v.contains(&g) {
-            v.push(g);
+impl Meanings<GlobalRef> {
+    fn lookup(self) -> Lookup {
+        match self.first {
+            None => Lookup::Missing,
+            Some(g) if self.rest.is_empty() => Lookup::Found(g),
+            Some(g) => {
+                let mut all = self.rest;
+                all.insert(0, g);
+                Lookup::Ambiguous(all)
+            }
         }
     }
-
-    /// An unqualified name.
-    pub(crate) fn exposed(&self, name: Symbol) -> Lookup {
-        lookup(self.exposed.get(&name))
-    }
-
-    /// `Prefix.name`.
-    pub(crate) fn qualified(&self, prefix: Symbol, name: Symbol) -> Lookup {
-        lookup(self.qualified.get(&(prefix, name)))
-    }
 }
 
-/// What a module's imports bring into scope.
-pub(crate) struct Foreign<'a> {
-    pub values: Namespace,
-    pub types: Namespace,
-    pub ctors: Namespace,
-    /// Operators: each to every imported operator it may mean.
-    pub binops: HashMap<Symbol, Vec<Binop>>,
-    /// The imported interfaces.
-    pub interfaces: HashMap<ModuleId, &'a Interface>,
-}
-
-/// An imported operator, resolved when imported so a use needs one lookup.
+/// An imported operator.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Binop {
     /// The module that declares it.
@@ -87,6 +104,15 @@ pub(crate) struct Binop {
     pub func: GlobalRef,
     pub assoc: Assoc,
     pub prec: u8,
+}
+
+/// What an operator means.
+#[derive(Clone, Copy)]
+pub(crate) enum BinopLookup {
+    Found(Binop),
+    /// Operators of two different modules.
+    Ambiguous,
+    Missing,
 }
 
 /// The operator `iface.binops[i]` of `module`.
@@ -117,23 +143,56 @@ pub(crate) enum ImportProblem {
     OpenAlias,
 }
 
+/// One import.
+struct Import<'a> {
+    module: ModuleId,
+    iface: &'a Interface,
+    prefix: Option<Symbol>,
+    /// `exposing (..)`.
+    open: bool,
+}
+
+/// What an explicitly exposed entry does to a name.
+#[derive(Clone, Copy)]
+enum Act {
+    Add(GlobalRef),
+    Set(GlobalRef),
+    SetBinop(Binop),
+}
+
+/// An explicitly exposed name: (namespace or `None` for operators, name, import index, order
+/// within the import), then what it does.
+type Entry = ((Option<Ns>, Symbol, u32, u32), Act);
+
+/// What a module's imports bring into scope.
+pub(crate) struct Foreign<'a> {
+    imports: Vec<Import<'a>>,
+    /// The explicitly exposed names of every import, sorted by their key once all are added.
+    explicit: Vec<Entry>,
+    /// The operators of every `exposing (..)` import, by (operator, import index), sorted once
+    /// all are added: interfaces declare few, so a use is one binary search.
+    open_binops: Vec<((Symbol, u32), Binop)>,
+    /// Every operator in scope, resolved by [`Foreign::finish`], sorted by operator.
+    ops: Vec<(Symbol, BinopLookup)>,
+    /// The imported interfaces.
+    pub interfaces: HashMap<ModuleId, &'a Interface>,
+}
+
 impl<'a> Foreign<'a> {
     /// The scope before any import: only the built-in `List` type (`Foreign.hs:62-64`).
     pub(crate) fn new() -> Self {
-        let mut f = Foreign {
-            values: Namespace::default(),
-            types: Namespace::default(),
-            ctors: Namespace::default(),
-            binops: HashMap::default(),
+        Foreign {
+            imports: Vec::new(),
+            explicit: Vec::new(),
+            open_binops: Vec::new(),
+            ops: Vec::new(),
             interfaces: HashMap::default(),
-        };
-        f.types.add(Symbol::LIST, GlobalRef::LIST);
-        f
+        }
     }
 
     /// Adds one import of `module` (`addImport`): every importable name under `prefix`, and
     /// unqualified either all of them (`open`) or the `exposing` entries, each of which may
-    /// be wrong.
+    /// be wrong. [`Foreign::finish`] must run after the last import, before any lookup.
     pub(crate) fn import(
         &mut self,
         module: ModuleId,
@@ -143,70 +202,55 @@ impl<'a> Foreign<'a> {
         exposing: &[Exposed],
     ) -> Vec<(usize, ImportProblem)> {
         self.interfaces.insert(module, iface);
-        let g = |item| GlobalRef { module, item };
-        for &(name, item) in &iface.by_name {
-            let ns = match item.kind() {
-                ItemKind::Value => &mut self.values,
-                ItemKind::Ctor => &mut self.ctors,
-                ItemKind::Union => &mut self.types,
-                ItemKind::Alias => {
-                    // The type, and for a record alias its constructor.
-                    let alias = &iface.aliases[item.index() as usize];
-                    if alias.record_fields.is_some() {
-                        if let Some(p) = prefix {
-                            self.ctors.add_qualified(p, name, g(item));
-                        }
-                        if open {
-                            self.ctors.add(name, g(item));
-                        }
-                    }
-                    &mut self.types
-                }
-            };
-            if let Some(p) = prefix {
-                ns.add_qualified(p, name, g(item));
-            }
-            if open {
-                ns.add(name, g(item));
-            }
-        }
+        let at = self.imports.len() as u32;
+        self.imports.push(Import { module, iface, prefix, open });
         if open {
             for (i, b) in iface.binops.iter().enumerate() {
-                let op = binop(module, iface, i);
-                let v = self.binops.entry(b.name).or_default();
-                if !v.contains(&op) {
-                    v.push(op);
-                }
+                self.open_binops.push(((b.name, at), binop(module, iface, i)));
             }
         }
         let mut problems = Vec::new();
         for (k, e) in exposing.iter().enumerate() {
-            if let Err(p) = self.expose(module, iface, e) {
+            if let Err(p) = self.expose(at, module, iface, e) {
                 problems.push((k, p));
             }
         }
         problems
     }
 
+    /// Sorts the explicit entries for lookup (stable: within an import, in written order).
+    pub(crate) fn finish(&mut self) {
+        self.explicit.sort_by_key(|e| e.0);
+        self.open_binops.sort_by_key(|e| e.0);
+        // The operators in scope are the interfaces' few: resolve each once.
+        let mut names: Vec<Symbol> = self.open_binops.iter().map(|e| e.0.0).collect();
+        names.extend(self.explicit.iter().filter(|e| e.0.0.is_none()).map(|e| e.0.1));
+        names.dedup();
+        names.sort_unstable();
+        names.dedup();
+        self.ops = names.into_iter().map(|op| (op, self.resolve_binop(op))).collect();
+    }
+
+    fn entry(&mut self, ns: Option<Ns>, name: Symbol, import: u32, act: Act) {
+        let seq = self.explicit.len() as u32;
+        self.explicit.push(((ns, name, import, seq), act));
+    }
+
     fn expose(
         &mut self,
+        at: u32,
         module: ModuleId,
         iface: &Interface,
         e: &Exposed,
     ) -> Result<(), ImportProblem> {
         let g = |item| GlobalRef { module, item };
         let find = |name: Symbol, kinds: &[ItemKind]| {
-            let at = iface.by_name.partition_point(|(s, _)| *s < name);
-            iface.by_name[at..]
-                .iter()
-                .take_while(|(s, _)| *s == name)
-                .map(|&(_, r)| r)
-                .find(|r| kinds.contains(&r.kind()))
+            named(iface, name).find(|r| kinds.contains(&r.kind()))
         };
         match *e {
             Exposed::Lower(name) => match find(name, &[ItemKind::Value]) {
                 Some(item) => {
-                    self.values.add(name, g(item));
+                    self.entry(Some(Ns::Values), name, at, Act::Add(g(item)));
                     Ok(())
                 }
                 None => Err(ImportProblem::NotFound),
@@ -214,15 +258,16 @@ impl<'a> Foreign<'a> {
             Exposed::Upper { name, open } => {
                 match find(name, &[ItemKind::Union, ItemKind::Alias]) {
                     Some(item) if item.kind() == ItemKind::Union => {
-                        self.types.set(name, g(item));
+                        self.entry(Some(Ns::Types), name, at, Act::Set(g(item)));
                         if open {
                             // A closed union's constructors are not importable: `T(..)` of
                             // one brings none (`I.toPublicUnion`).
                             let u = &iface.unions[item.index() as usize];
                             if u.visibility == Visibility::Open {
                                 for &c in &u.ctors {
-                                    let ctor = &iface.ctors[c as usize];
-                                    self.ctors.add(ctor.name, g(ItemRef::new(ItemKind::Ctor, c)));
+                                    let ctor = g(ItemRef::new(ItemKind::Ctor, c));
+                                    let cname = iface.ctors[c as usize].name;
+                                    self.entry(Some(Ns::Ctors), cname, at, Act::Add(ctor));
                                 }
                             }
                         }
@@ -230,9 +275,9 @@ impl<'a> Foreign<'a> {
                     }
                     Some(_) if open => Err(ImportProblem::OpenAlias),
                     Some(item) => {
-                        self.types.set(name, g(item));
+                        self.entry(Some(Ns::Types), name, at, Act::Set(g(item)));
                         if iface.aliases[item.index() as usize].record_fields.is_some() {
-                            self.ctors.add(name, g(item));
+                            self.entry(Some(Ns::Ctors), name, at, Act::Add(g(item)));
                         }
                         Ok(())
                     }
@@ -247,11 +292,183 @@ impl<'a> Foreign<'a> {
             }
             Exposed::Operator(op) => match iface.binops.iter().position(|b| b.name == op) {
                 Some(i) => {
-                    self.binops.insert(op, vec![binop(module, iface, i)]);
+                    self.entry(None, op, at, Act::SetBinop(binop(module, iface, i)));
                     Ok(())
                 }
                 None => Err(ImportProblem::NotFound),
             },
         }
+    }
+
+    /// The explicit entries for `(ns, name)`, in import order.
+    fn explicit(&self, ns: Option<Ns>, name: Symbol) -> &[Entry] {
+        let lo = self.explicit.partition_point(|e| (e.0.0, e.0.1) < (ns, name));
+        let hi = lo + self.explicit[lo..].partition_point(|e| (e.0.0, e.0.1) == (ns, name));
+        &self.explicit[lo..hi]
+    }
+
+    /// An unqualified name: the imports replayed in order, each adding what `exposing (..)`
+    /// brings and then applying its explicit entries.
+    pub(crate) fn exposed(&self, ns: Ns, name: Symbol) -> Lookup {
+        let mut m = Meanings::new();
+        if ns == Ns::Types && name == Symbol::LIST {
+            m.add(GlobalRef::LIST);
+        }
+        let mut explicit = self.explicit(Some(ns), name).iter().peekable();
+        for (k, imp) in self.imports.iter().enumerate() {
+            if imp.open {
+                for item in named(imp.iface, name).filter(|&r| in_ns(imp.iface, r, ns)) {
+                    m.add(GlobalRef { module: imp.module, item });
+                }
+            }
+            while let Some(&&((.., i, _), act)) = explicit.peek() {
+                if i as usize != k {
+                    break;
+                }
+                match act {
+                    Act::Add(g) => m.add(g),
+                    Act::Set(g) => m.set(g),
+                    Act::SetBinop(_) => {}
+                }
+                explicit.next();
+            }
+        }
+        m.lookup()
+    }
+
+    /// `Prefix.name`: every import under that prefix, whatever it exposes.
+    pub(crate) fn qualified(&self, ns: Ns, prefix: Symbol, name: Symbol) -> Lookup {
+        let mut m = Meanings::new();
+        for imp in self.imports.iter().filter(|i| i.prefix == Some(prefix)) {
+            for item in named(imp.iface, name).filter(|&r| in_ns(imp.iface, r, ns)) {
+                m.add(GlobalRef { module: imp.module, item });
+            }
+        }
+        m.lookup()
+    }
+
+    /// What an operator means (resolved by [`Foreign::finish`]).
+    pub(crate) fn binop(&self, op: Symbol) -> BinopLookup {
+        match self.ops.binary_search_by_key(&op, |e| e.0) {
+            Ok(k) => self.ops[k].1,
+            Err(_) => BinopLookup::Missing,
+        }
+    }
+
+    /// An operator: every `exposing (..)` import's, then explicit `(op)` entries replace them.
+    fn resolve_binop(&self, op: Symbol) -> BinopLookup {
+        let mut m = Meanings::new();
+        // Both lists are in import order; within one import, `exposing (..)` comes first.
+        let lo = self.open_binops.partition_point(|e| e.0.0 < op);
+        let open = &self.open_binops[lo..];
+        let open = &open[..open.partition_point(|e| e.0.0 == op)];
+        let (mut a, mut b) = (open.iter().peekable(), self.explicit(None, op).iter().peekable());
+        loop {
+            match (a.peek(), b.peek()) {
+                (Some(&&((_, i), x)), e) if e.is_none_or(|e| i <= e.0.2) => {
+                    m.add(x);
+                    a.next();
+                }
+                (_, Some(&&(_, act))) => {
+                    if let Act::SetBinop(x) = act {
+                        m.set(x);
+                    }
+                    b.next();
+                }
+                (None, None) => break,
+                (Some(_), None) => unreachable!("the first arm takes it"),
+            }
+        }
+        match m.first {
+            None => BinopLookup::Missing,
+            // One module may export it through several imports.
+            Some(b) if m.rest.iter().all(|r| r.module == b.module) => BinopLookup::Found(b),
+            Some(_) => BinopLookup::Ambiguous,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The order rule against Elm's `Foreign.hs`: `exposing (..)` adds every operator and
+    //! value by home (`addExposed`, line 119); an explicit `(op)` replaces (`Map.insert`, line
+    //! 270); an explicit value adds (`addExposedValue`).
+
+    use super::*;
+    use nuni_ir::{IBinop, IValue, ModuleName, Scheme, TypeId, TypeTable};
+    use std::sync::Arc;
+
+    const OP: Symbol = Symbol::from_raw(9_001);
+    const V: Symbol = Symbol::from_raw(9_002);
+
+    /// A module exporting the operator `OP` (for value 0) and the value `V`.
+    fn iface(module: u32) -> Interface {
+        let name = Symbol::from_raw(9_100 + module);
+        Interface {
+            module: ModuleId(module),
+            canonical: ModuleName { author: name, project: name, module: name },
+            values: vec![IValue {
+                name: V,
+                scheme: Scheme { vars: Vec::new(), ty: TypeId(0) },
+                exposed: true,
+            }],
+            ctors: Vec::new(),
+            unions: Vec::new(),
+            aliases: Vec::new(),
+            binops: vec![IBinop { name: OP, func: 0, assoc: Assoc::Left, prec: 5 }],
+            by_name: vec![(V, ItemRef::new(ItemKind::Value, 0))],
+            types: Arc::new(TypeTable::default()),
+        }
+    }
+
+    /// The home module an operator lookup lands in, `Some(None)` if ambiguous.
+    fn op_home(f: &Foreign<'_>) -> Option<Option<u32>> {
+        match f.binop(OP) {
+            BinopLookup::Found(b) => Some(Some(b.module.0)),
+            BinopLookup::Ambiguous => Some(None),
+            BinopLookup::Missing => None,
+        }
+    }
+
+    #[test]
+    fn exposing_all_of_two_homes_is_ambiguous() {
+        let (a, b) = (iface(1), iface(2));
+        let mut f = Foreign::new();
+        f.import(a.module, &a, None, true, &[]);
+        f.import(b.module, &b, None, true, &[]);
+        f.finish();
+        assert_eq!(op_home(&f), Some(None));
+        assert!(matches!(f.exposed(Ns::Values, V), Lookup::Ambiguous(_)));
+    }
+
+    #[test]
+    fn an_explicit_operator_replaces_earlier_imports_only() {
+        let (a, b) = (iface(1), iface(2));
+        let mut f = Foreign::new();
+        f.import(a.module, &a, None, true, &[]);
+        f.import(b.module, &b, None, false, &[Exposed::Operator(OP), Exposed::Lower(V)]);
+        f.finish();
+        assert_eq!(op_home(&f), Some(Some(2)), "`(op)` replaces");
+        assert!(matches!(f.exposed(Ns::Values, V), Lookup::Ambiguous(_)), "a value adds");
+
+        // A later `exposing (..)` adds to it again.
+        let mut f = Foreign::new();
+        f.import(b.module, &b, None, false, &[Exposed::Operator(OP)]);
+        f.import(a.module, &a, None, true, &[]);
+        f.finish();
+        assert_eq!(op_home(&f), Some(None));
+    }
+
+    #[test]
+    fn one_home_through_two_imports_is_not_ambiguous() {
+        let a = iface(1);
+        let mut f = Foreign::new();
+        f.import(a.module, &a, None, true, &[]);
+        f.import(a.module, &a, Some(V), false, &[Exposed::Operator(OP)]);
+        f.finish();
+        assert_eq!(op_home(&f), Some(Some(1)));
+        assert!(matches!(f.exposed(Ns::Values, V), Lookup::Found(_)));
+        assert!(matches!(f.qualified(Ns::Values, V, V), Lookup::Found(_)));
+        assert!(matches!(f.exposed(Ns::Types, Symbol::LIST), Lookup::Found(GlobalRef::LIST)));
     }
 }

@@ -319,12 +319,12 @@ impl Lower<'_> {
             None => match self.top_types.get(&name) {
                 Some(&item) => Some(GlobalRef { module: self.c.module, item }),
                 None => {
-                    let l = self.foreign.types.exposed(name);
+                    let l = self.foreign.exposed(super::env::Ns::Types, name);
                     self.report_lookup("type", None, name, at, l)
                 }
             },
             Some(q) => {
-                let l: Lookup = self.foreign.types.qualified(q, name);
+                let l: Lookup = self.foreign.qualified(super::env::Ns::Types, q, name);
                 self.report_lookup("type", qual, name, at, l)
             }
         }?;

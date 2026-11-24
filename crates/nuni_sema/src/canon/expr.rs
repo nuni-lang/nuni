@@ -240,12 +240,12 @@ impl Lower<'_> {
             None => match self.top_ctors.get(&name) {
                 Some(&item) => Some(GlobalRef { module: self.c.module, item }),
                 None => {
-                    let l = self.foreign.ctors.exposed(name);
+                    let l = self.foreign.exposed(super::env::Ns::Ctors, name);
                     self.report_lookup("constructor", None, name, at, l)
                 }
             },
             Some(q) => {
-                let l = self.foreign.ctors.qualified(q, name);
+                let l = self.foreign.qualified(super::env::Ns::Ctors, q, name);
                 self.report_lookup("constructor", qual, name, at, l)
             }
         }
@@ -393,7 +393,7 @@ impl Lower<'_> {
             }
         }
         if let Some(q) = qual {
-            let l = self.foreign.values.qualified(q, name);
+            let l = self.foreign.qualified(super::env::Ns::Values, q, name);
             if matches!(l, super::env::Lookup::Missing)
                 && self.c.kernel
                 && self.text(q).starts_with("Elm.Kernel.")
@@ -409,7 +409,7 @@ impl Lower<'_> {
                 None => self.error_expr(at),
             };
         }
-        let l = self.foreign.values.exposed(name);
+        let l = self.foreign.exposed(super::env::Ns::Values, name);
         match self.report_lookup("variable", None, name, at, l) {
             Some(g) => {
                 // Another module's value: typed in milestone 4.
@@ -736,14 +736,13 @@ impl Lower<'_> {
             return None;
         };
         let at = self.node_bytes(id);
-        // One lookup, no copy of the candidates: the error arms need `self` back.
-        let found = match self.foreign.binops.get(&op).map_or(&[][..], Vec::as_slice) {
-            [] => Err(false),
-            // One module may export it through several imports.
-            [b, rest @ ..] if rest.iter().all(|b2| b2.module == b.module) => {
+        // Resolved first: the error arms need `self` back.
+        let found = match self.foreign.binop(op) {
+            super::env::BinopLookup::Found(b) => {
                 Ok(Op { func: b.func, assoc: b.assoc, prec: b.prec, at })
             }
-            _ => Err(true),
+            super::env::BinopLookup::Missing => Err(false),
+            super::env::BinopLookup::Ambiguous => Err(true),
         };
         match found {
             Ok(found) => Some(found),

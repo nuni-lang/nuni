@@ -380,3 +380,25 @@ Allocator 15% of instructions; DHAT: 53,824 blocks, ~54 per definition. Largest 
 - The remaining per-node allocations (CP8 list: `ty()`'s child vector, `fields`, tuples,
   `if`, the `kids` copies; `tarjan`'s component vectors; `Infer::generic_vars`): the pooling
   above measured nothing, so they wait for a whole-system profile.
+
+### Guard audit (perf-auditor): two blockers, fixed
+- B1, workloads: none had more than one user module. Added (generators in
+  `target/perf/gen/`: `mmgen.py`, `biggen.py`, `bothgen.py`, run as `python3 <gen>
+  target/perf/workloads <elm.json>`; the scripts are the auditor's, reviewed): `mm-layer`
+  (250k modules in 10 layers, ~6 imports each), `mm-wide`, `mm-chain` (serial chains),
+  `mm-bigiface` (200 modules importing one of 2000k values), `mm-both` (100k modules
+  importing one of 1000k values), each at 1x–8x; and noredink-ui with its dependencies
+  (`ELM_HOME` whose `0.19.1/packages` links to the corpus sources). Noise at 1x sizes is
+  4–9%, at 8x 1.3–3%.
+- B2, the import scope was O(importers × interface size): `Foreign::import` built every
+  imported name into hash maps with a `Vec` per entry. Redesigned (no cache): an import keeps
+  its interface and explicit entries; uses binary-search `by_name` in import order; the open
+  imports' operators sit in one sorted list and every operator in scope is resolved once per
+  module in `finish` (a per-use resolution over imports cost S5 chain +15.7%, then +10.9%
+  with the sorted list). **Kept** (perf commit), against the CP8 build: mm-both 8x 58.4 →
+  24.6 ms (2.4x; instructions 1x–8x 30/49/89/172 M, linear, was 106/329/1158/4368 M),
+  mm-bigiface 8x 48.3 → 20.0, noredink-ui 42.3 → 39.4 (−6.9%), mm-layer 8x 83.4 → 83.4,
+  S5 chain 8x 204.5 → 204.5, W1 8x 75.0 → 74.1, W3 16k 266.9 → 266.0, S5 case 60.8 → 61.8
+  (load 2.1–2.9). Order rule: conformance `names/explicit-type-replaces` fails when an
+  explicit type adds instead of replacing; three `env` unit tests (from `Foreign.hs` lines
+  119 and 270) fail when an explicit operator adds.
