@@ -264,7 +264,8 @@ Signatures are shapes only. Private names are left to the milestones.
   - Record unification merges field lists sorted by symbol. A failed unification reports
     every mismatched field, sorted by name (I12).
 - **Output types** are hash-consed into an immutable `TypeTable` (`TypeId(u32)`, equality in
-  O(1)).
+  O(1); modulo aliases through a side array, M4), read through a borrowed view so its storage
+  can change inside `nuni_ir` alone.
   - Aliases are kept as `Alias` nodes wrapping their expansion.
   - The table is filled once per union-find root after inference freezes, so it costs time
     linear in the number of distinct types.
@@ -276,10 +277,13 @@ Signatures are shapes only. Private names are left to the milestones.
 ### Typed IR
 The HIR plus:
 - `expr_type` and `pat_type` (`Vec<TypeId>`);
-- `def_scheme` (quantified variables plus a `TypeId`);
+- `def_scheme` and `let_scheme` (quantified variables, as a range of one shared pool, plus a
+  `TypeId`), and `local_type` for every binder (M4);
 - `inst`, sorted by `ExprId`, as `(ExprId, start, len)` into `inst_args: Vec<TypeId>`. It
-  holds the instantiation of every use of a generalized definition, in quantifier order;
-- the record `TypeId` stored on every field access and update node.
+  holds the instantiation of every use of a generalized definition or generalized `let`
+  local, in quantifier order;
+- a field access's or update's record type is the `expr_type` of its record child (records
+  are canonical: flat, `ext` a variable or absent, M4).
 
 `Retain::InterfacesOnly` drops the HIR and the typed IR once the interface is published.
 
@@ -348,7 +352,7 @@ Var    ::= ("number"|"comparable"|"appendable"|"compappend"|"t") Digit+
   parse after print is the identity.
 
 ### Oracle cache (persisted, outside git)
-- **Address.** Content-addressed: `$NUNI_CACHE/oracle/<sha12-of-binary>/<sha12-of-input>/`, with `NUNI_CACHE` defaulting to `~/.cache/nuni`. The input hash covers the exact input tree (sources, the generated `elm.json`), the variant (`pristine`, `rewrite-exposing`, `stripped-annotations`), and the invocation: arguments, the module list, the verdict method and the runner version. This covers corpus projects, conformance tests, negative cases and mutants alike.
+- **Address.** Content-addressed: `$NUNI_CACHE/oracle/<sha12-of-binary>/<sha12-of-input>/`, with `NUNI_CACHE` defaulting to `~/.cache/nuni`. The input hash covers the exact input tree (sources, the generated `elm.json`), the variant (`pristine`, `rewrite-exposing`, `stripped-annotations`, `stripped-rewrite`), and the invocation: arguments, the module list, the verdict method and the runner version. This covers corpus projects, conformance tests, negative cases and mutants alike.
 - **Contents.** Raw oracle output: exit status, `--report=json`, and the `.elmi` and `.elmo` bytes. Parity records are derived on read by the current decoder, normalizer and ledger, so a change to any of them never serves stale results.
 - **Writes** are atomic (a temporary directory, then rename). Only runs that produced a verdict are cached.
 
@@ -629,4 +633,5 @@ garbage, S6 look up a rule.
 - M2 close: I5's CST depth is enforced on the tree (a post-parse height pass), not only by the parser's recursion counter, which wrapper nodes and the iterative `r.a.b` wrap escaped; D4 applied (SIMD kept); a file that is not UTF-8 is a Syntax error, as elm refuses it. Evidence: the CP7 review's 2,557-deep tree without `Limit`, `bench parse`, the M2 acceptance tester.
 - M3 CP3: verdict rules 2 and 3 swapped (a cycle member with import errors is a project error: Elm checks cycles first, `tests/conformance/imports/cycle-and-missing`); a shadowed module is `Blocked`.
 - M3 close: an adversarial workload of many importers of one large interface (the import scope was O(importers × interface size) and no workload had more than one user module; perf-log guard audit B1/B2); a shadowed module stays `Blocked` for parity but the CLI reports it as `not compiled` and leaves the exit code alone (elm make succeeds), and the built project's elm.json must list what `Outline.hs` requires. Evidence: the guard audit's `mm-both` scaling and the M3 acceptance tester.
+- M4 planning: the typed IR gains `local_type`, `let_scheme` and a quantifier pool (recheck must check `let` generalization and every local); records are canonical and the record type on access/update nodes is derived; `TypeTable` is read through a view; a fourth oracle variant, `stripped-rewrite`, keeps D12 (stripped verdicts from a build without the rewrite). Evidence: the M4 plan's round-1 review.
 - blueprint final

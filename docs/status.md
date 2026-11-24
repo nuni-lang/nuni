@@ -1,7 +1,10 @@
 # Status — 2026-11-24
-Milestone: 3 modules, imports, names        Phase: done (milestone-3)
-Done: M1, M2, M3 tagged; M3 full gate green, long fuzz clean, acceptance ACCEPT
-Now: milestone 4 plan (draft in docs/milestones/04-types.md, not yet reviewed)
-Waiting on user: D1 (ProjectResult stores each interface's name twice; recommend one copy)
-Open items: deferrals in review-log (M3 acceptance, CP notes) and perf-log (guard audit O1–O3)
-Next: milestone 4 — review the plan (critics), then CP1 typed IR and recheck skeleton
+Milestone: 4 types and the typed IR       Phase: plan (review round 1 applied)
+Done: M1–M3 tagged and pushed; M4 plan drafted, round-1 critics' 9 blockers fixed (209 lines)
+Now: stopped for a machine reset; nothing running, worktree clean, everything pushed
+Waiting on user: nothing
+Open items: M4 plan review round 2 (re-ask the 4 lenses on the fixes) and the closing DRY-RUN
+Next: finish the M4 plan review, append "blueprint final", commit `plan: milestone 4`, then CP1
+After a reset: restore ~/.cache/nuni (oracle results, corpus) and fuzz/corpus from backup, or
+  rebuild: `cargo build --release`, then `nuni_parity corpus fetch` and `corpus build --jobs 1`
+  (hours; the snapshot is pinned in parity/corpus.toml); workloads per perf/README.md
