@@ -39,7 +39,19 @@ fn print_values(module: &str, iface: &Interface) {
 
 fn decode(path: &str) -> Result<(), String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
-    if path.ends_with("artifacts.dat") {
+    if path.ends_with(".elmo") {
+        // Each top-level definition's Check R digest, with elm/core's operators (from the
+        // oracle's home) as the operator targets.
+        let oracle = Oracle::from_env().map_err(|e| e.to_string())?;
+        let home = oracle.ensure_elm_home().map_err(|e| e.to_string())?;
+        let dat = std::fs::read(home.join("0.19.1/packages/elm/core/1.0.5/artifacts.dat"))
+            .map_err(|e| format!("elm/core's artifacts.dat: {e}"))?;
+        let targets =
+            nuni_parity::elmo::artifacts_targets(&dat, "elm/core").map_err(|e| e.to_string())?;
+        for d in nuni_parity::elmo::read_elmo(&bytes).map_err(|e| e.to_string())? {
+            println!("{}: {}", d.global.name, nuni_parity::elmo::digest(&d, &targets));
+        }
+    } else if path.ends_with("artifacts.dat") {
         let (ifaces, _) = elmbin::read_artifacts_ifaces(&bytes).map_err(|e| e.to_string())?;
         for (module, d) in &ifaces {
             if let DependencyInterface::Public(iface) = d {
@@ -56,7 +68,7 @@ fn decode(path: &str) -> Result<(), String> {
 }
 
 const USAGE: &str = "usage:
-  nuni_parity decode <file.elmi|artifacts.dat>
+  nuni_parity decode <file.elmi|file.elmo|artifacts.dat>
   nuni_parity run --project <dir> [--through <phase>]
   nuni_parity conformance [<dir>]
   nuni_parity spec-coverage

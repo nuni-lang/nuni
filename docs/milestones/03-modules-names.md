@@ -234,6 +234,18 @@ Pattern, Expression, Effects) and reports their errors as Names diagnostics:
    `bench parse` within noise.
 
 ## Amendments
+- CP1: the `.elmo` decoder (`nuni_parity::elmo`) reads all 13,805 cached corpus `.elmo` files
+  (266,323 top-level definitions). The spike module (`tests/parity-fixtures/m3-elmo-spike`) and
+  hand diffs of elm-spa-example (`Api.Endpoint`, `Article.Body`) and elm-conduit's
+  `Port.Outgoing` settle the digest's rules, which nuni's side must mirror: a self tail call is a
+  `TailCall` (no self global); a cycle's members reference each other through `VarCycle`
+  (globals); `True`/`False` are `Bool` literals (no global); constructors used as values are
+  globals (`VarBox`, `VarEnum`, `VarGlobal`), constructors in patterns are not; `Debug` functions
+  are `elm/core:Debug.*` (`VarDebug`); kernel references are not globals; ports are not
+  definitions, but references to them are globals; record fields, `let` groups and `case`
+  branches reorder freely (the sorted digest absorbs it). `::` is `List.cons`, `|>` `apR`, `<|`
+  `apL`, `<<`/`>>` `composeL`/`composeR`, all read from elm/core's own binops. `nuni_parity
+  decode` prints the digests of an `.elmo`.
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 14 blockers (13 distinct), all fixed;

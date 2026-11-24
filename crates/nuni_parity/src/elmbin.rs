@@ -240,17 +240,18 @@ pub enum DependencyInterface {
     Private(PkgName, Vec<(String, Union)>, Vec<(String, Alias)>),
 }
 
-struct Reader<'a> {
-    buf: &'a [u8],
-    pos: usize,
+/// A bounds-checked cursor over `Data.Binary` bytes (also used by [`crate::elmo`]).
+pub(crate) struct Reader<'a> {
+    pub(crate) buf: &'a [u8],
+    pub(crate) pos: usize,
 }
 
 impl<'a> Reader<'a> {
-    fn err<T>(&self, what: impl Into<String>) -> Result<T> {
+    pub(crate) fn err<T>(&self, what: impl Into<String>) -> Result<T> {
         Err(DecodeError { offset: self.pos, what: what.into() })
     }
 
-    fn take(&mut self, n: usize, what: &str) -> Result<&'a [u8]> {
+    pub(crate) fn take(&mut self, n: usize, what: &str) -> Result<&'a [u8]> {
         match self.buf.get(self.pos..self.pos.saturating_add(n)) {
             Some(s) if self.pos.checked_add(n).is_some() => {
                 self.pos += n;
@@ -260,28 +261,28 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn u8(&mut self, what: &str) -> Result<u8> {
+    pub(crate) fn u8(&mut self, what: &str) -> Result<u8> {
         Ok(self.take(1, what)?[0])
     }
 
-    fn u16(&mut self, what: &str) -> Result<u16> {
+    pub(crate) fn u16(&mut self, what: &str) -> Result<u16> {
         let b = self.take(2, what)?;
         Ok(u16::from_be_bytes([b[0], b[1]]))
     }
 
-    fn int(&mut self, what: &str) -> Result<i64> {
+    pub(crate) fn int(&mut self, what: &str) -> Result<i64> {
         let b = self.take(8, what)?;
         Ok(i64::from_be_bytes(b.try_into().expect("8 bytes")))
     }
 
-    fn remaining(&self) -> usize {
+    pub(crate) fn remaining(&self) -> usize {
         self.buf.len() - self.pos
     }
 
     /// An element count, rejected when negative or when even one byte per element cannot
     /// fit in the rest of the input (every encoded element here takes at least one byte,
     /// except `()`, which is only used as a map value next to a non-empty key).
-    fn count(&mut self, what: &str) -> Result<usize> {
+    pub(crate) fn count(&mut self, what: &str) -> Result<usize> {
         let at = self.pos;
         let n = self.int(what)?;
         if n < 0 || n as u64 > self.remaining() as u64 {
@@ -290,7 +291,7 @@ impl<'a> Reader<'a> {
         Ok(n as usize)
     }
 
-    fn name(&mut self, what: &str) -> Result<String> {
+    pub(crate) fn name(&mut self, what: &str) -> Result<String> {
         let at = self.pos;
         let len = self.u8(what)? as usize;
         let bytes = self.take(len, what)?;
@@ -298,7 +299,11 @@ impl<'a> Reader<'a> {
             .map_err(|_| DecodeError { offset: at, what: format!("{what}: invalid UTF-8") })
     }
 
-    fn list<T>(&mut self, what: &str, mut f: impl FnMut(&mut Self) -> Result<T>) -> Result<Vec<T>> {
+    pub(crate) fn list<T>(
+        &mut self,
+        what: &str,
+        mut f: impl FnMut(&mut Self) -> Result<T>,
+    ) -> Result<Vec<T>> {
         let n = self.count(what)?;
         // Never reserve more memory than the input could describe.
         let mut out = Vec::with_capacity(n.min(self.remaining() / size_of::<T>().max(1)));
@@ -308,7 +313,7 @@ impl<'a> Reader<'a> {
         Ok(out)
     }
 
-    fn maybe<T>(
+    pub(crate) fn maybe<T>(
         &mut self,
         what: &str,
         f: impl FnOnce(&mut Self) -> Result<T>,
@@ -320,11 +325,11 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn pkg(&mut self) -> Result<PkgName> {
+    pub(crate) fn pkg(&mut self) -> Result<PkgName> {
         Ok(PkgName { author: self.name("package author")?, project: self.name("package project")? })
     }
 
-    fn canonical(&mut self) -> Result<Canonical> {
+    pub(crate) fn canonical(&mut self) -> Result<Canonical> {
         Ok(Canonical { pkg: self.pkg()?, module: self.name("module name")? })
     }
 
@@ -341,7 +346,7 @@ impl<'a> Reader<'a> {
     /// its frame is kept small: each constructor is decoded by a separate non-inlined helper,
     /// and the depth limit (I5: type-term depth at most [`MAX_TYPE_DEPTH`]) fits in the
     /// 64 MiB stack every decoding thread runs on (see [`nuni_base::on_big_stack`]).
-    fn tipe(&mut self, depth: u32) -> Result<Type> {
+    pub(crate) fn tipe(&mut self, depth: u32) -> Result<Type> {
         if depth >= MAX_TYPE_DEPTH {
             return self.too_deep();
         }
