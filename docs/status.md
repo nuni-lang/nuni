@@ -1,7 +1,7 @@
 # Status — 2026-11-24
-Milestone: 3 modules, imports, names        Phase: plan (review round 1)
-Done: M2 (tag milestone-2)
-Now: milestone 3 plan written; plan critics reviewing (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT)
+Milestone: 3 modules, imports, names        Phase: work (checkpoint 1 of 8)
+Done: M2 (tag milestone-2); M3 plan final (3 review passes)
+Now: CP1 — .elmo decoder, oracle-side digest, spike diff
 Waiting on user: nothing
 Open items: none
-Next: triage, round 2, closing check, then CP1 (.elmo decoder)
+Next: CP2 dependencies and IR

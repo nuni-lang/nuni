@@ -6,183 +6,245 @@ through the Names phase matches elm 0.19.1 on the corpus and the negative suite,
 resolution and operator structure match the oracle's `.elmo` output (Check R).
 
 ## Scope
-- **Builds:** dependency loading from `$ELM_HOME` (`nuni_elm_project`); the driver's phase 2
-  (symbol merge, import resolution, cycles) and parallel phase 3; full canonicalization of the
-  0.19.1 language except GLSL (`nuni_sema`); full `Interface`s minus types (`nuni_ir`); the
-  `.elmo` decoder and Check R (`nuni_parity`); a names stratum in the negative suite; spec
-  chapters 4 (modules and imports) and 5 (names and scope).
-- **Not in M3:** type inference beyond the M1 subset (M4); exhaustiveness and `main` (M5);
-  the 0.19.2/0.19.3 binaries; speed gating (tracked only).
+- **Builds:** dependency loading (`nuni_elm_project`); the driver's phase 2 (symbol merge,
+  import resolution, cycles) and parallel phase 3; full canonicalization of the 0.19.1
+  language except GLSL (`nuni_sema`); full `Interface`s with every type except value schemes
+  beyond the M1 subset (`nuni_ir`); the `.elmo` decoder and Check R (`nuni_parity`); a names
+  stratum in the negative suite; spec chapters 4 (modules and imports) and 5 (names and scope).
+- **Not in M3:** inference beyond the M1 subset (M4); exhaustiveness and `main` (M5); the
+  0.19.2/0.19.3 binaries; speed gating (tracked only).
 
 ## Current state
-- `nuni_elm_project::load_with_paths` reads one `elm.json` and its source directories; it
-  records `dependencies` but loads none (`crates/nuni_elm_project/src/lib.rs`).
-- `nuni_driver::check` (`crates/nuni_driver/src/lib.rs`) lexes and parses serially, merges each
-  file's symbols at once, and analyzes modules one by one with no imports: `Package`
-  has `direct_deps`, `exposed` and `kernel_modules`, all empty in practice.
-- `nuni_sema::canon` (`crates/nuni_sema/src/canon.rs`) lowers the M1 subset through the
-  `ast` views and gives Names `UNSUPPORTED` (3009) for everything else (M2-D6).
-- `nuni_ir` (`crates/nuni_ir/src/lib.rs`): `ExprKind` has literals, locals, globals, lambdas
-  and calls; `Interface` has `values`, `by_name` and `types`.
-- The oracle cache already stores every `.elmo` (`oracle::Outcome::elmo`); `elmbin` decodes
-  `.elmi` and `artifacts.dat` interfaces.
-- Review-log items owned here: Elm's dependency-shadowing rule (M2 CP8), mutant directories
-  and kernel `.js` (CP8 N1, N2), `dump` parse-only (M2 acceptance), a fallible phase 2 and I12
-  across files (M1 CP1), ledgered conformance tests (M1 CP6), the effect-manager checks behind
-  `kernel-effect-module` (M2 CP4 N2), D1 (`dump` names the module from its CST header).
+- `nuni_elm_project` reads one `elm.json` and its source directories, loading no dependency.
+- `nuni_driver::check` parses serially and analyzes modules one by one with no imports.
+- `nuni_sema::canon` lowers the M1 subset and gives Names `UNSUPPORTED` (3009) for the rest
+  (M2-D6); it reads names with `NameSyms::get`, a binary search per token.
+- `nuni_ir`: `ExprKind` covers literals, locals, globals, lambdas and calls; `Interface` has
+  `values`, `by_name`, `types`; `TypeNode` has `Var`, `Con`, `Fn`, `Unit`, `Error`.
+- `nuni_parity`: the oracle cache stores every `.elmo`; `elmbin` decodes `.elmi`; records have
+  `resolved` and the conformance parser reads `expect-resolved`, both unused. Corpus dependency
+  sources are in `$NUNI_CACHE/corpus/src/<author>/<pkg>/<ver>/`.
 
 ## Design
 
 ### Projects and dependencies (`nuni_elm_project`)
-- `load(dir)` and `load_with_paths(dir)` load the dependencies too: an application's
-  `dependencies` (direct and indirect, exact versions); a package's from
-  `load_with_solution(dir, &[(name, version)])` (the harness passes the corpus solution), or,
-  for the CLI, the newest version under `$ELM_HOME/0.19.1/packages` that each constraint
-  admits. Missing packages are a load error naming them.
-- Each dependency becomes a `Package` with its `exposed-modules`, its `direct_deps` (as
-  indices), its kernel modules (`src/Elm/Kernel/*.js`) and every module under `src/`.
-- `nuni_elm_project` stays out of the frontend crates (crate graph).
+- `load_with(dir, &Packages { root, solution })`: `root` is a directory laid out
+  `author/pkg/version/{elm.json,src}`; `solution` is the exact versions (`None`: an application
+  uses its `elm.json`; a package takes, for each dependency, the newest version under `root`
+  that satisfies every constraint on it, or fails). Missing packages are a load error naming
+  them. Callers: the CLI passes `$ELM_HOME/0.19.1/packages`; `corpus check` and `negative
+  check` pass `$NUNI_CACHE/corpus/src` and the member's solution; `run` and conformance pass the
+  oracle home's `packages`.
+- Each dependency becomes a `Package` with `exposed-modules`, `direct_deps`, kernel modules
+  (`src/Elm/Kernel/*.js`) and every module under `src/`. `dump types` loads the newest
+  elm/core under `$ELM_HOME` (a load error if absent; its CLI tests use a scratch home), so
+  default imports resolve; `dump tokens` and `dump cst` need nothing.
 
-### Driver (`nuni_driver`)
-- **Options** gain `through: Phase` (default `Main`): analysis stops after that phase, and
-  verdicts use only diagnostics up to it (M3-D1). The harness passes its comparison phase; the
-  CLI takes `--through`.
-- **Phase 1** (parallel over `threads`): lex, parse, intern into file-local tables.
-- **Phase 2** (serial), as the architecture's Concurrency model, plus:
-  - imports resolve per package scope (own modules, then direct dependencies' exposed
-    modules), with `default_imports` added; not found, ambiguous, ambiguous-local and
-    ambiguous-foreign are Imports diagnostics on the importer (`Build.hs:278-309`);
+### Driver (`nuni_driver`) — amends the architecture's `Options` and `ProjectResult`
+- **Options** gain `through: Phase` (default `Main`): analysis stops after that phase and
+  verdicts use diagnostics up to it (M3-D1). Until M4, modules outside the root package are
+  analyzed through `min(through, Names)`, so a dependency never fails on inference that
+  does not exist yet; their value schemes are the poison type. `threads = 0` is clamped to 1.
+- **ProjectResult** holds every analyzed module, each with its package, its resolved imports
+  and its `ModuleOutcome`, plus a `ModuleId → (canonical name, Arc<Interface>)` table. The CLI
+  and the harness report root-package modules; any non-root module that is not `Accept` is
+  reported as a dependency failure (Elm built those packages): a mismatch in `run`, `corpus
+  check` and `negative check` (exit 1) and a failure for `nuni check` (exit 1).
+- **Phase 1** (parallel): lex, parse, intern into file-local tables.
+- **Phase 2** (serial, fallible: an interner overflow is `Limit`), as the architecture's
+  Concurrency model, plus:
+  - imports resolve per package scope with `default_imports` added; not found, ambiguous,
+    ambiguous-local and ambiguous-foreign are Imports diagnostics on the importer
+    (`Build.hs:278-309`);
   - kernel imports (`Elm.Kernel.X`) only in kernel packages, needing `X.js`;
-  - a local module named like a direct dependency's exposed module is never analyzed; as a
-    root it gets no diagnostic, and an importer gets an ambiguous import (`Build.hs:257-260`);
-  - only dependency modules reachable from the root's imports are analyzed;
+  - a local module named like a direct dependency's exposed module is never analyzed: as a
+    root its verdict is `Blocked` with no diagnostic; an importer gets an ambiguous import
+    (`Build.hs:276-278`);
+  - only dependency modules reachable from the root's imports are analyzed; the others' trees
+    and diagnostics are dropped at the end of phase 2;
   - cycles: Tarjan over modules without syntax errors; members `ProjectError`, dependents
     `Blocked`.
-- **Phase 3**: the ready queue (one mutex and condvar), `catch_unwind` per module, interfaces
-  published before dependents are released; an `Internal` or `Limit` module's dependents are
-  `Blocked`. Results are sorted before they are returned (I8).
-- Phase 2 becomes fallible: an interner overflow gives `Limit`, never an abort.
+- **Phase 3**: the ready queue, `catch_unwind` per module, interfaces published before
+  dependents are released; dependents of an `Internal` or `Limit` module are `Blocked`.
+  Results are sorted (I8).
 
 ### Canonicalization (`nuni_sema`)
 Follows `Canonicalize/*.hs` (Module, Environment, Environment/{Foreign,Local,Dups}, Type,
 Pattern, Expression, Effects) and reports their errors as Names diagnostics:
 - **Environment.** Foreign: imports with aliases and `exposing`, qualified and unqualified
-  names, ambiguity (reported at the use, as Elm does). Local: declarations, constructors,
-  types and aliases, with duplicates and clashes.
-- **Declarations.** Unions, aliases (arity; recursive aliases are an error), annotations as
-  full canonical types (arity and unknown-type errors), ports (payload rules,
-  `Canonicalize/Effects.hs`), effect managers (elm/core).
-- **Expressions and patterns.** Every form; operator chains resolved by shunting-yard over
-  the binops in scope (precedence and associativity conflicts are errors); `let` definitions
-  in SCCs with cycle checks; the binding rules M1 already checks, now everywhere.
-- **Exports.** `exposing` lists, including `Type(..)` and operators.
-- **Inference** keeps the M1 subset: HIR it cannot type gets one Types-phase `UNSUPPORTED`
-  diagnostic per definition (M2-D6 moves from Names to Types).
+  names, ambiguity reported at the use. Local: declarations, constructors, types, aliases,
+  duplicates and clashes.
+- **Declarations.** Unions, aliases (arity; recursive aliases are errors), annotations as full
+  canonical types (arity, unknown types), ports (`Canonicalize/Effects.hs` payload rules, on
+  dealiased types), effect managers (elm/core).
+- **Expressions and patterns.** Every form; operator chains by shunting-yard over the binops in
+  scope (precedence and associativity conflicts are errors); `let` SCCs with cycle checks;
+  constructor-pattern arity; the binding rules everywhere.
+- **Exports.** `exposing` lists, `Type(..)` and operators.
+- **Built-in `List`.** Elm puts `List` into every module's unqualified type scope by itself
+  (`Foreign.hs:62-64`), elm/core included; `List.List` and `import List exposing (List)` are
+  errors (`Environment.hs:169-184`). It is a reserved head, `elm/core:List.List`, present only
+  in that scope, with conformance tests for both rejections.
+- **Record-alias constructors** live in the constructor namespace as `ItemRef(Alias, i)`; their
+  arguments follow the record's field declaration order (`Foreign.hs:170-180`).
+- **Inference** keeps the M1 subset; a definition that uses anything else, including any other
+  module's value, gets one Types-phase `UNSUPPORTED` until M4 (M2-D6 moves from Names to
+  Types).
 
 ### IR (`nuni_ir`)
-- `ExprKind`, `PatKind` and `AnnKind` grow to the canonical language (records, tuples, lists,
-  `if`, `case`, `let`, accessors, updates, constructors, kernel references, binary operators
-  as calls carrying the operator's target), each at most 16 bytes, children in `extra`.
-- `Interface` gains `ctors`, `unions`, `aliases` and `binops`, as the architecture specifies;
-  schemes beyond the M1 subset are the poison type until M4.
+- `ExprKind`, `PatKind` and `AnnKind` cover the canonical language, each at most 16 bytes
+  (a `const` assert on all three). A binary operator is `Call` whose function is a `Global`
+  node spanning the operator token. A head plus arguments (constructor patterns, type
+  applications) stores a `u32` index into a per-HIR `heads: Vec<GlobalRef>` and the arguments
+  as an `extra` range (12 bytes plus the tag).
+- `Hir.sccs` becomes CSR (`scc_members`, `scc_bounds`); M4 inference and recheck read it.
+- `Interface` gains `canonical`, `ctors` (union, tag, argument types), `unions` (params, ctors,
+  visibility), `aliases` (params, body, whether it is a record alias) and `binops`, all as
+  canonical `TypeTable` types. `TypeNode`'s `Con` is renamed `App` (one encoding of
+  an applied type, keeping hash-consed equality) and it gains `Record`, `Tuple` and `Alias`, as
+  the architecture's Types section lists them. `by_name` holds only importable entries.
 
-### Check R (`nuni_parity`)
-- The `.elmo` decoder reads `Opt.LocalGraph` (`AST/Optimized.hs`): nodes and their
-  `Set Global` dependencies, and expressions.
-- The resolution digest per top-level definition is the architecture's `G ; O`. The oracle
-  side comes from the `.elmo` of the pristine build; nuni's from the HIR. Records gain
-  `resolved`; Gate R compares it for every definition of a module both sides accept.
-- Known systematic differences (generated port coders, `VarEnum`/`VarBox`, effect managers)
-  become named normalization rules, each with a test.
+### Check R (`nuni_parity`) — amends the architecture's digest
+- The `.elmo` decoder reads `Opt.LocalGraph` (`AST/Optimized.hs`), on a 64 MiB thread.
+- The digest per top-level definition is `G ; O`: `G` is the sorted set of globals its own
+  expression references (from the expression, not the node's dependency set, and without the
+  definition itself); `O` is the sorted multiset of its operator trees: one per operator call
+  (a call whose callee is an infix operator's target or `Basics.negate`) that is not itself a
+  direct argument of an operator call, printed nested as `callee(arg,arg)` with `_` for any
+  other argument (`a + f (b * c)` gives `add(_,_)` and `mul(_,_)`). The oracle's operator
+  targets are the `func` of every binop in the dependency interfaces (`artifacts.dat`) and in
+  the root package's own `.elmi` (elm/core, elm/parser and elm/url are corpus roots); nuni's are
+  the binops of every analyzed interface; neither side reads the other. Kernel references are
+  not globals on either side. The exact text (`G` comma-separated, `O` space-separated,
+  `pkg:Mod.name` with `app` for applications) goes into the architecture at checkpoint 1.
+  Sorting makes `.elmo`'s reorderings
+  (record and update fields, `let` order, `case` deciders) irrelevant; nesting keeps
+  precedence and associativity. Normalization rules (`TailCall`, `Cycle`/`VarCycle`, port
+  coders, `VarEnum`/`VarBox`, effect managers, `True`/`False` as `Bool` literals, pattern
+  constructors absent from `G`) are named, each with a test.
+- Gate R compares `resolved` for every value definition nuni has in a root module both sides
+  accept (`.elmo` also has nodes for constructors, record-alias constructors and ports).
+- The harness passes its comparison phase as `Options.through`.
+
+### Harness projection through Names
+- nuni `Blocked` against oracle `blocked` is a match. Otherwise, for any `through` from Imports
+  on, an oracle `blocked` module is *unjudged* when it has at least one blocking import and
+  every blocking import (from nuni's resolved imports) was rejected in a phase after `through`
+  or is itself unjudged, evaluated in topological order (a unit test covers a three-module
+  chain). Unjudged modules are counted and listed, neither matches nor mismatches, and do not
+  make the exit code 2.
+- Records are written for root-package modules only and joined by (package, module).
 
 ### Negative suite
-A names stratum joins `parity/negative.toml`: mutation operators that rename a reference,
-drop an import or an `exposing` item, duplicate a definition, or swap a constructor's case,
-judged through Names. Sanity: at least 15% of them rejected at Imports or Names.
+- A names stratum: operators that rename a reference, drop an import or an `exposing` item,
+  duplicate a definition, or swap a constructor's case, judged through Names. Sanity: at
+  least 15% rejected at Imports or Names.
+- Mutant directories are rebuilt as staged copies when their file set changes, and carry the
+  member's kernel `.js` files (review log, M2 CP8 N1 and N2).
 
 ## Data layout
-- `Interface.by_name` stays a sorted `Vec<(Symbol, ItemRef)>`, binary-searched; per-module
-  scope tables in canonicalization are `FxHashMap<Symbol, …>` built once per module.
-- New `ExprKind` variants keep the 16-byte bound and `extra` ranges; spans stay parallel arrays.
-- The phase-3 queue holds module indices; interfaces are `Arc<Interface>` in a slot vector.
+- Sema reads a name in O(1): the CST helpers sema uses (`first_significant`, the name
+  accessors of the views) return a significant-token position, and the tree keeps, per
+  significant token, its `NameSyms` ordinal, built by one linear merge in the parser (it
+  replaces the binary search; no per-token array).
+- Canonicalization allocates nothing per name or per scope entry; it is linear in HIR nodes.
+- New IR variants keep the 16-byte bound; spans stay parallel arrays.
 
 ## Invariants & verification
-- **Gate A** through Names: `corpus check --through names` and `negative check` 100%; the
-  conformance runner compares tests through their chapters' phases (chapters 4 and 5 map to
-  Imports and Names).
-- **Check R** on every definition of the modules both sides accept; or, per D18, the
+- **Gate A** through Names: `corpus check --through names` and `negative check` 100%. In the
+  conformance runner, chapter 4 and 5 rules map to Names (import `exposing`, aliases and exports
+  are Names checks in Elm; comparing through Names includes the Imports verdict), and an
+  `expect-resolved` line raises a test to at least Names. The negative suite is judged through
+  Names, its sanity rule per stratum (Syntax for the M2 operators and elm-format, Imports or
+  Names for the names stratum), and its dependency-shadowing exclusion is dropped.
+- **Check R** on every definition of root modules both sides accept; or, per D18, the
   operator-pair matrix.
-- **I8:** `threads = 1` against `threads = 12` on the corpus: identical results.
-- **I9 (names):** the M2 mutation suite extended to Names diagnostics: a mutation inside one
-  declaration leaves the Names diagnostics of declarations that do not reference it unchanged.
-- **I12:** the seeded interner, also permuting the merge order across files and offsetting the
-  well-known IDs (M1 CP1 review note), diffed on the corpus.
-- **Driver robustness:** cycles, missing and ambiguous imports, an injected panic and a module
-  that never finishes inference (a test hook), under a timeout: the pool drains, every module
-  gets a verdict.
-- **Kernel packages:** elm/core, json, html, browser and virtual-dom canonicalize with no
-  diagnostic.
-- Fuzz: `parse_roundtrip_wellformed` runs the driver through Names; a new
-  `canonicalize_no_panic` target analyzes against fixed elm/core interfaces (short 60 s, long
-  2 h).
+- **I8:** `threads = 1` against `threads = 24`, identical results, on the corpus, the
+  conformance tests and the names stratum, messages and labels included.
+- **I9 (names):** the M2 mutation suite extended to Names diagnostics (declarations that do not
+  reference the mutated one keep them).
+- **I12:** the seeded interner, now also permuting the cross-file merge order, diffed with
+  messages on the conformance tests, the names stratum and the corpus. Well-known IDs stay
+  fixed (they are constants in code); I12 relies on string order for anything they meet.
+- **Driver robustness**, under a timeout: cycles; missing, ambiguous and shadowing imports; an
+  injected panic; a test hook that exhausts the I5 work budget (`Limit`, dependents
+  `Blocked`); zero modules; zero schedulable modules; `threads` 0, 1 and more than modules.
+  The pool drains and every module gets a verdict.
+- **Kernel packages:** elm/core, json, html, browser and virtual-dom, each analyzed as a root,
+  have no diagnostic through Names.
+- **Fuzz:** `parse_roundtrip_wellformed` runs the driver through Names against fixed elm/core
+  sources; `analyze_no_panic` (the architecture's target) analyzes against fixed elm/core
+  interfaces (60 s short, 2 h long).
 
 ## Performance workloads
-- Parse plus canonicalize as a share of the oracle's cold build on the gate projects
-  (noredink-ui, elm-pages, the apps), logged, not gated.
-- Canonicalization is O(n) in HIR nodes plus O(log n) per name lookup; a 100,000-term operator
-  chain and the S5 shapes stay linear.
-- Gate: W1–W3, S5 and `bench parse` against their recorded results.
+- Parse plus canonicalize as a share of the oracle's cold build on the gate projects, logged.
+- Canonicalization is O(n) in HIR nodes with O(1) name reads; a 100,000-term operator chain
+  and the S5 shapes stay linear. Gate: W1–W3, S5 and `bench parse` against recorded results.
 
 ## Decision Log
 | # | Choice | Alternatives | Why | Status |
 |---|---|---|---|---|
-| M3-D1 | `Options.through`: the driver stops after a phase | a nuni-only "unsupported" verdict; checking everything | Without it, a dependency rejected at Types (inference is M4) blocks every importer; Elm's phases short-circuit too. Amends the architecture's `Options` | OPEN |
-| M3-D2 | Dependencies from `$ELM_HOME` sources, recanonicalized every run | read `artifacts.dat` interfaces | LOCKED: no interface cache, dependency time counts | OPEN |
-| M3-D3 | Analyze only dependency modules reachable from the root | every module of every dependency | Elm builds only what is needed; bounds work | OPEN |
-| M3-D4 | Check R from `.elmo` first, the D18 matrix if decoding is not done at close | the matrix only | The architecture's D18 rule | OPEN |
-| M3-D5 | M2-D6's `UNSUPPORTED` moves to Types for what inference cannot type | keep it in Names | Names is now complete; through Names the comparison is real | OPEN |
-| M3-D6 | Interner merge stays serial unless the profile shows it above 5% of a cold check | parallel merge now | The architecture's delegated rule | OPEN |
+| M3-D1 | `Options.through`; non-root modules through `min(through, Names)` until M4 | always analyze everything | A dependency rejected at Types (inference is M4) would block every importer | OPEN |
+| M3-D2 | Dependencies from sources, recanonicalized every run | `artifacts.dat` interfaces | LOCKED: no interface cache | OPEN |
+| M3-D3 | Analyze only dependency modules reachable from the root | every exposed module, as Elm builds packages | Dependencies are oracle-accepted; bounds work. Kernel packages are checked as roots | OPEN |
+| M3-D4 | Check R from `.elmo` with the sorted-tree digest; the D18 matrix if decoding is not done at close | an ordered preorder digest | `.elmo` reorders fields, `let`s and `case` branches | OPEN |
+| M3-D5 | `UNSUPPORTED` moves to Types for what inference cannot type | keep it in Names | Names is complete; through Names the comparison is real | OPEN |
+| M3-D6 | Interner merge stays serial unless it exceeds 5% of a cold check | parallel now | The architecture's delegated rule | OPEN |
+| M3-D7 | `nuni check` defaults to `--through names` until M4, said in `--help` | `main` | Until inference exists, `main` reports every module of a real app rejected or blocked | OPEN |
 
 ## Risks & mitigations
 | Risk | Mitigation or decision rule |
 |---|---|
-| `.elmo` expressions differ systematically from a source reading | Checkpoint 1 decodes elm-spa-example and a port module and diffs them by hand first; each difference is a named rule. If decoding is not done when checkpoint 6 starts, build the D18 matrix instead. |
-| Elm reports some names errors at a different site or in a different phase than the obvious reading | Read each rule in `Canonicalize/*.hs` and `Reporting/Error/Canonicalize.hs`; conformance tests for every error kind, judged by the oracle. |
-| Recanonicalizing elm/core and friends every run costs more than the speed budget allows | Measured at checkpoint 8 and logged; the budget is gated at M6. |
-| Kernel and effect-manager code needs more `elm_compat` than planned | Each rule gets a `DiagCode` and a test; the list is recorded in the Amendments. |
-| A local module shadowing a dependency's | Mirrored in phase 2 with conformance tests for the root and the importer; the negative suite's exclusion is removed. |
+| `.elmo` differs from a source reading beyond the named rules | Checkpoint 1 decodes elm-spa-example, a port module and a spike module (a `case` with operators in reordered branches, two independent `let` definitions with operators, a self-recursive and a mutually recursive pair) and diffs them by hand. If the sorted digest still differs, amend it before any `expect-resolved` header is written. |
+| Elm reports a names error at another site or phase than the obvious reading | Every rule is read in `Canonicalize/*.hs` and `Reporting/Error/Canonicalize.hs`, with a conformance test per error kind, judged by the oracle. |
+| Recanonicalizing dependencies every run is slow | Measured at checkpoint 8 and logged; gated at M6. |
+| More `elm_compat` rules than planned | Each gets a `DiagCode` and a test, recorded in the Amendments. |
 
 ## Checkpoints
-1. **`.elmo` and the oracle digest:** the `Opt.LocalGraph` decoder, the oracle-side resolution
-   digest, and the hand diff of elm-spa-example and one port module, written into the
-   Amendments. Tests: the decoder on every cached `.elmo` of the corpus without error; digests
-   of three hand-worked definitions. Accept: the decoder reads every corpus `.elmo`; the
-   normalization rules are listed.
-2. **Dependencies:** loading from `$ELM_HOME` and the corpus solution; `Project` with direct
-   dependencies, exposed and kernel modules; `corpus check` loads them. Tests: loader unit
-   tests on a scratch `ELM_HOME`; the corpus loads (every member, with dependencies). Accept:
-   every included member loads.
-3. **Driver:** phases 2 and 3 as designed, `Options.through`, `nuni check --through`, `dump`
-   parse-only and naming the module from its CST header. Tests: the robustness test; I8 on
-   fixtures; conformance tests for missing, ambiguous and shadowing imports and for cycles.
-   Accept: the robustness test passes; Imports conformance tests match the oracle.
-4. **Environment and exports:** the full `Interface` minus types, foreign and local
-   environments, exports. Tests: conformance per error kind (unknown import exposing, ambiguous
-   name, duplicate declaration, exposing a missing name). Accept: those tests match the oracle.
-5. **Declarations and types:** unions, aliases, annotations, ports, effect managers. Tests:
-   conformance per error kind (arity, unknown type, recursive alias, bad port). Accept: they
-   match; elm/core canonicalizes with no diagnostic.
-6. **Expressions, patterns and Check R:** every form, operators, `let` SCCs; nuni's digest;
-   Gate R in `run` and `corpus check`. Tests: conformance per error kind (unbound, shadowing,
-   operator conflicts, cyclic values); `expect-resolved` headers on operator tests. Accept:
-   Check R on the conformance tests; the five kernel packages canonicalize.
-7. **Corpus, negative suite and spec:** `corpus check --through names` with Check R; the names
-   stratum; chapters 4 and 5. Accept: Gate A 100% through Names on the corpus and the negative
-   suite; Check R passes (or the D18 matrix is in place); `spec-coverage` passes.
-8. **Locality, determinism and speed:** I9 for names, I12 across files, I8 on the corpus, the
-   `canonicalize_no_panic` fuzz target, the speed share. Accept: all hold; fuzz short budgets
-   pass; the share is logged; W1–W3, S5 and `bench parse` within noise.
+1. **`.elmo` and the oracle digest:** the decoder, the oracle-side digest, the hand diffs and the
+   spike, written into the Amendments; the architecture's digest amended. Tests: the decoder on
+   every cached corpus `.elmo`; three hand-worked digests. Accept: every corpus `.elmo`
+   decodes; the rules are listed.
+2. **Dependencies and IR:** `load_with` and its three callers; the extended `Interface`,
+   `TypeNode`, CSR SCCs and the per-token name ordinal. Tests: loader unit tests on a scratch
+   package root; every included member loads with its dependencies. Accept: both.
+3. **Driver:** phases 2 and 3, `Options.through`, `ProjectResult`, `nuni check --through`
+   (default names), `dump` with elm/core, parse-only and naming the module from its CST header
+   (cleanup log D1). Tests: the robustness test; I8 on fixtures; conformance for missing,
+   ambiguous-local and shadowing imports (root and importer) and cycles (directory tests), and
+   a driver unit test for ambiguous-foreign (the shared oracle home has no clashing packages). Accept: the robustness test
+   passes; the Imports tests match the oracle.
+4. **Environment and exports.** Tests: conformance per error kind (unknown import exposing,
+   ambiguous name, duplicate declaration, exposing a missing name). Accept: they match.
+5. **Declarations and types.** Tests: conformance per error kind (arity, unknown type,
+   recursive alias, bad port). Accept: they match; elm/core has no diagnostic through Names.
+6. **Expressions, patterns and Check R:** every form, operators, `let` SCCs; nuni's digest; Gate
+   R and the unjudged category in `run` and `corpus check`. Tests: conformance per error kind
+   (unbound, shadowing, operator conflicts, cyclic values, pattern arity); `expect-resolved` on
+   operator tests. Accept: Check R on the conformance tests; the five kernel packages have no
+   diagnostic through Names.
+7. **Corpus, negative suite, ledger and spec:** `corpus check --through names` with Check R;
+   mutant directories rebuilt with kernel `.js`; the names stratum; `parity/ledger.toml` with
+   its first entry (I5's depth limit) and ledgered conformance tests checked against the header
+   (M1 CP6 N3); `Tally` counts internal errors on their own (M2 CP6 N4); chapters 4 and 5.
+   Accept: Gate A 100% through Names on the corpus and the negative suite; Check R passes (or
+   the D18 matrix); `spec-coverage` passes.
+8. **Locality, determinism and speed:** I9 for names, I12 and I8 as above, the fuzz targets, the
+   speed share. Accept: all hold; fuzz short budgets pass; the share is logged; W1–W3, S5 and
+   `bench parse` within noise.
 
 ## Amendments
 
 ## Review history
+- Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 14 blockers (13 distinct), all fixed;
+  M3-D7 decided; a spike folded into checkpoint 1. Interfaces carry union, constructor and
+  alias types; an explicit packages root; non-root modules through Names until M4;
+  `ProjectResult` with a module table and imports; unjudged modules and root-only records; the
+  sorted-tree digest; a work-budget robustness hook and degenerate shapes; I8/I12 on error
+  paths; O(1) name reads.
+- Round 2: fixes confirmed; 4 problems introduced and fixed (a transitive unjudged rule that
+  needs a blocking import, significant-token positions, a `heads` table, `Con` renamed `App`).
+- Closing check (DRY-RUN): 5 blockers fixed (the root's own binops as oracle targets, chapter
+  4/5 and `expect-resolved` through Names, foreign values a Types `UNSUPPORTED`, the built-in
+  `List`, record-alias constructors); 2 cuts.
+- blueprint final

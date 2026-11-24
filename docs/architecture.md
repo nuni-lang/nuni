@@ -134,9 +134,11 @@ Signatures are shapes only. Private names are left to the milestones.
   - `Package { name, direct_deps: Vec<PackageIdx>, exposed: Vec<ModuleName>, kernel_modules: Vec<ModuleName>, modules: Vec<ModuleSource { name, bytes, in_source_dir }> }`; `in_source_dir` is true for every module found in a source directory, which must have a header naming it, and false for a standalone file (`nuni dump`), which Elm accepts headerless as `Main`;
   - the root's imports resolve against its own modules and its direct dependencies' exposed
     modules. Each package's imports resolve the same way.
-- **`Options`** are `{ threads, retain: Retain::{InterfacesOnly, TypedIr} }`.
-- **`ProjectResult`** is per-module
-  `ModuleOutcome { verdict, diagnostics, typed: Option<TypedIr> }`, plus project errors.
+- **`Options`** are `{ threads, retain: Retain::{InterfacesOnly, TypedIr}, through: Phase }`;
+  analysis stops after `through` (default `Main`), and verdicts use diagnostics up to it (M3).
+- **`ProjectResult`** is, per analyzed module, its package, its resolved imports and
+  `ModuleOutcome { verdict, diagnostics, typed: Option<TypedIr> }`, plus a
+  `ModuleId → (canonical name, Arc<Interface>)` table and project errors (M3).
   Gate B needs `Retain::TypedIr`.
 - **Verdicts.** The first matching rule wins, which mirrors `Build.hs:323-492`:
   1. `Reject(Syntax)`, for the module's own syntax errors, including a header whose name does
@@ -305,12 +307,15 @@ Each line describes one module:
   nuni's.
 - **Check R** compares `resolved` per top-level definition. The oracle side comes from
   `.elmo` `Opt.Expr`, which lowers infix operators to calls (`Optimize/Expression.hs:83`). The
-  digest is therefore source-form-independent: `G ; O`, where
-  - `G` is the sorted, comma-separated set of referenced globals (`pkg:Mod.name`), with
-    `elm/core:Basics.negate` included for unary minus;
-  - `O` is the preorder list of every call whose callee is an infix operator's target function
-    or `Basics.negate`, however it was written (infix, prefix, section, or direct call), printed
-    as `callee(arg,arg)`. Arguments that are not such calls print as `_`.
+  digest is therefore source-form-independent: `G ; O` (amended at M3: `.elmo` reorders record
+  fields, `let` groups and `case` branches, so both parts are order-free), where
+  - `G` is the sorted, comma-separated set of globals (`pkg:Mod.name`, `app` for applications)
+    the definition's own expression references, without itself, with
+    `elm/core:Basics.negate` for unary minus; kernel references are not globals;
+  - `O` is the sorted, space-separated multiset of operator trees: one per call whose callee is
+    an infix operator's target function or `Basics.negate`, however it was written, that is not
+    itself a direct argument of such a call, printed nested as `callee(arg,arg)`; arguments
+    that are not such calls print as `_`.
 
 **Normalized type grammar** (W3C EBNF; whitespace between tokens is insignificant, because
 the comparator parses both sides):
@@ -609,5 +614,6 @@ garbage, S6 look up a rule.
 - M1 checkpoint 6: the patterns-plus-bad-`main` conformance case moves to M5, because neither phase exists in the M1 subset.
 - M1 close: `ModuleSource` gains `in_source_dir` (evidence: Elm 0.19.1 rejects a headerless module in a source directory as MODULE NAME MISSING but accepts a standalone headerless file; `builder/src/Build.hs`, `LInside` vs `LOutside`). Found by the milestone 1 acceptance tester.
 - M2 planning: doc comments are significant (D3); `sig_col` is a `u16` column plus a position bit; the projection covers `blocked`, `project-error` and later-phase nuni limits; the port and effect rules move into the parser; `unfetchable`, the committed registry snapshot and the corpus source path; SHA-1 for zipballs; the merge decision moves to M3. Evidence: elm 0.19.1 `Parse/Space.hs`, `Parse/Primitives.hs`, `Build.hs:574-585`, and the M2 staging spikes.
+- M3 planning: `Options.through` and the richer `ProjectResult` (a dependency rejected at Types before M4 would block every importer; the harness needs each module's imports); the Check R digest made order-free (`.elmo` reorders fields, `let`s and `case` branches); dependencies load from an explicit packages root (the corpus sources are not in an `ELM_HOME`). Evidence: the M3 plan review and `AST/Optimized.hs`.
 - M2 close: I5's CST depth is enforced on the tree (a post-parse height pass), not only by the parser's recursion counter, which wrapper nodes and the iterative `r.a.b` wrap escaped; D4 applied (SIMD kept); a file that is not UTF-8 is a Syntax error, as elm refuses it. Evidence: the CP7 review's 2,557-deep tree without `Limit`, `bench parse`, the M2 acceptance tester.
 - blueprint final
