@@ -38,6 +38,9 @@ pub struct Report {
     pub matched: usize,
     /// Rejected modules whose first-error positions differ, one line each (metric only).
     pub first_error_differs: Vec<String>,
+    /// Modules the oracle blocked only by imports rejected after the compared phase, one line
+    /// each: neither matches nor mismatches (plan M3, "Harness projection through Names").
+    pub unjudged: Vec<String>,
     /// The oracle's records.
     pub oracle: Vec<Record>,
     /// nuni's records.
@@ -73,6 +76,8 @@ pub struct Tally {
     pub matched: usize,
     /// Rejections whose first-error positions differ (a metric).
     pub first_error_differs: usize,
+    /// Unjudged lines, prefixed.
+    pub unjudged: Vec<String>,
     /// Mismatch lines, prefixed.
     pub mismatches: Vec<String>,
     /// Not-comparable lines, prefixed.
@@ -87,6 +92,7 @@ impl Tally {
             Ok(r) => {
                 self.matched += r.matched;
                 self.first_error_differs += r.first_error_differs.len();
+                self.unjudged.extend(r.unjudged.iter().map(|l| format!("{id} {l}")));
                 self.mismatches.extend(r.mismatches.iter().map(|l| format!("{id} {l}")));
                 self.not_comparable.extend(r.not_comparable.iter().map(|l| format!("{id} {l}")));
             }
@@ -102,6 +108,9 @@ impl Tally {
         }
         for l in &self.not_comparable {
             out.push_str(&format!("NOT COMPARED {l}\n"));
+        }
+        for l in &self.unjudged {
+            out.push_str(&format!("UNJUDGED {l}\n"));
         }
         out
     }
@@ -146,7 +155,19 @@ pub fn run_project(
     } else {
         Err(OracleError::Setup("types not needed".into()))
     };
-    compare_project(&project, &id, pristine, typed, through, hooks)
+    // The dependencies' operator functions, from the artifacts the build left in the home.
+    let pkgs = nuni_elm_project::Packages { root: &packages, solution: None };
+    let solution = nuni_elm_project::solve(dir, &pkgs).unwrap_or_default();
+    let dats: Vec<(String, Vec<u8>)> = solution
+        .iter()
+        .filter_map(|(n, v)| {
+            let dat =
+                std::fs::read(packages.join(n).join(v.to_string()).join("artifacts.dat")).ok()?;
+            Some((n.clone(), dat))
+        })
+        .collect();
+    let targets = dependency_targets(dats.iter().map(|(n, d)| (n.as_str(), d.clone())));
+    compare_project(&project, &id, pristine, typed, through, hooks, Some(&targets))
 }
 
 /// Compares nuni on `project` with the oracle's outcomes for it: the pristine build and, when
@@ -158,9 +179,12 @@ pub fn compare_project(
     typed: Result<crate::oracle::Outcome, OracleError>,
     through: Phase,
     hooks: &Hooks,
+    dependency_targets: Option<&BTreeSet<String>>,
 ) -> Result<Report, OracleError> {
     let root = &project.packages[project.root];
     let names: Vec<String> = root.modules.iter().map(|m| m.name.clone()).collect();
+    // Check R runs through Names and on, given the dependencies' operator functions.
+    let check_r = dependency_targets.filter(|_| through >= Phase::Names);
 
     // Oracle side.
     let mut report = Report::default();
@@ -168,11 +192,17 @@ pub fn compare_project(
         Ok(pristine) => {
             let verdicts = module_verdicts(&pristine, &names);
             let typed_error = typed.as_ref().err().map(ToString::to_string);
+            let targets = check_r.map(|deps| oracle_targets(deps, &pristine, &root.name));
             names
                 .iter()
                 .zip(verdicts)
                 .map(|(name, (_, v))| {
                     let mut r = oracle_record(id, name, v, typed.as_ref().ok(), through);
+                    if let Some(targets) = &targets
+                        && r.verdict == Verdict::Accept
+                    {
+                        r.resolved = oracle_digests(&pristine, name, targets);
+                    }
                     // Explain a missing `.elmi` by the failed build; keep any other reason
                     // (such as `unmapped-title`) as it is.
                     if let (Some(e), Verdict::Excluded) = (&typed_error, r.verdict)
@@ -199,6 +229,21 @@ pub fn compare_project(
     // nuni side.
     let mut result =
         check(project, &Options { retain: Retain::TypedIr, through, ..Options::default() });
+    // Each root module's resolved imports of root modules, by name, for the unjudged rule.
+    let root_names: BTreeMap<nuni_base::ModuleId, String> = result
+        .modules
+        .iter()
+        .filter(|m| m.package == project.root)
+        .map(|m| (m.id, m.name.clone()))
+        .collect();
+    let imports: BTreeMap<String, Vec<String>> = result
+        .modules
+        .iter()
+        .filter(|m| m.package == project.root)
+        .map(|m| {
+            (m.name.clone(), m.imports.iter().filter_map(|i| root_names.get(i).cloned()).collect())
+        })
+        .collect();
     // Elm built every dependency module: one nuni does not accept is a mismatch.
     for m in result.modules.iter().filter(|m| m.package != project.root) {
         if m.verdict != NuniVerdict::Accept {
@@ -256,6 +301,9 @@ pub fn compare_project(
             if verdict == Verdict::Accept && through >= Phase::Types {
                 r.types = module_types(m, &result.interner);
             }
+            if verdict == Verdict::Accept && check_r.is_some() {
+                r.resolved = crate::nuni_side::module_digests(m, &result);
+            }
             r
         })
         .collect();
@@ -270,7 +318,8 @@ pub fn compare_project(
         nuni_records.retain(|r| &r.module != drop);
     }
 
-    compare(&oracle_records, &nuni_records, through, &mut report);
+    let unjudged = unjudged(&oracle_records, &imports, through);
+    compare_judged(&oracle_records, &nuni_records, through, &unjudged, &mut report);
     report.mismatches.extend(internal_late);
 
     // Headers versus the oracle.
@@ -307,6 +356,16 @@ pub fn compare_project(
                     "{}: the oracle says {:?} {:?}, the header says {expect:?}",
                     m.name, o.verdict, o.phase
                 ));
+            }
+        }
+        // Resolution digests are read through Names and on.
+        for (def, want) in header.resolved.iter().filter(|_| through >= Phase::Names) {
+            match o.resolved.get(def) {
+                Some(got) if got == want => {}
+                got => report.mismatches.push(format!(
+                    "{}.{def}: the oracle resolves {got:?}, the header says {want}",
+                    m.name
+                )),
             }
         }
         // Types are known only when the comparison goes through Types.
@@ -462,8 +521,112 @@ fn not_comparable(v: Verdict) -> bool {
     matches!(v, Verdict::Excluded | Verdict::Limit | Verdict::Internal)
 }
 
+/// The oracle's operator functions for a root package: the dependencies' (`deps`, from their
+/// `artifacts.dat`), plus those the root's own modules declare (their `.elmi`), plus
+/// `Basics.negate`.
+fn oracle_targets(
+    deps: &BTreeSet<String>,
+    pristine: &crate::oracle::Outcome,
+    root: &str,
+) -> BTreeSet<String> {
+    let pkg = if root.contains('/') { root } else { "app" };
+    let mut out = deps.clone();
+    out.insert("elm/core:Basics.negate".to_owned());
+    for (file, bytes) in &pristine.elmi {
+        let module = file.trim_end_matches(".elmi").replace('-', ".");
+        if let Ok(i) = elmbin::read_elmi(bytes) {
+            out.extend(i.binops.into_iter().map(|(_, b)| format!("{pkg}:{module}.{}", b.func)));
+        }
+    }
+    out
+}
+
+/// The oracle's digests of a module's definitions, from its `.elmo` (empty if it has none).
+fn oracle_digests(
+    pristine: &crate::oracle::Outcome,
+    module: &str,
+    targets: &BTreeSet<String>,
+) -> BTreeMap<String, String> {
+    let file = format!("{}.elmo", module.replace('.', "-"));
+    let Some(bytes) = pristine.elmo.get(&file) else { return BTreeMap::new() };
+    match nuni_base::on_big_stack(|| crate::elmo::read_elmo(bytes)) {
+        Ok(defs) => {
+            defs.iter().map(|d| (d.global.name.clone(), crate::elmo::digest(d, targets))).collect()
+        }
+        Err(_) => BTreeMap::new(),
+    }
+}
+
+/// The operator functions of packages, from their `artifacts.dat` files (`(package, bytes)`):
+/// the dependency side of [`compare_project`]'s Check R.
+pub fn dependency_targets<'a>(
+    dats: impl IntoIterator<Item = (&'a str, Vec<u8>)>,
+) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for (pkg, dat) in dats {
+        if let Ok(t) = crate::elmo::artifacts_targets(&dat, pkg) {
+            out.extend(t);
+        }
+    }
+    out
+}
+
 /// Joins and compares records, appending to `report`.
 pub fn compare(oracle: &[Record], nuni: &[Record], through: Phase, report: &mut Report) {
+    compare_judged(oracle, nuni, through, &BTreeSet::new(), report);
+}
+
+/// The unjudged modules (plan M3, "Harness projection through Names"): from Imports on, an
+/// oracle-`blocked` module whose blocking imports (by nuni's resolution) were each rejected
+/// in a phase after `through`, or are unjudged themselves, in topological order. Nothing can
+/// be said of such a module until the phases after `through` are checked.
+pub fn unjudged(
+    oracle: &[Record],
+    imports: &BTreeMap<String, Vec<String>>,
+    through: Phase,
+) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    if through < Phase::Imports {
+        return out;
+    }
+    let by: BTreeMap<&str, &Record> = oracle.iter().map(|r| (r.module.as_str(), r)).collect();
+    // A fixed point is the topological order's result, without sorting.
+    loop {
+        let before = out.len();
+        for r in oracle.iter().filter(|r| r.verdict == Verdict::Blocked) {
+            if out.contains(&r.module) {
+                continue;
+            }
+            let blocking: Vec<&String> = imports
+                .get(&r.module)
+                .into_iter()
+                .flatten()
+                .filter(|i| by.get(i.as_str()).is_some_and(|o| o.verdict != Verdict::Accept))
+                .collect();
+            let late = |i: &String| {
+                out.contains(i)
+                    || by.get(i.as_str()).is_some_and(|o| {
+                        o.verdict == Verdict::Reject && o.phase.is_some_and(|p| p > through)
+                    })
+            };
+            if !blocking.is_empty() && blocking.iter().all(|i| late(i)) {
+                out.insert(r.module.clone());
+            }
+        }
+        if out.len() == before {
+            return out;
+        }
+    }
+}
+
+/// [`compare`], with the [`unjudged`] modules set aside (a nuni `blocked` still matches).
+pub fn compare_judged(
+    oracle: &[Record],
+    nuni: &[Record],
+    through: Phase,
+    unjudged: &BTreeSet<String>,
+    report: &mut Report,
+) {
     let by = |rs: &[Record]| -> BTreeMap<String, Record> {
         rs.iter().map(|r| (r.module.clone(), r.clone())).collect()
     };
@@ -475,6 +638,13 @@ pub fn compare(oracle: &[Record], nuni: &[Record], through: Phase, report: &mut 
             report.mismatches.push(format!("{m}: no record from {side}"));
             continue;
         };
+        if unjudged.contains(m) && nr.verdict != Verdict::Blocked {
+            report.unjudged.push(format!(
+                "{m}: oracle blocked by imports rejected after {}",
+                through.as_str()
+            ));
+            continue;
+        }
         if not_comparable(or.verdict) || not_comparable(nr.verdict) {
             let side = |r: &Record| match &r.reason {
                 Some(why) => format!("{} ({})", show((r.verdict, r.phase)), brief(why)),
@@ -498,6 +668,29 @@ pub fn compare(oracle: &[Record], nuni: &[Record], through: Phase, report: &mut 
                 None => "none".to_owned(),
             };
             report.first_error_differs.push(format!("{m}: oracle {}, nuni {}", at(or), at(nr)));
+        }
+        // Check R: the definitions of a module both sides accept (not projected), through
+        // Names and on, when the oracle's `.elmo` was read.
+        if ov.0 == Verdict::Accept
+            && !projected
+            && through >= Phase::Names
+            && !or.resolved.is_empty()
+        {
+            let mut ok = true;
+            for (d, nd) in &nr.resolved {
+                match or.resolved.get(d) {
+                    Some(od) if od == nd => {}
+                    od => {
+                        ok = false;
+                        report
+                            .mismatches
+                            .push(format!("{m}.{d}: oracle resolves {od:?}, nuni {nd:?}"));
+                    }
+                }
+            }
+            if !ok {
+                continue;
+            }
         }
         // Gate B: accepted modules whose types are known on both sides (not projected), when
         // the comparison goes through Types.
@@ -530,6 +723,44 @@ mod tests {
         r.phase = phase;
         r.types = types.iter().map(|(a, b)| ((*a).to_owned(), (*b).to_owned())).collect();
         r
+    }
+
+    #[test]
+    fn modules_blocked_only_by_later_rejections_are_unjudged_down_a_chain() {
+        // A is rejected at Types; B imports A and C imports B: both blocked by the oracle,
+        // and through Names nothing can be said of them. E is rejected at Names, so D (which
+        // imports it) is judged; F imports A and E, so one blocking import is judged.
+        let o = [
+            rec("A", Verdict::Reject, Some(Phase::Types), &[]),
+            rec("B", Verdict::Blocked, None, &[]),
+            rec("C", Verdict::Blocked, None, &[]),
+            rec("D", Verdict::Blocked, None, &[]),
+            rec("E", Verdict::Reject, Some(Phase::Names), &[]),
+            rec("F", Verdict::Blocked, None, &[]),
+        ];
+        let imports: BTreeMap<String, Vec<String>> =
+            [("B", vec!["A"]), ("C", vec!["B"]), ("D", vec!["E"]), ("F", vec!["A", "E"])]
+                .into_iter()
+                .map(|(m, is)| (m.to_owned(), is.into_iter().map(str::to_owned).collect()))
+                .collect();
+        let u = unjudged(&o, &imports, Phase::Names);
+        assert_eq!(u.into_iter().collect::<Vec<_>>(), ["B", "C"]);
+        // Through Types, A's rejection is judged: nothing is unjudged.
+        assert!(unjudged(&o, &imports, Phase::Types).is_empty());
+        // nuni accepts B and C (it does not check Types): unjudged, not mismatches; nuni
+        // blocking D and F matches.
+        let mut n = o.clone();
+        n[0] = rec("A", Verdict::Accept, None, &[]);
+        n[1] = rec("B", Verdict::Accept, None, &[]);
+        n[2] = rec("C", Verdict::Accept, None, &[]);
+        let mut r = Report::default();
+        compare_judged(&o, &n, Phase::Names, &unjudged(&o, &imports, Phase::Names), &mut r);
+        assert_eq!(
+            (r.mismatches.len(), r.unjudged.len(), r.matched),
+            (0, 2, 4),
+            "{:?}",
+            r.mismatches
+        );
     }
 
     #[test]

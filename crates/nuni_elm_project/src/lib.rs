@@ -171,6 +171,35 @@ pub struct Packages<'a> {
     pub solution: Option<&'a [(String, String)]>,
 }
 
+/// The exact dependency versions of the project at `dir` (`Packages::solution`, else an
+/// application's `elm.json`, else the newest versions under the packages root), sorted by
+/// name: the packages [`load_with`] loads.
+pub fn solve(dir: &Path, pkgs: &Packages<'_>) -> Result<Vec<(String, Version)>, LoadError> {
+    solution_of(&read_elm_json(dir)?, pkgs)
+}
+
+fn solution_of(elm: &ElmJson, pkgs: &Packages<'_>) -> Result<Vec<(String, Version)>, LoadError> {
+    let parse = |n: &String, v: &String| {
+        Ok((
+            n.clone(),
+            Version::parse(v).ok_or_else(|| LoadError(format!("{n}: bad version {v:?}")))?,
+        ))
+    };
+    let mut solution: Vec<(String, Version)> = match pkgs.solution {
+        Some(s) => s.iter().map(|(n, v)| parse(n, v)).collect::<Result<_, LoadError>>()?,
+        None if elm.kind == "application" => elm
+            .dependencies
+            .iter()
+            .chain(&elm.indirect)
+            .map(|(n, v)| parse(n, v))
+            .collect::<Result<_, LoadError>>()?,
+        None => newest_solution(pkgs.root, &elm.dependencies)?,
+    };
+    solution.sort();
+    solution.dedup();
+    Ok(solution)
+}
+
 /// Loads the project at `dir` with its dependencies (milestone 3): the root package first,
 /// then one [`Package`] per dependency in name order, each with its exposed modules, kernel
 /// modules (`src/Elm/Kernel/*.js`), direct dependencies and every module under `src/`. Also
@@ -178,34 +207,7 @@ pub struct Packages<'a> {
 pub fn load_with(dir: &Path, pkgs: &Packages<'_>) -> Result<(Project, Vec<String>), LoadError> {
     let elm = read_elm_json(dir)?;
     let (modules, paths) = read_modules(dir, &elm.source_dirs)?;
-    let solution: Vec<(String, Version)> = match pkgs.solution {
-        Some(s) => s
-            .iter()
-            .map(|(n, v)| {
-                Ok((
-                    n.clone(),
-                    Version::parse(v)
-                        .ok_or_else(|| LoadError(format!("{n}: bad version {v:?}")))?,
-                ))
-            })
-            .collect::<Result<_, LoadError>>()?,
-        None if elm.kind == "application" => elm
-            .dependencies
-            .iter()
-            .chain(&elm.indirect)
-            .map(|(n, v)| {
-                Ok((
-                    n.clone(),
-                    Version::parse(v)
-                        .ok_or_else(|| LoadError(format!("{n}: bad version {v:?}")))?,
-                ))
-            })
-            .collect::<Result<_, LoadError>>()?,
-        None => newest_solution(pkgs.root, &elm.dependencies)?,
-    };
-    let mut solution = solution;
-    solution.sort();
-    solution.dedup();
+    let solution = solution_of(&elm, pkgs)?;
     let index: std::collections::HashMap<&str, usize> =
         solution.iter().enumerate().map(|(i, (n, _))| (n.as_str(), i + 1)).collect();
     let deps_of = |deps: &[(String, String)]| -> Result<Vec<usize>, LoadError> {

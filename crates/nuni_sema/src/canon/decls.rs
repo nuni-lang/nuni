@@ -138,6 +138,7 @@ impl Lower<'_> {
                 }
                 let args: Vec<AnnId> = arg_nodes.iter().map(|&a| self.ty(a)).collect();
                 let args = self.hir.push_extra(args.into_iter().map(|a| a.0));
+                self.own_ctor_arity.push(arg_nodes.len() as u32);
                 ctors.push(CtorDecl { name: cname, name_span, args });
                 self.add_ctor(
                     &mut ctors_seen,

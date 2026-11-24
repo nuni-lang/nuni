@@ -789,6 +789,7 @@ impl Corpus {
                 Some((_, Err(e))) => Err(format!("nuni cannot load it: {e}")),
                 Some((outcome, Ok(project))) => {
                     let skipped = Err(OracleError::Setup("types not needed".into()));
+                    let targets = self.dependency_targets(&m.solution);
                     Ok(crate::run::compare_project(
                         &project,
                         &m.key,
@@ -796,6 +797,7 @@ impl Corpus {
                         skipped,
                         through,
                         hooks,
+                        Some(&targets),
                     )
                     .map_err(|e| e.to_string())?)
                 }
@@ -804,15 +806,31 @@ impl Corpus {
         }
         let mut out = tally.listing();
         out.push_str(&format!(
-            "corpus check through {}: {} members, {} modules match, {} mismatches, {} not compared ({} rejections differ in first-error position)\n",
+            "corpus check through {}: {} members, {} modules match, {} mismatches, {} not compared, {} unjudged ({} rejections differ in first-error position)\n",
             through.as_str(),
             tally.cases,
             tally.matched,
             tally.mismatches.len(),
             tally.not_comparable.len(),
+            tally.unjudged.len(),
             tally.first_error_differs,
         ));
         Ok((out, tally.exit_code()))
+    }
+
+    /// The operator functions of a member's dependencies, from the artifact store
+    /// (`artifacts/author/project/version/*.dat`): a package's own `infix` declarations do not
+    /// depend on its dependencies' versions, so any stored build of the version serves.
+    fn dependency_targets(&self, solution: &[(String, String)]) -> BTreeSet<String> {
+        let dats = solution.iter().filter_map(|(n, v)| {
+            let dir = self.cache.join("artifacts").join(n).join(v);
+            let mut files: Vec<_> =
+                std::fs::read_dir(&dir).ok()?.flatten().map(|e| e.path()).collect();
+            files.sort();
+            let dat = std::fs::read(files.first()?).ok()?;
+            Some((n.as_str(), dat))
+        });
+        crate::run::dependency_targets(dats)
     }
 
     /// Every included member with its sources' directory, its module paths, and its cached

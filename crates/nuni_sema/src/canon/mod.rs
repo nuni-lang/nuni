@@ -29,13 +29,13 @@
 
 mod decls;
 pub(crate) mod env;
+mod expr;
 
-use nuni_base::hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use nuni_base::hash::FxHashMap as HashMap;
 
 use nuni_base::{Diagnostic, Idx, IndexVec, Phase, Span, Symbol, codes};
 use nuni_ir::{
-    AnnId, AnnKind, Def, DefIndex, ExprId, ExprKind, GlobalRef, Hir, ItemKind, ItemRef, Literal,
-    LocalId, PatId, PatKind, Range,
+    AnnId, AnnKind, Def, DefIndex, ExprId, GlobalRef, Hir, ItemKind, ItemRef, LocalId, Range,
 };
 use nuni_syntax::ast::{self, Syntax};
 use nuni_syntax::{NodeId, SyntaxKind, TokenKind};
@@ -69,8 +69,14 @@ pub(crate) struct Lower<'a> {
     scratch: Vec<Vec<NodeId>>,
     /// Where the last name lookup landed in `NameSyms` (`get_near`'s cursor).
     name_at: std::cell::Cell<usize>,
-    /// Operators already resolved to one operator.
-    ops_ok: HashSet<Symbol>,
+    /// Operators already resolved, with their function, associativity and precedence.
+    ops_ok: HashMap<Symbol, expr::Op>,
+    /// The argument count of each of the module's constructors, by constructor index.
+    own_ctor_arity: Vec<u32>,
+    /// The `let`s being canonicalized, innermost last.
+    let_frames: Vec<expr::LetFrame>,
+    /// Each name a `let` binds: (its frame, its binding).
+    let_node_of: expr::LetNodes,
 }
 
 impl<'a> Lower<'a> {
@@ -161,41 +167,6 @@ impl<'a> Lower<'a> {
         let t = self.c.tree;
         let (first, last) = (t.first_significant(id)?, t.last_significant(id)?);
         (first..=last).find_map(|k| self.sym_of(k)).map(|s| s.1)
-    }
-
-    /// Resolves an operator (`Env.findBinop`): only imported operators are in scope, never the
-    /// module's own `infix` declarations (`Local.add` leaves binops alone; elm/core's `List`
-    /// uses `::` only in patterns). The expression itself is checkpoint 6's.
-    fn binop(&mut self, id: NodeId) {
-        let Some(op) = self.op_symbol(id) else {
-            let at = self.node_bytes(id);
-            self.names(codes::UNKNOWN_OPERATOR, at, "there is no such operator".to_owned());
-            return;
-        };
-        // A chain repeats its operators: each resolves once (failures are reported each time).
-        if self.ops_ok.contains(&op) {
-            return;
-        }
-        let homes = match self.foreign.binops.get(&op).map(Vec::as_slice) {
-            None | Some([]) => 0,
-            Some(v) if v.iter().all(|&(m, _)| m == v[0].0) => 1,
-            Some(_) => 2,
-        };
-        match homes {
-            1 => {
-                self.ops_ok.insert(op);
-            }
-            0 => {
-                let at = self.node_bytes(id);
-                let msg = format!("I cannot find a `{}` operator", self.text(op));
-                self.names(codes::UNKNOWN_OPERATOR, at, msg);
-            }
-            _ => {
-                let at = self.node_bytes(id);
-                let msg = format!("the `{}` operator is ambiguous", self.text(op));
-                self.names(codes::AMBIGUOUS_NAME, at, msg);
-            }
-        }
     }
 
     /// `Q.name` or `name`, for messages.
@@ -296,6 +267,8 @@ impl<'a> Lower<'a> {
                 self.unsupported_at(at);
             }
             let (params, body) = self.function(d, false);
+            let (name, name_span) = (self.hir.defs[idx].name, self.hir.defs[idx].name_span);
+            self.check_annotation(annotation, params.len as usize, name, name_span);
             let def = &mut self.hir.defs[idx];
             def.params = params;
             def.body = body;
@@ -547,243 +520,6 @@ impl<'a> Lower<'a> {
             .collect()
     }
 
-    // ---- definitions and expressions ----
-
-    /// Lowers the parameters and body of a definition or a lambda (`id`'s pattern children,
-    /// then its one other child). A lambda's body is `delayed`: references in it do not count
-    /// as direct uses for the cycle check. With a pattern beyond milestone 1's, the body is
-    /// not walked: its names may be bound by that pattern (M3-D5).
-    fn function(&mut self, id: NodeId, delayed: bool) -> (Range, ExprId) {
-        let t = self.c.tree;
-        let mut pats = self.take();
-        let body_node = if let Some(d) = ast::ValueDecl::cast(t, id) {
-            d.params_into(&mut pats);
-            d.body()
-        } else if let Some(l) = ast::ELambda::cast(t, id) {
-            l.params_into(&mut pats);
-            l.body()
-        } else {
-            None
-        };
-        let mark = self.scope.len();
-        let (params, complete) = self.binders(&pats);
-        self.give(pats);
-        self.lambda_depth += u32::from(delayed);
-        let body = match body_node {
-            Some(b) if complete => self.expr(b),
-            Some(b) => {
-                let at = self.node_bytes(b);
-                self.error_expr(at)
-            }
-            None => {
-                let at = self.node_bytes(id);
-                self.error_expr(at)
-            }
-        };
-        self.lambda_depth -= u32::from(delayed);
-        self.exit_scope(mark);
-        (self.hir.push_extra(params.into_iter().map(|p| p.0)), body)
-    }
-
-    /// Binds one pattern list (parameters of a definition or a lambda), checking duplicates
-    /// within the list and shadowing of anything in scope. Also returns whether every pattern
-    /// is one milestone 1 handles.
-    fn binders(&mut self, pats: &[NodeId]) -> (Vec<PatId>, bool) {
-        let t = self.c.tree;
-        let mut bound_here: HashSet<Symbol> = HashSet::default();
-        let mut out = Vec::new();
-        let mut complete = true;
-        for &p in pats {
-            let at = self.node_bytes(p);
-            let kind = match t.node(p).kind {
-                SyntaxKind::PVar => {
-                    let tok = self.first_sig(p).expect("PVar has a token");
-                    let (_, name) = self.sym_of(tok).expect("PVar is a name");
-                    if bound_here.contains(&name) {
-                        let msg = format!(
-                            "the name `{}` is used for more than one argument",
-                            self.text(name)
-                        );
-                        self.names(codes::DUPLICATE_PARAMETER, at, msg);
-                    } else if self.in_scope.get(&name).is_some_and(|b| !b.is_empty())
-                        || self.top.contains_key(&name)
-                    {
-                        let msg = format!(
-                            "the name `{}` is first defined elsewhere; shadowing is not allowed",
-                            self.text(name)
-                        );
-                        self.names(codes::SHADOWING, at, msg);
-                    }
-                    bound_here.insert(name);
-                    let local = self.hir.locals.push((name, at));
-                    self.scope.push(name);
-                    self.in_scope.entry(name).or_default().push(local);
-                    PatKind::Var(local)
-                }
-                SyntaxKind::PAnything => PatKind::Anything,
-                _ => {
-                    complete = false;
-                    self.unsupported_at(at);
-                    PatKind::Error
-                }
-            };
-            let id = self.hir.pats.push(kind);
-            self.hir.pat_span.push(at);
-            out.push(id);
-        }
-        (out, complete)
-    }
-
-    /// Leaves every scope entered since `mark`.
-    fn exit_scope(&mut self, mark: usize) {
-        for name in self.scope.drain(mark..) {
-            if let Some(b) = self.in_scope.get_mut(&name) {
-                b.pop();
-            }
-        }
-    }
-
-    fn push_expr(&mut self, kind: ExprKind, at: (u32, u32)) -> ExprId {
-        self.hir.expr_span.push(at);
-        self.hir.exprs.push(kind)
-    }
-
-    fn error_expr(&mut self, at: (u32, u32)) -> ExprId {
-        self.push_expr(ExprKind::Error, at)
-    }
-
-    /// A variable or constructor reference (`Canonicalize/Expression.hs` `findVar`,
-    /// `findVarQual`, `findCtor`).
-    fn var(&mut self, tok: u32, at: (u32, u32)) -> ExprId {
-        let t = self.c.tree;
-        let kind = t.tokens.kind[tok as usize];
-        let Some((qual, name)) = self.sym_of(tok) else { return self.error_expr(at) };
-        let upper = matches!(kind, TokenKind::UpperName | TokenKind::QualUpper);
-        if let Some(q) = qual
-            && self.c.kernel
-            && self.text(q).starts_with("Elm.Kernel.")
-        {
-            self.unsupported_at(at);
-            return self.push_expr(ExprKind::Kernel(q, name), at);
-        }
-        if upper {
-            let found = match qual {
-                None => match self.top_ctors.get(&name) {
-                    Some(&item) => Some(GlobalRef { module: self.c.module, item }),
-                    None => {
-                        let l = self.foreign.ctors.exposed(name);
-                        self.report_lookup("constructor", None, name, at, l)
-                    }
-                },
-                Some(q) => {
-                    let l = self.foreign.ctors.qualified(q, name);
-                    self.report_lookup("constructor", qual, name, at, l)
-                }
-            };
-            // Constructors are beyond milestone 1's inference.
-            self.unsupported_at(at);
-            return match found {
-                Some(g) => self.push_expr(ExprKind::Global(g), at),
-                None => self.error_expr(at),
-            };
-        }
-        if qual.is_none() {
-            if let Some(&local) = self.in_scope.get(&name).and_then(|b| b.last()) {
-                return self.push_expr(ExprKind::Local(local), at);
-            }
-            if let Some(&item) = self.top.get(&name) {
-                let i = item.index() as usize;
-                if i < self.hir.defs.len() {
-                    let def = DefIndex::from_usize(i);
-                    if let Some(cur) = self.current {
-                        self.deps[cur].0.push(def);
-                        if self.lambda_depth == 0 {
-                            self.deps[cur].1.push(def);
-                        }
-                    }
-                } else {
-                    // A port or an effect function: typed in milestone 4.
-                    self.unsupported_at(at);
-                }
-                let r = GlobalRef { module: self.c.module, item };
-                return self.push_expr(ExprKind::Global(r), at);
-            }
-        }
-        let l = match qual {
-            None => self.foreign.values.exposed(name),
-            Some(q) => self.foreign.values.qualified(q, name),
-        };
-        match self.report_lookup("variable", qual, name, at, l) {
-            Some(g) => {
-                // Another module's value: typed in milestone 4.
-                self.unsupported_at(at);
-                self.push_expr(ExprKind::Global(g), at)
-            }
-            None => self.error_expr(at),
-        }
-    }
-
-    fn expr(&mut self, id: NodeId) -> ExprId {
-        let t = self.c.tree;
-        let at = self.node_bytes(id);
-        match t.node(id).kind {
-            SyntaxKind::ELiteral => {
-                let tok = self.first_sig(id).expect("literal token");
-                let lit = match t.tokens.kind[tok as usize] {
-                    TokenKind::Int => Literal::Int,
-                    TokenKind::Float => Literal::Float,
-                    TokenKind::String | TokenKind::MultiString => Literal::String,
-                    TokenKind::Char => Literal::Char,
-                    _ => Literal::Unit,
-                };
-                self.push_expr(ExprKind::Literal(lit), at)
-            }
-            SyntaxKind::EVar => {
-                let tok = self.first_sig(id).expect("variable token");
-                self.var(tok, at)
-            }
-            SyntaxKind::ELambda => {
-                let (params, body) = self.function(id, true);
-                self.push_expr(ExprKind::Lambda { params, body }, at)
-            }
-            SyntaxKind::ECall => {
-                let mut parts = self.take();
-                ast::ECall::cast(t, id).expect("kind checked").parts_into(&mut parts);
-                let func = self.expr(parts[0]);
-                let args: Vec<ExprId> = parts[1..].iter().map(|&c| self.expr(c)).collect();
-                self.give(parts);
-                let args = self.hir.push_extra(args.into_iter().map(|a| a.0));
-                self.push_expr(ExprKind::Call { func, args }, at)
-            }
-            SyntaxKind::EParen => match ast::EParen::cast(t, id).and_then(|p| p.inner()) {
-                Some(inner) => self.expr(inner),
-                None => self.error_expr(at),
-            },
-            SyntaxKind::EUnit => self.push_expr(ExprKind::Literal(Literal::Unit), at),
-            SyntaxKind::Missing | SyntaxKind::Error => self.error_expr(at),
-            // Operators resolve now; the operands and the chain come in checkpoint 6.
-            SyntaxKind::EBinOps => {
-                for c in t.children(id) {
-                    if t.node(c).kind == SyntaxKind::Operator {
-                        self.binop(c);
-                    }
-                }
-                self.unsupported_at(at);
-                self.error_expr(at)
-            }
-            SyntaxKind::EOperatorRef => {
-                self.binop(id);
-                self.unsupported_at(at);
-                self.error_expr(at)
-            }
-            // Checkpoint 6: not walked, so nothing in it is reported yet.
-            _ => {
-                self.unsupported_at(at);
-                self.error_expr(at)
-            }
-        }
-    }
-
     fn annotation(&mut self, a: NodeId) -> Option<AnnId> {
         let ty = ast::Annotation::cast(self.c.tree, a)?.tipe()?;
         Some(self.ty(ty))
@@ -930,7 +666,10 @@ pub fn canonicalize(c: &ModuleInput<'_>) -> (Hir, Vec<Diagnostic>) {
         lambda_depth: 0,
         scratch: Vec::new(),
         name_at: std::cell::Cell::new(0),
-        ops_ok: HashSet::default(),
+        ops_ok: HashMap::default(),
+        own_ctor_arity: Vec::new(),
+        let_frames: Vec::new(),
+        let_node_of: HashMap::default(),
     };
     l.module();
     (l.hir, l.diags)

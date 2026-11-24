@@ -380,7 +380,7 @@ impl Corpus {
                     .map_err(|e| e.to_string())
                     .and_then(|(p, _)| {
                         let o = self.oracle.run(&dir, Variant::Pristine, &modules);
-                        compare_project(&p, &id, o, skipped(), through, hooks)
+                        compare_project(&p, &id, o, skipped(), through, hooks, None)
                             .map_err(|e| e.to_string())
                     });
                 cases.push(("elm-format", Case { id, report, syntax_rejected: None }));
@@ -480,7 +480,7 @@ impl Corpus {
             let report = nuni_elm_project::load_with(dir, &pkgs)
                 .map_err(|e| e.to_string())
                 .and_then(|(p, _)| {
-                    compare_project(&p, id, outcome, skipped(), through, hooks)
+                    compare_project(&p, id, outcome, skipped(), through, hooks, None)
                         .map_err(|e| e.to_string())
                 });
             cases.push(("mutants", Case { id: id.clone(), report, syntax_rejected }));

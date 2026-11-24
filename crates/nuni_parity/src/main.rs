@@ -122,11 +122,15 @@ fn print_report(label: &str, r: &nuni_parity::run::Report) {
     for f in &r.first_error_differs {
         println!("FIRST ERROR {label}: {f}");
     }
+    for u in &r.unjudged {
+        println!("UNJUDGED {label}: {u}");
+    }
     println!(
-        "{label}: {} matched, {} mismatched, {} not compared, {} first-error positions differ (metric)",
+        "{label}: {} matched, {} mismatched, {} not compared, {} unjudged, {} first-error positions differ (metric)",
         r.matched,
         r.mismatches.len(),
         r.not_comparable.len(),
+        r.unjudged.len(),
         r.first_error_differs.len()
     );
 }

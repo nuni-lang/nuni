@@ -297,3 +297,13 @@ lookup, each operator resolved once per module: binop 49 → 36 M Ir on 1x). Int
 scheme node into the interface table made W3 87% slower (callgrind: `TypeBuilder::copy` 39%
 inclusive); the plain copy plus a dedup index built only on demand restored it. A one-module
 project takes 4.6 ms (CP3 3.7): elm/core's modules are canonicalized each check (M3-D2).
+
+### CP6: every expression and pattern canonicalized (2026-11-24, load 1.5–1.7)
+Side by side with the CP3 build, 15 runs, `--through main`: W1 8x 71.9 → 77.8 ms (+8.2%), W3 16k
+257.9 → 265.9 (+3.1%), S5 chain 8x 111.8 → 209.7 (+88%), S5 case 8x 43.2 → 65.6 (+52%), S5
+elseif 8x 6.4 → 9.9 (+55%). The S5 shapes were rejected unwalked by milestone 1's
+canonicalization; they are now canonicalized whole (the plan's work). Callgrind, S5 chain 1x:
+canonicalization 97 M Ir of 284 M (about 970 per term, against 1,570 for lexing and parsing);
+`node_bytes` (21 M) and `op_symbol` (20 M) scan for significant tokens per node
+(`first_significant` 16 M, `last_significant` 8 M). Deferred to checkpoint 8 (speed): spans
+from the tree's token positions without the scans, and the per-node child vectors.

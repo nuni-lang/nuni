@@ -175,6 +175,14 @@ pub mod codes {
     pub const UNKNOWN_CTOR: DiagCode = DiagCode(3026);
     /// An operator that is not in scope.
     pub const UNKNOWN_OPERATOR: DiagCode = DiagCode(3027);
+    /// A constructor pattern with the wrong number of arguments.
+    pub const PATTERN_ARITY: DiagCode = DiagCode(3028);
+    /// A record alias's constructor used as a pattern.
+    pub const PATTERN_RECORD_CTOR: DiagCode = DiagCode(3029);
+    /// An annotation with fewer arrows than its definition's parameters.
+    pub const ANNOTATION_TOO_SHORT: DiagCode = DiagCode(3030);
+    /// Operators of equal precedence that cannot be grouped.
+    pub const INFIX_CONFLICT: DiagCode = DiagCode(3031);
 
     // 4xxx — types.
     /// Two types that do not unify.

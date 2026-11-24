@@ -87,7 +87,7 @@ fn corpus_check(repo: &Path, cache: &Path, args: &[&str], inject: Option<&str>) 
 }
 
 const SUMMARY: &str = "corpus check through syntax: 1 members, 2 modules match, 0 mismatches, \
-                       0 not compared (1 rejections differ in first-error position)\n";
+                       0 not compared, 0 unjudged (1 rejections differ in first-error position)\n";
 
 #[test]
 fn a_matching_corpus_exits_0() {
@@ -108,7 +108,7 @@ fn a_names_phase_internal_error_is_projected_away_but_fails_the_run() {
             1,
             "MISMATCH fixture/app Main: nuni internal error (after syntax)\n\
              corpus check through syntax: 1 members, 2 modules match, 1 mismatches, \
-             0 not compared (1 rejections differ in first-error position)\n"
+             0 not compared, 0 unjudged (1 rejections differ in first-error position)\n"
         )
     );
 }
@@ -126,7 +126,7 @@ fn an_unbuilt_member_is_not_compared_and_types_cannot_be_checked() {
             2,
             "NOT COMPARED fixture/app: never built (run `corpus build`)\n\
              corpus check through syntax: 1 members, 0 modules match, 0 mismatches, \
-             1 not compared (0 rejections differ in first-error position)\n"
+             1 not compared, 0 unjudged (0 rejections differ in first-error position)\n"
         )
     );
     let (code, out) = corpus_check(&repo, &cache, &["--through", "types"], None);
@@ -162,7 +162,7 @@ fn an_internal_error_on_a_syntax_rejected_module_still_fails_the_run() {
             1,
             "MISMATCH fixture/app Bad: nuni internal error (after syntax)\n\
              corpus check through syntax: 1 members, 2 modules match, 1 mismatches, \
-             0 not compared (1 rejections differ in first-error position)\n"
+             0 not compared, 0 unjudged (1 rejections differ in first-error position)\n"
         )
     );
     // `check` takes no build options.

@@ -192,6 +192,9 @@ pub fn test_phase(header: &Header, cap: Phase) -> Phase {
         Some(Expect::Blocked | Expect::ProjectError) => phase = phase.max(Phase::Imports),
         _ => {}
     }
+    if !header.resolved.is_empty() {
+        phase = phase.max(Phase::Names);
+    }
     if !header.types.is_empty() {
         phase = phase.max(Phase::Types);
     }

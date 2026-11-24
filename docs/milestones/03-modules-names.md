@@ -329,6 +329,16 @@ Pattern, Expression, Effects) and reports their errors as Names diagnostics:
   memoized by (alias, arguments), linear on `( A, A )` chains; a syntax-broken module keeps
   only internal errors and limits from its analysis against no imports.
 
+- CP6: Check R's nuni side counts a written `negate x` as an operator call, as the oracle side
+  does (its targets include `Basics.negate`), and leaves a definition out of its own `G` by
+  name too (`Basics.negate n = -n`). The oracle's dependency targets come from the oracle home
+  (`run`, conformance; `nuni_elm_project::solve` gives the versions) or the corpus artifact
+  store (any stored build of a version: a package's `infix` declarations do not depend on its
+  dependencies' versions). `expect-resolved` lines are checked against the oracle and raise a
+  test to Names. Unjudged modules are listed (`UNJUDGED`) and counted in the summaries.
+- CP6: `corpus check --through names`: 13,931 modules match with Check R on every definition
+  of every module both sides accept, 0 mismatches, 3 unjudged.
+
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 14 blockers (13 distinct), all fixed;
   M3-D7 decided; a spike folded into checkpoint 1. Interfaces carry union, constructor and

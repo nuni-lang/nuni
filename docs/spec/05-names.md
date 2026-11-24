@@ -66,3 +66,43 @@ payloads, or a record (not extensible) of payloads.
 **[names.export]** A module's `exposing` list names its own values, ports, types and operators,
 each once. `Type(..)` must name a union (exposing its constructors); an alias is exposed without
 `(..)`.
+
+## Expressions and patterns
+
+<a id="names.var"></a>
+**[names.var]** A lower-case name in an expression is a local, else a value of the module (a
+definition or a port), else an imported value; a qualified name is an imported value; a
+capitalized name is a constructor (a union's, or a record alias's), looked up the same way. A
+name that means nothing, or several imported items, is an error. `Elm.Kernel.M.x` is a kernel
+value in kernel packages.
+
+<a id="names.shadowing"></a>
+**[names.shadowing]** A name bound by a parameter, a lambda, a `case` branch or a `let` may not
+be bound already as a local or as a value of the module; imported names may be shadowed. Each
+group of patterns (a definition's or a lambda's parameters, a branch's pattern, the names one
+`let` binds) binds a name once.
+
+<a id="names.pattern"></a>
+**[names.pattern]** A constructor pattern names a union's constructor, with exactly its
+arguments; a record alias's constructor is not a pattern. A tuple pattern has two or three
+parts.
+
+<a id="names.record"></a>
+**[names.record]** A record expression or update gives each field once, and a tuple expression
+has two or three parts.
+
+<a id="names.operator.chain"></a>
+**[names.operator.chain]** `a op b op c …` groups by precedence (higher first), then by
+associativity: operators of equal precedence group only when both are left-associative (from
+the left) or both right-associative (from the right). Otherwise, as for two non-associative
+operators (`a == b == c`), the chain is an error; parentheses decide. `-e` binds tighter than
+every operator.
+
+<a id="names.cycle"></a>
+**[names.cycle]** Definitions may refer to each other in a cycle only through functions. At the
+top level, a cycle of values that use each other directly (not under a lambda) is an error; in
+a `let`, any cycle that includes a value or a destructuring is, even through a lambda.
+
+<a id="names.annotation"></a>
+**[names.annotation]** An annotation has at least as many arrows as its definition has
+parameters, after its aliases are expanded.

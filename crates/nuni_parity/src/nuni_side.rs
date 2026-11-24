@@ -79,3 +79,177 @@ pub fn module_types(m: &ModuleOutcome, interner: &Interner) -> BTreeMap<String, 
     }
     out
 }
+
+/// Check R on nuni's side: each value definition's resolution digest, `G ; O` (architecture:
+/// Data formats, "Check R"). `G` is the sorted set of globals its expression references,
+/// without itself: values, ports, effect functions, constructors and record-alias
+/// constructors used as values (`True`/`False` are literals; patterns, kernel values and
+/// locals are not globals), each `pkg:Module.name`. `O` is the sorted multiset of operator
+/// trees: one per call of an operator's function (any analyzed interface's binops, and
+/// `Basics.negate` for `-e`) that is not a direct argument of another such call, printed
+/// `callee(arg,…)` with nested trees and `_` for other arguments. Walks are iterative.
+pub fn module_digests(
+    m: &ModuleOutcome,
+    result: &nuni_driver::ProjectResult,
+) -> BTreeMap<String, String> {
+    use nuni_base::ModuleId;
+    use nuni_ir::{ExprId, ExprKind, GlobalRef, ItemKind, ItemRef};
+    use std::collections::{BTreeSet, HashSet};
+
+    let mut out = BTreeMap::new();
+    let Some(typed) = &m.typed else { return out };
+    let hir = &typed.hir;
+    let interner = &result.interner;
+    let text = |s| interner.resolve(s);
+    let pkg_of = |c: &nuni_ir::ModuleName| {
+        let (a, p) = (text(c.author), text(c.project));
+        if a == "author" && p == "project" { "app".to_owned() } else { format!("{a}/{p}") }
+    };
+    let name_of = |g: GlobalRef| -> Option<String> {
+        let (canonical, iface) = result.interfaces.get(g.module.0 as usize)?;
+        let i = g.item.index() as usize;
+        let name = match g.item.kind() {
+            ItemKind::Value => iface.values.get(i)?.name,
+            ItemKind::Ctor => iface.ctors.get(i)?.name,
+            ItemKind::Alias => iface.aliases.get(i)?.name,
+            ItemKind::Union => return None,
+        };
+        let module = text(canonical.module);
+        let pkg = pkg_of(canonical);
+        // `True` and `False` are `Bool` literals in Elm's output.
+        if g.item.kind() == ItemKind::Ctor && pkg == "elm/core" && module == "Basics" {
+            let n = text(name);
+            if n == "True" || n == "False" {
+                return None;
+            }
+        }
+        Some(format!("{pkg}:{module}.{}", text(name)))
+    };
+    let targets: HashSet<GlobalRef> = result
+        .interfaces
+        .iter()
+        .enumerate()
+        .flat_map(|(i, (_, iface))| {
+            iface.binops.iter().map(move |b| GlobalRef {
+                module: ModuleId(i as u32),
+                item: ItemRef::new(ItemKind::Value, b.func),
+            })
+        })
+        .collect();
+    const NEGATE: &str = "elm/core:Basics.negate";
+    // An operator call: its callee's name and its arguments.
+    let op_call = |e: ExprId| -> Option<(String, Vec<ExprId>)> {
+        match hir.exprs[e] {
+            ExprKind::Call { func, args } => match hir.exprs[func] {
+                // `negate x` written as a call is an operator call too, as on the oracle side.
+                ExprKind::Global(g) => {
+                    let name = name_of(g)?;
+                    (targets.contains(&g) || name == NEGATE)
+                        .then(|| (name, hir.extra(args).iter().map(|&a| ExprId(a)).collect()))
+                }
+                _ => None,
+            },
+            ExprKind::Negate(x) => Some((NEGATE.to_owned(), vec![x])),
+            _ => None,
+        }
+    };
+    let children = |e: ExprId, out: &mut Vec<ExprId>| match hir.exprs[e] {
+        ExprKind::Lambda { body, .. } => out.push(body),
+        ExprKind::Call { func, args } => {
+            out.push(func);
+            out.extend(hir.extra(args).iter().map(|&a| ExprId(a)));
+        }
+        ExprKind::Negate(x) => out.push(x),
+        ExprKind::List(r) | ExprKind::Tuple(r) => {
+            out.extend(hir.extra(r).iter().map(|&a| ExprId(a)))
+        }
+        ExprKind::If { branches, otherwise } => {
+            out.extend(hir.extra(branches).iter().map(|&a| ExprId(a)));
+            out.push(otherwise);
+        }
+        ExprKind::Let { defs, body } => {
+            out.extend(hir.extra(defs).iter().map(|&d| hir.let_defs[nuni_ir::LetDefId(d)].body));
+            out.push(body);
+        }
+        ExprKind::Case { scrutinee, branches } => {
+            out.push(scrutinee);
+            out.extend(hir.extra(branches).chunks(2).map(|p| ExprId(p[1])));
+        }
+        ExprKind::Access { record, .. } => out.push(record),
+        ExprKind::Update { record, fields } => {
+            out.push(record);
+            out.extend(hir.extra(fields).chunks(2).map(|p| ExprId(p[1])));
+        }
+        ExprKind::Record(r) => out.extend(hir.extra(r).chunks(2).map(|p| ExprId(p[1]))),
+        _ => {}
+    };
+    // A tree, printed iteratively: frames of (callee, arguments, next argument).
+    let tree = |root: ExprId| -> String {
+        let mut s = String::new();
+        let mut stack: Vec<(Vec<ExprId>, usize)> = Vec::new();
+        let (callee, args) = op_call(root).expect("an operator call");
+        s.push_str(&callee);
+        s.push('(');
+        stack.push((args, 0));
+        while let Some((args, k)) = stack.last_mut() {
+            if *k == args.len() {
+                s.push(')');
+                stack.pop();
+                continue;
+            }
+            if *k > 0 {
+                s.push(',');
+            }
+            let a = args[*k];
+            *k += 1;
+            match op_call(a) {
+                Some((callee, inner)) => {
+                    s.push_str(&callee);
+                    s.push('(');
+                    stack.push((inner, 0));
+                }
+                None => s.push('_'),
+            }
+        }
+        s
+    };
+    for (i, def) in hir.defs.iter_enumerated() {
+        let me = GlobalRef { module: m.id, item: ItemRef::new(ItemKind::Value, i.0) };
+        let mut globals: BTreeSet<String> = BTreeSet::new();
+        let mut trees: Vec<String> = Vec::new();
+        // (expression, whether it is a direct argument of an operator call)
+        let mut stack = vec![(def.body, false)];
+        let mut kids = Vec::new();
+        while let Some((e, in_op)) = stack.pop() {
+            let op = op_call(e);
+            if op.is_some() && !in_op {
+                trees.push(tree(e));
+            }
+            match hir.exprs[e] {
+                ExprKind::Global(g) if g != me => {
+                    if let Some(n) = name_of(g) {
+                        globals.insert(n);
+                    }
+                }
+                ExprKind::Negate(_) => {
+                    globals.insert(NEGATE.to_owned());
+                }
+                _ => {}
+            }
+            kids.clear();
+            children(e, &mut kids);
+            let args: Vec<ExprId> = op.map(|(_, a)| a).unwrap_or_default();
+            for &k in &kids {
+                stack.push((k, args.contains(&k)));
+            }
+        }
+        trees.sort();
+        // Without itself, also when it is named through `-e` (`Basics.negate n = -n`).
+        if let Some(me) = name_of(me) {
+            globals.remove(&me);
+        }
+        let g: Vec<String> = globals.into_iter().collect();
+        out.insert(text(def.name).to_owned(), format!("{} ; {}", g.join(","), trees.join(" ")));
+    }
+    out
+}
