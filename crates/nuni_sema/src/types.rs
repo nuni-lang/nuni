@@ -62,7 +62,7 @@ pub(crate) struct TypeBuilder<'a> {
 }
 
 impl<'a> TypeBuilder<'a> {
-    pub fn new(
+    pub(crate) fn new(
         hir: &'a Hir,
         interfaces: &'a HashMap<ModuleId, &'a Interface>,
         module: ModuleId,
@@ -73,7 +73,7 @@ impl<'a> TypeBuilder<'a> {
     }
 
     /// A builder adding to `table`.
-    pub fn with_table(
+    pub(crate) fn with_table(
         hir: &'a Hir,
         interfaces: &'a HashMap<ModuleId, &'a Interface>,
         module: ModuleId,
@@ -92,15 +92,15 @@ impl<'a> TypeBuilder<'a> {
         }
     }
 
-    pub fn table(&self) -> &TypeTable {
+    pub(crate) fn table(&self) -> &TypeTable {
         &self.table
     }
 
-    pub fn into_table(self) -> TypeTable {
+    pub(crate) fn into_table(self) -> TypeTable {
         self.table
     }
 
-    pub fn text(&self, s: Symbol) -> &str {
+    pub(crate) fn text(&self, s: Symbol) -> &str {
         self.interner.resolve(s)
     }
 
@@ -110,7 +110,7 @@ impl<'a> TypeBuilder<'a> {
     }
 
     /// An annotation as a type.
-    pub fn ann(&mut self, a: AnnId) -> TypeId {
+    pub(crate) fn ann(&mut self, a: AnnId) -> TypeId {
         self.ann_in(a, &[], 0)
     }
 
@@ -266,12 +266,12 @@ impl<'a> TypeBuilder<'a> {
     }
 
     /// The poison type.
-    pub fn error(&mut self) -> TypeId {
+    pub(crate) fn error(&mut self) -> TypeId {
         self.table.intern(TypeNode::Error)
     }
 
     /// Follows aliases to the type they stand for.
-    pub fn dealias(&self, mut t: TypeId) -> TypeId {
+    pub(crate) fn dealias(&self, mut t: TypeId) -> TypeId {
         while let TypeNode::Alias(a) = self.table.get(t) {
             t = a.actual;
         }

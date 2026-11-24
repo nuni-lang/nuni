@@ -36,7 +36,7 @@ pub(crate) struct Namespace {
 
 impl Namespace {
     /// Adds a meaning to an unqualified name (`addExposed`, a union of homes).
-    pub fn add(&mut self, name: Symbol, g: GlobalRef) {
+    pub(crate) fn add(&mut self, name: Symbol, g: GlobalRef) {
         let v = self.exposed.entry(name).or_default();
         if !v.contains(&g) {
             v.push(g);
@@ -45,7 +45,7 @@ impl Namespace {
 
     /// Replaces every meaning of an unqualified name: an explicitly exposed type or operator
     /// (`Foreign.hs` `Map.insert`), so `import B exposing (T)` hides an earlier import's `T`.
-    pub fn set(&mut self, name: Symbol, g: GlobalRef) {
+    pub(crate) fn set(&mut self, name: Symbol, g: GlobalRef) {
         self.exposed.insert(name, vec![g]);
     }
 
@@ -57,12 +57,12 @@ impl Namespace {
     }
 
     /// An unqualified name.
-    pub fn exposed(&self, name: Symbol) -> Lookup {
+    pub(crate) fn exposed(&self, name: Symbol) -> Lookup {
         lookup(self.exposed.get(&name))
     }
 
     /// `Prefix.name`.
-    pub fn qualified(&self, prefix: Symbol, name: Symbol) -> Lookup {
+    pub(crate) fn qualified(&self, prefix: Symbol, name: Symbol) -> Lookup {
         lookup(self.qualified.get(&(prefix, name)))
     }
 }
@@ -102,7 +102,7 @@ pub(crate) enum ImportProblem {
 
 impl<'a> Foreign<'a> {
     /// The scope before any import: only the built-in `List` type (`Foreign.hs:62-64`).
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let mut f = Foreign::default();
         f.types.add(Symbol::LIST, GlobalRef::LIST);
         f
@@ -111,7 +111,7 @@ impl<'a> Foreign<'a> {
     /// Adds one import of `module` (`addImport`): every importable name under `prefix`, and
     /// unqualified either all of them (`open`) or the `exposing` entries, each of which may
     /// be wrong.
-    pub fn import(
+    pub(crate) fn import(
         &mut self,
         module: ModuleId,
         iface: &'a Interface,

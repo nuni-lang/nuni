@@ -52,7 +52,7 @@ pub(crate) struct Scope<'a> {
 
 impl<'a> Scope<'a> {
     /// The scope of every slot `i`, named `names[i]`, of package `package[i]`.
-    pub fn new(project: &'a Project, package: Vec<usize>, names: &'a [String]) -> Scope<'a> {
+    pub(crate) fn new(project: &'a Project, package: Vec<usize>, names: &'a [String]) -> Scope<'a> {
         let mut by_name: HashMap<(usize, &str), Vec<usize>> = HashMap::default();
         for (i, n) in names.iter().enumerate() {
             by_name.entry((package[i], n.as_str())).or_default().push(i);
@@ -81,12 +81,12 @@ impl<'a> Scope<'a> {
     }
 
     /// Whether a direct dependency of slot `i`'s package exposes a module of its name.
-    pub fn shadowed(&self, i: usize, name: &str) -> bool {
+    pub(crate) fn shadowed(&self, i: usize, name: &str) -> bool {
         self.foreign[self.package[i]].contains_key(name)
     }
 
     /// Resolves slot `i`'s imports; import errors go to `diagnostics`.
-    pub fn resolve(
+    pub(crate) fn resolve(
         &self,
         i: usize,
         imports: &[Import],
