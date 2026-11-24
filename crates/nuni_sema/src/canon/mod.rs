@@ -370,7 +370,7 @@ impl<'a> Lower<'a> {
                 None => (false, Vec::new()),
                 Some(e) => self.exposing_entries(e),
             };
-            let list: Vec<env::Exposed> = entries.iter().map(|(e, _)| self.exposed_of(e)).collect();
+            let list: Vec<env::Exposed> = entries.iter().map(|&(e, _)| e).collect();
             let problems = self.foreign.import(imp.module, iface, prefix, open, &list);
             let module = self.text(iface.canonical.module).to_owned();
             for (k, p) in problems {
@@ -402,7 +402,7 @@ impl<'a> Lower<'a> {
     }
 
     /// An `exposing` list: whether it is `(..)`, and each entry with its byte range.
-    fn exposing_entries(&self, e: NodeId) -> (bool, Vec<Entry_>) {
+    fn exposing_entries(&self, e: NodeId) -> (bool, Vec<Exposing>) {
         let t = self.c.tree;
         let mut out = Vec::new();
         let mut open = false;
@@ -422,26 +422,22 @@ impl<'a> Lower<'a> {
                     let open = toks.iter().any(|&k| t.tokens.kind[k as usize] == TokenKind::LParen);
                     let span = if open { at } else { self.token_bytes(toks[0]) };
                     out.push((
-                        if upper { Entry::Upper(name, open) } else { Entry::Lower(name) },
+                        if upper {
+                            env::Exposed::Upper { name, open }
+                        } else {
+                            env::Exposed::Lower(name)
+                        },
                         span,
                     ));
                 }
                 SyntaxKind::ExposedOperator => {
                     // `(..)` names no operator: it is never exposed.
-                    out.push((Entry::Operator(self.op_symbol(c).unwrap_or(NO_NAME)), at));
+                    out.push((env::Exposed::Operator(self.op_symbol(c).unwrap_or(NO_NAME)), at));
                 }
                 _ => {}
             }
         }
         (open, out)
-    }
-
-    fn exposed_of(&self, e: &Entry) -> env::Exposed {
-        match *e {
-            Entry::Lower(n) => env::Exposed::Lower(n),
-            Entry::Upper(name, open) => env::Exposed::Upper { name, open },
-            Entry::Operator(op) => env::Exposed::Operator(op),
-        }
     }
 
     // ---- values ----
@@ -663,19 +659,8 @@ pub fn tarjan(n: usize, edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
     out
 }
 
-/// An `exposing` entry with its byte range.
-type Entry_ = (Entry, (u32, u32));
-
-/// An entry of an `exposing` list.
-#[derive(Clone, Copy)]
-pub(crate) enum Entry {
-    /// `name`.
-    Lower(Symbol),
-    /// `Name`, or `Name(..)` when open.
-    Upper(Symbol, bool),
-    /// `(op)`.
-    Operator(Symbol),
-}
+/// An entry of an `exposing` list with its byte range.
+type Exposing = (env::Exposed, (u32, u32));
 
 /// Canonicalizes one module.
 pub fn canonicalize(c: &ModuleInput<'_>) -> (Hir, Vec<Diagnostic>) {

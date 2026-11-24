@@ -79,7 +79,8 @@ pub(crate) struct Foreign<'a> {
     pub interfaces: HashMap<ModuleId, &'a Interface>,
 }
 
-/// A name in an import's `exposing` list.
+/// A name in an `exposing` list (an import's or the module's own).
+#[derive(Clone, Copy)]
 pub(crate) enum Exposed {
     /// `name`.
     Lower(Symbol),

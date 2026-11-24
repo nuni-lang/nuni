@@ -10,8 +10,9 @@ use nuni_ir::{
 };
 use nuni_syntax::{NodeId, SyntaxKind, TokenKind};
 
+use super::Lower;
+use super::env::Exposed;
 use super::env::Lookup;
-use super::{Entry, Lower};
 use crate::types::TypeBuilder;
 
 impl Lower<'_> {
@@ -661,7 +662,7 @@ impl Lower<'_> {
         let mut seen: HashSet<Symbol> = HashSet::default();
         for (e, at) in entries {
             let name = match e {
-                Entry::Lower(n) | Entry::Upper(n, _) | Entry::Operator(n) => n,
+                Exposed::Lower(n) | Exposed::Upper { name: n, .. } | Exposed::Operator(n) => n,
             };
             if !seen.insert(name) {
                 let msg = format!("`{}` is exposed more than once", self.text(name));
@@ -669,7 +670,7 @@ impl Lower<'_> {
                 continue;
             }
             let ok = match e {
-                Entry::Lower(n) => match self.top.get(&n) {
+                Exposed::Lower(n) => match self.top.get(&n) {
                     Some(&i) => {
                         let i = i.index() as usize;
                         let ndefs = self.hir.defs.len();
@@ -687,14 +688,14 @@ impl Lower<'_> {
                     }
                     None => false,
                 },
-                Entry::Operator(op) => match self.hir.binops.iter_mut().find(|b| b.name == op) {
+                Exposed::Operator(op) => match self.hir.binops.iter_mut().find(|b| b.name == op) {
                     Some(b) => {
                         b.exposed = true;
                         true
                     }
                     None => false,
                 },
-                Entry::Upper(n, open) => match self.top_types.get(&n).copied() {
+                Exposed::Upper { name: n, open } => match self.top_types.get(&n).copied() {
                     Some(i) if i.kind() == ItemKind::Union => {
                         self.hir.unions[i.index() as usize].visibility =
                             if open { Visibility::Open } else { Visibility::Closed };
