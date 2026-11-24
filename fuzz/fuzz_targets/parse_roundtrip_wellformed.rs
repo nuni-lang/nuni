@@ -1,6 +1,7 @@
 //! I2, I3 and I5 on any input: the tree reprints the input exactly, is well formed, and the
-//! parser survives any nesting. Then the whole pipeline (`nuni_driver::check`, so `analyze`
-//! too) runs on it: a panic anywhere fails the target (libFuzzer's panic hook aborts before
+//! parser survives any nesting. Then the whole pipeline (`nuni_driver::check` through Names,
+//! so imports and canonicalization too, against elm/core's sources from the corpus cache or
+//! `$NUNI_FUZZ_ELM_CORE`; without them, against no dependencies) runs on it: a panic anywhere fails the target (libFuzzer's panic hook aborts before
 //! the driver's `catch_unwind` could turn it into an `Internal` diagnostic), and so does any
 //! `Internal` diagnostic.
 //!
@@ -18,6 +19,21 @@
 use libfuzzer_sys::fuzz_target;
 use nuni_base::{DiagKind, FileId};
 use nuni_driver::{ModuleSource, Options, Package, Project, check};
+
+/// elm/core 1.0.5's sources, loaded once.
+fn core() -> Option<&'static Package> {
+    static CORE: std::sync::OnceLock<Option<Package>> = std::sync::OnceLock::new();
+    CORE.get_or_init(|| {
+        let dir = std::env::var_os("NUNI_FUZZ_ELM_CORE").map(std::path::PathBuf::from).or_else(|| {
+            Some(std::path::PathBuf::from(std::env::var_os("HOME")?).join(".cache/nuni/corpus/src/elm/core/1.0.5"))
+        })?;
+        let root = dir.parent()?.parent()?.parent()?.to_path_buf();
+        let pkgs = nuni_elm_project::Packages { root: &root, solution: None };
+        let (p, _) = nuni_elm_project::load_with(&dir, &pkgs).ok()?;
+        p.packages.into_iter().next()
+    })
+    .as_ref()
+}
 use nuni_syntax::{ParseOptions, SourceText, lex, parse};
 
 fuzz_target!(|data: &[u8]| {
@@ -31,7 +47,7 @@ fuzz_target!(|data: &[u8]| {
         tree.verify().expect("I3");
 
         let name = match (opts.kernel, opts.package) {
-            (true, _) => "elm/core",
+            (true, _) => "elm/fuzz",
             (false, true) => "author/project",
             _ => "app",
         };
@@ -39,11 +55,15 @@ fuzz_target!(|data: &[u8]| {
             packages: vec![Package {
                 name: name.into(),
                 modules: vec![ModuleSource { name: "Main".into(), bytes: src, in_source_dir: false }],
+                direct_deps: if core().is_some() { vec![1] } else { Vec::new() },
                 ..Package::default()
             }],
             root: 0,
         };
-        let result = check(&project, &Options::default());
+        let mut project = project;
+        project.packages.extend(core().cloned());
+        let options = Options { through: nuni_base::Phase::Names, ..Options::default() };
+        let result = check(&project, &options);
         for m in &result.modules {
             let internal: Vec<_> = m.diagnostics.iter().filter(|d| d.kind == DiagKind::Internal).collect();
             assert!(internal.is_empty(), "internal errors: {internal:?}");

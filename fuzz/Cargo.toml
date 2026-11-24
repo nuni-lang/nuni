@@ -16,6 +16,9 @@ libfuzzer-sys = "0.4.13"
 nuni_base = { path = "../crates/nuni_base" }
 nuni_syntax = { path = "../crates/nuni_syntax" }
 nuni_driver = { path = "../crates/nuni_driver" }
+nuni_elm_project = { path = "../crates/nuni_elm_project" }
+nuni_ir = { path = "../crates/nuni_ir" }
+nuni_sema = { path = "../crates/nuni_sema" }
 
 [[bin]]
 name = "lex_roundtrip"
@@ -34,6 +37,13 @@ bench = false
 [[bin]]
 name = "parse_roundtrip_wellformed"
 path = "fuzz_targets/parse_roundtrip_wellformed.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "analyze_no_panic"
+path = "fuzz_targets/analyze_no_panic.rs"
 test = false
 doc = false
 bench = false

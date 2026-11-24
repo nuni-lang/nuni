@@ -569,10 +569,25 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
     };
     // (slot, tree, diagnostics, name, parsed without syntax errors); the local tables, which
     // borrow the sources, end here.
+    // Merged in the sorted order, so symbol numbers are deterministic; in the I12 test mode
+    // (a seeded interner) in a seeded permutation of it, so that no output may depend on it.
+    let mut merge_order: Vec<usize> = (0..n).filter(|&i| parsed[i].is_some()).collect();
+    if let Some(seed) = options.interner_seed {
+        let mut rng = nuni_base::rng::SplitMix64::new(seed ^ 0x05ee_d0ff_11e5);
+        for k in (1..merge_order.len()).rev() {
+            merge_order.swap(k, rng.below(k + 1));
+        }
+    }
+    for &i in &merge_order {
+        if let Some(p) = &mut parsed[i] {
+            let remap = interner.merge(&p.local);
+            p.tree.name_syms.remap(&remap);
+        }
+    }
     let mut read: Vec<(usize, SyntaxTree, Vec<Diagnostic>, String, bool)> = Vec::with_capacity(n);
     for (i, p) in parsed.into_iter().enumerate() {
-        if let Some(Parsed { mut tree, local, diagnostics, name, ok, .. }) = p {
-            tree.name_syms.remap(&interner.merge(&local));
+        if let Some(Parsed { tree, local, diagnostics, name, ok, .. }) = p {
+            drop(local);
             read.push((i, tree, diagnostics, name, ok));
         }
     }

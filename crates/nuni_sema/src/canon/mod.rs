@@ -100,14 +100,24 @@ impl<'a> Lower<'a> {
     /// The byte range of a node, from its first to its last significant token (trivia
     /// excluded).
     fn node_bytes(&self, id: NodeId) -> (u32, u32) {
+        // Tight scans: this runs for every expression, pattern and type (S5 chains).
         let t = self.c.tree;
-        match (t.first_significant(id), t.last_significant(id)) {
-            (Some(first), Some(last)) => (t.tokens.range(first).0, t.tokens.range(last).1),
-            _ => {
-                let at = t.tokens.start[t.node(id).first_token as usize];
-                (at, at)
-            }
+        let n = t.node(id);
+        let kinds = &t.tokens.kind;
+        let skip = |k: TokenKind| k.is_trivia() || k == TokenKind::DocComment;
+        let mut first = n.first_token;
+        while first < n.end_token && skip(kinds[first as usize]) {
+            first += 1;
         }
+        if first == n.end_token {
+            let at = t.tokens.start[n.first_token as usize];
+            return (at, at);
+        }
+        let mut last = n.end_token - 1;
+        while kinds[last as usize].is_trivia() {
+            last -= 1;
+        }
+        (t.tokens.start[first as usize], t.tokens.start[last as usize + 1])
     }
 
     fn token_bytes(&self, tok: u32) -> (u32, u32) {
@@ -164,9 +174,15 @@ impl<'a> Lower<'a> {
     /// of the node (an `Operator` is its run; `(op)` starts with its parenthesis). No
     /// allocation: S5 chains have one operator per term.
     fn op_symbol(&self, id: NodeId) -> Option<Symbol> {
+        // An operator's run is named on its first character: one lookup in the common case.
         let t = self.c.tree;
-        let (first, last) = (t.first_significant(id)?, t.last_significant(id)?);
-        (first..=last).find_map(|k| self.sym_of(k)).map(|s| s.1)
+        let n = t.node(id);
+        let first =
+            (n.first_token..n.end_token).find(|&k| !t.tokens.kind[k as usize].is_trivia())?;
+        if let Some((_, s)) = self.sym_of(first) {
+            return Some(s);
+        }
+        (first + 1..n.end_token).find_map(|k| self.sym_of(k)).map(|s| s.1)
     }
 
     /// `Q.name` or `name`, for messages.
@@ -175,6 +191,18 @@ impl<'a> Lower<'a> {
             Some(q) => format!("{}.{}", self.text(q), self.text(name)),
             None => self.text(name).to_owned(),
         }
+    }
+
+    /// The first child of a node, without allocating.
+    fn first_child(&self, id: NodeId) -> Option<NodeId> {
+        Syntax::new(self.c.tree, id).children_rev().last()
+    }
+
+    /// The children of a node in a scratch list; return it with [`Lower::give`].
+    fn kids(&mut self, id: NodeId) -> Vec<NodeId> {
+        let mut v = self.take();
+        Syntax::new(self.c.tree, id).children_into(&mut v);
+        v
     }
 
     /// A scratch list from the pool.

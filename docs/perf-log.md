@@ -307,3 +307,25 @@ canonicalization 97 M Ir of 284 M (about 970 per term, against 1,570 for lexing 
 `node_bytes` (21 M) and `op_symbol` (20 M) scan for significant tokens per node
 (`first_significant` 16 M, `last_significant` 8 M). Deferred to checkpoint 8 (speed): spans
 from the tree's token positions without the scans, the per-node child vectors, and the allocations per pattern group or name (`enter`'s set, a `let_node_of` entry per `let` binding, a `TypeBuilder` per annotated function with parameters; the plan's Data layout rule).
+
+### CP8: speed of the milestone (2026-11-24, load 1.0–2.9)
+Changes, by profile (callgrind, S5 chain 1x, canonicalization inclusive): tight
+`node_bytes` scans (21 → 12 M Ir), one lookup for an operator's symbol (`op_symbol` 20 → 15
+M), pooled child lists instead of a vector per node, literal patterns read their token
+directly, a linear duplicate check for small pattern groups, and the annotation-arity check
+counting written arrows before building a `TypeBuilder` (W1: +8.2% → +2.9% against CP3):
+canonicalization 97 → 81 M Ir. Tried and rejected: reserving the HIR's expression arrays from
+the token count (no change on S5, W3 slightly worse).
+Side by side with the CP3 build (6988ec8), `--through main`: W1 8x 74.8 → 75.2 ms (noise), W2
+800k 35.2 → 34.3 (noise), W3 16k 259.3 → 272.6 (+5.1%, 30 runs), S5 chain 8x 111.8 → 206.3
+(+84%), S5 case 8x 44.1 → 62.2 (+41%), S5 elseif 8x 7.0 → 10.0 (+43%). Explained, with the
+plan's requirement: milestone 1's canonicalization rejected `case`, `if`, operator chains and
+lets unwalked; they are now canonicalized whole (S5 chain: 268 against 170 M Ir on 1x, peak
+memory 102 → 187 MB at 8x for its 800,000-term HIR), linear (1x/2x/4x/8x 20.6/36.8/69.0/
+135.2 ms at CP4+5), and W3's 2.9% more instructions are its own and elm/core's
+canonicalization on every check. Deferred to the full pass: canonicalization per term on
+chains (operand and operator spans, the operator memo's hashing, the call nodes), and the
+dedup of `ty`'s argument vectors.
+Speed share (plan): `nuni check --through names` of NoRedInk/noredink-ui 35.9.3 (99 modules,
+its dependencies included): 43.7 ms, against elm 0.19.1's cold full build 0.36 s (M2 phase
+profile): 12%.

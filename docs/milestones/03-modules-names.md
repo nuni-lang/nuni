@@ -361,6 +361,16 @@ Pattern, Expression, Effects) and reports their errors as Names diagnostics:
   runs too. elm-format's cases run Check R; `negative check` counts unjudged modules and
   ledger firings.
 
+- CP8: I8 and I12 are one test (`tests/determinism.rs`): every corpus member, conformance test
+  and names mutant (2,394 projects) under six configurations (1 and 24 threads, four interner
+  seeds), diffing verdicts, diagnostics with messages and labels, types and digests. Two seeds
+  missed a deliberate symbol-order bug (a permutation may keep two modules' order); four catch
+  it. A seeded interner also permutes the cross-file merge order in the driver. I9 for names
+  (`tests/recovery_locality_names.rs`): 2,000 local body mutants; a definition referring to
+  the mutated one (in either version, transitively) may change. `analyze_no_panic` analyzes
+  against elm/core's interfaces built once; `parse_roundtrip_wellformed` runs the driver
+  through Names with elm/core's sources (both from the corpus cache, `$NUNI_FUZZ_ELM_CORE`).
+
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 14 blockers (13 distinct), all fixed;
   M3-D7 decided; a spike folded into checkpoint 1. Interfaces carry union, constructor and

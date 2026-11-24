@@ -16,8 +16,8 @@
 use nuni_base::hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use nuni_base::{Idx, Symbol, codes};
 use nuni_ir::{
-    AnnId, Assoc, DefIndex, ExprId, ExprKind, GlobalRef, ItemKind, ItemRef, LetDef, Literal,
-    LocalId, PatId, PatKind, Range, TypeNode,
+    AnnId, AnnKind, Assoc, DefIndex, ExprId, ExprKind, GlobalRef, ItemKind, ItemRef, LetDef,
+    Literal, LocalId, PatId, PatKind, Range, TypeNode,
 };
 use nuni_syntax::ast;
 use nuni_syntax::{NodeId, SyntaxKind, TokenKind};
@@ -70,9 +70,13 @@ impl Lower<'_> {
     /// Checks one group of bound names (distinct, shadowing nothing in scope) and brings
     /// them into scope.
     fn enter(&mut self, binds: &[Bind]) {
+        // Groups are small: a linear scan for repeats unless one is large.
         let mut seen: HashSet<Symbol> = HashSet::default();
-        for &(name, at, _) in binds {
-            if !seen.insert(name) {
+        let large = binds.len() > 16;
+        for (i, &(name, at, _)) in binds.iter().enumerate() {
+            let repeated =
+                if large { !seen.insert(name) } else { binds[..i].iter().any(|b| b.0 == name) };
+            if repeated {
                 let msg = format!("the name `{}` is bound more than once here", self.text(name));
                 self.names(codes::DUPLICATE_PARAMETER, at, msg);
             } else if self.in_scope.get(&name).is_some_and(|b| !b.is_empty())
@@ -117,23 +121,24 @@ impl Lower<'_> {
             SyntaxKind::PAnything => PatKind::Anything,
             SyntaxKind::PUnit => PatKind::Unit,
             SyntaxKind::PLiteral => {
-                let lit =
-                    self.own_tokens(id).into_iter().find_map(|k| match t.tokens.kind[k as usize] {
-                        TokenKind::Int => Some(Literal::Int),
-                        TokenKind::String | TokenKind::MultiString => Some(Literal::String),
-                        TokenKind::Char => Some(Literal::Char),
-                        TokenKind::Float => Some(Literal::Float),
-                        _ => None,
-                    });
+                // The literal is the last significant token (after a `-` for a negative one).
+                let lit = t.last_significant(id).and_then(|k| match t.tokens.kind[k as usize] {
+                    TokenKind::Int => Some(Literal::Int),
+                    TokenKind::String | TokenKind::MultiString => Some(Literal::String),
+                    TokenKind::Char => Some(Literal::Char),
+                    TokenKind::Float => Some(Literal::Float),
+                    _ => None,
+                });
                 lit.map_or(PatKind::Error, PatKind::Literal)
             }
-            SyntaxKind::PParen => match t.children(id).first() {
+            SyntaxKind::PParen => match self.first_child(id).as_ref() {
                 Some(&inner) => return self.pattern(inner, binds),
                 None => PatKind::Error,
             },
             SyntaxKind::PTuple => {
-                let parts: Vec<PatId> =
-                    t.children(id).into_iter().map(|c| self.pattern(c, binds)).collect();
+                let kids = self.kids(id);
+                let parts: Vec<PatId> = kids.iter().map(|&c| self.pattern(c, binds)).collect();
+                self.give(kids);
                 if parts.len() > 3 {
                     let msg = "a tuple has at most three parts; use a record".to_owned();
                     self.names(codes::TUPLE_TOO_LARGE, at, msg);
@@ -143,14 +148,16 @@ impl Lower<'_> {
                 }
             }
             SyntaxKind::PList => {
-                let parts: Vec<PatId> =
-                    t.children(id).into_iter().map(|c| self.pattern(c, binds)).collect();
+                let kids = self.kids(id);
+                let parts: Vec<PatId> = kids.iter().map(|&c| self.pattern(c, binds)).collect();
+                self.give(kids);
                 PatKind::List(self.hir.push_extra(parts.into_iter().map(|p| p.0)))
             }
             SyntaxKind::PCons => {
                 // `a :: b :: c` is `a :: (b :: c)`.
-                let parts: Vec<PatId> =
-                    t.children(id).into_iter().map(|c| self.pattern(c, binds)).collect();
+                let kids = self.kids(id);
+                let parts: Vec<PatId> = kids.iter().map(|&c| self.pattern(c, binds)).collect();
+                self.give(kids);
                 let mut parts = parts;
                 let Some(mut rest) = parts.pop() else { return self.push_pat(PatKind::Error, at) };
                 while let Some(head) = parts.pop() {
@@ -160,7 +167,7 @@ impl Lower<'_> {
                 return rest;
             }
             SyntaxKind::PAs => {
-                let inner = match t.children(id).first() {
+                let inner = match self.first_child(id).as_ref() {
                     Some(&c) => self.pattern(c, binds),
                     None => self.push_pat(PatKind::Error, at),
                 };
@@ -191,8 +198,9 @@ impl Lower<'_> {
 
     /// `Ctor p…` (`canonicalizeCtor`): arity, and no record-alias constructor.
     fn ctor_pattern(&mut self, id: NodeId, at: (u32, u32), binds: &mut Vec<Bind>) -> PatId {
-        let t = self.c.tree;
-        let args: Vec<PatId> = t.children(id).into_iter().map(|c| self.pattern(c, binds)).collect();
+        let kids = self.kids(id);
+        let args: Vec<PatId> = kids.iter().map(|&c| self.pattern(c, binds)).collect();
+        self.give(kids);
         let Some(tok) = self.first_sig(id) else { return self.push_pat(PatKind::Error, at) };
         let Some((qual, name)) = self.sym_of(tok) else { return self.push_pat(PatKind::Error, at) };
         let name_at = self.token_bytes(tok);
@@ -294,6 +302,16 @@ impl Lower<'_> {
     /// (`gatherTypedArgs`, `AnnotationTooShort`).
     pub(super) fn annotation_too_short(&self, ann: AnnId, params: usize) -> bool {
         if params == 0 {
+            return false;
+        }
+        // Enough arrows written: no alias needs expanding (the common case, without a table).
+        let mut arrows = 0;
+        let mut a = ann;
+        while let AnnKind::Arrow(_, r) = self.hir.anns[a] {
+            arrows += 1;
+            a = r;
+        }
+        if arrows >= params {
             return false;
         }
         let mut b = crate::types::TypeBuilder::new(
@@ -452,7 +470,7 @@ impl Lower<'_> {
                 // Beyond milestone 1's inference (M3-D5).
                 self.unsupported_at(at);
                 match kind {
-                    SyntaxKind::ENegate => match t.children(id).first() {
+                    SyntaxKind::ENegate => match self.first_child(id).as_ref() {
                         Some(&e) => {
                             let e = self.expr(e);
                             self.push_expr(ExprKind::Negate(e), at)
@@ -460,7 +478,9 @@ impl Lower<'_> {
                         None => self.error_expr(at),
                     },
                     SyntaxKind::EList => {
-                        let r = self.exprs(&t.children(id));
+                        let kids = self.kids(id);
+                        let r = self.exprs(&kids);
+                        self.give(kids);
                         self.push_expr(ExprKind::List(r), at)
                     }
                     SyntaxKind::ETuple => {
@@ -493,7 +513,7 @@ impl Lower<'_> {
                         self.push_expr(ExprKind::Update { record, fields }, at)
                     }
                     SyntaxKind::EAccess => {
-                        let record = match t.children(id).first() {
+                        let record = match self.first_child(id).as_ref() {
                             Some(&r) => self.expr(r),
                             None => self.error_expr(at),
                         };
@@ -550,7 +570,7 @@ impl Lower<'_> {
         for f in t.children(id).into_iter().filter(|&f| t.node(f).kind == SyntaxKind::EField) {
             let Some(k) = self.first_sig(f) else { continue };
             let Some((_, name)) = self.sym_of(k) else { continue };
-            let value = match t.children(f).first() {
+            let value = match self.first_child(f).as_ref() {
                 Some(&e) => self.expr(e),
                 None => {
                     let a = self.node_bytes(f);
@@ -624,7 +644,7 @@ impl Lower<'_> {
                 let local = self.first_sig(d).and_then(|k| self.bind(k, &mut binds));
                 nodes.push((d, local, None));
             } else {
-                let pat = match t.children(d).first() {
+                let pat = match self.first_child(d).as_ref() {
                     Some(&p) => self.pattern(p, &mut binds),
                     None => self.push_pat(PatKind::Error, at),
                 };
@@ -737,7 +757,7 @@ impl Lower<'_> {
             return None;
         };
         if let Some(&found) = self.ops_ok.get(&op) {
-            return Some(Op { at: self.node_bytes(id), ..found });
+            return Some(Op { at: self.op_at(id), ..found });
         }
         let homes = self.foreign.binops.get(&op).cloned().unwrap_or_default();
         match homes.as_slice() {
@@ -752,7 +772,7 @@ impl Lower<'_> {
                 let func = GlobalRef { module: *m, item: ItemRef::new(ItemKind::Value, b.func) };
                 let found = Op { func, assoc: b.assoc, prec: b.prec, at: (0, 0) };
                 self.ops_ok.insert(op, found);
-                Some(Op { at: self.node_bytes(id), ..found })
+                Some(Op { at: self.op_at(id), ..found })
             }
             _ => {
                 let at = self.node_bytes(id);
@@ -769,13 +789,15 @@ impl Lower<'_> {
         let t = self.c.tree;
         let mut operands = Vec::new();
         let mut ops: Vec<Option<Op>> = Vec::new();
-        for c in t.children(id) {
+        let kids = self.kids(id);
+        for &c in &kids {
             if t.node(c).kind == SyntaxKind::Operator {
                 ops.push(self.operator(c));
             } else {
                 operands.push(self.expr(c));
             }
         }
+        self.give(kids);
         if ops.iter().any(Option::is_none) || operands.len() != ops.len() + 1 {
             return self.error_expr(at);
         }
@@ -806,6 +828,11 @@ impl Lower<'_> {
             self.reduce(&mut out, &mut stack);
         }
         out.pop().expect("one expression remains")
+    }
+
+    /// An operator node's span: its run of characters, which has no trivia inside.
+    fn op_at(&self, id: NodeId) -> (u32, u32) {
+        self.node_bytes(id)
     }
 
     fn reduce(&mut self, out: &mut Vec<ExprId>, stack: &mut Vec<Op>) {
