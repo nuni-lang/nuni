@@ -7,7 +7,7 @@
 
 use nuni_base::hash::FxHashMap as HashMap;
 use nuni_base::{ModuleId, Symbol};
-use nuni_ir::{GlobalRef, Interface, ItemKind, ItemRef, Visibility};
+use nuni_ir::{Assoc, GlobalRef, Interface, ItemKind, ItemRef, Visibility};
 
 /// What a name means in one namespace.
 pub(crate) enum Lookup {
@@ -72,10 +72,28 @@ pub(crate) struct Foreign<'a> {
     pub values: Namespace,
     pub types: Namespace,
     pub ctors: Namespace,
-    /// Operators: each to the (module, index into its `binops`) it may mean.
-    pub binops: HashMap<Symbol, Vec<(ModuleId, u32)>>,
+    /// Operators: each to every imported operator it may mean.
+    pub binops: HashMap<Symbol, Vec<Binop>>,
     /// The imported interfaces.
     pub interfaces: HashMap<ModuleId, &'a Interface>,
+}
+
+/// An imported operator, resolved when imported so a use needs one lookup.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Binop {
+    /// The module that declares it.
+    pub module: ModuleId,
+    /// Its function.
+    pub func: GlobalRef,
+    pub assoc: Assoc,
+    pub prec: u8,
+}
+
+/// The operator `iface.binops[i]` of `module`.
+fn binop(module: ModuleId, iface: &Interface, i: usize) -> Binop {
+    let b = &iface.binops[i];
+    let func = GlobalRef { module, item: ItemRef::new(ItemKind::Value, b.func) };
+    Binop { module, func, assoc: b.assoc, prec: b.prec }
 }
 
 /// A name in an `exposing` list (an import's or the module's own).
@@ -154,9 +172,10 @@ impl<'a> Foreign<'a> {
         }
         if open {
             for (i, b) in iface.binops.iter().enumerate() {
+                let op = binop(module, iface, i);
                 let v = self.binops.entry(b.name).or_default();
-                if !v.contains(&(module, i as u32)) {
-                    v.push((module, i as u32));
+                if !v.contains(&op) {
+                    v.push(op);
                 }
             }
         }
@@ -228,7 +247,7 @@ impl<'a> Foreign<'a> {
             }
             Exposed::Operator(op) => match iface.binops.iter().position(|b| b.name == op) {
                 Some(i) => {
-                    self.binops.insert(op, vec![(module, i as u32)]);
+                    self.binops.insert(op, vec![binop(module, iface, i)]);
                     Ok(())
                 }
                 None => Err(ImportProblem::NotFound),

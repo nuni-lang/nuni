@@ -16,8 +16,8 @@
 use nuni_base::hash::FxHashSet as HashSet;
 use nuni_base::{Idx, Symbol, codes};
 use nuni_ir::{
-    AnnId, AnnKind, Assoc, DefIndex, ExprId, ExprKind, GlobalRef, ItemKind, ItemRef, LetDef,
-    Literal, LocalId, PatId, PatKind, Range, TypeNode,
+    AnnId, AnnKind, Assoc, DefIndex, ExprId, ExprKind, GlobalRef, ItemKind, LetDef, Literal,
+    LocalId, PatId, PatKind, Range, TypeNode,
 };
 use nuni_syntax::ast;
 use nuni_syntax::{NodeId, SyntaxKind, TokenKind};
@@ -735,26 +735,24 @@ impl Lower<'_> {
             self.names(codes::UNKNOWN_OPERATOR, at, "there is no such operator".to_owned());
             return None;
         };
-        if let Some(&found) = self.ops_ok.get(&op) {
-            return Some(Op { at: self.node_bytes(id), ..found });
-        }
-        let homes = self.foreign.binops.get(&op).cloned().unwrap_or_default();
-        match homes.as_slice() {
-            [] => {
-                let at = self.node_bytes(id);
+        let at = self.node_bytes(id);
+        // One lookup, no copy of the candidates: the error arms need `self` back.
+        let found = match self.foreign.binops.get(&op).map_or(&[][..], Vec::as_slice) {
+            [] => Err(false),
+            // One module may export it through several imports.
+            [b, rest @ ..] if rest.iter().all(|b2| b2.module == b.module) => {
+                Ok(Op { func: b.func, assoc: b.assoc, prec: b.prec, at })
+            }
+            _ => Err(true),
+        };
+        match found {
+            Ok(found) => Some(found),
+            Err(false) => {
                 let msg = format!("I cannot find a `{}` operator", self.text(op));
                 self.names(codes::UNKNOWN_OPERATOR, at, msg);
                 None
             }
-            [(m, i), rest @ ..] if rest.iter().all(|(m2, _)| m2 == m) => {
-                let b = &self.foreign.interfaces[m].binops[*i as usize];
-                let func = GlobalRef { module: *m, item: ItemRef::new(ItemKind::Value, b.func) };
-                let found = Op { func, assoc: b.assoc, prec: b.prec, at: (0, 0) };
-                self.ops_ok.insert(op, found);
-                Some(Op { at: self.node_bytes(id), ..found })
-            }
-            _ => {
-                let at = self.node_bytes(id);
+            Err(true) => {
                 let msg = format!("the `{}` operator is ambiguous", self.text(op));
                 self.names(codes::AMBIGUOUS_NAME, at, msg);
                 None

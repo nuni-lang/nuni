@@ -69,8 +69,6 @@ pub(crate) struct Lower<'a> {
     scratch: Vec<Vec<NodeId>>,
     /// Where the last name lookup landed in `NameSyms` (`get_near`'s cursor).
     name_at: std::cell::Cell<usize>,
-    /// Operators already resolved, with their function, associativity and precedence.
-    ops_ok: HashMap<Symbol, expr::Op>,
     /// The argument count of each of the module's constructors, by constructor index.
     own_ctor_arity: Vec<u32>,
     /// The `let`s being canonicalized, innermost last.
@@ -697,7 +695,6 @@ pub fn canonicalize(c: &ModuleInput<'_>) -> (Hir, Vec<Diagnostic>) {
         lambda_depth: 0,
         scratch: Vec::new(),
         name_at: std::cell::Cell::new(0),
-        ops_ok: HashMap::default(),
         own_ctor_arity: Vec::new(),
         let_frames: Vec::new(),
         let_node_of: HashMap::default(),

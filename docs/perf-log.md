@@ -342,3 +342,41 @@ Deferred, the remaining per-name allocations (plan, Data layout: "allocates noth
 name"; review-log CP4+5 N5), to the guard pass: `ty()`'s child vector per type node,
 `own_tokens`' two vectors per field access, accessor, record update, `as` pattern and record
 pattern, and the collected vectors of `fields`, tuples, `if` and `exprs`.
+
+## guard mode — milestone 3 (scope: `git diff milestone-2..HEAD`)
+
+Environment and harness as in M3 CP8 (perf build with frame pointers, hyperfine `-N`, 20–30
+runs, `--through main`); baseline is the CP8 build (`target/perf-cp8`, 251e9ad); noise 2%.
+
+### Regression gate (2026-11-24, load 1.6–2.1), CP8 build → after cleanup (849e41d)
+W1 8x 72.6 → 72.7 ms, W2 800k 35.0 → 33.7, W3 16k 260.6 → 260.9 (measured with the change
+below), S5 at 8x: chain 200.1 → 202.1, case 62.7 → 63.9, elseif 9.4 → 9.5, record 18.4 → 18.5,
+line 168.0 → 169.8, nest 48.5 → 49.3: all within noise. Scaling was measured linear at CP8
+(chain, case, record); `bench parse` 1.052 s at CP8 and the parser is untouched since.
+
+### Profile (W1 1000, callgrind and DHAT)
+Allocator 15% of instructions; DHAT: 53,824 blocks, ~54 per definition. Largest sites:
+`Infer::generic_vars` (7,001, milestone 1 code), canonicalization's collected `ExprId` and
+`PatId` lists (4,240 + 4,207), `tarjan`'s per-component vectors (6,417), binding lists.
+
+### Caches (rule: measure each with it removed)
+- `Lower::ops_ok` (operator memo, CP4+5): removed, S5 chain 8x +6.9% (199.6 → 213.4 ms). The
+  slow path cloned the operator's candidate list and looked its interface up again. Redesigned
+  instead: `Foreign::binops` holds each operator resolved at import (`env::Binop`: function,
+  associativity, precedence), so a use is one hash lookup with no copy. **Kept** (perf commit):
+  S5 chain 8x 199.3 → 200.9 ms against the memo (noise), W1 and W3 unchanged; the memo is
+  gone.
+- `TypeBuilder::expanded`: not a cache over a slow medium but the DAG rule (an alias used
+  twice in another's body is expanded once; `limits.rs`
+  `aliases_used_twice_by_each_other_are_expanded_once`): exponential without it. Kept.
+
+### Rejected
+- Pooled `lower_all` (call arguments, argument lists, tuple, list and constructor patterns,
+  lambda parameters straight into `extra` through a pooled list): W1 8x 76.8 → 77.3 ms, S5
+  case 62.7 → 63.9, W3 272.8 → 270.9: no win beyond noise, reverted. The allocations it removed
+  are not where the time goes on these workloads.
+
+### Deferred to full pass
+- The remaining per-node allocations (CP8 list: `ty()`'s child vector, `fields`, tuples,
+  `if`, the `kids` copies; `tarjan`'s component vectors; `Infer::generic_vars`): the pooling
+  above measured nothing, so they wait for a whole-system profile.
