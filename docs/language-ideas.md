@@ -248,6 +248,45 @@ types come from the database itself.
   Unicode scalar values, not UTF-16.
 - No arbitrary three-element limit on tuples.
 
+## AI pipelines
+Programs whose difficulty is "a model returns something messy, and every failure must be
+handled and costed" (an editorial pipeline of fetch, screen, triage and edit stages over a
+Postgres queue, for example) are a strong fit: their hard parts are boundaries, which is where
+nuni's types, effects as values and typed SQL are strong; speed matters little (they wait on
+models and the network). What such a TypeScript codebase writes by hand becomes types:
+- **Outcomes as a type,** not exceptions in three shapes: `Task AiError a` with
+  `Declined Usage | Unusable String Usage | Provider Http.Error | Limit Usage`; every caller
+  handles every case, and no billed call loses its usage.
+- **The type is the schema:** a custom type such as `Category` is the structured-output
+  schema, the decoder, and the exhaustive `case` at once; nothing to keep in sync.
+- **Replay and evals:** model calls recorded and replayed at the `Task` level make stage
+  runs reproducible.
+- **Fallbacks and fan-out** (a cheaper tier, then the standard one; a second reader) are
+  `race` and `both`.
+
+**`nuni-lang/ai`**, an official package of primitives, not a framework:
+
+```elm
+generate : Model -> Request -> Task AiError (Response a)
+    where a : Decode               -- the JSON Schema sent to the model is derived from `a`
+
+type alias Response a =
+    { value : a, usage : Usage, model : ModelId }
+```
+
+Tools are `Ai.tool name description run`, whose argument type gives the input schema (the
+decoder captured in a closure stands in for existential types); the agent loop is one
+function, `Ai.agent : Model -> List Tool -> Request -> Task AiError (Response a)`; retries,
+fallbacks, budgets and timeouts are visible `Task` functions, never hidden flags; `Ai.fake`
+scripts responses for tests; usage is in tokens, and prices stay in configuration. Providers
+are separate packages (`nuni-lang/ai-anthropic`, `ai-openai`, …), so vendors' API churn never
+versions the core; MCP is `nuni-lang/mcp`.
+
+Prerequisites, all language or core work, which the package then tests: JSON Schema derived
+from `Decode` types; a `Stream` type in the `Task` world for token streaming (Elm has none;
+it must stay the one way to stream); compile-time file embedding, so prompts kept as Markdown
+are part of the build, ideally with typed placeholders.
+
 ## Editor tooling
 Three pieces, each for a different job, built at the start of divergence (until then the
 syntax is Elm's and existing Elm grammars serve):
