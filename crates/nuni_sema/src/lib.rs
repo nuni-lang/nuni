@@ -310,8 +310,12 @@ mod tests {
 
     use nuni_base::{DiagKind, FileId, Interner, ModuleId, Phase, codes};
 
-    /// Every definition's displayed type, and the diagnostics.
-    fn infer(src: &str) -> (Vec<String>, Vec<nuni_base::Diagnostic>) {
+    /// `src` parsed and analyzed through Main as module `module`, with no imports: the output,
+    /// the interner and the parser's diagnostics.
+    fn analyze_src(
+        src: &str,
+        module: &str,
+    ) -> (crate::ModuleOutput, Interner, Vec<nuni_base::Diagnostic>) {
         let text = nuni_syntax::SourceText::new(src.as_bytes().to_vec()).unwrap();
         let (mut tree, local) = nuni_syntax::parse(
             nuni_syntax::lex(&text, FileId(0)),
@@ -323,7 +327,7 @@ mod tests {
         let canonical = nuni_ir::ModuleName {
             author: interner.intern("author"),
             project: interner.intern("project"),
-            module: interner.intern("Main"),
+            module: interner.intern(module),
         };
         let input = crate::ModuleInput {
             module: ModuleId(0),
@@ -331,14 +335,19 @@ mod tests {
             tree: &tree,
             interner: &interner,
             canonical,
-            through: nuni_base::Phase::Main,
+            through: Phase::Main,
             source: src.as_bytes(),
             kernel: false,
             defaults: &[],
             imports: &[],
         };
         let out = crate::analyze(&input);
-        let mut diags = tree.diagnostics.clone();
+        (out, interner, tree.diagnostics)
+    }
+
+    /// Every definition's displayed type, and the diagnostics.
+    fn infer(src: &str) -> (Vec<String>, Vec<nuni_base::Diagnostic>) {
+        let (out, interner, mut diags) = analyze_src(src, "Main");
         diags.extend(out.diagnostics);
         let t = &out.typed;
         let types = t
@@ -365,32 +374,8 @@ mod tests {
     #[test]
     fn by_name_lists_only_exposed_values() {
         let src = "module M exposing (shown)\n\n\nshown =\n    1\n\n\nhidden =\n    2\n";
-        let text = nuni_syntax::SourceText::new(src.as_bytes().to_vec()).unwrap();
-        let (mut tree, local) = nuni_syntax::parse(
-            nuni_syntax::lex(&text, FileId(0)),
-            FileId(0),
-            nuni_syntax::ParseOptions::default(),
-        );
-        let mut interner = Interner::new();
-        tree.name_syms.remap(&interner.merge(&local));
-        let canonical = nuni_ir::ModuleName {
-            author: interner.intern("author"),
-            project: interner.intern("project"),
-            module: interner.intern("M"),
-        };
-        let input = crate::ModuleInput {
-            module: ModuleId(0),
-            file: FileId(0),
-            tree: &tree,
-            interner: &interner,
-            canonical,
-            through: nuni_base::Phase::Main,
-            source: src.as_bytes(),
-            kernel: false,
-            defaults: &[],
-            imports: &[],
-        };
-        let iface = crate::analyze(&input).interface;
+        let (out, interner, _) = analyze_src(src, "M");
+        let iface = out.interface;
         let names: Vec<&str> = iface.by_name.iter().map(|(s, _)| interner.resolve(*s)).collect();
         assert_eq!(names, ["shown"]);
         assert_eq!(iface.values.len(), 2, "every definition keeps its value index");
@@ -400,32 +385,7 @@ mod tests {
     #[test]
     fn the_interface_table_holds_only_the_schemes_types() {
         let src = "id x =\n    x\n\na =\n    id 1\n\nb =\n    (\\p q -> q) \"s\" 1.5\n";
-        let text = nuni_syntax::SourceText::new(src.as_bytes().to_vec()).unwrap();
-        let (mut tree, local) = nuni_syntax::parse(
-            nuni_syntax::lex(&text, FileId(0)),
-            FileId(0),
-            nuni_syntax::ParseOptions::default(),
-        );
-        let mut interner = Interner::new();
-        tree.name_syms.remap(&interner.merge(&local));
-        let canonical = nuni_ir::ModuleName {
-            author: interner.intern("author"),
-            project: interner.intern("project"),
-            module: interner.intern("Main"),
-        };
-        let input = crate::ModuleInput {
-            module: ModuleId(0),
-            file: FileId(0),
-            tree: &tree,
-            interner: &interner,
-            canonical,
-            through: nuni_base::Phase::Main,
-            source: src.as_bytes(),
-            kernel: false,
-            defaults: &[],
-            imports: &[],
-        };
-        let out = crate::analyze(&input);
+        let (out, interner, _) = analyze_src(src, "Main");
         let (iface, typed) = (&out.interface, &out.typed);
         assert!(
             iface.types.len() < typed.types.len(),
