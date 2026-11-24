@@ -45,6 +45,14 @@ is written rather than language design.
   `.|` lexes as an operator, and such an operator can only be applied as `(.|) a b`. Found by a
   M3 mutant (spec `grammar.expr.operator`). Either reserve the names or parse them.
 
+- **An explicitly imported type replaces, an opened one merges.** `import A exposing (T)` then
+  `import B exposing (T)` silently makes `T` mean `B.T` (`Foreign.hs` `Map.insert`), while
+  `exposing (..)` on both makes it ambiguous (`Map.unionWith`). Values merge either way. Make
+  both ambiguous at the use (spec `names.import.ambiguous`).
+- **`T(..)` of a closed union brings nothing, silently.** Importing `Dict(..)` from a module that
+  exposes `Dict` without constructors is accepted and imports no constructors (`toPublicUnion`).
+  Report it (spec `names.import.exposing`).
+
 ## Build and tooling behaviour
 
 - **Silent module shadowing.** A local module named like a dependency's module is never parsed:

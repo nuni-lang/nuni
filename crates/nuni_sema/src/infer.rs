@@ -58,6 +58,8 @@ enum Fail {
 
 struct Infer<'a> {
     hir: &'a Hir,
+    /// The canonical name of a type head.
+    tycon: &'a dyn Fn(&Hir, nuni_ir::GlobalRef) -> TyCon,
     file: FileId,
     interner: &'a Interner,
     parent: Vec<u32>,
@@ -344,7 +346,11 @@ impl<'a> Infer<'a> {
                 rigids.insert(name, v);
                 v
             }
-            AnnKind::Con(c) => self.fresh(Content::Con(c)),
+            // A nullary union; canonicalization marks every other application unsupported.
+            AnnKind::App { head, args } if args.len == 0 => {
+                let c = (self.tycon)(self.hir, self.hir.heads[head as usize]);
+                self.fresh(Content::Con(c))
+            }
             AnnKind::Arrow(a, b) => {
                 let a = self.annotation_type(a, rigids);
                 let b = self.annotation_type(b, rigids);
@@ -555,8 +561,20 @@ impl<'a> Infer<'a> {
         self.cur_level = outer + 1;
         // Annotated members: their schemes come from the annotations, generalized first.
         let mut rigid_of: HashMap<DefIndex, u32> = HashMap::default();
+        let unsupported = |inf: &Self, d: DefIndex| inf.hir.defs[d].unsupported.is_some();
         for &d in group {
-            if let Some(ann) = self.hir.defs[d].annotation {
+            if let Some(at) = self.hir.defs[d].unsupported {
+                // Beyond milestone 1's inference (plan M3-D5): the poison type, one diagnostic.
+                self.def_var[d] = self.fresh(Content::Error);
+                self.def_done[d] = true;
+                let span = Span::new(self.file, at.0, at.1);
+                self.diags.push(Diagnostic::error(
+                    Phase::Types,
+                    codes::UNSUPPORTED,
+                    span,
+                    "this uses something the type checker does not cover yet".to_owned(),
+                ));
+            } else if let Some(ann) = self.hir.defs[d].annotation {
                 let mut rigids = HashMap::default();
                 let t = self.annotation_type(ann, &mut rigids);
                 rigid_of.insert(d, t);
@@ -572,6 +590,9 @@ impl<'a> Infer<'a> {
             self.def_done[d] = true;
         }
         for &d in group {
+            if unsupported(self, d) {
+                continue;
+            }
             let body = self.def_body(d);
             let at = self.hir.defs[d].name_span;
             match rigid_of.get(&d) {
@@ -597,7 +618,7 @@ impl<'a> Infer<'a> {
         }
         self.cur_level = outer;
         for &d in group {
-            if !rigid_of.contains_key(&d) {
+            if !rigid_of.contains_key(&d) && !unsupported(self, d) {
                 let dv = self.def_var[d];
                 self.new_walk();
                 self.generalize(dv, outer, 0);
@@ -646,10 +667,16 @@ impl<'a> Infer<'a> {
 }
 
 /// Infers the types of a canonicalized module.
-pub fn infer(hir: Hir, file: FileId, interner: &Interner) -> (TypedIr, Vec<Diagnostic>) {
+pub fn infer(
+    hir: Hir,
+    file: FileId,
+    interner: &Interner,
+    tycon: &dyn Fn(&Hir, nuni_ir::GlobalRef) -> TyCon,
+) -> (TypedIr, Vec<Diagnostic>) {
     let n_exprs = hir.exprs.len();
     let mut inf = Infer {
         hir: &hir,
+        tycon,
         file,
         interner,
         parent: Vec::new(),

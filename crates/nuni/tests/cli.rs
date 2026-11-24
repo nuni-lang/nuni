@@ -68,7 +68,28 @@ fn stub_package(
     for m in modules {
         let path = dir.join("src").join(format!("{}.elm", m.replace('.', "/")));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, format!("module {m} exposing (..)\n\n\nstub =\n    0\n")).unwrap();
+        std::fs::write(
+            path,
+            format!("module {m} exposing (..)\n{}\n\nstub =\n    0\n", stub_decls(m)),
+        )
+        .unwrap();
+    }
+}
+
+/// What a stand-in elm/core module declares so that the default imports resolve: the types
+/// and the operator they expose.
+fn stub_decls(module: &str) -> &'static str {
+    match module {
+        "Basics" => "\n\ntype Int\n    = Int\n\n\ntype Float\n    = Float\n",
+        "List" => "\n\ninfix right 5 (::) = cons\n\n\ncons a b =\n    b\n",
+        "Maybe" => "\n\ntype Maybe a\n    = Just a\n    | Nothing\n",
+        "Result" => "\n\ntype Result e a\n    = Ok a\n    | Err e\n",
+        "String" => "\n\ntype String\n    = String\n",
+        "Char" => "\n\ntype Char\n    = Char\n",
+        "Platform" => "\n\ntype Program flags model msg\n    = Program\n",
+        "Platform.Cmd" => "\n\ntype Cmd msg\n    = Cmd\n",
+        "Platform.Sub" => "\n\ntype Sub msg\n    = Sub\n",
+        _ => "",
     }
 }
 

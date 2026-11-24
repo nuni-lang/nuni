@@ -1,0 +1,241 @@
+//! The imported names in scope (`Canonicalize/Environment/Foreign.hs`): per namespace, the
+//! unqualified names that imports expose and the qualified ones, each to every item it may
+//! mean. A name meaning two different items is ambiguous only where it is used
+//! (`Environment.hs` `findType` and friends). The module's own declarations are looked up
+//! first by the canonicalizer: they override imported names, as Elm's `Map.union` and
+//! `Map.insert` in `Environment/Local.hs` do.
+
+use nuni_base::hash::FxHashMap as HashMap;
+use nuni_base::{ModuleId, Symbol};
+use nuni_ir::{GlobalRef, Interface, ItemKind, ItemRef, Visibility};
+
+/// What a name means in one namespace.
+pub(crate) enum Lookup {
+    /// One item.
+    Found(GlobalRef),
+    /// Several items (from different modules).
+    Ambiguous(Vec<GlobalRef>),
+    /// Nothing.
+    Missing,
+}
+
+fn lookup(found: Option<&Vec<GlobalRef>>) -> Lookup {
+    match found.map(Vec::as_slice) {
+        Some([one]) => Lookup::Found(*one),
+        Some([]) | None => Lookup::Missing,
+        Some(many) => Lookup::Ambiguous(many.to_vec()),
+    }
+}
+
+/// One namespace: values, types or constructors.
+#[derive(Default)]
+pub(crate) struct Namespace {
+    exposed: HashMap<Symbol, Vec<GlobalRef>>,
+    qualified: HashMap<(Symbol, Symbol), Vec<GlobalRef>>,
+}
+
+impl Namespace {
+    /// Adds a meaning to an unqualified name (`addExposed`, a union of homes).
+    pub fn add(&mut self, name: Symbol, g: GlobalRef) {
+        let v = self.exposed.entry(name).or_default();
+        if !v.contains(&g) {
+            v.push(g);
+        }
+    }
+
+    /// Replaces every meaning of an unqualified name: an explicitly exposed type or operator
+    /// (`Foreign.hs` `Map.insert`), so `import B exposing (T)` hides an earlier import's `T`.
+    pub fn set(&mut self, name: Symbol, g: GlobalRef) {
+        self.exposed.insert(name, vec![g]);
+    }
+
+    fn add_qualified(&mut self, prefix: Symbol, name: Symbol, g: GlobalRef) {
+        let v = self.qualified.entry((prefix, name)).or_default();
+        if !v.contains(&g) {
+            v.push(g);
+        }
+    }
+
+    /// An unqualified name.
+    pub fn exposed(&self, name: Symbol) -> Lookup {
+        lookup(self.exposed.get(&name))
+    }
+
+    /// `Prefix.name`.
+    pub fn qualified(&self, prefix: Symbol, name: Symbol) -> Lookup {
+        lookup(self.qualified.get(&(prefix, name)))
+    }
+}
+
+/// What a module's imports bring into scope.
+#[derive(Default)]
+pub(crate) struct Foreign<'a> {
+    pub values: Namespace,
+    pub types: Namespace,
+    pub ctors: Namespace,
+    /// Operators: each to the (module, index into its `binops`) it may mean.
+    pub binops: HashMap<Symbol, Vec<(ModuleId, u32)>>,
+    /// The imported interfaces.
+    pub interfaces: HashMap<ModuleId, &'a Interface>,
+    /// Every qualifier an import introduces (aliases and module names).
+    pub prefixes: Vec<Symbol>,
+}
+
+/// A name in an import's `exposing` list.
+pub(crate) enum Exposed {
+    /// `name`.
+    Lower(Symbol),
+    /// `Name` or, when `open`, `Name(..)`.
+    Upper { name: Symbol, open: bool },
+    /// `(op)`.
+    Operator(Symbol),
+}
+
+/// Why an `exposing` entry of an import is wrong (`Foreign.hs` `addExposedValue`).
+pub(crate) enum ImportProblem {
+    /// The module exposes no such name.
+    NotFound,
+    /// `exposing (Ctor)`: a constructor named as if it were a type, of this union.
+    CtorByName(Symbol),
+    /// `exposing (Alias(..))`.
+    OpenAlias,
+}
+
+impl<'a> Foreign<'a> {
+    /// The scope before any import: only the built-in `List` type (`Foreign.hs:62-64`).
+    pub fn new(list: Option<Symbol>) -> Self {
+        let mut f = Foreign::default();
+        if let Some(list) = list {
+            f.types.add(list, GlobalRef::LIST);
+        }
+        f
+    }
+
+    /// Adds one import of `module` (`addImport`): every importable name under `prefix`, and
+    /// unqualified either all of them (`open`) or the `exposing` entries, each of which may
+    /// be wrong.
+    pub fn import(
+        &mut self,
+        module: ModuleId,
+        iface: &'a Interface,
+        prefix: Option<Symbol>,
+        open: bool,
+        exposing: &[Exposed],
+    ) -> Vec<(usize, ImportProblem)> {
+        self.interfaces.insert(module, iface);
+        if let Some(p) = prefix
+            && !self.prefixes.contains(&p)
+        {
+            self.prefixes.push(p);
+        }
+        let g = |item| GlobalRef { module, item };
+        for &(name, item) in &iface.by_name {
+            let ns = match item.kind() {
+                ItemKind::Value => &mut self.values,
+                ItemKind::Ctor => &mut self.ctors,
+                ItemKind::Union => &mut self.types,
+                ItemKind::Alias => {
+                    // The type, and for a record alias its constructor.
+                    let alias = &iface.aliases[item.index() as usize];
+                    if alias.record_fields.is_some() {
+                        if let Some(p) = prefix {
+                            self.ctors.add_qualified(p, name, g(item));
+                        }
+                        if open {
+                            self.ctors.add(name, g(item));
+                        }
+                    }
+                    &mut self.types
+                }
+            };
+            if let Some(p) = prefix {
+                ns.add_qualified(p, name, g(item));
+            }
+            if open {
+                ns.add(name, g(item));
+            }
+        }
+        if open {
+            for (i, b) in iface.binops.iter().enumerate() {
+                let v = self.binops.entry(b.name).or_default();
+                if !v.contains(&(module, i as u32)) {
+                    v.push((module, i as u32));
+                }
+            }
+        }
+        let mut problems = Vec::new();
+        for (k, e) in exposing.iter().enumerate() {
+            if let Err(p) = self.expose(module, iface, e) {
+                problems.push((k, p));
+            }
+        }
+        problems
+    }
+
+    fn expose(
+        &mut self,
+        module: ModuleId,
+        iface: &Interface,
+        e: &Exposed,
+    ) -> Result<(), ImportProblem> {
+        let g = |item| GlobalRef { module, item };
+        let find = |name: Symbol, kinds: &[ItemKind]| {
+            let at = iface.by_name.partition_point(|(s, _)| *s < name);
+            iface.by_name[at..]
+                .iter()
+                .take_while(|(s, _)| *s == name)
+                .map(|&(_, r)| r)
+                .find(|r| kinds.contains(&r.kind()))
+        };
+        match *e {
+            Exposed::Lower(name) => match find(name, &[ItemKind::Value]) {
+                Some(item) => {
+                    self.values.add(name, g(item));
+                    Ok(())
+                }
+                None => Err(ImportProblem::NotFound),
+            },
+            Exposed::Upper { name, open } => {
+                match find(name, &[ItemKind::Union, ItemKind::Alias]) {
+                    Some(item) if item.kind() == ItemKind::Union => {
+                        self.types.set(name, g(item));
+                        if open {
+                            // A closed union's constructors are not importable: `T(..)` of
+                            // one brings none (`I.toPublicUnion`).
+                            let u = &iface.unions[item.index() as usize];
+                            if u.visibility == Visibility::Open {
+                                for &c in &u.ctors {
+                                    let ctor = &iface.ctors[c as usize];
+                                    self.ctors.add(ctor.name, g(ItemRef::new(ItemKind::Ctor, c)));
+                                }
+                            }
+                        }
+                        Ok(())
+                    }
+                    Some(_) if open => Err(ImportProblem::OpenAlias),
+                    Some(item) => {
+                        self.types.set(name, g(item));
+                        if iface.aliases[item.index() as usize].record_fields.is_some() {
+                            self.ctors.add(name, g(item));
+                        }
+                        Ok(())
+                    }
+                    None => match find(name, &[ItemKind::Ctor]) {
+                        Some(c) if !open => {
+                            let ctor = &iface.ctors[c.index() as usize];
+                            Err(ImportProblem::CtorByName(iface.unions[ctor.union as usize].name))
+                        }
+                        _ => Err(ImportProblem::NotFound),
+                    },
+                }
+            }
+            Exposed::Operator(op) => match iface.binops.iter().position(|b| b.name == op) {
+                Some(i) => {
+                    self.binops.insert(op, vec![(module, i as u32)]);
+                    Ok(())
+                }
+                None => Err(ImportProblem::NotFound),
+            },
+        }
+    }
+}

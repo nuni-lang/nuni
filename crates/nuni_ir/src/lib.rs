@@ -109,6 +109,13 @@ pub struct GlobalRef {
     pub item: ItemRef,
 }
 
+impl GlobalRef {
+    /// The built-in `List` type (`elm/core:List.List`), which no module defines: Elm puts it
+    /// into every module's unqualified type scope by itself (`Canonicalize/Environment/
+    /// Foreign.hs:62-64`). A reserved module ID; its item is union 0.
+    pub const LIST: GlobalRef = GlobalRef { module: ModuleId(u32::MAX), item: ItemRef(2 << 30) };
+}
+
 /// A literal.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Literal {
@@ -328,9 +335,6 @@ impl Class {
 pub enum AnnKind {
     /// A type variable, by name.
     Var(Symbol),
-    /// A named type with no arguments, by canonical name: milestone 1's form, until types
-    /// are canonicalized against imported interfaces (milestone 3, checkpoint 5).
-    Con(TyCon),
     /// A union or alias applied to arguments: an index into [`Hir::heads`], AnnIds in `extra`.
     App {
         /// The type, in [`Hir::heads`].
@@ -356,7 +360,7 @@ pub enum AnnKind {
     Error,
 }
 
-const _: () = assert!(size_of::<AnnKind>() <= 20);
+const _: () = assert!(size_of::<AnnKind>() <= 16);
 
 /// A top-level definition.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -371,6 +375,94 @@ pub struct Def {
     pub body: ExprId,
     /// The annotation, if any.
     pub annotation: Option<AnnId>,
+    /// Whether the module exposes it.
+    pub exposed: bool,
+    /// Where it uses something inference does not cover yet (plan M3-D5): it is typed as the
+    /// poison type, with one Types-phase `UNSUPPORTED` here.
+    pub unsupported: Option<(u32, u32)>,
+}
+
+/// A union type declaration.
+#[derive(Clone, Debug)]
+pub struct UnionDecl {
+    /// The name.
+    pub name: Symbol,
+    /// Byte range of the name.
+    pub name_span: (u32, u32),
+    /// Type parameters.
+    pub params: Vec<Symbol>,
+    /// Constructors, in order. Constructor `k` of the module overall (unions in source order)
+    /// is `ItemRef(Ctor, k)`.
+    pub ctors: Vec<CtorDecl>,
+    /// What importers see.
+    pub visibility: Visibility,
+}
+
+/// One constructor of a union.
+#[derive(Clone, Debug)]
+pub struct CtorDecl {
+    /// The name.
+    pub name: Symbol,
+    /// Byte range of the name.
+    pub name_span: (u32, u32),
+    /// Argument types (AnnIds in `extra`).
+    pub args: Range,
+}
+
+/// A type alias declaration.
+#[derive(Clone, Debug)]
+pub struct AliasDecl {
+    /// The name.
+    pub name: Symbol,
+    /// Byte range of the name.
+    pub name_span: (u32, u32),
+    /// Type parameters.
+    pub params: Vec<Symbol>,
+    /// The aliased type.
+    pub body: AnnId,
+    /// For an alias of a closed record, its fields in declaration order: the arguments of
+    /// its constructor.
+    pub record_fields: Option<Vec<Symbol>>,
+    /// Whether importers see it.
+    pub exposed: bool,
+}
+
+/// What a value that is not a definition is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum OtherValueKind {
+    /// A `port`.
+    Port,
+    /// An effect manager's generated `command` or `subscription`.
+    Effect,
+}
+
+/// A top-level value that is not a definition: value `defs.len() + k` of the module is the
+/// `k`th of these.
+#[derive(Clone, Debug)]
+pub struct OtherValue {
+    /// The name.
+    pub name: Symbol,
+    /// Byte range of the name.
+    pub name_span: (u32, u32),
+    /// What it is.
+    pub kind: OtherValueKind,
+    /// A port's type.
+    pub annotation: Option<AnnId>,
+    /// Whether the module exposes it.
+    pub exposed: bool,
+}
+
+/// An `infix` declaration (kernel packages only).
+#[derive(Clone, Debug)]
+pub struct BinopDecl {
+    /// The operator.
+    pub name: Symbol,
+    /// The function it stands for, by name.
+    pub func: Symbol,
+    /// Associativity.
+    pub assoc: Assoc,
+    /// Precedence, 0 to 9.
+    pub prec: u8,
     /// Whether the module exposes it.
     pub exposed: bool,
 }
@@ -389,6 +481,14 @@ pub struct Hir {
     pub scc_bounds: Vec<u32>,
     /// The heads of constructor patterns and type applications, referenced by index.
     pub heads: Vec<GlobalRef>,
+    /// Union types, in source order.
+    pub unions: Vec<UnionDecl>,
+    /// Type aliases, in source order.
+    pub aliases: Vec<AliasDecl>,
+    /// Ports, then effect-manager functions.
+    pub other_values: Vec<OtherValue>,
+    /// `infix` declarations.
+    pub binops: Vec<BinopDecl>,
     /// `let` definitions.
     pub let_defs: IndexVec<LetDefId, LetDef>,
     /// Expressions.
@@ -504,19 +604,50 @@ pub struct TypeTable {
     nodes: IndexVec<TypeId, TypeNode>,
     dedup: HashMap<TypeNode, TypeId>,
     frozen: bool,
+    /// Whether `dedup` covers `nodes` ([`TypeTable::from_distinct`] defers it to the first
+    /// [`TypeTable::intern`]).
+    indexed: bool,
 }
 
 impl TypeTable {
     /// A frozen table of `nodes`, which must be pairwise distinct (as a subset copied from a
     /// hash-consed table is), so that equal types still have equal IDs.
     pub fn frozen(nodes: Vec<TypeNode>) -> TypeTable {
-        TypeTable { nodes: nodes.into_iter().collect(), dedup: HashMap::default(), frozen: true }
+        TypeTable {
+            nodes: nodes.into_iter().collect(),
+            dedup: HashMap::default(),
+            frozen: true,
+            indexed: false,
+        }
+    }
+
+    /// A table of `nodes`, which must be pairwise distinct, that can still grow: its dedup
+    /// map is built on the first [`TypeTable::intern`], so a table never interned into is
+    /// never hashed (an interface whose module declares no types).
+    pub fn from_distinct(nodes: Vec<TypeNode>) -> TypeTable {
+        TypeTable {
+            nodes: nodes.into_iter().collect(),
+            dedup: HashMap::default(),
+            frozen: false,
+            indexed: false,
+        }
+    }
+
+    /// The same table, frozen: its dedup map is dropped (interfaces keep only the nodes).
+    pub fn freeze(self) -> TypeTable {
+        TypeTable { nodes: self.nodes, dedup: HashMap::default(), frozen: true, indexed: false }
     }
 
     /// Interns a node. Panics on a frozen table (an internal invariant: interfaces are never
     /// extended).
     pub fn intern(&mut self, node: TypeNode) -> TypeId {
         assert!(!self.frozen, "interning into a frozen type table");
+        if !self.indexed {
+            self.indexed = true;
+            for (id, n) in self.nodes.iter_enumerated() {
+                self.dedup.insert(n.clone(), id);
+            }
+        }
         if let Some(&id) = self.dedup.get(&node) {
             return id;
         }

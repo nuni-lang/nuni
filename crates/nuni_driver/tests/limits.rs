@@ -112,23 +112,21 @@ fn a_standalone_file_needs_no_header() {
     assert_eq!(result.modules[0].verdict, Verdict::Accept, "{:?}", result.modules[0].diagnostics);
 }
 
-/// Constructs the parser accepts but sema does not handle yet are Names errors (plan M2-D6),
-/// never a false accept.
+/// What inference does not cover yet is a Types error (plan M3-D5), never a false accept.
 #[test]
-fn unsupported_constructs_are_names_errors() {
+fn unsupported_constructs_are_types_errors() {
     for src in [
-        "module Main exposing (..)\n\n\nf : List Int -> Int\nf x =\n    x\n",
+        "module Main exposing (..)\n\n\nf : List a -> List a\nf x =\n    x\n",
         // (An import is resolved by the driver since milestone 3: `import Dict` with no
         // dependencies is an Imports error.)
         "module Main exposing (..)\n\n\nx =\n    case 1 of\n        _ ->\n            1\n",
-        "module Main exposing (..)\n\n\ntype alias R =\n    { a : Int }\n\n\nx =\n    1\n",
         "module Main exposing (..)\n\n\nf ( a, b ) =\n    a\n",
     ] {
         let result = check(&project(src.to_owned()), &Options::default());
         let m = &result.modules[0];
         assert_eq!(
             m.verdict,
-            Verdict::Reject(nuni_base::Phase::Names),
+            Verdict::Reject(nuni_base::Phase::Types),
             "{src:?}: {:?}",
             m.diagnostics
         );

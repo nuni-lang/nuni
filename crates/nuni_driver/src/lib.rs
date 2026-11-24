@@ -82,7 +82,7 @@ pub enum Retain {
 /// `Imports` until canonicalization covers what elm/core uses (milestone 3, checkpoint 5),
 /// then `Names` until inference does (milestone 4): a dependency must never fail on analysis
 /// nuni does not have yet, since Elm built it.
-pub const DEPENDENCY_CEILING: Phase = Phase::Imports;
+pub const DEPENDENCY_CEILING: Phase = Phase::Names;
 
 /// Options for [`check`].
 #[derive(Clone, Debug)]
@@ -297,18 +297,10 @@ fn imports_of(
     project: &Project,
     package: usize,
 ) -> Vec<Import> {
-    let pkg = &project.packages[package];
-    // Elm requires elm/core in every project; a project built without it (an in-memory test
-    // project, or `load_with_paths`) gets no default imports rather than eleven failures.
-    let has_core = pkg.direct_deps.iter().any(|&d| project.packages[d].name == "elm/core");
-    let mut out: Vec<Import> = if has_core {
-        nuni_sema::default_imports(&pkg.name)
-            .iter()
-            .map(|d| Import { name: d.module.to_owned(), span: Span::new(file, 0, 0) })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let mut out: Vec<Import> = defaults_of(project, package)
+        .iter()
+        .map(|d| Import { name: d.module.to_owned(), span: Span::new(file, 0, 0) })
+        .collect();
     for c in tree.children(tree.root()) {
         if tree.node(c).kind == SyntaxKind::Import
             && let Some((name, span)) = module_name(tree, c, src, file)
@@ -328,6 +320,15 @@ fn imports_of(
 /// 10 KiB; this keeps the dozen small modules of elm/core's default imports on one thread
 /// (W1 with 24 threads, a worker per module: +7.7%, M3 CP3).
 const BYTES_PER_WORKER: usize = 256 << 10;
+
+/// A package's default imports. Elm requires elm/core in every project; a project built
+/// without it (an in-memory test project, or `load_with_paths`) gets none rather than eleven
+/// failures.
+fn defaults_of(project: &Project, package: usize) -> &'static [nuni_sema::ImportSpec] {
+    let pkg = &project.packages[package];
+    let has_core = pkg.direct_deps.iter().any(|&d| project.packages[d].name == "elm/core");
+    if has_core { nuni_sema::default_imports(&pkg.name) } else { &[] }
+}
 
 /// Runs `f` on every index in `0..n` over at most `workers` threads with 64 MiB stacks, and
 /// returns the results in index order. Inline when one worker suffices.
@@ -404,6 +405,13 @@ struct Slot {
     diagnostics: Vec<Diagnostic>,
     /// Its resolved imports, without repeats.
     imports: Vec<ModuleId>,
+    /// Per import, in order (the default ones first): the module, or `None` for a kernel
+    /// module or a failed import.
+    targets: Vec<Option<ModuleId>>,
+    /// Its default imports.
+    defaults: &'static [nuni_sema::ImportSpec],
+    /// Whether its package is a kernel package.
+    kernel: bool,
     /// A verdict decided in phase 2 (syntax or import errors, a cycle, shadowing).
     decided: Option<Verdict>,
     /// The last phase its analysis runs.
@@ -585,12 +593,16 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
             module: interner.intern(&name),
         };
         let mut imports = Vec::new();
+        let mut slot_targets = Vec::with_capacity(targets[i].len());
         for t in &targets[i] {
             if let Target::Module(m) = *t {
                 let id = id_of[m].expect("every import target is read");
                 if !imports.contains(&id) {
                     imports.push(id);
                 }
+                slot_targets.push(Some(id));
+            } else {
+                slot_targets.push(None);
             }
         }
         let through = if pk == project.root {
@@ -629,6 +641,9 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
             tree,
             diagnostics,
             imports,
+            targets: slot_targets,
+            defaults: defaults_of(project, pk),
+            kernel: parse_options(&project.packages[pk].name).kernel,
             decided,
             through,
         });

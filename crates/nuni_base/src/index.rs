@@ -107,6 +107,11 @@ impl<I: Idx, T> IndexVec<I, T> {
         self.raw.iter().enumerate().map(|(i, t)| (I::from_usize(i), t))
     }
 
+    /// Iterates mutably over the elements in index order.
+    pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
+        self.raw.iter_mut()
+    }
+
     /// Iterates over the elements in index order.
     pub fn iter(&self) -> std::slice::Iter<'_, T> {
         self.raw.iter()

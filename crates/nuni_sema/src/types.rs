@@ -1,0 +1,259 @@
+//! Canonical annotations (`AnnKind`) as types (`TypeNode`): unions by canonical name, aliases
+//! with their expansion (`TypeNode::Alias`), for the interface and for the port checks. An
+//! imported alias expands by copying its body from the defining interface's table with the
+//! parameters substituted.
+
+use nuni_base::hash::FxHashMap as HashMap;
+use nuni_base::{Interner, ModuleId, Symbol};
+use nuni_ir::{
+    AliasType, AnnId, AnnKind, Class, GlobalRef, Hir, Interface, ItemKind, ModuleName, RecordType,
+    TyCon, TypeId, TypeNode, TypeTable,
+};
+
+/// The deepest alias expansion followed; beyond it the type is the poison type (aliases are
+/// acyclic, so only absurd chains reach it).
+const MAX_DEPTH: u32 = 1_000;
+
+/// The canonical name of a type head (a union or an alias).
+pub(crate) fn tycon(
+    hir: &Hir,
+    interfaces: &HashMap<ModuleId, &Interface>,
+    module: ModuleId,
+    canonical: ModuleName,
+    g: GlobalRef,
+) -> TyCon {
+    if g == GlobalRef::LIST {
+        return TyCon {
+            author: Symbol::ELM,
+            project: Symbol::CORE,
+            module: Symbol::LIST,
+            name: Symbol::LIST,
+        };
+    }
+    let i = g.item.index() as usize;
+    let (canonical, name) = if g.module == module {
+        let name = match g.item.kind() {
+            ItemKind::Union => hir.unions[i].name,
+            _ => hir.aliases[i].name,
+        };
+        (canonical, name)
+    } else {
+        let iface = interfaces[&g.module];
+        let name = match g.item.kind() {
+            ItemKind::Union => iface.unions[i].name,
+            _ => iface.aliases[i].name,
+        };
+        (iface.canonical, name)
+    };
+    TyCon { author: canonical.author, project: canonical.project, module: canonical.module, name }
+}
+
+/// Builds types into a hash-consed table.
+pub(crate) struct TypeBuilder<'a> {
+    hir: &'a Hir,
+    interfaces: &'a HashMap<ModuleId, &'a Interface>,
+    module: ModuleId,
+    interner: &'a Interner,
+    canonical: ModuleName,
+    table: TypeTable,
+}
+
+impl<'a> TypeBuilder<'a> {
+    pub fn new(
+        hir: &'a Hir,
+        interfaces: &'a HashMap<ModuleId, &'a Interface>,
+        module: ModuleId,
+        interner: &'a Interner,
+        canonical: ModuleName,
+    ) -> Self {
+        Self::with_table(hir, interfaces, module, interner, canonical, TypeTable::default())
+    }
+
+    /// A builder adding to `table`.
+    pub fn with_table(
+        hir: &'a Hir,
+        interfaces: &'a HashMap<ModuleId, &'a Interface>,
+        module: ModuleId,
+        interner: &'a Interner,
+        canonical: ModuleName,
+        table: TypeTable,
+    ) -> Self {
+        TypeBuilder { hir, interfaces, module, interner, canonical, table }
+    }
+
+    pub fn table(&self) -> &TypeTable {
+        &self.table
+    }
+
+    pub fn into_table(self) -> TypeTable {
+        self.table
+    }
+
+    pub fn text(&self, s: Symbol) -> &str {
+        self.interner.resolve(s)
+    }
+
+    fn var(&mut self, name: Symbol) -> TypeId {
+        let class = Class::of_name(self.interner.resolve(name));
+        self.table.intern(TypeNode::Var { id: 0, class, name: Some(name) })
+    }
+
+    /// An annotation as a type.
+    pub fn ann(&mut self, a: AnnId) -> TypeId {
+        self.ann_in(a, &[], 0)
+    }
+
+    fn ann_in(&mut self, a: AnnId, subst: &[(Symbol, TypeId)], depth: u32) -> TypeId {
+        if depth > MAX_DEPTH {
+            return self.table.intern(TypeNode::Error);
+        }
+        let hir = self.hir;
+        let node = match hir.anns[a] {
+            AnnKind::Var(v) => match subst.iter().find(|(n, _)| *n == v) {
+                Some(&(_, t)) => return t,
+                None => return self.var(v),
+            },
+            AnnKind::Unit => TypeNode::Unit,
+            AnnKind::Error => TypeNode::Error,
+            AnnKind::Arrow(x, y) => {
+                let x = self.ann_in(x, subst, depth + 1);
+                let y = self.ann_in(y, subst, depth + 1);
+                TypeNode::Fn(x, y)
+            }
+            AnnKind::Tuple(r) => {
+                let xs: Vec<TypeId> =
+                    hir.extra(r).iter().map(|&x| self.ann_in(AnnId(x), subst, depth + 1)).collect();
+                TypeNode::Tuple(xs.into_boxed_slice())
+            }
+            AnnKind::Record { fields, ext } => {
+                let raw = hir.extra(fields);
+                let mut fs: Vec<(Symbol, TypeId)> = raw
+                    .chunks(2)
+                    .map(|p| (Symbol::from_raw(p[0]), self.ann_in(AnnId(p[1]), subst, depth + 1)))
+                    .collect();
+                fs.sort_by_key(|(s, _)| *s);
+                let ext = (ext != u32::MAX).then(|| {
+                    let v = Symbol::from_raw(ext);
+                    match subst.iter().find(|(n, _)| *n == v) {
+                        Some(&(_, t)) => t,
+                        None => self.var(v),
+                    }
+                });
+                TypeNode::Record(Box::new(RecordType { fields: fs, ext }))
+            }
+            AnnKind::App { head, args } => {
+                let g = hir.heads[head as usize];
+                let args: Vec<TypeId> = hir
+                    .extra(args)
+                    .iter()
+                    .map(|&x| self.ann_in(AnnId(x), subst, depth + 1))
+                    .collect();
+                let con = tycon(hir, self.interfaces, self.module, self.canonical, g);
+                if g == GlobalRef::LIST || g.item.kind() == ItemKind::Union {
+                    TypeNode::App(con, args)
+                } else {
+                    let actual = self.expand(g, &args, depth + 1);
+                    TypeNode::Alias(Box::new(AliasType { con, args, actual }))
+                }
+            }
+        };
+        self.table.intern(node)
+    }
+
+    /// The expansion of alias `g` applied to `args`.
+    fn expand(&mut self, g: GlobalRef, args: &[TypeId], depth: u32) -> TypeId {
+        let i = g.item.index() as usize;
+        if g.module == self.module {
+            let a = &self.hir.aliases[i];
+            let subst: Vec<(Symbol, TypeId)> =
+                a.params.iter().copied().zip(args.iter().copied()).collect();
+            let body = a.body;
+            self.ann_in(body, &subst, depth)
+        } else {
+            let iface = self.interfaces[&g.module];
+            let a = &iface.aliases[i];
+            let subst: Vec<(Symbol, TypeId)> =
+                a.params.iter().copied().zip(args.iter().copied()).collect();
+            let mut memo = HashMap::default();
+            self.copy(&iface.types, a.body, &subst, &mut memo, depth)
+        }
+    }
+
+    /// Copies a type from another table, substituting named variables.
+    fn copy(
+        &mut self,
+        src: &TypeTable,
+        t: TypeId,
+        subst: &[(Symbol, TypeId)],
+        memo: &mut HashMap<TypeId, TypeId>,
+        depth: u32,
+    ) -> TypeId {
+        if let Some(&c) = memo.get(&t) {
+            return c;
+        }
+        if depth > MAX_DEPTH {
+            return self.table.intern(TypeNode::Error);
+        }
+        let node = match src.get(t) {
+            TypeNode::Var { name: Some(n), .. } if subst.iter().any(|(s, _)| s == n) => {
+                let to = subst.iter().find(|(s, _)| s == n).expect("checked").1;
+                memo.insert(t, to);
+                return to;
+            }
+            v @ TypeNode::Var { .. } => v.clone(),
+            TypeNode::App(c, args) => {
+                let (c, args) = (*c, args.clone());
+                TypeNode::App(
+                    c,
+                    args.iter().map(|&x| self.copy(src, x, subst, memo, depth + 1)).collect(),
+                )
+            }
+            &TypeNode::Fn(a, b) => {
+                let a = self.copy(src, a, subst, memo, depth + 1);
+                let b = self.copy(src, b, subst, memo, depth + 1);
+                TypeNode::Fn(a, b)
+            }
+            TypeNode::Unit => TypeNode::Unit,
+            TypeNode::Error => TypeNode::Error,
+            TypeNode::Tuple(xs) => {
+                let xs = xs.clone();
+                TypeNode::Tuple(
+                    xs.iter().map(|&x| self.copy(src, x, subst, memo, depth + 1)).collect(),
+                )
+            }
+            TypeNode::Record(r) => {
+                let r = r.clone();
+                let fields = r
+                    .fields
+                    .iter()
+                    .map(|&(f, x)| (f, self.copy(src, x, subst, memo, depth + 1)))
+                    .collect();
+                let ext = r.ext.map(|e| self.copy(src, e, subst, memo, depth + 1));
+                TypeNode::Record(Box::new(RecordType { fields, ext }))
+            }
+            TypeNode::Alias(a) => {
+                let a = a.clone();
+                let args =
+                    a.args.iter().map(|&x| self.copy(src, x, subst, memo, depth + 1)).collect();
+                let actual = self.copy(src, a.actual, subst, memo, depth + 1);
+                TypeNode::Alias(Box::new(AliasType { con: a.con, args, actual }))
+            }
+        };
+        let c = self.table.intern(node);
+        memo.insert(t, c);
+        c
+    }
+
+    /// The poison type.
+    pub fn error(&mut self) -> TypeId {
+        self.table.intern(TypeNode::Error)
+    }
+
+    /// Follows aliases to the type they stand for.
+    pub fn dealias(&self, mut t: TypeId) -> TypeId {
+        while let TypeNode::Alias(a) = self.table.get(t) {
+            t = a.actual;
+        }
+        t
+    }
+}

@@ -6,14 +6,27 @@
 
 pub mod canon;
 pub mod infer;
+mod types;
 
 use std::sync::Arc;
 
-use nuni_base::{Diagnostic, FileId, Interner, ModuleId};
+use nuni_base::hash::FxHashMap as HashMap;
+use nuni_base::{Diagnostic, FileId, Interner, ModuleId, Phase, Symbol};
 use nuni_ir::{
-    DefIndex, IValue, Interface, ItemKind, ItemRef, TypeId, TypeNode, TypeTable, TypedIr,
+    IAlias, IBinop, ICtor, IUnion, IValue, Interface, ItemKind, ItemRef, Scheme, TypeId, TypeNode,
+    TypeTable, TypedIr, Visibility,
 };
 use nuni_syntax::SyntaxTree;
+
+/// One import of a module, in the driver's order: the default imports, then the written ones
+/// in source order.
+#[derive(Clone, Copy, Debug)]
+pub struct Import<'a> {
+    /// The imported module.
+    pub module: ModuleId,
+    /// Its interface; `None` for a kernel module (`Elm.Kernel.X`), which brings no names.
+    pub interface: Option<&'a Interface>,
+}
 
 /// What [`analyze`] reads.
 pub struct ModuleInput<'a> {
@@ -21,15 +34,24 @@ pub struct ModuleInput<'a> {
     pub module: ModuleId,
     /// Its file, for spans.
     pub file: FileId,
+    /// The source bytes the tree spans.
+    pub source: &'a [u8],
     /// The parsed tree, with name symbols remapped to session IDs.
     pub tree: &'a SyntaxTree,
     /// The session interner (read-only).
     pub interner: &'a Interner,
     /// The module's canonical name (an application's package is `author/project`, as Elm's).
     pub canonical: nuni_ir::ModuleName,
+    /// Whether its package is a kernel package (it may refer to `Elm.Kernel.*`).
+    pub kernel: bool,
+    /// The default imports it gets ([`default_imports`], or none without elm/core).
+    pub defaults: &'a [ImportSpec],
+    /// Its imports, resolved: one per default import, then one per written `import`. A
+    /// shorter list (a module whose imports were not resolved) leaves the rest out.
+    pub imports: &'a [Import<'a>],
     /// The last phase to run: through `Names`, inference is skipped and every type is the
     /// poison type (the driver's `Options::through`, plan M3-D1).
-    pub through: nuni_base::Phase,
+    pub through: Phase,
 }
 
 /// What [`analyze`] produces.
@@ -92,8 +114,8 @@ pub fn default_imports(package: &str) -> &'static [ImportSpec] {
 /// Canonicalizes, infers and extracts the interface of one module.
 pub fn analyze(input: &ModuleInput<'_>) -> ModuleOutput {
     let (hir, mut diagnostics) = canon::canonicalize(input);
-    let typed = if input.through >= nuni_base::Phase::Types {
-        let (typed, type_diags) = infer::infer(hir, input.file, input.interner);
+    let typed = if input.through >= Phase::Types {
+        let (typed, type_diags) = infer::infer(hir, input.file, input.interner, &tycons(input));
         diagnostics.extend(type_diags);
         typed
     } else {
@@ -103,10 +125,23 @@ pub fn analyze(input: &ModuleInput<'_>) -> ModuleOutput {
     ModuleOutput { interface: Arc::new(interface), typed, diagnostics }
 }
 
-/// The interface's own type table: only the types its values' schemes reach, copied once
-/// each (sharing preserved) from the module's table, with the schemes rewritten to the new
-/// IDs (architecture: Types, "Interfaces"). Linear in the interface's types.
-fn interface_types(module: &TypeTable, values: &mut [IValue]) -> TypeTable {
+/// The interfaces of a module's imports, by module.
+fn interfaces<'a>(input: &ModuleInput<'a>) -> HashMap<ModuleId, &'a Interface> {
+    input.imports.iter().filter_map(|i| Some((i.module, i.interface?))).collect()
+}
+
+/// Resolves type heads to canonical names, for inference.
+fn tycons<'a>(
+    input: &'a ModuleInput<'a>,
+) -> impl Fn(&nuni_ir::Hir, nuni_ir::GlobalRef) -> nuni_ir::TyCon + 'a {
+    let ifaces = interfaces(input);
+    move |hir, g| types::tycon(hir, &ifaces, input.module, input.canonical, g)
+}
+
+/// Copies the types the schemes of `values` reach from the module's table, once each and
+/// with sharing preserved, rewriting the schemes to the new IDs: the start of the interface's
+/// table. Linear in the types reached.
+fn scheme_types(module: &TypeTable, values: &mut [IValue]) -> Vec<TypeNode> {
     fn copy(
         src: &TypeTable,
         out: &mut Vec<TypeNode>,
@@ -152,41 +187,118 @@ fn interface_types(module: &TypeTable, values: &mut [IValue]) -> TypeTable {
             *var = copy(module, &mut out, &mut map, *var);
         }
     }
-    TypeTable::frozen(out)
+    out
 }
 
+/// The interface: every value (exposed or not, so item indices are the home module's), the
+/// unions, constructors, aliases and exposed operators, with their types in one table holding
+/// only what they reach; `by_name` lists what importers may name.
 fn interface(input: &ModuleInput<'_>, typed: &TypedIr) -> Interface {
-    let values: Vec<IValue> = typed
-        .hir
-        .defs
-        .iter_enumerated()
-        .map(|(i, d): (DefIndex, _)| IValue {
+    let hir = &typed.hir;
+    let ifaces = interfaces(input);
+    // The values' schemes first, by a plain copy: their nodes come from the module's
+    // hash-consed table, so they are distinct and need no hashing. Declared types are interned
+    // into the same table after them (only a module that declares types pays for the index).
+    let mut values: Vec<IValue> = Vec::with_capacity(hir.defs.len() + hir.other_values.len());
+    for (i, d) in hir.defs.iter_enumerated() {
+        values.push(IValue {
             name: d.name,
             scheme: typed.def_scheme[i].clone(),
             exposed: d.exposed,
+        });
+    }
+    let nodes = scheme_types(&typed.types, &mut values);
+    let mut b = types::TypeBuilder::with_table(
+        hir,
+        &ifaces,
+        input.module,
+        input.interner,
+        input.canonical,
+        TypeTable::from_distinct(nodes),
+    );
+
+    let mut ctors = Vec::new();
+    let mut unions = Vec::new();
+    for (u, d) in hir.unions.iter().enumerate() {
+        let mut ids = Vec::new();
+        for (tag, c) in d.ctors.iter().enumerate() {
+            let args = hir.extra(c.args).iter().map(|&a| b.ann(nuni_ir::AnnId(a))).collect();
+            ids.push(ctors.len() as u32);
+            ctors.push(ICtor { name: c.name, union: u as u32, tag: tag as u32, args });
+        }
+        unions.push(IUnion {
+            name: d.name,
+            params: d.params.clone(),
+            ctors: ids,
+            visibility: d.visibility,
+        });
+    }
+    let aliases: Vec<IAlias> = hir
+        .aliases
+        .iter()
+        .map(|a| IAlias {
+            name: a.name,
+            params: a.params.clone(),
+            body: b.ann(a.body),
+            record_fields: a.record_fields.clone(),
+            exposed: a.exposed,
         })
         .collect();
-    // Only what importers may name (an exposed value); `values` keeps every definition, so
-    // item indices are the same in the home module and in importers.
-    let mut by_name: Vec<_> = values
+
+    let error = if hir.other_values.is_empty() { None } else { Some(b.error()) };
+    for o in &hir.other_values {
+        // Ports and effect functions are typed in milestone 4.
+        values.push(IValue {
+            name: o.name,
+            scheme: Scheme { vars: Vec::new(), ty: error.expect("there are other values") },
+            exposed: o.exposed,
+        });
+    }
+    let mut binops: Vec<IBinop> = hir
+        .binops
         .iter()
-        .enumerate()
-        .filter(|(_, v)| v.exposed)
-        .map(|(i, v)| (v.name, ItemRef::new(ItemKind::Value, i as u32)))
+        .filter(|op| op.exposed)
+        .filter_map(|op| {
+            let func = hir.defs.iter().position(|d| d.name == op.func)? as u32;
+            Some(IBinop { name: op.name, func, assoc: op.assoc, prec: op.prec })
+        })
         .collect();
-    by_name.sort_by_key(|(s, r)| (*s, r.index()));
-    let mut values = values;
-    let types = interface_types(&typed.types, &mut values);
+    binops.sort_by_key(|op| op.name);
+
+    // What importers may name.
+    let mut by_name: Vec<(Symbol, ItemRef)> = Vec::new();
+    for (i, v) in values.iter().enumerate() {
+        if v.exposed {
+            by_name.push((v.name, ItemRef::new(ItemKind::Value, i as u32)));
+        }
+    }
+    for (i, u) in unions.iter().enumerate() {
+        if u.visibility != Visibility::Private {
+            by_name.push((u.name, ItemRef::new(ItemKind::Union, i as u32)));
+        }
+        if u.visibility == Visibility::Open {
+            for &c in &u.ctors {
+                by_name.push((ctors[c as usize].name, ItemRef::new(ItemKind::Ctor, c)));
+            }
+        }
+    }
+    for (i, a) in aliases.iter().enumerate() {
+        if a.exposed {
+            by_name.push((a.name, ItemRef::new(ItemKind::Alias, i as u32)));
+        }
+    }
+    by_name.sort_by_key(|&(s, r)| (s, r.kind() as u8, r.index()));
+    by_name.dedup();
     Interface {
         module: input.module,
         canonical: input.canonical,
         values,
-        ctors: Vec::new(),
-        unions: Vec::new(),
-        aliases: Vec::new(),
-        binops: Vec::new(),
+        ctors,
+        unions,
+        aliases,
+        binops,
         by_name,
-        types: Arc::new(types),
+        types: Arc::new(b.into_table().freeze()),
     }
 }
 
@@ -220,6 +332,10 @@ mod tests {
             interner: &interner,
             canonical,
             through: nuni_base::Phase::Main,
+            source: src.as_bytes(),
+            kernel: false,
+            defaults: &[],
+            imports: &[],
         };
         let out = crate::analyze(&input);
         let mut diags = tree.diagnostics.clone();
@@ -269,6 +385,10 @@ mod tests {
             interner: &interner,
             canonical,
             through: nuni_base::Phase::Main,
+            source: src.as_bytes(),
+            kernel: false,
+            defaults: &[],
+            imports: &[],
         };
         let iface = crate::analyze(&input).interface;
         let names: Vec<&str> = iface.by_name.iter().map(|(s, _)| interner.resolve(*s)).collect();
@@ -300,6 +420,10 @@ mod tests {
             interner: &interner,
             canonical,
             through: nuni_base::Phase::Main,
+            source: src.as_bytes(),
+            kernel: false,
+            defaults: &[],
+            imports: &[],
         };
         let out = crate::analyze(&input);
         let (iface, typed) = (&out.interface, &out.typed);

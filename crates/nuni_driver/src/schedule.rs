@@ -100,7 +100,20 @@ pub(crate) fn run(
                 wake.notify_all();
                 return;
             };
-            let out = analyze(&slots[i], i, interner, options);
+            // The imports' published interfaces (every import has finished `Accept`).
+            let ifaces: Vec<Option<Arc<Interface>>> = {
+                let g = queue.lock().unwrap_or_else(|e| e.into_inner());
+                let s = &slots[i];
+                if counted {
+                    s.targets
+                        .iter()
+                        .map(|t| t.and_then(|m| g.results[m.0 as usize].interface.clone()))
+                        .collect()
+                } else {
+                    Vec::new()
+                }
+            };
+            let out = analyze(&slots[i], i, interner, options, &ifaces);
             let mut g = queue.lock().unwrap_or_else(|e| e.into_inner());
             if counted {
                 // The module's own phase 1–2 diagnostics (a size limit) count too.
@@ -175,16 +188,36 @@ fn finish(q: &mut Queue, dependents: &[Vec<usize>], slots: &[Slot], i: usize, v:
 }
 
 /// Analyzes one module through its `through` phase, under `catch_unwind`.
-fn analyze(slot: &Slot, i: usize, interner: &Interner, options: &Options) -> Analyzed {
+fn analyze(
+    slot: &Slot,
+    i: usize,
+    interner: &Interner,
+    options: &Options,
+    ifaces: &[Option<Arc<Interface>>],
+) -> Analyzed {
     if slot.through < Phase::Names {
         return Analyzed::default();
     }
+    // A syntax-broken module is analyzed against no imports.
+    let imports: Vec<nuni_sema::Import<'_>> = slot
+        .targets
+        .iter()
+        .zip(ifaces)
+        .map(|(t, iface)| nuni_sema::Import {
+            module: t.unwrap_or(ModuleId(u32::MAX)),
+            interface: iface.as_deref(),
+        })
+        .collect();
     let input = nuni_sema::ModuleInput {
         module: ModuleId(i as u32),
         file: slot.file,
+        source: slot.source.bytes(),
         tree: &slot.tree,
         interner,
         canonical: slot.canonical,
+        kernel: slot.kernel,
+        defaults: slot.defaults,
+        imports: &imports,
         through: slot.through,
     };
     let inject = &options.inject;

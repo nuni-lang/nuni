@@ -286,3 +286,14 @@ against 1.0 ms. A parsing worker per module made W1 7.7% slower with 24 threads 
 69.8 ms on one); one worker per 256 KiB of a wave, and phase 3 workers only for modules analyzed
 past Imports, bring it to 70.8 (one thread: 71.7, within noise). `corpus check` through Syntax,
 now with dependencies: 10.5 s, 436 MB.
+
+### CP4+5: canonicalized environment and declarations (2026-11-24, load 1.1–1.6)
+Side by side with the CP3 build (6988ec8), hyperfine 15 runs, `--through main`: W1 8x 71.7 →
+73.6 ms (+2.6%), W3 16k 256.7 → 263.8 (+2.8%), S5 case 8x 43.6 → 46.3 (+6%), S5 chain 8x
+111.3 → 134.4 (+20.8%). S5 chain is explained: canonicalization now resolves each of its 800,000
+operators (milestone 1 rejected the chain unwalked), linear (1x/2x/4x/8x: 20.6, 36.8, 69.0,
+135.2 ms), about 360 instructions per operator after two fixes (no allocation per operator
+lookup, each operator resolved once per module: binop 49 → 36 M Ir on 1x). Interning every
+scheme node into the interface table made W3 87% slower (callgrind: `TypeBuilder::copy` 39%
+inclusive); the plain copy plus a dedup index built only on demand restored it. A one-module
+project takes 4.6 ms (CP3 3.7): elm/core's modules are canonicalized each check (M3-D2).

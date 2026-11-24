@@ -8,6 +8,16 @@ use nuni_parity::conformance::{Expect, parse_header};
 use nuni_parity::normtype::same;
 use nuni_parity::nuni_side::module_types;
 
+/// A fixture with its dependencies (elm/core and elm/json, from the oracle's home); `None`
+/// when the oracle is skipped.
+fn load(dir: &Path) -> Option<nuni_driver::Project> {
+    let oracle =
+        nuni_parity::testing::oracle_or_skip(nuni_parity::oracle::default_cache_root().unwrap())?;
+    let packages = oracle.ensure_elm_home().expect("the oracle's home").join("0.19.1/packages");
+    let pkgs = nuni_elm_project::Packages { root: &packages, solution: None };
+    Some(nuni_elm_project::load_with(dir, &pkgs).expect("load").0)
+}
+
 fn fixtures() -> Vec<PathBuf> {
     let out =
         nuni_parity::testing::m1_fixtures(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
@@ -20,9 +30,9 @@ fn every_m1_fixture_matches_its_header() {
     for dir in fixtures() {
         let src = std::fs::read_to_string(dir.join("src/Main.elm")).expect("Main.elm");
         let header = parse_header(&src).expect("header");
-        let project = nuni_elm_project::load(&dir).expect("load");
+        let Some(project) = load(&dir) else { return };
         let result = check(&project, &Options { retain: Retain::TypedIr, ..Options::default() });
-        let m = &result.modules[0];
+        let m = result.modules.iter().find(|m| m.package == 0).expect("the root module");
         let want = match header.expect.expect("every fixture states its verdict") {
             Expect::Accept => Verdict::Accept,
             Expect::Reject(p) => Verdict::Reject(p),
@@ -45,7 +55,7 @@ fn every_m1_fixture_matches_its_header() {
 
 /// Everything observable about one run: types and rendered diagnostics, per module.
 fn observable(dir: &Path, seed: Option<u64>) -> String {
-    let project = nuni_elm_project::load(dir).expect("load");
+    let Some(project) = load(dir) else { return String::new() };
     let result = check(
         &project,
         &Options { retain: Retain::TypedIr, interner_seed: seed, ..Options::default() },

@@ -139,6 +139,42 @@ pub mod codes {
     /// A construct the parser accepts but sema does not handle yet (plan M2-D6): it lowers to
     /// the poison type with this diagnostic, so the module is never accepted by mistake.
     pub const UNSUPPORTED: DiagCode = DiagCode(3009);
+    /// An import's `exposing` entry its module does not expose.
+    pub const IMPORT_EXPOSING_NOT_FOUND: DiagCode = DiagCode(3010);
+    /// An import exposing a constructor as if it were a type.
+    pub const IMPORT_CTOR_BY_NAME: DiagCode = DiagCode(3011);
+    /// `import M exposing (Alias(..))`.
+    pub const IMPORT_OPEN_ALIAS: DiagCode = DiagCode(3012);
+    /// A name that means several imported items.
+    pub const AMBIGUOUS_NAME: DiagCode = DiagCode(3013);
+    /// Two types of one module with the same name.
+    pub const DUPLICATE_TYPE: DiagCode = DiagCode(3014);
+    /// Two constructors of one module with the same name.
+    pub const DUPLICATE_CTOR: DiagCode = DiagCode(3015);
+    /// A type applied to the wrong number of arguments.
+    pub const TYPE_ARITY: DiagCode = DiagCode(3016);
+    /// A union using a type variable it does not declare.
+    pub const UNBOUND_TYPE_VARIABLE: DiagCode = DiagCode(3017);
+    /// An alias whose type variables differ from its parameters.
+    pub const ALIAS_TYPE_VARIABLES: DiagCode = DiagCode(3018);
+    /// A type parameter declared twice.
+    pub const DUPLICATE_TYPE_PARAM: DiagCode = DiagCode(3019);
+    /// Type aliases that refer to themselves.
+    pub const RECURSIVE_ALIAS: DiagCode = DiagCode(3020);
+    /// A record type with a field twice.
+    pub const DUPLICATE_FIELD: DiagCode = DiagCode(3021);
+    /// A tuple type of more than three parts.
+    pub const TUPLE_TOO_LARGE: DiagCode = DiagCode(3022);
+    /// A port whose type is not allowed.
+    pub const BAD_PORT: DiagCode = DiagCode(3023);
+    /// An effect manager missing its types or functions.
+    pub const EFFECT_PROBLEM: DiagCode = DiagCode(3024);
+    /// `exposing (Alias(..))` in a module header.
+    pub const EXPORT_OPEN_ALIAS: DiagCode = DiagCode(3025);
+    /// A constructor that is not defined.
+    pub const UNKNOWN_CTOR: DiagCode = DiagCode(3026);
+    /// An operator that is not in scope.
+    pub const UNKNOWN_OPERATOR: DiagCode = DiagCode(3027);
 
     // 4xxx — types.
     /// Two types that do not unify.

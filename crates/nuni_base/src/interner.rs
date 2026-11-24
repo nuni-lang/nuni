@@ -39,7 +39,7 @@ impl Symbol {
     /// Rebuilds a symbol from [`Symbol::as_u32`] output (for IDs stored in flat arrays, such
     /// as a syntax tree's remapped name symbols). Never invent raw values.
     #[inline]
-    pub fn from_raw(raw: u32) -> Self {
+    pub const fn from_raw(raw: u32) -> Self {
         Symbol(raw)
     }
 }

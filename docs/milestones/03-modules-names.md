@@ -304,6 +304,25 @@ Pattern, Expression, Effects) and reports their errors as Names diagnostics:
   is not built), and cycle members carry no diagnostic naming the cycle: `ProjectResult` has no
   project-error list yet (review log).
 
+- CP4+5 as one checkpoint: every module's default imports (`Maybe exposing (Maybe(..))`, …)
+  need elm/core's interfaces, which need its declarations and types canonicalized; a CP4 alone
+  would need throwaway handling of unanalyzed interfaces. At its end the dependency ceiling is
+  `Names` (elm/core, json, virtual-dom and browser as roots have no diagnostic through Names).
+  elm/html as a root is rejected at Imports, by Elm too: it imports `Elm.Kernel.VirtualDom`
+  without the `.js` (`Build.hs:302-305`; the corpus check matches it).
+- CP4+5: M3-D5 is in place: a definition using what inference does not cover is marked
+  (`Def::unsupported`), its body is not walked when a pattern or expression is beyond milestone
+  1's (checkpoint 6 walks every form), and inference gives it one Types `UNSUPPORTED`. Operators
+  in expressions are resolved already (unknown and ambiguous operators are Names errors).
+- CP4+5: ports and effect-manager functions are `Hir::other_values`, values `defs.len() + k`;
+  types convert to interface types through `TypeBuilder` (aliases expanded, imported ones
+  copied with their parameters substituted); `AnnKind::Con` is gone (16 bytes again). The
+  interface table starts with the schemes' copy (no hashing) and builds its dedup index only on
+  the first `intern` (`TypeTable::from_distinct`): interning every scheme node made W3 87%
+  slower.
+- CP4+5: spec chapter 5's environment, declaration and export rules are written now (CP7
+  completes it), with 33 conformance tests.
+
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 14 blockers (13 distinct), all fixed;
   M3-D7 decided; a spike folded into checkpoint 1. Interfaces carry union, constructor and
