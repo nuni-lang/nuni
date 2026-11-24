@@ -80,3 +80,14 @@ conformance 101/101, `corpus check` 13,988/13,988, `negative check` byte-identic
 (0 mismatches), fuzz short budgets clean (lex_roundtrip 30 s, lex_simd_vs_scalar 30 s,
 parse_roundtrip_wellformed 60 s). Conventions updated (`ast` views, `Parser::repeat`,
 `stage_path`/`rename_into`, `Tally`, `corpus_members_or_skip`).
+
+## milestone mode — milestone 3 (scope: `git diff milestone-2..HEAD`)
+
+### Baseline (7f2b720)
+Rust files changed since milestone-2: 18,398 lines (the largest: lex/mod.rs 1,214,
+corpus/mod.rs 1,022, nuni_ir 981, run.rs 950, canon/expr.rs 850, negative.rs 796, infer.rs
+765, elmbin.rs 765, canon/decls.rs 764, driver 745, canon/mod.rs 731). Strict lints: 17
+unreachable `pub` items (`pub fn` on crate-private types in canon/env.rs, types.rs,
+driver/imports.rs), 3 unnecessary qualifications (sema/lib.rs), and the 3 generated
+unicode_tables.rs items. Full gate green at b8331b0 (41 binaries, corpus and negative checks
+0 mismatches). Benchmarks: docs/perf-log.md (M3 CP8).
