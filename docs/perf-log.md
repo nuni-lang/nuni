@@ -428,3 +428,9 @@ earlier attempts were OOM-killed at the 6 GiB cap: the harness's worker queue wa
 (cached outcomes, each with a member's `.elmi`/`.elmo` bytes, outran the comparisons; now a
 `sync_channel`, unit-tested) and two fresh Elm builds of these mutants took 2.7 + 1.9 GB and
 growing.
+Fuzz at the long budgets, under the memory cap: `lex_roundtrip` 1 h (5,932,558 runs, coverage
+1,187), `lex_simd_vs_scalar` 1 h (5,169,457 runs, 1,914), `parse_roundtrip_wellformed` 2 h
+through Names with elm/core (2,895,719 runs, 11,027), `analyze_no_panic` 2 h against elm/core's
+interfaces (3,492,626 runs, 10,213): no crash, no artifact. Full gate (2e2d5d0): 41 test
+binaries, conformance 176, spec coverage 0 problems, `corpus check` 13,934 (through Names
+13,931, 3 unjudged), `negative check` 0 mismatches; acceptance tester ACCEPT (round 2).
