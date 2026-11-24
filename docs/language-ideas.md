@@ -248,6 +248,23 @@ types come from the database itself.
   Unicode scalar values, not UTF-16.
 - No arbitrary three-element limit on tuples.
 
+## Order: compiler parity, then formatter parity, then divergence
+After compiler parity (around milestone 6), the formatter is written the way the compiler
+was: our own design, checked against the reference, here elm-format 0.8.x, until its output
+is identical. Only then do the language and the formatter diverge, together, so every new
+construct ships with its canonical layout. (The language server is not ported first: it is a
+front end on compiler queries with no oracle output, built natively after divergence starts.)
+
+- **Oracle:** byte-identical output on every corpus module, plus invariants: formatting twice
+  changes nothing, the program's canonical tree is unchanged, no comment is lost.
+- **Deliberate fixes:** a formatter ledger like `parity/ledger.toml`. Upstream bugs we fix are
+  named entries with their own tests; the user's earlier Rust port of elm-format found a
+  number of unfixed upstream bugs, which seed it.
+- **Scope:** format valid 0.19 code as elm-format 0.8.x does; nothing else (no 0.17/0.18
+  upgrades, no `--elm-version` modes, no JSON AST export).
+- **Keep the corpus until formatter parity:** it is the formatter's oracle data too. It (and
+  everything Elm-specific) is deleted after that; no Elm packages are carried over.
+
 ## Backend: current thinking
 The brief says no libc and no LLVM; the user has since relaxed this as a direction, not yet
 a decision. libc is likely, so TLS, crypto, compression and DNS come from existing libraries
