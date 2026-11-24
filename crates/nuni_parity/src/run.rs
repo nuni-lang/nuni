@@ -20,7 +20,7 @@ use nuni_base::{DiagKind, Phase};
 use nuni_driver::{Options, Retain, Verdict as NuniVerdict, check};
 use sha2::{Digest, Sha256};
 
-use crate::conformance::{Expect, parse_header};
+use crate::conformance::parse_header;
 use crate::elmbin::{self, Aliases};
 use crate::normtype::{normalize, same};
 use crate::nuni_side::module_types;
@@ -397,13 +397,7 @@ pub fn compare_project(
         }
         let Some(o) = oracle_records.iter().find(|r| r.module == m.name) else { continue };
         if let Some(expect) = &header.expect {
-            let (want_v, want_p) = match expect {
-                Expect::Accept => (Verdict::Accept, None),
-                Expect::Reject(p) => (Verdict::Reject, Some(*p)),
-                Expect::Blocked => (Verdict::Blocked, None),
-                Expect::ProjectError => (Verdict::ProjectError, None),
-                Expect::Limit => (Verdict::Limit, None),
-            };
+            let (want_v, want_p) = expect.record();
             if o.verdict == Verdict::Excluded {
                 continue; // already counted as not comparable
             }

@@ -34,6 +34,19 @@ pub enum Expect {
     Limit,
 }
 
+impl Expect {
+    /// The record a module meeting the expectation has: its verdict and rejecting phase.
+    pub fn record(&self) -> (Verdict, Option<Phase>) {
+        match *self {
+            Expect::Accept => (Verdict::Accept, None),
+            Expect::Reject(p) => (Verdict::Reject, Some(p)),
+            Expect::Blocked => (Verdict::Blocked, None),
+            Expect::ProjectError => (Verdict::ProjectError, None),
+            Expect::Limit => (Verdict::Limit, None),
+        }
+    }
+}
+
 /// A parsed header.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Header {
@@ -325,13 +338,8 @@ fn judge_ledgered(
         return Ok(());
     }
     let nuni = report.nuni.iter().find(|r| r.module == module);
-    let want = match header.expect {
-        Some(Expect::Accept) => (Verdict::Accept, None),
-        Some(Expect::Reject(p)) => (Verdict::Reject, Some(p)),
-        Some(Expect::Blocked) => (Verdict::Blocked, None),
-        Some(Expect::ProjectError) => (Verdict::ProjectError, None),
-        Some(Expect::Limit) => (Verdict::Limit, None),
-        None => return Err(format!("{rel}: a ledgered test needs `-- expect:`")),
+    let Some(want) = header.expect.as_ref().map(Expect::record) else {
+        return Err(format!("{rel}: a ledgered test needs `-- expect:`"));
     };
     match nuni {
         Some(r) if (r.verdict, r.phase) == want => {
