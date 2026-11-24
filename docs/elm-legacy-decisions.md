@@ -7,8 +7,8 @@ deviations ledger (`parity/ledger.toml`, spec chapter 0) with its own conformanc
 Started at milestone 2 (2026-11-23) from what building the syntax layer exposed. Keep it
 current: whenever parity work uncovers an Elm behaviour that looks like an implementation
 accident rather than a language decision, add it here, with where it shows and the spec rule
-or review-log entry that documents it. Many of these
-look like accidents of how Elm's parser is written rather than language design.
+or review-log entry that documents it. Many of these look like accidents of how Elm's parser
+is written rather than language design.
 
 ## Language
 
