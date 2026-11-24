@@ -4,7 +4,10 @@ nuni copies elm 0.19.1 exactly first, so the corpus can serve as ground truth. O
 frontend is built and at parity, revisit these decisions. Each change becomes one entry in the
 deviations ledger (`parity/ledger.toml`, spec chapter 0) with its own conformance tests.
 
-Written at milestone 2 (2026-11-23) from what building the syntax layer exposed. Many of these
+Started at milestone 2 (2026-11-23) from what building the syntax layer exposed. Keep it
+current: whenever parity work uncovers an Elm behaviour that looks like an implementation
+accident rather than a language decision, add it here, with where it shows and the spec rule
+or review-log entry that documents it. Many of these
 look like accidents of how Elm's parser is written rather than language design.
 
 ## Language

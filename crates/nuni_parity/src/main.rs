@@ -62,7 +62,7 @@ const USAGE: &str = "usage:
   nuni_parity spec-coverage
   nuni_parity corpus snapshot|solve|fetch|build|report [--jobs N] [--retry]
   nuni_parity corpus check [--through <phase>]
-  nuni_parity negative check [--jobs N]
+  nuni_parity negative check [--jobs N] [--spec FILE]
   nuni_parity bench parse
   nuni_parity bench oracle-phases <member>...
   nuni_parity unicode-oracle
@@ -225,16 +225,23 @@ fn corpus(step: &str, rest: &[&str]) -> Result<u8, String> {
     Ok(0)
 }
 
-/// `negative check [--jobs N]`: the syntax negative suite (`parity/negative.toml`), from the
+/// `negative check [--jobs N] [--spec FILE]`: the syntax negative suite (`parity/negative.toml`,
+/// or another manifest of the same form, such as fresh seeds for mutation fuzzing), from the
 /// repository root.
 fn negative_check(rest: &[&str]) -> Result<u8, String> {
-    let jobs = match rest {
-        [] => 2,
-        ["--jobs", n] => n.parse::<usize>().map_err(|_| format!("bad --jobs {n:?}"))?,
-        _ => return Err(USAGE.to_owned()),
-    };
-    let text = std::fs::read_to_string("parity/negative.toml")
-        .map_err(|e| format!("parity/negative.toml: {e} (run from the repository root)"))?;
+    let (mut jobs, mut spec_path) = (2, "parity/negative.toml");
+    let mut args = rest.iter();
+    while let Some(a) = args.next() {
+        match (*a, args.next()) {
+            ("--jobs", Some(n)) => {
+                jobs = n.parse::<usize>().map_err(|_| format!("bad --jobs {n:?}"))?;
+            }
+            ("--spec", Some(p)) => spec_path = p,
+            _ => return Err(USAGE.to_owned()),
+        }
+    }
+    let text = std::fs::read_to_string(spec_path)
+        .map_err(|e| format!("{spec_path}: {e} (run from the repository root)"))?;
     let spec = nuni_parity::corpus::negative::parse_spec(&text)?;
     let c = corpus_here()?;
     let hooks = env_hooks();
