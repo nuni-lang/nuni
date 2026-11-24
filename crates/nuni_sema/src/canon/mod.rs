@@ -23,9 +23,9 @@
 //! component is split again using only *direct* references, those not under a lambda, and
 //! only from zero-parameter definitions; a cycle there would never terminate (CYCLIC VALUE).
 //!
-//! Expressions and patterns beyond milestone 1's (literals, variables, lambdas, calls) come in
-//! checkpoint 6: such a definition is marked [`Def::unsupported`] and its body is not walked,
-//! so it has no Names diagnostics from there (plan M3-D5).
+//! Every expression and pattern is canonicalized. A definition using what inference does not
+//! cover yet (beyond literals, variables, lambdas and calls) is marked [`Def::unsupported`]:
+//! inference skips it with one Types diagnostic (plan M3-D5).
 
 mod decls;
 pub(crate) mod env;

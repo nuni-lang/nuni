@@ -25,8 +25,8 @@ const USAGE: &str = "usage:
   nuni check <dir> [--through PHASE]
   nuni --help";
 
-const HELP: &str = "nuni: an Elm-syntax compiler frontend (milestone 2: the full syntax; names and
-types cover only literals, variables, lambdas and calls so far).
+const HELP: &str = "nuni: an Elm-syntax compiler frontend (milestone 3: the full syntax, modules,
+imports and names; types cover only literals, variables, lambdas and calls so far).
 
 COMMANDS
   nuni dump tokens <file> [--json]

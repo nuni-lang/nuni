@@ -78,10 +78,9 @@ pub enum Retain {
     TypedIr,
 }
 
-/// The last phase analysis runs for modules outside the root package (plan M3-D1). It is
-/// `Imports` until canonicalization covers what elm/core uses (milestone 3, checkpoint 5),
-/// then `Names` until inference does (milestone 4): a dependency must never fail on analysis
-/// nuni does not have yet, since Elm built it.
+/// The last phase analysis runs for modules outside the root package (plan M3-D1): `Names`
+/// until inference covers what dependencies use (milestone 4). A dependency must never fail
+/// on analysis nuni does not have yet, since Elm built it.
 pub const DEPENDENCY_CEILING: Phase = Phase::Names;
 
 /// Options for [`check`].
@@ -566,8 +565,6 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
         Some(seed) => Interner::with_seed(seed),
         None => Interner::new(),
     };
-    // (slot, tree, diagnostics, name, parsed without syntax errors); the local tables, which
-    // borrow the sources, end here.
     // Merged in the sorted order, so symbol numbers are deterministic; in the I12 test mode
     // (a seeded interner) in a seeded permutation of it, so that no output may depend on it.
     let mut merge_order: Vec<usize> = (0..n).filter(|&i| parsed[i].is_some()).collect();
@@ -583,6 +580,8 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
             p.tree.name_syms.remap(&remap);
         }
     }
+    // (slot, tree, diagnostics, name, parsed without syntax errors); the local tables, which
+    // borrow the sources, end here.
     let mut read: Vec<(usize, SyntaxTree, Vec<Diagnostic>, String, bool)> = Vec::with_capacity(n);
     for (i, p) in parsed.into_iter().enumerate() {
         if let Some(Parsed { tree, local, diagnostics, name, ok, .. }) = p {

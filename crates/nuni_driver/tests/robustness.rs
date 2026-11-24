@@ -156,7 +156,7 @@ fn ambiguous_shadowed_and_unreachable_modules() {
         ],
         root: 0,
     };
-    // Through Imports: canonicalization handles import declarations from checkpoint 4 on.
+    // Through Imports: the import declarations alone decide it.
     let r = run(project, Options { through: Phase::Imports, ..Options::default() });
     assert_eq!(codes_of(&r, "Main"), [codes::IMPORT_AMBIGUOUS_FOREIGN.0]);
     assert_eq!(verdict_of(&r, "Importer"), Verdict::Reject(Phase::Imports));
@@ -193,8 +193,7 @@ fn kernel_imports() {
         }
         Project { packages: vec![root, core], root: 0 }
     };
-    // The root needs its own `.js`; a dependency's kernel imports always resolve. Through
-    // Imports: canonicalization handles import declarations from checkpoint 4 on.
+    // The root needs its own `.js`; a dependency's kernel imports always resolve.
     let imports = || Options { through: Phase::Imports, ..Options::default() };
     let r = run(kernel(true), imports());
     assert_eq!(
