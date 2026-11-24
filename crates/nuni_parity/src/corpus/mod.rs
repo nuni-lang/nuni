@@ -138,7 +138,9 @@ fn parallel<T: Sync, R: Send>(
     mut done: impl FnMut(&T, R),
 ) {
     let next = Mutex::new(0usize);
-    let (tx, rx) = std::sync::mpsc::channel();
+    // Bounded: a worker waits while `done` is behind, so at most about two results per
+    // worker exist at once (each oracle outcome holds a member's `.elmi`/`.elmo` bytes).
+    let (tx, rx) = std::sync::mpsc::sync_channel(jobs.max(1));
     std::thread::scope(|s| {
         for _ in 0..jobs.max(1) {
             let tx = tx.clone();
@@ -980,6 +982,33 @@ fn git_fetch(repo: &str, commit: &str, dest: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parallel_holds_few_results_however_slow_the_consumer() {
+        // Cached oracle outcomes come back at once while each comparison is slow: results
+        // must wait in a bounded queue, not pile up (a fresh-seed run was OOM-killed at 6 GiB).
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (live, peak) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let items: Vec<usize> = (0..400).collect();
+        parallel(
+            &items,
+            4,
+            |_| {
+                let n = live.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(n, Ordering::SeqCst);
+            },
+            |_, ()| {
+                std::thread::sleep(std::time::Duration::from_micros(200));
+                live.fetch_sub(1, Ordering::SeqCst);
+            },
+        );
+        // Each worker holds one result and the queue a few: never most of the 400.
+        assert!(
+            peak.load(Ordering::SeqCst) <= 12,
+            "{} results in flight",
+            peak.load(Ordering::SeqCst)
+        );
+    }
 
     #[test]
     fn keys_round_trip() {

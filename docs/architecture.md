@@ -466,7 +466,7 @@ disagreement it finds is appended to the negative suite.
 - **Workloads by size.** Small: single conformance files and one 2k-line module. Typical: rtfeldman/elm-spa-example (about 5k lines). Large: NoRedInk/noredink-ui (about 3.0 MB) and dillonkearns/elm-pages (about 3.6 MB).
 - **`mega`** is a pinned synthetic application of at least 150K lines, which the oracle must accept. It vendors non-kernel corpus packages as source directories, chosen greedily so that no two share a module name and none collides with an exposed module of a direct dependency. Each dependency is pinned to the newest version that satisfies every vendored package.
 - **Gate projects** (in `parity/bench.toml`): noredink-ui, elm-pages and `mega`. elm-spa-example is reported but not gated (user, LOCKED).
-- **Adversarial workloads:** nesting 500 deep; a single 10 MB line; 100,000 chained definitions, each wrapping the previous one in `List`; an operator chain of 100,000 terms; 1,000 `else if` branches; a record of 5,000 fields; a small module unifying an imported 5,000-field alias 1,000 times; a `case` of 20,000 branches; exponential let-polymorphism 20 levels deep; 10,000 modules in a chain.
+- **Adversarial workloads:** nesting 500 deep; a single 10 MB line; 100,000 chained definitions, each wrapping the previous one in `List`; an operator chain of 100,000 terms; 1,000 `else if` branches; a record of 5,000 fields; a small module unifying an imported 5,000-field alias 1,000 times; a `case` of 20,000 branches; exponential let-polymorphism 20 levels deep; 10,000 modules in a chain; 1,000 modules each importing one module of 10,000 values (cost per importer independent of the interface's size).
 
 | Metric | Bar |
 |---|---|
@@ -580,7 +580,7 @@ garbage, S6 look up a rule.
   - I8, I12, I9 for names, and the driver robustness test all pass.
   - The share of the speed budget is logged.
   - Spec chapters on modules, imports, names and scope are written.
-- **Status:** planned.
+- **Status:** done (milestone-3).
 
 ### M4 — Types and the typed IR
 - **Goal.** Inference with full type parity and a verified typed IR.
@@ -627,4 +627,5 @@ garbage, S6 look up a rule.
 - M3 planning: `Options.through` and the richer `ProjectResult` (a dependency rejected at Types before M4 would block every importer; the harness needs each module's imports); the Check R digest made order-free (`.elmo` reorders fields, `let`s and `case` branches); dependencies load from an explicit packages root (the corpus sources are not in an `ELM_HOME`). Evidence: the M3 plan review and `AST/Optimized.hs`.
 - M2 close: I5's CST depth is enforced on the tree (a post-parse height pass), not only by the parser's recursion counter, which wrapper nodes and the iterative `r.a.b` wrap escaped; D4 applied (SIMD kept); a file that is not UTF-8 is a Syntax error, as elm refuses it. Evidence: the CP7 review's 2,557-deep tree without `Limit`, `bench parse`, the M2 acceptance tester.
 - M3 CP3: verdict rules 2 and 3 swapped (a cycle member with import errors is a project error: Elm checks cycles first, `tests/conformance/imports/cycle-and-missing`); a shadowed module is `Blocked`.
+- M3 close: an adversarial workload of many importers of one large interface (the import scope was O(importers × interface size) and no workload had more than one user module; perf-log guard audit B1/B2); a shadowed module stays `Blocked` for parity but the CLI reports it as `not compiled` and leaves the exit code alone (elm make succeeds), and the built project's elm.json must list what `Outline.hs` requires. Evidence: the guard audit's `mm-both` scaling and the M3 acceptance tester.
 - blueprint final

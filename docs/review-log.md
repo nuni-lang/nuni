@@ -39,6 +39,17 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - Harness code duplicates fast: cleanup merged six staging copies, three exit-code rules and four corpus constructors. Write the second use as a shared helper.
 - The oracle has quirks worth a test each: a local module named like a dependency's is never parsed, one error title ends in `?`, and a fixed elm-format checkout's 0.17/0.18 files exercise old syntax. Log implementation accidents in `docs/elm-legacy-decisions.md`.
 
+## Lessons — milestone 3
+- Give the gate a workload of every shape the milestone adds: all workloads had one user module, so an import scope costing importers × interface size (quadratic; 19% of noredink-ui) passed eight checkpoints and the guard gate. Write multi-module and big-interface workloads into the plan when imports or interfaces arrive.
+- Never copy a published interface into each importer: keep the import, resolve a name at its use by binary search in the sorted `by_name`, and replay imports in order for Elm's `Map.union`/`Map.insert` rule. Per-module cost must be O(imports + explicit entries).
+- Measure every cache with it removed before keeping it: the operator memo hid a slow path that cloned a list per use; resolving at import made the memo unnecessary.
+- A locality or determinism test needs something that could change: corpus modules have no Names errors (plant one and compare resolution digests, not only diagnostics), and two interner seeds missed a planted order bug that four caught.
+- Read Elm's project rules per package scope and per entry point (`Build.hs`, `Outline.hs`), and test them through the CLI: kernel imports, shadowed modules and elm.json's required dependencies differ between root and dependency, and acceptance found the last two.
+- Never hold oracle outcomes in memory across a suite: compare each case in its callback (an OOM at 2,300 mutants) and bound the worker queue (cached outcomes outran the comparisons). Elm alone can take 3 GiB on one mutant: run fresh mutant builds with `--jobs 1` under the 6 GiB cap.
+- A harness rule of my own invention produced 299 false mismatches; derive every comparison rule from the oracle's source or output, and tell the reviewer when one is withdrawn.
+- When the implementation adds a field to a planned type, recheck the plan's other shapes that carried the same fact (the interface gained its name; the driver's table kept a second copy).
+- Messages must name the thing that is wrong (the exposed item, the two operators, the type variables): reviewers and the tester could not tell which of several entries was meant.
+
 ## M2 checkpoint 4 (module structure)
 - N2 (for M3/M4): `tests/conformance/grammar/kernel-effect-module` matches the oracle at Names only because nuni reports UNSUPPORTED for the custom type, while Elm rejects for missing effect-manager functions. When sema handles custom types, nuni needs Elm's effect-manager checks for this test to keep passing.
 

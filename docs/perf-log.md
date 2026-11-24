@@ -418,3 +418,13 @@ Allocator 15% of instructions; DHAT: 53,824 blocks, ~54 per definition. Largest 
   10.7% of blocks, ID collects ~10%, `tarjan` and per-definition `deps` 3.2%, `own_tokens`
   1.7%); `in_scope`'s `Vec` per bound name (a flat binding stack with a shadow chain) and
   `let_node_of` keyed by a dense ID (a flat array). Re-measure on the multi-module workloads.
+
+## Milestone 3 close: full gate (2026-11-24)
+Oracle mutation fuzzing (plan: 30 minutes at close): 1,008 fresh mutants, 84 per operator over
+all twelve (seeds 2001–2012, `negative check --spec`, `--jobs 1`), judged by the oracle: 0
+disagreements, 0 internal errors, 55 unjudged; the oracle rejects 62.6% of the syntax mutants
+at Syntax and 82.4% of the names mutants at Imports or Names; nothing joins the suite. Two
+earlier attempts were OOM-killed at the 6 GiB cap: the harness's worker queue was unbounded
+(cached outcomes, each with a member's `.elmi`/`.elmo` bytes, outran the comparisons; now a
+`sync_channel`, unit-tested) and two fresh Elm builds of these mutants took 2.7 + 1.9 GB and
+growing.

@@ -4,7 +4,7 @@ A compiler frontend for the Elm language, in Rust. It reproduces elm 0.19.1's ve
 (every module accepted or rejected, in the same phase) and is checked against the official
 compiler on the whole package ecosystem; native code generation comes later.
 
-**Status (milestone 3, in progress):** the full 0.19.1 syntax except GLSL — a lossless,
+**Status (milestone 3 done; milestone 4, types, next):** the full 0.19.1 syntax except GLSL — a lossless,
 error-recovering parser at about 5M lines/s — plus imports and name resolution for the whole
 language, matching elm 0.19.1 on the corpus (13,931 of 13,934 modules judged through Names,
 with each definition's name bindings and operator grouping compared against Elm's output) and
