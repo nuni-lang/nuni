@@ -102,11 +102,9 @@ pub(crate) enum ImportProblem {
 
 impl<'a> Foreign<'a> {
     /// The scope before any import: only the built-in `List` type (`Foreign.hs:62-64`).
-    pub fn new(list: Option<Symbol>) -> Self {
+    pub fn new() -> Self {
         let mut f = Foreign::default();
-        if let Some(list) = list {
-            f.types.add(list, GlobalRef::LIST);
-        }
+        f.types.add(Symbol::LIST, GlobalRef::LIST);
         f
     }
 

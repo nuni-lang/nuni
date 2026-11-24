@@ -352,7 +352,6 @@ impl<'a> Lower<'a> {
     /// The imports, in the driver's order: the default imports, then the written ones. A
     /// kernel import has no interface and brings nothing (`Foreign.hs` `toSafeImports`).
     fn imports(&mut self, written: &[NodeId]) {
-        self.foreign = Foreign::new(Some(Symbol::LIST));
         let mut given = self.c.imports.iter();
         for spec in self.c.defaults {
             let Some(imp) = given.next() else { return };
@@ -687,7 +686,7 @@ pub fn canonicalize(c: &ModuleInput<'_>) -> (Hir, Vec<Diagnostic>) {
         c,
         hir: Hir { module: c.module, ..Hir::default() },
         diags: Vec::new(),
-        foreign: Foreign::default(),
+        foreign: Foreign::new(),
         top: HashMap::default(),
         top_types: HashMap::default(),
         top_ctors: HashMap::default(),
