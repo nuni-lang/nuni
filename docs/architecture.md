@@ -316,6 +316,14 @@ Each line describes one module:
     an infix operator's target function or `Basics.negate`, however it was written, that is not
     itself a direct argument of such a call, printed nested as `callee(arg,arg)`; arguments
     that are not such calls print as `_`.
+  - The text is `G`, then ` ; `, then `O` (a definition with neither is ` ; `).
+  - Rules both sides follow (settled at M3 checkpoint 1 from `.elmo` and `Optimize/*.hs`): a
+    definition is a top-level value, including a record alias's constructor; ports, union
+    constructors and generated effect-manager functions are not definitions, but references
+    to them are globals (`Task.perform` references `elm/core:Task.command`); constructors used
+    as values are globals (`VarGlobal`, `VarBox`, `VarEnum`), in patterns they are not;
+    `True` and `False` are literals; `Debug` functions are `elm/core:Debug.*` wherever used;
+    a self tail call adds no global; cycle members reference each other as globals.
 
 **Normalized type grammar** (W3C EBNF; whitespace between tokens is insignificant, because
 the comparator parses both sides):

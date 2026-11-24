@@ -128,6 +128,20 @@ fn the_spike_digests_ignore_elms_reorderings() {
                 call("sub", "_,_")
             ),
         ),
+        // Constructors as values: `VarGlobal` (`Just`), `VarBox` (`Box`), `VarEnum` (`Green`).
+        ("maybe", "elm/core:Maybe.Just ; ".to_owned()),
+        ("boxed", "app:Main.Box ; ".to_owned()),
+        ("color", "app:Main.Green ; ".to_owned()),
+        // Constructors in patterns are not globals.
+        ("unbox", " ; ".to_owned()),
+        ("isRed", " ; ".to_owned()),
+        // `VarDebug` is `elm/core:Debug.*`, whatever module uses it.
+        ("logged", "elm/core:Debug.log ; ".to_owned()),
+        // A record alias's constructor is a definition of its own, and a global where used.
+        ("Point", " ; ".to_owned()),
+        ("origin", "app:Main.Point ; ".to_owned()),
+        // A port is not a definition, but a reference to it is a global.
+        ("send", "app:Main.out ; ".to_owned()),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v))
@@ -156,5 +170,27 @@ fn every_cached_corpus_elmo_decodes() {
         "{} failures, first: {:#?}",
         problems.len(),
         &problems[..problems.len().min(5)]
+    );
+}
+
+#[test]
+fn an_effect_managers_generated_command_is_a_global() {
+    // elm/core's `Task.perform toMessage task = command (Perform (map toMessage task))`: `command`
+    // is generated for the effect manager (`Optimize/Module.hs:130-151`); `Perform` is the
+    // single-constructor `MyCmd` (a `VarBox`). Hand-worked from `Task.elm` 1.0.5.
+    let Some(members) = nuni_parity::testing::corpus_members_or_skip() else { return };
+    let Some(oracle) =
+        nuni_parity::testing::oracle_or_skip(nuni_parity::oracle::default_cache_root().unwrap())
+    else {
+        return;
+    };
+    let core =
+        members.iter().find(|m| m.key == "elm/core@1.0.5").expect("elm/core is a corpus root");
+    let bytes = core.outcome.as_ref().and_then(|o| o.elmo.get("Task.elmo")).expect("Task.elmo");
+    let defs = nuni_base::on_big_stack(|| read_elmo(bytes)).expect("decodes");
+    let perform = defs.iter().find(|d| d.global.name == "perform").expect("perform");
+    assert_eq!(
+        digest(perform, &core_targets(&oracle)),
+        "elm/core:Task.Perform,elm/core:Task.command,elm/core:Task.map ; "
     );
 }

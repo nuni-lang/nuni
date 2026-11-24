@@ -27,8 +27,10 @@ use crate::elmbin::{Canonical, DecodeError, PkgName, Reader};
 
 type Result<T> = std::result::Result<T, DecodeError>;
 
-/// The deepest expression nesting decoded.
-pub const MAX_DEPTH: u32 = 200_000;
+/// The deepest expression nesting decoded: what the 64 MiB decoding stack holds with a wide
+/// margin (a 60,000-deep chain overflowed it). Deeper input is a [`DecodeError`]. The digest and
+/// dropping an [`Expr`] are iterative, so they run on any thread.
+pub const MAX_DEPTH: u32 = 20_000;
 
 /// `Opt.Global`: a module and a name.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -55,6 +57,27 @@ pub enum Expr {
     Call(Box<Expr>, Vec<Expr>),
     /// Any other expression, with its subexpressions.
     Other(Vec<Expr>),
+}
+
+impl Drop for Expr {
+    // Iterative, so a deep expression never overflows the stack of the thread that drops it.
+    fn drop(&mut self) {
+        fn take(e: &mut Expr, stack: &mut Vec<Expr>) {
+            match e {
+                Expr::Global(_) => {}
+                Expr::Call(f, args) => {
+                    stack.push(std::mem::replace(&mut **f, Expr::Other(Vec::new())));
+                    stack.append(args);
+                }
+                Expr::Other(kids) => stack.append(kids),
+            }
+        }
+        let mut stack = Vec::new();
+        take(self, &mut stack);
+        while let Some(mut e) = stack.pop() {
+            take(&mut e, &mut stack);
+        }
+    }
 }
 
 /// A top-level value definition of the module.
@@ -489,18 +512,36 @@ pub fn digest(def: &Def, targets: &BTreeSet<String>) -> String {
         Expr::Call(f, _) => matches!(&**f, Expr::Global(g) if targets.contains(&g.parity_name())),
         _ => false,
     };
-    fn tree(e: &Expr, is_op: &dyn Fn(&Expr) -> bool) -> String {
-        match e {
-            Expr::Call(f, args) if is_op(e) => {
-                let Expr::Global(g) = &**f else { unreachable!("an operator call") };
-                let args: Vec<String> = args
-                    .iter()
-                    .map(|a| if is_op(a) { tree(a, is_op) } else { "_".into() })
-                    .collect();
-                format!("{}({})", g.parity_name(), args.join(","))
-            }
-            _ => "_".into(),
+    // An operator tree, printed iteratively: `callee(arg,arg)`, `_` for non-operator arguments.
+    fn tree(root: &Expr, is_op: &dyn Fn(&Expr) -> bool) -> String {
+        enum Step<'e> {
+            Visit(&'e Expr),
+            Text(&'static str),
         }
+        let mut out = String::new();
+        let mut steps = vec![Step::Visit(root)];
+        while let Some(s) = steps.pop() {
+            match s {
+                Step::Text(t) => out.push_str(t),
+                Step::Visit(e) => match e {
+                    Expr::Call(f, args) if is_op(e) => {
+                        let Expr::Global(g) = &**f else { unreachable!("an operator call") };
+                        out.push_str(&g.parity_name());
+                        out.push('(');
+                        // Pushed in reverse, so they print in order.
+                        steps.push(Step::Text(")"));
+                        for (i, a) in args.iter().enumerate().rev() {
+                            steps.push(if is_op(a) { Step::Visit(a) } else { Step::Text("_") });
+                            if i > 0 {
+                                steps.push(Step::Text(","));
+                            }
+                        }
+                    }
+                    _ => out.push('_'),
+                },
+            }
+        }
+        out
     }
     let mut globals = BTreeSet::new();
     let mut trees = Vec::new();
@@ -541,4 +582,51 @@ pub fn artifacts_targets(dat: &[u8], pkg: &str) -> Result<BTreeSet<String>> {
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An `.elmo` with one definition `f` whose body nests `depth` calls of `Basics.add`.
+    fn nested(depth: usize) -> Vec<u8> {
+        fn name(out: &mut Vec<u8>, s: &str) {
+            out.push(s.len() as u8);
+            out.extend_from_slice(s.as_bytes());
+        }
+        fn global(out: &mut Vec<u8>, author: &str, project: &str, module: &str, n: &str) {
+            name(out, author);
+            name(out, project);
+            name(out, module);
+            name(out, n);
+        }
+        let mut b = vec![0u8]; // no main
+        b.extend_from_slice(&1i64.to_be_bytes()); // one node
+        global(&mut b, "author", "project", "Main", "f");
+        b.push(0); // Define
+        for _ in 0..depth {
+            b.push(14); // Call
+            b.push(6); // VarGlobal
+            global(&mut b, "elm", "core", "Basics", "add");
+            b.extend_from_slice(&1i64.to_be_bytes()); // one argument
+        }
+        b.push(24); // Unit
+        b.extend_from_slice(&0i64.to_be_bytes()); // no dependencies
+        b.extend_from_slice(&0i64.to_be_bytes()); // no fields
+        b
+    }
+
+    #[test]
+    fn nesting_up_to_the_limit_decodes_and_beyond_it_is_an_error() {
+        let ok = nested(MAX_DEPTH as usize - 1);
+        let defs = nuni_base::on_big_stack(|| read_elmo(&ok)).expect("at the limit");
+        let targets = BTreeSet::from(["elm/core:Basics.add".to_owned()]);
+        // The digest and the drop run on this (small) test thread: both are iterative.
+        let d = digest(&defs[0], &targets);
+        assert!(d.starts_with("elm/core:Basics.add ; elm/core:Basics.add(elm/core:Basics.add("));
+        drop(defs);
+        let deep = nested(MAX_DEPTH as usize + 1);
+        let err = nuni_base::on_big_stack(|| read_elmo(&deep)).unwrap_err();
+        assert!(err.to_string().contains("nested too deeply"), "{err}");
+    }
 }

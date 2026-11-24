@@ -48,6 +48,7 @@ fn decode(path: &str) -> Result<(), String> {
             .map_err(|e| format!("elm/core's artifacts.dat: {e}"))?;
         let targets =
             nuni_parity::elmo::artifacts_targets(&dat, "elm/core").map_err(|e| e.to_string())?;
+        eprintln!("(only elm/core's operators count as operators here)");
         for d in nuni_parity::elmo::read_elmo(&bytes).map_err(|e| e.to_string())? {
             println!("{}: {}", d.global.name, nuni_parity::elmo::digest(&d, &targets));
         }

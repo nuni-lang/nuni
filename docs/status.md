@@ -3,5 +3,5 @@ Milestone: 3 modules, imports, names        Phase: work (checkpoint 1 of 8)
 Done: M2 (tag milestone-2); M3 plan final (3 review passes)
 Now: CP1 committed; checkpoint review
 Waiting on user: nothing
-Open items: none
+Open items: CP6 notes from CP1 review: oracle targets also from the root .elmi (no helper yet); do not copy is_op string formatting onto nuni's per-node path
 Next: CP2 dependencies and IR
