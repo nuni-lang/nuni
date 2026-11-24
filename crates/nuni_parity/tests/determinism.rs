@@ -1,6 +1,6 @@
 //! I8 and I12 (milestone 3, checkpoint 8): results never depend on the thread count, nor on
 //! symbol numbering. Every corpus member, every conformance test and the names stratum's
-//! mutants are checked through Main under six configurations (1 and 24 threads; two interner
+//! mutants are checked through Main under six configurations (1 and 24 threads; four interner
 //! seeds, which also permute the cross-file merge order), and everything observable about each
 //! root module must be the same: verdict, diagnostics with messages, labels and spans,
 //! inferred types and resolution digests. Needs the oracle's home (dependencies) and, for the
@@ -80,7 +80,9 @@ fn conformance_tests_are_deterministic() {
     let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("determinism");
     let mut problems = Vec::new();
     let mut n = 0;
-    for case in nuni_parity::conformance::test_cases(&repo().join("tests/conformance")).unwrap() {
+    let cases = nuni_parity::conformance::test_cases(&repo().join("tests/conformance")).unwrap();
+    let total = cases.len();
+    for case in cases {
         let dir = match &case {
             nuni_parity::conformance::TestCase::Dir(d) => d.clone(),
             nuni_parity::conformance::TestCase::File(f) => {
@@ -92,13 +94,20 @@ fn conformance_tests_are_deterministic() {
                 d
             }
         };
-        let Ok((project, _)) = nuni_elm_project::load_with(&dir, &pkgs) else { continue };
+        let project = match nuni_elm_project::load_with(&dir, &pkgs) {
+            Ok((p, _)) => p,
+            Err(e) => {
+                problems.push(format!("{}: does not load: {e:?}", case.path().display()));
+                continue;
+            }
+        };
         n += 1;
         if let Some(d) = differs(&project) {
             problems.push(format!("{}: {d}", case.path().display()));
         }
     }
-    assert!(n > 150, "only {n} conformance tests loaded");
+    eprintln!("{n} of {total} conformance tests loaded");
+    assert_eq!(n, total, "every conformance test loads");
     assert!(problems.is_empty(), "{problems:#?}");
 }
 
@@ -108,7 +117,7 @@ fn corpus_members_and_names_mutants_are_deterministic() {
     let cache = nuni_parity::oracle::default_cache_root().unwrap().join("corpus");
     let src = cache.join("src");
     let mut problems = Vec::new();
-    let mut n = 0;
+    let (mut n, mut mutants_seen) = (0, 0);
     for m in &members {
         let pkgs = nuni_elm_project::Packages { root: &src, solution: Some(&m.solution) };
         let Ok((project, _)) = nuni_elm_project::load_with(&m.dir, &pkgs) else { continue };
@@ -132,13 +141,17 @@ fn corpus_members_and_names_mutants_are_deterministic() {
             }
             let Ok((project, _)) = nuni_elm_project::load_with(&e.path(), &pkgs) else { continue };
             n += 1;
+            mutants_seen += 1;
             if let Some(d) = differs(&project) {
                 problems.push(format!("{} {name}: {d}", m.key));
             }
         }
     }
-    eprintln!("{n} projects checked under six configurations");
-    assert!(n > 1500, "only {n} projects");
+    eprintln!("{n} projects ({mutants_seen} names mutants) checked under six configurations");
+    assert!(n - mutants_seen > 1500, "only {} corpus members", n - mutants_seen);
+    // The names stratum keeps 500 mutants (parity/negative.toml); a layout change must not
+    // drop them silently.
+    assert!(mutants_seen >= 450, "only {mutants_seen} names mutants");
     assert!(
         problems.is_empty(),
         "{} differ, first: {:#?}",

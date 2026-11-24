@@ -329,3 +329,16 @@ dedup of `ty`'s argument vectors.
 Speed share (plan): `nuni check --through names` of NoRedInk/noredink-ui 35.9.3 (99 modules,
 its dependencies included): 43.7 ms, against elm 0.19.1's cold full build 0.36 s (M2 phase
 profile): 12%.
+Review round 1 (2026-11-24, load 1.2–2.2): the rest of the gate. S5 at 8x against CP3,
+20 runs: line 167.9 → 166.7 ms and nest 48.4 → 48.9 (noise); record 15.0 → 18.3 (+22%):
+CP3 rejected record expressions unwalked (`canon.rs` fallback `kind => self.unsupported`, no
+`canonicalize` frame in its profile), now they are canonicalized with the duplicate-field
+check (`fields`, 6.1 M Ir of 30.9 M on 1x, 5,000 fields), linear (1x/2x/4x/8x 5.0/6.9/10.6/
+18.0 ms). `bench parse`: lex 0.858 + parse 0.194 = 1.052 s, against 1.032 s at the M2 guard
+(+1.9%, within the 2% threshold; CP2's per-token name ordinal). The share on elm-pages 12.4.0,
+the profile's other member, is not measurable from the CLI: its pinned dependencies need the
+harness's solution (`nuni check` reports elm/virtual-dom 1.0.6 outside its range).
+Deferred, the remaining per-name allocations (plan, Data layout: "allocates nothing per
+name"; review-log CP4+5 N5), to the guard pass: `ty()`'s child vector per type node,
+`own_tokens`' two vectors per field access, accessor, record update, `as` pattern and record
+pattern, and the collected vectors of `fields`, tuples, `if` and `exprs`.

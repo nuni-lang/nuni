@@ -23,9 +23,13 @@ struct Core {
 fn core() -> Option<&'static Core> {
     static CORE: std::sync::OnceLock<Option<Core>> = std::sync::OnceLock::new();
     CORE.get_or_init(|| {
-        let dir = std::env::var_os("NUNI_FUZZ_ELM_CORE").map(std::path::PathBuf::from).or_else(|| {
-            Some(std::path::PathBuf::from(std::env::var_os("HOME")?).join(".cache/nuni/corpus/src/elm/core/1.0.5"))
-        })?;
+        let dir =
+            std::env::var_os("NUNI_FUZZ_ELM_CORE").map(std::path::PathBuf::from).or_else(|| {
+                Some(
+                    std::path::PathBuf::from(std::env::var_os("HOME")?)
+                        .join(".cache/nuni/corpus/src/elm/core/1.0.5"),
+                )
+            })?;
         let root = dir.parent()?.parent()?.parent()?.to_path_buf();
         let pkgs = nuni_elm_project::Packages { root: &root, solution: None };
         let (project, _) = nuni_elm_project::load_with(&dir, &pkgs).ok()?;
@@ -57,7 +61,8 @@ fuzz_target!(|data: &[u8]| {
             project: interner.intern("project"),
             module: interner.intern("Main"),
         };
-        let defaults: &[nuni_sema::ImportSpec] = if core.is_some() { nuni_sema::default_imports("app") } else { &[] };
+        let defaults: &[nuni_sema::ImportSpec] =
+            if core.is_some() { nuni_sema::default_imports("app") } else { &[] };
         // The default imports, then the written ones, each to elm/core's module of that name.
         let mut names: Vec<String> = defaults.iter().map(|d| d.module.to_owned()).collect();
         for c in tree.children(tree.root()) {
@@ -96,7 +101,8 @@ fuzz_target!(|data: &[u8]| {
             through: Phase::Main,
         };
         let out = nuni_sema::analyze(&input);
-        let internal: Vec<_> = out.diagnostics.iter().filter(|d| d.kind == DiagKind::Internal).collect();
+        let internal: Vec<_> =
+            out.diagnostics.iter().filter(|d| d.kind == DiagKind::Internal).collect();
         assert!(internal.is_empty(), "internal errors: {internal:?}");
     });
 });

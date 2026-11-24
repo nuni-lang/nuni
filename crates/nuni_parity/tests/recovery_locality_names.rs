@@ -150,17 +150,20 @@ fn names_diagnostics_are_local() {
             continue;
         }
         let path = &m.modules[rng.below(m.modules.len())];
-        let Ok(src) = std::fs::read(m.dir.join(path)) else { continue };
+        let Ok(mut src) = std::fs::read(m.dir.join(path)) else { continue };
+        // The planted Names error, after everything (column 1 starts a new definition).
+        src.extend_from_slice(b"\n\n\nnuniI9Probe =\n    nuniI9Unbound\n");
         let opts = nuni_parity::corpus::parse_options_of(&m.dir);
         let tree = parse(&src, opts);
         if tree.diagnostics.iter().any(|d| d.phase == Phase::Syntax) {
             continue;
         }
         let decls = value_decls(&tree);
-        if decls.is_empty() {
+        // The last definition is the planted one: never the mutated one.
+        if decls.len() < 2 {
             continue;
         }
-        let k = rng.below(decls.len());
+        let k = rng.below(decls.len() - 1);
         let (ds, de) = decls[k];
         // A token after the definition's `=`.
         let sig = &tree.tokens.sig;
@@ -240,6 +243,8 @@ fn names_diagnostics_are_local() {
         let Ok((project, paths)) = nuni_elm_project::load_with(&m.dir, &pkgs) else { continue };
         let Some(pos) = paths.iter().position(|p| p == path) else { continue };
         let name = project.packages[project.root].modules[pos].name.clone();
+        let mut project = project;
+        project.packages[project.root].modules[pos].bytes = src.clone();
         let mut mproject = project.clone();
         mproject.packages[project.root].modules[pos].bytes = mutant.clone();
         let (r1, r2) = (check(&project, &options), check(&mproject, &options));
@@ -248,8 +253,11 @@ fn names_diagnostics_are_local() {
         };
         let (Some(a), Some(b)) = (find(&r1), find(&r2)) else { continue };
         let (o1, o2) = (&r1.modules[a], &r2.modules[b]);
-        if o1.typed.is_none() || o2.typed.is_none() {
-            continue; // blocked by an import: nothing analyzed
+        let syntax = |o: &ModuleOutcome| o.diagnostics.iter().any(|d| d.phase == Phase::Syntax);
+        if o1.typed.is_none() || o2.typed.is_none() || syntax(o1) || syntax(o2) {
+            // Blocked by an import (nothing analyzed), or rejected at Syntax by the driver (a
+            // missing header): no Names diagnostics are kept.
+            continue;
         }
         kept += 1;
         let refs: BTreeSet<usize> = referrers(o1, k).union(&referrers(o2, k)).copied().collect();
@@ -259,6 +267,27 @@ fn names_diagnostics_are_local() {
             std::iter::once(mdecls[k]).chain(refs.iter().map(|&i| mdecls[i])).collect();
         let (n1, n2) =
             (names_outside(o1, &skip1, de, 0), names_outside(o2, &skip2, mdecls[k].1, delta));
+        assert!(!n1.is_empty(), "{} {path}: the planted error is not reported", m.key);
+        // Every other definition resolves the same.
+        let (d1, d2) = (
+            nuni_parity::nuni_side::module_digests(o1, &r1),
+            nuni_parity::nuni_side::module_digests(o2, &r2),
+        );
+        let hir = &o1.typed.as_ref().expect("analyzed").hir;
+        let skipped: BTreeSet<String> = std::iter::once(k)
+            .chain(refs.iter().copied())
+            .filter_map(|i| {
+                hir.defs
+                    .get(nuni_ir::DefIndex(i as u32))
+                    .map(|d| r1.interner.resolve(d.name).to_owned())
+            })
+            .collect();
+        let differ: Vec<&String> =
+            d1.keys().filter(|d| !skipped.contains(*d) && d1.get(*d) != d2.get(*d)).collect();
+        if !differ.is_empty() {
+            problems
+                .push(format!("{} {path}: definition {k}: {differ:?} resolve differently", m.key));
+        }
         changed += usize::from(o1.diagnostics.len() != o2.diagnostics.len());
         if n1 != n2 {
             let first: BTreeMap<_, _> =
