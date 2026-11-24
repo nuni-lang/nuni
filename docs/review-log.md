@@ -65,3 +65,8 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 
 ## M3 CP7: corpus, negative suite, ledger and spec
 - N1: `judge_ledgered` counts an oracle "not compared" line as the disagreement that justifies an entry (nesting-limit needs that: nuni's `Limit` is not comparable), so an oracle timeout would hide a stale entry. When an entry is not about limits, require a mismatch line for it.
+
+## Acceptance (milestone 3), deferred
+- R1 (with CP3 N5): an import cycle prints `A: import cycle` on stdout and nothing on stderr; Elm shows the cycle path. Add an Imports-phase diagnostic on each member naming the cycle (Elm's `BP_Cycle` order).
+- R3: `check` judges every module under the source directories, so an unimported broken module (rtfeldman/elm-css's `DEPRECATED/Css/File.elm`) exits 1 where `elm make` on the entry points succeeds. Documented in the README; consider `--entry` (Elm's reachable set) when `main` checks arrive (M5).
+- R4: through Types, an uncovered construct reads `error [types 3009] … does not cover yet` and `rejected (types)`, like a real type error. Milestone 4 removes it; until then, consider a distinct verdict word.
