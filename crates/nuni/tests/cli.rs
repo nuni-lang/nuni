@@ -341,3 +341,69 @@ fn check_lists_a_rejected_dependency() {
     );
     assert_eq!(out.status.code(), Some(1));
 }
+
+#[test]
+fn check_explains_a_module_a_dependency_shadows() {
+    // Elm never reads `src/Json/Decode.elm` here (elm/json exposes `Json.Decode`): `elm make
+    // src/Main.elm` and `elm make src/Json/Decode.elm` both succeed (checked with elm 0.19.1),
+    // so the project is fine. (A local `List.elm` would make Main's default `import List`
+    // ambiguous, as in Elm.)
+    let _ = std::fs::remove_dir_all(
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("shadowed-app"),
+    );
+    let dir = app_dir("shadowed-app");
+    let src = std::path::Path::new(&dir).join("src");
+    std::fs::write(src.join("Main.elm"), "module Main exposing (..)\n\n\nx =\n    1\n").unwrap();
+    std::fs::create_dir_all(src.join("Json")).unwrap();
+    std::fs::write(
+        src.join("Json/Decode.elm"),
+        "module Json.Decode exposing (y)\n\n\ny =\n    nope\n",
+    )
+    .unwrap();
+    let (out, err, code) = nuni(&["check", &dir]);
+    assert_eq!(
+        out, "Json.Decode: not compiled (elm/json exposes a module of this name)\nMain: ok\n",
+        "{err}"
+    );
+    assert_eq!((err.as_str(), code), ("", 0));
+}
+
+#[test]
+fn check_needs_elm_json_in_an_application() {
+    // `Elm/Outline.hs`: MISSING DEPENDENCY.
+    let dir = app_dir("no-json-app");
+    let json = r#"{"type": "application", "source-directories": ["src"], "elm-version": "0.19.1",
+        "dependencies": {"direct": {"elm/core": "1.0.5"}, "indirect": {}},
+        "test-dependencies": {"direct": {}, "indirect": {}}}"#;
+    std::fs::write(std::path::Path::new(&dir).join("elm.json"), json).unwrap();
+    let (out, err, code) = nuni(&["check", &dir]);
+    assert_eq!((out.as_str(), code), ("", 2));
+    assert!(err.contains("elm.json: MISSING DEPENDENCY") && err.contains("\"elm/json\""), "{err}");
+}
+
+#[test]
+fn check_takes_its_option_on_either_side_and_says_what_is_wrong() {
+    let dir = app_dir("args-app");
+    std::fs::write(
+        std::path::Path::new(&dir).join("src/Main.elm"),
+        "module Main exposing (..)\n\n\nx =\n    1\n",
+    )
+    .unwrap();
+    for args in [
+        vec!["check", "--through", "syntax", &dir],
+        vec!["check", &dir, "--through=syntax"],
+        vec!["check", &dir, "--through", "syntax"],
+    ] {
+        assert_eq!(nuni(&args).0, "Main: ok\n", "{args:?}");
+    }
+    for (args, says) in [
+        (vec!["check"], "which directory"),
+        (vec!["check", &dir, "--through"], "needs a phase"),
+        (vec!["check", &dir, "extra"], "one directory only"),
+        (vec!["check", &dir, "--fast"], "unknown option"),
+        (vec!["check", &dir, "--through=syntax", "--through", "names"], "twice"),
+    ] {
+        let (_, err, code) = nuni(&args);
+        assert!(code == 2 && err.contains(says), "{args:?}: {err}");
+    }
+}

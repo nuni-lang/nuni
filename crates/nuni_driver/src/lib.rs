@@ -165,6 +165,10 @@ pub struct ModuleOutcome {
     pub line_index: LineIndex,
     /// The tree, with [`Retain::TypedIr`] (`dump cst`).
     pub tree: Option<SyntaxTree>,
+    /// For a root module a direct dependency's module of the same name shadows: that
+    /// dependency's package index. Elm never reads this file (`Build.hs:276-278`), so the
+    /// verdict is [`Verdict::Blocked`] with no diagnostic; importing the name is ambiguous.
+    pub shadowed_by: Option<usize>,
 }
 
 /// The result of [`check`].
@@ -412,6 +416,8 @@ struct Slot {
     kernel: bool,
     /// A verdict decided in phase 2 (syntax or import errors, a cycle, shadowing).
     decided: Option<Verdict>,
+    /// The dependency package exposing a module of this name, which Elm reads instead.
+    shadowed_by: Option<usize>,
     /// The last phase its analysis runs.
     through: Phase,
 }
@@ -514,7 +520,7 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
     let sources: Vec<OnceLock<SourceText>> = (0..n).map(|_| OnceLock::new()).collect();
     let mut parsed: Vec<Option<Parsed<'_>>> = (0..n).map(|_| None).collect();
     let mut targets: Vec<Vec<Target>> = vec![Vec::new(); n];
-    let mut shadowed = vec![false; n];
+    let mut shadowed: Vec<Option<usize>> = vec![None; n];
     let mut wave: Vec<usize> = (0..n).filter(|&i| order[i].0 == project.root).collect();
     let mut queued = vec![false; n];
     for &i in &wave {
@@ -537,7 +543,7 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
             // A syntax-broken module is never part of the graph, and a shadowed one is never
             // read (`Build.hs:276-278`), as in Elm.
             shadowed[i] = scope.shadowed(i, &p.name);
-            if !p.ok || shadowed[i] {
+            if !p.ok || shadowed[i].is_some() {
                 continue;
             }
             targets[i] = scope.resolve(i, &p.imports, &mut p.diagnostics);
@@ -631,8 +637,8 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
             diagnostics.retain(|d| d.phase != Phase::Imports);
         }
         // Elm never reads a shadowed module (`Build.hs:276-278`): blocked, whatever it holds.
-        let diagnostics = if shadowed[i] { Vec::new() } else { diagnostics };
-        let decided = if shadowed[i] {
+        let diagnostics = if shadowed[i].is_some() { Vec::new() } else { diagnostics };
+        let decided = if shadowed[i].is_some() {
             graph.then_some(Verdict::Blocked).or(Some(Verdict::Accept))
         } else if !ok {
             Some(Verdict::Reject(Phase::Syntax))
@@ -658,6 +664,7 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
             defaults: defaults_of(project, pk),
             kernel: parse_options(&project.packages[pk].name).kernel,
             decided,
+            shadowed_by: shadowed[i],
             through,
         });
     }
@@ -688,6 +695,7 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
             source: slot.source,
             line_index,
             tree: keep.then_some(slot.tree),
+            shadowed_by: slot.shadowed_by,
         });
     }
     ProjectResult { modules, interfaces, interner }

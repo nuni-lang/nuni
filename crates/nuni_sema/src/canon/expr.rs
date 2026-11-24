@@ -788,9 +788,16 @@ impl Lower<'_> {
                 } else if top.prec == op.prec
                     && !(top.assoc == Assoc::Right && op.assoc == Assoc::Right)
                 {
-                    let msg = "these operators have the same precedence but cannot be grouped: \
-                               add parentheses"
-                        .to_owned();
+                    let src = |a: (u32, u32)| {
+                        String::from_utf8_lossy(&self.c.source[a.0 as usize..a.1 as usize])
+                            .into_owned()
+                    };
+                    let msg = format!(
+                        "`{}` and `{}` have the same precedence but cannot be grouped: \
+                         add parentheses",
+                        src(top.at),
+                        src(op.at)
+                    );
                     self.names(codes::INFIX_CONFLICT, at, msg);
                     return self.error_expr(at);
                 } else {

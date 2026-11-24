@@ -26,7 +26,7 @@ const USAGE: &str = "usage:
   nuni --help";
 
 const HELP: &str = "nuni: an Elm-syntax compiler frontend (milestone 3: the full syntax, modules,
-imports and names; types cover only literals, variables, lambdas and calls so far).
+imports and names; types cover only literals, local variables, lambdas and calls so far).
 
 COMMANDS
   nuni dump tokens <file> [--json]
@@ -49,7 +49,7 @@ COMMANDS
       number, comparable, appendable, compappend (then number1, ...), annotation
       variables under their written names. `?` stands for the type of a part that has
       an error or uses syntax the type checker does not cover yet (operators, `if`,
-      `case`, records, ...); a type larger than 100,000 nodes ends in `…`.
+      `case`, records, values of other modules, ...); a type larger than 100,000 nodes ends in `…`.
       text:  `name : type`, one per line
       json:  [{\"name\": STRING, \"type\": STRING}, ...]
 
@@ -58,9 +58,14 @@ COMMANDS
       dependencies' sources from $ELM_HOME/0.19.1/packages (ELM_HOME defaults to
       ~/.elm; `elm make` installs them there). Prints `Module: ok` or
       `Module: rejected (PHASE)`, `limit`, `blocked`, `import cycle`, ... per module
-      of the project, and every diagnostic on stderr as
+      of the project (`not compiled` for a module a direct dependency's module of the
+      same name shadows: Elm never reads it, and importing the name is ambiguous), and
+      every diagnostic on stderr as
       `FILE:LINE:COLUMN: KIND [PHASE CODE]: MESSAGE`. A dependency module nuni does not
-      accept is listed as `dependency PACKAGE Module: VERDICT` (a nuni bug: Elm built it).
+      accept is listed as `dependency PACKAGE Module: VERDICT` (a nuni bug: Elm built it),
+      its diagnostics labelled `PACKAGE:Module:LINE:COLUMN`. An elm.json Elm would refuse
+      (bad JSON, a missing source directory, an application without elm/core or
+      elm/json, missing packages) is an input error. `--through` may come first.
       PHASE is the last phase checked: syntax, imports, names (the default until type
       inference covers the whole language), types, patterns or main.
 
@@ -282,14 +287,9 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        ["check", dir, rest @ ..] => {
-            let through = match rest {
-                [] => Phase::Names,
-                ["--through", p] => {
-                    Phase::parse(p).ok_or_else(|| format!("unknown phase {p:?}\n{USAGE}"))?
-                }
-                _ => return Err(USAGE.into()),
-            };
+        ["check", rest @ ..] => {
+            let (dir, through) = check_args(rest)?;
+            let dir = dir.as_str();
             let packages = packages_root()?;
             let (project, paths) = nuni_elm_project::load_with(
                 Path::new(dir),
@@ -312,7 +312,9 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                     Some(p) if root => Path::new(dir).join(p).display().to_string(),
                     _ => format!("{}:{}", project.packages[m.package].name, m.name),
                 };
-                failed |= m.verdict != Verdict::Accept;
+                // Elm never reads a root module a dependency's shadows: no verdict of its own.
+                let shadowing = m.shadowed_by.map(|d| project.packages[d].name.as_str());
+                failed |= m.verdict != Verdict::Accept && shadowing.is_none();
                 // Elm built every dependency: one that nuni rejects is a nuni bug, reported
                 // with its diagnostics; accepted dependency modules are not listed.
                 if root || m.verdict != Verdict::Accept {
@@ -321,7 +323,9 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                         diagnostics_text(&m.diagnostics, m.source.bytes(), &m.line_index, &label)
                     );
                 }
-                if root {
+                if let Some(dep) = shadowing {
+                    println!("{}: not compiled ({dep} exposes a module of this name)", m.name);
+                } else if root {
                     println!("{}: {}", m.name, verdict_text(m.verdict));
                 } else if m.verdict != Verdict::Accept {
                     println!(
@@ -336,6 +340,38 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         }
         _ => Err(USAGE.into()),
     }
+}
+
+/// `check`'s arguments: one directory and an optional `--through PHASE` (or
+/// `--through=PHASE`), in any order.
+fn check_args(args: &[&str]) -> Result<(String, Phase), String> {
+    let (mut dir, mut through) = (None, None);
+    let mut it = args.iter();
+    while let Some(&a) = it.next() {
+        let phase = if a == "--through" {
+            Some(*it.next().ok_or_else(|| format!("check: --through needs a phase\n{USAGE}"))?)
+        } else {
+            a.strip_prefix("--through=")
+        };
+        match phase {
+            Some(_) if through.is_some() => {
+                return Err(format!("check: --through given twice\n{USAGE}"));
+            }
+            Some(p) => {
+                through =
+                    Some(Phase::parse(p).ok_or_else(|| format!("unknown phase {p:?}\n{USAGE}"))?);
+            }
+            None if a.starts_with("--") => {
+                return Err(format!("check: unknown option {a:?}\n{USAGE}"));
+            }
+            None if dir.is_some() => {
+                return Err(format!("check: one directory only (also got {a:?})\n{USAGE}"));
+            }
+            None => dir = Some(a.to_owned()),
+        }
+    }
+    let dir = dir.ok_or_else(|| format!("check: which directory?\n{USAGE}"))?;
+    Ok((dir, through.unwrap_or(Phase::Names)))
 }
 
 fn main() -> ExitCode {

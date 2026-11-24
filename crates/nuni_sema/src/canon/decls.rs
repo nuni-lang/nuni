@@ -177,9 +177,25 @@ impl Lower<'_> {
                 vars.iter().filter(|(v, _)| !params.contains(v)).collect();
             if !unused.is_empty() || !unbound.is_empty() {
                 let at = self.hir.aliases[i].name_span;
+                let list = |vs: Vec<Symbol>, what: &str| {
+                    let names: Vec<String> =
+                        vs.into_iter().map(|v| format!("`{}`", self.text(v))).collect();
+                    (!names.is_empty()).then(|| format!("{what} {}", names.join(", ")))
+                };
+                let mut unbound_names: Vec<Symbol> = unbound.iter().map(|(v, _)| *v).collect();
+                let mut seen = HashSet::default();
+                unbound_names.retain(|v| seen.insert(*v));
+                let detail: Vec<String> = [
+                    list(unused.iter().map(|v| **v).collect(), "unused:"),
+                    list(unbound_names, "undeclared:"),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
                 let msg = format!(
-                    "the type alias `{}` must use exactly the type variables it declares",
-                    self.text(name)
+                    "the type alias `{}` must use exactly the type variables it declares ({})",
+                    self.text(name),
+                    detail.join("; ")
                 );
                 self.names(codes::ALIAS_TYPE_VARIABLES, at, msg);
             }

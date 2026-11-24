@@ -189,6 +189,7 @@ fn solution_of(elm: &ElmJson, pkgs: &Packages<'_>) -> Result<Vec<(String, Versio
 /// the order of the root package's modules.
 pub fn load_with(dir: &Path, pkgs: &Packages<'_>) -> Result<(Project, Vec<String>), LoadError> {
     let elm = read_elm_json(dir)?;
+    required_dependencies(&elm).map_err(|e| at_file(dir, e))?;
     let (modules, paths) = read_modules(dir, &elm.source_dirs)?;
     let solution = solution_of(&elm, pkgs)?;
     let index: std::collections::HashMap<&str, usize> =
@@ -268,10 +269,42 @@ pub fn load_file(bytes: Vec<u8>, root: &Path) -> Result<Project, LoadError> {
     Ok(Project { packages: vec![app, core], root: 0 })
 }
 
+/// The dependencies Elm requires of the project it builds (`Elm/Outline.hs` `read`, before the
+/// source directories are checked): elm/core for a package other than elm/core and, directly,
+/// for an application; elm/json, direct or indirect, for an application (it decodes flags and
+/// ports). A dependency's own `elm.json` is not held to this.
+fn required_dependencies(elm: &ElmJson) -> Result<(), LoadError> {
+    let has = |deps: &[(String, String)], name: &str| deps.iter().any(|(n, _)| n == name);
+    let missing = |name: &str, why: &str| {
+        Err(LoadError(format!(
+            "elm.json: MISSING DEPENDENCY: I need to see an \"{name}\" dependency in it. {why}"
+        )))
+    };
+    const CORE: &str = "The default imports of `List` and `Maybe` do not work without it.";
+    if elm.kind == "package" {
+        if !has(&elm.dependencies, "elm/core") && elm.name.as_deref() != Some("elm/core") {
+            return missing("elm/core", CORE);
+        }
+    } else if !has(&elm.dependencies, "elm/core") {
+        return missing("elm/core", CORE);
+    } else if !has(&elm.dependencies, "elm/json") && !has(&elm.indirect, "elm/json") {
+        return missing("elm/json", "It helps me handle flags and ports.");
+    }
+    Ok(())
+}
+
 fn read_elm_json(dir: &Path) -> Result<ElmJson, LoadError> {
     let text = std::fs::read_to_string(dir.join("elm.json"))
         .map_err(|e| LoadError(format!("{}: {e}", dir.join("elm.json").display())))?;
-    parse_elm_json(&text)
+    parse_elm_json(&text).map_err(|e| at_file(dir, e))
+}
+
+/// An `elm.json: …` error of the project at `dir`, naming the file by its path.
+fn at_file(dir: &Path, e: LoadError) -> LoadError {
+    match e.0.strip_prefix("elm.json") {
+        Some(rest) => LoadError(format!("{}{rest}", dir.join("elm.json").display())),
+        None => e,
+    }
 }
 
 /// The modules under `source_dirs` of `dir`, and their paths relative to `dir`.
@@ -410,6 +443,34 @@ mod tests {
     }
 
     #[test]
+    fn the_built_project_needs_elm_core_and_an_application_elm_json() {
+        // `Elm/Outline.hs` `read`: OutlineNoAppCore, OutlineNoAppJson, OutlineNoPkgCore.
+        let app = |direct: &str, indirect: &str| {
+            parse_elm_json(&format!(
+                r#"{{"type":"application","source-directories":["src"],"elm-version":"0.19.1",
+                "dependencies":{{"direct":{{{direct}}},"indirect":{{{indirect}}}}},
+                "test-dependencies":{{"direct":{{}},"indirect":{{}}}}}}"#
+            ))
+            .unwrap()
+        };
+        let (core, json) = (r#""elm/core":"1.0.5""#, r#""elm/json":"1.1.3""#);
+        let err = |e: &ElmJson| required_dependencies(e).unwrap_err().0;
+        assert!(required_dependencies(&app(&format!("{core},{json}"), "")).is_ok());
+        assert!(required_dependencies(&app(core, json)).is_ok(), "an indirect elm/json is enough");
+        assert!(err(&app(core, "")).contains("\"elm/json\""));
+        assert!(err(&app(json, core)).contains("\"elm/core\""), "elm/core must be direct");
+        let pkg = |name: &str, deps: &str| {
+            parse_elm_json(&format!(
+                r#"{{"type":"package","name":"{name}","dependencies":{{{deps}}}}}"#
+            ))
+            .unwrap()
+        };
+        assert!(required_dependencies(&pkg("a/b", r#""elm/core":"1.0.0 <= v < 2.0.0""#)).is_ok());
+        assert!(err(&pkg("a/b", "")).contains("\"elm/core\""));
+        assert!(required_dependencies(&pkg("elm/core", "")).is_ok(), "elm/core itself");
+    }
+
+    #[test]
     fn module_paths_are_upper_names() {
         assert!(
             is_module_path(Path::new("A.elm")) && is_module_path(Path::new("Html/Attributes.elm"))
@@ -478,6 +539,11 @@ mod tests {
             r#"{"type":"package","name":"me/util","exposed-modules":["Util"],"dependencies":{"elm/core":"1.0.0 <= v < 2.0.0"}}"#,
         );
         put("me/util/1.0.0/src/Util.elm", "module Util exposing (..)\n\n\nz =\n    1\n");
+        put(
+            "elm/json/1.1.3/elm.json",
+            r#"{"type":"package","name":"elm/json","exposed-modules":["Json"],"dependencies":{"elm/core":"1.0.0 <= v < 2.0.0"}}"#,
+        );
+        put("elm/json/1.1.3/src/Json.elm", "module Json exposing (..)\n\n\nj =\n    1\n");
         root
     }
 
@@ -489,22 +555,22 @@ mod tests {
         std::fs::write(
             app.join("elm.json"),
             r#"{"type":"application","source-directories":["src"],"elm-version":"0.19.1",
-               "dependencies":{"direct":{"me/util":"1.0.0"},"indirect":{"elm/core":"1.0.4"}}}"#,
+               "dependencies":{"direct":{"elm/core":"1.0.4","me/util":"1.0.0"},"indirect":{"elm/json":"1.1.3"}}}"#,
         )
         .unwrap();
         std::fs::write(app.join("src/Main.elm"), "module Main exposing (..)\n\n\nm =\n    1\n")
             .unwrap();
         let (p, paths) = load_with(&app, &Packages { root: &root, solution: None }).unwrap();
         let names: Vec<&str> = p.packages.iter().map(|k| k.name.as_str()).collect();
-        assert_eq!(names, ["app", "elm/core", "me/util"]);
+        assert_eq!(names, ["app", "elm/core", "elm/json", "me/util"]);
         assert_eq!(paths, ["src/Main.elm"]);
-        // The application imports from its direct dependencies only.
-        assert_eq!(p.packages[0].direct_deps, [2]);
+        // The application imports from its direct dependencies only (not elm/json).
+        assert_eq!(p.packages[0].direct_deps, [1, 3]);
         let core = &p.packages[1];
         assert_eq!(core.exposed, ["Basics", "List"], "labelled groups are flattened in order");
         assert_eq!(core.kernel_modules, ["Elm.Kernel.Basics"]);
         assert_eq!(core.modules.len(), 2);
-        assert_eq!(p.packages[2].direct_deps, [1]);
+        assert_eq!(p.packages[3].direct_deps, [1]);
         let _ = std::fs::remove_dir_all(&root);
     }
 

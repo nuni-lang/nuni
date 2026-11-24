@@ -8,7 +8,7 @@ compiler on the whole package ecosystem; native code generation comes later.
 error-recovering parser at about 5M lines/s — plus imports and name resolution for the whole
 language, matching elm 0.19.1 on the corpus (13,931 of 13,934 modules judged through Names,
 with each definition's name bindings and operator grouping compared against Elm's output) and
-the negative suite. Type inference covers only literals, variables, lambdas and calls so far
+the negative suite. Type inference covers only literals, local variables, lambdas and calls so far
 (milestone 4). Plans: `docs/architecture.md`, `docs/milestones/`; the language spec:
 `docs/spec/`.
 
@@ -27,6 +27,11 @@ nuni dump cst File.elm       # the lossless syntax tree
 nuni dump types File.elm     # inferred top-level types (milestone 1 subset)
 nuni check path/to/project   # every module of the elm.json project there (--through PHASE)
 ```
+
+`nuni check` reads the dependencies' sources from `$ELM_HOME/0.19.1/packages` (`~/.elm` by
+default), where `elm make` installs them. It judges every module under the source
+directories, including ones no other module imports (Elm compiles only what its entry
+points reach).
 
 `nuni --help` describes the output formats, the exit codes and the limits.
 

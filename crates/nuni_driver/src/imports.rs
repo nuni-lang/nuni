@@ -80,9 +80,10 @@ impl<'a> Scope<'a> {
         Scope { project, package, by_name, foreign }
     }
 
-    /// Whether a direct dependency of slot `i`'s package exposes a module of its name.
-    pub(crate) fn shadowed(&self, i: usize, name: &str) -> bool {
-        self.foreign[self.package[i]].contains_key(name)
+    /// The direct dependency of slot `i`'s package that exposes a module of its name, if one
+    /// does (the first, by package order).
+    pub(crate) fn shadowed(&self, i: usize, name: &str) -> Option<usize> {
+        self.foreign[self.package[i]].get(name).map(|slots| self.package[slots[0]])
     }
 
     /// Resolves slot `i`'s imports; import errors go to `diagnostics`.

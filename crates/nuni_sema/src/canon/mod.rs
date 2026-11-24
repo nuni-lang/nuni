@@ -371,8 +371,8 @@ impl<'a> Lower<'a> {
                     exposing.push(env::Exposed::Operator(op));
                 }
             }
-            for (_, p) in self.foreign.import(imp.module, iface, prefix, spec.open, &exposing) {
-                self.import_problem(p, (0, 0), spec.module);
+            for (k, p) in self.foreign.import(imp.module, iface, prefix, spec.open, &exposing) {
+                self.import_problem(p, exposing[k], (0, 0), spec.module);
             }
         }
         let t = self.c.tree;
@@ -396,17 +396,29 @@ impl<'a> Lower<'a> {
             let problems = self.foreign.import(imp.module, iface, prefix, open, &list);
             let module = self.text(iface.canonical.module).to_owned();
             for (k, p) in problems {
-                self.import_problem(p, entries[k].1, &module);
+                self.import_problem(p, entries[k].0, entries[k].1, &module);
             }
         }
     }
 
-    fn import_problem(&mut self, p: env::ImportProblem, at: (u32, u32), module: &str) {
+    fn import_problem(
+        &mut self,
+        p: env::ImportProblem,
+        entry: env::Exposed,
+        at: (u32, u32),
+        module: &str,
+    ) {
         let (code, msg) = match p {
-            env::ImportProblem::NotFound => (
-                codes::IMPORT_EXPOSING_NOT_FOUND,
-                format!("the `{module}` module does not expose this"),
-            ),
+            env::ImportProblem::NotFound => {
+                let name = match entry {
+                    env::Exposed::Lower(n) | env::Exposed::Upper { name: n, .. } => {
+                        format!("`{}`", self.text(n))
+                    }
+                    env::Exposed::Operator(op) => format!("`({})`", self.text(op)),
+                };
+                let msg = format!("the `{module}` module does not expose {name}");
+                (codes::IMPORT_EXPOSING_NOT_FOUND, msg)
+            }
             env::ImportProblem::CtorByName(union) => (
                 codes::IMPORT_CTOR_BY_NAME,
                 format!(
