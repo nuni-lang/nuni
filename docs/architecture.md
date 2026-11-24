@@ -468,7 +468,7 @@ disagreement it finds is appended to the negative suite.
 | D1 | Crates as in Components | single crate; one crate per pass | The boundaries enforce four things: syntax is free of semantics, recheck is independent, the harness is never linked, and the driver does no IO. Fewer crates keep build times down (Roc's lesson). | OPEN |
 | D2 | Flat postorder CST, half-open token ranges | rowan green/red trees; preorder | Postorder makes wrapping free and construction O(n). Incremental reparsing is a non-goal. | OPEN |
 | D3 | Trivia as tokens, plus a view of significant tokens | trivia attached to tokens | Lossless by construction; the parser never sees trivia. Doc comments are not trivia (M2). | OPEN |
-| D4 | SIMD bitmask lexer with a scalar twin | scalar only; SIMD only for strings and comments | Every trick in the book (user); the twin serves as its oracle. Rule: if lexing is under 15% of lex+parse at M2 close, keep SIMD only for comment and string scanning. | OPEN |
+| D4 | SIMD bitmask lexer with a scalar twin | scalar only; SIMD only for strings and comments | Every trick in the book (user); the twin serves as its oracle. Rule: if lexing is under 15% of lex+parse at M2 close, keep SIMD only for comment and string scanning. Applied at M2 close: lexing is 81% of lex+parse on the corpus, so the SIMD lexer stays; its cost is per-token bookkeeping, not the scans. | OPEN |
 | D5 | Precedence resolved in canonicalize; HIR spines walked iteratively | precedence in the parser; n-ary HIR nodes | Precedence comes from imports, as in Elm. Iterative walks keep binary nodes simple for the backend. | OPEN |
 | D6 | Direct level-based inference, no constraint tree | Elm-style generate-then-solve | Nothing to allocate for constraints; the canonical literature. Error regions are only a metric. | OPEN |
 | D7 | One hash-consed `TypeTable`, also used for interfaces | separate representations for interface types | O(1) equality; one conversion fewer. | OPEN |
@@ -553,7 +553,7 @@ garbage, S6 look up a rule.
   - The oracle's phase profile is logged.
   - Spec chapters on lexical structure, layout and grammar are written, with tests.
   - S1 (tokens, CST) and S5 pass.
-- **Status:** planned.
+- **Status:** done (milestone-2).
 
 ### M3 — Modules, imports, names, parallel driver
 - **Goal.** Projects load and canonicalize in parallel, and import and name errors match the oracle.
@@ -609,4 +609,5 @@ garbage, S6 look up a rule.
 - M1 checkpoint 6: the patterns-plus-bad-`main` conformance case moves to M5, because neither phase exists in the M1 subset.
 - M1 close: `ModuleSource` gains `in_source_dir` (evidence: Elm 0.19.1 rejects a headerless module in a source directory as MODULE NAME MISSING but accepts a standalone headerless file; `builder/src/Build.hs`, `LInside` vs `LOutside`). Found by the milestone 1 acceptance tester.
 - M2 planning: doc comments are significant (D3); `sig_col` is a `u16` column plus a position bit; the projection covers `blocked`, `project-error` and later-phase nuni limits; the port and effect rules move into the parser; `unfetchable`, the committed registry snapshot and the corpus source path; SHA-1 for zipballs; the merge decision moves to M3. Evidence: elm 0.19.1 `Parse/Space.hs`, `Parse/Primitives.hs`, `Build.hs:574-585`, and the M2 staging spikes.
+- M2 close: I5's CST depth is enforced on the tree (a post-parse height pass), not only by the parser's recursion counter, which wrapper nodes and the iterative `r.a.b` wrap escaped; D4 applied (SIMD kept); a file that is not UTF-8 is a Syntax error, as elm refuses it. Evidence: the CP7 review's 2,557-deep tree without `Limit`, `bench parse`, the M2 acceptance tester.
 - blueprint final
