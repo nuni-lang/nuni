@@ -338,7 +338,9 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             }
             Ok(if failed { ExitCode::from(1) } else { ExitCode::SUCCESS })
         }
-        _ => Err(USAGE.into()),
+        [] => Err(USAGE.into()),
+        ["dump", ..] => Err(format!("dump: expected tokens, cst or types, then a file\n{USAGE}")),
+        [cmd, ..] => Err(format!("unknown command {cmd:?}\n{USAGE}")),
     }
 }
 

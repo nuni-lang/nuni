@@ -402,6 +402,8 @@ fn check_takes_its_option_on_either_side_and_says_what_is_wrong() {
         (vec!["check", &dir, "extra"], "one directory only"),
         (vec!["check", &dir, "--fast"], "unknown option"),
         (vec!["check", &dir, "--through=syntax", "--through", "names"], "twice"),
+        (vec!["frob"], "unknown command \"frob\""),
+        (vec!["dump", "ast", "x.elm"], "dump: expected tokens, cst or types"),
     ] {
         let (_, err, code) = nuni(&args);
         assert!(code == 2 && err.contains(says), "{args:?}: {err}");
