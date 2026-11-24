@@ -177,8 +177,14 @@ pub fn run_project(
     } else {
         Err(OracleError::Setup("types not needed".into()))
     };
-    // The dependencies' operator functions, from the artifacts the build left in the home.
-    let pkgs = nuni_elm_project::Packages { root: &packages, solution: None };
+    let targets = home_targets(dir, &packages);
+    compare_project(&project, &id, pristine, typed, through, hooks, Some(&targets))
+}
+
+/// The operator functions of the dependencies of the project at `dir`, from the artifacts its
+/// oracle builds left under `packages` (an Elm home's `0.19.1/packages`).
+pub fn home_targets(dir: &Path, packages: &Path) -> BTreeSet<String> {
+    let pkgs = nuni_elm_project::Packages { root: packages, solution: None };
     let solution = nuni_elm_project::solve(dir, &pkgs).unwrap_or_default();
     let dats: Vec<(String, Vec<u8>)> = solution
         .iter()
@@ -188,8 +194,7 @@ pub fn run_project(
             Some((n.clone(), dat))
         })
         .collect();
-    let targets = dependency_targets(dats.iter().map(|(n, d)| (n.as_str(), d.clone())));
-    compare_project(&project, &id, pristine, typed, through, hooks, Some(&targets))
+    dependency_targets(dats.iter().map(|(n, d)| (n.as_str(), d.clone())))
 }
 
 /// Compares nuni on `project` with the oracle's outcomes for it: the pristine build and, when

@@ -502,7 +502,8 @@ impl Corpus {
                     .map_err(|e| e.to_string())
                     .and_then(|(p, _)| {
                         let o = self.oracle.run(&dir, Variant::Pristine, &modules);
-                        compare_project(&p, &id, o, skipped(), through, hooks, None)
+                        let targets = crate::run::home_targets(&dir, &packages);
+                        compare_project(&p, &id, o, skipped(), through, hooks, Some(&targets))
                             .map_err(|e| e.to_string())
                     });
                 cases.push(("elm-format", Case { id, report, syntax_rejected: None }));
@@ -672,15 +673,19 @@ impl Corpus {
             ));
             all.mismatches.extend(t.mismatches);
             all.internal.extend(t.internal);
+            all.unjudged.extend(t.unjudged);
+            all.ledger_fired.extend(t.ledger_fired);
             all.not_comparable.extend(t.not_comparable);
         }
         let (sanity, names_sanity) = (Sanity::of(&stratum(false)), Sanity::of(&stratum(true)));
         out.push_str(&format!(
-            "negative check through {}: {} mismatches, {} internal errors, {} not compared\n",
+            "negative check through {}: {} mismatches, {} internal errors, {} not compared, {} unjudged, {} ledger firings\n",
             through.as_str(),
             all.mismatches.len(),
             all.internal.len(),
-            all.not_comparable.len()
+            all.not_comparable.len(),
+            all.unjudged.len(),
+            all.ledger_fired.len()
         ));
         out.push_str(&lines);
         if glsl > 0 {

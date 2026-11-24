@@ -353,6 +353,13 @@ Pattern, Expression, Effects) and reports their errors as Names diagnostics:
   the names stratum 80.4% at Imports or Names. Each mutant is compared as its build is judged
   (holding every outcome until the end took over 6 GiB on 2,500 mutants); building many new
   mutants at `--jobs 4` can still exceed a 6 GiB cap with Elm's own processes in it.
+- CP7 (review): mutant directories are not rebuilt as staged copies: they are keyed by
+  (member, mutant), so a directory's file set never changes, and the oracle's cache key hashes
+  the whole tree, kernel `.js` included (closes review log M2 CP8 N1). Spec rule
+  `names.effects` states the effect-manager checks. A ledger entry the oracle does not need is
+  a mismatch; the ledger is found from the repository root, so a subdirectory of the tests
+  runs too. elm-format's cases run Check R; `negative check` counts unjudged modules and
+  ledger firings.
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 14 blockers (13 distinct), all fixed;

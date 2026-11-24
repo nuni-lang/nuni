@@ -49,6 +49,12 @@ exactly those, each at least once. Aliases may not refer to themselves, directly
 other aliases (unqualified references count). An alias of a record that is not extensible also
 defines a constructor taking the fields in declaration order.
 
+<a id="names.effects"></a>
+**[names.effects]** An effect module (kernel packages only) names in its `where` clause unions
+of the module itself (`command = MyCmd`, `subscription = MySub`), and defines `init`,
+`onEffects` and `onSelfMsg`, plus `cmdMap` with a `command` and `subMap` with a
+`subscription`. It gets the values `command` and `subscription` (`Effects.hs`).
+
 <a id="names.type"></a>
 **[names.type]** In a type, a name refers to a type of the module or one in scope from imports,
 applied to exactly as many arguments as it has parameters. A record type names each field once,

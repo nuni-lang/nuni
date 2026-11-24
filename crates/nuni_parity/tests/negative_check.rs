@@ -60,7 +60,7 @@ fn a_matching_suite_exits_0() {
         (code, out.as_str()),
         (
             0,
-            format!("negative check through names: 0 mismatches, 0 internal errors, 0 not compared\n{TAIL}").as_str()
+            format!("negative check through names: 0 mismatches, 0 internal errors, 0 not compared, 0 unjudged, 0 ledger firings\n{TAIL}").as_str()
         )
     );
     // `--spec` reads another manifest of the same form (mutation fuzzing's fresh seeds).

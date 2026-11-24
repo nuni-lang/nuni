@@ -230,7 +230,17 @@ pub fn run_all(
     cap: Phase,
     hooks: &crate::run::Hooks,
 ) -> Result<Vec<TestOutcome>, String> {
-    let ledger = crate::ledger::load(&dir.join("../.."))?;
+    // The repository: the nearest ancestor holding `parity/`, so a subdirectory of the tests
+    // can be run too; a ledger entry names its test relative to `tests/conformance`.
+    let repo = dir
+        .canonicalize()
+        .ok()
+        .and_then(|d| d.ancestors().find(|a| a.join("parity").is_dir()).map(Path::to_path_buf));
+    let ledger = match &repo {
+        Some(r) => crate::ledger::load(r)?,
+        None => Vec::new(),
+    };
+    let tests_root = repo.as_ref().map(|r| r.join("tests/conformance"));
     let mut out = Vec::new();
     for case in test_cases(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
         let rel = case.path().strip_prefix(dir).expect("under dir").to_string_lossy().into_owned();
@@ -256,7 +266,19 @@ pub fn run_all(
         let mut report = crate::run::run_project(oracle, &project, through, hooks)
             .map_err(|e| format!("{rel}: {e}"))?;
         if let Some(id) = &header.ledger {
-            judge_ledgered(&ledger, id, &rel, &case, &header, &mut report)?;
+            let from_root = tests_root
+                .as_ref()
+                .and_then(|r| {
+                    case.path()
+                        .canonicalize()
+                        .ok()?
+                        .strip_prefix(r)
+                        .ok()
+                        .map(|p| p.to_string_lossy().into_owned())
+                })
+                .unwrap_or_else(|| rel.clone());
+            let module = nuni_driver::parse_file(case.header_source()?.into_bytes()).name;
+            judge_ledgered(&ledger, id, &from_root, &module, &header, &mut report)?;
         }
         out.push(TestOutcome { name: rel, report });
     }
@@ -265,12 +287,13 @@ pub fn run_all(
 
 /// A test citing a ledger entry: the entry must exist and name this test; the oracle's
 /// disagreement on the header module is expected, so that module is judged by nuni against
-/// the header alone (M1 CP6 N3).
+/// the header alone (M1 CP6 N3). An entry the oracle does not need (it agrees with the
+/// header) is a mismatch: the ledger must not hold stale entries.
 fn judge_ledgered(
     ledger: &[crate::ledger::Entry],
     id: &str,
     rel: &str,
-    case: &TestCase,
+    module: &str,
     header: &Header,
     report: &mut crate::run::Report,
 ) -> Result<(), String> {
@@ -281,11 +304,26 @@ fn judge_ledgered(
     if entry.test != rel {
         return Err(format!("{rel}: ledger entry {id} names the test {}", entry.test));
     }
-    let module = nuni_driver::parse_file(case.header_source()?.into_bytes()).name;
-    let ours =
-        |l: &String| l.starts_with(&format!("{module}:")) || l.starts_with(&format!("{module}."));
+    // The module's own lines: `Module: …` and `Module.def: …` (a lower-case definition),
+    // not those of a module `Module.Sub`.
+    let ours = |l: &String| match l.strip_prefix(module) {
+        Some(rest) => {
+            rest.starts_with(':')
+                || rest
+                    .strip_prefix('.')
+                    .is_some_and(|d| d.starts_with(|c: char| c.is_lowercase()) && d.contains(':'))
+        }
+        None => false,
+    };
+    let disagreed = report.mismatches.iter().chain(&report.not_comparable).any(&ours);
     report.mismatches.retain(|l| !ours(l));
     report.not_comparable.retain(|l| !ours(l));
+    if !disagreed {
+        report
+            .mismatches
+            .push(format!("{module}: the oracle agrees with nuni here: ledger {id} is not needed"));
+        return Ok(());
+    }
     let nuni = report.nuni.iter().find(|r| r.module == module);
     let want = match header.expect {
         Some(Expect::Accept) => (Verdict::Accept, None),
@@ -413,6 +451,50 @@ mod tests {
         )
         .unwrap();
         assert_eq!(h.expect, Some(Expect::Accept));
+    }
+
+    fn ledgered(nuni: Verdict, oracle_line: Option<&str>) -> Result<crate::run::Report, String> {
+        let ledger = crate::ledger::parse(
+            "[[entry]]\nid = \"e\"\nkind = \"exclude\"\nversions = \"0.19.1\"\ndescription = \"d\"\ntest = \"t.elm\"\n",
+        )
+        .unwrap();
+        let header = parse_header("-- expect: limit\n-- ledger: e\n").unwrap();
+        let mut r = crate::run::Report {
+            nuni: vec![crate::record::Record::new("p", "Main", nuni)],
+            ..Default::default()
+        };
+        r.not_comparable.extend(oracle_line.map(str::to_owned));
+        // Another module's lines are kept.
+        r.mismatches.push("Main.Sub: oracle accept, nuni reject (names)".into());
+        judge_ledgered(&ledger, "e", "t.elm", "Main", &header, &mut r).map(|()| r)
+    }
+
+    #[test]
+    fn a_ledgered_test_is_judged_on_nuni_against_its_header() {
+        let disagree = Some("Main: oracle accept, nuni limit");
+        let r = ledgered(Verdict::Limit, disagree).unwrap();
+        assert_eq!((r.matched, r.ledger_fired.as_slice()), (1, &["e".to_owned()][..]));
+        assert_eq!(r.mismatches, ["Main.Sub: oracle accept, nuni reject (names)"]);
+        assert!(r.not_comparable.is_empty());
+        // nuni disagreeing with the header is a mismatch.
+        let r = ledgered(Verdict::Accept, disagree).unwrap();
+        assert!(
+            r.mismatches.iter().any(|m| m.contains("the header says") && m.contains("ledger e")),
+            "{:?}",
+            r.mismatches
+        );
+        // An entry the oracle does not need (it agrees) is a mismatch.
+        let r = ledgered(Verdict::Limit, None).unwrap();
+        assert!(r.mismatches.iter().any(|m| m.contains("is not needed")), "{:?}", r.mismatches);
+        // An unknown entry, or one naming another test, is an error.
+        let ledger = crate::ledger::parse(
+            "[[entry]]\nid = \"e\"\nkind = \"exclude\"\ntest = \"other.elm\"\n",
+        )
+        .unwrap();
+        let header = parse_header("-- expect: limit\n-- ledger: e\n").unwrap();
+        let mut r = crate::run::Report::default();
+        assert!(judge_ledgered(&ledger, "e", "t.elm", "Main", &header, &mut r).is_err());
+        assert!(judge_ledgered(&ledger, "x", "t.elm", "Main", &header, &mut r).is_err());
     }
 
     #[test]
