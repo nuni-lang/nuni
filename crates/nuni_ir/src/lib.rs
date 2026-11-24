@@ -211,7 +211,7 @@ newtype_index!(
 pub struct LetDef {
     /// The bound local, or `None` for a destructuring (`pattern = e`).
     pub local: Option<LocalId>,
-    /// A destructuring's pattern, or the definition's parameters (PatIds in `extra`).
+    /// A destructuring's pattern (`None` for a function or value definition).
     pub pattern: Option<PatId>,
     /// Parameters, as `PatId`s in `extra`.
     pub params: Range,

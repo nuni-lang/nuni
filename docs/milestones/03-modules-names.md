@@ -264,6 +264,11 @@ Pattern, Expression, Effects) and reports their errors as Names diagnostics:
   niche, growing every node from 40 to 48 bytes and W3 by 11% (A/B against CP1, now +3.1%, within
   noise); a `const` assert keeps 40.
 
+- CP2 (review): `by_name` lists only exposed values (a unit test); a package without a given
+  solution resolves constraints without backtracking (a later constraint that breaks an earlier
+  choice is an error even when another version would satisfy both): the CLI's convenience only,
+  since the harness always passes the corpus solution.
+
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 14 blockers (13 distinct), all fixed;
   M3-D7 decided; a spike folded into checkpoint 1. Interfaces carry union, constructor and

@@ -113,9 +113,12 @@ fn interface(input: &ModuleInput<'_>, typed: &TypedIr) -> Interface {
             exposed: d.exposed,
         })
         .collect();
+    // Only what importers may name (an exposed value); `values` keeps every definition, so
+    // item indices are the same in the home module and in importers.
     let mut by_name: Vec<_> = values
         .iter()
         .enumerate()
+        .filter(|(_, v)| v.exposed)
         .map(|(i, v)| (v.name, ItemRef::new(ItemKind::Value, i as u32)))
         .collect();
     by_name.sort_by_key(|(s, r)| (*s, r.index()));
@@ -188,6 +191,36 @@ mod tests {
     }
 
     use nuni_base::on_big_stack;
+
+    #[test]
+    fn by_name_lists_only_exposed_values() {
+        let src = "module M exposing (shown)\n\n\nshown =\n    1\n\n\nhidden =\n    2\n";
+        let text = nuni_syntax::SourceText::new(src.as_bytes().to_vec()).unwrap();
+        let (mut tree, local) = nuni_syntax::parse(
+            nuni_syntax::lex(&text, FileId(0)),
+            FileId(0),
+            nuni_syntax::ParseOptions::default(),
+        );
+        let mut interner = Interner::new();
+        tree.name_syms.remap(&interner.merge(&local));
+        let canonical = nuni_ir::ModuleName {
+            author: interner.intern("author"),
+            project: interner.intern("project"),
+            module: interner.intern("M"),
+        };
+        let input = crate::ModuleInput {
+            module: ModuleId(0),
+            file: FileId(0),
+            tree: &tree,
+            interner: &interner,
+            canonical,
+        };
+        let iface = crate::analyze(&input).interface;
+        let names: Vec<&str> = iface.by_name.iter().map(|(s, _)| interner.resolve(*s)).collect();
+        assert_eq!(names, ["shown"]);
+        assert_eq!(iface.values.len(), 2, "every definition keeps its value index");
+        assert_eq!(iface.by_name[0].1, nuni_ir::ItemRef::new(nuni_ir::ItemKind::Value, 0));
+    }
 
     #[test]
     fn the_interface_table_holds_only_the_schemes_types() {

@@ -58,3 +58,6 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - `dump tokens` and `dump cst` still run the whole check (they now print only syntax diagnostics): on `x = f a a …` with 1M arguments that is 2.4 s and 420 MB, against 0.01–0.2 s for syntax alone. Give `dump` a parse-only path when the driver's phase 2 is reworked (M3).
 - The deviations ledger (`parity/ledger.toml`) does not exist yet; the spec now says it is created with its first entry. The first candidate is I5's depth limit, which refuses programs elm accepts (600 nested parentheses).
 
+
+## M3 CP2: dependencies and IR
+- N3 (for M4): `nuni_side::to_raw` gives `nuni:Internal.BadExtension` for a record whose extension resolves to another record; the oracle side (`elmbin::to_raw_in`) merges the fields. When M4 freezes row-unified records, flatten the same way, or Gate B reports false mismatches.

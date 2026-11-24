@@ -35,7 +35,6 @@ fn to_raw_in(
         TypeNode::Var { id, class, .. } => {
             RawType::Var(format!("{}{id}", class.map_or("t", |c| c.name())))
         }
-        // An alias prints as its expansion (the last element), as the oracle's types do.
         // An alias prints as its expansion, as the oracle's (expanded) types do.
         TypeNode::Alias(a) => go(a.actual, budget),
         TypeNode::App(c, args) => {

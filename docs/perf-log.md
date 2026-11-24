@@ -267,3 +267,11 @@ Fuzz at the long budgets, under the memory cap: `lex_roundtrip` 1 h (5,892,701 r
 artifact. Oracle mutation fuzzing (plan: 30 minutes at close): 1,000 fresh mutants (seeds
 1001–1007, `negative check --spec`), judged by the oracle: 0 disagreements, 59.5% rejected at
 Syntax; nothing joins the negative suite.
+
+## Milestone 3 work
+
+### CP2: the IR's new type variants and the name cursor (2026-11-24, load 0.9–1.2)
+hyperfine, 15 runs, CP1 build (749de6e) against CP2: a second inline-`Vec` variant in `TypeNode`
+cost `App` its niche (40 → 48 bytes): W3 16k 248.3 → 275.6 ms (+11.0%), memory 198.3 → 229.6 MiB
+(+15.8%). Boxing `Tuple`/`Record`/`Alias` (a `const` assert keeps 40 bytes): W3 244.5 → 252.1 ms
+(+3.1%, within noise), memory 198.4 → 197.7 MiB; W1 8x 71.4 → 68.2 ms (−4.5%, the name cursor).

@@ -229,10 +229,11 @@ pub fn load_with(dir: &Path, pkgs: &Packages<'_>) -> Result<(Project, Vec<String
     let mut missing = Vec::new();
     for (n, v) in &solution {
         let pdir = pkgs.root.join(n).join(v.to_string());
-        let Ok(pjson) = read_elm_json(&pdir) else {
+        if !pdir.is_dir() {
             missing.push(format!("{n} {v}"));
             continue;
-        };
+        }
+        let pjson = read_elm_json(&pdir)?;
         let (modules, _) = read_modules(&pdir, &pjson.source_dirs)?;
         packages.push(Package {
             name: n.clone(),
