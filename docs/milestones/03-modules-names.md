@@ -251,6 +251,19 @@ Pattern, Expression, Effects) and reports their errors as Names diagnostics:
   a record-alias constructor, a port), and elm/core's `Task.perform` the effect-manager rule;
   the rules are in the architecture's Check R paragraph.
 
+- CP2: `load_with` exists and every corpus member loads with its dependencies (1,902 members,
+  19,485 packages, 143,203 modules), but its callers switch over in CP3: loading dependencies
+  before the driver reports root modules only would turn every elm/core module into "no record
+  from the oracle". `Member` gains its manifest solution.
+- CP2: O(1) name reads use a galloping cursor in `NameSyms` (`get_near`, amortized O(1) because
+  canonicalization reads names nearly in order), not significant-token positions: reaching a
+  position from a token index needs its own search or a per-token array.
+- CP2: `AnnKind::Con(TyCon)` stays as milestone 1's form until CP5 canonicalizes types against
+  imported unions, so `AnnKind`'s bound is 20 bytes until then (16 after).
+- CP2: `TypeNode::{Tuple, Record, Alias}` are boxed: a second inline `Vec` variant cost `App` its
+  niche, growing every node from 40 to 48 bytes and W3 by 11% (A/B against CP1, now +3.1%, within
+  noise); a `const` assert keeps 40.
+
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 14 blockers (13 distinct), all fixed;
   M3-D7 decided; a spike folded into checkpoint 1. Interfaces carry union, constructor and

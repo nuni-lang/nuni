@@ -488,3 +488,22 @@ fn a_file_that_is_not_utf8_gets_one_diagnostic_and_bad_bytes_stand_alone() {
         "{kinds:?}"
     );
 }
+
+#[test]
+fn the_name_cursor_finds_what_the_search_finds_from_any_start() {
+    let src = b"module M exposing (..)\n\nimport A.B as C\n\n\nf x y =\n    C.g (x + y) [ a, b, c ] { r | s = t }\n";
+    let text = SourceText::new(src.to_vec()).unwrap();
+    let lexed = lex(&text, FileId(0));
+    let n = lexed.name_syms.clone();
+    let tokens = lexed.tokens.kind.len() as u32;
+    assert!(n.tokens.len() > 10);
+    for start in 0..=n.tokens.len() + 2 {
+        for t in 0..tokens {
+            let mut at = start;
+            assert_eq!(n.get_near(t, &mut at), n.get(t), "token {t} from cursor {start}");
+            if n.get(t).is_some() {
+                assert_eq!(n.tokens[at], t, "the cursor lands on the token");
+            }
+        }
+    }
+}

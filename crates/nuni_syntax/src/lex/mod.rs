@@ -202,6 +202,33 @@ impl NameSyms {
         let k = self.tokens.binary_search(&token).ok()?;
         Some(self.syms[k])
     }
+
+    /// [`NameSyms::get`] from a cursor: `at` is where the previous lookup landed, and is moved
+    /// to this one. Canonicalization reads names in nearly ascending token order, so the search
+    /// gallops a few steps from the cursor: O(1) amortized instead of a search over the file.
+    pub fn get_near(&self, token: u32, at: &mut usize) -> Option<(u32, u32)> {
+        let t = &self.tokens;
+        let mut i = (*at).min(t.len());
+        // Gallop to a window `[lo, hi)` that holds `token`'s position, then search it.
+        let (lo, hi) = if i < t.len() && t[i] <= token {
+            let mut step = 1;
+            while i + step < t.len() && t[i + step] <= token {
+                i += step;
+                step *= 2;
+            }
+            (i, (i + step + 1).min(t.len()))
+        } else {
+            let mut step = 1;
+            while i >= step && t[i - step] > token {
+                i -= step;
+                step *= 2;
+            }
+            (i.saturating_sub(step), i.min(t.len()))
+        };
+        let k = lo + t[lo..hi].binary_search(&token).ok()?;
+        *at = k;
+        Some(self.syms[k])
+    }
 }
 
 /// The token stream of one file plus the parser's significant-token view.

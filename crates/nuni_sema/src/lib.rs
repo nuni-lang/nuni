@@ -25,6 +25,8 @@ pub struct ModuleInput<'a> {
     pub tree: &'a SyntaxTree,
     /// The session interner (read-only).
     pub interner: &'a Interner,
+    /// The module's canonical name (an application's package is `author/project`, as Elm's).
+    pub canonical: nuni_ir::ModuleName,
 }
 
 /// What [`analyze`] produces.
@@ -62,9 +64,21 @@ fn interface_types(module: &TypeTable, values: &mut [IValue]) -> TypeTable {
             return t;
         }
         let node = match src.get(id).clone() {
-            TypeNode::Con(c, args) => {
-                TypeNode::Con(c, args.into_iter().map(|a| copy(src, out, map, a)).collect())
+            TypeNode::App(c, args) => {
+                TypeNode::App(c, args.into_iter().map(|a| copy(src, out, map, a)).collect())
             }
+            TypeNode::Tuple(xs) => {
+                TypeNode::Tuple(xs.iter().map(|&a| copy(src, out, map, a)).collect())
+            }
+            TypeNode::Record(r) => TypeNode::Record(Box::new(nuni_ir::RecordType {
+                fields: r.fields.iter().map(|&(f, t)| (f, copy(src, out, map, t))).collect(),
+                ext: r.ext.map(|e| copy(src, out, map, e)),
+            })),
+            TypeNode::Alias(a) => TypeNode::Alias(Box::new(nuni_ir::AliasType {
+                con: a.con,
+                args: a.args.iter().map(|&x| copy(src, out, map, x)).collect(),
+                actual: copy(src, out, map, a.actual),
+            })),
             TypeNode::Fn(a, b) => {
                 let a = copy(src, out, map, a);
                 TypeNode::Fn(a, copy(src, out, map, b))
@@ -107,7 +121,17 @@ fn interface(input: &ModuleInput<'_>, typed: &TypedIr) -> Interface {
     by_name.sort_by_key(|(s, r)| (*s, r.index()));
     let mut values = values;
     let types = interface_types(&typed.types, &mut values);
-    Interface { module: input.module, values, by_name, types: Arc::new(types) }
+    Interface {
+        module: input.module,
+        canonical: input.canonical,
+        values,
+        ctors: Vec::new(),
+        unions: Vec::new(),
+        aliases: Vec::new(),
+        binops: Vec::new(),
+        by_name,
+        types: Arc::new(types),
+    }
 }
 
 #[cfg(test)]
@@ -128,11 +152,17 @@ mod tests {
         );
         let mut interner = Interner::new();
         tree.name_syms.remap(&interner.merge(&local));
+        let canonical = nuni_ir::ModuleName {
+            author: interner.intern("author"),
+            project: interner.intern("project"),
+            module: interner.intern("Main"),
+        };
         let input = crate::ModuleInput {
             module: ModuleId(0),
             file: FileId(0),
             tree: &tree,
             interner: &interner,
+            canonical,
         };
         let out = crate::analyze(&input);
         let mut diags = tree.diagnostics.clone();
@@ -170,11 +200,17 @@ mod tests {
         );
         let mut interner = Interner::new();
         tree.name_syms.remap(&interner.merge(&local));
+        let canonical = nuni_ir::ModuleName {
+            author: interner.intern("author"),
+            project: interner.intern("project"),
+            module: interner.intern("Main"),
+        };
         let input = crate::ModuleInput {
             module: ModuleId(0),
             file: FileId(0),
             tree: &tree,
             interner: &interner,
+            canonical,
         };
         let out = crate::analyze(&input);
         let (iface, typed) = (&out.interface, &out.typed);

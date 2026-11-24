@@ -43,6 +43,8 @@ struct Lower<'a> {
     lambda_depth: u32,
     /// Scratch child lists for the views' `*_into` helpers, reused across the recursion.
     scratch: Vec<Vec<NodeId>>,
+    /// Where the last name lookup landed in `NameSyms` (`get_near`'s cursor).
+    name_at: std::cell::Cell<usize>,
 }
 
 impl<'a> Lower<'a> {
@@ -81,7 +83,10 @@ impl<'a> Lower<'a> {
     }
 
     fn sym_of(&self, token: u32) -> Option<(Option<Symbol>, Symbol)> {
-        let (q, n) = self.c.tree.name_syms.get(token)?;
+        let mut at = self.name_at.get();
+        let found = self.c.tree.name_syms.get_near(token, &mut at);
+        self.name_at.set(at);
+        let (q, n) = found?;
         let q = (q != nuni_syntax::NO_QUALIFIER).then(|| Symbol::from_raw(q));
         Some((q, Symbol::from_raw(n)))
     }
@@ -494,8 +499,7 @@ impl<'a> Lower<'a> {
                 }
             }
         }
-        self.hir.sccs =
-            sccs.into_iter().map(|s| s.into_iter().map(DefIndex::from_usize).collect()).collect();
+        self.hir.set_sccs(sccs.into_iter().map(|s| s.into_iter().map(DefIndex::from_usize)));
     }
 }
 
@@ -571,6 +575,7 @@ pub fn canonicalize(c: &ModuleInput<'_>) -> (Hir, Vec<Diagnostic>) {
         current: None,
         lambda_depth: 0,
         scratch: Vec::new(),
+        name_at: std::cell::Cell::new(0),
     };
     l.module();
     (l.hir, l.diags)

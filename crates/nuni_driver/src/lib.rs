@@ -162,6 +162,7 @@ pub fn verdict(diags: &[Diagnostic]) -> Verdict {
 struct Slot {
     package: usize,
     name: String,
+    canonical: nuni_ir::ModuleName,
     file: FileId,
     source: SourceText,
     tree: SyntaxTree,
@@ -288,8 +289,17 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
                 ),
             ));
         }
+        // Package and module names are interned now (phase 2), before analysis reads them.
+        let pkg = &project.packages[p].name;
+        let (author, proj) = pkg.split_once('/').unwrap_or(("author", "project"));
+        let canonical = nuni_ir::ModuleName {
+            author: interner.intern(author),
+            project: interner.intern(proj),
+            module: interner.intern(&module.name),
+        };
         slots.push(Slot {
             package: p,
+            canonical,
             name: module.name.clone(),
             file,
             source,
@@ -307,6 +317,7 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
             file: slot.file,
             tree: &tree,
             interner: &interner,
+            canonical: slot.canonical,
         };
         let analyzed = catch_unwind(AssertUnwindSafe(|| nuni_sema::analyze(&input)));
         let mut diagnostics = slot.diagnostics;

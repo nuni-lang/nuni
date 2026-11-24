@@ -65,6 +65,8 @@ pub struct Member {
     pub modules: Vec<String>,
     /// The cached oracle outcome.
     pub outcome: Option<crate::oracle::Outcome>,
+    /// Its dependency solution, `(name, version)`, as the manifest records it.
+    pub solution: Vec<(String, String)>,
 }
 
 impl Member {
@@ -811,7 +813,12 @@ impl Corpus {
                 .oracle
                 .cached(&dir, Variant::Pristine, &modules, &key_extra(&m.snapshot_sha256, e))
                 .map_err(|e| e.to_string())?;
-            out.push(Member { key: k.clone(), dir, modules, outcome });
+            let solution = e
+                .deps
+                .iter()
+                .filter_map(|d| d.split_once('@').map(|(n, v)| (n.to_owned(), v.to_owned())))
+                .collect();
+            out.push(Member { key: k.clone(), dir, modules, outcome, solution });
         }
         Ok(out)
     }

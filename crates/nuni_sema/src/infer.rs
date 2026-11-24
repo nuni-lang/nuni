@@ -351,7 +351,11 @@ impl<'a> Infer<'a> {
                 self.fresh(Content::Fn(a, b))
             }
             AnnKind::Unit => self.fresh(Content::Unit),
-            AnnKind::Error => self.fresh(Content::Error),
+            // Beyond the M1 subset: the poison type until M4 (the definition gets a Types
+            // `UNSUPPORTED` from canonicalization, M3-D5).
+            AnnKind::App { .. } | AnnKind::Tuple(_) | AnnKind::Record { .. } | AnnKind::Error => {
+                self.fresh(Content::Error)
+            }
         }
     }
 
@@ -488,7 +492,19 @@ impl<'a> Infer<'a> {
                 }
                 f
             }
-            ExprKind::Error => self.fresh(Content::Error),
+            // Beyond the M1 subset (M3-D5): the poison type until M4.
+            ExprKind::Kernel(..)
+            | ExprKind::Negate(_)
+            | ExprKind::List(_)
+            | ExprKind::If { .. }
+            | ExprKind::Let { .. }
+            | ExprKind::Case { .. }
+            | ExprKind::Accessor(_)
+            | ExprKind::Access { .. }
+            | ExprKind::Update { .. }
+            | ExprKind::Record(_)
+            | ExprKind::Tuple(_)
+            | ExprKind::Error => self.fresh(Content::Error),
         };
         self.expr_var[e] = v;
         v
@@ -502,7 +518,16 @@ impl<'a> Infer<'a> {
                 v
             }
             PatKind::Anything => self.fresh(Content::Flex(None)),
-            PatKind::Error => self.fresh(Content::Error),
+            // Beyond the M1 subset (M3-D5): the poison type until M4.
+            PatKind::Literal(_)
+            | PatKind::Ctor { .. }
+            | PatKind::Record(_)
+            | PatKind::Tuple(_)
+            | PatKind::List(_)
+            | PatKind::Cons(..)
+            | PatKind::Alias(..)
+            | PatKind::Unit
+            | PatKind::Error => self.fresh(Content::Error),
         };
         self.pat_var[p] = v;
         v
@@ -605,7 +630,7 @@ impl<'a> Infer<'a> {
                     let b = self.freeze(b, table, memo, depth + 1);
                     TypeNode::Fn(a, b)
                 }
-                Content::Con(c) => TypeNode::Con(c, Vec::new()),
+                Content::Con(c) => TypeNode::App(c, Vec::new()),
                 Content::Unit => TypeNode::Unit,
                 Content::Error => TypeNode::Error,
             }
@@ -652,7 +677,7 @@ pub fn infer(hir: Hir, file: FileId, interner: &Interner) -> (TypedIr, Vec<Diagn
     // Placeholder variable 0 so unvisited entries have a valid target.
     let placeholder = inf.fresh(Content::Error);
     debug_assert_eq!(placeholder, 0);
-    for group in &hir.sccs {
+    for group in hir.sccs() {
         inf.group(group);
     }
 

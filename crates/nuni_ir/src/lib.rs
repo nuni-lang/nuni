@@ -110,7 +110,7 @@ pub struct GlobalRef {
 }
 
 /// A literal.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Literal {
     /// An integer literal: type `number`.
     Int,
@@ -140,18 +140,88 @@ pub enum ExprKind {
         /// The body.
         body: ExprId,
     },
-    /// `f a…`: the function, and the arguments (ExprIds in `extra`).
+    /// `f a…`: the function, and the arguments (ExprIds in `extra`). A binary operator is a
+    /// call whose function is a `Global` node spanning the operator token.
     Call {
         /// The function.
         func: ExprId,
         /// The arguments, as `ExprId`s in `extra`.
         args: Range,
     },
+    /// A kernel value, `Elm.Kernel.Module.name` (module, name).
+    Kernel(Symbol, Symbol),
+    /// `-e`.
+    Negate(ExprId),
+    /// `[e, …]` (ExprIds in `extra`).
+    List(Range),
+    /// `if c then e else …`: (condition, branch) ExprId pairs in `extra`, then the final branch.
+    If {
+        /// Condition and branch pairs.
+        branches: Range,
+        /// The final `else`.
+        otherwise: ExprId,
+    },
+    /// `let …  in body`: `LetDefId`s in `extra`, in dependency order (see [`LetDef::group_end`]).
+    Let {
+        /// The definitions.
+        defs: Range,
+        /// The body.
+        body: ExprId,
+    },
+    /// `case e of …`: (PatId, ExprId) branch pairs in `extra`.
+    Case {
+        /// The scrutinee.
+        scrutinee: ExprId,
+        /// The branches.
+        branches: Range,
+    },
+    /// `.field`.
+    Accessor(Symbol),
+    /// `e.field`.
+    Access {
+        /// The record.
+        record: ExprId,
+        /// The field.
+        field: Symbol,
+    },
+    /// `{ r | f = e, … }`: (field Symbol, ExprId) pairs in `extra`.
+    Update {
+        /// The record (a variable).
+        record: ExprId,
+        /// The updated fields.
+        fields: Range,
+    },
+    /// `{ f = e, … }`: (field Symbol, ExprId) pairs in `extra`, in source order.
+    Record(Range),
+    /// `(a, b)` or `(a, b, c)` (ExprIds in `extra`).
+    Tuple(Range),
     /// An expression that failed to canonicalize; its type is the poison type.
     Error,
 }
 
 const _: () = assert!(size_of::<ExprKind>() <= 16);
+
+newtype_index!(
+    /// A `let` definition in a module's HIR.
+    pub struct LetDefId;
+);
+
+/// A `let` definition: a function or value binding one local, or a destructuring.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct LetDef {
+    /// The bound local, or `None` for a destructuring (`pattern = e`).
+    pub local: Option<LocalId>,
+    /// A destructuring's pattern, or the definition's parameters (PatIds in `extra`).
+    pub pattern: Option<PatId>,
+    /// Parameters, as `PatId`s in `extra`.
+    pub params: Range,
+    /// The body.
+    pub body: ExprId,
+    /// The annotation, if any.
+    pub annotation: Option<AnnId>,
+    /// Whether this definition ends its group of mutually dependent definitions.
+    pub group_end: bool,
+}
 
 /// A pattern.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -160,9 +230,32 @@ pub enum PatKind {
     Var(LocalId),
     /// `_`.
     Anything,
+    /// An `Int`, `String` or `Char` literal (values arrive with exhaustiveness, M5).
+    Literal(Literal),
+    /// A constructor with argument patterns: an index into [`Hir::heads`], PatIds in `extra`.
+    Ctor {
+        /// The constructor, in [`Hir::heads`].
+        head: u32,
+        /// Argument patterns.
+        args: Range,
+    },
+    /// `{ a, b }`: the bound locals, `LocalId`s in `extra` (each local's name is its field).
+    Record(Range),
+    /// `(a, b)` or `(a, b, c)` (PatIds in `extra`).
+    Tuple(Range),
+    /// `[p, …]` (PatIds in `extra`).
+    List(Range),
+    /// `p :: q`.
+    Cons(PatId, PatId),
+    /// `p as x`.
+    Alias(PatId, LocalId),
+    /// `()`.
+    Unit,
     /// A pattern that failed to canonicalize.
     Error,
 }
+
+const _: () = assert!(size_of::<PatKind>() <= 16);
 
 /// A type constructor, by canonical name.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -235,15 +328,35 @@ impl Class {
 pub enum AnnKind {
     /// A type variable, by name.
     Var(Symbol),
-    /// A named type with no arguments (the M1 subset).
+    /// A named type with no arguments, by canonical name: milestone 1's form, until types
+    /// are canonicalized against imported interfaces (milestone 3, checkpoint 5).
     Con(TyCon),
+    /// A union or alias applied to arguments: an index into [`Hir::heads`], AnnIds in `extra`.
+    App {
+        /// The type, in [`Hir::heads`].
+        head: u32,
+        /// Arguments.
+        args: Range,
+    },
     /// `a -> b`.
     Arrow(AnnId, AnnId),
     /// `()`.
     Unit,
+    /// `(a, b)` or `(a, b, c)` (AnnIds in `extra`).
+    Tuple(Range),
+    /// `{ r | f : t, … }`: (field Symbol, AnnId) pairs in `extra`; `ext` is the extension
+    /// variable's symbol, or `u32::MAX` for none.
+    Record {
+        /// Fields.
+        fields: Range,
+        /// The extension variable.
+        ext: u32,
+    },
     /// An annotation that failed to canonicalize.
     Error,
 }
+
+const _: () = assert!(size_of::<AnnKind>() <= 20);
 
 /// A top-level definition.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -269,8 +382,15 @@ pub struct Hir {
     pub module: ModuleId,
     /// Top-level definitions in source order.
     pub defs: IndexVec<DefIndex, Def>,
-    /// Groups of mutually dependent definitions, dependencies first (Tarjan).
-    pub sccs: Vec<Vec<DefIndex>>,
+    /// Groups of mutually dependent definitions, dependencies first (Tarjan), as CSR: the
+    /// members of group `i` are `scc_members[scc_bounds[i]..scc_bounds[i + 1]]`.
+    pub scc_members: Vec<DefIndex>,
+    /// Group boundaries into `scc_members`, starting with 0.
+    pub scc_bounds: Vec<u32>,
+    /// The heads of constructor patterns and type applications, referenced by index.
+    pub heads: Vec<GlobalRef>,
+    /// `let` definitions.
+    pub let_defs: IndexVec<LetDefId, LetDef>,
     /// Expressions.
     pub exprs: IndexVec<ExprId, ExprKind>,
     /// Byte range of each expression.
@@ -290,6 +410,24 @@ pub struct Hir {
 }
 
 impl Hir {
+    /// The groups of mutually dependent definitions, dependencies first.
+    pub fn sccs(&self) -> impl Iterator<Item = &[DefIndex]> {
+        self.scc_bounds.windows(2).map(|w| &self.scc_members[w[0] as usize..w[1] as usize])
+    }
+
+    /// Replaces the groups (each a list of definitions, dependencies first).
+    pub fn set_sccs(
+        &mut self,
+        groups: impl IntoIterator<Item = impl IntoIterator<Item = DefIndex>>,
+    ) {
+        self.scc_members.clear();
+        self.scc_bounds = vec![0];
+        for g in groups {
+            self.scc_members.extend(g);
+            self.scc_bounds.push(self.scc_members.len() as u32);
+        }
+    }
+
     /// The `extra` elements of a range.
     pub fn extra(&self, r: Range) -> &[u32] {
         &self.extra[r.as_usize()]
@@ -315,15 +453,46 @@ pub enum TypeNode {
         /// The written name, for annotated (rigid) variables.
         name: Option<Symbol>,
     },
-    /// A type constructor applied to arguments.
-    Con(TyCon, Vec<TypeId>),
+    /// A union type applied to arguments.
+    App(TyCon, Vec<TypeId>),
     /// `a -> b`.
     Fn(TypeId, TypeId),
     /// `()`.
     Unit,
+    /// A 2- or 3-tuple.
+    Tuple(Box<[TypeId]>),
+    /// A record.
+    Record(Box<RecordType>),
+    /// An alias applied to arguments, wrapping its expansion.
+    Alias(Box<AliasType>),
     /// The poison type of erroneous parts; unifies with anything.
     Error,
 }
+
+/// A record type: fields sorted by symbol, and the extension (a variable), if any.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct RecordType {
+    /// Fields, sorted by symbol.
+    pub fields: Vec<(Symbol, TypeId)>,
+    /// The extension.
+    pub ext: Option<TypeId>,
+}
+
+/// An alias applied to arguments, with its expansion.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct AliasType {
+    /// The alias.
+    pub con: TyCon,
+    /// Arguments.
+    pub args: Vec<TypeId>,
+    /// The expansion.
+    pub actual: TypeId,
+}
+
+// 40 bytes: `App`'s `Vec` capacity holds the tag. Only one variant may keep a `Vec` inline, so
+// the rarer structured types are boxed (a second inline `Vec` made every node 48 bytes, and
+// W3 11% slower: a table holds one node per distinct type, and its dedup map another).
+const _: () = assert!(size_of::<TypeNode>() <= 40);
 
 /// A hash-consed type table: equal types have equal [`TypeId`]s.
 ///
@@ -420,14 +589,114 @@ pub struct IValue {
     pub exposed: bool,
 }
 
+/// A module's canonical name: its package and dotted module name.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub struct ModuleName {
+    /// Package author.
+    pub author: Symbol,
+    /// Package project.
+    pub project: Symbol,
+    /// The dotted module name.
+    pub module: Symbol,
+}
+
+/// A union constructor.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ICtor {
+    /// The constructor's name.
+    pub name: Symbol,
+    /// Its union, an index into [`Interface::unions`].
+    pub union: u32,
+    /// Its position among the union's constructors.
+    pub tag: u32,
+    /// Argument types, in the interface's table (over the union's parameters).
+    pub args: Vec<TypeId>,
+}
+
+/// How much of a union importers see.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Visibility {
+    /// `Type(..)`: the type and its constructors.
+    Open,
+    /// `Type`: the type only.
+    Closed,
+    /// Not exposed.
+    Private,
+}
+
+/// A union type.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct IUnion {
+    /// The name.
+    pub name: Symbol,
+    /// Type parameters, by name.
+    pub params: Vec<Symbol>,
+    /// Its constructors, indices into [`Interface::ctors`].
+    pub ctors: Vec<u32>,
+    /// What importers see.
+    pub visibility: Visibility,
+}
+
+/// A type alias.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct IAlias {
+    /// The name.
+    pub name: Symbol,
+    /// Type parameters, by name.
+    pub params: Vec<Symbol>,
+    /// The body, in the interface's table (over the parameters).
+    pub body: TypeId,
+    /// For a record alias, its fields in declaration order: the argument order of its
+    /// constructor (`Point 1 2`).
+    pub record_fields: Option<Vec<Symbol>>,
+    /// Whether importers see it.
+    pub exposed: bool,
+}
+
+/// Operator associativity.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Assoc {
+    /// `infix left`.
+    Left,
+    /// `infix non`.
+    Non,
+    /// `infix right`.
+    Right,
+}
+
+/// An operator: its function (a value of the same module), associativity and precedence.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct IBinop {
+    /// The operator, such as `+`.
+    pub name: Symbol,
+    /// The function it stands for, an index into [`Interface::values`].
+    pub func: u32,
+    /// Associativity.
+    pub assoc: Assoc,
+    /// Precedence, 0 to 9.
+    pub prec: u8,
+}
+
 /// A module's interface: what importers see. Immutable once published.
 #[derive(Clone, Debug)]
 pub struct Interface {
     /// The module.
     pub module: ModuleId,
+    /// Its canonical name.
+    pub canonical: ModuleName,
     /// Values in the home module's definition order (indexed by `ItemRef` value indices).
     pub values: Vec<IValue>,
-    /// Names → items, sorted by name for canonicalization.
+    /// Constructors, by union then tag.
+    pub ctors: Vec<ICtor>,
+    /// Union types.
+    pub unions: Vec<IUnion>,
+    /// Aliases.
+    pub aliases: Vec<IAlias>,
+    /// Operators, sorted by name.
+    pub binops: Vec<IBinop>,
+    /// Importable names → items, sorted by (name, kind): values, constructors of open unions
+    /// and record-alias constructors (`ItemRef(Alias, i)`) in the constructor namespace, exposed
+    /// unions and aliases in the type namespace.
     pub by_name: Vec<(Symbol, ItemRef)>,
     /// The types the interface mentions.
     pub types: Arc<TypeTable>,
@@ -473,6 +742,36 @@ pub fn display_type(table: &TypeTable, ty: TypeId, interner: &nuni_base::Interne
             n
         }
     }
+    /// `Name arg …`, an argument parenthesized unless it is atomic.
+    fn applied(
+        t: &TypeTable,
+        c: &TyCon,
+        args: &[TypeId],
+        names: &mut Names<'_>,
+        out: &mut String,
+        depth: u32,
+    ) {
+        out.push_str(names.interner.resolve(c.name));
+        for a in args {
+            out.push(' ');
+            let atomic = match t.get(*a) {
+                TypeNode::Var { .. }
+                | TypeNode::Unit
+                | TypeNode::Tuple(_)
+                | TypeNode::Record(_) => true,
+                TypeNode::App(_, xs) => xs.is_empty(),
+                TypeNode::Alias(x) => x.args.is_empty(),
+                _ => false,
+            };
+            if !atomic {
+                out.push('(');
+            }
+            go(t, *a, names, out, depth + 1);
+            if !atomic {
+                out.push(')');
+            }
+        }
+    }
     fn go(t: &TypeTable, ty: TypeId, names: &mut Names<'_>, out: &mut String, depth: u32) {
         names.nodes += 1;
         if depth > 10_000 || names.nodes > DISPLAY_NODE_LIMIT {
@@ -486,21 +785,8 @@ pub fn display_type(table: &TypeTable, ty: TypeId, interner: &nuni_base::Interne
                 let n = names.of(*id, *class, *name);
                 out.push_str(&n);
             }
-            TypeNode::Con(c, args) => {
-                out.push_str(names.interner.resolve(c.name));
-                for a in args {
-                    out.push(' ');
-                    let wrap = !matches!(t.get(*a), TypeNode::Var { .. } | TypeNode::Unit)
-                        && !matches!(t.get(*a), TypeNode::Con(_, xs) if xs.is_empty());
-                    if wrap {
-                        out.push('(');
-                    }
-                    go(t, *a, names, out, depth + 1);
-                    if wrap {
-                        out.push(')');
-                    }
-                }
-            }
+            TypeNode::App(c, args) => applied(t, c, args, names, out, depth),
+            TypeNode::Alias(a) => applied(t, &a.con, &a.args, names, out, depth),
             TypeNode::Fn(a, b) => {
                 let wrap = matches!(t.get(*a), TypeNode::Fn(..));
                 if wrap {
@@ -514,6 +800,40 @@ pub fn display_type(table: &TypeTable, ty: TypeId, interner: &nuni_base::Interne
                 go(t, *b, names, out, depth + 1);
             }
             TypeNode::Unit => out.push_str("()"),
+            TypeNode::Tuple(xs) => {
+                out.push_str("( ");
+                for (i, x) in xs.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    go(t, *x, names, out, depth + 1);
+                }
+                out.push_str(" )");
+            }
+            TypeNode::Record(r) => {
+                let (fields, ext) = (&r.fields, &r.ext);
+                if fields.is_empty() && ext.is_none() {
+                    out.push_str("{}");
+                } else {
+                    out.push_str("{ ");
+                    if let Some(e) = ext {
+                        go(t, *e, names, out, depth + 1);
+                        out.push_str(" | ");
+                    }
+                    // Fields by name (I12: never by symbol order).
+                    let mut fs: Vec<&(Symbol, TypeId)> = fields.iter().collect();
+                    fs.sort_by(|a, b| names.interner.resolve(a.0).cmp(names.interner.resolve(b.0)));
+                    for (i, (f, ft)) in fs.into_iter().enumerate() {
+                        if i > 0 {
+                            out.push_str(", ");
+                        }
+                        out.push_str(names.interner.resolve(*f));
+                        out.push_str(" : ");
+                        go(t, *ft, names, out, depth + 1);
+                    }
+                    out.push_str(" }");
+                }
+            }
             TypeNode::Error => out.push('?'),
         }
     }

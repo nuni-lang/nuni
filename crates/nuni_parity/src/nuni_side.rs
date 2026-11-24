@@ -35,7 +35,10 @@ fn to_raw_in(
         TypeNode::Var { id, class, .. } => {
             RawType::Var(format!("{}{id}", class.map_or("t", |c| c.name())))
         }
-        TypeNode::Con(c, args) => {
+        // An alias prints as its expansion (the last element), as the oracle's types do.
+        // An alias prints as its expansion, as the oracle's (expanded) types do.
+        TypeNode::Alias(a) => go(a.actual, budget),
+        TypeNode::App(c, args) => {
             let name = format!(
                 "{}/{}:{}.{}",
                 interner.resolve(c.author),
@@ -50,6 +53,19 @@ fn to_raw_in(
             RawType::Fn(Box::new(a), Box::new(go(*b, budget)))
         }
         TypeNode::Unit => RawType::Unit,
+        TypeNode::Tuple(xs) => RawType::Tuple(xs.iter().map(|x| go(*x, budget)).collect()),
+        TypeNode::Record(r) => {
+            let (fields, ext) = (&r.fields, r.ext);
+            let ext = ext.map(|e| match go(e, budget) {
+                RawType::Var(v) => v,
+                _ => "nuni:Internal.BadExtension".into(),
+            });
+            let fields = fields
+                .iter()
+                .map(|(f, t)| (interner.resolve(*f).to_owned(), go(*t, budget)))
+                .collect();
+            RawType::Record(ext, fields)
+        }
         TypeNode::Error => RawType::Con("nuni:Internal.Error".into(), Vec::new()),
     }
 }
