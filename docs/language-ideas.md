@@ -1,0 +1,212 @@
+# Language ideas
+
+Ideas for where nuni may go once it diverges from Elm 0.19.1: what would make it a pleasant,
+fast language for backend programs. **These are ideas, not decisions.** Nothing here is
+planned or binding; each would go through `/write-plan` (and the user) before it is built.
+Elm's implementation accidents are tracked separately in `docs/elm-legacy-decisions.md`.
+
+The two largest departures from Elm, in syntax and behaviour, are the `task` notation and
+abilities. Everything else is smaller.
+
+## What to keep
+Purity, no runtime exceptions, one way to do each thing, a small syntax, and error messages
+as good as Elm's. A reader should know what any program does from its text.
+
+Deliberately not wanted: general typeclasses or higher-kinded types, macros, exceptions,
+mutable variables, null.
+
+## 1. Effects: `Task` is the only effect type
+The browser's `Cmd` and `Sub` go; a server handler is `Request -> Task Error Response`.
+Long-running work (workers, timers, queues) is platform-provided functions that take or
+return tasks. The platform (the host) decides which effects exist; the language stays pure
+(as in Roc's platforms), and FFI to C libraries happens there, not in user code.
+
+**`task` blocks** are sugar that desugars exactly to `Task.andThen`; they add no second
+mechanism:
+
+```elm
+handle req =
+    task
+        user <- Db.getUser req.userId
+        orders <- Db.orders user.id
+        Task.succeed (render user orders)
+```
+
+**Concurrency is structured and explicit**, three combinators over the same type; if one
+child fails, the others are cancelled, and no task outlives its parent:
+
+```elm
+Task.both : Task e a -> Task e b -> Task e ( a, b )
+Task.all : List (Task e a) -> Task e (List a)
+Task.race : List (Task e a) -> Task e a
+```
+
+`Task.map2` stays sequential, as in Elm: ported code keeps its meaning, and concurrency is
+only ever visible in these three names.
+
+Considered and set aside: algebraic effects with effect rows (Koka): expressive, but a large
+type-system addition and two kinds of functions; purity inference with direct-style
+effectful calls (Roc's current direction): effects stop being values, and concurrency is
+its weak spot.
+
+Costs to accept: effectful helpers are "coloured" (they return a `Task`); each `andThen` is
+a closure, which the backend must inline or fuse; combining error types needs `mapError`
+into a shared union (extensible unions could address that later, separately).
+
+## 2. Abilities: a closed set of constrained polymorphism
+Elm's `comparable`, `number` and `appendable` are typeclasses only the compiler may define,
+which is why `Dict` keys are limited and every library writes encoders by hand. Abilities
+(after Roc's) replace them.
+
+**The set is closed: abilities are defined only in core.** Users implement them but do not
+create new ones, so generic code has one style: abilities for these universal behaviours,
+explicit functions (as in Elm today) for everything else. The set can open later; starting
+closed is the reversible choice.
+
+| Ability | Replaces or enables |
+|---|---|
+| `Eq` | `==`; comparing functions becomes a compile error instead of Elm's runtime crash |
+| `Ord` | `comparable`; `Dict` and `Set` keys of any orderable type |
+| `Hash` | hash maps |
+| `Num` | `number`; `Int` and `Float` |
+| `Append` | `appendable`; `++` |
+| `Inspect` | `Debug.toString`, real and typed |
+| `Encode`, `Decode` | hand-written codecs (section 3) |
+
+**Constraints** trail the annotation, so the type reads first:
+
+```elm
+sortBy : (a -> k) -> List a -> List a
+    where k : Ord
+```
+
+**Opting in.** Structural types (records, tuples, lists) implement an ability whenever their
+parts do. A named custom type opts in, because an opaque type has invariants a derived `Eq`
+or `Decode` could break:
+
+```elm
+type Version
+    = Version Int Int Int
+    implements (Eq, Ord, Hash, Inspect)
+```
+
+Derived behaviour is fixed: `Ord` by constructor order, then fields left to right; records
+get no `Ord` (field order is not meaningful).
+
+**Custom implementations** live in the module of the type or of the ability (no orphans):
+
+```elm
+implement Eq Email
+    equals (Email a) (Email b) =
+        String.toLower a == String.toLower b
+```
+
+## 3. Encoding and decoding: one data model, formats as libraries
+`Encode` and `Decode` target one fixed data model; each format is an ordinary library
+converting between it and bytes, so the ability set stays closed:
+
+```elm
+type Data
+    = Null
+    | Bool Bool
+    | Int Int
+    | Float Float
+    | String String
+    | Bytes Bytes
+    | List (List Data)
+    | Record (List ( String, Data ))
+    | Variant String (List Data)
+
+ability Encode a
+    encode : a -> Data
+
+ability Decode a
+    decode : Data -> Result Decode.Error a    -- errors carry a path: user.orders[2].id
+```
+
+Formats expose the same shape: `Json.encode`, `Json.decode`, `MsgPack.encode`,
+`Toml.decode`, … over the same derived implementations. Their differences stay in the
+libraries: MessagePack has real bytes and sized integers, and records as maps or (an
+option) positional arrays; TOML has no null (`Nothing` is omitted) and needs a table at the
+top, so `Toml.encode` returns a `Result`; YAML resolves anchors into plain `Data` and
+rejects custom tags. A shape the derivation does not fit (a renamed field, an ID encoded as
+a string) is a hand-written `implement`, not serde-style attributes.
+
+The semantics is the tree; the backend may fuse it away (a known format's serializer
+inlined into the encoder), the same fusion `Task` chains need. The alternative, serde's
+visitor style, is faster without fusion but makes every format a record of about fifteen
+callbacks.
+
+## 4. Performance without new syntax: in-place updates
+The native backend is planned with reference counting. With reuse analysis in the style of
+Perceus (Koka, Roc), an update to a value nobody else holds mutates it in place:
+`Array.set`, `Dict.insert` and record updates become amortized O(1) with no change to the
+language. The typed IR the frontend produces is what the analysis needs.
+
+Fast pure code also needs: self tail calls as loops (Elm already does this), unboxed scalars
+through monomorphization, and direct, hoisted bounds checks on `Bytes` access. With those, a
+scalar parser should land within roughly 2–5× of hand-written C (Koka and Roc are the
+evidence).
+
+## 5. `Simd`: portable vectors as plain values
+To write fast parsers in nuni instead of the runtime, a small module of fixed-width vector
+types and pure lane-wise operations (the model is Rust's `std::simd` and Zig's `@Vector`,
+not CPU intrinsics):
+
+```elm
+load : Int -> Bytes -> Bytes16          -- bytes past the end read as 0: total, no crash
+splat : Int -> Bytes16
+eq : Bytes16 -> Bytes16 -> Mask16
+or : Mask16 -> Mask16 -> Mask16
+lookup : Bytes16 -> Bytes16 -> Bytes16  -- per-lane table lookup, for byte classification
+bits : Mask16 -> Int                    -- one bit per lane; then Bits.trailingZeros, popCount
+```
+
+```elm
+nextSpecial : Int -> Bytes -> Int
+nextSpecial i bytes =
+    if i >= Bytes.width bytes then
+        i
+    else
+        let
+            chunk = Simd.load i bytes
+            hits = Simd.bits (Simd.or (Simd.eq chunk quote) (Simd.eq chunk backslash))
+        in
+        if hits == 0 then
+            nextSpecial (i + 16) bytes
+
+        else
+            i + Bits.trailingZeros hits
+```
+
+Pure, total and deterministic on every CPU: the compiler lowers it to SSE, NEON, or plain
+scalar code, and the scalar lowering doubles as a reference to diff any program against
+(the lexer's SIMD/scalar twin, made automatic). Limits: 128-bit first (`Bytes16`), since
+Cranelift's wider-vector support is limited; it needs a 64-bit `Int`, byte-level `Bytes`,
+and unboxed vectors. It is a lower level of code, as `Bytes` is below `String`: most code
+never uses it; parsers and codecs do.
+
+**What stays native:** with `Simd`, scanning, classification, UTF-8 validation and a
+simdjson-style structural index are nuni code. Only float parsing and shortest printing
+(Eisel-Lemire, Ryu), which are about exact arithmetic, stay runtime primitives. Every format
+grammar stays in nuni: runtime code is unsafe and outside the type system, and keeping
+formats as libraries lets anyone add one. A function moves native only when a profile
+shows nuni is the bottleneck and the function is small, format-agnostic and exactly
+specified.
+
+## 6. Smaller things
+- Field punning in record construction: `{ name, age }`.
+- Record update on any expression, not only a variable: `{ model.user | name = n }`.
+- Pattern guards in `case`: `n if n > 0 ->`.
+- String interpolation, and multiline strings without the `"""` quirks.
+- A real 64-bit `Int` with defined overflow, separate from `Float`; `Char` and `String` as
+  Unicode scalar values, not UTF-16.
+- No arbitrary three-element limit on tuples.
+
+## Backend: current thinking
+The brief says no libc and no LLVM; the user has since relaxed this as a direction, not yet
+a decision. libc is likely, so TLS, crypto, compression and DNS come from existing libraries
+(rustls or OpenSSL, zlib, zstd) through platform effects rather than being reimplemented;
+Cranelift is the likely code generator (fast compilation, a solid register allocator, SIMD
+types; no auto-vectorization and fewer loop optimizations than LLVM, roughly 70–90% of
+LLVM `-O2` on ordinary code). The brief and architecture change when the backend is planned.
