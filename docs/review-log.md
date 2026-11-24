@@ -44,20 +44,9 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 
 ## M2 CP6: views, driver, projection
 - N2: nothing checks that every `SyntaxKind` has an `ast` view; add a kind-to-view test when the next kind is added (CP7 recovery may add none).
-- N4: a module with a late `Internal` counts as matched and as a mismatch in the `corpus check` and `negative check` summaries (the exit code is right, and unit-tested since the M2 cleanup's `run::Tally`); give internal errors their own count in `Tally`.
 
 ## M2 CP7: recovery and robustness
 - N4: I9 drops every diagnostic at the first token after the mutated declaration, in both trees; the item-tree comparison covers swallowed or split items. Count how often the exclusion fires and print it with the kept/erroneous line.
-
-## M2 CP8: negative suite and speed
-- For M3: Elm 0.19.1 never parses a local module named like a dependency's module. `crawlModule` (Build.hs:257-260) makes it `SBadImport Ambiguous`, which `checkModule` turns into `RNotFound`: as a root (`elm make src/Dict.elm` with garbage inside) it exits 0 with no error; a module that imports it gets `AMBIGUOUS IMPORT` (checked by the CP8 reviewer with the oracle). The driver must mirror both once it loads dependencies; then drop the negative suite's exclusion and add conformance tests for both.
-- N1: mutant directories are only written into; if `corpus.toml` changes, an id can map to another package and stale `.elm` files stay. Rebuild a mutant directory as a staged copy renamed into place when its file set changes (before the suite is widened in M3).
-- N2: mutants of kernel packages (12, e.g. `comment-7-146` from elm/core) lack the kernel `.js` files, harmless through Syntax but a broken package past it (`crawlModule` gives `NotFound`). Copy the member's kernel `.js` files before M3 compares past Syntax.
-
-## Acceptance (milestone 2), deferred
-- `dump tokens` and `dump cst` still run the whole check (they now print only syntax diagnostics): on `x = f a a …` with 1M arguments that is 2.4 s and 420 MB, against 0.01–0.2 s for syntax alone. Give `dump` a parse-only path when the driver's phase 2 is reworked (M3).
-- The deviations ledger (`parity/ledger.toml`) does not exist yet; the spec now says it is created with its first entry. The first candidate is I5's depth limit, which refuses programs elm accepts (600 nested parentheses).
-
 
 ## M3 CP2: dependencies and IR
 - N3 (for M4): `nuni_side::to_raw` gives `nuni:Internal.BadExtension` for a record whose extension resolves to another record; the oracle side (`elmbin::to_raw_in`) merges the fields. When M4 freezes row-unified records, flatten the same way, or Gate B reports false mismatches.
@@ -69,7 +58,7 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 
 ## M3 CP4+5: environment, exports, declarations and types
 - N2: `TypeBuilder` turns a type past depth 1,000 into `Error` with no `Limit` (the architecture's type-term limit is 10,000, with `Limit`); a port behind a deeper alias chain would get a false BAD_PORT. Give it the I5 limit and a diagnostic; the alias-expansion memo (`TypeBuilder::expanded`) is keyed without depth, so a cut-off `Error` must not be reused at a shallower depth (cache the limit with it).
-- N5: `ty()` allocates its children and arguments per type node and `own_tokens` per call; the plan says canonicalization allocates nothing per name. Move them to the scratch pool before CP8's speed gate.
+- N5: done in part (own tokens without a vector, the import scope without per-name lists); the rest (`ty()`'s child vectors, ID collects) measured nothing on the guard workloads and is deferred to the full pass (perf-log, guard audit O3).
 
 ## M3 CP6: expressions, patterns and Check R
 - N2: `run::unjudged` reaches its fixed point with one pass per newly unjudged module: O(n²) on a long blocked chain sorted against its import order. Walk nuni's resolved import graph in topological order instead.
