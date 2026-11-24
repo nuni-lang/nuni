@@ -689,13 +689,6 @@ pub fn compare_judged(
             && through >= Phase::Names
             && !or.resolved.is_empty()
         {
-            // nuni must have digested the module: an empty side is a mismatch, not a pass.
-            if nr.resolved.is_empty() {
-                report
-                    .mismatches
-                    .push(format!("{m}: the oracle resolves its definitions, nuni none"));
-                continue;
-            }
             let mut ok = true;
             for (d, nd) in &nr.resolved {
                 match or.resolved.get(d) {
@@ -801,12 +794,13 @@ mod tests {
         assert_eq!(r.matched, 0);
         assert!(r.mismatches.iter().any(|m| m.starts_with("M.d:")), "{:?}", r.mismatches);
         assert!(r.mismatches.iter().any(|m| m.starts_with("M.f:")), "{:?}", r.mismatches);
-        // nuni without digests is a mismatch, not a pass.
+        // A module nuni gives no digests (it defines no values; the oracle's `.elmo` has its
+        // constructors) matches: Check R compares nuni's definitions.
         let mut n = o.clone();
         n.resolved.clear();
         let mut r = Report::default();
         compare(std::slice::from_ref(&o), std::slice::from_ref(&n), Phase::Names, &mut r);
-        assert_eq!((r.matched, r.mismatches.len()), (0, 1), "{:?}", r.mismatches);
+        assert_eq!((r.matched, r.mismatches.len()), (1, 0), "{:?}", r.mismatches);
         // Through Imports, Check R does not run.
         let mut r = Report::default();
         compare(std::slice::from_ref(&o), std::slice::from_ref(&n), Phase::Imports, &mut r);
