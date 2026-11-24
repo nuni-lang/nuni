@@ -194,7 +194,52 @@ formats as libraries lets anyone add one. A function moves native only when a pr
 shows nuni is the bottleneck and the function is small, format-agnostic and exactly
 specified.
 
-## 6. Smaller things
+## 6. SQL: typed queries from SQL files
+In the style of Go's sqlc: real SQL in `.sql` files, checked against the actual database by a
+generator that writes typed nuni modules. No query-builder DSL, no macros, no strings built
+at runtime.
+
+```sql
+-- queries/Users.sql
+
+-- name: userById :one
+SELECT id, email, display_name, created_at FROM users WHERE id = $1;
+
+-- name: createUser :one
+INSERT INTO users (email, display_name) VALUES ($1, $2) RETURNING id;
+```
+
+`nuni sql` asks the database what each query means (Postgres's `PREPARE` reports parameter
+and column types), against a development database built from `migrations/*.sql`. The output
+is committed, so ordinary builds need no database; CI regenerates it and fails on a
+difference.
+
+```elm
+-- Generated from queries/Users.sql. Do not edit.
+type alias UserByIdRow =
+    { id : UserId, email : String, displayName : Maybe String, createdAt : Time.Posix }
+
+userById : Db.Conn -> UserId -> Task Db.Error (Maybe UserByIdRow)
+createUser : Db.Conn -> { email : String, displayName : Maybe String } -> Task Db.Error UserId
+```
+
+- `:one` gives a `Maybe`, `:many` a `List`, `:exec` nothing; a nullable column is a `Maybe`.
+- Several parameters are a record, so `$1` and `$2` cannot be swapped.
+- Rows decode through the `Data` model (a row is a `Data.Record`): a column mapped to a type
+  of your own (`users.id` to `UserId`) uses that type's `Encode`/`Decode`. No
+  database-specific mapping mechanism.
+- Transactions are structured, like concurrency: `Db.transaction pool (\conn -> task …)`
+  commits when the task succeeds and rolls back when it fails or is cancelled.
+
+Weak spots: dynamic queries (most fit nullable parameters and arrays, `($1::text IS NULL OR
+email = $1)`, `id = ANY($2)`; a small typed builder library could come later, as a library);
+generation needs a running database at development time; production schema drift (a
+generated `Db.verify` could compare a schema fingerprint at startup). Chosen over a builder
+DSL (esqueleto, diesel) because a DSL must re-model every SQL feature (window functions,
+CTEs, `ON CONFLICT`), so users learn two languages; here the query language is SQL and the
+types come from the database itself.
+
+## 7. Smaller things
 - Field punning in record construction: `{ name, age }`.
 - Record update on any expression, not only a variable: `{ model.user | name = n }`.
 - Pattern guards in `case`: `n if n > 0 ->`.
