@@ -132,11 +132,25 @@ impl Tally {
         out
     }
 
+    /// Adds another tally's lines (not its counts of cases, matches and first errors).
+    pub fn merge(&mut self, other: Tally) {
+        self.mismatches.extend(other.mismatches);
+        self.internal.extend(other.internal);
+        self.unjudged.extend(other.unjudged);
+        self.ledger_fired.extend(other.ledger_fired);
+        self.not_comparable.extend(other.not_comparable);
+    }
+
     /// The exit code ([`exit_code`]).
     pub fn exit_code(&self) -> u8 {
+        self.exit_code_with(false)
+    }
+
+    /// The exit code, with `cannot_judge` counting as not comparable (2).
+    pub fn exit_code_with(&self, cannot_judge: bool) -> u8 {
         exit_code(
             !self.mismatches.is_empty() || !self.internal.is_empty(),
-            !self.not_comparable.is_empty(),
+            !self.not_comparable.is_empty() || cannot_judge,
         )
     }
 }

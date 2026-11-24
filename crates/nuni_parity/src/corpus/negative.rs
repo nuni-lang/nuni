@@ -386,10 +386,7 @@ impl Sanity {
 /// `negative check`'s exit code: the harness rule, with a failed sanity rule counting as
 /// "cannot judge" (2).
 fn negative_exit_code(all: &crate::run::Tally, sanity: &Sanity, names: &Sanity) -> u8 {
-    crate::run::exit_code(
-        !all.mismatches.is_empty() || !all.internal.is_empty(),
-        !all.not_comparable.is_empty() || !sanity.holds() || !names.holds(),
-    )
+    all.exit_code_with(!sanity.holds() || !names.holds())
 }
 
 /// One case's comparison.
@@ -671,11 +668,7 @@ impl Corpus {
                 t.internal.len(),
                 t.not_comparable.len()
             ));
-            all.mismatches.extend(t.mismatches);
-            all.internal.extend(t.internal);
-            all.unjudged.extend(t.unjudged);
-            all.ledger_fired.extend(t.ledger_fired);
-            all.not_comparable.extend(t.not_comparable);
+            all.merge(t);
         }
         let (sanity, names_sanity) = (Sanity::of(&stratum(false)), Sanity::of(&stratum(true)));
         out.push_str(&format!(
