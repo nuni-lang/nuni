@@ -53,3 +53,8 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - For M3: Elm 0.19.1 never parses a local module named like a dependency's module. `crawlModule` (Build.hs:257-260) makes it `SBadImport Ambiguous`, which `checkModule` turns into `RNotFound`: as a root (`elm make src/Dict.elm` with garbage inside) it exits 0 with no error; a module that imports it gets `AMBIGUOUS IMPORT` (checked by the CP8 reviewer with the oracle). The driver must mirror both once it loads dependencies; then drop the negative suite's exclusion and add conformance tests for both.
 - N1: mutant directories are only written into; if `corpus.toml` changes, an id can map to another package and stale `.elm` files stay. Rebuild a mutant directory as a staged copy renamed into place when its file set changes (before the suite is widened in M3).
 - N2: mutants of kernel packages (12, e.g. `comment-7-146` from elm/core) lack the kernel `.js` files, harmless through Syntax but a broken package past it (`crawlModule` gives `NotFound`). Copy the member's kernel `.js` files before M3 compares past Syntax.
+
+## Acceptance (milestone 2), deferred
+- `dump tokens` and `dump cst` still run the whole check (they now print only syntax diagnostics): on `x = f a a …` with 1M arguments that is 2.4 s and 420 MB, against 0.01–0.2 s for syntax alone. Give `dump` a parse-only path when the driver's phase 2 is reworked (M3).
+- The deviations ledger (`parity/ledger.toml`) does not exist yet; the spec now says it is created with its first entry. The first candidate is I5's depth limit, which refuses programs elm accepts (600 nested parentheses).
+

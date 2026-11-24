@@ -337,7 +337,10 @@ fn strings_step_over_whole_characters() {
         let t = &l.tokens;
         let sig: Vec<(nuni_syntax::TokenKind, u32, u32)> =
             t.sig.iter().map(|&i| (t.kind[i as usize], t.range(i).0, t.range(i).1)).collect();
-        (sig, l.diagnostics.iter().map(|d| d.code).collect::<Vec<_>>())
+        // These inputs are malformed UTF-8 on purpose; `NOT_UTF8` has its own test.
+        let codes =
+            l.diagnostics.iter().map(|d| d.code).filter(|&c| c != nuni_base::codes::NOT_UTF8);
+        (sig, codes.collect::<Vec<_>>())
     };
     // `"\xE0" ++ "a"`: the 3-wide step from \xE0 swallows `" +`, so the string closes at the
     // second literal's opening quote; `a` is then a name and `"` an unterminated string.
@@ -457,4 +460,31 @@ fn the_adversarial_shapes_parse_without_diagnostics() {
             );
         }
     });
+}
+
+#[test]
+fn a_file_that_is_not_utf8_gets_one_diagnostic_and_bad_bytes_stand_alone() {
+    use nuni_base::codes;
+    let not_utf8 = |src: &[u8]| {
+        let t = check(src);
+        t.diagnostics
+            .iter()
+            .filter(|d| d.code == codes::NOT_UTF8)
+            .map(|d| d.primary.start)
+            .collect::<Vec<_>>()
+    };
+    // Anywhere in the file: a string, a comment, code; one diagnostic, at the first bad byte.
+    assert_eq!(not_utf8(b"x = \"\xff\xfe\"\n"), [5]);
+    assert_eq!(not_utf8(b"-- \xff\nx = 1\n"), [3]);
+    assert_eq!(not_utf8(b"x = 1\ny = \"\xc3\" ++ \xc3(\n"), [11]);
+    assert!(not_utf8("x = \"é\"\n".as_bytes()).is_empty());
+    // A malformed lead byte is one invalid byte: the `(` after it is its own token.
+    let text = SourceText::new(b"x = \xc3(1)\n".to_vec()).unwrap();
+    let toks = lex(&text, FileId(0)).tokens;
+    let kinds: Vec<_> = toks.sig.iter().map(|&t| toks.kind[t as usize]).collect();
+    assert_eq!(
+        kinds[2..4],
+        [nuni_syntax::TokenKind::Invalid, nuni_syntax::TokenKind::LParen],
+        "{kinds:?}"
+    );
 }

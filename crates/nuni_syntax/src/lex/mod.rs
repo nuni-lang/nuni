@@ -364,6 +364,16 @@ fn char_width(src: &[u8], i: usize) -> usize {
     w.min(src.len() - i)
 }
 
+/// The width of a stray character outside literals and comments: a well-formed sequence, or one
+/// byte, so a malformed lead byte never swallows the token after it (the file is refused as
+/// not UTF-8 anyway).
+fn stray_width(src: &[u8], i: usize) -> usize {
+    match src[i] {
+        b if b < 0xC0 => 1,
+        _ => decode(src, i).map_or(1, |(_, w)| w),
+    }
+}
+
 /// The code point of a well-formed multi-byte UTF-8 sequence at `src[i..]` (lead byte at least
 /// `0xC0`), with its width. Overlong forms, surrogates and values above U+10FFFF are refused, so
 /// a name is always valid UTF-8. (Elm decodes such bytes without checking; files with malformed
@@ -695,7 +705,7 @@ impl<'s, S: Scan> Lexer<'s, S> {
                         self.upper(&mut i);
                     } else {
                         // One invalid character.
-                        i += char_width(src, i);
+                        i += stray_width(src, i);
                         self.token(TokenKind::Invalid, start, i);
                         self.diag(
                             codes::INVALID_CHARACTER,
@@ -1165,6 +1175,13 @@ fn lex_with<'s, S: Scan>(src: &'s SourceText, file: FileId) -> Lexed<'s> {
         prev_end: None,
     };
     lx.run();
+    // Elm 0.19.1 reads source files as UTF-8 and refuses any other file before parsing
+    // (`lex.encoding.utf8`): one diagnostic, at the first malformed byte.
+    if let Err(e) = std::str::from_utf8(bytes) {
+        let at = e.valid_up_to();
+        let end = at + e.error_len().unwrap_or(bytes.len() - at);
+        lx.diag(codes::NOT_UTF8, at, end, "source files must be UTF-8; this byte sequence is not");
+    }
     debug_assert_eq!(lx.out.verify(bytes.len() as u32), Ok(()));
     Lexed { tokens: lx.out, names: lx.names, name_syms: lx.name_syms, diagnostics: lx.diags }
 }

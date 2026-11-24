@@ -64,7 +64,7 @@ const USAGE: &str = "usage:
   nuni_parity corpus check [--through <phase>]
   nuni_parity negative check [--jobs N] [--spec FILE]
   nuni_parity bench parse
-  nuni_parity bench oracle-phases <member>...
+  nuni_parity bench oracle-phases <name@version>...
   nuni_parity unicode-oracle
   nuni_parity unicode-tables <unicode-version> [--write]
 

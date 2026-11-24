@@ -595,7 +595,23 @@ fn limit_depth(tree: &mut SyntaxTree, file: FileId) {
                 && d.primary.start < end.max(start + 1)
         });
         if !limited {
-            let at = tree.first_significant(item).map_or((start, start), |t| tree.tokens.range(t));
+            // Report it where the nesting is deepest: walk down through a child one level
+            // shallower each step, to a leaf (its first significant token, if it has one).
+            let mut deep = item;
+            loop {
+                let want = height[deep.0 as usize] - 1;
+                match crate::ast::Syntax::new(tree, deep)
+                    .children_rev()
+                    .find(|c| height[c.0 as usize] == want && want > 0)
+                {
+                    Some(c) => deep = c,
+                    None => break,
+                }
+            }
+            let at = tree
+                .first_significant(deep)
+                .or_else(|| tree.first_significant(item))
+                .map_or((start, start), |t| tree.tokens.range(t));
             tree.diagnostics.push(Diagnostic::limit(
                 Phase::Syntax,
                 codes::NESTING_LIMIT,

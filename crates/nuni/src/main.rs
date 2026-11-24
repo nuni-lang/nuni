@@ -27,7 +27,8 @@ const USAGE: &str = "usage:
   nuni check <dir>
   nuni --help";
 
-const HELP: &str = "nuni: an Elm-syntax compiler frontend (milestone 1).
+const HELP: &str = "nuni: an Elm-syntax compiler frontend (milestone 2: the full syntax; names and
+types cover only literals, variables, lambdas and calls so far).
 
 COMMANDS
   nuni dump tokens <file> [--json]
@@ -49,7 +50,8 @@ COMMANDS
       Elm writes types: variables a, b, ... in order of appearance, constrained ones
       number, comparable, appendable, compappend (then number1, ...), annotation
       variables under their written names. `?` stands for the type of a part that has
-      an error; a type larger than 100,000 nodes ends in `…`.
+      an error or uses syntax the type checker does not cover yet (operators, `if`,
+      `case`, records, ...); a type larger than 100,000 nodes ends in `…`.
       text:  `name : type`, one per line
       json:  [{\"name\": STRING, \"type\": STRING}, ...]
 
@@ -60,7 +62,12 @@ COMMANDS
 
 `dump` treats the file as a standalone module, named after its header or `Main` if it
 has none (as Elm allows for a file outside the source directories; `check` requires a
-header). `--json` may come before or after <file>. Diagnostics go to stderr.
+header). `--json` may come before or after <file>. Diagnostics go to stderr: `dump tokens`
+and `dump cst` report only syntax diagnostics, `dump types` and `check` all of them.
+
+LIMITS
+  A syntax tree deeper than 512 nodes, or a type nested more than 10,000 levels, gives a
+  `limit` diagnostic instead of a verdict (elm 0.19.1 has no such limits).
 
 EXIT CODES
   0  success (for check: every module accepted; dump exits 0 even when the file has
@@ -229,9 +236,11 @@ fn render_diagnostic(path: &str, src: &[u8], index: &LineIndex, d: &Diagnostic) 
     )
 }
 
-fn diagnostics_text(m: &ModuleOutcome, path: &str) -> String {
+/// The module's diagnostics, rendered; with `syntax_only`, only the Syntax phase's.
+fn diagnostics_text(m: &ModuleOutcome, path: &str, syntax_only: bool) -> String {
     m.diagnostics
         .iter()
+        .filter(|d| !syntax_only || d.phase == nuni_base::Phase::Syntax)
         .map(|d| render_diagnostic(path, m.source.bytes(), &m.line_index, d))
         .collect()
 }
@@ -258,7 +267,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 _ => dump_types(&result, m, json),
             };
             print!("{out}");
-            eprint!("{}", diagnostics_text(m, file));
+            eprint!("{}", diagnostics_text(m, file, *what != "types"));
             Ok(ExitCode::SUCCESS)
         }
         ["check", dir] => {
@@ -278,7 +287,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                     Some(p) => Path::new(dir).join(p).display().to_string(),
                     None => format!("{dir}:{}", m.name),
                 };
-                eprint!("{}", diagnostics_text(m, &label));
+                eprint!("{}", diagnostics_text(m, &label, false));
                 let v = match m.verdict {
                     Verdict::Accept => "ok".to_owned(),
                     Verdict::Reject(p) => format!("rejected ({})", p.as_str()),

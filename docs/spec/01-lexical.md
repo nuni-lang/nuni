@@ -1,7 +1,10 @@
 # 1. Lexical structure
 
-A source file is a sequence of bytes. It is divided into tokens; every byte belongs to
-exactly one token, so a source file can always be reproduced from its tokens. Whitespace,
+A source file is a sequence of bytes, which must be valid UTF-8: elm 0.19.1 refuses to read
+any other file, before parsing, so the official compiler cannot judge such files and this
+requirement has no conformance tests (nuni reports one syntax error, at the first malformed
+byte). The file is divided into tokens; every byte belongs to exactly one token, so a source
+file can always be reproduced from its tokens. Whitespace,
 newlines and comments are tokens too (*trivia*); the grammar does not mention them.
 
 ## 1.1 Comments
@@ -39,7 +42,7 @@ advance the column; one inside a comment or a single-line string or char literal
 <a id="lex.comment.any-content"></a>
 **[lex.comment.any-content]** A comment may contain any character other than those
 `lex.whitespace.tab-forbidden` excludes, including NUL (a line comment ends at the first
-newline). Invalid UTF-8 inside comments is not yet specified.
+newline). Comments, like the rest of the file, must be valid UTF-8.
 
 ## 1.3 Number literals
 

@@ -11,13 +11,18 @@ The specification covers the static semantics of nuni: lexical structure, layout
 modules and imports, names and scope, types and type inference, and patterns and
 exhaustiveness. How programs evaluate (strict evaluation, structural equality) is described
 informatively until a backend exists. Features kept only for parity with Elm — kernel
-imports, effect modules, ports, infix declarations and GLSL — are not part of nuni and are
-not specified.
+imports, effect modules, ports and infix declarations — are specified only as far as checking
+existing Elm code needs (chapter 3 marks them), and will be removed; GLSL is not supported.
+
+**Implementation limits.** A syntax tree deeper than 512 nodes, or a type nested more than
+10,000 levels, gives a `limit` diagnostic instead of a verdict. elm 0.19.1 has no such limits,
+so it accepts some programs nuni refuses this way (600 nested parentheses, say); no published
+package comes near them.
 
 ## Relation to Elm
 
 nuni starts as the language of elm 0.19.1, with a *deviations ledger*
-(`parity/ledger.toml`) that adopts bug fixes from later Elm releases and declines bugs that
+(`parity/ledger.toml`, created with its first entry) that adopts bug fixes from later Elm releases and declines bugs that
 no release fixed. Until nuni diverges, every rule here agrees with elm 0.19.1 plus the
 ledger, and that agreement is tested: each rule's conformance tests are also judged by the
 official compiler. Once parity is reached, the language changes here first.

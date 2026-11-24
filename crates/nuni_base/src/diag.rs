@@ -106,6 +106,8 @@ pub mod codes {
     pub const PORTS_IN_PACKAGE: DiagCode = DiagCode(1017);
     /// An `effect module` outside the elm and elm-explorations packages.
     pub const EFFECT_OUTSIDE_KERNEL: DiagCode = DiagCode(1018);
+    /// A source file that is not valid UTF-8 (Elm refuses to read it).
+    pub const NOT_UTF8: DiagCode = DiagCode(1019);
 
     // 3xxx — names.
     /// A variable that is not bound.

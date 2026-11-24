@@ -474,8 +474,9 @@ pub fn compare(oracle: &[Record], nuni: &[Record], through: Phase, report: &mut 
             continue;
         }
         if or.first_error != nr.first_error && ov.0 == Verdict::Reject {
+            // The whole region: two errors can start at the same place and end apart.
             let at = |r: &Record| match r.first_error {
-                Some(Region { start: [l, c], .. }) => format!("{l}:{c}"),
+                Some(Region { start: [l, c], end: [el, ec] }) => format!("{l}:{c}-{el}:{ec}"),
                 None => "none".to_owned(),
             };
             report.first_error_differs.push(format!("{m}: oracle {}, nuni {}", at(or), at(nr)));

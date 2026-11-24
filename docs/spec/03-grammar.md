@@ -7,6 +7,10 @@ punctuation word such as `->`, `..` or `::` is written with its characters touch
 
 Each section ends with the syntax tree's node kinds for its constructs (`nuni dump cst`).
 
+*Parity scaffolding* (chapter 0): `port module` and `effect module` headers, port declarations,
+infix declarations and `grammar.module.effects` exist only to check existing Elm code, and
+will be removed after parity.
+
 ## 3.1 Modules
 
 ```ebnf
