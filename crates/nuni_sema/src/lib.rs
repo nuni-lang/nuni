@@ -245,14 +245,17 @@ fn interface(input: &ModuleInput<'_>, typed: &TypedIr) -> Interface {
         })
         .collect();
 
-    let error = if hir.other_values.is_empty() { None } else { Some(b.error()) };
-    for o in &hir.other_values {
-        // Ports and effect functions are typed in milestone 4.
-        values.push(IValue {
-            name: o.name,
-            scheme: Scheme { vars: Vec::new(), ty: error.expect("there are other values") },
-            exposed: o.exposed,
-        });
+    // Ports and effect functions are typed in milestone 4. The poison type joins the table
+    // only when one exists.
+    if !hir.other_values.is_empty() {
+        let error = b.error();
+        for o in &hir.other_values {
+            values.push(IValue {
+                name: o.name,
+                scheme: Scheme { vars: Vec::new(), ty: error },
+                exposed: o.exposed,
+            });
+        }
     }
     let mut binops: Vec<IBinop> = hir
         .binops

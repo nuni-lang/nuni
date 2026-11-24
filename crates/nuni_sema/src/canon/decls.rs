@@ -116,7 +116,7 @@ impl Lower<'_> {
             }
         }
 
-        let mut ctors_seen: HashMap<Symbol, ()> = HashMap::default();
+        let mut ctors_seen: HashSet<Symbol> = HashSet::default();
         let mut ctor_index = 0u32;
         for (u, &d) in unions.iter().enumerate() {
             let params = self.hir.unions[u].params.clone();
@@ -204,12 +204,12 @@ impl Lower<'_> {
 
     fn add_ctor(
         &mut self,
-        seen: &mut HashMap<Symbol, ()>,
+        seen: &mut HashSet<Symbol>,
         name: Symbol,
         at: (u32, u32),
         item: ItemRef,
     ) {
-        if seen.insert(name, ()).is_some() {
+        if !seen.insert(name) {
             let msg = format!("there are multiple constructors named `{}`", self.text(name));
             self.names(codes::DUPLICATE_CTOR, at, msg);
             return;
@@ -510,6 +510,7 @@ impl Lower<'_> {
     }
 
     fn check_port(&self, ann: AnnId) -> Result<(), &'static str> {
+        const INCOMING: &str = "an incoming port must be `(payload -> msg) -> Sub msg`";
         let mut b = TypeBuilder::new(
             &self.hir,
             &self.foreign.interfaces,
@@ -560,15 +561,13 @@ impl Lower<'_> {
                                         TypeNode::Var { name: n1, .. },
                                         TypeNode::Var { name: n2, .. },
                                     ) if n1 == n2 => b.payload_ok(incoming),
-                                    _ => Err(
-                                        "an incoming port must be `(payload -> msg) -> Sub msg`",
-                                    ),
+                                    _ => Err(INCOMING),
                                 }
                             }
-                            _ => Err("an incoming port must be `(payload -> msg) -> Sub msg`"),
+                            _ => Err(INCOMING),
                         }
                     }
-                    _ => Err("an incoming port must be `(payload -> msg) -> Sub msg`"),
+                    _ => Err(INCOMING),
                 }
             }
             _ => Err("a port must produce a `Cmd` or a `Sub`"),

@@ -13,7 +13,7 @@
 //! - An annotation has at least as many arrows as its definition has parameters, after
 //!   aliases are expanded (`gatherTypedArgs`).
 
-use nuni_base::hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use nuni_base::hash::FxHashSet as HashSet;
 use nuni_base::{Idx, Symbol, codes};
 use nuni_ir::{
     AnnId, AnnKind, Assoc, DefIndex, ExprId, ExprKind, GlobalRef, ItemKind, ItemRef, LetDef,
@@ -736,7 +736,7 @@ impl Lower<'_> {
             return None;
         };
         if let Some(&found) = self.ops_ok.get(&op) {
-            return Some(Op { at: self.op_at(id), ..found });
+            return Some(Op { at: self.node_bytes(id), ..found });
         }
         let homes = self.foreign.binops.get(&op).cloned().unwrap_or_default();
         match homes.as_slice() {
@@ -751,7 +751,7 @@ impl Lower<'_> {
                 let func = GlobalRef { module: *m, item: ItemRef::new(ItemKind::Value, b.func) };
                 let found = Op { func, assoc: b.assoc, prec: b.prec, at: (0, 0) };
                 self.ops_ok.insert(op, found);
-                Some(Op { at: self.op_at(id), ..found })
+                Some(Op { at: self.node_bytes(id), ..found })
             }
             _ => {
                 let at = self.node_bytes(id);
@@ -814,11 +814,6 @@ impl Lower<'_> {
         self.own_token(id, TokenKind::LowerName).and_then(|k| self.sym_of(k)).map(|s| s.1)
     }
 
-    /// An operator node's span: its run of characters, which has no trivia inside.
-    fn op_at(&self, id: NodeId) -> (u32, u32) {
-        self.node_bytes(id)
-    }
-
     fn reduce(&mut self, out: &mut Vec<ExprId>, stack: &mut Vec<Op>) {
         let op = stack.pop().expect("an operator");
         let r = out.pop().expect("a right operand");
@@ -829,6 +824,3 @@ impl Lower<'_> {
         out.push(self.push_expr(ExprKind::Call { func, args }, span));
     }
 }
-
-/// Lets a `HashMap` be named here without its hasher in every signature.
-pub(super) type LetNodes = HashMap<LocalId, (u32, u32)>;

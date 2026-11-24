@@ -76,7 +76,7 @@ pub(crate) struct Lower<'a> {
     /// The `let`s being canonicalized, innermost last.
     let_frames: Vec<expr::LetFrame>,
     /// Each name a `let` binds: (its frame, its binding).
-    let_node_of: expr::LetNodes,
+    let_node_of: HashMap<LocalId, (u32, u32)>,
 }
 
 impl<'a> Lower<'a> {
