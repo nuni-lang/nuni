@@ -73,3 +73,6 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 
 ## M3 CP6: expressions, patterns and Check R
 - N2: `run::unjudged` reaches its fixed point with one pass per newly unjudged module: O(n²) on a long blocked chain sorted against its import order. Walk nuni's resolved import graph in topological order instead.
+
+## M3 CP7: corpus, negative suite, ledger and spec
+- N1: `judge_ledgered` counts an oracle "not compared" line as the disagreement that justifies an entry (nesting-limit needs that: nuni's `Limit` is not comparable), so an oracle timeout would hide a stale entry. When an entry is not about limits, require a mismatch line for it.
