@@ -322,8 +322,7 @@ fn imports_of(
 const BYTES_PER_WORKER: usize = 256 << 10;
 
 /// A package's default imports. Elm requires elm/core in every project; a project built
-/// without it (an in-memory test project, or `load_with_paths`) gets none rather than eleven
-/// failures.
+/// without it (an in-memory test project) gets none rather than eleven failures.
 fn defaults_of(project: &Project, package: usize) -> &'static [nuni_sema::ImportSpec] {
     let pkg = &project.packages[package];
     let has_core = pkg.direct_deps.iter().any(|&d| project.packages[d].name == "elm/core");

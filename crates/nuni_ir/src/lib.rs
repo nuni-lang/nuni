@@ -597,7 +597,7 @@ const _: () = assert!(size_of::<TypeNode>() <= 40);
 /// A hash-consed type table: equal types have equal [`TypeId`]s.
 ///
 /// A module's table is built by [`TypeTable::intern`]. An interface's table is *frozen*
-/// ([`TypeTable::frozen`]): its nodes are copied from a hash-consed table, so they are already
+/// ([`TypeTable::freeze`]): its nodes are copied from a hash-consed table, so they are already
 /// distinct, it keeps no dedup map, and it is never interned into.
 #[derive(Clone, Debug, Default)]
 pub struct TypeTable {
@@ -610,17 +610,6 @@ pub struct TypeTable {
 }
 
 impl TypeTable {
-    /// A frozen table of `nodes`, which must be pairwise distinct (as a subset copied from a
-    /// hash-consed table is), so that equal types still have equal IDs.
-    pub fn frozen(nodes: Vec<TypeNode>) -> TypeTable {
-        TypeTable {
-            nodes: nodes.into_iter().collect(),
-            dedup: HashMap::default(),
-            frozen: true,
-            indexed: false,
-        }
-    }
-
     /// A table of `nodes`, which must be pairwise distinct, that can still grow: its dedup
     /// map is built on the first [`TypeTable::intern`], so a table never interned into is
     /// never hashed (an interface whose module declares no types).

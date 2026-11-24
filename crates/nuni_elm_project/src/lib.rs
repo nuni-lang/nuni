@@ -142,24 +142,6 @@ pub fn is_module_path(rel: &Path) -> bool {
             .all(|c| c.as_os_str().to_str().is_some_and(nuni_syntax::unicode::is_upper_name))
 }
 
-/// Loads the project rooted at `dir` (the directory holding `elm.json`).
-pub fn load(dir: &Path) -> Result<Project, LoadError> {
-    load_with_paths(dir).map(|(project, _)| project)
-}
-
-/// Like [`load`], and also returns each root module's path relative to `dir`
-/// (`src/A/B.elm`, with `/` separators), in the order of the root package's modules.
-pub fn load_with_paths(dir: &Path) -> Result<(Project, Vec<String>), LoadError> {
-    let elm = read_elm_json(dir)?;
-    let (modules, paths) = read_modules(dir, &elm.source_dirs)?;
-    // A package keeps its `author/project` name (it decides `ParseOptions`); an application's
-    // name has no `/`.
-    let name = elm.name.clone().unwrap_or_else(|| "app".to_owned());
-    let project =
-        Project { packages: vec![Package { name, modules, ..Package::default() }], root: 0 };
-    Ok((project, paths))
-}
-
 /// Where dependency sources come from.
 #[derive(Clone, Copy, Debug)]
 pub struct Packages<'a> {
@@ -203,7 +185,8 @@ fn solution_of(elm: &ElmJson, pkgs: &Packages<'_>) -> Result<Vec<(String, Versio
 /// Loads the project at `dir` with its dependencies (milestone 3): the root package first,
 /// then one [`Package`] per dependency in name order, each with its exposed modules, kernel
 /// modules (`src/Elm/Kernel/*.js`), direct dependencies and every module under `src/`. Also
-/// returns the root modules' paths, as [`load_with_paths`].
+/// returns each root module's path relative to `dir` (`src/A/B.elm`, with `/` separators), in
+/// the order of the root package's modules.
 pub fn load_with(dir: &Path, pkgs: &Packages<'_>) -> Result<(Project, Vec<String>), LoadError> {
     let elm = read_elm_json(dir)?;
     let (modules, paths) = read_modules(dir, &elm.source_dirs)?;
