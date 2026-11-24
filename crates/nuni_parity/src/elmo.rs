@@ -49,7 +49,7 @@ impl Global {
 }
 
 /// An `Opt.Expr`, reduced to what the digest reads.
-#[derive(Clone, PartialEq, Debug)]
+// No derives: `Clone`, `PartialEq` and `Debug` would recurse over a deep tree.
 pub enum Expr {
     /// A reference to a global (`VarGlobal`, `VarEnum`, `VarBox`, `VarCycle`, `VarDebug`).
     Global(Global),
@@ -81,7 +81,6 @@ impl Drop for Expr {
 }
 
 /// A top-level value definition of the module.
-#[derive(Clone, PartialEq, Debug)]
 pub struct Def {
     /// The definition.
     pub global: Global,
@@ -626,7 +625,9 @@ mod tests {
         assert!(d.starts_with("elm/core:Basics.add ; elm/core:Basics.add(elm/core:Basics.add("));
         drop(defs);
         let deep = nested(MAX_DEPTH as usize + 1);
-        let err = nuni_base::on_big_stack(|| read_elmo(&deep)).unwrap_err();
+        let Err(err) = nuni_base::on_big_stack(|| read_elmo(&deep)) else {
+            panic!("decoding past the limit must fail");
+        };
         assert!(err.to_string().contains("nested too deeply"), "{err}");
     }
 }

@@ -188,6 +188,9 @@ fn an_effect_managers_generated_command_is_a_global() {
         members.iter().find(|m| m.key == "elm/core@1.0.5").expect("elm/core is a corpus root");
     let bytes = core.outcome.as_ref().and_then(|o| o.elmo.get("Task.elmo")).expect("Task.elmo");
     let defs = nuni_base::on_big_stack(|| read_elmo(bytes)).expect("decodes");
+    // Kernel references are not globals: `andThen = Elm.Kernel.Scheduler.andThen`.
+    let and_then = defs.iter().find(|d| d.global.name == "andThen").expect("andThen");
+    assert_eq!(digest(and_then, &core_targets(&oracle)), " ; ");
     let perform = defs.iter().find(|d| d.global.name == "perform").expect("perform");
     assert_eq!(
         digest(perform, &core_targets(&oracle)),
