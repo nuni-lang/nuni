@@ -150,7 +150,7 @@ impl<'a> TypeBuilder<'a> {
                         None => self.var(v),
                     }
                 });
-                TypeNode::Record(Box::new(RecordType { fields: fs, ext }))
+                self.record(fs, ext)
             }
             AnnKind::App { head, args } => {
                 let g = hir.heads[head as usize];
@@ -242,7 +242,7 @@ impl<'a> TypeBuilder<'a> {
                     .map(|&(f, x)| (f, self.copy(src, x, subst, memo, depth + 1)))
                     .collect();
                 let ext = ext.map(|e| self.copy(src, e, subst, memo, depth + 1));
-                TypeNode::Record(Box::new(RecordType { fields, ext }))
+                self.record(fields, ext)
             }
             TypeView::Alias { con, args, actual } => {
                 let args =
@@ -254,6 +254,52 @@ impl<'a> TypeBuilder<'a> {
         let c = self.table.intern(node);
         memo.insert(t, c);
         c
+    }
+
+    /// A canonical record (`Type.hs` `variableToCanType`): an extension that is, through
+    /// aliases, a record is merged in, its fields winning over these on a repeated name
+    /// (`Map.union subFields canFields`); a variable or the poison type stays the extension;
+    /// anything else is the poison type (elm 0.19.1 crashes there; M4 CP4 reports it).
+    /// `fields` are sorted by symbol.
+    fn record(&mut self, fields: Vec<(Symbol, TypeId)>, ext: Option<TypeId>) -> TypeNode {
+        let Some(e) = ext else {
+            return TypeNode::Record(Box::new(RecordType { fields, ext: None }));
+        };
+        let e = self.dealias(e);
+        match self.table.view(e) {
+            TypeView::Var { .. } | TypeView::Error => {
+                TypeNode::Record(Box::new(RecordType { fields, ext: Some(e) }))
+            }
+            TypeView::Record { fields: sub, ext: sub_ext } => {
+                // Both sorted by symbol: merge, the extension's field winning.
+                let mut merged = Vec::with_capacity(fields.len() + sub.len());
+                let (mut i, mut j) = (0, 0);
+                while i < fields.len() || j < sub.len() {
+                    match (fields.get(i), sub.get(j)) {
+                        (Some(a), Some(b)) if a.0 == b.0 => {
+                            merged.push(*b);
+                            i += 1;
+                            j += 1;
+                        }
+                        (Some(a), Some(b)) if a.0 < b.0 => {
+                            merged.push(*a);
+                            i += 1;
+                        }
+                        (Some(_), Some(b)) | (None, Some(b)) => {
+                            merged.push(*b);
+                            j += 1;
+                        }
+                        (Some(a), None) => {
+                            merged.push(*a);
+                            i += 1;
+                        }
+                        (None, None) => unreachable!("the loop condition"),
+                    }
+                }
+                TypeNode::Record(Box::new(RecordType { fields: merged, ext: sub_ext }))
+            }
+            _ => TypeNode::Error,
+        }
     }
 
     /// The poison type.

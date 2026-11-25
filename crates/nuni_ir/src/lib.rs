@@ -701,6 +701,13 @@ impl TypeTable {
         if let Some(&id) = self.dedup.get(&node) {
             return id;
         }
+        if let TypeNode::Record(r) = &node {
+            debug_assert!(
+                r.ext
+                    .is_none_or(|e| matches!(self.view(e), TypeView::Var { .. } | TypeView::Error)),
+                "a record's extension is a variable, the poison type or absent (canonical records)"
+            );
+        }
         let id = self.nodes.push(node.clone());
         self.dedup.insert(node, id);
         id

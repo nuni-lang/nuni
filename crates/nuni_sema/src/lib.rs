@@ -387,6 +387,49 @@ mod tests {
         assert_eq!(iface.by_name[0].1, nuni_ir::ItemRef::new(nuni_ir::ItemKind::Value, 0));
     }
 
+    /// The fields (by name, with their types) and the extension, if any, of the record the
+    /// alias `name` stands for, as the module's interface holds it (built by `TypeBuilder`).
+    fn alias_record(src: &str, name: &str) -> (Vec<(String, String)>, Option<String>) {
+        let (out, interner, _) = analyze_src(src, "Main");
+        let iface = &out.interface;
+        let alias = iface.aliases.iter().find(|a| interner.resolve(a.name) == name);
+        let mut a = alias.expect("the alias exists").body;
+        while let nuni_ir::TypeView::Alias { actual, .. } = iface.types.view(a) {
+            a = actual;
+        }
+        let nuni_ir::TypeView::Record { fields, ext } = iface.types.view(a) else {
+            panic!("a record")
+        };
+        let show = |ty| nuni_ir::display_type(&iface.types, ty, &interner);
+        let mut fs: Vec<(String, String)> =
+            fields.iter().map(|&(f, ty)| (interner.resolve(f).to_owned(), show(ty))).collect();
+        fs.sort();
+        (fs, ext.map(show))
+    }
+
+    #[test]
+    fn an_extensible_alias_applied_to_a_record_flattens() {
+        // `Type.hs` `variableToCanType`: the extension's fields merge in and win on a repeat.
+        let alias =
+            "type A\n    = A\n\n\ntype B\n    = B\n\n\ntype alias E r =\n    { r | x : A }\n\n\n";
+        let f = |arg: &str| format!("{alias}type alias P =\n    E {arg}\n");
+        let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+        on_big_stack(move || {
+            assert_eq!(
+                alias_record(&f("{ y : B }"), "P"),
+                (vec![pair("x", "A"), pair("y", "B")], None)
+            );
+            assert_eq!(
+                alias_record(&f("{ x : B }"), "P"),
+                (vec![pair("x", "B")], None),
+                "the extension's field wins"
+            );
+            let (fields, ext) = alias_record(&f("{ s | y : B }"), "P");
+            assert_eq!(fields, vec![pair("x", "A"), pair("y", "B")]);
+            assert_eq!(ext.as_deref(), Some("s"), "the inner extension remains");
+        });
+    }
+
     #[test]
     fn the_interface_table_holds_only_the_schemes_types() {
         let src = "id x =\n    x\n\na =\n    id 1\n\nb =\n    (\\p q -> q) \"s\" 1.5\n";
