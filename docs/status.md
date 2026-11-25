@@ -1,10 +1,8 @@
-# Status — 2026-11-24
-Milestone: 4 types and the typed IR       Phase: plan (review round 1 applied)
-Done: M1–M3 tagged and pushed; M4 plan drafted, round-1 critics' 9 blockers fixed (209 lines)
-Now: stopped for a machine reset; nothing running, worktree clean, everything pushed
+# Status — 2026-11-25
+Milestone: 4 types and the typed IR       Phase: work (checkpoint 1 of 8)
+Done: M1–M3 tagged; M4 plan final (two rounds + closing check, 249 lines); new machine gated
+Now: CP1 — nuni_ir contract (local_type, local_quant, pooled schemes, effect unions), the
+  TypeTable view, canonical records, class IDs, recheck for the M1 subset, the M4-D5 spike
 Waiting on user: nothing
-Open items: M4 plan review round 2 (re-ask the 4 lenses on the fixes) and the closing DRY-RUN
-Next: finish the M4 plan review, append "blueprint final", commit `plan: milestone 4`, then CP1
-After a reset: restore ~/.cache/nuni (oracle results, corpus) and fuzz/corpus from backup, or
-  rebuild: `cargo build --release`, then `nuni_parity corpus fetch` and `corpus build --jobs 1`
-  (hours; the snapshot is pinned in parity/corpus.toml); workloads per perf/README.md
+Open items: none
+Next: CP2 expressions

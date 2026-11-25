@@ -23,3 +23,6 @@ what is next), then `docs/architecture.md` and the current plan in `docs/milesto
   carried over; the corpus and Elm-specific code are deleted after formatter parity.
 - Commit locally; push to `nuni-lang/nuni` (private) only when the owner asks.
 - Benchmarks: `perf/README.md`. Commands: `README.md`.
+- Elm 0.19.1's compiler source, for reading the rules nuni copies:
+  `~/.cache/nuni/elm-compiler-0.19.1` (if missing: `git clone --depth 1 --branch 0.19.1
+  https://github.com/elm/compiler` into a scratch directory; never run anything from it).

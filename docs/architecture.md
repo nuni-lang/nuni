@@ -120,8 +120,9 @@ Signatures are shapes only. Private names are left to the milestones.
   build the graph and sema uses it to resolve names, so the two agree.
 - `analyze(&ModuleInput, &DepInterfaces) -> ModuleOutput`.
   - `ModuleInput` carries the module ID, package, `ParseOptions`, the kernel modules
-    available to it, `&SyntaxTree` (which owns its `Tokens`), `&SourceText` and the file's
-    `NameSyms` (see Symbols).
+    available to it, `&SyntaxTree` (which owns its `Tokens`), `&SourceText`, the file's
+    `NameSyms` (see Symbols) and, from M4, the session's field rank (field symbols ordered by
+    string, computed once after the phase-2 merge).
   - `DepInterfaces` is indexed by `ModuleId`. The importing module's own name-to-`ModuleId`
     map comes from the driver, already resolved per package scope.
 - `ModuleOutput { interface: Arc<Interface>, typed: TypedIr, diagnostics }`. An interface is
@@ -261,7 +262,8 @@ Signatures are shapes only. Private names are left to the milestones.
   - Variable contents are: flexible or rigid with an optional class (`number`, `comparable`,
     `appendable`, `compappend`); `App`, `Fn`, `Record(fields, ext)`, `Unit` and `Tuple`;
     `Alias(name, args, actual)`; and `Error`.
-  - Record unification merges field lists sorted by symbol. A failed unification reports
+  - Record unification merges field lists, unifying shared fields in field-name order (a
+    per-module field rank; never symbol order, I12). A failed unification reports
     every mismatched field, sorted by name (I12).
 - **Output types** are hash-consed into an immutable `TypeTable` (`TypeId(u32)`, equality in
   O(1); modulo aliases through a side array, M4), read through a borrowed view so its storage
@@ -277,13 +279,14 @@ Signatures are shapes only. Private names are left to the milestones.
 ### Typed IR
 The HIR plus:
 - `expr_type` and `pat_type` (`Vec<TypeId>`);
-- `def_scheme` and `let_scheme` (quantified variables, as a range of one shared pool, plus a
-  `TypeId`), and `local_type` for every binder (M4);
+- `def_scheme` (quantified variables, as a range of one shared pool, plus a `TypeId`; the
+  same `Scheme` shape in interfaces), and per binder `local_type` and `local_quant` (empty
+  when monomorphic; destructured locals generalize one by one) (M4);
 - `inst`, sorted by `ExprId`, as `(ExprId, start, len)` into `inst_args: Vec<TypeId>`. It
   holds the instantiation of every use of a generalized definition or generalized `let`
   local, in quantifier order;
 - a field access's or update's record type is the `expr_type` of its record child (records
-  are canonical: flat, `ext` a variable or absent, M4).
+  are canonical: flat, `ext` a variable, `Error` or absent, M4).
 
 `Retain::InterfacesOnly` drops the HIR and the typed IR once the interface is published.
 
@@ -633,5 +636,5 @@ garbage, S6 look up a rule.
 - M2 close: I5's CST depth is enforced on the tree (a post-parse height pass), not only by the parser's recursion counter, which wrapper nodes and the iterative `r.a.b` wrap escaped; D4 applied (SIMD kept); a file that is not UTF-8 is a Syntax error, as elm refuses it. Evidence: the CP7 review's 2,557-deep tree without `Limit`, `bench parse`, the M2 acceptance tester.
 - M3 CP3: verdict rules 2 and 3 swapped (a cycle member with import errors is a project error: Elm checks cycles first, `tests/conformance/imports/cycle-and-missing`); a shadowed module is `Blocked`.
 - M3 close: an adversarial workload of many importers of one large interface (the import scope was O(importers × interface size) and no workload had more than one user module; perf-log guard audit B1/B2); a shadowed module stays `Blocked` for parity but the CLI reports it as `not compiled` and leaves the exit code alone (elm make succeeds), and the built project's elm.json must list what `Outline.hs` requires. Evidence: the guard audit's `mm-both` scaling and the M3 acceptance tester.
-- M4 planning: the typed IR gains `local_type`, `let_scheme` and a quantifier pool (recheck must check `let` generalization and every local); records are canonical and the record type on access/update nodes is derived; `TypeTable` is read through a view; a fourth oracle variant, `stripped-rewrite`, keeps D12 (stripped verdicts from a build without the rewrite). Evidence: the M4 plan's round-1 review.
+- M4 planning: the typed IR gains `local_type`, `local_quant` and a quantifier pool (recheck must check `let` generalization and every local); records are canonical and the record type on access/update nodes is derived; `TypeTable` is read through a view; a fourth oracle variant, `stripped-rewrite`, keeps D12 (stripped verdicts from a build without the rewrite). Evidence: the M4 plan's round-1 review.
 - blueprint final

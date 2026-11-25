@@ -76,6 +76,12 @@ is written rather than language design.
   another kernel package's JavaScript (`SKernelForeign`, `Elm/Details.hs:633`), while the same
   package built as the root must have the `.js` itself (`Build.hs:302-305`). One rule for both.
 
+- **A crash on a record extension bound to a non-record.** `type alias E r = { r | x : Int }`
+  applied as `E Int` type-checks, then elm 0.19.1 dies turning the solved type back into an
+  annotation (`Used toAnnotation on a type that is not well-formed`, `Type/Type.hs:413`, then
+  `thread blocked indefinitely in an MVar operation`). Found planning M4 (one oracle build).
+  Report a Types error at the alias application.
+
 ## Keep
 
 No runtime exceptions; exhaustive pattern matching; no shadowing; user-defined operators only
