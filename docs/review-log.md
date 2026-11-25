@@ -101,3 +101,4 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - N1 the escape crash: ledger it in CP6 next to the non-record extension crash, with a test (open, for CP6).
 - N2 `use_local`/`instance` allocate per use (as `use_scheme` did since M1): for the M4 guard optimize pass (open).
 - N3 RTV scope extended in place, not cloned: fixed. N4 `case` branch patterns indexed: fixed. N5 I6 cases for list and `as` patterns, destructuring and annotated `let`: added.
+- Round 2: approved, no further findings.
