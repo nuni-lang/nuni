@@ -5,21 +5,64 @@
 use nuni_driver::{ModuleSource, Options, Package, Project, Retain, check};
 use nuni_ir::{ExprKind, PatKind, TyCon, TypeNode, TypedIr};
 
+/// A stand-in elm/core: the default imports' modules, with `Basics` declaring the types the
+/// tests name (so `Bool`, `Int` and `Float` have their real canonical names).
+fn core() -> Package {
+    let module = |name: &str, body: &str| ModuleSource {
+        name: name.into(),
+        bytes: format!("module {name} exposing (..)\n\n\n{body}").into_bytes(),
+        in_source_dir: true,
+    };
+    let modules = vec![
+        module(
+            "Basics",
+            "type Int\n    = Int\n\n\ntype Float\n    = Float\n\n\ntype Bool\n    = True\n    | False\n",
+        ),
+        module("Debug", "stub =\n    0\n"),
+        module(
+            "List",
+            "infix right 5 (::) = cons\n\n\ncons : a -> List a -> List a\ncons x xs =\n    xs\n",
+        ),
+        module("Maybe", "type Maybe a\n    = Just a\n    | Nothing\n"),
+        module("Result", "type Result error value\n    = Ok value\n    | Err error\n"),
+        module("String", "type String\n    = String\n"),
+        module("Char", "type Char\n    = Char\n"),
+        module("Tuple", "stub =\n    0\n"),
+        module("Platform", "type Program flags model msg\n    = Program\n"),
+        module("Platform.Cmd", "type Cmd msg\n    = Cmd\n"),
+        module("Platform.Sub", "type Sub msg\n    = Sub\n"),
+    ];
+    Package {
+        name: "elm/core".into(),
+        exposed: modules.iter().map(|m| m.name.clone()).collect(),
+        modules,
+        ..Package::default()
+    }
+}
+
 fn typed(src: &str) -> (TypedIr, Vec<std::sync::Arc<nuni_ir::Interface>>) {
     let project = Project {
-        packages: vec![Package {
-            name: "app".into(),
-            modules: vec![ModuleSource {
-                name: "Main".into(),
-                bytes: src.as_bytes().to_vec(),
-                in_source_dir: true,
-            }],
-            ..Package::default()
-        }],
+        packages: vec![
+            Package {
+                name: "app".into(),
+                modules: vec![ModuleSource {
+                    name: "Main".into(),
+                    bytes: src.as_bytes().to_vec(),
+                    in_source_dir: true,
+                }],
+                direct_deps: vec![1],
+                ..Package::default()
+            },
+            core(),
+        ],
         root: 0,
     };
-    let mut r = check(&project, &Options { retain: Retain::TypedIr, ..Options::default() });
-    let m = r.modules.pop().expect("one module");
+    let r = check(&project, &Options { retain: Retain::TypedIr, ..Options::default() });
+    let m = r.modules.into_iter().find(|m| m.package == 0).expect("Main");
+    // Accepted, or rejected only for what inference does not cover yet (`let` before CP3).
+    let other: Vec<_> =
+        m.diagnostics.iter().filter(|d| d.code != nuni_base::codes::UNSUPPORTED).collect();
+    assert!(other.is_empty(), "{src}: {other:?}");
     (m.typed.expect("analyzed"), r.interfaces)
 }
 
@@ -28,6 +71,8 @@ const SOUND: &[&str] = &[
     "module Main exposing (..)\n\n\napply f x =\n    f x\n\n\nk =\n    \\a b -> a\n\n\nv =\n    apply (k 1.5) 'c'\n",
     "module Main exposing (..)\n\n\nf : a -> a\nf x =\n    let\n        y =\n            f 1\n    in\n    x\n",
     "module Main exposing (..)\n\n\ng : a -> a\ng x =\n    g x\n\n\nu =\n    ()\n",
+    // M4 CP2: `if`, `case`, lists, tuples, negation, the module's constructors.
+    "module Main exposing (..)\n\n\ntype T a\n    = T a\n    | U\n\n\nf : Bool -> Int\nf b =\n    if b then\n        -1\n\n    else\n        2\n\n\ng n =\n    case n of\n        x ->\n            [ ( x, T 'c' ), ( -x, U ) ]\n",
 ];
 
 #[test]
@@ -131,6 +176,48 @@ fn every_corruption_fails() {
         let e = first(&t, &|k| matches!(k, ExprKind::Let { .. }));
         t.expr_type[e] = string_of(&mut t);
         fails(&t, &deps2, "a form recheck does not check");
+
+        // M4 CP2 forms: each corrupted, each caught by its rule.
+        let (base, deps) = typed(SOUND[4]);
+        let kind = |k: fn(&ExprKind) -> bool, t: &TypedIr| first(t, &|x| k(x));
+        let mut t = base.clone();
+        let e = kind(|k| matches!(k, ExprKind::If { .. }), &t);
+        let ExprKind::If { otherwise, .. } = t.hir.exprs[e] else { unreachable!() };
+        t.expr_type[otherwise] = string_of(&mut t);
+        fails(&t, &deps, "`if`");
+        let mut t = base.clone();
+        let e = kind(|k| matches!(k, ExprKind::If { .. }), &t);
+        let ExprKind::If { branches, .. } = t.hir.exprs[e] else { unreachable!() };
+        let cond = nuni_ir::ExprId(t.hir.extra(branches)[0]);
+        t.expr_type[cond] = string_of(&mut t);
+        fails(&t, &deps, "`if` condition");
+        let mut t = base.clone();
+        let e = kind(|k| matches!(k, ExprKind::Case { .. }), &t);
+        let ExprKind::Case { branches, .. } = t.hir.exprs[e] else { unreachable!() };
+        let pat = nuni_ir::PatId(t.hir.extra(branches)[0]);
+        t.pat_type[pat] = string_of(&mut t);
+        fails(&t, &deps, "`case` pattern");
+        let mut t = base.clone();
+        let e = kind(|k| matches!(k, ExprKind::List(_)), &t);
+        let ExprKind::List(r) = t.hir.exprs[e] else { unreachable!() };
+        let entry = nuni_ir::ExprId(t.hir.extra(r)[0]);
+        t.expr_type[entry] = string_of(&mut t);
+        fails(&t, &deps, "list entry");
+        let mut t = base.clone();
+        let e = kind(|k| matches!(k, ExprKind::Tuple(_)), &t);
+        t.expr_type[e] = string_of(&mut t);
+        fails(&t, &deps, "a tuple recorded as");
+        let mut t = base.clone();
+        let e = kind(|k| matches!(k, ExprKind::Negate(_)), &t);
+        t.expr_type[e] = string_of(&mut t);
+        fails(&t, &deps, "negation");
+        let mut t = base.clone();
+        let e = kind(
+            |k| matches!(k, ExprKind::Global(g) if g.item.kind() == nuni_ir::ItemKind::Ctor),
+            &t,
+        );
+        t.expr_type[e] = string_of(&mut t);
+        fails(&t, &deps, "constructor");
 
         // A lambda whose type does not match its body (in `k = \a b -> a`).
         let (base, deps) = typed(SOUND[1]);

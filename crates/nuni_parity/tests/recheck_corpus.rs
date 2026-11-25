@@ -45,9 +45,10 @@ fn every_corpus_module_passes_recheck() {
     }
     eprintln!("{modules} modules rechecked, {typed_exprs} expressions with a real type");
     assert!(modules > 13_000, "only {modules} accepted modules");
-    // 6,421 at M4 CP1, when inference covers literals, variables, lambdas and calls: it grows
-    // with every checkpoint, so raise this floor as it does.
-    assert!(typed_exprs > 6_000, "only {typed_exprs} typed expressions: nothing was checked");
+    // 6,421 at M4 CP1 (literals, variables, lambdas, calls), 51,633 at CP2 (`if`, `case`,
+    // lists, tuples, negation, constructors): it grows with every checkpoint, so raise this
+    // floor as it does.
+    assert!(typed_exprs > 50_000, "only {typed_exprs} typed expressions: nothing was checked");
     assert!(
         problems.is_empty(),
         "{} fail, first: {:#?}",

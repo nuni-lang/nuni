@@ -39,9 +39,8 @@ fn to_raw_in(
         TypeView::Alias { actual, .. } => go(actual, budget),
         TypeView::App(c, args) => {
             let name = format!(
-                "{}/{}:{}.{}",
-                interner.resolve(c.author),
-                interner.resolve(c.project),
+                "{}:{}.{}",
+                package_name(interner.resolve(c.author), interner.resolve(c.project)),
                 interner.resolve(c.module),
                 interner.resolve(c.name)
             );
@@ -100,10 +99,7 @@ pub fn module_digests(
     let hir = &typed.hir;
     let interner = &result.interner;
     let text = |s| interner.resolve(s);
-    let pkg_of = |c: &nuni_ir::ModuleName| {
-        let (a, p) = (text(c.author), text(c.project));
-        if a == "author" && p == "project" { "app".to_owned() } else { format!("{a}/{p}") }
-    };
+    let pkg_of = |c: &nuni_ir::ModuleName| package_name(text(c.author), text(c.project));
     let name_of = |g: GlobalRef| -> Option<String> {
         let iface = result.interfaces.get(g.module.0 as usize)?;
         let canonical = &iface.canonical;
@@ -252,4 +248,14 @@ pub fn module_digests(
         out.insert(text(def.name).to_owned(), format!("{} ; {}", g.join(","), trees.join(" ")));
     }
     out
+}
+
+/// A package's name as the oracle prints it: an application (nuni's `author/project`
+/// placeholder) is `app`.
+fn package_name(author: &str, project: &str) -> String {
+    if author == "author" && project == "project" {
+        "app".to_owned()
+    } else {
+        format!("{author}/{project}")
+    }
 }

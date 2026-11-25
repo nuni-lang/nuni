@@ -358,10 +358,15 @@ impl Lower<'_> {
         let Some((qual, name)) = self.sym_of(tok) else { return self.error_expr(at) };
         let upper = matches!(kind, TokenKind::UpperName | TokenKind::QualUpper);
         if upper {
-            // Constructors are beyond milestone 1's inference.
-            self.unsupported_at(at);
+            // The module's own union constructors are typed (M4 CP2); other modules' arrive with
+            // imports, and record-alias constructors with records (CP5, CP4).
             return match self.find_ctor(qual, name, at) {
-                Some(g) => self.push_expr(ExprKind::Global(g), at),
+                Some(g) => {
+                    if g.module != self.c.module || g.item.kind() != ItemKind::Ctor {
+                        self.unsupported_at(at);
+                    }
+                    self.push_expr(ExprKind::Global(g), at)
+                }
                 None => self.error_expr(at),
             };
         }
@@ -398,7 +403,6 @@ impl Lower<'_> {
                 && self.c.kernel
                 && self.text(q).starts_with("Elm.Kernel.")
             {
-                self.unsupported_at(at);
                 return self.push_expr(ExprKind::Kernel(q, name), at);
             }
             return match self.report_lookup("variable", qual, name, at, l) {
@@ -464,8 +468,18 @@ impl Lower<'_> {
             SyntaxKind::EUnit => self.push_expr(ExprKind::Literal(Literal::Unit), at),
             SyntaxKind::Missing | SyntaxKind::Error | SyntaxKind::EGlsl => self.error_expr(at),
             kind => {
-                // Beyond milestone 1's inference (M3-D5).
-                self.unsupported_at(at);
+                // Negation, lists, tuples, `if` and `case` are typed (M4 CP2); `let`, records and
+                // field access arrive in later checkpoints (M3-D5 until then).
+                if !matches!(
+                    kind,
+                    SyntaxKind::ENegate
+                        | SyntaxKind::EList
+                        | SyntaxKind::ETuple
+                        | SyntaxKind::EIf
+                        | SyntaxKind::ECase
+                ) {
+                    self.unsupported_at(at);
+                }
                 match kind {
                     SyntaxKind::ENegate => match self.first_child(id).as_ref() {
                         Some(&e) => {
@@ -522,6 +536,11 @@ impl Lower<'_> {
                     SyntaxKind::EIf => {
                         let parts = t.children(id);
                         let ids: Vec<ExprId> = parts.iter().map(|&c| self.expr(c)).collect();
+                        // (condition, branch) pairs and a final `else`: an odd count. Recovery
+                        // can leave an `if` short (a syntax error already rejects the module).
+                        if ids.len() % 2 == 0 {
+                            return self.error_expr(at);
+                        }
                         let Some((&otherwise, pairs)) = ids.split_last() else {
                             return self.error_expr(at);
                         };

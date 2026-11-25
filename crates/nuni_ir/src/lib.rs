@@ -286,6 +286,10 @@ impl TyCon {
     pub const STRING: TyCon = TyCon::core(Symbol::STRING, Symbol::STRING);
     /// `elm/core:Char.Char`.
     pub const CHAR: TyCon = TyCon::core(Symbol::CHAR, Symbol::CHAR);
+    /// `Basics.Bool`.
+    pub const BOOL: TyCon = TyCon::core(Symbol::BASICS, Symbol::BOOL);
+    /// `List.List`, the built-in list type.
+    pub const LIST: TyCon = TyCon::core(Symbol::LIST, Symbol::LIST);
 
     const fn core(module: Symbol, name: Symbol) -> TyCon {
         TyCon { author: Symbol::ELM, project: Symbol::CORE, module, name }

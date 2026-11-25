@@ -339,12 +339,15 @@ impl<'a> Lower<'a> {
         match self.hir.anns[a] {
             AnnKind::Var(_) | AnnKind::Unit | AnnKind::Error => true,
             AnnKind::Arrow(x, y) => self.ann_in_subset(x) && self.ann_in_subset(y),
+            // Unions applied to arguments (the built-in `List` too) and tuples (M4 CP2);
+            // aliases and records arrive in later checkpoints.
             AnnKind::App { head, args } => {
-                args.len == 0
-                    && self.hir.heads[head as usize].item.kind() == ItemKind::Union
-                    && self.hir.heads[head as usize] != GlobalRef::LIST
+                let g = self.hir.heads[head as usize];
+                (g == GlobalRef::LIST || g.item.kind() == ItemKind::Union)
+                    && self.hir.extra(args).iter().all(|&x| self.ann_in_subset(AnnId(x)))
             }
-            AnnKind::Tuple(_) | AnnKind::Record { .. } => false,
+            AnnKind::Tuple(r) => self.hir.extra(r).iter().all(|&x| self.ann_in_subset(AnnId(x))),
+            AnnKind::Record { .. } => false,
         }
     }
 

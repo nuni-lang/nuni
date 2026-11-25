@@ -44,10 +44,15 @@ enum Content {
     Flex(Option<Class>),
     Rigid(Symbol, Option<Class>),
     Fn(u32, u32),
-    Con(TyCon),
+    /// A type constructor (an index into `cons`) applied to arguments (`pool[start..+len]`).
+    App(u32, u32, u32),
+    /// A 2- or 3-tuple of the variables `pool[start..+len]`.
+    Tuple(u32, u32),
     Unit,
     Error,
 }
+
+const _: () = assert!(size_of::<Content>() <= 16);
 
 /// Why unification failed.
 enum Fail {
@@ -58,6 +63,13 @@ enum Fail {
 
 struct Infer<'a> {
     hir: &'a Hir,
+    /// The module's type constructors, each once (`Content::App` names them by index).
+    cons: Vec<TyCon>,
+    con_ids: HashMap<TyCon, u32>,
+    /// Arguments of `App` and members of `Tuple` contents, as ranges (no `Vec` per variable).
+    pool: Vec<u32>,
+    /// Constructor `k` of the module: (its union, its position in the union).
+    ctor_of: Vec<(usize, usize)>,
     /// The canonical name of a type head.
     tycon: &'a dyn Fn(&Hir, nuni_ir::GlobalRef) -> TyCon,
     file: FileId,
@@ -96,6 +108,42 @@ struct Infer<'a> {
 }
 
 impl<'a> Infer<'a> {
+    fn con_id(&mut self, c: TyCon) -> u32 {
+        let next = self.cons.len() as u32;
+        let id = *self.con_ids.entry(c).or_insert(next);
+        if id == next {
+            self.cons.push(c);
+        }
+        id
+    }
+
+    fn range(&mut self, xs: &[u32]) -> (u32, u32) {
+        let start = self.pool.len() as u32;
+        self.pool.extend_from_slice(xs);
+        (start, xs.len() as u32)
+    }
+
+    /// A fresh `c args`.
+    fn app(&mut self, c: TyCon, args: &[u32]) -> u32 {
+        let id = self.con_id(c);
+        let (start, len) = self.range(args);
+        self.fresh(Content::App(id, start, len))
+    }
+
+    /// The pool entries of `(start, len)`, copied (the pool may grow while they are used).
+    fn members(&self, start: u32, len: u32) -> Vec<u32> {
+        self.pool[start as usize..(start + len) as usize].to_vec()
+    }
+
+    /// The children of a structured content, for walks.
+    fn children(&self, c: Content) -> Vec<u32> {
+        match c {
+            Content::Fn(a, b) => vec![a, b],
+            Content::App(_, start, len) | Content::Tuple(start, len) => self.members(start, len),
+            _ => Vec::new(),
+        }
+    }
+
     fn fresh(&mut self, c: Content) -> u32 {
         let v = self.parent.len() as u32;
         self.parent.push(v);
@@ -176,22 +224,54 @@ impl<'a> Infer<'a> {
         if self.level[r as usize] != GENERIC && self.level[r as usize] > lvl {
             self.level[r as usize] = lvl;
         }
-        if let Content::Fn(a, b) = self.content[r as usize] {
-            self.occurs_adjust(v, a, lvl, depth + 1)?;
-            self.occurs_adjust(v, b, lvl, depth + 1)?;
+        for c in self.children(self.content[r as usize]) {
+            self.occurs_adjust(v, c, lvl, depth + 1)?;
         }
         Ok(())
     }
 
-    fn class_admits(class: Option<Class>, con: TyCon) -> bool {
-        match class {
-            None => true,
-            Some(Class::Number) => con == TyCon::INT || con == TyCon::FLOAT,
-            Some(Class::Comparable) => {
-                [TyCon::INT, TyCon::FLOAT, TyCon::CHAR, TyCon::STRING].contains(&con)
+    /// A flexible variable `v` of `class` meets the structure `s` (`Unify.hs`
+    /// `unifyFlexSuperStructure`): a nullary type the class admits; `List x` for `appendable`
+    /// (any `x`) and for `comparable` and `compappend` (`x` comparable); a tuple for
+    /// `comparable` (each member comparable); anything else is a mismatch.
+    fn class_structure(
+        &mut self,
+        v: u32,
+        s: u32,
+        class: Class,
+        other: Content,
+        depth: u32,
+    ) -> Result<(), Fail> {
+        use Class::*;
+        let comparable_members: Vec<u32> = match other {
+            Content::App(c, _, 0) => {
+                let con = self.cons[c as usize];
+                let admits = match class {
+                    Number => con == TyCon::INT || con == TyCon::FLOAT,
+                    Comparable => {
+                        [TyCon::INT, TyCon::FLOAT, TyCon::CHAR, TyCon::STRING].contains(&con)
+                    }
+                    Appendable | CompAppend => con == TyCon::STRING,
+                };
+                if !admits {
+                    return Err(Fail::Mismatch);
+                }
+                Vec::new()
             }
-            Some(Class::Appendable | Class::CompAppend) => con == TyCon::STRING,
+            Content::App(c, start, 1) if self.cons[c as usize] == TyCon::LIST => match class {
+                Number => return Err(Fail::Mismatch),
+                Appendable => Vec::new(),
+                Comparable | CompAppend => self.members(start, 1),
+            },
+            Content::Tuple(start, len) if class == Comparable => self.members(start, len),
+            _ => return Err(Fail::Mismatch),
+        };
+        self.bind(v, s)?;
+        for m in comparable_members {
+            let c = self.fresh(Content::Flex(Some(Comparable)));
+            self.unify(m, c, depth + 1)?;
         }
+        Ok(())
     }
 
     /// The meet of two classes, or `Err` when no type satisfies both.
@@ -270,30 +350,29 @@ impl<'a> Infer<'a> {
                     Err(Fail::Mismatch)
                 }
             }
-            (Flex(x), Con(c)) => {
-                if Self::class_admits(x, c) {
-                    self.bind(a, b)
-                } else {
-                    Err(Fail::Mismatch)
-                }
-            }
-            (Con(c), Flex(x)) => {
-                if Self::class_admits(x, c) {
-                    self.bind(b, a)
-                } else {
-                    Err(Fail::Mismatch)
-                }
-            }
             (Flex(None), _) => self.bind(a, b),
             (_, Flex(None)) => self.bind(b, a),
-            (Flex(Some(_)), _) | (_, Flex(Some(_))) => Err(Fail::Mismatch),
+            (Flex(Some(class)), other) => self.class_structure(a, b, class, other, depth),
+            (other, Flex(Some(class))) => self.class_structure(b, a, class, other, depth),
             (Fn(a1, a2), Fn(b1, b2)) => {
                 self.parent[a as usize] = b;
                 self.unify(a1, b1, depth + 1)?;
                 self.unify(a2, b2, depth + 1)
             }
-            (Con(x), Con(y)) if x == y => {
+            (App(x, xs, xl), App(y, ys, yl)) if x == y && xl == yl => {
                 self.parent[a as usize] = b;
+                for i in 0..xl {
+                    let (p, q) = (self.pool[(xs + i) as usize], self.pool[(ys + i) as usize]);
+                    self.unify(p, q, depth + 1)?;
+                }
+                Ok(())
+            }
+            (Tuple(xs, xl), Tuple(ys, yl)) if xl == yl => {
+                self.parent[a as usize] = b;
+                for i in 0..xl {
+                    let (p, q) = (self.pool[(xs + i) as usize], self.pool[(ys + i) as usize]);
+                    self.unify(p, q, depth + 1)?;
+                }
                 Ok(())
             }
             (Unit, Unit) => {
@@ -349,10 +428,28 @@ impl<'a> Infer<'a> {
                 rigids.insert(name, v);
                 v
             }
-            // A nullary union; canonicalization marks every other application unsupported.
-            AnnKind::App { head, args } if args.len == 0 => {
-                let c = (self.tycon)(self.hir, self.hir.heads[head as usize]);
-                self.fresh(Content::Con(c))
+            // A union applied to arguments (aliases are expanded from M4 CP5; canonicalization
+            // marks them unsupported until then).
+            AnnKind::App { head, args } => {
+                let g = self.hir.heads[head as usize];
+                if g.item.kind() == ItemKind::Alias {
+                    return self.fresh(Content::Error);
+                }
+                let c = (self.tycon)(self.hir, g);
+                let hir = self.hir;
+                let xs: Vec<u32> = hir
+                    .extra(args)
+                    .iter()
+                    .map(|&x| self.annotation_type(AnnId(x), rigids))
+                    .collect();
+                self.app(c, &xs)
+            }
+            AnnKind::Tuple(r) => {
+                let hir = self.hir;
+                let xs: Vec<u32> =
+                    hir.extra(r).iter().map(|&x| self.annotation_type(AnnId(x), rigids)).collect();
+                let (start, len) = self.range(&xs);
+                self.fresh(Content::Tuple(start, len))
             }
             AnnKind::Arrow(a, b) => {
                 let a = self.annotation_type(a, rigids);
@@ -362,9 +459,7 @@ impl<'a> Infer<'a> {
             AnnKind::Unit => self.fresh(Content::Unit),
             // Beyond the M1 subset: the poison type until M4 (the definition gets a Types
             // `UNSUPPORTED` from canonicalization, M3-D5).
-            AnnKind::App { .. } | AnnKind::Tuple(_) | AnnKind::Record { .. } | AnnKind::Error => {
-                self.fresh(Content::Error)
-            }
+            AnnKind::Record { .. } | AnnKind::Error => self.fresh(Content::Error),
         }
     }
 
@@ -381,9 +476,8 @@ impl<'a> Infer<'a> {
         if lvl != GENERIC && lvl > outer {
             self.level[r as usize] = GENERIC;
         }
-        if let Content::Fn(a, b) = self.content[r as usize] {
-            self.generalize(a, outer, depth + 1);
-            self.generalize(b, outer, depth + 1);
+        for c in self.children(self.content[r as usize]) {
+            self.generalize(c, outer, depth + 1);
         }
     }
 
@@ -403,11 +497,11 @@ impl<'a> Infer<'a> {
                     out.push(r);
                 }
             }
-            Content::Fn(a, b) => {
-                self.generic_vars(a, out, depth + 1);
-                self.generic_vars(b, out, depth + 1);
+            other => {
+                for c in self.children(other) {
+                    self.generic_vars(c, out, depth + 1);
+                }
             }
-            _ => {}
         }
     }
 
@@ -433,6 +527,24 @@ impl<'a> Infer<'a> {
                 let b = self.instantiate(b, depth + 1);
                 self.fresh(Content::Fn(a, b))
             }
+            Content::App(c, start, len) => {
+                let xs: Vec<u32> = self
+                    .members(start, len)
+                    .into_iter()
+                    .map(|x| self.instantiate(x, depth + 1))
+                    .collect();
+                let (start, len) = self.range(&xs);
+                self.fresh(Content::App(c, start, len))
+            }
+            Content::Tuple(start, len) => {
+                let xs: Vec<u32> = self
+                    .members(start, len)
+                    .into_iter()
+                    .map(|x| self.instantiate(x, depth + 1))
+                    .collect();
+                let (start, len) = self.range(&xs);
+                self.fresh(Content::Tuple(start, len))
+            }
             other => self.fresh(other),
         };
         self.set_copy(r, copy);
@@ -445,14 +557,15 @@ impl<'a> Infer<'a> {
         let at = self.hir.expr_span[e];
         let v = match self.hir.exprs[e] {
             ExprKind::Literal(Literal::Int) => self.fresh(Content::Flex(Some(Class::Number))),
-            ExprKind::Literal(Literal::Float) => self.fresh(Content::Con(TyCon::FLOAT)),
-            ExprKind::Literal(Literal::String) => self.fresh(Content::Con(TyCon::STRING)),
-            ExprKind::Literal(Literal::Char) => self.fresh(Content::Con(TyCon::CHAR)),
+            ExprKind::Literal(Literal::Float) => self.app(TyCon::FLOAT, &[]),
+            ExprKind::Literal(Literal::String) => self.app(TyCon::STRING, &[]),
+            ExprKind::Literal(Literal::Char) => self.app(TyCon::CHAR, &[]),
             ExprKind::Literal(Literal::Unit) => self.fresh(Content::Unit),
             ExprKind::Local(l) => match self.local_var[l] {
                 NONE => self.fresh(Content::Error),
                 v => v,
             },
+            ExprKind::Global(g) if g.item.kind() == ItemKind::Ctor => self.ctor_use(e, g),
             ExprKind::Global(g) => {
                 debug_assert_eq!(g.item.kind(), ItemKind::Value);
                 let def = DefIndex(g.item.index());
@@ -504,22 +617,105 @@ impl<'a> Infer<'a> {
                 }
                 f
             }
-            // Beyond the M1 subset (M3-D5): the poison type until M4.
-            ExprKind::Kernel(..)
-            | ExprKind::Negate(_)
-            | ExprKind::List(_)
-            | ExprKind::If { .. }
-            | ExprKind::Let { .. }
-            | ExprKind::Case { .. }
+            // A kernel value is unconstrained (`Constrain/Expression.hs:49`, `CTrue`).
+            ExprKind::Kernel(..) => self.fresh(Content::Flex(None)),
+            ExprKind::Negate(x) => {
+                let n = self.fresh(Content::Flex(Some(Class::Number)));
+                let xv = self.expr(x);
+                self.expect(xv, n, self.hir.expr_span[x]);
+                n
+            }
+            ExprKind::List(r) => {
+                let elem = self.fresh(Content::Flex(None));
+                let hir = self.hir;
+                for &x in hir.extra(r) {
+                    let xv = self.expr(ExprId(x));
+                    self.expect(xv, elem, hir.expr_span[ExprId(x)]);
+                }
+                self.app(TyCon::LIST, &[elem])
+            }
+            ExprKind::Tuple(r) => {
+                let hir = self.hir;
+                let xs: Vec<u32> = hir.extra(r).iter().map(|&x| self.expr(ExprId(x))).collect();
+                let (start, len) = self.range(&xs);
+                self.fresh(Content::Tuple(start, len))
+            }
+            ExprKind::If { branches, otherwise } => {
+                // Conditions are `Bool`; the branches and the final `else` share one type.
+                let result = self.fresh(Content::Flex(None));
+                let hir = self.hir;
+                for pair in hir.extra(branches).chunks(2) {
+                    let (c, b) = (ExprId(pair[0]), ExprId(pair[1]));
+                    let cv = self.expr(c);
+                    let bool_ = self.app(TyCon::BOOL, &[]);
+                    self.expect(cv, bool_, hir.expr_span[c]);
+                    let bv = self.expr(b);
+                    self.expect(bv, result, hir.expr_span[b]);
+                }
+                let ov = self.expr(otherwise);
+                self.expect(ov, result, hir.expr_span[otherwise]);
+                result
+            }
+            ExprKind::Case { scrutinee, branches } => {
+                // Each branch's pattern matches the scrutinee; the branches share one type.
+                let sv = self.expr(scrutinee);
+                let result = self.fresh(Content::Flex(None));
+                let hir = self.hir;
+                for pair in hir.extra(branches).chunks(2) {
+                    let (p, b) = (PatId(pair[0]), ExprId(pair[1]));
+                    let pv = self.pattern(p);
+                    self.expect(pv, sv, hir.pat_span[p]);
+                    let bv = self.expr(b);
+                    self.expect(bv, result, hir.expr_span[b]);
+                }
+                result
+            }
+            // Beyond what inference covers so far (M3-D5): the poison type until later M4
+            // checkpoints.
+            ExprKind::Let { .. }
             | ExprKind::Accessor(_)
             | ExprKind::Access { .. }
             | ExprKind::Update { .. }
             | ExprKind::Record(_)
-            | ExprKind::Tuple(_)
             | ExprKind::Error => self.fresh(Content::Error),
         };
         self.expr_var[e] = v;
         v
+    }
+
+    /// A use of one of the module's union constructors: its arguments' types (from the
+    /// union's declaration, over fresh copies of the union's parameters) folded into arrows
+    /// around the union applied to those copies. The copies are the use's `inst` row, in the
+    /// union's parameter order. Other modules' constructors arrive with imports (M4 CP5).
+    fn ctor_use(&mut self, e: ExprId, g: nuni_ir::GlobalRef) -> u32 {
+        if g.module != self.hir.module {
+            return self.fresh(Content::Error);
+        }
+        let (u, k) = self.ctor_of[g.item.index() as usize];
+        let hir = self.hir;
+        let union = &hir.unions[u];
+        let params: Vec<u32> =
+            union.params.iter().map(|_| self.fresh(Content::Flex(None))).collect();
+        let mut names: HashMap<Symbol, u32> =
+            union.params.iter().copied().zip(params.iter().copied()).collect();
+        let args: Vec<AnnId> = hir.extra(union.ctors[k].args).iter().map(|&a| AnnId(a)).collect();
+        let arg_types: Vec<u32> =
+            args.iter().map(|&a| self.annotation_type(a, &mut names)).collect();
+        let con = (self.tycon)(
+            hir,
+            nuni_ir::GlobalRef {
+                module: g.module,
+                item: nuni_ir::ItemRef::new(ItemKind::Union, u as u32),
+            },
+        );
+        let mut t = self.app(con, &params);
+        for &a in arg_types.iter().rev() {
+            t = self.fresh(Content::Fn(a, t));
+        }
+        if !params.is_empty() {
+            self.inst.push((e, params));
+        }
+        t
     }
 
     fn pattern(&mut self, p: PatId) -> u32 {
@@ -658,7 +854,21 @@ impl<'a> Infer<'a> {
                     let b = self.freeze(b, table, memo, depth + 1);
                     TypeNode::Fn(a, b)
                 }
-                Content::Con(c) => TypeNode::App(c, Vec::new()),
+                Content::App(c, start, len) => {
+                    let con = self.cons[c as usize];
+                    let args = self
+                        .members(start, len)
+                        .into_iter()
+                        .map(|x| self.freeze(x, table, memo, depth + 1))
+                        .collect();
+                    TypeNode::App(con, args)
+                }
+                Content::Tuple(start, len) => TypeNode::Tuple(
+                    self.members(start, len)
+                        .into_iter()
+                        .map(|x| self.freeze(x, table, memo, depth + 1))
+                        .collect(),
+                ),
                 Content::Unit => TypeNode::Unit,
                 Content::Error => TypeNode::Error,
             }
@@ -681,8 +891,18 @@ pub fn infer(
     tycon: &dyn Fn(&Hir, nuni_ir::GlobalRef) -> TyCon,
 ) -> (TypedIr, Vec<Diagnostic>) {
     let n_exprs = hir.exprs.len();
+    let ctor_of = hir
+        .unions
+        .iter()
+        .enumerate()
+        .flat_map(|(u, d)| (0..d.ctors.len()).map(move |k| (u, k)))
+        .collect();
     let mut inf = Infer {
         hir: &hir,
+        cons: Vec::new(),
+        con_ids: HashMap::default(),
+        pool: Vec::new(),
+        ctor_of,
         tycon,
         file,
         interner,

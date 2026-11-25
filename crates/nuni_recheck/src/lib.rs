@@ -241,6 +241,98 @@ impl Check<'_> {
                 }
             }
             ExprKind::Global(g) if g.item.kind() == ItemKind::Value => self.global_use(e, g, t),
+            ExprKind::Global(g) if g.item.kind() == ItemKind::Ctor => self.ctor_use(e, g, t),
+            // A kernel value is unconstrained (`CTrue`): any type is consistent.
+            ExprKind::Kernel(..) => {}
+            ExprKind::Negate(x) => {
+                let xt = self.t.expr_type[x];
+                if !self.eq(t, xt) || !self.number_like(t) {
+                    let msg = format!(
+                        "{e:?}: negation of {} recorded as {}",
+                        self.show(xt),
+                        self.show(t)
+                    );
+                    self.fail(msg);
+                }
+            }
+            ExprKind::List(r) => {
+                let elem = match self.view(t) {
+                    TypeView::App(c, [elem]) if c == TyCon::LIST => *elem,
+                    _ => return self.fail(format!("{e:?}: a list recorded as {}", self.show(t))),
+                };
+                for &x in hir.extra(r) {
+                    let xt = self.t.expr_type[ExprId(x)];
+                    if !self.eq(xt, elem) {
+                        let msg = format!(
+                            "{e:?}: list entry {} in a list of {}",
+                            self.show(xt),
+                            self.show(elem)
+                        );
+                        self.fail(msg);
+                    }
+                }
+            }
+            ExprKind::Tuple(r) => {
+                let ok = match self.view(t) {
+                    TypeView::Tuple(xs) => {
+                        let members = hir.extra(r);
+                        xs.len() == members.len()
+                            && xs
+                                .iter()
+                                .zip(members)
+                                .all(|(&x, &m)| self.eq(x, self.t.expr_type[ExprId(m)]))
+                    }
+                    _ => false,
+                };
+                if !ok {
+                    self.fail(format!("{e:?}: a tuple recorded as {}", self.show(t)));
+                }
+            }
+            ExprKind::If { branches, otherwise } => {
+                for pair in hir.extra(branches).chunks(2) {
+                    let (c, b) =
+                        (self.t.expr_type[ExprId(pair[0])], self.t.expr_type[ExprId(pair[1])]);
+                    if !matches!(self.view(c), TypeView::Error | TypeView::App(TyCon::BOOL, [])) {
+                        self.fail(format!("{e:?}: an `if` condition of type {}", self.show(c)));
+                    }
+                    if !self.eq(b, t) {
+                        self.fail(format!(
+                            "{e:?}: an `if` branch {} in an `if` of {}",
+                            self.show(b),
+                            self.show(t)
+                        ));
+                    }
+                }
+                let o = self.t.expr_type[otherwise];
+                if !self.eq(o, t) {
+                    self.fail(format!(
+                        "{e:?}: an `if`'s `else` {} in an `if` of {}",
+                        self.show(o),
+                        self.show(t)
+                    ));
+                }
+            }
+            ExprKind::Case { scrutinee, branches } => {
+                let st = self.t.expr_type[scrutinee];
+                for pair in hir.extra(branches).chunks(2) {
+                    let (p, b) =
+                        (self.t.pat_type[PatId(pair[0])], self.t.expr_type[ExprId(pair[1])]);
+                    if !self.eq(p, st) {
+                        self.fail(format!(
+                            "{e:?}: a `case` pattern {} on a scrutinee of {}",
+                            self.show(p),
+                            self.show(st)
+                        ));
+                    }
+                    if !self.eq(b, t) {
+                        self.fail(format!(
+                            "{e:?}: a `case` branch {} in a `case` of {}",
+                            self.show(b),
+                            self.show(t)
+                        ));
+                    }
+                }
+            }
             ExprKind::Lambda { params, body } => {
                 let mut cur = t;
                 for &p in hir.extra(params) {
@@ -348,6 +440,93 @@ impl Check<'_> {
                 "{e:?}: a use of {g:?} recorded as {} disagrees with its scheme",
                 self.show(t)
             );
+            self.fail(msg);
+        }
+    }
+
+    /// Whether `t` is a `number` type: a variable of class `number`, `Int` or `Float`.
+    fn number_like(&self, t: TypeId) -> bool {
+        match self.view(t) {
+            TypeView::Var { class: Some(nuni_ir::Class::Number), .. } | TypeView::Error => true,
+            TypeView::App(c, []) => c == TyCon::INT || c == TyCon::FLOAT,
+            _ => false,
+        }
+    }
+
+    /// A use of a union constructor: its interface's argument types (over the union's
+    /// parameters, substituted by the use's `inst` row in parameter order) folded into arrows
+    /// around the union applied to the row.
+    fn ctor_use(&mut self, e: ExprId, g: nuni_ir::GlobalRef, t: TypeId) {
+        let Some(iface) = self.deps.get(g.module.0 as usize) else {
+            return self.fail(format!("{e:?}: no interface for {:?}", g.module));
+        };
+        let Some(ctor) = iface.ctors.get(g.item.index() as usize) else {
+            return self.fail(format!(
+                "{e:?}: no constructor {} in {:?}",
+                g.item.index(),
+                g.module
+            ));
+        };
+        let union = &iface.unions[ctor.union as usize];
+        let row: &[TypeId] = match self.inst.get(&e) {
+            Some(&(start, len)) => &self.t.inst_args[start as usize..(start + len) as usize],
+            None => &[],
+        };
+        if row.len() != union.params.len() {
+            let msg = format!(
+                "{e:?}: {} instantiation arguments for {} union parameters",
+                row.len(),
+                union.params.len()
+            );
+            return self.fail(msg);
+        }
+        // The parameters' variables in the interface's table, by name.
+        let src = &*iface.types;
+        let mut vars = Vec::new();
+        let mut seen = HashSet::default();
+        for &a in &ctor.args {
+            variables(src, a, &mut seen, &mut vars);
+        }
+        let subst: Vec<(TypeId, TypeId)> = vars
+            .iter()
+            .filter_map(|&v| match src.view(v) {
+                TypeView::Var { name: Some(n), .. } => {
+                    union.params.iter().position(|&p| p == n).map(|i| (v, row[i]))
+                }
+                _ => None,
+            })
+            .collect();
+        let mut cur = t;
+        for &a in &ctor.args {
+            match self.view(cur) {
+                TypeView::Error => return,
+                TypeView::Fn(p, r) if self.scheme_eq(src, a, &subst, p) => cur = r,
+                _ => {
+                    let msg = format!(
+                        "{e:?}: constructor type {} disagrees with its arguments",
+                        self.show(t)
+                    );
+                    return self.fail(msg);
+                }
+            }
+        }
+        let con = TyCon {
+            author: iface.canonical.author,
+            project: iface.canonical.project,
+            module: iface.canonical.module,
+            name: union.name,
+        };
+        let ok = match self.view(cur) {
+            TypeView::Error => true,
+            TypeView::App(c, xs) => {
+                c == con
+                    && xs.len() == row.len()
+                    && xs.iter().zip(row).all(|(&x, &y)| self.eq(x, y))
+            }
+            _ => false,
+        };
+        if !ok {
+            let msg = format!("{e:?}: constructor result {} is not its union", self.show(cur));
             self.fail(msg);
         }
     }

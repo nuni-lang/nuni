@@ -116,10 +116,9 @@ fn a_standalone_file_needs_no_header() {
 #[test]
 fn unsupported_constructs_are_types_errors() {
     for src in [
-        "module Main exposing (..)\n\n\nf : List a -> List a\nf x =\n    x\n",
-        // (An import is resolved by the driver since milestone 3: `import Dict` with no
-        // dependencies is an Imports error.)
-        "module Main exposing (..)\n\n\nx =\n    case 1 of\n        _ ->\n            1\n",
+        // Grows smaller with every M4 checkpoint: records (CP4), `let` and tuple patterns (CP3).
+        "module Main exposing (..)\n\n\nf : { x : a } -> a\nf r =\n    r.x\n",
+        "module Main exposing (..)\n\n\nx =\n    let\n        y =\n            1\n    in\n    y\n",
         "module Main exposing (..)\n\n\nf ( a, b ) =\n    a\n",
     ] {
         let result = check(&project(src.to_owned()), &Options::default());

@@ -418,6 +418,18 @@ mod tests {
     }
 
     #[test]
+    fn an_if_recovery_leaves_short_does_not_panic() {
+        // From `analyze_no_panic` (M4 CP2): recovery left an `if` with a condition and no
+        // branches; its (condition, branch) pairs were odd and inference indexed past them.
+        let src = " (..)\n\n--    a - b\n\n\ncount n =\n    if n <= - 1)\n\n\nisEven n =\n    if  log \"xain exp";
+        on_big_stack(move || {
+            let (out, _, syntax) = analyze_src(src, "Main");
+            assert!(!syntax.is_empty(), "the source has a syntax error");
+            assert!(out.diagnostics.iter().all(|d| d.kind != DiagKind::Internal));
+        });
+    }
+
+    #[test]
     fn an_extensible_alias_applied_to_a_record_flattens() {
         // `Type.hs` `variableToCanType`: the extension's fields merge in and win on a repeat.
         let alias =
