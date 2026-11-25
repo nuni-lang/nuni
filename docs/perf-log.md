@@ -434,3 +434,20 @@ through Names with elm/core (2,895,719 runs, 11,027), `analyze_no_panic` 2 h aga
 interfaces (3,492,626 runs, 10,213): no crash, no artifact. Full gate (2e2d5d0): 41 test
 binaries, conformance 176, spec coverage 0 problems, `corpus check` 13,934 (through Names
 13,931, 3 unjudged), `negative check` 0 mismatches; acceptance tester ACCEPT (round 2).
+
+## Milestone 4 work
+
+New machine from here on (Arch Linux, kernel 7.3, after the 2026-11-24 reset): every earlier
+number in this log is from the old one, so comparisons start from a baseline built and measured
+here. Workloads regenerated from `perf/gen/` (byte-identical generators).
+
+### CP1: `TypeTable` storage spike (M4-D5) (2026-11-25, load 1.2–1.6)
+The view (`TypeTable::view`) makes storage private to `nuni_ir`. Tried: flat 20-byte nodes
+with children in typed pools (`args`, `fields`) and constructors interned per table, the dedup
+map keeping its key but no second copy of each node. Against the CP1 baseline (60b62ba),
+hyperfine 30 runs, `--through main`: W3 16k 170.8 → 172.1 ms (+0.7%), W1 8x 69.7 → 67.4
+(−3.3%), mm-both 8x 25.7 → 25.4, mm-layer 8x 80.8 → 80.5, mm-bigiface 8x 20.1 → 19.9,
+noredink-ui 37.9 → 36.9 (−2.6%); spread 2–3%. No win beyond 2x noise: **rejected for M4** by
+the decision rule, deferred to the full pass. Types are still thin at CP1 (most definitions use
+something inference does not cover yet), so the guard pass re-measures it once inference
+covers the language.

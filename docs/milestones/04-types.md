@@ -234,6 +234,10 @@ modules each using 50 values of one module with large record types). Budgets: in
    budgets met; ratio logged.
 
 ## Amendments
+- CP1: M4-D5's spike measured no win beyond 2x noise for flat `TypeTable` storage (perf-log,
+  M4 CP1): the view stays, the storage stays `TypeNode` until the full pass. The port check
+  reads records `TypeBuilder` built by merging an extension as extensible (Elm checks payloads
+  on pre-solve types; conformance `names/port-extensible-record`).
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 18 blockers, 9 distinct, all fixed;
