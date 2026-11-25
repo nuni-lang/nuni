@@ -630,18 +630,24 @@ impl<'a> Infer<'a> {
         let skolems: Vec<u32> =
             vars.iter().map(|&g| self.fresh(self.content[g as usize])).collect();
         self.new_instance();
-        let saved = self.rtv.clone();
+        // The scope is extended in place and restored after (no copy per definition).
+        let mut shadowed = Vec::new();
         for (&g, &s) in vars.iter().zip(&skolems) {
             self.set_copy(g, s);
             self.skolems.push((s, g));
             if let Content::Rigid(name, _) = self.content[g as usize] {
-                self.rtv.insert(name, s);
+                shadowed.push((name, self.rtv.insert(name, s)));
             }
         }
         let expected = self.instantiate(ann, 0);
         let bt = body(self);
         self.expect(bt, expected, at);
-        self.rtv = saved;
+        for (name, old) in shadowed.into_iter().rev() {
+            match old {
+                Some(v) => self.rtv.insert(name, v),
+                None => self.rtv.remove(&name),
+            };
+        }
         skolems
     }
 
@@ -951,10 +957,23 @@ impl<'a> Infer<'a> {
                 (Some(p), _, _) => self.pattern(p),
                 (None, Some(l), Some(ann)) => {
                     // Names an enclosing annotation binds are its rigid variables (RTV).
-                    let mut rigids = self.rtv.clone();
+                    // (Borrowed for the annotation; its new names are removed again after.)
+                    let mut rigids = std::mem::take(&mut self.rtv);
+                    let before = rigids.len();
                     let t = self.annotation_type(ann, &mut rigids);
                     self.new_walk();
                     self.generalize(t, outer, 0);
+                    if rigids.len() != before {
+                        let mut fresh = Vec::new();
+                        self.new_walk();
+                        self.generic_vars(t, &mut fresh, 0);
+                        for g in fresh {
+                            if let Content::Rigid(name, _) = self.content[g as usize] {
+                                rigids.remove(&name);
+                            }
+                        }
+                    }
+                    self.rtv = rigids;
                     self.local_var[l] = t;
                     self.generalized(l);
                     t
@@ -968,43 +987,27 @@ impl<'a> Infer<'a> {
             };
             vars.push(v);
         }
+        let at_of = |def: &LetDef| match (def.local, def.pattern) {
+            (Some(l), _) => hir.locals[l].1,
+            (None, Some(p)) => hir.pat_span[p],
+            (None, None) => hir.expr_span[def.body],
+        };
+        let annotated = |def: &LetDef| def.annotation.is_some() && def.local.is_some();
+        // Elm's order (`recDefsHelp`): unannotated definitions and destructurings are solved
+        // and generalized first; the annotated bodies, checked last, see them polymorphically.
         for (def, &v) in defs.iter().zip(&vars) {
-            let at = match (def.local, def.pattern) {
-                (Some(l), _) => hir.locals[l].1,
-                (None, Some(p)) => hir.pat_span[p],
-                (None, None) => hir.expr_span[def.body],
-            };
             if def.pattern.is_some() {
                 let bv = self.expr(def.body);
                 self.expect(bv, v, hir.expr_span[def.body]);
-            } else if def.annotation.is_some() && def.local.is_some() {
-                let skolems =
-                    self.check_annotated(v, |inf| inf.function_type(def.params, def.body), at);
-                // A skolem now standing for a type from outside the definition (its level fell
-                // to the enclosing one's): the annotation is more general than the definition.
-                for s in skolems {
-                    let r = self.find(s);
-                    if self.level[r as usize] <= outer
-                        && matches!(self.content[r as usize], Content::Rigid(..))
-                    {
-                        self.report(
-                            codes::ESCAPED_TYPE_VARIABLE,
-                            at,
-                            "this annotation's type variable stands for a type from outside \
-                             the definition, so the definition is less general than its annotation",
-                        );
-                        break;
-                    }
-                }
-            } else {
+            } else if !annotated(def) {
                 let bv = self.function_type(def.params, def.body);
-                self.expect(bv, v, at);
+                self.expect(bv, v, at_of(def));
             }
         }
         self.cur_level = outer;
         let mut bound = Vec::new();
         for (def, &v) in defs.iter().zip(&vars) {
-            if def.annotation.is_some() && def.pattern.is_none() {
+            if annotated(def) {
                 continue;
             }
             self.new_walk();
@@ -1019,6 +1022,33 @@ impl<'a> Infer<'a> {
                 self.generalized(l);
             }
         }
+        self.cur_level = outer + 1;
+        for (def, &v) in defs.iter().zip(&vars) {
+            if !annotated(def) {
+                continue;
+            }
+            let at = at_of(def);
+            let skolems =
+                self.check_annotated(v, |inf| inf.function_type(def.params, def.body), at);
+            // A skolem now standing for a type from outside the definition (its level fell to
+            // the enclosing one's): the annotation is more general than the definition. Nothing
+            // checked later can reach these skolems (Elm: `isGeneric` after each body).
+            for s in skolems {
+                let r = self.find(s);
+                if self.level[r as usize] <= outer
+                    && matches!(self.content[r as usize], Content::Rigid(..))
+                {
+                    self.report(
+                        codes::ESCAPED_TYPE_VARIABLE,
+                        at,
+                        "this annotation's type variable stands for a type from outside \
+                         the definition, so the definition is less general than its annotation",
+                    );
+                    break;
+                }
+            }
+        }
+        self.cur_level = outer;
     }
 
     /// The type of `\params -> body`: the parameters' types, then the body's, folded into
@@ -1071,32 +1101,35 @@ impl<'a> Infer<'a> {
             self.def_var[d] = t;
             self.def_done[d] = true;
         }
+        // Elm's order (`recDefsHelp`): the unannotated members are solved and generalized
+        // first, so the annotated bodies, checked last, see them polymorphically.
+        let flexible = |inf: &Self, d: DefIndex| !rigid_of.contains_key(&d) && !unsupported(inf, d);
         for &d in group {
-            if unsupported(self, d) {
-                continue;
-            }
-            let at = self.hir.defs[d].name_span;
-            match rigid_of.get(&d) {
-                // Checked against a rigid (non-generic) copy of the annotation.
-                Some(&ann) => {
-                    self.check_annotated(ann, |inf| inf.def_body(d), at);
-                }
-                None => {
-                    let body = self.def_body(d);
-                    let dv = self.def_var[d];
-                    self.expect(body, dv, at);
-                }
+            if flexible(self, d) {
+                let at = self.hir.defs[d].name_span;
+                let body = self.def_body(d);
+                let dv = self.def_var[d];
+                self.expect(body, dv, at);
             }
         }
         self.cur_level = outer;
         for &d in group {
-            if !rigid_of.contains_key(&d) && !unsupported(self, d) {
+            if flexible(self, d) {
                 let dv = self.def_var[d];
                 self.new_walk();
                 self.generalize(dv, outer, 0);
                 self.def_done[d] = true;
             }
         }
+        // Each annotated body against a rigid (non-generic) copy of its annotation.
+        self.cur_level = outer + 1;
+        for &d in group {
+            if let Some(&ann) = rigid_of.get(&d) {
+                let at = self.hir.defs[d].name_span;
+                self.check_annotated(ann, |inf| inf.def_body(d), at);
+            }
+        }
+        self.cur_level = outer;
     }
 
     // ---- freezing into the type table ----

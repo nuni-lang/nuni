@@ -339,5 +339,28 @@ fn every_corruption_fails() {
             t.pat_type[p] = string_of(&mut t);
             fails(&t, &deps, rule);
         }
+
+        // Over-generalization over a variable of the enclosing top-level group: `k = g` in `f`,
+        // where `g` is in `f`'s group and monomorphic in its body, quantified over `g`'s `y`.
+        let (base, deps) = typed(
+            "module Main exposing (..)\n\n\nf z =\n    let\n        k =\n            g\n    in\n    z\n\n\ng x y =\n    f x\n",
+        );
+        let k = base.hir.let_defs.iter().find_map(|d| d.local).expect("k");
+        let g = nuni_ir::DefIndex(1);
+        let y = nuni_ir::PatId(base.hir.extra(base.hir.defs[g].params)[1]);
+        let mut t = base.clone();
+        t.local_quant[k] = nuni_ir::Range { start: t.quants.len() as u32, len: 1 };
+        let v = t.pat_type[y];
+        t.quants.push(v);
+        fails(&t, &deps, "which a binder in scope fixes");
+        // Under-generalization of a local with no uses: no row can catch it, the scope does.
+        let (base, deps) = typed(
+            "module Main exposing (..)\n\n\nx =\n    let\n        id a =\n            a\n    in\n    0\n",
+        );
+        let id = base.hir.let_defs.iter().find_map(|d| d.local).expect("id");
+        assert_eq!(base.local_quant[id].len, 1);
+        let mut t = base.clone();
+        t.local_quant[id].len = 0;
+        fails(&t, &deps, "which no binder in scope fixes");
     });
 }

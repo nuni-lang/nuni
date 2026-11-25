@@ -93,3 +93,11 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - B4 kernel references: conformance types/kernel-reference, spec types.kernel.
 - N1 walks index children instead of collecting them. N2 recheck checks inst arguments against quantifier classes; `poison_free` (gate and corpus) for modules inference ran on. N3 help, README and canon docs updated. N4 I6 restated in the architecture. N5 corruption tests for a `case` branch, a constructor row (short and wrong) and a class.
 - Round 2: approved. N1/N2 (two displaced doc comments) fixed.
+
+## M4 CP3 (patterns and let), round 1
+- B1 mixed groups in Elm's order (`recDefsHelp`), at the top level too: fixed; conformance let-group-annotated-last, group-annotated-last, let-group-sibling-polymorphic; the late escape is a unit test. Plan contract amended (CP3 amendment).
+- B2 the scope of a top-level body includes its group's unannotated members (and annotated bodies see only their own type, in `let` groups too): fixed, corruption test.
+- B3 under-generalization of `let` locals checked against the scope: fixed, corruption test on a local with no uses.
+- N1 the escape crash: ledger it in CP6 next to the non-record extension crash, with a test (open, for CP6).
+- N2 `use_local`/`instance` allocate per use (as `use_scheme` did since M1): for the M4 guard optimize pass (open).
+- N3 RTV scope extended in place, not cloned: fixed. N4 `case` branch patterns indexed: fixed. N5 I6 cases for list and `as` patterns, destructuring and annotated `let`: added.

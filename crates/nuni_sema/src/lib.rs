@@ -555,6 +555,10 @@ mod tests {
             "x =\n    let\n        y =\n            nowhere\n    in\n    [ y, 1, y ]\n",
             "x =\n    case nowhere of\n        ( a, 1 ) ->\n            a\n\n        _ ->\n            nowhere\n",
             "x =\n    case nowhere of\n        (T a U) :: rest ->\n            a\n\n        _ ->\n            nowhere\n",
+            "x =\n    case nowhere of\n        [ a, U ] ->\n            a\n\n        _ ->\n            nowhere\n",
+            "x =\n    case nowhere of\n        (( b, _ ) as c) :: _ ->\n            c\n\n        _ ->\n            nowhere\n",
+            "x =\n    let\n        ( a, b ) =\n            nowhere\n    in\n    [ a, b, U ]\n",
+            "x =\n    let\n        f : U -> U\n        f y =\n            nowhere y\n    in\n    f U\n",
         ] {
             let src = format!("{union}{body}");
             let (_, d) = infer(&src);
@@ -568,6 +572,10 @@ mod tests {
         // `a` would stand for `y`'s type, which is fixed outside `g` (Elm crashes here).
         let src =
             "f y =\n    let\n        g : a -> a\n        g x =\n            y\n    in\n    g\n";
+        let (_, d) = infer(src);
+        assert!(d.iter().any(|d| d.code == codes::ESCAPED_TYPE_VARIABLE), "{d:?}");
+        // Through a recursive sibling, checked first (Elm's order), so the escape is seen.
+        let src = "f y =\n    let\n        g : a -> a\n        g x =\n            h x\n\n        h z =\n            (\\_ -> y) (g z)\n    in\n    g\n";
         let (_, d) = infer(src);
         assert!(d.iter().any(|d| d.code == codes::ESCAPED_TYPE_VARIABLE), "{d:?}");
         // A variable an enclosing annotation binds is that variable (RTV), not an escape.

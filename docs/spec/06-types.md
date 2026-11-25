@@ -69,8 +69,8 @@ types.ctor), and each `pᵢ` has the corresponding `tᵢ`.
 
 <a id="types.let"></a>
 **[types.let]** A `let`'s definitions are checked in groups of mutually dependent definitions,
-in dependency order; within its group a definition has one type, and after the group each is
-generalized over the type variables nothing outside it fixes, so later uses may instantiate
+in dependency order. The unannotated definitions of a group are checked first, each with one
+type throughout their bodies, and then each is generalized over the type variables nothing outside it fixes, so later uses may instantiate
 them differently (`let id a = a in ( id 1, id "s" )`). A variable fixed from outside, such as
 the type of an enclosing function's parameter, is not generalized. The `let` has the type of
 its body.
@@ -82,7 +82,10 @@ generalizes each variable `p` binds on its own:
 
 <a id="types.let.annotation"></a>
 **[types.let.annotation]** An annotated `let` definition has its annotation's type, generalized
-over the annotation's variables, and its body is checked with those variables rigid. A
+over the annotation's variables, from the start of its group (so its group's other members may
+use it at several types), and its body is checked with those variables rigid, after the
+group's unannotated members are generalized (so it may use them at several types too). The
+same holds for top-level definitions. A
 variable name an enclosing annotation already uses is that annotation's variable (rigid in the
 enclosing body), not a new one, and is not generalized (`Constrain/Expression.hs`, the rigid
 type variables in scope). An annotation whose variable would stand for a type from outside the

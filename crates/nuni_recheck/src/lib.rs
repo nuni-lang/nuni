@@ -820,19 +820,27 @@ impl Check<'_> {
         }
     }
 
-    /// Every generalized local's quantifiers are distinct variables of its type, and none is
-    /// fixed by a binder in scope at its `let` (over-generalization): the types of enclosing
-    /// parameters, `case` patterns, the definitions whose bodies enclose it (and their group),
-    /// and an enclosing `let`'s locals outside their own quantifiers.
+    /// Every `let`-bound local's quantifiers are exactly the variables of its type that no
+    /// binder in scope at its `let` fixes: none of them is fixed (over-generalization), and
+    /// every variable not fixed is one (under-generalization). In scope: the types of enclosing
+    /// parameters and `case` patterns, an enclosing `let`'s locals outside their own
+    /// quantifiers, and the definitions whose bodies enclose it (an annotated one's own type;
+    /// an unannotated one's, with its group's other unannotated members, monomorphic there).
     fn generalizations(&mut self) {
         let tir = self.t;
         let hir = &tir.hir;
-        if tir.local_quant.iter().all(|q| q.len == 0) {
+        if hir.let_defs.is_empty() {
             return;
         }
         let tree = Tree::new(hir);
         for (l, &q) in tir.local_quant.iter_enumerated() {
-            if q.len == 0 {
+            let Some(&d) = tree.binder.get(&l) else {
+                if q.len != 0 {
+                    self.fail(format!("{l:?}: generalized but bound by no `let`"));
+                }
+                continue;
+            };
+            if matches!(self.view(tir.local_type[l]), TypeView::Error) {
                 continue;
             }
             let quants = slice(&tir.quants, q);
@@ -845,13 +853,12 @@ impl Check<'_> {
                 self.fail(msg);
                 continue;
             }
-            let Some(&d) = tree.binder.get(&l) else {
-                self.fail(format!("{l:?}: generalized but bound by no `let`"));
-                continue;
-            };
             let env = tree.scope_vars(tir, d);
             if let Some(x) = quants.iter().find(|x| env.contains(x)) {
                 let msg = format!("{l:?}: quantifies {x:?}, which a binder in scope fixes");
+                self.fail(msg);
+            } else if let Some(x) = own.iter().find(|x| !env.contains(x) && !quants.contains(x)) {
+                let msg = format!("{l:?}: does not quantify {x:?}, which no binder in scope fixes");
                 self.fail(msg);
             }
         }
@@ -951,6 +958,11 @@ struct Tree {
     let_of: HashMap<LetDefId, (ExprId, Vec<LetDefId>)>,
     /// Each local bound by a `let` definition (its name or its destructuring).
     binder: HashMap<LocalId, LetDefId>,
+    /// Each `case` branch body's pattern.
+    branch_pat: HashMap<ExprId, PatId>,
+    /// Each top-level definition's group.
+    top_group: Vec<std::ops::Range<usize>>,
+    top_order: Vec<DefIndex>,
 }
 
 impl Tree {
@@ -958,6 +970,7 @@ impl Tree {
         let mut up = vec![None; hir.exprs.len()];
         let mut set = |e: u32, u: Up| up[e as usize] = Some(u);
         let mut let_of = HashMap::default();
+        let mut branch_pat = HashMap::default();
         for (e, k) in hir.exprs.iter_enumerated() {
             let p = Up::Expr(e);
             match *k {
@@ -983,8 +996,9 @@ impl Tree {
                 ExprKind::Case { scrutinee, branches } => {
                     set(scrutinee.0, p);
                     for pair in hir.extra(branches).chunks(2) {
-                        if let [_, b] = pair {
+                        if let [q, b] = pair {
                             set(*b, p);
+                            branch_pat.insert(ExprId(*b), PatId(*q));
                         }
                     }
                 }
@@ -1041,7 +1055,16 @@ impl Tree {
                 }
             }
         }
-        Tree { up, let_of, binder }
+        let mut top_group = vec![0..0; hir.defs.len()];
+        let mut top_order = Vec::with_capacity(hir.defs.len());
+        for group in hir.sccs() {
+            let r = top_order.len()..top_order.len() + group.len();
+            for &d in group {
+                top_group[d.0 as usize] = r.clone();
+            }
+            top_order.extend_from_slice(group);
+        }
+        Tree { up, let_of, binder, branch_pat, top_group, top_order }
     }
 
     /// The type variables fixed in scope at `let` definition `d`'s `let`.
@@ -1059,13 +1082,32 @@ impl Tree {
             match self.up[child.0 as usize] {
                 None => break,
                 Some(Up::Def(top)) => {
-                    add(tir.def_scheme[top].ty, &mut env);
+                    // An annotated body sees its own (rigid) type; an unannotated one its
+                    // group's unannotated members, monomorphic until the group is generalized.
+                    if hir.defs[top].annotation.is_some() {
+                        add(tir.def_scheme[top].ty, &mut env);
+                    } else {
+                        for &g in &self.top_order[self.top_group[top.0 as usize].clone()] {
+                            if hir.defs[g].annotation.is_none() {
+                                add(tir.def_scheme[g].ty, &mut env);
+                            }
+                        }
+                    }
                     break;
                 }
                 Some(Up::LetDef(ld)) => {
-                    // Inside a definition's body: its group's binders are monomorphic here.
+                    // The same within a `let` group (Elm checks annotated bodies last).
                     let Some((e, group)) = self.let_of.get(&ld) else { break };
-                    for &g in group {
+                    let annotated = |d: LetDefId| {
+                        let def = hir.let_defs[d];
+                        def.annotation.is_some() && def.local.is_some()
+                    };
+                    let members: Vec<LetDefId> = if annotated(ld) {
+                        vec![ld]
+                    } else {
+                        group.iter().copied().filter(|&g| !annotated(g)).collect()
+                    };
+                    for g in members {
                         let def = hir.let_defs[g];
                         if let Some(l) = def.local {
                             add(tir.local_type[l], &mut env);
@@ -1083,13 +1125,9 @@ impl Tree {
                                 add(tir.pat_type[PatId(q)], &mut env);
                             }
                         }
-                        ExprKind::Case { branches, .. } => {
-                            for pair in hir.extra(branches).chunks(2) {
-                                if let [q, b] = pair
-                                    && *b == child.0
-                                {
-                                    add(tir.pat_type[PatId(*q)], &mut env);
-                                }
+                        ExprKind::Case { .. } => {
+                            if let Some(&q) = self.branch_pat.get(&child) {
+                                add(tir.pat_type[q], &mut env);
                             }
                         }
                         ExprKind::Let { defs, body } if body == child => {

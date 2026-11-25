@@ -106,8 +106,9 @@ level-based solving (D6):
   IndexVec<LocalId, Range>` (empty for monomorphic binders). `inst` rows exist for every use
   of a generalized definition or local (values in scheme order, constructors in union or alias
   parameter order, ports in annotation order); an annotated one has a row in its own group too
-  (polymorphic recursion), an unannotated one used in its own group has none and equals the
-  binder's type; no rows for kernel references or zero quantifiers. A field access's or update's record type is the
+  (polymorphic recursion), an unannotated one used in an unannotated member of its own group
+  has none and equals the binder's type (inside an annotated member's body, checked after the
+  unannotated members are generalized, a use is an instance with a row; CP3 amendment); no rows for kernel references or zero quantifiers. A field access's or update's record type is the
   `expr_type` of its record child, not stored again.
 
 ### Recheck (`nuni_recheck`, I7) — `recheck(&TypedIr, &DepInterfaces) -> Result<(), Vec<RecheckError>>`
@@ -241,6 +242,13 @@ modules each using 50 values of one module with large record types). Budgets: in
   (Elm checks payloads on pre-solve types; conformance `names/port-extensible-*`). The gate
   and the corpus test recheck accepted modules only: inference poisons just the two roots of
   a failed unification (fixture `m4-annotation-mismatch`).
+- CP3: a group mixing annotated and unannotated definitions is checked in Elm's order
+  (`recDefsHelp`): annotated headers, then the unannotated bodies, their generalization, and
+  only then the annotated bodies, which see the unannotated members polymorphically (the M1
+  top-level order was the reverse: a wrong reject, and an unsound accept through a late
+  escape). A `let` annotation variable that escapes is a Types error (`ESCAPED_TYPE_VARIABLE`)
+  where Elm crashes; a local's quantifiers are recorded at its group's generalization. Recheck
+  checks a `let` local's quantifiers in both directions against the binders in scope.
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 18 blockers, 9 distinct, all fixed;
