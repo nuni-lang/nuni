@@ -7,7 +7,7 @@ use nuni_base::hash::FxHashMap as HashMap;
 use nuni_base::{Interner, ModuleId, Symbol};
 use nuni_ir::{
     AliasType, AnnId, AnnKind, Class, GlobalRef, Hir, Interface, ItemKind, ModuleName, RecordType,
-    TyCon, TypeId, TypeNode, TypeTable,
+    TyCon, TypeId, TypeNode, TypeTable, TypeView,
 };
 
 /// The deepest alias expansion followed; beyond it the type is the poison type (aliases are
@@ -215,49 +215,40 @@ impl<'a> TypeBuilder<'a> {
         if depth > MAX_DEPTH {
             return self.table.intern(TypeNode::Error);
         }
-        let node = match src.get(t) {
-            TypeNode::Var { name: Some(n), .. } if subst.iter().any(|(s, _)| s == n) => {
-                let to = subst.iter().find(|(s, _)| s == n).expect("checked").1;
+        let node = match src.view(t) {
+            TypeView::Var { name: Some(n), .. } if subst.iter().any(|(s, _)| *s == n) => {
+                let to = subst.iter().find(|(s, _)| *s == n).expect("checked").1;
                 memo.insert(t, to);
                 return to;
             }
-            v @ TypeNode::Var { .. } => v.clone(),
-            TypeNode::App(c, args) => {
-                let (c, args) = (*c, args.clone());
-                TypeNode::App(
-                    c,
-                    args.iter().map(|&x| self.copy(src, x, subst, memo, depth + 1)).collect(),
-                )
-            }
-            &TypeNode::Fn(a, b) => {
+            v @ TypeView::Var { .. } => v.to_node(),
+            TypeView::App(c, args) => TypeNode::App(
+                c,
+                args.iter().map(|&x| self.copy(src, x, subst, memo, depth + 1)).collect(),
+            ),
+            TypeView::Fn(a, b) => {
                 let a = self.copy(src, a, subst, memo, depth + 1);
                 let b = self.copy(src, b, subst, memo, depth + 1);
                 TypeNode::Fn(a, b)
             }
-            TypeNode::Unit => TypeNode::Unit,
-            TypeNode::Error => TypeNode::Error,
-            TypeNode::Tuple(xs) => {
-                let xs = xs.clone();
-                TypeNode::Tuple(
-                    xs.iter().map(|&x| self.copy(src, x, subst, memo, depth + 1)).collect(),
-                )
-            }
-            TypeNode::Record(r) => {
-                let r = r.clone();
-                let fields = r
-                    .fields
+            TypeView::Unit => TypeNode::Unit,
+            TypeView::Error => TypeNode::Error,
+            TypeView::Tuple(xs) => TypeNode::Tuple(
+                xs.iter().map(|&x| self.copy(src, x, subst, memo, depth + 1)).collect(),
+            ),
+            TypeView::Record { fields, ext } => {
+                let fields = fields
                     .iter()
                     .map(|&(f, x)| (f, self.copy(src, x, subst, memo, depth + 1)))
                     .collect();
-                let ext = r.ext.map(|e| self.copy(src, e, subst, memo, depth + 1));
+                let ext = ext.map(|e| self.copy(src, e, subst, memo, depth + 1));
                 TypeNode::Record(Box::new(RecordType { fields, ext }))
             }
-            TypeNode::Alias(a) => {
-                let a = a.clone();
+            TypeView::Alias { con, args, actual } => {
                 let args =
-                    a.args.iter().map(|&x| self.copy(src, x, subst, memo, depth + 1)).collect();
-                let actual = self.copy(src, a.actual, subst, memo, depth + 1);
-                TypeNode::Alias(Box::new(AliasType { con: a.con, args, actual }))
+                    args.iter().map(|&x| self.copy(src, x, subst, memo, depth + 1)).collect();
+                let actual = self.copy(src, actual, subst, memo, depth + 1);
+                TypeNode::Alias(Box::new(AliasType { con, args, actual }))
             }
         };
         let c = self.table.intern(node);
@@ -272,8 +263,8 @@ impl<'a> TypeBuilder<'a> {
 
     /// Follows aliases to the type they stand for.
     pub(crate) fn dealias(&self, mut t: TypeId) -> TypeId {
-        while let TypeNode::Alias(a) = self.table.get(t) {
-            t = a.actual;
+        while let TypeView::Alias { actual, .. } = self.table.view(t) {
+            t = actual;
         }
         t
     }

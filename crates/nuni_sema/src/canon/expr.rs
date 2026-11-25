@@ -17,7 +17,7 @@ use nuni_base::hash::FxHashSet as HashSet;
 use nuni_base::{Idx, Symbol, codes};
 use nuni_ir::{
     AnnId, AnnKind, Assoc, DefIndex, ExprId, ExprKind, GlobalRef, ItemKind, LetDef, Literal,
-    LocalId, PatId, PatKind, Range, TypeNode,
+    LocalId, PatId, PatKind, Range, TypeView,
 };
 use nuni_syntax::ast;
 use nuni_syntax::{NodeId, SyntaxKind, TokenKind};
@@ -321,9 +321,9 @@ impl Lower<'_> {
         let mut ty = b.ann(ann);
         for _ in 0..params {
             let d = b.dealias(ty);
-            match b.table().get(d) {
-                TypeNode::Fn(_, r) => ty = *r,
-                TypeNode::Error => return false,
+            match b.table().view(d) {
+                TypeView::Fn(_, r) => ty = r,
+                TypeView::Error => return false,
                 _ => return true,
             }
         }

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use nuni_base::Interner;
 use nuni_driver::ModuleOutcome;
-use nuni_ir::{TypeId, TypeNode, TypeTable};
+use nuni_ir::{TypeId, TypeTable, TypeView};
 
 use crate::normtype::{RawType, normalize};
 
@@ -31,13 +31,13 @@ fn to_raw_in(
     }
     *budget -= 1;
     let go = |t: TypeId, budget: &mut usize| to_raw_in(table, t, interner, depth + 1, budget);
-    match table.get(ty) {
-        TypeNode::Var { id, class, .. } => {
+    match table.view(ty) {
+        TypeView::Var { id, class, .. } => {
             RawType::Var(format!("{}{id}", class.map_or("t", |c| c.name())))
         }
         // An alias prints as its expansion, as the oracle's (expanded) types do.
-        TypeNode::Alias(a) => go(a.actual, budget),
-        TypeNode::App(c, args) => {
+        TypeView::Alias { actual, .. } => go(actual, budget),
+        TypeView::App(c, args) => {
             let name = format!(
                 "{}/{}:{}.{}",
                 interner.resolve(c.author),
@@ -47,14 +47,13 @@ fn to_raw_in(
             );
             RawType::Con(name, args.iter().map(|a| go(*a, budget)).collect())
         }
-        TypeNode::Fn(a, b) => {
-            let a = go(*a, budget);
-            RawType::Fn(Box::new(a), Box::new(go(*b, budget)))
+        TypeView::Fn(a, b) => {
+            let a = go(a, budget);
+            RawType::Fn(Box::new(a), Box::new(go(b, budget)))
         }
-        TypeNode::Unit => RawType::Unit,
-        TypeNode::Tuple(xs) => RawType::Tuple(xs.iter().map(|x| go(*x, budget)).collect()),
-        TypeNode::Record(r) => {
-            let (fields, ext) = (&r.fields, r.ext);
+        TypeView::Unit => RawType::Unit,
+        TypeView::Tuple(xs) => RawType::Tuple(xs.iter().map(|x| go(*x, budget)).collect()),
+        TypeView::Record { fields, ext } => {
             let ext = ext.map(|e| match go(e, budget) {
                 RawType::Var(v) => v,
                 _ => "nuni:Internal.BadExtension".into(),
@@ -65,7 +64,7 @@ fn to_raw_in(
                 .collect();
             RawType::Record(ext, fields)
         }
-        TypeNode::Error => RawType::Con("nuni:Internal.Error".into(), Vec::new()),
+        TypeView::Error => RawType::Con("nuni:Internal.Error".into(), Vec::new()),
     }
 }
 

@@ -14,7 +14,7 @@ use nuni_base::hash::FxHashMap as HashMap;
 use nuni_base::{Diagnostic, FileId, Interner, ModuleId, Phase, Symbol};
 use nuni_ir::{
     IAlias, IBinop, ICtor, IUnion, IValue, Interface, ItemKind, ItemRef, Scheme, TypeId, TypeNode,
-    TypeTable, TypedIr, Visibility,
+    TypeTable, TypeView, TypedIr, Visibility,
 };
 use nuni_syntax::SyntaxTree;
 
@@ -151,27 +151,29 @@ fn scheme_types(module: &TypeTable, values: &mut [IValue]) -> Vec<TypeNode> {
         if let Some(t) = map[id.0 as usize] {
             return t;
         }
-        let node = match src.get(id).clone() {
-            TypeNode::App(c, args) => {
-                TypeNode::App(c, args.into_iter().map(|a| copy(src, out, map, a)).collect())
+        let node = match src.view(id) {
+            TypeView::App(c, args) => {
+                TypeNode::App(c, args.iter().map(|&a| copy(src, out, map, a)).collect())
             }
-            TypeNode::Tuple(xs) => {
+            TypeView::Tuple(xs) => {
                 TypeNode::Tuple(xs.iter().map(|&a| copy(src, out, map, a)).collect())
             }
-            TypeNode::Record(r) => TypeNode::Record(Box::new(nuni_ir::RecordType {
-                fields: r.fields.iter().map(|&(f, t)| (f, copy(src, out, map, t))).collect(),
-                ext: r.ext.map(|e| copy(src, out, map, e)),
+            TypeView::Record { fields, ext } => TypeNode::Record(Box::new(nuni_ir::RecordType {
+                fields: fields.iter().map(|&(f, t)| (f, copy(src, out, map, t))).collect(),
+                ext: ext.map(|e| copy(src, out, map, e)),
             })),
-            TypeNode::Alias(a) => TypeNode::Alias(Box::new(nuni_ir::AliasType {
-                con: a.con,
-                args: a.args.iter().map(|&x| copy(src, out, map, x)).collect(),
-                actual: copy(src, out, map, a.actual),
-            })),
-            TypeNode::Fn(a, b) => {
+            TypeView::Alias { con, args, actual } => {
+                TypeNode::Alias(Box::new(nuni_ir::AliasType {
+                    con,
+                    args: args.iter().map(|&x| copy(src, out, map, x)).collect(),
+                    actual: copy(src, out, map, actual),
+                }))
+            }
+            TypeView::Fn(a, b) => {
                 let a = copy(src, out, map, a);
                 TypeNode::Fn(a, copy(src, out, map, b))
             }
-            leaf @ (TypeNode::Var { .. } | TypeNode::Unit | TypeNode::Error) => leaf,
+            leaf @ (TypeView::Var { .. } | TypeView::Unit | TypeView::Error) => leaf.to_node(),
         };
         // Distinct source nodes map to distinct copies, so no dedup is needed.
         let t = TypeId(out.len() as u32);

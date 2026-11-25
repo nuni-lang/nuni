@@ -589,6 +589,67 @@ pub struct AliasType {
     pub actual: TypeId,
 }
 
+/// A borrowed reading of one table node: what every consumer matches on. Children are
+/// slices, so the table's storage can change without touching a reader (M4-D5).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TypeView<'a> {
+    /// A type variable: its identity within the table, class and written name.
+    Var {
+        /// The identity.
+        id: u32,
+        /// The class.
+        class: Option<Class>,
+        /// The written name, for annotated (rigid) variables.
+        name: Option<Symbol>,
+    },
+    /// A union type applied to arguments.
+    App(TyCon, &'a [TypeId]),
+    /// `a -> b`.
+    Fn(TypeId, TypeId),
+    /// `()`.
+    Unit,
+    /// A 2- or 3-tuple.
+    Tuple(&'a [TypeId]),
+    /// A record: fields sorted by symbol, and the extension, if any.
+    Record {
+        /// Fields, sorted by symbol.
+        fields: &'a [(Symbol, TypeId)],
+        /// The extension.
+        ext: Option<TypeId>,
+    },
+    /// An alias applied to arguments, wrapping its expansion.
+    Alias {
+        /// The alias.
+        con: TyCon,
+        /// Arguments.
+        args: &'a [TypeId],
+        /// The expansion.
+        actual: TypeId,
+    },
+    /// The poison type.
+    Error,
+}
+
+impl TypeView<'_> {
+    /// The node this view reads, owned (to build a modified copy).
+    pub fn to_node(self) -> TypeNode {
+        match self {
+            TypeView::Var { id, class, name } => TypeNode::Var { id, class, name },
+            TypeView::App(c, args) => TypeNode::App(c, args.to_vec()),
+            TypeView::Fn(a, b) => TypeNode::Fn(a, b),
+            TypeView::Unit => TypeNode::Unit,
+            TypeView::Tuple(xs) => TypeNode::Tuple(xs.into()),
+            TypeView::Record { fields, ext } => {
+                TypeNode::Record(Box::new(RecordType { fields: fields.to_vec(), ext }))
+            }
+            TypeView::Alias { con, args, actual } => {
+                TypeNode::Alias(Box::new(AliasType { con, args: args.to_vec(), actual }))
+            }
+            TypeView::Error => TypeNode::Error,
+        }
+    }
+}
+
 // 40 bytes: `App`'s `Vec` capacity holds the tag. Only one variant may keep a `Vec` inline, so
 // the rarer structured types are boxed (a second inline `Vec` made every node 48 bytes, and
 // W3 11% slower: a table holds one node per distinct type, and its dedup map another).
@@ -653,9 +714,18 @@ impl TypeTable {
         self.nodes.push(TypeNode::Var { id, class, name })
     }
 
-    /// The node of `id`.
-    pub fn get(&self, id: TypeId) -> &TypeNode {
-        &self.nodes[id]
+    /// The node of `id`, read through a view (consumers never see the storage).
+    pub fn view(&self, id: TypeId) -> TypeView<'_> {
+        match &self.nodes[id] {
+            &TypeNode::Var { id, class, name } => TypeView::Var { id, class, name },
+            TypeNode::App(c, args) => TypeView::App(*c, args),
+            &TypeNode::Fn(a, b) => TypeView::Fn(a, b),
+            TypeNode::Unit => TypeView::Unit,
+            TypeNode::Tuple(xs) => TypeView::Tuple(xs),
+            TypeNode::Record(r) => TypeView::Record { fields: &r.fields, ext: r.ext },
+            TypeNode::Alias(a) => TypeView::Alias { con: a.con, args: &a.args, actual: a.actual },
+            TypeNode::Error => TypeView::Error,
+        }
     }
 
     /// The number of distinct types.
@@ -874,13 +944,13 @@ pub fn display_type(table: &TypeTable, ty: TypeId, interner: &nuni_base::Interne
         out.push_str(names.interner.resolve(c.name));
         for a in args {
             out.push(' ');
-            let atomic = match t.get(*a) {
-                TypeNode::Var { .. }
-                | TypeNode::Unit
-                | TypeNode::Tuple(_)
-                | TypeNode::Record(_) => true,
-                TypeNode::App(_, xs) => xs.is_empty(),
-                TypeNode::Alias(x) => x.args.is_empty(),
+            let atomic = match t.view(*a) {
+                TypeView::Var { .. }
+                | TypeView::Unit
+                | TypeView::Tuple(_)
+                | TypeView::Record { .. } => true,
+                TypeView::App(_, xs) => xs.is_empty(),
+                TypeView::Alias { args, .. } => args.is_empty(),
                 _ => false,
             };
             if !atomic {
@@ -900,27 +970,27 @@ pub fn display_type(table: &TypeTable, ty: TypeId, interner: &nuni_base::Interne
             }
             return;
         }
-        match t.get(ty) {
-            TypeNode::Var { id, class, name } => {
-                let n = names.of(*id, *class, *name);
+        match t.view(ty) {
+            TypeView::Var { id, class, name } => {
+                let n = names.of(id, class, name);
                 out.push_str(&n);
             }
-            TypeNode::App(c, args) => applied(t, c, args, names, out, depth),
-            TypeNode::Alias(a) => applied(t, &a.con, &a.args, names, out, depth),
-            TypeNode::Fn(a, b) => {
-                let wrap = matches!(t.get(*a), TypeNode::Fn(..));
+            TypeView::App(c, args) => applied(t, &c, args, names, out, depth),
+            TypeView::Alias { con, args, .. } => applied(t, &con, args, names, out, depth),
+            TypeView::Fn(a, b) => {
+                let wrap = matches!(t.view(a), TypeView::Fn(..));
                 if wrap {
                     out.push('(');
                 }
-                go(t, *a, names, out, depth + 1);
+                go(t, a, names, out, depth + 1);
                 if wrap {
                     out.push(')');
                 }
                 out.push_str(" -> ");
-                go(t, *b, names, out, depth + 1);
+                go(t, b, names, out, depth + 1);
             }
-            TypeNode::Unit => out.push_str("()"),
-            TypeNode::Tuple(xs) => {
+            TypeView::Unit => out.push_str("()"),
+            TypeView::Tuple(xs) => {
                 out.push_str("( ");
                 for (i, x) in xs.iter().enumerate() {
                     if i > 0 {
@@ -930,14 +1000,13 @@ pub fn display_type(table: &TypeTable, ty: TypeId, interner: &nuni_base::Interne
                 }
                 out.push_str(" )");
             }
-            TypeNode::Record(r) => {
-                let (fields, ext) = (&r.fields, &r.ext);
+            TypeView::Record { fields, ext } => {
                 if fields.is_empty() && ext.is_none() {
                     out.push_str("{}");
                 } else {
                     out.push_str("{ ");
                     if let Some(e) = ext {
-                        go(t, *e, names, out, depth + 1);
+                        go(t, e, names, out, depth + 1);
                         out.push_str(" | ");
                     }
                     // Fields by name (I12: never by symbol order).
@@ -954,7 +1023,7 @@ pub fn display_type(table: &TypeTable, ty: TypeId, interner: &nuni_base::Interne
                     out.push_str(" }");
                 }
             }
-            TypeNode::Error => out.push('?'),
+            TypeView::Error => out.push('?'),
         }
     }
     let mut names = Names {

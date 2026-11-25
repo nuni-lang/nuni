@@ -6,7 +6,7 @@ use nuni_base::hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use nuni_base::{Symbol, codes};
 use nuni_ir::{
     AliasDecl, AnnId, AnnKind, Assoc, BinopDecl, CtorDecl, GlobalRef, ItemKind, ItemRef, TyCon,
-    TypeNode, UnionDecl, Visibility,
+    TypeNode, TypeView, UnionDecl, Visibility,
 };
 use nuni_syntax::{NodeId, SyntaxKind, TokenKind};
 
@@ -539,9 +539,9 @@ impl Lower<'_> {
         // `Type.delambda (Type.deepDealias t)`, from the right.
         let mut parts = Vec::new();
         let mut cur = b.dealias(ty);
-        while let TypeNode::Fn(a, r) = tt.get(cur) {
-            parts.push(*a);
-            cur = b.dealias(*r);
+        while let TypeView::Fn(a, r) = tt.view(cur) {
+            parts.push(a);
+            cur = b.dealias(r);
         }
         let is = |c: &TyCon, module: &str, name: &str| {
             self.text(c.module) == module
@@ -549,14 +549,14 @@ impl Lower<'_> {
                 && c.author == Symbol::ELM
                 && c.project == Symbol::CORE
         };
-        let result = b.table().get(cur).clone();
+        let result = b.table().view(cur).to_node();
         match result {
             TypeNode::App(c, args) if args.len() == 1 && is(&c, "Platform.Cmd", "Cmd") => {
                 let msg = b.dealias(args[0]);
                 match parts.as_slice() {
                     [] => Err("an outgoing port needs a payload: `payload -> Cmd msg`"),
                     [payload] => {
-                        if !matches!(b.table().get(msg), TypeNode::Var { .. }) {
+                        if !matches!(b.table().view(msg), TypeView::Var { .. }) {
                             return Err("an outgoing port's command must be `Cmd msg`");
                         }
                         b.payload_ok(*payload)
@@ -569,13 +569,13 @@ impl Lower<'_> {
                 match parts.as_slice() {
                     [f] => {
                         let f = b.dealias(*f);
-                        match b.table().get(f).clone() {
+                        match b.table().view(f).to_node() {
                             TypeNode::Fn(incoming, m1) => {
                                 let m1 = b.dealias(m1);
-                                match (b.table().get(m1), b.table().get(msg2)) {
+                                match (b.table().view(m1), b.table().view(msg2)) {
                                     (
-                                        TypeNode::Var { name: n1, .. },
-                                        TypeNode::Var { name: n2, .. },
+                                        TypeView::Var { name: n1, .. },
+                                        TypeView::Var { name: n2, .. },
                                     ) if n1 == n2 => b.payload_ok(incoming),
                                     _ => Err(INCOMING),
                                 }
@@ -730,7 +730,7 @@ impl TypeBuilder<'_> {
     /// `checkPayload`: what JSON can carry.
     fn payload_ok(&mut self, t: nuni_ir::TypeId) -> Result<(), &'static str> {
         let t = self.dealias(t);
-        match self.table().get(t).clone() {
+        match self.table().view(t).to_node() {
             TypeNode::App(c, args) => {
                 // Full canonical names, as Elm compares (`ModuleName.basics`, `jsonEncode`, …).
                 let is = |author: &str, project: &str, module: &str, name: &str| {
