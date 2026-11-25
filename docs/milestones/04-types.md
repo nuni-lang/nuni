@@ -235,9 +235,12 @@ modules each using 50 values of one module with large record types). Budgets: in
 
 ## Amendments
 - CP1: M4-D5's spike measured no win beyond 2x noise for flat `TypeTable` storage (perf-log,
-  M4 CP1): the view stays, the storage stays `TypeNode` until the full pass. The port check
-  reads records `TypeBuilder` built by merging an extension as extensible (Elm checks payloads
-  on pre-solve types; conformance `names/port-extensible-record`).
+  M4 CP1): the view stays, the storage stays `TypeNode` until the full pass. A record built by
+  merging an extension carries `written_ext` (part of the node and its dedup key, ignored by
+  equality and printing), which the port check reads as extensible, across interfaces too
+  (Elm checks payloads on pre-solve types; conformance `names/port-extensible-*`). The gate
+  and the corpus test recheck accepted modules only: inference poisons just the two roots of
+  a failed unification (fixture `m4-annotation-mismatch`).
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 18 blockers, 9 distinct, all fixed;

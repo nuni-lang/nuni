@@ -761,7 +761,7 @@ impl TypeBuilder<'_> {
             TypeNode::Tuple(xs) => xs.iter().try_for_each(|&x| self.payload_ok(x)),
             TypeNode::Var { .. } => Err("a port cannot carry a type variable"),
             TypeNode::Fn(..) => Err("a port cannot carry a function"),
-            TypeNode::Record(r) if r.ext.is_some() || self.written_extensible(t) => {
+            TypeNode::Record(r) if r.ext.is_some() || r.written_ext => {
                 Err("a port cannot carry an extensible record")
             }
             TypeNode::Record(r) => r.fields.iter().try_for_each(|&(_, x)| self.payload_ok(x)),

@@ -305,7 +305,8 @@ pub fn compare_project(
             ));
         }
     }
-    // I7: every analyzed module's typed IR is internally consistent (dependencies' too).
+    // I7: every accepted module's typed IR is internally consistent (dependencies' too). A
+    // rejected module's is not: inference poisons only the two roots of a failed unification.
     if hooks.corrupt_typed_ir {
         for t in result.modules.iter_mut().filter_map(|m| m.typed.as_mut()) {
             let lit = t
@@ -318,7 +319,7 @@ pub fn compare_project(
             }
         }
     }
-    for m in &result.modules {
+    for m in result.modules.iter().filter(|m| m.verdict == NuniVerdict::Accept) {
         let Some(t) = &m.typed else { continue };
         if let Err(errors) = nuni_recheck::recheck(t, &result.interfaces) {
             report.mismatches.push(format!(

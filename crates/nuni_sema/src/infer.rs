@@ -480,7 +480,10 @@ impl<'a> Infer<'a> {
                     for (&g, &f) in vars.iter().zip(&fresh) {
                         self.set_copy(g, f);
                     }
-                    self.inst.push((e, fresh));
+                    // A use of a definition with no quantifiers has no row (the contract).
+                    if !fresh.is_empty() {
+                        self.inst.push((e, fresh));
+                    }
                     self.instantiate(dv, 0)
                 } else {
                     dv

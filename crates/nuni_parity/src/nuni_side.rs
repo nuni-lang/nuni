@@ -53,7 +53,7 @@ fn to_raw_in(
         }
         TypeView::Unit => RawType::Unit,
         TypeView::Tuple(xs) => RawType::Tuple(xs.iter().map(|x| go(*x, budget)).collect()),
-        TypeView::Record { fields, ext } => {
+        TypeView::Record { fields, ext, .. } => {
             let ext = ext.map(|e| match go(e, budget) {
                 RawType::Var(v) => v,
                 _ => "nuni:Internal.BadExtension".into(),

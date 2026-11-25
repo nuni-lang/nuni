@@ -162,10 +162,13 @@ fn scheme_types(
             TypeView::Tuple(xs) => {
                 TypeNode::Tuple(xs.iter().map(|&a| copy(src, out, map, a)).collect())
             }
-            TypeView::Record { fields, ext } => TypeNode::Record(Box::new(nuni_ir::RecordType {
-                fields: fields.iter().map(|&(f, t)| (f, copy(src, out, map, t))).collect(),
-                ext: ext.map(|e| copy(src, out, map, e)),
-            })),
+            TypeView::Record { fields, ext, written_ext } => {
+                TypeNode::Record(Box::new(nuni_ir::RecordType {
+                    fields: fields.iter().map(|&(f, t)| (f, copy(src, out, map, t))).collect(),
+                    ext: ext.map(|e| copy(src, out, map, e)),
+                    written_ext,
+                }))
+            }
             TypeView::Alias { con, args, actual } => {
                 TypeNode::Alias(Box::new(nuni_ir::AliasType {
                     con,
@@ -404,7 +407,7 @@ mod tests {
         while let nuni_ir::TypeView::Alias { actual, .. } = iface.types.view(a) {
             a = actual;
         }
-        let nuni_ir::TypeView::Record { fields, ext } = iface.types.view(a) else {
+        let nuni_ir::TypeView::Record { fields, ext, .. } = iface.types.view(a) else {
             panic!("a record")
         };
         let show = |ty| nuni_ir::display_type(&iface.types, ty, &interner);

@@ -81,3 +81,7 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - R1 (with CP3 N5): an import cycle prints `A: import cycle` on stdout and nothing on stderr; Elm shows the cycle path. Add an Imports-phase diagnostic on each member naming the cycle (Elm's `BP_Cycle` order).
 - R3: `check` judges every module under the source directories, so an unimported broken module (rtfeldman/elm-css's `DEPRECATED/Css/File.elm`) exits 1 where `elm make` on the entry points succeeds. Documented in the README; consider `--entry` (Elm's reachable set) when `main` checks arrive (M5).
 - R4: through Types, an uncovered construct reads `error [types 3009] … does not cover yet` and `rejected (types)`, like a real type error. Milestone 4 removes it; until then, consider a distinct verdict word.
+
+## M4 CP1: contract and recheck skeleton
+- N4 (for CP5): recheck's `scheme_eq` walks every use's whole scheme type (a fresh memo per use, no identity shortcut for ground parts, no ground pairs shared across uses, as the plan specifies). Fine at CP1; `mm-types` and the imported 5,000-field workloads need it.
+- N5 (for CP5): `Hir::effect_cmd`/`effect_sub` have no test yet (an effect module needs kernel-package parse options); add one with CP5's effect-module typing.

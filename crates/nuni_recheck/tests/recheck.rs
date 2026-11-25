@@ -110,6 +110,28 @@ fn every_corruption_fails() {
         t.quants.push(q);
         fails(&t, &deps, "quantifiers");
 
+        // A record extended by a record (not canonical), added past `intern`'s debug check.
+        let mut t = base.clone();
+        let mut nodes: Vec<TypeNode> =
+            (0..t.types.len()).map(|i| t.types.view(nuni_ir::TypeId(i as u32)).to_node()).collect();
+        let inner = nuni_ir::RecordType { fields: Vec::new(), ext: None, written_ext: false };
+        nodes.push(TypeNode::Record(Box::new(inner)));
+        let ext = Some(nuni_ir::TypeId(nodes.len() as u32 - 1));
+        nodes.push(TypeNode::Record(Box::new(nuni_ir::RecordType {
+            fields: Vec::new(),
+            ext,
+            written_ext: false,
+        })));
+        t.types = nuni_ir::TypeTable::from_distinct(nodes);
+        fails(&t, &deps, "a record extended by");
+
+        // A real type on a form inference does not cover yet (the `let` of SOUND[2]).
+        let (base2, deps2) = typed(SOUND[2]);
+        let mut t = base2.clone();
+        let e = first(&t, &|k| matches!(k, ExprKind::Let { .. }));
+        t.expr_type[e] = string_of(&mut t);
+        fails(&t, &deps2, "a form recheck does not check");
+
         // A lambda whose type does not match its body (in `k = \a b -> a`).
         let (base, deps) = typed(SOUND[1]);
         let mut t = base.clone();

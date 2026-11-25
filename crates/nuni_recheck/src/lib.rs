@@ -12,7 +12,9 @@
 //!   with no row, the scheme's type itself (a use inside the definition's own group);
 //! - every definition's body type equals its scheme's type (inference freezes an annotated
 //!   body's skolems to the scheme's quantifiers), and its quantifiers are exactly the
-//!   variables of its type (a top-level definition has no enclosing environment).
+//!   variables of its type (a top-level definition has no enclosing environment);
+//! - every record in the table is canonical (flat: its extension a variable or the poison
+//!   type); and a form these rules do not cover must carry the poison type.
 //!
 //! Equality is modulo aliases ([`nuni_ir::alias_classes`]) and treats the poison type `Error`
 //! as equal to anything, as inference does (I6). Walks are memoized on pairs of types (types
@@ -48,6 +50,18 @@ pub fn recheck(typed: &TypedIr, deps: &[Arc<Interface>]) -> Result<(), Vec<Reche
         inst: typed.inst.iter().map(|&(e, start, len)| (e, (start, len))).collect(),
         errors: Vec::new(),
     };
+    // Canonical records: an extension is a variable, the poison type or absent.
+    for i in 0..typed.types.len() {
+        let id = TypeId(i as u32);
+        if let TypeView::Record { ext: Some(e), .. } = typed.types.view(id)
+            && !matches!(typed.types.view(e), TypeView::Var { .. } | TypeView::Error)
+        {
+            c.fail(format!(
+                "{id:?}: a record extended by {:?}, not a variable",
+                typed.types.view(e)
+            ));
+        }
+    }
     for (e, _) in typed.hir.exprs.iter_enumerated() {
         c.expr(e);
     }
@@ -115,8 +129,8 @@ impl Check<'_> {
                 x1.len() == x2.len() && x1.iter().zip(x2).all(|(&x, &y)| go(x, y, seen))
             }
             (
-                TypeView::Record { fields: f1, ext: e1 },
-                TypeView::Record { fields: f2, ext: e2 },
+                TypeView::Record { fields: f1, ext: e1, .. },
+                TypeView::Record { fields: f2, ext: e2, .. },
             ) => {
                 f1.len() == f2.len()
                     && f1.iter().zip(f2).all(|(&(n1, x), &(n2, y))| n1 == n2 && go(x, y, seen))
@@ -172,8 +186,8 @@ impl Check<'_> {
                 x1.len() == x2.len() && x1.iter().zip(x2).all(|(&x, &y)| go(x, y, seen))
             }
             (
-                TypeView::Record { fields: f1, ext: e1 },
-                TypeView::Record { fields: f2, ext: e2 },
+                TypeView::Record { fields: f1, ext: e1, .. },
+                TypeView::Record { fields: f2, ext: e2, .. },
             ) => {
                 f1.len() == f2.len()
                     && f1.iter().zip(f2).all(|(&(n1, x), &(n2, y))| n1 == n2 && go(x, y, seen))
@@ -281,8 +295,12 @@ impl Check<'_> {
                     self.fail(msg);
                 }
             }
-            // Not covered by inference yet: recorded as the poison type, returned above.
-            _ => {}
+            // Not covered by inference yet, so recorded as the poison type and returned above: a
+            // real type here means inference grew a form recheck does not check.
+            _ => {
+                let msg = format!("{e:?}: a form recheck does not check has type {}", self.show(t));
+                self.fail(msg);
+            }
         }
     }
 
@@ -412,7 +430,7 @@ fn variables(table: &TypeTable, t: TypeId, seen: &mut HashSet<TypeId>, out: &mut
             TypeView::Alias { actual, .. } => stack.push(actual),
             TypeView::App(_, xs) | TypeView::Tuple(xs) => stack.extend_from_slice(xs),
             TypeView::Fn(a, b) => stack.extend([a, b]),
-            TypeView::Record { fields, ext } => {
+            TypeView::Record { fields, ext, .. } => {
                 stack.extend(fields.iter().map(|&(_, t)| t));
                 stack.extend(ext);
             }

@@ -13,6 +13,7 @@ nuni_ir.workspace = true
 nuni_sema.workspace = true
 nuni_driver.workspace = true
 nuni_elm_project.workspace = true
+nuni_recheck.workspace = true
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 ureq = "3.5.2"
@@ -20,7 +21,6 @@ flate2 = "1.1.11"
 sha2 = "0.11.1"
 sha1 = "0.11.0"
 zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
-nuni_recheck = { version = "0.1.0", path = "../nuni_recheck" }
 
 [lints]
 workspace = true

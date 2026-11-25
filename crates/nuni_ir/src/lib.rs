@@ -581,6 +581,11 @@ pub struct RecordType {
     pub fields: Vec<(Symbol, TypeId)>,
     /// The extension.
     pub ext: Option<TypeId>,
+    /// Written with an extension that a record filled (an extensible alias applied to a
+    /// record, flattened): extensible to Elm's pre-solve types, which the port check reads.
+    /// Part of the node, so a record written flat stays a distinct node; ignored by type
+    /// equality ([`alias_classes`]), printing and the parity harness.
+    pub written_ext: bool,
 }
 
 /// An alias applied to arguments, with its expansion.
@@ -621,6 +626,8 @@ pub enum TypeView<'a> {
         fields: &'a [(Symbol, TypeId)],
         /// The extension.
         ext: Option<TypeId>,
+        /// See [`RecordType::written_ext`].
+        written_ext: bool,
     },
     /// An alias applied to arguments, wrapping its expansion.
     Alias {
@@ -644,8 +651,8 @@ impl TypeView<'_> {
             TypeView::Fn(a, b) => TypeNode::Fn(a, b),
             TypeView::Unit => TypeNode::Unit,
             TypeView::Tuple(xs) => TypeNode::Tuple(xs.into()),
-            TypeView::Record { fields, ext } => {
-                TypeNode::Record(Box::new(RecordType { fields: fields.to_vec(), ext }))
+            TypeView::Record { fields, ext, written_ext } => {
+                TypeNode::Record(Box::new(RecordType { fields: fields.to_vec(), ext, written_ext }))
             }
             TypeView::Alias { con, args, actual } => {
                 TypeNode::Alias(Box::new(AliasType { con, args: args.to_vec(), actual }))
@@ -734,7 +741,9 @@ impl TypeTable {
             &TypeNode::Fn(a, b) => TypeView::Fn(a, b),
             TypeNode::Unit => TypeView::Unit,
             TypeNode::Tuple(xs) => TypeView::Tuple(xs),
-            TypeNode::Record(r) => TypeView::Record { fields: &r.fields, ext: r.ext },
+            TypeNode::Record(r) => {
+                TypeView::Record { fields: &r.fields, ext: r.ext, written_ext: r.written_ext }
+            }
             TypeNode::Alias(a) => TypeView::Alias { con: a.con, args: &a.args, actual: a.actual },
             TypeNode::Error => TypeView::Error,
         }
@@ -786,7 +795,7 @@ pub fn alias_classes(table: &TypeTable) -> IndexVec<TypeId, u32> {
             TypeView::Fn(a, b) => Key::Fn(of(a, &class), of(b, &class)),
             TypeView::Unit => Key::Unit,
             TypeView::Tuple(xs) => Key::Tuple(xs.iter().map(|&a| of(a, &class)).collect()),
-            TypeView::Record { fields, ext } => Key::Record(
+            TypeView::Record { fields, ext, .. } => Key::Record(
                 fields.iter().map(|&(f, t)| (f, of(t, &class))).collect(),
                 ext.map(|e| of(e, &class)),
             ),
@@ -1089,7 +1098,7 @@ pub fn display_type(table: &TypeTable, ty: TypeId, interner: &nuni_base::Interne
                 }
                 out.push_str(" )");
             }
-            TypeView::Record { fields, ext } => {
+            TypeView::Record { fields, ext, .. } => {
                 if fields.is_empty() && ext.is_none() {
                     out.push_str("{}");
                 } else {
@@ -1155,5 +1164,23 @@ mod tests {
         assert_ne!(c[list_int], c[list_float]);
         assert_eq!(c[age], c[int]);
         assert_ne!(c[a], c[b], "every variable is its own class");
+    }
+
+    #[test]
+    fn a_record_written_with_an_extension_stays_distinct_but_equal() {
+        // The port check rejects `Named { age : Int }` and accepts `{ age : Int, name : … }`:
+        // hash-consing must not merge them, and type equality must not tell them apart.
+        let mut t = TypeTable::default();
+        let int = t.intern(TypeNode::App(TyCon::INT, Vec::new()));
+        let fields = vec![(Symbol::from_raw(9_001), int), (Symbol::from_raw(9_002), int)];
+        let rec = |t: &mut TypeTable, written_ext| {
+            let r = RecordType { fields: fields.clone(), ext: None, written_ext };
+            t.intern(TypeNode::Record(Box::new(r)))
+        };
+        let (flat, merged) = (rec(&mut t, false), rec(&mut t, true));
+        assert_ne!(flat, merged);
+        assert!(matches!(t.view(merged), TypeView::Record { written_ext: true, .. }));
+        let c = alias_classes(&t);
+        assert_eq!(c[flat], c[merged]);
     }
 }

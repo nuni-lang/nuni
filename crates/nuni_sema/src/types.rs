@@ -59,9 +59,6 @@ pub(crate) struct TypeBuilder<'a> {
     /// Alias expansions by (alias, arguments): types are DAGs, and an alias used twice in
     /// another's body must not be expanded twice (`type alias A2 = ( A1, A1 )` chains).
     expanded: HashMap<(GlobalRef, Vec<TypeId>), TypeId>,
-    /// Records built by merging an extension that was a record: written with an extension,
-    /// so extensible to Elm's canonical (pre-solve) types, which the port check reads.
-    merged: Vec<TypeId>,
 }
 
 impl<'a> TypeBuilder<'a> {
@@ -92,7 +89,6 @@ impl<'a> TypeBuilder<'a> {
             canonical,
             table,
             expanded: HashMap::default(),
-            merged: Vec::new(),
         }
     }
 
@@ -154,7 +150,7 @@ impl<'a> TypeBuilder<'a> {
                         None => self.var(v),
                     }
                 });
-                return self.record(fs, ext);
+                return self.record(fs, ext, false);
             }
             AnnKind::App { head, args } => {
                 let g = hir.heads[head as usize];
@@ -240,13 +236,13 @@ impl<'a> TypeBuilder<'a> {
             TypeView::Tuple(xs) => TypeNode::Tuple(
                 xs.iter().map(|&x| self.copy(src, x, subst, memo, depth + 1)).collect(),
             ),
-            TypeView::Record { fields, ext } => {
+            TypeView::Record { fields, ext, written_ext } => {
                 let fields = fields
                     .iter()
                     .map(|&(f, x)| (f, self.copy(src, x, subst, memo, depth + 1)))
                     .collect();
                 let ext = ext.map(|e| self.copy(src, e, subst, memo, depth + 1));
-                let c = self.record(fields, ext);
+                let c = self.record(fields, ext, written_ext);
                 memo.insert(t, c);
                 return c;
             }
@@ -265,18 +261,26 @@ impl<'a> TypeBuilder<'a> {
     /// A canonical record (`Type.hs` `variableToCanType`): an extension that is, through
     /// aliases, a record is merged in, its fields winning over these on a repeated name
     /// (`Map.union subFields canFields`); a variable or the poison type stays the extension;
-    /// anything else is the poison type (elm 0.19.1 crashes there; M4 CP4 reports it).
-    /// `fields` are sorted by symbol.
-    fn record(&mut self, fields: Vec<(Symbol, TypeId)>, ext: Option<TypeId>) -> TypeId {
+    /// anything else is the poison type (elm 0.19.1 crashes there; M4 CP4 reports it). A
+    /// merged record is marked `written_ext` (extensible to the port check). `fields` are
+    /// sorted by symbol.
+    /// `written_ext` carries a copied record's mark; a merge here sets it.
+    fn record(
+        &mut self,
+        fields: Vec<(Symbol, TypeId)>,
+        ext: Option<TypeId>,
+        written_ext: bool,
+    ) -> TypeId {
         let Some(e) = ext else {
-            return self.table.intern(TypeNode::Record(Box::new(RecordType { fields, ext: None })));
+            let r = RecordType { fields, ext: None, written_ext };
+            return self.table.intern(TypeNode::Record(Box::new(r)));
         };
         let e = self.dealias(e);
         let node = match self.table.view(e) {
             TypeView::Var { .. } | TypeView::Error => {
-                TypeNode::Record(Box::new(RecordType { fields, ext: Some(e) }))
+                TypeNode::Record(Box::new(RecordType { fields, ext: Some(e), written_ext }))
             }
-            TypeView::Record { fields: sub, ext: sub_ext } => {
+            TypeView::Record { fields: sub, ext: sub_ext, .. } => {
                 // Both sorted by symbol: merge, the extension's field winning.
                 let mut merged = Vec::with_capacity(fields.len() + sub.len());
                 let (mut i, mut j) = (0, 0);
@@ -302,22 +306,15 @@ impl<'a> TypeBuilder<'a> {
                         (None, None) => unreachable!("the loop condition"),
                     }
                 }
-                let id = self.table.intern(TypeNode::Record(Box::new(RecordType {
+                TypeNode::Record(Box::new(RecordType {
                     fields: merged,
                     ext: sub_ext,
-                })));
-                self.merged.push(id);
-                return id;
+                    written_ext: true,
+                }))
             }
             _ => TypeNode::Error,
         };
         self.table.intern(node)
-    }
-
-    /// Whether `t` is a record that was written with an extension (see `merged`), though the
-    /// table holds it flat.
-    pub(crate) fn written_extensible(&self, t: TypeId) -> bool {
-        self.merged.contains(&t)
     }
 
     /// The poison type.

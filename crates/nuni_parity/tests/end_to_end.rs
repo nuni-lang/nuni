@@ -93,6 +93,17 @@ fn an_inconsistent_typed_ir_is_a_mismatch() {
 }
 
 #[test]
+fn a_module_rejected_at_types_is_not_rechecked() {
+    // A failed annotation poisons only the two roots, so a rejected module's typed IR is not
+    // consistent: recheck runs on accepted modules (the plan), and this matches Elm.
+    let Some(o) = oracle() else { return };
+    let dir = repo().join("tests/parity-fixtures/m4-annotation-mismatch");
+    let r = nuni_base::on_big_stack(|| run_project(&o, &dir, Phase::Types, &Hooks::default()))
+        .expect("run");
+    assert_eq!(r.exit_code(), 0, "{:?}", r.mismatches);
+}
+
+#[test]
 fn a_module_missing_from_one_side_is_a_mismatch() {
     let Some(o) = oracle() else { return };
     let dir = repo().join("tests/parity-fixtures/m1-literals");
