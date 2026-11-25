@@ -218,6 +218,44 @@ fn every_corruption_fails() {
         );
         t.expr_type[e] = string_of(&mut t);
         fails(&t, &deps, "constructor");
+        // A `case` branch's body, and a constructor's `inst` row (short, and wrong).
+        let mut t = base.clone();
+        let e = kind(|k| matches!(k, ExprKind::Case { .. }), &t);
+        let ExprKind::Case { branches, .. } = t.hir.exprs[e] else { unreachable!() };
+        let body = nuni_ir::ExprId(t.hir.extra(branches)[1]);
+        t.expr_type[body] = string_of(&mut t);
+        fails(&t, &deps, "`case` branch");
+        let ctor = kind(
+            |k| matches!(k, ExprKind::Global(g) if g.item.kind() == nuni_ir::ItemKind::Ctor),
+            &base,
+        );
+        let row = base.inst.iter().position(|&(e, _, _)| e == ctor).expect("a constructor row");
+        let mut t = base.clone();
+        t.inst[row].2 = 0;
+        fails(&t, &deps, "union parameters");
+        let mut t = base.clone();
+        let s = string_of(&mut t);
+        t.inst_args[t.inst[row].1 as usize] = s;
+        fails(&t, &deps, "constructor");
+        // Poison in an accepted module: recheck lets `Error` equal anything, `poison_free` not.
+        assert!(nuni_recheck::poison_free(&base).is_ok());
+        let mut t = base.clone();
+        t.expr_type[ctor] = t.types.intern(TypeNode::Error);
+        assert!(nuni_recheck::poison_free(&t).is_err());
+
+        // A class-named union parameter instantiated outside its class.
+        let (base, deps) = typed(
+            "module Main exposing (..)\n\n\ntype Box number\n    = Box number\n\n\nx =\n    Box 1\n",
+        );
+        let ctor = kind(
+            |k| matches!(k, ExprKind::Global(g) if g.item.kind() == nuni_ir::ItemKind::Ctor),
+            &base,
+        );
+        let row = base.inst.iter().position(|&(e, _, _)| e == ctor).expect("a constructor row");
+        let mut t = base.clone();
+        let s = string_of(&mut t);
+        t.inst_args[t.inst[row].1 as usize] = s;
+        fails(&t, &deps, "instantiates a Number variable");
 
         // A lambda whose type does not match its body (in `k = \a b -> a`).
         let (base, deps) = typed(SOUND[1]);

@@ -541,6 +541,26 @@ mod tests {
     }
 
     #[test]
+    fn no_form_cascades_a_poisoned_child() {
+        // I6 per form (M4 CP2): an unbound name is a Names error, and its poison type is
+        // absorbed by `if`, `case`, lists, tuples, negation and constructor application.
+        let union = "type U\n    = U\n\n\ntype T\n    = T U U\n\n\n";
+        for body in [
+            "x =\n    if nowhere then\n        1\n\n    else\n        nowhere\n",
+            "x =\n    case nowhere of\n        y ->\n            y\n",
+            "x =\n    [ nowhere, 1, nowhere ]\n",
+            "x =\n    ( nowhere, 1 )\n",
+            "x =\n    -nowhere\n",
+            "x =\n    T nowhere U\n",
+        ] {
+            let src = format!("{union}{body}");
+            let (_, d) = infer(&src);
+            assert_eq!(type_errors(&d), 0, "{src}: {d:?}");
+            assert!(d.iter().any(|d| d.code == codes::UNBOUND_VARIABLE), "{src}");
+        }
+    }
+
+    #[test]
     fn an_annotation_permits_polymorphic_recursion() {
         let (t, d) = infer("f : a -> a\nf x =\n    (\\_ -> x) (f 1)\n");
         assert_eq!(t, ["f : a -> a"]);

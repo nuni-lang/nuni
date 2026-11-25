@@ -85,3 +85,10 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 ## M4 CP1: contract and recheck skeleton
 - N4 (for CP5): recheck's `scheme_eq` walks every use's whole scheme type (a fresh memo per use, no identity shortcut for ground parts, no ground pairs shared across uses, as the plan specifies). Fine at CP1; `mm-types` and the imported 5,000-field workloads need it.
 - N5 (for CP5): `Hir::effect_cmd`/`effect_sub` have no test yet (an effect module needs kernel-package parse options); add one with CP5's effect-module typing.
+
+## M4 CP2 (expressions), round 1
+- B1 class-named union parameters instantiated without their class: fixed (`Class::of_name` per parameter; conformance ctor-class, ctor-class-mismatch; spec types.ctor).
+- B2 constructors with alias or record arguments poisoned their arguments: canon marks such uses uncovered until CP4/CP5 (conformance ctor-alias-argument, ctor-record-argument).
+- B3 I6 per form: `no_form_cascades_a_poisoned_child`, checked to fail when poison stops unifying silently.
+- B4 kernel references: conformance types/kernel-reference, spec types.kernel.
+- N1 walks index children instead of collecting them. N2 recheck checks inst arguments against quantifier classes; `poison_free` (gate and corpus) for modules inference ran on. N3 help, README and canon docs updated. N4 I6 restated in the architecture. N5 corruption tests for a `case` branch, a constructor row (short and wrong) and a class.

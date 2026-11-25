@@ -20,6 +20,7 @@ fn every_corpus_module_passes_recheck() {
             through: nuni_base::Phase::Types,
             ..Options::default()
         };
+        let root = project.root;
         let result = nuni_base::on_big_stack(move || check(&project, &options));
         for o in &result.modules {
             let Some(t) = &o.typed else { continue };
@@ -33,6 +34,12 @@ fn every_corpus_module_passes_recheck() {
                 .iter()
                 .filter(|&&ty| !matches!(t.types.view(ty), nuni_ir::TypeView::Error))
                 .count();
+            // Dependencies stop at `DEPENDENCY_CEILING`: only the root package is inferred.
+            if o.package == root
+                && let Err(e) = nuni_recheck::poison_free(t)
+            {
+                problems.push(format!("{} {}: accepted, but {}", m.key, o.name, e.message));
+            }
             if let Err(errors) = outcome {
                 problems.push(format!(
                     "{} {}: {:?}",

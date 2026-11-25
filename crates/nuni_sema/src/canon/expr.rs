@@ -362,7 +362,12 @@ impl Lower<'_> {
             // imports, and record-alias constructors with records (CP5, CP4).
             return match self.find_ctor(qual, name, at) {
                 Some(g) => {
-                    if g.module != self.c.module || g.item.kind() != ItemKind::Ctor {
+                    // Its argument types must be ones inference covers too (an alias or a
+                    // record argument would be poison, unifying with anything).
+                    let covered = g.module == self.c.module
+                        && g.item.kind() == ItemKind::Ctor
+                        && self.ctor_args_in_subset(g.item.index());
+                    if !covered {
                         self.unsupported_at(at);
                     }
                     self.push_expr(ExprKind::Global(g), at)

@@ -26,7 +26,7 @@ use std::sync::Arc;
 use nuni_base::IndexVec;
 use nuni_base::hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use nuni_ir::{
-    DefIndex, ExprId, ExprKind, Interface, ItemKind, Literal, PatId, PatKind, TyCon, TypeId,
+    Class, DefIndex, ExprId, ExprKind, Interface, ItemKind, Literal, PatId, PatKind, TyCon, TypeId,
     TypeTable, TypeView, TypedIr,
 };
 
@@ -72,6 +72,58 @@ pub fn recheck(typed: &TypedIr, deps: &[Arc<Interface>]) -> Result<(), Vec<Reche
         c.definition(d);
     }
     if c.errors.is_empty() { Ok(()) } else { Err(c.errors) }
+}
+
+/// Verifies that no recorded type of `typed` contains the poison type `Error`. It holds for an
+/// accepted module (poison only comes from an error or an uncovered form, both of which reject
+/// it); [`recheck`] treats `Error` as equal to anything, so this is what catches poison that
+/// inference let through.
+pub fn poison_free(typed: &TypedIr) -> Result<(), RecheckError> {
+    let tt = &typed.types;
+    let mut seen = HashSet::default();
+    let mut has_error = |root: TypeId| {
+        let mut stack = vec![root];
+        while let Some(t) = stack.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            match tt.view(t) {
+                TypeView::Error => return true,
+                TypeView::Fn(a, r) => stack.extend([a, r]),
+                TypeView::App(_, xs) | TypeView::Tuple(xs) => stack.extend_from_slice(xs),
+                TypeView::Alias { actual, args, .. } => {
+                    stack.push(actual);
+                    stack.extend_from_slice(args);
+                }
+                TypeView::Record { fields, ext, .. } => {
+                    stack.extend(fields.iter().map(|&(_, x)| x));
+                    stack.extend(ext);
+                }
+                TypeView::Var { .. } | TypeView::Unit => {}
+            }
+        }
+        false
+    };
+    let fail = |what: String| Err(RecheckError { message: format!("{what} contains `Error`") });
+    for (e, &t) in typed.expr_type.iter_enumerated() {
+        if has_error(t) {
+            return fail(format!("{e:?}'s type"));
+        }
+    }
+    for (p, &t) in typed.pat_type.iter_enumerated() {
+        if has_error(t) {
+            return fail(format!("{p:?}'s type"));
+        }
+    }
+    for (d, s) in typed.def_scheme.iter_enumerated() {
+        if has_error(s.ty) {
+            return fail(format!("{d:?}'s scheme"));
+        }
+    }
+    if typed.inst_args.iter().any(|&t| has_error(t)) {
+        return fail("an instantiation argument".to_owned());
+    }
+    Ok(())
 }
 
 struct Check<'a> {
@@ -424,6 +476,9 @@ impl Check<'_> {
                 }
                 let subst: Vec<(TypeId, TypeId)> =
                     quants.iter().copied().zip(args.iter().copied()).collect();
+                if !self.classes_admit(e, src, &subst) {
+                    return;
+                }
                 self.scheme_eq(src, scheme.ty, &subst, t)
             }
             // No row: a use inside the definition's own group, at its (monomorphic) type.
@@ -442,6 +497,21 @@ impl Check<'_> {
             );
             self.fail(msg);
         }
+    }
+
+    /// Whether every substituted argument is a type its quantifier's class admits (a
+    /// `number` quantifier never stands for `String`); fails the use when one is not.
+    fn classes_admit(&mut self, e: ExprId, src: &TypeTable, subst: &[(TypeId, TypeId)]) -> bool {
+        for &(q, arg) in subst {
+            if let TypeView::Var { class: Some(c), .. } = src.view(q)
+                && !admits(&self.t.types, c, arg, 0)
+            {
+                let msg = format!("{e:?}: {} instantiates a {c:?} variable", self.show(arg));
+                self.fail(msg);
+                return false;
+            }
+        }
+        true
     }
 
     /// Whether `t` is a `number` type: a variable of class `number`, `Int` or `Float`.
@@ -496,6 +566,9 @@ impl Check<'_> {
                 _ => None,
             })
             .collect();
+        if !self.classes_admit(e, src, &subst) {
+            return;
+        }
         let mut cur = t;
         for &a in &ctor.args {
             match self.view(cur) {
@@ -589,6 +662,38 @@ impl Check<'_> {
 }
 
 /// Follows aliases to the type they stand for.
+/// Whether class `c` admits the type `t` (spec `types.class`): a variable admits it when its
+/// own class is at least as specific.
+fn admits(table: &TypeTable, c: Class, t: TypeId, depth: u32) -> bool {
+    if depth > MAX_DEPTH {
+        return true;
+    }
+    let comparable = |x: TypeId| admits(table, Class::Comparable, x, depth + 1);
+    match table.view(unalias(table, t)) {
+        TypeView::Error => true,
+        TypeView::Var { class: Some(own), .. } => {
+            own == c
+                || matches!(
+                    (own, c),
+                    (Class::Number | Class::CompAppend, Class::Comparable)
+                        | (Class::CompAppend, Class::Appendable)
+                )
+        }
+        TypeView::App(k, []) if k == TyCon::INT || k == TyCon::FLOAT => {
+            matches!(c, Class::Number | Class::Comparable)
+        }
+        TypeView::App(k, []) if k == TyCon::CHAR => c == Class::Comparable,
+        TypeView::App(k, []) if k == TyCon::STRING => c != Class::Number,
+        TypeView::App(k, [x]) if k == TyCon::LIST => match c {
+            Class::Number => false,
+            Class::Appendable => true,
+            Class::Comparable | Class::CompAppend => comparable(*x),
+        },
+        TypeView::Tuple(xs) => c == Class::Comparable && xs.iter().all(|&x| comparable(x)),
+        _ => false,
+    }
+}
+
 fn unalias(table: &TypeTable, mut t: TypeId) -> TypeId {
     while let TypeView::Alias { actual, .. } = table.view(t) {
         t = actual;

@@ -135,12 +135,16 @@ impl<'a> Infer<'a> {
         self.pool[start as usize..(start + len) as usize].to_vec()
     }
 
-    /// The children of a structured content, for walks.
-    fn children(&self, c: Content) -> Vec<u32> {
+    /// Child `i` of a structured content, if it has one: walks index children instead of
+    /// collecting them (the pool only grows, so an index stays valid while they recurse).
+    fn child(&self, c: Content, i: u32) -> Option<u32> {
         match c {
-            Content::Fn(a, b) => vec![a, b],
-            Content::App(_, start, len) | Content::Tuple(start, len) => self.members(start, len),
-            _ => Vec::new(),
+            Content::Fn(a, _) if i == 0 => Some(a),
+            Content::Fn(_, b) if i == 1 => Some(b),
+            Content::App(_, start, len) | Content::Tuple(start, len) if i < len => {
+                Some(self.pool[(start + i) as usize])
+            }
+            _ => None,
         }
     }
 
@@ -224,8 +228,11 @@ impl<'a> Infer<'a> {
         if self.level[r as usize] != GENERIC && self.level[r as usize] > lvl {
             self.level[r as usize] = lvl;
         }
-        for c in self.children(self.content[r as usize]) {
+        let content = self.content[r as usize];
+        let mut i = 0;
+        while let Some(c) = self.child(content, i) {
             self.occurs_adjust(v, c, lvl, depth + 1)?;
+            i += 1;
         }
         Ok(())
     }
@@ -476,8 +483,11 @@ impl<'a> Infer<'a> {
         if lvl != GENERIC && lvl > outer {
             self.level[r as usize] = GENERIC;
         }
-        for c in self.children(self.content[r as usize]) {
+        let content = self.content[r as usize];
+        let mut i = 0;
+        while let Some(c) = self.child(content, i) {
             self.generalize(c, outer, depth + 1);
+            i += 1;
         }
     }
 
@@ -498,8 +508,10 @@ impl<'a> Infer<'a> {
                 }
             }
             other => {
-                for c in self.children(other) {
+                let mut i = 0;
+                while let Some(c) = self.child(other, i) {
                     self.generic_vars(c, out, depth + 1);
+                    i += 1;
                 }
             }
         }
@@ -694,8 +706,15 @@ impl<'a> Infer<'a> {
         let (u, k) = self.ctor_of[g.item.index() as usize];
         let hir = self.hir;
         let union = &hir.unions[u];
-        let params: Vec<u32> =
-            union.params.iter().map(|_| self.fresh(Content::Flex(None))).collect();
+        // A parameter named like a class keeps it (`Solve.hs` `nameToContent`).
+        let params: Vec<u32> = union
+            .params
+            .iter()
+            .map(|&p| {
+                let class = Class::of_name(self.interner.resolve(p));
+                self.fresh(Content::Flex(class))
+            })
+            .collect();
         let mut names: HashMap<Symbol, u32> =
             union.params.iter().copied().zip(params.iter().copied()).collect();
         let args: Vec<AnnId> = hir.extra(union.ctors[k].args).iter().map(|&a| AnnId(a)).collect();

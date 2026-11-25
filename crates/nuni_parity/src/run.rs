@@ -321,6 +321,15 @@ pub fn compare_project(
     }
     for m in result.modules.iter().filter(|m| m.verdict == NuniVerdict::Accept) {
         let Some(t) = &m.typed else { continue };
+        // Only modules inference ran on are poison free: the root package's, through Types
+        // (dependencies stop at `DEPENDENCY_CEILING`).
+        let inferred = m.package == project.root && through >= Phase::Types;
+        if inferred && let Err(e) = nuni_recheck::poison_free(t) {
+            report.mismatches.push(format!(
+                "recheck {} {}: accepted, but {}",
+                project.packages[m.package].name, m.name, e.message
+            ));
+        }
         if let Err(errors) = nuni_recheck::recheck(t, &result.interfaces) {
             report.mismatches.push(format!(
                 "recheck {} {}: {} inconsistencies, first: {}",

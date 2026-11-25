@@ -28,7 +28,14 @@ the empty list `[]` has type `List a` for a fresh `a`.
 
 <a id="types.ctor"></a>
 **[types.ctor]** A union constructor `C : t₁ -> … -> tₙ -> T a₁ … aₘ` used as a value has that
-type with each parameter `aᵢ` replaced by a fresh variable, separately at every use.
+type with each parameter `aᵢ` replaced by a fresh variable, separately at every use; a parameter
+named like a class (`type Box number = Box number`) stands only for what its class admits
+(see types.class).
+
+<a id="types.kernel"></a>
+**[types.kernel]** A kernel value `Elm.Kernel.M.v` (in a kernel package) is unconstrained: every
+use has a fresh type, so one value may be used at several types (`Constrain/Expression.hs`,
+`VarKernel` is `CTrue`).
 
 ## Constrained type variables
 

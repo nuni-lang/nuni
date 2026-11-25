@@ -24,7 +24,7 @@
 //! only from zero-parameter definitions; a cycle there would never terminate (CYCLIC VALUE).
 //!
 //! Every expression and pattern is canonicalized. A definition using what inference does not
-//! cover yet (beyond literals, variables, lambdas and calls) is marked [`Def::unsupported`]:
+//! cover yet (the forms of `docs/spec/06-types.md` so far) is marked [`Def::unsupported`]:
 //! inference skips it with one Types diagnostic (plan M3-D5).
 
 mod decls;
@@ -335,6 +335,19 @@ impl<'a> Lower<'a> {
 
     /// Whether inference handles an annotation (M3-D5): variables, arrows, unit and nullary
     /// unions.
+    /// Whether every argument type of the module's constructor `k` is in [`Lower::ann_in_subset`].
+    fn ctor_args_in_subset(&self, k: u32) -> bool {
+        let mut k = k as usize;
+        for u in &self.hir.unions {
+            if k < u.ctors.len() {
+                let args = u.ctors[k].args;
+                return self.hir.extra(args).iter().all(|&a| self.ann_in_subset(AnnId(a)));
+            }
+            k -= u.ctors.len();
+        }
+        false
+    }
+
     fn ann_in_subset(&self, a: AnnId) -> bool {
         match self.hir.anns[a] {
             AnnKind::Var(_) | AnnKind::Unit | AnnKind::Error => true,
