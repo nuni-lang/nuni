@@ -37,6 +37,57 @@ named like a class (`type Box number = Box number`) stands only for what its cla
 use has a fresh type, so one value may be used at several types (`Constrain/Expression.hs`,
 `VarKernel` is `CTrue`).
 
+## Patterns
+
+A pattern has a type, and the values it matches have that type; the variables it binds get
+the types of the parts they stand for. A sub-pattern is checked against the type its position
+gives it (`Constrain/Pattern.hs`).
+
+<a id="types.pattern.literal"></a>
+**[types.pattern.literal]** An integer pattern has type `Int` (never `Float`: unlike an integer
+expression, it is not a `number`), a string pattern `String`, a character pattern `Char`.
+
+<a id="types.pattern.tuple"></a>
+**[types.pattern.tuple]** A tuple pattern has the tuple of its parts' types.
+
+<a id="types.pattern.list"></a>
+**[types.pattern.list]** A list pattern `[p₁, …, pₙ]` has type `List t` with every part of type
+`t`; `p :: q` has type `List t` where `p` has type `t` and `q` has type `List t`.
+
+<a id="types.pattern.alias"></a>
+**[types.pattern.alias]** `p as x` has the type of `p`, and `x` is bound at that type.
+
+<a id="types.pattern.unit"></a>
+**[types.pattern.unit]** `()` has type `()`.
+
+<a id="types.pattern.ctor"></a>
+**[types.pattern.ctor]** `C p₁ … pₙ`, for `C : t₁ -> … -> tₙ -> T a₁ … aₘ`, has type
+`T a₁ … aₘ` with each parameter replaced by a fresh variable (classed by its name, as in
+types.ctor), and each `pᵢ` has the corresponding `tᵢ`.
+
+## Let
+
+<a id="types.let"></a>
+**[types.let]** A `let`'s definitions are checked in groups of mutually dependent definitions,
+in dependency order; within its group a definition has one type, and after the group each is
+generalized over the type variables nothing outside it fixes, so later uses may instantiate
+them differently (`let id a = a in ( id 1, id "s" )`). A variable fixed from outside, such as
+the type of an enclosing function's parameter, is not generalized. The `let` has the type of
+its body.
+
+<a id="types.let.destructure"></a>
+**[types.let.destructure]** A destructuring `p = e` checks `e` against the pattern's type, and
+generalizes each variable `p` binds on its own:
+`let ( f, _ ) = ( \a -> a, 0 ) in ( f 1, f "a" )` is accepted.
+
+<a id="types.let.annotation"></a>
+**[types.let.annotation]** An annotated `let` definition has its annotation's type, generalized
+over the annotation's variables, and its body is checked with those variables rigid. A
+variable name an enclosing annotation already uses is that annotation's variable (rigid in the
+enclosing body), not a new one, and is not generalized (`Constrain/Expression.hs`, the rigid
+type variables in scope). An annotation whose variable would stand for a type from outside the
+definition is a type error (elm 0.19.1 crashes there).
+
 ## Constrained type variables
 
 <a id="types.class"></a>

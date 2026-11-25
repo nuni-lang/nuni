@@ -552,12 +552,46 @@ mod tests {
             "x =\n    ( nowhere, 1 )\n",
             "x =\n    -nowhere\n",
             "x =\n    T nowhere U\n",
+            "x =\n    let\n        y =\n            nowhere\n    in\n    [ y, 1, y ]\n",
+            "x =\n    case nowhere of\n        ( a, 1 ) ->\n            a\n\n        _ ->\n            nowhere\n",
+            "x =\n    case nowhere of\n        (T a U) :: rest ->\n            a\n\n        _ ->\n            nowhere\n",
         ] {
             let src = format!("{union}{body}");
             let (_, d) = infer(&src);
             assert_eq!(type_errors(&d), 0, "{src}: {d:?}");
             assert!(d.iter().any(|d| d.code == codes::UNBOUND_VARIABLE), "{src}");
         }
+    }
+
+    #[test]
+    fn a_let_annotation_variable_may_not_escape() {
+        // `a` would stand for `y`'s type, which is fixed outside `g` (Elm crashes here).
+        let src =
+            "f y =\n    let\n        g : a -> a\n        g x =\n            y\n    in\n    g\n";
+        let (_, d) = infer(src);
+        assert!(d.iter().any(|d| d.code == codes::ESCAPED_TYPE_VARIABLE), "{d:?}");
+        // A variable an enclosing annotation binds is that variable (RTV), not an escape.
+        let src = "f : b -> b\nf y =\n    let\n        g : b -> b\n        g x =\n            y\n    in\n    g y\n";
+        let (t, d) = infer(src);
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(t, ["f : b -> b"]);
+        // A polymorphic one used at its own variable is fine.
+        let (_, d) = infer(
+            "f y =\n    let\n        g : a -> a\n        g x =\n            x\n    in\n    g y\n",
+        );
+        assert!(d.is_empty(), "{d:?}");
+    }
+
+    #[test]
+    fn a_let_generalizes_only_what_is_its_own() {
+        // `k` is `z`'s type, fixed by the enclosing parameter: `k` is not polymorphic.
+        let (_, d) =
+            infer("h z =\n    let\n        k =\n            z\n    in\n    ( k 1, k \"a\" )\n");
+        assert_eq!(type_errors(&d), 1, "{d:?}");
+        let (t, d) =
+            infer("h z =\n    let\n        id a =\n            a\n    in\n    ( id z, id 1 )\n");
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(t, ["h : a -> ( a, number )"]);
     }
 
     #[test]

@@ -26,8 +26,8 @@ use std::sync::Arc;
 use nuni_base::IndexVec;
 use nuni_base::hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use nuni_ir::{
-    Class, DefIndex, ExprId, ExprKind, Interface, ItemKind, Literal, PatId, PatKind, TyCon, TypeId,
-    TypeTable, TypeView, TypedIr,
+    Class, DefIndex, ExprId, ExprKind, Interface, ItemKind, LetDefId, Literal, LocalId, PatId,
+    PatKind, Range, TyCon, TypeId, TypeTable, TypeView, TypedIr,
 };
 
 /// One inconsistency found in a typed IR.
@@ -71,6 +71,10 @@ pub fn recheck(typed: &TypedIr, deps: &[Arc<Interface>]) -> Result<(), Vec<Reche
     for (d, _) in typed.hir.defs.iter_enumerated() {
         c.definition(d);
     }
+    for (d, _) in typed.hir.let_defs.iter_enumerated() {
+        c.let_def(d);
+    }
+    c.generalizations();
     if c.errors.is_empty() { Ok(()) } else { Err(c.errors) }
 }
 
@@ -281,9 +285,32 @@ impl Check<'_> {
                 }
             }
             ExprKind::Local(l) => {
-                // Generalized locals (non-empty `local_quant`) arrive with `let` (M4 CP3).
                 let b = self.t.local_type[l];
-                if !self.eq(t, b) {
+                let tir = self.t;
+                let quants = slice(&tir.quants, tir.local_quant[l]);
+                // Through its row when the binder is generalized (an unannotated one used in its
+                // own group has none, and is used at the binder's type).
+                let ok = match self.inst.get(&e) {
+                    Some(&(start, len)) => {
+                        let args = &tir.inst_args[start as usize..(start + len) as usize];
+                        if args.len() != quants.len() {
+                            let msg = format!(
+                                "{e:?}: {} instantiation arguments for local {l:?}'s {} quantifiers",
+                                args.len(),
+                                quants.len()
+                            );
+                            return self.fail(msg);
+                        }
+                        let subst: Vec<(TypeId, TypeId)> =
+                            quants.iter().copied().zip(args.iter().copied()).collect();
+                        if !self.classes_admit(e, &tir.types, &subst) {
+                            return;
+                        }
+                        self.scheme_eq(&tir.types, b, &subst, t)
+                    }
+                    None => self.eq(t, b),
+                };
+                if !ok {
                     let msg = format!(
                         "{e:?}: local {l:?} used at {} but bound at {}",
                         self.show(t),
@@ -435,6 +462,17 @@ impl Check<'_> {
                         "{e:?}: call result {} recorded as {}",
                         self.show(cur),
                         self.show(t)
+                    );
+                    self.fail(msg);
+                }
+            }
+            ExprKind::Let { body, .. } => {
+                let bt = self.t.expr_type[body];
+                if !self.eq(t, bt) {
+                    let msg = format!(
+                        "{e:?}: a `let` recorded as {} but its body {}",
+                        self.show(t),
+                        self.show(bt)
                     );
                     self.fail(msg);
                 }
@@ -606,14 +644,214 @@ impl Check<'_> {
 
     fn pattern(&mut self, p: PatId) {
         let t = self.t.pat_type[p];
-        if let PatKind::Var(l) = self.t.hir.pats[p] {
-            let b = self.t.local_type[l];
-            if !self.eq(t, b) {
-                let msg = format!(
-                    "{p:?}: pattern {} binds local {l:?} at {}",
-                    self.show(t),
-                    self.show(b)
-                );
+        if matches!(self.view(t), TypeView::Error) {
+            return;
+        }
+        let tir = self.t;
+        let hir = &tir.hir;
+        let pt = |q: PatId| tir.pat_type[q];
+        let bad = match hir.pats[p] {
+            PatKind::Var(l) | PatKind::Alias(_, l) if !self.eq(t, tir.local_type[l]) => {
+                Some(format!("binds local {l:?} at {}", self.show(tir.local_type[l])))
+            }
+            PatKind::Alias(inner, _) if !self.eq(t, pt(inner)) => {
+                Some(format!("aliases a pattern of {}", self.show(pt(inner))))
+            }
+            PatKind::Var(_) | PatKind::Alias(..) | PatKind::Anything => None,
+            PatKind::Literal(lit) => {
+                let want = match lit {
+                    Literal::Int => Some(TyCon::INT),
+                    Literal::Float => Some(TyCon::FLOAT),
+                    Literal::String => Some(TyCon::STRING),
+                    Literal::Char => Some(TyCon::CHAR),
+                    Literal::Unit => None,
+                };
+                let ok = match (want, self.view(t)) {
+                    (Some(c), TypeView::App(k, [])) => c == k,
+                    (None, TypeView::Unit) => true,
+                    _ => false,
+                };
+                (!ok).then(|| format!("is a {lit:?} literal"))
+            }
+            PatKind::Unit => {
+                (!matches!(self.view(t), TypeView::Unit)).then(|| "is `()`".to_owned())
+            }
+            PatKind::Tuple(r) => {
+                let ok = match self.view(t) {
+                    TypeView::Tuple(xs) => {
+                        xs.len() == r.len as usize
+                            && xs.iter().zip(hir.extra(r)).all(|(&x, &q)| self.eq(x, pt(PatId(q))))
+                    }
+                    _ => false,
+                };
+                (!ok).then(|| "is a tuple of other parts".to_owned())
+            }
+            PatKind::List(r) => {
+                let ok = match self.view(t) {
+                    TypeView::App(c, [e]) if c == TyCon::LIST => {
+                        hir.extra(r).iter().all(|&q| self.eq(*e, pt(PatId(q))))
+                    }
+                    _ => false,
+                };
+                (!ok).then(|| "is a list of other parts".to_owned())
+            }
+            PatKind::Cons(h, tail) => {
+                let ok = match self.view(t) {
+                    TypeView::App(c, [e]) if c == TyCon::LIST => {
+                        self.eq(*e, pt(h)) && self.eq(t, pt(tail))
+                    }
+                    _ => false,
+                };
+                (!ok).then(|| "is a `::` of other parts".to_owned())
+            }
+            PatKind::Ctor { head, args } => self.ctor_pattern(hir.heads[head as usize], args, t),
+            PatKind::Record(_) | PatKind::Error => None,
+        };
+        if let Some(why) = bad {
+            let msg = format!("{p:?}: a pattern recorded as {} {why}", self.show(t));
+            self.fail(msg);
+        }
+    }
+
+    /// A constructor pattern of type `t`: the union applied to some arguments, and each
+    /// argument pattern its constructor argument type under them (and their classes).
+    fn ctor_pattern(&mut self, g: nuni_ir::GlobalRef, args: Range, t: TypeId) -> Option<String> {
+        let Some(iface) = self.deps.get(g.module.0 as usize) else {
+            return Some(format!("has no interface for {:?}", g.module));
+        };
+        let Some(ctor) = iface.ctors.get(g.item.index() as usize) else {
+            return Some(format!("names no constructor {}", g.item.index()));
+        };
+        let union = &iface.unions[ctor.union as usize];
+        let con = TyCon {
+            author: iface.canonical.author,
+            project: iface.canonical.project,
+            module: iface.canonical.module,
+            name: union.name,
+        };
+        let row: Vec<TypeId> = match self.view(t) {
+            TypeView::App(c, xs) if c == con && xs.len() == union.params.len() => xs.to_vec(),
+            _ => return Some("is not its constructor's union".to_owned()),
+        };
+        let src = &*iface.types;
+        let mut vars = Vec::new();
+        let mut seen = HashSet::default();
+        for &a in &ctor.args {
+            variables(src, a, &mut seen, &mut vars);
+        }
+        let subst: Vec<(TypeId, TypeId)> = vars
+            .iter()
+            .filter_map(|&v| match src.view(v) {
+                TypeView::Var { name: Some(n), .. } => {
+                    union.params.iter().position(|&p| p == n).map(|i| (v, row[i]))
+                }
+                _ => None,
+            })
+            .collect();
+        for &(q, arg) in &subst {
+            if let TypeView::Var { class: Some(c), .. } = src.view(q)
+                && !admits(&self.t.types, c, arg, 0)
+            {
+                return Some(format!("instantiates a {c:?} variable with {}", self.show(arg)));
+            }
+        }
+        let tir = self.t;
+        let pats = tir.hir.extra(args);
+        if pats.len() != ctor.args.len() {
+            return Some("has the wrong number of arguments".to_owned());
+        }
+        for (&a, &q) in ctor.args.iter().zip(pats) {
+            if !self.scheme_eq(src, a, &subst, tir.pat_type[PatId(q)]) {
+                return Some("has an argument of another type".to_owned());
+            }
+        }
+        None
+    }
+
+    /// A `let` definition: a function's or value's body is its local's type (parameters
+    /// folded into arrows), a destructuring's body is its pattern's type.
+    fn let_def(&mut self, d: LetDefId) {
+        let tir = self.t;
+        let def = tir.hir.let_defs[d];
+        let bt = tir.expr_type[def.body];
+        match (def.pattern, def.local) {
+            (Some(p), _) => {
+                let pt = tir.pat_type[p];
+                if !self.eq(pt, bt) {
+                    let msg = format!(
+                        "{d:?}: a destructuring of {} by a pattern of {}",
+                        self.show(bt),
+                        self.show(pt)
+                    );
+                    self.fail(msg);
+                }
+            }
+            (None, Some(l)) => {
+                let lt = tir.local_type[l];
+                if matches!(self.view(lt), TypeView::Error) {
+                    return;
+                }
+                let mut cur = lt;
+                for &p in tir.hir.extra(def.params) {
+                    let pt = tir.pat_type[PatId(p)];
+                    match self.view(cur) {
+                        TypeView::Error => return,
+                        TypeView::Fn(a, r) if self.eq(a, pt) => cur = r,
+                        _ => {
+                            let msg = format!(
+                                "{d:?}: local type {} does not take parameter {}",
+                                self.show(cur),
+                                self.show(pt)
+                            );
+                            return self.fail(msg);
+                        }
+                    }
+                }
+                if !self.eq(cur, bt) {
+                    let msg = format!(
+                        "{d:?}: local type result {} but body {}",
+                        self.show(cur),
+                        self.show(bt)
+                    );
+                    self.fail(msg);
+                }
+            }
+            (None, None) => {}
+        }
+    }
+
+    /// Every generalized local's quantifiers are distinct variables of its type, and none is
+    /// fixed by a binder in scope at its `let` (over-generalization): the types of enclosing
+    /// parameters, `case` patterns, the definitions whose bodies enclose it (and their group),
+    /// and an enclosing `let`'s locals outside their own quantifiers.
+    fn generalizations(&mut self) {
+        let tir = self.t;
+        let hir = &tir.hir;
+        if tir.local_quant.iter().all(|q| q.len == 0) {
+            return;
+        }
+        let tree = Tree::new(hir);
+        for (l, &q) in tir.local_quant.iter_enumerated() {
+            if q.len == 0 {
+                continue;
+            }
+            let quants = slice(&tir.quants, q);
+            let mut own = Vec::new();
+            variables(&tir.types, tir.local_type[l], &mut HashSet::default(), &mut own);
+            let distinct: HashSet<TypeId> = quants.iter().copied().collect();
+            if distinct.len() != quants.len() || !quants.iter().all(|x| own.contains(x)) {
+                let msg =
+                    format!("{l:?}: quantifiers {quants:?} are not distinct variables of its type");
+                self.fail(msg);
+                continue;
+            }
+            let Some(&d) = tree.binder.get(&l) else {
+                self.fail(format!("{l:?}: generalized but bound by no `let`"));
+                continue;
+            };
+            let env = tree.scope_vars(tir, d);
+            if let Some(x) = quants.iter().find(|x| env.contains(x)) {
+                let msg = format!("{l:?}: quantifies {x:?}, which a binder in scope fixes");
                 self.fail(msg);
             }
         }
@@ -690,6 +928,223 @@ fn admits(table: &TypeTable, c: Class, t: TypeId, depth: u32) -> bool {
         },
         TypeView::Tuple(xs) => c == Class::Comparable && xs.iter().all(|&x| comparable(x)),
         _ => false,
+    }
+}
+
+fn slice(pool: &[TypeId], r: Range) -> &[TypeId] {
+    &pool[r.start as usize..(r.start + r.len) as usize]
+}
+
+/// Where an expression sits: under another expression, as a top-level definition's body, or
+/// as a `let` definition's body.
+#[derive(Clone, Copy, PartialEq)]
+enum Up {
+    Expr(ExprId),
+    Def(DefIndex),
+    LetDef(LetDefId),
+}
+
+/// The HIR's parent links, for scope walks.
+struct Tree {
+    up: Vec<Option<Up>>,
+    /// Each `let` definition's `let` expression, and the definitions of its group.
+    let_of: HashMap<LetDefId, (ExprId, Vec<LetDefId>)>,
+    /// Each local bound by a `let` definition (its name or its destructuring).
+    binder: HashMap<LocalId, LetDefId>,
+}
+
+impl Tree {
+    fn new(hir: &nuni_ir::Hir) -> Tree {
+        let mut up = vec![None; hir.exprs.len()];
+        let mut set = |e: u32, u: Up| up[e as usize] = Some(u);
+        let mut let_of = HashMap::default();
+        for (e, k) in hir.exprs.iter_enumerated() {
+            let p = Up::Expr(e);
+            match *k {
+                ExprKind::Lambda { body, .. } => set(body.0, p),
+                ExprKind::Call { func, args } => {
+                    set(func.0, p);
+                    for &a in hir.extra(args) {
+                        set(a, p);
+                    }
+                }
+                ExprKind::Negate(x) | ExprKind::Access { record: x, .. } => set(x.0, p),
+                ExprKind::List(r) | ExprKind::Tuple(r) => {
+                    for &x in hir.extra(r) {
+                        set(x, p);
+                    }
+                }
+                ExprKind::If { branches, otherwise } => {
+                    for &x in hir.extra(branches) {
+                        set(x, p);
+                    }
+                    set(otherwise.0, p);
+                }
+                ExprKind::Case { scrutinee, branches } => {
+                    set(scrutinee.0, p);
+                    for pair in hir.extra(branches).chunks(2) {
+                        if let [_, b] = pair {
+                            set(*b, p);
+                        }
+                    }
+                }
+                ExprKind::Let { defs, body } => {
+                    set(body.0, p);
+                    let ids: Vec<LetDefId> = hir.extra(defs).iter().map(|&d| LetDefId(d)).collect();
+                    let mut start = 0;
+                    for i in 0..ids.len() {
+                        set(hir.let_defs[ids[i]].body.0, Up::LetDef(ids[i]));
+                        if hir.let_defs[ids[i]].group_end || i + 1 == ids.len() {
+                            for &d in &ids[start..=i] {
+                                let_of.insert(d, (e, ids[start..=i].to_vec()));
+                            }
+                            start = i + 1;
+                        }
+                    }
+                }
+                ExprKind::Update { record, fields } => {
+                    set(record.0, p);
+                    for pair in hir.extra(fields).chunks(2) {
+                        if let [_, x] = pair {
+                            set(*x, p);
+                        }
+                    }
+                }
+                ExprKind::Record(fields) => {
+                    for pair in hir.extra(fields).chunks(2) {
+                        if let [_, x] = pair {
+                            set(*x, p);
+                        }
+                    }
+                }
+                ExprKind::Literal(_)
+                | ExprKind::Local(_)
+                | ExprKind::Global(_)
+                | ExprKind::Kernel(..)
+                | ExprKind::Accessor(_)
+                | ExprKind::Error => {}
+            }
+        }
+        for (d, def) in hir.defs.iter_enumerated() {
+            set(def.body.0, Up::Def(d));
+        }
+        let mut binder = HashMap::default();
+        for (d, def) in hir.let_defs.iter_enumerated() {
+            if let Some(l) = def.local {
+                binder.insert(l, d);
+            }
+            if let Some(p) = def.pattern {
+                let mut ls = Vec::new();
+                pattern_locals(hir, p, &mut ls);
+                for l in ls {
+                    binder.insert(l, d);
+                }
+            }
+        }
+        Tree { up, let_of, binder }
+    }
+
+    /// The type variables fixed in scope at `let` definition `d`'s `let`.
+    fn scope_vars(&self, tir: &TypedIr, d: LetDefId) -> HashSet<TypeId> {
+        let hir = &tir.hir;
+        let mut env = HashSet::default();
+        let add = |t: TypeId, env: &mut HashSet<TypeId>| {
+            let mut vs = Vec::new();
+            variables(&tir.types, t, &mut HashSet::default(), &mut vs);
+            env.extend(vs);
+        };
+        let Some((start, _)) = self.let_of.get(&d) else { return env };
+        let mut child = *start;
+        loop {
+            match self.up[child.0 as usize] {
+                None => break,
+                Some(Up::Def(top)) => {
+                    add(tir.def_scheme[top].ty, &mut env);
+                    break;
+                }
+                Some(Up::LetDef(ld)) => {
+                    // Inside a definition's body: its group's binders are monomorphic here.
+                    let Some((e, group)) = self.let_of.get(&ld) else { break };
+                    for &g in group {
+                        let def = hir.let_defs[g];
+                        if let Some(l) = def.local {
+                            add(tir.local_type[l], &mut env);
+                        }
+                        if let Some(p) = def.pattern {
+                            add(tir.pat_type[p], &mut env);
+                        }
+                    }
+                    child = *e;
+                }
+                Some(Up::Expr(p)) => {
+                    match hir.exprs[p] {
+                        ExprKind::Lambda { params, body } if body == child => {
+                            for &q in hir.extra(params) {
+                                add(tir.pat_type[PatId(q)], &mut env);
+                            }
+                        }
+                        ExprKind::Case { branches, .. } => {
+                            for pair in hir.extra(branches).chunks(2) {
+                                if let [q, b] = pair
+                                    && *b == child.0
+                                {
+                                    add(tir.pat_type[PatId(*q)], &mut env);
+                                }
+                            }
+                        }
+                        ExprKind::Let { defs, body } if body == child => {
+                            for &x in hir.extra(defs) {
+                                let def = hir.let_defs[LetDefId(x)];
+                                let mut ls: Vec<LocalId> = def.local.into_iter().collect();
+                                if let Some(q) = def.pattern {
+                                    pattern_locals(hir, q, &mut ls);
+                                }
+                                for l in ls {
+                                    let quants = slice(&tir.quants, tir.local_quant[l]);
+                                    let mut vs = Vec::new();
+                                    variables(
+                                        &tir.types,
+                                        tir.local_type[l],
+                                        &mut HashSet::default(),
+                                        &mut vs,
+                                    );
+                                    env.extend(vs.into_iter().filter(|v| !quants.contains(v)));
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                    child = p;
+                }
+            }
+        }
+        env
+    }
+}
+
+fn pattern_locals(hir: &nuni_ir::Hir, p: PatId, out: &mut Vec<LocalId>) {
+    match hir.pats[p] {
+        PatKind::Var(l) => out.push(l),
+        PatKind::Alias(inner, l) => {
+            pattern_locals(hir, inner, out);
+            out.push(l);
+        }
+        PatKind::Tuple(r) | PatKind::List(r) => {
+            for &x in hir.extra(r) {
+                pattern_locals(hir, PatId(x), out);
+            }
+        }
+        PatKind::Ctor { args, .. } => {
+            for &x in hir.extra(args) {
+                pattern_locals(hir, PatId(x), out);
+            }
+        }
+        PatKind::Cons(h, t) => {
+            pattern_locals(hir, h, out);
+            pattern_locals(hir, t, out);
+        }
+        PatKind::Record(r) => out.extend(hir.extra(r).iter().map(|&l| LocalId(l))),
+        PatKind::Anything | PatKind::Literal(_) | PatKind::Unit | PatKind::Error => {}
     }
 }
 

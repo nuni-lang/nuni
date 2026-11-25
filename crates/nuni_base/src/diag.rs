@@ -189,6 +189,9 @@ pub mod codes {
     pub const TYPE_MISMATCH: DiagCode = DiagCode(4001);
     /// A type that would have to contain itself.
     pub const INFINITE_TYPE: DiagCode = DiagCode(4002);
+    /// A `let` annotation's type variable that stands for a type from outside the
+    /// definition (more general than the definition is; Elm crashes, `Solve.hs` `isGeneric`).
+    pub const ESCAPED_TYPE_VARIABLE: DiagCode = DiagCode(4003);
 
     // 9xxx — limits and internal errors.
     /// Syntactic nesting deeper than the limit.

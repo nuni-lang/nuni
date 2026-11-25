@@ -27,8 +27,8 @@ use nuni_base::hash::FxHashMap as HashMap;
 
 use nuni_base::{DiagCode, Diagnostic, FileId, IndexVec, Interner, Phase, Span, Symbol, codes};
 use nuni_ir::{
-    AnnId, AnnKind, Class, DefIndex, ExprId, ExprKind, Hir, ItemKind, Literal, LocalId, PatId,
-    PatKind, Scheme, TyCon, TypeId, TypeNode, TypeTable, TypedIr,
+    AnnId, AnnKind, Class, DefIndex, ExprId, ExprKind, Hir, ItemKind, LetDef, LetDefId, Literal,
+    LocalId, PatId, PatKind, Scheme, TyCon, TypeId, TypeNode, TypeTable, TypedIr,
 };
 
 /// The deepest type term inference builds (architecture I5).
@@ -88,6 +88,17 @@ struct Infer<'a> {
     pat_var: IndexVec<PatId, u32>,
     /// The type variable of each local, or [`NONE`] before its binder is inferred.
     local_var: IndexVec<LocalId, u32>,
+    /// Whether a local's binder is generalized: its uses are instantiated (`let` definitions
+    /// after their group, annotated ones within it too).
+    local_poly: IndexVec<LocalId, bool>,
+    /// A generalized local's generic variables when its group was generalized, as a range of
+    /// `local_gen_pool` (an enclosing definition's generalization later makes more of its
+    /// type's variables generic, but those are not its quantifiers).
+    local_gen: IndexVec<LocalId, (u32, u32)>,
+    local_gen_pool: Vec<u32>,
+    /// The rigid type variables in scope (Elm's RTV): each enclosing annotation's variable
+    /// names, mapped to the skolems its body is checked against.
+    rtv: HashMap<Symbol, u32>,
     /// Instantiation scratch, indexed by type variable: `copy[v]` is valid in the current
     /// instantiation when `copy_mark[v] == copy_epoch` (flat arrays, no per-use map).
     copy: Vec<u32>,
@@ -563,6 +574,77 @@ impl<'a> Infer<'a> {
         copy
     }
 
+    /// A use `e` of a generalized binder of type `v`: a fresh instance, its generic variables
+    /// (in preorder of first occurrence, the scheme's order) recorded as `e`'s `inst` row.
+    fn use_scheme(&mut self, e: ExprId, v: u32) -> u32 {
+        let mut vars = Vec::new();
+        self.new_walk();
+        self.generic_vars(v, &mut vars, 0);
+        self.instance(e, v, &vars)
+    }
+
+    /// A use `e` of generalized local `l`: instantiates the generic variables recorded at its
+    /// generalization (its `local_quant`).
+    fn use_local(&mut self, e: ExprId, l: LocalId) -> u32 {
+        let (from, len) = self.local_gen[l];
+        let vars = self.local_gen_pool[from as usize..(from + len) as usize].to_vec();
+        self.instance(e, self.local_var[l], &vars)
+    }
+
+    /// A fresh instance of `v` with `vars` (its generic variables) copied, recorded as `e`'s
+    /// row.
+    fn instance(&mut self, e: ExprId, v: u32, vars: &[u32]) -> u32 {
+        let fresh: Vec<u32> = vars
+            .iter()
+            .map(|&g| {
+                let c = match self.content[g as usize] {
+                    Content::Rigid(_, class) | Content::Flex(class) => Content::Flex(class),
+                    other => other,
+                };
+                self.fresh(c)
+            })
+            .collect();
+        self.new_instance();
+        for (&g, &f) in vars.iter().zip(&fresh) {
+            self.set_copy(g, f);
+        }
+        // A use of a binder with no quantifiers has no row (the contract).
+        if !fresh.is_empty() {
+            self.inst.push((e, fresh));
+        }
+        self.instantiate(v, 0)
+    }
+
+    /// Checks `body` (an annotated definition's type, `ann`) against rigid copies of the
+    /// annotation's generic variables, with their names in scope as rigid (RTV) while it is
+    /// checked. Returns the skolems.
+    fn check_annotated(
+        &mut self,
+        ann: u32,
+        body: impl FnOnce(&mut Self) -> u32,
+        at: (u32, u32),
+    ) -> Vec<u32> {
+        let mut vars = Vec::new();
+        self.new_walk();
+        self.generic_vars(ann, &mut vars, 0);
+        let skolems: Vec<u32> =
+            vars.iter().map(|&g| self.fresh(self.content[g as usize])).collect();
+        self.new_instance();
+        let saved = self.rtv.clone();
+        for (&g, &s) in vars.iter().zip(&skolems) {
+            self.set_copy(g, s);
+            self.skolems.push((s, g));
+            if let Content::Rigid(name, _) = self.content[g as usize] {
+                self.rtv.insert(name, s);
+            }
+        }
+        let expected = self.instantiate(ann, 0);
+        let bt = body(self);
+        self.expect(bt, expected, at);
+        self.rtv = saved;
+        skolems
+    }
+
     // ---- expressions ----
 
     fn expr(&mut self, e: ExprId) -> u32 {
@@ -575,6 +657,7 @@ impl<'a> Infer<'a> {
             ExprKind::Literal(Literal::Unit) => self.fresh(Content::Unit),
             ExprKind::Local(l) => match self.local_var[l] {
                 NONE => self.fresh(Content::Error),
+                _ if self.local_poly[l] => self.use_local(e, l),
                 v => v,
             },
             ExprKind::Global(g) if g.item.kind() == ItemKind::Ctor => self.ctor_use(e, g),
@@ -586,30 +669,7 @@ impl<'a> Infer<'a> {
                     self.limit(codes::WORK_LIMIT, at, "type inference exceeded its work budget");
                     self.fresh(Content::Error)
                 } else if self.def_done[def] {
-                    let mut vars = Vec::new();
-                    self.new_walk();
-                    self.generic_vars(dv, &mut vars, 0);
-                    let fresh: Vec<u32> = vars
-                        .iter()
-                        .map(|&g| {
-                            let c = match self.content[g as usize] {
-                                Content::Rigid(_, class) | Content::Flex(class) => {
-                                    Content::Flex(class)
-                                }
-                                other => other,
-                            };
-                            self.fresh(c)
-                        })
-                        .collect();
-                    self.new_instance();
-                    for (&g, &f) in vars.iter().zip(&fresh) {
-                        self.set_copy(g, f);
-                    }
-                    // A use of a definition with no quantifiers has no row (the contract).
-                    if !fresh.is_empty() {
-                        self.inst.push((e, fresh));
-                    }
-                    self.instantiate(dv, 0)
+                    self.use_scheme(e, dv)
                 } else {
                     dv
                 }
@@ -682,10 +742,22 @@ impl<'a> Infer<'a> {
                 }
                 result
             }
+            ExprKind::Let { defs, body } => {
+                // Groups of mutually dependent definitions, in dependency order.
+                let hir = self.hir;
+                let ids = hir.extra(defs);
+                let mut start = 0;
+                for (i, &d) in ids.iter().enumerate() {
+                    if hir.let_defs[LetDefId(d)].group_end || i + 1 == ids.len() {
+                        self.let_group(&ids[start..=i]);
+                        start = i + 1;
+                    }
+                }
+                self.expr(body)
+            }
             // Beyond what inference covers so far (M3-D5): the poison type until later M4
             // checkpoints.
-            ExprKind::Let { .. }
-            | ExprKind::Accessor(_)
+            ExprKind::Accessor(_)
             | ExprKind::Access { .. }
             | ExprKind::Update { .. }
             | ExprKind::Record(_)
@@ -700,8 +772,24 @@ impl<'a> Infer<'a> {
     /// around the union applied to those copies. The copies are the use's `inst` row, in the
     /// union's parameter order. Other modules' constructors arrive with imports (M4 CP5).
     fn ctor_use(&mut self, e: ExprId, g: nuni_ir::GlobalRef) -> u32 {
-        if g.module != self.hir.module {
+        let Some((params, arg_types, mut t)) = self.ctor_parts(g) else {
             return self.fresh(Content::Error);
+        };
+        for &a in arg_types.iter().rev() {
+            t = self.fresh(Content::Fn(a, t));
+        }
+        if !params.is_empty() {
+            self.inst.push((e, params));
+        }
+        t
+    }
+
+    /// One of the module's constructors at a fresh instance: the copies of its union's
+    /// parameters (classed by name, `nameToFlex`), its argument types over them, and the union
+    /// applied to them. `None` for another module's constructor (M4 CP5).
+    fn ctor_parts(&mut self, g: nuni_ir::GlobalRef) -> Option<(Vec<u32>, Vec<u32>, u32)> {
+        if g.module != self.hir.module || g.item.kind() != ItemKind::Ctor {
+            return None;
         }
         let (u, k) = self.ctor_of[g.item.index() as usize];
         let hir = self.hir;
@@ -727,37 +815,210 @@ impl<'a> Infer<'a> {
                 item: nuni_ir::ItemRef::new(ItemKind::Union, u as u32),
             },
         );
-        let mut t = self.app(con, &params);
-        for &a in arg_types.iter().rev() {
-            t = self.fresh(Content::Fn(a, t));
-        }
-        if !params.is_empty() {
-            self.inst.push((e, params));
-        }
-        t
+        let result = self.app(con, &params);
+        Some((params, arg_types, result))
     }
 
+    /// A pattern's type (`Constrain/Pattern.hs`): sub-patterns are checked against the
+    /// types their position gives, so a mismatch is reported at the sub-pattern.
     fn pattern(&mut self, p: PatId) -> u32 {
-        let v = match self.hir.pats[p] {
+        let hir = self.hir;
+        let v = match hir.pats[p] {
             PatKind::Var(l) => {
                 let v = self.fresh(Content::Flex(None));
                 self.local_var[l] = v;
                 v
             }
             PatKind::Anything => self.fresh(Content::Flex(None)),
-            // Beyond the M1 subset (M3-D5): the poison type until M4.
-            PatKind::Literal(_)
-            | PatKind::Ctor { .. }
-            | PatKind::Record(_)
-            | PatKind::Tuple(_)
-            | PatKind::List(_)
-            | PatKind::Cons(..)
-            | PatKind::Alias(..)
-            | PatKind::Unit
-            | PatKind::Error => self.fresh(Content::Error),
+            // An `Int` pattern is an `Int`, not a `number` (`PInt` is `T.int`).
+            PatKind::Literal(Literal::Int) => self.app(TyCon::INT, &[]),
+            PatKind::Literal(Literal::Float) => self.app(TyCon::FLOAT, &[]),
+            PatKind::Literal(Literal::String) => self.app(TyCon::STRING, &[]),
+            PatKind::Literal(Literal::Char) => self.app(TyCon::CHAR, &[]),
+            PatKind::Literal(Literal::Unit) | PatKind::Unit => self.fresh(Content::Unit),
+            PatKind::Tuple(r) => {
+                let xs: Vec<u32> = hir.extra(r).iter().map(|&x| self.pattern(PatId(x))).collect();
+                let (start, len) = self.range(&xs);
+                self.fresh(Content::Tuple(start, len))
+            }
+            PatKind::List(r) => {
+                let elem = self.fresh(Content::Flex(None));
+                for &x in hir.extra(r) {
+                    let xv = self.pattern(PatId(x));
+                    self.expect(xv, elem, hir.pat_span[PatId(x)]);
+                }
+                self.app(TyCon::LIST, &[elem])
+            }
+            PatKind::Cons(head, tail) => {
+                let elem = self.fresh(Content::Flex(None));
+                let list = self.app(TyCon::LIST, &[elem]);
+                let hv = self.pattern(head);
+                self.expect(hv, elem, hir.pat_span[head]);
+                let tv = self.pattern(tail);
+                self.expect(tv, list, hir.pat_span[tail]);
+                list
+            }
+            PatKind::Alias(inner, l) => {
+                let v = self.pattern(inner);
+                self.local_var[l] = v;
+                v
+            }
+            PatKind::Ctor { head, args } => {
+                let g = hir.heads[head as usize];
+                match self.ctor_parts(g) {
+                    Some((_, arg_types, result)) => {
+                        for (&a, &want) in hir.extra(args).iter().zip(&arg_types) {
+                            let av = self.pattern(PatId(a));
+                            self.expect(av, want, hir.pat_span[PatId(a)]);
+                        }
+                        result
+                    }
+                    None => {
+                        // Still bind the arguments' locals (poisoned, like the pattern).
+                        for &a in hir.extra(args) {
+                            let av = self.pattern(PatId(a));
+                            self.poison(av);
+                        }
+                        self.fresh(Content::Error)
+                    }
+                }
+            }
+            // Records arrive in M4 CP4 (canonicalization marks them unsupported until then).
+            PatKind::Record(r) => {
+                for &l in hir.extra(r) {
+                    self.local_var[LocalId(l)] = self.fresh(Content::Error);
+                }
+                self.fresh(Content::Error)
+            }
+            PatKind::Error => self.fresh(Content::Error),
         };
         self.pat_var[p] = v;
         v
+    }
+
+    /// The locals a pattern binds, in order.
+    fn pattern_locals(&self, p: PatId, out: &mut Vec<LocalId>) {
+        let hir = self.hir;
+        match hir.pats[p] {
+            PatKind::Var(l) => out.push(l),
+            PatKind::Alias(inner, l) => {
+                self.pattern_locals(inner, out);
+                out.push(l);
+            }
+            PatKind::Tuple(r) | PatKind::List(r) => {
+                for &x in hir.extra(r) {
+                    self.pattern_locals(PatId(x), out);
+                }
+            }
+            PatKind::Ctor { args, .. } => {
+                for &x in hir.extra(args) {
+                    self.pattern_locals(PatId(x), out);
+                }
+            }
+            PatKind::Cons(h, t) => {
+                self.pattern_locals(h, out);
+                self.pattern_locals(t, out);
+            }
+            PatKind::Record(r) => out.extend(hir.extra(r).iter().map(|&l| LocalId(l))),
+            PatKind::Anything | PatKind::Literal(_) | PatKind::Unit | PatKind::Error => {}
+        }
+    }
+
+    /// Marks local `l` generalized, recording its generic variables now.
+    fn generalized(&mut self, l: LocalId) {
+        let mut vars = std::mem::take(&mut self.local_gen_pool);
+        let start = vars.len() as u32;
+        self.new_walk();
+        self.generic_vars(self.local_var[l], &mut vars, 0);
+        self.local_gen[l] = (start, vars.len() as u32 - start);
+        self.local_gen_pool = vars;
+        self.local_poly[l] = true;
+    }
+
+    /// One group of mutually dependent `let` definitions (Elm's `Let`/`LetRec`): binders
+    /// first (annotated ones from their annotations, generalized at once; the others
+    /// monomorphic within the group), then bodies, then generalization at the `let`'s level.
+    /// A destructuring generalizes each local it binds on its own (`constrainDestruct`).
+    fn let_group(&mut self, group: &[u32]) {
+        let hir = self.hir;
+        let outer = self.cur_level;
+        self.cur_level = outer + 1;
+        let defs: Vec<LetDef> = group.iter().map(|&d| hir.let_defs[LetDefId(d)]).collect();
+        // Per definition: its type variable.
+        let mut vars = Vec::with_capacity(defs.len());
+        for def in &defs {
+            let v = match (def.pattern, def.local, def.annotation) {
+                (Some(p), _, _) => self.pattern(p),
+                (None, Some(l), Some(ann)) => {
+                    // Names an enclosing annotation binds are its rigid variables (RTV).
+                    let mut rigids = self.rtv.clone();
+                    let t = self.annotation_type(ann, &mut rigids);
+                    self.new_walk();
+                    self.generalize(t, outer, 0);
+                    self.local_var[l] = t;
+                    self.generalized(l);
+                    t
+                }
+                (None, Some(l), None) => {
+                    let v = self.fresh(Content::Flex(None));
+                    self.local_var[l] = v;
+                    v
+                }
+                (None, None, _) => self.fresh(Content::Error),
+            };
+            vars.push(v);
+        }
+        for (def, &v) in defs.iter().zip(&vars) {
+            let at = match (def.local, def.pattern) {
+                (Some(l), _) => hir.locals[l].1,
+                (None, Some(p)) => hir.pat_span[p],
+                (None, None) => hir.expr_span[def.body],
+            };
+            if def.pattern.is_some() {
+                let bv = self.expr(def.body);
+                self.expect(bv, v, hir.expr_span[def.body]);
+            } else if def.annotation.is_some() && def.local.is_some() {
+                let skolems =
+                    self.check_annotated(v, |inf| inf.function_type(def.params, def.body), at);
+                // A skolem now standing for a type from outside the definition (its level fell
+                // to the enclosing one's): the annotation is more general than the definition.
+                for s in skolems {
+                    let r = self.find(s);
+                    if self.level[r as usize] <= outer
+                        && matches!(self.content[r as usize], Content::Rigid(..))
+                    {
+                        self.report(
+                            codes::ESCAPED_TYPE_VARIABLE,
+                            at,
+                            "this annotation's type variable stands for a type from outside \
+                             the definition, so the definition is less general than its annotation",
+                        );
+                        break;
+                    }
+                }
+            } else {
+                let bv = self.function_type(def.params, def.body);
+                self.expect(bv, v, at);
+            }
+        }
+        self.cur_level = outer;
+        let mut bound = Vec::new();
+        for (def, &v) in defs.iter().zip(&vars) {
+            if def.annotation.is_some() && def.pattern.is_none() {
+                continue;
+            }
+            self.new_walk();
+            self.generalize(v, outer, 0);
+            bound.clear();
+            match (def.pattern, def.local) {
+                (Some(p), _) => self.pattern_locals(p, &mut bound),
+                (None, Some(l)) => bound.push(l),
+                (None, None) => {}
+            }
+            for &l in &bound {
+                self.generalized(l);
+            }
+        }
     }
 
     /// The type of `\params -> body`: the parameters' types, then the body's, folded into
@@ -814,25 +1075,14 @@ impl<'a> Infer<'a> {
             if unsupported(self, d) {
                 continue;
             }
-            let body = self.def_body(d);
             let at = self.hir.defs[d].name_span;
             match rigid_of.get(&d) {
+                // Checked against a rigid (non-generic) copy of the annotation.
                 Some(&ann) => {
-                    // Check the body against a rigid (non-generic) copy of the annotation.
-                    let mut vars = Vec::new();
-                    self.new_walk();
-                    self.generic_vars(ann, &mut vars, 0);
-                    let skolems: Vec<u32> =
-                        vars.iter().map(|&g| self.fresh(self.content[g as usize])).collect();
-                    self.new_instance();
-                    for (&g, &s) in vars.iter().zip(&skolems) {
-                        self.set_copy(g, s);
-                        self.skolems.push((s, g));
-                    }
-                    let expected = self.instantiate(ann, 0);
-                    self.expect(body, expected, at);
+                    self.check_annotated(ann, |inf| inf.def_body(d), at);
                 }
                 None => {
+                    let body = self.def_body(d);
                     let dv = self.def_var[d];
                     self.expect(body, dv, at);
                 }
@@ -934,6 +1184,10 @@ pub fn infer(
         expr_var: IndexVec::from_iter(std::iter::repeat_n(0, n_exprs)),
         pat_var: IndexVec::from_iter(std::iter::repeat_n(0, hir.pats.len())),
         local_var: IndexVec::from_iter(std::iter::repeat_n(NONE, hir.locals.len())),
+        local_poly: IndexVec::from_iter(std::iter::repeat_n(false, hir.locals.len())),
+        local_gen: IndexVec::from_iter(std::iter::repeat_n((0, 0), hir.locals.len())),
+        local_gen_pool: Vec::new(),
+        rtv: HashMap::default(),
         copy: Vec::new(),
         copy_mark: Vec::new(),
         copy_epoch: 0,
@@ -1001,9 +1255,23 @@ pub fn infer(
             v => inf.freeze(v, &mut table, &mut memo, 0),
         })
         .collect();
-    // No `let` generalization yet (M4 CP3): every local is monomorphic.
-    let local_quant =
-        IndexVec::from_iter(std::iter::repeat_n(nuni_ir::Range::default(), hir.locals.len()));
+    // A generalized local's quantifiers: its type's generic variables at its generalization,
+    // in the order its uses' rows give them (`use_scheme`).
+    let local_quant = (0..hir.locals.len())
+        .map(|i| {
+            let l = LocalId(i as u32);
+            if inf.local_var[l] == NONE || !inf.local_poly[l] {
+                return nuni_ir::Range::default();
+            }
+            let (from, len) = inf.local_gen[l];
+            let start = quants.len() as u32;
+            for i in from..from + len {
+                let g = inf.local_gen_pool[i as usize];
+                quants.push(inf.freeze(g, &mut table, &mut memo, 0));
+            }
+            nuni_ir::Range { start, len: quants.len() as u32 - start }
+        })
+        .collect();
     let mut inst_rows: Vec<(ExprId, Vec<u32>)> = std::mem::take(&mut inf.inst);
     inst_rows.sort_by_key(|(e, _)| *e);
     let mut inst = Vec::with_capacity(inst_rows.len());

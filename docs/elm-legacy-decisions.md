@@ -82,6 +82,12 @@ is written rather than language design.
   `thread blocked indefinitely in an MVar operation`). Found planning M4 (one oracle build).
   Report a Types error at the alias application.
 
+- **A crash on a `let` annotation more general than its definition.** In
+  `f y = let g : a -> a; g x = y in g`, the annotation's `a` must stand for `y`'s type, which is
+  fixed outside `g`. elm 0.19.1 solves it, then finds the rigid variable no longer generic and
+  stops with "You ran into a compiler bug" (`Type/Solve.hs` `isGeneric`). Found in M4 CP3
+  (from the source). nuni reports a Types error (`ESCAPED_TYPE_VARIABLE`) at the definition.
+
 ## Keep
 
 No runtime exceptions; exhaustive pattern matching; no shadowing; user-defined operators only

@@ -73,6 +73,8 @@ const SOUND: &[&str] = &[
     "module Main exposing (..)\n\n\ng : a -> a\ng x =\n    g x\n\n\nu =\n    ()\n",
     // M4 CP2: `if`, `case`, lists, tuples, negation, the module's constructors.
     "module Main exposing (..)\n\n\ntype T a\n    = T a\n    | U\n\n\nf : Bool -> Int\nf b =\n    if b then\n        -1\n\n    else\n        2\n\n\ng n =\n    case n of\n        x ->\n            [ ( x, T 'c' ), ( -x, U ) ]\n",
+    // M4 CP3: patterns, `let` generalization, destructuring, annotated `let`s and RTV.
+    "module Main exposing (..)\n\n\ntype T a\n    = T a Int\n    | U\n\n\nf : a -> List a\nf x =\n    let\n        g : a -> List a\n        g y =\n            [ y, x ]\n    in\n    g x\n\n\nh z =\n    let\n        id a =\n            a\n\n        ( p, _ ) =\n            ( \\b -> b, z )\n\n        k =\n            z\n    in\n    case ( id 1, p 'c', k ) of\n        ( 1, c, _ ) ->\n            [ T c 2 ]\n\n        _ ->\n            case [ U ] of\n                ((T q 3) :: rest) as all ->\n                    all\n\n                [ _ ] ->\n                    []\n\n                _ ->\n                    []\n",
 ];
 
 #[test]
@@ -170,10 +172,10 @@ fn every_corruption_fails() {
         t.types = nuni_ir::TypeTable::from_distinct(nodes);
         fails(&t, &deps, "a record extended by");
 
-        // A real type on a form inference does not cover yet (the `let` of SOUND[2]).
-        let (base2, deps2) = typed(SOUND[2]);
+        // A real type on a form inference does not cover yet (a record, until M4 CP4).
+        let (base2, deps2) = typed("module Main exposing (..)\n\n\nr =\n    { a = 1 }\n");
         let mut t = base2.clone();
-        let e = first(&t, &|k| matches!(k, ExprKind::Let { .. }));
+        let e = first(&t, &|k| matches!(k, ExprKind::Record(_)));
         t.expr_type[e] = string_of(&mut t);
         fails(&t, &deps2, "a form recheck does not check");
 
@@ -264,5 +266,78 @@ fn every_corruption_fails() {
         let ExprKind::Lambda { body, .. } = t.hir.exprs[e] else { unreachable!() };
         t.expr_type[body] = string_of(&mut t);
         fails(&t, &deps, "lambda");
+
+        // M4 CP3 forms (SOUND[5]).
+        let (base, deps) = typed(SOUND[5]);
+        let defs: Vec<nuni_ir::LetDef> = base.hir.let_defs.iter().copied().collect();
+        let local_def = |pred: &dyn Fn(&nuni_ir::LetDef) -> bool| {
+            defs.iter().copied().find(|d| d.local.is_some() && pred(d)).expect("a let definition")
+        };
+        let g = local_def(&|d| d.annotation.is_some());
+        let id = local_def(&|d| d.annotation.is_none() && d.params.len > 0);
+        let k = local_def(&|d| d.annotation.is_none() && d.params.len == 0);
+        let destructuring = defs.iter().find(|d| d.pattern.is_some()).expect("a destructuring");
+        let (g, id, k) = (g.local.unwrap(), id.local.unwrap(), k.local.unwrap());
+        assert!(base.local_quant[id].len == 1 && base.local_quant[g].len == 0);
+        let use_of = |t: &TypedIr, l| {
+            let e = first(t, &|x| matches!(x, ExprKind::Local(m) if *m == l));
+            t.inst.iter().position(|&(u, _, _)| u == e).expect("a row")
+        };
+        // A generalized local's row: short, and wrong.
+        let mut t = base.clone();
+        let row = use_of(&t, id);
+        t.inst[row].2 = 0;
+        fails(&t, &deps, "instantiation arguments for local");
+        let mut t = base.clone();
+        let row = use_of(&t, id);
+        let s = string_of(&mut t);
+        t.inst_args[t.inst[row].1 as usize] = s;
+        fails(&t, &deps, "used at");
+        // Under-generalization: a quantifier dropped (the uses' rows no longer fit).
+        let mut t = base.clone();
+        t.local_quant[id].len = 0;
+        fails(&t, &deps, "instantiation arguments for local");
+        // Over-generalization: `k = z` quantified over `z`'s type, and (RTV) `g` quantified
+        // over `f`'s `a`.
+        for l in [k, g] {
+            let mut t = base.clone();
+            let v = t.local_type[l];
+            let v = match t.types.view(v) {
+                nuni_ir::TypeView::Fn(a, _) => a,
+                _ => v,
+            };
+            t.local_quant[l] = nuni_ir::Range { start: t.quants.len() as u32, len: 1 };
+            t.quants.push(v);
+            fails(&t, &deps, "which a binder in scope fixes");
+        }
+        // The `let`, a definition's body, a destructuring.
+        let mut t = base.clone();
+        let e = first(&t, &|x| matches!(x, ExprKind::Let { .. }));
+        t.expr_type[e] = string_of(&mut t);
+        fails(&t, &deps, "a `let` recorded as");
+        let mut t = base.clone();
+        let body = defs.iter().find(|d| d.local == Some(id)).unwrap().body;
+        t.expr_type[body] = string_of(&mut t);
+        fails(&t, &deps, "local type result");
+        let mut t = base.clone();
+        t.pat_type[destructuring.pattern.unwrap()] = string_of(&mut t);
+        fails(&t, &deps, "a destructuring of");
+        // Each pattern form.
+        type Kind<'a> = &'a dyn Fn(&PatKind) -> bool;
+        let kinds: [(Kind, &str); 6] = [
+            (&|p| matches!(p, PatKind::Literal(_)), "literal"),
+            (&|p| matches!(p, PatKind::Tuple(_)), "is a tuple"),
+            (&|p| matches!(p, PatKind::Cons(..)), "is a `::`"),
+            (&|p| matches!(p, PatKind::List(_)), "is a list"),
+            (&|p| matches!(p, PatKind::Alias(..)), "binds local"),
+            (&|p| matches!(p, PatKind::Ctor { .. }), "constructor's union"),
+        ];
+        for (pred, rule) in kinds {
+            let mut t = base.clone();
+            let p =
+                t.hir.pats.iter_enumerated().find(|(_, k)| pred(k)).map(|(p, _)| p).expect(rule);
+            t.pat_type[p] = string_of(&mut t);
+            fails(&t, &deps, rule);
+        }
     });
 }

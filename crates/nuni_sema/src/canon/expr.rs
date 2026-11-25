@@ -110,7 +110,9 @@ impl Lower<'_> {
         let t = self.c.tree;
         let at = self.node_bytes(id);
         let kind = t.node(id).kind;
-        if !matches!(kind, SyntaxKind::PVar | SyntaxKind::PAnything | SyntaxKind::PParen) {
+        // Record patterns arrive with records (M4 CP4); constructor patterns are checked
+        // in `ctor_pattern`.
+        if kind == SyntaxKind::PRecord {
             self.unsupported_at(at);
         }
         let k = match kind {
@@ -222,6 +224,10 @@ impl Lower<'_> {
             );
             self.names(codes::PATTERN_ARITY, at, msg);
             return self.push_pat(PatKind::Error, at);
+        }
+        // As for a constructor expression: the module's own, with covered argument types.
+        if g.module != self.c.module || !self.ctor_args_in_subset(g.item.index()) {
+            self.unsupported_at(at);
         }
         let head = self.hir.heads.len() as u32;
         self.hir.heads.push(g);
@@ -473,8 +479,8 @@ impl Lower<'_> {
             SyntaxKind::EUnit => self.push_expr(ExprKind::Literal(Literal::Unit), at),
             SyntaxKind::Missing | SyntaxKind::Error | SyntaxKind::EGlsl => self.error_expr(at),
             kind => {
-                // Negation, lists, tuples, `if` and `case` are typed (M4 CP2); `let`, records and
-                // field access arrive in later checkpoints (M3-D5 until then).
+                // Negation, lists, tuples, `if`, `case` (M4 CP2) and `let` (CP3) are typed;
+                // records and field access arrive in CP4 (M3-D5 until then).
                 if !matches!(
                     kind,
                     SyntaxKind::ENegate
@@ -482,6 +488,7 @@ impl Lower<'_> {
                         | SyntaxKind::ETuple
                         | SyntaxKind::EIf
                         | SyntaxKind::ECase
+                        | SyntaxKind::ELet
                 ) {
                     self.unsupported_at(at);
                 }
@@ -668,6 +675,12 @@ impl Lower<'_> {
                 None => {
                     let ann = ast::ValueDecl::cast(t, d).and_then(|v| v.annotation());
                     let annotation = ann.and_then(|a| self.annotation(a.syntax().id()));
+                    if let Some(a) = annotation
+                        && !self.ann_in_subset(a)
+                    {
+                        let at = self.hir.ann_span[a];
+                        self.unsupported_at(at);
+                    }
                     let nparams = {
                         let mut ps = self.take();
                         if let Some(v) = ast::ValueDecl::cast(t, d) {
