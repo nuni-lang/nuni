@@ -333,8 +333,6 @@ impl<'a> Lower<'a> {
         self.order();
     }
 
-    /// Whether inference handles an annotation (M3-D5): variables, arrows, unit and nullary
-    /// unions.
     /// Whether every argument type of the module's constructor `k` is in [`Lower::ann_in_subset`].
     fn ctor_args_in_subset(&self, k: u32) -> bool {
         let mut k = k as usize;
@@ -348,6 +346,8 @@ impl<'a> Lower<'a> {
         false
     }
 
+    /// Whether inference handles an annotation (M3-D5): variables, arrows, unit, tuples, and
+    /// lists and unions applied to such annotations.
     fn ann_in_subset(&self, a: AnnId) -> bool {
         match self.hir.anns[a] {
             AnnKind::Var(_) | AnnKind::Unit | AnnKind::Error => true,

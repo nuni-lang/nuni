@@ -661,7 +661,6 @@ impl Check<'_> {
     }
 }
 
-/// Follows aliases to the type they stand for.
 /// Whether class `c` admits the type `t` (spec `types.class`): a variable admits it when its
 /// own class is at least as specific.
 fn admits(table: &TypeTable, c: Class, t: TypeId, depth: u32) -> bool {
@@ -694,6 +693,7 @@ fn admits(table: &TypeTable, c: Class, t: TypeId, depth: u32) -> bool {
     }
 }
 
+/// Follows aliases to the type they stand for.
 fn unalias(table: &TypeTable, mut t: TypeId) -> TypeId {
     while let TypeView::Alias { actual, .. } = table.view(t) {
         t = actual;

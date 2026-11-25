@@ -92,3 +92,4 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - B3 I6 per form: `no_form_cascades_a_poisoned_child`, checked to fail when poison stops unifying silently.
 - B4 kernel references: conformance types/kernel-reference, spec types.kernel.
 - N1 walks index children instead of collecting them. N2 recheck checks inst arguments against quantifier classes; `poison_free` (gate and corpus) for modules inference ran on. N3 help, README and canon docs updated. N4 I6 restated in the architecture. N5 corruption tests for a `case` branch, a constructor row (short and wrong) and a class.
+- Round 2: approved. N1/N2 (two displaced doc comments) fixed.
