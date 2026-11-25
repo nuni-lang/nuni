@@ -723,17 +723,32 @@ pub fn infer(
             inf.freeze(v, &mut table, &mut memo, 0)
         })
         .collect();
+    let mut quants = Vec::new();
+    let mut vars = Vec::new();
     let def_scheme = (0..hir.defs.len())
         .map(|i| {
             let dv = inf.def_var[DefIndex(i as u32)];
-            let mut vars = Vec::new();
+            vars.clear();
             inf.new_walk();
             inf.generic_vars(dv, &mut vars, 0);
             let ty = inf.freeze(dv, &mut table, &mut memo, 0);
-            let vars = vars.into_iter().map(|g| inf.freeze(g, &mut table, &mut memo, 0)).collect();
-            Scheme { vars, ty }
+            let start = quants.len() as u32;
+            for &g in &vars {
+                quants.push(inf.freeze(g, &mut table, &mut memo, 0));
+            }
+            Scheme { quant: nuni_ir::Range { start, len: quants.len() as u32 - start }, ty }
         })
         .collect();
+    let error = table.intern(TypeNode::Error);
+    let local_type = (0..hir.locals.len())
+        .map(|i| match inf.local_var[LocalId(i as u32)] {
+            NONE => error,
+            v => inf.freeze(v, &mut table, &mut memo, 0),
+        })
+        .collect();
+    // No `let` generalization yet (M4 CP3): every local is monomorphic.
+    let local_quant =
+        IndexVec::from_iter(std::iter::repeat_n(nuni_ir::Range::default(), hir.locals.len()));
     let mut inst_rows: Vec<(ExprId, Vec<u32>)> = std::mem::take(&mut inf.inst);
     inst_rows.sort_by_key(|(e, _)| *e);
     let mut inst = Vec::with_capacity(inst_rows.len());
@@ -747,7 +762,19 @@ pub fn infer(
     }
     let diags = std::mem::take(&mut inf.diags);
     drop(inf);
-    (TypedIr { hir, types: table, expr_type, pat_type, def_scheme, inst, inst_args }, diags)
+    let typed = TypedIr {
+        hir,
+        types: table,
+        expr_type,
+        pat_type,
+        def_scheme,
+        quants,
+        local_type,
+        local_quant,
+        inst,
+        inst_args,
+    };
+    (typed, diags)
 }
 
 /// The typed IR of a module analyzed only through Names: every expression, pattern and
@@ -758,8 +785,22 @@ pub fn untyped(hir: Hir) -> TypedIr {
     let expr_type = IndexVec::from_iter(std::iter::repeat_n(error, hir.exprs.len()));
     let pat_type = IndexVec::from_iter(std::iter::repeat_n(error, hir.pats.len()));
     let def_scheme = IndexVec::from_iter(std::iter::repeat_n(
-        Scheme { vars: Vec::new(), ty: error },
+        Scheme { quant: nuni_ir::Range::default(), ty: error },
         hir.defs.len(),
     ));
-    TypedIr { hir, types, expr_type, pat_type, def_scheme, inst: Vec::new(), inst_args: Vec::new() }
+    let local_type = IndexVec::from_iter(std::iter::repeat_n(error, hir.locals.len()));
+    let local_quant =
+        IndexVec::from_iter(std::iter::repeat_n(nuni_ir::Range::default(), hir.locals.len()));
+    TypedIr {
+        hir,
+        types,
+        expr_type,
+        pat_type,
+        def_scheme,
+        quants: Vec::new(),
+        local_type,
+        local_quant,
+        inst: Vec::new(),
+        inst_args: Vec::new(),
+    }
 }

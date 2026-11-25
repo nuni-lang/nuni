@@ -141,7 +141,11 @@ fn tycons<'a>(
 /// Copies the types the schemes of `values` reach from the module's table, once each and
 /// with sharing preserved, rewriting the schemes to the new IDs: the start of the interface's
 /// table. Linear in the types reached.
-fn scheme_types(module: &TypeTable, values: &mut [IValue]) -> Vec<TypeNode> {
+fn scheme_types(
+    module: &TypeTable,
+    module_quants: &[TypeId],
+    values: &mut [IValue],
+) -> (Vec<TypeNode>, Vec<TypeId>) {
     fn copy(
         src: &TypeTable,
         out: &mut Vec<TypeNode>,
@@ -183,13 +187,19 @@ fn scheme_types(module: &TypeTable, values: &mut [IValue]) -> Vec<TypeNode> {
     }
     let mut out = Vec::new();
     let mut map = vec![None; module.len()];
+    let mut quants = Vec::new();
     for v in values {
-        v.scheme.ty = copy(module, &mut out, &mut map, v.scheme.ty);
-        for var in &mut v.scheme.vars {
-            *var = copy(module, &mut out, &mut map, *var);
+        let s = v.scheme;
+        let start = quants.len() as u32;
+        for &q in &module_quants[s.quant.start as usize..(s.quant.start + s.quant.len) as usize] {
+            quants.push(copy(module, &mut out, &mut map, q));
         }
+        v.scheme = Scheme {
+            quant: nuni_ir::Range { start, len: s.quant.len },
+            ty: copy(module, &mut out, &mut map, s.ty),
+        };
     }
-    out
+    (out, quants)
 }
 
 /// The interface: every value (exposed or not, so item indices are the home module's), the
@@ -203,13 +213,9 @@ fn interface(input: &ModuleInput<'_>, typed: &TypedIr) -> Interface {
     // into the same table after them (only a module that declares types pays for the index).
     let mut values: Vec<IValue> = Vec::with_capacity(hir.defs.len() + hir.other_values.len());
     for (i, d) in hir.defs.iter_enumerated() {
-        values.push(IValue {
-            name: d.name,
-            scheme: typed.def_scheme[i].clone(),
-            exposed: d.exposed,
-        });
+        values.push(IValue { name: d.name, scheme: typed.def_scheme[i], exposed: d.exposed });
     }
-    let nodes = scheme_types(&typed.types, &mut values);
+    let (nodes, quants) = scheme_types(&typed.types, &typed.quants, &mut values);
     let mut b = types::TypeBuilder::with_table(
         hir,
         &ifaces,
@@ -254,7 +260,7 @@ fn interface(input: &ModuleInput<'_>, typed: &TypedIr) -> Interface {
         for o in &hir.other_values {
             values.push(IValue {
                 name: o.name,
-                scheme: Scheme { vars: Vec::new(), ty: error },
+                scheme: Scheme { quant: nuni_ir::Range::default(), ty: error },
                 exposed: o.exposed,
             });
         }
@@ -304,6 +310,7 @@ fn interface(input: &ModuleInput<'_>, typed: &TypedIr) -> Interface {
         binops,
         by_name,
         types: Arc::new(b.into_table().freeze()),
+        quants,
     }
 }
 
@@ -448,9 +455,14 @@ mod tests {
                 &interner,
             );
             assert_eq!(nuni_ir::display_type(&iface.types, v.scheme.ty, &interner), module_ty);
+            // The same quantifiers, in the same order, copied into the interface's pool.
+            let show = |table, qs: &[nuni_ir::TypeId]| -> Vec<String> {
+                qs.iter().map(|&q| nuni_ir::display_type(table, q, &interner)).collect()
+            };
+            let module_scheme = typed.def_scheme[nuni_ir::DefIndex(i as u32)];
             assert_eq!(
-                v.scheme.vars.len(),
-                typed.def_scheme[nuni_ir::DefIndex(i as u32)].vars.len()
+                show(&iface.types, iface.quantifiers(v.scheme)),
+                show(&typed.types, typed.quantifiers(module_scheme))
             );
         }
     }

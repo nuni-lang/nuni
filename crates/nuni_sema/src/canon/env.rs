@@ -409,7 +409,7 @@ mod tests {
             canonical: ModuleName { author: name, project: name, module: name },
             values: vec![IValue {
                 name: V,
-                scheme: Scheme { vars: Vec::new(), ty: TypeId(0) },
+                scheme: Scheme { quant: nuni_ir::Range::default(), ty: TypeId(0) },
                 exposed: true,
             }],
             ctors: Vec::new(),
@@ -418,6 +418,7 @@ mod tests {
             binops: vec![IBinop { name: OP, func: 0, assoc: Assoc::Left, prec: 5 }],
             by_name: vec![(V, ItemRef::new(ItemKind::Value, 0))],
             types: Arc::new(TypeTable::default()),
+            quants: Vec::new(),
         }
     }
 

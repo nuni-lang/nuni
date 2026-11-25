@@ -487,6 +487,11 @@ pub struct Hir {
     pub aliases: Vec<AliasDecl>,
     /// Ports, then effect-manager functions.
     pub other_values: Vec<OtherValue>,
+    /// An effect module's `command` union (`MyCmd`), an index into `unions`: the generated
+    /// `command : MyCmd msg -> Cmd msg` is typed from it (M4).
+    pub effect_cmd: Option<u32>,
+    /// An effect module's `subscription` union (`MySub`), an index into `unions`.
+    pub effect_sub: Option<u32>,
     /// `infix` declarations.
     pub binops: Vec<BinopDecl>,
     /// `let` definitions.
@@ -746,13 +751,20 @@ impl TypeTable {
     }
 }
 
-/// A type scheme: the quantified variables and the type.
-#[derive(Clone, PartialEq, Eq, Debug)]
+/// A type scheme: its quantified variables, a range of its owner's quantifier pool
+/// ([`TypedIr::quants`], [`Interface::quants`]), and the type. Skolems of an annotated
+/// definition are frozen to its quantifiers, so a body's type compares with `ty` directly.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Scheme {
-    /// Quantified variables, as `Var` nodes of the table.
-    pub vars: Vec<TypeId>,
+    /// Quantified variables (`Var` nodes of the owner's table), in instantiation order.
+    pub quant: Range,
     /// The type.
     pub ty: TypeId,
+}
+
+/// The quantifiers of `s` in `pool`.
+fn quantifiers_in(pool: &[TypeId], s: Scheme) -> &[TypeId] {
+    &pool[s.quant.start as usize..(s.quant.start + s.quant.len) as usize]
 }
 
 /// The HIR with types: what sema produces and recheck verifies.
@@ -768,11 +780,25 @@ pub struct TypedIr {
     pub pat_type: IndexVec<PatId, TypeId>,
     /// The scheme of each top-level definition.
     pub def_scheme: IndexVec<DefIndex, Scheme>,
+    /// The quantifier pool every scheme and `local_quant` range points into.
+    pub quants: Vec<TypeId>,
+    /// The type of every local binder (lambda and `let` definitions, pattern variables).
+    pub local_type: IndexVec<LocalId, TypeId>,
+    /// The quantifiers of a generalized local (a `let` definition, or a local a destructuring
+    /// `let` binds), a range of `quants`; empty when the binder is monomorphic.
+    pub local_quant: IndexVec<LocalId, Range>,
     /// `(ExprId, start, len)` into `inst_args`, sorted by `ExprId`: the instantiation of every
     /// use of a generalized definition, in the order of its scheme's quantifiers.
     pub inst: Vec<(ExprId, u32, u32)>,
     /// Instantiation arguments.
     pub inst_args: Vec<TypeId>,
+}
+
+impl TypedIr {
+    /// The quantifiers of `s`, a scheme of this typed IR.
+    pub fn quantifiers(&self, s: Scheme) -> &[TypeId] {
+        quantifiers_in(&self.quants, s)
+    }
 }
 
 /// An exposed (or, for the home module, any) value of an interface.
@@ -897,6 +923,15 @@ pub struct Interface {
     pub by_name: Vec<(Symbol, ItemRef)>,
     /// The types the interface mentions.
     pub types: Arc<TypeTable>,
+    /// The quantifier pool its values' schemes point into.
+    pub quants: Vec<TypeId>,
+}
+
+impl Interface {
+    /// The quantifiers of `s`, a scheme of this interface.
+    pub fn quantifiers(&self, s: Scheme) -> &[TypeId] {
+        quantifiers_in(&self.quants, s)
+    }
 }
 
 /// The most type nodes [`display_type`] prints; a larger expansion of a shared type ends in

@@ -600,14 +600,19 @@ impl Lower<'_> {
         let mut needed = vec!["init", "onEffects", "onSelfMsg"];
         for &(key, ty) in &fields {
             let Some((_, k)) = self.sym_of(key) else { continue };
-            match self.text(k) {
-                "command" => needed.push("cmdMap"),
-                "subscription" => needed.push("subMap"),
+            let command = match self.text(k) {
+                "command" => true,
+                "subscription" => false,
                 _ => continue,
-            }
+            };
+            needed.push(if command { "cmdMap" } else { "subMap" });
             let Some((_, tname)) = self.sym_of(ty) else { continue };
-            let is_union = self.top_types.get(&tname).is_some_and(|i| i.kind() == ItemKind::Union);
-            if !is_union {
+            let union = self.top_types.get(&tname).filter(|i| i.kind() == ItemKind::Union);
+            if let Some(u) = union {
+                let slot =
+                    if command { &mut self.hir.effect_cmd } else { &mut self.hir.effect_sub };
+                *slot = Some(u.index());
+            } else {
                 let msg = format!(
                     "the effect type `{}` must be a union type of this module",
                     self.text(tname)

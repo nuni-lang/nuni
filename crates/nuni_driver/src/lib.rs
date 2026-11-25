@@ -382,6 +382,7 @@ fn empty_interface(module: ModuleId, canonical: nuni_ir::ModuleName) -> Arc<Inte
         binops: Vec::new(),
         by_name: Vec::new(),
         types: Arc::new(TypeTable::default()),
+        quants: Vec::new(),
     })
 }
 
