@@ -1,14 +1,32 @@
 //! An independent checker for the typed IR (I7): it verifies that every expression's type
 //! agrees with its children's types and the recorded instantiations, without re-running
-//! inference. It must not depend on `nuni_sema`, so that a bug in inference cannot hide
-//! itself here.
+//! inference. It must not depend on `nuni_sema` (the crate graph test enforces it), so that
+//! a bug in inference cannot hide itself here.
 //!
-//! **Milestone 1 builds only the signature.** The checking itself is milestone 4; until then
-//! [`recheck`] verifies nothing and reports [`RecheckStatus::NotImplemented`].
+//! The rules read recorded types only:
+//! - a literal has its literal's type (an integer: `number`, `Int` or `Float`);
+//! - a call's function type is `argument -> result` for each argument in turn; a lambda's type
+//!   is its parameters' types folded into arrows around its body's;
+//! - a local use equals its binder's type; a use of a definition equals the definition's
+//!   scheme instantiated with the use's `inst` row (as many arguments as quantifiers), or,
+//!   with no row, the scheme's type itself (a use inside the definition's own group);
+//! - every definition's body type equals its scheme's type (inference freezes an annotated
+//!   body's skolems to the scheme's quantifiers), and its quantifiers are exactly the
+//!   variables of its type (a top-level definition has no enclosing environment).
+//!
+//! Equality is modulo aliases ([`nuni_ir::alias_classes`]) and treats the poison type `Error`
+//! as equal to anything, as inference does (I6). Walks are memoized on pairs of types (types
+//! are DAGs) and bounded in depth. Milestone 4 grows the rules with the language: forms not
+//! yet covered by inference carry the poison type and are not checked.
 
 use std::sync::Arc;
 
-use nuni_ir::{Interface, TypedIr};
+use nuni_base::IndexVec;
+use nuni_base::hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use nuni_ir::{
+    DefIndex, ExprId, ExprKind, Interface, ItemKind, Literal, PatId, PatKind, TyCon, TypeId,
+    TypeTable, TypeView, TypedIr,
+};
 
 /// One inconsistency found in a typed IR.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -17,20 +35,388 @@ pub struct RecheckError {
     pub message: String,
 }
 
-/// What a recheck established.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum RecheckStatus {
-    /// Every node was checked and is consistent.
-    Consistent,
-    /// Nothing was checked (milestone 1).
-    NotImplemented,
+/// The deepest type walked; beyond it a comparison gives up as equal (inference's own depth
+/// limit keeps real types shallower).
+const MAX_DEPTH: u32 = 10_000;
+
+/// Verifies `typed` against the interfaces of its dependencies, indexed by `ModuleId`.
+pub fn recheck(typed: &TypedIr, deps: &[Arc<Interface>]) -> Result<(), Vec<RecheckError>> {
+    let mut c = Check {
+        t: typed,
+        deps,
+        class: nuni_ir::alias_classes(&typed.types),
+        inst: typed.inst.iter().map(|&(e, start, len)| (e, (start, len))).collect(),
+        errors: Vec::new(),
+    };
+    for (e, _) in typed.hir.exprs.iter_enumerated() {
+        c.expr(e);
+    }
+    for (p, _) in typed.hir.pats.iter_enumerated() {
+        c.pattern(p);
+    }
+    for (d, _) in typed.hir.defs.iter_enumerated() {
+        c.definition(d);
+    }
+    if c.errors.is_empty() { Ok(()) } else { Err(c.errors) }
 }
 
-/// Verifies `typed` against the interfaces of its dependencies (indexed by `ModuleId`).
-pub fn recheck(
-    typed: &TypedIr,
-    deps: &[Arc<Interface>],
-) -> Result<RecheckStatus, Vec<RecheckError>> {
-    let _ = (typed, deps);
-    Ok(RecheckStatus::NotImplemented)
+struct Check<'a> {
+    t: &'a TypedIr,
+    deps: &'a [Arc<Interface>],
+    class: IndexVec<TypeId, u32>,
+    inst: HashMap<ExprId, (u32, u32)>,
+    errors: Vec<RecheckError>,
+}
+
+impl Check<'_> {
+    fn fail(&mut self, message: String) {
+        self.errors.push(RecheckError { message });
+    }
+
+    fn view(&self, t: TypeId) -> TypeView<'_> {
+        self.t.types.view(unalias(&self.t.types, t))
+    }
+
+    fn show(&self, t: TypeId) -> String {
+        format!("{t:?} {:?}", self.view(t))
+    }
+
+    // ---- equality within the module's table ----
+
+    fn eq(&self, a: TypeId, b: TypeId) -> bool {
+        self.eq_in(a, b, &mut HashSet::default(), 0)
+    }
+
+    fn eq_in(
+        &self,
+        a: TypeId,
+        b: TypeId,
+        seen: &mut HashSet<(TypeId, TypeId)>,
+        depth: u32,
+    ) -> bool {
+        let tt = &self.t.types;
+        let (a, b) = (unalias(tt, a), unalias(tt, b));
+        if a == b || self.class[a] == self.class[b] || depth > MAX_DEPTH {
+            return true;
+        }
+        if !seen.insert((a, b)) {
+            return true;
+        }
+        let go = |x: TypeId, y: TypeId, seen: &mut HashSet<(TypeId, TypeId)>| {
+            self.eq_in(x, y, seen, depth + 1)
+        };
+        match (tt.view(a), tt.view(b)) {
+            (TypeView::Error, _) | (_, TypeView::Error) => true,
+            (TypeView::Fn(a1, r1), TypeView::Fn(a2, r2)) => go(a1, a2, seen) && go(r1, r2, seen),
+            (TypeView::App(c1, x1), TypeView::App(c2, x2)) => {
+                c1 == c2 && x1.len() == x2.len() && x1.iter().zip(x2).all(|(&x, &y)| go(x, y, seen))
+            }
+            (TypeView::Tuple(x1), TypeView::Tuple(x2)) => {
+                x1.len() == x2.len() && x1.iter().zip(x2).all(|(&x, &y)| go(x, y, seen))
+            }
+            (
+                TypeView::Record { fields: f1, ext: e1 },
+                TypeView::Record { fields: f2, ext: e2 },
+            ) => {
+                f1.len() == f2.len()
+                    && f1.iter().zip(f2).all(|(&(n1, x), &(n2, y))| n1 == n2 && go(x, y, seen))
+                    && match (e1, e2) {
+                        (None, None) => true,
+                        (Some(x), Some(y)) => go(x, y, seen),
+                        _ => false,
+                    }
+            }
+            (TypeView::Unit, TypeView::Unit) => true,
+            _ => false,
+        }
+    }
+
+    // ---- a scheme (in its own table) against a module type, under substitution ----
+
+    /// Whether `s` (a type of `src`, a scheme's table) with its quantifiers replaced by the
+    /// module types in `subst` is the module type `m`. A fresh memo per use: the result
+    /// depends on the substitution.
+    fn scheme_eq(&self, src: &TypeTable, s: TypeId, subst: &[(TypeId, TypeId)], m: TypeId) -> bool {
+        self.scheme_in(src, s, subst, m, &mut HashSet::default(), 0)
+    }
+
+    fn scheme_in(
+        &self,
+        src: &TypeTable,
+        s: TypeId,
+        subst: &[(TypeId, TypeId)],
+        m: TypeId,
+        seen: &mut HashSet<(TypeId, TypeId)>,
+        depth: u32,
+    ) -> bool {
+        let tt = &self.t.types;
+        let (s, m) = (unalias(src, s), unalias(tt, m));
+        if depth > MAX_DEPTH || !seen.insert((s, m)) {
+            return true;
+        }
+        let go = |x: TypeId, y: TypeId, seen: &mut HashSet<(TypeId, TypeId)>| {
+            self.scheme_in(src, x, subst, y, seen, depth + 1)
+        };
+        match (src.view(s), tt.view(m)) {
+            (TypeView::Error, _) | (_, TypeView::Error) => true,
+            (TypeView::Var { .. }, _) => match subst.iter().find(|&&(q, _)| q == s) {
+                Some(&(_, arg)) => self.eq(arg, m),
+                // A variable no quantifier names: only the module's own table can mean it.
+                None => std::ptr::eq(src, tt) && self.eq(s, m),
+            },
+            (TypeView::Fn(a1, r1), TypeView::Fn(a2, r2)) => go(a1, a2, seen) && go(r1, r2, seen),
+            (TypeView::App(c1, x1), TypeView::App(c2, x2)) => {
+                c1 == c2 && x1.len() == x2.len() && x1.iter().zip(x2).all(|(&x, &y)| go(x, y, seen))
+            }
+            (TypeView::Tuple(x1), TypeView::Tuple(x2)) => {
+                x1.len() == x2.len() && x1.iter().zip(x2).all(|(&x, &y)| go(x, y, seen))
+            }
+            (
+                TypeView::Record { fields: f1, ext: e1 },
+                TypeView::Record { fields: f2, ext: e2 },
+            ) => {
+                f1.len() == f2.len()
+                    && f1.iter().zip(f2).all(|(&(n1, x), &(n2, y))| n1 == n2 && go(x, y, seen))
+                    && match (e1, e2) {
+                        (None, None) => true,
+                        (Some(x), Some(y)) => go(x, y, seen),
+                        _ => false,
+                    }
+            }
+            (TypeView::Unit, TypeView::Unit) => true,
+            _ => false,
+        }
+    }
+
+    // ---- rules ----
+
+    fn expr(&mut self, e: ExprId) {
+        let t = self.t.expr_type[e];
+        if matches!(self.view(t), TypeView::Error) {
+            return;
+        }
+        let hir = &self.t.hir;
+        match hir.exprs[e] {
+            ExprKind::Literal(lit) => {
+                let ok = match (lit, self.view(t)) {
+                    (Literal::Int, TypeView::Var { class: Some(nuni_ir::Class::Number), .. }) => {
+                        true
+                    }
+                    (Literal::Int, TypeView::App(c, [])) => c == TyCon::INT || c == TyCon::FLOAT,
+                    (Literal::Float, TypeView::App(c, [])) => c == TyCon::FLOAT,
+                    (Literal::String, TypeView::App(c, [])) => c == TyCon::STRING,
+                    (Literal::Char, TypeView::App(c, [])) => c == TyCon::CHAR,
+                    (Literal::Unit, TypeView::Unit) => true,
+                    _ => false,
+                };
+                if !ok {
+                    let msg = format!("{e:?}: a {lit:?} literal has type {}", self.show(t));
+                    self.fail(msg);
+                }
+            }
+            ExprKind::Local(l) => {
+                // Generalized locals (non-empty `local_quant`) arrive with `let` (M4 CP3).
+                let b = self.t.local_type[l];
+                if !self.eq(t, b) {
+                    let msg = format!(
+                        "{e:?}: local {l:?} used at {} but bound at {}",
+                        self.show(t),
+                        self.show(b)
+                    );
+                    self.fail(msg);
+                }
+            }
+            ExprKind::Global(g) if g.item.kind() == ItemKind::Value => self.global_use(e, g, t),
+            ExprKind::Lambda { params, body } => {
+                let mut cur = t;
+                for &p in hir.extra(params) {
+                    let pt = self.t.pat_type[PatId(p)];
+                    match self.view(cur) {
+                        TypeView::Error => return,
+                        TypeView::Fn(a, r) if self.eq(a, pt) => cur = r,
+                        _ => {
+                            let msg = format!(
+                                "{e:?}: lambda type {} does not take parameter {}",
+                                self.show(cur),
+                                self.show(pt)
+                            );
+                            return self.fail(msg);
+                        }
+                    }
+                }
+                let bt = self.t.expr_type[body];
+                if !self.eq(cur, bt) {
+                    let msg = format!(
+                        "{e:?}: lambda result {} but body {}",
+                        self.show(cur),
+                        self.show(bt)
+                    );
+                    self.fail(msg);
+                }
+            }
+            ExprKind::Call { func, args } => {
+                let mut cur = self.t.expr_type[func];
+                for &a in hir.extra(args) {
+                    let at = self.t.expr_type[ExprId(a)];
+                    match self.view(cur) {
+                        // A poisoned function leaves its result unconstrained (I6).
+                        TypeView::Error => return,
+                        TypeView::Fn(p, r) if self.eq(p, at) => cur = r,
+                        _ => {
+                            let msg = format!(
+                                "{e:?}: function {} applied to {}",
+                                self.show(cur),
+                                self.show(at)
+                            );
+                            return self.fail(msg);
+                        }
+                    }
+                }
+                if !self.eq(cur, t) {
+                    let msg = format!(
+                        "{e:?}: call result {} recorded as {}",
+                        self.show(cur),
+                        self.show(t)
+                    );
+                    self.fail(msg);
+                }
+            }
+            // Not covered by inference yet: recorded as the poison type, returned above.
+            _ => {}
+        }
+    }
+
+    /// A use of a value: its definition's scheme under the use's `inst` row.
+    fn global_use(&mut self, e: ExprId, g: nuni_ir::GlobalRef, t: TypeId) {
+        let home = g.module == self.t.hir.module;
+        let (src, scheme, quants): (&TypeTable, _, &[TypeId]) = if home {
+            let s = self.t.def_scheme[DefIndex(g.item.index())];
+            (&self.t.types, s, self.t.quantifiers(s))
+        } else {
+            let Some(iface) = self.deps.get(g.module.0 as usize) else {
+                return self.fail(format!("{e:?}: no interface for {:?}", g.module));
+            };
+            let Some(v) = iface.values.get(g.item.index() as usize) else {
+                return self.fail(format!("{e:?}: no value {} in {:?}", g.item.index(), g.module));
+            };
+            (&*iface.types, v.scheme, iface.quantifiers(v.scheme))
+        };
+        let ok = match self.inst.get(&e) {
+            Some(&(start, len)) => {
+                let args = &self.t.inst_args[start as usize..(start + len) as usize];
+                if args.len() != quants.len() {
+                    let msg = format!(
+                        "{e:?}: {} instantiation arguments for {} quantifiers",
+                        args.len(),
+                        quants.len()
+                    );
+                    return self.fail(msg);
+                }
+                let subst: Vec<(TypeId, TypeId)> =
+                    quants.iter().copied().zip(args.iter().copied()).collect();
+                self.scheme_eq(src, scheme.ty, &subst, t)
+            }
+            // No row: a use inside the definition's own group, at its (monomorphic) type.
+            None if home => self.eq(scheme.ty, t),
+            None if quants.is_empty() => self.scheme_eq(src, scheme.ty, &[], t),
+            None => {
+                return self.fail(format!(
+                    "{e:?}: an imported polymorphic value used with no instantiation"
+                ));
+            }
+        };
+        if !ok {
+            let msg = format!(
+                "{e:?}: a use of {g:?} recorded as {} disagrees with its scheme",
+                self.show(t)
+            );
+            self.fail(msg);
+        }
+    }
+
+    fn pattern(&mut self, p: PatId) {
+        let t = self.t.pat_type[p];
+        if let PatKind::Var(l) = self.t.hir.pats[p] {
+            let b = self.t.local_type[l];
+            if !self.eq(t, b) {
+                let msg = format!(
+                    "{p:?}: pattern {} binds local {l:?} at {}",
+                    self.show(t),
+                    self.show(b)
+                );
+                self.fail(msg);
+            }
+        }
+    }
+
+    fn definition(&mut self, d: DefIndex) {
+        let def = self.t.hir.defs[d];
+        let scheme = self.t.def_scheme[d];
+        if matches!(self.view(scheme.ty), TypeView::Error) {
+            return;
+        }
+        // The body: parameters' types folded into arrows around the body's type.
+        let mut cur = scheme.ty;
+        for &p in self.t.hir.extra(def.params) {
+            let pt = self.t.pat_type[PatId(p)];
+            match self.view(cur) {
+                TypeView::Error => break,
+                TypeView::Fn(a, r) if self.eq(a, pt) => cur = r,
+                _ => {
+                    let msg = format!(
+                        "{d:?}: scheme {} does not take parameter {}",
+                        self.show(cur),
+                        self.show(pt)
+                    );
+                    return self.fail(msg);
+                }
+            }
+        }
+        let bt = self.t.expr_type[def.body];
+        if !self.eq(cur, bt) {
+            let msg = format!("{d:?}: scheme result {} but body {}", self.show(cur), self.show(bt));
+            self.fail(msg);
+        }
+        // Quantifiers: exactly the scheme type's variables, each once.
+        let mut vars = Vec::new();
+        variables(&self.t.types, scheme.ty, &mut HashSet::default(), &mut vars);
+        let quants = self.t.quantifiers(scheme);
+        let qset: HashSet<TypeId> = quants.iter().copied().collect();
+        let vset: HashSet<TypeId> = vars.iter().copied().collect();
+        if qset.len() != quants.len() || qset != vset {
+            let msg =
+                format!("{d:?}: quantifiers {quants:?} are not the scheme's variables {vars:?}");
+            self.fail(msg);
+        }
+    }
+}
+
+/// Follows aliases to the type they stand for.
+fn unalias(table: &TypeTable, mut t: TypeId) -> TypeId {
+    while let TypeView::Alias { actual, .. } = table.view(t) {
+        t = actual;
+    }
+    t
+}
+
+/// The variables reachable from `t` (expansions only, as the alias's arguments repeat them),
+/// each once, with visit marks (types are DAGs).
+fn variables(table: &TypeTable, t: TypeId, seen: &mut HashSet<TypeId>, out: &mut Vec<TypeId>) {
+    let mut stack = vec![t];
+    while let Some(t) = stack.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        match table.view(t) {
+            TypeView::Var { .. } => out.push(t),
+            TypeView::Alias { actual, .. } => stack.push(actual),
+            TypeView::App(_, xs) | TypeView::Tuple(xs) => stack.extend_from_slice(xs),
+            TypeView::Fn(a, b) => stack.extend([a, b]),
+            TypeView::Record { fields, ext } => {
+                stack.extend(fields.iter().map(|&(_, t)| t));
+                stack.extend(ext);
+            }
+            TypeView::Unit | TypeView::Error => {}
+        }
+    }
 }

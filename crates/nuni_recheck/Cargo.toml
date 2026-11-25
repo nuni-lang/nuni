@@ -12,3 +12,6 @@ nuni_ir.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+nuni_driver.workspace = true

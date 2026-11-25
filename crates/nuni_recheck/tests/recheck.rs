@@ -1,0 +1,121 @@
+//! I7 on real typed IRs: what the driver infers passes recheck, and every kind of corruption
+//! (a literal's, a local's, a use's, a lambda's, a call's, a pattern's, a body's type, a
+//! dropped or an extra quantifier) fails it, each through the rule that owns it.
+
+use nuni_driver::{ModuleSource, Options, Package, Project, Retain, check};
+use nuni_ir::{ExprKind, PatKind, TyCon, TypeNode, TypedIr};
+
+fn typed(src: &str) -> (TypedIr, Vec<std::sync::Arc<nuni_ir::Interface>>) {
+    let project = Project {
+        packages: vec![Package {
+            name: "app".into(),
+            modules: vec![ModuleSource {
+                name: "Main".into(),
+                bytes: src.as_bytes().to_vec(),
+                in_source_dir: true,
+            }],
+            ..Package::default()
+        }],
+        root: 0,
+    };
+    let mut r = check(&project, &Options { retain: Retain::TypedIr, ..Options::default() });
+    let m = r.modules.pop().expect("one module");
+    (m.typed.expect("analyzed"), r.interfaces)
+}
+
+const SOUND: &[&str] = &[
+    "module Main exposing (..)\n\n\nid x =\n    x\n\n\nn =\n    id 1\n\n\ns =\n    id \"a\"\n",
+    "module Main exposing (..)\n\n\napply f x =\n    f x\n\n\nk =\n    \\a b -> a\n\n\nv =\n    apply (k 1.5) 'c'\n",
+    "module Main exposing (..)\n\n\nf : a -> a\nf x =\n    let\n        y =\n            f 1\n    in\n    x\n",
+    "module Main exposing (..)\n\n\ng : a -> a\ng x =\n    g x\n\n\nu =\n    ()\n",
+];
+
+#[test]
+fn inferred_programs_pass() {
+    nuni_base::on_big_stack(|| {
+        for src in SOUND {
+            let (t, deps) = typed(src);
+            assert_eq!(nuni_recheck::recheck(&t, &deps), Ok(()), "{src}");
+        }
+    });
+}
+
+/// Recheck must fail, with a first error that mentions `rule`.
+fn fails(t: &TypedIr, deps: &[std::sync::Arc<nuni_ir::Interface>], rule: &str) {
+    let errs = nuni_recheck::recheck(t, deps).expect_err(rule);
+    assert!(errs.iter().any(|e| e.message.contains(rule)), "{rule}: {errs:?}");
+}
+
+#[test]
+fn every_corruption_fails() {
+    nuni_base::on_big_stack(|| {
+        let (base, deps) = typed(SOUND[0]);
+        let first = |t: &TypedIr, pred: &dyn Fn(&ExprKind) -> bool| {
+            t.hir.exprs.iter_enumerated().find(|(_, k)| pred(k)).map(|(e, _)| e).expect("found")
+        };
+        let string_of = |t: &mut TypedIr| t.types.intern(TypeNode::App(TyCon::STRING, Vec::new()));
+
+        // A literal recorded with another literal's type.
+        let mut t = base.clone();
+        let e = first(&t, &|k| matches!(k, ExprKind::Literal(nuni_ir::Literal::Int)));
+        t.expr_type[e] = string_of(&mut t);
+        fails(&t, &deps, "literal");
+
+        // A local used at a type other than its binder's.
+        let mut t = base.clone();
+        let e = first(&t, &|k| matches!(k, ExprKind::Local(_)));
+        t.expr_type[e] = string_of(&mut t);
+        fails(&t, &deps, "local");
+
+        // A use of `id` recorded at a type its instantiation does not give.
+        let mut t = base.clone();
+        let e = first(&t, &|k| matches!(k, ExprKind::Global(_)));
+        t.expr_type[e] = string_of(&mut t);
+        fails(&t, &deps, "disagrees with its scheme");
+
+        // An instantiation row of the wrong length.
+        let mut t = base.clone();
+        let (_, start, len) = t.inst[0];
+        t.inst[0] = (t.inst[0].0, start, len + 1);
+        let extra = t.inst_args[start as usize];
+        t.inst_args.insert((start + len) as usize, extra);
+        fails(&t, &deps, "instantiation arguments");
+
+        // A call whose result disagrees with the function's.
+        let mut t = base.clone();
+        let e = first(&t, &|k| matches!(k, ExprKind::Call { .. }));
+        t.expr_type[e] = string_of(&mut t);
+        fails(&t, &deps, "call result");
+
+        // A pattern recorded at a type other than its local's.
+        let mut t = base.clone();
+        let p = t.hir.pats.iter_enumerated().find(|(_, k)| matches!(k, PatKind::Var(_))).unwrap().0;
+        t.pat_type[p] = string_of(&mut t);
+        fails(&t, &deps, "binds local");
+
+        // A body whose type is not the scheme's (`n = id 1` recorded as String).
+        let mut t = base.clone();
+        let body = t.hir.defs[nuni_ir::DefIndex(1)].body;
+        t.expr_type[body] = string_of(&mut t);
+        fails(&t, &deps, "scheme result");
+
+        // A dropped quantifier (`id`'s `a`), and an extra one.
+        let mut t = base.clone();
+        t.def_scheme[nuni_ir::DefIndex(0)].quant.len -= 1;
+        fails(&t, &deps, "quantifiers");
+        let mut t = base.clone();
+        let q = t.types.push_var(u32::MAX - 1, None, None);
+        let s = &mut t.def_scheme[nuni_ir::DefIndex(1)];
+        s.quant = nuni_ir::Range { start: t.quants.len() as u32, len: 1 };
+        t.quants.push(q);
+        fails(&t, &deps, "quantifiers");
+
+        // A lambda whose type does not match its body (in `k = \a b -> a`).
+        let (base, deps) = typed(SOUND[1]);
+        let mut t = base.clone();
+        let e = first(&t, &|k| matches!(k, ExprKind::Lambda { .. }));
+        let ExprKind::Lambda { body, .. } = t.hir.exprs[e] else { unreachable!() };
+        t.expr_type[body] = string_of(&mut t);
+        fails(&t, &deps, "lambda");
+    });
+}

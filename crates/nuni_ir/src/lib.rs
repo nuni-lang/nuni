@@ -751,6 +751,53 @@ impl TypeTable {
     }
 }
 
+/// Equality classes of a table's nodes modulo aliases: two types get the same class exactly
+/// when they are equal once every alias is replaced by its expansion. One forward pass (every
+/// table holds children before parents), hashing each node's tag and its children's classes;
+/// an alias takes its expansion's class, and each variable is a class of its own. No node is
+/// added, so it works on any table; recheck uses it on a module's.
+pub fn alias_classes(table: &TypeTable) -> IndexVec<TypeId, u32> {
+    #[derive(PartialEq, Eq, Hash)]
+    enum Key {
+        Var(u32),
+        App(TyCon, Vec<u32>),
+        Fn(u32, u32),
+        Unit,
+        Tuple(Vec<u32>),
+        Record(Vec<(Symbol, u32)>, Option<u32>),
+        Error,
+    }
+    let mut seen: HashMap<Key, u32> = HashMap::default();
+    let mut class: IndexVec<TypeId, u32> = IndexVec::with_capacity(table.len());
+    for i in 0..table.len() {
+        let id = TypeId(i as u32);
+        let of = |t: TypeId, class: &IndexVec<TypeId, u32>| {
+            debug_assert!(t.0 < id.0, "children precede parents");
+            class[t]
+        };
+        let key = match table.view(id) {
+            TypeView::Alias { actual, .. } => {
+                let c = of(actual, &class);
+                class.push(c);
+                continue;
+            }
+            TypeView::Var { .. } => Key::Var(id.0),
+            TypeView::App(c, args) => Key::App(c, args.iter().map(|&a| of(a, &class)).collect()),
+            TypeView::Fn(a, b) => Key::Fn(of(a, &class), of(b, &class)),
+            TypeView::Unit => Key::Unit,
+            TypeView::Tuple(xs) => Key::Tuple(xs.iter().map(|&a| of(a, &class)).collect()),
+            TypeView::Record { fields, ext } => Key::Record(
+                fields.iter().map(|&(f, t)| (f, of(t, &class))).collect(),
+                ext.map(|e| of(e, &class)),
+            ),
+            TypeView::Error => Key::Error,
+        };
+        let next = seen.len() as u32;
+        class.push(*seen.entry(key).or_insert(next));
+    }
+    class
+}
+
 /// A type scheme: its quantified variables, a range of its owner's quantifier pool
 /// ([`TypedIr::quants`], [`Interface::quants`]), and the type. Skolems of an annotated
 /// definition are frozen to its quantifiers, so a body's type compares with `ty` directly.
@@ -1078,4 +1125,35 @@ pub fn display_type(table: &TypeTable, ty: TypeId, interner: &nuni_base::Interne
     let mut out = String::new();
     go(table, ty, &mut names, &mut out, 0);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alias_classes_equate_types_equal_after_expansion() {
+        let mut t = TypeTable::default();
+        let int = t.intern(TypeNode::App(TyCon::INT, Vec::new()));
+        let float = t.intern(TypeNode::App(TyCon::FLOAT, Vec::new()));
+        let age_con = TyCon { name: Symbol::from_raw(9_001), ..TyCon::INT };
+        let age = t.intern(TypeNode::Alias(Box::new(AliasType {
+            con: age_con,
+            args: Vec::new(),
+            actual: int,
+        })));
+        let list = |t: &mut TypeTable, x| {
+            t.intern(TypeNode::App(TyCon { name: Symbol::LIST, ..TyCon::INT }, vec![x]))
+        };
+        let (list_int, list_age, list_float) =
+            (list(&mut t, int), list(&mut t, age), list(&mut t, float));
+        let a = t.push_var(1, None, None);
+        let b = t.push_var(2, None, None);
+        let c = alias_classes(&t);
+        assert_ne!(list_int, list_age, "different nodes");
+        assert_eq!(c[list_int], c[list_age], "equal modulo the alias");
+        assert_ne!(c[list_int], c[list_float]);
+        assert_eq!(c[age], c[int]);
+        assert_ne!(c[a], c[b], "every variable is its own class");
+    }
 }

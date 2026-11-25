@@ -164,6 +164,8 @@ pub struct Hooks {
     pub corrupt_nuni_resolved: bool,
     /// Drop this module's nuni record before comparing.
     pub drop_nuni_module: Option<String>,
+    /// Record a wrong type for the first literal of every typed IR (recheck must catch it).
+    pub corrupt_typed_ir: bool,
     /// Add a Names-phase internal error to this module's nuni diagnostics, as a panic in
     /// analysis would (`NUNI_PARITY_INJECT_INTERNAL`, for the CLI tests).
     pub inject_internal: Option<String>,
@@ -300,6 +302,31 @@ pub fn compare_project(
             report.mismatches.push(format!(
                 "dependency {} {}: nuni says {:?}, but Elm built it{first}",
                 project.packages[m.package].name, m.name, m.verdict
+            ));
+        }
+    }
+    // I7: every analyzed module's typed IR is internally consistent (dependencies' too).
+    if hooks.corrupt_typed_ir {
+        for t in result.modules.iter_mut().filter_map(|m| m.typed.as_mut()) {
+            let lit = t
+                .hir
+                .exprs
+                .iter_enumerated()
+                .find(|(_, k)| matches!(k, nuni_ir::ExprKind::Literal(_)));
+            if let Some((e, _)) = lit {
+                t.expr_type[e] = t.types.intern(nuni_ir::TypeNode::Unit);
+            }
+        }
+    }
+    for m in &result.modules {
+        let Some(t) = &m.typed else { continue };
+        if let Err(errors) = nuni_recheck::recheck(t, &result.interfaces) {
+            report.mismatches.push(format!(
+                "recheck {} {}: {} inconsistencies, first: {}",
+                project.packages[m.package].name,
+                m.name,
+                errors.len(),
+                errors[0].message
             ));
         }
     }

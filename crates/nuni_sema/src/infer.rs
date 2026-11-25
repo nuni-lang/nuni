@@ -86,6 +86,9 @@ struct Infer<'a> {
     def_done: IndexVec<DefIndex, bool>,
     /// `(expr, fresh vars of the instantiation)`, in visit order.
     inst: Vec<(ExprId, Vec<u32>)>,
+    /// Each annotated definition's skolems, paired with the annotation variables they copy:
+    /// frozen to the same type, so a body's type compares with its scheme's (recheck).
+    skolems: Vec<(u32, u32)>,
     diags: Vec<Diagnostic>,
     work: u64,
     budget: u64,
@@ -606,6 +609,7 @@ impl<'a> Infer<'a> {
                     self.new_instance();
                     for (&g, &s) in vars.iter().zip(&skolems) {
                         self.set_copy(g, s);
+                        self.skolems.push((s, g));
                     }
                     let expected = self.instantiate(ann, 0);
                     self.expect(body, expected, at);
@@ -694,6 +698,7 @@ pub fn infer(
         def_var: IndexVec::from_iter(std::iter::repeat_n(0, hir.defs.len())),
         def_done: IndexVec::from_iter(std::iter::repeat_n(false, hir.defs.len())),
         inst: Vec::new(),
+        skolems: Vec::new(),
         diags: Vec::new(),
         work: 0,
         // I5: work (unification steps, occurs checks, type walks and instantiation copies) is
@@ -711,6 +716,14 @@ pub fn infer(
     let mut table = TypeTable::default();
     // Freezing creates no variables, so the memo is sized once, indexed by variable.
     let mut memo = vec![None; inf.parent.len()];
+    // A skolem still standing for itself freezes to its annotation variable's type, so an
+    // annotated body's type is its scheme's type (a skolem bound to `Error` stays poison).
+    for (s, g) in std::mem::take(&mut inf.skolems) {
+        if inf.find(s) == s && matches!(inf.content[s as usize], Content::Rigid(..)) {
+            let t = inf.freeze(g, &mut table, &mut memo, 0);
+            memo[s as usize] = Some(t);
+        }
+    }
     let expr_type = (0..n_exprs)
         .map(|i| {
             let v = inf.expr_var[ExprId(i as u32)];

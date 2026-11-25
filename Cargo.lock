@@ -310,6 +310,7 @@ dependencies = [
  "nuni_driver",
  "nuni_elm_project",
  "nuni_ir",
+ "nuni_recheck",
  "nuni_sema",
  "nuni_syntax",
  "serde",
@@ -325,6 +326,7 @@ name = "nuni_recheck"
 version = "0.1.0"
 dependencies = [
  "nuni_base",
+ "nuni_driver",
  "nuni_ir",
 ]
 

@@ -82,6 +82,17 @@ fn a_corrupted_nuni_resolution_is_a_mismatch() {
 }
 
 #[test]
+fn an_inconsistent_typed_ir_is_a_mismatch() {
+    // I7 in the gate: a recheck failure fails the run, not only a unit test.
+    let Some(o) = oracle() else { return };
+    let dir = repo().join("tests/parity-fixtures/m1-literals");
+    let hooks = Hooks { corrupt_typed_ir: true, ..Hooks::default() };
+    let r = nuni_base::on_big_stack(|| run_project(&o, &dir, Phase::Types, &hooks)).expect("run");
+    assert_eq!(r.exit_code(), 1);
+    assert!(r.mismatches.iter().any(|m| m.starts_with("recheck app Main")), "{:?}", r.mismatches);
+}
+
+#[test]
 fn a_module_missing_from_one_side_is_a_mismatch() {
     let Some(o) = oracle() else { return };
     let dir = repo().join("tests/parity-fixtures/m1-literals");

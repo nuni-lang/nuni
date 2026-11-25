@@ -20,6 +20,7 @@ flate2 = "1.1.11"
 sha2 = "0.11.1"
 sha1 = "0.11.0"
 zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
+nuni_recheck = { version = "0.1.0", path = "../nuni_recheck" }
 
 [lints]
 workspace = true
