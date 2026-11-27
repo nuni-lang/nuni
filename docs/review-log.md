@@ -136,4 +136,4 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - N1 planted cascades constructed (the mutated definition judged as unrelated when its own type or diagnostics changed): types I9 786 / 1,585 caught, names 434; types I9 strips half its modules so unannotated inference is exercised (90.6% change something).
 - N2 (CP5 round 2 N2) fixed: `adopt` (a private class copies a ground node's content and keeps its root) and Elm's call order (function against `p -> r`, then the argument against `p`); driver test `a_private_variable_bound_to_a_ground_type_fails_once`. Gate B unchanged on both corpora; recheck and determinism pass.
 - N3 comment, N4 help text and manifest header, N5 `drop-ctor-arg` takes qualified constructors. CP6 leftovers moved to CP8.
-
+- Round 2: approved. N1 `poison`'s ground-parent branch is unreachable: a debug assertion. N2 adopted copies are not ground, so structures over them are copied on instantiation (correct; I5 workloads unchanged: rec-imported-poly 315 / 1,148 / 4,421 ms); a `ground_eq` shortcut for equal ground records in different ranges is for CP8's budget pass.

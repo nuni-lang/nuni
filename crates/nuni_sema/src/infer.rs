@@ -986,13 +986,11 @@ impl<'a> Infer<'a> {
 
     fn poison(&mut self, v: u32) {
         let r = self.find(v);
+        // A private node never has a ground parent (`adopt`): its class's own root is
+        // poisoned; a shared ground type stays intact (other uses never see this failure).
+        debug_assert!(v == r || !self.ground[r as usize], "a private node under a ground one");
         if !self.ground[r as usize] {
             self.content[r as usize] = Content::Error;
-        } else if v != r && !self.ground[v as usize] {
-            // Shared ground types stay intact (other uses never see this failure), but this
-            // use's own node, linked under one, is re-pointed to a fresh `Error` (I6).
-            let e = self.fresh(Content::Error);
-            self.parent[v as usize] = e;
         }
     }
 
