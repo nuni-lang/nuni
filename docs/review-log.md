@@ -111,3 +111,4 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - N2 a field written twice through an extensible alias: Elm accident, logged; ledger in CP6 (open).
 - N3 record literal and update fields constrained in name order: fixed.
 - N4 rows sharing a tail: Elm hangs, nuni stops at the depth limit; logged, sema test.
+- Round 2: approved, no further findings.
