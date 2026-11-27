@@ -14,7 +14,7 @@ use std::path::Path;
 use nuni_base::Phase;
 use nuni_parity::elmbin::{self, Aliases, DependencyInterface, Interface};
 use nuni_parity::normtype::normalize;
-use nuni_parity::oracle::Oracle;
+use nuni_parity::oracle::{Oracle, Variant};
 use nuni_parity::record;
 
 /// Prints every exposed value, operator (`Basics.(+)`) and constructor of an open union.
@@ -73,8 +73,8 @@ const USAGE: &str = "usage:
   nuni_parity run --project <dir> [--through <phase>]
   nuni_parity conformance [<dir>]
   nuni_parity spec-coverage
-  nuni_parity corpus snapshot|solve|fetch|build|report [--jobs N] [--retry]
-  nuni_parity corpus check [--through <phase>]
+  nuni_parity corpus snapshot|solve|fetch|build|report [--jobs N] [--retry] [--variant V]
+  nuni_parity corpus check [--through <phase>] [--stripped]
   nuni_parity negative check [--jobs N] [--spec FILE]
   nuni_parity bench parse
   nuni_parity bench oracle-phases <name@version>...
@@ -104,8 +104,8 @@ downloads and verifies every needed version into $NUNI_CACHE/corpus; build runs 
 each member offline, in a private ELM_HOME holding exactly its solved versions (2 at a time;
 --retry re-judges members that earlier builds excluded);
 report prints the yield; check compares nuni with every member's cached build, through
---through (default syntax; through types it compares verdicts only, until the corpus has
-typed builds). negative check judges the syntax negative suite in
+--through (default syntax; through types the types too, from the rewrite-exposing builds;
+--stripped checks the annotation-stripped corpus against its two builds). negative check judges the syntax negative suite in
 parity/negative.toml (elm-format's test files, the conformance tests, corpus mutants) and
 compares nuni with it through syntax. Results are recorded in parity/corpus.toml; re-runs skip what is done.
 
@@ -219,6 +219,8 @@ fn spec_coverage(spec: &str, tests: &str) -> Result<u8, String> {
 /// `corpus <step> [--jobs N] [--retry]`, from the repository root.
 fn corpus(step: &str, rest: &[&str]) -> Result<u8, String> {
     let (mut jobs, mut retry, mut through) = (None, false, Phase::Syntax);
+    let mut variant = crate_variant("pristine").expect("a variant");
+    let mut stripped = false;
     let mut args = rest.iter();
     while let Some(a) = args.next() {
         match *a {
@@ -226,11 +228,16 @@ fn corpus(step: &str, rest: &[&str]) -> Result<u8, String> {
                 let p = args.next().ok_or(USAGE)?;
                 through = Phase::parse(p).ok_or_else(|| format!("unknown phase {p:?}"))?;
             }
+            "--stripped" if step == "check" => stripped = true,
             "--jobs" if step != "check" => {
                 let n = args.next().ok_or(USAGE)?;
                 jobs = Some(n.parse::<usize>().map_err(|_| format!("bad --jobs {n:?}"))?);
             }
             "--retry" if step == "build" => retry = true,
+            "--variant" if step == "build" => {
+                let v = args.next().ok_or(USAGE)?;
+                variant = crate_variant(v).ok_or_else(|| format!("unknown variant {v:?}"))?;
+            }
             _ => return Err(USAGE.to_owned()),
         }
     }
@@ -240,11 +247,13 @@ fn corpus(step: &str, rest: &[&str]) -> Result<u8, String> {
         "snapshot" => c.snapshot()?,
         "solve" => c.solve(jobs.unwrap_or(8))?,
         "fetch" => c.fetch(jobs.unwrap_or(8))?,
-        "build" => c.build(jobs.unwrap_or(2), retry)?,
+        "build" if variant == Variant::Pristine => c.build(jobs.unwrap_or(2), retry)?,
+        // Fresh builds of a whole variant: one at a time by default (each can take 3 GiB).
+        "build" => c.build_variant(variant, jobs.unwrap_or(1))?,
         "report" => c.report()?,
         "check" => {
             let hooks = env_hooks();
-            let (out, code) = c.check(through, &hooks)?;
+            let (out, code) = c.check(through, stripped, &hooks)?;
             print!("{out}");
             return Ok(code);
         }
@@ -415,4 +424,15 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// A `--variant` name.
+fn crate_variant(name: &str) -> Option<Variant> {
+    Some(match name {
+        "pristine" => Variant::Pristine,
+        "rewrite-exposing" => Variant::RewriteExposing,
+        "stripped-annotations" => Variant::StrippedAnnotations,
+        "stripped-rewrite" => Variant::StrippedRewrite,
+        _ => return None,
+    })
 }

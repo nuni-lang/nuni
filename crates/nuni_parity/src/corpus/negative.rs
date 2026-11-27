@@ -593,7 +593,7 @@ impl Corpus {
                 jobs,
                 |(id, member, _, dir, _)| {
                     let e = &m.packages[&member.key];
-                    self.run_staged(&m, id, e, dir, &member.modules)
+                    self.run_staged(&m, id, e, dir, &member.modules, Variant::Pristine)
                 },
                 |(id, member, path, dir, names), r| {
                     built += 1;

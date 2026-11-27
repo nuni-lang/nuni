@@ -80,13 +80,14 @@ is written rather than language design.
   applied as `E Int` type-checks, then elm 0.19.1 dies turning the solved type back into an
   annotation (`Used toAnnotation on a type that is not well-formed`, `Type/Type.hs:413`, then
   `thread blocked indefinitely in an MVar operation`). Found planning M4 (one oracle build).
-  Report a Types error at the alias application.
+  Report a Types error at the alias application. Upstream: elm/compiler#1785, #2097 (open).
 
 - **A crash on a `let` annotation more general than its definition.** In
   `f y = let g : a -> a; g x = y in g`, the annotation's `a` must stand for `y`'s type, which is
   fixed outside `g`. elm 0.19.1 solves it, then finds the rigid variable no longer generic and
   stops with "You ran into a compiler bug" (`Type/Solve.hs` `isGeneric`). Found in M4 CP3
-  (from the source). nuni reports a Types error (`ESCAPED_TYPE_VARIABLE`) at the definition.
+  (from the source). nuni reports a Types error (`ESCAPED_TYPE_VARIABLE`) at the definition. Upstream:
+  elm/compiler#2301, #1839, #1639 (open).
 
 - **An ill-typed unannotated recursive group accepted.** Elm 0.19.1 compiles
   `f child past = case g child of NoneFound -> child :: past; Made newChild -> newChild :: past`
@@ -95,7 +96,8 @@ is written rather than language design.
   solver loses a constraint between the group's definitions (the same group with `g`
   annotated is rejected). Found in M4 CP5 (`mdgriffith/elm-markup` `Mark.Edit`, a published
   package). nuni rejects it; a dependency's Types errors do not reject it (Elm built it), and
-  the corpus test `dependency_types` keeps such modules to this known list.
+  the corpus test `dependency_types` keeps such modules to this known list. Upstream (by
+  symptom): elm/compiler#2274 (open).
 
 - **Two orders for a field written twice through an extensible alias.** For
   `type alias E r = { r | x : U }` used as `E { x : V }`, solving merges the rows with the
@@ -115,7 +117,7 @@ is written rather than language design.
   `f r r` asks `a` to be `{ a | y }` and `{ a | x }` at once; elm 0.19.1 loops forever (killed
   after 60 s, M4 CP4 review). nuni stops at the type-depth limit (`TYPE_DEPTH_LIMIT`, sema
   test `rows_sharing_a_tail_end_at_the_depth_limit`). An occurs check on rows would make it
-  an ordinary infinite-type error.
+  an ordinary infinite-type error. Upstream: elm/compiler#2108, #2106 (open).
 
 ## Keep
 

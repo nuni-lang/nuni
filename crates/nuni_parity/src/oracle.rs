@@ -76,6 +76,53 @@ pub enum Variant {
     Pristine,
     /// Every module header rewritten to `exposing (..)`: types come from here.
     RewriteExposing,
+    /// Every top-level annotation removed ([`strip_annotations`]): the stripped corpus's
+    /// verdicts (M4-D3, top level only).
+    StrippedAnnotations,
+    /// Stripped, then rewritten to `exposing (..)`: the stripped corpus's types.
+    StrippedRewrite,
+}
+
+impl Variant {
+    /// Whether this variant strips annotations.
+    pub fn stripped(self) -> bool {
+        matches!(self, Variant::StrippedAnnotations | Variant::StrippedRewrite)
+    }
+
+    /// Whether this variant rewrites headers to `exposing (..)`.
+    pub fn rewritten(self) -> bool {
+        matches!(self, Variant::RewriteExposing | Variant::StrippedRewrite)
+    }
+}
+
+/// Removes every top-level type annotation: a line at column 0 of the form `name :` (so not a
+/// `port`, whose type is its declaration) and the indented lines continuing it. `None` when
+/// there is none. The oracle and nuni see exactly these bytes (the stripped corpus, M4).
+pub fn strip_annotations(src: &str) -> Option<String> {
+    fn starts_annotation(line: &str) -> bool {
+        let b = line.as_bytes();
+        if !b.first().is_some_and(u8::is_ascii_lowercase) {
+            return false;
+        }
+        let ident = b.iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'_').count();
+        let rest = line[ident..].trim_start_matches(' ');
+        rest.starts_with(':') && !rest.starts_with("::")
+    }
+    let mut out = String::with_capacity(src.len());
+    let mut in_annotation = false;
+    let mut changed = false;
+    for line in src.split_inclusive('\n') {
+        if in_annotation && line.starts_with([' ', '\t']) {
+            continue;
+        }
+        in_annotation = starts_annotation(line);
+        if in_annotation {
+            changed = true;
+            continue;
+        }
+        out.push_str(line);
+    }
+    changed.then_some(out)
 }
 
 /// A raw oracle outcome, as cached.
@@ -315,6 +362,17 @@ pub fn unshare_available() -> bool {
         .is_ok_and(|s| s.success())
 }
 
+#[cfg(test)]
+mod strip_tests {
+    #[test]
+    fn strips_top_level_annotations_only() {
+        let src = "module M exposing (..)\n\n\nf :\n    Int\n    -> Int\nf x =\n    let\n        g : Int\n        g =\n            x\n    in\n    g\n\n\nport out : Int -> Cmd msg\n\n\nx = 1 :: []\n";
+        let want = "module M exposing (..)\n\n\nf x =\n    let\n        g : Int\n        g =\n            x\n    in\n    g\n\n\nport out : Int -> Cmd msg\n\n\nx = 1 :: []\n";
+        assert_eq!(super::strip_annotations(src).as_deref(), Some(want));
+        assert_eq!(super::strip_annotations("module M exposing (x)\n\n\nx =\n    1\n"), None);
+    }
+}
+
 /// Rewrites a module header's exposing list to `(..)`. Returns `None` when the file has no
 /// `module` header (it is passed through unchanged).
 pub fn rewrite_exposing(src: &str) -> Option<String> {
@@ -387,7 +445,19 @@ pub(crate) fn source_dirs_of(json: &serde_json::Value) -> Result<Option<Vec<Stri
     Ok(Some(dirs))
 }
 
+#[cfg(test)]
 fn read_project(dir: &Path, variant: Variant) -> Result<Input, OracleError> {
+    read_project_only(dir, variant, None)
+}
+
+/// [`read_project`], rewriting only the file at `only` (relative to `dir`) when the variant
+/// rewrites headers: D12's per-module fallback, for a module whose whole-project rewrite
+/// failed (exposing everything makes names ambiguous in importers).
+fn read_project_only(
+    dir: &Path,
+    variant: Variant,
+    only: Option<&str>,
+) -> Result<Input, OracleError> {
     /// Collects files under `from` whose extension `keep` accepts, keyed relative to `root`.
     fn walk(
         root: &Path,
@@ -441,14 +511,22 @@ fn read_project(dir: &Path, variant: Variant) -> Result<Input, OracleError> {
     if !files.contains_key("elm.json") {
         return Err(OracleError::Setup(format!("{} has no elm.json", dir.display())));
     }
-    if variant == Variant::RewriteExposing {
-        for (path, bytes) in files.iter_mut() {
-            if path.ends_with(".elm")
-                && let Ok(text) = std::str::from_utf8(bytes)
-                && let Some(new) = rewrite_exposing(text)
-            {
-                *bytes = new.into_bytes();
-            }
+    for (path, bytes) in files.iter_mut() {
+        if !path.ends_with(".elm") {
+            continue;
+        }
+        if variant.stripped()
+            && let Ok(text) = std::str::from_utf8(bytes)
+            && let Some(new) = strip_annotations(text)
+        {
+            *bytes = new.into_bytes();
+        }
+        if variant.rewritten()
+            && only.is_none_or(|o| o == path)
+            && let Ok(text) = std::str::from_utf8(bytes)
+            && let Some(new) = rewrite_exposing(text)
+        {
+            *bytes = new.into_bytes();
         }
     }
     Ok(Input { files })
@@ -534,11 +612,13 @@ pub struct RunSpec<'a> {
     pub key_extra: &'a str,
     /// The time limit.
     pub timeout: Duration,
+    /// For a rewriting variant, rewrite only this file (D12's per-module fallback).
+    pub rewrite_only: Option<&'a str>,
 }
 
 impl Default for RunSpec<'_> {
     fn default() -> Self {
-        RunSpec { elm_home: None, key_extra: "", timeout: TIMEOUT }
+        RunSpec { elm_home: None, key_extra: "", timeout: TIMEOUT, rewrite_only: None }
     }
 }
 
@@ -567,7 +647,7 @@ impl Oracle {
             Some(h) => h.to_path_buf(),
             None => self.ensure_elm_home()?,
         };
-        let input = read_project(dir, variant)?;
+        let input = read_project_only(dir, variant, spec.rewrite_only)?;
         let entry = self.entry(&input, variant, modules, spec.key_extra);
         let root = &self.root;
         if entry.join("outcome.json").exists() {
@@ -655,7 +735,19 @@ impl Oracle {
         modules: &[String],
         key_extra: &str,
     ) -> Result<Option<Outcome>, OracleError> {
-        let input = read_project(dir, variant)?;
+        self.cached_only(dir, variant, modules, key_extra, None)
+    }
+
+    /// [`Oracle::cached`] for a build rewriting only `only` ([`RunSpec::rewrite_only`]).
+    pub fn cached_only(
+        &self,
+        dir: &Path,
+        variant: Variant,
+        modules: &[String],
+        key_extra: &str,
+        only: Option<&str>,
+    ) -> Result<Option<Outcome>, OracleError> {
+        let input = read_project_only(dir, variant, only)?;
         let entry = self.entry(&input, variant, modules, key_extra);
         if !entry.join("outcome.json").exists() {
             return Ok(None);

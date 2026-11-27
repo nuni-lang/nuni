@@ -14,5 +14,33 @@ test = "grammar/nesting-limit.elm"
 id = "ill-typed-recursive-group"
 kind = "decline-bug"
 versions = "0.19.1"
-description = "elm 0.19.1 accepts some ill-typed unannotated recursive groups (its solver loses a constraint between the group's definitions; `mdgriffith/elm-markup` `Mark.Edit`); nuni rejects them. As a dependency such a module is not rejected (Elm built it)."
+description = "elm 0.19.1's solver loses constraints in unannotated mutually recursive groups (elm/compiler#2274): it accepts some ill-typed ones (`mdgriffith/elm-markup` `Mark.Edit`) and gives members types too general (`f : a -> b` for `f x = g x`, `g x = if True then x else f x`) or fixed by a later use. nuni rejects the ill-typed ones and infers the principal types. As a dependency such a module is not rejected (Elm built it). In the corpus check this entry explains mismatches in such groups and modules blocked by them."
 test = "types/recursive-group-ill-typed.elm"
+
+[[entry]]
+id = "non-record-extension-crash"
+kind = "decline-bug"
+versions = "0.19.1"
+description = "An extensible alias applied to a non-record (`E Int` for `type alias E r = { r | x : Int }`) type-checks in elm 0.19.1, which then crashes (`Type/Type.hs:413`); nuni reports a Types error at the annotation."
+test = "types/record-bad-extension.elm"
+
+[[entry]]
+id = "let-annotation-escape-crash"
+kind = "decline-bug"
+versions = "0.19.1"
+description = "A `let` annotation whose variable must stand for a type from outside the definition: elm 0.19.1 stops with \"You ran into a compiler bug\" (`Type/Solve.hs` `isGeneric`); nuni reports ESCAPED_TYPE_VARIABLE."
+test = "types/let-annotation-escape.elm"
+
+[[entry]]
+id = "extension-field-written-twice"
+kind = "decline-bug"
+versions = "0.19.1"
+description = "A field written in an extensible alias and again in the record filling it: elm 0.19.1 solves with the written field (`gatherFields`) but its interface keeps the argument's (`variableToCanType`); nuni's type is the solved one. Verdicts agree; only the `.elmi` type differs."
+test = "types/record-field-written-twice.elm"
+
+[[entry]]
+id = "effect-map-monomorphic-crash"
+kind = "decline-bug"
+versions = "0.19.1"
+description = "An effect manager's `cmdMap` that is not polymorphic: elm 0.19.1 stops with \"You ran into a compiler bug\" (`checkMap`'s variables must stay generic, `isGeneric`); nuni reports EFFECT_MAP_NOT_POLYMORPHIC."
+test = "types/effect-map-monomorphic"

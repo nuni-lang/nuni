@@ -50,6 +50,20 @@ pub struct Report {
     pub oracle: Vec<Record>,
     /// nuni's records.
     pub nuni: Vec<Record>,
+    /// Facts about nuni's analysis the corpus ledger rules read ([`crate::ledger`]).
+    pub facts: Facts,
+}
+
+/// Per root module (by name), what corpus ledger rules need from nuni's analysis.
+#[derive(Clone, Debug, Default)]
+pub struct Facts {
+    /// The members of its top-level recursive groups of two or more definitions, at least one
+    /// of them unannotated.
+    pub unannotated_recursive: BTreeMap<String, BTreeSet<String>>,
+    /// The definitions its Types errors lie in.
+    pub type_error_defs: BTreeMap<String, BTreeSet<String>>,
+    /// The root modules it imports.
+    pub imports: BTreeMap<String, Vec<String>>,
 }
 
 impl Report {
@@ -213,6 +227,43 @@ pub fn home_targets(dir: &Path, packages: &Path) -> BTreeSet<String> {
     dependency_targets(dats.iter().map(|(n, d)| (n.as_str(), d.clone())))
 }
 
+/// The [`Facts`] of a project's root modules.
+fn facts(result: &nuni_driver::ProjectResult, root: usize) -> Facts {
+    let mut f = Facts::default();
+    let name_of: BTreeMap<nuni_base::ModuleId, &str> =
+        result.modules.iter().map(|m| (m.id, m.name.as_str())).collect();
+    for m in result.modules.iter().filter(|m| m.package == root) {
+        let imports =
+            m.imports.iter().filter_map(|i| name_of.get(i).map(|n| (*n).to_owned())).collect();
+        f.imports.insert(m.name.clone(), imports);
+        let Some(t) = &m.typed else { continue };
+        let hir = &t.hir;
+        let name = |d: nuni_ir::DefIndex| result.interner.resolve(hir.defs[d].name).to_owned();
+        let rec: BTreeSet<String> = hir
+            .sccs()
+            .filter(|g| g.len() > 1 && g.iter().any(|&d| hir.defs[d].annotation.is_none()))
+            .flatten()
+            .map(|&d| name(d))
+            .collect();
+        f.unannotated_recursive.insert(m.name.clone(), rec);
+        let mut errs = BTreeSet::new();
+        for d in m.diagnostics.iter().filter(|d| d.phase == Phase::Types) {
+            let at = d.primary.start;
+            if let Some((i, _)) = hir
+                .defs
+                .iter_enumerated()
+                .find(|(_, def)| def.name_span.0 <= at && at <= hir.expr_span[def.body].1)
+            {
+                errs.insert(name(i));
+            } else {
+                errs.insert(String::new());
+            }
+        }
+        f.type_error_defs.insert(m.name.clone(), errs);
+    }
+    f
+}
+
 /// Compares nuni on `project` with the oracle's outcomes for it: the pristine build and, when
 /// comparing through Types, the `exposing (..)` rewrite. `id` names the project in records.
 pub fn compare_project(
@@ -363,6 +414,7 @@ pub fn compare_project_gates(
             ));
         }
     }
+    report.facts = facts(&result, project.root);
     result.modules.retain(|m| m.package == project.root);
     if let Some(name) = &hooks.inject_internal {
         for m in result.modules.iter_mut().filter(|m| &m.name == name) {

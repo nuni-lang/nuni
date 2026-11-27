@@ -70,6 +70,67 @@ pub fn load(repo: &Path) -> Result<Vec<Entry>, String> {
     }
 }
 
+/// The ledger's rules for corpus comparisons, keyed by entry id: each mismatch one explains
+/// moves to `report.ledger_fired` (`<id>: <line>`); any other stays a mismatch.
+///
+/// `ill-typed-recursive-group`: elm 0.19.1's solver loses constraints in unannotated
+/// recursive groups (elm/compiler#2274): it accepts ill-typed ones and gives their members
+/// types too general or fixed by a later use. A type mismatch on a member of a top-level
+/// recursive group of two or more definitions with an unannotated one is explained, as is a
+/// rejection whose Types errors all lie in such groups, and a module blocked by explained
+/// ones.
+pub fn apply_corpus_rules(entries: &[Entry], report: &mut crate::run::Report) {
+    const RECURSIVE_GROUP: &str = "ill-typed-recursive-group";
+    if !entries.iter().any(|e| e.id == RECURSIVE_GROUP) {
+        return;
+    }
+    let f = &report.facts;
+    let rec = |m: &str, d: &str| f.unannotated_recursive.get(m).is_some_and(|s| s.contains(d));
+    let mut explained: std::collections::BTreeSet<String> = Default::default();
+    let mut fired = Vec::new();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        let mut keep = Vec::new();
+        for line in std::mem::take(&mut report.mismatches) {
+            let module = line.split(':').next().unwrap_or("").to_owned();
+            let ours = if let Some((m, d)) = module.rsplit_once('.')
+                && line[module.len()..].starts_with(": oracle Some(")
+                && rec(m, d)
+            {
+                explained.insert(m.to_owned());
+                true
+            } else if line.ends_with("nuni reject (types)") {
+                let errs = f.type_error_defs.get(&module);
+                let ok = errs.is_some_and(|e| !e.is_empty() && e.iter().all(|d| rec(&module, d)));
+                if ok {
+                    explained.insert(module.clone());
+                }
+                ok
+            } else if line.ends_with("nuni blocked") {
+                let ok = f
+                    .imports
+                    .get(&module)
+                    .is_some_and(|is| is.iter().any(|i| explained.contains(i)));
+                if ok {
+                    explained.insert(module.clone());
+                }
+                ok
+            } else {
+                false
+            };
+            if ours {
+                fired.push(format!("{RECURSIVE_GROUP}: {line}"));
+                changed = true;
+            } else {
+                keep.push(line);
+            }
+        }
+        report.mismatches = keep;
+    }
+    report.ledger_fired.extend(fired);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,5 +143,27 @@ mod tests {
         assert!(parse("[[entry]]\nid = \"a\"\nkind = \"maybe\"\ntest = \"t\"\n").is_err());
         assert!(parse("id = \"a\"\n").is_err());
         assert!(parse("[[entry]]\nkind = \"exclude\"\n").is_err());
+    }
+
+    #[test]
+    fn the_recursive_group_rule_explains_only_its_own_mismatches() {
+        let entries = parse(
+            "[[entry]]\nid = \"ill-typed-recursive-group\"\nkind = \"decline-bug\"\nversions = \"0.19.1\"\ndescription = \"d\"\ntest = \"t.elm\"\n",
+        )
+        .unwrap();
+        let mut r = crate::run::Report::default();
+        r.facts.unannotated_recursive.insert("A".into(), ["f".into(), "g".into()].into());
+        r.facts.unannotated_recursive.insert("B".into(), Default::default());
+        r.facts.type_error_defs.insert("A".into(), ["g".into()].into());
+        r.facts.imports.insert("C".into(), vec!["A".into()]);
+        r.mismatches = vec![
+            "A.f: oracle Some(\"a -> b\"), nuni Some(\"a -> a\")".into(),
+            "C: oracle accept, nuni blocked".into(),
+            "A: oracle accept, nuni reject (types)".into(),
+            "B.h: oracle Some(\"Int\"), nuni Some(\"Float\")".into(),
+        ];
+        apply_corpus_rules(&entries, &mut r);
+        assert_eq!(r.mismatches, ["B.h: oracle Some(\"Int\"), nuni Some(\"Float\")"]);
+        assert_eq!(r.ledger_fired.len(), 3, "{:?}", r.ledger_fired);
     }
 }

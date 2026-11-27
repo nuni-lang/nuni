@@ -65,6 +65,8 @@ pub struct Member {
     pub modules: Vec<String>,
     /// The cached oracle outcome.
     pub outcome: Option<crate::oracle::Outcome>,
+    /// The cached outcome of the typed build (the `exposing (..)` rewrite), when asked for.
+    pub typed: Option<crate::oracle::Outcome>,
     /// Its dependency solution, `(name, version)`, as the manifest records it.
     pub solution: Vec<(String, String)>,
 }
@@ -228,6 +230,33 @@ fn is_build_exclusion(e: &Entry) -> bool {
 
 fn current_runner(e: &Entry) -> bool {
     e.runner.as_deref() == Some(crate::oracle::RUNNER_VERSION)
+}
+
+/// The modules (paths relative to `dir`) the pristine build gave an interface and the typed
+/// build `typed` did not.
+fn missing_interfaces(
+    dir: &Path,
+    modules: &[String],
+    pristine: &crate::oracle::Outcome,
+    typed: &crate::oracle::Outcome,
+) -> Vec<String> {
+    modules
+        .iter()
+        .filter(|path| {
+            // A file whose header names another module (a stale copy) is not that module.
+            let name = module_name(dir, path);
+            let elmi = crate::oracle::elmi_name(&name);
+            path.ends_with(&format!("{}.elm", name.replace('.', "/")))
+                && pristine.elmi.contains_key(&elmi)
+                && !typed.elmi.contains_key(&elmi)
+        })
+        .cloned()
+        .collect()
+}
+
+/// The module name a file declares (its header).
+fn module_name(dir: &Path, path: &str) -> String {
+    std::fs::read(dir.join(path)).map(|b| nuni_driver::parse_file(b).name).unwrap_or_default()
 }
 
 /// The module files under a project's source directories (paths relative to the project),
@@ -591,6 +620,7 @@ impl Corpus {
     /// The oracle's pristine build of `modules` of `dir` (a member's sources, or a copy of them)
     /// in a private home named `name`, holding exactly `e`'s solution. A cached build is read
     /// without staging a home.
+    #[allow(clippy::too_many_arguments)]
     fn run_staged(
         &self,
         m: &Manifest,
@@ -598,9 +628,25 @@ impl Corpus {
         e: &Entry,
         dir: &Path,
         modules: &[String],
+        variant: Variant,
+    ) -> Result<crate::oracle::Outcome, OracleError> {
+        self.run_staged_only(m, name, e, dir, modules, variant, None)
+    }
+
+    /// [`Corpus::run_staged`] rewriting only the file `only` (D12's per-module fallback).
+    #[allow(clippy::too_many_arguments)]
+    fn run_staged_only(
+        &self,
+        m: &Manifest,
+        name: &str,
+        e: &Entry,
+        dir: &Path,
+        modules: &[String],
+        variant: Variant,
+        only: Option<&str>,
     ) -> Result<crate::oracle::Outcome, OracleError> {
         let key_extra = key_extra(&m.snapshot_sha256, e);
-        if let Some(o) = self.oracle.cached(dir, Variant::Pristine, modules, &key_extra)? {
+        if let Some(o) = self.oracle.cached_only(dir, variant, modules, &key_extra, only)? {
             return Ok(o);
         }
         let staged = self.staged(&self.meta(), &e.deps).map_err(OracleError::Setup)?;
@@ -618,8 +664,9 @@ impl Corpus {
             elm_home: Some(&home.dir),
             key_extra: &key_extra,
             timeout: Duration::from_secs(secs),
+            rewrite_only: only,
         };
-        let o = self.oracle.run_with(dir, Variant::Pristine, modules, &spec)?;
+        let o = self.oracle.run_with(dir, variant, modules, &spec)?;
         if !o.cached {
             home.write_back(&self.cache.join("artifacts")).map_err(OracleError::Setup)?;
         }
@@ -645,7 +692,7 @@ impl Corpus {
             return Ok(Ok(Some("unbuildable: no modules".into())));
         }
         let name = k.replace(['/', '@'], "_");
-        match self.run_staged(m, &name, e, &dir, &modules) {
+        match self.run_staged(m, &name, e, &dir, &modules, Variant::Pristine) {
             Ok(o) => {
                 let title = o.report.get("title").and_then(|t| t.as_str());
                 Ok(Ok(match (o.report.get("type").and_then(|t| t.as_str()), title) {
@@ -662,6 +709,86 @@ impl Corpus {
             Err(OracleError::Failure(why)) => Ok(Err(why)),
             Err(e @ (OracleError::Setup(_) | OracleError::Unavailable(_))) => Err(e.to_string()),
         }
+    }
+
+    /// `build --variant V` for a variant other than pristine: builds it for every included
+    /// member (one at a time, as fresh builds are large) and lists the members where it fails
+    /// though the pristine build did not (a rewrite that breaks the project: D12's fallback is
+    /// for those). Inclusion is the pristine build's alone, so the manifest is not changed.
+    pub fn build_variant(&self, variant: Variant, jobs: usize) -> Result<String, String> {
+        let m = self.load()?;
+        let members: Vec<(String, Entry)> = m
+            .packages
+            .iter()
+            .chain(m.projects.iter())
+            .filter(|(_, e)| e.included())
+            .map(|(k, e)| (k.clone(), e.clone()))
+            .collect();
+        let title = |o: &crate::oracle::Outcome| {
+            (o.report.get("type").and_then(|t| t.as_str()) == Some("error"))
+                .then(|| o.report.get("title").and_then(|t| t.as_str()).unwrap_or("").to_owned())
+        };
+        let mut broken = Vec::new();
+        let mut n_fallback = 0usize;
+        let mut setup = None;
+        let mut n = 0usize;
+        parallel(
+            &members,
+            jobs,
+            |(k, e)| {
+                let dir = self.member_dir(k, e);
+                let modules = module_paths(&dir)?;
+                let name = k.replace(['/', '@'], "_");
+                let pristine = self.run_staged(&m, &name, e, &dir, &modules, Variant::Pristine);
+                let other = self.run_staged(&m, &name, e, &dir, &modules, variant);
+                // D12's fallback: a module the whole rewrite left without an interface (its
+                // importers' names became ambiguous) is built again with only it rewritten.
+                let mut fallbacks = 0usize;
+                if variant.rewritten()
+                    && let (Ok(p), Ok(o)) = (&pristine, &other)
+                {
+                    for path in missing_interfaces(&dir, &modules, p, o) {
+                        self.run_staged_only(&m, &name, e, &dir, &modules, variant, Some(&path))
+                            .map_err(|e| e.to_string())?;
+                        fallbacks += 1;
+                    }
+                }
+                Ok::<_, String>((pristine, other, fallbacks))
+            },
+            |(k, _), r| {
+                n += 1;
+                if n % 100 == 0 {
+                    eprintln!("built {n} of {}", members.len());
+                }
+                match r {
+                    Ok((Ok(p), Ok(o), fallbacks)) => {
+                        n_fallback += fallbacks;
+                        // A project error the pristine build does not have (a module's own
+                        // error is a verdict the stripped corpus compares, not a breakage).
+                        if title(&p).is_none()
+                            && o.report.get("type").and_then(|t| t.as_str()) == Some("error")
+                        {
+                            broken.push(format!("{k}: {}", title(&o).unwrap_or_default()));
+                        }
+                    }
+                    Ok((_, Err(e), _)) | Ok((Err(e), _, _)) => broken.push(format!("{k}: {e}")),
+                    Err(s) => setup = Some(s),
+                }
+            },
+        );
+        if let Some(s) = setup {
+            return Err(s);
+        }
+        let mut out = String::new();
+        for b in &broken {
+            out.push_str(&format!("BROKEN {b}\n"));
+        }
+        out.push_str(&format!(
+            "built {variant:?} for {} members; {} fail where the pristine build does not; {n_fallback} modules built alone (D12's per-module rewrite)",
+            members.len(),
+            broken.len()
+        ));
+        Ok(out)
     }
 
     /// `build`: the oracle side of every included member.
@@ -765,40 +892,74 @@ impl Corpus {
         Ok(excluded_now)
     }
 
-    /// `check`: nuni against every included member's cached oracle build, through `through`.
-    /// Through Types it compares verdicts only (Gate A): the corpus has no typed oracle builds
-    /// yet (M4 CP6). Returns the output and the exit code: 1 on any mismatch or nuni internal
-    /// error, else 2 if anything was not comparable, else 0.
+    /// `check`: nuni against every included member's cached oracle builds, through `through`:
+    /// verdicts from the pristine build, and through Types the types (Gate B) from the
+    /// `exposing (..)` rewrite. `stripped`: the annotation-stripped corpus, nuni checking the
+    /// same stripped bytes (edited in memory) against the two stripped builds. Returns the
+    /// output and the exit code: 1 on any mismatch or nuni internal error, else 2 if anything
+    /// was not comparable, else 0.
     pub fn check(
         &self,
         through: nuni_base::Phase,
+        stripped: bool,
         hooks: &crate::run::Hooks,
     ) -> Result<(String, u8), String> {
         let mut tally = crate::run::Tally::default();
         let src = self.cache.join("src");
-        for m in self.members()? {
+        let (verdicts, types) = if stripped {
+            (Variant::StrippedAnnotations, Variant::StrippedRewrite)
+        } else {
+            (Variant::Pristine, Variant::RewriteExposing)
+        };
+        let gate_b = through >= nuni_base::Phase::Types;
+        let ledger = crate::ledger::load(&self.repo)?;
+        for m in self.members_with(verdicts, gate_b.then_some(types))? {
             let pkgs = nuni_elm_project::Packages { root: &src, solution: Some(&m.solution) };
-            let loaded =
-                m.outcome.map(|o| (o, nuni_elm_project::load_with(&m.dir, &pkgs).map(|(p, _)| p)));
+            let typed = m.typed;
+            let loaded = m.outcome.map(|o| {
+                let project = nuni_elm_project::load_with(&m.dir, &pkgs).map(|(mut p, _)| {
+                    if stripped {
+                        let root = p.root;
+                        for module in &mut p.packages[root].modules {
+                            if let Ok(text) = std::str::from_utf8(&module.bytes)
+                                && let Some(new) = crate::oracle::strip_annotations(text)
+                            {
+                                module.bytes = new.into_bytes();
+                            }
+                        }
+                    }
+                    p
+                });
+                (o, project)
+            });
             let report = match loaded {
                 None => Err("never built (run `corpus build`)".to_owned()),
                 Some((_, Err(e))) => Err(format!("nuni cannot load it: {e}")),
                 Some((outcome, Ok(project))) => {
-                    let skipped = Err(OracleError::Setup("types not needed".into()));
+                    let typed = typed.ok_or_else(|| {
+                        OracleError::Setup(format!(
+                            "no {types:?} build (run `corpus build --variant {}`)",
+                            if stripped { "stripped-rewrite" } else { "rewrite-exposing" }
+                        ))
+                    });
                     let targets = self.dependency_targets(&m.solution);
                     Ok(crate::run::compare_project_gates(
                         &project,
                         &m.key,
                         Ok(outcome),
-                        skipped,
+                        typed,
                         through,
-                        false,
+                        gate_b,
                         hooks,
                         &targets,
                     )
                     .map_err(|e| e.to_string())?)
                 }
             };
+            let report = report.map(|mut r| {
+                crate::ledger::apply_corpus_rules(&ledger, &mut r);
+                r
+            });
             tally.absorb(&m.key, report);
         }
         let mut out = tally.listing();
@@ -838,6 +999,16 @@ impl Corpus {
     /// Every included member with its sources' directory, its module paths, and its cached
     /// oracle outcome (`None` when it was never built).
     pub fn members(&self) -> Result<Vec<Member>, String> {
+        self.members_with(Variant::Pristine, None)
+    }
+
+    /// [`Corpus::members`], with the outcomes of the `verdicts` build and, when given, of the
+    /// `types` build.
+    pub fn members_with(
+        &self,
+        verdicts: Variant,
+        types: Option<Variant>,
+    ) -> Result<Vec<Member>, String> {
         let m = self.load()?;
         let mut out = Vec::new();
         for (k, e) in m.packages.iter().chain(m.projects.iter()) {
@@ -846,16 +1017,37 @@ impl Corpus {
             }
             let dir = self.member_dir(k, e);
             let modules = module_paths(&dir)?;
-            let outcome = self
-                .oracle
-                .cached(&dir, Variant::Pristine, &modules, &key_extra(&m.snapshot_sha256, e))
-                .map_err(|e| e.to_string())?;
+            let extra = key_extra(&m.snapshot_sha256, e);
+            let outcome =
+                self.oracle.cached(&dir, verdicts, &modules, &extra).map_err(|e| e.to_string())?;
+            let typed = match types {
+                Some(v) => {
+                    let mut typed =
+                        self.oracle.cached(&dir, v, &modules, &extra).map_err(|e| e.to_string())?;
+                    // D12's fallback: interfaces from the builds rewriting one module each.
+                    if let (Some(t), Some(p)) = (typed.as_mut(), outcome.as_ref()) {
+                        for path in missing_interfaces(&dir, &modules, p, t) {
+                            let alone = self
+                                .oracle
+                                .cached_only(&dir, v, &modules, &extra, Some(&path))
+                                .map_err(|e| e.to_string())?;
+                            let name = module_name(&dir, &path);
+                            let elmi = crate::oracle::elmi_name(&name);
+                            if let Some(bytes) = alone.and_then(|mut a| a.elmi.remove(&elmi)) {
+                                t.elmi.insert(elmi, bytes);
+                            }
+                        }
+                    }
+                    typed
+                }
+                None => None,
+            };
             let solution = e
                 .deps
                 .iter()
                 .filter_map(|d| d.split_once('@').map(|(n, v)| (n.to_owned(), v.to_owned())))
                 .collect();
-            out.push(Member { key: k.clone(), dir, modules, outcome, solution });
+            out.push(Member { key: k.clone(), dir, modules, outcome, typed, solution });
         }
         Ok(out)
     }

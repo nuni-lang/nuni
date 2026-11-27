@@ -260,6 +260,14 @@ modules each using 50 values of one module with large record types). Budgets: in
   recheck. A destructuring generalizes each bound local's own type (a constructor's argument
   is not reachable from its union's type). `link` gives the root the lower level. Recheck
   memoizes ground pairs and extension fills across uses and binary-searches substitutions.
+- CP6 ledger seeding: `elm-0.19.2-zero-based-regions` needs no entry. 0.19.2 made regions
+  zero-based internally and its JSON regions came out one lower, but elm/compiler#2359
+  (merged before 0.19.3) restored 0.19.1's output byte for byte, and the oracle is 0.19.1
+  anyway. Zokka's `FIXED_BUGS.md` lists two code-generation bugs (HTML string escaping, tail
+  calls through closures), which a frontend does not reach. The seeds are the 0.19.1
+  accidents this milestone found, each with a test: the non-record extension crash, the
+  escaping `let` annotation, the monomorphic effect map, the field written twice through an
+  extension, and the ill-typed recursive group.
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 18 blockers, 9 distinct, all fixed;
