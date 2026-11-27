@@ -1,17 +1,23 @@
-//! The syntax negative suite (milestone 2 plan, "Negative suite"): `nuni_parity negative check`.
+//! The negative suite (milestone 2, 3 and 4 plans, "Negative suite"): `nuni_parity negative
+//! check`.
 //!
-//! Three sources of cases, each judged by the oracle and compared with nuni through Syntax:
+//! Three sources of cases, each judged by the oracle and compared with nuni through Types
+//! (verdicts: Gate A; Gate B runs on the corpus, which has typed builds):
 //!
 //! - **elm-format's `tests/test-files`** at a pinned commit, each file a one-module application
 //!   at its module's path (GLSL excluded). Many are old (0.16–0.18) syntax, so many are
 //!   rejected.
-//! - **The conformance tests** (hand-written, one per rule), through Syntax.
-//! - **Corpus mutants**, fixed by `(seed, count)` per operator in `parity/negative.toml`: one
-//!   module of a corpus package changed by deleting, duplicating or swapping a token, inserting
-//!   one from the same file, re-indenting a line by 1–4 columns, splitting or joining lines, or
-//!   inserting a comment between tokens. Each is one package build in a private home holding
-//!   the member's solution, cached by content. **Sanity rule:** at least 15% of the mutants are
-//!   rejected at Syntax by the oracle, or the suite is too tame to judge (exit 2).
+//! - **The conformance tests** (hand-written, one per rule).
+//! - **Corpus mutants**, fixed by `(seed, count)` per operator in `parity/negative.toml`, in
+//!   three strata. Syntax: deleting, duplicating or swapping a token, inserting one from the
+//!   same file, re-indenting a line by 1–4 columns, splitting or joining lines, or inserting a
+//!   comment between tokens. Names: renaming a name, swapping a name's case, dropping an import
+//!   or an exposed entry, repeating a definition. Types: swapping two arguments of a call,
+//!   changing a literal's kind, dropping a record expression's field, wrapping an argument in
+//!   a list, dropping a constructor application's last argument. Each is one package build in a
+//!   private home holding the member's solution, cached by content. **Sanity rule:** in each
+//!   stratum, the oracle rejects at least 15% of the mutants in its phases (Syntax; Imports or
+//!   Names; Types), or the suite is too tame to judge (exit 2).
 
 use std::path::{Path, PathBuf};
 
@@ -21,7 +27,7 @@ use nuni_base::rng::SplitMix64;
 use super::{Corpus, has_glsl_block, module_paths};
 use crate::conformance::TEST_ELM_JSON;
 use crate::oracle::{OracleVerdict, Variant, module_verdicts};
-use crate::run::{Hooks, Report, compare_project};
+use crate::run::{Hooks, Report};
 
 /// A mutation operator.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -50,11 +56,32 @@ pub enum Operator {
     DropExposing,
     /// Repeat a top-level definition.
     DuplicateDefinition,
+    /// Swap two adjacent arguments of a call: the types stratum.
+    SwapArgs,
+    /// Change a literal's kind (a number becomes a string, a string or char a number).
+    LiteralKind,
+    /// Drop one field of a record expression.
+    DropField,
+    /// Wrap a call's argument in a list.
+    WrapList,
+    /// Drop a constructor application's last argument.
+    DropCtorArg,
+}
+
+/// The phase family an operator targets; each has its own sanity rule.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Stratum {
+    /// Rejected at Syntax.
+    Syntax,
+    /// Rejected at Imports or Names.
+    Names,
+    /// Rejected at Types.
+    Types,
 }
 
 impl Operator {
     /// Every operator, in manifest order.
-    pub const ALL: [Operator; 12] = [
+    pub const ALL: [Operator; 17] = [
         Operator::Delete,
         Operator::Duplicate,
         Operator::Swap,
@@ -67,19 +94,28 @@ impl Operator {
         Operator::DropImport,
         Operator::DropExposing,
         Operator::DuplicateDefinition,
+        Operator::SwapArgs,
+        Operator::LiteralKind,
+        Operator::DropField,
+        Operator::WrapList,
+        Operator::DropCtorArg,
     ];
 
-    /// Whether it belongs to the names stratum (judged by Imports and Names rejections)
-    /// rather than the syntax one.
-    pub fn names(self) -> bool {
-        matches!(
-            self,
+    /// Its stratum.
+    pub fn stratum(self) -> Stratum {
+        match self {
             Operator::Rename
-                | Operator::SwapCase
-                | Operator::DropImport
-                | Operator::DropExposing
-                | Operator::DuplicateDefinition
-        )
+            | Operator::SwapCase
+            | Operator::DropImport
+            | Operator::DropExposing
+            | Operator::DuplicateDefinition => Stratum::Names,
+            Operator::SwapArgs
+            | Operator::LiteralKind
+            | Operator::DropField
+            | Operator::WrapList
+            | Operator::DropCtorArg => Stratum::Types,
+            _ => Stratum::Syntax,
+        }
     }
 
     /// The manifest name.
@@ -97,6 +133,11 @@ impl Operator {
             Operator::DropImport => "drop-import",
             Operator::DropExposing => "drop-exposing",
             Operator::DuplicateDefinition => "duplicate-definition",
+            Operator::SwapArgs => "swap-args",
+            Operator::LiteralKind => "literal-kind",
+            Operator::DropField => "drop-field",
+            Operator::WrapList => "wrap-list",
+            Operator::DropCtorArg => "drop-ctor-arg",
         }
     }
 }
@@ -161,7 +202,7 @@ pub fn parse_spec(text: &str) -> Result<Spec, String> {
 /// Applies `op` once to `src` at a place `rng` picks, or `None` when the file offers none (or
 /// the result equals the input).
 pub fn mutate(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u8>> {
-    if op.names() {
+    if op.stratum() != Stratum::Syntax {
         return mutate_names(src, op, rng);
     }
     let text = nuni_syntax::SourceText::new(src.to_vec()).ok()?;
@@ -346,6 +387,94 @@ fn mutate_names(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u8
             put.extend_from_slice(&src[s..e]);
             splice(e, e, &put)
         }
+        Operator::SwapArgs | Operator::WrapList | Operator::DropCtorArg => {
+            // Calls, with their function and arguments (CST children in source order).
+            let calls: Vec<Vec<nuni_syntax::NodeId>> = (0..tree.nodes.len())
+                .map(<nuni_syntax::NodeId as nuni_base::Idx>::from_usize)
+                .filter(|&n| tree.node(n).kind == SyntaxKind::ECall)
+                .map(|n| tree.children(n))
+                .filter(|c| match op {
+                    Operator::SwapArgs => c.len() >= 3,
+                    Operator::DropCtorArg => {
+                        c.len() >= 2
+                            && tree.node(c[0]).kind == SyntaxKind::EVar
+                            && tree
+                                .last_significant(c[0])
+                                .is_some_and(|t| toks.kind[t as usize] == TokenKind::UpperName)
+                    }
+                    _ => c.len() >= 2,
+                })
+                .collect();
+            let c = calls.get(rng.below(calls.len().max(1)))?;
+            match op {
+                Operator::SwapArgs => {
+                    let i = 1 + rng.below(c.len() - 2);
+                    let (a, b) = (node_bytes(c[i])?, node_bytes(c[i + 1])?);
+                    let mut out = src[..a.0].to_vec();
+                    out.extend_from_slice(&src[b.0..b.1]);
+                    out.extend_from_slice(&src[a.1..b.0]);
+                    out.extend_from_slice(&src[a.0..a.1]);
+                    out.extend_from_slice(&src[b.1..]);
+                    out
+                }
+                Operator::WrapList => {
+                    let (a, b) = node_bytes(c[1 + rng.below(c.len() - 1)])?;
+                    let mut out = src[..a].to_vec();
+                    out.push(b'[');
+                    out.extend_from_slice(&src[a..b]);
+                    out.push(b']');
+                    out.extend_from_slice(&src[b..]);
+                    out
+                }
+                _ => {
+                    let n = c.len();
+                    splice(node_bytes(c[n - 2])?.1, node_bytes(c[n - 1])?.1, b"")
+                }
+            }
+        }
+        Operator::LiteralKind => {
+            let lits: Vec<u32> = toks
+                .sig
+                .iter()
+                .copied()
+                .filter(|&t| {
+                    matches!(
+                        toks.kind[t as usize],
+                        TokenKind::Int
+                            | TokenKind::Float
+                            | TokenKind::String
+                            | TokenKind::MultiString
+                            | TokenKind::Char
+                    )
+                })
+                .collect();
+            let t = *lits.get(rng.below(lits.len().max(1)))?;
+            let (s, e) = bytes(t);
+            let numeric = matches!(toks.kind[t as usize], TokenKind::Int | TokenKind::Float);
+            splice(s, e, if numeric { b"\"0\"" } else { b"0" })
+        }
+        Operator::DropField => {
+            let records: Vec<Vec<nuni_syntax::NodeId>> = (0..tree.nodes.len())
+                .map(<nuni_syntax::NodeId as nuni_base::Idx>::from_usize)
+                .filter(|&n| tree.node(n).kind == SyntaxKind::ERecord)
+                .map(|n| {
+                    tree.children(n)
+                        .into_iter()
+                        .filter(|&c| tree.node(c).kind == SyntaxKind::EField)
+                        .collect::<Vec<_>>()
+                })
+                .filter(|f| f.len() >= 2)
+                .collect();
+            let fields = records.get(rng.below(records.len().max(1)))?;
+            let k = rng.below(fields.len());
+            // The field and the comma after it, or before it for the last one.
+            let (s, e) = if k + 1 < fields.len() {
+                (node_bytes(fields[k])?.0, node_bytes(fields[k + 1])?.0)
+            } else {
+                (node_bytes(fields[k - 1])?.1, node_bytes(fields[k])?.1)
+            };
+            splice(s, e, b"")
+        }
         _ => return None,
     };
     (out != src).then_some(out)
@@ -377,17 +506,31 @@ impl Sanity {
 
 /// `negative check`'s exit code: the harness rule, with a failed sanity rule counting as
 /// "cannot judge" (2).
-fn negative_exit_code(all: &crate::run::Tally, sanity: &Sanity, names: &Sanity) -> u8 {
-    all.exit_code_with(!sanity.holds() || !names.holds())
+fn negative_exit_code(all: &crate::run::Tally, strata: &[Sanity]) -> u8 {
+    all.exit_code_with(strata.iter().any(|s| !s.holds()))
 }
 
 /// One case's comparison.
 struct Case {
     id: String,
     report: Result<Report, String>,
-    /// For a mutant: (whether it is of the names stratum, whether the oracle rejected it in
-    /// that stratum's phases: Syntax, or Imports and Names).
-    stratum_hit: Option<(bool, bool)>,
+    /// For a mutant: its stratum, and whether the oracle rejected it in that stratum's
+    /// phases (Syntax; Imports or Names; Types).
+    stratum_hit: Option<(Stratum, bool)>,
+}
+
+/// Gate A through `through`: the mutants and elm-format's files have no typed build, so no
+/// types are compared (Gate B runs on the corpus).
+fn compare_verdicts(
+    project: &nuni_driver::Project,
+    id: &str,
+    outcome: Result<crate::oracle::Outcome, crate::oracle::OracleError>,
+    through: Phase,
+    hooks: &Hooks,
+    targets: &std::collections::BTreeSet<String>,
+) -> Result<Report, crate::oracle::OracleError> {
+    let skipped = Err(crate::oracle::OracleError::Setup("types not compared".into()));
+    crate::run::compare_project_gates(project, id, outcome, skipped, through, false, hooks, targets)
 }
 
 impl Corpus {
@@ -442,9 +585,8 @@ impl Corpus {
         jobs: usize,
         hooks: &Hooks,
     ) -> Result<(String, u8), String> {
-        let through = Phase::Names;
+        let through = Phase::Types;
         let mut cases: Vec<(&str, Case)> = Vec::new();
-        let skipped = || Err(crate::oracle::OracleError::Setup("types not needed".into()));
 
         // elm-format's files.
         let mut glsl = 0;
@@ -465,7 +607,7 @@ impl Corpus {
                     .and_then(|(p, _)| {
                         let o = self.oracle.run(&dir, Variant::Pristine, &modules);
                         let targets = crate::run::home_targets(&dir, &packages);
-                        compare_project(&p, &id, o, skipped(), through, hooks, &targets)
+                        compare_verdicts(&p, &id, o, through, hooks, &targets)
                             .map_err(|e| e.to_string())
                     });
                 cases.push(("elm-format", Case { id, report, stratum_hit: None }));
@@ -481,7 +623,9 @@ impl Corpus {
             ));
         }
 
-        // The mutants.
+        // The mutants. A mutant is a corpus member's sources: the corpus's ledger rules apply
+        // (a module the mutation does not reach keeps its Elm bug).
+        let ledger = crate::ledger::load(&self.repo)?;
         let m = self.load()?;
         let members: Vec<_> = self
             .members()?
@@ -538,7 +682,7 @@ impl Corpus {
                         }
                     }
                 }
-                planned.push((id, member, path, dir, ms.op.names()));
+                planned.push((id, member, path, dir, ms.op.stratum()));
             }
         }
         // Each mutant is compared as soon as its build is judged, and only its comparison is
@@ -550,34 +694,36 @@ impl Corpus {
                      member: &&super::Member,
                      path: &String,
                      dir: &PathBuf,
-                     names: bool,
+                     stratum: Stratum,
                      outcome: Result<crate::oracle::Outcome, crate::oracle::OracleError>|
          -> Case {
             let name =
                 nuni_elm_project::module_name(Path::new(path.strip_prefix("src/").unwrap_or(path)))
                     .unwrap_or_default();
-            // The sanity rule: a syntax mutant counts when the oracle rejects it at Syntax, a
-            // names mutant when at Imports or Names.
+            // The sanity rule: a mutant counts when the oracle rejects it in its stratum's
+            // phases.
             let hit = outcome.as_ref().ok().map(|o: &crate::oracle::Outcome| {
                 module_verdicts(o, std::slice::from_ref(&name)).iter().any(|(_, v)| match v {
-                    OracleVerdict::Reject(p, _) if names => {
-                        matches!(p, Phase::Imports | Phase::Names)
-                    }
-                    OracleVerdict::Reject(p, _) => *p == Phase::Syntax,
+                    OracleVerdict::Reject(p, _) => match stratum {
+                        Stratum::Syntax => *p == Phase::Syntax,
+                        Stratum::Names => matches!(p, Phase::Imports | Phase::Names),
+                        Stratum::Types => *p == Phase::Types,
+                    },
                     _ => false,
                 })
             });
-            let stratum_hit = hit.map(|h| (names, h));
+            let stratum_hit = hit.map(|h| (stratum, h));
             let src = self.cache.join("src");
             let pkgs = nuni_elm_project::Packages { root: &src, solution: Some(&member.solution) };
             let targets = self.dependency_targets(&member.solution);
             let report = nuni_elm_project::load_with(dir, &pkgs)
                 .map_err(|e| e.to_string())
                 .and_then(|(p, _)| {
-                    compare_project(&p, id, outcome, skipped(), through, hooks, &targets)
+                    compare_verdicts(&p, id, outcome, through, hooks, &targets)
                         .map_err(|e| e.to_string())
                 })
                 .map(|mut r| {
+                    crate::ledger::apply_corpus_rules(&ledger, &mut r);
                     r.oracle.clear();
                     r.nuni.clear();
                     r
@@ -595,12 +741,12 @@ impl Corpus {
                     let e = &m.packages[&member.key];
                     self.run_staged(&m, id, e, dir, &member.modules, Variant::Pristine)
                 },
-                |(id, member, path, dir, names), r| {
+                |(id, member, path, dir, stratum), r| {
                     built += 1;
                     if built % 100 == 0 {
                         eprintln!("judged {built} of {} mutants", planned.len());
                     }
-                    judged_cases.insert(id.clone(), judge(id, member, path, dir, *names, r));
+                    judged_cases.insert(id.clone(), judge(id, member, path, dir, *stratum, r));
                 },
             );
         }
@@ -610,9 +756,10 @@ impl Corpus {
         }
 
         // The report.
-        let judged: Vec<(bool, bool)> = cases.iter().filter_map(|(_, c)| c.stratum_hit).collect();
-        let stratum = |names: bool| -> Vec<bool> {
-            judged.iter().filter(|(n, _)| *n == names).map(|(_, h)| *h).collect()
+        let judged: Vec<(Stratum, bool)> =
+            cases.iter().filter_map(|(_, c)| c.stratum_hit).collect();
+        let stratum = |which: Stratum| -> Vec<bool> {
+            judged.iter().filter(|(s, _)| *s == which).map(|(_, h)| *h).collect()
         };
         const SOURCES: [&str; 3] = ["elm-format", "conformance", "mutants"];
         let mut tallies: [crate::run::Tally; 3] = Default::default();
@@ -634,7 +781,11 @@ impl Corpus {
             ));
             all.merge(t);
         }
-        let (sanity, names_sanity) = (Sanity::of(&stratum(false)), Sanity::of(&stratum(true)));
+        let strata = [
+            (Sanity::of(&stratum(Stratum::Syntax)), "", "at Syntax"),
+            (Sanity::of(&stratum(Stratum::Names)), " (names)", "at Imports or Names"),
+            (Sanity::of(&stratum(Stratum::Types)), " (types)", "at Types"),
+        ];
         out.push_str(&format!(
             "negative check through {}: {} mismatches, {} internal errors, {} not compared, {} unjudged, {} ledger firings\n",
             through.as_str(),
@@ -648,15 +799,14 @@ impl Corpus {
         if glsl > 0 {
             out.push_str(&format!("  excluded glsl: {glsl}\n"));
         }
-        out.push_str(&format!(
-            "  sanity: the oracle rejects {} of {} mutants at Syntax ({:.1}%; at least 15% needed)\n",
-            sanity.rejected, sanity.judged, sanity.share
-        ));
-        out.push_str(&format!(
-            "  sanity (names): the oracle rejects {} of {} names mutants at Imports or Names ({:.1}%; at least 15% needed)\n",
-            names_sanity.rejected, names_sanity.judged, names_sanity.share
-        ));
-        Ok((out, negative_exit_code(&all, &sanity, &names_sanity)))
+        for (sanity, label, phases) in &strata {
+            out.push_str(&format!(
+                "  sanity{label}: the oracle rejects {} of {} mutants {phases} ({:.1}%; at least 15% needed)\n",
+                sanity.rejected, sanity.judged, sanity.share
+            ));
+        }
+        let sanities: Vec<Sanity> = strata.iter().map(|(s, _, _)| *s).collect();
+        Ok((out, negative_exit_code(&all, &sanities)))
     }
 }
 
@@ -683,7 +833,7 @@ mod tests {
 
     #[test]
     fn each_operator_changes_the_file_as_named() {
-        let src = b"module M exposing (..)\n\nimport A exposing (b, c)\n\n\nx =\n    f a b\n";
+        let src = b"module M exposing (..)\n\nimport A exposing (b, c)\n\n\nx =\n    f a b\n\n\ny =\n    { p = Just 1, q = \"s\" }\n";
         let count = |b: &[u8], c: u8| b.iter().filter(|&&x| x == c).count();
         let has = |b: &[u8], w: &[u8]| b.windows(w.len()).filter(|x| *x == w).count();
         for op in Operator::ALL {
@@ -707,7 +857,16 @@ mod tests {
                         String::from_utf8_lossy(&out)
                     )
                 }
-                Operator::DuplicateDefinition => assert_eq!(has(&out, b"x ="), 2),
+                Operator::DuplicateDefinition => {
+                    assert!(has(&out, b"x =") == 2 || has(&out, b"y =") == 2)
+                }
+                Operator::SwapArgs => assert_eq!(has(&out, b"f b a"), 1),
+                Operator::LiteralKind => {
+                    assert!(has(&out, b"Just \"0\"") == 1 || has(&out, b"q = 0") == 1)
+                }
+                Operator::DropField => assert_eq!(has(&out, b"="), 3),
+                Operator::WrapList => assert_eq!(count(&out, b'['), 1),
+                Operator::DropCtorArg => assert_eq!(has(&out, b"Just,"), 1),
             }
         }
     }
@@ -719,16 +878,19 @@ mod tests {
             |n: usize, of: usize| Sanity::of(&(0..of).map(|i| i < n).collect::<Vec<_>>());
         let none = rejecting(0, 0);
         let ok = Tally::default();
-        assert_eq!(negative_exit_code(&ok, &rejecting(150, 1000), &none), 0);
-        assert_eq!(negative_exit_code(&ok, &rejecting(149, 1000), &none), 2, "14.9% is too tame");
-        assert_eq!(negative_exit_code(&ok, &rejecting(0, 0), &none), 0, "no mutants");
+        assert_eq!(negative_exit_code(&ok, &[rejecting(150, 1000), none]), 0);
+        assert_eq!(negative_exit_code(&ok, &[rejecting(149, 1000), none]), 2, "14.9% is too tame");
+        assert_eq!(negative_exit_code(&ok, &[rejecting(0, 0), none]), 0, "no mutants");
         // The names stratum has its own 15%.
-        assert_eq!(negative_exit_code(&ok, &none, &rejecting(149, 1000)), 2, "names too tame");
-        assert_eq!(negative_exit_code(&ok, &none, &rejecting(150, 1000)), 0);
+        assert_eq!(negative_exit_code(&ok, &[none, rejecting(149, 1000)]), 2, "names too tame");
+        assert_eq!(negative_exit_code(&ok, &[none, rejecting(150, 1000)]), 0);
+        // So has the types stratum.
+        assert_eq!(negative_exit_code(&ok, &[none, none, rejecting(149, 1000)]), 2, "types");
+        assert_eq!(negative_exit_code(&ok, &[none, none, rejecting(150, 1000)]), 0);
         let mut nc = Tally::default();
         nc.absorb("x", Err("cannot load".into()));
         assert_eq!(nc.not_comparable, ["x: cannot load"]);
-        assert_eq!(negative_exit_code(&nc, &rejecting(500, 1000), &none), 2);
+        assert_eq!(negative_exit_code(&nc, &[rejecting(500, 1000), none]), 2);
         let mut bad = Tally::default();
         bad.absorb(
             "y",
@@ -738,7 +900,7 @@ mod tests {
             }),
         );
         assert_eq!(bad.listing(), "MISMATCH y M: oracle accept, nuni reject\n");
-        assert_eq!(negative_exit_code(&bad, &rejecting(149, 1000), &none), 1, "a mismatch wins");
+        assert_eq!(negative_exit_code(&bad, &[rejecting(149, 1000), none]), 1, "a mismatch wins");
     }
 
     #[test]

@@ -50,7 +50,8 @@ const TAIL: &str = "  elm-format: 0 cases, 0 modules match, 0 mismatches, 0 inte
                     \x20 conformance: 2 cases, 2 modules match, 0 mismatches, 0 internal errors, 0 not compared\n\
                     \x20 mutants: 0 cases, 0 modules match, 0 mismatches, 0 internal errors, 0 not compared\n\
                     \x20 sanity: the oracle rejects 0 of 0 mutants at Syntax (0.0%; at least 15% needed)\n\
-                    \x20 sanity (names): the oracle rejects 0 of 0 names mutants at Imports or Names (0.0%; at least 15% needed)\n";
+                    \x20 sanity (names): the oracle rejects 0 of 0 mutants at Imports or Names (0.0%; at least 15% needed)\n\
+                    \x20 sanity (types): the oracle rejects 0 of 0 mutants at Types (0.0%; at least 15% needed)\n";
 
 #[test]
 fn a_matching_suite_exits_0() {
@@ -60,7 +61,7 @@ fn a_matching_suite_exits_0() {
         (code, out.as_str()),
         (
             0,
-            format!("negative check through names: 0 mismatches, 0 internal errors, 0 not compared, 0 unjudged, 0 ledger firings\n{TAIL}").as_str()
+            format!("negative check through types: 0 mismatches, 0 internal errors, 0 not compared, 0 unjudged, 0 ledger firings\n{TAIL}").as_str()
         )
     );
     // `--spec` reads another manifest of the same form (mutation fuzzing's fresh seeds).

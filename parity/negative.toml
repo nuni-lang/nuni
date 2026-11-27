@@ -1,8 +1,9 @@
 # The negative suite (milestone 2 and 3 plans, "Negative suite"): `nuni_parity negative check`,
 # judged through Names. elm-format's tests/test-files at a pinned commit, the conformance
 # tests, and corpus mutants: per operator, a seed and a count. The syntax stratum (the first
-# seven operators, 2,000 mutants) and the names stratum (the last five, 500) each need the
-# oracle to reject at least 15% of their mutants (at Syntax; at Imports or Names). Changing a
+# seven operators, 2,000 mutants), the names stratum (the next five, 500) and the types
+# stratum (the last five, 500; milestone 4) each need the oracle to reject at least 15% of
+# their mutants (at Syntax; at Imports or Names; at Types). Judged through Types. Changing a
 # line changes the suite.
 elm_format = { repo = "avh4/elm-format", commit = "e7e5da37716acbfb4954a88128b5cc72b2c911d9" }
 mutants = [
@@ -18,4 +19,9 @@ mutants = [
   { operator = "drop-import", seed = 10, count = 100 },
   { operator = "drop-exposing", seed = 11, count = 100 },
   { operator = "duplicate-definition", seed = 12, count = 100 },
+  { operator = "swap-args", seed = 13, count = 100 },
+  { operator = "literal-kind", seed = 14, count = 100 },
+  { operator = "drop-field", seed = 15, count = 100 },
+  { operator = "wrap-list", seed = 16, count = 100 },
+  { operator = "drop-ctor-arg", seed = 17, count = 100 },
 ]

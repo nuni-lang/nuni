@@ -1,6 +1,7 @@
-//! I8 and I12 (milestone 3, checkpoint 8): results never depend on the thread count, nor on
-//! symbol numbering. Every corpus member, every conformance test and the names stratum's
-//! mutants are checked through Main under six configurations (1 and 24 threads; four interner
+//! I8 and I12 (milestone 3, checkpoint 8; milestone 4, checkpoint 7): results never depend on
+//! the thread count, nor on symbol numbering. Every corpus member, every conformance test (among
+//! them `types/record-field-order.elm`, whose error depends on the order shared record fields
+//! are unified in) and the names and types strata's mutants are checked through Main under six configurations (1 and 24 threads; four interner
 //! seeds, which also permute the cross-file merge order), and everything observable about each
 //! root module must be the same: verdict, diagnostics with messages, labels and spans,
 //! inferred types and resolution digests. Needs the oracle's home (dependencies) and, for the
@@ -112,12 +113,12 @@ fn conformance_tests_are_deterministic() {
 }
 
 #[test]
-fn corpus_members_and_names_mutants_are_deterministic() {
+fn corpus_members_and_mutants_are_deterministic() {
     let Some(members) = nuni_parity::testing::corpus_members_or_skip() else { return };
     let cache = nuni_parity::oracle::default_cache_root().unwrap().join("corpus");
     let src = cache.join("src");
     let mut problems = Vec::new();
-    let (mut n, mut mutants_seen) = (0, 0);
+    let (mut n, mut mutants_seen, mut types_seen) = (0, 0, 0);
     for m in &members {
         let pkgs = nuni_elm_project::Packages { root: &src, solution: Some(&m.solution) };
         let Ok((project, _)) = nuni_elm_project::load_with(&m.dir, &pkgs) else { continue };
@@ -125,7 +126,7 @@ fn corpus_members_and_names_mutants_are_deterministic() {
         if let Some(d) = differs(&project) {
             problems.push(format!("{}: {d}", m.key));
         }
-        // The names stratum's mutants of this member, if any were made.
+        // The names and types strata's mutants of this member, if any were made.
         let mutants = cache.join("negative/mutants").join(m.key.replace(['/', '@'], "_"));
         for e in std::fs::read_dir(&mutants).into_iter().flatten().flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
@@ -136,22 +137,30 @@ fn corpus_members_and_names_mutants_are_deterministic() {
                 "drop-exposing-",
                 "duplicate-definition-",
             ];
-            if !names.iter().any(|p| name.starts_with(p)) {
+            let types =
+                ["swap-args-", "literal-kind-", "drop-field-", "wrap-list-", "drop-ctor-arg-"];
+            let typed = types.iter().any(|p| name.starts_with(p));
+            if !typed && !names.iter().any(|p| name.starts_with(p)) {
                 continue;
             }
             let Ok((project, _)) = nuni_elm_project::load_with(&e.path(), &pkgs) else { continue };
             n += 1;
             mutants_seen += 1;
+            types_seen += usize::from(typed);
             if let Some(d) = differs(&project) {
                 problems.push(format!("{} {name}: {d}", m.key));
             }
         }
     }
-    eprintln!("{n} projects ({mutants_seen} names mutants) checked under six configurations");
+    eprintln!(
+        "{n} projects ({mutants_seen} mutants, {types_seen} of the types stratum) checked under \
+         six configurations"
+    );
     assert!(n - mutants_seen > 1500, "only {} corpus members", n - mutants_seen);
-    // The names stratum keeps 500 mutants (parity/negative.toml); a layout change must not
-    // drop them silently.
-    assert!(mutants_seen >= 450, "only {mutants_seen} names mutants");
+    // Each stratum keeps 500 mutants (parity/negative.toml); a layout change must not drop
+    // them silently.
+    assert!(mutants_seen - types_seen >= 450, "only {} names mutants", mutants_seen - types_seen);
+    assert!(types_seen >= 450, "only {types_seen} types mutants");
     assert!(
         problems.is_empty(),
         "{} differ, first: {:#?}",

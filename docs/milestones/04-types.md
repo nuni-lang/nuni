@@ -287,6 +287,18 @@ modules each using 50 values of one module with large record types). Budgets: in
   counts every firing. Gate A and Gate B: corpus 13,927 modules match (10 firings), stripped
   corpus 10,916 (722 recursive-group firings, 85 crashes), 0 mismatches and 0 not compared on
   both.
+- CP7: the types stratum (`swap-args`, `literal-kind`, `drop-field`, `wrap-list`,
+  `drop-ctor-arg`, seeds 13–17, 100 each): the oracle rejects 94.8% at Types; `negative check`
+  judged through Types (Gate A: mutants have no typed build) with the corpus's ledger rules on
+  mutants (a syntax mutant of elm-markup leaves `Mark.Edit`'s Elm bug in place); 0 mismatches,
+  every stratum's 15% rule holds. I9 for types shares the Names test's body
+  (`tests/locality`): 2,000 local mutants, other definitions' Types diagnostics, digests and
+  types unchanged; 84.8% change a Types diagnostic or a type; the planted cascade (a changed
+  referrer judged as unrelated) is caught. I12: `types/record-field-order.elm` makes the
+  unification order observable (a third field binds a parameter's type before or after the
+  failing one); the determinism test, now over the types mutants too, fails on it when fields
+  are ranked by symbol (checked by a temporary switch, reverted). A diagnostic naming the field
+  would need no such device (M5's error messages).
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 18 blockers, 9 distinct, all fixed;
