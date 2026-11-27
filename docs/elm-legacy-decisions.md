@@ -119,6 +119,13 @@ is written rather than language design.
   test `rows_sharing_a_tail_end_at_the_depth_limit`). An occurs check on rows would make it
   an ordinary infinite-type error. Upstream: elm/compiler#2108, #2106 (open).
 
+- **Crashes on unannotated code.** With every annotation removed, elm 0.19.1 crashes on 85 of
+  the 1,894 corpus members: 74 with `Map.!: given key is not an element in the map` (reduced:
+  `map f (Tree a ts) = Tree (f a) (forestMap f ts)` and `forestMap f = List.map (map f)`,
+  used from another module), 11 with `Data/Vector/Generic/Mutable.hs:703 index out of bounds`
+  (reduced from microelm/elm-peg). nuni accepts both (conformance
+  `types/unannotated-oracle-crash{,-map}`; ledgered). Upstream: elm/compiler#2207, #2119.
+
 ## Keep
 
 No runtime exceptions; exhaustive pattern matching; no shadowing; user-defined operators only

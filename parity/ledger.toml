@@ -49,5 +49,12 @@ test = "types/effect-map-monomorphic"
 id = "unannotated-oracle-crash"
 kind = "exclude"
 versions = "0.19.1"
-description = "elm 0.19.1 crashes on some unannotated code (`Map.!: given key is not an element in the map`, elm/compiler#2207, #2119; `Data/Vector/Generic/Mutable.hs:703 index out of bounds`; \"You ran into a compiler bug\" from `isGeneric`): 82 members of the annotation-stripped corpus. A crashed build has no verdict to compare: the corpus check counts each such member here (recorded by `corpus build --variant` as `<variant>-crash`). nuni accepts the reduced test case."
+description = "elm 0.19.1 crashes on some unannotated code with `Data/Vector/Generic/Mutable.hs:703 (modify): index out of bounds` (11 members of the annotation-stripped corpus). A crashed build has no verdict to compare: `corpus build --variant` records the crash with the input key it was built from (`<variant>-crash`), and the corpus check counts a member here only for those bytes and this crash text (`ledger::ORACLE_CRASHES`). nuni accepts the reduced test case (microelm/elm-peg)."
 test = "types/unannotated-oracle-crash"
+
+[[entry]]
+id = "unannotated-oracle-crash-map"
+kind = "exclude"
+versions = "0.19.1"
+description = "elm 0.19.1 crashes on some unannotated code with `Map.!: given key is not an element in the map` (elm/compiler#2207, #2119; 74 members of the annotation-stripped corpus): a recursive group through a partial application (`map` and `forestMap = List.map (map f)`) used from another module. Recorded and counted as `unannotated-oracle-crash`. nuni accepts the reduced test case (miyamoen/tree-with-zipper)."
+test = "types/unannotated-oracle-crash-map"

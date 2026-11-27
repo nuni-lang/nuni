@@ -171,3 +171,60 @@ fn an_internal_error_on_a_syntax_rejected_module_still_fails_the_run() {
     // `check` takes no build options.
     assert_eq!(corpus_check(&repo, &cache, &["--jobs", "2"], None).0, 2);
 }
+
+#[test]
+fn a_recorded_oracle_crash_is_ledgered_only_for_its_bytes_and_signature() {
+    let Some((repo, cache, dir)) = fixture("corpus-check-crash") else { return };
+    let oracle = nuni_parity::testing::oracle_or_skip(cache.clone()).unwrap();
+    std::fs::write(
+        repo.join("parity/ledger.toml"),
+        "[[entry]]\nid = \"unannotated-oracle-crash\"\nkind = \"exclude\"\nversions = \"0.19.1\"\n\
+         description = \"d\"\ntest = \"t\"\n",
+    )
+    .unwrap();
+    // New bytes, never built: the crash recorded for them stands in for the build.
+    std::fs::write(dir.join("src/Main.elm"), "module Main exposing (..)\n\n\nx =\n    2\n")
+        .unwrap();
+    let text = std::fs::read_to_string(repo.join("parity/corpus.toml")).unwrap();
+    let manifest = Manifest::parse(&text).unwrap();
+    let entry = &manifest.projects["fixture/app"];
+    let extra = key_extra(&manifest.snapshot_sha256, entry);
+    let modules = module_paths(&dir).unwrap();
+    let key = oracle.input_key(&dir, Variant::Pristine, &modules, &extra).unwrap();
+    let record = |crash: String| {
+        let mut m = manifest.clone();
+        m.projects.get_mut("fixture/app").unwrap().fields.insert("pristine-crash".into(), crash);
+        std::fs::write(repo.join("parity/corpus.toml"), m.render()).unwrap();
+    };
+    let vector =
+        "elm-0.19.1: ./Data/Vector/Generic/Mutable.hs:703 (modify): index out of bounds (3,3)";
+
+    record(format!("{key} {vector}"));
+    let (code, out) = corpus_check(&repo, &cache, &[], None);
+    assert_eq!(
+        (code, out.as_str()),
+        (
+            0,
+            format!(
+                "LEDGER unannotated-oracle-crash: fixture/app: {vector}\n\
+                 ledger unannotated-oracle-crash: fired 1 time\n\
+                 corpus check through syntax: 1 members, 0 modules match, 0 mismatches, \
+                 0 internal errors, 0 not compared, 0 unjudged (0 rejections differ in first-error position)\n"
+            )
+            .as_str()
+        )
+    );
+    // Recorded on other bytes: unbuilt.
+    record(format!("{} {vector}", "0".repeat(key.len())));
+    let (code, out) = corpus_check(&repo, &cache, &[], None);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.starts_with("NOT COMPARED fixture/app: never built"), "{out}");
+    // A crash no entry explains is not compared.
+    record(format!("{key} elm-0.19.1: Map.!: given key is not an element in the map"));
+    let (code, out) = corpus_check(&repo, &cache, &[], None);
+    assert_eq!(code, 2, "{out}");
+    assert!(
+        out.starts_with("NOT COMPARED fixture/app: the oracle crashed (not ledgered)"),
+        "{out}"
+    );
+}

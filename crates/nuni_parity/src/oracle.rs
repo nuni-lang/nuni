@@ -107,41 +107,49 @@ impl Variant {
 
 /// Removes every type annotation, top-level and `let` alike (M4-D3: a `let` annotation left
 /// behind would name the removed top-level annotation's variables, which escape; elm 0.19.1
-/// crashes there): a line of the form `name :` at any indentation (so not a `port`, whose type
-/// is its declaration; a record type's field lines start with `{`, `,` or `|`) and the lines
-/// indented deeper that continue it. `None` when there is none. The oracle and nuni see
-/// exactly these bytes (the stripped corpus, M4).
+/// crashes there). Each `Annotation` node of nuni's CST is cut from its first token up to the
+/// definition's name, so the name takes the annotation's column (layout is kept) and nothing
+/// else moves: comments, strings and record types are untouched. A file with syntax errors is
+/// left as it is. `None` when nothing changes. The oracle and nuni see exactly these bytes
+/// (the stripped corpus, M4).
 pub fn strip_annotations(src: &str) -> Option<String> {
-    fn annotation_indent(line: &str) -> Option<usize> {
-        let indent = line.len() - line.trim_start_matches(' ').len();
-        let rest = &line[indent..];
-        let b = rest.as_bytes();
-        if !b.first().is_some_and(u8::is_ascii_lowercase) {
-            return None;
-        }
-        let ident = b.iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'_').count();
-        let after = rest[ident..].trim_start_matches(' ');
-        (after.starts_with(':') && !after.starts_with("::")).then_some(indent)
+    let text = nuni_syntax::SourceText::new(src.as_bytes().to_vec()).ok()?;
+    let file = nuni_base::FileId(0);
+    // Kernel parsing accepts `infix` declarations; outside a package, ports are fine.
+    let opts = nuni_syntax::ParseOptions { package: false, kernel: true };
+    let (tree, _) = nuni_syntax::parse(nuni_syntax::lex(&text, file), file, opts);
+    if !tree.diagnostics.is_empty() {
+        return None;
     }
-    let indent_of = |line: &str| line.len() - line.trim_start_matches([' ', '\t']).len();
-    let mut out = String::with_capacity(src.len());
-    let mut within: Option<usize> = None;
-    let mut changed = false;
-    for line in src.split_inclusive('\n') {
-        if let Some(k) = within {
-            if !line.trim().is_empty() && indent_of(line) > k {
-                continue;
-            }
-            within = None;
-        }
-        if let Some(k) = annotation_indent(line) {
-            within = Some(k);
-            changed = true;
+    let toks = &tree.tokens;
+    let mut cuts: Vec<(usize, usize)> = Vec::new();
+    for (k, n) in tree.nodes.iter().enumerate() {
+        if n.kind != nuni_syntax::SyntaxKind::Annotation {
             continue;
         }
-        out.push_str(line);
+        let id = <nuni_syntax::NodeId as nuni_base::Idx>::from_usize(k);
+        let (Some(first), Some(last)) = (tree.first_significant(id), tree.last_significant(id))
+        else {
+            continue;
+        };
+        // The next significant token: the annotated definition's name.
+        let next = (last + 1..toks.kind.len() as u32)
+            .find(|&t| !toks.kind[t as usize].is_trivia())
+            .unwrap_or(toks.kind.len() as u32);
+        cuts.push((toks.start[first as usize] as usize, toks.start[next as usize] as usize));
     }
-    changed.then_some(out)
+    if cuts.is_empty() {
+        return None;
+    }
+    cuts.sort_unstable();
+    let mut out = String::with_capacity(src.len());
+    let mut at = 0;
+    for (a, b) in cuts {
+        out.push_str(&src[at..a]);
+        at = b;
+    }
+    out.push_str(&src[at..]);
+    Some(out)
 }
 
 /// A raw oracle outcome, as cached.
@@ -385,10 +393,23 @@ pub fn unshare_available() -> bool {
 mod strip_tests {
     #[test]
     fn strips_top_level_and_let_annotations() {
-        let src = "module M exposing (..)\n\n\nf :\n    Int\n    -> Int\nf x =\n    let\n        g : Int\n        g =\n            x\n    in\n    g\n\n\nport out : Int -> Cmd msg\n\n\nx = 1 :: []\n";
-        let want = "module M exposing (..)\n\n\nf x =\n    let\n        g =\n            x\n    in\n    g\n\n\nport out : Int -> Cmd msg\n\n\nx = 1 :: []\n";
+        let src = "port module M exposing (..)\n\n\nf :\n    Int\n    -> Int\nf x =\n    let\n        g : Int\n        g =\n            x\n    in\n    g\n\n\nport out : Int -> Cmd msg\n\n\nx = 1 :: []\n";
+        let want = "port module M exposing (..)\n\n\nf x =\n    let\n        g =\n            x\n    in\n    g\n\n\nport out : Int -> Cmd msg\n\n\nx = 1 :: []\n";
         assert_eq!(super::strip_annotations(src).as_deref(), Some(want));
         assert_eq!(super::strip_annotations("module M exposing (x)\n\n\nx =\n    1\n"), None);
+    }
+
+    /// The shapes a line-based strip corrupted (CP6 review B2, B3): record fields not starting
+    /// a line with `{`/`,`, `name:` inside a multi-line string, an annotation on the `let` line.
+    #[test]
+    fn strips_only_annotations() {
+        let keep = "module M exposing (..)\n\n\ntype alias R =\n    { -- note\n      edges : Int\n    , {- c -} w : Int\n    }\n\n\ns =\n    \"\"\"\nwidth: \"\"\"\n";
+        assert_eq!(super::strip_annotations(keep), None);
+        let src = "module M exposing (..)\n\n\nf x =\n    let aux : Int -> Int\n        aux y = y\n    in\n    aux x\n";
+        let want = "module M exposing (..)\n\n\nf x =\n    let aux y = y\n    in\n    aux x\n";
+        assert_eq!(super::strip_annotations(src).as_deref(), Some(want));
+        // A file nuni cannot parse is left alone.
+        assert_eq!(super::strip_annotations("module M exposing (..)\n\n\nf : Int\nf = (\n"), None);
     }
 }
 
@@ -755,6 +776,18 @@ impl Oracle {
         key_extra: &str,
     ) -> Result<Option<Outcome>, OracleError> {
         self.cached_only(dir, variant, modules, key_extra, None)
+    }
+
+    /// The cache key of the build of `variant` over the project's current bytes.
+    pub fn input_key(
+        &self,
+        dir: &Path,
+        variant: Variant,
+        modules: &[String],
+        key_extra: &str,
+    ) -> Result<String, OracleError> {
+        let input = read_project_only(dir, variant, None)?;
+        Ok(cache_key(&input, variant, modules, key_extra))
     }
 
     /// [`Oracle::cached`] for a build rewriting only `only` ([`RunSpec::rewrite_only`]).

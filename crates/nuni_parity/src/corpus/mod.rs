@@ -732,7 +732,8 @@ impl Corpus {
         };
         let mut broken = Vec::new();
         // The members whose build of this variant crashed the oracle, by why (recorded in the
-        // manifest, as a crashed build is not cached: the check tells them from unbuilt ones).
+        // manifest as `<input key> <why>`, as a crashed build is not cached: the check tells
+        // them from unbuilt ones, and from ones whose bytes changed since).
         let mut crashed: BTreeMap<String, Option<String>> = BTreeMap::new();
         let mut n_fallback = 0usize;
         let mut setup = None;
@@ -744,8 +745,21 @@ impl Corpus {
                 let dir = self.member_dir(k, e);
                 let modules = module_paths(&dir)?;
                 let name = k.replace(['/', '@'], "_");
-                let pristine = self.run_staged(&m, &name, e, &dir, &modules, Variant::Pristine);
+                // The build this variant is compared with: the one the check takes verdicts
+                // from (so D12's fallback set is the check's).
+                let base = match variant {
+                    Variant::StrippedRewrite => Variant::StrippedAnnotations,
+                    _ => Variant::Pristine,
+                };
+                let pristine = self.run_staged(&m, &name, e, &dir, &modules, base);
                 let other = self.run_staged(&m, &name, e, &dir, &modules, variant);
+                let other = other.map_err(|err| {
+                    let key = self
+                        .oracle
+                        .input_key(&dir, variant, &modules, &key_extra(&m.snapshot_sha256, e))
+                        .unwrap_or_default();
+                    format!("{key} {}", err.to_string().lines().next().unwrap_or(""))
+                });
                 // D12's fallback: a module the whole rewrite left without an interface (its
                 // importers' names became ambiguous) is built again with only it rewritten.
                 let mut fallbacks = 0usize;
@@ -778,8 +792,8 @@ impl Corpus {
                         }
                     }
                     Ok((Ok(_), Err(e), _)) => {
-                        crashed.insert(k.clone(), Some(e.to_string()));
                         broken.push(format!("{k}: {e}"));
+                        crashed.insert(k.clone(), Some(e));
                     }
                     Ok((Err(e), _, _)) => broken.push(format!("{k}: {e}")),
                     Err(s) => setup = Some(s),
@@ -812,7 +826,7 @@ impl Corpus {
             out.push_str(&format!("BROKEN {b}\n"));
         }
         out.push_str(&format!(
-            "built {variant:?} for {} members; {} fail where the pristine build does not; {n_fallback} modules built alone (D12's per-module rewrite)",
+            "built {variant:?} for {} members; {} fail where the build they are compared with does not; {n_fallback} modules built alone (D12's per-module rewrite)",
             members.len(),
             broken.len()
         ));
@@ -943,15 +957,16 @@ impl Corpus {
         let ledger = crate::ledger::load(&self.repo)?;
         for m in self.members_with(verdicts, gate_b.then_some(types))? {
             let pkgs = nuni_elm_project::Packages { root: &src, solution: Some(&m.solution) };
-            // A member the oracle crashed on: the ledger's `unannotated-oracle-crash`.
+            // A member the oracle crashed on, the crash a ledgered one: nothing to compare.
             if m.outcome.is_none()
                 && let Some(why) = &m.crash
-                && ledger.iter().any(|e| e.id == "unannotated-oracle-crash")
+                && let Some(entry) = crate::ledger::crash_entry(&ledger, why)
             {
                 tally.cases += 1;
-                tally.ledger_fired.push(format!("unannotated-oracle-crash: {}: {why}", m.key));
+                tally.ledger_fired.push(format!("{}: {}: {why}", entry.id, m.key));
                 continue;
             }
+            let crashed = m.crash.clone();
             let typed = m.typed;
             let loaded = m.outcome.map(|o| {
                 let project = nuni_elm_project::load_with(&m.dir, &pkgs).map(|(mut p, _)| {
@@ -970,7 +985,10 @@ impl Corpus {
                 (o, project)
             });
             let report = match loaded {
-                None => Err("never built (run `corpus build`)".to_owned()),
+                None => Err(match crashed {
+                    Some(why) => format!("the oracle crashed (not ledgered): {why}"),
+                    None => "never built (run `corpus build`)".to_owned(),
+                }),
                 Some((_, Err(e))) => Err(format!("nuni cannot load it: {e}")),
                 Some((outcome, Ok(project))) => {
                     let typed = typed.ok_or_else(|| {
@@ -1000,6 +1018,18 @@ impl Corpus {
             tally.absorb(&m.key, report);
         }
         let mut out = tally.listing();
+        // Every exemption, listed and counted: a rule's reach is part of the result.
+        let mut fired: BTreeMap<&str, usize> = BTreeMap::new();
+        for l in &tally.ledger_fired {
+            out.push_str(&format!("LEDGER {l}\n"));
+            *fired.entry(l.split(':').next().unwrap_or("")).or_default() += 1;
+        }
+        for (id, n) in &fired {
+            out.push_str(&format!(
+                "ledger {id}: fired {n} time{}\n",
+                if *n == 1 { "" } else { "s" }
+            ));
+        }
         out.push_str(&format!(
             "corpus check through {}: {} members, {} modules match, {} mismatches, {} internal errors, {} not compared, {} unjudged ({} rejections differ in first-error position)\n",
             through.as_str(),
@@ -1084,7 +1114,17 @@ impl Corpus {
                 .iter()
                 .filter_map(|d| d.split_once('@').map(|(n, v)| (n.to_owned(), v.to_owned())))
                 .collect();
-            let crash = e.fields.get(&format!("{}-crash", verdicts.name())).cloned();
+            // A recorded crash counts only for the bytes it was recorded on.
+            let crash = match e.fields.get(&format!("{}-crash", verdicts.name())) {
+                Some(c) if outcome.is_none() => {
+                    let key = self
+                        .oracle
+                        .input_key(&dir, verdicts, &modules, &extra)
+                        .map_err(|e| e.to_string())?;
+                    c.strip_prefix(&key).and_then(|w| w.strip_prefix(' ')).map(str::to_owned)
+                }
+                _ => None,
+            };
             out.push(Member { key: k.clone(), dir, modules, outcome, typed, crash, solution });
         }
         Ok(out)

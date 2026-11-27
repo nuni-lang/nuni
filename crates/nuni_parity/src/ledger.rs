@@ -61,6 +61,24 @@ pub fn parse(text: &str) -> Result<Vec<Entry>, String> {
     Ok(out)
 }
 
+/// The oracle crashes the ledger explains, by entry id: the text a crash's first line holds.
+/// Each has a reduced conformance test (the entry's `test`) on which elm crashes that way.
+pub const ORACLE_CRASHES: &[(&str, &str)] = &[
+    (
+        "unannotated-oracle-crash",
+        "Data/Vector/Generic/Mutable.hs:703 (modify): index out of bounds",
+    ),
+    ("unannotated-oracle-crash-map", "Map.!: given key is not an element in the map"),
+];
+
+/// The ledger entry explaining an oracle crash whose first line is `why`, if any.
+pub fn crash_entry<'e>(entries: &'e [Entry], why: &str) -> Option<&'e Entry> {
+    ORACLE_CRASHES
+        .iter()
+        .filter(|(_, sig)| why.contains(sig))
+        .find_map(|(id, _)| entries.iter().find(|e| e.id == *id))
+}
+
 /// `repo/parity/ledger.toml`; empty when the file does not exist.
 pub fn load(repo: &Path) -> Result<Vec<Entry>, String> {
     match std::fs::read_to_string(repo.join("parity/ledger.toml")) {
@@ -82,13 +100,18 @@ pub fn load(repo: &Path) -> Result<Vec<Entry>, String> {
 /// across the project's modules), Elm's type is no oracle: a type mismatch there is explained
 /// (recheck, I7, still covers nuni's type), as is a nuni rejection whose Types errors all lie
 /// in such definitions, an Elm rejection whose first error does, and a module blocked by
-/// explained ones.
+/// explained rejections (Elm blocked it, so whatever nuni says of it, Elm said nothing). A
+/// definition whose type Elm prints right still carries the bug: its variables may not be
+/// generic inside Elm, and its users' types come out wrong (CP6 review round 1:
+/// hallelujahdrive/elm-croppie's `resultDecoder` matches, `onResult` does not). A value nuni
+/// does not have (`nuni None`) is never explained.
 pub fn apply_corpus_rules(entries: &[Entry], report: &mut crate::run::Report) {
     const RECURSIVE_GROUP: &str = "ill-typed-recursive-group";
     if !entries.iter().any(|e| e.id == RECURSIVE_GROUP) {
         return;
     }
     let f = &report.facts;
+    let module_of = |line: &str| line.split(':').next().unwrap_or("").to_owned();
     // The affected definitions: the groups' members, then whatever refers to an affected one
     // (Elm's wrong types reach every user), across the project's modules, to a fixpoint.
     let mut affected: std::collections::BTreeSet<(String, String)> = f
@@ -117,13 +140,11 @@ pub fn apply_corpus_rules(entries: &[Entry], report: &mut crate::run::Report) {
         changed = false;
         let mut keep = Vec::new();
         for line in std::mem::take(&mut report.mismatches) {
-            let module = line.split(':').next().unwrap_or("").to_owned();
+            let module = module_of(&line);
             let ours = if let Some((m, d)) = module.rsplit_once('.')
                 && line[module.len()..].starts_with(": oracle Some(")
-                && hit(m, d)
             {
-                explained.insert(m.to_owned());
-                true
+                !line.ends_with("nuni None") && hit(m, d)
             } else if line.ends_with("nuni reject (types)") {
                 let errs = f.type_error_defs.get(&module);
                 let ok = errs.is_some_and(|e| !e.is_empty() && e.iter().all(|d| hit(&module, d)));
@@ -151,9 +172,7 @@ pub fn apply_corpus_rules(entries: &[Entry], report: &mut crate::run::Report) {
                     explained.insert(module.clone());
                 }
                 ok
-            } else if line.ends_with("nuni blocked")
-                || line.ends_with("oracle blocked, nuni accept")
-            {
+            } else if line.ends_with("nuni blocked") || line.contains(": oracle blocked, nuni ") {
                 let ok = f
                     .imports
                     .get(&module)
@@ -202,6 +221,14 @@ mod tests {
         r.facts.unannotated_recursive.insert("B".into(), Default::default());
         r.facts.type_error_defs.insert("A".into(), ["g".into()].into());
         r.facts.imports.insert("C".into(), vec!["A".into()]);
+        // `G` imports only `D`, whose mismatches are types alone: no rejection explains it.
+        r.facts.imports.insert("G".into(), vec!["D".into()]);
+        r.facts.imports.insert("H".into(), vec!["C".into()]);
+        // `E.p` is in a group and matches; its user `F.u` is affected all the same.
+        r.facts.unannotated_recursive.insert("E".into(), ["p".into(), "q".into()].into());
+        r.facts
+            .refs
+            .insert("F".into(), [("u".to_owned(), vec![("E".to_owned(), "p".to_owned())])].into());
         // `D.user` refers to `A.f`: its type is affected too.
         r.facts.refs.insert(
             "D".into(),
@@ -216,9 +243,22 @@ mod tests {
             "C: oracle accept, nuni blocked".into(),
             "A: oracle accept, nuni reject (types)".into(),
             "B.h: oracle Some(\"Int\"), nuni Some(\"Float\")".into(),
+            "F.u: oracle Some(\"Int\"), nuni Some(\"Float\")".into(),
+            "G: oracle accept, nuni blocked".into(),
+            // Elm blocked behind an explained rejection: nuni's own error is not judged.
+            "H: oracle blocked, nuni reject (names)".into(),
+            // A value nuni dropped is never Elm's bug.
+            "A.k: oracle Some(\"Int\"), nuni None".into(),
         ];
         apply_corpus_rules(&entries, &mut r);
-        assert_eq!(r.mismatches, ["B.h: oracle Some(\"Int\"), nuni Some(\"Float\")"]);
-        assert_eq!(r.ledger_fired.len(), 5, "{:?}", r.ledger_fired);
+        assert_eq!(
+            r.mismatches,
+            [
+                "B.h: oracle Some(\"Int\"), nuni Some(\"Float\")",
+                "G: oracle accept, nuni blocked",
+                "A.k: oracle Some(\"Int\"), nuni None",
+            ]
+        );
+        assert_eq!(r.ledger_fired.len(), 7, "{:?}", r.ledger_fired);
     }
 }

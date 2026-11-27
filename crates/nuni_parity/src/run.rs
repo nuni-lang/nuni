@@ -250,6 +250,17 @@ fn facts(result: &nuni_driver::ProjectResult, root: usize) -> Facts {
             .map(|&d| name(d))
             .collect();
         let mut rec = rec;
+        // Each expression belongs to the definition whose span holds it.
+        let mut spans: Vec<(u32, u32, nuni_ir::DefIndex)> = hir
+            .defs
+            .iter_enumerated()
+            .map(|(i, d)| (d.name_span.0, hir.expr_span[d.body].1, i))
+            .collect();
+        spans.sort_unstable();
+        let holder = |at: u32| {
+            let i = spans.partition_point(|&(start, _, _)| start <= at);
+            i.checked_sub(1).map(|i| spans[i]).filter(|&(_, end, _)| at <= end).map(|(_, _, d)| d)
+        };
         // `let` groups too: a top-level definition holding a recursive `let` group of two or
         // more definitions with an unannotated one is affected the same way.
         for (e, k) in hir.exprs.iter_enumerated() {
@@ -269,49 +280,23 @@ fn facts(result: &nuni_driver::ProjectResult, root: usize) -> Facts {
             if !affected {
                 continue;
             }
-            let at = hir.expr_span[e].0;
-            if let Some((d, _)) = hir
-                .defs
-                .iter_enumerated()
-                .find(|(_, def)| def.name_span.0 <= at && at <= hir.expr_span[def.body].1)
-            {
+            if let Some(d) = holder(hir.expr_span[e].0) {
                 rec.insert(name(d));
             }
         }
         f.unannotated_recursive.insert(m.name.clone(), rec);
         let mut errs = BTreeSet::new();
         for d in m.diagnostics.iter().filter(|d| d.phase == Phase::Types) {
-            let at = d.primary.start;
-            if let Some((i, _)) = hir
-                .defs
-                .iter_enumerated()
-                .find(|(_, def)| def.name_span.0 <= at && at <= hir.expr_span[def.body].1)
-            {
-                errs.insert(name(i));
-            } else {
-                errs.insert(String::new());
-            }
+            errs.insert(holder(d.primary.start).map(name).unwrap_or_default());
         }
         f.type_error_defs.insert(m.name.clone(), errs);
-        // Each expression belongs to the definition whose span holds it.
-        let mut spans: Vec<(u32, u32, nuni_ir::DefIndex)> = hir
-            .defs
-            .iter_enumerated()
-            .map(|(i, d)| (d.name_span.0, hir.expr_span[d.body].1, i))
-            .collect();
-        spans.sort_unstable();
         let mut refs: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
         for (e, k) in hir.exprs.iter_enumerated() {
             let nuni_ir::ExprKind::Global(g) = *k else { continue };
             if g.item.kind() != nuni_ir::ItemKind::Value {
                 continue;
             }
-            let at = hir.expr_span[e].0;
-            let i = spans.partition_point(|&(start, _, _)| start <= at);
-            let Some(&(_, end, d)) = i.checked_sub(1).map(|i| &spans[i]) else { continue };
-            if at > end {
-                continue;
-            }
+            let Some(d) = holder(hir.expr_span[e].0) else { continue };
             let (Some(target), Some(iface)) =
                 (name_of.get(&g.module), result.interfaces.get(g.module.0 as usize))
             else {

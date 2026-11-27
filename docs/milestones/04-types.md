@@ -191,7 +191,7 @@ modules each using 50 values of one module with large record types). Budgets: in
 |---|---|---|---|---|
 | M4-D1 | Union-find arrays, interned `TyCon`s, one side pool, ground bit, shared ground nodes never written | `Vec` per variable; copying ground parts per use | no per-variable allocation; cheap closed types without Elm's per-use copies leaking errors | OPEN |
 | M4-D2 | Error kinds mirror Elm's, own wording | Elm's messages | wording is not gated | OPEN |
-| M4-D3 | Stripping removes `let` annotations too | top level only | principal types everywhere | OPEN |
+| M4-D3 | Stripping removes `let` annotations too, cutting nuni's CST `Annotation` nodes | top level only; a line-based text strip | principal types everywhere; top level only left `let` annotations naming removed variables (elm crashed on 229 members); the text strip corrupted records, strings and `let`-line annotations (CP6 review B2) | DECIDED (CP6) |
 | M4-D4 | Dependencies checked through Types | trust Elm's build | a nuni bug in a dependency is visible | OPEN |
 | M4-D5 | `TypeTable` read through a slice view over typed pools | `Vec`/`Box` nodes | consumers stay valid when storage changes; rule: CP1 swaps storage behind the view for interface types and measures W3, noredink-ui, `mm-*`; a denser node layout lands in M4 if it wins beyond 2x noise, else in the full pass | OPEN |
 | M4-D6 | Shared record fields unified in name order, via a per-module field rank | symbol order; sorting per unification | I12 at no per-unification cost | OPEN |
@@ -273,15 +273,20 @@ modules each using 50 values of one module with large record types). Budgets: in
   modules (86 stripped) without an interface (ambiguous names in importers): D12's
   per-module fallback rebuilds each with only it rewritten (files whose header names another
   module skipped). M4-D3 decided: stripping removes `let` annotations too (top level only left
-  annotations naming removed variables, and elm crashed on 229 members). The ledger applies in
+  annotations naming removed variables, and elm crashed on 229 members), by cutting the CST's
+  `Annotation` nodes up to the definition's name (a line-based strip corrupted record types,
+  multi-line strings and annotations on the `let` line: review B2). The ledger applies in
   the corpus check: `ill-typed-recursive-group` (elm/compiler#2274) covers definitions in
   unannotated recursive groups (top-level or `let`), definitions referring to them
   transitively across modules, Elm rejections inside them, and the modules they block (Elm's
-  types are no oracle there; recheck covers nuni's); `unannotated-oracle-crash` covers the 82
-  stripped members elm crashes on (`<variant>-crash` in the manifest; a reduced core-only test
-  where elm crashes and nuni accepts). A ledger test is judged only through its rules' phase.
-  Gate A and Gate B: corpus 13,927 modules match, stripped corpus 11,059, 0 mismatches and 0
-  not compared on both.
+  types are no oracle there; recheck covers nuni's); `unannotated-oracle-crash` (11 members,
+  `Data.Vector` index) and `unannotated-oracle-crash-map` (74, `Map.!`) cover the stripped
+  members elm crashes on (`<variant>-crash` in the manifest with the input key; only the
+  ledgered crash texts; each with a reduced core-only test where elm crashes and nuni
+  accepts). A ledger test is judged only through its rules' phase. `corpus check` lists and
+  counts every firing. Gate A and Gate B: corpus 13,927 modules match (10 firings), stripped
+  corpus 10,916 (722 recursive-group firings, 85 crashes), 0 mismatches and 0 not compared on
+  both.
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 18 blockers, 9 distinct, all fixed;
