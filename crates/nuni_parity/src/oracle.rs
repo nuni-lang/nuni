@@ -113,14 +113,7 @@ impl Variant {
 /// left as it is. `None` when nothing changes. The oracle and nuni see exactly these bytes
 /// (the stripped corpus, M4).
 pub fn strip_annotations(src: &str) -> Option<String> {
-    let text = nuni_syntax::SourceText::new(src.as_bytes().to_vec()).ok()?;
-    let file = nuni_base::FileId(0);
-    // Kernel parsing accepts `infix` declarations; outside a package, ports are fine.
-    let opts = nuni_syntax::ParseOptions { package: false, kernel: true };
-    let (tree, _) = nuni_syntax::parse(nuni_syntax::lex(&text, file), file, opts);
-    if !tree.diagnostics.is_empty() {
-        return None;
-    }
+    let tree = strip_tree(src)?;
     let toks = &tree.tokens;
     let mut cuts: Vec<(usize, usize)> = Vec::new();
     for (k, n) in tree.nodes.iter().enumerate() {
@@ -150,6 +143,22 @@ pub fn strip_annotations(src: &str) -> Option<String> {
     }
     out.push_str(&src[at..]);
     Some(out)
+}
+
+/// The CST [`strip_annotations`] works on; `None` when nuni's parser reports anything (the
+/// file is then left as it is).
+fn strip_tree(src: &str) -> Option<nuni_syntax::SyntaxTree> {
+    let text = nuni_syntax::SourceText::new(src.as_bytes().to_vec()).ok()?;
+    let file = nuni_base::FileId(0);
+    // Kernel parsing accepts `infix` declarations; outside a package, ports are fine.
+    let opts = nuni_syntax::ParseOptions { package: false, kernel: true };
+    let (tree, _) = nuni_syntax::parse(nuni_syntax::lex(&text, file), file, opts);
+    tree.diagnostics.is_empty().then_some(tree)
+}
+
+/// Whether [`strip_annotations`] can strip `src` (nuni parses it cleanly).
+pub fn strippable(src: &str) -> bool {
+    strip_tree(src).is_some()
 }
 
 /// A raw oracle outcome, as cached.

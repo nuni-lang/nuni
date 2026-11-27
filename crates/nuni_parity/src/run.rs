@@ -124,7 +124,11 @@ impl Tally {
                 self.first_error_differs += r.first_error_differs.len();
                 self.unjudged.extend(r.unjudged.iter().map(|l| format!("{id} {l}")));
                 self.internal.extend(r.internal.iter().map(|l| format!("{id} {l}")));
-                self.ledger_fired.extend(r.ledger_fired.iter().cloned());
+                // `<entry>: <line>` becomes `<entry>: <case> <line>`, naming the member.
+                self.ledger_fired.extend(r.ledger_fired.iter().map(|l| match l.split_once(": ") {
+                    Some((entry, rest)) => format!("{entry}: {id} {rest}"),
+                    None => l.clone(),
+                }));
                 self.mismatches.extend(r.mismatches.iter().map(|l| format!("{id} {l}")));
                 self.not_comparable.extend(r.not_comparable.iter().map(|l| format!("{id} {l}")));
             }

@@ -736,6 +736,8 @@ impl Corpus {
         // them from unbuilt ones, and from ones whose bytes changed since).
         let mut crashed: BTreeMap<String, Option<String>> = BTreeMap::new();
         let mut n_fallback = 0usize;
+        // Files a stripped variant leaves as they are (nuni cannot parse them).
+        let mut unstripped: Vec<String> = Vec::new();
         let mut setup = None;
         let mut n = 0usize;
         parallel(
@@ -772,9 +774,25 @@ impl Corpus {
                         fallbacks += 1;
                     }
                 }
-                Ok::<_, String>((pristine, other, fallbacks))
+                let kept: Vec<String> = if variant.stripped() {
+                    modules
+                        .iter()
+                        .filter(|p| {
+                            std::fs::read_to_string(dir.join(p))
+                                .is_ok_and(|t| !crate::oracle::strippable(&t))
+                        })
+                        .cloned()
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                Ok::<_, String>((pristine, other, fallbacks, kept))
             },
             |(k, _), r| {
+                let r = r.map(|(p, o, f, kept)| {
+                    unstripped.extend(kept.into_iter().map(|path| format!("{k} {path}")));
+                    (p, o, f)
+                });
                 n += 1;
                 if n % 100 == 0 {
                     eprintln!("built {n} of {}", members.len());
@@ -825,10 +843,14 @@ impl Corpus {
         for b in &broken {
             out.push_str(&format!("BROKEN {b}\n"));
         }
+        for u in &unstripped {
+            out.push_str(&format!("UNSTRIPPED {u}\n"));
+        }
         out.push_str(&format!(
-            "built {variant:?} for {} members; {} fail where the build they are compared with does not; {n_fallback} modules built alone (D12's per-module rewrite)",
+            "built {variant:?} for {} members; {} fail where the build they are compared with does not; {n_fallback} modules built alone (D12's per-module rewrite); {} files left unstripped",
             members.len(),
-            broken.len()
+            broken.len(),
+            unstripped.len()
         ));
         Ok(out)
     }
