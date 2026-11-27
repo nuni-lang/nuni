@@ -104,7 +104,8 @@ downloads and verifies every needed version into $NUNI_CACHE/corpus; build runs 
 each member offline, in a private ELM_HOME holding exactly its solved versions (2 at a time;
 --retry re-judges members that earlier builds excluded);
 report prints the yield; check compares nuni with every member's cached build, through
---through (default syntax; at most names). negative check judges the syntax negative suite in
+--through (default syntax; through types it compares verdicts only, until the corpus has
+typed builds). negative check judges the syntax negative suite in
 parity/negative.toml (elm-format's test files, the conformance tests, corpus mutants) and
 compares nuni with it through syntax. Results are recorded in parity/corpus.toml; re-runs skip what is done.
 

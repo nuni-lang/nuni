@@ -4,6 +4,8 @@
   `f : R -> R` applied 1,000·k times in a chain, and 1,000·k field accesses; `closed` uses a
   closed alias, `ext` an extensible one (`R a`);
 - `rec-imported-{closed,ext}-Kx`: the same with the alias and `f` in another module (`Big`);
+- `rec-imported-poly-Kx`: a polymorphic `big : { f0 : a, … } -> a` of 5,000·k fields in `Big`,
+  used 1,000·k times (each use copies its non-ground record: the per-use budget);
 - `mm-types-Kx`: 200·k modules, each using all 50 values of one module whose values have
   record types of 1,000 fields.
 Usage: recgen.py OUT_DIR [ELM_JSON]"""
@@ -67,3 +69,9 @@ for k in (1, 2, 4):
     main = "module Main exposing (..)\n\n" + imports + "\n\nx =\n    User0.u0\n"
     users["Lib"] = lib
     put(f"mm-types-{k}x", main, users)
+
+    # A polymorphic import used often: each use copies the record (non-ground).
+    poly_fields = "\n".join(("    { " if i == 0 else "    , ") + f"f{i} : a" for i in range(n)) + "\n    }\n"
+    big_poly = "module Big exposing (..)\n\n\nbig :\n" + poly_fields + "    -> a\nbig r =\n    r.f0\n"
+    main_poly = "module Main exposing (..)\n\nimport Big\n" + "".join(f"\n\nu{i} =\n    Big.big\n" for i in range(m))
+    put(f"rec-imported-poly-{k}x", main_poly, {"Big": big_poly})

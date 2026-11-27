@@ -104,6 +104,13 @@ is written rather than language design.
   Verdicts agree; the `.elmi` type differs from nuni's (the solved one). Found in the M4 CP4
   review; to be ledgered in CP6. One rule: the written field, in both.
 
+- **A crash on an effect manager's map that is not polymorphic.** With
+  `cmdMap : (Int -> Int) -> MyCmd Int -> MyCmd Int`, elm 0.19.1 stops with "You ran into a
+  compiler bug … Basics.Int [rank = 1]": `checkMap`'s variables are rigid and must stay
+  generic (`Type/Solve.hs` `isGeneric`). Found in the M4 CP5 review. nuni reports a Types
+  error (a mismatch against the rigid `a`, `b`; driver test
+  `an_effect_map_that_is_not_polymorphic_is_a_types_error`).
+
 - **A hang on two rows over one tail.** `f : { a | x : U } -> { a | y : U } -> U` applied as
   `f r r` asks `a` to be `{ a | y }` and `{ a | x }` at once; elm 0.19.1 loops forever (killed
   after 60 s, M4 CP4 review). nuni stops at the type-depth limit (`TYPE_DEPTH_LIMIT`, sema

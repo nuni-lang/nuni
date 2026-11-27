@@ -317,7 +317,8 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 failed |= m.verdict != Verdict::Accept && shadowing.is_none();
                 // Elm built every dependency: one that nuni rejects is a nuni bug, reported
                 // with its diagnostics; accepted dependency modules are not listed.
-                if root || m.verdict != Verdict::Accept {
+                let type_errors = m.diagnostics.iter().any(|d| d.phase == nuni_base::Phase::Types);
+                if root || m.verdict != Verdict::Accept || type_errors {
                     eprint!(
                         "{}",
                         diagnostics_text(&m.diagnostics, m.source.bytes(), &m.line_index, &label)
@@ -333,6 +334,13 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                         project.packages[m.package].name,
                         m.name,
                         verdict_text(m.verdict)
+                    );
+                } else if m.diagnostics.iter().any(|d| d.phase == nuni_base::Phase::Types) {
+                    // Elm built it, so its type errors do not reject it; they are still nuni's
+                    // to explain (a nuni bug, or an Elm accident in the ledger).
+                    println!(
+                        "dependency {} {}: accepted (elm built it), with type errors nuni finds",
+                        project.packages[m.package].name, m.name
                     );
                 }
             }

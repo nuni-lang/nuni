@@ -59,3 +59,73 @@ fn two_imported_ground_types_mismatching_below_the_top_stay_intact() {
     assert_eq!(errors, 2, "{types:?}");
     assert_eq!(types[1], "first : U", "{types:?}");
 }
+
+#[test]
+fn a_failure_between_two_ground_types_is_reported_once() {
+    // The list's element type is the first entry's (shared, ground) record; the second entry
+    // fails against it, and the use's own element node becomes the poison type, so the third
+    // entry adds nothing (I6; review M4 CP5 B3).
+    let other = "module Other exposing (..)\n\nimport Lib exposing (..)\n\n\nb : { x : V }\nb =\n    { x = V }\n";
+    let main = "module Main exposing (..)\n\nimport Lib exposing (..)\nimport Other exposing (..)\n\n\nboth =\n    [ a, b, b ]\n";
+    let (_, errors) = main_types(&project(&[("Lib", LIB), ("Other", other), ("Main", main)]));
+    assert_eq!(errors, 1);
+}
+
+#[test]
+fn a_large_polymorphic_import_has_its_own_allowance() {
+    // Each use copies the imported scheme's 3,000-field record: the per-use budget (plan I5;
+    // review M4 CP5 B1). Elm compiles it.
+    let fields: Vec<String> = (0..3000).map(|i| format!("f{i} : a")).collect();
+    let lib = format!(
+        "module Lib exposing (..)\n\n\nbig : {{ {} }} -> a\nbig r =\n    r.f0\n",
+        fields.join(", ")
+    );
+    let uses: String = (0..20).map(|k| format!("\n\nu{k} =\n    Lib.big\n")).collect();
+    let main = format!("module Main exposing (..)\n\nimport Lib\n{uses}");
+    let p = project(&[("Lib", &lib), ("Main", &main)]);
+    let r = nuni_base::on_big_stack(move || check(&p, &Options::default()));
+    let m = r.modules.iter().find(|m| m.name == "Main").expect("Main");
+    assert_eq!(m.verdict, Verdict::Accept, "{:?}", m.diagnostics);
+}
+
+#[test]
+fn an_effect_map_that_is_not_polymorphic_is_a_types_error() {
+    // `cmdMap` must work for any `a` and `b` (Elm's `checkMap` makes them rigid; on this
+    // module Elm stops with "You ran into a compiler bug"; review M4 CP5 B2).
+    let fx = |map: &str| {
+        format!(
+            "effect module Fx where {{ command = MyCmd }} exposing (..)\n\nimport Elm.Kernel.Fx\nimport Platform\nimport Basics exposing (Never, Int)\nimport Platform.Cmd exposing (Cmd)\n\n\ntype MyCmd msg\n    = Send msg\n\n\ntype alias State =\n    ()\n\n\ninit : Platform.Task Never State\ninit =\n    Elm.Kernel.Fx.init\n\n\nonEffects : Platform.Router msg Never -> List (MyCmd msg) -> State -> Platform.Task Never State\nonEffects router cmds state =\n    Elm.Kernel.Fx.onEffects\n\n\nonSelfMsg : Platform.Router msg Never -> Never -> State -> Platform.Task Never State\nonSelfMsg router self state =\n    Elm.Kernel.Fx.onSelfMsg\n\n\n{map}\ncmdMap f (Send a) =\n    Send (f a)\n"
+        )
+    };
+    let core = "module Platform exposing (..)\n\n\ntype Task x a\n    = Task\n\n\ntype Router a b\n    = Router\n";
+    let basics =
+        "module Basics exposing (..)\n\n\ntype Never\n    = Never Never\n\n\ntype Int\n    = Int\n";
+    let cmd = "module Platform.Cmd exposing (..)\n\n\ntype Cmd msg\n    = Cmd\n";
+    let verdict = |map: &str| {
+        let modules =
+            [("Platform", core), ("Basics", basics), ("Platform.Cmd", cmd), ("Fx", &fx(map))]
+                .iter()
+                .map(|(n, b)| ModuleSource {
+                    name: (*n).into(),
+                    bytes: b.as_bytes().to_vec(),
+                    in_source_dir: true,
+                })
+                .collect();
+        let p = Project {
+            packages: vec![Package {
+                name: "elm/core".into(),
+                modules,
+                kernel_modules: vec!["Elm.Kernel.Fx".into()],
+                ..Package::default()
+            }],
+            root: 0,
+        };
+        let r = nuni_base::on_big_stack(move || check(&p, &Options::default()));
+        let m = r.modules.iter().find(|m| m.name == "Fx").expect("Fx");
+        (m.verdict, m.diagnostics.clone())
+    };
+    let (v, d) = verdict("cmdMap : (a -> b) -> MyCmd a -> MyCmd b");
+    assert_eq!(v, Verdict::Accept, "{d:?}");
+    let (v, d) = verdict("cmdMap : (Int -> Int) -> MyCmd Int -> MyCmd Int");
+    assert_eq!(v, Verdict::Reject(nuni_base::Phase::Types), "{d:?}");
+}

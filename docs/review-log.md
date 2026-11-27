@@ -112,3 +112,9 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - N3 record literal and update fields constrained in name order: fixed.
 - N4 rows sharing a tail: Elm hangs, nuni stops at the depth limit; logged, sema test.
 - Round 2: approved, no further findings.
+
+## M4 CP5 (imports, ports, effects, the whole language), round 1
+- B1 the per-use budget: each converted imported node adds 64 × (1 + its children) to the allowance (walks follow edges: a record's fields may share one variable). Driver test (3,000 fields × 20 uses accepts); workload `rec-imported-poly-*` ends Accept, time proportional to the instantiated size (311 / 1,138 / 4,421 ms: 5 / 20 / 80 M fields copied).
+- B2 `cmdMap`/`subMap` checked with rigid `a`, `b` (Elm's `checkMap`): a monomorphic map is a Types error where Elm crashes; driver test, logged in elm-legacy-decisions.
+- B3 a failure between two shared ground types: the use's own node linked under one is re-pointed to a fresh `Error`; driver test with `[ a, b, b ]`.
+- N1 debug assertion: two ground nodes are never linked. N2 the CLI lists a trusted dependency module with type errors. N3 harness help. N4 the post-merge level walk stops at nodes already at or below the level.

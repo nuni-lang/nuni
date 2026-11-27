@@ -382,6 +382,32 @@ impl<'a> Infer<'a> {
         Ok(())
     }
 
+    /// Lowers the levels in `t`'s structure to `lvl`, stopping at a node already at or below it
+    /// (a child is never above its parent, so nothing under it needs lowering). `top` always
+    /// descends: the merged row's root has just been given the lower level by `link`.
+    fn lower(&mut self, t: u32, lvl: u32, depth: u32, top: bool) -> Result<(), Fail> {
+        self.work += 1;
+        if depth >= MAX_TYPE_DEPTH {
+            return Err(Fail::TooDeep);
+        }
+        let r = self.find(t);
+        if self.ground[r as usize] || self.visited(r) {
+            return Ok(());
+        }
+        let l = self.level[r as usize];
+        if l == GENERIC || (!top && l <= lvl) {
+            return Ok(());
+        }
+        self.level[r as usize] = l.min(lvl);
+        let content = self.content[r as usize];
+        let mut i = self.first_child(r);
+        while let Some(c) = self.child(content, i) {
+            self.lower(c, lvl, depth + 1, false)?;
+            i += 1;
+        }
+        Ok(())
+    }
+
     /// A flexible variable `v` of `class` meets the structure `s` (`Unify.hs`
     /// `unifyFlexSuperStructure`): a nullary type the class admits; `List x` for `appendable`
     /// (any `x`) and for `comparable` and `compappend` (`x` comparable); a tuple for
@@ -576,6 +602,7 @@ impl<'a> Infer<'a> {
     fn link(&mut self, a: u32, b: u32) {
         let lvl = self.level[a as usize].min(self.level[b as usize]);
         let root = if self.ground[a as usize] {
+            debug_assert!(!self.ground[b as usize], "two shared ground nodes are never linked");
             self.parent[b as usize] = a;
             a
         } else {
@@ -882,7 +909,7 @@ impl<'a> Infer<'a> {
         if !self.ground[root as usize] && (level_a != level_b) {
             let lvl = level_a.min(level_b);
             self.new_walk();
-            self.occurs_adjust(NONE, root, lvl, depth)?;
+            self.lower(root, lvl, depth, true)?;
         }
         Ok(())
     }
@@ -916,9 +943,13 @@ impl<'a> Infer<'a> {
 
     fn poison(&mut self, v: u32) {
         let r = self.find(v);
-        // Shared ground types stay intact: other uses never see this failure (I6).
         if !self.ground[r as usize] {
             self.content[r as usize] = Content::Error;
+        } else if v != r && !self.ground[v as usize] {
+            // Shared ground types stay intact (other uses never see this failure), but this
+            // use's own node, linked under one, is re-pointed to a fresh `Error` (I6).
+            let e = self.fresh(Content::Error);
+            self.parent[v as usize] = e;
         }
     }
 
@@ -1633,8 +1664,19 @@ impl<'a> Infer<'a> {
         if depth >= MAX_TYPE_DEPTH {
             return self.fresh(Content::Error);
         }
+        // I5: each imported node converted (a ground one once per module, the rest per use)
+        // brings its own allowance, as a node of the module does, for itself and each of its
+        // children (walks over it follow edges: a record's fields may share one variable).
+        // An import's size is not the module's to pay for.
         self.work += 1;
         let table: &'a TypeTable = &self.ifaces[&m].types;
+        let edges = match table.view(t) {
+            TypeView::Fn(..) => 2,
+            TypeView::App(_, xs) | TypeView::Tuple(xs) => xs.len() as u64,
+            TypeView::Record { fields, .. } => fields.len() as u64 + 1,
+            _ => 0,
+        };
+        self.budget += 64 * (1 + edges);
         let v = match table.view(t) {
             TypeView::Var { name, .. } => match subst.get(t, name) {
                 Some(v) => v,
@@ -2208,7 +2250,14 @@ impl<'a> Infer<'a> {
         }
         for (u, name) in [(cmd, "cmdMap"), (sub, "subMap")] {
             if let Some(u) = u {
-                let (a, b) = (self.fresh(Content::Flex(None)), self.fresh(Content::Flex(None)));
+                // Rigid, as Elm's `checkMap` (`CLet [a, b]`): a map that is not polymorphic is a
+                // type error (Elm crashes there, `isGeneric`).
+                let (an, bn) = (
+                    self.interner.get("a").unwrap_or(Symbol::NUMBER),
+                    self.interner.get("b").unwrap_or(Symbol::NUMBER),
+                );
+                let (a, b) =
+                    (self.fresh(Content::Rigid(an, None)), self.fresh(Content::Rigid(bn, None)));
                 let ab = self.node(Content::Fn(a, b));
                 let ua = self.effect_union(u, a);
                 let ub = self.effect_union(u, b);

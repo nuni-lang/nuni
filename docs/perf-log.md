@@ -478,6 +478,9 @@ What made it linear, each found by profiling the work counter per group:
 - records frozen per segment over their frozen rest, memoized (CP4 review B3).
 
 ### CP5: import workloads (2026-11-27)
+Added after review: `rec-imported-poly-*` (a polymorphic 5,000·k-field record function used 1,000·k
+times): Accept, 311 / 1,138 / 4,421 ms, proportional to the fields copied per use (the
+per-use budget).
 `perf/gen/recgen.py` adds `rec-imported-{closed,ext}-*` (the alias and `f` in `Big`) and
 `mm-types-*` (200·k modules each using 50 values of one module with 1,000-field record
 types). All end Accept, no Limit; `nuni check --through types` 32 / 37 / 53 ms (imported
