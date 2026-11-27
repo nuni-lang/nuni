@@ -34,10 +34,6 @@ use nuni_ir::{
     TypeView, TypedIr,
 };
 
-/// How many nested expressions [`Infer::expr`] walks on one stack before moving to a fresh
-/// one (well within a [`nuni_base::STACK_SIZE`] stack, debug builds included).
-const EXPR_STACK_STEP: u32 = 20_000;
-
 /// The deepest type term inference builds (architecture I5).
 pub const MAX_TYPE_DEPTH: u32 = 10_000;
 
@@ -117,7 +113,7 @@ struct Infer<'a> {
     /// Frozen records by (segment range, frozen rest of the row).
     record_memo: HashMap<(u32, u32, TypeId), TypeId>,
     /// The canonical name of a type head.
-    tycon: &'a (dyn Fn(&Hir, nuni_ir::GlobalRef) -> TyCon + Sync),
+    tycon: &'a dyn Fn(&Hir, nuni_ir::GlobalRef) -> TyCon,
     file: FileId,
     interner: &'a Interner,
     parent: Vec<u32>,
@@ -127,6 +123,8 @@ struct Infer<'a> {
     /// equals `epoch`. Walks are linear in the distinct nodes of a shared type (a DAG), never
     /// in its tree expansion.
     mark: Vec<u32>,
+    /// Per node: on the current `occurs_adjust` path (its cycle check).
+    on_path: Vec<bool>,
     epoch: u32,
     cur_level: u32,
     /// The type variable of each expression, pattern and local.
@@ -168,8 +166,8 @@ struct Infer<'a> {
     diags: Vec<Diagnostic>,
     work: u64,
     budget: u64,
-    /// The current nesting of [`Infer::expr`].
-    expr_depth: u32,
+    /// Whether freezing cut a type at the depth limit (then a `Limit`).
+    freeze_cut: bool,
     limited: bool,
 }
 
@@ -302,6 +300,7 @@ impl<'a> Infer<'a> {
         self.level.push(self.cur_level);
         self.content.push(c);
         self.mark.push(0);
+        self.on_path.push(false);
         self.copy.push(NONE);
         self.copy_mark.push(0);
         self.ground.push(false);
@@ -373,19 +372,38 @@ impl<'a> Infer<'a> {
             return Err(Fail::Infinite);
         }
         // A ground type holds no variable, and its levels are already the lowest.
-        if self.ground[r as usize] || self.visited(r) {
+        if self.ground[r as usize] {
             return Ok(());
         }
+        if self.mark[r as usize] == self.epoch {
+            // Met again on the walk's own path: a cycle. Unification links two structures
+            // before their children, so `t` against `List t` can close one through a link
+            // (no variable is bound to a type containing it, so `r == v` never fires); Elm's
+            // separate occurs pass reports it as an infinite type. The node is poisoned, so
+            // the cycle does not outlive the error.
+            if self.on_path[r as usize] {
+                self.content[r as usize] = Content::Error;
+                return Err(Fail::Infinite);
+            }
+            return Ok(());
+        }
+        self.mark[r as usize] = self.epoch;
         if self.level[r as usize] != GENERIC && self.level[r as usize] > lvl {
             self.level[r as usize] = lvl;
         }
+        self.on_path[r as usize] = true;
         let content = self.content[r as usize];
         let mut i = self.first_child(r);
+        let mut out = Ok(());
         while let Some(c) = self.child(content, i) {
-            self.occurs_adjust(v, c, lvl, depth + 1)?;
+            out = self.occurs_adjust(v, c, lvl, depth + 1);
+            if out.is_err() {
+                break;
+            }
             i += 1;
         }
-        Ok(())
+        self.on_path[r as usize] = false;
+        out
     }
 
     /// Lowers the levels in `t`'s structure to `lvl`, stopping at a node already at or below it
@@ -1028,11 +1046,32 @@ impl<'a> Infer<'a> {
                 let (start, len) = self.range(&xs);
                 self.node(Content::Tuple(start, len))
             }
-            // Built as nodes, so a variable-free annotation is ground (shared safely).
-            AnnKind::Arrow(a, b) => {
-                let a = self.annotation_type(a, rigids);
-                let b = self.annotation_type(b, rigids);
-                self.node(Content::Fn(a, b))
+            // Built as nodes, so a variable-free annotation is ground (shared safely). The
+            // arrows are a spine with no syntactic limit (`a -> b -> …`), walked iteratively
+            // (architecture, "Spines"); one longer than the type-depth limit is that Limit.
+            AnnKind::Arrow(..) => {
+                let hir = self.hir;
+                let mut args = Vec::new();
+                let mut last = ann;
+                while let AnnKind::Arrow(a, b) = hir.anns[last] {
+                    args.push(a);
+                    last = b;
+                    if args.len() as u32 >= MAX_TYPE_DEPTH {
+                        self.limit(
+                            codes::TYPE_DEPTH_LIMIT,
+                            hir.ann_span[ann],
+                            "this type is nested more than 10,000 levels deep",
+                        );
+                        return self.fresh(Content::Error);
+                    }
+                }
+                let types: Vec<u32> =
+                    args.iter().map(|&a| self.annotation_type(a, rigids)).collect();
+                let mut t = self.annotation_type(last, rigids);
+                for &a in types.iter().rev() {
+                    t = self.node(Content::Fn(a, t));
+                }
+                t
             }
             AnnKind::Unit => self.unit_node,
             AnnKind::Record { fields, ext } => {
@@ -1392,18 +1431,69 @@ impl<'a> Infer<'a> {
 
     // ---- expressions ----
 
-    /// An expression's type. Expressions nest without a syntactic limit (an operator chain of
-    /// n terms is n nested calls), so every [`EXPR_STACK_STEP`] levels the walk continues on a
-    /// fresh big stack: depth is bounded by memory, not by one thread's stack.
+    /// An expression's type. Calls are walked iteratively (architecture, "Spines"): an
+    /// operator chain of n terms is n nested calls with no syntactic limit, so the calls in a
+    /// call's function or argument position are taken from an explicit stack; every other
+    /// form recurses, bounded by the CST's nesting limit. The order is Elm's `constrainCall`,
+    /// argument by argument: the function's type, then each argument's, the function against
+    /// `p -> r` and the argument against `p` (a failing argument poisons its own class, I6).
     fn expr(&mut self, e: ExprId) -> u32 {
-        self.expr_depth += 1;
-        let v = if self.expr_depth.is_multiple_of(EXPR_STACK_STEP) {
-            nuni_base::on_big_stack(|| self.expr_here(e))
-        } else {
-            self.expr_here(e)
-        };
-        self.expr_depth -= 1;
-        v
+        /// A call being checked: the next child to walk (0 the function, k the k-th argument)
+        /// and the function type so far.
+        struct Frame {
+            call: ExprId,
+            next: usize,
+            f: u32,
+        }
+        let hir = self.hir;
+        let mut stack: Vec<Frame> = Vec::new();
+        let mut cur = e;
+        loop {
+            // Descend to the first non-call child.
+            let mut val = match hir.exprs[cur] {
+                ExprKind::Call { func, .. } => {
+                    stack.push(Frame { call: cur, next: 0, f: NONE });
+                    cur = func;
+                    continue;
+                }
+                _ => self.expr_here(cur),
+            };
+            // Ascend: hand `val` to the call waiting for it.
+            loop {
+                let Some(top) = stack.last_mut() else { return val };
+                let ExprKind::Call { func, args } = hir.exprs[top.call] else {
+                    unreachable!("only calls are stacked")
+                };
+                let argv = hir.extra(args);
+                if top.next == 0 {
+                    top.f = val;
+                } else {
+                    let a = ExprId(argv[top.next - 1]);
+                    let (call, f) = (top.call, top.f);
+                    let p = self.fresh(Content::Flex(None));
+                    let r = self.fresh(Content::Flex(None));
+                    let want = self.fresh(Content::Fn(p, r));
+                    // From the function to the argument, whichever comes first (an operator's
+                    // left operand precedes it).
+                    let (fs, xs) = (hir.expr_span[func], hir.expr_span[a]);
+                    let at_arg = (fs.0.min(xs.0), fs.1.max(xs.1));
+                    self.expect(f, want, at_arg);
+                    self.expect(val, p, at_arg);
+                    let top = stack.last_mut().expect("the call is still on the stack");
+                    debug_assert_eq!(top.call, call);
+                    top.f = r;
+                }
+                let top = stack.last_mut().expect("the call is still on the stack");
+                top.next += 1;
+                if top.next <= argv.len() {
+                    cur = ExprId(argv[top.next - 1]);
+                    break;
+                }
+                let Frame { call, f, .. } = stack.pop().expect("a call");
+                self.expr_var[call] = f;
+                val = f;
+            }
+        }
     }
 
     fn expr_here(&mut self, e: ExprId) -> u32 {
@@ -1451,29 +1541,7 @@ impl<'a> Infer<'a> {
                 }
             }
             ExprKind::Lambda { params, body } => self.function_type(params, body),
-            ExprKind::Call { func, args } => {
-                let mut f = self.expr(func);
-                // The HIR is borrowed for `'a`, independently of `self`: no copy is needed.
-                let hir = self.hir;
-                // As Elm's `constrainCall`: the function against `p -> r` with a fresh `p`,
-                // then the argument against `p`. A failing argument then poisons its own
-                // class (the parameter's, shared with whatever else met it), not just the
-                // function type around it (I6).
-                for &a in hir.extra(args) {
-                    let av = self.expr(ExprId(a));
-                    let p = self.fresh(Content::Flex(None));
-                    let r = self.fresh(Content::Flex(None));
-                    let want = self.fresh(Content::Fn(p, r));
-                    // From the function to the argument, whichever comes first (an operator's
-                    // left operand precedes it).
-                    let (fs, xs) = (self.hir.expr_span[func], self.hir.expr_span[ExprId(a)]);
-                    let at_arg = (fs.0.min(xs.0), fs.1.max(xs.1));
-                    self.expect(f, want, at_arg);
-                    self.expect(av, p, at_arg);
-                    f = r;
-                }
-                f
-            }
+            ExprKind::Call { .. } => unreachable!("calls are walked by `expr`"),
             // A kernel value is unconstrained (`Constrain/Expression.hs:49`, `CTrue`).
             ExprKind::Kernel(..) => self.fresh(Content::Flex(None)),
             ExprKind::Negate(x) => {
@@ -1981,14 +2049,32 @@ impl<'a> Infer<'a> {
                 }
                 self.app(TyCon::LIST, &[elem])
             }
-            PatKind::Cons(head, tail) => {
-                let elem = self.fresh(Content::Flex(None));
-                let list = self.app(TyCon::LIST, &[elem]);
-                let hv = self.pattern(head);
-                self.expect(hv, elem, hir.pat_span[head]);
-                let tv = self.pattern(tail);
-                self.expect(tv, list, hir.pat_span[tail]);
-                list
+            // `h :: t` chains are a spine (architecture, "Spines"): the conses are walked
+            // iteratively, each head against the element type, then the last tail and each
+            // cons's tail against its list type, innermost first.
+            PatKind::Cons(..) => {
+                let mut conses: Vec<(PatId, u32)> = Vec::new();
+                let mut q = p;
+                while let PatKind::Cons(head, tail) = hir.pats[q] {
+                    let elem = self.fresh(Content::Flex(None));
+                    let list = self.app(TyCon::LIST, &[elem]);
+                    let hv = self.pattern(head);
+                    self.expect(hv, elem, hir.pat_span[head]);
+                    conses.push((q, list));
+                    q = tail;
+                }
+                let mut tv = self.pattern(q);
+                let mut tail = q;
+                for &(c, list) in conses.iter().rev() {
+                    self.expect(tv, list, hir.pat_span[tail]);
+                    // The outer conses record their types here; `p`'s is recorded below.
+                    if c != p {
+                        self.pat_var[c] = list;
+                    }
+                    tv = list;
+                    tail = c;
+                }
+                tv
             }
             PatKind::Alias(inner, l) => {
                 let v = self.pattern(inner);
@@ -2055,9 +2141,14 @@ impl<'a> Infer<'a> {
                     self.pattern_locals(PatId(x), out);
                 }
             }
-            PatKind::Cons(h, t) => {
-                self.pattern_locals(h, out);
-                self.pattern_locals(t, out);
+            PatKind::Cons(..) => {
+                // Iteratively along the spine (architecture, "Spines").
+                let mut q = p;
+                while let PatKind::Cons(h, t) = hir.pats[q] {
+                    self.pattern_locals(h, out);
+                    q = t;
+                }
+                self.pattern_locals(q, out);
             }
             PatKind::Record(r) => out.extend(hir.extra(r).iter().map(|&l| LocalId(l))),
             PatKind::Anything | PatKind::Literal(_) | PatKind::Unit | PatKind::Error => {}
@@ -2440,6 +2531,8 @@ impl<'a> Infer<'a> {
             return t;
         }
         let node = if depth >= MAX_TYPE_DEPTH {
+            // Reported once the module is frozen (I5: never a silent cut).
+            self.freeze_cut = true;
             TypeNode::Error
         } else {
             match self.content[r as usize] {
@@ -2552,7 +2645,7 @@ pub fn infer(
     interner: &Interner,
     field_rank: &[u32],
     ifaces: HashMap<ModuleId, &Interface>,
-    tycon: &(dyn Fn(&Hir, nuni_ir::GlobalRef) -> TyCon + Sync),
+    tycon: &dyn Fn(&Hir, nuni_ir::GlobalRef) -> TyCon,
 ) -> (TypedIr, Vec<Diagnostic>) {
     let n_exprs = hir.exprs.len();
     let ctor_of = hir
@@ -2590,6 +2683,7 @@ pub fn infer(
         level: Vec::new(),
         content: Vec::new(),
         mark: Vec::new(),
+        on_path: Vec::new(),
         epoch: 0,
         cur_level: 0,
         expr_var: IndexVec::from_iter(std::iter::repeat_n(0, n_exprs)),
@@ -2614,7 +2708,7 @@ pub fn infer(
         // I5: work (unification steps, occurs checks, type walks and instantiation copies) is
         // bounded by a constant times the module's size.
         budget: 64 * (n_exprs as u64 + hir.anns.len() as u64 + hir.pats.len() as u64) + 100_000,
-        expr_depth: 0,
+        freeze_cut: false,
         limited: false,
     };
     // Placeholder variable 0 so unvisited entries have a valid target.
@@ -2712,6 +2806,13 @@ pub fn infer(
             inst_args.push(inf.freeze(v, &mut table, &mut memo, 0));
         }
         inst.push((e, start, inst_args.len() as u32 - start));
+    }
+    if inf.freeze_cut {
+        inf.limit(
+            codes::TYPE_DEPTH_LIMIT,
+            (0, 0),
+            "a recorded type is nested more than 10,000 levels deep",
+        );
     }
     let diags = std::mem::take(&mut inf.diags);
     drop(inf);

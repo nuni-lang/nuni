@@ -325,6 +325,15 @@ modules each using 50 values of one module with large record types). Budgets: in
   pristine type (Gate B-checked), 0 failures outside recursive groups, 7 inside (a group
   stripped of annotations is monomorphic, so a member may be legitimately less general than
   its annotation: rluiten/trie, mdgriffith/elm-codegen; unjudged lines).
+- CP8 review: spines walked iteratively in inference (architecture, "Spines"): calls (an
+  explicit stack, `constrainCall`'s order), type-arrow chains (past 10,000 a type-depth
+  `Limit`; `freeze` reports its cut-off as one), `::` patterns; driver tests in debug and
+  release (a stack-hopping first fix was rejected). The occurs check finds cycles closed
+  through a link of two structures (`elem :: after` with both `List a`: a cyclic type,
+  silently cut, found by I9 after the cut began reporting; conformance test). `check`'s
+  Types default has a CLI test. The annotation check counts skips, covers every type of the
+  members elm crashed on (44,748 checked), and leaves unjudged a less general type in a
+  recursive group or in what uses a specialized member (pure, tested `judge_instances`).
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 18 blockers, 9 distinct, all fixed;

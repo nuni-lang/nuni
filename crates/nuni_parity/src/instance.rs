@@ -15,13 +15,35 @@ pub fn is_instance(general: &NType, specific: &NType) -> bool {
     Matcher::default().go(general, specific)
 }
 
+/// [`is_instance`], with the first pair that does not match when it is not one.
+pub fn mismatch(general: &NType, specific: &NType) -> Option<String> {
+    let mut m = Matcher::default();
+    if m.go(general, specific) { None } else { m.first.or_else(|| Some("(the whole type)".into())) }
+}
+
 #[derive(Default)]
 struct Matcher {
     subst: HashMap<NVar, NType>,
+    /// The innermost pair that failed first.
+    first: Option<String>,
 }
 
 impl Matcher {
     fn go(&mut self, g: &NType, s: &NType) -> bool {
+        let ok = self.go_here(g, s);
+        if !ok && self.first.is_none() {
+            self.first = Some(match g {
+                NType::Var(v) => match self.subst.get(v) {
+                    Some(t) => format!("{g} (already {t}) against {s}"),
+                    None => format!("{g} against {s}"),
+                },
+                _ => format!("{g} against {s}"),
+            });
+        }
+        ok
+    }
+
+    fn go_here(&mut self, g: &NType, s: &NType) -> bool {
         match (g, s) {
             (NType::Var(v), _) => self.bind(*v, s),
             (NType::Con(a, xs), NType::Con(b, ys)) => {

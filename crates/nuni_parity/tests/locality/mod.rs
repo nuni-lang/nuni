@@ -358,13 +358,24 @@ pub fn run(cfg: &Config) {
                 }
             }
             if n1 != n2 {
-                let first: BTreeMap<_, _> =
-                    [("original", n1.first().cloned()), ("mutant", n2.first().cloned())].into();
-                problems.push(format!("{} {path}: definition {k}: {first:?}", m.key));
+                // What differs: the diagnostics only one side has.
+                let only = |a: &[(u16, String, i64, i64)], b: &[(u16, String, i64, i64)]| {
+                    a.iter().filter(|d| !b.contains(d)).cloned().collect::<Vec<_>>()
+                };
+                let diff: BTreeMap<_, _> =
+                    [("original only", only(&n1, &n2)), ("mutant only", only(&n2, &n1))].into();
+                problems.push(format!("{} {path}: definition {k}: {diff:?}", m.key));
             }
             problems
         };
-        problems.extend(judge(&refs, true));
+        let found = judge(&refs, true);
+        if !found.is_empty()
+            && let Some(dir) = std::env::var_os("NUNI_I9_DUMP")
+        {
+            // For investigation: the mutant that was not local.
+            let _ = std::fs::write(std::path::Path::new(&dir).join("mutant.elm"), &mutant);
+        }
+        problems.extend(found);
         changed += usize::from(if cfg.phase >= Phase::Types {
             let types_of = |o: &ModuleOutcome| {
                 let mut v: Vec<(u16, String)> = o

@@ -307,6 +307,20 @@ fn app_dir(name: &str) -> String {
 }
 
 #[test]
+fn check_defaults_to_types() {
+    // An error only Types finds: rejected by default, accepted through Names.
+    let dir = app_dir("types-default-app");
+    std::fs::write(
+        std::path::Path::new(&dir).join("src/Main.elm"),
+        "module Main exposing (..)\n\n\nx =\n    [ (), [] ]\n",
+    )
+    .unwrap();
+    let (out, err, code) = nuni(&["check", &dir]);
+    assert_eq!((out.as_str(), code), ("Main: rejected (types)\n", 1), "{err}");
+    assert_eq!(nuni(&["check", &dir, "--through", "names"]).0, "Main: ok\n");
+}
+
+#[test]
 fn check_through_a_phase() {
     let dir = app_dir("through-app");
     // The default is `types`; the missing import is an Imports error there, and through Names.

@@ -54,6 +54,9 @@ pub struct Report {
     pub facts: Facts,
 }
 
+/// Per module, per definition, the root-package values it refers to, as (module, definition).
+pub type Refs = BTreeMap<String, BTreeMap<String, Vec<(String, String)>>>;
+
 /// Per root module (by name), what corpus ledger rules need from nuni's analysis.
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
@@ -65,7 +68,7 @@ pub struct Facts {
     /// The root modules it imports.
     pub imports: BTreeMap<String, Vec<String>>,
     /// Per definition, the root-package values it refers to, as (module, definition).
-    pub refs: BTreeMap<String, BTreeMap<String, Vec<(String, String)>>>,
+    pub refs: Refs,
     /// Its definitions' line ranges (1-based, inclusive), to place an oracle error.
     pub def_lines: BTreeMap<String, Vec<(u32, u32, String)>>,
 }

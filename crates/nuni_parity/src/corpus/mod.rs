@@ -234,37 +234,68 @@ fn current_runner(e: &Entry) -> bool {
     e.runner.as_deref() == Some(crate::oracle::RUNNER_VERSION)
 }
 
-/// The stripped corpus's check on the types the `ill-typed-recursive-group` rule exempts
-/// (Elm's are no oracle there): nuni's stripped type must be at least as general as nuni's
-/// type of the pristine definition, which Gate B checks against Elm's on the corpus (for an
-/// annotated definition, the annotation Elm accepted). A member of a recursive group may
-/// legitimately be less general once stripped: the annotations let the group's members use
-/// each other at several types, and without them the group is monomorphic
-/// (rluiten/trie's `updateAddTrieDict` keeps `comparable` annotated and becomes `String`);
-/// those are unjudged lines. Returns how many were checked, a mismatch line per failure
-/// outside a group, and an unjudged line per failure in one.
+/// What the stripped corpus's annotation check found ([`annotation_instances`]).
+#[derive(Default, Debug, PartialEq)]
+struct Instances {
+    /// Types compared.
+    checked: usize,
+    /// Candidates with no pristine type or an unparsable one (counted, never silent).
+    skipped: usize,
+    /// Less general outside a recursive group: mismatches.
+    failed: Vec<String>,
+    /// Less general in a recursive group: unjudged.
+    grouped: Vec<String>,
+}
+
+/// The stripped corpus's independent check where Elm's types are no oracle: the types the
+/// `ill-typed-recursive-group` rule exempts, and every type of a member elm crashed on. nuni's
+/// stripped type must be at least as general as nuni's type of the pristine definition, which
+/// Gate B checks against Elm's on the corpus (for an annotated definition, the annotation Elm
+/// accepted). A member of a recursive group may legitimately be less general once stripped:
+/// the annotations let the group's members use each other at several types, and without them
+/// the group is monomorphic (rluiten/trie's `updateAddTrieDict` keeps `comparable` annotated
+/// and becomes `String`); those are unjudged lines. `crashed`: compare every type of the
+/// report's nuni records, not only the exempted ones.
 fn annotation_instances(
     dir: &Path,
     pkgs: &nuni_elm_project::Packages<'_>,
     r: &crate::run::Report,
-) -> (usize, Vec<String>, Vec<String>) {
-    // `ill-typed-recursive-group: M.d: oracle Some("…"), nuni Some("T")`.
-    let exempted: Vec<(String, String, String)> = r
-        .ledger_fired
-        .iter()
-        .filter_map(|l| {
-            let line = l.strip_prefix("ill-typed-recursive-group: ")?;
-            let (def, rest) = line.split_once(": oracle Some(")?;
-            let ty = rest.split_once("nuni Some(\"")?.1.strip_suffix("\")")?;
-            let (module, name) = def.rsplit_once('.')?;
-            Some((module.to_owned(), name.to_owned(), ty.to_owned()))
-        })
-        .collect();
-    if exempted.is_empty() {
-        return (0, Vec::new(), Vec::new());
+    crashed: bool,
+) -> Instances {
+    let candidates: Vec<(String, String, String)> = if crashed {
+        // Accepted modules only: a rejected module's types are checked by nothing.
+        r.nuni
+            .iter()
+            .filter(|rec| rec.verdict == crate::record::Verdict::Accept)
+            .flat_map(|rec| {
+                rec.types.iter().map(|(d, t)| (rec.module.clone(), d.clone(), t.clone()))
+            })
+            .collect()
+    } else {
+        // `ill-typed-recursive-group: M.d: oracle Some("…"), nuni Some("T")`.
+        r.ledger_fired
+            .iter()
+            .filter(|l| {
+                l.starts_with("ill-typed-recursive-group: ") && l.contains(": oracle Some(")
+            })
+            .map(|l| {
+                let parsed = (|| {
+                    let line = l.strip_prefix("ill-typed-recursive-group: ")?;
+                    let (def, rest) = line.split_once(": oracle Some(")?;
+                    let ty = rest.split_once("nuni Some(\"")?.1.strip_suffix("\")")?;
+                    let (module, name) = def.rsplit_once('.')?;
+                    Some((module.to_owned(), name.to_owned(), ty.to_owned()))
+                })();
+                // An unreadable line is a candidate with no type: counted as skipped.
+                parsed.unwrap_or_else(|| (String::new(), String::new(), String::new()))
+            })
+            .collect()
+    };
+    if candidates.is_empty() {
+        return Instances::default();
     }
     let Ok((project, _)) = nuni_elm_project::load_with(dir, pkgs) else {
-        return (0, Vec::new(), Vec::new());
+        return Instances { skipped: candidates.len(), ..Instances::default() };
     };
     let options = nuni_driver::Options {
         retain: nuni_driver::Retain::TypedIr,
@@ -272,32 +303,76 @@ fn annotation_instances(
         ..Default::default()
     };
     let result = nuni_driver::check(&project, &options);
-    let mut types: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
-    for m in result.modules.iter().filter(|m| m.package == project.root) {
-        types.insert(m.name.clone(), crate::nuni_side::module_types(m, &result.interner));
+    let mut pristine: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    // Only the pristine modules nuni accepts: Gate B checks those types against Elm's.
+    for m in result
+        .modules
+        .iter()
+        .filter(|m| m.package == project.root && m.verdict == nuni_driver::Verdict::Accept)
+    {
+        pristine.insert(m.name.clone(), crate::nuni_side::module_types(m, &result.interner));
     }
-    let (mut n, mut failed, mut grouped_failed) = (0, Vec::new(), Vec::new());
-    for (module, name, stripped) in exempted {
-        let Some(pristine) = types.get(&module).and_then(|t| t.get(&name)) else { continue };
-        let (Ok(g), Ok(s)) = (crate::normtype::parse(&stripped), crate::normtype::parse(pristine))
-        else {
+    judge_instances(&candidates, &pristine, &r.facts.unannotated_recursive, &r.facts.refs)
+}
+
+/// [`annotation_instances`]' judgement, given the candidates `(module, definition, stripped
+/// type)`, the pristine types by module and definition, the recursive groups' members and
+/// each definition's references. A failure is unjudged when the definition is a group member,
+/// or refers (transitively) to a group member that failed: its type follows that member's
+/// legitimate specialization (Janiczek/elm-syntax-type-inference: `functionMember`, in a
+/// group, is used at `LetDeclaration`, and `topLevelMember`, calling it, follows).
+fn judge_instances(
+    candidates: &[(String, String, String)],
+    pristine: &BTreeMap<String, BTreeMap<String, String>>,
+    groups: &BTreeMap<String, BTreeSet<String>>,
+    refs: &crate::run::Refs,
+) -> Instances {
+    let mut out = Instances::default();
+    let mut outside = Vec::new();
+    let mut specialized: BTreeSet<(String, String)> = BTreeSet::new();
+    for (module, name, stripped) in candidates {
+        let parsed = pristine.get(module).and_then(|t| t.get(name)).and_then(|p| {
+            Some((p, crate::normtype::parse(stripped).ok()?, crate::normtype::parse(p).ok()?))
+        });
+        let Some((p, g, s)) = parsed else {
+            out.skipped += 1;
             continue;
         };
-        n += 1;
-        if !crate::instance::is_instance(&g, &s) {
-            let grouped =
-                r.facts.unannotated_recursive.get(&module).is_some_and(|ds| ds.contains(&name));
+        out.checked += 1;
+        if let Some(at) = crate::instance::mismatch(&g, &s) {
             let line = format!(
-                "{module}.{name}: nuni's stripped type {stripped} is not as general as the pristine {pristine}"
+                "{module}.{name}: nuni's stripped type is not as general as the pristine one, at {at}: stripped {stripped}, pristine {p}"
             );
-            if grouped {
-                grouped_failed.push(format!("{line} (a recursive group's member)"));
+            if groups.get(module).is_some_and(|ds| ds.contains(name)) {
+                specialized.insert((module.clone(), name.clone()));
+                out.grouped.push(format!("{line} (a recursive group's member)"));
             } else {
-                failed.push(line);
+                outside.push((module.clone(), name.clone(), line));
             }
         }
     }
-    (n, failed, grouped_failed)
+    // What refers to a specialized member, to a fixpoint.
+    loop {
+        let before = specialized.len();
+        for (m, defs) in refs {
+            for (d, targets) in defs {
+                if targets.iter().any(|t| specialized.contains(t)) {
+                    specialized.insert((m.clone(), d.clone()));
+                }
+            }
+        }
+        if specialized.len() == before {
+            break;
+        }
+    }
+    for (m, d, line) in outside {
+        if specialized.contains(&(m, d)) {
+            out.grouped.push(format!("{line} (uses a specialized recursive group's member)"));
+        } else {
+            out.failed.push(line);
+        }
+    }
+    out
 }
 
 /// The modules (paths relative to `dir`) the pristine build gave an interface and the typed
@@ -1043,8 +1118,7 @@ impl Corpus {
         };
         let gate_b = through >= nuni_base::Phase::Types;
         let ledger = crate::ledger::load(&self.repo)?;
-        let (mut annotations_checked, mut annotations_failed, mut annotations_grouped) =
-            (0usize, 0usize, 0usize);
+        let mut annotations = Instances::default();
         for m in self.members_with(verdicts, gate_b.then_some(types))? {
             let pkgs = nuni_elm_project::Packages { root: &src, solution: Some(&m.solution) };
             // A member the oracle crashed on, the crash a ledgered one: nothing to compare,
@@ -1097,14 +1171,15 @@ impl Corpus {
                     .map_err(|e| e.to_string())?;
                     if ledgered_crash.is_none() {
                         crate::ledger::apply_corpus_rules(&ledger, &mut r);
-                        if stripped && gate_b {
-                            let (n, failed, grouped) = annotation_instances(&m.dir, &pkgs, &r);
-                            annotations_checked += n;
-                            annotations_failed += failed.len();
-                            annotations_grouped += grouped.len();
-                            r.mismatches.extend(failed);
-                            r.unjudged.extend(grouped);
-                        }
+                    }
+                    if stripped && gate_b {
+                        let i = annotation_instances(&m.dir, &pkgs, &r, ledgered_crash.is_some());
+                        annotations.checked += i.checked;
+                        annotations.skipped += i.skipped;
+                        annotations.failed.extend(i.failed.iter().cloned());
+                        annotations.grouped.extend(i.grouped.iter().cloned());
+                        r.mismatches.extend(i.failed);
+                        r.unjudged.extend(i.grouped);
                     }
                     Ok(r)
                 }
@@ -1128,7 +1203,11 @@ impl Corpus {
         }
         if stripped && gate_b {
             out.push_str(&format!(
-                "annotation check: {annotations_checked} exempted types against the pristine ones, {annotations_failed} less general, {annotations_grouped} less general in a recursive group (unjudged)\n"
+                "annotation check: {} types against the pristine ones ({} skipped), {} less general, {} less general in a recursive group (unjudged)\n",
+                annotations.checked,
+                annotations.skipped,
+                annotations.failed.len(),
+                annotations.grouped.len()
             ));
         }
         for (id, n) in &fired {
@@ -1419,6 +1498,49 @@ mod tests {
         let d = today_utc();
         assert_eq!(d.len(), 10);
         assert!(d.starts_with("20"));
+    }
+}
+
+#[cfg(test)]
+mod instance_tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    #[test]
+    fn a_less_general_type_fails_outside_a_group_and_is_unjudged_inside_one() {
+        let s = "elm/core:String.String";
+        let c = |m: &str, d: &str, t: &str| (m.to_owned(), d.to_owned(), t.to_owned());
+        let candidates = [
+            c("M", "ok", "t0 -> t0"),
+            c("M", "narrow", &format!("{s} -> {s}")),
+            c("M", "member", &format!("{s} -> {s}")),
+            c("M", "missing", "t0"),
+            c("M", "garbled", "-> ->"),
+        ];
+        let pristine: BTreeMap<String, BTreeMap<String, String>> = [(
+            "M".to_owned(),
+            ["ok", "narrow", "member", "garbled"]
+                .map(|d| (d.to_owned(), "comparable0 -> comparable0".to_owned()))
+                .into(),
+        )]
+        .into();
+        let groups: BTreeMap<String, BTreeSet<String>> =
+            [("M".to_owned(), ["member".to_owned()].into())].into();
+        let no_refs = BTreeMap::new();
+        let i = super::judge_instances(&candidates, &pristine, &groups, &no_refs);
+        assert_eq!((i.checked, i.skipped), (3, 2));
+        assert_eq!(i.failed.len(), 1);
+        assert!(i.failed[0].starts_with("M.narrow:"), "{:?}", i.failed);
+        assert_eq!(i.grouped.len(), 1);
+        assert!(i.grouped[0].starts_with("M.member:"), "{:?}", i.grouped);
+        // `narrow` calling the specialized member follows it: unjudged too.
+        let refs: crate::run::Refs = [(
+            "M".to_owned(),
+            [("narrow".to_owned(), vec![("M".to_owned(), "member".to_owned())])].into(),
+        )]
+        .into();
+        let i = super::judge_instances(&candidates, &pristine, &groups, &refs);
+        assert!(i.failed.is_empty(), "{:?}", i.failed);
+        assert_eq!(i.grouped.len(), 2);
     }
 }
 

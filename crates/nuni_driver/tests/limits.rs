@@ -131,19 +131,10 @@ fn aliases_used_twice_by_each_other_are_expanded_once() {
     assert_eq!(result.modules[0].verdict, Verdict::Accept, "{:?}", result.modules[0].diagnostics);
 }
 
-#[test]
-fn an_operator_chain_of_300_000_terms_is_accepted() {
-    // A left-associated chain of n terms is n nested calls: inference walks them on a fresh
-    // stack every 20,000 levels (CP8: 200,000 terms overflowed the stack). Operators are
-    // declared only in core packages, and used from another module, hence the package.
+/// A project of one `elm/core`-named package (only core packages declare operators), with
+/// `Ops` declaring `+` and `Main` using it.
+fn with_plus(main: String) -> Project {
     let ops = "module Ops exposing (..)\n\n\ninfix left 6 (+) = add\n\n\nadd a b =\n    a\n";
-    let mut main =
-        String::from("module Main exposing (..)\n\nimport Ops exposing ((+))\n\n\nx =\n    1");
-    for _ in 0..300_000 {
-        // One term per line: Elm's columns are 16-bit (a 65,536-column line wraps).
-        main.push_str("\n        + 1");
-    }
-    main.push('\n');
     let mut p = project(main);
     p.packages[0].name = "elm/core".into();
     p.packages[0].modules.push(ModuleSource {
@@ -151,7 +142,92 @@ fn an_operator_chain_of_300_000_terms_is_accepted() {
         bytes: ops.as_bytes().to_vec(),
         in_source_dir: true,
     });
+    p
+}
+
+fn main_verdict(p: Project) -> (Verdict, Option<nuni_base::Diagnostic>) {
     let result = nuni_base::on_big_stack(move || check(&p, &Options::default()));
-    let m = result.modules.iter().find(|m| m.name == "Main").expect("Main");
-    assert_eq!(m.verdict, Verdict::Accept, "{:?}", m.diagnostics.first());
+    let m = result.modules.into_iter().find(|m| m.name == "Main").expect("Main");
+    (m.verdict, m.diagnostics.into_iter().next())
+}
+
+#[test]
+fn an_operator_chain_of_300_000_terms_is_accepted() {
+    // A left-associated chain of n terms is n nested calls, walked iteratively (architecture,
+    // "Spines"; CP8: 200,000 terms overflowed the stack).
+    let mut main =
+        String::from("module Main exposing (..)\n\nimport Ops exposing ((+))\n\n\nx =\n    1");
+    for _ in 0..300_000 {
+        // One term per line: Elm's columns are 16-bit (a 65,536-column line wraps).
+        main.push_str("\n        + 1");
+    }
+    main.push('\n');
+    let (v, d) = main_verdict(with_plus(main));
+    assert_eq!(v, Verdict::Accept, "{d:?}");
+}
+
+#[test]
+fn an_operator_chain_inside_nested_lets_is_accepted() {
+    // 200 `let`s nested through their definitions' bodies (within the CST nesting limit),
+    // around a 19,750-term chain: each `let` adds frames between the chain's calls (CP8
+    // review B1: a stack-hopping walk overflowed in debug builds).
+    let mut src = vec![
+        "module Main exposing (..)".to_owned(),
+        String::new(),
+        "import Ops exposing ((+))".into(),
+        String::new(),
+        String::new(),
+        "x =".into(),
+    ];
+    let mut ind = 4;
+    for i in 0..200 {
+        src.push(format!("{}let", " ".repeat(ind)));
+        src.push(format!("{}a{i} =", " ".repeat(ind + 4)));
+        ind += 8;
+    }
+    src.push(format!("{}1", " ".repeat(ind)));
+    for _ in 0..19_750 {
+        src.push(format!("{}+ 1", " ".repeat(ind + 4)));
+    }
+    for i in (0..200).rev() {
+        ind -= 8;
+        src.push(format!("{}in", " ".repeat(ind)));
+        src.push(format!("{}a{i}", " ".repeat(ind)));
+    }
+    let (v, d) = main_verdict(with_plus(src.join("\n") + "\n"));
+    assert_eq!(v, Verdict::Accept, "{d:?}");
+}
+
+#[test]
+fn an_arrow_chain_past_the_type_depth_is_a_limit() {
+    // `f : U -> U -> … -> U` is a spine too (CP8 review B2: 300,000 arrows overflowed the
+    // stack, 20,000 were cut silently): walked iteratively, deeper than 10,000 a `Limit`.
+    let chain = |n: usize| {
+        let mut src =
+            String::from("module Main exposing (..)\n\n\ntype U\n    = U\n\n\nf :\n    U");
+        for _ in 0..n {
+            src.push_str("\n    -> U");
+        }
+        src.push_str("\nf x =\n    f x\n");
+        project(src)
+    };
+    for n in [20_000, 300_000] {
+        let (v, d) = main_verdict(chain(n));
+        assert_eq!(v, Verdict::Limit, "{n}: {d:?}");
+        assert_eq!(d.map(|d| d.code), Some(nuni_base::codes::TYPE_DEPTH_LIMIT), "{n}");
+    }
+    let (v, d) = main_verdict(chain(5_000));
+    assert_eq!(v, Verdict::Accept, "{d:?}");
+}
+
+#[test]
+fn a_cons_pattern_chain_of_300_000_is_checked() {
+    // `a0 :: a1 :: … :: rest` is a spine (architecture, "Spines").
+    let mut src = String::from("module Main exposing (..)\n\n\nf l =\n    case l of\n        a0");
+    for i in 1..300_000 {
+        src.push_str(&format!("\n            :: a{i}"));
+    }
+    src.push_str("\n            :: rest ->\n            rest\n\n        _ ->\n            l\n");
+    let (v, d) = main_verdict(project(src));
+    assert_eq!(v, Verdict::Accept, "{d:?}");
 }

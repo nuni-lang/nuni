@@ -492,31 +492,34 @@ uses, ground types' variable walks skipped, and substitutions binary-searched (a
 literal record is generalized over 10,000 `number` variables, and each lookup was linear).
 
 ### CP8: workloads, budgets and the full-check ratio (2026-11-27, load 1.1–2.2)
-`perf/bench.sh` over every workload (`nuni check`, through Main, 15 runs; medians, spread
-under 8%). Linear in k: W1 14.6 / 24.4 / 44.3 / 82.5 ms, W2 14.3 / 18.0 / 25.3 / 37.1, W3
-42.3 / 66.9 / 114.8 / 196.1, S5 case 13.3 / 21.5 / 37.8 / 66.2, elseif 5.7 / 7.5 / 10.9 /
-17.6, line 32.7 / 48.5 / 79.6 / 141.5, nest 11.0 / 17.3 / 29.8 / 51.9, record 7.9 / 12.3 /
-19.8 / 35.4; mm-chain 27 / 46 / 80 / 151, mm-layer 22 / 36 / 66 / 129, mm-wide 57 / 103 /
-199 / 394, mm-bigiface 10.5 / 12.3 / 15.3 / 23.3, mm-both 7.3 / 10.2 / 16.2 / 28.2, mm-types
-16.0 / 23.3 / 37.9; rec-closed 12.5 / 20.8 / 38.1, rec-ext 15.0 / 24.7 / 45.5,
-rec-imported-closed 13.2 / 20.5 / 35.6, rec-imported-ext 15.4 / 25.3 / 43.7 (all Accept).
-rec-imported-poly 300 / 1,157 / 4,582 ms: proportional to fields copied per use (5,000·k
+`perf/bench.sh` over every workload from the reviewed tree (`nuni check`, through Main, 15
+runs; medians, spread under 6%). Linear in k: W1 13.7 / 23.2 / 41.4 / 76.9 ms, W2 13.0 / 17.0 / 22.5 / 35.0,
+W3 36.7 / 59.4 / 104 / 192, S5 case 13.8 / 22.4 / 39.5 / 66.6, chain 83.4 / 145 / 266 / 496, elseif
+5.7 / 7.3 / 10.2 / 16.4, line 30.8 / 46.5 / 77.3 / 137, nest 10.3 / 16.1 / 28.3 / 49.4, record 7.6 / 11.4 / 18.7 / 33.4; mm-chain
+25.4 / 44.0 / 78.6 / 150, mm-layer 22.4 / 34.5 / 64.8 / 128, mm-wide 57.4 / 103 / 197 / 395, mm-bigiface 10.3 / 11.8 / 15.8 / 22.4,
+mm-both 7.3 / 9.9 / 15.3 / 26.6, mm-types 15.9 / 22.8 / 37.3; rec-closed 12.7 / 21.1 / 38.6, rec-ext 15.0 / 25.7 / 46.8,
+rec-imported-closed 13.1 / 20.4 / 36.1, rec-imported-ext 15.2 / 24.4 / 43.7 (all Accept).
+rec-imported-poly 297 / 1150 / 4547 ms: proportional to fields copied per use (5,000·k
 fields × 1,000·k uses), as designed (the per-use budget).
 Found and fixed:
-- **s5-chain crashed** from 2x (an operator chain of 200,000 terms is 200,000 nested calls;
-  `Infer::expr` overflowed its 64 MiB stack once `check` ran through Types by default).
-  Inference now continues on a fresh big stack every 20,000 levels (driver test: 300,000
-  terms, debug and release). S5 chain: 110 / 1,501 / 1,629 / 1,955 ms (1x is 100,000 terms;
-  2x on are mostly parse and canonicalization of the long chains, linear from 2x).
+- **s5-chain crashed** from 2x (an operator chain of 200,000 terms is 200,000 nested calls,
+  and `Infer::expr` recursed on them; reached once `check` ran through Types by default).
+  Calls are now walked iteratively (architecture, "Spines": an explicit stack over the calls in
+  function and argument positions, Elm's `constrainCall` order kept), as are type-arrow
+  chains (also crashing at 300,000 arrows; past 10,000 a type-depth `Limit`, before that cut
+  silently by `freeze`, which now reports the `Limit` too) and `::` pattern chains (debug
+  overflow at 300,000). Driver tests for each, in debug and release. A first fix that hopped
+  to a fresh stack every 20,000 levels was rejected in review (CP8 B1: 99.7% of a debug stack
+  per step, and frames between levels uncounted).
 - **DAG let-polymorphism** (`perf/gen/letgen.py`, new): `x_k = ( x_(k-1), x_(k-1) )` from a
   ground `x_0` ended `Limit` at 15 levels (before and after CP7's `adopt`: each level's type,
   private structure with no variable, was copied at every use, doubling per level).
   Generalization now makes a definition's own variable-free structure ground (shared, never
-  copied): `top-dag` / `let-dag` 10 / 15 / 20 levels 4.3 / 4.0 / 4.0 and 4.0 / 4.0 / 3.9 ms,
+  copied): `top-dag` / `let-dag` 10 / 15 / 20 levels 3.8 / 3.8 / 3.8 and 3.9 / 3.9 / 3.9 ms,
   Accept (driver test at 20 levels). `poly-dag` (from `\a -> a`: 2^L distinct variables, the
   architecture's exponential let-polymorphism) and the doubling form `f_k x = f_(k-1)
   (f_(k-1) x)` end `Limit` from 15 levels within the budget (28–36 ms), as I5 allows.
 Full-check ratio (tracked, not gated): `nuni check` of NoRedInk/noredink-ui 35.9.3 (99
-modules, dependencies from source) through Types 62.1 ms (through Names 43.7), against elm
-0.19.1's cold full build 0.36 s (`bench oracle-phases`, remeasured): 17% (5.8x faster).
+modules, dependencies from source) through Types 58.7 ms (through Names 43.7), against elm
+0.19.1's cold full build 0.36 s (`bench oracle-phases`, remeasured): 16% (6.1x faster).
 

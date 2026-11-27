@@ -24,11 +24,14 @@ lambda's parameter, a `case` branch's) has one type throughout its scope.
 type `tᵢ` and `e` has type `t`. A definition `f p₁ … pₙ = e` is the lambda's type the same way.
 
 <a id="types.call"></a>
-**[types.call]** In `f e₁ … eₙ`, `f` must have a function type taking at least `n` arguments:
-`f` is checked against `t₁ -> … -> tₙ -> r` for fresh `tᵢ` and `r`, then each argument `eᵢ`
-against `tᵢ`, in order (`Constrain/Expression.hs` `constrainCall`); the call has type `r`, a
-function type itself when `f` takes more arguments. Calling a value that is not a function is a
-type error.
+**[types.call]** In `f e₁ … eₙ`, `f` must have a function type taking at least `n` arguments,
+and each argument `eᵢ` the type of the corresponding parameter; the call has the type of what
+is left, a function type itself when `f` takes more arguments. Calling a value that is not a
+function is a type error. The parameter's type is a fresh variable `tᵢ`, the argument checked
+against it (so a failing argument poisons that variable, shared with whatever else met it, as
+in Elm's `constrainCall`). Elm checks `f` against `t₁ -> … -> tₙ -> r` before any argument;
+nuni takes the arguments one at a time (`f` against `tᵢ -> rᵢ`, then `eᵢ` against `tᵢ`), which
+can change only which error of a call is reported first, never whether there is one.
 
 <a id="types.operator"></a>
 **[types.operator]** `a op b` calls the operator's function with `a` and `b` (types.call), the
