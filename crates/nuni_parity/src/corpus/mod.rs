@@ -765,21 +765,15 @@ impl Corpus {
         Ok(excluded_now)
     }
 
-    /// `check`: nuni against every included member's cached oracle build, through `through`
-    /// (at most Names: the corpus has no typed oracle builds). Returns the output and the exit
-    /// code: 1 on any mismatch or nuni internal error, else 2 if anything was not comparable,
-    /// else 0.
+    /// `check`: nuni against every included member's cached oracle build, through `through`.
+    /// Through Types it compares verdicts only (Gate A): the corpus has no typed oracle builds
+    /// yet (M4 CP6). Returns the output and the exit code: 1 on any mismatch or nuni internal
+    /// error, else 2 if anything was not comparable, else 0.
     pub fn check(
         &self,
         through: nuni_base::Phase,
         hooks: &crate::run::Hooks,
     ) -> Result<(String, u8), String> {
-        if through >= nuni_base::Phase::Types {
-            return Err(
-                "corpus check goes through names at most: the corpus has no typed oracle builds"
-                    .into(),
-            );
-        }
         let mut tally = crate::run::Tally::default();
         let src = self.cache.join("src");
         for m in self.members()? {
@@ -792,12 +786,13 @@ impl Corpus {
                 Some((outcome, Ok(project))) => {
                     let skipped = Err(OracleError::Setup("types not needed".into()));
                     let targets = self.dependency_targets(&m.solution);
-                    Ok(crate::run::compare_project(
+                    Ok(crate::run::compare_project_gates(
                         &project,
                         &m.key,
                         Ok(outcome),
                         skipped,
                         through,
+                        false,
                         hooks,
                         &targets,
                     )

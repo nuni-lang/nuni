@@ -224,6 +224,24 @@ pub fn compare_project(
     hooks: &Hooks,
     dependency_targets: &BTreeSet<String>,
 ) -> Result<Report, OracleError> {
+    compare_project_gates(project, id, pristine, typed, through, true, hooks, dependency_targets)
+}
+
+/// [`compare_project`], with Gate B (types) only when `gate_b`: without it, verdicts through
+/// `through` are compared and no types are (the corpus before its typed builds, M4 CP5).
+#[allow(clippy::too_many_arguments)]
+pub fn compare_project_gates(
+    project: &nuni_driver::Project,
+    id: &str,
+    pristine: Result<crate::oracle::Outcome, OracleError>,
+    typed: Result<crate::oracle::Outcome, OracleError>,
+    through: Phase,
+    gate_b: bool,
+    hooks: &Hooks,
+    dependency_targets: &BTreeSet<String>,
+) -> Result<Report, OracleError> {
+    // Types are read only through Types with Gate B on.
+    let types_through = if gate_b { through } else { through.min(Phase::Names) };
     let root = &project.packages[project.root];
     let names: Vec<String> = root.modules.iter().map(|m| m.name.clone()).collect();
     // Check R runs through Names and on, given the dependencies' operator functions.
@@ -241,7 +259,7 @@ pub fn compare_project(
                 .iter()
                 .zip(verdicts)
                 .map(|(name, (_, v))| {
-                    let mut r = oracle_record(id, name, v, typed.as_ref().ok(), through);
+                    let mut r = oracle_record(id, name, v, typed.as_ref().ok(), types_through);
                     if let Some(targets) = &targets
                         && r.verdict == Verdict::Accept
                     {
@@ -319,7 +337,12 @@ pub fn compare_project(
             }
         }
     }
-    for m in result.modules.iter().filter(|m| m.verdict == NuniVerdict::Accept) {
+    // Accepted modules free of Types errors: a dependency's Types errors do not reject it (Elm
+    // built it), and its typed IR is then partly poison.
+    let rechecked = result.modules.iter().filter(|m| {
+        m.verdict == NuniVerdict::Accept && m.diagnostics.iter().all(|d| d.phase != Phase::Types)
+    });
+    for m in rechecked {
         let Some(t) = &m.typed else { continue };
         // Only modules inference ran on are poison free: the root package's, through Types
         // (dependencies stop at `DEPENDENCY_CEILING`).
@@ -384,7 +407,7 @@ pub fn compare_project(
                 let e = m.line_index.elm_position(m.source.bytes(), d.primary.end);
                 Region { start: [s.line, s.col], end: [e.line, e.col] }
             });
-            if verdict == Verdict::Accept && through >= Phase::Types {
+            if verdict == Verdict::Accept && types_through >= Phase::Types {
                 r.types = module_types(m, &result.interner);
             }
             if verdict == Verdict::Accept && check_r {

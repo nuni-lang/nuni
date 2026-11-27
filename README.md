@@ -8,8 +8,7 @@ compiler on the whole package ecosystem; native code generation comes later.
 error-recovering parser at about 5M lines/s — plus imports and name resolution for the whole
 language, matching elm 0.19.1 on the corpus (13,931 of 13,934 modules judged through Names,
 with each definition's name bindings and operator grouping compared against Elm's output) and
-the negative suite. Type inference covers the expressions of one module so far (`if`, `case`, `let`, patterns,
-lists, tuples, records, aliases, constructors, lambdas, calls; milestone 4). Plans: `docs/architecture.md`, `docs/milestones/`; the language spec:
+the negative suite. Type inference covers the whole language (milestone 4, in progress). Plans: `docs/architecture.md`, `docs/milestones/`; the language spec:
 `docs/spec/`.
 
 ## Build

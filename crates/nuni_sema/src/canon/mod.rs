@@ -22,10 +22,6 @@
 //! over *all* references give the inference order (Tarjan, dependencies first). Each cyclic
 //! component is split again using only *direct* references, those not under a lambda, and
 //! only from zero-parameter definitions; a cycle there would never terminate (CYCLIC VALUE).
-//!
-//! Every expression and pattern is canonicalized. A definition using what inference does not
-//! cover yet (the forms of `docs/spec/06-types.md` so far) is marked [`Def::unsupported`]:
-//! inference skips it with one Types diagnostic (plan M3-D5).
 
 mod decls;
 pub(crate) mod env;
@@ -48,10 +44,6 @@ pub(crate) const NO_NAME: Symbol = Symbol::from_raw(u32::MAX);
 
 pub(crate) struct Lower<'a> {
     c: &'a ModuleInput<'a>,
-    /// Per alias of the module, whether inference covers its body: 0 not known yet, 1 being
-    /// decided (a cycle, which is a Names error anyway), 2 covered, 3 not (memoized: alias
-    /// bodies form DAGs whose expansions are exponential).
-    alias_cover: std::cell::RefCell<Vec<u8>>,
     hir: Hir,
     diags: Vec<Diagnostic>,
     foreign: Foreign<'a>,
@@ -89,14 +81,6 @@ impl<'a> Lower<'a> {
     fn names(&mut self, code: nuni_base::DiagCode, at: (u32, u32), msg: String) {
         let span = self.span(at);
         self.diags.push(Diagnostic::error(Phase::Names, code, span, msg));
-    }
-
-    /// Marks the current definition as using what inference does not cover yet (M3-D5).
-    fn unsupported_at(&mut self, at: (u32, u32)) {
-        if let Some(d) = self.current {
-            let def = &mut self.hir.defs[d];
-            def.unsupported.get_or_insert(at);
-        }
     }
 
     /// The byte range of a node, from its first to its last significant token (trivia
@@ -315,12 +299,6 @@ impl<'a> Lower<'a> {
             // An annotation is the definition's own child (`chompMatchingName` in the parser).
             let ann = ast::ValueDecl::cast(t, d).and_then(|v| v.annotation());
             let annotation = ann.and_then(|a| self.annotation(a.syntax().id()));
-            if let Some(a) = annotation
-                && !self.ann_in_subset(a)
-            {
-                let at = self.hir.ann_span[a];
-                self.unsupported_at(at);
-            }
             let (params, body) = self.function(d, false);
             let (name, name_span) = (self.hir.defs[idx].name, self.hir.defs[idx].name_span);
             self.check_annotation(annotation, params.len as usize, name, name_span);
@@ -335,63 +313,6 @@ impl<'a> Lower<'a> {
         self.effects(effects);
         self.exports(header);
         self.order();
-    }
-
-    /// Whether every argument type of the module's constructor `k` is in [`Lower::ann_in_subset`].
-    fn ctor_args_in_subset(&self, k: u32) -> bool {
-        let mut k = k as usize;
-        for u in &self.hir.unions {
-            if k < u.ctors.len() {
-                let args = u.ctors[k].args;
-                return self.hir.extra(args).iter().all(|&a| self.ann_in_subset(AnnId(a)));
-            }
-            k -= u.ctors.len();
-        }
-        false
-    }
-
-    /// Whether inference handles an annotation (M3-D5): variables, arrows, unit, tuples, and
-    /// lists and unions applied to such annotations.
-    fn ann_in_subset(&self, a: AnnId) -> bool {
-        match self.hir.anns[a] {
-            AnnKind::Var(_) | AnnKind::Unit | AnnKind::Error => true,
-            AnnKind::Arrow(x, y) => self.ann_in_subset(x) && self.ann_in_subset(y),
-            // Unions applied to arguments (the built-in `List` too), tuples (M4 CP2), records
-            // and the module's own aliases (CP4); other modules' aliases arrive with imports.
-            AnnKind::App { head, args } => {
-                let g = self.hir.heads[head as usize];
-                let head_ok = g == GlobalRef::LIST
-                    || g.item.kind() == ItemKind::Union
-                    || (g.item.kind() == ItemKind::Alias
-                        && (g.module != self.c.module || self.alias_in_subset(g.item.index())));
-                head_ok && self.hir.extra(args).iter().all(|&x| self.ann_in_subset(AnnId(x)))
-            }
-            AnnKind::Tuple(r) => self.hir.extra(r).iter().all(|&x| self.ann_in_subset(AnnId(x))),
-            AnnKind::Record { fields, .. } => self
-                .hir
-                .extra(fields)
-                .chunks(2)
-                .all(|p| matches!(p, [_, a] if self.ann_in_subset(AnnId(*a)))),
-        }
-    }
-
-    /// Whether the module's alias `k` has a body [`Lower::ann_in_subset`] accepts.
-    fn alias_in_subset(&self, k: u32) -> bool {
-        let k = k as usize;
-        {
-            let mut memo = self.alias_cover.borrow_mut();
-            if memo.len() < self.hir.aliases.len() {
-                memo.resize(self.hir.aliases.len(), 0);
-            }
-            match memo.get(k) {
-                None | Some(1) | Some(3) => return false,
-                Some(2) => return true,
-                _ => memo[k] = 1,
-            }
-        }
-        let ok = self.ann_in_subset(self.hir.aliases[k].body);
-        self.alias_cover.borrow_mut()[k] = if ok { 2 } else { 3 };
-        ok
     }
 
     /// The imports, in the driver's order: the default imports, then the written ones. A
@@ -545,7 +466,6 @@ impl<'a> Lower<'a> {
                 body: ExprId(0),
                 annotation: None,
                 exposed: false,
-                unsupported: None,
             });
             self.deps.push((Vec::new(), Vec::new()));
             named.push((name, name_span));
@@ -741,7 +661,6 @@ type ExposedAt = (env::Exposed, (u32, u32));
 pub fn canonicalize(c: &ModuleInput<'_>) -> (Hir, Vec<Diagnostic>) {
     let mut l = Lower {
         c,
-        alias_cover: std::cell::RefCell::new(Vec::new()),
         hir: Hir { module: c.module, ..Hir::default() },
         diags: Vec::new(),
         foreign: Foreign::new(),

@@ -88,6 +88,15 @@ is written rather than language design.
   stops with "You ran into a compiler bug" (`Type/Solve.hs` `isGeneric`). Found in M4 CP3
   (from the source). nuni reports a Types error (`ESCAPED_TYPE_VARIABLE`) at the definition.
 
+- **An ill-typed unannotated recursive group accepted.** Elm 0.19.1 compiles
+  `f child past = case g child of NoneFound -> child :: past; Made newChild -> newChild :: past`
+  with `g (Nested d) = Made (f (Nested d) [])` (no annotations), typing
+  `f : Nested -> List a -> List a` although `child :: past` forces `past : List Nested`: its
+  solver loses a constraint between the group's definitions (the same group with `g`
+  annotated is rejected). Found in M4 CP5 (`mdgriffith/elm-markup` `Mark.Edit`, a published
+  package). nuni rejects it; a dependency's Types errors do not reject it (Elm built it), and
+  the corpus test `dependency_types` keeps such modules to this known list.
+
 - **Two orders for a field written twice through an extensible alias.** For
   `type alias E r = { r | x : U }` used as `E { x : V }`, solving merges the rows with the
   written field winning (`Type/Unify.hs` `gatherFields`, so the value must be a `U`), but the

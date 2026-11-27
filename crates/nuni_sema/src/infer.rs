@@ -570,11 +570,20 @@ impl<'a> Infer<'a> {
     }
 
     /// Links two roots being unified: a ground one stays the root (its structure is shared).
+    /// The root takes the lower of the two levels: whatever reached either side reaches it
+    /// (a root left at the higher level would be generalized while the lower side's binders
+    /// still see it).
     fn link(&mut self, a: u32, b: u32) {
-        if self.ground[a as usize] {
+        let lvl = self.level[a as usize].min(self.level[b as usize]);
+        let root = if self.ground[a as usize] {
             self.parent[b as usize] = a;
+            a
         } else {
             self.parent[a as usize] = b;
+            b
+        };
+        if !self.ground[root as usize] {
+            self.level[root as usize] = lvl;
         }
     }
 
@@ -659,7 +668,10 @@ impl<'a> Infer<'a> {
             tail = self.find(e2);
         }
         self.work += fields.len() as u64;
+        // Outer segments first, and the sort is stable: a field a row repeats through its
+        // extension keeps its outer occurrence (`gatherFields`, `Map.union` is left-biased).
         fields.sort_by_key(|&(f, _)| self.rank(f));
+        fields.dedup_by_key(|&mut (f, _)| f);
         let fields_ground = fields.iter().all(|&(_, x)| {
             let x = self.find(x);
             self.ground[x as usize]
@@ -680,6 +692,7 @@ impl<'a> Infer<'a> {
         out: &mut Vec<(u32, u32, bool)>,
         depth: u32,
     ) -> Result<u32, Fail> {
+        let first = out.len();
         let mut r = self.find(v);
         let mut steps = depth;
         while let Content::Record(start, len, ext) = self.content[r as usize] {
@@ -690,7 +703,31 @@ impl<'a> Infer<'a> {
                 return Err(Fail::TooDeep);
             }
         }
+        // A field repeated through an extension (`{ { s | x } | x }`, as phantom-type builders
+        // make): merged once by `flatten`, which keeps the outer one. Each pair of segments is
+        // checked from its smaller side.
+        if out.len() - first > 1 && self.repeats(&out[first..]) {
+            out.truncate(first);
+            let (start, len, tail) = self.flatten(v, depth)?;
+            let head = self.find(v);
+            out.push((start, len, self.fields_ground[head as usize]));
+            return Ok(tail);
+        }
         Ok(r)
+    }
+
+    /// Whether two of a row's segments share a field.
+    fn repeats(&self, segs: &[(u32, u32, bool)]) -> bool {
+        let seg = |&(s, l, _): &(u32, u32, bool)| &self.fpool[s as usize..(s + l) as usize];
+        segs.iter().enumerate().any(|(i, a)| {
+            segs[i + 1..].iter().any(|b| {
+                let (small, large) = if a.1 <= b.1 { (seg(a), seg(b)) } else { (seg(b), seg(a)) };
+                small.iter().any(|&(f, _)| {
+                    let rk = self.rank(f);
+                    large.binary_search_by_key(&rk, |&(g, _)| self.rank(g)).is_ok()
+                })
+            })
+        })
     }
 
     /// The larger row's fields not hit, as record nodes over sub-ranges of its segments
@@ -733,6 +770,7 @@ impl<'a> Infer<'a> {
             }
             return Ok(());
         }
+        let (level_a, level_b) = (self.level[a as usize], self.level[b as usize]);
         let (mut segs_a, mut segs_b) = (Vec::new(), Vec::new());
         let ta = self.segments(a, &mut segs_a, depth)?;
         let tb = self.segments(b, &mut segs_b, depth)?;
@@ -838,6 +876,13 @@ impl<'a> Infer<'a> {
         {
             self.content[root as usize] = content;
             self.fields_ground[root as usize] = fields_ground;
+        }
+        // The merged row's own fields came from one side only: if the other was at a lower
+        // level, they are lowered to it too (pairs of shared fields were, by their unifying).
+        if !self.ground[root as usize] && (level_a != level_b) {
+            let lvl = level_a.min(level_b);
+            self.new_walk();
+            self.occurs_adjust(NONE, root, lvl, depth)?;
         }
         Ok(())
     }
@@ -1071,6 +1116,22 @@ impl<'a> Infer<'a> {
         if self.ground[r as usize] || self.visited(r) {
             return;
         }
+        // A row that repeats a field is merged first (the outer field kept, as `freeze` does),
+        // so a variable only the dropped field had is not a quantifier. (Quantifier lists are
+        // recorded once, at generalization, so this cannot reorder a later use's row.)
+        let chained = match self.content[r as usize] {
+            Content::Record(_, _, ext) => {
+                let e = self.find(ext);
+                matches!(self.content[e as usize], Content::Record(..))
+            }
+            _ => false,
+        };
+        if chained {
+            let mut segs = Vec::new();
+            if self.segments(r, &mut segs, depth).is_err() {
+                return;
+            }
+        }
         match self.content[r as usize] {
             Content::Flex(_) | Content::Rigid(..) => {
                 if self.level[r as usize] == GENERIC {
@@ -1282,7 +1343,10 @@ impl<'a> Infer<'a> {
                     let av = self.expr(ExprId(a));
                     let r = self.fresh(Content::Flex(None));
                     let want = self.fresh(Content::Fn(av, r));
-                    let at_arg = (self.hir.expr_span[func].0, self.hir.expr_span[ExprId(a)].1);
+                    // From the function to the argument, whichever comes first (an operator's
+                    // left operand precedes it).
+                    let (fs, xs) = (self.hir.expr_span[func], self.hir.expr_span[ExprId(a)]);
+                    let at_arg = (fs.0.min(xs.0), fs.1.max(xs.1));
                     self.expect(f, want, at_arg);
                     f = r;
                 }
@@ -1642,18 +1706,6 @@ impl<'a> Infer<'a> {
             self.limit(codes::WORK_LIMIT, at, "type inference exceeded its work budget");
             return self.fresh(Content::Error);
         }
-        // A dependency analyzed only through Names has no schemes yet (until M4 CP5 checks
-        // dependencies through Types): uncovered, as before, never silently poison.
-        if matches!(iface.types.view(value.scheme.ty), TypeView::Error) {
-            let span = self.span(at);
-            self.diags.push(Diagnostic::error(
-                Phase::Types,
-                codes::UNSUPPORTED,
-                span,
-                "this uses something the type checker does not cover yet".to_owned(),
-            ));
-            return self.fresh(Content::Error);
-        }
         let quants = iface.quantifiers(value.scheme);
         let fresh: Vec<u32> = quants
             .iter()
@@ -1824,7 +1876,6 @@ impl<'a> Infer<'a> {
                     }
                 }
             }
-            // Records arrive in M4 CP4 (canonicalization marks them unsupported until then).
             // `{ a, b }`: `{ a : t, b : u | r }`, each local bound at its field's type.
             PatKind::Record(r) => {
                 let fields: Vec<(Symbol, u32)> = hir
@@ -1972,6 +2023,18 @@ impl<'a> Infer<'a> {
                 (Some(p), _) => self.pattern_locals(p, &mut bound),
                 (None, Some(l)) => bound.push(l),
                 (None, None) => {}
+            }
+            // A destructured local's type need not be reachable from the pattern's (a
+            // constructor's argument is not part of its union's type): each is generalized
+            // too, so no node of it is left below a generic variable.
+            if def.pattern.is_some() {
+                for &l in &bound {
+                    let lv = self.local_var[l];
+                    if lv != NONE {
+                        self.new_walk();
+                        self.generalize(lv, outer, 0);
+                    }
+                }
             }
             for &l in &bound {
                 self.generalized(l);
@@ -2155,20 +2218,8 @@ impl<'a> Infer<'a> {
         self.cur_level = outer + 1;
         // Annotated members: their schemes come from the annotations, generalized first.
         let mut rigid_of: HashMap<DefIndex, u32> = HashMap::default();
-        let unsupported = |inf: &Self, d: DefIndex| inf.hir.defs[d].unsupported.is_some();
         for &d in group {
-            if let Some(at) = self.hir.defs[d].unsupported {
-                // Beyond milestone 1's inference (plan M3-D5): the poison type, one diagnostic.
-                self.def_var[d] = self.fresh(Content::Error);
-                self.def_done[d] = true;
-                let span = Span::new(self.file, at.0, at.1);
-                self.diags.push(Diagnostic::error(
-                    Phase::Types,
-                    codes::UNSUPPORTED,
-                    span,
-                    "this uses something the type checker does not cover yet".to_owned(),
-                ));
-            } else if let Some(ann) = self.hir.defs[d].annotation {
+            if let Some(ann) = self.hir.defs[d].annotation {
                 let mut rigids = HashMap::default();
                 let t = self.header_annotation(ann, &mut rigids);
                 rigid_of.insert(d, t);
@@ -2185,7 +2236,7 @@ impl<'a> Infer<'a> {
         }
         // Elm's order (`recDefsHelp`): the unannotated members are solved and generalized
         // first, so the annotated bodies, checked last, see them polymorphically.
-        let flexible = |inf: &Self, d: DefIndex| !rigid_of.contains_key(&d) && !unsupported(inf, d);
+        let flexible = |_: &Self, d: DefIndex| !rigid_of.contains_key(&d);
         for &d in group {
             if flexible(self, d) {
                 let at = self.hir.defs[d].name_span;
@@ -2273,9 +2324,16 @@ impl<'a> Infer<'a> {
                             (f, self.freeze(x, table, memo, depth + 1))
                         })
                         .collect();
+                    fields.sort_by_key(|&(f, _)| f);
                     let ext = match table.view(rest) {
                         TypeView::Record { fields: more, ext, .. } => {
-                            fields.extend_from_slice(more);
+                            // A field the rest repeats keeps this (outer) segment's type.
+                            let own = fields.len();
+                            for &(f, x) in more {
+                                if fields[..own].binary_search_by_key(&f, |&(g, _)| g).is_err() {
+                                    fields.push((f, x));
+                                }
+                            }
                             ext
                         }
                         TypeView::Var { .. } | TypeView::Error => Some(rest),

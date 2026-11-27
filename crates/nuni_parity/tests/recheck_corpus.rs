@@ -25,7 +25,10 @@ fn every_corpus_module_passes_recheck() {
         for o in &result.modules {
             let Some(t) = &o.typed else { continue };
             let outcome = nuni_recheck::recheck(t, &result.interfaces);
-            if o.verdict != nuni_driver::Verdict::Accept {
+            // Accepted and free of Types errors (a dependency's Types errors do not reject it,
+            // since Elm built it: its typed IR is then partly poison).
+            let type_errors = o.diagnostics.iter().any(|d| d.phase == nuni_base::Phase::Types);
+            if o.verdict != nuni_driver::Verdict::Accept || type_errors {
                 continue;
             }
             modules += 1;

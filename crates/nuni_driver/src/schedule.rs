@@ -9,7 +9,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Condvar, Mutex};
 
-use nuni_base::{Diagnostic, Interner, ModuleId, Phase, Span, codes};
+use nuni_base::{DiagKind, Diagnostic, Interner, ModuleId, Phase, Span, codes};
 use nuni_ir::{Interface, TypedIr};
 
 use crate::{Options, Slot, Verdict, verdict};
@@ -119,8 +119,15 @@ pub(crate) fn run(
             let mut g = queue.lock().unwrap_or_else(|e| e.into_inner());
             if counted {
                 // The module's own phase 1–2 diagnostics (a size limit) count too.
-                let all: Vec<Diagnostic> =
-                    slots[i].diagnostics.iter().chain(&out.diagnostics).cloned().collect();
+                let all: Vec<Diagnostic> = slots[i]
+                    .diagnostics
+                    .iter()
+                    .chain(&out.diagnostics)
+                    .filter(|d| {
+                        !(slots[i].trusted && d.phase == Phase::Types && d.kind == DiagKind::Error)
+                    })
+                    .cloned()
+                    .collect();
                 g.results[i] = out;
                 finish(&mut g, &dependents, slots, i, verdict(&all));
             } else {

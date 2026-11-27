@@ -114,7 +114,7 @@ fn a_names_phase_internal_error_is_projected_away_but_fails_the_run() {
 }
 
 #[test]
-fn an_unbuilt_member_is_not_compared_and_types_cannot_be_checked() {
+fn an_unbuilt_member_is_not_compared_through_any_phase() {
     let Some((repo, cache, dir)) = fixture("corpus-check-unbuilt") else { return };
     // A changed source has no cached build under its new key.
     std::fs::write(dir.join("src/Main.elm"), "module Main exposing (..)\n\n\nx =\n    2\n")
@@ -129,9 +129,12 @@ fn an_unbuilt_member_is_not_compared_and_types_cannot_be_checked() {
              0 internal errors, 1 not compared, 0 unjudged (0 rejections differ in first-error position)\n"
         )
     );
+    // Through Types the corpus compares verdicts (Gate A); an unbuilt member is still not
+    // compared.
     let (code, out) = corpus_check(&repo, &cache, &["--through", "types"], None);
     assert_eq!(code, 2, "{out}");
-    assert!(out.contains("through names at most"), "{out}");
+    assert!(out.contains("corpus check through types: 1 members"), "{out}");
+    assert!(out.contains("1 not compared"), "{out}");
 }
 
 #[test]

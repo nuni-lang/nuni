@@ -13,11 +13,12 @@ fuzz_target!(|data: &[u8]| {
         let lexed = lex(&text, FileId(0));
         let t = &lexed.tokens;
         t.verify(text.len()).expect("I1");
-        let rebuilt: Vec<u8> =
-            (0..t.len() as u32).flat_map(|i| {
+        let rebuilt: Vec<u8> = (0..t.len() as u32)
+            .flat_map(|i| {
                 let (s, e) = t.range(i);
                 text.bytes()[s as usize..e as usize].to_vec()
-            }).collect();
+            })
+            .collect();
         assert_eq!(rebuilt, text.bytes(), "the tokens reproduce the input");
         for (k, &i) in t.sig.iter().enumerate() {
             assert!(!t.kind[i as usize].is_trivia());

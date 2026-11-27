@@ -9,3 +9,10 @@ kind = "exclude"
 versions = "0.19.1"
 description = "nuni gives a `limit` for a syntax tree deeper than 512 nodes (I5); elm 0.19.1 has no limit and accepts such a program."
 test = "grammar/nesting-limit.elm"
+
+[[entry]]
+id = "ill-typed-recursive-group"
+kind = "decline-bug"
+versions = "0.19.1"
+description = "elm 0.19.1 accepts some ill-typed unannotated recursive groups (its solver loses a constraint between the group's definitions; `mdgriffith/elm-markup` `Mark.Edit`); nuni rejects them. As a dependency such a module is not rejected (Elm built it)."
+test = "types/recursive-group-ill-typed.elm"

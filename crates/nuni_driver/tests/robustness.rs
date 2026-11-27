@@ -401,3 +401,21 @@ fn a_large_wave_parses_in_parallel_with_the_same_result() {
     let many = fingerprint(&run(project, Options { threads: 8, ..Options::default() }));
     assert_eq!(one, many);
 }
+
+#[test]
+fn a_mismatched_left_operand_has_a_well_formed_span() {
+    // From `analyze_no_panic` (M4 CP5): a binary operation is a call of its operator, whose
+    // left operand comes before it; the argument's span ran from the operator back to the
+    // operand's end (a debug assertion).
+    let op = "module Op exposing ((|+|), plus)\n\n\ninfix left 6 (|+|) = plus\n\n\nplus : Int -> Int -> Int\nplus a b =\n    a\n\n\ntype Int\n    = Int\n";
+    let main =
+        "module Main exposing (..)\n\nimport Op exposing ((|+|))\n\n\nx =\n    \"s\" |+| Op.plus\n";
+    let core = package("elm/core", &["Op", "Main"], vec![module("Op", op), module("Main", main)]);
+    let project = Project { packages: vec![core], root: 0 };
+    let r = run(project, Options::default());
+    let m = r.modules.iter().find(|m| m.name == "Main").expect("Main");
+    assert_eq!(m.verdict, Verdict::Reject(nuni_base::Phase::Types), "{:?}", m.diagnostics);
+    for d in &m.diagnostics {
+        assert!(d.primary.start <= d.primary.end, "{d:?}");
+    }
+}

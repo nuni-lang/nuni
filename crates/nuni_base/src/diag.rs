@@ -136,9 +136,6 @@ pub mod codes {
     pub const EXPORT_DUPLICATE: DiagCode = DiagCode(3007);
     /// A type name that is not defined.
     pub const UNKNOWN_TYPE: DiagCode = DiagCode(3008);
-    /// A construct the parser accepts but sema does not handle yet (plan M2-D6): it lowers to
-    /// the poison type with this diagnostic, so the module is never accepted by mistake.
-    pub const UNSUPPORTED: DiagCode = DiagCode(3009);
     /// An import's `exposing` entry its module does not expose.
     pub const IMPORT_EXPOSING_NOT_FOUND: DiagCode = DiagCode(3010);
     /// An import exposing a constructor as if it were a type.

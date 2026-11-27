@@ -246,14 +246,19 @@ impl Check<'_> {
                 TypeView::Record { fields: f2, ext: e2, .. },
             ) => {
                 // A quantified extension instantiated by a record: the module's (flat) record
-                // is the scheme's fields and the argument's together.
+                // is the scheme's fields and the argument's together, a field both have
+                // keeping the scheme's (outer) one (`gatherFields`).
                 let arg = e1.and_then(|x| subst.iter().find(|&&(q, _)| q == x)).map(|&(_, a)| a);
                 if let Some(a) = arg
                     && let TypeView::Record { fields: fa, ext: ea, .. } = tt.view(unalias(tt, a))
                 {
-                    return f2.len() == f1.len() + fa.len()
+                    let inner: Vec<_> =
+                        fa.iter().filter(|&&(n, _)| field(f1, n).is_none()).collect();
+                    return f2.len() == f1.len() + inner.len()
                         && f1.iter().all(|&(n, x)| field(f2, n).is_some_and(|y| go(x, y, seen)))
-                        && fa.iter().all(|&(n, x)| field(f2, n).is_some_and(|y| self.eq(x, y)))
+                        && inner
+                            .iter()
+                            .all(|&&(n, x)| field(f2, n).is_some_and(|y| self.eq(x, y)))
                         && match (ea, e2) {
                             (None, None) => true,
                             (Some(x), Some(y)) => self.eq(x, y),

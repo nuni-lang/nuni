@@ -81,7 +81,7 @@ pub enum Retain {
 /// The last phase analysis runs for modules outside the root package (plan M3-D1): `Names`
 /// until inference covers what dependencies use (milestone 4). A dependency must never fail
 /// on analysis nuni does not have yet, since Elm built it.
-pub const DEPENDENCY_CEILING: Phase = Phase::Names;
+pub const DEPENDENCY_CEILING: Phase = Phase::Types;
 
 /// Options for [`check`].
 #[derive(Clone, Debug)]
@@ -421,6 +421,10 @@ struct Slot {
     shadowed_by: Option<usize>,
     /// The last phase its analysis runs.
     through: Phase,
+    /// A dependency's module: Elm built its package, so its own Types errors do not decide its
+    /// verdict (they are nuni's to explain: a nuni bug, or an Elm accident Elm accepts and the
+    /// ledger records). They stay among its diagnostics.
+    trusted: bool,
 }
 
 /// Phase 1 for one module: its source, tree, header checks and imports.
@@ -667,6 +671,7 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
             decided,
             shadowed_by: shadowed[i],
             through,
+            trusted: pk != project.root,
         });
     }
 

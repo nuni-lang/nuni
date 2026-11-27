@@ -220,10 +220,6 @@ impl Lower<'_> {
             self.names(codes::PATTERN_ARITY, at, msg);
             return self.push_pat(PatKind::Error, at);
         }
-        // As for a constructor expression: the module's own, with covered argument types.
-        if g.module == self.c.module && !self.ctor_args_in_subset(g.item.index()) {
-            self.unsupported_at(at);
-        }
         let head = self.hir.heads.len() as u32;
         self.hir.heads.push(g);
         let args = self.hir.push_extra(args.into_iter().map(|p| p.0));
@@ -359,24 +355,8 @@ impl Lower<'_> {
         let Some((qual, name)) = self.sym_of(tok) else { return self.error_expr(at) };
         let upper = matches!(kind, TokenKind::UpperName | TokenKind::QualUpper);
         if upper {
-            // The module's own union and record-alias constructors are typed (M4 CP2, CP4);
-            // other modules' arrive with imports (CP5).
             return match self.find_ctor(qual, name, at) {
-                Some(g) => {
-                    // Its argument types must be ones inference covers too (an uncovered
-                    // argument would be poison, unifying with anything); another module's come
-                    // from its interface (M4 CP5).
-                    let covered = g.module != self.c.module
-                        || match g.item.kind() {
-                            ItemKind::Ctor => self.ctor_args_in_subset(g.item.index()),
-                            ItemKind::Alias => self.alias_in_subset(g.item.index()),
-                            _ => false,
-                        };
-                    if !covered {
-                        self.unsupported_at(at);
-                    }
-                    self.push_expr(ExprKind::Global(g), at)
-                }
+                Some(g) => self.push_expr(ExprKind::Global(g), at),
                 None => self.error_expr(at),
             };
         }
@@ -468,25 +448,6 @@ impl Lower<'_> {
             SyntaxKind::EUnit => self.push_expr(ExprKind::Literal(Literal::Unit), at),
             SyntaxKind::Missing | SyntaxKind::Error | SyntaxKind::EGlsl => self.error_expr(at),
             kind => {
-                // Negation, lists, tuples, `if`, `case` (M4 CP2), `let` (CP3), records (CP4)
-                // and operators (CP5) are typed.
-                if !matches!(
-                    kind,
-                    SyntaxKind::ENegate
-                        | SyntaxKind::EList
-                        | SyntaxKind::ETuple
-                        | SyntaxKind::EIf
-                        | SyntaxKind::ECase
-                        | SyntaxKind::ELet
-                        | SyntaxKind::ERecord
-                        | SyntaxKind::ERecordUpdate
-                        | SyntaxKind::EAccess
-                        | SyntaxKind::EAccessor
-                        | SyntaxKind::EBinOps
-                        | SyntaxKind::EOperatorRef
-                ) {
-                    self.unsupported_at(at);
-                }
                 match kind {
                     SyntaxKind::ENegate => match self.first_child(id).as_ref() {
                         Some(&e) => {
@@ -670,12 +631,6 @@ impl Lower<'_> {
                 None => {
                     let ann = ast::ValueDecl::cast(t, d).and_then(|v| v.annotation());
                     let annotation = ann.and_then(|a| self.annotation(a.syntax().id()));
-                    if let Some(a) = annotation
-                        && !self.ann_in_subset(a)
-                    {
-                        let at = self.hir.ann_span[a];
-                        self.unsupported_at(at);
-                    }
                     let nparams = {
                         let mut ps = self.take();
                         if let Some(v) = ast::ValueDecl::cast(t, d) {

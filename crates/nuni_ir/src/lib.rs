@@ -391,9 +391,6 @@ pub struct Def {
     pub annotation: Option<AnnId>,
     /// Whether the module exposes it.
     pub exposed: bool,
-    /// Where it uses something inference does not cover yet (plan M3-D5): it is typed as the
-    /// poison type, with one Types-phase `UNSUPPORTED` here.
-    pub unsupported: Option<(u32, u32)>,
 }
 
 /// A union type declaration.

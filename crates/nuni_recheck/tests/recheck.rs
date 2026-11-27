@@ -64,10 +64,7 @@ fn typed_with(src: &str, strict: bool) -> (TypedIr, Vec<std::sync::Arc<nuni_ir::
     };
     let r = check(&project, &Options { retain: Retain::TypedIr, ..Options::default() });
     let m = r.modules.into_iter().find(|m| m.package == 0).expect("Main");
-    // Accepted, or rejected only for what inference does not cover yet.
-    let other: Vec<_> =
-        m.diagnostics.iter().filter(|d| d.code != nuni_base::codes::UNSUPPORTED).collect();
-    assert!(!strict || other.is_empty(), "{src}: {other:?}");
+    assert!(!strict || m.diagnostics.is_empty(), "{src}: {:?}", m.diagnostics);
     (m.typed.expect("analyzed"), r.interfaces)
 }
 

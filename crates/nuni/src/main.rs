@@ -27,9 +27,7 @@ const USAGE: &str = "usage:
 
 const HELP: &str =
     "nuni: an Elm-syntax compiler frontend (milestone 4 in progress: the full syntax,
-modules, imports and names; types cover expressions within one module so far: literals,
-variables, lambdas, calls, `if`, `case`, `let`, lists, tuples, records, negation, patterns,
-the module's aliases and constructors).
+modules, imports, names and types).
 
 COMMANDS
   nuni dump tokens <file> [--json]
@@ -51,8 +49,7 @@ COMMANDS
       Elm writes types: variables a, b, ... in order of appearance, constrained ones
       number, comparable, appendable, compappend (then number1, ...), annotation
       variables under their written names. `?` stands for the type of a part that has
-      an error or uses syntax the type checker does not cover yet (operators,
-      other modules' values and types, ports, ...); a type larger than 100,000 nodes ends in `…`.
+      an error; a type larger than 100,000 nodes ends in `…`.
       text:  `name : type`, one per line
       json:  [{\"name\": STRING, \"type\": STRING}, ...]
 

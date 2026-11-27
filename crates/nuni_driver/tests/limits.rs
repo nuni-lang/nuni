@@ -112,30 +112,6 @@ fn a_standalone_file_needs_no_header() {
     assert_eq!(result.modules[0].verdict, Verdict::Accept, "{:?}", result.modules[0].diagnostics);
 }
 
-/// What inference does not cover yet is a Types error (plan M3-D5), never a false accept: until
-/// dependencies are checked through Types (M4 CP5), their values have no schemes.
-#[test]
-fn unsupported_constructs_are_types_errors() {
-    let dep = Package {
-        name: "author/dep".into(),
-        exposed: vec!["Dep".into()],
-        modules: vec![ModuleSource {
-            name: "Dep".into(),
-            bytes: b"module Dep exposing (..)\n\n\nplus a b =\n    a\n".to_vec(),
-            in_source_dir: true,
-        }],
-        ..Package::default()
-    };
-    let mut p =
-        project("module Main exposing (..)\n\nimport Dep\n\n\nx =\n    Dep.plus 1\n".to_owned());
-    p.packages[0].direct_deps = vec![1];
-    p.packages.push(dep);
-    let result = check(&p, &Options::default());
-    let m = result.modules.iter().find(|m| m.name == "Main").expect("Main");
-    assert_eq!(m.verdict, Verdict::Reject(nuni_base::Phase::Types), "{:?}", m.diagnostics);
-    assert!(m.diagnostics.iter().any(|d| d.code == nuni_base::codes::UNSUPPORTED));
-}
-
 #[test]
 fn aliases_used_twice_by_each_other_are_expanded_once() {
     // `type alias A_i = ( A_(i-1), A_(i-1) )`: a tree of 2^60 nodes as a DAG of 60. Expanding
