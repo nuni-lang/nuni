@@ -120,3 +120,4 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - N1 debug assertion: two ground nodes are never linked. N2 the CLI lists a trusted dependency module with type errors. N3 harness help. N4 the post-merge level walk stops at nodes already at or below the level.
 - Round 2: B1, B3, notes approved; B2 too strict (rigid a, b rejected `(a -> a) -> MyCmd a -> MyCmd a`, which Elm accepts): now flexible a, b one level deeper, required to stay generic (`EFFECT_MAP_NOT_POLYMORPHIC`); the test has the accept case.
 - Round 2 N2 (open, for CP7 I9): `poison` re-points only the node passed in; other private nodes already in a ground class keep the ground type (a repeat diagnostic, e.g. `( p == Lib.a, p == Lib.b, p == Lib.b )`).
+- Round 3: B4 `stays_generic` walked without visit marks or a ground stop (exponential on a DAG alias): fixed, DAG case in the driver test.

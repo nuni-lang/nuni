@@ -415,6 +415,12 @@ impl<'a> Infer<'a> {
             return true;
         }
         let r = self.find(v);
+        // A ground type holds no variable; a node already visited reached none (else the walk
+        // had stopped): with visit marks the walk is linear in a shared (DAG) type.
+        if self.ground[r as usize] || self.visited(r) {
+            return false;
+        }
+        self.work += 1;
         match self.content[r as usize] {
             Content::Flex(_) => self.level[r as usize] > outer,
             Content::Error => true,
@@ -2287,7 +2293,13 @@ impl<'a> Infer<'a> {
                 let before = self.diags.len();
                 if let Some(at) = check(self, name, want)
                     && self.diags.len() == before
-                    && !(self.stays_generic(a, 1, 0) && self.stays_generic(b, 1, 0))
+                    && !({
+                        self.new_walk();
+                        self.stays_generic(a, 1, 0)
+                    } && {
+                        self.new_walk();
+                        self.stays_generic(b, 1, 0)
+                    })
                 {
                     self.report(
                         codes::EFFECT_MAP_NOT_POLYMORPHIC,

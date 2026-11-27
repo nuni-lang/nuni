@@ -132,4 +132,13 @@ fn an_effect_map_that_is_not_polymorphic_is_a_types_error() {
     let (v, d) = verdict("cmdMap : (Int -> Int) -> MyCmd Int -> MyCmd Int");
     assert_eq!(v, Verdict::Reject(nuni_base::Phase::Types), "{d:?}");
     assert!(d.iter().any(|d| d.code == nuni_base::codes::EFFECT_MAP_NOT_POLYMORPHIC), "{d:?}");
+    // A shared (DAG) type of 2^40 nodes as a tree: the check stays linear (review M4 CP5 B4).
+    let aliases: String = (1..=40)
+        .map(|k| format!("type alias T{k} =\n    ( T{}, T{} )\n\n\n", k - 1, k - 1))
+        .collect();
+    let (v, d) = verdict(&format!(
+        "type alias T0 =\n    Int\n\n\n{aliases}cmdMap : (T40 -> T40) -> MyCmd T40 -> MyCmd T40"
+    ));
+    assert_eq!(v, Verdict::Reject(nuni_base::Phase::Types), "{d:?}");
+    assert!(d.iter().any(|d| d.code == nuni_base::codes::EFFECT_MAP_NOT_POLYMORPHIC), "{d:?}");
 }
