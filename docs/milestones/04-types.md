@@ -268,6 +268,20 @@ modules each using 50 values of one module with large record types). Budgets: in
   accidents this milestone found, each with a test: the non-record extension crash, the
   escaping `let` annotation, the monomorphic effect map, the field written twice through an
   extension, and the ill-typed recursive group.
+- CP6: corpus builds of `rewrite-exposing`, `stripped-annotations` and `stripped-rewrite`
+  (`corpus build --variant`); 0 rewrites break a project, but exposing everything leaves 17
+  modules (86 stripped) without an interface (ambiguous names in importers): D12's
+  per-module fallback rebuilds each with only it rewritten (files whose header names another
+  module skipped). M4-D3 decided: stripping removes `let` annotations too (top level only left
+  annotations naming removed variables, and elm crashed on 229 members). The ledger applies in
+  the corpus check: `ill-typed-recursive-group` (elm/compiler#2274) covers definitions in
+  unannotated recursive groups (top-level or `let`), definitions referring to them
+  transitively across modules, Elm rejections inside them, and the modules they block (Elm's
+  types are no oracle there; recheck covers nuni's); `unannotated-oracle-crash` covers the 82
+  stripped members elm crashes on (`<variant>-crash` in the manifest; a reduced core-only test
+  where elm crashes and nuni accepts). A ledger test is judged only through its rules' phase.
+  Gate A and Gate B: corpus 13,927 modules match, stripped corpus 11,059, 0 mismatches and 0
+  not compared on both.
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 18 blockers, 9 distinct, all fixed;

@@ -293,11 +293,18 @@ pub fn run_all(
             let module = nuni_driver::parse_file(case.header_source()?.into_bytes()).name;
             // A deviation in a later phase than this comparison reaches cannot show here (the
             // negative suite runs through Names): judged only where it is visible.
-            let later = matches!(
-                header.expect.as_ref().map(Expect::record),
-                Some((_, Some(p))) if p > through
-            );
-            if !later {
+            // (Its rules' phase, uncapped: a types deviation that keeps the verdict.)
+            let later = test_phase(&header, Phase::Main) > through
+                || matches!(
+                    header.expect.as_ref().map(Expect::record),
+                    Some((_, Some(p))) if p > through
+                );
+            if later {
+                // Not judged here: whatever the oracle could not compare (it crashes on the
+                // deviations ledgered as crashes) is unjudged at this phase.
+                let lines = std::mem::take(&mut report.not_comparable);
+                report.unjudged.extend(lines);
+            } else {
                 judge_ledgered(&ledger, id, &from_root, &module, &header, &mut report)?;
             }
         }
@@ -336,6 +343,10 @@ fn judge_ledgered(
         }
         None => false,
     };
+    // When the oracle crashed on the header module, the crash took the whole build down: every
+    // module's oracle failure belongs to the entry too. Other lines concern their modules.
+    let crashed = report.not_comparable.iter().any(|l| ours(l) && l.contains("oracle-failure"));
+    let ours = |l: &String| ours(l) || (crashed && l.contains("oracle-failure"));
     let disagreed = report.mismatches.iter().chain(&report.not_comparable).any(&ours);
     report.mismatches.retain(|l| !ours(l));
     report.not_comparable.retain(|l| !ours(l));

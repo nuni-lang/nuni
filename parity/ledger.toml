@@ -44,3 +44,10 @@ kind = "decline-bug"
 versions = "0.19.1"
 description = "An effect manager's `cmdMap` that is not polymorphic: elm 0.19.1 stops with \"You ran into a compiler bug\" (`checkMap`'s variables must stay generic, `isGeneric`); nuni reports EFFECT_MAP_NOT_POLYMORPHIC."
 test = "types/effect-map-monomorphic"
+
+[[entry]]
+id = "unannotated-oracle-crash"
+kind = "exclude"
+versions = "0.19.1"
+description = "elm 0.19.1 crashes on some unannotated code (`Map.!: given key is not an element in the map`, elm/compiler#2207, #2119; `Data/Vector/Generic/Mutable.hs:703 index out of bounds`; \"You ran into a compiler bug\" from `isGeneric`): 82 members of the annotation-stripped corpus. A crashed build has no verdict to compare: the corpus check counts each such member here (recorded by `corpus build --variant` as `<variant>-crash`). nuni accepts the reduced test case."
+test = "types/unannotated-oracle-crash"

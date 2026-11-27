@@ -84,6 +84,16 @@ pub enum Variant {
 }
 
 impl Variant {
+    /// Its name, as in the cache key's variant list and `corpus build --variant`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Variant::Pristine => "pristine",
+            Variant::RewriteExposing => "rewrite-exposing",
+            Variant::StrippedAnnotations => "stripped-annotations",
+            Variant::StrippedRewrite => "stripped-rewrite",
+        }
+    }
+
     /// Whether this variant strips annotations.
     pub fn stripped(self) -> bool {
         matches!(self, Variant::StrippedAnnotations | Variant::StrippedRewrite)

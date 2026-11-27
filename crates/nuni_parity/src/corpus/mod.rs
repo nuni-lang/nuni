@@ -67,6 +67,8 @@ pub struct Member {
     pub outcome: Option<crate::oracle::Outcome>,
     /// The cached outcome of the typed build (the `exposing (..)` rewrite), when asked for.
     pub typed: Option<crate::oracle::Outcome>,
+    /// Why the oracle crashed building the verdicts variant, when it did (`<variant>-crash`).
+    pub crash: Option<String>,
     /// Its dependency solution, `(name, version)`, as the manifest records it.
     pub solution: Vec<(String, String)>,
 }
@@ -729,6 +731,9 @@ impl Corpus {
                 .then(|| o.report.get("title").and_then(|t| t.as_str()).unwrap_or("").to_owned())
         };
         let mut broken = Vec::new();
+        // The members whose build of this variant crashed the oracle, by why (recorded in the
+        // manifest, as a crashed build is not cached: the check tells them from unbuilt ones).
+        let mut crashed: BTreeMap<String, Option<String>> = BTreeMap::new();
         let mut n_fallback = 0usize;
         let mut setup = None;
         let mut n = 0usize;
@@ -762,6 +767,7 @@ impl Corpus {
                 }
                 match r {
                     Ok((Ok(p), Ok(o), fallbacks)) => {
+                        crashed.insert(k.clone(), None);
                         n_fallback += fallbacks;
                         // A project error the pristine build does not have (a module's own
                         // error is a verdict the stripped corpus compares, not a breakage).
@@ -771,7 +777,11 @@ impl Corpus {
                             broken.push(format!("{k}: {}", title(&o).unwrap_or_default()));
                         }
                     }
-                    Ok((_, Err(e), _)) | Ok((Err(e), _, _)) => broken.push(format!("{k}: {e}")),
+                    Ok((Ok(_), Err(e), _)) => {
+                        crashed.insert(k.clone(), Some(e.to_string()));
+                        broken.push(format!("{k}: {e}"));
+                    }
+                    Ok((Err(e), _, _)) => broken.push(format!("{k}: {e}")),
                     Err(s) => setup = Some(s),
                 }
             },
@@ -779,6 +789,24 @@ impl Corpus {
         if let Some(s) = setup {
             return Err(s);
         }
+        let mut manifest = self.load()?;
+        let field = format!("{}-crash", variant.name());
+        for (k, why) in crashed {
+            let table = if manifest.packages.contains_key(&k) {
+                &mut manifest.packages
+            } else {
+                &mut manifest.projects
+            };
+            if let Some(e) = table.get_mut(&k) {
+                match why {
+                    Some(w) => {
+                        e.fields.insert(field.clone(), w.lines().next().unwrap_or("").to_owned())
+                    }
+                    None => e.fields.remove(&field),
+                };
+            }
+        }
+        self.save(&manifest)?;
         let mut out = String::new();
         for b in &broken {
             out.push_str(&format!("BROKEN {b}\n"));
@@ -915,6 +943,15 @@ impl Corpus {
         let ledger = crate::ledger::load(&self.repo)?;
         for m in self.members_with(verdicts, gate_b.then_some(types))? {
             let pkgs = nuni_elm_project::Packages { root: &src, solution: Some(&m.solution) };
+            // A member the oracle crashed on: the ledger's `unannotated-oracle-crash`.
+            if m.outcome.is_none()
+                && let Some(why) = &m.crash
+                && ledger.iter().any(|e| e.id == "unannotated-oracle-crash")
+            {
+                tally.cases += 1;
+                tally.ledger_fired.push(format!("unannotated-oracle-crash: {}: {why}", m.key));
+                continue;
+            }
             let typed = m.typed;
             let loaded = m.outcome.map(|o| {
                 let project = nuni_elm_project::load_with(&m.dir, &pkgs).map(|(mut p, _)| {
@@ -1047,7 +1084,8 @@ impl Corpus {
                 .iter()
                 .filter_map(|d| d.split_once('@').map(|(n, v)| (n.to_owned(), v.to_owned())))
                 .collect();
-            out.push(Member { key: k.clone(), dir, modules, outcome, typed, solution });
+            let crash = e.fields.get(&format!("{}-crash", verdicts.name())).cloned();
+            out.push(Member { key: k.clone(), dir, modules, outcome, typed, crash, solution });
         }
         Ok(out)
     }
