@@ -457,8 +457,13 @@ covers the language.
 applied 1,000·k times in a chain and 1,000·k field accesses; `rec-closed-*` (closed alias) and
 `rec-ext-*` (`R a`, extensible). All end Accept with no Limit. Inference time alone, summed
 over groups (instrumented, then removed): closed 0.8 / 1.3 / 2.8 ms, extensible 1.3 / 2.5 / 4.8
-ms at 1x / 2x / 4x; work 32k / 64k / 128k and 70k / 140k / 280k, exactly linear. `dump types`
-wall time stays quadratic on these (every definition prints a 5,000·k-field type).
+ms at 1x / 2x / 4x; work 32k / 64k / 128k and 70k / 140k / 280k, exactly linear. Corrected by
+the CP4 review: freezing the typed IR was still quadratic on `rec-ext` (`nuni check --through
+types` 0.21 / 0.73 / 2.87 s, 96% of instructions in `freeze`: every instance's record was
+flattened, re-sorted and interned anew). Records now freeze segment by segment, memoized by
+(range, frozen rest): `nuni check --through types` closed 31 / 53 ms at 2x / 4x, extensible
+30 / 39 / 63 ms. `dump types` is quadratic in its output on these (each definition prints a
+5,000·k-field type).
 What made it linear, each found by profiling the work counter per group:
 - ground types shared (a nullary alias expanded once; `R a` twice in one annotation one node),
   never copied by instantiation, poisoned or linked to each other;
@@ -469,4 +474,5 @@ What made it linear, each found by profiling the work counter per group:
 - the larger row kept as segments, searched from the smaller side; its unique fields are
   sub-range nodes whose groundness is inherited, not rescanned (the O(n) per access);
 - definitions' quantifier lists recorded at generalization, not re-walked (a walk after a
-  flatten saw another field order).
+  flatten saw another field order);
+- records frozen per segment over their frozen rest, memoized (CP4 review B3).

@@ -618,6 +618,36 @@ mod tests {
     }
 
     #[test]
+    fn an_alias_expansion_does_not_leak_between_definitions() {
+        // `Fun` reaches an expression through `P`'s constructor: the use's failure must not
+        // poison `b`'s annotation (review M4 CP4 B1). Elm reports both errors.
+        let src = "type U\n    = U\n\n\ntype V\n    = V\n\n\ntype alias Fun =\n    U -> U\n\n\ntype alias P =\n    { f : Fun }\n\n\na k =\n    ( P k, k V )\n\n\nb : Fun\nb =\n    V\n";
+        let (types, d) = infer(src);
+        assert_eq!(type_errors(&d), 2, "{d:?}");
+        assert_eq!(types[1], "b : U -> U");
+    }
+
+    #[test]
+    fn a_failure_against_a_ground_row_does_not_cascade() {
+        // `q` fails against `r`'s (ground) row below its top: `q`'s own row becomes the poison
+        // type, so the second `-q.a` reports nothing (review M4 CP4 B2). Elm reports one error.
+        let src = "r =\n    { a = \"x\", b = \"y\" }\n\n\nf q =\n    ( -q.a, [ q, r ], -q.a )\n";
+        let (_, d) = infer(src);
+        assert_eq!(type_errors(&d), 1, "{d:?}");
+    }
+
+    #[test]
+    fn rows_sharing_a_tail_end_at_the_depth_limit() {
+        // `{ a | x }` against `{ a | y }` over one `a` has no finite solution: Elm 0.19.1
+        // loops forever; nuni stops at the type-depth limit.
+        on_big_stack(|| {
+            let src = "type U\n    = U\n\n\nf : { a | x : U } -> { a | y : U } -> U\nf p q =\n    U\n\n\ng r =\n    f r r\n";
+            let (_, d) = infer(src);
+            assert!(d.iter().any(|d| d.code == codes::TYPE_DEPTH_LIMIT), "{d:?}");
+        });
+    }
+
+    #[test]
     fn a_let_annotation_variable_may_not_escape() {
         // `a` would stand for `y`'s type, which is fixed outside `g` (Elm crashes here).
         let src =

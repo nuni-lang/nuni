@@ -102,3 +102,12 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - N2 `use_local`/`instance` allocate per use (as `use_scheme` did since M1): for the M4 guard optimize pass (open).
 - N3 RTV scope extended in place, not cloned: fixed. N4 `case` branch patterns indexed: fixed. N5 I6 cases for list and `as` patterns, destructuring and annotated `let`: added.
 - Round 2: approved, no further findings.
+
+## M4 CP4 (records), round 1
+- B1 an alias expansion shared module-wide leaked through a record-alias constructor: annotation arrows and tuples are nodes (ground when variable-free); a non-ground expansion is shared only within one definition's annotation, never into expressions. Sema test.
+- B2 a failure against a ground node left the private side linked under it, unpoisoned: against a ground side the link comes after the children succeed (as Elm merges). Sema test, checked to fail without the fix.
+- B3 freezing records was quadratic (96% in `freeze` on rec-ext): per segment over the frozen rest, memoized. Perf log corrected.
+- N1 the both-sides-unique merge no longer rebuilds segments (the larger side's row is the merged one). The plan's "merge charged by the smaller side" holds per merge in segments of the larger row; a row built by many disjoint merges grows in segments (`f r = [ r.f0, … ]` over ~330 unannotated accesses reaches the work limit; Elm is quadratic there too, `gatherFields`). Accepted as an adversarial shape under I5 (open: bound the segment count in the guard optimize pass).
+- N2 a field written twice through an extensible alias: Elm accident, logged; ledger in CP6 (open).
+- N3 record literal and update fields constrained in name order: fixed.
+- N4 rows sharing a tail: Elm hangs, nuni stops at the depth limit; logged, sema test.

@@ -28,7 +28,8 @@ use nuni_base::hash::FxHashMap as HashMap;
 use nuni_base::{DiagCode, Diagnostic, FileId, IndexVec, Interner, Phase, Span, Symbol, codes};
 use nuni_ir::{
     AnnId, AnnKind, Class, DefIndex, ExprId, ExprKind, Hir, ItemKind, LetDef, LetDefId, Literal,
-    LocalId, PatId, PatKind, RecordType, Scheme, TyCon, TypeId, TypeNode, TypeTable, TypedIr,
+    LocalId, PatId, PatKind, RecordType, Scheme, TyCon, TypeId, TypeNode, TypeTable, TypeView,
+    TypedIr,
 };
 
 /// The deepest type term inference builds (architecture I5).
@@ -94,6 +95,13 @@ struct Infer<'a> {
     /// ground), and `R a` twice in one annotation is one node (so an instance's parameter and
     /// result share their field range).
     alias_memo: HashMap<(u32, Vec<u32>), u32>,
+    /// Whether a non-ground expansion may be shared: only within one definition's annotation
+    /// (generalized, never unified itself; its uses are instances), never in an expression.
+    share_expansions: bool,
+    /// The non-ground expansions shared within the current annotation.
+    alias_scope: HashMap<(u32, Vec<u32>), u32>,
+    /// Frozen records by (segment range, frozen rest of the row).
+    record_memo: HashMap<(u32, u32, TypeId), TypeId>,
     /// The canonical name of a type head.
     tycon: &'a dyn Fn(&Hir, nuni_ir::GlobalRef) -> TyCon,
     file: FileId,
@@ -492,26 +500,26 @@ impl<'a> Infer<'a> {
             (_, Flex(None)) => self.bind(b, a),
             (Flex(Some(class)), other) => self.class_structure(a, b, class, other, depth),
             (other, Flex(Some(class))) => self.class_structure(b, a, class, other, depth),
+            // Against a ground type the private side is linked only once its parts unify (as
+            // Elm merges after them): a failure leaves it its own root, for `expect` to poison,
+            // instead of hidden under the shared node.
             (Fn(a1, a2), Fn(b1, b2)) => {
-                self.link(a, b);
+                let early = !(ga || gb);
+                if early {
+                    self.link(a, b);
+                }
                 self.unify(a1, b1, depth + 1)?;
-                self.unify(a2, b2, depth + 1)
+                self.unify(a2, b2, depth + 1)?;
+                if !early {
+                    self.link(a, b);
+                }
+                Ok(())
             }
             (App(x, xs, xl), App(y, ys, yl)) if x == y && xl == yl => {
-                self.link(a, b);
-                for i in 0..xl {
-                    let (p, q) = (self.pool[(xs + i) as usize], self.pool[(ys + i) as usize]);
-                    self.unify(p, q, depth + 1)?;
-                }
-                Ok(())
+                self.unify_members(a, b, xs, ys, xl, ga || gb, depth)
             }
             (Tuple(xs, xl), Tuple(ys, yl)) if xl == yl => {
-                self.link(a, b);
-                for i in 0..xl {
-                    let (p, q) = (self.pool[(xs + i) as usize], self.pool[(ys + i) as usize]);
-                    self.unify(p, q, depth + 1)?;
-                }
-                Ok(())
+                self.unify_members(a, b, xs, ys, xl, ga || gb, depth)
             }
             (Unit, Unit) | (EmptyRecord, EmptyRecord) => {
                 self.link(a, b);
@@ -520,6 +528,32 @@ impl<'a> Infer<'a> {
             (Record(..), Record(..)) => self.unify_record(a, b, depth),
             _ => Err(Fail::Mismatch),
         }
+    }
+
+    /// Unifies the members `pool[xs..]` and `pool[ys..]` of two roots and links them: first
+    /// when neither is ground, after the members when one is (see the `Fn` case).
+    #[allow(clippy::too_many_arguments)]
+    fn unify_members(
+        &mut self,
+        a: u32,
+        b: u32,
+        xs: u32,
+        ys: u32,
+        len: u32,
+        ground: bool,
+        depth: u32,
+    ) -> Result<(), Fail> {
+        if !ground {
+            self.link(a, b);
+        }
+        for i in 0..len {
+            let (p, q) = (self.pool[(xs + i) as usize], self.pool[(ys + i) as usize]);
+            self.unify(p, q, depth + 1)?;
+        }
+        if ground {
+            self.link(a, b);
+        }
+        Ok(())
     }
 
     /// Links two roots being unified: a ground one stays the root (its structure is shared).
@@ -673,11 +707,18 @@ impl<'a> Infer<'a> {
         let (raw_a, raw_b) = (self.content[a as usize], self.content[b as usize]);
         // The same leading fields (instances of one shared range): only the rest of the rows
         // differ, so nothing is searched.
+        let ground = self.ground[a as usize] || self.ground[b as usize];
         if let (Content::Record(sa, la, ea), Content::Record(sb, lb, eb)) = (raw_a, raw_b)
             && (sa, la) == (sb, lb)
         {
-            self.link(a, b);
-            return self.unify(ea, eb, depth + 1);
+            if !ground {
+                self.link(a, b);
+            }
+            self.unify(ea, eb, depth + 1)?;
+            if ground {
+                self.link(a, b);
+            }
+            return Ok(());
         }
         let (mut segs_a, mut segs_b) = (Vec::new(), Vec::new());
         let ta = self.segments(a, &mut segs_a, depth)?;
@@ -687,7 +728,10 @@ impl<'a> Infer<'a> {
         let (la, lb) = (total(&segs_a), total(&segs_b));
         let root_is_a = self.ground[a as usize];
         let (fga, fgb) = (self.fields_ground[a as usize], self.fields_ground[b as usize]);
-        self.link(a, b);
+        // (Against a ground row, linked only on success: see `unify_members`.)
+        if !ground {
+            self.link(a, b);
+        }
         let a_small = la <= lb;
         let (small_segs, large_segs) =
             if a_small { (&segs_a, &segs_b) } else { (&segs_b, &segs_a) };
@@ -758,15 +802,9 @@ impl<'a> Infer<'a> {
                 let sub2 = rest(self, false, ext);
                 self.unify(ta, sub2, depth + 1)?;
                 self.unify(sub1, tb, depth + 1)?;
-                // Every field: the larger side's segments over the smaller side's own fields.
-                let small_sub = if a_small { sub1 } else { sub2 };
-                let segs = if a_small { &segs_b } else { &segs_a };
-                let mut t = small_sub;
-                for &(s, l, fg) in segs[1..].iter().rev() {
-                    t = self.sub_record(s, l, t, fg);
-                }
-                let (s0, l0, _) = segs[0];
-                Some((Content::Record(s0, l0, t), if a_small { fgb } else { fga }))
+                // Every field: the larger side's own row, its end now bound to the smaller
+                // side's own fields (no segment rebuilt).
+                if a_small { Some((raw_b, fgb)) } else { Some((raw_a, fga)) }
             }
         };
         let mut failed = None;
@@ -777,6 +815,9 @@ impl<'a> Infer<'a> {
         }
         if let Some(f) = failed {
             return Err(f);
+        }
+        if ground {
+            self.link(a, b);
         }
         let root = if root_is_a { a } else { b };
         if let Some((content, fields_ground)) = merged
@@ -849,12 +890,13 @@ impl<'a> Infer<'a> {
                 let xs: Vec<u32> =
                     hir.extra(r).iter().map(|&x| self.annotation_type(AnnId(x), rigids)).collect();
                 let (start, len) = self.range(&xs);
-                self.fresh(Content::Tuple(start, len))
+                self.node(Content::Tuple(start, len))
             }
+            // Built as nodes, so a variable-free annotation is ground (shared safely).
             AnnKind::Arrow(a, b) => {
                 let a = self.annotation_type(a, rigids);
                 let b = self.annotation_type(b, rigids);
-                self.fresh(Content::Fn(a, b))
+                self.node(Content::Fn(a, b))
             }
             AnnKind::Unit => self.unit_node,
             AnnKind::Record { fields, ext } => {
@@ -880,6 +922,17 @@ impl<'a> Infer<'a> {
             }
             AnnKind::Error => self.fresh(Content::Error),
         }
+    }
+
+    /// A definition's annotation: within it, an alias applied to the same arguments twice is
+    /// one node (`f : R a -> R a`: an instance's parameter and result share their row).
+    fn header_annotation(&mut self, ann: AnnId, rigids: &mut HashMap<Symbol, u32>) -> u32 {
+        self.share_expansions = true;
+        self.alias_scope.clear();
+        let t = self.annotation_type(ann, rigids);
+        self.share_expansions = false;
+        self.alias_scope.clear();
+        t
     }
 
     /// An annotation variable: the one `rigids` maps its name to, or a new rigid variable.
@@ -947,6 +1000,11 @@ impl<'a> Infer<'a> {
         if let Some(&v) = self.alias_memo.get(&(idx, key.clone())) {
             return v;
         }
+        if self.share_expansions
+            && let Some(&v) = self.alias_scope.get(&(idx, key.clone()))
+        {
+            return v;
+        }
         self.work += 1;
         if self.work > self.budget {
             self.limit(
@@ -961,8 +1019,10 @@ impl<'a> Infer<'a> {
         let t = self.annotation_type(decl.body, &mut names);
         // A poisoned expansion is not shared (its uses fail independently).
         let root = self.find(t);
-        if !matches!(self.content[root as usize], Content::Error) {
+        if self.ground[root as usize] {
             self.alias_memo.insert((idx, key), t);
+        } else if self.share_expansions && !matches!(self.content[root as usize], Content::Error) {
+            self.alias_scope.insert((idx, key), t);
         }
         t
     }
@@ -1271,10 +1331,12 @@ impl<'a> Infer<'a> {
                         [f, x] => Some((Symbol::from_raw(*f), *x)),
                         _ => None,
                     })
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .map(|(f, x)| (f, self.expr(ExprId(x))))
-                    .collect();
+                    .collect::<Vec<_>>();
+                // In name order, as Elm's `Map` of fields is constrained.
+                let mut fields = fields;
+                fields.sort_by_key(|&(f, _)| self.rank(f));
+                let fields: Vec<(Symbol, u32)> =
+                    fields.into_iter().map(|(f, x)| (f, self.expr(ExprId(x)))).collect();
                 if fields.is_empty() {
                     self.empty_record
                 } else {
@@ -1301,7 +1363,7 @@ impl<'a> Infer<'a> {
             // value's type, so an update keeps every field's type.
             ExprKind::Update { record, fields } => {
                 let hir = self.hir;
-                let pairs: Vec<(Symbol, ExprId)> = hir
+                let mut pairs: Vec<(Symbol, ExprId)> = hir
                     .extra(fields)
                     .chunks(2)
                     .filter_map(|p| match p {
@@ -1309,6 +1371,8 @@ impl<'a> Infer<'a> {
                         _ => None,
                     })
                     .collect();
+                // In name order, as Elm's `Map` of updates is constrained.
+                pairs.sort_by_key(|&(f, _)| self.rank(f));
                 let ext = self.fresh(Content::Flex(None));
                 let vars: Vec<u32> =
                     pairs.iter().map(|_| self.fresh(Content::Flex(None))).collect();
@@ -1571,7 +1635,7 @@ impl<'a> Infer<'a> {
                     // (Borrowed for the annotation; its new names are removed again after.)
                     let mut rigids = std::mem::take(&mut self.rtv);
                     let before = rigids.len();
-                    let t = self.annotation_type(ann, &mut rigids);
+                    let t = self.header_annotation(ann, &mut rigids);
                     self.new_walk();
                     self.generalize(t, outer, 0);
                     if rigids.len() != before {
@@ -1699,7 +1763,7 @@ impl<'a> Infer<'a> {
                 ));
             } else if let Some(ann) = self.hir.defs[d].annotation {
                 let mut rigids = HashMap::default();
-                let t = self.annotation_type(ann, &mut rigids);
+                let t = self.header_annotation(ann, &mut rigids);
                 rigid_of.insert(d, t);
             } else {
                 self.def_var[d] = self.fresh(Content::Flex(None));
@@ -1788,25 +1852,38 @@ impl<'a> Infer<'a> {
                     ext: None,
                     written_ext: false,
                 })),
-                Content::Record(..) => {
-                    let (start, len, tail) = self.flatten(r, 0).unwrap_or((0, 0, r));
+                Content::Record(start, len, ext) => {
+                    // Segment by segment: the rest of the row first, then this segment over it,
+                    // memoized by both (instances of one shared range freeze it once).
+                    let rest = self.freeze(ext, table, memo, depth + 1);
+                    if let Some(&t) = self.record_memo.get(&(start, len, rest)) {
+                        memo[r as usize] = Some(t);
+                        return t;
+                    }
                     let mut fields: Vec<(Symbol, TypeId)> = (start..start + len)
                         .map(|k| {
                             let (f, x) = self.fpool[k as usize];
                             (f, self.freeze(x, table, memo, depth + 1))
                         })
                         .collect();
-                    fields.sort_by_key(|&(f, _)| f);
-                    let tail = self.find(tail);
-                    let ext = match self.content[tail as usize] {
-                        Content::EmptyRecord => None,
-                        Content::Flex(_) | Content::Rigid(..) => {
-                            Some(self.freeze(tail, table, memo, depth + 1))
+                    let ext = match table.view(rest) {
+                        TypeView::Record { fields: more, ext, .. } => {
+                            fields.extend_from_slice(more);
+                            ext
                         }
+                        TypeView::Var { .. } | TypeView::Error => Some(rest),
                         // A row that ends anywhere else is the poison type (a mismatch).
                         _ => Some(table.intern(TypeNode::Error)),
                     };
-                    TypeNode::Record(Box::new(RecordType { fields, ext, written_ext: false }))
+                    fields.sort_by_key(|&(f, _)| f);
+                    let t = table.intern(TypeNode::Record(Box::new(RecordType {
+                        fields,
+                        ext,
+                        written_ext: false,
+                    })));
+                    self.record_memo.insert((start, len, rest), t);
+                    memo[r as usize] = Some(t);
+                    return t;
                 }
                 Content::Error => TypeNode::Error,
             }
@@ -1851,6 +1928,9 @@ pub fn infer(
         unit_node: 0,
         empty_record: 0,
         alias_memo: HashMap::default(),
+        share_expansions: false,
+        alias_scope: HashMap::default(),
+        record_memo: HashMap::default(),
         tycon,
         file,
         interner,

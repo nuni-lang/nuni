@@ -88,6 +88,19 @@ is written rather than language design.
   stops with "You ran into a compiler bug" (`Type/Solve.hs` `isGeneric`). Found in M4 CP3
   (from the source). nuni reports a Types error (`ESCAPED_TYPE_VARIABLE`) at the definition.
 
+- **Two orders for a field written twice through an extensible alias.** For
+  `type alias E r = { r | x : U }` used as `E { x : V }`, solving merges the rows with the
+  written field winning (`Type/Unify.hs` `gatherFields`, so the value must be a `U`), but the
+  interface type keeps the argument's (`Type/Type.hs:406-407` `variableToCanType`: `{ x : V }`).
+  Verdicts agree; the `.elmi` type differs from nuni's (the solved one). Found in the M4 CP4
+  review; to be ledgered in CP6. One rule: the written field, in both.
+
+- **A hang on two rows over one tail.** `f : { a | x : U } -> { a | y : U } -> U` applied as
+  `f r r` asks `a` to be `{ a | y }` and `{ a | x }` at once; elm 0.19.1 loops forever (killed
+  after 60 s, M4 CP4 review). nuni stops at the type-depth limit (`TYPE_DEPTH_LIMIT`, sema
+  test `rows_sharing_a_tail_end_at_the_depth_limit`). An occurs check on rows would make it
+  an ordinary infinite-type error.
+
 ## Keep
 
 No runtime exceptions; exhaustive pattern matching; no shadowing; user-defined operators only
