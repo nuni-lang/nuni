@@ -568,7 +568,15 @@ impl Check<'_> {
     fn global_use(&mut self, e: ExprId, g: nuni_ir::GlobalRef, t: TypeId) {
         let home = g.module == self.t.hir.module;
         let (src, scheme, quants): (&TypeTable, _, &[TypeId]) = if home {
-            let s = self.t.def_scheme[DefIndex(g.item.index())];
+            // A definition, or (past them) a port or generated effect value.
+            let i = g.item.index() as usize;
+            let s = match self.t.def_scheme.get(DefIndex(i as u32)) {
+                Some(&s) => s,
+                None => match self.t.other_scheme.get(i - self.t.def_scheme.len()) {
+                    Some(&s) => s,
+                    None => return self.fail(format!("{e:?}: no value {i} in the module")),
+                },
+            };
             (&self.t.types, s, self.t.quantifiers(s))
         } else {
             let Some(iface) = self.deps.get(g.module.0 as usize) else {

@@ -136,8 +136,14 @@ pub fn default_imports(package: &str) -> &'static [ImportSpec] {
 pub fn analyze(input: &ModuleInput<'_>) -> ModuleOutput {
     let (hir, mut diagnostics) = canon::canonicalize(input);
     let typed = if input.through >= Phase::Types {
-        let (typed, type_diags) =
-            infer::infer(hir, input.file, input.interner, input.field_rank, &tycons(input));
+        let (typed, type_diags) = infer::infer(
+            hir,
+            input.file,
+            input.interner,
+            input.field_rank,
+            interfaces(input),
+            &tycons(input),
+        );
         diagnostics.extend(type_diags);
         typed
     } else {
@@ -240,6 +246,10 @@ fn interface(input: &ModuleInput<'_>, typed: &TypedIr) -> Interface {
     for (i, d) in hir.defs.iter_enumerated() {
         values.push(IValue { name: d.name, scheme: typed.def_scheme[i], exposed: d.exposed });
     }
+    // Then ports and effect functions (value `defs.len() + k`).
+    for (o, &scheme) in hir.other_values.iter().zip(&typed.other_scheme) {
+        values.push(IValue { name: o.name, scheme, exposed: o.exposed });
+    }
     let (nodes, quants) = scheme_types(&typed.types, &typed.quants, &mut values);
     let mut b = types::TypeBuilder::with_table(
         hir,
@@ -278,18 +288,6 @@ fn interface(input: &ModuleInput<'_>, typed: &TypedIr) -> Interface {
         })
         .collect();
 
-    // Ports and effect functions are typed in milestone 4. The poison type joins the table
-    // only when one exists.
-    if !hir.other_values.is_empty() {
-        let error = b.error();
-        for o in &hir.other_values {
-            values.push(IValue {
-                name: o.name,
-                scheme: Scheme { quant: nuni_ir::Range::default(), ty: error },
-                exposed: o.exposed,
-            });
-        }
-    }
     let mut binops: Vec<IBinop> = hir
         .binops
         .iter()

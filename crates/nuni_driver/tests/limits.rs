@@ -112,34 +112,28 @@ fn a_standalone_file_needs_no_header() {
     assert_eq!(result.modules[0].verdict, Verdict::Accept, "{:?}", result.modules[0].diagnostics);
 }
 
-/// What inference does not cover yet is a Types error (plan M3-D5), never a false accept.
+/// What inference does not cover yet is a Types error (plan M3-D5), never a false accept: until
+/// dependencies are checked through Types (M4 CP5), their values have no schemes.
 #[test]
 fn unsupported_constructs_are_types_errors() {
-    for src in [
-        // Grows smaller with every M4 checkpoint: operators and other modules' values wait for
-        // imports (CP5). (An
-        // `elm/core` module, so it may declare an infix operator.)
-        "module Main exposing (..)\n\nimport Op exposing ((|+|))\n\n\nx =\n    1 |+| 2\n",
-        "module Main exposing (..)\n\nimport Op\n\n\nx =\n    Op.plus\n",
-    ] {
-        let mut p = project(src.to_owned());
-        p.packages[0].name = "elm/core".into();
-        p.packages[0].modules.push(ModuleSource {
-            name: "Op".into(),
-            bytes: b"module Op exposing ((|+|), plus)\n\n\ninfix left 6 (|+|) = plus\n\n\nplus a b =\n    a\n"
-                .to_vec(),
+    let dep = Package {
+        name: "author/dep".into(),
+        exposed: vec!["Dep".into()],
+        modules: vec![ModuleSource {
+            name: "Dep".into(),
+            bytes: b"module Dep exposing (..)\n\n\nplus a b =\n    a\n".to_vec(),
             in_source_dir: true,
-        });
-        let result = check(&p, &Options::default());
-        let m = result.modules.iter().find(|m| m.name == "Main").expect("Main");
-        assert_eq!(
-            m.verdict,
-            Verdict::Reject(nuni_base::Phase::Types),
-            "{src:?}: {:?}",
-            m.diagnostics
-        );
-        assert!(m.diagnostics.iter().any(|d| d.code == nuni_base::codes::UNSUPPORTED), "{src:?}");
-    }
+        }],
+        ..Package::default()
+    };
+    let mut p =
+        project("module Main exposing (..)\n\nimport Dep\n\n\nx =\n    Dep.plus 1\n".to_owned());
+    p.packages[0].direct_deps = vec![1];
+    p.packages.push(dep);
+    let result = check(&p, &Options::default());
+    let m = result.modules.iter().find(|m| m.name == "Main").expect("Main");
+    assert_eq!(m.verdict, Verdict::Reject(nuni_base::Phase::Types), "{:?}", m.diagnostics);
+    assert!(m.diagnostics.iter().any(|d| d.code == nuni_base::codes::UNSUPPORTED));
 }
 
 #[test]

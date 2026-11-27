@@ -363,8 +363,7 @@ impl<'a> Lower<'a> {
                 let head_ok = g == GlobalRef::LIST
                     || g.item.kind() == ItemKind::Union
                     || (g.item.kind() == ItemKind::Alias
-                        && g.module == self.c.module
-                        && self.alias_in_subset(g.item.index()));
+                        && (g.module != self.c.module || self.alias_in_subset(g.item.index())));
                 head_ok && self.hir.extra(args).iter().all(|&x| self.ann_in_subset(AnnId(x)))
             }
             AnnKind::Tuple(r) => self.hir.extra(r).iter().all(|&x| self.ann_in_subset(AnnId(x))),

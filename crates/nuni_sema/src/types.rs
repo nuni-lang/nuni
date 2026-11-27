@@ -317,11 +317,6 @@ impl<'a> TypeBuilder<'a> {
         self.table.intern(node)
     }
 
-    /// The poison type.
-    pub(crate) fn error(&mut self) -> TypeId {
-        self.table.intern(TypeNode::Error)
-    }
-
     /// Follows aliases to the type they stand for.
     pub(crate) fn dealias(&self, mut t: TypeId) -> TypeId {
         while let TypeView::Alias { actual, .. } = self.table.view(t) {

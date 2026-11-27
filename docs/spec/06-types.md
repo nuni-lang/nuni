@@ -127,6 +127,35 @@ the arguments. An alias of a closed record also names a constructor: for
 order the alias declares them, its parameters fresh at every use (classed by name, as in
 types.ctor).
 
+## Imports
+
+<a id="types.import"></a>
+**[types.import]** Another module's value, constructor or alias has the type its module gives
+it, instantiated afresh at every use exactly as a value of this module would be: a
+polymorphic value may be used at several types, a constructor's parameters are fresh at every
+use, an alias stands for its body.
+
+## Ports and effect managers
+
+<a id="types.port"></a>
+**[types.port]** A port has the type its annotation gives, generalized over its variables, and
+every use instantiates it afresh.
+
+<a id="types.effects"></a>
+**[types.effects]** An effect module whose command type is `MyCmd` gets
+`command : MyCmd msg -> Cmd msg` (and for a subscription type `MySub`,
+`subscription : MySub msg -> Sub msg`). Its manager functions must have these types, with one
+state type `s` and one self-message type `self` throughout (`Constrain/Module.hs`
+`constrainEffects`):
+
+| Function | Type |
+|---|---|
+| `init` | `Task Never s` |
+| `onEffects` | `Router msg self -> List (MyCmd msg) -> List (MySub msg) -> s -> Task Never s` (the lists the module declares) |
+| `onSelfMsg` | `Router msg self -> self -> s -> Task Never s` |
+| `cmdMap` | `(a -> b) -> MyCmd a -> MyCmd b` |
+| `subMap` | `(a -> b) -> MySub a -> MySub b` |
+
 ## Constrained type variables
 
 <a id="types.class"></a>

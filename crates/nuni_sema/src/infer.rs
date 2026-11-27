@@ -25,11 +25,13 @@
 
 use nuni_base::hash::FxHashMap as HashMap;
 
-use nuni_base::{DiagCode, Diagnostic, FileId, IndexVec, Interner, Phase, Span, Symbol, codes};
+use nuni_base::{
+    DiagCode, Diagnostic, FileId, IndexVec, Interner, ModuleId, Phase, Span, Symbol, codes,
+};
 use nuni_ir::{
-    AnnId, AnnKind, Class, DefIndex, ExprId, ExprKind, Hir, ItemKind, LetDef, LetDefId, Literal,
-    LocalId, PatId, PatKind, RecordType, Scheme, TyCon, TypeId, TypeNode, TypeTable, TypeView,
-    TypedIr,
+    AnnId, AnnKind, Class, DefIndex, ExprId, ExprKind, Hir, Interface, ItemKind, LetDef, LetDefId,
+    Literal, LocalId, PatId, PatKind, RecordType, Scheme, TyCon, TypeId, TypeNode, TypeTable,
+    TypeView, TypedIr,
 };
 
 /// The deepest type term inference builds (architecture I5).
@@ -100,6 +102,14 @@ struct Infer<'a> {
     share_expansions: bool,
     /// The non-ground expansions shared within the current annotation.
     alias_scope: HashMap<(u32, Vec<u32>), u32>,
+    /// The imported modules' interfaces.
+    ifaces: HashMap<ModuleId, &'a Interface>,
+    /// Per imported table, whether each type reaches no variable (ground), computed once.
+    iface_ground: HashMap<ModuleId, Vec<bool>>,
+    /// Imported ground types, converted once per module and shared.
+    conv_ground: HashMap<(ModuleId, TypeId), u32>,
+    /// Imported records whose fields are all ground: their field range, converted once.
+    conv_fields: HashMap<(ModuleId, TypeId), (u32, u32)>,
     /// Frozen records by (segment range, frozen rest of the row).
     record_memo: HashMap<(u32, u32, TypeId), TypeId>,
     /// The canonical name of a type head.
@@ -143,6 +153,9 @@ struct Infer<'a> {
     /// range of `local_gen_pool`: its uses' rows and its scheme's quantifiers, in one order
     /// (a later `flatten` may reorder a row's fields, so they are not walked again).
     def_gen: IndexVec<DefIndex, (u32, u32)>,
+    /// Each other value's (port's, generated effect value's) type and generic variables.
+    other_var: Vec<u32>,
+    other_gen: Vec<(u32, u32)>,
     /// `(expr, fresh vars of the instantiation)`, in visit order.
     inst: Vec<(ExprId, Vec<u32>)>,
     /// Each annotated definition's skolems, paired with the annotation variables they copy:
@@ -990,7 +1003,7 @@ impl<'a> Infer<'a> {
     ) -> u32 {
         let hir = self.hir;
         if g.module != hir.module {
-            return self.fresh(Content::Error);
+            return self.import_alias(g, args, rigids);
         }
         let idx = g.item.index();
         let Some(decl) = hir.aliases.get(idx as usize) else { return self.fresh(Content::Error) };
@@ -1150,6 +1163,11 @@ impl<'a> Infer<'a> {
     /// A fresh instance of `v` with `vars` (its generic variables) copied, recorded as `e`'s
     /// row.
     fn instance(&mut self, e: ExprId, v: u32, vars: &[u32]) -> u32 {
+        self.instance_at(Some(e), v, vars)
+    }
+
+    /// [`Infer::instance`], with no row when `e` is `None` (an effect manager's check).
+    fn instance_at(&mut self, e: Option<ExprId>, v: u32, vars: &[u32]) -> u32 {
         let fresh: Vec<u32> = vars
             .iter()
             .map(|&g| {
@@ -1165,7 +1183,9 @@ impl<'a> Infer<'a> {
             self.set_copy(g, f);
         }
         // A use of a binder with no quantifiers has no row (the contract).
-        if !fresh.is_empty() {
+        if let Some(e) = e
+            && !fresh.is_empty()
+        {
             self.inst.push((e, fresh));
         }
         self.instantiate(v, 0)
@@ -1224,6 +1244,19 @@ impl<'a> Infer<'a> {
             },
             ExprKind::Global(g) if matches!(g.item.kind(), ItemKind::Ctor | ItemKind::Alias) => {
                 self.ctor_use(e, g)
+            }
+            ExprKind::Global(g) if g.module != self.hir.module => self.import_value(e, g, at),
+            ExprKind::Global(g) if g.item.index() as usize >= self.hir.defs.len() => {
+                let k = g.item.index() as usize - self.hir.defs.len();
+                match self.other_var.get(k) {
+                    Some(&v) => {
+                        let (from, len) = self.other_gen[k];
+                        let vars =
+                            self.local_gen_pool[from as usize..(from + len) as usize].to_vec();
+                        self.instance(e, v, &vars)
+                    }
+                    None => self.fresh(Content::Error),
+                }
             }
             ExprKind::Global(g) => {
                 debug_assert_eq!(g.item.kind(), ItemKind::Value);
@@ -1444,7 +1477,7 @@ impl<'a> Infer<'a> {
 
     fn ctor_parts(&mut self, g: nuni_ir::GlobalRef) -> Option<(Vec<u32>, Vec<u32>, u32)> {
         if g.module != self.hir.module {
-            return None;
+            return self.import_ctor_parts(g);
         }
         if g.item.kind() == ItemKind::Alias {
             return self.alias_ctor_parts(g.item.index());
@@ -1478,6 +1511,253 @@ impl<'a> Infer<'a> {
         );
         let result = self.app(con, &params);
         Some((params, arg_types, result))
+    }
+
+    // ---- imports ----
+
+    /// Whether each type of module `m`'s interface table reaches no variable: one pass, as
+    /// children precede parents in every table.
+    fn ground_of(&mut self, m: ModuleId, t: TypeId) -> bool {
+        if !self.iface_ground.contains_key(&m) {
+            let table = &self.ifaces[&m].types;
+            let mut g: Vec<bool> = Vec::with_capacity(table.len());
+            for i in 0..table.len() {
+                let ok = match table.view(TypeId(i as u32)) {
+                    TypeView::Var { .. } | TypeView::Error => false,
+                    TypeView::Unit => true,
+                    TypeView::Fn(a, b) => g[a.0 as usize] && g[b.0 as usize],
+                    TypeView::App(_, xs) | TypeView::Tuple(xs) => {
+                        xs.iter().all(|x| g[x.0 as usize])
+                    }
+                    TypeView::Record { fields, ext, .. } => {
+                        fields.iter().all(|&(_, x)| g[x.0 as usize])
+                            && ext.is_none_or(|e| g[e.0 as usize])
+                    }
+                    TypeView::Alias { actual, .. } => g[actual.0 as usize],
+                };
+                g.push(ok);
+            }
+            self.iface_ground.insert(m, g);
+        }
+        self.iface_ground[&m].get(t.0 as usize).copied().unwrap_or(false)
+    }
+
+    /// Converts type `t` of module `m`'s interface. Its variables are `subst`'s (quantifiers,
+    /// or a union's or alias's parameters by name); ground parts are converted once per module
+    /// and shared, the rest per use (`memo`, so a shared subterm stays shared).
+    fn import_type(
+        &mut self,
+        m: ModuleId,
+        t: TypeId,
+        subst: &Subst,
+        memo: &mut HashMap<TypeId, u32>,
+        depth: u32,
+    ) -> u32 {
+        let ground = self.ground_of(m, t);
+        if ground && let Some(&v) = self.conv_ground.get(&(m, t)) {
+            return v;
+        }
+        if let Some(&v) = memo.get(&t) {
+            return v;
+        }
+        if depth >= MAX_TYPE_DEPTH {
+            return self.fresh(Content::Error);
+        }
+        self.work += 1;
+        let table: &'a TypeTable = &self.ifaces[&m].types;
+        let v = match table.view(t) {
+            TypeView::Var { name, .. } => match subst.get(t, name) {
+                Some(v) => v,
+                None => self.fresh(Content::Error),
+            },
+            TypeView::Error => self.fresh(Content::Error),
+            TypeView::Unit => self.unit_node,
+            TypeView::Alias { actual, .. } => self.import_type(m, actual, subst, memo, depth + 1),
+            TypeView::Fn(a, b) => {
+                let a = self.import_type(m, a, subst, memo, depth + 1);
+                let b = self.import_type(m, b, subst, memo, depth + 1);
+                self.node(Content::Fn(a, b))
+            }
+            TypeView::App(c, xs) => {
+                let xs: Vec<u32> =
+                    xs.iter().map(|&x| self.import_type(m, x, subst, memo, depth + 1)).collect();
+                self.app(c, &xs)
+            }
+            TypeView::Tuple(xs) => {
+                let xs: Vec<u32> =
+                    xs.iter().map(|&x| self.import_type(m, x, subst, memo, depth + 1)).collect();
+                let (start, len) = self.range(&xs);
+                self.node(Content::Tuple(start, len))
+            }
+            TypeView::Record { fields, ext, .. } => {
+                let tail = match ext {
+                    Some(e) => self.import_type(m, e, subst, memo, depth + 1),
+                    None => self.empty_record,
+                };
+                if fields.is_empty() {
+                    tail
+                } else if fields.iter().all(|&(_, x)| self.ground_of(m, x)) {
+                    // Ground fields: one range for every use (an instance unifies by range).
+                    let (start, len) = match self.conv_fields.get(&(m, t)) {
+                        Some(&r) => r,
+                        None => {
+                            let fs: Vec<(Symbol, u32)> = fields
+                                .iter()
+                                .map(|&(f, x)| (f, self.import_type(m, x, subst, memo, depth + 1)))
+                                .collect();
+                            let r = self.record(fs, self.empty_record);
+                            let Content::Record(start, len, _) = self.content[r as usize] else {
+                                unreachable!("a record of fields")
+                            };
+                            self.conv_fields.insert((m, t), (start, len));
+                            (start, len)
+                        }
+                    };
+                    self.sub_record(start, len, tail, true)
+                } else {
+                    let fs: Vec<(Symbol, u32)> = fields
+                        .iter()
+                        .map(|&(f, x)| (f, self.import_type(m, x, subst, memo, depth + 1)))
+                        .collect();
+                    self.record(fs, tail)
+                }
+            }
+        };
+        if ground {
+            self.conv_ground.insert((m, t), v);
+        } else {
+            memo.insert(t, v);
+        }
+        v
+    }
+
+    /// A use of another module's value: a fresh instance of its scheme, the quantifiers'
+    /// copies recorded as the use's row (in scheme order).
+    fn import_value(&mut self, e: ExprId, g: nuni_ir::GlobalRef, at: (u32, u32)) -> u32 {
+        let Some(&iface) = self.ifaces.get(&g.module) else { return self.fresh(Content::Error) };
+        let Some(value) = iface.values.get(g.item.index() as usize) else {
+            return self.fresh(Content::Error);
+        };
+        if self.work > self.budget {
+            self.limit(codes::WORK_LIMIT, at, "type inference exceeded its work budget");
+            return self.fresh(Content::Error);
+        }
+        // A dependency analyzed only through Names has no schemes yet (until M4 CP5 checks
+        // dependencies through Types): uncovered, as before, never silently poison.
+        if matches!(iface.types.view(value.scheme.ty), TypeView::Error) {
+            let span = self.span(at);
+            self.diags.push(Diagnostic::error(
+                Phase::Types,
+                codes::UNSUPPORTED,
+                span,
+                "this uses something the type checker does not cover yet".to_owned(),
+            ));
+            return self.fresh(Content::Error);
+        }
+        let quants = iface.quantifiers(value.scheme);
+        let fresh: Vec<u32> = quants
+            .iter()
+            .map(|&q| {
+                let class = match iface.types.view(q) {
+                    TypeView::Var { class, .. } => class,
+                    _ => None,
+                };
+                self.fresh(Content::Flex(class))
+            })
+            .collect();
+        let subst = Subst {
+            by_id: quants.iter().copied().zip(fresh.iter().copied()).collect(),
+            by_name: HashMap::default(),
+        };
+        let t = self.import_type(g.module, value.scheme.ty, &subst, &mut HashMap::default(), 0);
+        if !fresh.is_empty() {
+            self.inst.push((e, fresh));
+        }
+        t
+    }
+
+    /// Another module's constructor (a union's, or a record alias's) at a fresh instance, as
+    /// [`Infer::ctor_parts`].
+    fn import_ctor_parts(&mut self, g: nuni_ir::GlobalRef) -> Option<(Vec<u32>, Vec<u32>, u32)> {
+        let iface = *self.ifaces.get(&g.module)?;
+        let (params, arg_types, con_params): (&[Symbol], Vec<TypeId>, Option<Symbol>) =
+            match g.item.kind() {
+                ItemKind::Ctor => {
+                    let ctor = iface.ctors.get(g.item.index() as usize)?;
+                    let union = iface.unions.get(ctor.union as usize)?;
+                    (&union.params, ctor.args.clone(), Some(union.name))
+                }
+                ItemKind::Alias => {
+                    let alias = iface.aliases.get(g.item.index() as usize)?;
+                    let order = alias.record_fields.as_ref()?;
+                    let TypeView::Record { fields, .. } =
+                        iface.types.view(unalias(&iface.types, alias.body))
+                    else {
+                        return None;
+                    };
+                    let args = order
+                        .iter()
+                        .map(|&f| {
+                            fields.binary_search_by_key(&f, |&(n, _)| n).ok().map(|i| fields[i].1)
+                        })
+                        .collect::<Option<Vec<_>>>()?;
+                    (&alias.params, args, None)
+                }
+                _ => return None,
+            };
+        let vars: Vec<u32> = params
+            .iter()
+            .map(|&p| {
+                let class = Class::of_name(self.interner.resolve(p));
+                self.fresh(Content::Flex(class))
+            })
+            .collect();
+        let subst = Subst {
+            by_id: HashMap::default(),
+            by_name: params.iter().copied().zip(vars.iter().copied()).collect(),
+        };
+        let mut memo = HashMap::default();
+        let args: Vec<u32> = arg_types
+            .iter()
+            .map(|&a| self.import_type(g.module, a, &subst, &mut memo, 0))
+            .collect();
+        let result = match con_params {
+            Some(name) => {
+                let con = TyCon {
+                    author: iface.canonical.author,
+                    project: iface.canonical.project,
+                    module: iface.canonical.module,
+                    name,
+                };
+                self.app(con, &vars)
+            }
+            None => {
+                let alias = &iface.aliases[g.item.index() as usize];
+                self.import_type(g.module, alias.body, &subst, &mut memo, 0)
+            }
+        };
+        Some((vars, args, result))
+    }
+
+    /// Another module's alias applied to annotations: its body with the parameters replaced.
+    fn import_alias(
+        &mut self,
+        g: nuni_ir::GlobalRef,
+        args: nuni_ir::Range,
+        rigids: &mut HashMap<Symbol, u32>,
+    ) -> u32 {
+        let Some(&iface) = self.ifaces.get(&g.module) else { return self.fresh(Content::Error) };
+        let Some(alias) = iface.aliases.get(g.item.index() as usize) else {
+            return self.fresh(Content::Error);
+        };
+        let hir = self.hir;
+        let arg_types: Vec<u32> =
+            hir.extra(args).iter().map(|&a| self.annotation_type(AnnId(a), rigids)).collect();
+        let subst = Subst {
+            by_id: HashMap::default(),
+            by_name: alias.params.iter().copied().zip(arg_types.iter().copied()).collect(),
+        };
+        self.import_type(g.module, alias.body, &subst, &mut HashMap::default(), 0)
     }
 
     /// A pattern's type (`Constrain/Pattern.hs`): sub-patterns are checked against the
@@ -1743,6 +2023,133 @@ impl<'a> Infer<'a> {
         self.function_type(def.params, def.body)
     }
 
+    /// Ports and an effect manager's generated values: bound around every definition, each
+    /// generalized over its variables (`Constrain/Module.hs` `letPort`, `letCmd`, `letSub`).
+    fn other_values(&mut self) {
+        let hir = self.hir;
+        for o in &hir.other_values {
+            self.cur_level = 1;
+            let t = match o.kind {
+                nuni_ir::OtherValueKind::Port => match o.annotation {
+                    Some(a) => self.header_annotation(a, &mut HashMap::default()),
+                    None => self.fresh(Content::Error),
+                },
+                nuni_ir::OtherValueKind::Effect => {
+                    let command = self.interner.resolve(o.name) == "command";
+                    let (union, out) = if command {
+                        (hir.effect_cmd, TyCon::CMD)
+                    } else {
+                        (hir.effect_sub, TyCon::SUB)
+                    };
+                    match union {
+                        Some(u) => {
+                            let msg = self.fresh(Content::Flex(None));
+                            let mine = self.effect_union(u, msg);
+                            let theirs = self.app(out, &[msg]);
+                            self.node(Content::Fn(mine, theirs))
+                        }
+                        None => self.fresh(Content::Error),
+                    }
+                }
+            };
+            self.cur_level = 0;
+            self.new_walk();
+            self.generalize(t, 0, 0);
+            let mut vars = std::mem::take(&mut self.local_gen_pool);
+            let start = vars.len() as u32;
+            self.new_walk();
+            self.generic_vars(t, &mut vars, 0);
+            self.other_gen.push((start, vars.len() as u32 - start));
+            self.local_gen_pool = vars;
+            self.other_var.push(t);
+        }
+    }
+
+    /// The module's effect union `u` applied to `arg`.
+    fn effect_union(&mut self, u: u32, arg: u32) -> u32 {
+        let g = nuni_ir::GlobalRef {
+            module: self.hir.module,
+            item: nuni_ir::ItemRef::new(ItemKind::Union, u),
+        };
+        let con = (self.tycon)(self.hir, g);
+        self.app(con, &[arg])
+    }
+
+    /// An effect manager's functions against Elm's shapes, after every definition
+    /// (`constrainEffects`, `checkMap`): each is used at a fresh instance.
+    fn effect_checks(&mut self) {
+        let hir = self.hir;
+        let (cmd, sub) = (hir.effect_cmd, hir.effect_sub);
+        if cmd.is_none() && sub.is_none() {
+            return;
+        }
+        self.cur_level = 1;
+        let find = |inf: &Self, name: &str| {
+            hir.defs
+                .iter_enumerated()
+                .find(|(_, d)| inf.interner.resolve(d.name) == name)
+                .map(|(i, _)| i)
+        };
+        let mut f = || self.fresh(Content::Flex(None));
+        let (s0, s1, s2, m1, m2, sm1, sm2) = (f(), f(), f(), f(), f(), f(), f());
+        let never = self.app(TyCon::NEVER, &[]);
+        let task = |inf: &mut Self, x: u32| inf.app(TyCon::TASK, &[never, x]);
+        let arrows = |inf: &mut Self, ts: &[u32]| {
+            let mut t = *ts.last().expect("a result");
+            for &a in ts[..ts.len() - 1].iter().rev() {
+                t = inf.node(Content::Fn(a, t));
+            }
+            t
+        };
+        let list_of = |inf: &mut Self, u: u32, msg: u32| {
+            let e = inf.effect_union(u, msg);
+            inf.app(TyCon::LIST, &[e])
+        };
+        let init = task(self, s0);
+        let router1 = self.app(TyCon::ROUTER, &[m1, sm1]);
+        let mut on_effects = vec![router1];
+        for u in [cmd, sub].into_iter().flatten() {
+            let l = list_of(self, u, m1);
+            on_effects.push(l);
+        }
+        let t1 = task(self, s1);
+        on_effects.extend([s1, t1]);
+        let on_effects = arrows(self, &on_effects);
+        let router2 = self.app(TyCon::ROUTER, &[m2, sm2]);
+        let t2 = task(self, s2);
+        let on_self = arrows(self, &[router2, sm2, s2, t2]);
+        let check = |inf: &mut Self, name: &str, want: u32| -> Option<(u32, u32)> {
+            let d = find(inf, name)?;
+            let (from, len) = inf.def_gen[d];
+            let vars = inf.local_gen_pool[from as usize..(from + len) as usize].to_vec();
+            let have = inf.instance_at(None, inf.def_var[d], &vars);
+            let at = hir.defs[d].name_span;
+            inf.expect(have, want, at);
+            Some(at)
+        };
+        check(self, "init", init);
+        let r1 = check(self, "onEffects", on_effects);
+        let r2 = check(self, "onSelfMsg", on_self);
+        if let Some(at) = r1 {
+            self.expect(s0, s1, at);
+        }
+        if let Some(at) = r2 {
+            self.expect(s0, s2, at);
+            self.expect(sm1, sm2, at);
+        }
+        for (u, name) in [(cmd, "cmdMap"), (sub, "subMap")] {
+            if let Some(u) = u {
+                let (a, b) = (self.fresh(Content::Flex(None)), self.fresh(Content::Flex(None)));
+                let ab = self.node(Content::Fn(a, b));
+                let ua = self.effect_union(u, a);
+                let ub = self.effect_union(u, b);
+                let want = arrows(self, &[ab, ua, ub]);
+                check(self, name, want);
+            }
+        }
+        self.cur_level = 0;
+    }
+
     fn group(&mut self, group: &[DefIndex]) {
         let outer = self.cur_level;
         self.cur_level = outer + 1;
@@ -1898,12 +2305,34 @@ impl<'a> Infer<'a> {
     }
 }
 
+/// The variables of an imported type: by `TypeId` (a scheme's quantifiers) or by name (a
+/// union's or alias's parameters).
+struct Subst {
+    by_id: HashMap<TypeId, u32>,
+    by_name: HashMap<Symbol, u32>,
+}
+
+impl Subst {
+    fn get(&self, t: TypeId, name: Option<Symbol>) -> Option<u32> {
+        self.by_id.get(&t).copied().or_else(|| name.and_then(|n| self.by_name.get(&n).copied()))
+    }
+}
+
+/// Follows aliases to the type they stand for.
+fn unalias(table: &TypeTable, mut t: TypeId) -> TypeId {
+    while let TypeView::Alias { actual, .. } = table.view(t) {
+        t = actual;
+    }
+    t
+}
+
 /// Infers the types of a canonicalized module.
 pub fn infer(
     hir: Hir,
     file: FileId,
     interner: &Interner,
     field_rank: &[u32],
+    ifaces: HashMap<ModuleId, &Interface>,
     tycon: &dyn Fn(&Hir, nuni_ir::GlobalRef) -> TyCon,
 ) -> (TypedIr, Vec<Diagnostic>) {
     let n_exprs = hir.exprs.len();
@@ -1931,6 +2360,10 @@ pub fn infer(
         share_expansions: false,
         alias_scope: HashMap::default(),
         record_memo: HashMap::default(),
+        ifaces,
+        iface_ground: HashMap::default(),
+        conv_ground: HashMap::default(),
+        conv_fields: HashMap::default(),
         tycon,
         file,
         interner,
@@ -1953,6 +2386,8 @@ pub fn infer(
         def_var: IndexVec::from_iter(std::iter::repeat_n(0, hir.defs.len())),
         def_done: IndexVec::from_iter(std::iter::repeat_n(false, hir.defs.len())),
         def_gen: IndexVec::from_iter(std::iter::repeat_n((0, 0), hir.defs.len())),
+        other_var: Vec::new(),
+        other_gen: Vec::new(),
         inst: Vec::new(),
         skolems: Vec::new(),
         diags: Vec::new(),
@@ -1967,9 +2402,11 @@ pub fn infer(
     debug_assert_eq!(placeholder, 0);
     inf.unit_node = inf.fresh_ground(Content::Unit);
     inf.empty_record = inf.fresh_ground(Content::EmptyRecord);
+    inf.other_values();
     for group in hir.sccs() {
         inf.group(group);
     }
+    inf.effect_checks();
 
     let mut table = TypeTable::default();
     // Freezing creates no variables, so the memo is sized once, indexed by variable.
@@ -2004,6 +2441,18 @@ pub fn infer(
             let start = quants.len() as u32;
             for k in from..from + len {
                 let g = inf.local_gen_pool[k as usize];
+                quants.push(inf.freeze(g, &mut table, &mut memo, 0));
+            }
+            Scheme { quant: nuni_ir::Range { start, len: quants.len() as u32 - start }, ty }
+        })
+        .collect();
+    let other_scheme = (0..hir.other_values.len())
+        .map(|k| {
+            let ty = inf.freeze(inf.other_var[k], &mut table, &mut memo, 0);
+            let (from, len) = inf.other_gen[k];
+            let start = quants.len() as u32;
+            for i in from..from + len {
+                let g = inf.local_gen_pool[i as usize];
                 quants.push(inf.freeze(g, &mut table, &mut memo, 0));
             }
             Scheme { quant: nuni_ir::Range { start, len: quants.len() as u32 - start }, ty }
@@ -2052,6 +2501,7 @@ pub fn infer(
         expr_type,
         pat_type,
         def_scheme,
+        other_scheme,
         quants,
         local_type,
         local_quant,
@@ -2075,7 +2525,10 @@ pub fn untyped(hir: Hir) -> TypedIr {
     let local_type = IndexVec::from_iter(std::iter::repeat_n(error, hir.locals.len()));
     let local_quant =
         IndexVec::from_iter(std::iter::repeat_n(nuni_ir::Range::default(), hir.locals.len()));
+    let other_scheme =
+        vec![Scheme { quant: nuni_ir::Range::default(), ty: error }; hir.other_values.len()];
     TypedIr {
+        other_scheme,
         hir,
         types,
         expr_type,

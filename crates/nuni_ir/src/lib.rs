@@ -290,6 +290,16 @@ impl TyCon {
     pub const BOOL: TyCon = TyCon::core(Symbol::BASICS, Symbol::BOOL);
     /// `List.List`, the built-in list type.
     pub const LIST: TyCon = TyCon::core(Symbol::LIST, Symbol::LIST);
+    /// `Platform.Cmd.Cmd`.
+    pub const CMD: TyCon = TyCon::core(Symbol::PLATFORM_CMD, Symbol::CMD);
+    /// `Platform.Sub.Sub`.
+    pub const SUB: TyCon = TyCon::core(Symbol::PLATFORM_SUB, Symbol::SUB);
+    /// `Platform.Task`.
+    pub const TASK: TyCon = TyCon::core(Symbol::PLATFORM, Symbol::TASK);
+    /// `Platform.Router`.
+    pub const ROUTER: TyCon = TyCon::core(Symbol::PLATFORM, Symbol::ROUTER);
+    /// `Basics.Never`.
+    pub const NEVER: TyCon = TyCon::core(Symbol::BASICS, Symbol::NEVER);
 
     const fn core(module: Symbol, name: Symbol) -> TyCon {
         TyCon { author: Symbol::ELM, project: Symbol::CORE, module, name }
@@ -840,6 +850,9 @@ pub struct TypedIr {
     pub pat_type: IndexVec<PatId, TypeId>,
     /// The scheme of each top-level definition.
     pub def_scheme: IndexVec<DefIndex, Scheme>,
+    /// Each of [`Hir::other_values`]' schemes: a port's from its annotation, an effect
+    /// manager's `command : MyCmd msg -> Cmd msg` / `subscription : MySub msg -> Sub msg`.
+    pub other_scheme: Vec<Scheme>,
     /// The quantifier pool every scheme and `local_quant` range points into.
     pub quants: Vec<TypeId>,
     /// The type of every local binder (lambda and `let` definitions, pattern variables).

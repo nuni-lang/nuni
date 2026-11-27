@@ -99,6 +99,14 @@ well_known! {
     APPENDABLE = "appendable",
     COMPAPPEND = "compappend",
     MAIN = "main",
+    PLATFORM = "Platform",
+    PLATFORM_CMD = "Platform.Cmd",
+    PLATFORM_SUB = "Platform.Sub",
+    CMD = "Cmd",
+    SUB = "Sub",
+    TASK = "Task",
+    ROUTER = "Router",
+    NEVER = "Never",
 }
 
 /// The home slot of `hash` in a power-of-two table of `len` slots.
@@ -370,9 +378,9 @@ mod tests {
 
     #[test]
     fn merge_assigns_ids_in_file_then_first_occurrence_order() {
-        // Hand-computed: 18 well-known names take 0..=17, then file A's names in local
+        // Hand-computed: 26 well-known names take 0..=25, then file A's names in local
         // order, then file B's new names. "view" is shared.
-        assert_eq!(WELL_KNOWN.len(), 18);
+        assert_eq!(WELL_KNOWN.len(), 26);
         let mut i = Interner::new();
         let (a, b) = (file_a(), file_b());
         let ra = i.merge(&a);
@@ -380,9 +388,9 @@ mod tests {
         let ids = |r: &Remap, l: &LocalInterner<'_>| -> Vec<u32> {
             (0..l.len() as u32).map(|k| r.get(LocalSym(k)).as_u32()).collect()
         };
-        assert_eq!(ids(&ra, &a), [18, 19, 20, 21]); // x, update, Model, view
-        assert_eq!(ids(&rb, &b), [21, 22, 23]); // view, Html.Attributes, y
-        assert_eq!(i.len(), 24);
+        assert_eq!(ids(&ra, &a), [26, 27, 28, 29]); // x, update, Model, view
+        assert_eq!(ids(&rb, &b), [29, 30, 31]); // view, Html.Attributes, y
+        assert_eq!(i.len(), 32);
     }
 
     #[test]

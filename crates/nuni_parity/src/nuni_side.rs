@@ -67,13 +67,18 @@ fn to_raw_in(
     }
 }
 
-/// The normalized type of every top-level definition of a module, by name.
+/// The normalized type of every top-level value of a module, by name: definitions, ports and
+/// an effect manager's generated `command` / `subscription` (all in Elm's `.elmi`).
 pub fn module_types(m: &ModuleOutcome, interner: &Interner) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let Some(typed) = &m.typed else { return out };
-    for (i, def) in typed.hir.defs.iter_enumerated() {
-        let raw = to_raw(&typed.types, typed.def_scheme[i].ty, interner, 0);
-        out.insert(interner.resolve(def.name).to_owned(), normalize(&raw).to_string());
+    let named =
+        typed.hir.defs.iter_enumerated().map(|(i, d)| (d.name, typed.def_scheme[i])).chain(
+            typed.hir.other_values.iter().zip(&typed.other_scheme).map(|(o, &s)| (o.name, s)),
+        );
+    for (name, scheme) in named {
+        let raw = to_raw(&typed.types, scheme.ty, interner, 0);
+        out.insert(interner.resolve(name).to_owned(), normalize(&raw).to_string());
     }
     out
 }

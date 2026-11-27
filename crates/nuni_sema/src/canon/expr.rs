@@ -221,7 +221,7 @@ impl Lower<'_> {
             return self.push_pat(PatKind::Error, at);
         }
         // As for a constructor expression: the module's own, with covered argument types.
-        if g.module != self.c.module || !self.ctor_args_in_subset(g.item.index()) {
+        if g.module == self.c.module && !self.ctor_args_in_subset(g.item.index()) {
             self.unsupported_at(at);
         }
         let head = self.hir.heads.len() as u32;
@@ -364,9 +364,10 @@ impl Lower<'_> {
             return match self.find_ctor(qual, name, at) {
                 Some(g) => {
                     // Its argument types must be ones inference covers too (an uncovered
-                    // argument would be poison, unifying with anything).
-                    let covered = g.module == self.c.module
-                        && match g.item.kind() {
+                    // argument would be poison, unifying with anything); another module's come
+                    // from its interface (M4 CP5).
+                    let covered = g.module != self.c.module
+                        || match g.item.kind() {
                             ItemKind::Ctor => self.ctor_args_in_subset(g.item.index()),
                             ItemKind::Alias => self.alias_in_subset(g.item.index()),
                             _ => false,
@@ -398,9 +399,6 @@ impl Lower<'_> {
                             self.deps[cur].1.push(def);
                         }
                     }
-                } else {
-                    // A port or an effect function: typed in milestone 4.
-                    self.unsupported_at(at);
                 }
                 let r = GlobalRef { module: self.c.module, item };
                 return self.push_expr(ExprKind::Global(r), at);
@@ -415,20 +413,13 @@ impl Lower<'_> {
                 return self.push_expr(ExprKind::Kernel(q, name), at);
             }
             return match self.report_lookup("variable", qual, name, at, l) {
-                Some(g) => {
-                    self.unsupported_at(at);
-                    self.push_expr(ExprKind::Global(g), at)
-                }
+                Some(g) => self.push_expr(ExprKind::Global(g), at),
                 None => self.error_expr(at),
             };
         }
         let l = self.foreign.exposed(super::env::Ns::Values, name);
         match self.report_lookup("variable", None, name, at, l) {
-            Some(g) => {
-                // Another module's value: typed in milestone 4.
-                self.unsupported_at(at);
-                self.push_expr(ExprKind::Global(g), at)
-            }
+            Some(g) => self.push_expr(ExprKind::Global(g), at),
             None => self.error_expr(at),
         }
     }
@@ -477,8 +468,8 @@ impl Lower<'_> {
             SyntaxKind::EUnit => self.push_expr(ExprKind::Literal(Literal::Unit), at),
             SyntaxKind::Missing | SyntaxKind::Error | SyntaxKind::EGlsl => self.error_expr(at),
             kind => {
-                // Negation, lists, tuples, `if`, `case` (M4 CP2), `let` (CP3) and records (CP4)
-                // are typed; operators arrive with imports (CP5; M3-D5 until then).
+                // Negation, lists, tuples, `if`, `case` (M4 CP2), `let` (CP3), records (CP4)
+                // and operators (CP5) are typed.
                 if !matches!(
                     kind,
                     SyntaxKind::ENegate
@@ -491,6 +482,8 @@ impl Lower<'_> {
                         | SyntaxKind::ERecordUpdate
                         | SyntaxKind::EAccess
                         | SyntaxKind::EAccessor
+                        | SyntaxKind::EBinOps
+                        | SyntaxKind::EOperatorRef
                 ) {
                     self.unsupported_at(at);
                 }
