@@ -408,6 +408,30 @@ impl<'a> Infer<'a> {
         Ok(())
     }
 
+    /// Whether `v` still reaches a variable above level `outer` (Elm's `adjustRank`: a
+    /// structure is as young as its youngest part): one fixed to outer types is not generic.
+    fn stays_generic(&mut self, v: u32, outer: u32, depth: u32) -> bool {
+        if depth >= MAX_TYPE_DEPTH {
+            return true;
+        }
+        let r = self.find(v);
+        match self.content[r as usize] {
+            Content::Flex(_) => self.level[r as usize] > outer,
+            Content::Error => true,
+            Content::Rigid(..) => false,
+            c => {
+                let mut i = 0;
+                while let Some(x) = self.child(c, i) {
+                    if self.stays_generic(x, outer, depth + 1) {
+                        return true;
+                    }
+                    i += 1;
+                }
+                false
+            }
+        }
+    }
+
     /// A flexible variable `v` of `class` meets the structure `s` (`Unify.hs`
     /// `unifyFlexSuperStructure`): a nullary type the class admits; `List x` for `appendable`
     /// (any `x`) and for `comparable` and `compappend` (`x` comparable); a tuple for
@@ -2248,21 +2272,30 @@ impl<'a> Infer<'a> {
             self.expect(s0, s2, at);
             self.expect(sm1, sm2, at);
         }
+        // Elm's `checkMap`: `a` and `b` are flexible, one level deeper, and must stay generic
+        // after the map is used at `(a -> b) -> M a -> M b` (they may meet each other: a map
+        // `(a -> a) -> M a -> M a` passes); one fixed to an outer type is a Types error, where
+        // Elm crashes (`Type/Solve.hs` `isGeneric`).
         for (u, name) in [(cmd, "cmdMap"), (sub, "subMap")] {
             if let Some(u) = u {
-                // Rigid, as Elm's `checkMap` (`CLet [a, b]`): a map that is not polymorphic is a
-                // type error (Elm crashes there, `isGeneric`).
-                let (an, bn) = (
-                    self.interner.get("a").unwrap_or(Symbol::NUMBER),
-                    self.interner.get("b").unwrap_or(Symbol::NUMBER),
-                );
-                let (a, b) =
-                    (self.fresh(Content::Rigid(an, None)), self.fresh(Content::Rigid(bn, None)));
+                self.cur_level = 2;
+                let (a, b) = (self.fresh(Content::Flex(None)), self.fresh(Content::Flex(None)));
                 let ab = self.node(Content::Fn(a, b));
                 let ua = self.effect_union(u, a);
                 let ub = self.effect_union(u, b);
                 let want = arrows(self, &[ab, ua, ub]);
-                check(self, name, want);
+                let before = self.diags.len();
+                if let Some(at) = check(self, name, want)
+                    && self.diags.len() == before
+                    && !(self.stays_generic(a, 1, 0) && self.stays_generic(b, 1, 0))
+                {
+                    self.report(
+                        codes::EFFECT_MAP_NOT_POLYMORPHIC,
+                        at,
+                        "this map must work for any types `a` and `b`",
+                    );
+                }
+                self.cur_level = 1;
             }
         }
         self.cur_level = 0;

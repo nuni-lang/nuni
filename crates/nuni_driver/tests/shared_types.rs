@@ -126,6 +126,10 @@ fn an_effect_map_that_is_not_polymorphic_is_a_types_error() {
     };
     let (v, d) = verdict("cmdMap : (a -> b) -> MyCmd a -> MyCmd b");
     assert_eq!(v, Verdict::Accept, "{d:?}");
+    // `a` and `b` may meet: Elm accepts this one.
+    let (v, d) = verdict("cmdMap : (a -> a) -> MyCmd a -> MyCmd a");
+    assert_eq!(v, Verdict::Accept, "{d:?}");
     let (v, d) = verdict("cmdMap : (Int -> Int) -> MyCmd Int -> MyCmd Int");
     assert_eq!(v, Verdict::Reject(nuni_base::Phase::Types), "{d:?}");
+    assert!(d.iter().any(|d| d.code == nuni_base::codes::EFFECT_MAP_NOT_POLYMORPHIC), "{d:?}");
 }

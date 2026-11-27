@@ -192,6 +192,9 @@ pub mod codes {
     /// A record extension filled with a type that is not a record (`E Int` for
     /// `type alias E r = { r | x : Int }`; Elm crashes, `Type/Type.hs:413`).
     pub const BAD_EXTENSION: DiagCode = DiagCode(4004);
+    /// An effect manager's `cmdMap` or `subMap` that does not work for any `a` and `b` (Elm
+    /// crashes, `Type/Solve.hs` `isGeneric`).
+    pub const EFFECT_MAP_NOT_POLYMORPHIC: DiagCode = DiagCode(4005);
 
     // 9xxx — limits and internal errors.
     /// Syntactic nesting deeper than the limit.

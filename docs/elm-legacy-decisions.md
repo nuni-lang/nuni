@@ -106,9 +106,9 @@ is written rather than language design.
 
 - **A crash on an effect manager's map that is not polymorphic.** With
   `cmdMap : (Int -> Int) -> MyCmd Int -> MyCmd Int`, elm 0.19.1 stops with "You ran into a
-  compiler bug … Basics.Int [rank = 1]": `checkMap`'s variables are rigid and must stay
-  generic (`Type/Solve.hs` `isGeneric`). Found in the M4 CP5 review. nuni reports a Types
-  error (a mismatch against the rigid `a`, `b`; driver test
+  compiler bug … Basics.Int [rank = 1]": `checkMap`'s flexible `a` and `b` must stay generic
+  after the check (`Type/Solve.hs` `isGeneric`; they may meet each other). Found in the M4
+  CP5 review. nuni reports a Types error (`EFFECT_MAP_NOT_POLYMORPHIC`; driver test
   `an_effect_map_that_is_not_polymorphic_is_a_types_error`).
 
 - **A hang on two rows over one tail.** `f : { a | x : U } -> { a | y : U } -> U` applied as
