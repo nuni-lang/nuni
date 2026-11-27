@@ -245,6 +245,21 @@ impl Check<'_> {
                 TypeView::Record { fields: f1, ext: e1, .. },
                 TypeView::Record { fields: f2, ext: e2, .. },
             ) => {
+                // A quantified extension instantiated by a record: the module's (flat) record
+                // is the scheme's fields and the argument's together.
+                let arg = e1.and_then(|x| subst.iter().find(|&&(q, _)| q == x)).map(|&(_, a)| a);
+                if let Some(a) = arg
+                    && let TypeView::Record { fields: fa, ext: ea, .. } = tt.view(unalias(tt, a))
+                {
+                    return f2.len() == f1.len() + fa.len()
+                        && f1.iter().all(|&(n, x)| field(f2, n).is_some_and(|y| go(x, y, seen)))
+                        && fa.iter().all(|&(n, x)| field(f2, n).is_some_and(|y| self.eq(x, y)))
+                        && match (ea, e2) {
+                            (None, None) => true,
+                            (Some(x), Some(y)) => self.eq(x, y),
+                            _ => false,
+                        };
+                }
                 f1.len() == f2.len()
                     && f1.iter().zip(f2).all(|(&(n1, x), &(n2, y))| n1 == n2 && go(x, y, seen))
                     && match (e1, e2) {
@@ -255,6 +270,15 @@ impl Check<'_> {
             }
             (TypeView::Unit, TypeView::Unit) => true,
             _ => false,
+        }
+    }
+
+    /// The type of field `f` of the record type `t` (in the module's table), if `t` is a
+    /// record with that field.
+    fn field_of(&self, t: TypeId, f: nuni_base::Symbol) -> Option<TypeId> {
+        match self.view(unalias(&self.t.types, t)) {
+            TypeView::Record { fields, .. } => field(fields, f),
+            _ => None,
         }
     }
 
@@ -321,6 +345,60 @@ impl Check<'_> {
             }
             ExprKind::Global(g) if g.item.kind() == ItemKind::Value => self.global_use(e, g, t),
             ExprKind::Global(g) if g.item.kind() == ItemKind::Ctor => self.ctor_use(e, g, t),
+            ExprKind::Global(g) if g.item.kind() == ItemKind::Alias => self.alias_ctor_use(e, g, t),
+            ExprKind::Record(r) => {
+                let pairs = hir.extra(r);
+                let ok = match self.view(unalias(&self.t.types, t)) {
+                    TypeView::Record { fields, ext: None, .. } => {
+                        fields.len() * 2 == pairs.len()
+                            && pairs.chunks(2).all(|p| match p {
+                                [f, x] => field(fields, nuni_base::Symbol::from_raw(*f))
+                                    .is_some_and(|y| self.eq(y, self.t.expr_type[ExprId(*x)])),
+                                _ => false,
+                            })
+                    }
+                    _ => false,
+                };
+                if !ok {
+                    self.fail(format!("{e:?}: a record recorded as {}", self.show(t)));
+                }
+            }
+            ExprKind::Access { record, field: f } => {
+                let rt = self.t.expr_type[record];
+                if matches!(self.view(rt), TypeView::Error) {
+                    return;
+                }
+                if !self.field_of(rt, f).is_some_and(|y| self.eq(y, t)) {
+                    let msg = format!(
+                        "{e:?}: an access recorded as {} on {}",
+                        self.show(t),
+                        self.show(rt)
+                    );
+                    self.fail(msg);
+                }
+            }
+            ExprKind::Accessor(f) => {
+                let ok = match self.view(t) {
+                    TypeView::Fn(r, x) => self.field_of(r, f).is_some_and(|y| self.eq(y, x)),
+                    _ => false,
+                };
+                if !ok {
+                    self.fail(format!("{e:?}: an accessor recorded as {}", self.show(t)));
+                }
+            }
+            ExprKind::Update { record, fields } => {
+                let rt = self.t.expr_type[record];
+                let ok = (matches!(self.view(rt), TypeView::Error) || self.eq(t, rt))
+                    && hir.extra(fields).chunks(2).all(|p| match p {
+                        [f, x] => self
+                            .field_of(t, nuni_base::Symbol::from_raw(*f))
+                            .is_some_and(|y| self.eq(y, self.t.expr_type[ExprId(*x)])),
+                        _ => false,
+                    });
+                if !ok {
+                    self.fail(format!("{e:?}: an update recorded as {}", self.show(t)));
+                }
+            }
             // A kernel value is unconstrained (`CTrue`): any type is consistent.
             ExprKind::Kernel(..) => {}
             ExprKind::Negate(x) => {
@@ -705,10 +783,83 @@ impl Check<'_> {
                 (!ok).then(|| "is a `::` of other parts".to_owned())
             }
             PatKind::Ctor { head, args } => self.ctor_pattern(hir.heads[head as usize], args, t),
-            PatKind::Record(_) | PatKind::Error => None,
+            PatKind::Record(r) => {
+                let ok = hir.extra(r).iter().all(|&l| {
+                    let l = LocalId(l);
+                    self.field_of(t, hir.locals[l].0).is_some_and(|y| self.eq(y, tir.local_type[l]))
+                });
+                (!ok).then(|| "is a record of other fields".to_owned())
+            }
+            PatKind::Error => None,
         };
         if let Some(why) = bad {
             let msg = format!("{p:?}: a pattern recorded as {} {why}", self.show(t));
+            self.fail(msg);
+        }
+    }
+
+    /// A use of a record alias's constructor: its fields' types in declaration order (the
+    /// alias's body, over its parameters substituted by the use's row), then the record.
+    fn alias_ctor_use(&mut self, e: ExprId, g: nuni_ir::GlobalRef, t: TypeId) {
+        let Some(iface) = self.deps.get(g.module.0 as usize) else {
+            return self.fail(format!("{e:?}: no interface for {:?}", g.module));
+        };
+        let Some(alias) = iface.aliases.get(g.item.index() as usize) else {
+            return self.fail(format!("{e:?}: no alias {} in {:?}", g.item.index(), g.module));
+        };
+        let Some(order) = &alias.record_fields else {
+            return self.fail(format!("{e:?}: an alias with no record constructor"));
+        };
+        let row: &[TypeId] = match self.inst.get(&e) {
+            Some(&(start, len)) => &self.t.inst_args[start as usize..(start + len) as usize],
+            None => &[],
+        };
+        if row.len() != alias.params.len() {
+            let msg = format!(
+                "{e:?}: {} instantiation arguments for {} alias parameters",
+                row.len(),
+                alias.params.len()
+            );
+            return self.fail(msg);
+        }
+        let src = &*iface.types;
+        let body = unalias(src, alias.body);
+        let mut vars = Vec::new();
+        variables(src, body, &mut HashSet::default(), &mut vars);
+        let subst: Vec<(TypeId, TypeId)> = vars
+            .iter()
+            .filter_map(|&v| match src.view(v) {
+                TypeView::Var { name: Some(n), .. } => {
+                    alias.params.iter().position(|&p| p == n).map(|i| (v, row[i]))
+                }
+                _ => None,
+            })
+            .collect();
+        if !self.classes_admit(e, src, &subst) {
+            return;
+        }
+        let TypeView::Record { fields, .. } = src.view(body) else {
+            return self.fail(format!("{e:?}: a record constructor of a non-record alias"));
+        };
+        let mut cur = t;
+        for &f in order {
+            let Some(a) = field(fields, f) else {
+                return self.fail(format!("{e:?}: a record constructor of a missing field"));
+            };
+            match self.view(cur) {
+                TypeView::Error => return,
+                TypeView::Fn(p, r) if self.scheme_eq(src, a, &subst, p) => cur = r,
+                _ => {
+                    let msg = format!(
+                        "{e:?}: constructor type {} disagrees with its arguments",
+                        self.show(t)
+                    );
+                    return self.fail(msg);
+                }
+            }
+        }
+        if !matches!(self.view(cur), TypeView::Error) && !self.scheme_eq(src, body, &subst, cur) {
+            let msg = format!("{e:?}: constructor result {} is not its record", self.show(cur));
             self.fail(msg);
         }
     }
@@ -936,6 +1087,11 @@ fn admits(table: &TypeTable, c: Class, t: TypeId, depth: u32) -> bool {
         TypeView::Tuple(xs) => c == Class::Comparable && xs.iter().all(|&x| comparable(x)),
         _ => false,
     }
+}
+
+/// A field's type in a record's fields (sorted by symbol).
+fn field(fields: &[(nuni_base::Symbol, TypeId)], f: nuni_base::Symbol) -> Option<TypeId> {
+    fields.binary_search_by_key(&f, |&(g, _)| g).ok().map(|i| fields[i].1)
 }
 
 fn slice(pool: &[TypeId], r: Range) -> &[TypeId] {

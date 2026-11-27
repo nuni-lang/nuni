@@ -192,6 +192,9 @@ pub mod codes {
     /// A `let` annotation's type variable that stands for a type from outside the
     /// definition (more general than the definition is; Elm crashes, `Solve.hs` `isGeneric`).
     pub const ESCAPED_TYPE_VARIABLE: DiagCode = DiagCode(4003);
+    /// A record extension filled with a type that is not a record (`E Int` for
+    /// `type alias E r = { r | x : Int }`; Elm crashes, `Type/Type.hs:413`).
+    pub const BAD_EXTENSION: DiagCode = DiagCode(4004);
 
     // 9xxx — limits and internal errors.
     /// Syntactic nesting deeper than the limit.

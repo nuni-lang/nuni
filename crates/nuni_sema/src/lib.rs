@@ -52,6 +52,27 @@ pub struct ModuleInput<'a> {
     /// The last phase to run: through `Names`, inference is skipped and every type is the
     /// poison type (the driver's `Options::through`, plan M3-D1).
     pub through: Phase,
+    /// The session's field rank ([`field_rank`]): record fields unify in name order (I12).
+    pub field_rank: &'a [u32],
+}
+
+/// Every symbol's position among the session's symbols ordered by their strings (bytewise, as
+/// Elm orders record fields), indexed by symbol. Computed once per session, after the interner
+/// is complete.
+pub fn field_rank(interner: &Interner) -> Vec<u32> {
+    let n = interner.len();
+    let mut order: Vec<u32> = (0..n as u32).collect();
+    order.sort_unstable_by(|&a, &b| {
+        interner
+            .resolve(nuni_base::Symbol::from_raw(a))
+            .as_bytes()
+            .cmp(interner.resolve(nuni_base::Symbol::from_raw(b)).as_bytes())
+    });
+    let mut rank = vec![0; n];
+    for (i, &s) in order.iter().enumerate() {
+        rank[s as usize] = i as u32;
+    }
+    rank
 }
 
 /// What [`analyze`] produces.
@@ -115,7 +136,8 @@ pub fn default_imports(package: &str) -> &'static [ImportSpec] {
 pub fn analyze(input: &ModuleInput<'_>) -> ModuleOutput {
     let (hir, mut diagnostics) = canon::canonicalize(input);
     let typed = if input.through >= Phase::Types {
-        let (typed, type_diags) = infer::infer(hir, input.file, input.interner, &tycons(input));
+        let (typed, type_diags) =
+            infer::infer(hir, input.file, input.interner, input.field_rank, &tycons(input));
         diagnostics.extend(type_diags);
         typed
     } else {
@@ -355,6 +377,7 @@ mod tests {
             kernel: false,
             defaults: &[],
             imports: &[],
+            field_rank: &crate::field_rank(&interner),
         };
         let out = crate::analyze(&input);
         (out, interner, tree.diagnostics)
@@ -559,12 +582,39 @@ mod tests {
             "x =\n    case nowhere of\n        (( b, _ ) as c) :: _ ->\n            c\n\n        _ ->\n            nowhere\n",
             "x =\n    let\n        ( a, b ) =\n            nowhere\n    in\n    [ a, b, U ]\n",
             "x =\n    let\n        f : U -> U\n        f y =\n            nowhere y\n    in\n    f U\n",
+            "x =\n    { a = nowhere, b = U }.a\n",
+            "x =\n    let\n        r =\n            nowhere\n    in\n    { r | a = U }\n",
+            "x =\n    case nowhere of\n        { a } ->\n            [ a, U ]\n",
+            "x =\n    .a nowhere\n",
         ] {
             let src = format!("{union}{body}");
             let (_, d) = infer(&src);
             assert_eq!(type_errors(&d), 0, "{src}: {d:?}");
             assert!(d.iter().any(|d| d.code == codes::UNBOUND_VARIABLE), "{src}");
         }
+    }
+
+    #[test]
+    fn a_record_extension_filled_by_a_non_record_is_an_error() {
+        // Elm crashes on this (`Type/Type.hs:413`); nuni reports it at the annotation.
+        let src = "type alias E r =\n    { r | x : U }\n\n\ntype U\n    = U\n\n\nf : E U -> U\nf e =\n    e.x\n";
+        let (_, d) = infer(src);
+        assert!(d.iter().any(|d| d.code == codes::BAD_EXTENSION), "{d:?}");
+        // A record fills it: the fields together.
+        let src = "type alias E r =\n    { r | x : U }\n\n\ntype U\n    = U\n\n\nf : E { y : U } -> U\nf e =\n    e.y\n";
+        let (t, d) = infer(src);
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(t, ["f : { x : U, y : U } -> U"]);
+    }
+
+    #[test]
+    fn a_misused_ground_type_stays_intact() {
+        // `R` is one shared node: the first misuse must not poison it, so the second definition
+        // still reports its own mismatch and the third is typed.
+        let src = "type U\n    = U\n\n\ntype V\n    = V\n\n\ntype alias R =\n    { a : U }\n\n\nr : R\nr =\n    { a = V }\n\n\ns : R\ns =\n    { a = V }\n\n\nt : R\nt =\n    { a = U }\n";
+        let (types, d) = infer(src);
+        assert_eq!(type_errors(&d), 2, "{d:?}");
+        assert_eq!(types[2], "t : { a : U }");
     }
 
     #[test]

@@ -99,6 +99,7 @@ fuzz_target!(|data: &[u8]| {
             defaults,
             imports: &imports,
             through: Phase::Main,
+            field_rank: &nuni_sema::field_rank(&interner),
         };
         let out = nuni_sema::analyze(&input);
         let internal: Vec<_> =

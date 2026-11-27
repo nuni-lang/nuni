@@ -91,6 +91,42 @@ enclosing body), not a new one, and is not generalized (`Constrain/Expression.hs
 type variables in scope). An annotation whose variable would stand for a type from outside the
 definition is a type error (elm 0.19.1 crashes there).
 
+## Records
+
+A record type lists fields with their types, and is either closed (`{ x : Int }`, exactly those
+fields) or extensible (`{ r | x : Int }`, those fields and whatever `r` stands for). Two record
+types are the same when they have the same fields with the same types and the same rest; the
+order fields are written in does not matter.
+
+<a id="types.record"></a>
+**[types.record]** A record `{ f₁ = e₁, …, fₙ = eₙ }` has the closed type
+`{ f₁ : t₁, …, fₙ : tₙ }` of its fields' types; `{}` has type `{}`.
+
+<a id="types.record.access"></a>
+**[types.record.access]** `e.f` has type `t` where `e` has type `{ r | f : t }` for some `r`:
+`e` may have other fields. `.f` has type `{ r | f : t } -> t`.
+
+<a id="types.record.update"></a>
+**[types.record.update]** `{ r | f₁ = e₁, … }` requires `r` to have every field it names, each
+of the type the new value has (an update never changes a field's type), and has `r`'s type.
+
+<a id="types.record.pattern"></a>
+**[types.record.pattern]** The pattern `{ a, b }` matches a record with at least the fields `a`
+and `b`, and binds each to its field's type.
+
+<a id="types.record.annotation"></a>
+**[types.record.annotation]** In an annotation, `{ x : t }` is closed and `{ r | x : t }` is
+extensible, `r` a type variable like any other (rigid in the annotated body). An alias whose
+body is extensible may fill the extension with a record (the fields together, the written ones
+first); filling it with anything else is a type error (elm 0.19.1 crashes there).
+
+<a id="types.record.alias"></a>
+**[types.record.alias]** An alias's name stands for its body, with its parameters replaced by
+the arguments. An alias of a closed record also names a constructor: for
+`type alias P a = { x : a, y : Int }`, `P : a -> Int -> P a`, its arguments the fields in the
+order the alias declares them, its parameters fresh at every use (classed by name, as in
+types.ctor).
+
 ## Constrained type variables
 
 <a id="types.class"></a>

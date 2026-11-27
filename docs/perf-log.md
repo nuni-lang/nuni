@@ -451,3 +451,22 @@ noredink-ui 37.9 → 36.9 (−2.6%); spread 2–3%. No win beyond 2x noise: **re
 the decision rule, deferred to the full pass. Types are still thin at CP1 (most definitions use
 something inference does not cover yet), so the guard pass re-measures it once inference
 covers the language.
+
+### CP4: record workloads (2026-11-27)
+`perf/gen/recgen.py` (new): one module with a record alias of 5,000·k fields, `f : R -> R`
+applied 1,000·k times in a chain and 1,000·k field accesses; `rec-closed-*` (closed alias) and
+`rec-ext-*` (`R a`, extensible). All end Accept with no Limit. Inference time alone, summed
+over groups (instrumented, then removed): closed 0.8 / 1.3 / 2.8 ms, extensible 1.3 / 2.5 / 4.8
+ms at 1x / 2x / 4x; work 32k / 64k / 128k and 70k / 140k / 280k, exactly linear. `dump types`
+wall time stays quadratic on these (every definition prints a 5,000·k-field type).
+What made it linear, each found by profiling the work counter per group:
+- ground types shared (a nullary alias expanded once; `R a` twice in one annotation one node),
+  never copied by instantiation, poisoned or linked to each other;
+- a record whose fields are all ground is skipped by `occurs`, `generalize`, `generic_vars`
+  and reuses its range when instantiated;
+- same leading range: rows unify by their rest, before any flattening (flattening a chain
+  per use was the 10k-work-per-step cost);
+- the larger row kept as segments, searched from the smaller side; its unique fields are
+  sub-range nodes whose groundness is inherited, not rescanned (the O(n) per access);
+- definitions' quantifier lists recorded at generalization, not re-walked (a walk after a
+  flatten saw another field order).

@@ -45,6 +45,8 @@ pub(crate) fn run(
     threads: usize,
 ) -> Vec<Analyzed> {
     let n = slots.len();
+    // Phase 3 reads the interner only, so the field order is fixed for the session.
+    let field_rank = nuni_sema::field_rank(interner);
     let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); n];
     for (i, s) in slots.iter().enumerate() {
         for m in &s.imports {
@@ -113,7 +115,7 @@ pub(crate) fn run(
                     Vec::new()
                 }
             };
-            let out = analyze(&slots[i], i, interner, options, &ifaces);
+            let out = analyze(&slots[i], i, interner, &field_rank, options, &ifaces);
             let mut g = queue.lock().unwrap_or_else(|e| e.into_inner());
             if counted {
                 // The module's own phase 1–2 diagnostics (a size limit) count too.
@@ -198,6 +200,7 @@ fn analyze(
     slot: &Slot,
     i: usize,
     interner: &Interner,
+    field_rank: &[u32],
     options: &Options,
     ifaces: &[Option<Arc<Interface>>],
 ) -> Analyzed {
@@ -225,6 +228,7 @@ fn analyze(
         defaults: slot.defaults,
         imports: &imports,
         through: slot.through,
+        field_rank,
     };
     let inject = &options.inject;
     let run = || {

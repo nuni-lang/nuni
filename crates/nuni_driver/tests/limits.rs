@@ -116,13 +116,22 @@ fn a_standalone_file_needs_no_header() {
 #[test]
 fn unsupported_constructs_are_types_errors() {
     for src in [
-        // Grows smaller with every M4 checkpoint: records (CP4), other modules' values (CP5).
-        "module Main exposing (..)\n\n\nf : { x : a } -> a\nf r =\n    r.x\n",
-        "module Main exposing (..)\n\n\nf { a } =\n    a\n",
-        "module Main exposing (..)\n\n\nx =\n    { a = 1 }\n",
+        // Grows smaller with every M4 checkpoint: operators and other modules' values wait for
+        // imports (CP5). (An
+        // `elm/core` module, so it may declare an infix operator.)
+        "module Main exposing (..)\n\nimport Op exposing ((|+|))\n\n\nx =\n    1 |+| 2\n",
+        "module Main exposing (..)\n\nimport Op\n\n\nx =\n    Op.plus\n",
     ] {
-        let result = check(&project(src.to_owned()), &Options::default());
-        let m = &result.modules[0];
+        let mut p = project(src.to_owned());
+        p.packages[0].name = "elm/core".into();
+        p.packages[0].modules.push(ModuleSource {
+            name: "Op".into(),
+            bytes: b"module Op exposing ((|+|), plus)\n\n\ninfix left 6 (|+|) = plus\n\n\nplus a b =\n    a\n"
+                .to_vec(),
+            in_source_dir: true,
+        });
+        let result = check(&p, &Options::default());
+        let m = result.modules.iter().find(|m| m.name == "Main").expect("Main");
         assert_eq!(
             m.verdict,
             Verdict::Reject(nuni_base::Phase::Types),

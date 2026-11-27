@@ -41,6 +41,11 @@ fn core() -> Package {
 }
 
 fn typed(src: &str) -> (TypedIr, Vec<std::sync::Arc<nuni_ir::Interface>>) {
+    typed_with(src, true)
+}
+
+/// As [`typed`]; with `strict` false, any diagnostic is allowed (an error expression).
+fn typed_with(src: &str, strict: bool) -> (TypedIr, Vec<std::sync::Arc<nuni_ir::Interface>>) {
     let project = Project {
         packages: vec![
             Package {
@@ -59,10 +64,10 @@ fn typed(src: &str) -> (TypedIr, Vec<std::sync::Arc<nuni_ir::Interface>>) {
     };
     let r = check(&project, &Options { retain: Retain::TypedIr, ..Options::default() });
     let m = r.modules.into_iter().find(|m| m.package == 0).expect("Main");
-    // Accepted, or rejected only for what inference does not cover yet (`let` before CP3).
+    // Accepted, or rejected only for what inference does not cover yet.
     let other: Vec<_> =
         m.diagnostics.iter().filter(|d| d.code != nuni_base::codes::UNSUPPORTED).collect();
-    assert!(other.is_empty(), "{src}: {other:?}");
+    assert!(!strict || other.is_empty(), "{src}: {other:?}");
     (m.typed.expect("analyzed"), r.interfaces)
 }
 
@@ -75,6 +80,8 @@ const SOUND: &[&str] = &[
     "module Main exposing (..)\n\n\ntype T a\n    = T a\n    | U\n\n\nf : Bool -> Int\nf b =\n    if b then\n        -1\n\n    else\n        2\n\n\ng n =\n    case n of\n        x ->\n            [ ( x, T 'c' ), ( -x, U ) ]\n",
     // M4 CP3: patterns, `let` generalization, destructuring, annotated `let`s and RTV.
     "module Main exposing (..)\n\n\ntype T a\n    = T a Int\n    | U\n\n\nf : a -> List a\nf x =\n    let\n        g : a -> List a\n        g y =\n            [ y, x ]\n    in\n    g x\n\n\nh z =\n    let\n        id a =\n            a\n\n        ( p, _ ) =\n            ( \\b -> b, z )\n\n        k =\n            z\n    in\n    case ( id 1, p 'c', k ) of\n        ( 1, c, _ ) ->\n            [ T c 2 ]\n\n        _ ->\n            case [ U ] of\n                ((T q 3) :: rest) as all ->\n                    all\n\n                [ _ ] ->\n                    []\n\n                _ ->\n                    []\n",
+    // M4 CP4: records, access, accessors, updates, record patterns, record aliases.
+    "module Main exposing (..)\n\n\ntype U\n    = U\n\n\ntype alias P a =\n    { x : a, y : U }\n\n\np : P U\np =\n    P U U\n\n\nf : { r | x : a } -> a\nf r =\n    r.x\n\n\ng r =\n    { r | y = U }\n\n\nh { x } =\n    x\n\n\nk =\n    ( f p, g p, ( h { x = U, z = () }, .y p, {} ) )\n",
 ];
 
 #[test]
@@ -172,10 +179,11 @@ fn every_corruption_fails() {
         t.types = nuni_ir::TypeTable::from_distinct(nodes);
         fails(&t, &deps, "a record extended by");
 
-        // A real type on a form inference does not cover yet (a record, until M4 CP4).
-        let (base2, deps2) = typed("module Main exposing (..)\n\n\nr =\n    { a = 1 }\n");
+        // A real type on an expression that must be the poison type (one that failed to
+        // canonicalize, here an unbound name).
+        let (base2, deps2) = typed_with("module Main exposing (..)\n\n\nr =\n    nowhere\n", false);
         let mut t = base2.clone();
-        let e = first(&t, &|k| matches!(k, ExprKind::Record(_)));
+        let e = first(&t, &|k| matches!(k, ExprKind::Error));
         t.expr_type[e] = string_of(&mut t);
         fails(&t, &deps2, "a form recheck does not check");
 
@@ -362,5 +370,49 @@ fn every_corruption_fails() {
         let mut t = base.clone();
         t.local_quant[id].len = 0;
         fails(&t, &deps, "which no binder in scope fixes");
+
+        // M4 CP4 record forms (SOUND[6]).
+        let (base, deps) = typed(SOUND[6]);
+        type ExprPred<'a> = &'a dyn Fn(&ExprKind) -> bool;
+        let kinds: [(ExprPred, &str); 5] = [
+            (&|k| matches!(k, ExprKind::Record(r) if r.len > 0), "a record recorded as"),
+            (&|k| matches!(k, ExprKind::Access { .. }), "an access recorded as"),
+            (&|k| matches!(k, ExprKind::Accessor(_)), "an accessor recorded as"),
+            (&|k| matches!(k, ExprKind::Update { .. }), "an update recorded as"),
+            (
+                &|k| matches!(k, ExprKind::Global(g) if g.item.kind() == nuni_ir::ItemKind::Alias),
+                "constructor",
+            ),
+        ];
+        for (pred, rule) in kinds {
+            let mut t = base.clone();
+            let e =
+                t.hir.exprs.iter_enumerated().find(|(_, k)| pred(k)).map(|(e, _)| e).expect(rule);
+            t.expr_type[e] = string_of(&mut t);
+            fails(&t, &deps, rule);
+        }
+        let mut t = base.clone();
+        let p = t
+            .hir
+            .pats
+            .iter_enumerated()
+            .find(|(_, k)| matches!(k, PatKind::Record(_)))
+            .map(|(p, _)| p)
+            .unwrap();
+        t.pat_type[p] = string_of(&mut t);
+        fails(&t, &deps, "is a record of other fields");
+        // A record alias constructor's row: short, and against its class-free parameter.
+        let ctor = first(
+            &base,
+            &|k| matches!(k, ExprKind::Global(g) if g.item.kind() == nuni_ir::ItemKind::Alias),
+        );
+        let row = base.inst.iter().position(|&(e, _, _)| e == ctor).expect("a row");
+        let mut t = base.clone();
+        t.inst[row].2 = 0;
+        fails(&t, &deps, "alias parameters");
+        let mut t = base.clone();
+        let s = string_of(&mut t);
+        t.inst_args[t.inst[row].1 as usize] = s;
+        fails(&t, &deps, "constructor");
     });
 }

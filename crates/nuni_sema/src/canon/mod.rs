@@ -48,6 +48,10 @@ pub(crate) const NO_NAME: Symbol = Symbol::from_raw(u32::MAX);
 
 pub(crate) struct Lower<'a> {
     c: &'a ModuleInput<'a>,
+    /// Per alias of the module, whether inference covers its body: 0 not known yet, 1 being
+    /// decided (a cycle, which is a Names error anyway), 2 covered, 3 not (memoized: alias
+    /// bodies form DAGs whose expansions are exponential).
+    alias_cover: std::cell::RefCell<Vec<u8>>,
     hir: Hir,
     diags: Vec<Diagnostic>,
     foreign: Foreign<'a>,
@@ -352,16 +356,43 @@ impl<'a> Lower<'a> {
         match self.hir.anns[a] {
             AnnKind::Var(_) | AnnKind::Unit | AnnKind::Error => true,
             AnnKind::Arrow(x, y) => self.ann_in_subset(x) && self.ann_in_subset(y),
-            // Unions applied to arguments (the built-in `List` too) and tuples (M4 CP2);
-            // aliases and records arrive in later checkpoints.
+            // Unions applied to arguments (the built-in `List` too), tuples (M4 CP2), records
+            // and the module's own aliases (CP4); other modules' aliases arrive with imports.
             AnnKind::App { head, args } => {
                 let g = self.hir.heads[head as usize];
-                (g == GlobalRef::LIST || g.item.kind() == ItemKind::Union)
-                    && self.hir.extra(args).iter().all(|&x| self.ann_in_subset(AnnId(x)))
+                let head_ok = g == GlobalRef::LIST
+                    || g.item.kind() == ItemKind::Union
+                    || (g.item.kind() == ItemKind::Alias
+                        && g.module == self.c.module
+                        && self.alias_in_subset(g.item.index()));
+                head_ok && self.hir.extra(args).iter().all(|&x| self.ann_in_subset(AnnId(x)))
             }
             AnnKind::Tuple(r) => self.hir.extra(r).iter().all(|&x| self.ann_in_subset(AnnId(x))),
-            AnnKind::Record { .. } => false,
+            AnnKind::Record { fields, .. } => self
+                .hir
+                .extra(fields)
+                .chunks(2)
+                .all(|p| matches!(p, [_, a] if self.ann_in_subset(AnnId(*a)))),
         }
+    }
+
+    /// Whether the module's alias `k` has a body [`Lower::ann_in_subset`] accepts.
+    fn alias_in_subset(&self, k: u32) -> bool {
+        let k = k as usize;
+        {
+            let mut memo = self.alias_cover.borrow_mut();
+            if memo.len() < self.hir.aliases.len() {
+                memo.resize(self.hir.aliases.len(), 0);
+            }
+            match memo.get(k) {
+                None | Some(1) | Some(3) => return false,
+                Some(2) => return true,
+                _ => memo[k] = 1,
+            }
+        }
+        let ok = self.ann_in_subset(self.hir.aliases[k].body);
+        self.alias_cover.borrow_mut()[k] = if ok { 2 } else { 3 };
+        ok
     }
 
     /// The imports, in the driver's order: the default imports, then the written ones. A
@@ -711,6 +742,7 @@ type ExposedAt = (env::Exposed, (u32, u32));
 pub fn canonicalize(c: &ModuleInput<'_>) -> (Hir, Vec<Diagnostic>) {
     let mut l = Lower {
         c,
+        alias_cover: std::cell::RefCell::new(Vec::new()),
         hir: Hir { module: c.module, ..Hir::default() },
         diags: Vec::new(),
         foreign: Foreign::new(),
