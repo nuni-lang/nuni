@@ -75,17 +75,41 @@ pub fn load(repo: &Path) -> Result<Vec<Entry>, String> {
 ///
 /// `ill-typed-recursive-group`: elm 0.19.1's solver loses constraints in unannotated
 /// recursive groups (elm/compiler#2274): it accepts ill-typed ones and gives their members
-/// types too general or fixed by a later use. A type mismatch on a member of a top-level
-/// recursive group of two or more definitions with an unannotated one is explained, as is a
-/// rejection whose Types errors all lie in such groups, and a module blocked by explained
-/// ones.
+/// types too general, fixed by a later use or taken from another definition, which then reach
+/// every definition using them. For a member of a recursive group of two or more definitions
+/// with an unannotated one (top-level, or a `let` group: then the top-level definition holding
+/// it), or a definition referring to one (transitively,
+/// across the project's modules), Elm's type is no oracle: a type mismatch there is explained
+/// (recheck, I7, still covers nuni's type), as is a nuni rejection whose Types errors all lie
+/// in such definitions, an Elm rejection whose first error does, and a module blocked by
+/// explained ones.
 pub fn apply_corpus_rules(entries: &[Entry], report: &mut crate::run::Report) {
     const RECURSIVE_GROUP: &str = "ill-typed-recursive-group";
     if !entries.iter().any(|e| e.id == RECURSIVE_GROUP) {
         return;
     }
     let f = &report.facts;
-    let rec = |m: &str, d: &str| f.unannotated_recursive.get(m).is_some_and(|s| s.contains(d));
+    // The affected definitions: the groups' members, then whatever refers to an affected one
+    // (Elm's wrong types reach every user), across the project's modules, to a fixpoint.
+    let mut affected: std::collections::BTreeSet<(String, String)> = f
+        .unannotated_recursive
+        .iter()
+        .flat_map(|(m, ds)| ds.iter().map(move |d| (m.clone(), d.clone())))
+        .collect();
+    loop {
+        let before = affected.len();
+        for (m, defs) in &f.refs {
+            for (d, targets) in defs {
+                if targets.iter().any(|t| affected.contains(t)) {
+                    affected.insert((m.clone(), d.clone()));
+                }
+            }
+        }
+        if affected.len() == before {
+            break;
+        }
+    }
+    let hit = |m: &str, d: &str| affected.contains(&(m.to_owned(), d.to_owned()));
     let mut explained: std::collections::BTreeSet<String> = Default::default();
     let mut fired = Vec::new();
     let mut changed = true;
@@ -96,18 +120,40 @@ pub fn apply_corpus_rules(entries: &[Entry], report: &mut crate::run::Report) {
             let module = line.split(':').next().unwrap_or("").to_owned();
             let ours = if let Some((m, d)) = module.rsplit_once('.')
                 && line[module.len()..].starts_with(": oracle Some(")
-                && rec(m, d)
+                && hit(m, d)
             {
                 explained.insert(m.to_owned());
                 true
             } else if line.ends_with("nuni reject (types)") {
                 let errs = f.type_error_defs.get(&module);
-                let ok = errs.is_some_and(|e| !e.is_empty() && e.iter().all(|d| rec(&module, d)));
+                let ok = errs.is_some_and(|e| !e.is_empty() && e.iter().all(|d| hit(&module, d)));
                 if ok {
                     explained.insert(module.clone());
                 }
                 ok
-            } else if line.ends_with("nuni blocked") {
+            } else if line.ends_with("oracle reject (types), nuni accept") {
+                // Elm's own error, in an affected definition (a use against a type it fixed).
+                let line_no = report
+                    .oracle
+                    .iter()
+                    .find(|r| r.module == module)
+                    .and_then(|r| r.first_error.as_ref())
+                    .map(|reg| reg.start[0]);
+                let def = line_no.and_then(|l| {
+                    f.def_lines
+                        .get(&module)?
+                        .iter()
+                        .find(|&&(s, e, _)| s <= l && l <= e)
+                        .map(|(_, _, d)| d.clone())
+                });
+                let ok = def.is_some_and(|d| hit(&module, &d));
+                if ok {
+                    explained.insert(module.clone());
+                }
+                ok
+            } else if line.ends_with("nuni blocked")
+                || line.ends_with("oracle blocked, nuni accept")
+            {
                 let ok = f
                     .imports
                     .get(&module)
@@ -156,14 +202,23 @@ mod tests {
         r.facts.unannotated_recursive.insert("B".into(), Default::default());
         r.facts.type_error_defs.insert("A".into(), ["g".into()].into());
         r.facts.imports.insert("C".into(), vec!["A".into()]);
+        // `D.user` refers to `A.f`: its type is affected too.
+        r.facts.refs.insert(
+            "D".into(),
+            [("user".to_owned(), vec![("A".to_owned(), "f".to_owned())])].into(),
+        );
         r.mismatches = vec![
-            "A.f: oracle Some(\"a -> b\"), nuni Some(\"a -> a\")".into(),
+            "D.user: oracle Some(\"t0\"), nuni Some(\"elm/core:Basics.Int\")".into(),
+            // Affected: Elm's type is no oracle there, whatever it is.
+            "A.g: oracle Some(\"elm/core:Basics.Int\"), nuni Some(\"elm/core:String.String\")"
+                .into(),
+            "A.f: oracle Some(\"t0 -> t1\"), nuni Some(\"t0 -> t0\")".into(),
             "C: oracle accept, nuni blocked".into(),
             "A: oracle accept, nuni reject (types)".into(),
             "B.h: oracle Some(\"Int\"), nuni Some(\"Float\")".into(),
         ];
         apply_corpus_rules(&entries, &mut r);
         assert_eq!(r.mismatches, ["B.h: oracle Some(\"Int\"), nuni Some(\"Float\")"]);
-        assert_eq!(r.ledger_fired.len(), 3, "{:?}", r.ledger_fired);
+        assert_eq!(r.ledger_fired.len(), 5, "{:?}", r.ledger_fired);
     }
 }

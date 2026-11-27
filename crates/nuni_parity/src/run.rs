@@ -58,12 +58,16 @@ pub struct Report {
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
     /// The members of its top-level recursive groups of two or more definitions, at least one
-    /// of them unannotated.
+    /// of them unannotated, and the top-level definitions holding such a `let` group.
     pub unannotated_recursive: BTreeMap<String, BTreeSet<String>>,
     /// The definitions its Types errors lie in.
     pub type_error_defs: BTreeMap<String, BTreeSet<String>>,
     /// The root modules it imports.
     pub imports: BTreeMap<String, Vec<String>>,
+    /// Per definition, the root-package values it refers to, as (module, definition).
+    pub refs: BTreeMap<String, BTreeMap<String, Vec<(String, String)>>>,
+    /// Its definitions' line ranges (1-based, inclusive), to place an oracle error.
+    pub def_lines: BTreeMap<String, Vec<(u32, u32, String)>>,
 }
 
 impl Report {
@@ -245,6 +249,35 @@ fn facts(result: &nuni_driver::ProjectResult, root: usize) -> Facts {
             .flatten()
             .map(|&d| name(d))
             .collect();
+        let mut rec = rec;
+        // `let` groups too: a top-level definition holding a recursive `let` group of two or
+        // more definitions with an unannotated one is affected the same way.
+        for (e, k) in hir.exprs.iter_enumerated() {
+            let nuni_ir::ExprKind::Let { defs, .. } = *k else { continue };
+            let ids: Vec<nuni_ir::LetDefId> =
+                hir.extra(defs).iter().map(|&d| nuni_ir::LetDefId(d)).collect();
+            let mut start = 0;
+            let mut affected = false;
+            for i in 0..ids.len() {
+                if hir.let_defs[ids[i]].group_end || i + 1 == ids.len() {
+                    let group = &ids[start..=i];
+                    affected |= group.len() > 1
+                        && group.iter().any(|&d| hir.let_defs[d].annotation.is_none());
+                    start = i + 1;
+                }
+            }
+            if !affected {
+                continue;
+            }
+            let at = hir.expr_span[e].0;
+            if let Some((d, _)) = hir
+                .defs
+                .iter_enumerated()
+                .find(|(_, def)| def.name_span.0 <= at && at <= hir.expr_span[def.body].1)
+            {
+                rec.insert(name(d));
+            }
+        }
         f.unannotated_recursive.insert(m.name.clone(), rec);
         let mut errs = BTreeSet::new();
         for d in m.diagnostics.iter().filter(|d| d.phase == Phase::Types) {
@@ -260,6 +293,39 @@ fn facts(result: &nuni_driver::ProjectResult, root: usize) -> Facts {
             }
         }
         f.type_error_defs.insert(m.name.clone(), errs);
+        // Each expression belongs to the definition whose span holds it.
+        let mut spans: Vec<(u32, u32, nuni_ir::DefIndex)> = hir
+            .defs
+            .iter_enumerated()
+            .map(|(i, d)| (d.name_span.0, hir.expr_span[d.body].1, i))
+            .collect();
+        spans.sort_unstable();
+        let mut refs: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+        for (e, k) in hir.exprs.iter_enumerated() {
+            let nuni_ir::ExprKind::Global(g) = *k else { continue };
+            if g.item.kind() != nuni_ir::ItemKind::Value {
+                continue;
+            }
+            let at = hir.expr_span[e].0;
+            let i = spans.partition_point(|&(start, _, _)| start <= at);
+            let Some(&(_, end, d)) = i.checked_sub(1).map(|i| &spans[i]) else { continue };
+            if at > end {
+                continue;
+            }
+            let (Some(target), Some(iface)) =
+                (name_of.get(&g.module), result.interfaces.get(g.module.0 as usize))
+            else {
+                continue;
+            };
+            let Some(v) = iface.values.get(g.item.index() as usize) else { continue };
+            refs.entry(name(d))
+                .or_default()
+                .push(((*target).to_owned(), result.interner.resolve(v.name).to_owned()));
+        }
+        f.refs.insert(m.name.clone(), refs);
+        let line = |b: u32| m.line_index.elm_position(m.source.bytes(), b).line;
+        let lines = spans.iter().map(|&(s, e, d)| (line(s), line(e), name(d))).collect();
+        f.def_lines.insert(m.name.clone(), lines);
     }
     f
 }
