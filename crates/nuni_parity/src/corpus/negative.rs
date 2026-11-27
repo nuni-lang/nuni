@@ -398,9 +398,12 @@ fn mutate_names(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u8
                     Operator::DropCtorArg => {
                         c.len() >= 2
                             && tree.node(c[0]).kind == SyntaxKind::EVar
-                            && tree
-                                .last_significant(c[0])
-                                .is_some_and(|t| toks.kind[t as usize] == TokenKind::UpperName)
+                            && tree.last_significant(c[0]).is_some_and(|t| {
+                                matches!(
+                                    toks.kind[t as usize],
+                                    TokenKind::UpperName | TokenKind::QualUpper
+                                )
+                            })
                     }
                     _ => c.len() >= 2,
                 })
@@ -517,6 +520,18 @@ struct Case {
     /// For a mutant: its stratum, and whether the oracle rejected it in that stratum's
     /// phases (Syntax; Imports or Names; Types).
     stratum_hit: Option<(Stratum, bool)>,
+}
+
+/// A mutant's ledger firings that its member's pristine sources do not have go back to being
+/// mismatches: the rules explain Elm bugs left in place, never a change the mutation made.
+fn keep_pristine_firings(r: &mut Report, pristine: &std::collections::BTreeSet<String>) {
+    let (keep, back): (Vec<String>, Vec<String>) =
+        std::mem::take(&mut r.ledger_fired).into_iter().partition(|l| pristine.contains(l));
+    r.ledger_fired = keep;
+    r.mismatches.extend(back.into_iter().map(|l| match l.split_once(": ") {
+        Some((_, line)) => line.to_owned(),
+        None => l,
+    }));
 }
 
 /// Gate A through `through`: the mutants and elm-format's files have no typed build, so no
@@ -690,6 +705,12 @@ impl Corpus {
         // the end took more than 6 GiB on 2,500 mutants.
         let mut judged_cases: std::collections::BTreeMap<String, Case> =
             std::collections::BTreeMap::new();
+        // The ledger firings of each mutated member's pristine sources, computed when a mutant
+        // of it fires (rarely): a mutant may keep only those (a mutation must not be excused
+        // by a rule that the member, unmutated, does not need).
+        let pristine_fired: std::cell::RefCell<
+            std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+        > = Default::default();
         let judge = |id: &String,
                      member: &&super::Member,
                      path: &String,
@@ -724,6 +745,33 @@ impl Corpus {
                 })
                 .map(|mut r| {
                     crate::ledger::apply_corpus_rules(&ledger, &mut r);
+                    if !r.ledger_fired.is_empty() {
+                        let mut memo = pristine_fired.borrow_mut();
+                        let own = memo.entry(member.key.clone()).or_insert_with(|| {
+                            let pristine = member.outcome.clone().ok_or_else(|| {
+                                crate::oracle::OracleError::Setup("never built".into())
+                            });
+                            nuni_elm_project::load_with(&member.dir, &pkgs)
+                                .ok()
+                                .and_then(|(p, _)| {
+                                    compare_verdicts(
+                                        &p,
+                                        &member.key,
+                                        pristine,
+                                        through,
+                                        hooks,
+                                        &targets,
+                                    )
+                                    .ok()
+                                })
+                                .map(|mut pr| {
+                                    crate::ledger::apply_corpus_rules(&ledger, &mut pr);
+                                    pr.ledger_fired.into_iter().collect()
+                                })
+                                .unwrap_or_default()
+                        });
+                        keep_pristine_firings(&mut r, own);
+                    }
                     r.oracle.clear();
                     r.nuni.clear();
                     r
@@ -771,6 +819,9 @@ impl Corpus {
             (String::new(), String::new(), crate::run::Tally::default());
         for (source, t) in SOURCES.iter().zip(tallies) {
             out.push_str(&t.listing());
+            for l in &t.ledger_fired {
+                out.push_str(&format!("LEDGER {l}\n"));
+            }
             lines.push_str(&format!(
                 "  {source}: {} cases, {} modules match, {} mismatches, {} internal errors, {} not compared\n",
                 t.cases,
@@ -869,6 +920,24 @@ mod tests {
                 Operator::DropCtorArg => assert_eq!(has(&out, b"Just,"), 1),
             }
         }
+    }
+
+    #[test]
+    fn a_mutant_keeps_only_its_members_pristine_firings() {
+        let mut r = Report {
+            ledger_fired: vec![
+                "ill-typed-recursive-group: Mark.Edit: oracle accept, nuni reject (types)".into(),
+                // The mutation's own: nuni accepting what Elm rightly rejects.
+                "ill-typed-recursive-group: Mark.Parser: oracle reject (types), nuni accept".into(),
+            ],
+            ..Report::default()
+        };
+        let pristine: std::collections::BTreeSet<String> =
+            ["ill-typed-recursive-group: Mark.Edit: oracle accept, nuni reject (types)".to_owned()]
+                .into();
+        keep_pristine_firings(&mut r, &pristine);
+        assert_eq!(r.ledger_fired.len(), 1);
+        assert_eq!(r.mismatches, ["Mark.Parser: oracle reject (types), nuni accept"]);
     }
 
     #[test]

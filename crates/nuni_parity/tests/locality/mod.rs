@@ -34,6 +34,11 @@ pub struct Config {
     /// The share of kept mutants (in percent) that must change something in the module: the
     /// diagnostics' count (Names), or a diagnostic of `phase` or a type (Types).
     pub min_changed: f64,
+    /// Whether half the modules (picked by the seed) are checked with their annotations
+    /// stripped (`oracle::strip_annotations`, the stripped corpus's transform), so that
+    /// unannotated inference, where a type follows its body, is exercised as much as checking
+    /// against annotations.
+    pub strip_half: bool,
 }
 
 fn parse(bytes: &[u8], opts: nuni_syntax::ParseOptions) -> SyntaxTree {
@@ -156,10 +161,12 @@ pub fn run(cfg: &Config) {
     let src_root = nuni_parity::oracle::default_cache_root().unwrap().join("corpus/src");
     let mut rng = SplitMix64::new(cfg.seed);
     let (mut kept, mut tried, mut changed) = (0usize, 0usize, 0usize);
-    // The planted cascade: mutants whose referrers changed, judged again as if they did not
-    // refer to the mutated definition (a cascading recovery would look like this); each must
-    // be caught.
-    let (mut cascades, mut caught) = (0usize, 0usize);
+    // The planted cascades: a mutant whose mutated definition's own type (Types) or own
+    // diagnostics changed, judged again with that definition not skipped, as if it were an
+    // unrelated one that a cascading recovery had changed; each must be caught. Counted per
+    // kind, so each comparison is shown to bite.
+    let (mut type_cascades, mut type_caught) = (0usize, 0usize);
+    let (mut diag_cascades, mut diag_caught) = (0usize, 0usize);
     let mut problems = Vec::new();
     let options = Options { retain: Retain::TypedIr, through: cfg.phase, ..Options::default() };
     let wanted = cfg.mutants;
@@ -172,6 +179,13 @@ pub fn run(cfg: &Config) {
         }
         let path = &m.modules[rng.below(m.modules.len())];
         let Ok(mut src) = std::fs::read(m.dir.join(path)) else { continue };
+        if cfg.strip_half
+            && rng.below(2) == 1
+            && let Some(stripped) =
+                std::str::from_utf8(&src).ok().and_then(nuni_parity::oracle::strip_annotations)
+        {
+            src = stripped.into_bytes();
+        }
         // The planted Names error, after everything (column 1 starts a new definition).
         src.extend_from_slice(cfg.probe);
         let opts = nuni_parity::corpus::parse_options_of(&m.dir);
@@ -291,19 +305,27 @@ pub fn run(cfg: &Config) {
             nuni_parity::nuni_side::module_digests(o2, &r2),
         );
         let hir = &o1.typed.as_ref().expect("analyzed").hir;
-        let judge = |refs: &BTreeSet<usize>| -> Vec<String> {
+        // The comparison, skipping the referrers in `refs` and, when `skip_k`, the mutated
+        // definition.
+        let judge = |refs: &BTreeSet<usize>, skip_k: bool| -> Vec<String> {
             let mut problems = Vec::new();
-            let skip1: Vec<(u32, u32)> =
-                std::iter::once(decls[k]).chain(refs.iter().map(|&i| decls[i])).collect();
-            let skip2: Vec<(u32, u32)> =
-                std::iter::once(mdecls[k]).chain(refs.iter().map(|&i| mdecls[i])).collect();
+            let mine = |ds: &[(u32, u32)]| -> Vec<(u32, u32)> {
+                skip_k
+                    .then_some(ds[k])
+                    .into_iter()
+                    .chain(refs.iter().filter(|&&i| skip_k || i != k).map(|&i| ds[i]))
+                    .collect()
+            };
+            let (skip1, skip2) = (mine(&decls), mine(&mdecls));
             let (n1, n2) = (
                 diags_outside(cfg.phase, o1, &skip1, de, 0),
                 diags_outside(cfg.phase, o2, &skip2, mdecls[k].1, delta),
             );
             assert!(!n1.is_empty(), "{} {path}: the planted error is not reported", m.key);
-            let skipped: BTreeSet<String> = std::iter::once(k)
-                .chain(refs.iter().copied())
+            let skipped: BTreeSet<String> = skip_k
+                .then_some(k)
+                .into_iter()
+                .chain(refs.iter().copied().filter(|&i| skip_k || i != k))
                 .filter_map(|i| {
                     hir.defs
                         .get(nuni_ir::DefIndex(i as u32))
@@ -342,7 +364,7 @@ pub fn run(cfg: &Config) {
             }
             problems
         };
-        problems.extend(judge(&refs));
+        problems.extend(judge(&refs, true));
         changed += usize::from(if cfg.phase >= Phase::Types {
             let types_of = |o: &ModuleOutcome| {
                 let mut v: Vec<(u16, String)> = o
@@ -358,16 +380,10 @@ pub fn run(cfg: &Config) {
         } else {
             o1.diagnostics.len() != o2.diagnostics.len()
         });
-        // A referrer whose type or digest changed: drop it from the skip set, and the check
-        // must object.
-        let names_of = |i: usize| {
-            hir.defs
-                .get(nuni_ir::DefIndex(i as u32))
-                .map(|d| r1.interner.resolve(d.name).to_owned())
-        };
-        // (Not the mutated definition itself, a recursive one being its own referrer.)
-        // Its type, its digest, or its own diagnostics of the phase (an annotated referrer
-        // keeps its type and reports the mismatch instead).
+        let name_k = hir
+            .defs
+            .get(nuni_ir::DefIndex(k as u32))
+            .map(|d| r1.interner.resolve(d.name).to_owned());
         let own = |o: &ModuleOutcome, (s, e): (u32, u32)| -> Vec<(u16, String)> {
             let mut v: Vec<(u16, String)> = o
                 .diagnostics
@@ -378,26 +394,30 @@ pub fn run(cfg: &Config) {
             v.sort();
             v
         };
-        let moved = refs.iter().filter(|&&i| i != k).any(|&i| {
-            names_of(i).is_some_and(|n| t1.get(&n) != t2.get(&n) || d1.get(&n) != d2.get(&n))
-                || own(o1, decls[i]) != own(o2, mdecls[i])
-        });
-        if moved {
-            cascades += 1;
-            caught += usize::from(!judge(&BTreeSet::new()).is_empty());
+        if cfg.phase >= Phase::Types && name_k.as_ref().is_some_and(|n| t1.get(n) != t2.get(n)) {
+            type_cascades += 1;
+            type_caught += usize::from(!judge(&refs, false).is_empty());
+        }
+        if own(o1, decls[k]) != own(o2, mdecls[k]) {
+            diag_cascades += 1;
+            diag_caught += usize::from(!judge(&refs, false).is_empty());
         }
     }
     let share = 100.0 * changed as f64 / kept.max(1) as f64;
     eprintln!(
         "{kept} local mutants kept of {tried}; {changed} ({share:.1}%) changed the module; \
-         {caught} of {cascades} planted cascades caught"
+         planted cascades caught: {type_caught} of {type_cascades} (types), {diag_caught} of \
+         {diag_cascades} (diagnostics)"
     );
     assert!(share >= cfg.min_changed, "too few mutants changed anything: {share:.1}%");
-    // Through Types a referrer's type follows the mutated definition's often; through Names
-    // a digest rarely moves, so none may be planted there.
     assert!(
-        caught == cascades && (cfg.phase < Phase::Types || cascades > 0),
-        "planted cascades: {caught} of {cascades} caught"
+        type_caught == type_cascades && diag_caught == diag_cascades,
+        "planted cascades missed: {type_caught}/{type_cascades}, {diag_caught}/{diag_cascades}"
+    );
+    assert!(diag_cascades >= 100, "only {diag_cascades} planted diagnostic cascades");
+    assert!(
+        cfg.phase < Phase::Types || type_cascades >= 100,
+        "only {type_cascades} planted type cascades"
     );
     assert!(
         problems.is_empty(),

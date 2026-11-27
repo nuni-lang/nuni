@@ -511,11 +511,26 @@ impl<'a> Infer<'a> {
     }
 
     fn bind(&mut self, v: u32, to: u32) -> Result<(), Fail> {
+        if self.ground[to as usize] {
+            // `v` takes the shared node's structure as its own (no variable can occur in it):
+            // its class keeps a private root, which a later failure can poison (I6).
+            self.adopt(v, to);
+            return Ok(());
+        }
         let lvl = self.level[v as usize];
         self.new_walk();
         self.occurs_adjust(v, to, lvl, 0)?;
         self.parent[v as usize] = to;
         Ok(())
+    }
+
+    /// Makes the private root `v` a shallow copy of the ground node `g`: the same content (its
+    /// children are `g`'s, shared), so `v` stays its class's root. A class is never linked
+    /// under a shared node: when a later unification of the class fails, the whole class
+    /// becomes `Error`, as in Elm (where each use has its own copy), while `g` stays intact.
+    fn adopt(&mut self, v: u32, g: u32) {
+        self.content[v as usize] = self.content[g as usize];
+        self.fields_ground[v as usize] = self.fields_ground[g as usize];
     }
 
     fn unify(&mut self, a: u32, b: u32, depth: u32) -> Result<(), Fail> {
@@ -625,23 +640,21 @@ impl<'a> Infer<'a> {
         Ok(())
     }
 
-    /// Links two roots being unified: a ground one stays the root (its structure is shared).
-    /// The root takes the lower of the two levels: whatever reached either side reaches it
-    /// (a root left at the higher level would be generalized while the lower side's binders
-    /// still see it).
+    /// Links two roots being unified. Against a ground one, the private side copies its
+    /// structure and stays a root ([`Self::adopt`]). Otherwise the root takes the lower of the
+    /// two levels: whatever reached either side reaches it (a root left at the higher level
+    /// would be generalized while the lower side's binders still see it).
     fn link(&mut self, a: u32, b: u32) {
-        let lvl = self.level[a as usize].min(self.level[b as usize]);
-        let root = if self.ground[a as usize] {
-            debug_assert!(!self.ground[b as usize], "two shared ground nodes are never linked");
-            self.parent[b as usize] = a;
-            a
-        } else {
-            self.parent[a as usize] = b;
-            b
-        };
-        if !self.ground[root as usize] {
-            self.level[root as usize] = lvl;
+        let (ga, gb) = (self.ground[a as usize], self.ground[b as usize]);
+        debug_assert!(!(ga && gb), "two shared ground nodes are never linked");
+        if ga || gb {
+            let (g, v) = if ga { (a, b) } else { (b, a) };
+            self.adopt(v, g);
+            return;
         }
+        let lvl = self.level[a as usize].min(self.level[b as usize]);
+        self.parent[a as usize] = b;
+        self.level[b as usize] = lvl;
     }
 
     /// Whether two ground types are equal (memoized for the module: they never change).
@@ -1400,15 +1413,21 @@ impl<'a> Infer<'a> {
                 let mut f = self.expr(func);
                 // The HIR is borrowed for `'a`, independently of `self`: no copy is needed.
                 let hir = self.hir;
+                // As Elm's `constrainCall`: the function against `p -> r` with a fresh `p`,
+                // then the argument against `p`. A failing argument then poisons its own
+                // class (the parameter's, shared with whatever else met it), not just the
+                // function type around it (I6).
                 for &a in hir.extra(args) {
                     let av = self.expr(ExprId(a));
+                    let p = self.fresh(Content::Flex(None));
                     let r = self.fresh(Content::Flex(None));
-                    let want = self.fresh(Content::Fn(av, r));
+                    let want = self.fresh(Content::Fn(p, r));
                     // From the function to the argument, whichever comes first (an operator's
                     // left operand precedes it).
                     let (fs, xs) = (self.hir.expr_span[func], self.hir.expr_span[ExprId(a)]);
                     let at_arg = (fs.0.min(xs.0), fs.1.max(xs.1));
                     self.expect(f, want, at_arg);
+                    self.expect(av, p, at_arg);
                     f = r;
                 }
                 f

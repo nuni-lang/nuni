@@ -105,9 +105,9 @@ each member offline, in a private ELM_HOME holding exactly its solved versions (
 --retry re-judges members that earlier builds excluded);
 report prints the yield; check compares nuni with every member's cached build, through
 --through (default syntax; through types the types too, from the rewrite-exposing builds;
---stripped checks the annotation-stripped corpus against its two builds). negative check judges the syntax negative suite in
-parity/negative.toml (elm-format's test files, the conformance tests, corpus mutants) and
-compares nuni with it through syntax. Results are recorded in parity/corpus.toml; re-runs skip what is done.
+--stripped checks the annotation-stripped corpus against its two builds). negative check judges the negative suite in
+parity/negative.toml (elm-format's test files, the conformance tests, corpus mutants in three
+strata) and compares nuni's verdicts with it through types. Results are recorded in parity/corpus.toml; re-runs skip what is done.
 
 Exit codes: 0 everything matched; 1 a mismatch (or, for spec-coverage, a problem); 2 nothing
 mismatched but something could not be compared (excluded, limit, internal, oracle failure,
@@ -263,7 +263,7 @@ fn corpus(step: &str, rest: &[&str]) -> Result<u8, String> {
     Ok(0)
 }
 
-/// `negative check [--jobs N] [--spec FILE]`: the syntax negative suite (`parity/negative.toml`,
+/// `negative check [--jobs N] [--spec FILE]`: the negative suite (`parity/negative.toml`,
 /// or another manifest of the same form, such as fresh seeds for mutation fuzzing), from the
 /// repository root.
 fn negative_check(rest: &[&str]) -> Result<u8, String> {

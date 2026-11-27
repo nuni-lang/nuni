@@ -299,6 +299,17 @@ modules each using 50 values of one module with large record types). Budgets: in
   failing one); the determinism test, now over the types mutants too, fails on it when fields
   are ranked by symbol (checked by a temporary switch, reverted). A diagnostic naming the field
   would need no such device (M5's error messages).
+- CP7 review: a mutant keeps only the ledger firings its member's pristine sources have (the
+  rules explain Elm bugs left in place, never the mutation's change), and `negative check`
+  lists every firing. I9's planted cascades are constructed: each mutant whose mutated
+  definition's own type or diagnostics changed is judged again without skipping it, and must
+  be caught (Types: 786 type and 1,585 diagnostic cascades; half the modules stripped of
+  annotations, so unannotated inference is exercised). I6: a private class never links under
+  a shared ground node (it copies the node's content, `adopt`), and a call constrains the
+  function against `p -> r` before the argument against `p` (Elm's `constrainCall`), so a
+  failing argument poisons its own class: one error where nuni reported two
+  (`( same p a, same p b, same p b )`). Moved to CP8: the pristine-annotation instance check
+  on the stripped corpus, `missing_interfaces`/merge tests, nuni on crashed members.
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 18 blockers, 9 distinct, all fixed;

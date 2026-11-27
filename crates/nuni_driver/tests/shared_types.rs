@@ -72,6 +72,17 @@ fn a_failure_between_two_ground_types_is_reported_once() {
 }
 
 #[test]
+fn a_private_variable_bound_to_a_ground_type_fails_once() {
+    // `p` takes `a`'s (shared, ground) type; against `b`'s it fails, and `p`'s own class
+    // becomes the poison type (not just the instance it met), so the third use adds nothing,
+    // as in Elm (review M4 CP5 round 2 N2, CP7 N2).
+    let other = "module Other exposing (..)\n\nimport Lib exposing (..)\n\n\nb : { x : V }\nb =\n    { x = V }\n";
+    let main = "module Main exposing (..)\n\nimport Lib exposing (..)\nimport Other exposing (..)\n\n\nsame x y =\n    [ x, y ]\n\n\nt p =\n    ( same p a, same p b, same p b )\n";
+    let (_, errors) = main_types(&project(&[("Lib", LIB), ("Other", other), ("Main", main)]));
+    assert_eq!(errors, 1);
+}
+
+#[test]
 fn a_large_polymorphic_import_has_its_own_allowance() {
     // Each use copies the imported scheme's 3,000-field record: the per-use budget (plan I5;
     // review M4 CP5 B1). Elm compiles it.

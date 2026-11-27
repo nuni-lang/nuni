@@ -11,5 +11,6 @@ fn names_diagnostics_are_local() {
         seed: 0x1209_2027,
         probe: b"\n\n\nnuniI9Probe =\n    nuniI9Unbound\n",
         min_changed: 5.0,
+        strip_half: false,
     });
 }

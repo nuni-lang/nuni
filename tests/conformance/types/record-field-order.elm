@@ -4,7 +4,7 @@ module Main exposing (..)
 
 -- Shared fields unify in name order (`alpha`, `mid`, `zeta`), never in the order symbols were
 -- numbered (`zeta` is met first here): `x` becomes `Int`, so does `y` through `mid`, and the
--- error is at `zeta`; `r : Int -> ()` (`String -> ()` in symbol order). The determinism test
+-- error is at `zeta`; `r : number -> a` (`String -> a` in symbol order). The determinism test
 -- (I12) checks this under several interner seeds.
 
 
