@@ -105,7 +105,7 @@ struct Infer<'a> {
     /// The imported modules' interfaces.
     ifaces: HashMap<ModuleId, &'a Interface>,
     /// Per imported table, whether each type reaches no variable (ground), computed once.
-    iface_ground: HashMap<ModuleId, Vec<bool>>,
+    iface_ground: HashMap<ModuleId, Vec<(bool, bool)>>,
     /// Imported ground types, converted once per module and shared.
     conv_ground: HashMap<(ModuleId, TypeId), u32>,
     /// Imported records whose fields are all ground: their field range, converted once.
@@ -1582,28 +1582,34 @@ impl<'a> Infer<'a> {
     /// Whether each type of module `m`'s interface table reaches no variable: one pass, as
     /// children precede parents in every table.
     fn ground_of(&mut self, m: ModuleId, t: TypeId) -> bool {
+        self.ground_bits(m, t).0
+    }
+
+    /// [`Infer::ground_of`], and for a record whether its fields all are ground.
+    fn ground_bits(&mut self, m: ModuleId, t: TypeId) -> (bool, bool) {
         if !self.iface_ground.contains_key(&m) {
             let table = &self.ifaces[&m].types;
-            let mut g: Vec<bool> = Vec::with_capacity(table.len());
+            let mut g: Vec<(bool, bool)> = Vec::with_capacity(table.len());
             for i in 0..table.len() {
-                let ok = match table.view(TypeId(i as u32)) {
-                    TypeView::Var { .. } | TypeView::Error => false,
-                    TypeView::Unit => true,
-                    TypeView::Fn(a, b) => g[a.0 as usize] && g[b.0 as usize],
+                let gr = |x: TypeId| g[x.0 as usize].0;
+                let bits = match table.view(TypeId(i as u32)) {
+                    TypeView::Var { .. } | TypeView::Error => (false, false),
+                    TypeView::Unit => (true, false),
+                    TypeView::Fn(a, b) => (gr(a) && gr(b), false),
                     TypeView::App(_, xs) | TypeView::Tuple(xs) => {
-                        xs.iter().all(|x| g[x.0 as usize])
+                        (xs.iter().all(|&x| gr(x)), false)
                     }
                     TypeView::Record { fields, ext, .. } => {
-                        fields.iter().all(|&(_, x)| g[x.0 as usize])
-                            && ext.is_none_or(|e| g[e.0 as usize])
+                        let fields_ground = fields.iter().all(|&(_, x)| gr(x));
+                        (fields_ground && ext.is_none_or(gr), fields_ground)
                     }
                     TypeView::Alias { actual, .. } => g[actual.0 as usize],
                 };
-                g.push(ok);
+                g.push(bits);
             }
             self.iface_ground.insert(m, g);
         }
-        self.iface_ground[&m].get(t.0 as usize).copied().unwrap_or(false)
+        self.iface_ground[&m].get(t.0 as usize).copied().unwrap_or((false, false))
     }
 
     /// Converts type `t` of module `m`'s interface. Its variables are `subst`'s (quantifiers,
@@ -1660,7 +1666,7 @@ impl<'a> Infer<'a> {
                 };
                 if fields.is_empty() {
                     tail
-                } else if fields.iter().all(|&(_, x)| self.ground_of(m, x)) {
+                } else if self.ground_bits(m, t).1 {
                     // Ground fields: one range for every use (an instance unifies by range).
                     let (start, len) = match self.conv_fields.get(&(m, t)) {
                         Some(&r) => r,

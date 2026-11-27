@@ -476,3 +476,14 @@ What made it linear, each found by profiling the work counter per group:
 - definitions' quantifier lists recorded at generalization, not re-walked (a walk after a
   flatten saw another field order);
 - records frozen per segment over their frozen rest, memoized (CP4 review B3).
+
+### CP5: import workloads (2026-11-27)
+`perf/gen/recgen.py` adds `rec-imported-{closed,ext}-*` (the alias and `f` in `Big`) and
+`mm-types-*` (200·k modules each using 50 values of one module with 1,000-field record
+types). All end Accept, no Limit; `nuni check --through types` 32 / 37 / 53 ms (imported
+closed), 35 / 45 / 62 ms (imported extensible, after computing "fields all ground" once per
+interface table: it was rescanned per use, 77% of instructions in `ground_of`), 31 / 40 / 58
+ms (mm-types, 202 / 402 / 802 modules). Recheck on the same: 2 / 4 / 8 ms on `rec-ext`
+(was 13 / 45 / 175 and earlier 1.9 s at 4x): ground pairs and extension fills memoized across
+uses, ground types' variable walks skipped, and substitutions binary-searched (a 10,001-field
+literal record is generalized over 10,000 `number` variables, and each lookup was linear).

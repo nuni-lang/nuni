@@ -83,8 +83,8 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - R4: through Types, an uncovered construct reads `error [types 3009] … does not cover yet` and `rejected (types)`, like a real type error. Milestone 4 removes it; until then, consider a distinct verdict word.
 
 ## M4 CP1: contract and recheck skeleton
-- N4 (for CP5): recheck's `scheme_eq` walks every use's whole scheme type (a fresh memo per use, no identity shortcut for ground parts, no ground pairs shared across uses, as the plan specifies). Fine at CP1; `mm-types` and the imported 5,000-field workloads need it.
-- N5 (for CP5): `Hir::effect_cmd`/`effect_sub` have no test yet (an effect module needs kernel-package parse options); add one with CP5's effect-module typing.
+- N4 (for CP5, done in CP5: ground pairs and extension fills memoized, substitutions binary-searched): recheck's `scheme_eq` walks every use's whole scheme type (a fresh memo per use, no identity shortcut for ground parts, no ground pairs shared across uses, as the plan specifies). Fine at CP1; `mm-types` and the imported 5,000-field workloads need it.
+- N5 (for CP5, done: conformance types/effect-module and effect-module-wrong-on-effects): `Hir::effect_cmd`/`effect_sub` have no test yet (an effect module needs kernel-package parse options); add one with CP5's effect-module typing.
 
 ## M4 CP2 (expressions), round 1
 - B1 class-named union parameters instantiated without their class: fixed (`Class::of_name` per parameter; conformance ctor-class, ctor-class-mismatch; spec types.ctor).

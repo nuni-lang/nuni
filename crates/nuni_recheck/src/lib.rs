@@ -49,6 +49,9 @@ pub fn recheck(typed: &TypedIr, deps: &[Arc<Interface>]) -> Result<(), Vec<Reche
         class: nuni_ir::alias_classes(&typed.types),
         inst: typed.inst.iter().map(|&(e, start, len)| (e, (start, len))).collect(),
         errors: Vec::new(),
+        ground: Default::default(),
+        ground_pairs: Default::default(),
+        ext_pairs: Default::default(),
     };
     // Canonical records: an extension is a variable, the poison type or absent.
     for i in 0..typed.types.len() {
@@ -136,6 +139,14 @@ struct Check<'a> {
     class: IndexVec<TypeId, u32>,
     inst: HashMap<ExprId, (u32, u32)>,
     errors: Vec<RecheckError>,
+    /// Per scheme table (by address) and type: whether it reaches no variable, and for a
+    /// record whether its fields all are (its extension aside).
+    ground: std::cell::RefCell<HashMap<usize, Vec<(bool, bool)>>>,
+    /// Results of comparing a ground scheme type with a module type: they hold for every use
+    /// (no substitution reaches them), so they are kept across uses.
+    ground_pairs: std::cell::RefCell<HashMap<(usize, TypeId, TypeId), bool>>,
+    /// Results for a record whose quantified extension a use fills: by the filling argument.
+    ext_pairs: std::cell::RefCell<HashMap<(usize, TypeId, TypeId, TypeId), bool>>,
 }
 
 impl Check<'_> {
@@ -207,7 +218,45 @@ impl Check<'_> {
     /// module types in `subst` is the module type `m`. A fresh memo per use: the result
     /// depends on the substitution.
     fn scheme_eq(&self, src: &TypeTable, s: TypeId, subst: &[(TypeId, TypeId)], m: TypeId) -> bool {
-        self.scheme_in(src, s, subst, m, &mut HashSet::default(), 0)
+        // Sorted by quantifier, for binary search (a scheme may have thousands of quantifiers:
+        // a literal record of `number` fields).
+        let mut sorted = subst.to_vec();
+        sorted.sort_unstable_by_key(|&(q, _)| q);
+        self.scheme_in(src, s, &sorted, m, &mut HashSet::default(), 0)
+    }
+
+    /// Whether `s` of the scheme table `src` reaches no variable (one pass per table: children
+    /// precede parents).
+    fn is_ground(&self, src: &TypeTable, s: TypeId) -> bool {
+        self.ground_bits(src, s).0
+    }
+
+    /// [`Check::is_ground`], and for a record whether its fields all are ground.
+    fn ground_bits(&self, src: &TypeTable, s: TypeId) -> (bool, bool) {
+        let key = std::ptr::from_ref(src) as usize;
+        let mut ground = self.ground.borrow_mut();
+        let g = ground.entry(key).or_insert_with(|| {
+            let mut g: Vec<(bool, bool)> = Vec::with_capacity(src.len());
+            for i in 0..src.len() {
+                let gr = |x: TypeId| g[x.0 as usize].0;
+                let bits = match src.view(TypeId(i as u32)) {
+                    TypeView::Var { .. } | TypeView::Error => (false, false),
+                    TypeView::Unit => (true, false),
+                    TypeView::Fn(a, b) => (gr(a) && gr(b), false),
+                    TypeView::App(_, xs) | TypeView::Tuple(xs) => {
+                        (xs.iter().all(|&x| gr(x)), false)
+                    }
+                    TypeView::Record { fields, ext, .. } => {
+                        let fields_ground = fields.iter().all(|&(_, x)| gr(x));
+                        (fields_ground && ext.is_none_or(gr), fields_ground)
+                    }
+                    TypeView::Alias { actual, .. } => g[actual.0 as usize],
+                };
+                g.push(bits);
+            }
+            g
+        });
+        g.get(s.0 as usize).copied().unwrap_or((false, false))
     }
 
     fn scheme_in(
@@ -224,13 +273,38 @@ impl Check<'_> {
         if depth > MAX_DEPTH || !seen.insert((s, m)) {
             return true;
         }
+        // A ground scheme part compares the same at every use: kept across uses (types are
+        // DAGs, so a result is never one assumed while it was computed).
+        let key = (std::ptr::from_ref(src) as usize, s, m);
+        let ground = self.is_ground(src, s);
+        if ground && let Some(&r) = self.ground_pairs.borrow().get(&key) {
+            return r;
+        }
+        let r = self.scheme_node(src, s, subst, m, seen, depth);
+        if ground {
+            self.ground_pairs.borrow_mut().insert(key, r);
+        }
+        r
+    }
+
+    /// One node of [`Check::scheme_in`], `s` and `m` with aliases followed.
+    fn scheme_node(
+        &self,
+        src: &TypeTable,
+        s: TypeId,
+        subst: &[(TypeId, TypeId)],
+        m: TypeId,
+        seen: &mut HashSet<(TypeId, TypeId)>,
+        depth: u32,
+    ) -> bool {
+        let tt = &self.t.types;
         let go = |x: TypeId, y: TypeId, seen: &mut HashSet<(TypeId, TypeId)>| {
             self.scheme_in(src, x, subst, y, seen, depth + 1)
         };
         match (src.view(s), tt.view(m)) {
             (TypeView::Error, _) | (_, TypeView::Error) => true,
-            (TypeView::Var { .. }, _) => match subst.iter().find(|&&(q, _)| q == s) {
-                Some(&(_, arg)) => self.eq(arg, m),
+            (TypeView::Var { .. }, _) => match lookup(subst, s) {
+                Some(arg) => self.eq(arg, m),
                 // A variable no quantifier names: only the module's own table can mean it.
                 None => std::ptr::eq(src, tt) && self.eq(s, m),
             },
@@ -248,22 +322,30 @@ impl Check<'_> {
                 // A quantified extension instantiated by a record: the module's (flat) record
                 // is the scheme's fields and the argument's together, a field both have
                 // keeping the scheme's (outer) one (`gatherFields`).
-                let arg = e1.and_then(|x| subst.iter().find(|&&(q, _)| q == x)).map(|&(_, a)| a);
+                let arg = e1.and_then(|x| lookup(subst, x));
                 if let Some(a) = arg
                     && let TypeView::Record { fields: fa, ext: ea, .. } = tt.view(unalias(tt, a))
                 {
+                    // Compared once per filling argument when the scheme's fields are ground.
+                    let key = (std::ptr::from_ref(src) as usize, s, m, a);
+                    let fields_ground = self.ground_bits(src, s).1;
+                    if fields_ground && let Some(&r) = self.ext_pairs.borrow().get(&key) {
+                        return r;
+                    }
                     let inner: Vec<_> =
                         fa.iter().filter(|&&(n, _)| field(f1, n).is_none()).collect();
-                    return f2.len() == f1.len() + inner.len()
+                    let r = f2.len() == f1.len() + inner.len()
                         && f1.iter().all(|&(n, x)| field(f2, n).is_some_and(|y| go(x, y, seen)))
-                        && inner
-                            .iter()
-                            .all(|&&(n, x)| field(f2, n).is_some_and(|y| self.eq(x, y)))
+                        && inner.iter().all(|&&(n, x)| field(f2, n).is_some_and(|y| self.eq(x, y)))
                         && match (ea, e2) {
                             (None, None) => true,
                             (Some(x), Some(y)) => self.eq(x, y),
                             _ => false,
                         };
+                    if fields_ground {
+                        self.ext_pairs.borrow_mut().insert(key, r);
+                    }
+                    return r;
                 }
                 f1.len() == f2.len()
                     && f1.iter().zip(f2).all(|(&(n1, x), &(n2, y))| n1 == n2 && go(x, y, seen))
@@ -1009,7 +1091,9 @@ impl Check<'_> {
             }
             let quants = slice(&tir.quants, q);
             let mut own = Vec::new();
-            variables(&tir.types, tir.local_type[l], &mut HashSet::default(), &mut own);
+            if !self.is_ground(&tir.types, tir.local_type[l]) {
+                variables(&tir.types, tir.local_type[l], &mut HashSet::default(), &mut own);
+            }
             let distinct: HashSet<TypeId> = quants.iter().copied().collect();
             if distinct.len() != quants.len() || !quants.iter().all(|x| own.contains(x)) {
                 let msg =
@@ -1058,7 +1142,10 @@ impl Check<'_> {
         }
         // Quantifiers: exactly the scheme type's variables, each once.
         let mut vars = Vec::new();
-        variables(&self.t.types, scheme.ty, &mut HashSet::default(), &mut vars);
+        // (A ground type has none: no walk.)
+        if !self.is_ground(&self.t.types, scheme.ty) {
+            variables(&self.t.types, scheme.ty, &mut HashSet::default(), &mut vars);
+        }
         let quants = self.t.quantifiers(scheme);
         let qset: HashSet<TypeId> = quants.iter().copied().collect();
         let vset: HashSet<TypeId> = vars.iter().copied().collect();
@@ -1100,6 +1187,11 @@ fn admits(table: &TypeTable, c: Class, t: TypeId, depth: u32) -> bool {
         TypeView::Tuple(xs) => c == Class::Comparable && xs.iter().all(|&x| comparable(x)),
         _ => false,
     }
+}
+
+/// A quantifier's argument in a substitution sorted by quantifier.
+fn lookup(subst: &[(TypeId, TypeId)], q: TypeId) -> Option<TypeId> {
+    subst.binary_search_by_key(&q, |&(x, _)| x).ok().map(|i| subst[i].1)
 }
 
 /// A field's type in a record's fields (sorted by symbol).

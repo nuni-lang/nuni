@@ -57,9 +57,9 @@ fn every_corpus_module_passes_recheck() {
     assert!(modules > 13_000, "only {modules} accepted modules");
     // 6,421 at M4 CP1 (literals, variables, lambdas, calls), 51,633 at CP2 (`if`, `case`,
     // lists, tuples, negation, constructors), 55,509 at CP3 (patterns, `let`), 58,293 at CP4
-    // (records, aliases), 99,994 at CP5 imports: it grows with every checkpoint, so raise this
-    // floor as it does.
-    assert!(typed_exprs > 95_000, "only {typed_exprs} typed expressions: nothing was checked");
+    // (records, aliases), 99,994 at CP5 imports, 25,986,511 with dependencies through Types
+    // (CP5): raise this floor as it grows.
+    assert!(typed_exprs > 25_000_000, "only {typed_exprs} typed expressions: nothing was checked");
     assert!(
         problems.is_empty(),
         "{} fail, first: {:#?}",

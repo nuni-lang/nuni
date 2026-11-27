@@ -249,6 +249,17 @@ modules each using 50 values of one module with large record types). Budgets: in
   escape). A `let` annotation variable that escapes is a Types error (`ESCAPED_TYPE_VARIABLE`)
   where Elm crashes; a local's quantifiers are recorded at its group's generalization. Recheck
   checks a `let` local's quantifiers in both directions against the binders in scope.
+- CP5: dependencies are analyzed through Types and *trusted*: Elm built every dependency, so
+  a dependency module's own Types errors do not reject it (they stay among its diagnostics;
+  the corpus test `dependency_types` keeps such modules to known Elm accidents, today one:
+  an ill-typed unannotated recursive group Elm accepts, ledgered `ill-typed-recursive-group`,
+  decline-bug). The gate and the corpus recheck skip modules with Types errors. `corpus
+  check --through types` compares verdicts only (Gate A) until CP6's typed builds; a ledger
+  test is judged only through its own phase. Rows: a field repeated through an extension
+  keeps its outer occurrence (`gatherFields`), in unification, freezing, quantifier walks and
+  recheck. A destructuring generalizes each bound local's own type (a constructor's argument
+  is not reachable from its union's type). `link` gives the root the lower level. Recheck
+  memoizes ground pairs and extension fills across uses and binary-searches substitutions.
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 18 blockers, 9 distinct, all fixed;

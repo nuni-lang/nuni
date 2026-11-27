@@ -291,7 +291,15 @@ pub fn run_all(
                 })
                 .unwrap_or_else(|| rel.clone());
             let module = nuni_driver::parse_file(case.header_source()?.into_bytes()).name;
-            judge_ledgered(&ledger, id, &from_root, &module, &header, &mut report)?;
+            // A deviation in a later phase than this comparison reaches cannot show here (the
+            // negative suite runs through Names): judged only where it is visible.
+            let later = matches!(
+                header.expect.as_ref().map(Expect::record),
+                Some((_, Some(p))) if p > through
+            );
+            if !later {
+                judge_ledgered(&ledger, id, &from_root, &module, &header, &mut report)?;
+            }
         }
         out.push(TestOutcome { name: rel, report });
     }
