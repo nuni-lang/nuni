@@ -3,10 +3,37 @@
 Type inference assigns every definition and expression of a module a type, or rejects the
 module in the Types phase (elm 0.19.1 `compiler/src/Type/`). Inference is Hindley–Milner with
 let-polymorphism: a definition's type is generalized over the variables nothing outside it
-fixes. This chapter grows with milestone 4; the forms not yet written here are still checked by
-the earlier milestones' rules only.
+fixes. A type error rejects the module; the rules below say which types each form requires and
+gives.
 
 ## Expressions
+
+<a id="types.literal"></a>
+**[types.literal]** An integer literal has type `number` (it may be used as an `Int` or a
+`Float`), a float literal `Float`, a string literal `String`, a character literal `Char`, and
+`()` has type `()`.
+
+<a id="types.var"></a>
+**[types.var]** A variable has the type of what it names. A top-level or `let` definition's
+type is generalized (types.def, types.let), and every use instantiates its variables afresh, so
+one definition may be used at several types; a variable a pattern binds (a function's or a
+lambda's parameter, a `case` branch's) has one type throughout its scope.
+
+<a id="types.lambda"></a>
+**[types.lambda]** `\p₁ … pₙ -> e` has type `t₁ -> … -> tₙ -> t`, where each pattern `pᵢ` has
+type `tᵢ` and `e` has type `t`. A definition `f p₁ … pₙ = e` is the lambda's type the same way.
+
+<a id="types.call"></a>
+**[types.call]** In `f e₁ … eₙ`, `f` must have a function type taking at least `n` arguments:
+`f` is checked against `t₁ -> … -> tₙ -> r` for fresh `tᵢ` and `r`, then each argument `eᵢ`
+against `tᵢ`, in order (`Constrain/Expression.hs` `constrainCall`); the call has type `r`, a
+function type itself when `f` takes more arguments. Calling a value that is not a function is a
+type error.
+
+<a id="types.operator"></a>
+**[types.operator]** `a op b` calls the operator's function with `a` and `b` (types.call), the
+operators grouped by their precedence and associativity (names.operator): `1 + 2 * 3` is
+`(+) 1 ((*) 2 3)`. `(op)` is the function itself.
 
 <a id="types.if"></a>
 **[types.if]** Every condition of an `if` has type `Bool`, and every branch, the final `else`
@@ -65,6 +92,24 @@ expression, it is not a `number`), a string pattern `String`, a character patter
 `T a₁ … aₘ` with each parameter replaced by a fresh variable (classed by its name, as in
 types.ctor), and each `pᵢ` has the corresponding `tᵢ`.
 
+## Definitions
+
+<a id="types.def"></a>
+**[types.def]** A module's top-level definitions are checked in groups of mutually dependent
+definitions, in dependency order, exactly as a `let`'s (types.let, types.let.annotation): an
+unannotated group's members have one type each throughout the group and are generalized after
+it, so a later definition may use them at several types; an annotated definition has its
+annotation's type.
+
+<a id="types.infinite"></a>
+**[types.infinite]** A type never contains itself: a unification that would make a variable
+stand for a type containing it (`f x = x x`) is a type error.
+
+<a id="types.error"></a>
+**[types.error]** Once a part of a definition fails to check, it has an error type that agrees
+with every other type, so it adds no further error of its own; a later mismatch between other
+parts is still an error (`[ [ 1, "a" ], "b" ]` has two).
+
 ## Let
 
 <a id="types.let"></a>
@@ -101,6 +146,13 @@ order fields are written in does not matter.
 <a id="types.record"></a>
 **[types.record]** A record `{ f₁ = e₁, …, fₙ = eₙ }` has the closed type
 `{ f₁ : t₁, …, fₙ : tₙ }` of its fields' types; `{}` has type `{}`.
+
+<a id="types.record.unify"></a>
+**[types.record.unify]** Two record types agree when their shared fields agree, compared in
+field-name order and each compared even after one fails, and the fields only one side has fit
+the other side's extension: a closed record has no room for them, so `{ a : Int }` and
+`{ b : Int }` do not agree, while `{ r | a : Int }` and `{ a : Int, b : Int }` do, `r` being
+`{ b : Int }` (`Type/Unify.hs` `unifyRecord`).
 
 <a id="types.record.access"></a>
 **[types.record.access]** `e.f` has type `t` where `e` has type `{ r | f : t }` for some `r`:

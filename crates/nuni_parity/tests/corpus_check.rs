@@ -76,6 +76,11 @@ fn copy_dir(from: &Path, to: &Path) {
 fn corpus_check(repo: &Path, cache: &Path, args: &[&str], inject: Option<&str>) -> (i32, String) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_nuni_parity"));
     cmd.args(["corpus", "check"]).args(args).current_dir(repo).env("NUNI_CACHE", cache);
+    // The fixture has no typed build: through Syntax unless a test names a phase (the
+    // default, Types, compares types too).
+    if !args.contains(&"--through") {
+        cmd.args(["--through", "syntax"]);
+    }
     match inject {
         Some(m) => cmd.env("NUNI_PARITY_INJECT_INTERNAL", m),
         None => cmd.env_remove("NUNI_PARITY_INJECT_INTERNAL"),
@@ -206,7 +211,7 @@ fn a_recorded_oracle_crash_is_ledgered_only_for_its_bytes_and_signature() {
         (
             0,
             format!(
-                "LEDGER unannotated-oracle-crash: fixture/app: {vector}\n\
+                "LEDGER unannotated-oracle-crash: fixture/app {vector}\n\
                  ledger unannotated-oracle-crash: fired 1 time\n\
                  corpus check through syntax: 1 members, 0 modules match, 0 mismatches, \
                  0 internal errors, 0 not compared, 0 unjudged (0 rejections differ in first-error position)\n"
@@ -214,6 +219,10 @@ fn a_recorded_oracle_crash_is_ledgered_only_for_its_bytes_and_signature() {
             .as_str()
         )
     );
+    // nuni still checks a crashed member: its internal errors fail the run.
+    let (code, out) = corpus_check(&repo, &cache, &[], Some("Main"));
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("INTERNAL fixture/app Main"), "{out}");
     // Recorded on other bytes: unbuilt.
     record(format!("{} {vector}", "0".repeat(key.len())));
     let (code, out) = corpus_check(&repo, &cache, &[], None);

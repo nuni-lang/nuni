@@ -1,4 +1,4 @@
--- nuni-test: types.let.annotation
+-- nuni-test: types.let.annotation, types.def
 -- expect: accept
 module Main exposing (..)
 

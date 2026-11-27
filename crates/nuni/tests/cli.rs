@@ -122,6 +122,22 @@ fn x_equals_one_dumps_as_number() {
 }
 
 #[test]
+fn dump_types_of_every_expression() {
+    // Outer first; the end is exclusive (Elm's regions); variables named per line.
+    let f = write("exprs.elm", "f y =\n    [ y, y ]\n");
+    let (out, err, code) = nuni(&["dump", "types", "--expressions", &f]);
+    assert_eq!((out.as_str(), code), ("2:5-2:13 List a\n2:7-2:8 a\n2:10-2:11 a\n", 0), "{err}");
+    assert_eq!(
+        nuni(&["dump", "types", &f, "--json", "--expressions"]).0,
+        "[{\"start\":{\"line\":2,\"col\":5},\"end\":{\"line\":2,\"col\":13},\"type\":\"List a\"},\
+         {\"start\":{\"line\":2,\"col\":7},\"end\":{\"line\":2,\"col\":8},\"type\":\"a\"},\
+         {\"start\":{\"line\":2,\"col\":10},\"end\":{\"line\":2,\"col\":11},\"type\":\"a\"}]\n"
+    );
+    // Only `dump types` takes it.
+    assert_eq!(nuni(&["dump", "cst", "--expressions", &f]).2, 2);
+}
+
+#[test]
 fn dump_tokens_and_cst_of_a_small_file() {
     let f = write("small.elm", "x = 1\n");
     let tokens = "LowerName      0..1 \"x\"\nWhitespace     1..2 \" \"\nEquals         2..3 \"=\"\nWhitespace     3..4 \" \"\nInt            4..5 \"1\"\nNewline        5..6 \"\\n\"\n";
@@ -139,6 +155,7 @@ fn help_documents_every_dump_format() {
         "dump tokens",
         "dump cst",
         "dump types",
+        "--expressions",
         "first_token",
         "\"name\"",
         "check <dir>",
@@ -292,10 +309,11 @@ fn app_dir(name: &str) -> String {
 #[test]
 fn check_through_a_phase() {
     let dir = app_dir("through-app");
-    // The default is `names`; the missing import is an Imports error there.
+    // The default is `types`; the missing import is an Imports error there, and through Names.
     let (out, err, code) = nuni(&["check", &dir]);
     assert_eq!((out.as_str(), code), ("Main: rejected (imports)\n", 1), "{err}");
     assert!(err.contains("[imports 2001]"), "{err}");
+    assert_eq!(nuni(&["check", &dir, "--through", "types"]).0, out);
     assert_eq!(nuni(&["check", &dir, "--through", "names"]).0, out);
     // Through Syntax, imports decide nothing.
     let (out, err, code) = nuni(&["check", &dir, "--through", "syntax"]);

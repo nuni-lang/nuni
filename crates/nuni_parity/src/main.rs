@@ -104,7 +104,7 @@ downloads and verifies every needed version into $NUNI_CACHE/corpus; build runs 
 each member offline, in a private ELM_HOME holding exactly its solved versions (2 at a time;
 --retry re-judges members that earlier builds excluded);
 report prints the yield; check compares nuni with every member's cached build, through
---through (default syntax; through types the types too, from the rewrite-exposing builds;
+--through (default types, with the types too, from the rewrite-exposing builds;
 --stripped checks the annotation-stripped corpus against its two builds). negative check judges the negative suite in
 parity/negative.toml (elm-format's test files, the conformance tests, corpus mutants in three
 strata) and compares nuni's verdicts with it through types. Results are recorded in parity/corpus.toml; re-runs skip what is done.
@@ -218,7 +218,7 @@ fn spec_coverage(spec: &str, tests: &str) -> Result<u8, String> {
 
 /// `corpus <step> [--jobs N] [--retry]`, from the repository root.
 fn corpus(step: &str, rest: &[&str]) -> Result<u8, String> {
-    let (mut jobs, mut retry, mut through) = (None, false, Phase::Syntax);
+    let (mut jobs, mut retry, mut through) = (None, false, Phase::Types);
     let mut variant = crate_variant("pristine").expect("a variant");
     let mut stripped = false;
     let mut args = rest.iter();

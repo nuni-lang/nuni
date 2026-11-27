@@ -3,7 +3,9 @@
 //! ```text
 //! nuni dump tokens <file> [--json]   every token: kind, byte range, text
 //! nuni dump cst <file> [--json]      the syntax tree: kind and token range, indented
-//! nuni dump types <file> [--json]    `name : type` for every top-level definition
+//! nuni dump types <file> [--expressions] [--json]
+//!                                    `name : type` for every top-level definition, or the
+//!                                    type of every expression
 //! nuni check <dir> [--through PHASE] check the Elm project in <dir> (its elm.json)
 //! ```
 //!
@@ -21,13 +23,13 @@ use nuni_syntax::{SyntaxTree, TokenKind};
 const USAGE: &str = "usage:
   nuni dump tokens <file> [--json]
   nuni dump cst <file> [--json]
-  nuni dump types <file> [--json]
+  nuni dump types <file> [--expressions] [--json]
   nuni check <dir> [--through PHASE]
   nuni --help";
 
 const HELP: &str =
-    "nuni: an Elm-syntax compiler frontend (milestone 4 in progress: the full syntax,
-modules, imports, names and types).
+    "nuni: an Elm-syntax compiler frontend (the full syntax, modules, imports, names and
+types).
 
 COMMANDS
   nuni dump tokens <file> [--json]
@@ -44,7 +46,7 @@ COMMANDS
       text:  one line per node, indented two spaces per level: KIND FIRST..END
       json:  {\"kind\": KIND, \"first_token\": N, \"end_token\": N, \"children\": [...]}
 
-  nuni dump types <file> [--json]
+  nuni dump types <file> [--expressions] [--json]
       The inferred type of every top-level definition, in source order, written as
       Elm writes types: variables a, b, ... in order of appearance, constrained ones
       number, comparable, appendable, compappend (then number1, ...), annotation
@@ -52,6 +54,10 @@ COMMANDS
       an error; a type larger than 100,000 nodes ends in `…`.
       text:  `name : type`, one per line
       json:  [{\"name\": STRING, \"type\": STRING}, ...]
+      With --expressions, the type of every expression instead, ordered by start, then
+      end (outer first): `LINE:COL-LINE:COL type`, the end exclusive, as Elm's regions;
+      variables named per line.
+      json:  [{\"start\": {\"line\": N, \"col\": N}, \"end\": {...}, \"type\": STRING}, ...]
 
   nuni check <dir> [--through PHASE]
       Checks the Elm application or package whose elm.json is in <dir>, with its
@@ -66,8 +72,8 @@ COMMANDS
       its diagnostics labelled `PACKAGE:Module:LINE:COLUMN`. An elm.json Elm would refuse
       (bad JSON, a missing source directory, an application without elm/core or
       elm/json, missing packages) is an input error. `--through` may come first.
-      PHASE is the last phase checked: syntax, imports, names (the default until type
-      inference covers the whole language), types, patterns or main.
+      PHASE is the last phase checked: syntax, imports, names, types (the default),
+      patterns or main.
 
 `dump` treats the file as a standalone module, named after its header or `Main` if it
 has none (as Elm allows for a file outside the source directories; `check` requires a
@@ -190,6 +196,48 @@ fn dump_cst(tree: &SyntaxTree, json: bool) -> String {
     out
 }
 
+/// `dump types --expressions`: every expression's type, ordered by start, then end
+/// descending (outer first), then `ExprId`.
+fn dump_expression_types(result: &ProjectResult, m: &ModuleOutcome, json: bool) -> String {
+    let Some(typed) = &m.typed else { return if json { "[]\n".into() } else { String::new() } };
+    let hir = &typed.hir;
+    let mut order: Vec<nuni_ir::ExprId> = hir.exprs.iter_enumerated().map(|(e, _)| e).collect();
+    order.sort_by_key(|&e| {
+        let (s, t) = hir.expr_span[e];
+        (s, std::cmp::Reverse(t), e)
+    });
+    let src = m.source.bytes();
+    let mut out = String::new();
+    if json {
+        out.push('[');
+    }
+    for (i, &e) in order.iter().enumerate() {
+        let (s, t) = hir.expr_span[e];
+        let (a, b) = (m.line_index.elm_position(src, s), m.line_index.elm_position(src, t));
+        let ty = nuni_ir::display_type(&typed.types, typed.expr_type[e], &result.interner);
+        if json {
+            if i > 0 {
+                out.push(',');
+            }
+            let _ = write!(
+                out,
+                "{{\"start\":{{\"line\":{},\"col\":{}}},\"end\":{{\"line\":{},\"col\":{}}},\"type\":{}}}",
+                a.line,
+                a.col,
+                b.line,
+                b.col,
+                json_str(&ty)
+            );
+        } else {
+            let _ = writeln!(out, "{}:{}-{}:{} {ty}", a.line, a.col, b.line, b.col);
+        }
+    }
+    if json {
+        out.push_str("]\n");
+    }
+    out
+}
+
 fn dump_types(result: &ProjectResult, m: &ModuleOutcome, json: bool) -> String {
     let Some(typed) = &m.typed else { return if json { "[]\n".into() } else { String::new() } };
     let mut out = String::new();
@@ -257,8 +305,14 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         }
         ["dump", what @ ("tokens" | "cst" | "types"), rest @ ..] => {
             let json = rest.contains(&"--json");
-            let file = match rest.iter().filter(|a| **a != "--json").collect::<Vec<_>>()[..] {
-                [file] if rest.len() <= 2 => *file,
+            let expressions = *what == "types" && rest.contains(&"--expressions");
+            let flags = 1 + usize::from(json) + usize::from(expressions);
+            let file = match rest
+                .iter()
+                .filter(|a| **a != "--json" && !(expressions && **a == "--expressions"))
+                .collect::<Vec<_>>()[..]
+            {
+                [file] if rest.len() <= flags => *file,
                 _ => return Err(USAGE.into()),
             };
             let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
@@ -268,7 +322,11 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 let options = Options { retain: Retain::TypedIr, ..Options::default() };
                 let result = check(&project, &options);
                 let m = result.modules.iter().find(|m| m.package == 0).ok_or("no module")?;
-                print!("{}", dump_types(&result, m, json));
+                if expressions {
+                    print!("{}", dump_expression_types(&result, m, json));
+                } else {
+                    print!("{}", dump_types(&result, m, json));
+                }
                 eprint!(
                     "{}",
                     diagnostics_text(&m.diagnostics, m.source.bytes(), &m.line_index, file)
@@ -381,7 +439,7 @@ fn check_args(args: &[&str]) -> Result<(String, Phase), String> {
         }
     }
     let dir = dir.ok_or_else(|| format!("check: which directory?\n{USAGE}"))?;
-    Ok((dir, through.unwrap_or(Phase::Names)))
+    Ok((dir, through.unwrap_or(Phase::Types)))
 }
 
 fn main() -> ExitCode {

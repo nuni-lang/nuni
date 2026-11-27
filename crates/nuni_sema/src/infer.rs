@@ -34,6 +34,10 @@ use nuni_ir::{
     TypeView, TypedIr,
 };
 
+/// How many nested expressions [`Infer::expr`] walks on one stack before moving to a fresh
+/// one (well within a [`nuni_base::STACK_SIZE`] stack, debug builds included).
+const EXPR_STACK_STEP: u32 = 20_000;
+
 /// The deepest type term inference builds (architecture I5).
 pub const MAX_TYPE_DEPTH: u32 = 10_000;
 
@@ -113,7 +117,7 @@ struct Infer<'a> {
     /// Frozen records by (segment range, frozen rest of the row).
     record_memo: HashMap<(u32, u32, TypeId), TypeId>,
     /// The canonical name of a type head.
-    tycon: &'a dyn Fn(&Hir, nuni_ir::GlobalRef) -> TyCon,
+    tycon: &'a (dyn Fn(&Hir, nuni_ir::GlobalRef) -> TyCon + Sync),
     file: FileId,
     interner: &'a Interner,
     parent: Vec<u32>,
@@ -164,6 +168,8 @@ struct Infer<'a> {
     diags: Vec<Diagnostic>,
     work: u64,
     budget: u64,
+    /// The current nesting of [`Infer::expr`].
+    expr_depth: u32,
     limited: bool,
 }
 
@@ -1167,14 +1173,38 @@ impl<'a> Infer<'a> {
             return;
         }
         let lvl = self.level[r as usize];
-        if lvl != GENERIC && lvl > outer {
+        let own = lvl == GENERIC || lvl > outer;
+        if own {
             self.level[r as usize] = GENERIC;
         }
         let content = self.content[r as usize];
+        let mut all_ground = matches!(
+            content,
+            Content::Fn(..)
+                | Content::App(..)
+                | Content::Tuple(..)
+                | Content::Record(..)
+                | Content::Unit
+                | Content::EmptyRecord
+        );
         let mut i = self.first_child(r);
         while let Some(c) = self.child(content, i) {
             self.generalize(c, outer, depth + 1);
+            let cr = self.find(c);
+            all_ground &= self.ground[cr as usize];
             i += 1;
+        }
+        // This definition's own structure with no variable below it becomes ground: shared
+        // by every instance, never copied (a private class root that adopted a ground node's
+        // content, and the structure built over such roots, would otherwise be copied at
+        // every use, doubling per level of `x_k = ( x_(k-1), x_(k-1) )`). Nothing outside the
+        // definition reaches it but through its instances.
+        if own && all_ground {
+            self.ground[r as usize] = true;
+            self.level[r as usize] = 0;
+            if matches!(content, Content::Record(..)) {
+                self.fields_ground[r as usize] = true;
+            }
         }
     }
 
@@ -1362,7 +1392,21 @@ impl<'a> Infer<'a> {
 
     // ---- expressions ----
 
+    /// An expression's type. Expressions nest without a syntactic limit (an operator chain of
+    /// n terms is n nested calls), so every [`EXPR_STACK_STEP`] levels the walk continues on a
+    /// fresh big stack: depth is bounded by memory, not by one thread's stack.
     fn expr(&mut self, e: ExprId) -> u32 {
+        self.expr_depth += 1;
+        let v = if self.expr_depth.is_multiple_of(EXPR_STACK_STEP) {
+            nuni_base::on_big_stack(|| self.expr_here(e))
+        } else {
+            self.expr_here(e)
+        };
+        self.expr_depth -= 1;
+        v
+    }
+
+    fn expr_here(&mut self, e: ExprId) -> u32 {
         let at = self.hir.expr_span[e];
         let v = match self.hir.exprs[e] {
             ExprKind::Literal(Literal::Int) => self.fresh(Content::Flex(Some(Class::Number))),
@@ -2508,7 +2552,7 @@ pub fn infer(
     interner: &Interner,
     field_rank: &[u32],
     ifaces: HashMap<ModuleId, &Interface>,
-    tycon: &dyn Fn(&Hir, nuni_ir::GlobalRef) -> TyCon,
+    tycon: &(dyn Fn(&Hir, nuni_ir::GlobalRef) -> TyCon + Sync),
 ) -> (TypedIr, Vec<Diagnostic>) {
     let n_exprs = hir.exprs.len();
     let ctor_of = hir
@@ -2570,6 +2614,7 @@ pub fn infer(
         // I5: work (unification steps, occurs checks, type walks and instantiation copies) is
         // bounded by a constant times the module's size.
         budget: 64 * (n_exprs as u64 + hir.anns.len() as u64 + hir.pats.len() as u64) + 100_000,
+        expr_depth: 0,
         limited: false,
     };
     // Placeholder variable 0 so unvisited entries have a valid target.

@@ -3,7 +3,8 @@
 //! Parsing, inference and the harness's type decoders recurse, with their depth bounded by
 //! explicit limits (CST nesting 512, type-term depth 10,000; architecture I5). Those limits
 //! are sized for a 64 MiB stack, so every thread that does such work is spawned with one
-//! (`docs/conventions.md`).
+//! (`docs/conventions.md`). Expression nesting has no syntactic limit (an operator chain is
+//! one nested call per term): inference moves to a fresh such stack every 20,000 levels.
 
 /// The stack size of threads that parse, analyze, decode or print types.
 pub const STACK_SIZE: usize = 64 << 20;

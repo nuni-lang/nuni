@@ -234,6 +234,72 @@ fn current_runner(e: &Entry) -> bool {
     e.runner.as_deref() == Some(crate::oracle::RUNNER_VERSION)
 }
 
+/// The stripped corpus's check on the types the `ill-typed-recursive-group` rule exempts
+/// (Elm's are no oracle there): nuni's stripped type must be at least as general as nuni's
+/// type of the pristine definition, which Gate B checks against Elm's on the corpus (for an
+/// annotated definition, the annotation Elm accepted). A member of a recursive group may
+/// legitimately be less general once stripped: the annotations let the group's members use
+/// each other at several types, and without them the group is monomorphic
+/// (rluiten/trie's `updateAddTrieDict` keeps `comparable` annotated and becomes `String`);
+/// those are unjudged lines. Returns how many were checked, a mismatch line per failure
+/// outside a group, and an unjudged line per failure in one.
+fn annotation_instances(
+    dir: &Path,
+    pkgs: &nuni_elm_project::Packages<'_>,
+    r: &crate::run::Report,
+) -> (usize, Vec<String>, Vec<String>) {
+    // `ill-typed-recursive-group: M.d: oracle Some("…"), nuni Some("T")`.
+    let exempted: Vec<(String, String, String)> = r
+        .ledger_fired
+        .iter()
+        .filter_map(|l| {
+            let line = l.strip_prefix("ill-typed-recursive-group: ")?;
+            let (def, rest) = line.split_once(": oracle Some(")?;
+            let ty = rest.split_once("nuni Some(\"")?.1.strip_suffix("\")")?;
+            let (module, name) = def.rsplit_once('.')?;
+            Some((module.to_owned(), name.to_owned(), ty.to_owned()))
+        })
+        .collect();
+    if exempted.is_empty() {
+        return (0, Vec::new(), Vec::new());
+    }
+    let Ok((project, _)) = nuni_elm_project::load_with(dir, pkgs) else {
+        return (0, Vec::new(), Vec::new());
+    };
+    let options = nuni_driver::Options {
+        retain: nuni_driver::Retain::TypedIr,
+        through: nuni_base::Phase::Types,
+        ..Default::default()
+    };
+    let result = nuni_driver::check(&project, &options);
+    let mut types: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    for m in result.modules.iter().filter(|m| m.package == project.root) {
+        types.insert(m.name.clone(), crate::nuni_side::module_types(m, &result.interner));
+    }
+    let (mut n, mut failed, mut grouped_failed) = (0, Vec::new(), Vec::new());
+    for (module, name, stripped) in exempted {
+        let Some(pristine) = types.get(&module).and_then(|t| t.get(&name)) else { continue };
+        let (Ok(g), Ok(s)) = (crate::normtype::parse(&stripped), crate::normtype::parse(pristine))
+        else {
+            continue;
+        };
+        n += 1;
+        if !crate::instance::is_instance(&g, &s) {
+            let grouped =
+                r.facts.unannotated_recursive.get(&module).is_some_and(|ds| ds.contains(&name));
+            let line = format!(
+                "{module}.{name}: nuni's stripped type {stripped} is not as general as the pristine {pristine}"
+            );
+            if grouped {
+                grouped_failed.push(format!("{line} (a recursive group's member)"));
+            } else {
+                failed.push(line);
+            }
+        }
+    }
+    (n, failed, grouped_failed)
+}
+
 /// The modules (paths relative to `dir`) the pristine build gave an interface and the typed
 /// build `typed` did not.
 fn missing_interfaces(
@@ -977,20 +1043,25 @@ impl Corpus {
         };
         let gate_b = through >= nuni_base::Phase::Types;
         let ledger = crate::ledger::load(&self.repo)?;
+        let (mut annotations_checked, mut annotations_failed, mut annotations_grouped) =
+            (0usize, 0usize, 0usize);
         for m in self.members_with(verdicts, gate_b.then_some(types))? {
             let pkgs = nuni_elm_project::Packages { root: &src, solution: Some(&m.solution) };
-            // A member the oracle crashed on, the crash a ledgered one: nothing to compare.
-            if m.outcome.is_none()
-                && let Some(why) = &m.crash
-                && let Some(entry) = crate::ledger::crash_entry(&ledger, why)
-            {
-                tally.cases += 1;
-                tally.ledger_fired.push(format!("{}: {}: {why}", entry.id, m.key));
-                continue;
-            }
+            // A member the oracle crashed on, the crash a ledgered one: nothing to compare,
+            // but nuni still checks it (its internal errors and the hooks' findings count).
+            let ledgered_crash = match (&m.outcome, &m.crash) {
+                (None, Some(why)) => {
+                    crate::ledger::crash_entry(&ledger, why).map(|e| (e.id.clone(), why.clone()))
+                }
+                _ => None,
+            };
             let crashed = m.crash.clone();
             let typed = m.typed;
-            let loaded = m.outcome.map(|o| {
+            let outcome = match (&ledgered_crash, m.outcome) {
+                (Some((_, why)), None) => Some(Err(OracleError::Failure(why.clone()))),
+                (_, o) => o.map(Ok),
+            };
+            let loaded = outcome.map(|o| {
                 let project = nuni_elm_project::load_with(&m.dir, &pkgs).map(|(mut p, _)| {
                     if stripped {
                         let root = p.root;
@@ -1020,21 +1091,30 @@ impl Corpus {
                         ))
                     });
                     let targets = self.dependency_targets(&m.solution);
-                    Ok(crate::run::compare_project_gates(
-                        &project,
-                        &m.key,
-                        Ok(outcome),
-                        typed,
-                        through,
-                        gate_b,
-                        hooks,
-                        &targets,
+                    let mut r = crate::run::compare_project_gates(
+                        &project, &m.key, outcome, typed, through, gate_b, hooks, &targets,
                     )
-                    .map_err(|e| e.to_string())?)
+                    .map_err(|e| e.to_string())?;
+                    if ledgered_crash.is_none() {
+                        crate::ledger::apply_corpus_rules(&ledger, &mut r);
+                        if stripped && gate_b {
+                            let (n, failed, grouped) = annotation_instances(&m.dir, &pkgs, &r);
+                            annotations_checked += n;
+                            annotations_failed += failed.len();
+                            annotations_grouped += grouped.len();
+                            r.mismatches.extend(failed);
+                            r.unjudged.extend(grouped);
+                        }
+                    }
+                    Ok(r)
                 }
             };
             let report = report.map(|mut r| {
-                crate::ledger::apply_corpus_rules(&ledger, &mut r);
+                if let Some((id, why)) = &ledgered_crash {
+                    // Every module is "oracle excluded" by the crash: one firing instead.
+                    r.not_comparable.retain(|l| !l.contains("oracle-failure"));
+                    r.ledger_fired.push(format!("{id}: {why}"));
+                }
                 r
             });
             tally.absorb(&m.key, report);
@@ -1045,6 +1125,11 @@ impl Corpus {
         for l in &tally.ledger_fired {
             out.push_str(&format!("LEDGER {l}\n"));
             *fired.entry(l.split(':').next().unwrap_or("")).or_default() += 1;
+        }
+        if stripped && gate_b {
+            out.push_str(&format!(
+                "annotation check: {annotations_checked} exempted types against the pristine ones, {annotations_failed} less general, {annotations_grouped} less general in a recursive group (unjudged)\n"
+            ));
         }
         for (id, n) in &fired {
             out.push_str(&format!(
@@ -1334,5 +1419,53 @@ mod tests {
         let d = today_utc();
         assert_eq!(d.len(), 10);
         assert!(d.starts_with("20"));
+    }
+}
+
+#[cfg(test)]
+mod fallback_tests {
+    use super::missing_interfaces;
+    use crate::oracle::Outcome;
+
+    fn outcome(elmi: &[&str]) -> Outcome {
+        Outcome {
+            exit: 0,
+            report: serde_json::Value::Null,
+            elmi: elmi.iter().map(|n| ((*n).to_owned(), Vec::new())).collect(),
+            elmo: Default::default(),
+            cached: true,
+        }
+    }
+
+    /// D12's per-module fallback rebuilds exactly the modules the pristine build gave an
+    /// interface and the rewrite did not, never a file whose header names another module.
+    #[test]
+    fn the_fallback_takes_modules_that_lost_their_interface() {
+        let dir = std::env::temp_dir().join(format!("nuni-fallback-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src/A")).unwrap();
+        for (path, header) in [
+            ("src/A/B.elm", "A.B"),
+            ("src/C.elm", "C"),
+            ("src/D.elm", "D"),
+            // A stale copy: its header names `C`.
+            ("src/Old.elm", "C"),
+        ] {
+            std::fs::write(
+                dir.join(path),
+                format!("module {header} exposing (..)\n\n\nx =\n    1\n"),
+            )
+            .unwrap();
+        }
+        let modules: Vec<String> =
+            ["src/A/B.elm", "src/C.elm", "src/D.elm", "src/Old.elm"].map(String::from).into();
+        let pristine = outcome(&["A-B.elmi", "C.elmi", "D.elmi"]);
+        let typed = outcome(&["D.elmi"]);
+        assert_eq!(
+            missing_interfaces(&dir, &modules, &pristine, &typed),
+            ["src/A/B.elm", "src/C.elm"]
+        );
+        // Nothing lost, nothing rebuilt.
+        assert!(missing_interfaces(&dir, &modules, &pristine, &pristine).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -153,3 +153,26 @@ fn an_effect_map_that_is_not_polymorphic_is_a_types_error() {
     assert_eq!(v, Verdict::Reject(nuni_base::Phase::Types), "{d:?}");
     assert!(d.iter().any(|d| d.code == nuni_base::codes::EFFECT_MAP_NOT_POLYMORPHIC), "{d:?}");
 }
+
+#[test]
+fn a_dag_of_shared_tuples_is_accepted_at_twenty_levels() {
+    // `x_k = ( x_(k-1), x_(k-1) )` from a ground `x_0`: each definition's type has no
+    // variable, so generalization makes it ground and every use shares it (plan I5: Accept,
+    // no Limit). At top level and in a `let`.
+    let tuples: String =
+        (1..=20).map(|k| format!("\n\nx{k} =\n    ( x{}, x{} )\n", k - 1, k - 1)).collect();
+    let top =
+        format!("module Main exposing (..)\n\nimport Lib exposing (..)\n\n\nx0 =\n    U\n{tuples}");
+    let lets: String = (1..=20)
+        .map(|k| format!("        x{k} =\n            ( x{}, x{} )\n\n", k - 1, k - 1))
+        .collect();
+    let inner = format!(
+        "module Main exposing (..)\n\nimport Lib exposing (..)\n\n\nm =\n    let\n        x0 =\n            U\n\n{lets}    in\n    x20\n"
+    );
+    for main in [top, inner] {
+        let p = project(&[("Lib", LIB), ("Main", &main)]);
+        let r = nuni_base::on_big_stack(move || check(&p, &Options::default()));
+        let m = r.modules.iter().find(|m| m.name == "Main").expect("Main");
+        assert_eq!(m.verdict, Verdict::Accept, "{:?}", m.diagnostics);
+    }
+}

@@ -161,7 +161,7 @@ fn interfaces<'a>(input: &ModuleInput<'a>) -> HashMap<ModuleId, &'a Interface> {
 /// Resolves type heads to canonical names, for inference.
 fn tycons<'a>(
     input: &'a ModuleInput<'a>,
-) -> impl Fn(&nuni_ir::Hir, nuni_ir::GlobalRef) -> nuni_ir::TyCon + 'a {
+) -> impl Fn(&nuni_ir::Hir, nuni_ir::GlobalRef) -> nuni_ir::TyCon + Sync + 'a {
     let ifaces = interfaces(input);
     move |hir, g| types::tycon(hir, &ifaces, input.module, input.canonical, g)
 }

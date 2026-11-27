@@ -23,8 +23,8 @@ cargo test --workspace       # oracle tests skip off Linux x86-64; NUNI_REQUIRE_
 ```sh
 nuni dump tokens File.elm    # every token, trivia included (they reproduce the file)
 nuni dump cst File.elm       # the lossless syntax tree
-nuni dump types File.elm     # inferred top-level types (milestone 1 subset)
-nuni check path/to/project   # every module of the elm.json project there (--through PHASE)
+nuni dump types File.elm     # inferred top-level types (--expressions: every expression's)
+nuni check path/to/project   # every module of the elm.json project there, through Types (--through PHASE)
 ```
 
 `nuni check` reads the dependencies' sources from `$ELM_HOME/0.19.1/packages` (`~/.elm` by
@@ -46,7 +46,7 @@ nuni_parity conformance                           # tests/conformance against bo
 nuni_parity spec-coverage                         # every spec rule has a test
 nuni_parity corpus snapshot|solve|fetch|build     # pin and build the corpus (hours, once)
 nuni_parity corpus check | corpus report          # compare on the corpus; its yield
-nuni_parity negative check                        # the negative suite (syntax and names)
+nuni_parity negative check                        # the negative suite (syntax, names and types strata)
 nuni_parity bench parse                           # lex+parse throughput on the corpus
 ```
 

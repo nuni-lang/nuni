@@ -1,4 +1,4 @@
--- nuni-test: types.record
+-- nuni-test: types.record.unify
 -- expect: reject types
 module Main exposing (..)
 

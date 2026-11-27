@@ -1,4 +1,4 @@
--- nuni-test: types.import
+-- nuni-test: types.operator, types.import
 -- expect: accept
 module Main exposing (..)
 

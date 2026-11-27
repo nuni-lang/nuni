@@ -310,6 +310,21 @@ modules each using 50 values of one module with large record types). Budgets: in
   failing argument poisons its own class: one error where nuni reported two
   (`( same p a, same p b, same p b )`). Moved to CP8: the pristine-annotation instance check
   on the stripped corpus, `missing_interfaces`/merge tests, nuni on crashed members.
+- CP8: `dump types --expressions` (text and JSON); `nuni check` and `corpus check` default to
+  Types. Spec: the inference rules for literals, variables, lambdas, calls (Elm's
+  `constrainCall` order), operators, top-level groups, infinite types, error poisoning and
+  record unification, 14 new conformance tests (276, all matching elm). Workloads
+  (perf-log CP8): all linear or within I5; two fixes, both with driver tests: inference moves
+  to a fresh stack every 20,000 nested expressions (an operator chain of 200,000 terms
+  crashed), and generalization makes a definition's variable-free structure ground (the
+  20-level DAG `x_k = ( x_(k-1), x_(k-1) )` ended `Limit`, now Accept in 4 ms; from
+  `\a -> a` it is exponential, `Limit`). Full-check ratio 17% of elm's cold build on
+  noredink-ui. CP6 carry-overs: nuni checks the members elm crashed on (internal errors
+  count; fixture test); `missing_interfaces` unit test; the pristine-annotation check on the
+  stripped corpus: each of the 676 exempted types must be at least as general as nuni's
+  pristine type (Gate B-checked), 0 failures outside recursive groups, 7 inside (a group
+  stripped of annotations is monomorphic, so a member may be legitimately less general than
+  its annotation: rluiten/trie, mdgriffith/elm-codegen; unjudged lines).
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 18 blockers, 9 distinct, all fixed;

@@ -130,3 +130,28 @@ fn aliases_used_twice_by_each_other_are_expanded_once() {
         .expect("over 30 s: alias expansion is not linear in shared aliases");
     assert_eq!(result.modules[0].verdict, Verdict::Accept, "{:?}", result.modules[0].diagnostics);
 }
+
+#[test]
+fn an_operator_chain_of_300_000_terms_is_accepted() {
+    // A left-associated chain of n terms is n nested calls: inference walks them on a fresh
+    // stack every 20,000 levels (CP8: 200,000 terms overflowed the stack). Operators are
+    // declared only in core packages, and used from another module, hence the package.
+    let ops = "module Ops exposing (..)\n\n\ninfix left 6 (+) = add\n\n\nadd a b =\n    a\n";
+    let mut main =
+        String::from("module Main exposing (..)\n\nimport Ops exposing ((+))\n\n\nx =\n    1");
+    for _ in 0..300_000 {
+        // One term per line: Elm's columns are 16-bit (a 65,536-column line wraps).
+        main.push_str("\n        + 1");
+    }
+    main.push('\n');
+    let mut p = project(main);
+    p.packages[0].name = "elm/core".into();
+    p.packages[0].modules.push(ModuleSource {
+        name: "Ops".into(),
+        bytes: ops.as_bytes().to_vec(),
+        in_source_dir: true,
+    });
+    let result = nuni_base::on_big_stack(move || check(&p, &Options::default()));
+    let m = result.modules.iter().find(|m| m.name == "Main").expect("Main");
+    assert_eq!(m.verdict, Verdict::Accept, "{:?}", m.diagnostics.first());
+}
