@@ -233,6 +233,21 @@ modules each using 50 values of one module with large record types). Budgets: in
 8. **Dump, spec, speed.** `dump types --expressions`; `docs/spec/06-types.md` with the
    inference rules; workloads; the full-check ratio. Accept: spec coverage 0 problems;
    budgets met; ratio logged.
+9. **The suite crate and its runner** (architecture D20, added at close). `nuni_suite` takes
+   the header format (with `expect-region`, `regress`, `blessed`, `origin`; a header in any
+   module of a test), the normalized-type printer, parser and comparator, the instance check
+   and type and digest extraction from `nuni_parity`; header blocks are removed before both
+   sides compile; the loader and the vendored prelude (`tests/prelude/`); the runner checks
+   nuni against every header with no oracle. Accept: the runner passes on every conformance
+   test; a planted wrong verdict, type, digest and region each fail it; the loader builds the
+   same `Project` as `nuni_elm_project` for every test; conformance, negative and corpus
+   checks unchanged (the oracle re-runs once over the conformance tests).
+10. **Freeze, regressions, re-plants.** `nuni_parity freeze` writes the reference answers
+   into every conformance test (architecture, "Conformance tests"; a line it would change is
+   reported, never rewritten); M4's frontend bugs get `regress:` lines on the tests that
+   reproduce them; `tests/replant/<ref>.patch` for each, with a check that every patch
+   applies and fails its test. Accept: every test frozen and passing the runner; a second
+   `freeze` changes nothing; every re-plant applies and fails its test.
 
 ## Amendments
 - CP1: M4-D5's spike measured no win beyond 2x noise for flat `TypeTable` storage (perf-log,
