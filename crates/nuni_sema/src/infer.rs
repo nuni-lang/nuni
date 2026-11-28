@@ -174,6 +174,11 @@ struct Infer<'a> {
     field_epoch: u32,
     /// Scratch: the record nodes of the row [`Infer::segments`] is reading.
     seg_nodes: Vec<u32>,
+    /// Per interface `TypeId`: one use's conversion, valid when its mark is `imp_epoch`
+    /// ([`Infer::begin_import`]).
+    imp_val: Vec<u32>,
+    imp_mark: Vec<u32>,
+    imp_epoch: u32,
     limited: bool,
 }
 
@@ -1923,20 +1928,14 @@ impl<'a> Infer<'a> {
     /// Converts type `t` of module `m`'s interface. Its variables are `subst`'s (quantifiers,
     /// or a union's or alias's parameters by name); ground parts are converted once per module
     /// and shared, the rest per use (`memo`, so a shared subterm stays shared).
-    fn import_type(
-        &mut self,
-        m: ModuleId,
-        t: TypeId,
-        subst: &Subst,
-        memo: &mut HashMap<TypeId, u32>,
-        depth: u32,
-    ) -> u32 {
+    fn import_type(&mut self, m: ModuleId, t: TypeId, subst: &Subst, depth: u32) -> u32 {
         let ground = self.ground_of(m, t);
         if ground && let Some(&v) = self.conv_ground.get(&(m, t)) {
             return v;
         }
-        if let Some(&v) = memo.get(&t) {
-            return v;
+        // This use's conversion of `t`, if made (quantifiers are set at its start).
+        if self.imp_mark[t.0 as usize] == self.imp_epoch {
+            return self.imp_val[t.0 as usize];
         }
         if depth >= MAX_TYPE_DEPTH {
             return self.fresh(Content::Error);
@@ -1955,32 +1954,32 @@ impl<'a> Infer<'a> {
         };
         self.budget += 64 * (1 + edges);
         let v = match table.view(t) {
-            TypeView::Var { name, .. } => match subst.get(t, name) {
+            TypeView::Var { name, .. } => match subst.get(name) {
                 Some(v) => v,
                 None => self.fresh(Content::Error),
             },
             TypeView::Error => self.fresh(Content::Error),
             TypeView::Unit => self.unit_node,
-            TypeView::Alias { actual, .. } => self.import_type(m, actual, subst, memo, depth + 1),
+            TypeView::Alias { actual, .. } => self.import_type(m, actual, subst, depth + 1),
             TypeView::Fn(a, b) => {
-                let a = self.import_type(m, a, subst, memo, depth + 1);
-                let b = self.import_type(m, b, subst, memo, depth + 1);
+                let a = self.import_type(m, a, subst, depth + 1);
+                let b = self.import_type(m, b, subst, depth + 1);
                 self.node(Content::Fn(a, b))
             }
             TypeView::App(c, xs) => {
                 let xs: Vec<u32> =
-                    xs.iter().map(|&x| self.import_type(m, x, subst, memo, depth + 1)).collect();
+                    xs.iter().map(|&x| self.import_type(m, x, subst, depth + 1)).collect();
                 self.app(c, &xs)
             }
             TypeView::Tuple(xs) => {
                 let xs: Vec<u32> =
-                    xs.iter().map(|&x| self.import_type(m, x, subst, memo, depth + 1)).collect();
+                    xs.iter().map(|&x| self.import_type(m, x, subst, depth + 1)).collect();
                 let (start, len) = self.range(&xs);
                 self.node(Content::Tuple(start, len))
             }
             TypeView::Record { fields, ext, .. } => {
                 let tail = match ext {
-                    Some(e) => self.import_type(m, e, subst, memo, depth + 1),
+                    Some(e) => self.import_type(m, e, subst, depth + 1),
                     None => self.empty_record,
                 };
                 if fields.is_empty() {
@@ -1992,7 +1991,7 @@ impl<'a> Infer<'a> {
                         None => {
                             let fs: Vec<(Symbol, u32)> = fields
                                 .iter()
-                                .map(|&(f, x)| (f, self.import_type(m, x, subst, memo, depth + 1)))
+                                .map(|&(f, x)| (f, self.import_type(m, x, subst, depth + 1)))
                                 .collect();
                             let r = self.record(fs, self.empty_record);
                             let Content::Record(start, len, _) = self.content[r as usize] else {
@@ -2006,7 +2005,7 @@ impl<'a> Infer<'a> {
                 } else {
                     let fs: Vec<(Symbol, u32)> = fields
                         .iter()
-                        .map(|&(f, x)| (f, self.import_type(m, x, subst, memo, depth + 1)))
+                        .map(|&(f, x)| (f, self.import_type(m, x, subst, depth + 1)))
                         .collect();
                     self.record(fs, tail)
                 }
@@ -2015,9 +2014,22 @@ impl<'a> Infer<'a> {
         if ground {
             self.conv_ground.insert((m, t), v);
         } else {
-            memo.insert(t, v);
+            self.imp_mark[t.0 as usize] = self.imp_epoch;
+            self.imp_val[t.0 as usize] = v;
         }
         v
+    }
+
+    /// Starts one use's conversion of types of module `m`'s interface: a new generation of
+    /// the per-`TypeId` scratch, which holds the use's conversions (a shared subterm converted
+    /// once) and, set first, its quantifiers' fresh variables. No map is built per use.
+    fn begin_import(&mut self, m: ModuleId) {
+        self.imp_epoch += 1;
+        let n = self.ifaces[&m].types.len();
+        if self.imp_mark.len() < n {
+            self.imp_mark.resize(n, 0);
+            self.imp_val.resize(n, 0);
+        }
     }
 
     /// A use of another module's value: a fresh instance of its scheme, the quantifiers'
@@ -2041,11 +2053,13 @@ impl<'a> Infer<'a> {
                 self.fresh(Content::Flex(class))
             })
             .collect();
-        let subst = Subst {
-            by_id: quants.iter().copied().zip(fresh.iter().copied()).collect(),
-            by_name: HashMap::default(),
-        };
-        let t = self.import_type(g.module, value.scheme.ty, &subst, &mut HashMap::default(), 0);
+        self.begin_import(g.module);
+        for (&q, &f) in quants.iter().zip(&fresh) {
+            self.imp_mark[q.0 as usize] = self.imp_epoch;
+            self.imp_val[q.0 as usize] = f;
+        }
+        let subst = Subst { names: &[], vars: &[] };
+        let t = self.import_type(g.module, value.scheme.ty, &subst, 0);
         if !fresh.is_empty() {
             self.inst.push((e, fresh));
         }
@@ -2082,15 +2096,10 @@ impl<'a> Infer<'a> {
                 _ => return None,
             };
         let vars = self.class_params(params);
-        let subst = Subst {
-            by_id: HashMap::default(),
-            by_name: params.iter().copied().zip(vars.iter().copied()).collect(),
-        };
-        let mut memo = HashMap::default();
-        let args: Vec<u32> = arg_types
-            .iter()
-            .map(|&a| self.import_type(g.module, a, &subst, &mut memo, 0))
-            .collect();
+        let subst = Subst { names: params, vars: &vars };
+        self.begin_import(g.module);
+        let args: Vec<u32> =
+            arg_types.iter().map(|&a| self.import_type(g.module, a, &subst, 0)).collect();
         let result = match con_params {
             Some(name) => {
                 let con = TyCon {
@@ -2103,7 +2112,7 @@ impl<'a> Infer<'a> {
             }
             None => {
                 let alias = &iface.aliases[g.item.index() as usize];
-                self.import_type(g.module, alias.body, &subst, &mut memo, 0)
+                self.import_type(g.module, alias.body, &subst, 0)
             }
         };
         Some((vars, args, result))
@@ -2123,11 +2132,9 @@ impl<'a> Infer<'a> {
         let hir = self.hir;
         let arg_types: Vec<u32> =
             hir.extra(args).iter().map(|&a| self.annotation_type(AnnId(a), rigids)).collect();
-        let subst = Subst {
-            by_id: HashMap::default(),
-            by_name: alias.params.iter().copied().zip(arg_types.iter().copied()).collect(),
-        };
-        self.import_type(g.module, alias.body, &subst, &mut HashMap::default(), 0)
+        let subst = Subst { names: &alias.params, vars: &arg_types };
+        self.begin_import(g.module);
+        self.import_type(g.module, alias.body, &subst, 0)
     }
 
     /// A pattern's type (`Constrain/Pattern.hs`): sub-patterns are checked against the
@@ -2749,14 +2756,17 @@ impl<'a> Infer<'a> {
 
 /// The variables of an imported type: by `TypeId` (a scheme's quantifiers) or by name (a
 /// union's or alias's parameters).
-struct Subst {
-    by_id: HashMap<TypeId, u32>,
-    by_name: HashMap<Symbol, u32>,
+struct Subst<'s> {
+    names: &'s [Symbol],
+    vars: &'s [u32],
 }
 
-impl Subst {
-    fn get(&self, t: TypeId, name: Option<Symbol>) -> Option<u32> {
-        self.by_id.get(&t).copied().or_else(|| name.and_then(|n| self.by_name.get(&n).copied()))
+impl Subst<'_> {
+    /// The variable a named parameter stands for (a quantifier's is set in the use's
+    /// scratch, [`Infer::begin_import`]).
+    fn get(&self, name: Option<Symbol>) -> Option<u32> {
+        let n = name?;
+        self.names.iter().position(|&p| p == n).map(|i| self.vars[i])
     }
 }
 
@@ -2841,6 +2851,9 @@ pub fn infer(
         field_mark: Vec::new(),
         field_epoch: 0,
         seg_nodes: Vec::new(),
+        imp_val: Vec::new(),
+        imp_mark: Vec::new(),
+        imp_epoch: 0,
         limited: false,
     };
     // Placeholder variable 0 so unvisited entries have a valid target.
