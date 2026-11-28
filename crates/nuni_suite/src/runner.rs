@@ -125,7 +125,7 @@ pub fn judge(
             let digests = extract::module_digests(m, result);
             for (def, want) in &h.resolved {
                 match digests.get(def) {
-                    Some(d) if d == want => {}
+                    Some(d) if d.trim() == want => {}
                     d => out
                         .push(format!("{name}.{def}: nuni resolves {d:?}, the header says {want}")),
                 }

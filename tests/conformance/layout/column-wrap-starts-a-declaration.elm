@@ -1,5 +1,9 @@
 -- nuni-test: layout.column.wrap
 -- expect: accept
+-- expect-type: x : elm/core:String.String
+-- expect-type: y : number0
+-- expect-resolved: x = ;
+-- expect-resolved: y = ;
 module Main exposing (..)
 
 

@@ -119,9 +119,10 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The modules under the source directories of `dir`: every file whose path components are
-/// upper names (`A/B.elm` is `A.B`); other `.elm` files are not part of the project.
-fn read_modules(dir: &Path, source_dirs: &[String]) -> Result<Vec<ModuleSource>, String> {
+/// The modules under the source directories of `dir`, with their files: every file whose
+/// path components are upper names (`A/B.elm` is `A.B`); other `.elm` files are not part of
+/// the project.
+fn module_paths(dir: &Path, source_dirs: &[String]) -> Result<Vec<(String, PathBuf)>, String> {
     let mut modules = Vec::new();
     for sd in source_dirs {
         let root = dir.join(sd);
@@ -135,11 +136,28 @@ fn read_modules(dir: &Path, source_dirs: &[String]) -> Result<Vec<ModuleSource>,
             if !parts.iter().all(|p| nuni_syntax::unicode::is_upper_name(p)) {
                 continue;
             }
-            let bytes = std::fs::read(&f).map_err(|e| format!("{}: {e}", f.display()))?;
-            modules.push(ModuleSource { name: parts.join("."), bytes, in_source_dir: true });
+            modules.push((parts.join("."), f));
         }
     }
     Ok(modules)
+}
+
+fn read_modules(dir: &Path, source_dirs: &[String]) -> Result<Vec<ModuleSource>, String> {
+    module_paths(dir, source_dirs)?
+        .into_iter()
+        .map(|(name, f)| {
+            let bytes = std::fs::read(&f).map_err(|e| format!("{}: {e}", f.display()))?;
+            Ok(ModuleSource { name, bytes, in_source_dir: true })
+        })
+        .collect()
+}
+
+/// A test's root modules and their files, in the order [`load`] gives them.
+pub fn module_files(case: &crate::header::TestCase) -> Result<Vec<(String, PathBuf)>, String> {
+    match case {
+        crate::header::TestCase::File(f) => Ok(vec![("Main".to_owned(), f.clone())]),
+        crate::header::TestCase::Dir(d) => module_paths(d, &read_elm_json(d)?.source_dirs),
+    }
 }
 
 /// `Elm.Kernel.X` for each `src/Elm/Kernel/X.js` of `dir`, sorted.

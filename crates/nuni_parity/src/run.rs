@@ -630,7 +630,7 @@ fn oracle_record(
 
 /// Applies the milestone projection to an oracle record: a rejection in a phase this
 /// milestone does not check yet counts as accept (its types are then unknown).
-fn project(r: &Record, through: Phase) -> (Verdict, Option<Phase>) {
+pub fn project(r: &Record, through: Phase) -> (Verdict, Option<Phase>) {
     match (r.verdict, r.phase) {
         (Verdict::Reject, Some(p)) if p > through => (Verdict::Accept, None),
         // Through Syntax, a blocked module and a cycle member parsed: Elm reports every

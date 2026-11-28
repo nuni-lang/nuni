@@ -1,5 +1,6 @@
 -- nuni-test: names.operator.chain
 -- expect: reject names
+-- expect-region: 5:5-5:16
 module Main exposing (..)
 
 

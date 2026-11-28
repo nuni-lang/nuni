@@ -1,5 +1,8 @@
 -- nuni-test: grammar.decl.doc, grammar.module.doc
 -- expect: accept
+-- expect-type: out : elm/core:String.String -> elm/core:Platform.Cmd.Cmd t0
+-- expect-type: x : elm/core:Basics.Int
+-- expect-resolved: x = ;
 port module Main exposing (..)
 
 {-| The module.

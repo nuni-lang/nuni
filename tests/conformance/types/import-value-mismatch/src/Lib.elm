@@ -1,3 +1,12 @@
+-- expect: accept
+-- expect-type: greet : { t0 | name : elm/core:String.String } -> elm/core:String.String
+-- expect-type: id : t0 -> t0
+-- expect-type: origin : { x : app:Lib.Box elm/core:Basics.Int, y : elm/core:Basics.Int }
+-- expect-type: pair : t0 -> t1 -> (t0, t1)
+-- expect-resolved: greet = ;
+-- expect-resolved: id = ;
+-- expect-resolved: origin = app:Lib.Empty,app:Lib.Point ;
+-- expect-resolved: pair = ;
 module Lib exposing (..)
 
 

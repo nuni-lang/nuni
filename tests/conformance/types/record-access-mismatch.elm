@@ -1,5 +1,6 @@
 -- nuni-test: types.record.access
 -- expect: reject types
+-- expect-region: 5:5-5:14
 module Main exposing (..)
 
 

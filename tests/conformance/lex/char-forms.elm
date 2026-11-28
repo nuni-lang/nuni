@@ -3,6 +3,9 @@
 -- expect-type: a : elm/core:Char.Char
 -- expect-type: b : elm/core:Char.Char
 -- expect-type: c : elm/core:Char.Char
+-- expect-resolved: a = ;
+-- expect-resolved: b = ;
+-- expect-resolved: c = ;
 module Main exposing (..)
 
 

@@ -1,5 +1,6 @@
 -- nuni-test: names.record
 -- expect: reject names
+-- expect-region: 5:5-5:19
 module Main exposing (..)
 
 

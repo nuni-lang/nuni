@@ -1,5 +1,11 @@
 -- nuni-test: types.kernel
 -- expect: accept
+-- expect-type: a : elm/core:Basics.Int
+-- expect-type: b : elm/core:String.String
+-- expect-type: c : (t0, t1)
+-- expect-resolved: a = ;
+-- expect-resolved: b = ;
+-- expect-resolved: c = ;
 module Ref exposing (a, b, c)
 
 import Elm.Kernel.Ref

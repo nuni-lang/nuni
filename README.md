@@ -44,6 +44,7 @@ points reach).
 ```sh
 nuni_parity run --project DIR [--through PHASE]   # one project, both sides
 nuni_parity conformance                           # tests/conformance against both
+nuni_parity freeze                                # write the oracle's answers into their headers
 nuni_parity spec-coverage                         # every spec rule has a test
 nuni_parity corpus snapshot|solve|fetch|build     # pin and build the corpus (hours, once)
 nuni_parity corpus check | corpus report          # compare on the corpus; its yield

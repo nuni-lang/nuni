@@ -1,5 +1,7 @@
 -- nuni-test: types.let
 -- expect: accept
+-- expect-type: x : (number0, elm/core:String.String)
+-- expect-resolved: x = ;
 module Main exposing (..)
 
 

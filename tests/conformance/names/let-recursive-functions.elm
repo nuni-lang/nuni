@@ -1,5 +1,7 @@
 -- nuni-test: names.cycle
 -- expect: accept
+-- expect-type: x : number0
+-- expect-resolved: x = ;
 module Main exposing (..)
 
 

@@ -3,6 +3,9 @@
 -- expect-type: h : number0
 -- expect-type: e : elm/core:Basics.Float
 -- expect-type: f : elm/core:Basics.Float
+-- expect-resolved: e = ;
+-- expect-resolved: f = ;
+-- expect-resolved: h = ;
 module Main exposing (..)
 
 

@@ -87,7 +87,8 @@ pub struct Header {
     pub expect: Option<Expect>,
     /// Expected normalized types: `(definition, type)`.
     pub types: Vec<(String, String)>,
-    /// Expected resolution digests: `(definition, digest)`.
+    /// Expected resolution digests: `(definition, digest)`, compared with the digest's
+    /// surrounding whitespace removed (a definition that refers to nothing has ` ; `).
     pub resolved: Vec<(String, String)>,
     /// The expected first error's region.
     pub region: Option<Region>,

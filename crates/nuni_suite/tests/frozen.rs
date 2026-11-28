@@ -21,14 +21,19 @@ fn every_conformance_test_meets_its_headers() {
     assert!(out.failures.is_empty(), "{} failures: {:#?}", out.failures.len(), out.failures);
 }
 
-/// `test` (a conformance test file) with `extra` header lines added (an `-- expect:` line
-/// replaces the test's own), run on its own from a file named after its contents.
+/// `test` (a conformance test file) with `extra` header lines added (an `-- expect:` or
+/// `-- expect-region:` line replaces the test's own), run on its own from a file named after its contents.
 fn planted(test: &str, extra: &str) -> Vec<String> {
     let text = std::fs::read_to_string(repo().join("tests/conformance").join(test)).unwrap();
     let len = nuni_suite::header::block_len(&text);
     let mut head: String = text[..len]
         .lines()
-        .filter(|l| !(extra.starts_with("-- expect:") && l.starts_with("-- expect:")))
+        .filter(|l| {
+            // A line of a key that says one thing replaces the test's own.
+            !["-- expect:", "-- expect-region:"]
+                .iter()
+                .any(|k| extra.starts_with(k) && l.starts_with(k))
+        })
         .map(|l| format!("{l}\n"))
         .collect();
     head.push_str(extra);

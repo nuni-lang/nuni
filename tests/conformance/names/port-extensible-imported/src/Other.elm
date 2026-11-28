@@ -1,3 +1,4 @@
+-- expect: accept
 module Other exposing (..)
 
 

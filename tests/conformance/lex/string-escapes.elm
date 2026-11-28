@@ -2,6 +2,8 @@
 -- expect: accept
 -- expect-type: s : elm/core:String.String
 -- expect-type: m : elm/core:String.String
+-- expect-resolved: m = ;
+-- expect-resolved: s = ;
 module Main exposing (..)
 
 

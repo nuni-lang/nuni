@@ -1,5 +1,6 @@
 -- nuni-test: types.pattern.literal
 -- expect: reject types
+-- expect-region: 6:9-6:10
 module Main exposing (..)
 
 

@@ -5,6 +5,7 @@
 //!   every exposed value, operator and constructor, one `Module.name : type` per line.
 //! - `run --project <dir> [--through <phase>]`: compare nuni with elm 0.19.1 on one project.
 //! - `conformance [<dir>]`: run the conformance tests (`tests/conformance` by default).
+//! - `freeze [<dir>]`: write the oracle's answers into the conformance tests' headers.
 //! - `spec-coverage`: check that every spec rule has a test and every cited rule exists.
 
 use std::process::ExitCode;
@@ -72,6 +73,7 @@ const USAGE: &str = "usage:
   nuni_parity decode <file.elmi|file.elmo|artifacts.dat>
   nuni_parity run --project <dir> [--through <phase>]
   nuni_parity conformance [<dir>]
+  nuni_parity freeze [<dir>]
   nuni_parity spec-coverage
   nuni_parity corpus snapshot|solve|fetch|build|report [--jobs N] [--retry] [--variant V]
   nuni_parity corpus check [--through <phase>] [--stripped]
@@ -203,6 +205,31 @@ fn conformance(dir: &str) -> Result<u8, String> {
     }
     println!("{} conformance tests, exit {code}", outcomes.len());
     Ok(code)
+}
+
+fn freeze(dir: &str) -> Result<u8, String> {
+    existing(dir)?;
+    let oracle = Oracle::from_env().map_err(|e| e.to_string())?;
+    let f = nuni_base::on_big_stack(|| {
+        nuni_parity::conformance::freeze(&oracle, Path::new(dir), Phase::Types)
+    })?;
+    for s in &f.skipped {
+        println!("SKIPPED {s}");
+    }
+    for h in &f.held {
+        println!("HELD {h}");
+    }
+    for r in &f.refused {
+        println!("REFUSED {r}");
+    }
+    println!(
+        "freeze: {} lines written into {} tests, {} skipped, {} refused",
+        f.lines,
+        f.tests,
+        f.skipped.len(),
+        f.refused.len()
+    );
+    Ok(u8::from(!f.refused.is_empty()))
 }
 
 fn spec_coverage(spec: &str, tests: &str) -> Result<u8, String> {
@@ -406,6 +433,8 @@ fn main() -> ExitCode {
         },
         ["conformance"] => conformance("tests/conformance"),
         ["conformance", dir] => conformance(dir),
+        ["freeze"] => freeze("tests/conformance"),
+        ["freeze", dir] => freeze(dir),
         ["spec-coverage"] => spec_coverage("docs/spec", "tests/conformance"),
         ["corpus", step, rest @ ..] => corpus(step, rest),
         ["negative", "check", rest @ ..] => negative_check(rest),

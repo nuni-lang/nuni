@@ -51,27 +51,31 @@ fn materialize(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Runs every conformance test under `dir`, each through its [`test_phase`] (at most `cap`):
-/// each test is materialized under `$NUNI_CACHE/conformance/` with its headers removed (a
-/// single file as the `Main` module of a one-module application), and nuni and the oracle are
-/// checked against each other and the oracle against the headers.
-pub fn run_all(
+/// A conformance test ready to run: its headers, read from the test, and the project both
+/// sides compile, materialized with the headers removed.
+pub struct Prepared {
+    /// The test's path relative to the tests directory.
+    pub rel: String,
+    /// The test.
+    pub case: TestCase,
+    /// Each header module's name and header.
+    pub headers: Vec<(String, Header)>,
+    /// The materialized project.
+    pub project: PathBuf,
+    /// The phase it is compared through.
+    pub through: Phase,
+}
+
+/// Every conformance test under `dir`, prepared to run through its phase (at most `cap`).
+fn prepare_all(
     oracle: &crate::oracle::Oracle,
     dir: &Path,
     cap: Phase,
-    hooks: &crate::run::Hooks,
-) -> Result<Vec<TestOutcome>, String> {
-    // The repository: the nearest ancestor holding `parity/`, so a subdirectory of the tests
-    // can be run too; a ledger entry names its test relative to `tests/conformance`.
+) -> Result<Vec<Prepared>, String> {
     let repo = dir
         .canonicalize()
         .ok()
         .and_then(|d| d.ancestors().find(|a| a.join("parity").is_dir()).map(Path::to_path_buf));
-    let ledger = match &repo {
-        Some(r) => crate::ledger::load(r)?,
-        None => Vec::new(),
-    };
-    let tests_root = repo.as_ref().map(|r| r.join("tests/conformance"));
     let prelude =
         repo.as_ref().map_or_else(|| PathBuf::from("tests/prelude"), |r| r.join("tests/prelude"));
     let mut out = Vec::new();
@@ -101,6 +105,34 @@ pub fn run_all(
                     .map_err(|e| e.to_string())?;
             }
         }
+        out.push(Prepared { rel, case, headers, project, through });
+    }
+    Ok(out)
+}
+
+/// Runs every conformance test under `dir`, each through its [`test_phase`] (at most `cap`):
+/// each test is materialized under `$NUNI_CACHE/conformance/` with its headers removed (a
+/// single file as the `Main` module of a one-module application), and nuni and the oracle are
+/// checked against each other and the oracle against the headers.
+pub fn run_all(
+    oracle: &crate::oracle::Oracle,
+    dir: &Path,
+    cap: Phase,
+    hooks: &crate::run::Hooks,
+) -> Result<Vec<TestOutcome>, String> {
+    // The repository: the nearest ancestor holding `parity/`, so a subdirectory of the tests
+    // can be run too; a ledger entry names its test relative to `tests/conformance`.
+    let repo = dir
+        .canonicalize()
+        .ok()
+        .and_then(|d| d.ancestors().find(|a| a.join("parity").is_dir()).map(Path::to_path_buf));
+    let ledger = match &repo {
+        Some(r) => crate::ledger::load(r)?,
+        None => Vec::new(),
+    };
+    let tests_root = repo.as_ref().map(|r| r.join("tests/conformance"));
+    let mut out = Vec::new();
+    for Prepared { rel, case, headers, project, through } in prepare_all(oracle, dir, cap)? {
         let mut report = crate::run::run_project(oracle, &project, through, hooks)
             .map_err(|e| format!("{rel}: {e}"))?;
         check_headers(&headers, through, &mut report);
@@ -139,6 +171,180 @@ pub fn run_all(
     Ok(out)
 }
 
+/// How a `freeze` ended.
+#[derive(Debug, Default)]
+pub struct Frozen {
+    /// Tests that gained lines.
+    pub tests: usize,
+    /// Lines written.
+    pub lines: usize,
+    /// Tests left as they are, with why (ledgered, not comparable).
+    pub skipped: Vec<String>,
+    /// Tests kept at their phase, though the oracle's verdicts would allow a later one: nuni
+    /// answers differently there (a ledgered deviation, judged by its own test).
+    pub held: Vec<String>,
+    /// Lines freeze would have had to change: a frozen answer the oracle no longer gives.
+    pub refused: Vec<String>,
+}
+
+/// `nuni_parity freeze`: writes the reference answer (the oracle, after the ledger) into
+/// every module of every conformance test under `dir` (architecture: Conformance tests).
+/// `expect` where missing; when adding them leaves every module's verdict as it is through the
+/// test's phase, `expect-type` (through Types) or else `expect-resolved` (through Names) for
+/// every top-level definition of an accepted module; `expect-region` where nuni's first error
+/// is the oracle's. A ledgered test is left as it is. An existing line the oracle contradicts
+/// is reported, never rewritten.
+pub fn freeze(oracle: &crate::oracle::Oracle, dir: &Path, cap: Phase) -> Result<Frozen, String> {
+    use crate::run::project as at;
+    let mut out = Frozen::default();
+    for prepared in prepare_all(oracle, dir, cap)? {
+        let Prepared { rel, case, headers, project, through } = prepared;
+        if headers.iter().any(|(_, h)| h.ledger.is_some()) {
+            out.skipped.push(format!("{rel}: ledgered"));
+            continue;
+        }
+        let report = crate::run::run_project(oracle, &project, cap, &Default::default())
+            .map_err(|e| format!("{rel}: {e}"))?;
+        let files = nuni_suite::load::module_files(&case)?;
+        let records: Vec<_> = files
+            .iter()
+            .map(|(name, _)| {
+                let o = report.oracle.iter().find(|r| &r.module == name);
+                let n = report.nuni.iter().find(|r| &r.module == name);
+                (o, n)
+            })
+            .collect();
+        if let Some((name, _)) = files.iter().zip(&records).find_map(|(f, (o, _))| {
+            o.is_none_or(|o| {
+                !matches!(
+                    o.verdict,
+                    Verdict::Accept | Verdict::Reject | Verdict::Blocked | Verdict::ProjectError
+                )
+            })
+            .then_some(f)
+        }) {
+            out.skipped.push(format!("{rel}: {name} is not comparable"));
+            continue;
+        }
+        // Adding types or digests raises the test's phase: only when no verdict changes and
+        // nuni agrees with the oracle there too (a deviation beyond the test's phase, such as
+        // a declined Elm accident, belongs to a ledgered test of its own).
+        let same_through = |p: Phase| {
+            records.iter().all(|(o, n)| {
+                let o = o.expect("comparable");
+                at(o, p) == at(o, through) && n.is_some_and(|n| at(n, p) == at(o, p))
+            })
+        };
+        let (types, digests) = if same_through(cap.min(Phase::Types)) && cap >= Phase::Types {
+            (true, true)
+        } else {
+            (false, through <= Phase::Names && same_through(Phase::Names))
+        };
+        let unchanged = |p: Phase| {
+            records
+                .iter()
+                .all(|(o, _)| at(o.expect("comparable"), p) == at(o.expect("comparable"), through))
+        };
+        if through < cap.min(Phase::Types) && !types && unchanged(cap.min(Phase::Types)) {
+            out.held.push(format!(
+                "{rel}: nuni and the oracle differ through {}",
+                cap.min(Phase::Types).as_str()
+            ));
+        }
+        let mut changed = 0;
+        for ((name, path), (o, n)) in files.iter().zip(&records) {
+            let o = o.expect("checked");
+            let h =
+                headers.iter().find(|(m, _)| m == name).map(|(_, h)| h.clone()).unwrap_or_default();
+            let mut lines = Vec::new();
+            let (v, p) = at(o, through);
+            let Some(want) = expect_of(v, p) else { continue };
+            match h.expect {
+                None => lines.push(format!("-- expect: {want}")),
+                Some(e) if e == want => {}
+                Some(e) => out
+                    .refused
+                    .push(format!("{rel}: {name}: the header says {e}, the oracle {want}")),
+            }
+            if o.verdict == Verdict::Accept {
+                // The definitions the harness compares: those nuni has too.
+                let theirs = n.map(|n| (&n.types, &n.resolved));
+                if types {
+                    for (def, t) in
+                        o.types.iter().filter(|(d, _)| theirs.is_some_and(|t| t.0.contains_key(*d)))
+                    {
+                        match h.types.iter().find(|(d, _)| d == def) {
+                            None => lines.push(format!("-- expect-type: {def} : {t}")),
+                            Some((_, w)) if same(w, t).unwrap_or(false) => {}
+                            Some((_, w)) => out.refused.push(format!(
+                                "{rel}: {name}.{def}: the header says {w}, the oracle {t}"
+                            )),
+                        }
+                    }
+                }
+                if digests {
+                    for (def, d) in o
+                        .resolved
+                        .iter()
+                        .filter(|(d, _)| theirs.is_some_and(|t| t.1.contains_key(*d)))
+                    {
+                        match h.resolved.iter().find(|(x, _)| x == def) {
+                            None => lines.push(format!("-- expect-resolved: {def} = {}", d.trim())),
+                            Some((_, w)) if w == d.trim() => {}
+                            Some((_, w)) => out.refused.push(format!(
+                                "{rel}: {name}.{def}: the header resolves {w}, the oracle {d}"
+                            )),
+                        }
+                    }
+                }
+            }
+            if h.region.is_none()
+                && v == Verdict::Reject
+                && let (Some(a), Some(b)) = (o.first_error, n.and_then(|n| n.first_error))
+                && a == b
+            {
+                lines.push(format!(
+                    "-- expect-region: {}:{}-{}:{}",
+                    a.start[0], a.start[1], a.end[0], a.end[1]
+                ));
+            }
+            if lines.is_empty() {
+                continue;
+            }
+            let text =
+                std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let len = nuni_suite::header::block_len(&text);
+            let mut new = String::with_capacity(text.len() + 64 * lines.len());
+            new.push_str(&text[..len]);
+            if len > 0 && !text[..len].ends_with('\n') {
+                new.push('\n');
+            }
+            for l in &lines {
+                new.push_str(l);
+                new.push('\n');
+            }
+            new.push_str(&text[len..]);
+            std::fs::write(path, new).map_err(|e| format!("{}: {e}", path.display()))?;
+            out.lines += lines.len();
+            changed += 1;
+        }
+        out.tests += usize::from(changed > 0);
+    }
+    Ok(out)
+}
+
+/// The expectation a record meets, if it is one a header can state.
+fn expect_of(v: Verdict, p: Option<Phase>) -> Option<Expect> {
+    Some(match (v, p) {
+        (Verdict::Accept, _) => Expect::Accept,
+        (Verdict::Reject, Some(p)) => Expect::Reject(p),
+        (Verdict::Blocked, _) => Expect::Blocked,
+        (Verdict::ProjectError, _) => Expect::ProjectError,
+        (Verdict::Limit, _) => Expect::Limit,
+        _ => return None,
+    })
+}
+
 /// The oracle against each module's header, unless it cites a ledger entry: its verdict,
 /// digests (through Names and on), types (through Types) and first-error region.
 fn check_headers(headers: &[(String, Header)], through: Phase, report: &mut crate::run::Report) {
@@ -159,7 +365,7 @@ fn check_headers(headers: &[(String, Header)], through: Phase, report: &mut crat
         }
         for (def, want) in h.resolved.iter().filter(|_| through >= Phase::Names) {
             match o.resolved.get(def) {
-                Some(got) if got == want => {}
+                Some(got) if got.trim() == want => {}
                 got => lines.push(format!(
                     "{module}.{def}: the oracle resolves {got:?}, the header says {want}"
                 )),

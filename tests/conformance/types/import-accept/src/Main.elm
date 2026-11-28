@@ -1,5 +1,23 @@
 -- nuni-test: types.import
 -- expect: accept
+-- expect-type: a : (number0, elm/core:String.String)
+-- expect-type: b : app:Lib.Box elm/core:Char.Char
+-- expect-type: c : { x : app:Lib.Box elm/core:Basics.Int, y : elm/core:Basics.Int }
+-- expect-type: d : app:Lib.Box elm/core:Basics.Int
+-- expect-type: e : elm/core:Char.Char
+-- expect-type: f : elm/core:Basics.Int
+-- expect-type: g : { x : app:Lib.Box elm/core:Basics.Int, y : elm/core:Basics.Int }
+-- expect-type: h : (app:Lib.Box (), app:Lib.Box t0)
+-- expect-type: i : elm/core:String.String
+-- expect-resolved: a = app:Lib.id ;
+-- expect-resolved: b = app:Lib.Box ;
+-- expect-resolved: c = app:Lib.Box ;
+-- expect-resolved: d = app:Main.c ;
+-- expect-resolved: e = app:Main.b ;
+-- expect-resolved: f = app:Lib.origin ;
+-- expect-resolved: g = app:Lib.Empty,app:Lib.Point ;
+-- expect-resolved: h = app:Lib.Box,app:Lib.Empty,app:Lib.pair ;
+-- expect-resolved: i = app:Lib.greet ;
 module Main exposing (..)
 
 import Lib exposing (Box(..), Point, id, pair)

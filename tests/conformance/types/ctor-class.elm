@@ -1,5 +1,9 @@
 -- nuni-test: types.ctor
 -- expect: accept
+-- expect-type: x : app:Main.Box number0
+-- expect-type: y : app:Main.Box elm/core:Basics.Float
+-- expect-resolved: x = app:Main.Box ;
+-- expect-resolved: y = app:Main.Box ;
 module Main exposing (..)
 
 

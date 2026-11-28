@@ -1,5 +1,6 @@
 -- nuni-test: names.port
 -- expect: reject names
+-- expect-region: 8:6-8:9
 port module Main exposing (..)
 
 import Other
