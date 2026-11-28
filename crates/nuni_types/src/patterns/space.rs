@@ -53,13 +53,18 @@ impl Cell {
         Cell { pat: p.0, at: 0 }
     }
 
-    /// A row's origin, stored in the cell before its patterns.
-    pub fn origin(row: u32) -> Cell {
-        Cell { pat: row, at: 0 }
+    /// A row's origin, stored in the cell before its patterns: the group's row it came from,
+    /// and whether the matrix it is in may decide that row's reach.
+    pub fn origin(row: u32, relevant: bool) -> Cell {
+        Cell { pat: row, at: u32::from(relevant) }
     }
 
     pub fn row(self) -> u32 {
         self.pat
+    }
+
+    pub fn relevant(self) -> bool {
+        self.at == 1
     }
 }
 
@@ -107,8 +112,8 @@ impl<'a> Space<'a> {
             let k = g.item.index() as usize;
             let (union, tag) = if g.module == module {
                 match own.get(k) {
-                    Some(&(u, tag)) if !erroneous(hir, u) => (u, tag),
-                    _ => continue,
+                    Some(&(u, tag)) => (u, tag),
+                    None => continue,
                 }
             } else {
                 match imports.get(&g.module).and_then(|i| i.ctors.get(k)) {
@@ -116,9 +121,11 @@ impl<'a> Space<'a> {
                     None => continue,
                 }
             };
+            // Each union's family once (a union of 20,000 constructors has as many heads).
             let family = *family_of.entry((g.module, union)).or_insert_with(|| {
                 families.push(match imports.get(&g.module) {
                     Some(iface) if g.module != module => imported(iface, union),
+                    _ if erroneous(hir, union) => return POISON,
                     _ => local(hir, union),
                 });
                 families.len() as u32 - 1

@@ -492,6 +492,24 @@ mod tests {
     }
 
     #[test]
+    fn a_tuple_of_deep_patterns_is_checked_within_the_budget() {
+        // regress: M5 CP3 (finos/morphir-elm `Morphir.IR.SDK.Maybe`, reduced): without row
+        // relevance the exploration multiplied the components' paths and spent the budget.
+        let name = |s: &str| {
+            format!("[ [ \"morphir\" ], [ \"s\", \"d\", \"k\" ] ], [ [ \"maybe\" ] ], [ \"{s}\" ]")
+        };
+        let just = |v: &str| format!("Apply () (Con () ( {} )) {v}", name("just"));
+        let nothing = format!("Con () ( {} )", name("nothing"));
+        let body = format!(
+            "type V s\n    = Apply () (V s) (V s)\n    | Con () ( List (List s), List (List s), List s )\n    | Other\n\n\nf a b c =\n    case ( a, b, c ) of\n        ( {}, {}, {} ) ->\n            1\n\n        ( _, _, {nothing} ) ->\n            2\n\n        ( _, {nothing}, _ ) ->\n            3\n\n        ( {nothing}, _, _ ) ->\n            4\n\n        _ ->\n            5\n",
+            just("x"),
+            just("y"),
+            just("z")
+        );
+        assert!(patterns(&body).is_empty());
+    }
+
+    #[test]
     fn every_pattern_group_reports_its_own_error() {
         // A parameter, a `case` in a scrutinee, the `case` around it, and one in a branch.
         let mut found: Vec<(nuni_base::DiagCode, usize)> = patterns(

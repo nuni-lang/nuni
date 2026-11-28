@@ -7,6 +7,13 @@
 //! explicit stack and live in one arena in the same order, so the matrix being explored is
 //! always the arena's last region (a `::` chain of 100,000 is that many matrices deep, and
 //! no exploration recurses). Each row carries its origin, the group's row it came from.
+//!
+//! A row of anything in a column that lacks some constructor is reached through a present
+//! constructor only if it is through a missing one (no other row matches a missing
+//! constructor), so in the present constructors' matrices it is *irrelevant*: it is kept, as
+//! it can still shadow later rows, but cannot be marked reached, and a matrix with no relevant
+//! row is dropped (rustc's `rustc_pattern_analysis` does the same). Without this, the
+//! exploration of a tuple of deep patterns multiplies its components' paths.
 
 use nuni_ir::PatId;
 
@@ -108,21 +115,19 @@ impl Matrix {
         self.reached.clear();
         self.reached.resize(n + 1, false);
         while let Some(f) = self.frames.pop() {
-            if f.rows == 0 {
+            // No row after one of anything is reached here.
+            let cut = self.first_wild_row(space, f);
+            let rows = cut.map_or(f.rows, |r| r + 1);
+            if !(0..rows).any(|r| self.origin(f, r).relevant()) {
                 self.arena.truncate(f.start);
                 continue;
             }
-            // No row after one of anything is reached here.
-            let rows = match self.first_wild_row(space, f) {
-                Some(0) => {
-                    let o = self.origin(f, 0);
-                    self.reached[o] = true;
-                    self.arena.truncate(f.start);
-                    continue;
-                }
-                Some(r) => r + 1,
-                None => f.rows,
-            };
+            if cut == Some(0) {
+                let o = self.origin(f, 0).row() as usize;
+                self.reached[o] = true;
+                self.arena.truncate(f.start);
+                continue;
+            }
             let family = self.column(space, f, rows)?;
             self.kids.clear();
             let present = self.present.iter().map(|&tag| family.map(|family| Head { family, tag }));
@@ -134,7 +139,7 @@ impl Matrix {
             if !complete {
                 self.kids.push(Kid { head: None, prefix: NONE });
             }
-            self.split(space, f, rows, budget)?;
+            self.split(space, f, rows, !complete, budget)?;
         }
         Ok(Reach {
             redundant: self.reached[..n].iter().position(|&r| !r),
@@ -181,11 +186,8 @@ impl Matrix {
                 }
                 Some(x) => {
                     let size = space.families[x as usize].arity.len() as u32;
-                    let epoch = self.epoch;
                     let heads = (0..size).map(|tag| Head { family: x, tag });
-                    let missing: Vec<Head> =
-                        heads.clone().filter(|h| self.seen[h.tag as usize].0 != epoch).collect();
-                    if missing.is_empty() {
+                    if self.present.len() as u32 == size {
                         for h in heads {
                             let prefix = self.token(f.prefix, Token::Ctor(h));
                             self.kids.push(Kid { head: Some(h), prefix });
@@ -193,7 +195,14 @@ impl Matrix {
                     } else {
                         // Each missing constructor pairs with every value of the same
                         // default matrix: more than `cap` of them are never needed.
-                        for &h in missing.iter().take(cap) {
+                        let epoch = self.epoch;
+                        for h in heads {
+                            if self.kids.len() == cap {
+                                break;
+                            }
+                            if self.seen[h.tag as usize].0 == epoch {
+                                continue;
+                            }
                             let mut prefix = self.token(f.prefix, Token::Ctor(h));
                             for _ in 0..space.arity(h) {
                                 prefix = self.token(prefix, Token::Wild);
@@ -205,7 +214,7 @@ impl Matrix {
             }
             // The first kid is explored first: last on the stack.
             self.kids.reverse();
-            self.split(space, f, f.rows, budget)?;
+            self.split(space, f, f.rows, false, budget)?;
         }
         self.arena.clear();
         self.frames.clear();
@@ -217,15 +226,15 @@ impl Matrix {
         self.arena.clear();
         self.frames.clear();
         for (i, c) in cells.enumerate() {
-            self.arena.extend([Cell::origin(i as u32), c]);
+            self.arena.extend([Cell::origin(i as u32, true), c]);
         }
         charge(budget, self.arena.len())?;
         self.frames.push(Frame { start: 0, rows: self.arena.len() / 2, width: 1, prefix: NONE });
         Ok(())
     }
 
-    fn origin(&self, f: Frame, r: usize) -> usize {
-        self.arena[f.start + r * (f.width + 1)].row() as usize
+    fn origin(&self, f: Frame, r: usize) -> Cell {
+        self.arena[f.start + r * (f.width + 1)]
     }
 
     /// The first row of `f` whose patterns all match anything (a row of no patterns does).
@@ -262,12 +271,14 @@ impl Matrix {
     /// Replaces `f`, the arena's last region, by its kids (`self.kids`), pushed in order: a
     /// row whose first pattern is a kid's constructor goes into that kid, its arguments in
     /// front; a row of anything there goes into every kid, as many anythings in front as the
-    /// kid's constructor takes; other rows go nowhere. Only `f`'s first `rows` rows count.
+    /// kid's constructor takes (irrelevant there when `demote`, as a default kid decides its
+    /// reach); other rows go nowhere. Only `f`'s first `rows` rows count.
     fn split(
         &mut self,
         space: &Space<'_>,
         f: Frame,
         rows: usize,
+        demote: bool,
         budget: &mut u64,
     ) -> Result<(), Stop> {
         let stride = f.width + 1;
@@ -327,8 +338,10 @@ impl Matrix {
                 None => {
                     for i in 0..self.kids.len() {
                         let at = self.built[i].1;
-                        let lead = self.kids[i].head.map_or(0, |h| space.arity(h) as usize);
-                        self.arena[at] = origin;
+                        let head = self.kids[i].head;
+                        let lead = head.map_or(0, |h| space.arity(h) as usize);
+                        let relevant = origin.relevant() && !(demote && head.is_some());
+                        self.arena[at] = Cell::origin(origin.row(), relevant);
                         self.arena[at + 1..at + 1 + lead].fill(Cell::WILD);
                         self.arena.copy_within(rest.clone(), at + 1 + lead);
                         self.built[i].1 = at + 1 + lead + rest.len();
