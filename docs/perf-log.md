@@ -601,3 +601,16 @@ Deferred to full pass:
   about 1,000 definitions: instantiation copies the chain at each use (n²/2; Elm copies too).
   Whether the budget should count a chain's copies against its size is a full-pass question
   (I5); no corpus module comes near it.
+
+## Milestone 4 close: long budgets (2026-11-28)
+Oracle mutation fuzzing: 1,003 mutants, 59 per operator over all seventeen (seeds 3001–3017,
+`negative check --spec target/perf/m4-mutfuzz.toml`, `--jobs 1`), through Types: 0
+mismatches, 0 internal errors, 0 not compared, 0 unjudged, 8 ledger firings (7 entries). The
+oracle rejects 56.7% of the syntax mutants at Syntax, 79.0% of the names mutants at Imports or
+Names and 94.6% of the types mutants at Types (15% needed each). It ran in 2.5 minutes: the
+oracle's answers came from its cache, so no fresh Elm build ran. Nothing joins the suite.
+Fuzz at the long budgets, under the memory cap: `lex_roundtrip` 1 h (4,613,385 runs, coverage
+1,187), `lex_simd_vs_scalar` 1 h (3,930,943 runs, 1,914), `parse_roundtrip_wellformed` 2 h
+(1,879,863 runs, 11,882), `analyze_no_panic` 2 h through Types (2,125,324 runs, 14,838, up
+from 10,213 at M3's close): no crash, no new artifact. The two older `analyze_no_panic`
+artifacts (2026-11-24 and 11-27, fixed bugs) replay without a crash.

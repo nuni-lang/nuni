@@ -50,6 +50,16 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - When the implementation adds a field to a planned type, recheck the plan's other shapes that carried the same fact (the interface gained its name; the driver's table kept a second copy).
 - Messages must name the thing that is wrong (the exposed item, the two operators, the type variables): reviewers and the tester could not tell which of several entries was meant.
 
+## Lessons — milestone 4
+- Judge scaling on instruction counts, not wall time: fixed costs hid two superlinear terms (importers × interface ground scan; a pairwise row-repeat check, cubic) from my guard check; the auditor found both with callgrind.
+- Shared, immutable (ground) nodes need a rule for every path a private node meets them: bind, link, poison and failure each got it wrong once (CP4 B2, CP5 B3, CP7 N2). A private class copies a ground node's content (`adopt`) and is never linked under it.
+- Unification that links structures before their children leaves cycles and links behind a failure: the occurs check must detect any cycle on its path, and a failure poisons only the nodes that close one (two review rounds poisoned too much or too little; Elm's later errors are the oracle).
+- Walk deep spines (call chains, arrow chains, `::` patterns) iteratively from the start; stack hops leave frames uncounted and fail in debug builds.
+- A variable-free type should be ground the moment it is built (annotations) or generalized (definitions): copying it per use made a DAG of 20 lets exponential.
+- A test that compares only through its chapter's phase hides a later disagreement: freezing raised one test to Types and showed the declined recursive-group accident. Raise a test's phase only where nuni agrees.
+- When a fix is superseded by a redesign, check its test still reaches the bug (one no longer did); re-plants are how to find out.
+- Regenerate artifacts from a script only after re-reading what the script writes: rerunning it brought back two patches I had deleted.
+
 ## M2 checkpoint 4 (module structure)
 - N2 (for M3/M4): `tests/conformance/grammar/kernel-effect-module` matches the oracle at Names only because nuni reports UNSUPPORTED for the custom type, while Elm rejects for missing effect-manager functions. When sema handles custom types, nuni needs Elm's effect-manager checks for this test to keep passing.
 
