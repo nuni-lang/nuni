@@ -102,7 +102,7 @@ fn a_large_polymorphic_import_has_its_own_allowance() {
     assert_eq!(m.verdict, Verdict::Accept, "{:?}", m.diagnostics);
 }
 
-// regress: M4-CP5-R1-B2, M4-CP5-R3-B4
+// regress: M4-CP5-R1-B2, M4-CP5-R2-B2
 #[test]
 fn an_effect_map_that_is_not_polymorphic_is_a_types_error() {
     // `cmdMap` must work for any `a` and `b` (Elm's `checkMap` makes them rigid; on this

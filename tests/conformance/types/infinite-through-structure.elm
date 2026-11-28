@@ -1,6 +1,6 @@
 -- nuni-test: types.infinite
 -- expect: reject types
--- regress: 07eff65
+-- regress: M4-CP8-R1-F1
 module Main exposing (..)
 
 -- `elem :: after` with `elem : List a` and `after : List a` needs `a = List a`: the cycle

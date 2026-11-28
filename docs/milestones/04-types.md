@@ -357,7 +357,7 @@ modules each using 50 values of one module with large record types). Budgets: in
   changes and nuni agrees with the oracle at the new phase, so a declined Elm accident beyond
   a test's phase is held, not frozen (`names/top-level-cycle-through-lambda`); digests are
   compared without surrounding whitespace and only for the definitions the harness compares.
-  Ten re-plants; the M4 bugs without one are listed with reasons in `tests/replant/README.md`.
+  Eleven re-plants; the M4 bugs without one are listed with reasons in `tests/replant/README.md`.
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 18 blockers, 9 distinct, all fixed;

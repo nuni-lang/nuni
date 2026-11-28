@@ -1,0 +1,17 @@
+replant: M4-CP5-R2-B2
+test: cargo -p nuni_driver --test shared_types an_effect_map_that_is_not_polymorphic_is_a_types_error
+`cmdMap`'s `a` and `b` must stay apart (rigid, as first fixed): `(a -> a) -> MyCmd a -> MyCmd a`, which Elm accepts, is rejected.
+
+diff --git a/crates/nuni_sema/src/infer.rs b/crates/nuni_sema/src/infer.rs
+index 4d085e8..fc4405b 100644
+--- a/crates/nuni_sema/src/infer.rs
++++ b/crates/nuni_sema/src/infer.rs
+@@ -2588,7 +2588,7 @@ impl<'a> Infer<'a> {
+                     } && {
+                         self.new_walk();
+                         self.stays_generic(b, 1, 0)
+-                    })
++                    } && self.find(a) != self.find(b))
+                 {
+                     self.report(
+                         codes::EFFECT_MAP_NOT_POLYMORPHIC,

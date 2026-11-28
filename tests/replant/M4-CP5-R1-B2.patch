@@ -11,7 +11,7 @@ index 4d085e8..2df88ba 100644
                  let before = self.diags.len();
                  if let Some(at) = check(self, name, want)
 -                    && self.diags.len() == before
-+                    && self.diags.len() == before + usize::MAX
++                    && self.diags.len() == before && false
                      && !({
                          self.new_walk();
                          self.stays_generic(a, 1, 0)

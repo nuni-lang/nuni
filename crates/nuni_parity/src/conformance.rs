@@ -246,10 +246,17 @@ pub fn freeze(oracle: &crate::oracle::Oracle, dir: &Path, cap: Phase) -> Result<
                 .all(|(o, _)| at(o.expect("comparable"), p) == at(o.expect("comparable"), through))
         };
         if through < cap.min(Phase::Types) && !types && unchanged(cap.min(Phase::Types)) {
-            out.held.push(format!(
+            let line = format!(
                 "{rel}: nuni and the oracle differ through {}",
                 cap.min(Phase::Types).as_str()
-            ));
+            );
+            // Held only where a ledger rule reaches (`ill-typed-recursive-group`: an
+            // unannotated recursive group); any other difference is a nuni bug to fix.
+            if report.facts.unannotated_recursive.values().any(|g| !g.is_empty()) {
+                out.held.push(line);
+            } else {
+                out.refused.push(format!("{line}, and no ledger rule explains it"));
+            }
         }
         let mut changed = 0;
         for ((name, path), (o, n)) in files.iter().zip(&records) {
@@ -260,6 +267,12 @@ pub fn freeze(oracle: &crate::oracle::Oracle, dir: &Path, cap: Phase) -> Result<
             let (v, p) = at(o, through);
             let Some(want) = expect_of(v, p) else { continue };
             match h.expect {
+                // The header is compared with the oracle's own verdict: one beyond the
+                // test's phase is not frozen as the projection.
+                None if (v, p) != (o.verdict, o.phase) => out.refused.push(format!(
+                    "{rel}: {name}: the oracle says {:?} {:?}, beyond the test's phase; state it by hand",
+                    o.verdict, o.phase
+                )),
                 None => lines.push(format!("-- expect: {want}")),
                 Some(e) if e == want => {}
                 Some(e) => out
@@ -298,6 +311,14 @@ pub fn freeze(oracle: &crate::oracle::Oracle, dir: &Path, cap: Phase) -> Result<
                     }
                 }
             }
+            if let Some(r) = h.region
+                && o.first_error.map(|e| (e.start, e.end)) != Some((r.start, r.end))
+            {
+                out.refused.push(format!(
+                    "{rel}: {name}: the header's region is {r}, the oracle's {:?}",
+                    o.first_error
+                ));
+            }
             if h.region.is_none()
                 && v == Verdict::Reject
                 && let (Some(a), Some(b)) = (o.first_error, n.and_then(|n| n.first_error))
@@ -324,6 +345,12 @@ pub fn freeze(oracle: &crate::oracle::Oracle, dir: &Path, cap: Phase) -> Result<
                 new.push('\n');
             }
             new.push_str(&text[len..]);
+            // A leading comment that reads like a header line would join the block.
+            if nuni_suite::header::strip(&new) != nuni_suite::header::strip(&text) {
+                out.refused
+                    .push(format!("{rel}: {name}: a header here would change the compiled module"));
+                continue;
+            }
             std::fs::write(path, new).map_err(|e| format!("{}: {e}", path.display()))?;
             out.lines += lines.len();
             changed += 1;
