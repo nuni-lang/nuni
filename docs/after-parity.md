@@ -34,3 +34,17 @@ Found reviewing the crate structure (2026-11-28). The `nuni_sema` split itself i
 - The phase needs a checkable "done": a reviewer reading each phase cold can rebuild its
   algorithm from the first screen and the core types, and every kept performance trick sits
   in a named type or kernel beside its benchmark.
+
+## References (surveyed 2026-11-28)
+- Roc's Rust compiler, branch `alpha4-rolling` (`crates/compiler/`; Roc has since moved to
+  Zig): `can`, `constrain`, `solve`, `unify` and `types` are separate crates, with problems as
+  data and rendering in its own `reporting` crate. The closest model for the `nuni_sema`
+  split and for breaking up inference into constraint generation, solving and unification;
+  its `design/` docs and the Zig `src/README.md` are worth reading for this phase.
+- Elm's own compiler keeps the same three steps as modules (`Type.Constrain`, `Type.Solve`,
+  `Type.Unify`).
+- Gleam (`compiler-core`): one crate, phases as modules, errors as data with one
+  `diagnostic` renderer.
+- Alm (github.com/boxed/alm, 2026): the only other Elm compiler in Rust found; one crate,
+  phase modules, compared against `elm make` on error fixtures. None of these has an
+  independent typed-IR checker like `nuni_recheck`.
