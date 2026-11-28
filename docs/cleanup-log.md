@@ -113,3 +113,16 @@ with the oracle, conformance 176/176, spec coverage 0 problems, `corpus check` 1
 (through Names 13,931, 3 unjudged), `negative check` 0 mismatches, fuzz 60 s per target
 clean (4 targets). Conventions: canonicalization's no-allocation helpers, `pub(crate)`
 methods, no `Default` differing from `new`.
+
+## milestone 4 (types and the typed IR)
+
+### Baseline (0b3234d)
+Rust files changed since milestone-3: 21,567 lines (the largest: infer.rs 2,929,
+corpus/mod.rs 1,593, recheck 1,478, oracle.rs 1,220, nuni_ir 1,200, run.rs 1,129,
+negative.rs 986, canon/expr.rs 817, canon/decls.rs 771, driver 758, canon/mod.rs 710,
+sema/lib.rs 707). 19 workspace dependency entries. Strict lints: 9 unnecessary
+qualifications (sema/lib.rs, recheck, corpus/mod.rs, driver schedule.rs and robustness test,
+nuni main.rs), 2 unreachable `pub` in tests/locality, and the 3 generated unicode_tables.rs
+items. Full gate green at adc5e2a (46 binaries, corpus and stripped checks 0 mismatches,
+negative check 0 mismatches, conformance 278, fuzz clean). Benchmarks: docs/perf-log.md (M4
+CP8).

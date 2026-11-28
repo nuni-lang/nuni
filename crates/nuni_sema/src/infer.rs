@@ -1045,8 +1045,7 @@ impl<'a> Infer<'a> {
 
     /// Unifies and reports a failure at `at`; the parts become `Error` so it is reported once.
     fn expect(&mut self, actual: u32, expected: u32, at: (u32, u32)) {
-        if self.work > self.budget {
-            self.limit(codes::WORK_LIMIT, at, "type inference exceeded its work budget");
+        if self.over_budget(at) {
             return;
         }
         let Err(fail) = self.unify(actual, expected, 0) else { return };
@@ -1068,6 +1067,27 @@ impl<'a> Infer<'a> {
         // Both sides become the poison type, so the failure is reported once.
         self.poison(actual);
         self.poison(expected);
+    }
+
+    /// Whether the work budget is spent; then the `Limit` is reported at `at` (once).
+    fn over_budget(&mut self, at: (u32, u32)) -> bool {
+        let over = self.work > self.budget;
+        if over {
+            self.limit(codes::WORK_LIMIT, at, "type inference exceeded its work budget");
+        }
+        over
+    }
+
+    /// Fresh flexible variables for a declaration's parameters, each classed by its name (a
+    /// parameter named like a class keeps it, `Solve.hs` `nameToContent`).
+    fn class_params(&mut self, params: &[Symbol]) -> Vec<u32> {
+        params
+            .iter()
+            .map(|&p| {
+                let class = Class::of_name(self.interner.resolve(p));
+                self.fresh(Content::Flex(class))
+            })
+            .collect()
     }
 
     fn poison(&mut self, v: u32) {
@@ -1243,12 +1263,7 @@ impl<'a> Infer<'a> {
             return v;
         }
         self.work += 1;
-        if self.work > self.budget {
-            self.limit(
-                codes::WORK_LIMIT,
-                hir.ann_span[ann],
-                "type inference exceeded its work budget",
-            );
+        if self.over_budget(hir.ann_span[ann]) {
             return self.fresh(Content::Error);
         }
         let mut names: HashMap<Symbol, u32> =
@@ -1591,8 +1606,7 @@ impl<'a> Infer<'a> {
                 debug_assert_eq!(g.item.kind(), ItemKind::Value);
                 let def = DefIndex(g.item.index());
                 let dv = self.def_var[def];
-                if self.work > self.budget {
-                    self.limit(codes::WORK_LIMIT, at, "type inference exceeded its work budget");
+                if self.over_budget(at) {
                     self.fresh(Content::Error)
                 } else if self.def_done[def] {
                     let (from, len) = self.def_gen[def];
@@ -1769,14 +1783,7 @@ impl<'a> Infer<'a> {
         let hir = self.hir;
         let decl = hir.aliases.get(k as usize)?;
         let order = decl.record_fields.as_ref()?;
-        let params: Vec<u32> = decl
-            .params
-            .iter()
-            .map(|&p| {
-                let class = Class::of_name(self.interner.resolve(p));
-                self.fresh(Content::Flex(class))
-            })
-            .collect();
+        let params = self.class_params(&decl.params);
         let mut names: HashMap<Symbol, u32> =
             decl.params.iter().copied().zip(params.iter().copied()).collect();
         let record = self.annotation_type(decl.body, &mut names);
@@ -1805,14 +1812,7 @@ impl<'a> Infer<'a> {
         let hir = self.hir;
         let union = &hir.unions[u];
         // A parameter named like a class keeps it (`Solve.hs` `nameToContent`).
-        let params: Vec<u32> = union
-            .params
-            .iter()
-            .map(|&p| {
-                let class = Class::of_name(self.interner.resolve(p));
-                self.fresh(Content::Flex(class))
-            })
-            .collect();
+        let params = self.class_params(&union.params);
         let mut names: HashMap<Symbol, u32> =
             union.params.iter().copied().zip(params.iter().copied()).collect();
         let args: Vec<AnnId> = hir.extra(union.ctors[k].args).iter().map(|&a| AnnId(a)).collect();
@@ -1971,8 +1971,7 @@ impl<'a> Infer<'a> {
         let Some(value) = iface.values.get(g.item.index() as usize) else {
             return self.fresh(Content::Error);
         };
-        if self.work > self.budget {
-            self.limit(codes::WORK_LIMIT, at, "type inference exceeded its work budget");
+        if self.over_budget(at) {
             return self.fresh(Content::Error);
         }
         let quants = iface.quantifiers(value.scheme);
@@ -2026,13 +2025,7 @@ impl<'a> Infer<'a> {
                 }
                 _ => return None,
             };
-        let vars: Vec<u32> = params
-            .iter()
-            .map(|&p| {
-                let class = Class::of_name(self.interner.resolve(p));
-                self.fresh(Content::Flex(class))
-            })
-            .collect();
+        let vars = self.class_params(params);
         let subst = Subst {
             by_id: HashMap::default(),
             by_name: params.iter().copied().zip(vars.iter().copied()).collect(),
