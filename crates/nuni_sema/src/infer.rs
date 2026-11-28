@@ -579,26 +579,35 @@ impl<'a> Infer<'a> {
         }
         let (ca, cb) = (self.content[a as usize], self.content[b as usize]);
         let res = self.unify_roots(a, b, ca, cb, ga, gb, depth);
-        // Two private structures are linked before their members unify; when a member fails,
-        // the link stays, and it may have closed a cycle (`Just v` against `Just ( "s", v )`
-        // fails at `"s"` after linking v's tuple under the other) that no later walk meets.
-        // Every such cycle passes through the merged root: a walk from it poisons the nodes
-        // that close one, and only those (a node merely in a failed pair stays as it is, as
-        // in Elm, so later uses of it still report their own errors).
+        if res.is_err() && !(ga || gb) {
+            self.after_failed_link(a, b, ca, cb);
+        }
+        res
+    }
+
+    /// Two private structures are linked before their members unify; when a member fails,
+    /// the link stays, and it may have closed a cycle (`Just v` against `Just ( "s", v )`
+    /// fails at `"s"` after linking v's tuple under the other) that no later walk meets.
+    /// Every such cycle passes through the merged root: a walk from it poisons the nodes that
+    /// close one, and only those (a node merely in a failed pair stays as it is, as in Elm, so
+    /// later uses of it still report their own errors). Out of line: failures are rare, and
+    /// `unify`'s frame is the hottest of inference.
+    #[cold]
+    #[inline(never)]
+    fn after_failed_link(&mut self, a: u32, b: u32, ca: Content, cb: Content) {
         let structure = |c: Content| {
             matches!(
                 c,
                 Content::Fn(..) | Content::App(..) | Content::Tuple(..) | Content::Record(..)
             )
         };
-        if res.is_err() && !(ga || gb) && structure(ca) && structure(cb) {
+        if structure(ca) && structure(cb) {
             let m = self.find(a);
             if m == self.find(b) {
                 self.new_walk();
                 self.break_cycles(m, 0);
             }
         }
-        res
     }
 
     /// Poisons every node of `v`'s structure that closes a cycle back onto the walk's path.
@@ -630,6 +639,7 @@ impl<'a> Infer<'a> {
 
     /// [`Self::unify`] of two distinct roots with their contents.
     #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
     fn unify_roots(
         &mut self,
         a: u32,
