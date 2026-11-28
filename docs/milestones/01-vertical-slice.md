@@ -227,3 +227,22 @@ None gated. Lexing, parsing and decoding are O(n); inference is near-linear for 
 - Round 2: FAILURE-MODES confirmed every fix and raised 2 new blockers, both fixed. The unprotected `unshare` fallback is removed (skip instead). `run` exits 2 on excluded or failed records, and checkpoint 6 requires a clean exit 0. Added `NUNI_REQUIRE_ORACLE`. VERIFIER New 1 also fixed: the decoder check now defines how unions are projected (Closed unions have no cases, Private ones are absent). New 2 was already resolved by removing the fallback. DRY-RUN round 2: oracle verdicts are checked against `-- expect:` headers; Elm's direct-use rule for value cycles and the NAME CLASH rule were added; skipping is allowed only off Linux x86-64.
 - Closing check (DRY-RUN): 2 blockers, fixed. The accepted self-reference fixtures are now well typed (`x = \_ -> x` is an infinite type), and the fields `run` compares are defined. Also applied: `Unify.hs` cited for class unification, tab-in-comment and tab-in-string cases, a type-depth test, Names for unknown types and exports, and `nuni_ir` named.
 - blueprint final
+
+## Facts verified (moved from the architecture plan, M4)
+- **Kernel code.**
+  - Kernel variables generate no constraint (`Type/Constrain/Expression.hs:49`).
+  - Kernel code is allowed only for `elm` and `elm-explorations` (`Elm/Package.hs:83`).
+  - A kernel import needs `src/Elm/Kernel/X.js` to exist (`Build.hs:305`).
+  - Infix declarations are parsed only in kernel projects (`Parse/Module.hs:81`).
+  - Port and effect-module misuse is a syntax error (`Parse/Module.hs:107-138`).
+- **Error classes** are `BadSyntax`, `BadImports`, `BadNames`, `BadTypes`, `BadMains`, `BadPatterns` (`Reporting/Error.hs:53`; this is declaration order). Elm *evaluates* them in the order syntax, imports, canonicalize, typeCheck, nitpick (patterns), optimize (`main`), and each phase short-circuits the next (`Compile.hs:44-45`).
+- **Imports.**
+  - Imports resolve per package, against direct dependencies only (`Details.hs:333,443`).
+  - Not-found and ambiguous imports are `BadImports` on the importer (`Build.hs:278-309`).
+  - A cycle fails the whole build (`Build.hs:585`).
+- **`main` checks** run in every module that defines `main` (`Optimize/Module.hs:194,246`).
+- **Applications.** Modules built as an application belong to `author/project` (`Package.hs:117`).
+- **Lexing.**
+  - Columns count characters (`Parse/Variable.hs:308`).
+  - `\r` in whitespace adds no column, but adds one inside comments (`Parse/Space.hs:146,170,234`).
+  - NUL is valid in comments and strings (`Space.hs:161`, `String.hs:205`).

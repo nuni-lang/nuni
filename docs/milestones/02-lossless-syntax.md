@@ -280,3 +280,17 @@ in bytes (2x to 8x scaling); lex+CST ≥ 1M lines/s. Gate: W1–W3 against their
 - Round 2: 6 new blockers, fixed: `.field` tokens; adjacency per Elm site; artifact copy-back.
 - Closing check: 3 blockers, fixed: `(` by position; directory conformance tests; exit codes.
 - blueprint final
+
+## Oracle cache and corpus manifest (moved from the architecture plan, M4)
+#### Oracle cache (persisted, outside git)
+- **Address.** Content-addressed: `$NUNI_CACHE/oracle/<sha12-of-binary>/<sha12-of-input>/`, with `NUNI_CACHE` defaulting to `~/.cache/nuni`. The input hash covers the exact input tree (sources, the generated `elm.json`), the variant (`pristine`, `rewrite-exposing`, `stripped-annotations`, `stripped-rewrite`), and the invocation: arguments, the module list, the verdict method and the runner version. This covers corpus projects, conformance tests, negative cases and mutants alike.
+- **Contents.** Raw oracle output: exit status, `--report=json`, and the `.elmi` and `.elmo` bytes. Parity records are derived on read by the current decoder, normalizer and ledger, so a change to any of them never serves stale results.
+- **Writes** are atomic (a temporary directory, then rename). Only runs that produced a verdict are cached.
+
+#### Corpus manifest (committed: `parity/corpus.toml`)
+- The registry snapshot date, with the SHA-256 of `/all-packages`.
+- Per package: name, version, the zipball SHA-1 from `endpoint.json`, and the exact dependency versions the harness solver chose (newest first, backtracking, deterministic).
+- Per app: repo, commit, and source directories.
+- Exclusions, each with a reason: `glsl`, `oracle-crash`, `oracle-timeout`, `unbuildable` or `unfetchable`.
+- The registry snapshot itself is committed (`parity/all-packages.json`).
+- Sources are fetched to `$NUNI_CACHE/corpus/src/<author>/<pkg>/<ver>/` and never committed. Extraction rejects absolute paths, `..` and symlinks.

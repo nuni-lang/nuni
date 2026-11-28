@@ -19,6 +19,8 @@ The brief's LOCKED goals:
 
 This plan adds **Check R** (M3): name resolution and operator structure must match the oracle's `.elmo` output. Gates A and B cannot see a wrongly bound name or a mis-associated operator whose types coincide.
 
+**A self-sufficient suite** (LOCKED, owner; M4–M7, D20): after parity and the formatter, the harness and corpus are deleted, and nuni's own lean suite must catch without an oracle what the oracle caught.
+
 ## Non-goals
 As in the brief:
 - a backend, optimization or JS;
@@ -49,29 +51,10 @@ Parity scaffolding is isolated and marked for removal: kernel imports, effect mo
   5900X: 12 cores, 24 threads, AVX2, no AVX-512.
 
 ## Current state
-A `cargo new` skeleton and `docs/brief.md`.
-- `~/.elm/0.19.1` has elm/core, json, bytes, html, random, time and virtual-dom, but no elm/browser.
-- `~/.elm/0.19.3` has only `registry.dat`.
-- No `elm` binary is on PATH.
+M1–M3 are done (tags `milestone-1`…`3`); M4 is at its close; `docs/status.md` says where work is.
 
-Facts verified in elm/compiler at tag `0.19.1`, which the design relies on:
-- **Kernel code.**
-  - Kernel variables generate no constraint (`Type/Constrain/Expression.hs:49`).
-  - Kernel code is allowed only for `elm` and `elm-explorations` (`Elm/Package.hs:83`).
-  - A kernel import needs `src/Elm/Kernel/X.js` to exist (`Build.hs:305`).
-  - Infix declarations are parsed only in kernel projects (`Parse/Module.hs:81`).
-  - Port and effect-module misuse is a syntax error (`Parse/Module.hs:107-138`).
-- **Error classes** are `BadSyntax`, `BadImports`, `BadNames`, `BadTypes`, `BadMains`, `BadPatterns` (`Reporting/Error.hs:53`; this is declaration order). Elm *evaluates* them in the order syntax, imports, canonicalize, typeCheck, nitpick (patterns), optimize (`main`), and each phase short-circuits the next (`Compile.hs:44-45`).
-- **Imports.**
-  - Imports resolve per package, against direct dependencies only (`Details.hs:333,443`).
-  - Not-found and ambiguous imports are `BadImports` on the importer (`Build.hs:278-309`).
-  - A cycle fails the whole build (`Build.hs:585`).
-- **`main` checks** run in every module that defines `main` (`Optimize/Module.hs:194,246`).
-- **Applications.** Modules built as an application belong to `author/project` (`Package.hs:117`).
-- **Lexing.**
-  - Columns count characters (`Parse/Variable.hs:308`).
-  - `\r` in whitespace adds no column, but adds one inside comments (`Parse/Space.hs:146,170,234`).
-  - NUL is valid in comments and strings (`Space.hs:161`, `String.hs:205`).
+Facts verified in elm/compiler 0.19.1 that the design relies on are listed in the M1 plan
+("Facts verified").
 
 ## Components
 A Cargo workspace. A crate exists only where its boundary enforces something.
@@ -86,6 +69,7 @@ A Cargo workspace. A crate exists only where its boundary enforces something.
 | `nuni_driver` | import graph, parallel scheduling, results; a pure function from in-memory `Project` to results | touch filesystem, network or `elm.json` |
 | `nuni_elm_project` (scaffolding, std-only) | reads `elm.json`, `$ELM_HOME` (default `~/.elm`) and source dirs, and builds a `Project` | be a dependency of any frontend crate |
 | `nuni` (bin) | `dump`, `check` | contain semantics |
+| `nuni_suite` (lib, `publish = false`, std-only; from M4) | what outlives the harness: the test-header format and its writer (`freeze`, `bless`), the nuni-against-header runner, the normalized-type printer, parser and comparator, type and digest extraction, the oracle-free checks' drivers, the bank's generators, and a test-project loader (Conformance tests, "Loader") | use `nuni_elm_project`, dependency solving or `ELM_HOME`; `nuni_parity` may depend on it, never the reverse |
 | `nuni_parity` (bin, `publish = false`) | corpus manifest, fetcher and solver; oracle runner and cache; `.elmi`/`.elmo` decoders; ledger; report; conformance runner; spec coverage; mutants; `bench` | be a dependency of any library crate |
 | `fuzz/` | cargo-fuzz targets | — |
 
@@ -327,13 +311,7 @@ Each line describes one module:
     itself a direct argument of such a call, printed nested as `callee(arg,arg)`; arguments
     that are not such calls print as `_`.
   - The text is `G`, then ` ; `, then `O` (a definition with neither is ` ; `).
-  - Rules both sides follow (settled at M3 checkpoint 1 from `.elmo` and `Optimize/*.hs`): a
-    definition is a top-level value, including a record alias's constructor; ports, union
-    constructors and generated effect-manager functions are not definitions, but references
-    to them are globals (`Task.perform` references `elm/core:Task.command`); constructors used
-    as values are globals (`VarGlobal`, `VarBox`, `VarEnum`), in patterns they are not;
-    `True` and `False` are literals; `Debug` functions are `elm/core:Debug.*` wherever used;
-    a self tail call adds no global; cycle members reference each other as globals.
+  - The rules both sides follow are settled in the M3 plan (Check R, "Rules both sides follow").
 
 **Normalized type grammar** (W3C EBNF; whitespace between tokens is insignificant, because
 the comparator parses both sides):
@@ -351,21 +329,12 @@ Var    ::= ("number"|"comparable"|"appendable"|"compappend"|"t") Digit+
 - Fields are sorted by name.
 - The package of any module checked as an application, Elm's `author/project`, prints as
   `app`.
-- The harness owns the single printer, parser and comparator. A property test checks that
+- `nuni_suite` owns the single printer, parser and comparator. A property test checks that
   parse after print is the identity.
 
-### Oracle cache (persisted, outside git)
-- **Address.** Content-addressed: `$NUNI_CACHE/oracle/<sha12-of-binary>/<sha12-of-input>/`, with `NUNI_CACHE` defaulting to `~/.cache/nuni`. The input hash covers the exact input tree (sources, the generated `elm.json`), the variant (`pristine`, `rewrite-exposing`, `stripped-annotations`, `stripped-rewrite`), and the invocation: arguments, the module list, the verdict method and the runner version. This covers corpus projects, conformance tests, negative cases and mutants alike.
-- **Contents.** Raw oracle output: exit status, `--report=json`, and the `.elmi` and `.elmo` bytes. Parity records are derived on read by the current decoder, normalizer and ledger, so a change to any of them never serves stale results.
-- **Writes** are atomic (a temporary directory, then rename). Only runs that produced a verdict are cached.
-
-### Corpus manifest (committed: `parity/corpus.toml`)
-- The registry snapshot date, with the SHA-256 of `/all-packages`.
-- Per package: name, version, the zipball SHA-1 from `endpoint.json`, and the exact dependency versions the harness solver chose (newest first, backtracking, deterministic).
-- Per app: repo, commit, and source directories.
-- Exclusions, each with a reason: `glsl`, `oracle-crash`, `oracle-timeout`, `unbuildable` or `unfetchable`.
-- The registry snapshot itself is committed (`parity/all-packages.json`).
-- Sources are fetched to `$NUNI_CACHE/corpus/src/<author>/<pkg>/<ver>/` and never committed. Extraction rejects absolute paths, `..` and symlinks.
+### Oracle cache and corpus manifest
+Harness-internal formats, deleted with it: specified in the M2 plan ("Oracle cache and corpus
+manifest").
 
 ### Deviations ledger (committed: `parity/ledger.toml`)
 - **Entry fields:** `id`, `kind`, `versions`, `description`, and `test` (a conformance test path).
@@ -374,15 +343,60 @@ Var    ::= ("number"|"comparable"|"appendable"|"compappend"|"t") Digit+
 - **Seeds:** `elm-0.19.2-zero-based-regions` (normalize), plus fixes from the release notes and Zokka's `FIXED_BUGS.md`.
 
 ### Conformance tests (committed: `tests/conformance/**`)
-- A test is either a single `.elm` file or a directory whose `Main.elm` carries the header:
+- A test is either a single `.elm` file or a directory of modules, each of which may carry a
+  header:
   ```
-  -- nuni-test: <rule-id>[, <rule-id>]*
-  -- expect: accept | reject <phase>
+  -- nuni-test: <rule-id>[, <rule-id>]*                (conformance tests only)
+  -- expect: accept | reject <phase> | blocked | project-error | limit
   -- expect-type: <def> : <normalized type>          (zero or more)
   -- expect-resolved: <def> = <resolution digest>     (zero or more)
+  -- expect-region: <line>:<col>-<line>:<col>         (zero or one: the first error)
   -- ledger: <id>                                     (required if the oracle disagrees)
+  -- regress: <ref>                                   (zero or more: the bug it reproduces)
+  -- blessed: <decision>                              (required on a header `bless` changed)
+  -- origin: nuni                                     (a test of a feature Elm lacks)
   ```
-- The runner checks nuni against the header, and the header against the oracle.
+- A header is one block at the top of its module. Both sides compile the module with the block
+  removed, and `expect-region` counts lines from the first line after it, so editing a header
+  never changes the compiled input or the oracle's cache key (adopting this re-runs the oracle
+  once over the conformance tests).
+- A header starts at the module's first `-- nuni-test:` or `-- expect:` line; every module of a
+  test may carry one (directory tests: each module's verdict and types). The runner checks the
+  header against the oracle while one exists, and nuni against the header always (M4: today
+  nuni is compared only with the oracle).
+- `freeze` (in `nuni_parity`, writing through `nuni_suite`) writes the **reference** answer,
+  the oracle after the ledger: into every module, `expect`, every top-level `expect-type` and
+  `expect-resolved`, and `expect-region` only where nuni agrees with the oracle (a frozen region
+  is compared exactly; regions stay a metric elsewhere). It leaves a ledgered test's lines
+  untouched, and omits `expect-type` for a definition a ledger rule touches. It never removes or
+  rewrites a frozen line: a frozen answer nuni no longer meets is a failure, changed only by
+  `bless`.
+- `bless` (LOCKED, owner) rewrites a header from nuni's own answers, after M7 only (before, a
+  disagreement with the oracle is a ledger entry), and refuses without a `-- blessed:` line
+  citing the `docs/elm-legacy-decisions.md` entry or language decision that changed the answer.
+  Divergence is mostly additive (owner): frozen Elm answers keep passing; a test of a feature
+  Elm lacks says `-- origin: nuni` and is written, not frozen.
+- `regress: <ref>` names the bug a test reproduces: a review-log finding with its round
+  (`M4-CP8-R2-B1`), a ledger id, or (M1–M3) the fixing commit's hash. Frontend bugs whose effect is a verdict, type or digest get such a test; others
+  keep a Rust test marked `// regress: <ref>`; harness bugs are out of scope.
+- **Program bank** (committed: `tests/bank/<generator>/<seed>-<n>/`): generated programs in this
+  header format, single- and multi-module, annotated and not, produced by `nuni_suite`'s
+  generators from recorded seeds and frozen; at most 5,000 programs and 20 MB. A generator is
+  kept only if its programs spread over verdicts (at least 15% accepted and 15% rejected in its
+  targeted phases); programs the oracle crashes on or a ledger rule touches are dropped.
+- **Loader** (`nuni_suite`): reads `elm.json`'s `type`, `name`, `source-directories`,
+  `exposed-modules` and dependency names (`dependencies`, or `direct` for an application); each
+  dependency must be a prelude package at the prelude's version (a package's range admitting
+  it), anything else is a load error. Until M7 every close checks it builds the same `Project`
+  as `nuni_elm_project` for every test.
+- **Prelude** (LOCKED, owner): elm/core 1.0.5 and elm/json 1.1.3 (the version the tests pin)
+  sources, with their `src/Elm/Kernel/*.js` files, are committed under `tests/prelude/` as test
+  fixtures, the one exception to "no Elm packages"; the suite compiles
+  against them through `nuni_suite`'s loader, until nuni replaces its core (then `bless`).
+- **Re-plants** (committed: `tests/replant/<ref>.patch`, from M4): when a frontend bug is
+  fixed, a minimal patch against `crates/*/src` that reintroduces it, with the test that must
+  then fail. Every milestone close checks each patch still applies and still fails its test,
+  and refreshes it otherwise.
 
 ### Spec (committed: `docs/spec/NN-<chapter>.md`)
 - **Chapters:** lexical structure, layout, grammar, modules and imports, names and scope, types and inference, patterns and exhaustiveness, evaluation (informative), and an appendix of diagnostics.
@@ -456,6 +470,25 @@ shifted spans.
 | Determinism (I8) and symbol-order (I12) | scheduling or interning-order leaks | M3 |
 | Driver robustness test: cycles, missing imports, an injected panic, under a timeout | hangs | M3 |
 | Spottt/elm-compiler (informational) | second opinion | M4 |
+| Frozen suite (`nuni_suite`): conformance tests, the bank and regressions against their own headers, no oracle | regressions once the oracle is gone | M4 close, every close after |
+
+**Self-sufficient suite.** Four layers outlive the harness:
+1. Oracle-free checks (recheck I7, I9, I8/I12, fuzz, round-trips, limits, the annotated-versus-
+   stripped instance check), rehomed from corpus inputs to the bank, the conformance tests and
+   the prelude by M7. They stay valid when nuni diverges, so new verification goes here first.
+2. Frozen headers on conformance tests and the bank.
+3. Regressions (`regress:`); each milestone close backfills its own bugs from the review rounds
+   and Lessons (M1–M3's, at M5, from the Lessons and commit messages).
+4. Gates at M7: every re-plant patch fails its recorded test (frozen, or a `// regress:` Rust
+   test that builds without `nuni_parity`, which M7 also runs); and seeded mutants of
+   `nuni_syntax`, `nuni_sema` and `nuni_driver` are run against everything on harness inputs
+   (the oracle gates on cached output, and the oracle-free checks on the corpus) and against
+   all four layers on suite inputs: the second must kill every mutant the first kills (a miss
+   adds a test; the M7 plan fixes the mutant count, time cap and seed). Performance keeps
+   the adversarial workloads and a bank-built project of `mega`'s size, with absolute
+   baselines from the last oracle-era `bench` on the reference machine (Constraints).
+
+The spec-coverage gate applies to the Elm phase only.
 
 Fuzz targets each have a short budget, run after every change, and a long budget, run at
 milestone close and in /harden. Every target runs its work on a 64 MiB-stack thread.
@@ -507,88 +540,38 @@ disagreement it finds is appended to the negative suite.
 | D17 | Depth limit 512 on 64 MiB-stack threads; recursive descent elsewhere | explicit stack everywhere | Simple code with a stack that has headroom. | OPEN |
 | D18 | Check R from `.elmo` | hand-written `expect-resolved` matrix only | An oracle beats self-checks for the backend's contract. Rule: if `.elmo` `Opt.Expr` decoding is not done at M3 close, fall back to the exhaustive operator-pair matrix in conformance tests and carry `.elmo` into M4. | OPEN |
 | D19 | `Imports` phase; `main` checked in every module | fold imports into names; check `main` only at roots | Matches Elm's error classes and evaluation order (verified). | OPEN |
+| D20 | A self-sufficient suite in `nuni_suite`: oracle-free checks, frozen headers, a bank, regressions, re-plant and mutant gates; elm/core and elm/json vendored as fixtures; `bless` with a reason | keep the harness; an exhaustive rule-per-clause suite; a corpus snapshot; a nuni stand-in core; fetching the prelude | Owner: no oracle and no exhaustive suite after parity. Layers, prelude, `bless`, the freeze step at every close and the gates are LOCKED; formats and bank size OPEN until M7, LOCKED after. | LOCKED (owner) |
 
 ## Delegated decisions
+M1–M3's, all settled, are in their milestone plans.
 | Decision | Milestone | Constraints |
 |---|---|---|
-| `TokenKind` and `SyntaxKind` sets; the lexer's bitmask classes | M2 | `u8` / `u16`; documented in the grammar chapter |
-| Recovery heuristics beyond the column-1 sync point | M2 | I9 |
-| Unicode identifier tables (GHC `Data.Char` of 0.19.1's build) | M2 | generated by a committed script; differential test over all code points against the oracle |
-| Interner internals, including whether the phase-2 merge is sharded in parallel | M3 (moved from M2: sema has no real cost before M3) | deterministic, lock-free resolve, I12; parallelize the merge if the profile shows it above 5% of a cold check |
 | `elm_compat` rule list (kernel imports, `main`) | M3, M5 | each rule has a `DiagCode`. The port and effect rules are Syntax rules owned by the parser since M2 (`ParseOptions`) |
 | Union-find encoding and layout | M4 | flat arrays, no per-variable allocation, I5 |
 | Pattern-matrix representation | M5 | Maranget |
-| Mutation operators per phase | M2 | the 15% sanity rule |
-| Harness crates; verdict method per module | M1 | see Risks |
 | CLI dump formats | M2–M4 | documented in `--help`, plus `--json` |
 
 ## Risks & mitigations
+Settled risks (verdict method, `.elmi` decoding, corpus yield) are recorded in the M1 and M2 plans.
 | Risk | Mitigation or decision rule |
 |---|---|
 | `.elmo` `Opt.Expr` differs systematically from a source-level reading: generated port encoders and decoders, `VarEnum`/`VarBox` constructors, effect managers. | The M3 plan starts by decoding elm-spa-example plus one port module and diffing them by hand against a canonical reading. Each systematic difference becomes a `normalize` rule before Check R gates anything. |
-| `.elmi` and `.elmo` formats (Haskell `Data.Binary`) are hard to decode, or differ by version. | M1 decodes `.elmi` for 0.19.1 first. If 0.19.2 or 0.19.3 differ, decode each version, or take types from 0.19.1 and only verdicts from the others. |
-| Verdicts per module are ambiguous: which modules compiled, which were blocked. | Settled in M1: one `elm make` listing every module path. A report entry means reject, else an `.elmi` means accept, else blocked; a cycle is project-level (pinned by an oracle test). |
-| Low corpus yield. | M2 reports it. Below 80%, investigate the top causes before M3. Kernel packages are compared against `artifacts.dat`. |
 | 10x is missed. | M2 profiles the oracle; M3 and M4 track nuni. If M4's ratio is under 10x and less than 2x headroom remains, the M6 plan starts with: interface instantiation, allocation in inference, then scheduling. The gate stays. |
 | Type normalization disagrees legitimately. | Aliases are expanded and variables renumbered; any remaining known difference becomes a `normalize` ledger rule with a test. |
 | The spec lags behind the code. | A rule is done only with tests; `spec-coverage` runs at every milestone close, and each milestone's acceptance includes its chapters. |
 | A nightly regression. | The toolchain is pinned; bumping it is a commit that runs the full gate. |
 | elm/core quirks (`effect module`, `Elm.Kernel.*`, `infix right 5 (::) = cons`). | Isolated in `elm_compat`; M3's acceptance includes elm/core, json, html, browser and virtual-dom. |
+| The frozen suite misses what the corpus caught. | The M7 mutant gate (Verification, layer 4); a regression reduced from corpus code is rewritten so no third-party code remains. |
 | `~/.elm` lacks packages, such as elm/browser. | `nuni_elm_project` honors `ELM_HOME`. Tests point it at the harness's pre-filled `ELM_HOME`. |
 
 ## Milestones
 Brief scenarios: S1 inspect, S2 prove parity, S3 check a project, S4 benchmark, S5 survive
 garbage, S6 look up a rule.
 
-### M1 — Vertical slice and the oracle
-- **Goal.** One module goes through every stage and is compared against the oracle. This
-  settles `.elmi` decoding first.
-- **Works end to end.** For a module with only literal and simple lambda definitions (`x = 1`,
-  `f a = a`):
-  - `nuni dump tokens|cst|types` works;
-  - `nuni_parity run --project <dir>` runs elm 0.19.1 offline in an isolated `ELM_HOME`,
-    caches the raw output, decodes the `.elmi`, writes both parity records, and reports a
-    match.
-- **Builds.**
-  - Skeletons of every crate; the minimal pipeline for that subset.
-  - The parity record format and the normalized-type printer, parser and comparator.
-  - The 0.19.1 `.elmi` decoder.
-  - The oracle runner and cache.
-  - Conformance runner v0; the spec skeleton.
-- **Acceptance.**
-  - The decoder reads elm/core 1.0.5's `artifacts.dat` and prints every exposed type. Twenty
-    hand-checked signatures match the elm/core docs.
-  - `x = 1` normalizes to `number0`.
-  - Three conformance tests pass against nuni and the oracle.
-  - The verdict method is decided and written into the M2 plan.
-  - `cargo test` passes.
-- **Status:** done (milestone-1).
-
-### M2 — Lossless syntax at speed
-- **Goal.** The full 0.19.1 syntax except GLSL: lossless, recovering, at target speed. The corpus exists.
-- **Acceptance.**
-  - I1–I5 hold under the short and long fuzz budgets.
-  - The whole corpus round-trips.
-  - Gate A is 100% for syntax on the corpus and the syntax negative suite.
-  - I9 holds for syntax diagnostics.
-  - Lex+CST runs at 1M lines/s or more.
-  - The corpus manifest is committed and its yield reported.
-  - The oracle's phase profile is logged.
-  - Spec chapters on lexical structure, layout and grammar are written, with tests.
-  - S1 (tokens, CST) and S5 pass.
-- **Status:** done (milestone-2).
-
-### M3 — Modules, imports, names, parallel driver
-- **Goal.** Projects load and canonicalize in parallel, and import and name errors match the oracle.
-- **Acceptance.**
-  - `nuni check` runs on an `elm.json` app (S3, the names part).
-  - Gate A is 100% for syntax, imports and names.
-  - Check R passes, or the D18 fallback is in place.
-  - elm/core, json, html, browser and virtual-dom canonicalize.
-  - I8, I12, I9 for names, and the driver robustness test all pass.
-  - The share of the speed budget is logged.
-  - Spec chapters on modules, imports, names and scope are written.
-- **Status:** done (milestone-3).
+### M1–M3 (done)
+- M1 — Vertical slice and the oracle: one module through every stage, compared against the oracle. Done (milestone-1).
+- M2 — Lossless syntax at speed: the full 0.19.1 syntax except GLSL, lossless and recovering, at target speed; the corpus. Done (milestone-2).
+- M3 — Modules, imports, names, parallel driver: projects load and canonicalize in parallel; import and name errors and Check R match the oracle. Done (milestone-3).
 
 ### M4 — Types and the typed IR
 - **Goal.** Inference with full type parity and a verified typed IR.
@@ -601,6 +584,9 @@ garbage, S6 look up a rule.
   - `nuni dump types` shows every definition and expression (S1).
   - The full-check ratio is logged.
   - The spec chapter on types and inference, with the inference rules, is written.
+  - `nuni_suite` exists with the nuni-against-header runner (a planted wrong header fails it);
+    `freeze` has frozen every conformance test; re-plant patches exist for M4's frontend bugs,
+    each paired with the existing test it fails.
 - **Status:** planned.
 
 ### M5 — Exhaustiveness, `main`, recovery
@@ -612,6 +598,8 @@ garbage, S6 look up a rule.
   - Error-position metrics are reported.
   - Spec chapters on patterns and evaluation, and the diagnostics appendix, are written.
   - `spec-coverage` passes (S6).
+  - Its tests are frozen and its bugs have `regress:` tests and re-plants; the bank exists (its
+    first generators: types, names, mutants of its own programs); M1–M4's bugs are backfilled.
 - **Status:** planned.
 
 ### M6 — Speed and memory gates
@@ -620,23 +608,20 @@ garbage, S6 look up a rule.
   - `nuni_parity bench` (S4) shows at least 10x the fastest release on every gate project, with peak RSS below it.
   - Adversarial workloads stay within bounds.
   - Every earlier gate still passes.
+  - Its tests are frozen and its bugs have `regress:` tests and re-plants.
+- **Status:** planned.
+
+### M7 — The self-sufficient suite
+- **Goal.** nuni's own suite catches, with no oracle, what the oracle caught, so the harness
+  can be retired after the formatter.
+- **Acceptance.**
+  - The layer-4 gates pass (re-plants; mutant kill sets; performance baselines recorded).
+  - The frozen suite and the oracle-free checks pass built without `nuni_parity` and
+    `nuni_elm_project`, with no elm binary and no `ELM_HOME`, on the vendored prelude.
+  - M7's close is tagged `frontend-parity`. The plan that deletes the harness, after the
+    formatter, re-runs the gates and tags the last commit that has it `elm-parity`.
 - **Status:** planned.
 
 ## Review history
-- Round 1 (5 lenses): 22 blockers raised, 15 distinct; all fixed, 6 cuts, 0 rejected, 1 ASK. Main changes: indexable interfaces; deterministic interner (I12); postorder CST; `Imports` phase and per-package scopes; iterative spines and I5; a driver that cannot hang; Check R; I9 defined; raw content-addressed oracle cache; `main` checked everywhere; NUL and CR facts; speed tracked from M3.
-- Round 2: 8 new blockers, 6 distinct. All fixed: phase order back to `Patterns < Main` (evaluation order); interface instantiation preserves sharing; when names are interned; a project-level Gate A rule for cycles; a type-depth limit; the invocation in the cache key.
-- Closing check (DRY-RUN): 5 blockers, all fixed. Verdict precedence (own syntax > own imports > cycle > blocked > internal/limit > reject > accept) and milestone projection; per-file `NameSyms` handoff; `Diagnostic.kind`; a `.elmo`-compatible Check R digest; append-only interner after phase 3. 3 cuts applied.
-- ASK 1 answered: the small app is reported, not gated.
-- M1 planning: the toolchain pin is corrected to `nightly-2026-11-04` (the verified build 708c94ef0; `nightly-2026-11-03` is 1c3a65069). The elm SHA-256 is of the unzipped binary.
-- M1 checkpoint 4: the verdict-method risk is settled (method (b), one invocation for all modules); the Risks row is updated.
-- M1 checkpoint 6: the patterns-plus-bad-`main` conformance case moves to M5, because neither phase exists in the M1 subset.
-- M1 close: `ModuleSource` gains `in_source_dir` (evidence: Elm 0.19.1 rejects a headerless module in a source directory as MODULE NAME MISSING but accepts a standalone headerless file; `builder/src/Build.hs`, `LInside` vs `LOutside`). Found by the milestone 1 acceptance tester.
-- M2 planning: doc comments are significant (D3); `sig_col` is a `u16` column plus a position bit; the projection covers `blocked`, `project-error` and later-phase nuni limits; the port and effect rules move into the parser; `unfetchable`, the committed registry snapshot and the corpus source path; SHA-1 for zipballs; the merge decision moves to M3. Evidence: elm 0.19.1 `Parse/Space.hs`, `Parse/Primitives.hs`, `Build.hs:574-585`, and the M2 staging spikes.
-- M3 planning: `Options.through` and the richer `ProjectResult` (a dependency rejected at Types before M4 would block every importer; the harness needs each module's imports); the Check R digest made order-free (`.elmo` reorders fields, `let`s and `case` branches); dependencies load from an explicit packages root (the corpus sources are not in an `ELM_HOME`). Evidence: the M3 plan review and `AST/Optimized.hs`.
-- M2 close: I5's CST depth is enforced on the tree (a post-parse height pass), not only by the parser's recursion counter, which wrapper nodes and the iterative `r.a.b` wrap escaped; D4 applied (SIMD kept); a file that is not UTF-8 is a Syntax error, as elm refuses it. Evidence: the CP7 review's 2,557-deep tree without `Limit`, `bench parse`, the M2 acceptance tester.
-- M3 CP3: verdict rules 2 and 3 swapped (a cycle member with import errors is a project error: Elm checks cycles first, `tests/conformance/imports/cycle-and-missing`); a shadowed module is `Blocked`.
-- M3 close: an adversarial workload of many importers of one large interface (the import scope was O(importers × interface size) and no workload had more than one user module; perf-log guard audit B1/B2); a shadowed module stays `Blocked` for parity but the CLI reports it as `not compiled` and leaves the exit code alone (elm make succeeds), and the built project's elm.json must list what `Outline.hs` requires. Evidence: the guard audit's `mm-both` scaling and the M3 acceptance tester.
-- M4 planning: the typed IR gains `local_type`, `local_quant` and a quantifier pool (recheck must check `let` generalization and every local); records are canonical and the record type on access/update nodes is derived; `TypeTable` is read through a view; a fourth oracle variant, `stripped-rewrite`, keeps D12 (stripped verdicts from a build without the rewrite). Evidence: the M4 plan's round-1 review.
-- M4 CP2 review: I6 restated. "No diagnostic involves a type containing `Error`" cannot hold: Elm also reports a later mismatch against a type poisoned by an earlier one, so the invariant is that unification never fails at `Error`, checked per form by tests; the debug assertion is dropped.
-- M4 CP6: the corpus check reads the ledger (rules keyed by entry id, applied to corpus mismatches; a crashed oracle build recorded in the manifest), so corpus exceptions are ledgered as the conformance ones are. Evidence: Elm's recursive-group solver bug (elm/compiler#2274) and its crashes on unannotated code, both met on the corpus.
+Kept in `docs/review-log.md` ("Architecture plan").
 - blueprint final

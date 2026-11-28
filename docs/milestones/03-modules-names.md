@@ -391,3 +391,12 @@ Pattern, Expression, Effects) and reports their errors as Names diagnostics:
   4/5 and `expect-resolved` through Names, foreign values a Types `UNSUPPORTED`, the built-in
   `List`, record-alias constructors); 2 cuts.
 - blueprint final
+
+## Check R: rules both sides follow (moved from the architecture plan, M4)
+Settled at M3 checkpoint 1 from `.elmo` and `Optimize/*.hs`: a
+definition is a top-level value, including a record alias's constructor; ports, union
+constructors and generated effect-manager functions are not definitions, but references
+to them are globals (`Task.perform` references `elm/core:Task.command`); constructors used
+as values are globals (`VarGlobal`, `VarBox`, `VarEnum`), in patterns they are not;
+`True` and `False` are literals; `Debug` functions are `elm/core:Debug.*` wherever used;
+a self tail call adds no global; cycle members reference each other as globals.
