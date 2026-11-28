@@ -18,8 +18,8 @@
 //!
 //! Equality is modulo aliases ([`nuni_ir::alias_classes`]) and treats the poison type `Error`
 //! as equal to anything, as inference does (I6). Walks are memoized on pairs of types (types
-//! are DAGs) and bounded in depth. Milestone 4 grows the rules with the language: forms not
-//! yet covered by inference carry the poison type and are not checked.
+//! are DAGs) and bounded in depth. Every expression form has a rule; a form without one is a
+//! failure (inference grew a form recheck does not check).
 
 use std::sync::Arc;
 
@@ -642,8 +642,8 @@ impl Check<'_> {
                     self.fail(msg);
                 }
             }
-            // Not covered by inference yet, so recorded as the poison type and returned above: a
-            // real type here means inference grew a form recheck does not check.
+            // Every form has a rule above: one reaching here is a form inference grew and
+            // recheck does not check yet.
             _ => {
                 let msg = format!("{e:?}: a form recheck does not check has type {}", self.show(t));
                 self.fail(msg);

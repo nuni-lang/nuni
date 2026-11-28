@@ -264,7 +264,6 @@ impl<'a> TypeBuilder<'a> {
     /// anything else is the poison type (elm 0.19.1 crashes there; M4 CP4 reports it). A
     /// merged record is marked `written_ext` (extensible to the port check). `fields` are
     /// sorted by symbol.
-    /// `written_ext` carries a copied record's mark; a merge here sets it.
     fn record(
         &mut self,
         fields: Vec<(Symbol, TypeId)>,

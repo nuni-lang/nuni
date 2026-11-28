@@ -37,7 +37,8 @@ fn every_corpus_module_passes_recheck() {
                 .iter()
                 .filter(|&&ty| !matches!(t.types.view(ty), nuni_ir::TypeView::Error))
                 .count();
-            // Dependencies stop at `DEPENDENCY_CEILING`: only the root package is inferred.
+            // The root package only: a dependency may import a trusted dependency module with
+            // Types errors, whose poison then reaches it.
             if o.package == root
                 && let Err(e) = nuni_recheck::poison_free(t)
             {

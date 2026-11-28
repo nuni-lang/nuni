@@ -453,8 +453,8 @@ pub fn compare_project_gates(
     });
     for m in rechecked {
         let Some(t) = &m.typed else { continue };
-        // Only modules inference ran on are poison free: the root package's, through Types
-        // (dependencies stop at `DEPENDENCY_CEILING`).
+        // The root package's modules, through Types: a dependency may import a trusted
+        // dependency module with Types errors, whose poison then reaches it.
         let inferred = m.package == project.root && through >= Phase::Types;
         if inferred && let Err(e) = nuni_recheck::poison_free(t) {
             report.mismatches.push(format!(

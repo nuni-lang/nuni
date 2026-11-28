@@ -18,8 +18,9 @@
 //! are monomorphic; an annotated definition's scheme comes from its annotation before its body
 //! is checked, which permits polymorphic recursion as in Elm. Annotation variables are rigid.
 //!
-//! The occurs check runs when a variable is bound, so no cyclic type is ever built; a failure
-//! is INFINITE TYPE. Erroneous parts get the poison type `Error`, which unifies with anything
+//! The occurs check runs when a variable is bound, and finds any cycle on its walk (two
+//! structures are linked before their members unify, which can close one); a failure is
+//! INFINITE TYPE, and a cycle a failed unification left is poisoned (`break_cycles`). Erroneous parts get the poison type `Error`, which unifies with anything
 //! silently (I6). Type terms deeper than [`MAX_TYPE_DEPTH`] and work beyond the budget give
 //! `Limit` diagnostics (I5).
 
@@ -1105,8 +1106,8 @@ impl<'a> Infer<'a> {
     fn annotation_type(&mut self, ann: AnnId, rigids: &mut HashMap<Symbol, u32>) -> u32 {
         match self.hir.anns[ann] {
             AnnKind::Var(name) => self.var_type(name, rigids),
-            // A union applied to arguments, or one of the module's aliases, expanded (other
-            // modules' aliases arrive with imports, M4 CP5; canonicalization marks them).
+            // A union applied to arguments, or an alias expanded (this module's or, through
+            // its interface, an imported one's).
             AnnKind::App { head, args } => {
                 let g = self.hir.heads[head as usize];
                 if g.item.kind() == ItemKind::Alias {
@@ -1756,7 +1757,7 @@ impl<'a> Infer<'a> {
     /// A use of one of the module's union constructors: its arguments' types (from the
     /// union's declaration, over fresh copies of the union's parameters) folded into arrows
     /// around the union applied to those copies. The copies are the use's `inst` row, in the
-    /// union's parameter order. Other modules' constructors arrive with imports (M4 CP5).
+    /// union's parameter order. An imported constructor comes from its module's interface.
     fn ctor_use(&mut self, e: ExprId, g: nuni_ir::GlobalRef) -> u32 {
         let Some((params, arg_types, mut t)) = self.ctor_parts(g) else {
             return self.fresh(Content::Error);
@@ -1770,9 +1771,6 @@ impl<'a> Infer<'a> {
         t
     }
 
-    /// One of the module's constructors at a fresh instance: the copies of its union's
-    /// parameters (classed by name, `nameToFlex`), its argument types over them, and the union
-    /// applied to them. `None` for another module's constructor (M4 CP5).
     /// A record alias's constructor (`Point 1 2`): over fresh copies of the alias's parameters,
     /// its fields' types in declaration order, and the record.
     fn alias_ctor_parts(&mut self, k: u32) -> Option<(Vec<u32>, Vec<u32>, u32)> {
@@ -1794,6 +1792,9 @@ impl<'a> Infer<'a> {
         Some((params, args, record))
     }
 
+    /// A constructor at a fresh instance: the copies of its union's parameters (classed by
+    /// name, `nameToFlex`), its argument types over them, and the union applied to them; an
+    /// imported constructor's from its interface, a record alias's from its fields.
     fn ctor_parts(&mut self, g: nuni_ir::GlobalRef) -> Option<(Vec<u32>, Vec<u32>, u32)> {
         if g.module != self.hir.module {
             return self.import_ctor_parts(g);
@@ -1807,7 +1808,6 @@ impl<'a> Infer<'a> {
         let (u, k) = self.ctor_of[g.item.index() as usize];
         let hir = self.hir;
         let union = &hir.unions[u];
-        // A parameter named like a class keeps it (`Solve.hs` `nameToContent`).
         let params = self.class_params(&union.params);
         let mut names: HashMap<Symbol, u32> =
             union.params.iter().copied().zip(params.iter().copied()).collect();
@@ -2838,7 +2838,7 @@ pub fn infer(
         })
         .collect();
     // A generalized local's quantifiers: its type's generic variables at its generalization,
-    // in the order its uses' rows give them (`use_scheme`).
+    // in the order its uses' rows give them (`use_local`).
     let local_quant = (0..hir.locals.len())
         .map(|i| {
             let l = LocalId(i as u32);

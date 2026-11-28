@@ -78,9 +78,9 @@ pub enum Retain {
     TypedIr,
 }
 
-/// The last phase analysis runs for modules outside the root package (plan M3-D1): `Names`
-/// until inference covers what dependencies use (milestone 4). A dependency must never fail
-/// on analysis nuni does not have yet, since Elm built it.
+/// The last phase analysis runs for modules outside the root package (plan M3-D1, M4-D4):
+/// dependencies are type-checked, so a nuni bug in one shows. A dependency module with errors
+/// is trusted (Elm built it): its importers are still checked.
 pub const DEPENDENCY_CEILING: Phase = Phase::Types;
 
 /// Options for [`check`].

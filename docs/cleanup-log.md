@@ -127,3 +127,4 @@ items. Full gate green at adc5e2a (46 binaries, corpus and stripped checks 0 mis
 negative check 0 mismatches, conformance 278, fuzz clean). Benchmarks: docs/perf-log.md (M4
 CP8).
 - dedup: `over_budget` (the work-limit guard and message, four copies) and `class_params` (fresh variables classed by parameter name, three copies) in inference.
+- dedup: `record_gen`, `gen_vars` and `freeze_gen` (a binder's generic variables recorded three times, read back four times and frozen into quantifiers three times, by hand).

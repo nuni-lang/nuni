@@ -291,8 +291,8 @@ pub fn run_all(
                 })
                 .unwrap_or_else(|| rel.clone());
             let module = nuni_driver::parse_file(case.header_source()?.into_bytes()).name;
-            // A deviation in a later phase than this comparison reaches cannot show here (the
-            // negative suite runs through Names): judged only where it is visible.
+            // A deviation in a later phase than this comparison reaches cannot show here:
+            // judged only where it is visible.
             // (Its rules' phase, uncapped: a types deviation that keeps the verdict.)
             let later = test_phase(&header, Phase::Main) > through
                 || matches!(
