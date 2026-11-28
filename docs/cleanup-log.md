@@ -126,3 +126,4 @@ nuni main.rs), 2 unreachable `pub` in tests/locality, and the 3 generated unicod
 items. Full gate green at adc5e2a (46 binaries, corpus and stripped checks 0 mismatches,
 negative check 0 mismatches, conformance 278, fuzz clean). Benchmarks: docs/perf-log.md (M4
 CP8).
+- dedup: `over_budget` (the work-limit guard and message, four copies) and `class_params` (fresh variables classed by parameter name, three copies) in inference.

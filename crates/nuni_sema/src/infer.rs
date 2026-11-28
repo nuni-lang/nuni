@@ -1434,8 +1434,7 @@ impl<'a> Infer<'a> {
     /// A use `e` of generalized local `l`: instantiates the generic variables recorded at its
     /// generalization (its `local_quant`).
     fn use_local(&mut self, e: ExprId, l: LocalId) -> u32 {
-        let (from, len) = self.local_gen[l];
-        let vars = self.local_gen_pool[from as usize..(from + len) as usize].to_vec();
+        let vars = self.gen_vars(self.local_gen[l]);
         self.instance(e, self.local_var[l], &vars)
     }
 
@@ -1594,9 +1593,7 @@ impl<'a> Infer<'a> {
                 let k = g.item.index() as usize - self.hir.defs.len();
                 match self.other_var.get(k) {
                     Some(&v) => {
-                        let (from, len) = self.other_gen[k];
-                        let vars =
-                            self.local_gen_pool[from as usize..(from + len) as usize].to_vec();
+                        let vars = self.gen_vars(self.other_gen[k]);
                         self.instance(e, v, &vars)
                     }
                     None => self.fresh(Content::Error),
@@ -1609,8 +1606,7 @@ impl<'a> Infer<'a> {
                 if self.over_budget(at) {
                     self.fresh(Content::Error)
                 } else if self.def_done[def] {
-                    let (from, len) = self.def_gen[def];
-                    let vars = self.local_gen_pool[from as usize..(from + len) as usize].to_vec();
+                    let vars = self.gen_vars(self.def_gen[def]);
                     self.instance(e, dv, &vars)
                 } else {
                     dv
@@ -2212,23 +2208,45 @@ impl<'a> Infer<'a> {
 
     /// Marks definition `d` generalized, recording its generic variables now.
     fn def_generalized(&mut self, d: DefIndex) {
+        self.def_gen[d] = self.record_gen(self.def_var[d]);
+        self.def_done[d] = true;
+    }
+
+    /// Appends `v`'s generic variables (preorder of first occurrence) to the pool of
+    /// generalized binders' variables; their range there.
+    fn record_gen(&mut self, v: u32) -> (u32, u32) {
         let mut vars = std::mem::take(&mut self.local_gen_pool);
         let start = vars.len() as u32;
         self.new_walk();
-        self.generic_vars(self.def_var[d], &mut vars, 0);
-        self.def_gen[d] = (start, vars.len() as u32 - start);
+        self.generic_vars(v, &mut vars, 0);
+        let range = (start, vars.len() as u32 - start);
         self.local_gen_pool = vars;
-        self.def_done[d] = true;
+        range
+    }
+
+    /// Freezes the generic variables recorded in `range` onto `quants`; their range there.
+    fn freeze_gen(
+        &mut self,
+        range: (u32, u32),
+        table: &mut TypeTable,
+        memo: &mut [Option<TypeId>],
+        quants: &mut Vec<TypeId>,
+    ) -> nuni_ir::Range {
+        let start = quants.len() as u32;
+        for g in self.gen_vars(range) {
+            quants.push(self.freeze(g, table, memo, 0));
+        }
+        nuni_ir::Range { start, len: quants.len() as u32 - start }
+    }
+
+    /// The generic variables [`Self::record_gen`] recorded in `range`.
+    fn gen_vars(&self, (from, len): (u32, u32)) -> Vec<u32> {
+        self.local_gen_pool[from as usize..(from + len) as usize].to_vec()
     }
 
     /// Marks local `l` generalized, recording its generic variables now.
     fn generalized(&mut self, l: LocalId) {
-        let mut vars = std::mem::take(&mut self.local_gen_pool);
-        let start = vars.len() as u32;
-        self.new_walk();
-        self.generic_vars(self.local_var[l], &mut vars, 0);
-        self.local_gen[l] = (start, vars.len() as u32 - start);
-        self.local_gen_pool = vars;
+        self.local_gen[l] = self.record_gen(self.local_var[l]);
         self.local_poly[l] = true;
     }
 
@@ -2403,12 +2421,8 @@ impl<'a> Infer<'a> {
             self.cur_level = 0;
             self.new_walk();
             self.generalize(t, 0, 0);
-            let mut vars = std::mem::take(&mut self.local_gen_pool);
-            let start = vars.len() as u32;
-            self.new_walk();
-            self.generic_vars(t, &mut vars, 0);
-            self.other_gen.push((start, vars.len() as u32 - start));
-            self.local_gen_pool = vars;
+            let range = self.record_gen(t);
+            self.other_gen.push(range);
             self.other_var.push(t);
         }
     }
@@ -2468,8 +2482,7 @@ impl<'a> Infer<'a> {
         let on_self = arrows(self, &[router2, sm2, s2, t2]);
         let check = |inf: &mut Self, name: &str, want: u32| -> Option<(u32, u32)> {
             let d = find(inf, name)?;
-            let (from, len) = inf.def_gen[d];
-            let vars = inf.local_gen_pool[from as usize..(from + len) as usize].to_vec();
+            let vars = inf.gen_vars(inf.def_gen[d]);
             let have = inf.instance_at(None, inf.def_var[d], &vars);
             let at = hir.defs[d].name_span;
             inf.expect(have, want, at);
@@ -2806,25 +2819,15 @@ pub fn infer(
             let d = DefIndex(i as u32);
             let dv = inf.def_var[d];
             let ty = inf.freeze(dv, &mut table, &mut memo, 0);
-            let (from, len) = inf.def_gen[d];
-            let start = quants.len() as u32;
-            for k in from..from + len {
-                let g = inf.local_gen_pool[k as usize];
-                quants.push(inf.freeze(g, &mut table, &mut memo, 0));
-            }
-            Scheme { quant: nuni_ir::Range { start, len: quants.len() as u32 - start }, ty }
+            let quant = inf.freeze_gen(inf.def_gen[d], &mut table, &mut memo, &mut quants);
+            Scheme { quant, ty }
         })
         .collect();
     let other_scheme = (0..hir.other_values.len())
         .map(|k| {
             let ty = inf.freeze(inf.other_var[k], &mut table, &mut memo, 0);
-            let (from, len) = inf.other_gen[k];
-            let start = quants.len() as u32;
-            for i in from..from + len {
-                let g = inf.local_gen_pool[i as usize];
-                quants.push(inf.freeze(g, &mut table, &mut memo, 0));
-            }
-            Scheme { quant: nuni_ir::Range { start, len: quants.len() as u32 - start }, ty }
+            let quant = inf.freeze_gen(inf.other_gen[k], &mut table, &mut memo, &mut quants);
+            Scheme { quant, ty }
         })
         .collect();
     let error = table.intern(TypeNode::Error);
@@ -2842,13 +2845,7 @@ pub fn infer(
             if inf.local_var[l] == NONE || !inf.local_poly[l] {
                 return nuni_ir::Range::default();
             }
-            let (from, len) = inf.local_gen[l];
-            let start = quants.len() as u32;
-            for i in from..from + len {
-                let g = inf.local_gen_pool[i as usize];
-                quants.push(inf.freeze(g, &mut table, &mut memo, 0));
-            }
-            nuni_ir::Range { start, len: quants.len() as u32 - start }
+            inf.freeze_gen(inf.local_gen[l], &mut table, &mut memo, &mut quants)
         })
         .collect();
     let mut inst_rows: Vec<(ExprId, Vec<u32>)> = std::mem::take(&mut inf.inst);
