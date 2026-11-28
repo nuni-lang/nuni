@@ -70,9 +70,9 @@ COMMANDS
       every diagnostic on stderr as
       `FILE:LINE:COLUMN: KIND [PHASE CODE]: MESSAGE`. A module with a syntax error
       still reports the errors of its other declarations (one with a syntax error is
-      skipped), and a module only such modules import is not listed. A dependency module nuni does not
-      accept is listed as `dependency PACKAGE Module: VERDICT` (a nuni bug: Elm built it),
-      its diagnostics labelled `PACKAGE:Module:LINE:COLUMN`. An elm.json Elm would refuse
+      skipped), and a module only such modules import is not listed. A dependency
+      module nuni does not accept is listed as `dependency PACKAGE Module: VERDICT` (a
+      nuni bug: Elm built it), its diagnostics labelled `PACKAGE:Module:LINE:COLUMN`. An elm.json Elm would refuse
       (bad JSON, a missing source directory, an application without elm/core or
       elm/json, missing packages) is an input error. `--through` may come first.
       PHASE is the last phase checked: syntax, imports, names, types (the default),
