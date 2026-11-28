@@ -196,6 +196,15 @@ pub mod codes {
     /// crashes, `Type/Solve.hs` `isGeneric`).
     pub const EFFECT_MAP_NOT_POLYMORPHIC: DiagCode = DiagCode(4005);
 
+    // 5xxx — patterns.
+    /// A `case` branch no value reaches.
+    pub const REDUNDANT_PATTERN: DiagCode = DiagCode(5001);
+    /// A `case` without branches for every value.
+    pub const MISSING_PATTERNS: DiagCode = DiagCode(5002);
+    /// A function's, lambda's or `let` destructuring's pattern that does not match every
+    /// value.
+    pub const UNSAFE_PATTERN: DiagCode = DiagCode(5003);
+
     // 9xxx — limits and internal errors.
     /// Syntactic nesting deeper than the limit.
     pub const NESTING_LIMIT: DiagCode = DiagCode(9001);

@@ -34,8 +34,8 @@ use nuni_base::{
 };
 use nuni_ir::{
     AnnId, AnnKind, Class, DefIndex, ExprId, ExprKind, Hir, Interface, ItemKind, LetDef, LetDefId,
-    Literal, LocalId, PatId, PatKind, RecordType, Scheme, TyCon, TypeId, TypeNode, TypeTable,
-    TypeView, TypedIr,
+    Literal, LocalId, PatId, PatKind, PatLit, RecordType, Scheme, TyCon, TypeId, TypeNode,
+    TypeTable, TypeView, TypedIr,
 };
 
 /// The deepest type term inference builds (architecture I5).

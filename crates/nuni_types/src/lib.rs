@@ -6,11 +6,12 @@
 //! erroneous parts carry the poison type, so dependents can keep checking (I6).
 
 pub mod infer;
+mod patterns;
 
 use std::sync::Arc;
 
 use nuni_base::hash::FxHashMap as HashMap;
-use nuni_base::{Diagnostic, FileId, Interner, ModuleId, Phase, Symbol};
+use nuni_base::{DiagKind, Diagnostic, FileId, Interner, ModuleId, Phase, Symbol};
 use nuni_ir::builder::{TypeBuilder, tycon};
 use nuni_ir::{
     Hir, IAlias, IBinop, ICtor, IUnion, IValue, Import, Interface, ItemKind, ItemRef, Scheme,
@@ -34,6 +35,9 @@ pub struct TypesInput<'a> {
     pub through: Phase,
     /// The session's field rank ([`field_rank`]): record fields unify in name order (I12).
     pub field_rank: &'a [u32],
+    /// Whether canonicalization reported an error: then a Patterns or Main check that runs
+    /// out of budget ends without a `Limit`, which would hide that error's verdict.
+    pub canon_errors: bool,
 }
 
 /// Infers the types of a canonicalized module and extracts its interface. The diagnostics
@@ -54,6 +58,19 @@ pub fn check(hir: Hir, input: &TypesInput<'_>) -> ModuleOutput {
     } else {
         infer::untyped(hir)
     };
+    if input.through >= Phase::Patterns {
+        let imports = interfaces(input);
+        let earlier_errors =
+            input.canon_errors || diagnostics.iter().any(|d| d.kind == DiagKind::Error);
+        diagnostics.extend(patterns::check(&patterns::Input {
+            typed: &typed,
+            file: input.file,
+            module: input.module,
+            interner: input.interner,
+            imports: &imports,
+            earlier_errors,
+        }));
+    }
     let interface = interface(input, &typed);
     ModuleOutput { interface: Arc::new(interface), typed, diagnostics }
 }
@@ -320,6 +337,7 @@ mod tests {
             imports: &[],
             through: Phase::Main,
             field_rank: &rank,
+            canon_errors: diags.iter().any(|d| d.kind == DiagKind::Error),
         };
         let mut out = crate::check(hir, &types);
         diags.append(&mut out.diagnostics);
@@ -350,6 +368,141 @@ mod tests {
         assert_eq!(syntax.len(), 1, "{syntax:?}");
         let phases: Vec<_> = out.diagnostics.iter().map(|d| d.phase).collect();
         assert_eq!(phases, [Phase::Types, Phase::Types], "{:?}", out.diagnostics);
+    }
+
+    /// The Patterns diagnostics of `body` (declarations after a header and a union `T`),
+    /// as (code, line, message).
+    fn patterns(body: &str) -> Vec<(nuni_base::DiagCode, usize, String)> {
+        let src =
+            format!("module M exposing (..)\n\n\ntype T\n    = A\n    | B ()\n    | C\n\n\n{body}");
+        let (out, _, syntax) = analyze_src(&src, "M");
+        assert!(syntax.is_empty(), "{syntax:?}");
+        let other: Vec<_> = out.diagnostics.iter().filter(|d| d.phase != Phase::Patterns).collect();
+        assert!(other.is_empty(), "{other:?}");
+        let line = |at: u32| src[..at as usize].matches('\n').count() + 1;
+        out.diagnostics.iter().map(|d| (d.code, line(d.primary.start), d.message.clone())).collect()
+    }
+
+    #[test]
+    fn a_case_reports_its_missing_constructors_or_its_first_redundant_branch() {
+        let missing = patterns("f t =\n    case t of\n        B _ ->\n            ()\n");
+        assert_eq!(missing.len(), 1, "{missing:?}");
+        assert_eq!(missing[0].0, codes::MISSING_PATTERNS);
+        assert!(missing[0].2.ends_with("`A`, `C`"), "{missing:?}");
+        let redundant = patterns(
+            "f t =\n    case t of\n        A ->\n            ()\n\n        _ ->\n            ()\n\n        B () ->\n            ()\n\n        C ->\n            ()\n",
+        );
+        assert_eq!(redundant.len(), 1, "{redundant:?}");
+        assert_eq!((redundant[0].0, redundant[0].1), (codes::REDUNDANT_PATTERN, 18));
+        assert!(redundant[0].2.starts_with("the 3rd pattern"), "{redundant:?}");
+        assert!(patterns("f t =\n    case t of\n        A ->\n            ()\n\n        B () ->\n            ()\n\n        C ->\n            ()\n").is_empty());
+    }
+
+    #[test]
+    fn parameters_and_destructurings_must_match_every_value() {
+        let arg = patterns("f (B x) =\n    x\n");
+        assert_eq!(arg.len(), 1, "{arg:?}");
+        assert_eq!((arg[0].0, arg[0].1), (codes::UNSAFE_PATTERN, 10));
+        assert!(arg[0].2.ends_with("`A`, `C`"), "{arg:?}");
+        let destruct = patterns("f t =\n    let\n        (B x) =\n            t\n    in\n    x\n");
+        assert_eq!(destruct.iter().map(|d| d.0).collect::<Vec<_>>(), [codes::UNSAFE_PATTERN]);
+        let lambda = patterns("f =\n    \\(B x) -> x\n");
+        assert_eq!(lambda.iter().map(|d| d.0).collect::<Vec<_>>(), [codes::UNSAFE_PATTERN]);
+        assert!(patterns("f ( x, () ) { y } =\n    x\n").is_empty());
+    }
+
+    #[test]
+    fn missing_values_print_as_elm_prints_them() {
+        let one = |body: &str| {
+            let d = patterns(body);
+            assert_eq!(d.len(), 1, "{d:?}");
+            d[0].2.split_once(": ").map(|(_, w)| w.to_owned()).unwrap()
+        };
+        // Lists: `::` chains; a finite list's entries in reverse, as Elm prints them.
+        assert_eq!(
+            one(
+                "f l =\n    case l of\n        [] ->\n            ()\n\n        [ _ ] ->\n            ()\n"
+            ),
+            "`_ :: _ :: _`"
+        );
+        assert_eq!(one("f l =\n    case l of\n        _ :: _ ->\n            ()\n"), "`[]`");
+        assert_eq!(
+            one(
+                "f l =\n    case l of\n        [] ->\n            ()\n\n        [ A, _ ] ->\n            ()\n\n        _ :: _ :: _ :: _ ->\n            ()\n\n        [ _ ] ->\n            ()\n"
+            ),
+            "`[_,B _]`, `[_,C]`"
+        );
+        // A missing constructor's arguments are anything; a present one is not explored.
+        assert_eq!(
+            one("f t =\n    case ( t, t ) of\n        ( A, B () ) ->\n            ()\n"),
+            "`( B _, _ )`, `( C, _ )`"
+        );
+        // Literals: only anything is missing.
+        assert_eq!(one("f n =\n    case n of\n        1 ->\n            ()\n"), "`_`");
+        assert_eq!(
+            one("f s =\n    case ( s, A ) of\n        ( \"a\", _ ) ->\n            ()\n"),
+            "`( _, _ )`"
+        );
+        // At most four, then an ellipsis.
+        let many = one(
+            "f t =\n    case ( t, t ) of\n        ( A, A ) ->\n            ()\n\n        ( B _, A ) ->\n            ()\n\n        ( C, A ) ->\n            ()\n",
+        );
+        assert_eq!(many, "`( A, B _ )`, `( A, C )`, `( B _, B _ )`, `( B _, C )`, …");
+    }
+
+    #[test]
+    fn literals_are_equal_when_elms_are() {
+        let redundant = |a: &str, b: &str| {
+            let body = format!(
+                "f x =\n    case x of\n        {a} ->\n            ()\n\n        {b} ->\n            ()\n\n        _ ->\n            ()\n"
+            );
+            patterns(&body).iter().any(|d| d.0 == codes::REDUNDANT_PATTERN)
+        };
+        assert!(redundant("16", "0x10"));
+        assert!(redundant("\"it's\"", "\"it\\'s\""));
+        assert!(redundant("'\"'", "'\\\"'"));
+        assert!(!redundant("'A'", "'B'"));
+        assert!(!redundant("\"a\"", "\"b\""));
+    }
+
+    #[test]
+    fn an_ill_typed_or_poisoned_group_is_skipped() {
+        // An unknown constructor (Names), a type error in the scrutinee's pattern (Types):
+        // no Patterns error either way (plan M5-D4).
+        let (out, _, _) = analyze_src(
+            "module M exposing (..)\n\n\ntype T\n    = A\n    | B\n\n\nf t =\n    case t of\n        Nope ->\n            ()\n\n\ng t =\n    case t of\n        A ->\n            ()\n\n        () ->\n            ()\n",
+            "M",
+        );
+        assert!(
+            out.diagnostics.iter().all(|d| d.phase != Phase::Patterns),
+            "{:?}",
+            out.diagnostics
+        );
+        assert!(out.diagnostics.iter().any(|d| d.phase == Phase::Types), "{:?}", out.diagnostics);
+        // A constructor of a union whose declaration has an error, or of one in a broken item
+        // (a syntax error): poison patterns.
+        let (out, _, syntax) = analyze_src(
+            "module M exposing (..)\n\n\ntype U\n    = X Nope\n    | Y\n\n\ntype V\n    = P\n    | Q (\n\n\nf u =\n    case u of\n        Y ->\n            ()\n\n\ng v =\n    case v of\n        P ->\n            ()\n",
+            "M",
+        );
+        assert_eq!(syntax.len(), 1, "{syntax:?}");
+        let patterns: Vec<_> =
+            out.diagnostics.iter().filter(|d| d.phase == Phase::Patterns).collect();
+        assert!(patterns.is_empty(), "{patterns:?}");
+    }
+
+    #[test]
+    fn every_pattern_group_reports_its_own_error() {
+        // A parameter, a `case` in a scrutinee, the `case` around it, and one in a branch.
+        let mut found: Vec<(nuni_base::DiagCode, usize)> = patterns(
+            "f (B x) t =\n    case (case t of\n        A ->\n            A\n    ) of\n        A ->\n            case x of\n                () ->\n                    ()\n\n                _ ->\n                    ()\n",
+        )
+        .iter()
+        .map(|d| (d.0, d.1))
+        .collect();
+        found.sort();
+        use codes::{MISSING_PATTERNS as M, REDUNDANT_PATTERN as R, UNSAFE_PATTERN as U};
+        assert_eq!(found, [(R, 20), (M, 11), (M, 11), (U, 10)], "{found:?}");
     }
 
     /// Every definition's displayed type, and the diagnostics.

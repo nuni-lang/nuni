@@ -10,7 +10,7 @@ use crate::header::{self, Expect, Header, Region, TestCase};
 use crate::{extract, load, normtype};
 
 /// The last phase nuni checks today: no test is compared beyond it.
-pub const CHECKED_THROUGH: Phase = Phase::Types;
+pub const CHECKED_THROUGH: Phase = Phase::Patterns;
 
 /// Removes the header block from every module of the root package, and returns each module's
 /// header (modules without one are left out).

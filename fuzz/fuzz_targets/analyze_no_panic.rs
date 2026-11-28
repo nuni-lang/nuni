@@ -109,6 +109,7 @@ fuzz_target!(|data: &[u8]| {
             imports: &imports,
         };
         let rank = nuni_types::field_rank(&interner);
+        let (hir, mut diagnostics) = nuni_canon::canonicalize(&input);
         let types = nuni_types::TypesInput {
             module: ModuleId(n),
             file,
@@ -117,8 +118,8 @@ fuzz_target!(|data: &[u8]| {
             imports: &imports,
             through: Phase::Main,
             field_rank: &rank,
+            canon_errors: diagnostics.iter().any(|d| d.kind == DiagKind::Error),
         };
-        let (hir, mut diagnostics) = nuni_canon::canonicalize(&input);
         let mut out = nuni_types::check(hir, &types);
         diagnostics.append(&mut out.diagnostics);
         out.diagnostics = diagnostics;

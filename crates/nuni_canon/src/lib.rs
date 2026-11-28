@@ -26,6 +26,7 @@
 mod decls;
 pub(crate) mod env;
 mod expr;
+mod literal;
 
 use nuni_base::hash::FxHashMap as HashMap;
 
@@ -78,6 +79,8 @@ pub(crate) struct Lower<'a> {
     /// The module's own types and constructors declared in such an item: a use of one is the
     /// poison node, with no diagnostic.
     poisoned: nuni_base::hash::FxHashSet<ItemRef>,
+    /// Each `Char` (`true`) and `String` pattern literal's text, with its pool entry.
+    literal_ids: HashMap<(bool, Vec<u8>), u32>,
     /// Whether such an item has no name the parser could read (an `exposing` entry may name
     /// it, so `EXPORT_NOT_FOUND` is not reported).
     nameless_flagged: bool,
@@ -809,6 +812,7 @@ pub fn canonicalize(c: &ModuleInput<'_>) -> (Hir, Vec<Diagnostic>) {
         let_node_of: HashMap::default(),
         flagged: Vec::new(),
         poisoned: Default::default(),
+        literal_ids: HashMap::default(),
         nameless_flagged: false,
     };
     l.module();

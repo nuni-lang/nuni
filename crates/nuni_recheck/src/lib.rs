@@ -27,7 +27,7 @@ use nuni_base::IndexVec;
 use nuni_base::hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use nuni_ir::{
     Class, DefIndex, ExprId, ExprKind, Interface, ItemKind, LetDefId, Literal, LocalId, PatId,
-    PatKind, Range, TyCon, TypeId, TypeTable, TypeView, TypedIr,
+    PatKind, PatLit, Range, TyCon, TypeId, TypeTable, TypeView, TypedIr,
 };
 
 /// One inconsistency found in a typed IR.
@@ -812,17 +812,11 @@ impl<'a> Check<'a> {
             PatKind::Var(_) | PatKind::Alias(..) | PatKind::Anything => None,
             PatKind::Literal(lit) => {
                 let want = match lit {
-                    Literal::Int => Some(TyCon::INT),
-                    Literal::Float => Some(TyCon::FLOAT),
-                    Literal::String => Some(TyCon::STRING),
-                    Literal::Char => Some(TyCon::CHAR),
-                    Literal::Unit => None,
+                    PatLit::Int(_) => TyCon::INT,
+                    PatLit::Str(_) => TyCon::STRING,
+                    PatLit::Char(_) => TyCon::CHAR,
                 };
-                let ok = match (want, self.view(t)) {
-                    (Some(c), TypeView::App(k, [])) => c == k,
-                    (None, TypeView::Unit) => true,
-                    _ => false,
-                };
+                let ok = matches!(self.view(t), TypeView::App(k, []) if k == want);
                 (!ok).then(|| format!("is a {lit:?} literal"))
             }
             PatKind::Unit => {

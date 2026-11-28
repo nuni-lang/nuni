@@ -17,7 +17,7 @@ use nuni_base::hash::FxHashSet as HashSet;
 use nuni_base::{Idx, Symbol, codes};
 use nuni_ir::{
     AnnId, AnnKind, Assoc, DefIndex, ExprId, ExprKind, GlobalRef, ItemKind, LetDef, Literal,
-    LocalId, PatId, PatKind, Range, TypeView,
+    LocalId, PatId, PatKind, PatLit, Range, TypeView,
 };
 use nuni_syntax::ast;
 use nuni_syntax::{NodeId, SyntaxKind, TokenKind};
@@ -117,17 +117,10 @@ impl Lower<'_> {
             },
             SyntaxKind::PAnything => PatKind::Anything,
             SyntaxKind::PUnit => PatKind::Unit,
-            SyntaxKind::PLiteral => {
-                // The literal is the last significant token (after a `-` for a negative one).
-                let lit = t.last_significant(id).and_then(|k| match t.tokens.kind[k as usize] {
-                    TokenKind::Int => Some(Literal::Int),
-                    TokenKind::String | TokenKind::MultiString => Some(Literal::String),
-                    TokenKind::Char => Some(Literal::Char),
-                    TokenKind::Float => Some(Literal::Float),
-                    _ => None,
-                });
-                lit.map_or(PatKind::Error, PatKind::Literal)
-            }
+            SyntaxKind::PLiteral => match t.first_significant(id) {
+                Some(k) => self.pattern_literal(k).map_or(PatKind::Error, PatKind::Literal),
+                None => PatKind::Error,
+            },
             SyntaxKind::PParen => match self.first_child(id).as_ref() {
                 Some(&inner) => return self.pattern(inner, binds),
                 None => PatKind::Error,
@@ -188,6 +181,28 @@ impl Lower<'_> {
             _ => PatKind::Error,
         };
         self.push_pat(k, at)
+    }
+
+    /// A literal pattern's value; a `Char` or `String` enters the module's literal pool on
+    /// its first occurrence. A float is no pattern (a Syntax error).
+    fn pattern_literal(&mut self, tok: u32) -> Option<PatLit> {
+        let kind = self.c.tree.tokens.kind[tok as usize];
+        let (s, e) = self.token_bytes(tok);
+        let token = &self.c.source[s as usize..e as usize];
+        let is_char = match kind {
+            TokenKind::Int => return Some(PatLit::Int(super::literal::int_value(token))),
+            TokenKind::Char => true,
+            TokenKind::String | TokenKind::MultiString => false,
+            _ => return None,
+        };
+        let text = super::literal::text(token, kind);
+        let hir = &mut self.hir;
+        let id = *self.literal_ids.entry((is_char, text)).or_insert_with_key(|(_, text)| {
+            hir.literal_bytes.extend_from_slice(text);
+            hir.literal_ends.push(hir.literal_bytes.len() as u32);
+            hir.literal_ends.len() as u32 - 1
+        });
+        Some(if is_char { PatLit::Char(id) } else { PatLit::Str(id) })
     }
 
     /// `Ctor p…` (`canonicalizeCtor`): arity, and no record-alias constructor.

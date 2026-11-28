@@ -600,7 +600,7 @@ impl Corpus {
         jobs: usize,
         hooks: &Hooks,
     ) -> Result<(String, u8), String> {
-        let through = Phase::Types;
+        let through = nuni_suite::runner::CHECKED_THROUGH;
         let mut cases: Vec<(&str, Case)> = Vec::new();
 
         // elm-format's files.

@@ -135,6 +135,18 @@ pub enum Literal {
     Unit,
 }
 
+/// A literal pattern's value: two are equal exactly when Elm's are (`Nitpick/PatternMatches.hs`
+/// compares them for exhaustiveness).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum PatLit {
+    /// An `Int`: the 64-bit value Elm's parser computes (wrapping; `0x10` and `16` are equal).
+    Int(i64),
+    /// A `Char`: its text in the module's literal pool ([`Hir::literal`]).
+    Char(u32),
+    /// A `String`: its text in the module's literal pool ([`Hir::literal`]).
+    Str(u32),
+}
+
 /// An expression. At most 16 bytes; children live in `extra`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum ExprKind {
@@ -241,8 +253,8 @@ pub enum PatKind {
     Var(LocalId),
     /// `_`.
     Anything,
-    /// An `Int`, `String` or `Char` literal (values arrive with exhaustiveness, M5).
-    Literal(Literal),
+    /// An `Int`, `Char` or `String` literal.
+    Literal(PatLit),
     /// A constructor with argument patterns: an index into [`Hir::heads`], PatIds in `extra`.
     Ctor {
         /// The constructor, in [`Hir::heads`].
@@ -527,6 +539,14 @@ pub struct Hir {
     pub locals: IndexVec<LocalId, (Symbol, (u32, u32))>,
     /// Variable-length children.
     pub extra: Vec<u32>,
+    /// The pool of `Char` and `String` pattern literals: each distinct (kind, text) once, in
+    /// first-occurrence order, its text exactly the `ES.String` Elm's parser builds
+    /// (`Parse/String.hs`: escapes kept as written, `\u{…}` as `\uXXXX`, `'` in a string and
+    /// `"` in a char escaped, a raw newline or CR in `"""` escaped). Entry `i` is
+    /// `literal_bytes[literal_ends[i - 1]..literal_ends[i]]`.
+    pub literal_bytes: Vec<u8>,
+    /// Where each pool entry ends in `literal_bytes`.
+    pub literal_ends: Vec<u32>,
 }
 
 impl Hir {
@@ -553,6 +573,13 @@ impl Hir {
     /// [`LetDef::group_end`].
     pub fn let_groups(&self, defs: Range) -> impl Iterator<Item = &[u32]> {
         self.extra(defs).split_inclusive(|&d| self.let_defs[LetDefId(d)].group_end)
+    }
+
+    /// The text of pool entry `id` (a [`PatLit::Char`] or [`PatLit::Str`]).
+    pub fn literal(&self, id: u32) -> &[u8] {
+        let i = id as usize;
+        let start = if i == 0 { 0 } else { self.literal_ends[i - 1] as usize };
+        &self.literal_bytes[start..self.literal_ends[i] as usize]
     }
 
     /// The `extra` elements of a range.

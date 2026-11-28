@@ -15,11 +15,10 @@ impl Infer<'_> {
             }
             PatKind::Anything => self.fresh(Content::Flex(None)),
             // An `Int` pattern is an `Int`, not a `number` (`PInt` is `T.int`).
-            PatKind::Literal(Literal::Int) => self.app(TyCon::INT, &[]),
-            PatKind::Literal(Literal::Float) => self.app(TyCon::FLOAT, &[]),
-            PatKind::Literal(Literal::String) => self.app(TyCon::STRING, &[]),
-            PatKind::Literal(Literal::Char) => self.app(TyCon::CHAR, &[]),
-            PatKind::Literal(Literal::Unit) | PatKind::Unit => self.unit_node,
+            PatKind::Literal(PatLit::Int(_)) => self.app(TyCon::INT, &[]),
+            PatKind::Literal(PatLit::Str(_)) => self.app(TyCon::STRING, &[]),
+            PatKind::Literal(PatLit::Char(_)) => self.app(TyCon::CHAR, &[]),
+            PatKind::Unit => self.unit_node,
             PatKind::Tuple(r) => {
                 let xs: Vec<u32> = hir.extra(r).iter().map(|&x| self.pattern(PatId(x))).collect();
                 let (start, len) = self.range(&xs);

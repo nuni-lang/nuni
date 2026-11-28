@@ -282,7 +282,7 @@ fn analyze(
         defaults: slot.defaults,
         imports: &imports,
     };
-    let types = nuni_types::TypesInput {
+    let types = |canon_errors| nuni_types::TypesInput {
         module: input.module,
         file: slot.file,
         interner,
@@ -290,6 +290,7 @@ fn analyze(
         imports: &imports,
         through: slot.through,
         field_rank,
+        canon_errors,
     };
     let inject = &options.inject;
     let run = || {
@@ -297,7 +298,8 @@ fn analyze(
             panic!("injected by the robustness test");
         }
         let (hir, mut diagnostics) = nuni_canon::canonicalize(&input);
-        let mut out = nuni_types::check(hir, &types);
+        let canon_errors = diagnostics.iter().any(|d| d.kind == DiagKind::Error);
+        let mut out = nuni_types::check(hir, &types(canon_errors));
         diagnostics.append(&mut out.diagnostics);
         out.diagnostics = diagnostics;
         if inject.limit.contains(&slot.name) {

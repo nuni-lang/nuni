@@ -136,6 +136,26 @@ is written rather than language design.
   Elm (conformance `types/annotated-self-recursion.elm`, `types/annotated-nested-recursion.elm`,
   `types/annotated-recursion-through-member.elm`; found by the M4 acceptance test).
 
+- **Literal patterns are compared by spelling.** Exhaustiveness compares a `Char` or `String`
+  pattern's escaped text, not its value (`Nitpick/PatternMatches.hs` over `ES.String`), so
+  `'A'` and `'\u{0041}'` are different patterns (both may appear; neither is redundant) while
+  `"it's"` and `"it\'s"` are the same. The encoding of `\u{FFFF}` takes the surrogate-pair
+  path with a floor division and gives `\uD7FF\uDFFF` (`Elm/String.hs` `writeChunks`, `code <
+  0xFFFF`). nuni copies both (`nuni_canon` `literal`; conformance `patterns/literal-*`).
+
+- **Missing patterns hide what they cannot list.** When a column lacks some constructors, Elm
+  reports only those, never a present constructor's missing arguments (`case m of Just True`
+  reports `Nothing`, not `Just False`); a literal column reports `_`; a finite list prints its
+  entries in reverse and unspaced (`[_,B _]` for `[ B _, _ ]`, `Reporting/Error/Pattern.hs`
+  `delist`). nuni prints the same, at most four.
+
+- **Pattern errors in traversal order.** Elm lists a module's pattern errors as
+  `Nitpick/PatternMatches.hs` walks it: definitions in dependency order, a `case`'s scrutinee
+  before the `case` itself, a record's fields by name. The error it shows first is then often
+  not the earliest in the file (`b` used by an earlier `a`, `{ b = …, a = … }`). nuni lists
+  every module's diagnostics by position (I12), so the two first errors can differ; a metric
+  only (`patterns.case`, spec chapter 7).
+
 ## Keep
 
 No runtime exceptions; exhaustive pattern matching; no shadowing; user-defined operators only
