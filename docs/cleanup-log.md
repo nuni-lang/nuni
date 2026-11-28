@@ -139,3 +139,5 @@ CP8).
 - flatten: `nuni_side::to_raw` private without its depth parameter, `RAW_NODE_LIMIT` private (one caller, always 0; no user outside the file).
 - rejected: folding `run_staged`, `cached` and the test-only `read_project` into their `_only` forms (O11): eight common calls would pass `None`; the short forms read the common case plainly.
 - simplify: `facts`' `let mut rec = rec`, `check`'s recomputed type-error flag, recheck's `unalias` before `view` (which unaliases), `effect_checks`' `flexible` closure's unused `&Self`.
+- simplify: three hand-sliced quantifier ranges use `Range::as_usize`; the stripped check's annotation totals are four counts (the failed and unjudged lines were cloned into an `Instances` only to be counted).
+- left: `untyped`'s explicit `Scheme { quant: Range::default(), ty: error }` (as clear as `..Default::default()`).

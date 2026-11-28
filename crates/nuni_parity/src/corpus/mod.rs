@@ -1428,7 +1428,7 @@ mod tests {
                 peak.fetch_max(n, Ordering::SeqCst);
             },
             |_, ()| {
-                std::thread::sleep(std::time::Duration::from_micros(200));
+                std::thread::sleep(Duration::from_micros(200));
                 live.fetch_sub(1, Ordering::SeqCst);
             },
         );

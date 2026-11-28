@@ -414,7 +414,7 @@ fn a_mismatched_left_operand_has_a_well_formed_span() {
     let project = Project { packages: vec![core], root: 0 };
     let r = run(project, Options::default());
     let m = r.modules.iter().find(|m| m.name == "Main").expect("Main");
-    assert_eq!(m.verdict, Verdict::Reject(nuni_base::Phase::Types), "{:?}", m.diagnostics);
+    assert_eq!(m.verdict, Verdict::Reject(Phase::Types), "{:?}", m.diagnostics);
     for d in &m.diagnostics {
         assert!(d.primary.start <= d.primary.end, "{d:?}");
     }

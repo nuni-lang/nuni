@@ -64,9 +64,9 @@ pub fn field_rank(interner: &Interner) -> Vec<u32> {
     let mut order: Vec<u32> = (0..n as u32).collect();
     order.sort_unstable_by(|&a, &b| {
         interner
-            .resolve(nuni_base::Symbol::from_raw(a))
+            .resolve(Symbol::from_raw(a))
             .as_bytes()
-            .cmp(interner.resolve(nuni_base::Symbol::from_raw(b)).as_bytes())
+            .cmp(interner.resolve(Symbol::from_raw(b)).as_bytes())
     });
     let mut rank = vec![0; n];
     for (i, &s) in order.iter().enumerate() {

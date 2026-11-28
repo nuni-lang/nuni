@@ -375,7 +375,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 failed |= m.verdict != Verdict::Accept && shadowing.is_none();
                 // Elm built every dependency: one that nuni rejects is a nuni bug, reported
                 // with its diagnostics; accepted dependency modules are not listed.
-                let type_errors = m.diagnostics.iter().any(|d| d.phase == nuni_base::Phase::Types);
+                let type_errors = m.diagnostics.iter().any(|d| d.phase == Phase::Types);
                 if root || m.verdict != Verdict::Accept || type_errors {
                     eprint!(
                         "{}",

@@ -380,7 +380,7 @@ impl<'a> Check<'a> {
         match hir.exprs[e] {
             ExprKind::Literal(lit) => {
                 let ok = match (lit, self.view(t)) {
-                    (Literal::Int, TypeView::Var { class: Some(nuni_ir::Class::Number), .. }) => {
+                    (Literal::Int, TypeView::Var { class: Some(Class::Number), .. }) => {
                         true
                     }
                     (Literal::Int, TypeView::App(c, [])) => c == TyCon::INT || c == TyCon::FLOAT,
@@ -730,7 +730,7 @@ impl<'a> Check<'a> {
     /// Whether `t` is a `number` type: a variable of class `number`, `Int` or `Float`.
     fn number_like(&self, t: TypeId) -> bool {
         match self.view(t) {
-            TypeView::Var { class: Some(nuni_ir::Class::Number), .. } | TypeView::Error => true,
+            TypeView::Var { class: Some(Class::Number), .. } | TypeView::Error => true,
             TypeView::App(c, []) => c == TyCon::INT || c == TyCon::FLOAT,
             _ => false,
         }

@@ -137,7 +137,7 @@ pub(crate) fn run(
                 r.diagnostics = out
                     .diagnostics
                     .into_iter()
-                    .filter(|d| d.kind != nuni_base::DiagKind::Error)
+                    .filter(|d| d.kind != DiagKind::Error)
                     .collect();
                 r.typed = out.typed;
             }

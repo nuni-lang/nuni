@@ -11,7 +11,6 @@
 //! versions end with one planted definition (`Config::probe`), which nothing refers to and
 //! which is never mutated: it gives "keep them" an error to keep. A definition that refers to
 //! the mutated one (in either version) may legitimately change. Needs the fetched corpus.
-#![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,7 +21,7 @@ use nuni_ir::{ExprKind, ItemKind};
 use nuni_syntax::{COL_MASK, SourceText, SyntaxKind, SyntaxTree, TokenKind};
 
 /// One I9 run.
-pub struct Config {
+pub(crate) struct Config {
     /// The phase checked (diagnostics of this phase are compared; `Types` compares types too).
     pub phase: Phase,
     /// How many local mutants to keep.
@@ -126,7 +125,7 @@ fn diags_outside(
 }
 
 /// Runs I9 as `cfg` says; panics on a non-local mutant.
-pub fn run(cfg: &Config) {
+pub(crate) fn run(cfg: &Config) {
     let Some(members) = nuni_parity::testing::corpus_members_or_skip() else { return };
     let src_root = nuni_parity::oracle::default_cache_root().unwrap().join("corpus/src");
     let mut rng = SplitMix64::new(cfg.seed);
