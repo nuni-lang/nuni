@@ -219,7 +219,7 @@ fn spec_coverage(spec: &str, tests: &str) -> Result<u8, String> {
 /// `corpus <step> [--jobs N] [--retry]`, from the repository root.
 fn corpus(step: &str, rest: &[&str]) -> Result<u8, String> {
     let (mut jobs, mut retry, mut through) = (None, false, Phase::Types);
-    let mut variant = crate_variant("pristine").expect("a variant");
+    let mut variant = Variant::Pristine;
     let mut stripped = false;
     let mut args = rest.iter();
     while let Some(a) = args.next() {
@@ -236,7 +236,7 @@ fn corpus(step: &str, rest: &[&str]) -> Result<u8, String> {
             "--retry" if step == "build" => retry = true,
             "--variant" if step == "build" => {
                 let v = args.next().ok_or(USAGE)?;
-                variant = crate_variant(v).ok_or_else(|| format!("unknown variant {v:?}"))?;
+                variant = Variant::parse(v).ok_or_else(|| format!("unknown variant {v:?}"))?;
             }
             _ => return Err(USAGE.to_owned()),
         }
@@ -424,15 +424,4 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
-}
-
-/// A `--variant` name.
-fn crate_variant(name: &str) -> Option<Variant> {
-    Some(match name {
-        "pristine" => Variant::Pristine,
-        "rewrite-exposing" => Variant::RewriteExposing,
-        "stripped-annotations" => Variant::StrippedAnnotations,
-        "stripped-rewrite" => Variant::StrippedRewrite,
-        _ => return None,
-    })
 }

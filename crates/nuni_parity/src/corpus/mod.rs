@@ -1142,7 +1142,7 @@ impl Corpus {
                     let typed = typed.ok_or_else(|| {
                         OracleError::Setup(format!(
                             "no {types:?} build (run `corpus build --variant {}`)",
-                            if stripped { "stripped-rewrite" } else { "rewrite-exposing" }
+                            types.name()
                         ))
                     });
                     let targets = self.dependency_targets(&m.solution);

@@ -84,6 +84,19 @@ pub enum Variant {
 }
 
 impl Variant {
+    /// Every variant.
+    pub const ALL: [Variant; 4] = [
+        Variant::Pristine,
+        Variant::RewriteExposing,
+        Variant::StrippedAnnotations,
+        Variant::StrippedRewrite,
+    ];
+
+    /// The variant [`Variant::name`] names.
+    pub fn parse(name: &str) -> Option<Variant> {
+        Variant::ALL.into_iter().find(|v| v.name() == name)
+    }
+
     /// Its name, as in the cache key's variant list and `corpus build --variant`.
     pub fn name(self) -> &'static str {
         match self {
@@ -396,6 +409,19 @@ pub fn unshare_available() -> bool {
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|s| s.success())
+}
+
+#[cfg(test)]
+mod variant_tests {
+    use super::Variant;
+
+    #[test]
+    fn every_variant_parses_from_its_name() {
+        for v in Variant::ALL {
+            assert_eq!(Variant::parse(v.name()), Some(v));
+        }
+        assert_eq!(Variant::parse("stripped"), None);
+    }
 }
 
 #[cfg(test)]
