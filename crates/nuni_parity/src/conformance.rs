@@ -251,8 +251,15 @@ pub fn freeze(oracle: &crate::oracle::Oracle, dir: &Path, cap: Phase) -> Result<
                 cap.min(Phase::Types).as_str()
             );
             // Held only where a ledger rule reaches (`ill-typed-recursive-group`: an
-            // unannotated recursive group); any other difference is a nuni bug to fix.
-            if report.facts.unannotated_recursive.values().any(|g| !g.is_empty()) {
+            // unannotated recursive group in each module that differs); any other difference
+            // is a nuni bug to fix.
+            let top = cap.min(Phase::Types);
+            let explained = files.iter().zip(&records).all(|((name, _), (o, n))| {
+                let o = o.expect("comparable");
+                n.is_some_and(|n| at(n, top) == at(o, top))
+                    || report.facts.unannotated_recursive.get(name).is_some_and(|g| !g.is_empty())
+            });
+            if explained {
                 out.held.push(line);
             } else {
                 out.refused.push(format!("{line}, and no ledger rule explains it"));
