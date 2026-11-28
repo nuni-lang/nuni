@@ -576,7 +576,9 @@ impl<'a> Infer<'a> {
         // Two private structures are linked before their members unify; when a member fails,
         // the link stays, and it may have closed a cycle (`Just v` against `Just ( "s", v )`
         // fails at `"s"` after linking v's tuple under the other) that no later walk meets.
-        // The merged root becomes `Error`: every cycle the link closed passes through it.
+        // Every such cycle passes through the merged root: a walk from it poisons the nodes
+        // that close one, and only those (a node merely in a failed pair stays as it is, as
+        // in Elm, so later uses of it still report their own errors).
         let structure = |c: Content| {
             matches!(
                 c,
@@ -585,11 +587,39 @@ impl<'a> Infer<'a> {
         };
         if res.is_err() && !(ga || gb) && structure(ca) && structure(cb) {
             let m = self.find(a);
-            if !self.ground[m as usize] {
-                self.content[m as usize] = Content::Error;
+            if m == self.find(b) {
+                self.new_walk();
+                self.break_cycles(m, 0);
             }
         }
         res
+    }
+
+    /// Poisons every node of `v`'s structure that closes a cycle back onto the walk's path.
+    fn break_cycles(&mut self, v: u32, depth: u32) {
+        self.work += 1;
+        if depth >= MAX_TYPE_DEPTH {
+            return;
+        }
+        let r = self.find(v);
+        if self.ground[r as usize] {
+            return;
+        }
+        if self.mark[r as usize] == self.epoch {
+            if self.on_path[r as usize] {
+                self.content[r as usize] = Content::Error;
+            }
+            return;
+        }
+        self.mark[r as usize] = self.epoch;
+        self.on_path[r as usize] = true;
+        let content = self.content[r as usize];
+        let mut i = self.first_child(r);
+        while let Some(c) = self.child(content, i) {
+            self.break_cycles(c, depth + 1);
+            i += 1;
+        }
+        self.on_path[r as usize] = false;
     }
 
     /// [`Self::unify`] of two distinct roots with their contents.

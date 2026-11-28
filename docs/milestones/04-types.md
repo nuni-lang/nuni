@@ -334,8 +334,10 @@ modules each using 50 values of one module with large record types). Budgets: in
   Types default has a CLI test. The annotation check counts skips, covers every type of the
   members elm crashed on (44,748 checked), and leaves unjudged a less general type in a
   recursive group or in what uses a specialized member (pure, tested `judge_instances`).
-- CP8 review round 2: two private structures that fail to unify leave their merged root
-  `Error`, so a cycle the early link closed cannot outlive the failure (conformance test).
+- CP8 review rounds 2–3: when two private structures fail to unify after their early link,
+  a walk from the merged root poisons the nodes that close a cycle, and only those, so a
+  cycle cannot outlive the failure and every other part keeps its type, as in Elm
+  (conformance and driver tests).
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 18 blockers, 9 distinct, all fixed;

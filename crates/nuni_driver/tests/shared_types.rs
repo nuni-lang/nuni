@@ -176,3 +176,13 @@ fn a_dag_of_shared_tuples_is_accepted_at_twenty_levels() {
         assert_eq!(m.verdict, Verdict::Accept, "{:?}", m.diagnostics);
     }
 }
+
+#[test]
+fn a_failed_pair_does_not_poison_a_later_use() {
+    // `xs`'s list meets a tuple and fails; `slen xs` is still its own error, as in Elm (CP8
+    // review round 3: poisoning every failed pair's merged root silenced it). Only a node that
+    // closes a cycle is poisoned.
+    let main = "module Main exposing (..)\n\nimport Lib exposing (..)\n\n\nlen : List a -> U\nlen _ =\n    U\n\n\nslen : U -> U\nslen u =\n    u\n\n\nsame : a -> a -> a\nsame x _ =\n    x\n\n\nf xs u =\n    ( len xs, same ( ( u, u ), u ) ( xs, U ), slen xs )\n";
+    let (_, errors) = main_types(&project(&[("Lib", LIB), ("Main", main)]));
+    assert_eq!(errors, 2);
+}
