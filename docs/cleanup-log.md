@@ -142,3 +142,20 @@ CP8).
 - simplify: three hand-sliced quantifier ranges use `Range::as_usize`; the stripped check's annotation totals are four counts (the failed and unjudged lines were cloned into an `Instances` only to be counted).
 - left: `untyped`'s explicit `Scheme { quant: Range::default(), ty: error }` (as clear as `..Default::default()`).
 - polish: the 9 unnecessary qualifications; `tests/locality`'s `Config` and `run` `pub(crate)` and its `#![allow(dead_code)]` dropped (both test binaries use every item). Strict lints: only the 3 generated unicode_tables.rs items.
+- review (simplicity-auditor, REVIEW): CLEAN; its notes done: `freeze_gen` loops over the pool by index (the `gen_vars` copy allocated per frozen binder), infer.rs's module doc reflowed to 100 columns.
+- direction question (D1, nuni_ir public API): a `Hir::let_groups` iterator would replace the `group_end` split written in infer.rs, recheck and run.rs's `facts`, but recheck would then decode `let` groups with code inference also uses (I7 independence; `sccs()` is the precedent). Left as is; for the owner.
+- deferred to full pass: the three test project builders in nuni_driver/tests (O15); `ctor_pattern`'s inline class check and the local/global instantiation blocks in recheck (two copies, own messages).
+
+### After
+Rust files changed since milestone-3: 21,541 lines (baseline 21,567; the cleanup range is
+378 insertions, 404 deletions, including 3 new tests). Strict lints: only the 3 generated
+unicode_tables.rs items (baseline also 9 unnecessary qualifications and 2 unreachable `pub`).
+No dependency added or removed. Benchmarks, A/B against 0b3234d under the same load (20 runs):
+s5-chain 8x 543.6 → 546.9 ms (+0.6%), W3 16000 205.1 → 208.5 (+1.7%), rec-imported-poly 2x
+1212.5 → 1207.3 (−0.4%): noise; the rest of the bench against CP8 within ±3% at higher load.
+Full gate: 46 test binaries green in release with the oracle, conformance 278/278, spec
+coverage 0 problems, `corpus check` and `corpus check --stripped` output byte-identical to
+before the cleanup (13,927 and 10,916 match, 0 mismatches), `negative check` output
+byte-identical (0 mismatches), fuzz 60 s per target clean (4 targets). Conventions: spines
+from an explicit stack, ledger firings printed, recheck independent of inference, the shared
+HIR walk.
