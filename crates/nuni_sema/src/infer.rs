@@ -16,7 +16,9 @@
 //!
 //! Top-level groups are inferred in dependency order. Inside a group, unannotated definitions
 //! are monomorphic; an annotated definition's scheme comes from its annotation before its body
-//! is checked, which permits polymorphic recursion as in Elm. Annotation variables are rigid.
+//! is checked, so the group's other members use it polymorphically (polymorphic recursion
+//! through another definition, as in Elm), while its own body uses it at its rigid type, as
+//! Elm does (`docs/elm-legacy-decisions.md`). Annotation variables are rigid.
 //!
 //! The occurs check runs when a variable is bound, and finds any cycle on its walk (two
 //! structures are linked before their members unify, which can close one); a failure is
@@ -180,6 +182,18 @@ struct Infer<'a> {
     imp_mark: Vec<u32>,
     imp_epoch: u32,
     limited: bool,
+    /// The annotated definitions whose bodies are being checked, innermost last, each with
+    /// its rigid type: a use inside its own body is at that type, not an instance (Elm
+    /// introduces a definition's rigid variables while its body is solved, and `makeCopy`
+    /// copies only generic variables).
+    checking: Vec<(Binder, u32)>,
+}
+
+/// A binder an annotated body is checked for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Binder {
+    Def(DefIndex),
+    Local(LocalId),
 }
 
 impl<'a> Infer<'a> {
@@ -1133,7 +1147,11 @@ impl<'a> Infer<'a> {
 
     /// Unifies and reports a failure at `at`; the parts become `Error` so it is reported once.
     fn expect(&mut self, actual: u32, expected: u32, at: (u32, u32)) {
+        // Past the budget nothing is unified: both sides become `Error`, so a type left
+        // unsolved is shown as unknown (`?`), not as a variable it never was.
         if self.over_budget(at) {
+            self.poison(actual);
+            self.poison(expected);
             return;
         }
         let Err(fail) = self.unify(actual, expected, 0) else { return };
@@ -1521,6 +1539,12 @@ impl<'a> Infer<'a> {
 
     /// A use `e` of generalized local `l`: instantiates the generic variables recorded at its
     /// generalization (its `local_quant`).
+    /// The rigid type of `b` while its own annotated body is checked: a use there has no
+    /// row (recheck: the scheme's type itself).
+    fn own_type(&self, b: Binder) -> Option<u32> {
+        self.checking.iter().rev().find(|&&(c, _)| c == b).map(|&(_, t)| t)
+    }
+
     fn use_local(&mut self, e: ExprId, l: LocalId) -> u32 {
         let vars = self.gen_vars(self.local_gen[l]);
         self.instance(e, self.local_var[l], &vars)
@@ -1562,6 +1586,7 @@ impl<'a> Infer<'a> {
     /// checked. Returns the skolems.
     fn check_annotated(
         &mut self,
+        binder: Binder,
         ann: u32,
         body: impl FnOnce(&mut Self) -> u32,
         at: (u32, u32),
@@ -1582,7 +1607,9 @@ impl<'a> Infer<'a> {
             }
         }
         let expected = self.instantiate(ann, 0);
+        self.checking.push((binder, expected));
         let bt = body(self);
+        self.checking.pop();
         self.expect(bt, expected, at);
         for (name, old) in shadowed.into_iter().rev() {
             match old {
@@ -1670,6 +1697,7 @@ impl<'a> Infer<'a> {
             ExprKind::Literal(Literal::Unit) => self.unit_node,
             ExprKind::Local(l) => match self.local_var[l] {
                 NONE => self.fresh(Content::Error),
+                _ if let Some(t) = self.own_type(Binder::Local(l)) => t,
                 _ if self.local_poly[l] => self.use_local(e, l),
                 v => v,
             },
@@ -1693,6 +1721,8 @@ impl<'a> Infer<'a> {
                 let dv = self.def_var[def];
                 if self.over_budget(at) {
                     self.fresh(Content::Error)
+                } else if let Some(t) = self.own_type(Binder::Def(def)) {
+                    t
                 } else if self.def_done[def] {
                     let vars = self.gen_vars(self.def_gen[def]);
                     self.instance(e, dv, &vars)
@@ -2419,7 +2449,12 @@ impl<'a> Infer<'a> {
             }
             let at = at_of(def);
             let skolems =
-                self.check_annotated(v, |inf| inf.function_type(def.params, def.body), at);
+                self.check_annotated(
+                    Binder::Local(def.local.expect("annotated")),
+                    v,
+                    |inf| inf.function_type(def.params, def.body),
+                    at,
+                );
             // A skolem now standing for a type from outside the definition (its level fell to
             // the enclosing one's): the annotation is more general than the definition. Nothing
             // checked later can reach these skolems (Elm: `isGeneric` after each body).
@@ -2648,7 +2683,7 @@ impl<'a> Infer<'a> {
         for &d in group {
             if let Some(&ann) = rigid_of.get(&d) {
                 let at = self.hir.defs[d].name_span;
-                self.check_annotated(ann, |inf| inf.def_body(d), at);
+                self.check_annotated(Binder::Def(d), ann, |inf| inf.def_body(d), at);
             }
         }
         self.cur_level = outer;
@@ -2855,6 +2890,7 @@ pub fn infer(
         imp_mark: Vec::new(),
         imp_epoch: 0,
         limited: false,
+        checking: Vec::new(),
     };
     // Placeholder variable 0 so unvisited entries have a valid target.
     let placeholder = inf.fresh(Content::Error);

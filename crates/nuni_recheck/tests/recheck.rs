@@ -71,7 +71,9 @@ fn typed_with(src: &str, strict: bool) -> (TypedIr, Vec<std::sync::Arc<nuni_ir::
 const SOUND: &[&str] = &[
     "module Main exposing (..)\n\n\nid x =\n    x\n\n\nn =\n    id 1\n\n\ns =\n    id \"a\"\n",
     "module Main exposing (..)\n\n\napply f x =\n    f x\n\n\nk =\n    \\a b -> a\n\n\nv =\n    apply (k 1.5) 'c'\n",
-    "module Main exposing (..)\n\n\nf : a -> a\nf x =\n    let\n        y =\n            f 1\n    in\n    x\n",
+    // Polymorphic recursion through another member of the group (a use of `f` in its own
+    // body is at its rigid type: the next program, with no row).
+    "module Main exposing (..)\n\n\nf : a -> a\nf x =\n    let\n        y =\n            h 1\n    in\n    x\n\n\nh : b -> b\nh z =\n    f z\n",
     "module Main exposing (..)\n\n\ng : a -> a\ng x =\n    g x\n\n\nu =\n    ()\n",
     // M4 CP2: `if`, `case`, lists, tuples, negation, the module's constructors.
     "module Main exposing (..)\n\n\ntype T a\n    = T a\n    | U\n\n\nf : Bool -> Int\nf b =\n    if b then\n        -1\n\n    else\n        2\n\n\ng n =\n    case n of\n        x ->\n            [ ( x, T 'c' ), ( -x, U ) ]\n",

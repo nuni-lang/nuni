@@ -174,6 +174,22 @@ fn usage_errors_exit_2() {
 }
 
 #[test]
+fn dump_usage_errors_say_what_was_wrong() {
+    // regress: M4-ACC-R4 (a bad flag printed only the usage text)
+    for (args, reason) in [
+        (&["dump", "types", "a.elm", "--bogus"][..], "dump types: unknown option \"--bogus\""),
+        (&["dump", "cst", "--json", "a.elm", "--json"], "dump cst: --json given twice"),
+        (&["dump", "tokens", "a.elm", "--expressions"], "dump tokens: unknown option \"--expressions\""),
+        (&["dump", "types", "a.elm", "b.elm"], "dump types: one file only (also got \"b.elm\")"),
+        (&["dump", "types", "--json"], "dump types: which file?"),
+    ] {
+        let (_, stderr, code) = nuni(args);
+        assert_eq!(code, 2, "{args:?}");
+        assert!(stderr.starts_with(reason), "{args:?}: {stderr}");
+    }
+}
+
+#[test]
 fn check_names_the_file_of_each_diagnostic() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/parity-fixtures/m1-header-only");
     let (stdout, stderr, code) = nuni(&["check", dir]);

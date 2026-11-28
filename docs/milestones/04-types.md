@@ -159,7 +159,9 @@ line per definition.
 - **I5, I6:** extended to every form. Must end `Accept` with no `Limit`: the local and the
   imported 5,000-field workloads (a closed and an extensible alias; `f : Big.R -> Big.R`
   applied 1,000 times plus 1,000 `r.fK` accesses), `mm-types`, and DAG-shaped
-  let-polymorphism (`x_k = ( x_(k-1), x_(k-1) )`, 20 levels). Every other adversarial
+  let-polymorphism from a ground `x_0` (`x_0 = "s"`, `x_k = ( x_(k-1), x_(k-1) )`, 20
+  levels; from a polymorphic `x_0` such as `1` or `\a -> a` it has 2^k distinct variables,
+  the exponential case, and may end `Limit`). Every other adversarial
   workload: linear, within I5, `Limit` allowed (W2 and W3 keep their verdicts; the doubling
   form `f_k x = f_(k-1) (f_(k-1) x)` reaches depth 2^20 and hits the depth limit).
 - **Shared nodes (CP5 tests):** a definition misuses an imported ground function, or meets two

@@ -132,8 +132,11 @@ generalizes each variable `p` binds on its own:
 **[types.let.annotation]** An annotated `let` definition has its annotation's type, generalized
 over the annotation's variables, from the start of its group (so its group's other members may
 use it at several types), and its body is checked with those variables rigid, after the
-group's unannotated members are generalized (so it may use them at several types too). The
-same holds for top-level definitions. A
+group's unannotated members are generalized (so it may use them at several types too). Its
+own body uses it at that rigid type, not an instance: `f : a -> Int` may not call `f [ x ]`,
+though it may call another member of its group that does (`Type/Solve.hs`: its rigid
+variables are not generic while its body is solved). The same holds for top-level
+definitions. A
 variable name an enclosing annotation already uses is that annotation's variable (rigid in the
 enclosing body), not a new one, and is not generalized (`Constrain/Expression.hs`, the rigid
 type variables in scope). An annotation whose variable would stand for a type from outside the

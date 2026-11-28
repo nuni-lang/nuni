@@ -126,6 +126,16 @@ is written rather than language design.
   (reduced from microelm/elm-peg). nuni accepts both (conformance
   `types/unannotated-oracle-crash{,-map}`; ledgered). Upstream: elm/compiler#2207, #2119.
 
+- **Polymorphic recursion only through another definition.** An annotated definition may use
+  itself only at its annotation's rigid type (`f : a -> Int` cannot call `f [ x ]`, nor
+  `depth : Nested a -> Int` recurse at `Nested (List a)`), yet the same call through another
+  member of its group is accepted (`f` calling `h [ x ]` with `h : b -> Int`, `h y = f y`).
+  This follows from `Type/Solve.hs`: a definition's rigid variables are introduced (not
+  generic) while its own body is solved, and `makeCopy` copies only generic variables. The
+  annotation already gives the scheme, so self-use could be polymorphic too. nuni follows
+  Elm (conformance `types/annotated-self-recursion.elm`, `types/annotated-nested-recursion.elm`,
+  `types/annotated-recursion-through-member.elm`; found by the M4 acceptance test).
+
 ## Keep
 
 No runtime exceptions; exhaustive pattern matching; no shadowing; user-defined operators only

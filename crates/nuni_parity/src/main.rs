@@ -422,6 +422,10 @@ fn unicode_tables(version: &str, write: bool) -> Result<u8, String> {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["--help" | "-h" | "help"] => {
+            println!("{USAGE}");
+            Ok(0)
+        }
         ["decode", path] => nuni_base::on_big_stack(|| decode(path)).map(|()| 0),
         ["run", "--project", dir] => run(dir, Phase::Types),
         ["run", "--project", dir, "--through", p] => match Phase::parse(p) {

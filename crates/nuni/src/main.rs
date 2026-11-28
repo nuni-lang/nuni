@@ -48,10 +48,11 @@ COMMANDS
 
   nuni dump types <file> [--expressions] [--json]
       The inferred type of every top-level definition, in source order, written as
-      Elm writes types: variables a, b, ... in order of appearance, constrained ones
-      number, comparable, appendable, compappend (then number1, ...), annotation
-      variables under their written names. `?` stands for the type of a part that has
-      an error; a type larger than 100,000 nodes ends in `…`.
+      Elm writes types, but with aliases expanded: variables a, b, ... in order of
+      appearance, constrained ones number, comparable, appendable, compappend (then
+      number1, ...), annotation variables under their written names. `?` stands for
+      the type of a part that has an error; a type larger than 100,000 nodes ends in
+      `…`.
       text:  `name : type`, one per line
       json:  [{\"name\": STRING, \"type\": STRING}, ...]
       With --expressions, the type of every expression instead, ordered by start, then
@@ -73,7 +74,8 @@ COMMANDS
       (bad JSON, a missing source directory, an application without elm/core or
       elm/json, missing packages) is an input error. `--through` may come first.
       PHASE is the last phase checked: syntax, imports, names, types (the default),
-      patterns or main.
+      patterns or main. Patterns (exhaustiveness) and main are not checked yet, so
+      those two check through types.
 
 `dump` treats the file as a standalone module, named after its header or `Main` if it
 has none (as Elm allows for a file outside the source directories; `check` requires a
@@ -84,8 +86,13 @@ newest elm/core under $ELM_HOME/0.19.1/packages, so the default imports resolve.
 all of them.
 
 LIMITS
-  A syntax tree deeper than 512 nodes, or a type nested more than 10,000 levels, gives a
-  `limit` diagnostic instead of a verdict (elm 0.19.1 has no such limits).
+  A syntax tree deeper than 512 nodes, a type nested more than 10,000 levels, or type
+  inference doing more work than a budget proportional to the module's size gives a
+  `limit` diagnostic instead of a verdict (elm 0.19.1 has no such limits). The budget is
+  reached by inputs whose types grow exponentially or quadratically with their size,
+  such as `x_k = ( x_(k-1), x_(k-1) )` from a polymorphic `x_0`. After a limit, types
+  inference did not reach are shown as `?`, and later errors in the module are not
+  reported.
 
 EXIT CODES
   0  success (for check: every module accepted; dump exits 0 even when the file has
@@ -304,17 +311,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         ["dump", what @ ("tokens" | "cst" | "types"), rest @ ..] => {
-            let json = rest.contains(&"--json");
-            let expressions = *what == "types" && rest.contains(&"--expressions");
-            let flags = 1 + usize::from(json) + usize::from(expressions);
-            let file = match rest
-                .iter()
-                .filter(|a| **a != "--json" && !(expressions && **a == "--expressions"))
-                .collect::<Vec<_>>()[..]
-            {
-                [file] if rest.len() <= flags => *file,
-                _ => return Err(USAGE.into()),
-            };
+            let (file, json, expressions) = dump_args(what, rest)?;
             let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
             if *what == "types" {
                 let project = nuni_elm_project::load_file(bytes, &packages_root()?)
@@ -408,6 +405,33 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         ["dump", ..] => Err(format!("dump: expected tokens, cst or types, then a file\n{USAGE}")),
         [cmd, ..] => Err(format!("unknown command {cmd:?}\n{USAGE}")),
     }
+}
+
+/// `dump`'s arguments: one file, `--json`, and for `types` `--expressions`, in any order.
+fn dump_args<'s>(what: &str, args: &[&'s str]) -> Result<(&'s str, bool, bool), String> {
+    let (mut file, mut json, mut expressions) = (None, false, false);
+    for &a in args {
+        let flag = match a {
+            "--json" => &mut json,
+            "--expressions" if what == "types" => &mut expressions,
+            _ if a.starts_with("--") => {
+                return Err(format!("dump {what}: unknown option {a:?}\n{USAGE}"));
+            }
+            _ if file.is_some() => {
+                return Err(format!("dump {what}: one file only (also got {a:?})\n{USAGE}"));
+            }
+            _ => {
+                file = Some(a);
+                continue;
+            }
+        };
+        if *flag {
+            return Err(format!("dump {what}: {a} given twice\n{USAGE}"));
+        }
+        *flag = true;
+    }
+    let file = file.ok_or_else(|| format!("dump {what}: which file?\n{USAGE}"))?;
+    Ok((file, json, expressions))
 }
 
 /// `check`'s arguments: one directory and an optional `--through PHASE` (or

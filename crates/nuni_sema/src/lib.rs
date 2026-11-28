@@ -683,9 +683,13 @@ mod tests {
     }
 
     #[test]
-    fn an_annotation_permits_polymorphic_recursion() {
-        let (t, d) = infer("f : a -> a\nf x =\n    (\\_ -> x) (f 1)\n");
-        assert_eq!(t, ["f : a -> a"]);
+    fn an_annotation_permits_polymorphic_recursion_through_another_definition() {
+        // regress: M4-ACC-F1. Its own body uses `f` at its rigid type, as Elm does.
+        let (_, d) = infer("f : a -> a\nf x =\n    (\\_ -> x) (f 1)\n");
+        assert_eq!(d.len(), 1, "{d:?}");
+        let (t, d) =
+            infer("f : a -> a\nf x =\n    (\\_ -> x) (h 1)\n\n\nh : b -> b\nh y =\n    f y\n");
+        assert_eq!(t, ["f : a -> a", "h : b -> b"]);
         assert!(d.is_empty(), "{d:?}");
         // Without the annotation, the recursive use fixes the parameter's type.
         let (t, d) = infer("g x =\n    (\\_ -> x) (g 1)\n");
