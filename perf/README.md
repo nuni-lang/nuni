@@ -7,6 +7,8 @@ W=target/perf/workloads; mkdir -p $W
 python3 perf/gen/wgen.py $W                          # W1 typical, W2 long line, W3 chain
 python3 perf/gen/s5gen.py $W                         # S5 adversarial shapes (needs W1 first)
 python3 perf/gen/recgen.py $W                         # M4 record workloads (5,000-field alias)
+python3 perf/gen/letgen.py $W $W/w1-typical-1000/elm.json   # M4 let-polymorphism DAGs
+python3 perf/gen/rowgen.py $W $W/w1-typical-1000/elm.json   # M4 rows grown by field access
 for g in mmgen biggen bothgen; do                    # multi-module (milestone 3 guard)
   python3 perf/gen/$g.py $W $W/w1-typical-1000/elm.json
 done
