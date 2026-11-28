@@ -614,3 +614,10 @@ Fuzz at the long budgets, under the memory cap: `lex_roundtrip` 1 h (4,613,385 r
 (1,879,863 runs, 11,882), `analyze_no_panic` 2 h through Types (2,125,324 runs, 14,838, up
 from 10,213 at M3's close): no crash, no new artifact. The two older `analyze_no_panic`
 artifacts (2026-11-24 and 11-27, fixed bugs) replay without a crash.
+Gate after the acceptance fixes (aad0e1d plus the refreshed `M4-CP3-R1-B1` patch): clippy 0
+warnings; 51 test binaries in release with the oracle required; conformance 282 tests, exit 0;
+spec coverage 0 problems; negative check 0 mismatches; corpus check through Types 13,927
+modules match and stripped 10,916, unchanged; twelve re-plants, each caught. In a debug build
+`elmo::nesting_up_to_the_limit_decodes_and_beyond_it_is_an_error` overflows its 64 MiB thread
+(debug frames of the `.elmo` decoder at its depth limit; harness code, deleted after parity);
+the gates run tests in release.

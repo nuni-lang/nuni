@@ -165,6 +165,22 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - Round 2: approved; N1 (a held test needs the group in the module that differs) done.
 - N1 an `expect` beyond the test's phase is refused, not frozen as the projection; N2 a held test needs an unannotated recursive group (`ill-typed-recursive-group`'s reach), else refused; N3 a header that would change the compiled module, or a region the oracle contradicts, is refused; N4 the B2 patch uses `&& false`; N5 the found-on-the-way bug is M4-CP8-R1-F1.
 
+## M4 acceptance test
+- Rejected: F1 nuni accepted an annotated definition calling itself at another instance
+  (`f : a -> Int` calling `f [ x ]`, a `Nested (List a)` recursion); Elm uses the rigid type
+  in its own body (an Elm accident, logged). Fixed, four conformance tests, re-plant
+  `M4-ACC-F1`; two tests that encoded the old rule corrected against the oracle. F2 the I5
+  DAG promise is for a ground `x_0` (a polymorphic one is the exponential case): the plan's
+  wording fixed.
+- Fixed: R1 past the work budget, `dump types` printed variables for types never solved (now
+  `?`); R4 `dump` usage errors without a reason; R5 `nuni_parity --help` exited 2; D1 README
+  status; D2, D3, R3 `--help` silent on the work budget, alias expansion and the phases not
+  yet checked.
+- For M5 (its error-position metrics and diagnostics appendix): R2 a mismatch with an
+  annotation is reported at the definition's name, not at the expression (22 of 40 rejected
+  modules in one project differ from Elm's first error), and the message names neither type.
+  D4 a line over 65,535 columns is a syntax error at column 65,537, as in Elm: to document.
+
 ## Architecture plan
 - Round 1 (5 lenses): 22 blockers raised, 15 distinct; all fixed, 6 cuts, 0 rejected, 1 ASK. Main changes: indexable interfaces; deterministic interner (I12); postorder CST; `Imports` phase and per-package scopes; iterative spines and I5; a driver that cannot hang; Check R; I9 defined; raw content-addressed oracle cache; `main` checked everywhere; NUL and CR facts; speed tracked from M3.
 - Round 2: 8 new blockers, 6 distinct. All fixed: phase order back to `Patterns < Main` (evaluation order); interface instantiation preserves sharing; when names are interned; a project-level Gate A rule for cycles; a type-depth limit; the invocation in the cache key.

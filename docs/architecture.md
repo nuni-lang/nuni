@@ -587,7 +587,7 @@ garbage, S6 look up a rule.
   - `nuni_suite` exists with the nuni-against-header runner (a planted wrong header fails it);
     `freeze` has frozen every conformance test; re-plant patches exist for M4's frontend bugs,
     each paired with the existing test it fails.
-- **Status:** planned.
+- **Status:** done (`milestone-4`).
 
 ### M5 — Exhaustiveness, `main`, recovery
 - **Goal.** All phases checked, and recovery locality.

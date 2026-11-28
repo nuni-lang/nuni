@@ -4,12 +4,13 @@ A compiler frontend for the Elm language, in Rust. It reproduces elm 0.19.1's ve
 (every module accepted or rejected, in the same phase) and is checked against the official
 compiler on the whole package ecosystem; native code generation comes later.
 
-**Status (milestone 3 done; milestone 4, types, next):** the full 0.19.1 syntax except GLSL — a lossless,
-error-recovering parser at about 5M lines/s — plus imports and name resolution for the whole
-language, matching elm 0.19.1 on the corpus (13,931 of 13,934 modules judged through Names,
-with each definition's name bindings and operator grouping compared against Elm's output) and
-the negative suite. Type inference covers the whole language (milestone 4, in progress). Plans: `docs/architecture.md`, `docs/milestones/`; the language spec:
-`docs/spec/`.
+**Status (milestone 4 done; milestone 5, exhaustiveness, `main` and recovery, next):** the
+full 0.19.1 syntax except GLSL (a lossless, error-recovering parser at about 5M lines/s),
+imports, name resolution and type inference for the whole language, matching elm 0.19.1 on
+the corpus (13,927 modules judged through Types with every definition's type compared, and
+10,916 with every annotation removed), the negative suite and the conformance tests, which
+also run with no oracle as a frozen suite against the vendored elm/core and elm/json. Plans:
+`docs/architecture.md`, `docs/milestones/`; the language spec: `docs/spec/`.
 
 ## Build
 

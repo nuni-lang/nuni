@@ -17,7 +17,7 @@ index 4d085e8..3761c50 100644
 +        for &d in group {
 +            if let Some(&ann) = rigid_of.get(&d) {
 +                let at = self.hir.defs[d].name_span;
-+                self.check_annotated(ann, |inf| inf.def_body(d), at);
++                self.check_annotated(Binder::Def(d), ann, |inf| inf.def_body(d), at);
 +            }
 +        }
 +        self.cur_level = outer + 1;
@@ -33,7 +33,7 @@ index 4d085e8..3761c50 100644
 -        for &d in group {
 -            if let Some(&ann) = rigid_of.get(&d) {
 -                let at = self.hir.defs[d].name_span;
--                self.check_annotated(ann, |inf| inf.def_body(d), at);
+-                self.check_annotated(Binder::Def(d), ann, |inf| inf.def_body(d), at);
 -            }
 -        }
          self.cur_level = outer;

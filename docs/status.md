@@ -1,9 +1,10 @@
-# Status — 2026-11-27
-Milestone: 4 types and the typed IR       Phase: close (guard optimize done)
-Done: M4 plan final; CP1–CP8 approved. CP6: typed and stripped corpus builds (CST strip, D12
-  fallback), Gate B 0 mismatches on both (13,927 / 10,916 modules match); ledger firings listed
-  (stripped: 722 recursive-group, 85 oracle crashes in two entries with reduced tests).
-Now: M4 close: final gate, nuni_suite + freeze (plan M4 acceptance), acceptance tester, Lessons, tag
+# Status — 2026-11-28
+Milestone: 4 types and the typed IR       Phase: done (tag `milestone-4`)
+Done: M4 CP1–CP10 approved; guard optimize; close fuzzing at the long budgets (nothing found);
+  acceptance test: rejected on an annotated self-recursion Elm rejects (fixed, `M4-ACC-F1`),
+  then the gate passed (corpus 13,927 / stripped 10,916 match, conformance 282, 12 re-plants).
+Next: M5 plan (exhaustiveness, `main`, recovery), with the `nuni_sema` split (architecture M5)
+  and the acceptance carry-overs (review-log "M4 acceptance test": error positions, messages).
 Waiting on user: cleanup direction question D1 (a shared `let`-group helper; docs/cleanup-log.md)
-Open items: deferred-to-full-pass list in docs/perf-log.md (M4 guard)
-Next: M4 cleanup, guard optimize, close (gate, acceptance tester, Lessons, tag)
+Open items: deferred-to-full-pass list in docs/perf-log.md; the after-parity direction and
+  backlog in docs/after-parity.md
