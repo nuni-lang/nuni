@@ -548,6 +548,13 @@ impl Hir {
         }
     }
 
+    /// A `let`'s definitions (its `defs`, as `LetDefId`s) split into groups of mutually
+    /// dependent definitions, in dependency order: each group ends at a definition marked
+    /// [`LetDef::group_end`].
+    pub fn let_groups(&self, defs: Range) -> impl Iterator<Item = &[u32]> {
+        self.extra(defs).split_inclusive(|&d| self.let_defs[LetDefId(d)].group_end)
+    }
+
     /// The `extra` elements of a range.
     pub fn extra(&self, r: Range) -> &[u32] {
         &self.extra[r.as_usize()]

@@ -331,18 +331,12 @@ fn facts(result: &nuni_driver::ProjectResult, root: usize) -> Facts {
         // more definitions with an unannotated one is affected the same way.
         for (e, k) in hir.exprs.iter_enumerated() {
             let nuni_ir::ExprKind::Let { defs, .. } = *k else { continue };
-            let ids: Vec<nuni_ir::LetDefId> =
-                hir.extra(defs).iter().map(|&d| nuni_ir::LetDefId(d)).collect();
-            let mut start = 0;
-            let mut affected = false;
-            for i in 0..ids.len() {
-                if hir.let_defs[ids[i]].group_end || i + 1 == ids.len() {
-                    let group = &ids[start..=i];
-                    affected |= group.len() > 1
-                        && group.iter().any(|&d| hir.let_defs[d].annotation.is_none());
-                    start = i + 1;
-                }
-            }
+            let affected = hir.let_groups(defs).any(|group| {
+                group.len() > 1
+                    && group
+                        .iter()
+                        .any(|&d| hir.let_defs[nuni_ir::LetDefId(d)].annotation.is_none())
+            });
             if !affected {
                 continue;
             }

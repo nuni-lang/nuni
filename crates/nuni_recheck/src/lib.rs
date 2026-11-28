@@ -1265,15 +1265,11 @@ impl Tree {
                 }
                 ExprKind::Let { defs, body } => {
                     set(body.0, p);
-                    let ids: Vec<LetDefId> = hir.extra(defs).iter().map(|&d| LetDefId(d)).collect();
-                    let mut start = 0;
-                    for i in 0..ids.len() {
-                        set(hir.let_defs[ids[i]].body.0, Up::LetDef(ids[i]));
-                        if hir.let_defs[ids[i]].group_end || i + 1 == ids.len() {
-                            for &d in &ids[start..=i] {
-                                let_of.insert(d, (e, ids[start..=i].to_vec()));
-                            }
-                            start = i + 1;
+                    for group in hir.let_groups(defs) {
+                        let group: Vec<LetDefId> = group.iter().map(|&d| LetDefId(d)).collect();
+                        for &d in &group {
+                            set(hir.let_defs[d].body.0, Up::LetDef(d));
+                            let_of.insert(d, (e, group.clone()));
                         }
                     }
                 }

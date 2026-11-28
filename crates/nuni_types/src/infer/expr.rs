@@ -170,13 +170,8 @@ impl Infer<'_> {
             ExprKind::Let { defs, body } => {
                 // Groups of mutually dependent definitions, in dependency order.
                 let hir = self.hir;
-                let ids = hir.extra(defs);
-                let mut start = 0;
-                for (i, &d) in ids.iter().enumerate() {
-                    if hir.let_defs[LetDefId(d)].group_end || i + 1 == ids.len() {
-                        self.let_group(&ids[start..=i]);
-                        start = i + 1;
-                    }
+                for group in hir.let_groups(defs) {
+                    self.let_group(group);
                 }
                 self.expr(body)
             }
