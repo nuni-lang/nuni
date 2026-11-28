@@ -600,6 +600,10 @@ garbage, S6 look up a rule.
   - `spec-coverage` passes (S6).
   - Its tests are frozen and its bugs have `regress:` tests and re-plants; the bank exists (its
     first generators: types, names, mutants of its own programs); M1–M4's bugs are backfilled.
+  - `nuni_sema` is split before exhaustiveness lands (owner's decision, 2026-11-28):
+    canonicalization (syntax to HIR) in one crate, inference and exhaustiveness (HIR to typed
+    IR) in another that does not depend on `nuni_syntax`, enforced by the crate-graph test. The
+    M5 plan settles the names and whether `analyze` stays one entry point for the driver.
 - **Status:** planned.
 
 ### M6 — Speed and memory gates
