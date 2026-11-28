@@ -578,22 +578,18 @@ impl Check<'_> {
                 }
             }
             ExprKind::Lambda { params, body } => {
-                let mut cur = t;
-                for &p in hir.extra(params) {
-                    let pt = self.t.pat_type[PatId(p)];
-                    match self.view(cur) {
-                        TypeView::Error => return,
-                        TypeView::Fn(a, r) if self.eq(a, pt) => cur = r,
-                        _ => {
-                            let msg = format!(
-                                "{e:?}: lambda type {} does not take parameter {}",
-                                self.show(cur),
-                                self.show(pt)
-                            );
-                            return self.fail(msg);
-                        }
+                let cur = match self.peel_params(t, params) {
+                    Ok(Some(cur)) => cur,
+                    Ok(None) => return,
+                    Err((cur, pt)) => {
+                        let msg = format!(
+                            "{e:?}: lambda type {} does not take parameter {}",
+                            self.show(cur),
+                            self.show(pt)
+                        );
+                        return self.fail(msg);
                     }
-                }
+                };
                 let bt = self.t.expr_type[body];
                 if !self.eq(cur, bt) {
                     let msg = format!(
@@ -1037,22 +1033,18 @@ impl Check<'_> {
                 if matches!(self.view(lt), TypeView::Error) {
                     return;
                 }
-                let mut cur = lt;
-                for &p in tir.hir.extra(def.params) {
-                    let pt = tir.pat_type[PatId(p)];
-                    match self.view(cur) {
-                        TypeView::Error => return,
-                        TypeView::Fn(a, r) if self.eq(a, pt) => cur = r,
-                        _ => {
-                            let msg = format!(
-                                "{d:?}: local type {} does not take parameter {}",
-                                self.show(cur),
-                                self.show(pt)
-                            );
-                            return self.fail(msg);
-                        }
+                let cur = match self.peel_params(lt, def.params) {
+                    Ok(Some(cur)) => cur,
+                    Ok(None) => return,
+                    Err((cur, pt)) => {
+                        let msg = format!(
+                            "{d:?}: local type {} does not take parameter {}",
+                            self.show(cur),
+                            self.show(pt)
+                        );
+                        return self.fail(msg);
                     }
-                }
+                };
                 if !self.eq(cur, bt) {
                     let msg = format!(
                         "{d:?}: local type result {} but body {}",
@@ -1112,33 +1104,56 @@ impl Check<'_> {
         }
     }
 
+    /// Peels one arrow off `ty` per parameter, each against the parameter pattern's type: the
+    /// result type, `None` at the poison type (it agrees with anything), or the failing pair
+    /// (the type left, the parameter's type).
+    fn peel_params(
+        &mut self,
+        ty: TypeId,
+        params: Range,
+    ) -> Result<Option<TypeId>, (TypeId, TypeId)> {
+        let tir = self.t;
+        let mut cur = ty;
+        for &p in tir.hir.extra(params) {
+            let pt = tir.pat_type[PatId(p)];
+            match self.view(cur) {
+                TypeView::Error => return Ok(None),
+                TypeView::Fn(a, r) if self.eq(a, pt) => cur = r,
+                _ => return Err((cur, pt)),
+            }
+        }
+        Ok(Some(cur))
+    }
+
     fn definition(&mut self, d: DefIndex) {
         let def = self.t.hir.defs[d];
         let scheme = self.t.def_scheme[d];
         if matches!(self.view(scheme.ty), TypeView::Error) {
             return;
         }
-        // The body: parameters' types folded into arrows around the body's type.
-        let mut cur = scheme.ty;
-        for &p in self.t.hir.extra(def.params) {
-            let pt = self.t.pat_type[PatId(p)];
-            match self.view(cur) {
-                TypeView::Error => break,
-                TypeView::Fn(a, r) if self.eq(a, pt) => cur = r,
-                _ => {
+        // The body: parameters' types folded into arrows around the body's type (a poisoned
+        // part agrees with any body, the quantifiers are still checked).
+        match self.peel_params(scheme.ty, def.params) {
+            Ok(Some(cur)) => {
+                let bt = self.t.expr_type[def.body];
+                if !self.eq(cur, bt) {
                     let msg = format!(
-                        "{d:?}: scheme {} does not take parameter {}",
+                        "{d:?}: scheme result {} but body {}",
                         self.show(cur),
-                        self.show(pt)
+                        self.show(bt)
                     );
-                    return self.fail(msg);
+                    self.fail(msg);
                 }
             }
-        }
-        let bt = self.t.expr_type[def.body];
-        if !self.eq(cur, bt) {
-            let msg = format!("{d:?}: scheme result {} but body {}", self.show(cur), self.show(bt));
-            self.fail(msg);
+            Ok(None) => {}
+            Err((cur, pt)) => {
+                let msg = format!(
+                    "{d:?}: scheme {} does not take parameter {}",
+                    self.show(cur),
+                    self.show(pt)
+                );
+                return self.fail(msg);
+            }
         }
         // Quantifiers: exactly the scheme type's variables, each once.
         let mut vars = Vec::new();

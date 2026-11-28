@@ -128,3 +128,4 @@ negative check 0 mismatches, conformance 278, fuzz clean). Benchmarks: docs/perf
 CP8).
 - dedup: `over_budget` (the work-limit guard and message, four copies) and `class_params` (fresh variables classed by parameter name, three copies) in inference.
 - dedup: `record_gen`, `gen_vars` and `freeze_gen` (a binder's generic variables recorded three times, read back four times and frozen into quantifiers three times, by hand).
+- polish: stale comments after M4: the occurs check (cycles through links), `ctor_parts`'s doc glued onto `alias_ctor_parts`, M4 CP5 notes, `use_scheme`, recheck's 'not yet covered', `DEPENDENCY_CEILING`, `poison_free`'s reason (a trusted dependency's poison, not the ceiling), the negative suite's phase, a repeated `written_ext` line.
