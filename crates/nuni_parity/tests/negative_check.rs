@@ -55,6 +55,7 @@ fn negative_check(repo: &Path, cache: &Path, args: &[&str], inject: Option<&str>
 const TAIL: &str = "  elm-format: 0 cases, 0 modules match, 0 mismatches, 0 internal errors, 0 not compared\n\
                     \x20 conformance: 2 cases, 2 modules match, 0 mismatches, 0 internal errors, 0 not compared\n\
                     \x20 mutants: 0 cases, 0 modules match, 0 mismatches, 0 internal errors, 0 not compared\n\
+                    \x20 first errors as Elm's: syntax 0/1\n\
                     \x20 sanity: the oracle rejects 0 of 0 mutants at Syntax (0.0%; at least 15% needed)\n\
                     \x20 sanity (names): the oracle rejects 0 of 0 mutants at Imports or Names (0.0%; at least 15% needed)\n\
                     \x20 sanity (types): the oracle rejects 0 of 0 mutants at Types (0.0%; at least 15% needed)\n";

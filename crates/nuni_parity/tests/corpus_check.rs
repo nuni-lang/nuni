@@ -92,7 +92,8 @@ fn corpus_check(repo: &Path, cache: &Path, args: &[&str], inject: Option<&str>) 
 }
 
 const SUMMARY: &str = "corpus check through syntax: 1 members, 2 modules match, 0 mismatches, \
-                       0 internal errors, 0 not compared, 0 unjudged (1 rejections differ in first-error position)\n";
+                       0 internal errors, 0 not compared, 0 unjudged (1 rejections differ in first-error position)\n\
+             \x20 first errors as Elm's: syntax 0/1\n";
 
 #[test]
 fn a_matching_corpus_exits_0() {
@@ -100,7 +101,10 @@ fn a_matching_corpus_exits_0() {
     assert_eq!(corpus_check(&repo, &cache, &[], None), (0, SUMMARY.to_owned()));
     // Through Names too: neither module imports anything.
     let (code, out) = corpus_check(&repo, &cache, &["--through", "names"], None);
-    assert_eq!((code, out.as_str()), (0, SUMMARY.replace("syntax", "names").as_str()));
+    assert_eq!(
+        (code, out.as_str()),
+        (0, SUMMARY.replace("through syntax", "through names").as_str())
+    );
 }
 
 #[test]
@@ -113,7 +117,8 @@ fn a_names_phase_internal_error_is_projected_away_but_fails_the_run() {
             1,
             "INTERNAL fixture/app Main: nuni internal error (after syntax)\n\
              corpus check through syntax: 1 members, 2 modules match, 0 mismatches, \
-             1 internal errors, 0 not compared, 0 unjudged (1 rejections differ in first-error position)\n"
+             1 internal errors, 0 not compared, 0 unjudged (1 rejections differ in first-error position)\n\
+             \x20 first errors as Elm's: syntax 0/1\n"
         )
     );
 }
@@ -131,7 +136,8 @@ fn an_unbuilt_member_is_not_compared_through_any_phase() {
             2,
             "NOT COMPARED fixture/app: never built (run `corpus build`)\n\
              corpus check through syntax: 1 members, 0 modules match, 0 mismatches, \
-             0 internal errors, 1 not compared, 0 unjudged (0 rejections differ in first-error position)\n"
+             0 internal errors, 1 not compared, 0 unjudged (0 rejections differ in first-error position)\n\
+             \x20 first errors as Elm's: no rejections\n"
         )
     );
     // Through Types the corpus compares verdicts (Gate A); an unbuilt member is still not
@@ -170,7 +176,8 @@ fn an_internal_error_on_a_syntax_rejected_module_still_fails_the_run() {
             1,
             "INTERNAL fixture/app Bad: nuni internal error (after syntax)\n\
              corpus check through syntax: 1 members, 2 modules match, 0 mismatches, \
-             1 internal errors, 0 not compared, 0 unjudged (1 rejections differ in first-error position)\n"
+             1 internal errors, 0 not compared, 0 unjudged (1 rejections differ in first-error position)\n\
+             \x20 first errors as Elm's: syntax 0/1\n"
         )
     );
     // `check` takes no build options.
@@ -214,7 +221,8 @@ fn a_recorded_oracle_crash_is_ledgered_only_for_its_bytes_and_signature() {
                 "LEDGER unannotated-oracle-crash: fixture/app {vector}\n\
                  ledger unannotated-oracle-crash: fired 1 time\n\
                  corpus check through syntax: 1 members, 0 modules match, 0 mismatches, \
-                 0 internal errors, 0 not compared, 0 unjudged (0 rejections differ in first-error position)\n"
+                 0 internal errors, 0 not compared, 0 unjudged (0 rejections differ in first-error position)\n\
+             \x20 first errors as Elm's: no rejections\n"
             )
             .as_str()
         )
