@@ -1099,7 +1099,8 @@ impl Corpus {
         };
         let gate_b = through >= nuni_base::Phase::Types;
         let ledger = crate::ledger::load(&self.repo)?;
-        let mut annotations = Instances::default();
+        // The annotation check's totals.
+        let (mut checked, mut skipped, mut less_general, mut grouped) = (0, 0, 0, 0);
         for m in self.members_with(verdicts, gate_b.then_some(types))? {
             let pkgs = nuni_elm_project::Packages { root: &src, solution: Some(&m.solution) };
             // A member the oracle crashed on, the crash a ledgered one: nothing to compare,
@@ -1155,10 +1156,10 @@ impl Corpus {
                     }
                     if stripped && gate_b {
                         let i = annotation_instances(&m.dir, &pkgs, &r, ledgered_crash.is_some());
-                        annotations.checked += i.checked;
-                        annotations.skipped += i.skipped;
-                        annotations.failed.extend(i.failed.iter().cloned());
-                        annotations.grouped.extend(i.grouped.iter().cloned());
+                        checked += i.checked;
+                        skipped += i.skipped;
+                        less_general += i.failed.len();
+                        grouped += i.grouped.len();
                         r.mismatches.extend(i.failed);
                         r.unjudged.extend(i.grouped);
                     }
@@ -1185,10 +1186,7 @@ impl Corpus {
         if stripped && gate_b {
             out.push_str(&format!(
                 "annotation check: {} types against the pristine ones ({} skipped), {} less general, {} less general in a recursive group (unjudged)\n",
-                annotations.checked,
-                annotations.skipped,
-                annotations.failed.len(),
-                annotations.grouped.len()
+                checked, skipped, less_general, grouped
             ));
         }
         for (id, n) in &fired {
