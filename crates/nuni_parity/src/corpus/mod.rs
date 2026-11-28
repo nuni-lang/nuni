@@ -272,22 +272,15 @@ fn annotation_instances(
             })
             .collect()
     } else {
-        // `ill-typed-recursive-group: M.d: oracle Some("…"), nuni Some("T")`.
+        // The rule's type lines, each with nuni's type of its definition (a definition nuni
+        // has no type for is a candidate with no type: counted as skipped).
         r.ledger_fired
             .iter()
-            .filter(|l| {
-                l.starts_with("ill-typed-recursive-group: ") && l.contains(": oracle Some(")
-            })
-            .map(|l| {
-                let parsed = (|| {
-                    let line = l.strip_prefix("ill-typed-recursive-group: ")?;
-                    let (def, rest) = line.split_once(": oracle Some(")?;
-                    let ty = rest.split_once("nuni Some(\"")?.1.strip_suffix("\")")?;
-                    let (module, name) = def.rsplit_once('.')?;
-                    Some((module.to_owned(), name.to_owned(), ty.to_owned()))
-                })();
-                // An unreadable line is a candidate with no type: counted as skipped.
-                parsed.unwrap_or_else(|| (String::new(), String::new(), String::new()))
+            .filter_map(|l| l.strip_prefix("ill-typed-recursive-group: "))
+            .filter_map(crate::ledger::type_line_def)
+            .map(|(m, d)| {
+                let ty = r.nuni.iter().find(|rec| rec.module == m).and_then(|rec| rec.types.get(d));
+                (m.to_owned(), d.to_owned(), ty.cloned().unwrap_or_default())
             })
             .collect()
     };

@@ -88,6 +88,14 @@ pub fn load(repo: &Path) -> Result<Vec<Entry>, String> {
     }
 }
 
+/// The definition a Gate B type mismatch line names (`M.d: oracle Some(…), nuni …`), as
+/// (module, definition).
+pub fn type_line_def(line: &str) -> Option<(&str, &str)> {
+    let def = line.split(':').next()?;
+    line[def.len()..].starts_with(": oracle Some(").then_some(())?;
+    def.rsplit_once('.')
+}
+
 /// The ledger's rules for corpus comparisons, keyed by entry id: each mismatch one explains
 /// moves to `report.ledger_fired` (`<id>: <line>`); any other stays a mismatch.
 ///
@@ -129,9 +137,7 @@ pub fn apply_corpus_rules(entries: &[Entry], report: &mut crate::run::Report) {
         let mut keep = Vec::new();
         for line in std::mem::take(&mut report.mismatches) {
             let module = module_of(&line);
-            let ours = if let Some((m, d)) = module.rsplit_once('.')
-                && line[module.len()..].starts_with(": oracle Some(")
-            {
+            let ours = if let Some((m, d)) = type_line_def(&line) {
                 !line.ends_with("nuni None") && hit(m, d)
             } else if line.ends_with("nuni reject (types)") {
                 let errs = f.type_error_defs.get(&module);
