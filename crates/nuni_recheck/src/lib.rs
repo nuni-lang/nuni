@@ -1202,7 +1202,7 @@ fn field(fields: &[(nuni_base::Symbol, TypeId)], f: nuni_base::Symbol) -> Option
 }
 
 fn slice(pool: &[TypeId], r: Range) -> &[TypeId] {
-    &pool[r.start as usize..(r.start + r.len) as usize]
+    &pool[r.as_usize()]
 }
 
 /// Where an expression sits: under another expression, as a top-level definition's body, or

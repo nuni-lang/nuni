@@ -831,7 +831,7 @@ pub struct Scheme {
 
 /// The quantifiers of `s` in `pool`.
 fn quantifiers_in(pool: &[TypeId], s: Scheme) -> &[TypeId] {
-    &pool[s.quant.start as usize..(s.quant.start + s.quant.len) as usize]
+    &pool[s.quant.as_usize()]
 }
 
 /// The HIR with types: what sema produces and recheck verifies.

@@ -222,7 +222,7 @@ fn scheme_types(
     for v in values {
         let s = v.scheme;
         let start = quants.len() as u32;
-        for &q in &module_quants[s.quant.start as usize..(s.quant.start + s.quant.len) as usize] {
+        for &q in &module_quants[s.quant.as_usize()] {
             quants.push(copy(module, &mut out, &mut map, q));
         }
         v.scheme = Scheme {
