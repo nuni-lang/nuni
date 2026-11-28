@@ -762,7 +762,7 @@ impl<'a> Check<'a> {
         }
         // The parameters' variables in the interface's table, by name.
         let src = &*iface.types;
-        let subst = param_subst(src, &ctor.args, &union.params, &row);
+        let subst = param_subst(src, &ctor.args, &union.params, row);
         if !self.classes_admit(e, src, &subst) {
             return;
         }
