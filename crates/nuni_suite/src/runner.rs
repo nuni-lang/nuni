@@ -41,9 +41,12 @@ pub fn projected_verdict(verdict: Verdict, diags: &[Diagnostic], through: Phase)
     }
 }
 
-/// A module's first error's region, in Elm's terms.
-pub fn first_error(m: &ModuleOutcome) -> Option<Region> {
-    let d = m.diagnostics.iter().find(|d| d.kind == DiagKind::Error)?;
+/// A module's first error's region, in Elm's terms: the first `Error` diagnostic of the phase
+/// that rejects it (`phase`), as Elm reports only that phase's errors (plan M5: a module
+/// rejected at Syntax may now carry later-phase errors too); else the first of any phase.
+pub fn first_error(m: &ModuleOutcome, phase: Option<Phase>) -> Option<Region> {
+    let errors = || m.diagnostics.iter().filter(|d| d.kind == DiagKind::Error);
+    let d = errors().find(|d| Some(d.phase) == phase).or_else(|| errors().next())?;
     let s = m.line_index.elm_position(m.source.bytes(), d.primary.start);
     let e = m.line_index.elm_position(m.source.bytes(), d.primary.end);
     Some(Region { start: [s.line, s.col], end: [e.line, e.col] })
@@ -96,7 +99,8 @@ pub fn judge(
             out.push(format!("{name}: no such module"));
             continue;
         };
-        let got = match projected_verdict(m.verdict, &m.diagnostics, through) {
+        let projected = projected_verdict(m.verdict, &m.diagnostics, through);
+        let got = match projected {
             Verdict::Accept => Some(Expect::Accept),
             Verdict::Reject(p) => Some(Expect::Reject(p)),
             Verdict::Blocked => Some(Expect::Blocked),
@@ -132,7 +136,11 @@ pub fn judge(
             }
         }
         if let Some(want) = h.region {
-            let got = first_error(m);
+            let phase = match projected {
+                Verdict::Reject(p) => Some(p),
+                _ => None,
+            };
+            let got = first_error(m, phase);
             if got != Some(want) {
                 let got = got.map_or("no error".to_owned(), |r| r.to_string());
                 out.push(format!("{name}: nuni's first error is at {got}, the header says {want}"));

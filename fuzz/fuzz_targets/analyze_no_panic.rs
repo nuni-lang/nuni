@@ -85,6 +85,11 @@ fuzz_target!(|data: &[u8]| {
                 .unwrap_or_default();
             names.push(name);
         }
+        // As the driver: a module whose header or imports did not parse is analyzed against
+        // no imports (plan M5, recovery).
+        if !tree.analyzable() {
+            names.clear();
+        }
         let imports: Vec<nuni_ir::Import<'_>> = names
             .iter()
             .map(|name| match core.and_then(|c| c.modules.get(name)) {

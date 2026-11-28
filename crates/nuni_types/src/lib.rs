@@ -327,6 +327,19 @@ mod tests {
         (out, interner, tree.diagnostics)
     }
 
+    #[test]
+    fn a_broken_item_is_bound_to_poison_and_adds_nothing() {
+        // regress: M5 S3. Each broken item (a syntax error inside it) keeps its names; their
+        // uses elsewhere add no diagnostic (plan M5, recovery).
+        let src = "module M exposing (..)\n\n\ntype T\n    = A Int\n    | (\n\n\ntype alias R =\n    { f : \n\n\nb =\n    1 +\n\n\nb =\n    2\n\n\nuseCtor =\n    A 1 2 3\n\n\nuseType : T -> R\nuseType t =\n    t\n\n\nc =\n    1 +\n\n\nuseDef =\n    c \"s\" b\n\n\nreal =\n    nope\n";
+        let (out, _, syntax) = analyze_src(src, "M");
+        assert_eq!(syntax.len(), 4, "{syntax:?}");
+        let found: Vec<_> = out.diagnostics.iter().map(|d| (d.code, d.phase)).collect();
+        // Only `real`'s unknown name: no arity, clash, type or alias error from the broken
+        // items or their uses.
+        assert_eq!(found, [(codes::UNBOUND_VARIABLE, Phase::Names)], "{:?}", out.diagnostics);
+    }
+
     /// Every definition's displayed type, and the diagnostics.
     fn infer(src: &str) -> (Vec<String>, Vec<nuni_base::Diagnostic>) {
         let (out, interner, mut diags) = analyze_src(src, "Main");

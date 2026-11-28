@@ -12,5 +12,7 @@ fn names_diagnostics_are_local() {
         probe: b"\n\n\nnuniI9Probe =\n    nuniI9Unbound\n",
         min_changed: 5.0,
         strip_half: false,
+        syntax_mutants: false,
+        min_cascades: (100, 100),
     });
 }

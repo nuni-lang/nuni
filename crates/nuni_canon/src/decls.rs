@@ -67,6 +67,10 @@ impl Lower<'_> {
                 });
                 ItemRef::new(ItemKind::Alias, i)
             };
+            if self.in_flagged(name_span) || self.c.tree.node(d).errored() {
+                self.poisoned.insert(item);
+                self.nameless_flagged |= name == super::NO_NAME;
+            }
             if name == super::NO_NAME {
                 continue;
             }
@@ -225,6 +229,9 @@ impl Lower<'_> {
         at: (u32, u32),
         item: ItemRef,
     ) {
+        if self.in_flagged(at) {
+            self.poisoned.insert(item);
+        }
         if !seen.insert(name) {
             let msg = format!("there are multiple constructors named `{}`", self.text(name));
             self.names(codes::DUPLICATE_CTOR, at, msg);
@@ -333,6 +340,7 @@ impl Lower<'_> {
         let (qual, name) = self.sym_of(tok)?;
         let found = match qual {
             None => match self.top_types.get(&name) {
+                Some(&item) if self.poisoned.contains(&item) => None,
                 Some(&item) => Some(GlobalRef { module: self.c.module, item }),
                 None => {
                     let l = self.foreign.exposed(super::env::Ns::Types, name);
@@ -515,6 +523,11 @@ impl Lower<'_> {
                 continue;
             }
             k += 1;
+            if self.c.tree.node(p).errored() {
+                let at = self.node_bytes(p);
+                self.hir.other_values[k - 1].annotation = Some(self.push_ann(AnnKind::Error, at));
+                continue;
+            }
             let Some(ty) = self.type_child(p) else { continue };
             let errors_before = self.diags.len();
             let ann = self.ty(ty);
@@ -732,7 +745,7 @@ impl Lower<'_> {
                     None => false,
                 },
             };
-            if !ok {
+            if !ok && !self.nameless_flagged {
                 let msg =
                     format!("this module exposes `{}`, but it is not defined", self.text(name));
                 self.names(codes::EXPORT_NOT_FOUND, at, msg);

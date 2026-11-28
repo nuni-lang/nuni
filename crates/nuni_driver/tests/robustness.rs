@@ -83,7 +83,8 @@ fn import_errors_cycles_and_blocking() {
             module("B", &src("B", &["A", "Missing"], "1")),
             module("UsesA", &src("UsesA", &["A"], "1")),
             module("Selfish", &src("Selfish", &["Selfish"], "1")),
-            // Syntax errors decide first, and block importers; such a module has no imports.
+            // Syntax errors decide first, and block importers. Its header and imports parsed, so
+            // its imports are resolved (plan M5, recovery): the missing one is reported too.
             module("Broken", "module Broken exposing (..)\n\nimport Missing\n\n\nx =\n"),
             module("UsesBroken", &src("UsesBroken", &["Broken"], "1")),
             // A names error blocks importers.
@@ -109,7 +110,9 @@ fn import_errors_cycles_and_blocking() {
     let got = verdicts(&r);
     assert_eq!(got, want.map(|(n, v)| (n.to_owned(), v)));
     assert_eq!(codes_of(&r, "Main"), [codes::IMPORT_NOT_FOUND.0]);
-    assert!(!codes_of(&r, "Broken").contains(&codes::IMPORT_NOT_FOUND.0));
+    // regress: M5 S3 (a broken module reported only its syntax error)
+    let broken = codes_of(&r, "Broken");
+    assert!(broken.contains(&codes::IMPORT_NOT_FOUND.0), "{broken:?}");
     // Resolved imports are listed by id, failed ones are not.
     let main = r.modules.iter().find(|m| m.name == "Main").unwrap();
     let ok = r.modules.iter().find(|m| m.name == "Ok").unwrap();
@@ -418,4 +421,68 @@ fn a_mismatched_left_operand_has_a_well_formed_span() {
     for d in &m.diagnostics {
         assert!(d.primary.start <= d.primary.end, "{d:?}");
     }
+}
+
+/// A syntax-broken module whose header and imports parsed (plan M5, recovery): its other
+/// declarations are analyzed against its imports once they finish `Accept`, never as part of
+/// the graph Elm checks, and without hanging the pool.
+#[test]
+fn a_broken_module_is_analyzed_once_its_imports_finish() {
+    // The broken item `x = 1 +` comes first; `y` misnames something, `z` mistypes.
+    let broken = |name: &str, imports: &[&str]| {
+        let imports: String = imports.iter().map(|i| format!("import {i}\n")).collect();
+        format!(
+            "module {name} exposing (..)\n\n{imports}\n\nx =\n    1 +\n\n\ny =\n    nope\n\n\nz =\n    1 \"s\"\n"
+        )
+    };
+    let project = Project {
+        packages: vec![app(vec![
+            // A would-be cycle: `Loop` imports `Back`, which imports `Loop`.
+            module("Loop", &broken("Loop", &["Back"])),
+            module("Back", &src("Back", &["Loop"], "1")),
+            // An import that is blocked: no analysis, so no Names error from `y`.
+            module("OnBlocked", &broken("OnBlocked", &["Unbound"])),
+            module("Unbound", &src("Unbound", &[], "nope")),
+            // Imports that finish `Accept`: analyzed, every error reported.
+            module("OnOk", &broken("OnOk", &["Ok"])),
+            module("Ok", &src("Ok", &[], "1")),
+        ])],
+        root: 0,
+    };
+    let r = run(project, Options::default());
+    assert_eq!(verdict_of(&r, "Loop"), Verdict::Reject(Phase::Syntax));
+    assert_eq!(verdict_of(&r, "Back"), Verdict::Blocked);
+    assert_eq!(verdict_of(&r, "OnBlocked"), Verdict::Reject(Phase::Syntax));
+    assert_eq!(verdict_of(&r, "OnOk"), Verdict::Reject(Phase::Syntax));
+    let phases = |name: &str| -> Vec<Phase> {
+        let m = r.modules.iter().find(|m| m.name == name).unwrap();
+        m.diagnostics.iter().map(|d| d.phase).collect()
+    };
+    assert_eq!(phases("Loop"), [Phase::Syntax], "Back did not finish Accept");
+    assert_eq!(phases("OnBlocked"), [Phase::Syntax]);
+    assert_eq!(phases("OnOk"), [Phase::Syntax, Phase::Names, Phase::Types]);
+}
+
+/// A broken one-module application still reaches its dependencies (as it reaches elm/core):
+/// a module only it imports is analyzed, but hidden, since Elm never reads it.
+#[test]
+fn a_module_only_a_broken_module_reaches_is_hidden() {
+    let main =
+        "module Main exposing (..)\n\nimport Dep\n\n\nx =\n    1 +\n\n\nz : ()\nz =\n    Dep.x\n";
+    let project = Project {
+        packages: vec![
+            Package { direct_deps: vec![1], ..app(vec![module("Main", main)]) },
+            package("d/dep", &["Dep"], vec![module("Dep", &src("Dep", &[], "\"s\""))]),
+        ],
+        root: 0,
+    };
+    let r = run(project, Options::default());
+    let dep = r.modules.iter().find(|m| m.name == "Dep").expect("Dep is read");
+    assert!(dep.hidden && dep.verdict == Verdict::Accept);
+    let main = r.modules.iter().find(|m| m.name == "Main").unwrap();
+    assert!(!main.hidden);
+    // `z : ()` against `Dep.x`, a string: found through the hidden module's interface.
+    let codes: Vec<(Phase, u16, &str)> =
+        main.diagnostics.iter().map(|d| (d.phase, d.code.0, d.message.as_str())).collect();
+    assert!(codes.iter().any(|c| c.1 == codes::TYPE_MISMATCH.0), "{codes:?}");
 }

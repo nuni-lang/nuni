@@ -15,5 +15,7 @@ fn types_and_type_errors_are_local() {
         probe: b"\n\n\nnuniI9Probe =\n    1 + \"a\"\n",
         min_changed: 15.0,
         strip_half: true,
+        syntax_mutants: false,
+        min_cascades: (100, 100),
     });
 }

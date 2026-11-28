@@ -72,11 +72,25 @@ pub(crate) struct Lower<'a> {
     let_frames: Vec<expr::LetFrame>,
     /// Each name a `let` binds: (its frame, its binding).
     let_node_of: HashMap<LocalId, (u32, u32)>,
+    /// The byte ranges of top-level items the parser reported an error in, in order and
+    /// disjoint (plan M5, recovery): no diagnostic comes from inside one.
+    flagged: Vec<(u32, u32)>,
+    /// The module's own types and constructors declared in such an item: a use of one is the
+    /// poison node, with no diagnostic.
+    poisoned: nuni_base::hash::FxHashSet<ItemRef>,
+    /// Whether such an item has no name the parser could read (an `exposing` entry may name
+    /// it, so `EXPORT_NOT_FOUND` is not reported).
+    nameless_flagged: bool,
 }
 
 impl<'a> Lower<'a> {
     fn span(&self, (s, e): (u32, u32)) -> Span {
         Span::new(self.c.file, s, e)
+    }
+
+    /// Whether `at` lies in a top-level item the parser reported an error in.
+    fn in_flagged(&self, at: (u32, u32)) -> bool {
+        inside(&self.flagged, at)
     }
 
     fn names(&mut self, code: nuni_base::DiagCode, at: (u32, u32), msg: String) {
@@ -275,6 +289,8 @@ impl<'a> Lower<'a> {
             (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut items = Vec::new();
         Syntax::root(t).children_into(&mut items);
+        self.flagged =
+            items.iter().filter(|&&c| t.node(c).errored()).map(|&c| self.node_bytes(c)).collect();
         for child in items {
             match t.node(child).kind {
                 SyntaxKind::ModuleHeader => header = Some(child),
@@ -296,6 +312,12 @@ impl<'a> Lower<'a> {
 
         for (idx, &d) in values.iter().enumerate() {
             let idx = DefIndex::from_usize(idx);
+            if t.node(d).errored() {
+                // Bound, with the poison body and no annotation: its uses add nothing (I6).
+                let at = self.node_bytes(d);
+                self.hir.defs[idx].body = self.push_expr(nuni_ir::ExprKind::Error, at);
+                continue;
+            }
             self.current = Some(idx);
             // An annotation is the definition's own child (`chompMatchingName` in the parser).
             let ann = ast::ValueDecl::cast(t, d).and_then(|v| v.annotation());
@@ -460,6 +482,7 @@ impl<'a> Lower<'a> {
                 Some((k, n)) => (n, self.token_bytes(k)),
                 None => (NO_NAME, self.node_bytes(d)),
             };
+            self.nameless_flagged |= name == NO_NAME && self.c.tree.node(d).errored();
             self.hir.defs.push(Def {
                 name,
                 name_span,
@@ -507,6 +530,15 @@ impl<'a> Lower<'a> {
             }
             if let std::collections::hash_map::Entry::Vacant(e) = self.top.entry(name) {
                 e.insert(ItemRef::new(ItemKind::Value, i as u32));
+            } else if self.in_flagged(at) {
+                // A broken item's name never clashes (no diagnostic from a recovered part).
+            } else if let Some(&first) = self.top.get(&name)
+                && first.kind() == ItemKind::Value
+                && (first.index() as usize) < self.hir.defs.len()
+                && self.in_flagged(self.hir.defs[DefIndex(first.index())].name_span)
+            {
+                // The name's first owner is broken: this definition takes it.
+                self.top.insert(name, ItemRef::new(ItemKind::Value, i as u32));
             } else {
                 let msg =
                     format!("there are multiple top-level definitions of `{}`", self.text(name));
@@ -746,9 +778,20 @@ pub fn canonicalize(c: &ModuleInput<'_>) -> (Hir, Vec<Diagnostic>) {
         own_ctor_arity: Vec::new(),
         let_frames: Vec::new(),
         let_node_of: HashMap::default(),
+        flagged: Vec::new(),
+        poisoned: Default::default(),
+        nameless_flagged: false,
     };
     l.module();
-    (l.hir, l.diags)
+    let Lower { hir, mut diags, flagged, .. } = l;
+    diags.retain(|d| !inside(&flagged, (d.primary.start, d.primary.end)));
+    (hir, diags)
+}
+
+/// Whether `at` lies inside one of the sorted, disjoint `ranges`.
+fn inside(ranges: &[(u32, u32)], at: (u32, u32)) -> bool {
+    let i = ranges.partition_point(|&(s, _)| s <= at.0);
+    i > 0 && at.1 <= ranges[i - 1].1
 }
 
 #[cfg(test)]

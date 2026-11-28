@@ -235,6 +235,7 @@ impl Lower<'_> {
     ) -> Option<GlobalRef> {
         match qual {
             None => match self.top_ctors.get(&name) {
+                Some(&item) if self.poisoned.contains(&item) => None,
                 Some(&item) => Some(GlobalRef { module: self.c.module, item }),
                 None => {
                     let l = self.foreign.exposed(super::env::Ns::Ctors, name);

@@ -361,7 +361,8 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
             let result = check(&project, &Options { through, threads, ..Options::default() });
             let mut failed = false;
-            for m in &result.modules {
+            // A module read only through syntax-broken modules is one Elm never reads.
+            for m in result.modules.iter().filter(|m| !m.hidden) {
                 let root = m.package == project.root;
                 let label = match path_of.get(m.name.as_str()) {
                     Some(p) if root => Path::new(dir).join(p).display().to_string(),

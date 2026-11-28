@@ -59,3 +59,38 @@ fn children_come_in_source_order_on_a_long_application() {
     assert_eq!(c.syntax().children_rev().count(), n + 1);
     assert_eq!(c.syntax().last_child(), parts.last().copied());
 }
+
+/// Which top-level items are flagged as broken (plan M5, recovery): by kind, in order.
+fn flagged(src: &str) -> Vec<(SyntaxKind, bool)> {
+    let t = tree(src);
+    t.children(t.root())
+        .into_iter()
+        .map(|c| (t.node(c).kind, t.node(c).errored()))
+        .filter(|(k, _)| *k != SyntaxKind::Eof)
+        .collect()
+}
+
+#[test]
+fn an_item_with_a_syntax_error_is_flagged_and_its_neighbours_are_not() {
+    use SyntaxKind::*;
+    // A parser error (an operator with no right operand, reported at the next item's first
+    // token), a lexer error (`4x`), and leftovers wrapped in an `Error` node.
+    let src = "module M exposing (..)\n\n\na =\n    1 +\n\n\nb =\n    2\n\n\nc =\n    4x\n\n\nd =\n    3 ) 4\n\n\ne =\n    5\n";
+    assert_eq!(
+        flagged(src),
+        [
+            (ModuleHeader, false),
+            (ValueDecl, true),
+            (ValueDecl, false),
+            (ValueDecl, true),
+            (ValueDecl, true),
+            (Error, true),
+            (ValueDecl, false),
+        ]
+    );
+    assert!(tree(src).analyzable());
+    // A broken import makes the module not analyzable; a broken header too.
+    assert!(!tree("module M exposing (..)\n\nimport A as\n\n\nx =\n    1\n").analyzable());
+    assert!(!tree("module M exposing (\n\n\nx =\n    1\n").analyzable());
+    assert!(tree("module M exposing (..)\n\nimport A\n\n\nx =\n    1\n").analyzable());
+}

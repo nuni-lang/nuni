@@ -90,6 +90,8 @@ struct Parser<'t> {
     depth: u32,
     /// Whether the current declaration already reported an error.
     decl_errored: bool,
+    /// The node count when the current top-level item began.
+    item_nodes: usize,
     /// Whether the nesting limit fired in the current declaration.
     limited: bool,
     /// The local name symbol of each significant token, or [`NO_SYM`].
@@ -393,9 +395,11 @@ impl<'t> Parser<'t> {
     fn begin_item(&mut self) {
         self.decl_errored = false;
         self.limited = false;
+        self.item_nodes = self.nodes.len();
     }
 
-    /// Ends a top-level item: anything left before the next column-1 token is an error.
+    /// Ends a top-level item: anything left before the next column-1 token is an error. An
+    /// item with an error has [`Node::ERRORED`] set on each of its top-level nodes.
     fn end_item(&mut self) {
         if !self.at_boundary() {
             self.error(
@@ -403,6 +407,16 @@ impl<'t> Parser<'t> {
                 "I got stuck here: this does not continue the declaration",
             );
             self.skip_to_boundary();
+        }
+        if self.decl_errored {
+            // Postorder: the item's top-level nodes end at the last node, each preceded by
+            // its subtree.
+            let mut i = self.nodes.len();
+            while i > self.item_nodes {
+                let n = &mut self.nodes[i - 1];
+                n.flags |= Node::ERRORED;
+                i -= n.subtree_size as usize;
+            }
         }
     }
 
@@ -544,6 +558,7 @@ pub fn parse(
         diags: Vec::new(),
         depth: 0,
         decl_errored: false,
+        item_nodes: 0,
         limited: false,
         sig_sym,
         ctx_syms,
@@ -555,12 +570,39 @@ pub fn parse(
     };
     p.file();
     let Parser { nodes, diags, file, .. } = p;
+    let lexical: Vec<u32> = diagnostics.iter().map(|d| d.primary.start).collect();
     let mut all = diagnostics;
     all.extend(diags);
     let mut tree = SyntaxTree { tokens, nodes, name_syms, diagnostics: all };
+    // The lexer's errors are their items' too (their spans are exact, unlike a parser error
+    // at an item boundary, which `end_item` attributes).
+    flag_items_at(&mut tree, &lexical);
     limit_depth(&mut tree, file);
     debug_assert_eq!(tree.verify(), Ok(()));
     (tree, names)
+}
+
+/// Sets [`Node::ERRORED`] on each top-level node whose bytes hold one of `offsets` (sorted or
+/// not; items are disjoint and in order).
+fn flag_items_at(tree: &mut SyntaxTree, offsets: &[u32]) {
+    if offsets.is_empty() {
+        return;
+    }
+    let items: Vec<NodeId> = crate::ast::Syntax::root(tree).children_rev().collect();
+    let ranges: Vec<(u32, u32, NodeId)> = items
+        .into_iter()
+        .rev()
+        .map(|c| {
+            let n = tree.node(c);
+            (tree.tokens.start[n.first_token as usize], tree.tokens.start[n.end_token as usize], c)
+        })
+        .collect();
+    for &at in offsets {
+        let i = ranges.partition_point(|&(s, _, _)| s <= at);
+        if i > 0 && at < ranges[i - 1].1.max(ranges[i - 1].0 + 1) {
+            tree.nodes[ranges[i - 1].2.0 as usize].flags |= Node::ERRORED;
+        }
+    }
 }
 
 /// Gives `Limit` to every top-level item that makes the tree deeper than [`MAX_DEPTH`] nodes
@@ -619,5 +661,6 @@ fn limit_depth(tree: &mut SyntaxTree, file: FileId) {
                 format!("this is nested more than {MAX_DEPTH} levels deep"),
             ));
         }
+        tree.nodes[item.0 as usize].flags |= Node::ERRORED;
     }
 }

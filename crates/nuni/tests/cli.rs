@@ -359,6 +359,19 @@ fn check_through_a_phase() {
 }
 
 #[test]
+fn check_reports_every_error_of_a_file_with_a_syntax_error() {
+    // regress: M5 S3. A syntax error, a type error and an unknown name, each in its own item:
+    // all three are reported, and the syntax error still decides the verdict.
+    let dir = app_dir("s3-app");
+    let main = "module Main exposing (..)\n\n\na =\n    1 +\n\n\nb : ()\nb =\n    \"s\"\n\n\nc =\n    undefinedName\n";
+    std::fs::write(std::path::Path::new(&dir).join("src/Main.elm"), main).unwrap();
+    let (out, err, code) = nuni(&["check", &dir]);
+    assert_eq!((out.as_str(), code), ("Main: rejected (syntax)\n", 1), "{err}");
+    let kinds: Vec<&str> = err.lines().map(|l| l.split(": ").nth(1).unwrap_or_default()).collect();
+    assert_eq!(kinds, ["error [syntax 1001]", "error [types 4001]", "error [names 3001]"], "{err}");
+}
+
+#[test]
 fn check_lists_a_rejected_dependency() {
     // A home whose elm/json imports a module nobody has: Elm would never have built it, so
     // nuni reports it as a dependency failure.
@@ -390,6 +403,38 @@ fn check_lists_a_rejected_dependency() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    assert_eq!(out.status.code(), Some(1));
+}
+
+#[test]
+fn check_hides_a_dependency_only_a_broken_module_reaches() {
+    // As above, but `Main` has a syntax error: Elm never reads elm/json, so nuni (which reads
+    // it to check `Main`'s other declarations) does not list it.
+    let home = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("bad-elm-home-2");
+    let packages = home.join("0.19.1/packages");
+    stub_package(&packages, "elm/core", "1.0.5", &CORE_MODULES, "");
+    let core = "\"elm/core\": \"1.0.0 <= v < 2.0.0\"";
+    stub_package(&packages, "elm/json", "1.1.3", &["Json.Decode", "Json.Encode"], core);
+    std::fs::write(
+        packages.join("elm/json/1.1.3/src/Json/Decode.elm"),
+        "module Json.Decode exposing (..)\n\nimport Nowhere\n\n\nstub =\n    0\n",
+    )
+    .unwrap();
+    let dir = app_dir("hidden-dependency-app");
+    std::fs::write(
+        std::path::Path::new(&dir).join("src/Main.elm"),
+        "module Main exposing (..)\n\nimport Json.Decode\n\n\nx =\n    1 +\n",
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_nuni"))
+        .args(["check", &dir])
+        .env("ELM_HOME", &home)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(stdout, "Main: rejected (syntax)\n", "{stderr}");
+    assert!(!stderr.contains("Json.Decode"), "{stderr}");
     assert_eq!(out.status.code(), Some(1));
 }
 

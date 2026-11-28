@@ -239,6 +239,12 @@ gains its bank and the regressions of M1–M3.
 - CP1 (review B1): the typing walk (`expr`, `pattern`, `group`, `annotation`) reads variables
   through the store's accessors; the solver modules (`unify`, `row`, `generalize`, `import`,
   `freeze`) work on the arrays directly, as the representation they maintain.
+- CP2: lexer errors flag their items too (their spans are exact), and so do depth limits;
+  only the parser's own errors go through `decl_errored`, since their spans can sit on the
+  next item's first token. A recovering module's interface is kept in the results (its typed
+  IR names its own values through it; every importer is `Blocked`, so none reads it). The I9
+  harness gained a syntax-mutant mode (`recovery_locality_syntax.rs`, 500 mutants through
+  Names and Types).
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 18 blockers, 9 distinct; all

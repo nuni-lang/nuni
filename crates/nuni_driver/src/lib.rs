@@ -169,6 +169,9 @@ pub struct ModuleOutcome {
     /// dependency's package index. Elm never reads this file (`Build.hs:276-278`), so the
     /// verdict is [`Verdict::Blocked`] with no diagnostic; importing the name is ambiguous.
     pub shadowed_by: Option<usize>,
+    /// A dependency module read only through syntax-broken modules (so that their other
+    /// declarations could be checked): Elm never reads it, so records and the CLI leave it out.
+    pub hidden: bool,
 }
 
 /// The result of [`check`].
@@ -395,6 +398,9 @@ struct Parsed<'s> {
     imports: Vec<Import>,
     /// No syntax errors.
     ok: bool,
+    /// Its header and imports parsed (`SyntaxTree::analyzable`): with syntax errors elsewhere,
+    /// its imports are resolved and its other declarations analyzed (plan M5, recovery).
+    analyzable: bool,
 }
 
 /// A module after phase 2.
@@ -417,6 +423,11 @@ struct Slot {
     kernel: bool,
     /// A verdict decided in phase 2 (syntax or import errors, a cycle, shadowing).
     decided: Option<Verdict>,
+    /// Syntax-broken with its header and imports parsed and resolved: analyzed, for its
+    /// diagnostics, once every import finished `Accept` (plan M5, recovery).
+    recover: bool,
+    /// Read only through syntax-broken modules: Elm never reads it (`ModuleOutcome::hidden`).
+    hidden: bool,
     /// The dependency package exposing a module of this name, which Elm reads instead.
     shadowed_by: Option<usize>,
     /// The last phase its analysis runs.
@@ -475,8 +486,10 @@ fn parse_one<'s>(
         (None, false) => "Main".to_owned(),
     };
     let ok = !diags.iter().any(|d| d.kind == DiagKind::Error && d.phase == Phase::Syntax);
-    let imports = if ok { imports_of(&tree, source.bytes(), file, project, p) } else { Vec::new() };
-    Parsed { tree, local, diagnostics: diags, name, imports, ok }
+    let analyzable = ok || tree.analyzable();
+    let imports =
+        if analyzable { imports_of(&tree, source.bytes(), file, project, p) } else { Vec::new() };
+    Parsed { tree, local, diagnostics: diags, name, imports, ok, analyzable }
 }
 
 /// Phase 1 for the modules of `wave`, in parallel.
@@ -545,10 +558,12 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
         let mut next = Vec::new();
         for &i in &wave {
             let p = parsed[i].as_mut().expect("parsed in this wave");
-            // A syntax-broken module is never part of the graph, and a shadowed one is never
-            // read (`Build.hs:276-278`), as in Elm.
+            // A shadowed module is never read (`Build.hs:276-278`), as in Elm. A syntax-broken
+            // one is never part of the graph Elm checks; when its header and imports parsed, its
+            // imports are still followed, so its other declarations can be analyzed (the
+            // modules only it reaches are hidden from the results).
             shadowed[i] = scope.shadowed(i, &p.name);
-            if !p.ok || shadowed[i].is_some() {
+            if !p.analyzable || shadowed[i].is_some() {
                 continue;
             }
             targets[i] = scope.resolve(i, &p.imports, &mut p.diagnostics);
@@ -569,7 +584,28 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
         wave = next;
     }
     drop(scope);
-    let in_cycle = imports::cycles(&targets, &queued);
+    // Cycles, and the modules Elm reads, over the syntax-clean modules only.
+    let broken: Vec<bool> = parsed.iter().map(|p| p.as_ref().is_some_and(|p| !p.ok)).collect();
+    let clean_targets: Vec<Vec<Target>> = targets
+        .iter()
+        .enumerate()
+        .map(|(i, t)| if broken[i] { Vec::new() } else { t.clone() })
+        .collect();
+    let in_cycle = imports::cycles(&clean_targets, &queued);
+    let mut visible = vec![false; n];
+    let mut stack: Vec<usize> = (0..n).filter(|&i| order[i].0 == project.root).collect();
+    while let Some(i) = stack.pop() {
+        if std::mem::replace(&mut visible[i], true) {
+            continue;
+        }
+        for t in &clean_targets[i] {
+            if let Target::Module(m) = *t
+                && !visible[m]
+            {
+                stack.push(m);
+            }
+        }
+    }
 
     // Interning, in the sorted order over the modules read.
     let mut interner = match options.interner_seed {
@@ -591,13 +627,14 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
             p.tree.name_syms.remap(&remap);
         }
     }
-    // (slot, tree, diagnostics, name, parsed without syntax errors); the local tables, which
-    // borrow the sources, end here.
-    let mut read: Vec<(usize, SyntaxTree, Vec<Diagnostic>, String, bool)> = Vec::with_capacity(n);
+    // (slot, tree, diagnostics, name, parsed without syntax errors, analyzable); the local
+    // tables, which borrow the sources, end here.
+    let mut read: Vec<(usize, SyntaxTree, Vec<Diagnostic>, String, bool, bool)> =
+        Vec::with_capacity(n);
     for (i, p) in parsed.into_iter().enumerate() {
-        if let Some(Parsed { tree, local, diagnostics, name, ok, .. }) = p {
+        if let Some(Parsed { tree, local, diagnostics, name, ok, analyzable, .. }) = p {
             drop(local);
-            read.push((i, tree, diagnostics, name, ok));
+            read.push((i, tree, diagnostics, name, ok, analyzable));
         }
     }
     let mut sources: Vec<Option<SourceText>> =
@@ -607,7 +644,7 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
         id_of[i] = Some(ModuleId(k as u32));
     }
     let mut slots: Vec<Slot> = Vec::with_capacity(read.len());
-    for (i, tree, diagnostics, name, ok) in read {
+    for (i, tree, diagnostics, name, ok, analyzable) in read {
         let pk = order[i].0;
         let (author, proj) =
             project.packages[pk].name.split_once('/').unwrap_or(("author", "project"));
@@ -672,6 +709,14 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
             shadowed_by: shadowed[i],
             through,
             trusted: pk != project.root,
+            // Broken but analyzable, with every import resolved: analyzed once its imports
+            // finish `Accept`.
+            recover: !ok
+                && analyzable
+                && graph
+                && shadowed[i].is_none()
+                && !targets[i].contains(&Target::Problem),
+            hidden: !visible[i],
         });
     }
 
@@ -703,6 +748,7 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
             line_index,
             tree: keep.then_some(slot.tree),
             shadowed_by: slot.shadowed_by,
+            hidden: slot.hidden,
         });
     }
     ProjectResult { modules, interfaces, interner }

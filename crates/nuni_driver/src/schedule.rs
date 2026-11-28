@@ -4,7 +4,12 @@
 //! then it is `Blocked` if one of them did not finish `Accept`, and otherwise it is analyzed.
 //! Its interface is stored before its dependents are released. Cycle members are decided, so
 //! the rest of the graph is acyclic and the pool always drains. A syntax-broken module is also
-//! analyzed, against no imports, for its diagnostics; nothing waits for that analysis.
+//! analyzed for its diagnostics, nothing waiting for that analysis: a *recovering* one (its
+//! header and imports parsed and resolved, plan M5) once every import finished `Accept`, with
+//! their interfaces, and not at all otherwise; any other against no imports, keeping only its
+//! limits and internal errors. Such an analysis is queued in the same step that finishes its
+//! last import, before the count of unfinished modules can reach zero, so no worker leaves
+//! while one is pending.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Condvar, Mutex};
@@ -28,6 +33,8 @@ struct Queue {
     ready: Vec<usize>,
     /// Syntax-broken modules to analyze for their diagnostics only.
     extra: Vec<usize>,
+    /// Recovering modules whose imports all finished `Accept`, to analyze with them.
+    recovering: Vec<usize>,
     /// Modules without a verdict yet.
     unfinished: usize,
     /// Per module: imports not finished yet.
@@ -56,10 +63,14 @@ pub(crate) fn run(
     let mut q = Queue {
         ready: Vec::new(),
         extra: Vec::new(),
+        recovering: Vec::new(),
         unfinished: n,
         // Through Syntax the graph decides nothing, so nothing waits (cycles are not decided
         // then, and their members would wait on each other).
-        waiting: slots.iter().map(|s| if waits(s) { s.imports.len() as u32 } else { 0 }).collect(),
+        waiting: slots
+            .iter()
+            .map(|s| if waits(s) || s.recover { s.imports.len() as u32 } else { 0 })
+            .collect(),
         blocked: vec![false; n],
         results: (0..n).map(|_| Analyzed::default()).collect(),
     };
@@ -67,7 +78,11 @@ pub(crate) fn run(
         match s.decided {
             Some(v) => {
                 if v == Verdict::Reject(Phase::Syntax) && s.through >= Phase::Names {
-                    q.extra.push(i);
+                    if !s.recover {
+                        q.extra.push(i);
+                    } else if s.imports.is_empty() {
+                        q.recovering.push(i);
+                    }
                 }
                 finish(&mut q, &dependents, slots, i, v);
             }
@@ -78,6 +93,7 @@ pub(crate) fn run(
     // Pop in module order (I8 holds regardless; this keeps one-thread runs predictable).
     q.ready.reverse();
     q.extra.reverse();
+    q.recovering.reverse();
 
     let queue = Mutex::new(q);
     let wake = Condvar::new();
@@ -87,10 +103,13 @@ pub(crate) fn run(
                 let mut g = queue.lock().unwrap_or_else(|e| e.into_inner());
                 loop {
                     if let Some(i) = g.ready.pop() {
-                        break Some((i, true));
+                        break Some((i, Job::Counted));
+                    }
+                    if let Some(i) = g.recovering.pop() {
+                        break Some((i, Job::Recovering));
                     }
                     if let Some(i) = g.extra.pop() {
-                        break Some((i, false));
+                        break Some((i, Job::Alone));
                     }
                     if g.unfinished == 0 {
                         break None;
@@ -98,7 +117,7 @@ pub(crate) fn run(
                     g = wake.wait(g).unwrap_or_else(|e| e.into_inner());
                 }
             };
-            let Some((i, counted)) = job else {
+            let Some((i, job)) = job else {
                 wake.notify_all();
                 return;
             };
@@ -106,7 +125,7 @@ pub(crate) fn run(
             let ifaces: Vec<Option<Arc<Interface>>> = {
                 let g = queue.lock().unwrap_or_else(|e| e.into_inner());
                 let s = &slots[i];
-                if counted {
+                if job != Job::Alone {
                     s.targets
                         .iter()
                         .map(|t| t.and_then(|m| g.results[m.0 as usize].interface.clone()))
@@ -117,7 +136,15 @@ pub(crate) fn run(
             };
             let out = analyze(&slots[i], i, interner, &field_rank, options, &ifaces);
             let mut g = queue.lock().unwrap_or_else(|e| e.into_inner());
-            if counted {
+            if job == Job::Recovering {
+                // Its errors are real (S3); the syntax error still decides its verdict. Its
+                // interface is kept for the results (its typed IR names its own values
+                // through it); no importer reads it, since every importer is `Blocked`.
+                let r = &mut g.results[i];
+                r.diagnostics = out.diagnostics;
+                r.typed = out.typed;
+                r.interface = out.interface;
+            } else if job == Job::Counted {
                 // The module's own phase 1–2 diagnostics (a size limit) count too.
                 let all: Vec<Diagnostic> = slots[i]
                     .diagnostics
@@ -165,8 +192,21 @@ pub(crate) fn run(
         });
     }
     let q = queue.into_inner().unwrap_or_else(|e| e.into_inner());
-    debug_assert!(q.unfinished == 0 && q.ready.is_empty() && q.extra.is_empty());
+    debug_assert!(
+        q.unfinished == 0 && q.ready.is_empty() && q.extra.is_empty() && q.recovering.is_empty()
+    );
     q.results
+}
+
+/// A worker's job.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Job {
+    /// A module waiting on its imports, which all finished `Accept`: its verdict.
+    Counted,
+    /// A recovering syntax-broken module whose imports all finished `Accept`: diagnostics.
+    Recovering,
+    /// Any other syntax-broken module, against no imports: limits and internal errors only.
+    Alone,
 }
 
 /// Whether a module waits for its imports: only when its imports can block it.
@@ -183,6 +223,15 @@ fn finish(q: &mut Queue, dependents: &[Vec<usize>], slots: &[Slot], i: usize, v:
         q.results[i].verdict = Some(v);
         q.unfinished -= 1;
         for &d in &dependents[i] {
+            if slots[d].recover {
+                // Decided already; its analysis waits for every import to finish `Accept`.
+                q.blocked[d] |= v != Verdict::Accept;
+                q.waiting[d] -= 1;
+                if q.waiting[d] == 0 && !q.blocked[d] && slots[d].through >= Phase::Names {
+                    q.recovering.push(d);
+                }
+                continue;
+            }
             if slots[d].decided.is_some() || !waits(&slots[d]) {
                 continue;
             }

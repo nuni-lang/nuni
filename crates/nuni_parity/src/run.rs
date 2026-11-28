@@ -469,8 +469,8 @@ pub fn compare_project(
             (m.name.clone(), m.imports.iter().filter_map(|i| root_names.get(i).cloned()).collect())
         })
         .collect();
-    // Elm built every dependency module: one nuni does not accept is a mismatch.
-    for m in result.modules.iter().filter(|m| m.package != project.root) {
+    // Elm built every dependency module it read: one nuni does not accept is a mismatch.
+    for m in result.modules.iter().filter(|m| m.package != project.root && !m.hidden) {
         if m.verdict != NuniVerdict::Accept {
             let first = m.diagnostics.first().map_or(String::new(), |d| format!(": {}", d.message));
             report.mismatches.push(format!(
@@ -560,11 +560,8 @@ pub fn compare_project(
             };
             let mut r = Record::new(id, &m.name, verdict);
             r.phase = phase;
-            r.first_error = m.diagnostics.iter().find(|d| d.kind == DiagKind::Error).map(|d| {
-                let s = m.line_index.elm_position(m.source.bytes(), d.primary.start);
-                let e = m.line_index.elm_position(m.source.bytes(), d.primary.end);
-                Region { start: [s.line, s.col], end: [e.line, e.col] }
-            });
+            r.first_error = nuni_suite::runner::first_error(m, phase)
+                .map(|g| Region { start: g.start, end: g.end });
             if verdict == Verdict::Accept && types_through >= Phase::Types {
                 r.types = module_types(m, &result.interner);
             }

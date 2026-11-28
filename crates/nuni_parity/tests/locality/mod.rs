@@ -38,6 +38,13 @@ pub(crate) struct Config {
     /// unannotated inference, where a type follows its body, is exercised as much as checking
     /// against annotations.
     pub strip_half: bool,
+    /// Keep only mutants that have a syntax error (plan M5, recovery): the mutated definition
+    /// is then a broken item, and the other definitions are still analyzed; the broken one may
+    /// add no diagnostic of the checked phase its pristine version lacked.
+    pub syntax_mutants: bool,
+    /// The fewest planted cascades (diagnostics, and through Types, types) the run must see,
+    /// so that it shows the comparison can fail.
+    pub min_cascades: (usize, usize),
 }
 
 fn parse(bytes: &[u8], opts: nuni_syntax::ParseOptions) -> SyntaxTree {
@@ -220,7 +227,8 @@ pub(crate) fn run(cfg: &Config) {
         }
         let delta = mutant.len() as i64 - src.len() as i64;
         let mtree = parse(&mutant, opts);
-        if mtree.diagnostics.iter().any(|d| d.phase == Phase::Syntax) {
+        let broken = mtree.diagnostics.iter().any(|d| d.phase == Phase::Syntax);
+        if broken != cfg.syntax_mutants || (broken && !mtree.analyzable()) {
             continue;
         }
         // Local: the same top-level definitions, the others unmoved (shifted), and no token
@@ -258,7 +266,11 @@ pub(crate) fn run(cfg: &Config) {
         let (Some(a), Some(b)) = (find(&r1), find(&r2)) else { continue };
         let (o1, o2) = (&r1.modules[a], &r2.modules[b]);
         let syntax = |o: &ModuleOutcome| o.diagnostics.iter().any(|d| d.phase == Phase::Syntax);
-        if o1.typed.is_none() || o2.typed.is_none() || syntax(o1) || syntax(o2) {
+        if o1.typed.is_none()
+            || o2.typed.is_none()
+            || syntax(o1)
+            || syntax(o2) != cfg.syntax_mutants
+        {
             // Blocked by an import (nothing analyzed), or rejected at Syntax by the driver (a
             // missing header): no Names diagnostics are kept.
             continue;
@@ -305,9 +317,13 @@ pub(crate) fn run(cfg: &Config) {
             let differ: Vec<&String> =
                 d1.keys().filter(|d| !skipped.contains(*d) && d1.get(*d) != d2.get(*d)).collect();
             if !differ.is_empty() {
+                let d = differ[0];
                 problems.push(format!(
-                    "{} {path}: definition {k}: {differ:?} resolve differently",
-                    m.key
+                    "{} {path}: definition {k}: {differ:?} resolve differently, first {d}: \
+                     {:?} -> {:?}",
+                    m.key,
+                    d1.get(d),
+                    d2.get(d)
                 ));
             }
             if cfg.phase >= Phase::Types {
@@ -378,6 +394,17 @@ pub(crate) fn run(cfg: &Config) {
             type_cascades += 1;
             type_caught += usize::from(!judge(&refs, false).is_empty());
         }
+        if cfg.syntax_mutants {
+            // The broken definition adds nothing of its own.
+            let (before, after) = (own(o1, decls[k]), own(o2, mdecls[k]));
+            let new: Vec<_> = after.iter().filter(|d| !before.contains(d)).collect();
+            if !new.is_empty() {
+                problems.push(format!("{} {path}: broken definition {k} adds {new:?}", m.key));
+                if let Some(dir) = std::env::var_os("NUNI_I9_DUMP") {
+                    let _ = std::fs::write(std::path::Path::new(&dir).join("broken.elm"), &mutant);
+                }
+            }
+        }
         if own(o1, decls[k]) != own(o2, mdecls[k]) {
             diag_cascades += 1;
             diag_caught += usize::from(!judge(&refs, false).is_empty());
@@ -394,9 +421,10 @@ pub(crate) fn run(cfg: &Config) {
         type_caught == type_cascades && diag_caught == diag_cascades,
         "planted cascades missed: {type_caught}/{type_cascades}, {diag_caught}/{diag_cascades}"
     );
-    assert!(diag_cascades >= 100, "only {diag_cascades} planted diagnostic cascades");
+    let (min_diag, min_type) = cfg.min_cascades;
+    assert!(diag_cascades >= min_diag, "only {diag_cascades} planted diagnostic cascades");
     assert!(
-        cfg.phase < Phase::Types || type_cascades >= 100,
+        cfg.phase < Phase::Types || type_cascades >= min_type,
         "only {type_cascades} planted type cascades"
     );
     assert!(

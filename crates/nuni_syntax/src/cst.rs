@@ -173,12 +173,23 @@ impl SyntaxKind {
     }
 }
 
+impl Node {
+    /// On a top-level node (header, import, declaration, or the `Error` node that ends one):
+    /// the parser reported an error in its item (plan M5, recovery).
+    pub const ERRORED: u16 = 1;
+
+    /// Whether [`Node::ERRORED`] is set.
+    pub fn errored(&self) -> bool {
+        self.flags & Self::ERRORED != 0
+    }
+}
+
 /// One CST node: 16 bytes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Node {
     /// The kind.
     pub kind: SyntaxKind,
-    /// Reserved.
+    /// Bit flags: [`Node::ERRORED`] on a top-level node; the rest reserved.
     pub flags: u16,
     /// The first token, inclusive.
     pub first_token: u32,
@@ -231,6 +242,15 @@ impl SyntaxTree {
     pub fn last_significant(&self, id: NodeId) -> Option<u32> {
         let n = self.node(id);
         (n.first_token..n.end_token).rev().find(|&t| !self.tokens.kind[t as usize].is_trivia())
+    }
+
+    /// Whether the module's header and imports parsed without error, so its imports can be
+    /// resolved and its other declarations analyzed (plan M5, recovery).
+    pub fn analyzable(&self) -> bool {
+        !self.children(self.root()).into_iter().any(|c| {
+            let n = self.node(c);
+            n.errored() && matches!(n.kind, SyntaxKind::ModuleHeader | SyntaxKind::Import)
+        })
     }
 
     /// The children of `id`, in source order.
