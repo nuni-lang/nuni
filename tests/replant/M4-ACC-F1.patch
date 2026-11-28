@@ -1,0 +1,25 @@
+replant: M4-ACC-F1
+test: suite types/annotated-self-recursion.elm
+An annotated definition used itself as an instance of its scheme in its own body, accepting `f : a -> Int` calling `f [ x ]` (Elm uses its rigid type there).
+
+diff --git a/crates/nuni_sema/src/infer.rs b/crates/nuni_sema/src/infer.rs
+index 2cf0286..e974cfa 100644
+--- a/crates/nuni_sema/src/infer.rs
++++ b/crates/nuni_sema/src/infer.rs
+@@ -1697,7 +1697,6 @@ impl<'a> Infer<'a> {
+             ExprKind::Literal(Literal::Unit) => self.unit_node,
+             ExprKind::Local(l) => match self.local_var[l] {
+                 NONE => self.fresh(Content::Error),
+-                _ if let Some(t) = self.own_type(Binder::Local(l)) => t,
+                 _ if self.local_poly[l] => self.use_local(e, l),
+                 v => v,
+             },
+@@ -1721,8 +1720,6 @@ impl<'a> Infer<'a> {
+                 let dv = self.def_var[def];
+                 if self.over_budget(at) {
+                     self.fresh(Content::Error)
+-                } else if let Some(t) = self.own_type(Binder::Def(def)) {
+-                    t
+                 } else if self.def_done[def] {
+                     let vars = self.gen_vars(self.def_gen[def]);
+                     self.instance(e, dv, &vars)
