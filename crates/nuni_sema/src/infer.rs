@@ -572,6 +572,38 @@ impl<'a> Infer<'a> {
             return if self.ground_eq(a, b, depth) { Ok(()) } else { Err(Fail::Mismatch) };
         }
         let (ca, cb) = (self.content[a as usize], self.content[b as usize]);
+        let res = self.unify_roots(a, b, ca, cb, ga, gb, depth);
+        // Two private structures are linked before their members unify; when a member fails,
+        // the link stays, and it may have closed a cycle (`Just v` against `Just ( "s", v )`
+        // fails at `"s"` after linking v's tuple under the other) that no later walk meets.
+        // The merged root becomes `Error`: every cycle the link closed passes through it.
+        let structure = |c: Content| {
+            matches!(
+                c,
+                Content::Fn(..) | Content::App(..) | Content::Tuple(..) | Content::Record(..)
+            )
+        };
+        if res.is_err() && !(ga || gb) && structure(ca) && structure(cb) {
+            let m = self.find(a);
+            if !self.ground[m as usize] {
+                self.content[m as usize] = Content::Error;
+            }
+        }
+        res
+    }
+
+    /// [`Self::unify`] of two distinct roots with their contents.
+    #[allow(clippy::too_many_arguments)]
+    fn unify_roots(
+        &mut self,
+        a: u32,
+        b: u32,
+        ca: Content,
+        cb: Content,
+        ga: bool,
+        gb: bool,
+        depth: u32,
+    ) -> Result<(), Fail> {
         use Content::*;
         match (ca, cb) {
             // A ground side absorbs nothing: the poison stays on the other side.
@@ -2808,6 +2840,9 @@ pub fn infer(
         inst.push((e, start, inst_args.len() as u32 - start));
     }
     if inf.freeze_cut {
+        // Only a type deep in its own right is cut: a cycle left by an error would be cut too,
+        // and no correct module has one (inference poisons them).
+        debug_assert!(!inf.diags.is_empty(), "a recorded type cut with no Types diagnostic");
         inf.limit(
             codes::TYPE_DEPTH_LIMIT,
             (0, 0),
