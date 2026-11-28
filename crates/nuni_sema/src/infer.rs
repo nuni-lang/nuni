@@ -169,6 +169,11 @@ struct Infer<'a> {
     budget: u64,
     /// Whether freezing cut a type at the depth limit (then a `Limit`).
     freeze_cut: bool,
+    /// Per field rank, the [`Infer::repeats`] pass that last saw it (`field_epoch`).
+    field_mark: Vec<u32>,
+    field_epoch: u32,
+    /// Scratch: the record nodes of the row [`Infer::segments`] is reading.
+    seg_nodes: Vec<u32>,
     limited: bool,
 }
 
@@ -850,10 +855,13 @@ impl<'a> Infer<'a> {
         depth: u32,
     ) -> Result<u32, Fail> {
         let first = out.len();
+        let mut nodes = std::mem::take(&mut self.seg_nodes);
+        nodes.clear();
         let mut r = self.find(v);
         let mut steps = depth;
         while let Content::Record(start, len, ext) = self.content[r as usize] {
             out.push((start, len, self.fields_ground[r as usize]));
+            nodes.push(r);
             r = self.find(ext);
             steps += 1;
             if steps >= MAX_TYPE_DEPTH {
@@ -863,28 +871,92 @@ impl<'a> Infer<'a> {
         // A field repeated through an extension (`{ { s | x } | x }`, as phantom-type builders
         // make): merged once by `flatten`, which keeps the outer one. Each pair of segments is
         // checked from its smaller side.
-        if out.len() - first > 1 && self.repeats(&out[first..]) {
+        if out.len() - first > 1 && self.repeats(first, out) {
+            self.seg_nodes = nodes;
             out.truncate(first);
             let (start, len, tail) = self.flatten(v, depth)?;
             let head = self.find(v);
             out.push((start, len, self.fields_ground[head as usize]));
             return Ok(tail);
         }
+        self.compact_row(&mut nodes, first, out);
+        self.seg_nodes = nodes;
         Ok(r)
     }
 
-    /// Whether two of a row's segments share a field.
-    fn repeats(&self, segs: &[(u32, u32, bool)]) -> bool {
-        let seg = |&(s, l, _): &(u32, u32, bool)| &self.fpool[s as usize..(s + l) as usize];
-        segs.iter().enumerate().any(|(i, a)| {
-            segs[i + 1..].iter().any(|b| {
-                let (small, large) = if a.1 <= b.1 { (seg(a), seg(b)) } else { (seg(b), seg(a)) };
-                small.iter().any(|&(f, _)| {
-                    let rk = self.rank(f);
-                    large.binary_search_by_key(&rk, |&(g, _)| self.rank(g)).is_ok()
-                })
-            })
-        })
+    /// Keeps a row's segment count logarithmic, as a binary counter does: while the last
+    /// segment is at least as long as the one before it, the two (disjoint, sorted by rank)
+    /// are merged into one range on the earlier node, which stands for the same row. A row
+    /// grown one field access at a time then has O(log n) segments, each field is copied
+    /// O(log n) times, and unifying with it costs O(log n) per field instead of O(n). The
+    /// copies are counted as work. A ground node, and a range of ground fields, are never
+    /// rewritten or copied.
+    fn compact_row(&mut self, nodes: &mut Vec<u32>, first: usize, out: &mut Vec<(u32, u32, bool)>) {
+        while nodes.len() >= 2 {
+            let n = nodes.len();
+            let ((ps, pl, pfg), (qs, ql, qfg)) = (out[first + n - 2], out[first + n - 1]);
+            let (p, q) = (nodes[n - 2], nodes[n - 1]);
+            // A range of ground fields is shared by every instance (an alias's, an
+            // interface's): copying it would be per use, so it is never merged.
+            if ql < pl || pfg || qfg || self.ground[p as usize] {
+                break;
+            }
+            let Content::Record(_, _, ext) = self.content[q as usize] else { break };
+            self.work += u64::from(pl + ql);
+            let start = self.fpool.len() as u32;
+            let (mut i, mut j) = (ps, qs);
+            while i < ps + pl || j < qs + ql {
+                let take_p = j >= qs + ql
+                    || (i < ps + pl
+                        && self.rank(self.fpool[i as usize].0)
+                            < self.rank(self.fpool[j as usize].0));
+                let k = if take_p { &mut i } else { &mut j };
+                let entry = self.fpool[*k as usize];
+                *k += 1;
+                self.fpool.push(entry);
+            }
+            let fg = pfg && qfg;
+            self.content[p as usize] = Content::Record(start, pl + ql, ext);
+            self.fields_ground[p as usize] = fg;
+            out[first + n - 2] = (start, pl + ql, fg);
+            out.truncate(first + n - 1);
+            nodes.pop();
+        }
+    }
+
+    /// Whether two of a row's segments (`out[first..]`) share a field. The fields of every
+    /// segment but the longest are marked by rank in this pass's epoch (a repeat among them
+    /// shows at once), and each is looked up in the longest by binary search: the cost is the
+    /// shorter segments' size times log n, so a long shared range (an alias's, an
+    /// interface's) is never scanned, and a row grown one access at a time is not checked
+    /// pairwise (cubic). The pass is counted as work.
+    fn repeats(&mut self, first: usize, out: &[(u32, u32, bool)]) -> bool {
+        let segs = &out[first..];
+        let Some(longest) = (0..segs.len()).max_by_key(|&i| segs[i].1) else { return false };
+        let (ls, ll, _) = segs[longest];
+        self.field_epoch += 1;
+        if self.field_mark.len() < self.field_rank.len() {
+            self.field_mark.resize(self.field_rank.len(), 0);
+        }
+        for (si, &(start, len, _)) in segs.iter().enumerate() {
+            if si == longest {
+                continue;
+            }
+            self.work += u64::from(len);
+            for k in start..start + len {
+                let rk = self.rank(self.fpool[k as usize].0);
+                let Some(mark) = self.field_mark.get_mut(rk as usize) else { return true };
+                if *mark == self.field_epoch {
+                    return true;
+                }
+                *mark = self.field_epoch;
+                let big = &self.fpool[ls as usize..(ls + ll) as usize];
+                if big.binary_search_by_key(&rk, |&(g, _)| self.rank(g)).is_ok() {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// The larger row's fields not hit, as record nodes over sub-ranges of its segments
@@ -2756,6 +2828,9 @@ pub fn infer(
         // bounded by a constant times the module's size.
         budget: 64 * (n_exprs as u64 + hir.anns.len() as u64 + hir.pats.len() as u64) + 100_000,
         freeze_cut: false,
+        field_mark: Vec::new(),
+        field_epoch: 0,
+        seg_nodes: Vec::new(),
         limited: false,
     };
     // Placeholder variable 0 so unvisited entries have a valid target.
