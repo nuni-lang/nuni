@@ -272,6 +272,19 @@ fn every_corruption_fails() {
         t.expr_type[body] = string_of(&mut t);
         fails(&t, &deps, "lambda");
 
+        // A parameter recorded at a type its function's type does not take: in a lambda
+        // (`\a b -> a`), a top-level definition (`apply f x`) and a `let` function (`id a`).
+        let mut t = base.clone();
+        let ExprKind::Lambda { params, .. } = t.hir.exprs[e] else { unreachable!() };
+        let a = nuni_ir::PatId(t.hir.extra(params)[0]);
+        t.pat_type[a] = string_of(&mut t);
+        fails(&t, &deps, "lambda type");
+        let mut t = base.clone();
+        let apply = t.hir.defs.iter().find(|d| d.params.len == 2).expect("apply");
+        let x = nuni_ir::PatId(t.hir.extra(apply.params)[1]);
+        t.pat_type[x] = string_of(&mut t);
+        fails(&t, &deps, "does not take parameter");
+
         // M4 CP3 forms (SOUND[5]).
         let (base, deps) = typed(SOUND[5]);
         let defs: Vec<nuni_ir::LetDef> = base.hir.let_defs.iter().copied().collect();
@@ -282,6 +295,10 @@ fn every_corruption_fails() {
         let id = local_def(&|d| d.annotation.is_none() && d.params.len > 0);
         let k = local_def(&|d| d.annotation.is_none() && d.params.len == 0);
         let destructuring = defs.iter().find(|d| d.pattern.is_some()).expect("a destructuring");
+        let mut t = base.clone();
+        let a = nuni_ir::PatId(t.hir.extra(id.params)[0]);
+        t.pat_type[a] = string_of(&mut t);
+        fails(&t, &deps, "local type");
         let (g, id, k) = (g.local.unwrap(), id.local.unwrap(), k.local.unwrap());
         assert!(base.local_quant[id].len == 1 && base.local_quant[g].len == 0);
         let use_of = |t: &TypedIr, l| {
