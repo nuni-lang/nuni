@@ -149,7 +149,7 @@ struct Check<'a> {
     ext_pairs: std::cell::RefCell<HashMap<(usize, TypeId, TypeId, TypeId), bool>>,
 }
 
-impl Check<'_> {
+impl<'a> Check<'a> {
     fn fail(&mut self, message: String) {
         self.errors.push(RecheckError { message });
     }
@@ -401,9 +401,8 @@ impl Check<'_> {
                 let quants = slice(&tir.quants, tir.local_quant[l]);
                 // Through its row when the binder is generalized (an unannotated one used in its
                 // own group has none, and is used at the binder's type).
-                let ok = match self.inst.get(&e) {
-                    Some(&(start, len)) => {
-                        let args = &tir.inst_args[start as usize..(start + len) as usize];
+                let ok = match self.row(e) {
+                    Some(args) => {
                         if args.len() != quants.len() {
                             let msg = format!(
                                 "{e:?}: {} instantiation arguments for local {l:?}'s {} quantifiers",
@@ -647,6 +646,14 @@ impl Check<'_> {
         }
     }
 
+    /// The use `e`'s instantiation row (`TypedIr::inst`), if it has one.
+    fn row(&self, e: ExprId) -> Option<&'a [TypeId]> {
+        let tir = self.t;
+        self.inst
+            .get(&e)
+            .map(|&(start, len)| &tir.inst_args[start as usize..(start + len) as usize])
+    }
+
     /// A use of a value: its definition's scheme under the use's `inst` row.
     fn global_use(&mut self, e: ExprId, g: nuni_ir::GlobalRef, t: TypeId) {
         let home = g.module == self.t.hir.module;
@@ -670,9 +677,8 @@ impl Check<'_> {
             };
             (&*iface.types, v.scheme, iface.quantifiers(v.scheme))
         };
-        let ok = match self.inst.get(&e) {
-            Some(&(start, len)) => {
-                let args = &self.t.inst_args[start as usize..(start + len) as usize];
+        let ok = match self.row(e) {
+            Some(args) => {
                 if args.len() != quants.len() {
                     let msg = format!(
                         "{e:?}: {} instantiation arguments for {} quantifiers",
@@ -745,10 +751,7 @@ impl Check<'_> {
             ));
         };
         let union = &iface.unions[ctor.union as usize];
-        let row: &[TypeId] = match self.inst.get(&e) {
-            Some(&(start, len)) => &self.t.inst_args[start as usize..(start + len) as usize],
-            None => &[],
-        };
+        let row = self.row(e).unwrap_or(&[]);
         if row.len() != union.params.len() {
             let msg = format!(
                 "{e:?}: {} instantiation arguments for {} union parameters",
@@ -759,20 +762,7 @@ impl Check<'_> {
         }
         // The parameters' variables in the interface's table, by name.
         let src = &*iface.types;
-        let mut vars = Vec::new();
-        let mut seen = HashSet::default();
-        for &a in &ctor.args {
-            variables(src, a, &mut seen, &mut vars);
-        }
-        let subst: Vec<(TypeId, TypeId)> = vars
-            .iter()
-            .filter_map(|&v| match src.view(v) {
-                TypeView::Var { name: Some(n), .. } => {
-                    union.params.iter().position(|&p| p == n).map(|i| (v, row[i]))
-                }
-                _ => None,
-            })
-            .collect();
+        let subst = param_subst(src, &ctor.args, &union.params, &row);
         if !self.classes_admit(e, src, &subst) {
             return;
         }
@@ -790,12 +780,7 @@ impl Check<'_> {
                 }
             }
         }
-        let con = TyCon {
-            author: iface.canonical.author,
-            project: iface.canonical.project,
-            module: iface.canonical.module,
-            name: union.name,
-        };
+        let con = union_con(iface, union.name);
         let ok = match self.view(cur) {
             TypeView::Error => true,
             TypeView::App(c, xs) => {
@@ -901,10 +886,7 @@ impl Check<'_> {
         let Some(order) = &alias.record_fields else {
             return self.fail(format!("{e:?}: an alias with no record constructor"));
         };
-        let row: &[TypeId] = match self.inst.get(&e) {
-            Some(&(start, len)) => &self.t.inst_args[start as usize..(start + len) as usize],
-            None => &[],
-        };
+        let row = self.row(e).unwrap_or(&[]);
         if row.len() != alias.params.len() {
             let msg = format!(
                 "{e:?}: {} instantiation arguments for {} alias parameters",
@@ -915,17 +897,7 @@ impl Check<'_> {
         }
         let src = &*iface.types;
         let body = unalias(src, alias.body);
-        let mut vars = Vec::new();
-        variables(src, body, &mut HashSet::default(), &mut vars);
-        let subst: Vec<(TypeId, TypeId)> = vars
-            .iter()
-            .filter_map(|&v| match src.view(v) {
-                TypeView::Var { name: Some(n), .. } => {
-                    alias.params.iter().position(|&p| p == n).map(|i| (v, row[i]))
-                }
-                _ => None,
-            })
-            .collect();
+        let subst = param_subst(src, &[body], &alias.params, row);
         if !self.classes_admit(e, src, &subst) {
             return;
         }
@@ -965,31 +937,13 @@ impl Check<'_> {
             return Some(format!("names no constructor {}", g.item.index()));
         };
         let union = &iface.unions[ctor.union as usize];
-        let con = TyCon {
-            author: iface.canonical.author,
-            project: iface.canonical.project,
-            module: iface.canonical.module,
-            name: union.name,
-        };
+        let con = union_con(iface, union.name);
         let row: Vec<TypeId> = match self.view(t) {
             TypeView::App(c, xs) if c == con && xs.len() == union.params.len() => xs.to_vec(),
             _ => return Some("is not its constructor's union".to_owned()),
         };
         let src = &*iface.types;
-        let mut vars = Vec::new();
-        let mut seen = HashSet::default();
-        for &a in &ctor.args {
-            variables(src, a, &mut seen, &mut vars);
-        }
-        let subst: Vec<(TypeId, TypeId)> = vars
-            .iter()
-            .filter_map(|&v| match src.view(v) {
-                TypeView::Var { name: Some(n), .. } => {
-                    union.params.iter().position(|&p| p == n).map(|i| (v, row[i]))
-                }
-                _ => None,
-            })
-            .collect();
+        let subst = param_subst(src, &ctor.args, &union.params, &row);
         for &(q, arg) in &subst {
             if let TypeView::Var { class: Some(c), .. } = src.view(q)
                 && !admits(&self.t.types, c, arg, 0)
@@ -1169,6 +1123,39 @@ impl Check<'_> {
                 format!("{d:?}: quantifiers {quants:?} are not the scheme's variables {vars:?}");
             self.fail(msg);
         }
+    }
+}
+
+/// The substitution of a declaration's named parameters (`params`, as written in `src`'s
+/// variables under `roots`) by the row's types, in parameter order.
+fn param_subst(
+    src: &TypeTable,
+    roots: &[TypeId],
+    params: &[nuni_base::Symbol],
+    row: &[TypeId],
+) -> Vec<(TypeId, TypeId)> {
+    let mut vars = Vec::new();
+    let mut seen = HashSet::default();
+    for &a in roots {
+        variables(src, a, &mut seen, &mut vars);
+    }
+    vars.iter()
+        .filter_map(|&v| match src.view(v) {
+            TypeView::Var { name: Some(n), .. } => {
+                params.iter().position(|&p| p == n).map(|i| (v, row[i]))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The type constructor of union `name` of the module `iface` describes.
+fn union_con(iface: &Interface, name: nuni_base::Symbol) -> TyCon {
+    TyCon {
+        author: iface.canonical.author,
+        project: iface.canonical.project,
+        module: iface.canonical.module,
+        name,
     }
 }
 
