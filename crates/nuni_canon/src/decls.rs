@@ -10,9 +10,9 @@ use nuni_ir::{
 };
 use nuni_syntax::{NodeId, SyntaxKind, TokenKind};
 
-use super::Lower;
 use super::env::Exposed;
 use super::env::Lookup;
+use super::{Claim, Lower};
 use nuni_ir::builder::TypeBuilder;
 
 impl Lower<'_> {
@@ -33,7 +33,6 @@ impl Lower<'_> {
 
     /// Registers the module's types: a name used twice is a clash (`addTypes`).
     pub(super) fn declare_types(&mut self, unions: &[NodeId], aliases: &[NodeId]) {
-        let mut seen: HashSet<Symbol> = HashSet::default();
         let decls = unions.iter().map(|&d| (d, true)).chain(aliases.iter().map(|&d| (d, false)));
         for (d, is_union) in decls {
             let (name, params, name_span) = match self.type_head_tokens(d) {
@@ -74,12 +73,20 @@ impl Lower<'_> {
             if name == super::NO_NAME {
                 continue;
             }
-            if !seen.insert(name) {
-                let msg = format!("there are multiple types named `{}`", self.text(name));
-                self.names(codes::DUPLICATE_TYPE, name_span, msg);
+            let Some(&first) = self.top_types.get(&name) else {
+                self.top_types.insert(name, item);
                 continue;
+            };
+            match Claim::of(self.poisoned.contains(&item), self.poisoned.contains(&first)) {
+                Claim::Keep => {}
+                Claim::Take => {
+                    self.top_types.insert(name, item);
+                }
+                Claim::Clash => {
+                    let msg = format!("there are multiple types named `{}`", self.text(name));
+                    self.names(codes::DUPLICATE_TYPE, name_span, msg);
+                }
             }
-            self.top_types.insert(name, item);
         }
     }
 
@@ -120,7 +127,6 @@ impl Lower<'_> {
             }
         }
 
-        let mut ctors_seen: HashSet<Symbol> = HashSet::default();
         let mut ctor_index = 0u32;
         for (u, &d) in unions.iter().enumerate() {
             let params = self.hir.unions[u].params.clone();
@@ -145,12 +151,7 @@ impl Lower<'_> {
                 let args = self.hir.push_extra(args.into_iter().map(|a| a.0));
                 self.own_ctor_arity.push(arg_nodes.len() as u32);
                 ctors.push(CtorDecl { name: cname, name_span, args });
-                self.add_ctor(
-                    &mut ctors_seen,
-                    cname,
-                    name_span,
-                    ItemRef::new(ItemKind::Ctor, ctor_index),
-                );
+                self.add_ctor(cname, name_span, ItemRef::new(ItemKind::Ctor, ctor_index));
                 ctor_index += 1;
             }
             // A union may not use a variable it does not declare (`checkUnionFreeVars`).
@@ -217,27 +218,29 @@ impl Lower<'_> {
                 let fields = self.record_field_names(inner);
                 self.hir.aliases[i].record_fields = Some(fields);
                 let at = self.hir.aliases[i].name_span;
-                self.add_ctor(&mut ctors_seen, name, at, ItemRef::new(ItemKind::Alias, i as u32));
+                self.add_ctor(name, at, ItemRef::new(ItemKind::Alias, i as u32));
             }
         }
     }
 
-    fn add_ctor(
-        &mut self,
-        seen: &mut HashSet<Symbol>,
-        name: Symbol,
-        at: (u32, u32),
-        item: ItemRef,
-    ) {
+    fn add_ctor(&mut self, name: Symbol, at: (u32, u32), item: ItemRef) {
         if self.in_flagged(at) {
             self.poisoned.insert(item);
         }
-        if !seen.insert(name) {
-            let msg = format!("there are multiple constructors named `{}`", self.text(name));
-            self.names(codes::DUPLICATE_CTOR, at, msg);
+        let Some(&first) = self.top_ctors.get(&name) else {
+            self.top_ctors.insert(name, item);
             return;
+        };
+        match Claim::of(self.poisoned.contains(&item), self.poisoned.contains(&first)) {
+            Claim::Keep => {}
+            Claim::Take => {
+                self.top_ctors.insert(name, item);
+            }
+            Claim::Clash => {
+                let msg = format!("there are multiple constructors named `{}`", self.text(name));
+                self.names(codes::DUPLICATE_CTOR, at, msg);
+            }
         }
-        self.top_ctors.insert(name, item);
     }
 
     /// A declaration's parameters must be distinct (`DuplicateUnionArg`, `DuplicateAliasArg`).

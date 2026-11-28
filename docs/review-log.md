@@ -206,3 +206,7 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 ## M5 CP1 (the split), round 1
 - B1 the typing walk indexed the store's arrays (the plan: no module mixes layout with the walk): accessors added, the solver modules' direct access stated (amendment). N1 a test that the comparison feeds the first-error counter; N2 the re-plant log replaced by a post-commit run (12 caught); N3–N5 doc fixes. Round 2: approved.
 - After approval the full suite caught six harness tests comparing exact summary output without the new counter line; updated.
+
+## M5 CP2 (recovery), round 1
+- B1 a broken union declared first took its constructor and type names from the clean declarations after it (a spurious `DUPLICATE_CTOR`/`DUPLICATE_TYPE`, and uses bound to poison): values, types and constructors now share one claim rule (`Claim` in `nuni_canon`), the per-table `seen` sets dropped; regress test `a_broken_item_declared_first_does_not_take_a_clean_items_names` (red without the fix). N1 the syntax-mode Names sanity counted raw diagnostics (every mutant adds a Syntax one): now resolutions or Names diagnostics, 87.4% changed. N3 stale scheduler comment; N4 the indented-first-token leftovers were not flagged (`end_item`; test); N5 `check` help states recovery and hidden modules.
+- N2 (open, for CP5's I9 over all phases): the syntax mode mutates only value bodies; broken unions and aliases (where B1 was) need a mode whose referrers are type-level (uses of the type or its constructors).

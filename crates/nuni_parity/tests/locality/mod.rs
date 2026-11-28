@@ -374,7 +374,11 @@ pub(crate) fn run(cfg: &Config) {
             };
             t1 != t2 || types_of(o1) != types_of(o2)
         } else {
-            o1.diagnostics.len() != o2.diagnostics.len()
+            // A resolution or a Names diagnostic: a syntax mutant always adds a Syntax one.
+            let names = |o: &ModuleOutcome| {
+                o.diagnostics.iter().filter(|d| d.phase == Phase::Names).count()
+            };
+            d1 != d2 || names(o1) != names(o2)
         });
         let name_k = hir
             .defs

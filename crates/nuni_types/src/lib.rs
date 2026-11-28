@@ -340,6 +340,18 @@ mod tests {
         assert_eq!(found, [(codes::UNBOUND_VARIABLE, Phase::Names)], "{:?}", out.diagnostics);
     }
 
+    #[test]
+    fn a_broken_item_declared_first_does_not_take_a_clean_items_names() {
+        // regress: M5-CP2-R1-B1. A broken union declares a constructor `C` and a type name
+        // `T` that clean declarations after it declare too: the clean ones own the names, with
+        // no clash, so `z` and `w` keep their type errors (plan M5, recovery).
+        let src = "module M exposing (..)\n\n\ntype T\n    = A\n    | C (\n\n\ntype U\n    = C\n    | D\n\n\ntype alias T =\n    U\n\n\nz : ()\nz =\n    C\n\n\nw : T\nw =\n    ()\n";
+        let (out, _, syntax) = analyze_src(src, "M");
+        assert_eq!(syntax.len(), 1, "{syntax:?}");
+        let phases: Vec<_> = out.diagnostics.iter().map(|d| d.phase).collect();
+        assert_eq!(phases, [Phase::Types, Phase::Types], "{:?}", out.diagnostics);
+    }
+
     /// Every definition's displayed type, and the diagnostics.
     fn infer(src: &str) -> (Vec<String>, Vec<nuni_base::Diagnostic>) {
         let (out, interner, mut diags) = analyze_src(src, "Main");

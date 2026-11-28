@@ -89,6 +89,8 @@ fn an_item_with_a_syntax_error_is_flagged_and_its_neighbours_are_not() {
         ]
     );
     assert!(tree(src).analyzable());
+    // An indented first token: its leftovers are flagged too (regress: M5-CP2-R1-N4).
+    assert_eq!(flagged("  x\n\n\ny =\n    1\n"), [(Error, true), (ValueDecl, false)]);
     // A broken import makes the module not analyzable; a broken header too.
     assert!(!tree("module M exposing (..)\n\nimport A as\n\n\nx =\n    1\n").analyzable());
     assert!(!tree("module M exposing (\n\n\nx =\n    1\n").analyzable());

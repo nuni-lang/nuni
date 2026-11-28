@@ -433,6 +433,7 @@ impl<'t> Parser<'t> {
                 "declarations must start at the left edge (column 1)",
             );
             self.skip_to_boundary();
+            self.end_item();
         }
         // `chompHeader`: `module`, `port module`, or `effect module` (the `port` and `effect`
         // keywords commit to a header, so a headerless file cannot start with them).

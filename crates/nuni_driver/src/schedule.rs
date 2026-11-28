@@ -260,7 +260,8 @@ fn analyze(
     if slot.through < Phase::Names {
         return Analyzed::default();
     }
-    // A syntax-broken module is analyzed against no imports.
+    // A recovering module (a syntax error, analyzable) reads its imports like any other;
+    // an `Alone` one gets no interfaces, so no imports.
     let imports: Vec<nuni_ir::Import<'_>> = slot
         .targets
         .iter()

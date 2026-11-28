@@ -83,6 +83,30 @@ pub(crate) struct Lower<'a> {
     nameless_flagged: bool,
 }
 
+/// What a later declaration of a name already declared at the top level does. A broken item
+/// (one with a syntax error) never clashes, and a clean one takes a name whose first owner is
+/// broken, so a recovered part adds no diagnostic (plan M5, recovery).
+enum Claim {
+    /// The first owner keeps the name, silently.
+    Keep,
+    /// The later declaration takes the name, silently.
+    Take,
+    /// A clash, reported at the later declaration.
+    Clash,
+}
+
+impl Claim {
+    fn of(later_broken: bool, first_broken: bool) -> Claim {
+        if later_broken {
+            Claim::Keep
+        } else if first_broken {
+            Claim::Take
+        } else {
+            Claim::Clash
+        }
+    }
+}
+
 impl<'a> Lower<'a> {
     fn span(&self, (s, e): (u32, u32)) -> Span {
         Span::new(self.c.file, s, e)
@@ -528,21 +552,26 @@ impl<'a> Lower<'a> {
             if name == NO_NAME {
                 continue;
             }
-            if let std::collections::hash_map::Entry::Vacant(e) = self.top.entry(name) {
-                e.insert(ItemRef::new(ItemKind::Value, i as u32));
-            } else if self.in_flagged(at) {
-                // A broken item's name never clashes (no diagnostic from a recovered part).
-            } else if let Some(&first) = self.top.get(&name)
-                && first.kind() == ItemKind::Value
+            let item = ItemRef::new(ItemKind::Value, i as u32);
+            let Some(&first) = self.top.get(&name) else {
+                self.top.insert(name, item);
+                continue;
+            };
+            let first_broken = first.kind() == ItemKind::Value
                 && (first.index() as usize) < self.hir.defs.len()
-                && self.in_flagged(self.hir.defs[DefIndex(first.index())].name_span)
-            {
-                // The name's first owner is broken: this definition takes it.
-                self.top.insert(name, ItemRef::new(ItemKind::Value, i as u32));
-            } else {
-                let msg =
-                    format!("there are multiple top-level definitions of `{}`", self.text(name));
-                self.names(codes::NAME_CLASH, at, msg);
+                && self.in_flagged(self.hir.defs[DefIndex(first.index())].name_span);
+            match Claim::of(self.in_flagged(at), first_broken) {
+                Claim::Keep => {}
+                Claim::Take => {
+                    self.top.insert(name, item);
+                }
+                Claim::Clash => {
+                    let msg = format!(
+                        "there are multiple top-level definitions of `{}`",
+                        self.text(name)
+                    );
+                    self.names(codes::NAME_CLASH, at, msg);
+                }
             }
         }
         effects

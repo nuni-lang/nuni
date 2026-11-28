@@ -68,7 +68,9 @@ COMMANDS
       of the project (`not compiled` for a module a direct dependency's module of the
       same name shadows: Elm never reads it, and importing the name is ambiguous), and
       every diagnostic on stderr as
-      `FILE:LINE:COLUMN: KIND [PHASE CODE]: MESSAGE`. A dependency module nuni does not
+      `FILE:LINE:COLUMN: KIND [PHASE CODE]: MESSAGE`. A module with a syntax error
+      still reports the errors of its other declarations (one with a syntax error is
+      skipped), and a module only such modules import is not listed. A dependency module nuni does not
       accept is listed as `dependency PACKAGE Module: VERDICT` (a nuni bug: Elm built it),
       its diagnostics labelled `PACKAGE:Module:LINE:COLUMN`. An elm.json Elm would refuse
       (bad JSON, a missing source directory, an application without elm/core or
