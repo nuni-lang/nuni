@@ -202,3 +202,7 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - Round 2: 6 new blockers, all fixed: the loader reads an `elm.json` subset; headers removed before compiling (regions relative to them); `freeze` never rewrites a frozen line; drivers of the oracle-free checks in `nuni_suite`. Cuts: review history here, Check R rules to the M3 plan, verified facts to M1, oracle cache and manifest to M2.
 - Closing check (DRY-RUN): 2 blockers, fixed: the mutant gate compares everything on harness inputs (corpus-fed checks too, `nuni_driver` mutated) with all four layers on suite inputs; the loader reads dependency names. Owner: divergence is mostly additive, so `blessed:` cites an `elm-legacy-decisions.md` entry and new-feature tests say `origin: nuni`.
 
+
+## M5 CP1 (the split), round 1
+- B1 the typing walk indexed the store's arrays (the plan: no module mixes layout with the walk): accessors added, the solver modules' direct access stated (amendment). N1 a test that the comparison feeds the first-error counter; N2 the re-plant log replaced by a post-commit run (12 caught); N3–N5 doc fixes. Round 2: approved.
+- After approval the full suite caught six harness tests comparing exact summary output without the new counter line; updated.
