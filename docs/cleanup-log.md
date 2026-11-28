@@ -135,3 +135,4 @@ CP8).
 - dedup: `ledger::type_line_def` (the rule and `annotation_instances` each recognized `M.d: oracle Some(…)` lines); the annotation check reads nuni's type from the report's records instead of unquoting it from the line's Debug text. Verified by the gate's stripped check (same counts).
 - dedup: `nuni_side::expr_children` (the I9 test's `referrers` copied the digests' walk arm for arm: a new child missed in the test would silently shrink I9's referrer sets). Recheck's `Tree::new` keeps its own (parent links; I7 independence).
 - dedup: `Variant::ALL` and `Variant::parse` (main.rs's `crate_variant` restated `Variant::name` inverted, and the check's hint wrote two names inline); round-trip test.
+- flatten: `compare_project_gates` is `compare_project` (the gate-on wrapper had one caller); its doc's stale 'the corpus before its typed builds' now names the real gate-off user, the negative suite.

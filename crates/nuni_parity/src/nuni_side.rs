@@ -10,13 +10,13 @@ use crate::normtype::{RawType, normalize};
 
 /// The most nodes [`to_raw`] expands: a shared type can be exponential as a tree. A larger
 /// type becomes the marker `nuni:Internal.TooLarge`, which never matches the oracle.
-pub const RAW_NODE_LIMIT: usize = 1_000_000;
+const RAW_NODE_LIMIT: usize = 1_000_000;
 
 /// Converts a type of nuni's table to a [`RawType`]. Variables are named by identity and
 /// class (`number<id>`, `t<id>`), so normalization renumbers them in Gate B's canonical way.
-pub fn to_raw(table: &TypeTable, ty: TypeId, interner: &Interner, depth: u32) -> RawType {
+fn to_raw(table: &TypeTable, ty: TypeId, interner: &Interner) -> RawType {
     let mut budget = RAW_NODE_LIMIT;
-    to_raw_in(table, ty, interner, depth, &mut budget)
+    to_raw_in(table, ty, interner, 0, &mut budget)
 }
 
 fn to_raw_in(
@@ -77,7 +77,7 @@ pub fn module_types(m: &ModuleOutcome, interner: &Interner) -> BTreeMap<String, 
             typed.hir.other_values.iter().zip(&typed.other_scheme).map(|(o, &s)| (o.name, s)),
         );
     for (name, scheme) in named {
-        let raw = to_raw(&typed.types, scheme.ty, interner, 0);
+        let raw = to_raw(&typed.types, scheme.ty, interner);
         out.insert(interner.resolve(name).to_owned(), normalize(&raw).to_string());
     }
     out
