@@ -82,6 +82,15 @@ pub fn judge(
     through: Phase,
 ) -> Vec<String> {
     let mut out = Vec::new();
+    // An internal error fails the test wherever it is (a module stating `expect` reports it
+    // below).
+    for m in result.modules.iter().filter(|m| m.package == root) {
+        if !headers.iter().any(|(n, h)| *n == m.name && h.expect.is_some())
+            && projected_verdict(m.verdict, &m.diagnostics, through) == Verdict::Internal
+        {
+            out.push(format!("{}: an internal error", m.name));
+        }
+    }
     for (name, h) in headers {
         let Some(m) = result.modules.iter().find(|m| m.package == root && &m.name == name) else {
             out.push(format!("{name}: no such module"));

@@ -36,7 +36,7 @@ Rules the plans don't spell out; `docs/architecture.md` wins over this file.
   `LineIndex`; the Elm column rule lives only in `nuni_base::line_index::advance_elm_col`.
 - Never let the numeric order of `Symbol`s reach output (I12): sort user-visible lists by
   string. `nuni_recheck` shares no code with inference (I7); the harness walks HIR children
-  through `nuni_side::expr_children`.
+  through `nuni_suite::extract::expr_children`.
 
 ## Documentation
 - Every module opens with a `//!` comment: what it does, its algorithm, a citation (paper,

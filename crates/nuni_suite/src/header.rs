@@ -129,10 +129,18 @@ pub fn strip(text: &str) -> &str {
 /// Unknown keys are errors, so typos never pass silently.
 pub fn parse(text: &str) -> Result<Header, String> {
     let mut h = Header::default();
+    let mut seen: Vec<&str> = Vec::new();
     for (n, line) in text[..block_len(text)].lines().enumerate() {
         let (key, value) = line[3..].split_once(':').expect("a key line");
         let value = value.trim();
         let at = |e: String| format!("header line {}: {e}", n + 1);
+        // These say one thing each: a second line would silently win.
+        if matches!(key, "expect" | "expect-region" | "ledger" | "blessed" | "origin") {
+            if seen.contains(&key) {
+                return Err(at(format!("a second `{key}` line")));
+            }
+            seen.push(key);
+        }
         match key {
             "nuni-test" => h
                 .rules
@@ -329,6 +337,11 @@ mod tests {
         assert!(parse("-- expect: maybe\n").is_err());
         assert!(parse("-- expect: accept\n-- expect-region: 3:1\n").is_err());
         assert!(parse("-- expect: accept\n-- origin: elm\n").is_err());
+        assert!(parse("-- expect: accept\n-- expect: accept\n").is_err());
+        assert!(
+            parse("-- expect: accept\n-- expect-region: 1:1-1:2\n-- expect-region: 1:1-1:2\n")
+                .is_err()
+        );
         assert_eq!(parse("-- expect: blocked\n").unwrap().expect, Some(Expect::Blocked));
         assert_eq!(parse("-- expect: project-error\n").unwrap().expect, Some(Expect::ProjectError));
     }

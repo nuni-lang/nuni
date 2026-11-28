@@ -147,6 +147,9 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - Round 3: B1 poisoning every failed pair's merged root silenced later errors Elm reports (`( ( 1, 2 ), 3 ) == ( xs, 1 )` then `String.length xs`: one error, elm two): after a failure that followed an early link, a walk from the merged root poisons only the nodes that close a cycle (`break_cycles`); driver test `a_failed_pair_does_not_poison_a_later_use` (fails on round 2's code).
 - Round 4: approved. N1 (open, guard optimize): `break_cycles` runs at every failing early-linked level on the way up (quadratic in a deep private pair, within the budget); one walk per failed `expect` from its two roots would reach every cycle.
 
+## M4 CP9 (the suite crate and its runner), round 1
+- Approved, no blockers. N1 a region worked out by hand (the stripped line count); N2 a repeated `expect`, `expect-region`, `ledger`, `blessed` or `origin` line is a parse error; N3 planted files named by their contents; N4 stale docs; N5 load-error, non-`Main` header and internal-error-without-header cases: all done.
+
 ## Architecture plan
 - Round 1 (5 lenses): 22 blockers raised, 15 distinct; all fixed, 6 cuts, 0 rejected, 1 ASK. Main changes: indexable interfaces; deterministic interner (I12); postorder CST; `Imports` phase and per-package scopes; iterative spines and I5; a driver that cannot hang; Check R; I9 defined; raw content-addressed oracle cache; `main` checked everywhere; NUL and CR facts; speed tracked from M3.
 - Round 2: 8 new blockers, 6 distinct. All fixed: phase order back to `Patterns < Main` (evaluation order); interface instantiation preserves sharing; when names are interned; a project-level Gate A rule for cycles; a type-depth limit; the invocation in the cache key.

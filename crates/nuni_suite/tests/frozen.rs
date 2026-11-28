@@ -21,14 +21,24 @@ fn every_conformance_test_meets_its_headers() {
     assert!(out.failures.is_empty(), "{} failures: {:#?}", out.failures.len(), out.failures);
 }
 
-/// `test` (a conformance test file) with `extra` header lines added, run on its own.
+/// `test` (a conformance test file) with `extra` header lines added (an `-- expect:` line
+/// replaces the test's own), run on its own from a file named after its contents.
 fn planted(test: &str, extra: &str) -> Vec<String> {
     let text = std::fs::read_to_string(repo().join("tests/conformance").join(test)).unwrap();
+    let len = nuni_suite::header::block_len(&text);
+    let mut head: String = text[..len]
+        .lines()
+        .filter(|l| !(extra.starts_with("-- expect:") && l.starts_with("-- expect:")))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    head.push_str(extra);
+    let planted = format!("{head}{}", &text[len..]);
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("planted");
     std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join(test.replace('/', "_"));
-    let len = nuni_suite::header::block_len(&text);
-    std::fs::write(&file, format!("{}{extra}{}", &text[..len], &text[len..])).unwrap();
+    let mut hash = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(&planted, &mut hash);
+    let file = dir.join(format!("{:016x}.elm", std::hash::Hasher::finish(&hash)));
+    std::fs::write(&file, planted).unwrap();
     run_case(&TestCase::File(file), &prelude(), CHECKED_THROUGH).unwrap()
 }
 
@@ -50,12 +60,40 @@ fn a_wrong_header_of_each_kind_fails() {
 }
 
 #[test]
-fn the_right_region_passes() {
-    // The first error nuni reports for the test, recorded as its header, passes.
-    let f = planted("types/list-mismatch.elm", "-- expect-region: 1:1-1:2\n");
-    let at = f[0].split("first error is at ").nth(1).unwrap().split(',').next().unwrap();
+fn regions_count_from_the_line_after_the_header() {
+    // `"a"` in `    [ 1, "a" ]`, the fifth line once the two header lines are removed.
     assert_eq!(
-        planted("types/list-mismatch.elm", &format!("-- expect-region: {at}\n")),
+        planted("types/list-mismatch.elm", "-- expect-region: 5:10-5:13\n"),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_header_in_any_module_is_judged() {
+    // A directory test whose second module carries a wrong header.
+    let src = repo().join("tests/conformance/names/own-operator");
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("planted-dir");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::copy(src.join("elm.json"), dir.join("elm.json")).unwrap();
+    for e in std::fs::read_dir(src.join("src")).unwrap().flatten() {
+        std::fs::copy(e.path(), dir.join("src").join(e.file_name())).unwrap();
+    }
+    std::fs::write(
+        dir.join("src/Extra.elm"),
+        "-- expect: reject types\nmodule Extra exposing (..)\n\n\nx =\n    1\n",
+    )
+    .unwrap();
+    let f = run_case(&TestCase::Dir(dir.clone()), &prelude(), CHECKED_THROUGH).unwrap();
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert!(f[0].starts_with("Extra: nuni says accept"), "{f:?}");
+    std::fs::write(
+        dir.join("src/Extra.elm"),
+        "-- expect: accept\nmodule Extra exposing (..)\n\n\nx =\n    1\n",
+    )
+    .unwrap();
+    assert_eq!(
+        run_case(&TestCase::Dir(dir), &prelude(), CHECKED_THROUGH).unwrap(),
         Vec::<String>::new()
     );
 }

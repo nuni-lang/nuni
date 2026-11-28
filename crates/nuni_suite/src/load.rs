@@ -19,8 +19,7 @@ struct ElmJson {
     name: Option<String>,
     source_dirs: Vec<String>,
     exposed: Vec<String>,
-    /// Direct dependencies (an application's `direct` and `indirect` both), with their
-    /// version or range.
+    /// Direct dependencies (an application's `direct`), with their version or range.
     dependencies: Vec<(String, String)>,
     /// An application's `indirect` dependencies.
     indirect: Vec<(String, String)>,
@@ -240,7 +239,27 @@ fn with_dependencies(mut root: Package, elm: &ElmJson, prelude: &Path) -> Result
 
 #[cfg(test)]
 mod tests {
-    use super::admits;
+    use super::*;
+
+    #[test]
+    fn a_dependency_outside_the_prelude_does_not_load() {
+        let prelude = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/prelude");
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/suite-load-test");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let app = |deps: &str| {
+            std::fs::write(
+                dir.join("elm.json"),
+                format!(r#"{{"type": "application", "source-directories": ["src"], "dependencies": {{"direct": {{{deps}}}, "indirect": {{}}}}}}"#),
+            )
+            .unwrap();
+            load(&dir, &prelude)
+        };
+        assert!(app(r#""elm/core": "1.0.5", "elm/json": "1.1.3""#).is_ok());
+        let e = app(r#""elm/core": "1.0.5", "elm/html": "1.0.0""#).unwrap_err();
+        assert!(e.contains("elm/html is not a prelude package"), "{e}");
+        let e = app(r#""elm/core": "1.0.4""#).unwrap_err();
+        assert!(e.contains("the prelude has 1.0.5"), "{e}");
+    }
 
     #[test]
     fn constraints_admit_versions() {

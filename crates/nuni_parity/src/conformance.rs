@@ -52,9 +52,9 @@ fn materialize(src: &Path, dst: &Path) -> Result<(), String> {
 }
 
 /// Runs every conformance test under `dir`, each through its [`test_phase`] (at most `cap`):
-/// a single file becomes the `Main` module of a one-module application under
-/// `$NUNI_CACHE/conformance/`; a directory test is used as it is. nuni and the oracle are
-/// checked against each other and against the header.
+/// each test is materialized under `$NUNI_CACHE/conformance/` with its headers removed (a
+/// single file as the `Main` module of a one-module application), and nuni and the oracle are
+/// checked against each other and the oracle against the headers.
 pub fn run_all(
     oracle: &crate::oracle::Oracle,
     dir: &Path,
