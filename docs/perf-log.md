@@ -621,3 +621,14 @@ modules match and stripped 10,916, unchanged; twelve re-plants, each caught. In 
 `elmo::nesting_up_to_the_limit_decodes_and_beyond_it_is_an_error` overflows its 64 MiB thread
 (debug frames of the `.elmo` decoder at its depth limit; harness code, deleted after parity);
 the gates run tests in release.
+
+## Milestone 5 work
+### CP1: the `nuni_sema` split (2026-11-28, load 1.4–1.8)
+A/B of the pre-split build (4b396cc) against the split (a120975), both release with debug
+symbols and frame pointers, hyperfine 20 runs, medians: w1-typical-8000 78.5 → 77.2 ms
+(−1.7%), s5-chain-2x 140.2 → 140.2 (0.0%), mm-wide-4x 198.7 → 199.9 (+0.6%),
+rec-imported-ext-2x 24.2 → 24.1 (−0.1%), w3-chain-4000 60.4 → 61.4 (+1.7%), let-dag-20 3.85 →
+3.87 (+0.5%): within the 3% noise threshold. Corpus and stripped output byte-identical.
+First-error baseline (per phase, exact matches of agreed rejections): corpus syntax 27/32,
+imports 61/61, names 28/44, types 0/20; stripped syntax 22/26, imports 56/56, names 17/24,
+types 0/19; negative suite syntax 182/1458, imports 132/132, names 367/670, types 68/745.

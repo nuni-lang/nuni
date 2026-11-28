@@ -231,6 +231,11 @@ gains its bank and the regressions of M1–M3.
    a reason in `tests/replant/README.md`; `check.sh` passes.
 
 ## Amendments
+- CP1: `nuni_types` dev-depends on `nuni_syntax` and `nuni_canon` (its unit tests build HIR
+  from source); the crate-graph test checks normal dependencies only, so the rule holds.
+  `check` returns only its own diagnostics; the driver appends them after
+  canonicalization's (the order `analyze` produced). The first-error counter prints
+  `first errors as Elm's: <phase> k/n` per check.
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 18 blockers, 9 distinct; all

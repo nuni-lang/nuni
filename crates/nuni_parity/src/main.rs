@@ -140,6 +140,7 @@ fn print_report(label: &str, r: &nuni_parity::run::Report) {
         r.unjudged.len(),
         r.first_error_differs.len()
     );
+    println!("{label}: {}", r.first_errors);
 }
 
 /// Writes both sides' records and returns their directory.

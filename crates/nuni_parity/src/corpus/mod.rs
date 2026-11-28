@@ -1210,6 +1210,7 @@ impl Corpus {
             tally.unjudged.len(),
             tally.first_error_differs,
         ));
+        out.push_str(&format!("  {}\n", tally.first_errors));
         Ok((out, tally.exit_code()))
     }
 

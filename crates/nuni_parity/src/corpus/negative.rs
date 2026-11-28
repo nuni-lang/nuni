@@ -847,6 +847,7 @@ impl Corpus {
             all.ledger_fired.len()
         ));
         out.push_str(&lines);
+        out.push_str(&format!("  {}\n", all.first_errors));
         if glsl > 0 {
             out.push_str(&format!("  excluded glsl: {glsl}\n"));
         }

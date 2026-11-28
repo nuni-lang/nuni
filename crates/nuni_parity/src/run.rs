@@ -35,6 +35,8 @@ pub struct Report {
     pub matched: usize,
     /// Rejected modules whose first-error positions differ, one line each (metric only).
     pub first_error_differs: Vec<String>,
+    /// Per phase of the agreed rejection: how many have the same first error on both sides.
+    pub first_errors: FirstErrors,
     /// Ledger entries that decided a module (a ledgered conformance test), with repeats.
     pub ledger_fired: Vec<String>,
     /// nuni internal errors raised after the compared phase, one line each: always a nuni bug
@@ -108,6 +110,45 @@ pub fn exit_code(mismatch: bool, not_comparable: bool) -> u8 {
     }
 }
 
+/// The first-error metric by phase (plan M5): of the modules both sides reject at a phase,
+/// how many have the same first-error region (indexed as [`Phase::ALL`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FirstErrors([(usize, usize); 6]);
+
+impl FirstErrors {
+    /// Counts one agreed rejection at `phase`, `exact` when the regions are equal.
+    pub fn add(&mut self, phase: Phase, exact: bool) {
+        let i = Phase::ALL.iter().position(|&p| p == phase).expect("a phase");
+        self.0[i].0 += usize::from(exact);
+        self.0[i].1 += 1;
+    }
+
+    /// Adds another count.
+    pub fn merge(&mut self, other: FirstErrors) {
+        for (a, b) in self.0.iter_mut().zip(other.0) {
+            a.0 += b.0;
+            a.1 += b.1;
+        }
+    }
+}
+
+impl std::fmt::Display for FirstErrors {
+    /// `first errors as Elm's: syntax 3/4, types 10/12` (phases with a rejection only).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let parts: Vec<String> = Phase::ALL
+            .iter()
+            .zip(self.0)
+            .filter(|(_, (_, n))| *n > 0)
+            .map(|(p, (k, n))| format!("{} {k}/{n}", p.as_str()))
+            .collect();
+        if parts.is_empty() {
+            write!(f, "first errors as Elm's: no rejections")
+        } else {
+            write!(f, "first errors as Elm's: {}", parts.join(", "))
+        }
+    }
+}
+
 /// Many cases' comparisons combined (`corpus check`, `negative check`): each case's lines are
 /// prefixed with its ID, and a case that could not be compared at all counts as one
 /// not-comparable line.
@@ -119,6 +160,8 @@ pub struct Tally {
     pub matched: usize,
     /// Rejections whose first-error positions differ (a metric).
     pub first_error_differs: usize,
+    /// The first-error metric by phase.
+    pub first_errors: FirstErrors,
     /// Unjudged lines, prefixed.
     pub unjudged: Vec<String>,
     /// Internal-error lines, prefixed.
@@ -139,6 +182,7 @@ impl Tally {
             Ok(r) => {
                 self.matched += r.matched;
                 self.first_error_differs += r.first_error_differs.len();
+                self.first_errors.merge(r.first_errors);
                 self.unjudged.extend(r.unjudged.iter().map(|l| format!("{id} {l}")));
                 self.internal.extend(r.internal.iter().map(|l| format!("{id} {l}")));
                 // `<entry>: <line>` becomes `<entry>: <case> <line>`, naming the member.
@@ -173,6 +217,7 @@ impl Tally {
 
     /// Adds another tally's lines (not its counts of cases, matches and first errors).
     pub fn merge(&mut self, other: Tally) {
+        self.first_errors.merge(other.first_errors);
         self.mismatches.extend(other.mismatches);
         self.internal.extend(other.internal);
         self.unjudged.extend(other.unjudged);
@@ -811,6 +856,11 @@ pub fn compare_judged(
             report.mismatches.push(format!("{m}: oracle {}, nuni {}", show(ov), show(nv)));
             continue;
         }
+        if ov.0 == Verdict::Reject
+            && let Some(p) = ov.1
+        {
+            report.first_errors.add(p, or.first_error == nr.first_error);
+        }
         if or.first_error != nr.first_error && ov.0 == Verdict::Reject {
             // The whole region: two errors can start at the same place and end apart.
             let at = |r: &Record| match r.first_error {
@@ -873,6 +923,19 @@ mod tests {
         r.phase = phase;
         r.types = types.iter().map(|(a, b)| ((*a).to_owned(), (*b).to_owned())).collect();
         r
+    }
+
+    #[test]
+    fn first_errors_count_by_phase() {
+        let mut f = FirstErrors::default();
+        assert_eq!(f.to_string(), "first errors as Elm's: no rejections");
+        f.add(Phase::Types, true);
+        f.add(Phase::Types, false);
+        f.add(Phase::Syntax, true);
+        let mut g = FirstErrors::default();
+        g.add(Phase::Types, true);
+        f.merge(g);
+        assert_eq!(f.to_string(), "first errors as Elm's: syntax 1/1, types 2/3");
     }
 
     #[test]
