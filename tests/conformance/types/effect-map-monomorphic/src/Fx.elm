@@ -1,6 +1,7 @@
 -- nuni-test: types.effects
 -- expect: reject types
 -- ledger: effect-map-monomorphic-crash
+-- regress: M4-CP5-R1-B2
 effect module Fx where { command = MyCmd } exposing (..)
 
 import Elm.Kernel.Fx

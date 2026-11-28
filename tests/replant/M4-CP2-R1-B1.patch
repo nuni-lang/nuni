@@ -1,0 +1,20 @@
+replant: M4-CP2-R1-B1
+test: suite types/ctor-class-mismatch.elm
+Union parameters named like a class (`number`) are instantiated without it.
+
+diff --git a/crates/nuni_sema/src/infer.rs b/crates/nuni_sema/src/infer.rs
+index 4d085e8..b81d84d 100644
+--- a/crates/nuni_sema/src/infer.rs
++++ b/crates/nuni_sema/src/infer.rs
+@@ -1172,7 +1172,10 @@ impl<'a> Infer<'a> {
+         params
+             .iter()
+             .map(|&p| {
+-                let class = Class::of_name(self.interner.resolve(p));
++                let class = {
++                    let _ = p;
++                    None
++                };
+                 self.fresh(Content::Flex(class))
+             })
+             .collect()

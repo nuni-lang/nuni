@@ -1,0 +1,17 @@
+replant: M4-CP5-R3-B4
+test: cargo -p nuni_driver --test shared_types an_effect_map_that_is_not_polymorphic_is_a_types_error
+`stays_generic` walks without visit marks: exponential on a shared (DAG) alias (the test times out).
+
+diff --git a/crates/nuni_sema/src/infer.rs b/crates/nuni_sema/src/infer.rs
+index 4d085e8..d9d9856 100644
+--- a/crates/nuni_sema/src/infer.rs
++++ b/crates/nuni_sema/src/infer.rs
+@@ -452,7 +452,7 @@ impl<'a> Infer<'a> {
+         let r = self.find(v);
+         // A ground type holds no variable; a node already visited reached none (else the walk
+         // had stopped): with visit marks the walk is linear in a shared (DAG) type.
+-        if self.ground[r as usize] || self.visited(r) {
++        if self.ground[r as usize] {
+             return false;
+         }
+         self.work += 1;

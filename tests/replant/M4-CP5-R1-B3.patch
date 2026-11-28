@@ -1,0 +1,17 @@
+replant: M4-CP5-R1-B3
+test: cargo -p nuni_driver --test shared_types a_failure_between_two_ground_types_is_reported_once
+A use's variable bound to a shared ground type is linked under it: after a failure against another ground type the use is not poisoned, and the next entry reports again.
+
+diff --git a/crates/nuni_sema/src/infer.rs b/crates/nuni_sema/src/infer.rs
+index 4d085e8..09a1b79 100644
+--- a/crates/nuni_sema/src/infer.rs
++++ b/crates/nuni_sema/src/infer.rs
+@@ -549,7 +549,7 @@ impl<'a> Infer<'a> {
+         if self.ground[to as usize] {
+             // `v` takes the shared node's structure as its own (no variable can occur in it):
+             // its class keeps a private root, which a later failure can poison (I6).
+-            self.adopt(v, to);
++            self.parent[v as usize] = to;
+             return Ok(());
+         }
+         let lvl = self.level[v as usize];

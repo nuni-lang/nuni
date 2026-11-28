@@ -1,5 +1,6 @@
 -- nuni-test: types.infinite, types.error
 -- expect: reject types
+-- regress: M4-CP8-R2-B1
 module Main exposing (..)
 
 -- `Just v` against `Just ( "s", v )`: the tuples are linked before their members are

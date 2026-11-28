@@ -151,6 +151,7 @@ fn main_verdict(p: Project) -> (Verdict, Option<nuni_base::Diagnostic>) {
     (m.verdict, m.diagnostics.into_iter().next())
 }
 
+// regress: M4-CP8-R1-B1
 #[test]
 fn an_operator_chain_of_300_000_terms_is_accepted() {
     // A left-associated chain of n terms is n nested calls, walked iteratively (architecture,
@@ -166,6 +167,7 @@ fn an_operator_chain_of_300_000_terms_is_accepted() {
     assert_eq!(v, Verdict::Accept, "{d:?}");
 }
 
+// regress: M4-CP8-R1-B1
 #[test]
 fn an_operator_chain_inside_nested_lets_is_accepted() {
     // 200 `let`s nested through their definitions' bodies (within the CST nesting limit),
@@ -198,6 +200,7 @@ fn an_operator_chain_inside_nested_lets_is_accepted() {
     assert_eq!(v, Verdict::Accept, "{d:?}");
 }
 
+// regress: M4-CP8-R1-B2
 #[test]
 fn an_arrow_chain_past_the_type_depth_is_a_limit() {
     // `f : U -> U -> … -> U` is a spine too (CP8 review B2: 300,000 arrows overflowed the
@@ -220,6 +223,7 @@ fn an_arrow_chain_past_the_type_depth_is_a_limit() {
     assert_eq!(v, Verdict::Accept, "{d:?}");
 }
 
+// regress: M4-CP8-R1-B2
 #[test]
 fn a_cons_pattern_chain_of_300_000_is_checked() {
     // `a0 :: a1 :: … :: rest` is a spine (architecture, "Spines").

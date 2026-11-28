@@ -1,0 +1,20 @@
+replant: 07eff65
+test: suite types/infinite-through-structure.elm
+The occurs check looks only for the bound variable: a cycle closed through a link of two structures (`elem :: after`, both `List a`) is missed.
+
+diff --git a/crates/nuni_sema/src/infer.rs b/crates/nuni_sema/src/infer.rs
+index 4d085e8..9a0090f 100644
+--- a/crates/nuni_sema/src/infer.rs
++++ b/crates/nuni_sema/src/infer.rs
+@@ -392,10 +392,7 @@ impl<'a> Infer<'a> {
+             // (no variable is bound to a type containing it, so `r == v` never fires); Elm's
+             // separate occurs pass reports it as an infinite type. The node is poisoned, so
+             // the cycle does not outlive the error.
+-            if self.on_path[r as usize] {
+-                self.content[r as usize] = Content::Error;
+-                return Err(Fail::Infinite);
+-            }
++            let _ = self.on_path[r as usize];
+             return Ok(());
+         }
+         self.mark[r as usize] = self.epoch;

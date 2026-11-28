@@ -1,0 +1,17 @@
+replant: M4-CP5-R1-B2
+test: cargo -p nuni_driver --test shared_types an_effect_map_that_is_not_polymorphic_is_a_types_error
+An effect module's `cmdMap` is not required to stay polymorphic (Elm crashes; nuni must reject).
+
+diff --git a/crates/nuni_sema/src/infer.rs b/crates/nuni_sema/src/infer.rs
+index 4d085e8..2df88ba 100644
+--- a/crates/nuni_sema/src/infer.rs
++++ b/crates/nuni_sema/src/infer.rs
+@@ -2581,7 +2581,7 @@ impl<'a> Infer<'a> {
+                 let want = arrows(self, &[ab, ua, ub]);
+                 let before = self.diags.len();
+                 if let Some(at) = check(self, name, want)
+-                    && self.diags.len() == before
++                    && self.diags.len() == before + usize::MAX
+                     && !({
+                         self.new_walk();
+                         self.stays_generic(a, 1, 0)

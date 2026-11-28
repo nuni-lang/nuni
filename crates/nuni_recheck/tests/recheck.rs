@@ -97,6 +97,7 @@ fn fails(t: &TypedIr, deps: &[std::sync::Arc<nuni_ir::Interface>], rule: &str) {
     assert!(errs.iter().any(|e| e.message.contains(rule)), "{rule}: {errs:?}");
 }
 
+// regress: M4-CP3-R1-B2, M4-CP3-R1-B3
 #[test]
 fn every_corruption_fails() {
     nuni_base::on_big_stack(|| {

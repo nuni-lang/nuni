@@ -4,6 +4,7 @@
 -- expect-type: h : t0 -> t0
 -- expect-resolved: g = app:Main.h ;
 -- expect-resolved: h = app:Main.g ;
+-- regress: M4-CP3-R1-B1
 module Main exposing (..)
 
 

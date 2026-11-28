@@ -1,0 +1,23 @@
+replant: M4-CP8-R3-B1
+test: cargo -p nuni_driver --test shared_types a_failed_pair_does_not_poison_a_later_use
+Both roots of every failed pair of structures are poisoned (round 2): later errors Elm reports on them are silenced.
+
+diff --git a/crates/nuni_sema/src/infer.rs b/crates/nuni_sema/src/infer.rs
+index 4d085e8..4c3b192 100644
+--- a/crates/nuni_sema/src/infer.rs
++++ b/crates/nuni_sema/src/infer.rs
+@@ -607,11 +607,9 @@ impl<'a> Infer<'a> {
+             )
+         };
+         if structure(ca) && structure(cb) {
+-            let m = self.find(a);
+-            if m == self.find(b) {
+-                self.new_walk();
+-                self.break_cycles(m, 0);
+-            }
++            let (m, n) = (self.find(a), self.find(b));
++            self.content[m as usize] = Content::Error;
++            self.content[n as usize] = Content::Error;
+         }
+     }
+ 

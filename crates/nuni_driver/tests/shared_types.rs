@@ -60,6 +60,7 @@ fn two_imported_ground_types_mismatching_below_the_top_stay_intact() {
     assert_eq!(types[1], "first : U", "{types:?}");
 }
 
+// regress: M4-CP5-R1-B3
 #[test]
 fn a_failure_between_two_ground_types_is_reported_once() {
     // The list's element type is the first entry's (shared, ground) record; the second entry
@@ -71,6 +72,7 @@ fn a_failure_between_two_ground_types_is_reported_once() {
     assert_eq!(errors, 1);
 }
 
+// regress: M4-CP7-R1-N2
 #[test]
 fn a_private_variable_bound_to_a_ground_type_fails_once() {
     // `p` takes `a`'s (shared, ground) type; against `b`'s it fails, and `p`'s own class
@@ -82,6 +84,7 @@ fn a_private_variable_bound_to_a_ground_type_fails_once() {
     assert_eq!(errors, 1);
 }
 
+// regress: M4-CP5-R1-B1
 #[test]
 fn a_large_polymorphic_import_has_its_own_allowance() {
     // Each use copies the imported scheme's 3,000-field record: the per-use budget (plan I5;
@@ -99,6 +102,7 @@ fn a_large_polymorphic_import_has_its_own_allowance() {
     assert_eq!(m.verdict, Verdict::Accept, "{:?}", m.diagnostics);
 }
 
+// regress: M4-CP5-R1-B2, M4-CP5-R3-B4
 #[test]
 fn an_effect_map_that_is_not_polymorphic_is_a_types_error() {
     // `cmdMap` must work for any `a` and `b` (Elm's `checkMap` makes them rigid; on this
@@ -177,6 +181,7 @@ fn a_dag_of_shared_tuples_is_accepted_at_twenty_levels() {
     }
 }
 
+// regress: M4-CP8-R3-B1
 #[test]
 fn a_failed_pair_does_not_poison_a_later_use() {
     // `xs`'s list meets a tuple and fails; `slen xs` is still its own error, as in Elm (CP8

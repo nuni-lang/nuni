@@ -615,6 +615,7 @@ mod tests {
         assert_eq!(types[2], "t : { a : U }");
     }
 
+    // regress: M4-CP4-R1-B1
     #[test]
     fn an_alias_expansion_does_not_leak_between_definitions() {
         // `Fun` reaches an expression through `P`'s constructor: the use's failure must not
@@ -625,6 +626,7 @@ mod tests {
         assert_eq!(types[1], "b : U -> U");
     }
 
+    // regress: M4-CP4-R1-B2
     #[test]
     fn a_failure_against_a_ground_row_does_not_cascade() {
         // `q` fails against `r`'s (ground) row below its top: `q`'s own row becomes the poison

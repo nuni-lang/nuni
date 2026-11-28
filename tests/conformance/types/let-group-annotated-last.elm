@@ -2,6 +2,7 @@
 -- expect: accept
 -- expect-type: f : elm/core:Basics.Int -> elm/core:Basics.Int
 -- expect-resolved: f = ;
+-- regress: M4-CP3-R1-B1
 module Main exposing (..)
 
 

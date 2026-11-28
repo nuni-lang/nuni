@@ -353,6 +353,11 @@ modules each using 50 values of one module with large record types). Budgets: in
   a walk from the merged root poisons the nodes that close a cycle, and only those, so a
   cycle cannot outlive the failure and every other part keeps its type, as in Elm
   (conformance and driver tests).
+- CP9–CP10 (architecture D20, at close): freeze adds types or digests only when no verdict
+  changes and nuni agrees with the oracle at the new phase, so a declined Elm accident beyond
+  a test's phase is held, not frozen (`names/top-level-cycle-through-lambda`); digests are
+  compared without surrounding whitespace and only for the definitions the harness compares.
+  Ten re-plants; the M4 bugs without one are listed with reasons in `tests/replant/README.md`.
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 18 blockers, 9 distinct, all fixed;
