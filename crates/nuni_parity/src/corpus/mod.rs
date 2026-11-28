@@ -351,20 +351,8 @@ fn judge_instances(
             }
         }
     }
-    // What refers to a specialized member, to a fixpoint.
-    loop {
-        let before = specialized.len();
-        for (m, defs) in refs {
-            for (d, targets) in defs {
-                if targets.iter().any(|t| specialized.contains(t)) {
-                    specialized.insert((m.clone(), d.clone()));
-                }
-            }
-        }
-        if specialized.len() == before {
-            break;
-        }
-    }
+    // And what refers to a specialized member.
+    crate::run::close_over_refs(refs, &mut specialized);
     for (m, d, line) in outside {
         if specialized.contains(&(m, d)) {
             out.grouped.push(format!("{line} (uses a specialized recursive group's member)"));

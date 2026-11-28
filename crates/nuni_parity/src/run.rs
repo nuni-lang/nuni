@@ -57,6 +57,23 @@ pub struct Report {
 /// Per module, per definition, the root-package values it refers to, as (module, definition).
 pub type Refs = BTreeMap<String, BTreeMap<String, Vec<(String, String)>>>;
 
+/// Adds to `set` every definition that refers to one in it, transitively (a fixpoint).
+pub fn close_over_refs(refs: &Refs, set: &mut BTreeSet<(String, String)>) {
+    loop {
+        let before = set.len();
+        for (m, defs) in refs {
+            for (d, targets) in defs {
+                if targets.iter().any(|t| set.contains(t)) {
+                    set.insert((m.clone(), d.clone()));
+                }
+            }
+        }
+        if set.len() == before {
+            break;
+        }
+    }
+}
+
 /// Per root module (by name), what corpus ledger rules need from nuni's analysis.
 #[derive(Clone, Debug, Default)]
 pub struct Facts {

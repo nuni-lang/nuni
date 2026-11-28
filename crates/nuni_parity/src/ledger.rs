@@ -119,19 +119,7 @@ pub fn apply_corpus_rules(entries: &[Entry], report: &mut crate::run::Report) {
         .iter()
         .flat_map(|(m, ds)| ds.iter().map(move |d| (m.clone(), d.clone())))
         .collect();
-    loop {
-        let before = affected.len();
-        for (m, defs) in &f.refs {
-            for (d, targets) in defs {
-                if targets.iter().any(|t| affected.contains(t)) {
-                    affected.insert((m.clone(), d.clone()));
-                }
-            }
-        }
-        if affected.len() == before {
-            break;
-        }
-    }
+    crate::run::close_over_refs(&f.refs, &mut affected);
     let hit = |m: &str, d: &str| affected.contains(&(m.to_owned(), d.to_owned()));
     let mut explained: std::collections::BTreeSet<String> = Default::default();
     let mut fired = Vec::new();
