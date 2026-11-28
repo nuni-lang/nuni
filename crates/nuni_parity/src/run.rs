@@ -215,7 +215,8 @@ impl Tally {
         out
     }
 
-    /// Adds another tally's lines (not its counts of cases, matches and first errors).
+    /// Adds another tally's lines and its first-error metric (not its counts of cases, matches
+    /// and `first_error_differs`).
     pub fn merge(&mut self, other: Tally) {
         self.first_errors.merge(other.first_errors);
         self.mismatches.extend(other.mismatches);
@@ -923,6 +924,24 @@ mod tests {
         r.phase = phase;
         r.types = types.iter().map(|(a, b)| ((*a).to_owned(), (*b).to_owned())).collect();
         r
+    }
+
+    #[test]
+    fn agreed_rejections_count_their_first_errors_by_phase() {
+        let region = |l| Some(Region { start: [l, 1], end: [l, 2] });
+        let mut o = [
+            rec("A", Verdict::Reject, Some(Phase::Types), &[]),
+            rec("B", Verdict::Reject, Some(Phase::Types), &[]),
+            rec("C", Verdict::Accept, None, &[]),
+        ];
+        let mut n = o.clone();
+        o[0].first_error = region(3);
+        n[0].first_error = region(3);
+        o[1].first_error = region(4);
+        n[1].first_error = region(5);
+        let mut r = Report::default();
+        compare(&o, &n, Phase::Types, &mut r);
+        assert_eq!(r.first_errors.to_string(), "first errors as Elm's: types 1/2");
     }
 
     #[test]

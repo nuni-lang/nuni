@@ -4,8 +4,8 @@
 //! Everything here is plain data in flat arrays addressed by `u32` IDs (data-oriented
 //! design; architecture: Data formats & layout). Variable-length children live in a shared
 //! `extra` array as `(start, len)` ranges. This crate holds no algorithms beyond construction
-//! and traversal: canonicalization lives in `nuni_canon`, inference in `nuni_types`, verification in
-//! `nuni_recheck`.
+//! and traversal: canonicalization lives in `nuni_canon`, inference in `nuni_types`,
+//! verification in `nuni_recheck`.
 
 use nuni_base::hash::FxHashMap as HashMap;
 use std::sync::Arc;

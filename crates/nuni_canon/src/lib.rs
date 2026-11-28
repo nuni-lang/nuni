@@ -655,7 +655,6 @@ pub fn tarjan(n: usize, edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
     out
 }
 
-/// An entry of an `exposing` list with its byte range.
 /// What [`canonicalize`] reads.
 pub struct ModuleInput<'a> {
     /// The module's session ID.
@@ -724,6 +723,7 @@ pub fn default_imports(package: &str) -> &'static [ImportSpec] {
     if package == "elm/core" { &[] } else { &DEFAULT_IMPORTS }
 }
 
+/// An entry of an `exposing` list with its byte range.
 type ExposedAt = (env::Exposed, (u32, u32));
 
 /// Canonicalizes one module.

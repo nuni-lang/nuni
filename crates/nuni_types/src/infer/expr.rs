@@ -284,7 +284,7 @@ impl Infer<'_> {
         let mut args = Vec::with_capacity(order.len());
         for &f in order {
             let rk = self.rank(f);
-            let range = &self.fpool[start as usize..(start + len) as usize];
+            let range = self.fields(start, len);
             let j = range.binary_search_by_key(&rk, |&(g, _)| self.rank(g)).ok()?;
             args.push(range[j].1);
         }

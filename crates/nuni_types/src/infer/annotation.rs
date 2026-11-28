@@ -126,7 +126,7 @@ impl Infer<'_> {
     /// written fields winning (`gatherFields`), and anything else is the bad-extension error.
     pub(super) fn extended(&mut self, fields: Vec<(Symbol, u32)>, ext: u32, at: (u32, u32)) -> u32 {
         let e = self.find(ext);
-        match self.content[e as usize] {
+        match self.content_of(e) {
             Content::Flex(_) | Content::Rigid(..) | Content::Error | Content::EmptyRecord => {
                 self.record(fields, e)
             }
@@ -135,8 +135,7 @@ impl Infer<'_> {
                     return self.fresh(Content::Error);
                 };
                 let mut all = fields;
-                for k in start..start + len {
-                    let (f, x) = self.fpool[k as usize];
+                for &(f, x) in self.fields(start, len) {
                     if !all.iter().any(|&(g, _)| g == f) {
                         all.push((f, x));
                     }
@@ -189,9 +188,9 @@ impl Infer<'_> {
         let t = self.annotation_type(decl.body, &mut names);
         // A poisoned expansion is not shared (its uses fail independently).
         let root = self.find(t);
-        if self.ground[root as usize] {
+        if self.is_ground(root) {
             self.alias_memo.insert((idx, key), t);
-        } else if self.share_expansions && !matches!(self.content[root as usize], Content::Error) {
+        } else if self.share_expansions && !matches!(self.content_of(root), Content::Error) {
             self.alias_scope.insert((idx, key), t);
         }
         t
@@ -210,15 +209,14 @@ impl Infer<'_> {
         let mut vars = Vec::new();
         self.new_walk();
         self.generic_vars(ann, &mut vars, 0);
-        let skolems: Vec<u32> =
-            vars.iter().map(|&g| self.fresh(self.content[g as usize])).collect();
+        let skolems: Vec<u32> = vars.iter().map(|&g| self.fresh(self.content_of(g))).collect();
         self.new_instance();
         // The scope is extended in place and restored after (no copy per definition).
         let mut shadowed = Vec::new();
         for (&g, &s) in vars.iter().zip(&skolems) {
             self.set_copy(g, s);
             self.skolems.push((s, g));
-            if let Content::Rigid(name, _) = self.content[g as usize] {
+            if let Content::Rigid(name, _) = self.content_of(g) {
                 shadowed.push((name, self.rtv.insert(name, s)));
             }
         }

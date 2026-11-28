@@ -75,12 +75,13 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "nuni_base",
+ "nuni_canon",
  "nuni_driver",
  "nuni_elm_project",
  "nuni_ir",
  "nuni_recheck",
- "nuni_sema",
  "nuni_syntax",
+ "nuni_types",
 ]
 
 [[package]]
@@ -88,13 +89,23 @@ name = "nuni_base"
 version = "0.1.0"
 
 [[package]]
-name = "nuni_driver"
+name = "nuni_canon"
 version = "0.1.0"
 dependencies = [
  "nuni_base",
  "nuni_ir",
- "nuni_sema",
  "nuni_syntax",
+]
+
+[[package]]
+name = "nuni_driver"
+version = "0.1.0"
+dependencies = [
+ "nuni_base",
+ "nuni_canon",
+ "nuni_ir",
+ "nuni_syntax",
+ "nuni_types",
 ]
 
 [[package]]
@@ -122,19 +133,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "nuni_sema"
-version = "0.1.0"
-dependencies = [
- "nuni_base",
- "nuni_ir",
- "nuni_syntax",
-]
-
-[[package]]
 name = "nuni_syntax"
 version = "0.1.0"
 dependencies = [
  "nuni_base",
+]
+
+[[package]]
+name = "nuni_types"
+version = "0.1.0"
+dependencies = [
+ "nuni_base",
+ "nuni_ir",
 ]
 
 [[package]]

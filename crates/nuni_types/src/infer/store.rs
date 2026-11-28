@@ -1,11 +1,36 @@
 //! The store: type variables as a union-find over flat arrays (`parent`, `level`, `content`,
 //! `ground`) with path halving, their child pools, and the scratch marks walks and
-//! instantiations use. The only code that knows the layout; the rest of inference reads and
-//! writes variables through it.
+//! instantiations use. The typing walk (`expr`, `pattern`, `group`, `annotation`) reads
+//! variables only through it; the solver (`unify`, `row`, `generalize`, `import`, `freeze`)
+//! works on the arrays directly, as the representation it maintains.
 
 use super::*;
 
 impl Infer<'_> {
+    /// A variable's content (of `v` itself: callers pass a root from [`Infer::find`]).
+    #[inline]
+    pub(super) fn content_of(&self, v: u32) -> Content {
+        self.content[v as usize]
+    }
+
+    /// A variable's level.
+    #[inline]
+    pub(super) fn level_of(&self, v: u32) -> u32 {
+        self.level[v as usize]
+    }
+
+    /// Whether a variable is a shared ground node.
+    #[inline]
+    pub(super) fn is_ground(&self, v: u32) -> bool {
+        self.ground[v as usize]
+    }
+
+    /// A record's fields, `fpool[start..start + len]`.
+    #[inline]
+    pub(super) fn fields(&self, start: u32, len: u32) -> &[(Symbol, u32)] {
+        &self.fpool[start as usize..(start + len) as usize]
+    }
+
     pub(super) fn con_id(&mut self, c: TyCon) -> u32 {
         let next = self.cons.len() as u32;
         let id = *self.con_ids.entry(c).or_insert(next);

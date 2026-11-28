@@ -236,6 +236,9 @@ gains its bank and the regressions of M1–M3.
   `check` returns only its own diagnostics; the driver appends them after
   canonicalization's (the order `analyze` produced). The first-error counter prints
   `first errors as Elm's: <phase> k/n` per check.
+- CP1 (review B1): the typing walk (`expr`, `pattern`, `group`, `annotation`) reads variables
+  through the store's accessors; the solver modules (`unify`, `row`, `generalize`, `import`,
+  `freeze`) work on the arrays directly, as the representation they maintain.
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 18 blockers, 9 distinct; all

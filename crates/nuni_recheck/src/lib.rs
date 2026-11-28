@@ -1,7 +1,7 @@
 //! An independent checker for the typed IR (I7): it verifies that every expression's type
 //! agrees with its children's types and the recorded instantiations, without re-running
-//! inference. It must not depend on `nuni_canon` or `nuni_types` (the crate graph test enforces it), so that
-//! a bug in inference cannot hide itself here.
+//! inference. It must not depend on `nuni_canon` or `nuni_types` (the crate graph test
+//! enforces it), so that a bug in inference cannot hide itself here.
 //!
 //! The rules read recorded types only:
 //! - a literal has its literal's type (an integer: `number`, `Int` or `Float`);

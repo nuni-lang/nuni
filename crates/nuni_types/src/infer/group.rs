@@ -32,7 +32,7 @@ impl Infer<'_> {
                         self.new_walk();
                         self.generic_vars(t, &mut fresh, 0);
                         for g in fresh {
-                            if let Content::Rigid(name, _) = self.content[g as usize] {
+                            if let Content::Rigid(name, _) = self.content_of(g) {
                                 rigids.remove(&name);
                             }
                         }
@@ -115,9 +115,7 @@ impl Infer<'_> {
             // checked later can reach these skolems (Elm: `isGeneric` after each body).
             for s in skolems {
                 let r = self.find(s);
-                if self.level[r as usize] <= outer
-                    && matches!(self.content[r as usize], Content::Rigid(..))
-                {
+                if self.level_of(r) <= outer && matches!(self.content_of(r), Content::Rigid(..)) {
                     self.report(
                         codes::ESCAPED_TYPE_VARIABLE,
                         at,
