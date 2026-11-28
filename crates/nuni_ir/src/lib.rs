@@ -691,6 +691,10 @@ pub struct TypeTable {
     /// Whether `dedup` covers `nodes` ([`TypeTable::from_distinct`] defers it to the first
     /// [`TypeTable::intern`]).
     indexed: bool,
+    /// Per node of a frozen table: whether it is ground (no variable or poison below it), and
+    /// for a record whether its fields all are. Computed once by [`TypeTable::freeze`], so
+    /// every importer of an interface reads it instead of rescanning the table.
+    ground: Vec<(bool, bool)>,
 }
 
 impl TypeTable {
@@ -703,12 +707,46 @@ impl TypeTable {
             dedup: HashMap::default(),
             frozen: false,
             indexed: false,
+            ground: Vec::new(),
         }
     }
 
-    /// The same table, frozen: its dedup map is dropped (interfaces keep only the nodes).
+    /// The same table, frozen: its dedup map is dropped (interfaces keep only the nodes), and
+    /// its ground bits computed ([`TypeTable::ground_bits`]). A node's children precede it.
     pub fn freeze(self) -> TypeTable {
-        TypeTable { nodes: self.nodes, dedup: HashMap::default(), frozen: true, indexed: false }
+        let mut t = TypeTable {
+            nodes: self.nodes,
+            dedup: HashMap::default(),
+            frozen: true,
+            indexed: false,
+            ground: Vec::new(),
+        };
+        let mut g: Vec<(bool, bool)> = Vec::with_capacity(t.len());
+        for i in 0..t.len() {
+            let gr = |x: TypeId| g.get(x.0 as usize).is_some_and(|b| b.0);
+            let bits = match t.view(TypeId(i as u32)) {
+                TypeView::Var { .. } | TypeView::Error => (false, false),
+                TypeView::Unit => (true, false),
+                TypeView::Fn(a, b) => (gr(a) && gr(b), false),
+                TypeView::App(_, xs) | TypeView::Tuple(xs) => (xs.iter().all(|&x| gr(x)), false),
+                TypeView::Record { fields, ext, .. } => {
+                    let fields_ground = fields.iter().all(|&(_, x)| gr(x));
+                    (fields_ground && ext.is_none_or(gr), fields_ground)
+                }
+                TypeView::Alias { actual, .. } => {
+                    g.get(actual.0 as usize).copied().unwrap_or_default()
+                }
+            };
+            g.push(bits);
+        }
+        t.ground = g;
+        t
+    }
+
+    /// Of a frozen table's node: whether it is ground, and for a record whether its fields
+    /// all are; `(false, false)` for an unfrozen table.
+    pub fn ground_bits(&self, id: TypeId) -> (bool, bool) {
+        self.ground.get(id.0 as usize).copied().unwrap_or_default()
     }
 
     /// Interns a node. Panics on a frozen table (an internal invariant: interfaces are never

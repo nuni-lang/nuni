@@ -523,3 +523,41 @@ Full-check ratio (tracked, not gated): `nuni check` of NoRedInk/noredink-ui 35.9
 modules, dependencies from source) through Types 58.7 ms (through Names 43.7), against elm
 0.19.1's cold full build 0.36 s (`bench oracle-phases`, remeasured): 16% (6.1x faster).
 
+
+### Guard optimize (2026-11-27, load 0.7–2.4)
+Environment as CP8: release with debug symbols and frame pointers (`target/perf`), Ryzen 9
+5900X, `perf/bench.sh` (hyperfine, 15 runs, median). Noise threshold 3% (spreads 2–8%; A/B
+runs of the same binary differ by up to 2.5%).
+- Regression gate: every workload re-benched against CP8 (`target/perf/guard-bench.txt`).
+  The raw numbers are 9–15% slower on chains and mm-wide, but an A/B against the CP8 build
+  (`07eff65`, 20 runs, same load) shows no code change: W3 4000 71.9 → 71.8 ms, mm-wide 4x
+  233.1 → 233.9, s5-chain 2x 162.2 → 166.2, W2 400000 25.1 → 25.0, rec-imported-ext 2x 26.3 →
+  26.0, W1 8000 83.4 → 84.4 (−1.2% to +2.5%): the machine is slower than at CP8. Pass.
+- Scaling: every workload grows at most 2x per doubling (fixed costs plus linear), except
+  rec-imported-poly (x3.8, x3.9: fields x uses, both scaled; designed, the per-use budget).
+- Profiles (callgrind, Ir): noredink-ui 1.28 G, flat (top self frame memcpy 3.7%, then
+  `advance_elm_col` 3.1%, lexing, then inference's `unify`/`occurs_adjust`/`child` 1–2% each);
+  inference 48% inclusive, as the design expects. rec-ext 4x, mm-types 4x, top-dag 20: flat,
+  lexing elm/core on top. No frame over 20%.
+- Allocations (DHAT, noredink-ui): 929,476 blocks, 221 MB; malloc + free about 8% of Ir. By
+  nuni frame: FxHash map growth 10.3%, symbol vectors 7.2%, CST node vectors 6.4%, TypeId
+  vectors 6.3%, `unify_record` 5.9%, `freeze` 5.4%, `alias_type` 4.0%, `tarjan` 2.8%,
+  `expr`'s frame stack 2.7%, `segments` 2.7%, `members` 2.5%. Each inference site is under 1%
+  of runtime: below the threshold, so no guard change.
+- `break_cycles` (CP8 round 4 N1): a deep failing pair of private chains (`x_k = [ x_(k-1) ]`
+  from `1` against the same from `\a -> a`, n = 1,000–8,000) ends in the work-budget `Limit`
+  before failing, in time linear in n (68 / 91 / 151 / 298 ms); the repeated walk is not
+  reachable on a measured path.
+No code changed.
+
+Deferred to full pass:
+- Per-use and per-unification allocations in inference (CP3 N2, CP4 N1): `unify_record` and
+  `segments` vectors (8.6% of blocks), `freeze` (5.4%), `alias_type`'s argument vectors
+  (4.0%), `expr`'s frame stack (2.7%, one per outermost call), `members` in instantiation
+  (2.5%); a scratch stack held by `Infer` would remove most. Together under 4% of noredink-ui.
+- `break_cycles` once per failed `expect` from its two roots (CP8 round 4 N1), if a workload
+  ever reaches it.
+- Polymorphic chains (`x_k = [ x_(k-1) ]` from `1`, or W3's lambdas) hit the work budget at
+  about 1,000 definitions: instantiation copies the chain at each use (n²/2; Elm copies too).
+  Whether the budget should count a chain's copies against its size is a full-pass question
+  (I5); no corpus module comes near it.

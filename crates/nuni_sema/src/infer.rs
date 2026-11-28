@@ -107,7 +107,6 @@ struct Infer<'a> {
     /// The imported modules' interfaces.
     ifaces: HashMap<ModuleId, &'a Interface>,
     /// Per imported table, whether each type reaches no variable (ground), computed once.
-    iface_ground: HashMap<ModuleId, Vec<(bool, bool)>>,
     /// Imported ground types, converted once per module and shared.
     conv_ground: HashMap<(ModuleId, TypeId), u32>,
     /// Imported records whose fields are all ground: their field range, converted once.
@@ -1836,29 +1835,7 @@ impl<'a> Infer<'a> {
 
     /// [`Infer::ground_of`], and for a record whether its fields all are ground.
     fn ground_bits(&mut self, m: ModuleId, t: TypeId) -> (bool, bool) {
-        if !self.iface_ground.contains_key(&m) {
-            let table = &self.ifaces[&m].types;
-            let mut g: Vec<(bool, bool)> = Vec::with_capacity(table.len());
-            for i in 0..table.len() {
-                let gr = |x: TypeId| g[x.0 as usize].0;
-                let bits = match table.view(TypeId(i as u32)) {
-                    TypeView::Var { .. } | TypeView::Error => (false, false),
-                    TypeView::Unit => (true, false),
-                    TypeView::Fn(a, b) => (gr(a) && gr(b), false),
-                    TypeView::App(_, xs) | TypeView::Tuple(xs) => {
-                        (xs.iter().all(|&x| gr(x)), false)
-                    }
-                    TypeView::Record { fields, ext, .. } => {
-                        let fields_ground = fields.iter().all(|&(_, x)| gr(x));
-                        (fields_ground && ext.is_none_or(gr), fields_ground)
-                    }
-                    TypeView::Alias { actual, .. } => g[actual.0 as usize],
-                };
-                g.push(bits);
-            }
-            self.iface_ground.insert(m, g);
-        }
-        self.iface_ground[&m].get(t.0 as usize).copied().unwrap_or((false, false))
+        self.ifaces[&m].types.ground_bits(t)
     }
 
     /// Converts type `t` of module `m`'s interface. Its variables are `subst`'s (quantifiers,
@@ -2744,7 +2721,6 @@ pub fn infer(
         alias_scope: HashMap::default(),
         record_memo: HashMap::default(),
         ifaces,
-        iface_ground: HashMap::default(),
         conv_ground: HashMap::default(),
         conv_fields: HashMap::default(),
         tycon,
