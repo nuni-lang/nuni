@@ -9,10 +9,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use nuni_parity::conformance::TEST_ELM_JSON;
 use nuni_parity::corpus::manifest::{Entry, Manifest};
 use nuni_parity::corpus::{key_extra, module_paths};
 use nuni_parity::oracle::{RunSpec, Variant};
+use nuni_suite::header::TEST_ELM_JSON;
 
 /// The scratch cache and repository, with the fixture built; `None` when the oracle is skipped.
 fn fixture(name: &str) -> Option<(PathBuf, PathBuf, PathBuf)> {
@@ -50,7 +50,7 @@ fn fixture(name: &str) -> Option<(PathBuf, PathBuf, PathBuf)> {
 
     // The dependencies' sources, where `corpus fetch` puts them (nuni checks them too).
     let packages = oracle.ensure_elm_home().expect("the oracle's home").join("0.19.1/packages");
-    for dep in nuni_parity::conformance::TEST_APP_DEPENDENCIES {
+    for dep in nuni_suite::header::TEST_APP_DEPENDENCIES {
         copy_dir(&packages.join(dep), &cache.join("corpus/src").join(dep));
     }
 

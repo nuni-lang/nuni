@@ -16,6 +16,7 @@ nuni_sema = { path = "crates/nuni_sema" }
 nuni_driver = { path = "crates/nuni_driver" }
 nuni_elm_project = { path = "crates/nuni_elm_project" }
 nuni_recheck = { path = "crates/nuni_recheck" }
+nuni_suite = { path = "crates/nuni_suite" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

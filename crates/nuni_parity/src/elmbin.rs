@@ -33,7 +33,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use crate::normtype::RawType;
+use nuni_suite::normtype::RawType;
 
 /// The deepest type term the decoder accepts (architecture I5: type-term depth).
 pub const MAX_TYPE_DEPTH: u32 = 10_000;
@@ -624,7 +624,7 @@ mod tests {
         let t = r.tipe(0).unwrap();
         assert_eq!(r.pos, b.len());
         let raw = to_raw(&t, Aliases::Expand);
-        assert_eq!(crate::normtype::normalize(&raw).to_string(), "elm/core:Maybe.Maybe t0");
+        assert_eq!(nuni_suite::normtype::normalize(&raw).to_string(), "elm/core:Maybe.Maybe t0");
     }
 
     #[test]
@@ -659,9 +659,9 @@ mod tests {
                 None,
             ))),
         );
-        let expanded = crate::normtype::normalize(&to_raw(&pair, Aliases::Expand)).to_string();
+        let expanded = nuni_suite::normtype::normalize(&to_raw(&pair, Aliases::Expand)).to_string();
         assert_eq!(expanded, "(elm/core:Basics.Int, elm/core:Basics.Int)");
-        let kept = crate::normtype::normalize(&to_raw(&pair, Aliases::Keep)).to_string();
+        let kept = nuni_suite::normtype::normalize(&to_raw(&pair, Aliases::Keep)).to_string();
         assert_eq!(kept, "elm/core:M.Pair elm/core:Basics.Int");
         // Filled: the body is already instantiated; the args are not substituted again.
         let filled = Type::Alias(
@@ -670,7 +670,10 @@ mod tests {
             vec![("a".into(), Type::Unit)],
             AliasType::Filled(Box::new(Type::Var("b".into()))),
         );
-        assert_eq!(crate::normtype::normalize(&to_raw(&filled, Aliases::Expand)).to_string(), "t0");
+        assert_eq!(
+            nuni_suite::normtype::normalize(&to_raw(&filled, Aliases::Expand)).to_string(),
+            "t0"
+        );
     }
 
     #[test]
@@ -688,7 +691,7 @@ mod tests {
             ))),
         );
         assert_eq!(
-            crate::normtype::normalize(&to_raw(&named, Aliases::Expand)).to_string(),
+            nuni_suite::normtype::normalize(&to_raw(&named, Aliases::Expand)).to_string(),
             "{ age : elm/core:Basics.Int, name : elm/core:String.String }"
         );
     }
@@ -717,7 +720,8 @@ mod tests {
         nuni_base::on_big_stack(|| {
             let deepest = deep_elmi(MAX_TYPE_DEPTH as usize - 1);
             let iface = read_elmi(&deepest).expect("depth 10,000 is allowed");
-            let t = crate::normtype::normalize(&to_raw(&iface.values[0].1.tipe, Aliases::Expand));
+            let t =
+                nuni_suite::normtype::normalize(&to_raw(&iface.values[0].1.tipe, Aliases::Expand));
             let printed = t.to_string();
             assert!(printed.starts_with("((((") && printed.ends_with("-> ()"));
             let e = read_elmi(&deep_elmi(MAX_TYPE_DEPTH as usize)).unwrap_err();

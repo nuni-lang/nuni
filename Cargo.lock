@@ -312,6 +312,7 @@ dependencies = [
  "nuni_ir",
  "nuni_recheck",
  "nuni_sema",
+ "nuni_suite",
  "nuni_syntax",
  "serde",
  "serde_json",
@@ -335,6 +336,16 @@ name = "nuni_sema"
 version = "0.1.0"
 dependencies = [
  "nuni_base",
+ "nuni_ir",
+ "nuni_syntax",
+]
+
+[[package]]
+name = "nuni_suite"
+version = "0.1.0"
+dependencies = [
+ "nuni_base",
+ "nuni_driver",
  "nuni_ir",
  "nuni_syntax",
 ]

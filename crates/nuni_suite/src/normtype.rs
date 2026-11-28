@@ -1,4 +1,4 @@
-//! Normalized types: the one printer, parser and comparator for Gate B.
+//! Normalized types: the one printer, parser and comparator for test headers and Gate B.
 //!
 //! Both sides of a parity comparison (types decoded from the oracle's `.elmi`, and types
 //! inferred by nuni) are brought into one canonical form, then compared structurally. The

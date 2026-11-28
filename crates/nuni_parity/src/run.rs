@@ -10,8 +10,6 @@
 //!   compares `types` of accepted modules. `first_error` is reported as a metric only.
 //!   Records that are `excluded`, `limit` or `internal` on either side are counted and
 //!   listed, never matched.
-//! - **Headers.** When a module carries a conformance header, the oracle's verdict, phase and
-//!   types are also checked against it, unless it cites a ledger entry.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -20,12 +18,11 @@ use nuni_base::{DiagKind, Phase};
 use nuni_driver::{Options, Retain, Verdict as NuniVerdict, check};
 use sha2::{Digest, Sha256};
 
-use crate::conformance::parse_header;
 use crate::elmbin::{self, Aliases};
-use crate::normtype::{normalize, same};
-use crate::nuni_side::module_types;
 use crate::oracle::{Oracle, OracleError, OracleVerdict, Variant, elmi_name, module_verdicts};
 use crate::record::{Record, Region, Verdict};
+use nuni_suite::extract::module_types;
+use nuni_suite::normtype::{normalize, same};
 
 /// How a run ended.
 #[derive(Clone, Debug, Default)]
@@ -493,7 +490,8 @@ pub fn compare_project(
         .modules
         .iter()
         .map(|m| {
-            let projected = project_nuni(m.verdict, &m.diagnostics, through);
+            let projected =
+                nuni_suite::runner::projected_verdict(m.verdict, &m.diagnostics, through);
             // Every internal error fails the run (M2-D4), even on a module rejected earlier
             // (the driver analyzes syntax-broken modules too); one that still decides the
             // verdict is reported by the comparison instead.
@@ -525,7 +523,7 @@ pub fn compare_project(
                 r.types = module_types(m, &result.interner);
             }
             if verdict == Verdict::Accept && check_r {
-                r.resolved = crate::nuni_side::module_digests(m, &result);
+                r.resolved = nuni_suite::extract::module_digests(m, &result);
             }
             r
         })
@@ -551,59 +549,6 @@ pub fn compare_project(
     let unjudged = unjudged(&oracle_records, &imports, through);
     compare_judged(&oracle_records, &nuni_records, through, &unjudged, &mut report);
     report.internal.extend(internal_late);
-
-    // Headers versus the oracle.
-    for (m, src) in root.modules.iter().map(|m| (m, String::from_utf8_lossy(&m.bytes).into_owned()))
-    {
-        // Only a module that starts with a conformance key carries a header; any other
-        // leading comment (`-- Note: …`) is ordinary source.
-        if !(src.starts_with("-- nuni-test:") || src.starts_with("-- expect:")) {
-            continue;
-        }
-        let header = match parse_header(&src) {
-            Ok(h) => h,
-            Err(e) => {
-                report.mismatches.push(format!("{}: malformed conformance header: {e}", m.name));
-                continue;
-            }
-        };
-        if header.ledger.is_some() {
-            continue;
-        }
-        let Some(o) = oracle_records.iter().find(|r| r.module == m.name) else { continue };
-        if let Some(expect) = &header.expect {
-            let (want_v, want_p) = expect.record();
-            if o.verdict == Verdict::Excluded {
-                continue; // already counted as not comparable
-            }
-            if (o.verdict, o.phase) != (want_v, want_p) {
-                report.mismatches.push(format!(
-                    "{}: the oracle says {:?} {:?}, the header says {expect:?}",
-                    m.name, o.verdict, o.phase
-                ));
-            }
-        }
-        // Resolution digests are read through Names and on.
-        for (def, want) in header.resolved.iter().filter(|_| through >= Phase::Names) {
-            match o.resolved.get(def) {
-                Some(got) if got == want => {}
-                got => report.mismatches.push(format!(
-                    "{}.{def}: the oracle resolves {got:?}, the header says {want}",
-                    m.name
-                )),
-            }
-        }
-        // Types are known only when the comparison goes through Types.
-        for (def, want) in header.types.iter().filter(|_| through >= Phase::Types) {
-            match o.types.get(def) {
-                Some(got) if same(got, want).unwrap_or(false) => {}
-                got => report.mismatches.push(format!(
-                    "{}.{def}: the oracle says {got:?}, the header says {want}",
-                    m.name
-                )),
-            }
-        }
-    }
 
     report.oracle = oracle_records;
     report.nuni = nuni_records;
@@ -680,23 +625,6 @@ fn oracle_record(
             r.reason = Some(why);
             r
         }
-    }
-}
-
-/// The milestone projection on the nuni side (plan M2-D4): a `Limit` or `Internal` raised in a
-/// phase after `through` does not decide the verdict. (An `Internal` is still listed as a bug
-/// by the caller.)
-fn project_nuni(
-    verdict: NuniVerdict,
-    diags: &[nuni_base::Diagnostic],
-    through: Phase,
-) -> NuniVerdict {
-    let late = |d: &nuni_base::Diagnostic| d.kind != DiagKind::Error && d.phase > through;
-    if diags.iter().any(late) {
-        let kept: Vec<_> = diags.iter().filter(|d| !late(d)).cloned().collect();
-        nuni_driver::verdict(&kept)
-    } else {
-        verdict
     }
 }
 
@@ -1086,19 +1014,35 @@ mod tests {
         let internal = Diagnostic::internal(Phase::Names, at, "x");
         let syntax = Diagnostic::error(Phase::Syntax, codes::PARSE_ERROR, at, "x");
         assert_eq!(
-            project_nuni(NuniVerdict::Limit, std::slice::from_ref(&limit), Phase::Syntax),
+            nuni_suite::runner::projected_verdict(
+                NuniVerdict::Limit,
+                std::slice::from_ref(&limit),
+                Phase::Syntax
+            ),
             NuniVerdict::Accept
         );
         assert_eq!(
-            project_nuni(NuniVerdict::Limit, std::slice::from_ref(&limit), Phase::Types),
+            nuni_suite::runner::projected_verdict(
+                NuniVerdict::Limit,
+                std::slice::from_ref(&limit),
+                Phase::Types
+            ),
             NuniVerdict::Limit
         );
         assert_eq!(
-            project_nuni(NuniVerdict::Internal, std::slice::from_ref(&internal), Phase::Syntax),
+            nuni_suite::runner::projected_verdict(
+                NuniVerdict::Internal,
+                std::slice::from_ref(&internal),
+                Phase::Syntax
+            ),
             NuniVerdict::Accept
         );
         assert_eq!(
-            project_nuni(NuniVerdict::Reject(Phase::Syntax), &[internal, syntax], Phase::Syntax),
+            nuni_suite::runner::projected_verdict(
+                NuniVerdict::Reject(Phase::Syntax),
+                &[internal, syntax],
+                Phase::Syntax
+            ),
             NuniVerdict::Reject(Phase::Syntax)
         );
     }

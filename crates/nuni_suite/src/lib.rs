@@ -1,0 +1,15 @@
+//! nuni's own test suite (architecture D20): what outlives the parity harness. Test headers
+//! and the runner that checks nuni against them with no oracle, the test-project loader over
+//! the vendored prelude (`tests/prelude/`), and the normalized types, instance check and
+//! extraction that headers and the harness compare in.
+//!
+//! It must not use `nuni_elm_project`, dependency solving or `ELM_HOME`; `nuni_parity` may
+//! depend on it, never the reverse.
+
+pub mod extract;
+pub mod header;
+pub mod instance;
+mod json;
+pub mod load;
+pub mod normtype;
+pub mod runner;

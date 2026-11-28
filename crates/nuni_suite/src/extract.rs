@@ -1,4 +1,5 @@
-//! nuni's side of a parity comparison: converting nuni's results into parity terms.
+//! Type and resolution-digest extraction: nuni's results in the terms tests compare (normalized
+//! types per definition, digests per definition), for the suite and the parity harness alike.
 
 use std::collections::BTreeMap;
 

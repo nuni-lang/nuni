@@ -8,8 +8,8 @@
 use std::path::{Path, PathBuf};
 
 use nuni_parity::elmbin::{self, Aliases};
-use nuni_parity::normtype::normalize;
 use nuni_parity::oracle::{Oracle, OracleError, OracleVerdict, Variant};
+use nuni_suite::normtype::normalize;
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/parity-fixtures")

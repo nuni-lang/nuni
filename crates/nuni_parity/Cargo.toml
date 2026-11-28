@@ -14,6 +14,7 @@ nuni_sema.workspace = true
 nuni_driver.workspace = true
 nuni_elm_project.workspace = true
 nuni_recheck.workspace = true
+nuni_suite.workspace = true
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 ureq = "3.5.2"

@@ -13,9 +13,9 @@ use std::path::Path;
 
 use nuni_base::Phase;
 use nuni_parity::elmbin::{self, Aliases, DependencyInterface, Interface};
-use nuni_parity::normtype::normalize;
 use nuni_parity::oracle::{Oracle, Variant};
 use nuni_parity::record;
+use nuni_suite::normtype::normalize;
 
 /// Prints every exposed value, operator (`Basics.(+)`) and constructor of an open union.
 fn print_values(module: &str, iface: &Interface) {

@@ -4,9 +4,9 @@
 use std::path::{Path, PathBuf};
 
 use nuni_driver::{Options, Retain, Verdict, check};
-use nuni_parity::conformance::{Expect, parse_header};
-use nuni_parity::normtype::same;
-use nuni_parity::nuni_side::module_types;
+use nuni_suite::extract::module_types;
+use nuni_suite::header::{Expect, parse as parse_header};
+use nuni_suite::normtype::same;
 
 /// A fixture with its dependencies (elm/core and elm/json, from the oracle's home); `None`
 /// when the oracle is skipped.

@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 
 use crate::elmbin::{self, AliasVis, Aliases, Assoc, DependencyInterface, UnionVis};
-use crate::normtype::{NType, RawType, normalize};
+use nuni_suite::normtype::{NType, RawType, normalize};
 
 /// One module of `docs.json`.
 #[derive(Deserialize, Debug)]

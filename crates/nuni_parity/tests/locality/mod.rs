@@ -1,8 +1,8 @@
 //! I9, recovery locality (architecture, "I9 definition"), shared by the Names (milestone 3) and
 //! Types (milestone 4) tests: a local mutation inside one top-level definition's body leaves the
-//! diagnostics of the checked phase, and the resolution digests (`nuni_side::module_digests`),
+//! diagnostics of the checked phase, and the resolution digests (`nuni_suite::extract::module_digests`),
 //! of every definition that does not refer to it, directly or through others, unchanged,
-//! modulo shifted spans; through Types, their types (`nuni_side::module_types`) too.
+//! modulo shifted spans; through Types, their types (`nuni_suite::extract::module_types`) too.
 //!
 //! Seeded mutants of corpus modules: a token after a definition's `=` is deleted, duplicated,
 //! swapped with the next or preceded by a copy of another token of the file. A mutant is kept
@@ -78,7 +78,7 @@ fn referrers(m: &ModuleOutcome, target: usize) -> BTreeSet<usize> {
             {
                 refs[i.0 as usize].insert(g.item.index() as usize);
             }
-            nuni_parity::nuni_side::expr_children(hir, e, &mut stack);
+            nuni_suite::extract::expr_children(hir, e, &mut stack);
         }
     }
     // Reverse reachability to `target`.
@@ -266,12 +266,12 @@ pub(crate) fn run(cfg: &Config) {
         kept += 1;
         let refs: BTreeSet<usize> = referrers(o1, k).union(&referrers(o2, k)).copied().collect();
         let (t1, t2) = (
-            nuni_parity::nuni_side::module_types(o1, &r1.interner),
-            nuni_parity::nuni_side::module_types(o2, &r2.interner),
+            nuni_suite::extract::module_types(o1, &r1.interner),
+            nuni_suite::extract::module_types(o2, &r2.interner),
         );
         let (d1, d2) = (
-            nuni_parity::nuni_side::module_digests(o1, &r1),
-            nuni_parity::nuni_side::module_digests(o2, &r2),
+            nuni_suite::extract::module_digests(o1, &r1),
+            nuni_suite::extract::module_digests(o2, &r2),
         );
         let hir = &o1.typed.as_ref().expect("analyzed").hir;
         // The comparison, skipping the referrers in `refs` and, when `skip_k`, the mutated

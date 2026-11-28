@@ -15,6 +15,12 @@ fn repo(name: &str) -> Option<(PathBuf, PathBuf)> {
     let tests = repo.join("tests/conformance/grammar");
     std::fs::create_dir_all(&tests).unwrap();
     std::fs::create_dir_all(repo.join("parity")).unwrap();
+    // The tests load against the repository's prelude.
+    let prelude = repo.join("tests/prelude");
+    if !prelude.exists() {
+        let real = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/prelude");
+        std::os::unix::fs::symlink(real.canonicalize().unwrap(), &prelude).unwrap();
+    }
     std::fs::write(
         tests.join("ok.elm"),
         "-- nuni-test: grammar.module.header\n-- expect: accept\nmodule Main exposing (..)\n\n\nx =\n    1\n",

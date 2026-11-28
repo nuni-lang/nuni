@@ -16,6 +16,7 @@ the negative suite. Type inference covers the whole language (milestone 4, in pr
 ```sh
 cargo build --release        # the pinned nightly (rust-toolchain.toml)
 cargo test --workspace       # oracle tests skip off Linux x86-64; NUNI_REQUIRE_ORACLE=1 forbids skips
+cargo test -p nuni_suite      # nuni against every test's header: no oracle, the prelude in tests/prelude
 ```
 
 ## The CLI

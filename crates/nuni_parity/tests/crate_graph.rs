@@ -15,6 +15,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("nuni_recheck", &["nuni_base", "nuni_ir"]),
     ("nuni_driver", &["nuni_base", "nuni_syntax", "nuni_ir", "nuni_sema"]),
     ("nuni_elm_project", &["nuni_base", "nuni_syntax", "nuni_driver"]),
+    // std-only; never `nuni_elm_project` (it outlives the harness).
+    ("nuni_suite", &["nuni_base", "nuni_syntax", "nuni_ir", "nuni_driver"]),
     (
         "nuni",
         &["nuni_base", "nuni_syntax", "nuni_ir", "nuni_sema", "nuni_driver", "nuni_elm_project"],

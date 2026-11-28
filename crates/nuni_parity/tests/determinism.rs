@@ -30,8 +30,8 @@ fn observe(project: &Project, options: Options) -> Vec<String> {
             "{} {:?} {diags:?} {:?} {:?}",
             m.name,
             m.verdict,
-            nuni_parity::nuni_side::module_types(m, &result.interner),
-            nuni_parity::nuni_side::module_digests(m, &result),
+            nuni_suite::extract::module_types(m, &result.interner),
+            nuni_suite::extract::module_digests(m, &result),
         ));
     }
     out
@@ -81,16 +81,15 @@ fn conformance_tests_are_deterministic() {
     let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("determinism");
     let mut problems = Vec::new();
     let mut n = 0;
-    let cases = nuni_parity::conformance::test_cases(&repo().join("tests/conformance")).unwrap();
+    let cases = nuni_suite::header::test_cases(&repo().join("tests/conformance")).unwrap();
     let total = cases.len();
     for case in cases {
         let dir = match &case {
-            nuni_parity::conformance::TestCase::Dir(d) => d.clone(),
-            nuni_parity::conformance::TestCase::File(f) => {
+            nuni_suite::header::TestCase::Dir(d) => d.clone(),
+            nuni_suite::header::TestCase::File(f) => {
                 let d = scratch.join(f.file_name().unwrap());
                 std::fs::create_dir_all(d.join("src")).unwrap();
-                std::fs::write(d.join("elm.json"), nuni_parity::conformance::TEST_ELM_JSON)
-                    .unwrap();
+                std::fs::write(d.join("elm.json"), nuni_suite::header::TEST_ELM_JSON).unwrap();
                 std::fs::copy(f, d.join("src/Main.elm")).unwrap();
                 d
             }

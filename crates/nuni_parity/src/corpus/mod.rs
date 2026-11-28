@@ -303,7 +303,7 @@ fn annotation_instances(
         .iter()
         .filter(|m| m.package == project.root && m.verdict == nuni_driver::Verdict::Accept)
     {
-        pristine.insert(m.name.clone(), crate::nuni_side::module_types(m, &result.interner));
+        pristine.insert(m.name.clone(), nuni_suite::extract::module_types(m, &result.interner));
     }
     judge_instances(&candidates, &pristine, &r.facts.unannotated_recursive, &r.facts.refs)
 }
@@ -325,14 +325,18 @@ fn judge_instances(
     let mut specialized: BTreeSet<(String, String)> = BTreeSet::new();
     for (module, name, stripped) in candidates {
         let parsed = pristine.get(module).and_then(|t| t.get(name)).and_then(|p| {
-            Some((p, crate::normtype::parse(stripped).ok()?, crate::normtype::parse(p).ok()?))
+            Some((
+                p,
+                nuni_suite::normtype::parse(stripped).ok()?,
+                nuni_suite::normtype::parse(p).ok()?,
+            ))
         });
         let Some((p, g, s)) = parsed else {
             out.skipped += 1;
             continue;
         };
         out.checked += 1;
-        if let Some(at) = crate::instance::mismatch(&g, &s) {
+        if let Some(at) = nuni_suite::instance::mismatch(&g, &s) {
             let line = format!(
                 "{module}.{name}: nuni's stripped type is not as general as the pristine one, at {at}: stripped {stripped}, pristine {p}"
             );

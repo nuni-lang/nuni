@@ -25,9 +25,9 @@ use nuni_base::Phase;
 use nuni_base::rng::SplitMix64;
 
 use super::{Corpus, has_glsl_block, module_paths};
-use crate::conformance::TEST_ELM_JSON;
 use crate::oracle::{OracleVerdict, Variant, module_verdicts};
 use crate::run::{Hooks, Report};
+use nuni_suite::header::TEST_ELM_JSON;
 
 /// A mutation operator.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
