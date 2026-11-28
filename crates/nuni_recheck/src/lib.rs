@@ -380,9 +380,7 @@ impl<'a> Check<'a> {
         match hir.exprs[e] {
             ExprKind::Literal(lit) => {
                 let ok = match (lit, self.view(t)) {
-                    (Literal::Int, TypeView::Var { class: Some(Class::Number), .. }) => {
-                        true
-                    }
+                    (Literal::Int, TypeView::Var { class: Some(Class::Number), .. }) => true,
                     (Literal::Int, TypeView::App(c, [])) => c == TyCon::INT || c == TyCon::FLOAT,
                     (Literal::Float, TypeView::App(c, [])) => c == TyCon::FLOAT,
                     (Literal::String, TypeView::App(c, [])) => c == TyCon::STRING,

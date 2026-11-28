@@ -20,9 +20,10 @@
 //!
 //! The occurs check runs when a variable is bound, and finds any cycle on its walk (two
 //! structures are linked before their members unify, which can close one); a failure is
-//! INFINITE TYPE, and a cycle a failed unification left is poisoned (`break_cycles`). Erroneous parts get the poison type `Error`, which unifies with anything
-//! silently (I6). Type terms deeper than [`MAX_TYPE_DEPTH`] and work beyond the budget give
-//! `Limit` diagnostics (I5).
+//! INFINITE TYPE, and a cycle a failed unification left is poisoned (`break_cycles`).
+//! Erroneous parts get the poison type `Error`, which unifies with anything silently (I6).
+//! Type terms deeper than [`MAX_TYPE_DEPTH`] and work beyond the budget give `Limit`
+//! diagnostics (I5).
 
 use nuni_base::hash::FxHashMap as HashMap;
 
@@ -2233,7 +2234,9 @@ impl<'a> Infer<'a> {
         quants: &mut Vec<TypeId>,
     ) -> nuni_ir::Range {
         let start = quants.len() as u32;
-        for g in self.gen_vars(range) {
+        let (from, len) = range;
+        for k in from..from + len {
+            let g = self.local_gen_pool[k as usize];
             quants.push(self.freeze(g, table, memo, 0));
         }
         nuni_ir::Range { start, len: quants.len() as u32 - start }

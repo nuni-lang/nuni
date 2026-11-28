@@ -134,11 +134,8 @@ pub(crate) fn run(
                 // Analyzed against no imports, its errors would be noise beside the syntax
                 // error that decides it; internal errors and limits are still nuni's to see.
                 let r = &mut g.results[i];
-                r.diagnostics = out
-                    .diagnostics
-                    .into_iter()
-                    .filter(|d| d.kind != DiagKind::Error)
-                    .collect();
+                r.diagnostics =
+                    out.diagnostics.into_iter().filter(|d| d.kind != DiagKind::Error).collect();
                 r.typed = out.typed;
             }
             drop(g);

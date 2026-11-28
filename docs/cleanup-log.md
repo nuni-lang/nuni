@@ -141,3 +141,4 @@ CP8).
 - simplify: `facts`' `let mut rec = rec`, `check`'s recomputed type-error flag, recheck's `unalias` before `view` (which unaliases), `effect_checks`' `flexible` closure's unused `&Self`.
 - simplify: three hand-sliced quantifier ranges use `Range::as_usize`; the stripped check's annotation totals are four counts (the failed and unjudged lines were cloned into an `Instances` only to be counted).
 - left: `untyped`'s explicit `Scheme { quant: Range::default(), ty: error }` (as clear as `..Default::default()`).
+- polish: the 9 unnecessary qualifications; `tests/locality`'s `Config` and `run` `pub(crate)` and its `#![allow(dead_code)]` dropped (both test binaries use every item). Strict lints: only the 3 generated unicode_tables.rs items.
