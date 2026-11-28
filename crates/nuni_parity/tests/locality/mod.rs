@@ -72,44 +72,14 @@ fn referrers(m: &ModuleOutcome, target: usize) -> BTreeSet<usize> {
             if !seen.insert(e) {
                 continue;
             }
-            match hir.exprs[e] {
-                ExprKind::Global(g) if g.module == m.id && g.item.kind() == ItemKind::Value => {
-                    if (g.item.index() as usize) < n {
-                        refs[i.0 as usize].insert(g.item.index() as usize);
-                    }
-                }
-                ExprKind::Lambda { body, .. } => stack.push(body),
-                ExprKind::Call { func, args } => {
-                    stack.push(func);
-                    stack.extend(hir.extra(args).iter().map(|&a| nuni_ir::ExprId(a)));
-                }
-                ExprKind::Negate(x) | ExprKind::Access { record: x, .. } => stack.push(x),
-                ExprKind::List(r) | ExprKind::Tuple(r) => {
-                    stack.extend(hir.extra(r).iter().map(|&a| nuni_ir::ExprId(a)))
-                }
-                ExprKind::If { branches, otherwise } => {
-                    stack.extend(hir.extra(branches).iter().map(|&a| nuni_ir::ExprId(a)));
-                    stack.push(otherwise);
-                }
-                ExprKind::Let { defs, body } => {
-                    stack.extend(
-                        hir.extra(defs).iter().map(|&l| hir.let_defs[nuni_ir::LetDefId(l)].body),
-                    );
-                    stack.push(body);
-                }
-                ExprKind::Case { scrutinee, branches } => {
-                    stack.push(scrutinee);
-                    stack.extend(hir.extra(branches).chunks(2).map(|p| nuni_ir::ExprId(p[1])));
-                }
-                ExprKind::Update { record, fields } => {
-                    stack.push(record);
-                    stack.extend(hir.extra(fields).chunks(2).map(|p| nuni_ir::ExprId(p[1])));
-                }
-                ExprKind::Record(r) => {
-                    stack.extend(hir.extra(r).chunks(2).map(|p| nuni_ir::ExprId(p[1])))
-                }
-                _ => {}
+            if let ExprKind::Global(g) = hir.exprs[e]
+                && g.module == m.id
+                && g.item.kind() == ItemKind::Value
+                && (g.item.index() as usize) < n
+            {
+                refs[i.0 as usize].insert(g.item.index() as usize);
             }
+            nuni_parity::nuni_side::expr_children(hir, e, &mut stack);
         }
     }
     // Reverse reachability to `target`.

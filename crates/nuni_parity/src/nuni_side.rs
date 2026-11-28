@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use nuni_base::Interner;
 use nuni_driver::ModuleOutcome;
-use nuni_ir::{TypeId, TypeTable, TypeView};
+use nuni_ir::{ExprId, ExprKind, Hir, TypeId, TypeTable, TypeView};
 
 use crate::normtype::{RawType, normalize};
 
@@ -96,7 +96,7 @@ pub fn module_digests(
     result: &nuni_driver::ProjectResult,
 ) -> BTreeMap<String, String> {
     use nuni_base::ModuleId;
-    use nuni_ir::{ExprId, ExprKind, GlobalRef, ItemKind, ItemRef};
+    use nuni_ir::{GlobalRef, ItemKind, ItemRef};
     use std::collections::{BTreeSet, HashSet};
 
     let mut out = BTreeMap::new();
@@ -154,36 +154,7 @@ pub fn module_digests(
             _ => None,
         }
     };
-    let children = |e: ExprId, out: &mut Vec<ExprId>| match hir.exprs[e] {
-        ExprKind::Lambda { body, .. } => out.push(body),
-        ExprKind::Call { func, args } => {
-            out.push(func);
-            out.extend(hir.extra(args).iter().map(|&a| ExprId(a)));
-        }
-        ExprKind::Negate(x) => out.push(x),
-        ExprKind::List(r) | ExprKind::Tuple(r) => {
-            out.extend(hir.extra(r).iter().map(|&a| ExprId(a)))
-        }
-        ExprKind::If { branches, otherwise } => {
-            out.extend(hir.extra(branches).iter().map(|&a| ExprId(a)));
-            out.push(otherwise);
-        }
-        ExprKind::Let { defs, body } => {
-            out.extend(hir.extra(defs).iter().map(|&d| hir.let_defs[nuni_ir::LetDefId(d)].body));
-            out.push(body);
-        }
-        ExprKind::Case { scrutinee, branches } => {
-            out.push(scrutinee);
-            out.extend(hir.extra(branches).chunks(2).map(|p| ExprId(p[1])));
-        }
-        ExprKind::Access { record, .. } => out.push(record),
-        ExprKind::Update { record, fields } => {
-            out.push(record);
-            out.extend(hir.extra(fields).chunks(2).map(|p| ExprId(p[1])));
-        }
-        ExprKind::Record(r) => out.extend(hir.extra(r).chunks(2).map(|p| ExprId(p[1]))),
-        _ => {}
-    };
+    let children = |e: ExprId, out: &mut Vec<ExprId>| expr_children(hir, e, out);
     // A tree, printed iteratively: frames of (callee, arguments, next argument).
     let tree = |root: ExprId| -> String {
         let mut s = String::new();
@@ -262,5 +233,40 @@ fn package_name(author: &str, project: &str) -> String {
         "app".to_owned()
     } else {
         format!("{author}/{project}")
+    }
+}
+
+/// Appends an expression's direct subexpressions to `out` (a `let`'s definitions' bodies and
+/// its body; a `case`'s scrutinee and branch bodies; a record's or update's field values).
+pub fn expr_children(hir: &Hir, e: ExprId, out: &mut Vec<ExprId>) {
+    match hir.exprs[e] {
+        ExprKind::Lambda { body, .. } => out.push(body),
+        ExprKind::Call { func, args } => {
+            out.push(func);
+            out.extend(hir.extra(args).iter().map(|&a| ExprId(a)));
+        }
+        ExprKind::Negate(x) => out.push(x),
+        ExprKind::List(r) | ExprKind::Tuple(r) => {
+            out.extend(hir.extra(r).iter().map(|&a| ExprId(a)))
+        }
+        ExprKind::If { branches, otherwise } => {
+            out.extend(hir.extra(branches).iter().map(|&a| ExprId(a)));
+            out.push(otherwise);
+        }
+        ExprKind::Let { defs, body } => {
+            out.extend(hir.extra(defs).iter().map(|&d| hir.let_defs[nuni_ir::LetDefId(d)].body));
+            out.push(body);
+        }
+        ExprKind::Case { scrutinee, branches } => {
+            out.push(scrutinee);
+            out.extend(hir.extra(branches).chunks(2).map(|p| ExprId(p[1])));
+        }
+        ExprKind::Access { record, .. } => out.push(record),
+        ExprKind::Update { record, fields } => {
+            out.push(record);
+            out.extend(hir.extra(fields).chunks(2).map(|p| ExprId(p[1])));
+        }
+        ExprKind::Record(r) => out.extend(hir.extra(r).chunks(2).map(|p| ExprId(p[1]))),
+        _ => {}
     }
 }
