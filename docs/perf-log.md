@@ -548,9 +548,49 @@ runs of the same binary differ by up to 2.5%).
   from `1` against the same from `\a -> a`, n = 1,000–8,000) ends in the work-budget `Limit`
   before failing, in time linear in n (68 / 91 / 151 / 298 ms); the repeated walk is not
   reachable on a measured path.
-No code changed.
+Audit (perf-auditor, GUARD): CHANGES REQUIRED. My scaling check judged wall time, where fixed
+costs hide a superlinear term at these sizes; scaling is judged on instruction counts from now
+on (`perf/gen/rowgen.py` added). Two blockers and two guard items, all fixed:
+- B1, interface ground bits rescanned by every importer (`Infer::ground_bits`, importers x
+  interface size; 51% of mm-both 8x): computed once by `TypeTable::freeze`. mm-both
+  1x/2x/4x/8x 41/71/153/398 -> 38/59/103/197 M Ir (linear); wall within noise (parallel).
+- B2, rows grown by field access (CP4 N1): a segment per access and a pairwise repeat check
+  per unification, cubic and uncounted (rowsum-500 2,068 M Ir, 95% in `segments`). Segments
+  now merge like a binary counter (never a ground range, which instances share), and the
+  repeat check marks the shorter segments and searches the longest, counted as work:
+  rowsum-500 2,068 -> 47 M Ir, 91.7 -> 6.6 ms; rowsum-1000 Accept (was Limit); rowlist Limit
+  at field 484 (was 333). A first version that marked every field regressed
+  rec-imported-ext 4x by 4.6x (each use scanned the shared 20,000-field range): rejected.
+- O2, the CP8 cycle-breaking enlarged `unify`'s hot frame (s5-chain 1x 905 -> 922 M Ir): out
+  of line and cold, 898 M.
+- O1, per-use maps in instantiation (CP3 N2): one generation-stamped scratch per interface
+  `TypeId` instead of a substitution map and a memo per use. s5-chain 1x 898 -> 808 M Ir,
+  8x 508.6 -> 476.7 ms (-6.3%); noredink-ui 1,276 -> 1,217 M Ir, 59.1 -> 56.9 ms (-3.7%).
+Gate after the changes: 46 test binaries, conformance 278, corpus and stripped checks and the
+negative check byte-identical to before guard, fuzz clean.
+
+Kept:
+- `TypeTable::freeze` computes ground bits (nuni_ir; B1).
+- `Infer::compact_row` and the shorter-segment `repeats` (infer.rs; B2).
+- `Infer::after_failed_link`, cold (infer.rs; O2).
+- `Infer::begin_import` with `imp_val`/`imp_mark` (infer.rs; O1).
 
 Deferred to full pass:
+- Rows: the occurs check walks the whole bound row at each tail binding (`bind` ->
+  `occurs_adjust`, 64% of rowlist-500), so a row grown by n accesses costs O(n^2) and ends in a
+  `Limit` past about 500 accesses in one definition (Elm checks occurs once per group). A
+  deferred occurs check or level-bounded walk is a D6-level change.
+- The repeat check still scans every shorter segment per unification (O(n) per access for a
+  growing row); remembering which segments were verified would make it incremental.
+- `Infer::inst` holds a `Vec` per polymorphic use; App/Tuple/record children are collected into
+  a `Vec` per converted node (`import_type`, `instantiate`); `unify_record`'s per-unification
+  vectors; `alias_type`'s keys (audit O6).
+- Audit O3 (record fields re-sorted between rank and symbol order per use: 41% of
+  rec-imported-poly), O4 (memory per variable: s5-chain 8x 645 MiB; rec-imported-poly 8x OOM
+  at 6 GiB), O5 (`field_rank` sorts every symbol serially: 4.9% of mm-wide), O7 (IPC 1.81 on
+  noredink-ui; the full-check ratio 5.9x is under 10x, so the architecture's risk rule applies
+  at M6).
+- Earlier entries below this line still stand:
 - Per-use and per-unification allocations in inference (CP3 N2, CP4 N1): `unify_record` and
   `segments` vectors (8.6% of blocks), `freeze` (5.4%), `alias_type`'s argument vectors
   (4.0%), `expr`'s frame stack (2.7%, one per outermost call), `members` in instantiation
