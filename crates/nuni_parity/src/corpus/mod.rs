@@ -1146,7 +1146,7 @@ impl Corpus {
                         ))
                     });
                     let targets = self.dependency_targets(&m.solution);
-                    let mut r = crate::run::compare_project_gates(
+                    let mut r = crate::run::compare_project(
                         &project, &m.key, outcome, typed, through, gate_b, hooks, &targets,
                     )
                     .map_err(|e| e.to_string())?;

@@ -236,7 +236,7 @@ pub fn run_project(
         Err(OracleError::Setup("types not needed".into()))
     };
     let targets = home_targets(dir, &packages);
-    compare_project(&project, &id, pristine, typed, through, hooks, &targets)
+    compare_project(&project, &id, pristine, typed, through, true, hooks, &targets)
 }
 
 /// The operator functions of the dependencies of the project at `dir`, from the artifacts its
@@ -340,23 +340,11 @@ fn facts(result: &nuni_driver::ProjectResult, root: usize) -> Facts {
 }
 
 /// Compares nuni on `project` with the oracle's outcomes for it: the pristine build and, when
-/// comparing through Types, the `exposing (..)` rewrite. `id` names the project in records.
-pub fn compare_project(
-    project: &nuni_driver::Project,
-    id: &str,
-    pristine: Result<crate::oracle::Outcome, OracleError>,
-    typed: Result<crate::oracle::Outcome, OracleError>,
-    through: Phase,
-    hooks: &Hooks,
-    dependency_targets: &BTreeSet<String>,
-) -> Result<Report, OracleError> {
-    compare_project_gates(project, id, pristine, typed, through, true, hooks, dependency_targets)
-}
-
-/// [`compare_project`], with Gate B (types) only when `gate_b`: without it, verdicts through
-/// `through` are compared and no types are (the corpus before its typed builds, M4 CP5).
+/// comparing through Types with Gate B (`gate_b`), the `exposing (..)` rewrite. Without Gate B,
+/// verdicts through `through` are compared and no types are (the negative suite's mutants have
+/// no typed build). `id` names the project in records.
 #[allow(clippy::too_many_arguments)]
-pub fn compare_project_gates(
+pub fn compare_project(
     project: &nuni_driver::Project,
     id: &str,
     pristine: Result<crate::oracle::Outcome, OracleError>,

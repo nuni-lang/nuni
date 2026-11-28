@@ -545,7 +545,7 @@ fn compare_verdicts(
     targets: &std::collections::BTreeSet<String>,
 ) -> Result<Report, crate::oracle::OracleError> {
     let skipped = Err(crate::oracle::OracleError::Setup("types not compared".into()));
-    crate::run::compare_project_gates(project, id, outcome, skipped, through, false, hooks, targets)
+    crate::run::compare_project(project, id, outcome, skipped, through, false, hooks, targets)
 }
 
 impl Corpus {
