@@ -623,6 +623,7 @@ garbage, S6 look up a rule.
   can be retired after the formatter.
 - **Acceptance.**
   - The layer-4 gates pass (re-plants; mutant kill sets; performance baselines recorded).
+  - Alias-preserving types are reported against the oracle's (the brief's metric, not gated).
   - The frozen suite and the oracle-free checks pass built without `nuni_parity` and
     `nuni_elm_project`, with no elm binary and no `ELM_HOME`, on the vendored prelude.
   - M7's close is tagged `frontend-parity`. The plan that deletes the harness, after the
