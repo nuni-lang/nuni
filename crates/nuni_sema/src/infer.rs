@@ -2556,9 +2556,9 @@ impl<'a> Infer<'a> {
         }
         // Elm's order (`recDefsHelp`): the unannotated members are solved and generalized
         // first, so the annotated bodies, checked last, see them polymorphically.
-        let flexible = |_: &Self, d: DefIndex| !rigid_of.contains_key(&d);
+        let flexible = |d: DefIndex| !rigid_of.contains_key(&d);
         for &d in group {
-            if flexible(self, d) {
+            if flexible(d) {
                 let at = self.hir.defs[d].name_span;
                 let body = self.def_body(d);
                 let dv = self.def_var[d];
@@ -2567,7 +2567,7 @@ impl<'a> Infer<'a> {
         }
         self.cur_level = outer;
         for &d in group {
-            if flexible(self, d) {
+            if flexible(d) {
                 let dv = self.def_var[d];
                 self.new_walk();
                 self.generalize(dv, outer, 0);

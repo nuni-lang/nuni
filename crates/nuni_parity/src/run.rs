@@ -267,13 +267,12 @@ fn facts(result: &nuni_driver::ProjectResult, root: usize) -> Facts {
         let Some(t) = &m.typed else { continue };
         let hir = &t.hir;
         let name = |d: nuni_ir::DefIndex| result.interner.resolve(hir.defs[d].name).to_owned();
-        let rec: BTreeSet<String> = hir
+        let mut rec: BTreeSet<String> = hir
             .sccs()
             .filter(|g| g.len() > 1 && g.iter().any(|&d| hir.defs[d].annotation.is_none()))
             .flatten()
             .map(|&d| name(d))
             .collect();
-        let mut rec = rec;
         // Each expression belongs to the definition whose span holds it.
         let mut spans: Vec<(u32, u32, nuni_ir::DefIndex)> = hir
             .defs

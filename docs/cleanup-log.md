@@ -136,3 +136,5 @@ CP8).
 - dedup: `nuni_side::expr_children` (the I9 test's `referrers` copied the digests' walk arm for arm: a new child missed in the test would silently shrink I9's referrer sets). Recheck's `Tree::new` keeps its own (parent links; I7 independence).
 - dedup: `Variant::ALL` and `Variant::parse` (main.rs's `crate_variant` restated `Variant::name` inverted, and the check's hint wrote two names inline); round-trip test.
 - flatten: `compare_project_gates` is `compare_project` (the gate-on wrapper had one caller); its doc's stale 'the corpus before its typed builds' now names the real gate-off user, the negative suite.
+- flatten: `nuni_side::to_raw` private without its depth parameter, `RAW_NODE_LIMIT` private (one caller, always 0; no user outside the file).
+- rejected: folding `run_staged`, `cached` and the test-only `read_project` into their `_only` forms (O11): eight common calls would pass `None`; the short forms read the common case plainly.

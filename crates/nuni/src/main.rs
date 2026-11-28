@@ -393,7 +393,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                         m.name,
                         verdict_text(m.verdict)
                     );
-                } else if m.diagnostics.iter().any(|d| d.phase == nuni_base::Phase::Types) {
+                } else if type_errors {
                     // Elm built it, so its type errors do not reject it; they are still nuni's
                     // to explain (a nuni bug, or an Elm accident in the ledger).
                     println!(

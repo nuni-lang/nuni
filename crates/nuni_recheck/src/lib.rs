@@ -363,7 +363,7 @@ impl<'a> Check<'a> {
     /// The type of field `f` of the record type `t` (in the module's table), if `t` is a
     /// record with that field.
     fn field_of(&self, t: TypeId, f: nuni_base::Symbol) -> Option<TypeId> {
-        match self.view(unalias(&self.t.types, t)) {
+        match self.view(t) {
             TypeView::Record { fields, .. } => field(fields, f),
             _ => None,
         }
@@ -434,7 +434,7 @@ impl<'a> Check<'a> {
             ExprKind::Global(g) if g.item.kind() == ItemKind::Alias => self.alias_ctor_use(e, g, t),
             ExprKind::Record(r) => {
                 let pairs = hir.extra(r);
-                let ok = match self.view(unalias(&self.t.types, t)) {
+                let ok = match self.view(t) {
                     TypeView::Record { fields, ext: None, .. } => {
                         fields.len() * 2 == pairs.len()
                             && pairs.chunks(2).all(|p| match p {
