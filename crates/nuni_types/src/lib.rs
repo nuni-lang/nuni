@@ -1,59 +1,61 @@
-//! Semantic analysis of one module: canonicalization, type inference and interface
-//! extraction. Pure: no IO, and other modules are seen only through their interfaces.
+//! Types over the HIR of one module: inference, then interface extraction (later,
+//! exhaustiveness and the `main` checks). Pure: no IO, no syntax (the crate graph forbids
+//! `nuni_syntax`), and other modules are seen only through their interfaces.
 //!
-//! [`analyze`] always produces an interface and a typed IR, even for a broken module:
+//! [`check`] always produces an interface and a typed IR, even for a broken module:
 //! erroneous parts carry the poison type, so dependents can keep checking (I6).
 
-pub mod canon;
 pub mod infer;
-mod types;
 
 use std::sync::Arc;
 
 use nuni_base::hash::FxHashMap as HashMap;
 use nuni_base::{Diagnostic, FileId, Interner, ModuleId, Phase, Symbol};
+use nuni_ir::builder::{TypeBuilder, tycon};
 use nuni_ir::{
-    IAlias, IBinop, ICtor, IUnion, IValue, Interface, ItemKind, ItemRef, Scheme, TypeId, TypeNode,
-    TypeTable, TypeView, TypedIr, Visibility,
+    Hir, IAlias, IBinop, ICtor, IUnion, IValue, Import, Interface, ItemKind, ItemRef, Scheme,
+    TypeId, TypeNode, TypeTable, TypeView, TypedIr, Visibility,
 };
-use nuni_syntax::SyntaxTree;
 
-/// One import of a module, in the driver's order: the default imports, then the written ones
-/// in source order.
-#[derive(Clone, Copy, Debug)]
-pub struct Import<'a> {
-    /// The imported module.
-    pub module: ModuleId,
-    /// Its interface; `None` for a kernel module (`Elm.Kernel.X`), which brings no names.
-    pub interface: Option<&'a Interface>,
-}
-
-/// What [`analyze`] reads.
-pub struct ModuleInput<'a> {
+/// What [`check`] reads besides the HIR.
+pub struct TypesInput<'a> {
     /// The module's session ID.
     pub module: ModuleId,
     /// Its file, for spans.
     pub file: FileId,
-    /// The source bytes the tree spans.
-    pub source: &'a [u8],
-    /// The parsed tree, with name symbols remapped to session IDs.
-    pub tree: &'a SyntaxTree,
     /// The session interner (read-only).
     pub interner: &'a Interner,
-    /// The module's canonical name (an application's package is `author/project`, as Elm's).
+    /// The module's canonical name.
     pub canonical: nuni_ir::ModuleName,
-    /// Whether its package is a kernel package (it may refer to `Elm.Kernel.*`).
-    pub kernel: bool,
-    /// The default imports it gets ([`default_imports`], or none without elm/core).
-    pub defaults: &'a [ImportSpec],
-    /// Its imports, resolved: one per default import, then one per written `import`. A
-    /// shorter list (a module whose imports were not resolved) leaves the rest out.
+    /// Its imports, resolved, as canonicalization saw them.
     pub imports: &'a [Import<'a>],
     /// The last phase to run: through `Names`, inference is skipped and every type is the
     /// poison type (the driver's `Options::through`, plan M3-D1).
     pub through: Phase,
     /// The session's field rank ([`field_rank`]): record fields unify in name order (I12).
     pub field_rank: &'a [u32],
+}
+
+/// Infers the types of a canonicalized module and extracts its interface. The diagnostics
+/// are this crate's (Types); canonicalization's come before them.
+pub fn check(hir: Hir, input: &TypesInput<'_>) -> ModuleOutput {
+    let mut diagnostics = Vec::new();
+    let typed = if input.through >= Phase::Types {
+        let (typed, type_diags) = infer::infer(
+            hir,
+            input.file,
+            input.interner,
+            input.field_rank,
+            interfaces(input),
+            &tycons(input),
+        );
+        diagnostics.extend(type_diags);
+        typed
+    } else {
+        infer::untyped(hir)
+    };
+    let interface = interface(input, &typed);
+    ModuleOutput { interface: Arc::new(interface), typed, diagnostics }
 }
 
 /// Every symbol's position among the session's symbols ordered by their strings (bytewise, as
@@ -75,95 +77,28 @@ pub fn field_rank(interner: &Interner) -> Vec<u32> {
     rank
 }
 
-/// What [`analyze`] produces.
+/// What [`check`] produces.
 #[derive(Debug)]
 pub struct ModuleOutput {
     /// The interface importers see.
     pub interface: Arc<Interface>,
     /// The typed IR.
     pub typed: TypedIr,
-    /// Names and Types diagnostics (and Syntax ones Elm reports late, such as annotation
-    /// name mismatches).
+    /// Types diagnostics.
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// An import Elm adds to every module outside elm/core (`Elm/Compiler/Imports.hs`), before
-/// the module's own imports.
-#[derive(Clone, Copy, Debug)]
-pub struct ImportSpec {
-    /// The imported module.
-    pub module: &'static str,
-    /// Its alias.
-    pub alias: Option<&'static str>,
-    /// `exposing (..)`.
-    pub open: bool,
-    /// Exposed types, each with whether its constructors come too (`Maybe(..)`).
-    pub types: &'static [(&'static str, bool)],
-    /// Exposed operators.
-    pub operators: &'static [&'static str],
-}
-
-const fn spec(
-    module: &'static str,
-    alias: Option<&'static str>,
-    types: &'static [(&'static str, bool)],
-) -> ImportSpec {
-    ImportSpec { module, alias, open: false, types, operators: &[] }
-}
-
-const DEFAULT_IMPORTS: [ImportSpec; 11] = [
-    ImportSpec { open: true, ..spec("Basics", None, &[]) },
-    spec("Debug", None, &[]),
-    ImportSpec { operators: &["::"], ..spec("List", None, &[]) },
-    spec("Maybe", None, &[("Maybe", true)]),
-    spec("Result", None, &[("Result", true)]),
-    spec("String", None, &[("String", false)]),
-    spec("Char", None, &[("Char", false)]),
-    spec("Tuple", None, &[]),
-    spec("Platform", None, &[("Program", false)]),
-    spec("Platform.Cmd", Some("Cmd"), &[("Cmd", false)]),
-    spec("Platform.Sub", Some("Sub"), &[("Sub", false)]),
-];
-
-/// The imports every module of `package` gets implicitly: none in elm/core
-/// (`Parse/Module.hs:80`), Elm's eleven defaults elsewhere. The driver builds the import graph
-/// from them and canonicalization resolves names with them, so the two agree.
-pub fn default_imports(package: &str) -> &'static [ImportSpec] {
-    if package == "elm/core" { &[] } else { &DEFAULT_IMPORTS }
-}
-
-/// Canonicalizes, infers and extracts the interface of one module.
-pub fn analyze(input: &ModuleInput<'_>) -> ModuleOutput {
-    let (hir, mut diagnostics) = canon::canonicalize(input);
-    let typed = if input.through >= Phase::Types {
-        let (typed, type_diags) = infer::infer(
-            hir,
-            input.file,
-            input.interner,
-            input.field_rank,
-            interfaces(input),
-            &tycons(input),
-        );
-        diagnostics.extend(type_diags);
-        typed
-    } else {
-        infer::untyped(hir)
-    };
-    let interface = interface(input, &typed);
-    ModuleOutput { interface: Arc::new(interface), typed, diagnostics }
-}
-
 /// The interfaces of a module's imports, by module.
-fn interfaces<'a>(input: &ModuleInput<'a>) -> HashMap<ModuleId, &'a Interface> {
+fn interfaces<'a>(input: &TypesInput<'a>) -> HashMap<ModuleId, &'a Interface> {
     input.imports.iter().filter_map(|i| Some((i.module, i.interface?))).collect()
 }
 
 /// Resolves type heads to canonical names, for inference.
 fn tycons<'a>(
-    input: &'a ModuleInput<'a>,
+    input: &'a TypesInput<'a>,
 ) -> impl Fn(&nuni_ir::Hir, nuni_ir::GlobalRef) -> nuni_ir::TyCon + 'a {
     let ifaces = interfaces(input);
-    move |hir, g| types::tycon(hir, &ifaces, input.module, input.canonical, g)
+    move |hir, g| tycon(hir, &ifaces, input.module, input.canonical, g)
 }
 
 /// Copies the types the schemes of `values` reach from the module's table, once each and
@@ -236,7 +171,7 @@ fn scheme_types(
 /// The interface: every value (exposed or not, so item indices are the home module's), the
 /// unions, constructors, aliases and exposed operators, with their types in one table holding
 /// only what they reach; `by_name` lists what importers may name.
-fn interface(input: &ModuleInput<'_>, typed: &TypedIr) -> Interface {
+fn interface(input: &TypesInput<'_>, typed: &TypedIr) -> Interface {
     let hir = &typed.hir;
     let ifaces = interfaces(input);
     // The values' schemes first, by a plain copy: their nodes come from the module's
@@ -251,7 +186,7 @@ fn interface(input: &ModuleInput<'_>, typed: &TypedIr) -> Interface {
         values.push(IValue { name: o.name, scheme, exposed: o.exposed });
     }
     let (nodes, quants) = scheme_types(&typed.types, &typed.quants, &mut values);
-    let mut b = types::TypeBuilder::with_table(
+    let mut b = TypeBuilder::with_table(
         hir,
         &ifaces,
         input.module,
@@ -364,20 +299,31 @@ mod tests {
             project: interner.intern("project"),
             module: interner.intern(module),
         };
-        let input = crate::ModuleInput {
+        let input = nuni_canon::ModuleInput {
             module: ModuleId(0),
             file: FileId(0),
             tree: &tree,
             interner: &interner,
             canonical,
-            through: Phase::Main,
             source: src.as_bytes(),
             kernel: false,
             defaults: &[],
             imports: &[],
-            field_rank: &crate::field_rank(&interner),
         };
-        let out = crate::analyze(&input);
+        let (hir, mut diags) = nuni_canon::canonicalize(&input);
+        let rank = crate::field_rank(&interner);
+        let types = crate::TypesInput {
+            module: ModuleId(0),
+            file: FileId(0),
+            interner: &interner,
+            canonical,
+            imports: &[],
+            through: Phase::Main,
+            field_rank: &rank,
+        };
+        let mut out = crate::check(hir, &types);
+        diags.append(&mut out.diagnostics);
+        out.diagnostics = diags;
         (out, interner, tree.diagnostics)
     }
 

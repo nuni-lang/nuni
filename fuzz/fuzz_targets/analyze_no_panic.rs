@@ -1,4 +1,4 @@
-//! `analyze` on any module (architecture: Verification, fuzz targets): canonicalization and
+//! `nuni_canon::canonicalize` then `nuni_types::check` on any module (architecture: Verification, fuzz targets): canonicalization and
 //! inference never panic and never report an internal error, whatever the tree, against fixed
 //! elm/core interfaces, and an accepted module's typed IR passes recheck (I7) and holds no
 //! poison. elm/core 1.0.5 is analyzed once, through Types, from the corpus cache
@@ -65,8 +65,8 @@ fuzz_target!(|data: &[u8]| {
             project: interner.intern("project"),
             module: interner.intern("Main"),
         };
-        let defaults: &[nuni_sema::ImportSpec] =
-            if core.is_some() { nuni_sema::default_imports("app") } else { &[] };
+        let defaults: &[nuni_canon::ImportSpec] =
+            if core.is_some() { nuni_canon::default_imports("app") } else { &[] };
         // The default imports, then the written ones, each to elm/core's module of that name.
         let mut names: Vec<String> = defaults.iter().map(|d| d.module.to_owned()).collect();
         for c in tree.children(tree.root()) {
@@ -85,14 +85,14 @@ fuzz_target!(|data: &[u8]| {
                 .unwrap_or_default();
             names.push(name);
         }
-        let imports: Vec<nuni_sema::Import<'_>> = names
+        let imports: Vec<nuni_ir::Import<'_>> = names
             .iter()
             .map(|name| match core.and_then(|c| c.modules.get(name)) {
-                Some((id, iface)) => nuni_sema::Import { module: *id, interface: Some(iface) },
-                None => nuni_sema::Import { module: ModuleId(u32::MAX), interface: None },
+                Some((id, iface)) => nuni_ir::Import { module: *id, interface: Some(iface) },
+                None => nuni_ir::Import { module: ModuleId(u32::MAX), interface: None },
             })
             .collect();
-        let input = nuni_sema::ModuleInput {
+        let input = nuni_canon::ModuleInput {
             module: ModuleId(n),
             file,
             source: text.bytes(),
@@ -102,10 +102,21 @@ fuzz_target!(|data: &[u8]| {
             kernel: false,
             defaults,
             imports: &imports,
-            through: Phase::Main,
-            field_rank: &nuni_sema::field_rank(&interner),
         };
-        let out = nuni_sema::analyze(&input);
+        let rank = nuni_types::field_rank(&interner);
+        let types = nuni_types::TypesInput {
+            module: ModuleId(n),
+            file,
+            interner: &interner,
+            canonical,
+            imports: &imports,
+            through: Phase::Main,
+            field_rank: &rank,
+        };
+        let (hir, mut diagnostics) = nuni_canon::canonicalize(&input);
+        let mut out = nuni_types::check(hir, &types);
+        diagnostics.append(&mut out.diagnostics);
+        out.diagnostics = diagnostics;
         let internal: Vec<_> =
             out.diagnostics.iter().filter(|d| d.kind == DiagKind::Internal).collect();
         assert!(internal.is_empty(), "internal errors: {internal:?}");

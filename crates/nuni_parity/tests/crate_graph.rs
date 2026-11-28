@@ -11,16 +11,15 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("nuni_base", &[]),
     ("nuni_syntax", &["nuni_base"]),
     ("nuni_ir", &["nuni_base"]),
-    ("nuni_sema", &["nuni_base", "nuni_syntax", "nuni_ir"]),
+    ("nuni_canon", &["nuni_base", "nuni_syntax", "nuni_ir"]),
+    // Inference sees no syntax (owner, M5).
+    ("nuni_types", &["nuni_base", "nuni_ir"]),
     ("nuni_recheck", &["nuni_base", "nuni_ir"]),
-    ("nuni_driver", &["nuni_base", "nuni_syntax", "nuni_ir", "nuni_sema"]),
+    ("nuni_driver", &["nuni_base", "nuni_syntax", "nuni_ir", "nuni_canon", "nuni_types"]),
     ("nuni_elm_project", &["nuni_base", "nuni_syntax", "nuni_driver"]),
     // std-only; never `nuni_elm_project` (it outlives the harness).
     ("nuni_suite", &["nuni_base", "nuni_syntax", "nuni_ir", "nuni_driver"]),
-    (
-        "nuni",
-        &["nuni_base", "nuni_syntax", "nuni_ir", "nuni_sema", "nuni_driver", "nuni_elm_project"],
-    ),
+    ("nuni", &["nuni_base", "nuni_syntax", "nuni_ir", "nuni_driver", "nuni_elm_project"]),
 ];
 
 /// The `nuni_parity` crate may use external crates and every workspace crate.

@@ -179,7 +179,10 @@ fn dump_usage_errors_say_what_was_wrong() {
     for (args, reason) in [
         (&["dump", "types", "a.elm", "--bogus"][..], "dump types: unknown option \"--bogus\""),
         (&["dump", "cst", "--json", "a.elm", "--json"], "dump cst: --json given twice"),
-        (&["dump", "tokens", "a.elm", "--expressions"], "dump tokens: unknown option \"--expressions\""),
+        (
+            &["dump", "tokens", "a.elm", "--expressions"],
+            "dump tokens: unknown option \"--expressions\"",
+        ),
         (&["dump", "types", "a.elm", "b.elm"], "dump types: one file only (also got \"b.elm\")"),
         (&["dump", "types", "--json"], "dump types: which file?"),
     ] {

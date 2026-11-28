@@ -326,10 +326,10 @@ const BYTES_PER_WORKER: usize = 256 << 10;
 
 /// A package's default imports. Elm requires elm/core in every project; a project built
 /// without it (an in-memory test project) gets none rather than eleven failures.
-fn defaults_of(project: &Project, package: usize) -> &'static [nuni_sema::ImportSpec] {
+fn defaults_of(project: &Project, package: usize) -> &'static [nuni_canon::ImportSpec] {
     let pkg = &project.packages[package];
     let has_core = pkg.direct_deps.iter().any(|&d| project.packages[d].name == "elm/core");
-    if has_core { nuni_sema::default_imports(&pkg.name) } else { &[] }
+    if has_core { nuni_canon::default_imports(&pkg.name) } else { &[] }
 }
 
 /// Runs `f` on every index in `0..n` over at most `workers` threads with 64 MiB stacks, and
@@ -412,7 +412,7 @@ struct Slot {
     /// module or a failed import.
     targets: Vec<Option<ModuleId>>,
     /// Its default imports.
-    defaults: &'static [nuni_sema::ImportSpec],
+    defaults: &'static [nuni_canon::ImportSpec],
     /// Whether its package is a kernel package.
     kernel: bool,
     /// A verdict decided in phase 2 (syntax or import errors, a cycle, shadowing).

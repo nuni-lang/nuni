@@ -2,11 +2,11 @@ replant: M4-CP3-R1-B1
 test: suite types/group-annotated-last.elm
 A top-level group checks its annotated bodies before solving its unannotated members (M1's order, not Elm's `recDefsHelp`).
 
-diff --git a/crates/nuni_sema/src/infer.rs b/crates/nuni_sema/src/infer.rs
-index 4d085e8..3761c50 100644
---- a/crates/nuni_sema/src/infer.rs
-+++ b/crates/nuni_sema/src/infer.rs
-@@ -2623,8 +2623,15 @@ impl<'a> Infer<'a> {
+diff --git a/crates/nuni_types/src/infer/group.rs b/crates/nuni_types/src/infer/group.rs
+index e20fd63..3f0d67b 100644
+--- a/crates/nuni_types/src/infer/group.rs
++++ b/crates/nuni_types/src/infer/group.rs
+@@ -296,8 +296,15 @@ impl Infer<'_> {
              self.def_var[d] = t;
              self.def_generalized(d);
          }
@@ -24,7 +24,7 @@ index 4d085e8..3761c50 100644
          let flexible = |d: DefIndex| !rigid_of.contains_key(&d);
          for &d in group {
              if flexible(d) {
-@@ -2643,14 +2650,6 @@ impl<'a> Infer<'a> {
+@@ -316,14 +323,6 @@ impl Infer<'_> {
                  self.def_generalized(d);
              }
          }
@@ -38,4 +38,4 @@ index 4d085e8..3761c50 100644
 -        }
          self.cur_level = outer;
      }
- 
+ }

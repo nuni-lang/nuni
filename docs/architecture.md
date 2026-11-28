@@ -64,8 +64,9 @@ A Cargo workspace. A crate exists only where its boundary enforces something.
 | `nuni_base` | Byte spans, IDs, symbol interner, diagnostics, a fast hasher, index vectors | know any syntax |
 | `nuni_syntax` | lexer, lossless CST, recovering parser, printer, typed AST views | resolve names or see other modules. Its only dependency is `nuni_base`, so the future formatter carries no semantics |
 | `nuni_ir` | data definitions: HIR, type table, schemes, typed IR, `Interface` | hold algorithms beyond construction and traversal. It is the contract for sema, recheck and the backend |
-| `nuni_sema` | default imports, canonicalization, inference, exhaustiveness, interface extraction, `elm_compat` rules | do IO, or see other modules except through `Interface` |
-| `nuni_recheck` | independently verifies a typed IR | depend on `nuni_sema` (enforced by the crate graph) |
+| `nuni_canon` (from M5) | default imports, canonicalization (syntax to HIR), the Names rules | do IO, or see other modules except through `Interface` |
+| `nuni_types` (from M5) | inference, exhaustiveness, the `main` checks (`elm_compat`), interface extraction, over HIR | depend on `nuni_syntax` (inference sees no syntax; owner, enforced by the crate graph), do IO |
+| `nuni_recheck` | independently verifies a typed IR | depend on `nuni_canon` or `nuni_types` (enforced by the crate graph) |
 | `nuni_driver` | import graph, parallel scheduling, results; a pure function from in-memory `Project` to results | touch filesystem, network or `elm.json` |
 | `nuni_elm_project` (scaffolding, std-only) | reads `elm.json`, `$ELM_HOME` (default `~/.elm`) and source dirs, and builds a `Project` | be a dependency of any frontend crate |
 | `nuni` (bin) | `dump`, `check` | contain semantics |
@@ -99,18 +100,23 @@ Signatures are shapes only. Private names are left to the milestones.
 - Typed views (`ast::Module`, `ast::LetExpr`, …) are `Copy` wrappers of a `NodeId`. Their
   accessors return `Option` and iterate children in source order.
 
-**`nuni_sema`**
-- `default_imports(package) -> &[ImportSpec]` is empty for elm/core. The driver uses it to
-  build the graph and sema uses it to resolve names, so the two agree.
-- `analyze(&ModuleInput, &DepInterfaces) -> ModuleOutput`.
-  - `ModuleInput` carries the module ID, package, `ParseOptions`, the kernel modules
-    available to it, `&SyntaxTree` (which owns its `Tokens`), `&SourceText`, the file's
-    `NameSyms` (see Symbols) and, from M4, the session's field rank (field symbols ordered by
-    string, computed once after the phase-2 merge).
-  - `DepInterfaces` is indexed by `ModuleId`. The importing module's own name-to-`ModuleId`
-    map comes from the driver, already resolved per package scope.
+**`nuni_canon`** and **`nuni_types`** (one crate, `nuni_sema`, until M5; the driver calls
+both in turn)
+- `nuni_canon::default_imports(package) -> &[ImportSpec]` is empty for elm/core. The driver
+  uses it to build the graph and canonicalization uses it to resolve names, so the two agree.
+- `nuni_canon::canonicalize(&ModuleInput) -> (Hir, Vec<Diagnostic>)`. `ModuleInput` carries
+  the module ID, its file and canonical name, whether its package is a kernel package,
+  `&SyntaxTree`, the source bytes, the session interner, its default imports and its
+  resolved imports (`nuni_ir::Import`: a `ModuleId` and its interface, in the driver's order;
+  the importing module's own name-to-`ModuleId` map comes from the driver, already resolved
+  per package scope).
+- `nuni_types::check(Hir, &TypesInput) -> ModuleOutput`. `TypesInput` carries the module ID,
+  file, canonical name, interner, the same imports, the session's field rank (field symbols
+  ordered by string, computed once after the phase-2 merge) and `through`.
 - `ModuleOutput { interface: Arc<Interface>, typed: TypedIr, diagnostics }`. An interface is
   always produced, and erroneous parts carry the poison type `Error`.
+- Type construction from annotations (`nuni_ir::builder`) and the port and flags payload rule
+  (`nuni_ir::elm_compat`, parity scaffolding) are shared by both.
 
 **`nuni_recheck`**: `recheck(&TypedIr, &DepInterfaces) -> Result<(), Vec<RecheckError>>`.
 
@@ -481,7 +487,7 @@ shifted spans.
    and Lessons (M1–M3's, at M5, from the Lessons and commit messages).
 4. Gates at M7: every re-plant patch fails its recorded test (frozen, or a `// regress:` Rust
    test that builds without `nuni_parity`, which M7 also runs); and seeded mutants of
-   `nuni_syntax`, `nuni_sema` and `nuni_driver` are run against everything on harness inputs
+   `nuni_syntax`, `nuni_canon`, `nuni_types` and `nuni_driver` are run against everything on harness inputs
    (the oracle gates on cached output, and the oracle-free checks on the corpus) and against
    all four layers on suite inputs: the second must kill every mutant the first kills (a miss
    adds a test; the M7 plan fixes the mutant count, time cap and seed). Performance keeps
@@ -521,7 +527,7 @@ disagreement it finds is appended to the negative suite.
 ## Decision Log
 | # | Choice | Alternatives | Why | Status |
 |---|---|---|---|---|
-| D1 | Crates as in Components | single crate; one crate per pass | The boundaries enforce four things: syntax is free of semantics, recheck is independent, the harness is never linked, and the driver does no IO. Fewer crates keep build times down (Roc's lesson). | OPEN |
+| D1 | Crates as in Components | single crate; one crate per pass | The boundaries enforce five things: syntax is free of semantics, inference is free of syntax (M5, owner: `nuni_canon` / `nuni_types` replace `nuni_sema`), recheck is independent, the harness is never linked, and the driver does no IO. Fewer crates keep build times down (Roc's lesson). | OPEN |
 | D2 | Flat postorder CST, half-open token ranges | rowan green/red trees; preorder | Postorder makes wrapping free and construction O(n). Incremental reparsing is a non-goal. | OPEN |
 | D3 | Trivia as tokens, plus a view of significant tokens | trivia attached to tokens | Lossless by construction; the parser never sees trivia. Doc comments are not trivia (M2). | OPEN |
 | D4 | SIMD bitmask lexer with a scalar twin | scalar only; SIMD only for strings and comments | Every trick in the book (user); the twin serves as its oracle. Rule: if lexing is under 15% of lex+parse at M2 close, keep SIMD only for comment and string scanning. Applied at M2 close: lexing is 81% of lex+parse on the corpus, so the SIMD lexer stays; its cost is per-token bookkeeping, not the scans. | OPEN |
@@ -632,4 +638,6 @@ garbage, S6 look up a rule.
 
 ## Review history
 Kept in `docs/review-log.md` ("Architecture plan").
+- M5 CP1: `nuni_sema` split into `nuni_canon` and `nuni_types` (owner's decision; Components,
+  Interfaces, D1); type construction and the payload rule moved to `nuni_ir`.
 - blueprint final

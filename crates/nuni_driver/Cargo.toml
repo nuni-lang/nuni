@@ -10,7 +10,8 @@ publish.workspace = true
 nuni_base.workspace = true
 nuni_syntax.workspace = true
 nuni_ir.workspace = true
-nuni_sema.workspace = true
+nuni_canon.workspace = true
+nuni_types.workspace = true
 
 [lints]
 workspace = true

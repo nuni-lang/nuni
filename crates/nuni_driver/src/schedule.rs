@@ -46,7 +46,7 @@ pub(crate) fn run(
 ) -> Vec<Analyzed> {
     let n = slots.len();
     // Phase 3 reads the interner only, so the field order is fixed for the session.
-    let field_rank = nuni_sema::field_rank(interner);
+    let field_rank = nuni_types::field_rank(interner);
     let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); n];
     for (i, s) in slots.iter().enumerate() {
         for m in &s.imports {
@@ -212,16 +212,16 @@ fn analyze(
         return Analyzed::default();
     }
     // A syntax-broken module is analyzed against no imports.
-    let imports: Vec<nuni_sema::Import<'_>> = slot
+    let imports: Vec<nuni_ir::Import<'_>> = slot
         .targets
         .iter()
         .zip(ifaces)
-        .map(|(t, iface)| nuni_sema::Import {
+        .map(|(t, iface)| nuni_ir::Import {
             module: t.unwrap_or(ModuleId(u32::MAX)),
             interface: iface.as_deref(),
         })
         .collect();
-    let input = nuni_sema::ModuleInput {
+    let input = nuni_canon::ModuleInput {
         module: ModuleId(i as u32),
         file: slot.file,
         source: slot.source.bytes(),
@@ -231,6 +231,13 @@ fn analyze(
         kernel: slot.kernel,
         defaults: slot.defaults,
         imports: &imports,
+    };
+    let types = nuni_types::TypesInput {
+        module: input.module,
+        file: slot.file,
+        interner,
+        canonical: slot.canonical,
+        imports: &imports,
         through: slot.through,
         field_rank,
     };
@@ -239,7 +246,10 @@ fn analyze(
         if inject.panic.contains(&slot.name) {
             panic!("injected by the robustness test");
         }
-        let mut out = nuni_sema::analyze(&input);
+        let (hir, mut diagnostics) = nuni_canon::canonicalize(&input);
+        let mut out = nuni_types::check(hir, &types);
+        diagnostics.append(&mut out.diagnostics);
+        out.diagnostics = diagnostics;
         if inject.limit.contains(&slot.name) {
             out.diagnostics.push(Diagnostic::limit(
                 Phase::Names,

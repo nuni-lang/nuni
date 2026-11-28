@@ -13,7 +13,7 @@ use nuni_syntax::{NodeId, SyntaxKind, TokenKind};
 use super::Lower;
 use super::env::Exposed;
 use super::env::Lookup;
-use crate::types::TypeBuilder;
+use nuni_ir::builder::TypeBuilder;
 
 impl Lower<'_> {
     /// A union's or alias's name token and parameter tokens (its own lower names before `=`).
@@ -363,7 +363,13 @@ impl Lower<'_> {
 
     /// The canonical name of a type head, as interface types name it.
     pub(super) fn tycon_of(&self, g: GlobalRef) -> TyCon {
-        crate::types::tycon(&self.hir, &self.foreign.interfaces, self.c.module, self.c.canonical, g)
+        nuni_ir::builder::tycon(
+            &self.hir,
+            &self.foreign.interfaces,
+            self.c.module,
+            self.c.canonical,
+            g,
+        )
     }
 
     /// A type annotation (`Type.canonicalize`).
@@ -559,7 +565,7 @@ impl Lower<'_> {
                         if !matches!(b.table().view(msg), TypeView::Var { .. }) {
                             return Err("an outgoing port's command must be `Cmd msg`");
                         }
-                        b.payload_ok(*payload)
+                        nuni_ir::elm_compat::payload_ok(b.table(), self.c.interner, *payload)
                     }
                     _ => Err("an outgoing port takes one argument"),
                 }
@@ -576,7 +582,11 @@ impl Lower<'_> {
                                     (
                                         TypeView::Var { name: n1, .. },
                                         TypeView::Var { name: n2, .. },
-                                    ) if n1 == n2 => b.payload_ok(incoming),
+                                    ) if n1 == n2 => nuni_ir::elm_compat::payload_ok(
+                                        b.table(),
+                                        self.c.interner,
+                                        incoming,
+                                    ),
                                     _ => Err(INCOMING),
                                 }
                             }
@@ -727,45 +737,6 @@ impl Lower<'_> {
                     format!("this module exposes `{}`, but it is not defined", self.text(name));
                 self.names(codes::EXPORT_NOT_FOUND, at, msg);
             }
-        }
-    }
-}
-
-impl TypeBuilder<'_> {
-    /// `checkPayload`: what JSON can carry.
-    fn payload_ok(&mut self, t: nuni_ir::TypeId) -> Result<(), &'static str> {
-        let t = self.dealias(t);
-        match self.table().view(t).to_node() {
-            TypeNode::App(c, args) => {
-                // Full canonical names, as Elm compares (`ModuleName.basics`, `jsonEncode`, …).
-                let is = |author: &str, project: &str, module: &str, name: &str| {
-                    self.text(c.author) == author
-                        && self.text(c.project) == project
-                        && self.text(c.module) == module
-                        && self.text(c.name) == name
-                };
-                let core = |module: &str, name: &str| is("elm", "core", module, name);
-                let ok0 = is("elm", "json", "Json.Encode", "Value")
-                    || core("String", "String")
-                    || core("Basics", "Int")
-                    || core("Basics", "Float")
-                    || core("Basics", "Bool");
-                let ok1 = core("List", "List") || core("Maybe", "Maybe") || core("Array", "Array");
-                match args.as_slice() {
-                    [] if ok0 => Ok(()),
-                    [a] if ok1 => self.payload_ok(*a),
-                    _ => Err("a port cannot carry this type"),
-                }
-            }
-            TypeNode::Unit => Ok(()),
-            TypeNode::Tuple(xs) => xs.iter().try_for_each(|&x| self.payload_ok(x)),
-            TypeNode::Var { .. } => Err("a port cannot carry a type variable"),
-            TypeNode::Fn(..) => Err("a port cannot carry a function"),
-            TypeNode::Record(r) if r.ext.is_some() || r.written_ext => {
-                Err("a port cannot carry an extensible record")
-            }
-            TypeNode::Record(r) => r.fields.iter().try_for_each(|&(_, x)| self.payload_ok(x)),
-            TypeNode::Alias(_) | TypeNode::Error => Ok(()),
         }
     }
 }

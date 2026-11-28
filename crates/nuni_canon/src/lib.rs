@@ -29,14 +29,15 @@ mod expr;
 
 use nuni_base::hash::FxHashMap as HashMap;
 
-use nuni_base::{Diagnostic, Idx, IndexVec, Phase, Span, Symbol, codes};
+use nuni_base::{
+    Diagnostic, FileId, Idx, IndexVec, Interner, ModuleId, Phase, Span, Symbol, codes,
+};
 use nuni_ir::{
     AnnId, AnnKind, Def, DefIndex, ExprId, GlobalRef, Hir, ItemKind, ItemRef, LocalId, Range,
 };
 use nuni_syntax::ast::{self, Syntax};
 use nuni_syntax::{NodeId, SyntaxKind, TokenKind};
 
-use crate::ModuleInput;
 use env::{Foreign, Lookup};
 
 /// The symbol of a name the source does not give one (a nameless declaration, `(..)`).
@@ -655,6 +656,74 @@ pub fn tarjan(n: usize, edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
 }
 
 /// An entry of an `exposing` list with its byte range.
+/// What [`canonicalize`] reads.
+pub struct ModuleInput<'a> {
+    /// The module's session ID.
+    pub module: ModuleId,
+    /// Its file, for spans.
+    pub file: FileId,
+    /// The source bytes the tree spans.
+    pub source: &'a [u8],
+    /// The parsed tree, with name symbols remapped to session IDs.
+    pub tree: &'a nuni_syntax::SyntaxTree,
+    /// The session interner (read-only).
+    pub interner: &'a Interner,
+    /// The module's canonical name (an application's package is `author/project`, as Elm's).
+    pub canonical: nuni_ir::ModuleName,
+    /// Whether its package is a kernel package (it may refer to `Elm.Kernel.*`).
+    pub kernel: bool,
+    /// The default imports it gets ([`default_imports`], or none without elm/core).
+    pub defaults: &'a [ImportSpec],
+    /// Its imports, resolved: one per default import, then one per written `import`. A
+    /// shorter list (a module whose imports were not resolved) leaves the rest out.
+    pub imports: &'a [nuni_ir::Import<'a>],
+}
+
+/// An import Elm adds to every module outside elm/core (`Elm/Compiler/Imports.hs`), before
+/// the module's own imports.
+#[derive(Clone, Copy, Debug)]
+pub struct ImportSpec {
+    /// The imported module.
+    pub module: &'static str,
+    /// Its alias.
+    pub alias: Option<&'static str>,
+    /// `exposing (..)`.
+    pub open: bool,
+    /// Exposed types, each with whether its constructors come too (`Maybe(..)`).
+    pub types: &'static [(&'static str, bool)],
+    /// Exposed operators.
+    pub operators: &'static [&'static str],
+}
+
+const fn spec(
+    module: &'static str,
+    alias: Option<&'static str>,
+    types: &'static [(&'static str, bool)],
+) -> ImportSpec {
+    ImportSpec { module, alias, open: false, types, operators: &[] }
+}
+
+const DEFAULT_IMPORTS: [ImportSpec; 11] = [
+    ImportSpec { open: true, ..spec("Basics", None, &[]) },
+    spec("Debug", None, &[]),
+    ImportSpec { operators: &["::"], ..spec("List", None, &[]) },
+    spec("Maybe", None, &[("Maybe", true)]),
+    spec("Result", None, &[("Result", true)]),
+    spec("String", None, &[("String", false)]),
+    spec("Char", None, &[("Char", false)]),
+    spec("Tuple", None, &[]),
+    spec("Platform", None, &[("Program", false)]),
+    spec("Platform.Cmd", Some("Cmd"), &[("Cmd", false)]),
+    spec("Platform.Sub", Some("Sub"), &[("Sub", false)]),
+];
+
+/// The imports every module of `package` gets implicitly: none in elm/core
+/// (`Parse/Module.hs:80`), Elm's eleven defaults elsewhere. The driver builds the import graph
+/// from them and canonicalization resolves names with them, so the two agree.
+pub fn default_imports(package: &str) -> &'static [ImportSpec] {
+    if package == "elm/core" { &[] } else { &DEFAULT_IMPORTS }
+}
+
 type ExposedAt = (env::Exposed, (u32, u32));
 
 /// Canonicalizes one module.

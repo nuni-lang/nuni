@@ -2,11 +2,11 @@ replant: M4-CP8-R2-B1
 test: suite types/infinite-after-failed-member.elm
 A member failing after two structures were linked leaves the cycle the link closed (`Just v` against `Just ( "s", v )`).
 
-diff --git a/crates/nuni_sema/src/infer.rs b/crates/nuni_sema/src/infer.rs
-index 4d085e8..10de687 100644
---- a/crates/nuni_sema/src/infer.rs
-+++ b/crates/nuni_sema/src/infer.rs
-@@ -584,9 +584,7 @@ impl<'a> Infer<'a> {
+diff --git a/crates/nuni_types/src/infer/unify.rs b/crates/nuni_types/src/infer/unify.rs
+index af721b3..e1699fb 100644
+--- a/crates/nuni_types/src/infer/unify.rs
++++ b/crates/nuni_types/src/infer/unify.rs
+@@ -194,9 +194,7 @@ impl Infer<'_> {
          }
          let (ca, cb) = (self.content[a as usize], self.content[b as usize]);
          let res = self.unify_roots(a, b, ca, cb, ga, gb, depth);

@@ -2,11 +2,11 @@ replant: M4-CP7-R1-N2
 test: cargo -p nuni_driver --test shared_types a_private_variable_bound_to_a_ground_type_fails_once
 A variable bound to a shared ground type is linked under it: a failure cannot poison its class, so a repeat use reports again.
 
-diff --git a/crates/nuni_sema/src/infer.rs b/crates/nuni_sema/src/infer.rs
-index 4d085e8..09a1b79 100644
---- a/crates/nuni_sema/src/infer.rs
-+++ b/crates/nuni_sema/src/infer.rs
-@@ -549,7 +549,7 @@ impl<'a> Infer<'a> {
+diff --git a/crates/nuni_types/src/infer/unify.rs b/crates/nuni_types/src/infer/unify.rs
+index af721b3..3235045 100644
+--- a/crates/nuni_types/src/infer/unify.rs
++++ b/crates/nuni_types/src/infer/unify.rs
+@@ -159,7 +159,7 @@ impl Infer<'_> {
          if self.ground[to as usize] {
              // `v` takes the shared node's structure as its own (no variable can occur in it):
              // its class keeps a private root, which a later failure can poison (I6).

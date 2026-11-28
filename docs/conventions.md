@@ -31,7 +31,7 @@ Rules the plans don't spell out; `docs/architecture.md` wins over this file.
 - Outside `nuni_syntax`, read the CST through `nuni_syntax::ast` views, not `children()`;
   parser loops repeat through `Parser::repeat` (it stops when nothing was consumed).
 - Canonicalization allocates nothing per node it can avoid: own tokens through `own_token` /
-  `own_tokens_rev`, child lists through the `kids`/`give` pool (`nuni_sema/src/canon/mod.rs`).
+  `own_tokens_rev`, child lists through the `kids`/`give` pool (`nuni_canon/src/lib.rs`).
 - Spans are byte offsets. Convert to lines and columns only at the output edge, through
   `LineIndex`; the Elm column rule lives only in `nuni_base::line_index::advance_elm_col`.
 - Never let the numeric order of `Symbol`s reach output (I12): sort user-visible lists by

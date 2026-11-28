@@ -2,11 +2,11 @@ replant: M4-CP5-R1-B1
 test: cargo -p nuni_driver --test shared_types a_large_polymorphic_import_has_its_own_allowance
 An imported node converted at a use brings no allowance of its own: a large polymorphic import exhausts the module's budget.
 
-diff --git a/crates/nuni_sema/src/infer.rs b/crates/nuni_sema/src/infer.rs
-index 4d085e8..2a0a129 100644
---- a/crates/nuni_sema/src/infer.rs
-+++ b/crates/nuni_sema/src/infer.rs
-@@ -1952,7 +1952,7 @@ impl<'a> Infer<'a> {
+diff --git a/crates/nuni_types/src/infer/import.rs b/crates/nuni_types/src/infer/import.rs
+index 944bdde..5bb61c8 100644
+--- a/crates/nuni_types/src/infer/import.rs
++++ b/crates/nuni_types/src/infer/import.rs
+@@ -42,7 +42,7 @@ impl<'a> Infer<'a> {
              TypeView::Record { fields, .. } => fields.len() as u64 + 1,
              _ => 0,
          };

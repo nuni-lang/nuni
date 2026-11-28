@@ -3,19 +3,19 @@
 //! imported alias expands by copying its body from the defining interface's table with the
 //! parameters substituted.
 
-use nuni_base::hash::FxHashMap as HashMap;
-use nuni_base::{Interner, ModuleId, Symbol};
-use nuni_ir::{
+use crate::{
     AliasType, AnnId, AnnKind, Class, GlobalRef, Hir, Interface, ItemKind, ModuleName, RecordType,
     TyCon, TypeId, TypeNode, TypeTable, TypeView,
 };
+use nuni_base::hash::FxHashMap as HashMap;
+use nuni_base::{Interner, ModuleId, Symbol};
 
 /// The deepest alias expansion followed; beyond it the type is the poison type (aliases are
 /// acyclic, so only absurd chains reach it).
 const MAX_DEPTH: u32 = 1_000;
 
 /// The canonical name of a type head (a union or an alias).
-pub(crate) fn tycon(
+pub fn tycon(
     hir: &Hir,
     interfaces: &HashMap<ModuleId, &Interface>,
     module: ModuleId,
@@ -49,7 +49,7 @@ pub(crate) fn tycon(
 }
 
 /// Builds types into a hash-consed table.
-pub(crate) struct TypeBuilder<'a> {
+pub struct TypeBuilder<'a> {
     hir: &'a Hir,
     interfaces: &'a HashMap<ModuleId, &'a Interface>,
     module: ModuleId,
@@ -62,7 +62,8 @@ pub(crate) struct TypeBuilder<'a> {
 }
 
 impl<'a> TypeBuilder<'a> {
-    pub(crate) fn new(
+    /// A builder with an empty table, for module `module` (`canonical`) of `hir`.
+    pub fn new(
         hir: &'a Hir,
         interfaces: &'a HashMap<ModuleId, &'a Interface>,
         module: ModuleId,
@@ -73,7 +74,7 @@ impl<'a> TypeBuilder<'a> {
     }
 
     /// A builder adding to `table`.
-    pub(crate) fn with_table(
+    pub fn with_table(
         hir: &'a Hir,
         interfaces: &'a HashMap<ModuleId, &'a Interface>,
         module: ModuleId,
@@ -92,16 +93,14 @@ impl<'a> TypeBuilder<'a> {
         }
     }
 
-    pub(crate) fn table(&self) -> &TypeTable {
+    /// The types built so far.
+    pub fn table(&self) -> &TypeTable {
         &self.table
     }
 
-    pub(crate) fn into_table(self) -> TypeTable {
+    /// The table, built.
+    pub fn into_table(self) -> TypeTable {
         self.table
-    }
-
-    pub(crate) fn text(&self, s: Symbol) -> &str {
-        self.interner.resolve(s)
     }
 
     fn var(&mut self, name: Symbol) -> TypeId {
@@ -110,7 +109,7 @@ impl<'a> TypeBuilder<'a> {
     }
 
     /// An annotation as a type.
-    pub(crate) fn ann(&mut self, a: AnnId) -> TypeId {
+    pub fn ann(&mut self, a: AnnId) -> TypeId {
         self.ann_in(a, &[], 0)
     }
 
@@ -317,7 +316,7 @@ impl<'a> TypeBuilder<'a> {
     }
 
     /// Follows aliases to the type they stand for.
-    pub(crate) fn dealias(&self, mut t: TypeId) -> TypeId {
+    pub fn dealias(&self, mut t: TypeId) -> TypeId {
         while let TypeView::Alias { actual, .. } = self.table.view(t) {
             t = actual;
         }

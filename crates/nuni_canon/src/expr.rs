@@ -308,7 +308,7 @@ impl Lower<'_> {
         if arrows >= params {
             return false;
         }
-        let mut b = crate::types::TypeBuilder::new(
+        let mut b = nuni_ir::builder::TypeBuilder::new(
             &self.hir,
             &self.foreign.interfaces,
             self.c.module,

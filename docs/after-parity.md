@@ -18,14 +18,13 @@ parity-only code (`nuni_parity`, the corpus), which is deleted.
 ## Structural backlog
 Found reviewing the crate structure (2026-11-28). The `nuni_sema` split itself is in M5
 (architecture: M5).
-- `infer.rs` (about 3,000 lines in one file) becomes modules that mirror the textbook
-  structure: constraint generation by syntactic category, unification, rows, generalization
-  and levels, with the guard pass's scratch state (mark/epoch arrays, raw `u32` variables)
-  kept in one vocabulary type instead of spread through the algorithm.
+- Inference's scratch state (mark/epoch arrays, raw `u32` variables) becomes one vocabulary
+  type. (M5 CP1 already split `infer.rs` into a module tree by job, with the store's layout
+  code in its own module.)
 - `rng` leaves `nuni_base`: no compiler phase uses it (generators, mutants and the SIMD lexer
   tests do). It moves to `nuni_suite` or behind a test-only feature.
 - Diagnostics become data: messages are rendered in one place, not built with `format!`
-  inside the passes (39 such calls in `nuni_sema` today, many copying Elm's wording).
+  inside the passes (39 such calls in `nuni_sema` at M4, many copying Elm's wording).
 - `nuni_elm_project` is replaced by nuni's own project format, and the `nuni` CLI's
   dependency on it goes.
 - Each phase module opens with its algorithm and citations (for example Rémy-style rows,

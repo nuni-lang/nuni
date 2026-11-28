@@ -4,12 +4,16 @@
 //! Everything here is plain data in flat arrays addressed by `u32` IDs (data-oriented
 //! design; architecture: Data formats & layout). Variable-length children live in a shared
 //! `extra` array as `(start, len)` ranges. This crate holds no algorithms beyond construction
-//! and traversal: inference lives in `nuni_sema`, verification in `nuni_recheck`.
+//! and traversal: canonicalization lives in `nuni_canon`, inference in `nuni_types`, verification in
+//! `nuni_recheck`.
 
 use nuni_base::hash::FxHashMap as HashMap;
 use std::sync::Arc;
 
 use nuni_base::{IndexVec, ModuleId, Symbol, newtype_index};
+
+pub mod builder;
+pub mod elm_compat;
 
 newtype_index!(
     /// An expression in a module's HIR.
@@ -1186,6 +1190,16 @@ pub fn display_type(table: &TypeTable, ty: TypeId, interner: &nuni_base::Interne
     let mut out = String::new();
     go(table, ty, &mut names, &mut out, 0);
     out
+}
+
+/// One import of a module, in the driver's order: the default imports, then the written ones
+/// in source order.
+#[derive(Clone, Copy, Debug)]
+pub struct Import<'a> {
+    /// The imported module.
+    pub module: ModuleId,
+    /// Its interface; `None` for a kernel module (`Elm.Kernel.X`), which brings no names.
+    pub interface: Option<&'a Interface>,
 }
 
 #[cfg(test)]
