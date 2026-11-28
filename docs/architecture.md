@@ -604,6 +604,9 @@ garbage, S6 look up a rule.
     canonicalization (syntax to HIR) in one crate, inference and exhaustiveness (HIR to typed
     IR) in another that does not depend on `nuni_syntax`, enforced by the crate-graph test. The
     M5 plan settles the names and whether `analyze` stays one entry point for the driver.
+    Inside the inference crate, constraint generation, solving and unification are separate
+    modules (as in Elm's `Type.*` and Roc's crates); the solver becomes its own crate only
+    when a test needs it apart from the HIR.
 - **Status:** planned.
 
 ### M6 — Speed and memory gates
