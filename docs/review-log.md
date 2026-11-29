@@ -60,6 +60,17 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - When a fix is superseded by a redesign, check its test still reaches the bug (one no longer did); re-plants are how to find out.
 - Regenerate artifacts from a script only after re-reading what the script writes: rerunning it brought back two patches I had deleted.
 
+
+## Lessons — milestone 5
+- Bound everything a diagnostic prints per occurrence, in nodes and bytes, and charge it to the budget: messages grew to 462 MB, then (capped by nodes) 60 MB on one long name.
+- Snapshot what unification compared before it links two structures: a failed `expect` read the merged roots and printed one type twice.
+- A "fix later" for a complexity bug is a claim like any other: the logged fix for rows of anything was unsound. Derive the bound (each kid's last relevant row) and test the shadowing case it must keep.
+- Hash maps over short similar keys need a hasher whose low bits vary (std slots by them): FxHasher put 20,000 literals in 10 slots. Rotate in `finish`; keep raw bits for top-bit tables.
+- A refactor that reorders a walk changes what a spent budget reports: state it and pin it with a test (the Patterns scan).
+- Backfill sweeps read commit bodies and check the tagged test was added by the named commit: subjects alone missed two verdict bugs and misattributed a third.
+- Persistent harness output is written staged and renamed; every run is under a timeout.
+- Exact-output harness tests need each new summary line (twice: the first-error counter, the patterns sanity line).
+- Judge scaling on instruction counts (fixed costs hide n²), and A/B under one load against the previous tag (machine drift read as regressions at M4).
 ## M2 checkpoint 4 (module structure)
 - N2 (for M3/M4): `tests/conformance/grammar/kernel-effect-module` matches the oracle at Names only because nuni reports UNSUPPORTED for the custom type, while Elm rejects for missing effect-manager functions. When sema handles custom types, nuni needs Elm's effect-manager checks for this test to keep passing.
 
