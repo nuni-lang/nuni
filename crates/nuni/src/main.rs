@@ -76,8 +76,8 @@ COMMANDS
       (bad JSON, a missing source directory, an application without elm/core or
       elm/json, missing packages) is an input error. `--through` may come first.
       PHASE is the last phase checked: syntax, imports, names, types (the default),
-      patterns or main. Patterns (exhaustiveness) and main are not checked yet, so
-      those two check through types.
+      patterns (exhaustiveness: missing and redundant patterns) or main. The `main`
+      checks are not done yet, so main checks through patterns.
 
 `dump` treats the file as a standalone module, named after its header or `Main` if it
 has none (as Elm allows for a file outside the source directories; `check` requires a

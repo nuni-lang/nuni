@@ -632,3 +632,17 @@ rec-imported-ext-2x 24.2 → 24.1 (−0.1%), w3-chain-4000 60.4 → 61.4 (+1.7%)
 First-error baseline (per phase, exact matches of agreed rejections): corpus syntax 27/32,
 imports 61/61, names 28/44, types 0/20; stripped syntax 22/26, imports 56/56, names 17/24,
 types 0/19; negative suite syntax 182/1458, imports 132/132, names 367/670, types 68/745.
+
+### CP3: exhaustiveness workloads (2026-11-28, load 0.9–1.2)
+`perf/gen/patgen.py`, `bench.sh` (15 runs, through Main), release with debug symbols and frame
+pointers. All linear in the branches or elements: case-ctor 5,000/10,000/20,000 9.6/14.8/25.4
+ms; case-int-20000 16.6; case-str-20000 38.4; case-int-rep-20000 15.5 (rejected, every branch
+explored); small-after-big 28.3/52.7/97.4 (scratch reuse holds); union-tuple 5,000/20,000
+12.5/37.1; cons-chain 25,000/100,000 16.2/51.1; list-pattern 25,000/100,000 11.5/32.3; spreads
+2.5–5.1%. Earlier workloads with the new phase: w1-typical-8000 79.2 ms (CP1 77.2, +2.6%),
+s5-chain-2x 139.7 (140.2): within the 3% threshold.
+Two mistakes found on the way, both fixed before these numbers: (1) the reach exploration
+multiplied the components' paths on a tuple of deep patterns (finos/morphir-elm spent the I5
+budget; fixed by row relevance, as `rustc_pattern_analysis`); (2) a local union's poison was
+decided per constructor head, quadratic in a 20,000-constructor union (0.75 s; now once per
+family, 25 ms).

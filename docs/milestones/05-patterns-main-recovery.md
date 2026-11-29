@@ -245,6 +245,16 @@ gains its bank and the regressions of M1–M3.
   IR names its own values through it; every importer is `Blocked`, so none reads it). The I9
   harness gained a syntax-mutant mode (`recovery_locality_syntax.rs`, 500 mutants through
   Names and Types).
+- CP3: each matrix row starts with an origin cell (its group row and a relevance bit): a row
+  of anything is irrelevant in a present constructor's matrix when its column lacks one, and
+  a matrix with no relevant row is dropped (evidence: finos/morphir-elm `Morphir.IR.SDK.Maybe`
+  spent the I5 budget, a product of its tuple components' paths; rustc does the same). The
+  module's diagnostics are sorted by position (I12), so Elm's traversal order of pattern
+  errors is not reproduced; the chapter states it informatively and the accident is logged
+  (no `patterns.order` rule). `TypesInput` gained `canon_errors` (the no-`Limit` rule needs
+  canonicalization's errors). `CHECKED_THROUGH` and the `nuni_parity` defaults moved to
+  Patterns at CP3 (to Main at CP4), all from the one constant. Missing values: at most four,
+  then `…`.
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 18 blockers, 9 distinct; all
