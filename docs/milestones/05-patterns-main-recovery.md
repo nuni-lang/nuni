@@ -263,6 +263,15 @@ gains its bank and the regressions of M1–M3.
   the poison-type table is computed once per module for Patterns and Main. An accepted
   `VirtualDom.Node` main has no conformance test: the prelude holds only elm/core and elm/json
   (D20); the corpus covers it.
+- CP5: no `main` stratum, by the plan's own decision rule: 80 corpus package versions define
+  `main` (and mutants are drawn from packages only), under 100; the 15 conformance tests of
+  CP4 are the hand-written ones. The patterns stratum: 75 mutants per operator (seeds 18-21);
+  `subsumed-branch` inserts an earlier branch's pattern with the last branch's body. I9's
+  "changed" share counts the checked phase's diagnostics or types; Patterns and Main mutants
+  change types, not their own phase's diagnostics (corpus definitions have none to lose), so
+  their planted cascades are type cascades; the syntax mode's "adds nothing" check covers
+  every phase after Syntax. The determinism test reads the operators' strata from
+  `Operator::ALL`.
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 18 blockers, 9 distinct; all

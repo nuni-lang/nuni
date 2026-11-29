@@ -1,7 +1,7 @@
 //! I8 and I12 (milestone 3, checkpoint 8; milestone 4, checkpoint 7): results never depend on
 //! the thread count, nor on symbol numbering. Every corpus member, every conformance test (among
 //! them `types/record-field-order.elm`, whose error depends on the order shared record fields
-//! are unified in) and the names and types strata's mutants are checked through Main under six configurations (1 and 24 threads; four interner
+//! are unified in) and the names, types and patterns strata's mutants are checked through Main under six configurations (1 and 24 threads; four interner
 //! seeds, which also permute the cross-file merge order), and everything observable about each
 //! root module must be the same: verdict, diagnostics with messages, labels and spans,
 //! inferred types and resolution digests. Needs the oracle's home (dependencies) and, for the
@@ -10,6 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use nuni_driver::{Options, Project, Retain, check};
+use nuni_parity::corpus::negative::{Operator, Stratum};
 
 /// Everything observable about a project's root modules under `options`.
 fn observe(project: &Project, options: Options) -> Vec<String> {
@@ -117,7 +118,8 @@ fn corpus_members_and_mutants_are_deterministic() {
     let cache = nuni_parity::oracle::default_cache_root().unwrap().join("corpus");
     let src = cache.join("src");
     let mut problems = Vec::new();
-    let (mut n, mut mutants_seen, mut types_seen) = (0, 0, 0);
+    let mut n = 0;
+    let mut seen: std::collections::BTreeMap<String, usize> = Default::default();
     for m in &members {
         let pkgs = nuni_elm_project::Packages { root: &src, solution: Some(&m.solution) };
         let Ok((project, _)) = nuni_elm_project::load_with(&m.dir, &pkgs) else { continue };
@@ -125,41 +127,40 @@ fn corpus_members_and_mutants_are_deterministic() {
         if let Some(d) = differs(&project) {
             problems.push(format!("{}: {d}", m.key));
         }
-        // The names and types strata's mutants of this member, if any were made.
+        // The names, types and patterns strata's mutants of this member, if any were made
+        // (a mutant's directory is named `<operator>-<seed>-<i>`).
         let mutants = cache.join("negative/mutants").join(m.key.replace(['/', '@'], "_"));
         for e in std::fs::read_dir(&mutants).into_iter().flatten().flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            let names = [
-                "rename-",
-                "swap-case-",
-                "drop-import-",
-                "drop-exposing-",
-                "duplicate-definition-",
-            ];
-            let types =
-                ["swap-args-", "literal-kind-", "drop-field-", "wrap-list-", "drop-ctor-arg-"];
-            let typed = types.iter().any(|p| name.starts_with(p));
-            if !typed && !names.iter().any(|p| name.starts_with(p)) {
+            let Some(stratum) = Operator::ALL
+                .into_iter()
+                .find(|op| {
+                    // `swap` is a prefix of `swap-args`: the seed's digits follow the name.
+                    let seed = name.strip_prefix(op.name()).and_then(|r| r.strip_prefix('-'));
+                    seed.is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()))
+                })
+                .map(Operator::stratum)
+                .filter(|&s| s != Stratum::Syntax)
+            else {
                 continue;
-            }
+            };
             let Ok((project, _)) = nuni_elm_project::load_with(&e.path(), &pkgs) else { continue };
             n += 1;
-            mutants_seen += 1;
-            types_seen += usize::from(typed);
+            *seen.entry(format!("{stratum:?}")).or_insert(0) += 1;
             if let Some(d) = differs(&project) {
                 problems.push(format!("{} {name}: {d}", m.key));
             }
         }
     }
-    eprintln!(
-        "{n} projects ({mutants_seen} mutants, {types_seen} of the types stratum) checked under \
-         six configurations"
-    );
-    assert!(n - mutants_seen > 1500, "only {} corpus members", n - mutants_seen);
-    // Each stratum keeps 500 mutants (parity/negative.toml); a layout change must not drop
-    // them silently.
-    assert!(mutants_seen - types_seen >= 450, "only {} names mutants", mutants_seen - types_seen);
-    assert!(types_seen >= 450, "only {types_seen} types mutants");
+    let mutants: usize = seen.values().sum();
+    eprintln!("{n} projects (mutants by stratum: {seen:?}) checked under six configurations");
+    assert!(n - mutants > 1500, "only {} corpus members", n - mutants);
+    // Each stratum keeps its mutants (parity/negative.toml: 500 names, 500 types, 300
+    // patterns); a layout change must not drop them silently.
+    for (stratum, least) in [("Names", 450), ("Types", 450), ("Patterns", 270)] {
+        let got = seen.get(stratum).copied().unwrap_or(0);
+        assert!(got >= least, "only {got} {stratum} mutants");
+    }
     assert!(
         problems.is_empty(),
         "{} differ, first: {:#?}",

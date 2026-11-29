@@ -1,7 +1,7 @@
 //! The negative suite (milestone 2, 3 and 4 plans, "Negative suite"): `nuni_parity negative
 //! check`.
 //!
-//! Three sources of cases, each judged by the oracle and compared with nuni through Types
+//! Three sources of cases, each judged by the oracle and compared with nuni through `CHECKED_THROUGH`
 //! (verdicts: Gate A; Gate B runs on the corpus, which has typed builds):
 //!
 //! - **elm-format's `tests/test-files`** at a pinned commit, each file a one-module application
@@ -9,15 +9,17 @@
 //!   rejected.
 //! - **The conformance tests** (hand-written, one per rule).
 //! - **Corpus mutants**, fixed by `(seed, count)` per operator in `parity/negative.toml`, in
-//!   three strata. Syntax: deleting, duplicating or swapping a token, inserting one from the
+//!   four strata. Syntax: deleting, duplicating or swapping a token, inserting one from the
 //!   same file, re-indenting a line by 1–4 columns, splitting or joining lines, or inserting a
 //!   comment between tokens. Names: renaming a name, swapping a name's case, dropping an import
 //!   or an exposed entry, repeating a definition. Types: swapping two arguments of a call,
 //!   changing a literal's kind, dropping a record expression's field, wrapping an argument in
-//!   a list, dropping a constructor application's last argument. Each is one package build in a
+//!   a list, dropping a constructor application's last argument. Patterns: dropping a `case`
+//!   branch, narrowing a branch of anything to one constructor, repeating a branch, inserting
+//!   a branch earlier ones cover. Each is one package build in a
 //!   private home holding the member's solution, cached by content. **Sanity rule:** in each
 //!   stratum, the oracle rejects at least 15% of the mutants in its phases (Syntax; Imports or
-//!   Names; Types), or the suite is too tame to judge (exit 2).
+//!   Names; Types; Patterns), or the suite is too tame to judge (exit 2).
 
 use std::path::{Path, PathBuf};
 
@@ -66,6 +68,16 @@ pub enum Operator {
     WrapList,
     /// Drop a constructor application's last argument.
     DropCtorArg,
+    /// Delete one branch of a `case`: the patterns stratum.
+    DropBranch,
+    /// Replace a `case` branch's `_` or variable pattern by another branch's constructor, its
+    /// arguments `_`.
+    NarrowWildcard,
+    /// Repeat a `case` branch before itself.
+    RepeatBranch,
+    /// Insert, before a `case`'s last branch, an earlier branch's pattern with the last
+    /// branch's body: a branch that earlier ones cover.
+    SubsumedBranch,
 }
 
 /// The phase family an operator targets; each has its own sanity rule.
@@ -77,11 +89,13 @@ pub enum Stratum {
     Names,
     /// Rejected at Types.
     Types,
+    /// Rejected at Patterns.
+    Patterns,
 }
 
 impl Operator {
     /// Every operator, in manifest order.
-    pub const ALL: [Operator; 17] = [
+    pub const ALL: [Operator; 21] = [
         Operator::Delete,
         Operator::Duplicate,
         Operator::Swap,
@@ -99,6 +113,10 @@ impl Operator {
         Operator::DropField,
         Operator::WrapList,
         Operator::DropCtorArg,
+        Operator::DropBranch,
+        Operator::NarrowWildcard,
+        Operator::RepeatBranch,
+        Operator::SubsumedBranch,
     ];
 
     /// Its stratum.
@@ -114,6 +132,10 @@ impl Operator {
             | Operator::DropField
             | Operator::WrapList
             | Operator::DropCtorArg => Stratum::Types,
+            Operator::DropBranch
+            | Operator::NarrowWildcard
+            | Operator::RepeatBranch
+            | Operator::SubsumedBranch => Stratum::Patterns,
             _ => Stratum::Syntax,
         }
     }
@@ -138,6 +160,10 @@ impl Operator {
             Operator::DropField => "drop-field",
             Operator::WrapList => "wrap-list",
             Operator::DropCtorArg => "drop-ctor-arg",
+            Operator::DropBranch => "drop-branch",
+            Operator::NarrowWildcard => "narrow-wildcard",
+            Operator::RepeatBranch => "repeat-branch",
+            Operator::SubsumedBranch => "subsumed-branch",
         }
     }
 }
@@ -203,7 +229,7 @@ pub fn parse_spec(text: &str) -> Result<Spec, String> {
 /// the result equals the input).
 pub fn mutate(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u8>> {
     if op.stratum() != Stratum::Syntax {
-        return mutate_names(src, op, rng);
+        return mutate_parsed(src, op, rng);
     }
     let text = nuni_syntax::SourceText::new(src.to_vec()).ok()?;
     let toks = nuni_syntax::lex(&text, nuni_base::FileId(0)).tokens;
@@ -273,15 +299,16 @@ pub fn mutate(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u8>>
             let put: &[u8] = if rng.below(2) == 0 { b"{- c -} " } else { b"-- c\n" };
             splice(s, s, put)
         }
-        // The names stratum, handled by `mutate_names`.
+        // The other strata, handled by `mutate_parsed`.
         _ => return None,
     };
     (out != src).then_some(out)
 }
 
-/// The names stratum's operators, on the parsed module: each touches a name, an import or a
-/// definition, so most mutants break a Names (or Imports) rule rather than the syntax.
-fn mutate_names(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u8>> {
+/// The names, types and patterns strata's operators, on the parsed module: each touches a
+/// name, an import, a definition, an expression or a `case`, so most mutants break a rule of
+/// their stratum rather than the syntax.
+fn mutate_parsed(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u8>> {
     use nuni_syntax::{SyntaxKind, TokenKind};
     let text = nuni_syntax::SourceText::new(src.to_vec()).ok()?;
     let (tree, _) = nuni_syntax::parse(
@@ -477,6 +504,94 @@ fn mutate_names(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u8
                 (node_bytes(fields[k - 1])?.1, node_bytes(fields[k])?.1)
             };
             splice(s, e, b"")
+        }
+        Operator::DropBranch
+        | Operator::NarrowWildcard
+        | Operator::RepeatBranch
+        | Operator::SubsumedBranch => {
+            // Each `case`'s branches, with their patterns (CST children in source order).
+            let cases: Vec<Vec<nuni_syntax::NodeId>> = (0..tree.nodes.len())
+                .map(<nuni_syntax::NodeId as nuni_base::Idx>::from_usize)
+                .filter(|&n| tree.node(n).kind == SyntaxKind::ECase)
+                .map(|n| {
+                    let kids = tree.children(n).into_iter();
+                    kids.filter(|&c| tree.node(c).kind == SyntaxKind::CaseBranch).collect()
+                })
+                .filter(|b: &Vec<_>| b.len() >= 2)
+                .collect();
+            let pattern = |b: nuni_syntax::NodeId| tree.children(b)[0];
+            let kind = |n: nuni_syntax::NodeId| tree.node(n).kind;
+            // Where a branch starts, and the text that starts a branch there after another:
+            // the blank line and the branches' indentation.
+            let start = |b| node_bytes(b).map(|r| r.0);
+            let gap = |at: usize| {
+                let line = src[..at].iter().rposition(|&c| c == b'\n').map_or(0, |i| i + 1);
+                let mut g = b"\n\n".to_vec();
+                g.extend(std::iter::repeat_n(b' ', at - line));
+                g
+            };
+            let pick = |rng: &mut SplitMix64, of: &[Vec<nuni_syntax::NodeId>]| {
+                of.get(rng.below(of.len().max(1))).cloned()
+            };
+            match op {
+                Operator::DropBranch => {
+                    let bs = pick(rng, &cases)?;
+                    let k = rng.below(bs.len());
+                    let (s, e) = if k + 1 < bs.len() {
+                        (start(bs[k])?, start(bs[k + 1])?)
+                    } else {
+                        (node_bytes(bs[k - 1])?.1, node_bytes(bs[k])?.1)
+                    };
+                    splice(s, e, b"")
+                }
+                Operator::NarrowWildcard => {
+                    // Cases with a branch of anything and a constructor branch.
+                    let fit: Vec<_> = cases
+                        .iter()
+                        .filter(|bs| {
+                            let has = |k: SyntaxKind| bs.iter().any(|&b| kind(pattern(b)) == k);
+                            has(SyntaxKind::PCtor)
+                                && (has(SyntaxKind::PAnything) || has(SyntaxKind::PVar))
+                        })
+                        .cloned()
+                        .collect();
+                    let bs = pick(rng, &fit)?;
+                    let of_kind = |k: &[SyntaxKind]| -> Vec<nuni_syntax::NodeId> {
+                        bs.iter().map(|&b| pattern(b)).filter(|&p| k.contains(&kind(p))).collect()
+                    };
+                    let wild = of_kind(&[SyntaxKind::PAnything, SyntaxKind::PVar]);
+                    let ctors = of_kind(&[SyntaxKind::PCtor]);
+                    let w = wild[rng.below(wild.len())];
+                    let c = ctors[rng.below(ctors.len())];
+                    let (hs, he) = bytes(tree.first_significant(c)?);
+                    let mut put = src[hs..he].to_vec();
+                    for _ in 0..tree.children(c).len() {
+                        put.extend_from_slice(b" _");
+                    }
+                    let (s, e) = node_bytes(w)?;
+                    splice(s, e, &put)
+                }
+                Operator::RepeatBranch => {
+                    let bs = pick(rng, &cases)?;
+                    let b = bs[rng.below(bs.len())];
+                    let (s, e) = node_bytes(b)?;
+                    let mut put = src[s..e].to_vec();
+                    put.extend(gap(s));
+                    splice(s, s, &put)
+                }
+                _ => {
+                    let bs = pick(rng, &cases)?;
+                    let last = *bs.last()?;
+                    let earlier = bs[rng.below(bs.len() - 1)];
+                    let (ps, pe) = node_bytes(pattern(earlier))?;
+                    let (ls, le) = node_bytes(last)?;
+                    let after_pattern = node_bytes(pattern(last))?.1;
+                    let mut put = src[ps..pe].to_vec();
+                    put.extend_from_slice(&src[after_pattern..le]);
+                    put.extend(gap(ls));
+                    splice(ls, ls, &put)
+                }
+            }
         }
         _ => return None,
     };
@@ -729,6 +844,7 @@ impl Corpus {
                         Stratum::Syntax => *p == Phase::Syntax,
                         Stratum::Names => matches!(p, Phase::Imports | Phase::Names),
                         Stratum::Types => *p == Phase::Types,
+                        Stratum::Patterns => *p == Phase::Patterns,
                     },
                     _ => false,
                 })
@@ -836,6 +952,7 @@ impl Corpus {
             (Sanity::of(&stratum(Stratum::Syntax)), "", "at Syntax"),
             (Sanity::of(&stratum(Stratum::Names)), " (names)", "at Imports or Names"),
             (Sanity::of(&stratum(Stratum::Types)), " (types)", "at Types"),
+            (Sanity::of(&stratum(Stratum::Patterns)), " (patterns)", "at Patterns"),
         ];
         out.push_str(&format!(
             "negative check through {}: {} mismatches, {} internal errors, {} not compared, {} unjudged, {} ledger firings\n",
@@ -888,7 +1005,10 @@ mod tests {
         let src = b"module M exposing (..)\n\nimport A exposing (b, c)\n\n\nx =\n    f a b\n\n\ny =\n    { p = Just 1, q = \"s\" }\n";
         let count = |b: &[u8], c: u8| b.iter().filter(|&&x| x == c).count();
         let has = |b: &[u8], w: &[u8]| b.windows(w.len()).filter(|x| *x == w).count();
+        let cases = b"module M exposing (..)\n\n\nf m =\n    case m of\n        Just a ->\n            a\n\n        _ ->\n            0\n";
+        let branches = |b: &[u8]| has(b, b" ->");
         for op in Operator::ALL {
+            let src: &[u8] = if op.stratum() == Stratum::Patterns { cases } else { src };
             let mut rng = SplitMix64::new(7);
             let out = (0..50).find_map(|_| mutate(src, op, &mut rng)).expect("a mutant");
             assert_ne!(out, src, "{op:?}");
@@ -919,6 +1039,25 @@ mod tests {
                 Operator::DropField => assert_eq!(has(&out, b"="), 3),
                 Operator::WrapList => assert_eq!(count(&out, b'['), 1),
                 Operator::DropCtorArg => assert_eq!(has(&out, b"Just,"), 1),
+                Operator::DropBranch => assert_eq!(branches(&out), 1),
+                Operator::NarrowWildcard => assert_eq!(has(&out, b"        Just _ ->"), 1),
+                Operator::RepeatBranch | Operator::SubsumedBranch => {
+                    assert_eq!(branches(&out), 3);
+                    // Still a module: every branch at the branches' column.
+                    let text = String::from_utf8_lossy(&out);
+                    assert!(
+                        text.lines()
+                            .filter(|l| l.ends_with("->"))
+                            .all(|l| l.starts_with("        ") && !l.starts_with("         ")),
+                        "{text}"
+                    );
+                    if op == Operator::SubsumedBranch {
+                        assert!(
+                            text.contains("Just a ->\n            0\n\n        _ ->"),
+                            "{text}"
+                        );
+                    }
+                }
             }
         }
     }

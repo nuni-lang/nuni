@@ -1,5 +1,5 @@
-//! I9, recovery locality (architecture, "I9 definition"), shared by the Names (milestone 3) and
-//! Types (milestone 4) tests: a local mutation inside one top-level definition's body leaves the
+//! I9, recovery locality (architecture, "I9 definition"), shared by the Names (milestone 3),
+//! Types (milestone 4), Patterns and Main (milestone 5) tests: a local mutation inside one top-level definition's body leaves the
 //! diagnostics of the checked phase, and the resolution digests (`nuni_suite::extract::module_digests`),
 //! of every definition that does not refer to it, directly or through others, unchanged,
 //! modulo shifted spans; through Types, their types (`nuni_suite::extract::module_types`) too.
@@ -9,7 +9,8 @@
 //! when the module still parses without syntax errors and the edit is local (the tokens
 //! outside the definition re-lex identically, none after the `=` lands in column 1). Both
 //! versions end with one planted definition (`Config::probe`), which nothing refers to and
-//! which is never mutated: it gives "keep them" an error to keep. A definition that refers to
+//! which is never mutated: it gives "keep them" an error to keep (a module that already
+//! defines the probe's name, such as `main`, is skipped). A definition that refers to
 //! the mutated one (in either version) may legitimately change. Needs the fetched corpus.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,7 +41,7 @@ pub(crate) struct Config {
     pub strip_half: bool,
     /// Keep only mutants that have a syntax error (plan M5, recovery): the mutated definition
     /// is then a broken item, and the other definitions are still analyzed; the broken one may
-    /// add no diagnostic of the checked phase its pristine version lacked.
+    /// add no error of any phase after Syntax that its pristine version lacked.
     pub syntax_mutants: bool,
     /// The fewest planted cascades (diagnostics, and through Types, types) the run must see,
     /// so that it shows the comparison can fail.
@@ -162,7 +163,16 @@ pub(crate) fn run(cfg: &Config) {
         {
             src = stripped.into_bytes();
         }
-        // The planted Names error, after everything (column 1 starts a new definition).
+        // The planted error, after everything (column 1 starts a new definition), in a module
+        // that does not define its name already.
+        let probe_name = cfg.probe.trim_ascii_start().split(|&b| b == b' ').next().unwrap_or(b"");
+        let defines = |line: &[u8]| {
+            line.strip_prefix(probe_name)
+                .is_some_and(|r| r.is_empty() || matches!(r[0], b' ' | b':'))
+        };
+        if src.split(|&b| b == b'\n').any(defines) {
+            continue;
+        }
         src.extend_from_slice(cfg.probe);
         let opts = nuni_parity::corpus::parse_options_of(&m.dir);
         let tree = parse(&src, opts);
@@ -366,7 +376,7 @@ pub(crate) fn run(cfg: &Config) {
                 let mut v: Vec<(u16, String)> = o
                     .diagnostics
                     .iter()
-                    .filter(|d| d.phase == Phase::Types)
+                    .filter(|d| d.phase == cfg.phase)
                     .map(|d| (d.code.0, d.message.clone()))
                     .collect();
                 v.sort();
@@ -399,8 +409,19 @@ pub(crate) fn run(cfg: &Config) {
             type_caught += usize::from(!judge(&refs, false).is_empty());
         }
         if cfg.syntax_mutants {
-            // The broken definition adds nothing of its own.
-            let (before, after) = (own(o1, decls[k]), own(o2, mdecls[k]));
+            // The broken definition adds no error of its own, of any phase after Syntax.
+            let errors = |o: &ModuleOutcome, (s, e): (u32, u32)| -> Vec<(Phase, u16, String)> {
+                let mut v: Vec<_> = o
+                    .diagnostics
+                    .iter()
+                    .filter(|d| d.kind == nuni_base::DiagKind::Error && d.phase > Phase::Syntax)
+                    .filter(|d| d.primary.start >= s && d.primary.start < e)
+                    .map(|d| (d.phase, d.code.0, d.message.clone()))
+                    .collect();
+                v.sort();
+                v
+            };
+            let (before, after) = (errors(o1, decls[k]), errors(o2, mdecls[k]));
             let new: Vec<_> = after.iter().filter(|d| !before.contains(d)).collect();
             if !new.is_empty() {
                 problems.push(format!("{} {path}: broken definition {k} adds {new:?}", m.key));
