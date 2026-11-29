@@ -1,5 +1,5 @@
 replant: M5-CP2-R1-N4
-test: cargo -p nuni_suite --test regressions an_indented_first_token_leaves_the_next_definition_checked
+test: cargo -p nuni_syntax --test views an_item_with_a_syntax_error_is_flagged_and_its_neighbours_are_not
 An indented first token's leftovers are not flagged as a broken item.
 
 diff --git a/crates/nuni_syntax/src/parse/mod.rs b/crates/nuni_syntax/src/parse/mod.rs

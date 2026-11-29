@@ -106,3 +106,16 @@ it). Without a patch:
 - Not bugs in behavior: M5-CP1-R1-B1 (layout), M5-CP3-R1-B1 and M5-CP5-R1-N1 (tests that
   could not fail), the annotated `main` errors a line early (CP4; a position, a metric).
 - Harness bugs (M5-CP7-R1-B1, the CP4 `facts` panic) are out of scope.
+
+## Black-box tests (E1)
+Since E1 a re-plant's test goes through nuni's public interface where one can fail on it, so the
+elegance milestones can rework the internals the old tests reached into:
+M5-CP2-R1-B1, M5-CP3-F1, M5-CP3-F1-bit and M5-CP4-R1-B1 are judged by
+`crates/nuni_suite/tests/regressions.rs` (`nuni_driver::check` on source text). Two keep a test
+of an internal interface, because no output shows their bug:
+- M5-CP2-R1-N4 (an indented first token's leftovers not flagged): it changes only a node's
+  `ERRORED` flag, which neither diagnostics nor `dump cst` show; its `nuni_syntax` views test
+  stays (`regressions.rs` keeps a recovery test of the same input that passes either way).
+- M4-CP3-R1-B3 (recheck missing an under-generalized `let` local): correct inference never
+  produces that typed IR, so only a corrupted one reaches it; its test uses `nuni_recheck`'s
+  public API, the trusted checker's contract.

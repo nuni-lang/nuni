@@ -64,7 +64,8 @@ fn deep_patterns_in_a_tuple_and_a_list_are_checked_within_the_budget() {
     assert_eq!(verdict, Verdict::Accept, "{diags:?}");
 }
 
-// regress: M5-CP2-R1-N4
+// Not M5-CP2-R1-N4's test (that bug changes only a node's flag, which nothing outputs; its
+// views test judges it): the recovery around the same input.
 #[test]
 fn an_indented_first_token_leaves_the_next_definition_checked() {
     // The leftovers of an indented first token are a broken item of their own: the definition
