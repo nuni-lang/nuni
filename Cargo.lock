@@ -316,6 +316,7 @@ name = "nuni_parity"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "nix",
  "nuni_base",
  "nuni_driver",
  "nuni_elm_project",

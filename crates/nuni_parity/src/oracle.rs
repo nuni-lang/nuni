@@ -310,21 +310,33 @@ impl Oracle {
     }
 
     fn fetch_binary(&self) -> Result<PathBuf, OracleError> {
+        self.fetch_release("0.19.1", ELM_0_19_1_URL, ELM_0_19_1_SHA256)
+    }
+
+    /// The binary of elm `version` in `$NUNI_CACHE/bin/elm-<version>`, downloaded from `url`
+    /// (a gzipped linux-x64 binary) on first use and verified against `sha256`, the hash of
+    /// the gunzipped binary.
+    pub fn fetch_release(
+        &self,
+        version: &str,
+        url: &str,
+        sha256: &str,
+    ) -> Result<PathBuf, OracleError> {
         // One download at a time in this process: a concurrent writer could otherwise hold a
         // write descriptor that a forked child inherits while another thread execs (ETXTBSY).
         static DOWNLOAD: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _guard = DOWNLOAD.lock().unwrap_or_else(|e| e.into_inner());
         if !platform_supported() {
-            return Err(OracleError::Unavailable(
-                "the elm 0.19.1 oracle binary needs Linux x86-64".into(),
-            ));
+            return Err(OracleError::Unavailable(format!(
+                "the elm {version} binary needs Linux x86-64"
+            )));
         }
         let dir = self.root.join("bin");
         std::fs::create_dir_all(&dir).map_err(setup("creating bin dir"))?;
-        let dest = dir.join("elm-0.19.1");
+        let dest = dir.join(format!("elm-{version}"));
         if dest.exists() {
             let bytes = std::fs::read(&dest).map_err(setup("reading cached binary"))?;
-            if sha256_hex(&bytes) == ELM_0_19_1_SHA256 {
+            if sha256_hex(&bytes) == sha256 {
                 return Ok(dest);
             }
             return Err(OracleError::Setup(format!(
@@ -332,21 +344,22 @@ impl Oracle {
                 dest.display()
             )));
         }
+        let what = format!("downloading elm {version}");
         let mut gz = Vec::new();
-        ureq::get(ELM_0_19_1_URL)
+        ureq::get(url)
             .call()
-            .map_err(setup("downloading elm 0.19.1"))?
+            .map_err(setup(&what))?
             .into_body()
             .into_reader()
             .read_to_end(&mut gz)
-            .map_err(setup("downloading elm 0.19.1"))?;
+            .map_err(setup(&what))?;
         let mut bin = Vec::new();
         flate2::read::GzDecoder::new(&gz[..])
             .read_to_end(&mut bin)
-            .map_err(setup("gunzipping elm 0.19.1"))?;
+            .map_err(setup(&format!("gunzipping elm {version}")))?;
         let got = sha256_hex(&bin);
-        if got != ELM_0_19_1_SHA256 {
-            return Err(OracleError::Setup(format!("elm 0.19.1 checksum mismatch: got {got}")));
+        if got != sha256 {
+            return Err(OracleError::Setup(format!("elm {version} checksum mismatch: got {got}")));
         }
         let staged = stage_path(&dest);
         std::fs::write(&staged, &bin).map_err(setup("writing binary"))?;

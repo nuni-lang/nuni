@@ -46,11 +46,12 @@ impl Staged {
     }
 }
 
-/// A private `ELM_HOME`, removed on drop.
+/// A private `ELM_HOME`, removed on drop unless [`Home::keep`] is called.
 pub struct Home {
     /// The directory to pass as `ELM_HOME`.
     pub dir: PathBuf,
     staged: Vec<Staged>,
+    kept: bool,
 }
 
 /// Where a version's pristine source was extracted.
@@ -68,18 +69,30 @@ impl Home {
         name: &str,
         staged: Vec<Staged>,
     ) -> Result<Home, String> {
+        let dir = homes.join(format!("{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        Home::create_in(dir, corpus, store, registry_dat, staged)
+    }
+
+    /// Stages a home in `dir`, which must not exist yet (a stage path, for a home that is
+    /// published and kept: `bench`'s).
+    pub fn create_in(
+        dir: PathBuf,
+        corpus: &Path,
+        store: &Path,
+        registry_dat: &Path,
+        staged: Vec<Staged>,
+    ) -> Result<Home, String> {
         let io = |what: &str, p: &Path| {
             let what = what.to_owned();
             let p = p.display().to_string();
             move |e: std::io::Error| format!("{what} {p}: {e}")
         };
-        let dir = homes.join(format!("{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
         let packages = dir.join("0.19.1/packages");
         std::fs::create_dir_all(&packages).map_err(io("creating", &packages))?;
         std::fs::copy(registry_dat, packages.join("registry.dat"))
             .map_err(io("copying", registry_dat))?;
-        let home = Home { dir, staged };
+        let home = Home { dir, staged, kept: false };
         for s in &home.staged {
             let src = source_dir(corpus, &s.pkg, s.version);
             if !src.join("elm.json").exists() {
@@ -126,9 +139,19 @@ impl Home {
     }
 }
 
+impl Home {
+    /// Keeps the home on disk after this value is gone; returns its directory.
+    pub fn keep(mut self) -> PathBuf {
+        self.kept = true;
+        self.dir.clone()
+    }
+}
+
 impl Drop for Home {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        if !self.kept {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
     }
 }
 

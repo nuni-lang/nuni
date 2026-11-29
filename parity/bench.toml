@@ -1,0 +1,15 @@
+# The speed and memory gate (milestone 6 plan, "Releases, homes and bench.toml"):
+# `nuni_parity bench setup`, then `nuni_parity bench`. Changing this file changes the gate.
+# sha256 is of the gunzipped linux-x64 binary, as the oracle's pin for 0.19.1 (oracle.rs).
+runs = 10
+warmup = 2
+max_load = 4.0
+releases = [
+  { version = "0.19.2", asset = "elm-0.19.2-linux-x64.gz", sha256 = "c4db5a7ef59fc582a1df29c16383520015e9cefb0802e6eb49955e49211d7948" },
+  { version = "0.19.3", asset = "elm-0.19.3-linux-x64.gz", sha256 = "9d6f0e16f0befe11b36a2baa3ecdabf341db0494e8ec1bd6d71f33acb12f088c" },
+]
+projects = [
+  { name = "noredink-ui", member = "NoRedInk/noredink-ui@35.9.3", gate = true },
+  { name = "elm-pages", member = "dillonkearns/elm-pages@12.4.0", gate = true },
+  { name = "elm-spa-example", member = "rtfeldman/elm-spa-example", gate = false },
+]

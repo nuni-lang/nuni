@@ -83,6 +83,8 @@ const USAGE: &str = "usage:
   nuni_parity negative check [--jobs N] [--spec FILE]
   nuni_parity bench parse
   nuni_parity bench oracle-phases <name@version>...
+  nuni_parity bench setup [--nuni PATH]
+  nuni_parity bench [--project NAME] [--nuni PATH]
   nuni_parity unicode-oracle
   nuni_parity unicode-tables <unicode-version> [--write]
 
@@ -117,6 +119,16 @@ report prints the yield; check compares nuni with every member's cached build, t
 --stripped checks the annotation-stripped corpus against its two builds). negative check judges the negative suite in
 parity/negative.toml (elm-format's test files, the conformance tests, corpus mutants in four
 strata) and compares nuni's verdicts with it through the last phase nuni checks. Results are recorded in parity/corpus.toml; re-runs skip what is done.
+
+bench (run from the repository root) is the speed and memory gate of parity/bench.toml: every
+pinned elm release and nuni (--nuni, default target/release/nuni, a release build) check each
+project cold and offline, at default threads and on one; it prints medians, spreads and peak
+memory, and per project the ratio to the fastest release. Exit 0 when every gate project is
+at least 10x faster with less memory, 1 when one is not, 3 when a batch had to run with the
+load above max_load. bench setup prepares it first, once per corpus snapshot, under
+$NUNI_CACHE/bench: the releases, a work copy of each project pinned to its solution, one
+package home per (tool, project) (each release fills its own online, once), and nuni's
+recorded output. bench parse exits 1 below 1M lines/s.
 
 Exit codes: 0 everything matched; 1 a mismatch (or, for spec-coverage, a problem); 2 nothing
 mismatched but something could not be compared (excluded, limit, internal, oracle failure,
@@ -351,8 +363,45 @@ fn negative_check(rest: &[&str]) -> Result<u8, String> {
 /// `bench parse`: lex and parse every corpus module in memory on one thread.
 fn bench_parse() -> Result<u8, String> {
     let c = corpus_here()?;
-    print!("{}", c.bench_parse(5)?);
+    let (report, fast_enough) = c.bench_parse(5)?;
+    print!("{report}");
+    Ok(if fast_enough { 0 } else { 1 })
+}
+
+/// `bench setup` and `bench`'s options: `--nuni PATH` (default `target/release/nuni`) and,
+/// for `bench`, `--project NAME`.
+fn bench_options<'a>(rest: &[&'a str], project: bool) -> Result<(String, Option<&'a str>), String> {
+    let (mut nuni, mut only) = ("target/release/nuni".to_owned(), None);
+    let mut it = rest.iter();
+    while let Some(&a) = it.next() {
+        match a {
+            "--nuni" => nuni = it.next().ok_or("--nuni needs a path")?.to_string(),
+            "--project" if project => only = Some(*it.next().ok_or("--project needs a name")?),
+            _ => return Err(format!("bench: unknown argument {a:?}\n{USAGE}")),
+        }
+    }
+    Ok((nuni, only))
+}
+
+fn bench_spec() -> Result<nuni_parity::corpus::gate::Spec, String> {
+    let text = std::fs::read_to_string("parity/bench.toml")
+        .map_err(|e| format!("parity/bench.toml: {e}"))?;
+    nuni_parity::corpus::gate::parse_spec(&text)
+}
+
+/// `bench setup`: the releases, work copies, homes and nuni's records.
+fn bench_setup(rest: &[&str]) -> Result<u8, String> {
+    let (nuni, _) = bench_options(rest, false)?;
+    print!("{}", corpus_here()?.bench_setup(&bench_spec()?, std::path::Path::new(&nuni))?);
     Ok(0)
+}
+
+/// `bench`: the speed and memory gate (exit 0 pass, 1 fail, 3 measured under load).
+fn bench(rest: &[&str]) -> Result<u8, String> {
+    let (nuni, only) = bench_options(rest, true)?;
+    let (report, code) = corpus_here()?.bench(&bench_spec()?, std::path::Path::new(&nuni), only)?;
+    print!("{report}");
+    Ok(code)
 }
 
 /// `bench oracle-phases <member>…`: the oracle phase profile of corpus members.
@@ -477,7 +526,12 @@ fn main() -> ExitCode {
         ["corpus", step, rest @ ..] => corpus(step, rest),
         ["negative", "check", rest @ ..] => negative_check(rest),
         ["bench", "parse"] => bench_parse(),
+        ["bench", "setup", rest @ ..] => bench_setup(rest),
+        ["bench-exec", timeout, stdout, cmd @ ..] => {
+            nuni_parity::corpus::gate::exec::main(timeout, stdout, cmd)
+        }
         ["bench", "oracle-phases", keys @ ..] if !keys.is_empty() => oracle_phases(keys),
+        ["bench", rest @ ..] => bench(rest),
         ["unicode-oracle"] => unicode_oracle(),
         ["unicode-tables", version] => unicode_tables(version, false),
         ["unicode-tables", version, "--write"] => unicode_tables(version, true),

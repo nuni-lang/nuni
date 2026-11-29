@@ -75,7 +75,8 @@ A Cargo workspace. A crate exists only where its boundary enforces something.
 | `fuzz/` | cargo-fuzz targets | — |
 
 The frontend crates and the CLI use `std` only. `nuni_parity` may use crates for HTTP, zip,
-JSON, SHA-1 and SHA-256.
+JSON, SHA-1 and SHA-256, and `nix` for a child's resource usage (`bench`'s peak RSS, M6-D3:
+a safe API where `wait4` would need `unsafe`).
 
 ## Interfaces
 Signatures are shapes only. Private names are left to the milestones.

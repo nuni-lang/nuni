@@ -10,7 +10,7 @@ impl Corpus {
     /// `bench parse`: every included module loaded into memory first, then lexed and parsed on
     /// one thread (file-local interning included), `runs` times; reports the median run's
     /// totals over total time, and the lexer's share (architecture D4's rule).
-    pub fn bench_parse(&self, runs: usize) -> Result<String, String> {
+    pub fn bench_parse(&self, runs: usize) -> Result<(String, bool), String> {
         use std::time::{Duration, Instant};
         let mut inputs = Vec::new();
         for m in self.members()? {
@@ -43,7 +43,9 @@ impl Corpus {
         samples.sort_by_key(|(l, p)| *l + *p);
         let (lex, parse) = samples[samples.len() / 2];
         let total = (lex + parse).as_secs_f64();
-        Ok(format!(
+        // The architecture's bar: at least 1M lines/s on one thread.
+        let fast_enough = lines as f64 / total >= 1e6;
+        let report = format!(
             "bench parse: {} modules, {lines} lines, {:.1} MB; median of {runs} runs: lex {:.3} s + parse {:.3} s = {total:.3} s\n  {:.2}M lines/s, {:.1} MB/s; lexing is {:.1}% of lex+parse\n",
             inputs.len(),
             bytes as f64 / 1e6,
@@ -52,7 +54,8 @@ impl Corpus {
             lines as f64 / total / 1e6,
             bytes as f64 / total / 1e6,
             100.0 * lex.as_secs_f64() / total,
-        ))
+        );
+        Ok((report, fast_enough))
     }
 }
 

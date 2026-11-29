@@ -28,7 +28,7 @@ cargo test -p nuni_suite      # nuni against every test's header: no oracle, the
 nuni dump tokens File.elm    # every token, trivia included (they reproduce the file)
 nuni dump cst File.elm       # the lossless syntax tree
 nuni dump types File.elm     # inferred top-level types (--expressions: every expression's)
-nuni check path/to/project   # every module of the elm.json project there, every phase (--through PHASE)
+nuni check path/to/project   # every module of the elm.json project there, every phase (--through PHASE, --jobs N)
 ```
 
 `nuni check` reads the dependencies' sources from `$ELM_HOME/0.19.1/packages` (`~/.elm` by

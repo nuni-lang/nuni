@@ -6,7 +6,9 @@
 //! nuni dump types <file> [--expressions] [--json]
 //!                                    `name : type` for every top-level definition, or the
 //!                                    type of every expression
-//! nuni check <dir> [--through PHASE] check the Elm project in <dir> (its elm.json)
+//! nuni check <dir> [--through PHASE] [--jobs N]
+//!                                    check the Elm project in <dir> (its elm.json)
+//! nuni --version                     the version, and whether this is a release build
 //! ```
 //!
 //! `dump` treats the file as the single module of an application, named after its header
@@ -24,7 +26,8 @@ const USAGE: &str = "usage:
   nuni dump tokens <file> [--json]
   nuni dump cst <file> [--json]
   nuni dump types <file> [--expressions] [--json]
-  nuni check <dir> [--through PHASE]
+  nuni check <dir> [--through PHASE] [--jobs N]
+  nuni --version
   nuni --help";
 
 const HELP: &str =
@@ -60,7 +63,7 @@ COMMANDS
       variables named per line.
       json:  [{\"start\": {\"line\": N, \"col\": N}, \"end\": {...}, \"type\": STRING}, ...]
 
-  nuni check <dir> [--through PHASE]
+  nuni check <dir> [--through PHASE] [--jobs N]
       Checks the Elm application or package whose elm.json is in <dir>, with its
       dependencies' sources from $ELM_HOME/0.19.1/packages (ELM_HOME defaults to
       ~/.elm; `elm make` installs them there). Prints `Module: ok` or
@@ -75,7 +78,8 @@ COMMANDS
       nuni bug: Elm built it), its diagnostics labelled `PACKAGE:Module:LINE:COLUMN`.
       An elm.json Elm would refuse (bad JSON, a missing source directory, an
       application without elm/core or elm/json, missing packages) is an input error.
-      `--through` may come first.
+      `--through` and `--jobs` may come before or after <dir>. --jobs N checks on at
+      most N threads (N at least 1; the default is the number of CPUs available).
       PHASE is the last phase checked: syntax, imports, names, types, patterns
       (exhaustiveness: missing and redundant patterns) or main (the default: `main` is
       an `Html msg` or a `Program flags model msg` whose flags JSON can carry).
@@ -309,6 +313,12 @@ fn verdict_text(v: Verdict) -> String {
 fn run(args: &[String]) -> Result<ExitCode, String> {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     match a.as_slice() {
+        ["--version"] => {
+            // A release build has no debug assertions: `nuni_parity bench` refuses the other.
+            let build = if cfg!(debug_assertions) { "debug" } else { "release" };
+            println!("nuni {} ({build})", env!("CARGO_PKG_VERSION"));
+            Ok(ExitCode::SUCCESS)
+        }
         ["--help" | "-h" | "help"] => {
             println!("{HELP}");
             Ok(ExitCode::SUCCESS)
@@ -346,7 +356,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         ["check", rest @ ..] => {
-            let (dir, through) = check_args(rest)?;
+            let (dir, through, jobs) = check_args(rest)?;
             let dir = dir.as_str();
             let packages = packages_root()?;
             let (project, paths) = nuni_elm_project::load_with(
@@ -361,7 +371,8 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 .zip(&paths)
                 .map(|(m, p)| (m.name.as_str(), p.as_str()))
                 .collect();
-            let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+            let threads =
+                jobs.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
             let result = check(&project, &Options { through, threads, ..Options::default() });
             let mut failed = false;
             // A module read only through syntax-broken modules is one Elm never reads.
@@ -440,36 +451,44 @@ fn dump_args<'s>(what: &str, args: &[&'s str]) -> Result<(&'s str, bool, bool), 
 
 /// `check`'s arguments: one directory and an optional `--through PHASE` (or
 /// `--through=PHASE`), in any order.
-fn check_args(args: &[&str]) -> Result<(String, Phase), String> {
-    let (mut dir, mut through) = (None, None);
+fn check_args(args: &[&str]) -> Result<(String, Phase, Option<usize>), String> {
+    let (mut dir, mut through, mut jobs) = (None, None, None);
     let mut it = args.iter();
     while let Some(&a) = it.next() {
-        let phase = if a == "--through" {
-            Some(*it.next().ok_or_else(|| format!("check: --through needs a phase\n{USAGE}"))?)
-        } else {
-            a.strip_prefix("--through=")
+        // `--NAME VALUE` or `--NAME=VALUE`.
+        let mut value = |name: &str, what: &str| -> Result<Option<&str>, String> {
+            if a == format!("--{name}") {
+                let v =
+                    it.next().ok_or_else(|| format!("check: --{name} needs {what}\n{USAGE}"))?;
+                return Ok(Some(v));
+            }
+            Ok(a.strip_prefix(&format!("--{name}=")))
         };
-        match phase {
-            Some(_) if through.is_some() => {
+        if let Some(p) = value("through", "a phase")? {
+            if through.is_some() {
                 return Err(format!("check: --through given twice\n{USAGE}"));
             }
-            Some(p) => {
-                through = Some(Phase::parse(p).ok_or_else(|| {
-                    let all = Phase::ALL.map(Phase::as_str).join(", ");
-                    format!("unknown phase {p:?}; the phases are {all}\n{USAGE}")
-                })?);
+            through = Some(Phase::parse(p).ok_or_else(|| {
+                let all = Phase::ALL.map(Phase::as_str).join(", ");
+                format!("unknown phase {p:?}; the phases are {all}\n{USAGE}")
+            })?);
+        } else if let Some(n) = value("jobs", "a number of threads")? {
+            if jobs.is_some() {
+                return Err(format!("check: --jobs given twice\n{USAGE}"));
             }
-            None if a.starts_with("--") => {
-                return Err(format!("check: unknown option {a:?}\n{USAGE}"));
-            }
-            None if dir.is_some() => {
-                return Err(format!("check: one directory only (also got {a:?})\n{USAGE}"));
-            }
-            None => dir = Some(a.to_owned()),
+            jobs = Some(n.parse::<usize>().ok().filter(|&n| n >= 1).ok_or_else(|| {
+                format!("check: --jobs needs a number of threads, at least 1 (got {n:?})\n{USAGE}")
+            })?);
+        } else if a.starts_with("--") {
+            return Err(format!("check: unknown option {a:?}\n{USAGE}"));
+        } else if dir.is_some() {
+            return Err(format!("check: one directory only (also got {a:?})\n{USAGE}"));
+        } else {
+            dir = Some(a.to_owned());
         }
     }
     let dir = dir.ok_or_else(|| format!("check: which directory?\n{USAGE}"))?;
-    Ok((dir, through.unwrap_or(Phase::Main)))
+    Ok((dir, through.unwrap_or(Phase::Main), jobs))
 }
 
 fn main() -> ExitCode {

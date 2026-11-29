@@ -242,6 +242,10 @@ One job queue for both phases behind the existing mutex; its shape is the implem
    Accept: the full gate, `bench` exit 0, `scaling.sh` clean.
 
 ## Amendments
+- CP1: one work copy per release, not one per project (`bench/work/<version>/<project>`): 0.19.2
+  and 0.19.3 refuse an application whose `elm-version` is `0.19.1` ("ELM VERSION MISMATCH"),
+  so an application's copy names its release. The copies differ in that field only, and nuni
+  checks 0.19.1's. The fill copies name their release the same way.
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES): 15 blockers (8 distinct), all fixed: panics in one pool (`catch_unwind` on every job, a stop flag, injected parse and phase-2 panics); validated timed runs; exact-version work copies; staged homes and results; a defined trace and measurable CP4 criteria; exact commands with no `nice` or polling; a load wait before each batch; `mega`'s home and `run --elm-home`; RSS without `unsafe` (`nix`). A spike split the serial time (load 7.7, waves 16.7, finish 6, drops 1.4 ms). Cut: the queue layout. From the non-blocking findings: parallel reads in the loader, standalone roots, the determinism test's place, lazy workers instead of `BYTES_PER_WORKER`, `mega`'s refill, the results fields.

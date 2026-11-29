@@ -519,6 +519,8 @@ fn check_takes_its_option_on_either_side_and_says_what_is_wrong() {
         vec!["check", "--through", "syntax", &dir],
         vec!["check", &dir, "--through=syntax"],
         vec!["check", &dir, "--through", "syntax"],
+        vec!["check", "--jobs", "1", &dir, "--through=syntax"],
+        vec!["check", &dir, "--jobs=3", "--through", "syntax"],
     ] {
         assert_eq!(nuni(&args).0, "Main: ok\n", "{args:?}");
     }
@@ -528,10 +530,21 @@ fn check_takes_its_option_on_either_side_and_says_what_is_wrong() {
         (vec!["check", &dir, "extra"], "one directory only"),
         (vec!["check", &dir, "--fast"], "unknown option"),
         (vec!["check", &dir, "--through=syntax", "--through", "names"], "twice"),
+        (vec!["check", &dir, "--jobs"], "needs a number of threads"),
+        (vec!["check", &dir, "--jobs", "0"], "at least 1"),
+        (vec!["check", &dir, "--jobs=many"], "at least 1"),
+        (vec!["check", &dir, "--jobs=2", "--jobs", "3"], "--jobs given twice"),
         (vec!["frob"], "unknown command \"frob\""),
         (vec!["dump", "ast", "x.elm"], "dump: expected tokens, cst or types"),
     ] {
         let (_, err, code) = nuni(&args);
         assert!(code == 2 && err.contains(says), "{args:?}: {err}");
     }
+}
+
+#[test]
+fn version_names_the_build() {
+    let (out, _, code) = nuni(&["--version"]);
+    let build = if cfg!(debug_assertions) { "debug" } else { "release" };
+    assert_eq!((out, code), (format!("nuni {} ({build})\n", env!("CARGO_PKG_VERSION")), 0));
 }
