@@ -73,6 +73,15 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - Judge scaling on instruction counts (fixed costs hide n²), and A/B under one load against the previous tag (machine drift read as regressions at M4).
 - Re-plant each mechanism of a fix on its own, and regenerate patches after cleanup and guard reshape the code: the reduced M5-CP3-F1 test passed with the relevance bit gone, and only the corpus (98 modules) noticed. Reduce from the real module's shape, not a guess at it.
 
+## Lessons — milestone 6
+- Measure before planning a performance milestone: the spike's wall-clock split (load, parse waves, finish, exit) decided the order; the risk rule written earlier had it backwards.
+- Time the real thing: validate every timed run (exit code, output digest) and pin every tool to the same code (exact-version work copies, one home per tool and project), or a failure times as a fast pass.
+- A pool's concurrency tests must make workers race: inputs past the spawn threshold, and an assertion on the thread count they got; inject panics inside each pool's own bookkeeping, not between pools.
+- A thread is not free: gate worker starts by queued work, and A/B the small workloads after any scheduling change (+5–17% from thread starts alone).
+- SMT siblings cost more than they add on this workload: default to physical cores.
+- Map every architecture workload to a generator by reading the generator, not its name (the List chain had none).
+- Output through a stream type: a closed pipe ends output quietly, any other write error is reported and fails (two acceptance rounds: a panic, then silence).
+
 ## M2 checkpoint 4 (module structure)
 - N2 (for M3/M4): `tests/conformance/grammar/kernel-effect-module` matches the oracle at Names only because nuni reports UNSUPPORTED for the custom type, while Elm rejects for missing effect-manager functions. When sema handles custom types, nuni needs Elm's effect-manager checks for this test to keep passing.
 
