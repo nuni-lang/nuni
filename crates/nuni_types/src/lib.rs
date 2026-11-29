@@ -625,6 +625,16 @@ mod tests {
         };
         assert_eq!(limit(&src), 1);
         assert_eq!(limit(&format!("{src}\ng =\n    nope\n")), 0);
+        // The groups are checked in the HIR's order: definitions' parameters, `let`
+        // definitions, then expressions in source order, so with two groups each over the
+        // budget, the `Limit` is at the first `case` (cleanup M5; the walk had gone group by
+        // group in dependency order).
+        let second = format!("{src}\ng u v =\n    case ( u, v ) of\n{rows}");
+        let (out, _, _) = analyze_src(&second, "M");
+        let at = second.find("g u v =").expect("g") as u32;
+        let limits: Vec<_> = out.diagnostics.iter().filter(|d| d.kind == DiagKind::Limit).collect();
+        assert_eq!(limits.len(), 1, "{limits:?}");
+        assert!(limits[0].primary.start < at, "the Limit is in `g`: {limits:?}");
     }
 
     #[test]

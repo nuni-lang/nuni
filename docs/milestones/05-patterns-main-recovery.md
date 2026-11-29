@@ -233,8 +233,8 @@ gains its bank and the regressions of M1–M3.
 ## Amendments
 - CP1: `nuni_types` dev-depends on `nuni_syntax` and `nuni_canon` (its unit tests build HIR
   from source); the crate-graph test checks normal dependencies only, so the rule holds.
-  `check` returns only its own diagnostics; the driver appends them after
-  canonicalization's (the order `analyze` produced). The first-error counter prints
+  `check` returned only its own diagnostics, the driver appending them after
+  canonicalization's (superseded by the Cleanup amendment: `check` takes them). The first-error counter prints
   `first errors as Elm's: <phase> k/n` per check.
 - CP1 (review B1): the typing walk (`expr`, `pattern`, `group`, `annotation`) reads variables
   through the store's accessors; the solver modules (`unify`, `row`, `generalize`, `import`,

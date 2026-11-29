@@ -233,10 +233,10 @@ impl Corpus {
         Ok(dirs)
     }
 
-    /// `negative check`: the whole suite through `CHECKED_THROUGH`, building what is not cached (at most
-    /// `jobs` oracle builds at once). Returns the output and the exit code: 1 on any mismatch
-    /// or nuni internal error, else 2 if anything was not comparable or the sanity rule fails,
-    /// else 0.
+    /// `negative check`: the whole suite through `CHECKED_THROUGH`, building what is not
+    /// cached (at most `jobs` oracle builds at once). Returns the output and the exit code: 1
+    /// on any mismatch or nuni internal error, else 2 if anything was not comparable or the
+    /// sanity rule fails, else 0.
     pub fn negative_check(
         &self,
         spec: &Spec,
