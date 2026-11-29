@@ -564,7 +564,7 @@ Settled risks (verdict method, `.elmi` decoding, corpus yield) are recorded in t
 | Risk | Mitigation or decision rule |
 |---|---|
 | `.elmo` `Opt.Expr` differs systematically from a source-level reading: generated port encoders and decoders, `VarEnum`/`VarBox` constructors, effect managers. | The M3 plan starts by decoding elm-spa-example plus one port module and diffing them by hand against a canonical reading. Each systematic difference becomes a `normalize` rule before Check R gates anything. |
-| 10x is missed. | M2 profiles the oracle; M3 and M4 track nuni. If M4's ratio is under 10x and less than 2x headroom remains, the M6 plan starts with: interface instantiation, allocation in inference, then scheduling. The gate stays. |
+| 10x is missed. | M2 profiles the oracle; M3 and M4 track nuni. If M4's ratio is under 10x and less than 2x headroom remains, the M6 plan starts with: interface instantiation, allocation in inference, then scheduling (amended by the M6 plan on its spike: scheduling and the serial stages first). The gate stays. |
 | Type normalization disagrees legitimately. | Aliases are expanded and variables renumbered; any remaining known difference becomes a `normalize` ledger rule with a test. |
 | The spec lags behind the code. | A rule is done only with tests; `spec-coverage` runs at every milestone close, and each milestone's acceptance includes its chapters. |
 | A nightly regression. | The toolchain is pinned; bumping it is a commit that runs the full gate. |
@@ -645,4 +645,5 @@ Kept in `docs/review-log.md` ("Architecture plan").
 - M5 cleanup (OPEN, M5-D1): `nuni_types::check` takes canonicalization's diagnostics. The
   split had left three callers (the driver, the fuzz target, the test helper) each deciding
   the no-`Limit` rule and merging the two lists; `TypesInput::canon_errors` is gone.
+- M6 plan (OPEN, M6-D4): the speed bar is timed against 0.19.1, 0.19.2 and 0.19.3 (brief); the spike found 0.19.3 fastest and nuni at 4.9x, with about 40 of 60 ms in loading, parse waves and end-of-run work, so the risk rule's order (instantiation, allocation, then scheduling) is changed to scheduling and the serial stages first.
 - blueprint final
