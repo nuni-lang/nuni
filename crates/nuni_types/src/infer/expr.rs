@@ -301,6 +301,7 @@ impl Infer<'_> {
             return None;
         }
         let (u, k) = self.ctor_of[g.item.index() as usize];
+        let (u, k) = (u as usize, k as usize);
         let hir = self.hir;
         let union = &hir.unions[u];
         let params = self.class_params(&union.params);

@@ -578,6 +578,13 @@ impl Hir {
         }
     }
 
+    /// Each of the module's constructors, `ItemRef(Ctor, k)` at index `k` (unions in source
+    /// order, then their constructors), as (union, tag).
+    pub fn ctor_slots(&self) -> Vec<(u32, u32)> {
+        let slots = self.unions.iter().enumerate();
+        slots.flat_map(|(u, d)| (0..d.ctors.len() as u32).map(move |t| (u as u32, t))).collect()
+    }
+
     /// Whether `d` is in a recursive group.
     pub fn recursive(&self, d: DefIndex) -> bool {
         self.sccs().zip(&self.scc_recursive).any(|(g, &r)| r && g.contains(&d))

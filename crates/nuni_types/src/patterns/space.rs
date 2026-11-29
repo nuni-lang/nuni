@@ -99,10 +99,7 @@ impl<'a> Space<'a> {
             literal(),
         ];
         debug_assert_eq!(families.len() as u32, BUILT_IN);
-        // The module's own constructor `k` (unions in source order) is (union, tag).
-        let own: Vec<(u32, u32)> = (hir.unions.iter().enumerate())
-            .flat_map(|(u, d)| (0..d.ctors.len() as u32).map(move |t| (u as u32, t)))
-            .collect();
+        let own = hir.ctor_slots();
         let mut family_of: HashMap<(ModuleId, u32), u32> = HashMap::default();
         let mut ctor = vec![Head { family: POISON, tag: 0 }; hir.heads.len()];
         for (i, g) in hir.heads.iter().enumerate() {

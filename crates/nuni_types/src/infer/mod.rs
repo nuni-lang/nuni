@@ -81,7 +81,7 @@ struct Infer<'a> {
     /// Arguments of `App` and members of `Tuple` contents, as ranges (no `Vec` per variable).
     pool: Vec<u32>,
     /// Constructor `k` of the module: (its union, its position in the union).
-    ctor_of: Vec<(usize, usize)>,
+    ctor_of: Vec<(u32, u32)>,
     /// Record fields as (field, variable) pairs, ranges sorted by `field_rank`.
     fpool: Vec<(Symbol, u32)>,
     /// The session's field order (symbols by string, I12), indexed by symbol.
@@ -248,12 +248,7 @@ pub fn infer(
     tycon: &dyn Fn(&Hir, nuni_ir::GlobalRef) -> TyCon,
 ) -> (TypedIr, Vec<Diagnostic>) {
     let n_exprs = hir.exprs.len();
-    let ctor_of = hir
-        .unions
-        .iter()
-        .enumerate()
-        .flat_map(|(u, d)| (0..d.ctors.len()).map(move |k| (u, k)))
-        .collect();
+    let ctor_of = hir.ctor_slots();
     let mut inf = Infer {
         hir: &hir,
         cons: Vec::new(),
