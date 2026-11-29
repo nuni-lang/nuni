@@ -136,34 +136,41 @@ pub(crate) fn run(
             };
             let out = analyze(&slots[i], i, interner, &field_rank, options, &ifaces);
             let mut g = queue.lock().unwrap_or_else(|e| e.into_inner());
-            if job == Job::Recovering {
-                // Its errors are real (S3); the syntax error still decides its verdict. Its
-                // interface is kept for the results (its typed IR names its own values
-                // through it); no importer reads it, since every importer is `Blocked`.
-                let r = &mut g.results[i];
-                r.diagnostics = out.diagnostics;
-                r.typed = out.typed;
-                r.interface = out.interface;
-            } else if job == Job::Counted {
-                // The module's own phase 1–2 diagnostics (a size limit) count too.
-                let all: Vec<Diagnostic> = slots[i]
-                    .diagnostics
-                    .iter()
-                    .chain(&out.diagnostics)
-                    .filter(|d| {
-                        !(slots[i].trusted && d.phase == Phase::Types && d.kind == DiagKind::Error)
-                    })
-                    .cloned()
-                    .collect();
-                g.results[i] = out;
-                finish(&mut g, &dependents, slots, i, verdict(&all));
-            } else {
-                // Analyzed against no imports, its errors would be noise beside the syntax
-                // error that decides it; internal errors and limits are still nuni's to see.
-                let r = &mut g.results[i];
-                r.diagnostics =
-                    out.diagnostics.into_iter().filter(|d| d.kind != DiagKind::Error).collect();
-                r.typed = out.typed;
+            match job {
+                Job::Recovering => {
+                    // Its errors are real (S3); the syntax error still decides its verdict.
+                    // Its interface is kept for the results (its typed IR names its own values
+                    // through it); no importer reads it, since every importer is `Blocked`.
+                    let r = &mut g.results[i];
+                    r.diagnostics = out.diagnostics;
+                    r.typed = out.typed;
+                    r.interface = out.interface;
+                }
+                Job::Counted => {
+                    // The module's own phase 1–2 diagnostics (a size limit) count too.
+                    let all: Vec<Diagnostic> = slots[i]
+                        .diagnostics
+                        .iter()
+                        .chain(&out.diagnostics)
+                        .filter(|d| {
+                            !(slots[i].trusted
+                                && d.phase == Phase::Types
+                                && d.kind == DiagKind::Error)
+                        })
+                        .cloned()
+                        .collect();
+                    g.results[i] = out;
+                    finish(&mut g, &dependents, slots, i, verdict(&all));
+                }
+                Job::Alone => {
+                    // Analyzed against no imports, its errors would be noise beside the syntax
+                    // error that decides it; internal errors and limits are still nuni's to
+                    // see.
+                    let r = &mut g.results[i];
+                    r.diagnostics =
+                        out.diagnostics.into_iter().filter(|d| d.kind != DiagKind::Error).collect();
+                    r.typed = out.typed;
+                }
             }
             drop(g);
             wake.notify_all();
@@ -223,26 +230,25 @@ fn finish(q: &mut Queue, dependents: &[Vec<usize>], slots: &[Slot], i: usize, v:
         q.results[i].verdict = Some(v);
         q.unfinished -= 1;
         for &d in &dependents[i] {
-            if slots[d].recover {
-                // Decided already; its analysis waits for every import to finish `Accept`.
-                q.blocked[d] |= v != Verdict::Accept;
-                q.waiting[d] -= 1;
-                if q.waiting[d] == 0 && !q.blocked[d] && slots[d].through >= Phase::Names {
-                    q.recovering.push(d);
-                }
-                continue;
-            }
-            if slots[d].decided.is_some() || !waits(&slots[d]) {
+            // A recovering module is decided already; its analysis waits for every import
+            // to finish `Accept`, as a counted module's verdict does.
+            let counted = slots[d].decided.is_none() && waits(&slots[d]);
+            if !slots[d].recover && !counted {
                 continue;
             }
             q.blocked[d] |= v != Verdict::Accept;
             q.waiting[d] -= 1;
-            if q.waiting[d] == 0 {
-                if q.blocked[d] {
-                    stack.push((d, Verdict::Blocked));
-                } else {
-                    q.ready.push(d);
+            if q.waiting[d] > 0 {
+                continue;
+            }
+            if slots[d].recover {
+                if !q.blocked[d] && slots[d].through >= Phase::Names {
+                    q.recovering.push(d);
                 }
+            } else if q.blocked[d] {
+                stack.push((d, Verdict::Blocked));
+            } else {
+                q.ready.push(d);
             }
         }
     }

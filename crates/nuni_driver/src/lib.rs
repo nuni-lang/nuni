@@ -403,6 +403,17 @@ struct Parsed<'s> {
     analyzable: bool,
 }
 
+/// A [`Parsed`] module after the phase-2 merge, without its local table.
+struct Read {
+    /// Its index among the modules read.
+    slot: usize,
+    tree: SyntaxTree,
+    diagnostics: Vec<Diagnostic>,
+    name: String,
+    ok: bool,
+    analyzable: bool,
+}
+
 /// A module after phase 2.
 struct Slot {
     package: usize,
@@ -627,24 +638,22 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
             p.tree.name_syms.remap(&remap);
         }
     }
-    // (slot, tree, diagnostics, name, parsed without syntax errors, analyzable); the local
-    // tables, which borrow the sources, end here.
-    let mut read: Vec<(usize, SyntaxTree, Vec<Diagnostic>, String, bool, bool)> =
-        Vec::with_capacity(n);
-    for (i, p) in parsed.into_iter().enumerate() {
+    // The local tables, which borrow the sources, end here.
+    let mut read: Vec<Read> = Vec::with_capacity(n);
+    for (slot, p) in parsed.into_iter().enumerate() {
         if let Some(Parsed { tree, local, diagnostics, name, ok, analyzable, .. }) = p {
             drop(local);
-            read.push((i, tree, diagnostics, name, ok, analyzable));
+            read.push(Read { slot, tree, diagnostics, name, ok, analyzable });
         }
     }
     let mut sources: Vec<Option<SourceText>> =
         sources.into_iter().map(OnceLock::into_inner).collect();
     let mut id_of = vec![None; n];
-    for (k, &(i, ..)) in read.iter().enumerate() {
-        id_of[i] = Some(ModuleId(k as u32));
+    for (k, r) in read.iter().enumerate() {
+        id_of[r.slot] = Some(ModuleId(k as u32));
     }
     let mut slots: Vec<Slot> = Vec::with_capacity(read.len());
-    for (i, tree, diagnostics, name, ok, analyzable) in read {
+    for Read { slot: i, tree, diagnostics, name, ok, analyzable } in read {
         let pk = order[i].0;
         let (author, proj) =
             project.packages[pk].name.split_once('/').unwrap_or(("author", "project"));
