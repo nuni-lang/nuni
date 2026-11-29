@@ -626,7 +626,11 @@ garbage, S6 look up a rule.
   - Adversarial workloads stay within bounds.
   - Every earlier gate still passes.
   - Its tests are frozen and its bugs have `regress:` tests and re-plants.
-- **Status:** planned.
+- **Owner's decision (2026-11-29):** the milestone closes at noredink-ui 8.7x, elm-pages 8.2x and
+  mega 18.1x against the fastest release, with peak RSS 15–40x below it everywhere; the 10x bar
+  is not met on two gate projects and is not pursued further now. The remaining levers (overlap
+  analysis with parsing; the chain-bound modules) are in `docs/after-parity.md`.
+- **Status:** done (`milestone-6`).
 
 ### M7 — The self-sufficient suite
 - **Goal.** nuni's own suite catches, with no oracle, what the oracle caught, so the harness

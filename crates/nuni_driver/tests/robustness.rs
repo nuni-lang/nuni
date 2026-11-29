@@ -558,6 +558,7 @@ fn crashes(project: Project, options: Options) -> bool {
 
 #[test]
 fn a_panic_outside_a_job_crashes_the_check_and_never_hangs() {
+    // regress: M6-CP4-R1-B2 (no test could fail if a pool's stop guard went missing)
     // Each pool's bookkeeping panics after one module while other workers wait for work:
     // the stop flag must end the pool, so the panic reaches the caller. Also phase 2's.
     let mut mods = vec![big("A", &[], "1")];
@@ -580,6 +581,7 @@ fn a_panic_outside_a_job_crashes_the_check_and_never_hangs() {
 
 #[test]
 fn a_module_many_import_is_read_once() {
+    // regress: M6-CP4-R1-B1 (a second parse of a module would overwrite the first unseen)
     // Thirty large importers reach `Common` on several workers at once: it is queued once
     // (the crawl asserts a module is never parsed twice), so it has one result.
     let mut mods = vec![module("Common", &src("Common", &[], "1"))];

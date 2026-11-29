@@ -88,3 +88,17 @@ One cargo-style binary, one name per command and per flag: no aliases, no short 
 - Parser: `clap` with derive, in the `nuni` binary only (D10 stays for the frontend crates).
   The switch happens at the first second real command (`format`); the developer dumps move
   under `debug` then.
+
+## Performance after the elegance phase
+Milestone 6 closed below its 10x bar on two gate projects (owner's decision, 2026-11-29):
+noredink-ui 8.7x, elm-pages 8.2x, mega 18.1x (`docs/perf-log.md`, "CP5"). Measured levers,
+for the performance passes that follow the elegance phase:
+- **Overlap analysis with parsing.** A schedule simulation from logged parse and analysis
+  times ends analysis 7.5–8.6 ms sooner on noredink-ui and 5.1–7.4 ms on elm-pages when each
+  module's analysis starts as soon as it and its imports are done, instead of after the
+  phase-2 barrier. It needs an append-only interner that phase 3 reads while phase 1 adds to
+  it, and cycle detection per finished subgraph (D8 and the concurrency model change).
+- **Chain-bound modules.** elm-pages' longest import chain is 21.2 ms on one thread, 8.1 ms of
+  it one module (`Test.PagesProgram`); in parallel, busy time is about 1.4x the one-thread sum.
+- **Process exit** is about 4 ms of the 34 (a bare start is 0.64 ms).
+- Rejected with measurements: mimalloc (+2–9%), parsing every file up front (no gain).

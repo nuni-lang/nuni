@@ -1140,6 +1140,7 @@ projects = [
 
     #[test]
     fn an_unknown_project_is_refused() {
+        // regress: M6-CP1-R1-B2 (`--project noredink` measured nothing and exited 0)
         let s = parse_spec(SPEC).unwrap();
         assert_eq!(select(&s, None).unwrap().len(), 2);
         assert_eq!(select(&s, Some("mega")).unwrap()[0].name, "mega");
@@ -1182,6 +1183,7 @@ projects = [
 
     #[test]
     fn a_failed_run_is_an_error_not_a_timing() {
+        // regress: M6-CP1-R1-B1 (a nuni exit 2 or a panic was timed as a fast pass)
         let run = |code| Run { wall: Duration::from_millis(5), max_rss_kib: 1, code };
         assert!(validate("elm", &run(Some(0)), None).is_ok());
         assert!(validate("elm", &run(Some(1)), None).is_err());
