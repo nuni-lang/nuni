@@ -49,9 +49,20 @@ Parity scaffolding is isolated and marked for removal: kernel imports, effect mo
     `~/.elm/0.19.1`, which provides `registry.dat` and per-package `artifacts.dat`.
 - **Platforms.** Linux and macOS, x86-64 and ARM64. Performance is measured on a Ryzen 9
   5900X: 12 cores, 24 threads, AVX2, no AVX-512.
+- **The elegance phase is a migration of a working system** (owner, 2026-11-29: the best
+  foundations possible for everything in `docs/`, no line unvisited). Milestones E1–E8 are its
+  steps (`docs/architecture-review.md`, Target and migration): each leaves nuni working, with
+  Gate A and every earlier gate unchanged and, from E1 on, the self-snapshot (D21) **clean**:
+  identical to the last recorded baseline except for the changes the milestone states. Gate A's
+  inputs are pinned: the negative suite's generated mutants match their E1 digest manifest
+  (`(operator, seed, index) → digest`), so no change to `mutate`, the rng or the CST walk can
+  swap the suite silently; a changed mutant is a stated change. Wall-clock ratios may drop and
+  are not gated; scaling by instruction counts (`perf/scaling.sh`) and peak RSS below the
+  fastest release stay gated at every E close.
 
 ## Current state
-M1–M3 are done (tags `milestone-1`…`3`); M4 is at its close; `docs/status.md` says where work is.
+Parity is done: M1–M6 are tagged `milestone-1`…`6`; `docs/architecture-review.md` (at
+`milestone-6`) is the as-built map and the source of E1–E8; `docs/status.md` says where work is.
 
 Facts verified in elm/compiler 0.19.1 that the design relies on are listed in the M1 plan
 ("Facts verified").
@@ -61,16 +72,16 @@ A Cargo workspace. A crate exists only where its boundary enforces something.
 
 | Crate | Responsibility | Must not |
 |---|---|---|
-| `nuni_base` | Byte spans, IDs, symbol interner, diagnostics, a fast hasher, index vectors | know any syntax |
+| `nuni_base` | Byte spans, IDs, symbol interner, diagnostics, a fast hasher, index vectors, the one strongly-connected-components function | know any syntax |
 | `nuni_syntax` | lexer, lossless CST, recovering parser, printer, typed AST views | resolve names or see other modules. Its only dependency is `nuni_base`, so the future formatter carries no semantics |
-| `nuni_ir` | data definitions: HIR, type table, schemes, typed IR, `Interface` | hold algorithms beyond construction and traversal. It is the contract for sema, recheck and the backend |
+| `nuni_ir` | data definitions: HIR, type table, schemes, typed IR, `Interface`; and the algorithms on them that several crates need: type construction (`builder`), alias classes, the bounded type renderer; and the port and flags payload rule (`elm_compat`, parity scaffolding, deleted with it) | hold phase logic. It is the contract for sema, recheck and the backend |
 | `nuni_canon` (from M5) | default imports, canonicalization (syntax to HIR), the Names rules | do IO, or see other modules except through `Interface` |
 | `nuni_types` (from M5) | inference, exhaustiveness, the `main` checks (`elm_compat`), interface extraction, over HIR | depend on `nuni_syntax` (inference sees no syntax; owner, enforced by the crate graph), do IO |
 | `nuni_recheck` | independently verifies a typed IR | depend on `nuni_canon` or `nuni_types` (enforced by the crate graph) |
 | `nuni_driver` | import graph, parallel scheduling, results; a pure function from in-memory `Project` to results | touch filesystem, network or `elm.json` |
 | `nuni_elm_project` (scaffolding, std-only) | reads `elm.json`, `$ELM_HOME` (default `~/.elm`) and source dirs, and builds a `Project` | be a dependency of any frontend crate |
 | `nuni` (bin) | `dump`, `check` | contain semantics |
-| `nuni_suite` (lib, `publish = false`, std-only; from M4) | what outlives the harness: the test-header format and its writer (`freeze`, `bless`), the nuni-against-header runner, the normalized-type printer, parser and comparator, type and digest extraction, the oracle-free checks' drivers, the bank's generators, and a test-project loader (Conformance tests, "Loader") | use `nuni_elm_project`, dependency solving or `ELM_HOME`; `nuni_parity` may depend on it, never the reverse |
+| `nuni_suite` (lib, `publish = false`, std-only; from M4) | what outlives the harness: the test-header format and its writer (`freeze`, `bless`), the nuni-against-header runner, the normalized-type printer, parser and comparator, type and digest extraction, the oracle-free checks' drivers (recheck, I8/I12: it may depend on `nuni_recheck`), the self-snapshot recorder (E1), the bank's generators, and a test-project loader (Conformance tests, "Loader") | use `nuni_elm_project`, dependency solving or `ELM_HOME`; `nuni_parity` may depend on it, never the reverse |
 | `nuni_parity` (bin, `publish = false`) | corpus manifest, fetcher and solver; oracle runner and cache; `.elmi`/`.elmo` decoders; ledger; report; conformance runner; spec coverage; mutants; `bench` | be a dependency of any library crate |
 | `fuzz/` | cargo-fuzz targets | — |
 
@@ -86,20 +97,31 @@ Signatures are shapes only. Private names are left to the milestones.
 - `LineIndex`, built per file from newline and comment ranges that the lexer supplies, converts a
   span to (line, Elm column) for parity and to UTF-16 for a future LSP. An Elm column counts
   code points, except that `\r` outside comments adds nothing.
-- `Diagnostic { kind: Error | Limit | Internal, phase: Phase, code: DiagCode, primary: Span, labels: Vec<(Span, String)>, message: String }`.
+- `Diagnostic { kind: Error | Limit | Internal | Note, phase: Phase, code: DiagCode, primary: Span, labels: Vec<(Span, String)>, message: String }`.
+  A `Note` explains a verdict the import graph decided and decides nothing: no verdict rule,
+  first-error metric or exit rule counts it (from E7: `IMPORT_CYCLE` on each cycle member's
+  import of the next member, and `BLOCKED_BY` on an importer's import of the failed module,
+  both phase Imports, codes 2xxx; a shadowed module stays without diagnostics, as in Elm).
   `phase` is the phase that was running when the diagnostic was raised.
   `Phase` is totally ordered: `Syntax < Imports < Names < Types < Patterns < Main`, which is
-  the order in which Elm runs its phases (see Current state). `DiagCode` is a stable `u16`, documented in the spec appendix.
+  the order in which Elm runs its phases. `DiagCode` is a stable `u16`, documented in the spec appendix.
 
 **`nuni_syntax`**
 - `SourceText::new(Vec<u8>) -> Result<SourceText, TooLarge>` refuses inputs of 4 GiB or more,
   and pads the buffer with 64 zero bytes.
-- `lex(&SourceText) -> Tokens`.
-- `parse(&SourceText, &Tokens, ParseOptions { kernel: bool, package: bool }) -> SyntaxTree`
-  never fails, and the tree carries its syntax diagnostics.
-- `SyntaxTree::print(&SourceText) -> Vec<u8>`.
-- Typed views (`ast::Module`, `ast::LetExpr`, …) are `Copy` wrappers of a `NodeId`. Their
-  accessors return `Option` and iterate children in source order.
+- `lex(&SourceText, FileId) -> Lexed` (tokens, the file-local interner, `NameSyms`, the
+  lexical diagnostics).
+- `parse(Lexed, FileId, ParseOptions { kernel: bool, package: bool }) -> (SyntaxTree,
+  LocalInterner)` never fails, and the tree carries its syntax diagnostics.
+- `SyntaxTree::print(&self, src: &[u8]) -> Vec<u8>` (the token concatenation; I2).
+- Typed views (`ast::Module`, `ast::LetExpr`, …) are `Copy` pairs of `&SyntaxTree` and a
+  `NodeId`. From E4,
+  every kind's token and child slots are declared in one shape table in `nuni_syntax`, the
+  accessors are written against it, and a test holds the parser to it. Semantic consumers
+  (canonicalization, the driver, the fuzz target) read the CST only through accessors;
+  whole-tree consumers (`dump cst`, the printer, `mutate`, the formatter) use one public,
+  non-allocating generic child walk (E4); `SyntaxTree::children` becomes crate-private once
+  no consumer calls it (E5).
 
 **`nuni_canon`** and **`nuni_types`** (one crate, `nuni_sema`, until M5; the driver calls
 both in turn)
@@ -114,8 +136,17 @@ both in turn)
 - `nuni_types::check(Hir, Vec<Diagnostic>, &TypesInput) -> ModuleOutput`: the HIR and
   canonicalization's diagnostics, which come first in the output (an error among them also
   means a Patterns check out of budget ends without a `Limit`). `TypesInput` carries the
-  module ID, file, canonical name, interner, the same imports, the session's field rank (field
-  symbols ordered by string, computed once after the phase-2 merge) and `through`.
+  module ID, file, canonical name, interner, the same imports, the session's field rank (every
+  session symbol ordered by string, computed after the phase-2 merge and extended after every
+  later merge) and `through`.
+- From E2, the driver has one per-module path: `analyze_module` composes canonicalization and
+  types, and the scheduler calls it. Callers outside the pool (the fuzz target, the pipeline
+  tests, later the LSP) start from source bytes and a session built from prebuilt interfaces
+  by name and a package scope; the driver's own job builder resolves the imports and merges
+  the module's local table (the append-only merge Symbols reserves), so import resolution and
+  merging exist once. The field rank belongs to the session and the job builder extends it
+  after every merge; a debug assertion that it covers every field arrives with the builder
+  (E2).
 - `ModuleOutput { interface: Arc<Interface>, typed: TypedIr, diagnostics }`. An interface is
   always produced, and erroneous parts carry the poison type `Error`.
 - Type construction from annotations (`nuni_ir::builder`) and the port and flags payload rule
@@ -206,8 +237,8 @@ both in turn)
 - **`else if` chains** are one flat `If` node, as in Elm's `Src.If`.
 - **Memory.** About 16 bytes × nodes plus 5 bytes × tokens, with no pointers, per-node
   allocation, or reference counts.
-- **After lowering**, a module's `Tokens` and `SyntaxTree` are freed in `check` mode; the
-  `SourceText` and `LineIndex` are kept for diagnostics. This bounds peak memory.
+- **Retention:** in `check` mode a module's `Tokens` and `SyntaxTree` are freed when the
+  results are assembled (D16); the `SourceText` and `LineIndex` are kept for diagnostics.
 
 ### Symbols
 - **`Symbol(u32)`** comes from one session interner with **deterministic IDs**.
@@ -228,8 +259,7 @@ both in turn)
   - `exprs: Vec<ExprKind>`, indexed by `ExprId(u32)`, each `ExprKind` at most 16 bytes;
   - variable-length children in `extra: Vec<u32>` as `(start, len)` ranges, Zig-style;
   - `expr_span: Vec<(u32, u32)>`, byte offsets parallel to `exprs` (8 bytes, no `FileId`).
-    The CST `NodeId` is recoverable only while the tree is retained (`dump`); the driver
-    frees the tree after `analyze` returns;
+    The CST `NodeId` is recoverable only while the tree is retained (`dump`);
   - patterns and type annotations laid out the same way.
 - **Name references.**
   - `GlobalRef { module: ModuleId, item: ItemRef }`, where `ItemRef(u32)` holds the kind
@@ -257,7 +287,7 @@ both in turn)
     `appendable`, `compappend`); `App`, `Fn`, `Record(fields, ext)`, `Unit` and `Tuple`;
     `Alias(name, args, actual)`; and `Error`.
   - Record unification merges field lists, unifying shared fields in field-name order (a
-    per-module field rank; never symbol order, I12). A failed unification reports
+    session field rank; never symbol order, I12). A failed unification reports
     every mismatched field, sorted by name (I12).
 - **Output types** are hash-consed into an immutable `TypeTable` (`TypeId(u32)`, equality in
   O(1); modulo aliases through a side array, M4), read through a borrowed view so its storage
@@ -285,8 +315,9 @@ The HIR plus:
 `Retain::InterfacesOnly` drops the HIR and the typed IR once the interface is published.
 
 ### Interface (in memory only; no on-disk cache, LOCKED)
-`Interface { module: ModuleId, canonical: "pkg:Mod.Name", values: Vec<IValue { name, scheme, exposed }>, ctors: Vec<ICtor { union, tag, scheme }>, unions: Vec<IUnion { name, params, ctors, visibility: Open|Closed|Private }>, aliases: Vec<IAlias>, binops: Vec<IBinop { name, func, assoc, prec }>, by_name: sorted Vec<(Symbol, ItemRef)>, types: Arc<TypeTable> }`.
-- `values` is in the home module's definition order.
+`Interface { module: ModuleId, canonical: "pkg:Mod.Name", values: Vec<IValue { name, scheme, exposed }>, ctors: Vec<ICtor { name, union, tag, args: Vec<TypeId> }>, unions: Vec<IUnion { name, params, ctors, visibility: Open|Closed|Private }>, aliases: Vec<IAlias>, binops: Vec<IBinop { name, func, assoc, prec }>, by_name: sorted Vec<(Symbol, ItemRef)>, types: Arc<TypeTable>, quants: Vec<_> }` (schemes' quantifiers in one pool).
+- `values` holds every top-level value, private ones included, in the home module's definition
+  order, then ports and effect functions.
 - `by_name` is sorted by (Symbol, namespace) and used only by canonicalization. Namespaces
   are value, constructor, type and alias, so `Foo` as a type and `Foo` as a constructor
   coexist. Operators are looked up in `binops`, sorted by name.
@@ -309,19 +340,9 @@ Each line describes one module:
   for the modules Elm names and `excluded` (`build-failed`) for every other module. Gate A then
   requires that nuni reports at least one `ProjectError` and that Elm's cycle is a subset of
   nuni's.
-- **Check R** compares `resolved` per top-level definition. The oracle side comes from
-  `.elmo` `Opt.Expr`, which lowers infix operators to calls (`Optimize/Expression.hs:83`). The
-  digest is therefore source-form-independent: `G ; O` (amended at M3: `.elmo` reorders record
-  fields, `let` groups and `case` branches, so both parts are order-free), where
-  - `G` is the sorted, comma-separated set of globals (`pkg:Mod.name`, `app` for applications)
-    the definition's own expression references, without itself, with
-    `elm/core:Basics.negate` for unary minus; kernel references are not globals;
-  - `O` is the sorted, space-separated multiset of operator trees: one per call whose callee is
-    an infix operator's target function or `Basics.negate`, however it was written, that is not
-    itself a direct argument of such a call, printed nested as `callee(arg,arg)`; arguments
-    that are not such calls print as `_`.
-  - The text is `G`, then ` ; `, then `O` (a definition with neither is ` ; `).
-  - The rules both sides follow are settled in the M3 plan (Check R, "Rules both sides follow").
+- **Check R** compares `resolved` per top-level definition: a source-form-independent digest of
+  the globals and operator trees each definition references, specified in the M3 plan (Check R,
+  "Rules both sides follow").
 
 **Normalized type grammar** (W3C EBNF; whitespace between tokens is insignificant, because
 the comparator parses both sides):
@@ -481,6 +502,10 @@ shifted spans.
 | Driver robustness test: cycles, missing imports, an injected panic, under a timeout | hangs | M3 |
 | Spottt/elm-compiler (informational) | second opinion | M4 |
 | Frozen suite (`nuni_suite`): conformance tests, the bank and regressions against their own headers, no oracle | regressions once the oracle is gone | M4 close, every close after |
+| Self-snapshot (D21): everything nuni outputs (verdicts, every diagnostic, the CST dump, alias-preserving and per-expression types), keyed by module, span and a format-owned kind name, entries with equal keys as a multiset; a type entry being a bounded rendering plus a structural digest memoized per type (linear in distinct types, naming by string, no ID numbers); over the corpus, stripped corpus, negative suite, conformance, bank, a frozen copy of the `analyze_no_panic` and `parse_roundtrip_wellformed` corpora taken at E1 (input hashes in the manifest; recorded as one-module applications over the prelude through `check`; new fuzz finds join only by a re-record), the CLI's listing and exit code per project (from E2) and the adversarial workloads just past each limit; recorded under `Retain::TypedIr` with `InterfacesOnly` required identical in verdicts and diagnostics; corpus and fuzz by digest per module, the rest in full | any output change Elm cannot see: diagnostics, limits and their places, inner and alias-preserving types, recovery trees, the production retention path | E1 |
+| The gate profile (release with debug assertions and overflow checks) for the corpus and negative runs | the internal invariants on real inputs | E1 |
+| Shape conformance: the parser's output against the declared node shapes, on conformance, the bank, the corpus, the negative suite and the fuzz corpus, and inside `parse_roundtrip_wellformed` | parser and consumer drift, recovery trees included | E4 |
+| Module purity: every conformance and bank module checked in a fresh session holding only its import closure, its snapshot entries compared by string with the full run | dependence on unrelated modules (the LSP property) | E2 |
 
 **Self-sufficient suite.** Four layers outlive the harness:
 1. Oracle-free checks (recheck I7, I9, I8/I12, fuzz, round-trips, limits, the annotated-versus-
@@ -538,7 +563,7 @@ disagreement it finds is appended to the negative suite.
 | D5 | Precedence resolved in canonicalize; HIR spines walked iteratively | precedence in the parser; n-ary HIR nodes | Precedence comes from imports, as in Elm. Iterative walks keep binary nodes simple for the backend. | OPEN |
 | D6 | Direct level-based inference, no constraint tree | Elm-style generate-then-solve | Nothing to allocate for constraints; the canonical literature. Error regions are only a metric. | OPEN |
 | D7 | One hash-consed `TypeTable`, also used for interfaces | separate representations for interface types | O(1) equality; one conversion fewer. | OPEN |
-| D8 | Deterministic interner: local tables merged in phase 2 | sharded concurrent interner | Determinism (I8, I12); no locks after phase 2. | OPEN |
+| D8 | Deterministic interner: local tables merged in phase 2 (until the first performance pass: Risks) | sharded concurrent interner | Determinism (I8, I12); no locks after phase 2. | OPEN |
 | D9 | Own scheduler on `std::thread::scope` | rayon | Coarse units, std-only, `catch_unwind` per module, deterministic. | OPEN |
 | D10 | Frontend is std-only | hashbrown, rayon, bumpalo | Full control of layout; no dependency builds. | OPEN |
 | D11 | Maranget usefulness | decision-tree compilation | Elm uses it; it is canonical; the backend's trees are designed later. | OPEN |
@@ -546,33 +571,25 @@ disagreement it finds is appended to the negative suite.
 | D13 | Parity record JSONL plus a normalized type grammar, derived from raw cached output | structural `Can.Type` comparison; caching derived records | One comparator; nothing goes stale. | OPEN |
 | D14 | Spec in Markdown, W3C EBNF, KaTeX | LaTeX; Ott or a mechanized spec | Renders on GitHub; mechanizing is out of scope (user). | OPEN |
 | D15 | Pinned nightly; Polonius | stable | User. | LOCKED |
-| D16 | `InterfacesOnly` retention; tokens and CST freed after lowering | keep everything | Memory gate. | OPEN |
+| D16 | `InterfacesOnly` retention: the typed IR freed by the analysis worker, the CST when results are assembled | keep everything | Memory gate (M6: 15–40x below the releases). | OPEN |
 | D17 | Depth limit 512 on 64 MiB-stack threads; recursive descent elsewhere | explicit stack everywhere | Simple code with a stack that has headroom. | OPEN |
 | D18 | Check R from `.elmo` | hand-written `expect-resolved` matrix only | An oracle beats self-checks for the backend's contract. Rule: if `.elmo` `Opt.Expr` decoding is not done at M3 close, fall back to the exhaustive operator-pair matrix in conformance tests and carry `.elmo` into M4. | OPEN |
 | D19 | `Imports` phase; `main` checked in every module | fold imports into names; check `main` only at roots | Matches Elm's error classes and evaluation order (verified). | OPEN |
+| D21 | The elegance phase is gated by a self-snapshot of nuni's whole output, with a committed manifest (baseline commit, recorder version, one digest per input set, project and module); the full parts are cached under a key that includes the baseline commit; the baseline is E1's first recorder commit (output-neutral, so its output is `milestone-6`'s) and its full output is stored; a re-record is a commit of its own naming the milestone's stated change; a commit changes the recorder's format or classes, or the frontend's behaviour, never both: a frontend commit may adapt the recorder's code when its output stays identical and the committed planted changes still report; a mismatch is shown against the stored baseline output | rely on the Elm gates; a committed golden corpus | Elm's gates see only verdicts, phases, top-level types and first regions (`bb05a2d` changed a `Limit`'s place unseen). E1 shows each class of change (a message, an inner type, an alias-preserving type, a `Limit`'s place, a verdict, a recovery tree) is reported. | OPEN |
+| D22 | A hand-written node-shape table with accessors | an ungrammar-style generator; no table | One contract for canonicalization, the formatter, the grammars and LSP; a generator waits until divergence churns the grammar. | OPEN |
+| D23 | One `messages` module per phase crate owning its wording; type rendering stays `nuni_ir`'s bounded renderer, the message bounds and `show_pair` move to `nuni_types::messages` | a `Problem` enum per code rendered by one crate | `Diagnostic` already carries kind, phase, code and span as data; a typed payload cannot sit below `TypeTable` in `nuni_base`; the CLI must not depend on `nuni_types`. Order keeps breaking ties on rendered text (I12). | OPEN |
 | D20 | A self-sufficient suite in `nuni_suite`: oracle-free checks, frozen headers, a bank, regressions, re-plant and mutant gates; elm/core and elm/json vendored as fixtures; `bless` with a reason | keep the harness; an exhaustive rule-per-clause suite; a corpus snapshot; a nuni stand-in core; fetching the prelude | Owner: no oracle and no exhaustive suite after parity. Layers, prelude, `bless`, the freeze step at every close and the gates are LOCKED; formats and bank size OPEN until M7, LOCKED after. | LOCKED (owner) |
 
-## Delegated decisions
-M1–M3's, all settled, are in their milestone plans.
-| Decision | Milestone | Constraints |
-|---|---|---|
-| `elm_compat` rule list (kernel imports, `main`) | M3, M5 | each rule has a `DiagCode`. The port and effect rules are Syntax rules owned by the parser since M2 (`ParseOptions`) |
-| Union-find encoding and layout | M4 | flat arrays, no per-variable allocation, I5 |
-| Pattern-matrix representation | M5 | Maranget |
-| CLI dump formats | M2–M4 | documented in `--help`, plus `--json` |
-
 ## Risks & mitigations
-Settled risks (verdict method, `.elmi` decoding, corpus yield) are recorded in the M1 and M2 plans.
+Settled risks and delegated decisions are in the M1–M6 plans.
 | Risk | Mitigation or decision rule |
 |---|---|
-| `.elmo` `Opt.Expr` differs systematically from a source-level reading: generated port encoders and decoders, `VarEnum`/`VarBox` constructors, effect managers. | The M3 plan starts by decoding elm-spa-example plus one port module and diffing them by hand against a canonical reading. Each systematic difference becomes a `normalize` rule before Check R gates anything. |
-| 10x is missed. | M2 profiles the oracle; M3 and M4 track nuni. If M4's ratio is under 10x and less than 2x headroom remains, the M6 plan starts with: interface instantiation, allocation in inference, then scheduling (amended by the M6 plan on its spike: scheduling and the serial stages first). The gate stays. |
 | Type normalization disagrees legitimately. | Aliases are expanded and variables renumbered; any remaining known difference becomes a `normalize` ledger rule with a test. |
 | The spec lags behind the code. | A rule is done only with tests; `spec-coverage` runs at every milestone close, and each milestone's acceptance includes its chapters. |
 | A nightly regression. | The toolchain is pinned; bumping it is a commit that runs the full gate. |
-| elm/core quirks (`effect module`, `Elm.Kernel.*`, `infix right 5 (::) = cons`). | Isolated in `elm_compat`; M3's acceptance includes elm/core, json, html, browser and virtual-dom. |
+| An LSP needs per-module incremental checking. | Not now: a full check is 34–49 ms (re-measured at E8); session-stable `ModuleId`s and item keys before incremental checking (`docs/architecture-review.md` D-2). |
+| The overlap lever (the first performance pass) needs an append-only interner read during phase 1. | Symbol numbering may then depend on scheduling, kept unobservable by I12 and its seeded test; D8 is superseded when that pass begins (review D-1). |
 | The frozen suite misses what the corpus caught. | The M7 mutant gate (Verification, layer 4); a regression reduced from corpus code is rewritten so no third-party code remains. |
-| `~/.elm` lacks packages, such as elm/browser. | `nuni_elm_project` honors `ELM_HOME`. Tests point it at the harness's pre-filled `ELM_HOME`. |
 
 ## Milestones
 Brief scenarios: S1 inspect, S2 prove parity, S3 check a project, S4 benchmark, S5 survive
@@ -583,56 +600,97 @@ garbage, S6 look up a rule.
 - M2 — Lossless syntax at speed: the full 0.19.1 syntax except GLSL, lossless and recovering, at target speed; the corpus. Done (milestone-2).
 - M3 — Modules, imports, names, parallel driver: projects load and canonicalize in parallel; import and name errors and Check R match the oracle. Done (milestone-3).
 
-### M4 — Types and the typed IR
-- **Goal.** Inference with full type parity and a verified typed IR.
-- **Acceptance.**
-  - Gate B is 100% on the corpus and the stripped corpus.
-  - Gate A is 100% through the types phase.
-  - Recheck passes on every accepted module.
-  - The ledger is seeded, with tests.
-  - I9 holds for types.
-  - `nuni dump types` shows every definition and expression (S1).
-  - The full-check ratio is logged.
-  - The spec chapter on types and inference, with the inference rules, is written.
-  - `nuni_suite` exists with the nuni-against-header runner (a planted wrong header fails it);
-    `freeze` has frozen every conformance test; re-plant patches exist for M4's frontend bugs,
-    each paired with the existing test it fails.
-- **Status:** done (`milestone-4`).
+### M4–M6 (done)
+- M4 — Types and the typed IR: inference with full type parity and a verified typed IR. Done (milestone-4).
+- M5 — Exhaustiveness, `main`, recovery: every phase checked, recovery locality, the bank. Done (milestone-5).
+- M6 — Speed and memory gates: `nuni_parity bench`; closed at 8.7x / 8.2x / 18.1x by the owner's decision, memory 15–40x below every release. Done (milestone-6).
 
-### M5 — Exhaustiveness, `main`, recovery
-- **Goal.** All phases checked, and recovery locality.
-- **Acceptance.**
-  - Gate A is 100% over all phases on the corpus and the full negative suite (S2 clean).
-  - I9 holds over all phases.
-  - A file with several independent errors, including a syntax error, reports all of them (S3).
-  - Error-position metrics are reported.
-  - Spec chapters on patterns and evaluation, and the diagnostics appendix, are written.
-  - `spec-coverage` passes (S6).
-  - Its tests are frozen and its bugs have `regress:` tests and re-plants; the bank exists (its
-    first generators: types, names, mutants of its own programs); M1–M4's bugs are backfilled.
-  - `nuni_sema` is split before exhaustiveness lands (owner's decision, 2026-11-28):
-    canonicalization (syntax to HIR) in one crate, inference and exhaustiveness (HIR to typed
-    IR) in another that does not depend on `nuni_syntax`, enforced by the crate-graph test. The
-    M5 plan settles the names and whether `analyze` stays one entry point for the driver.
-    Inside the inference crate, constraint generation, solving and unification are separate
-    modules (as in Elm's `Type.*` and Roc's crates); the solver becomes its own crate only
-    when a test needs it apart from the HIR.
-- **Status:** done (`milestone-5`).
+Every E milestone closes with: Gate A and the other parity gates unchanged, the snapshot
+clean, the mutant manifest matched, re-plants applying (a refreshed patch shown to bring back
+the original mechanism; a retired one listed in `tests/replant/README.md`), `perf/scaling.sh`
+and peak RSS within their bars, and a line pass of every file it touches.
 
-### M6 — Speed and memory gates
-- **Goal.** Meet the performance bars.
-- **Acceptance.**
-  - `nuni_parity bench` (S4) shows at least 10x the fastest release on every gate project, with peak RSS below it.
-  - Adversarial workloads stay within bounds.
-  - Every earlier gate still passes.
-  - Its tests are frozen and its bugs have `regress:` tests and re-plants.
-- **Owner's decision (2026-11-29):** the milestone closes at noredink-ui 8.7x, elm-pages 8.2x and
-  mega 18.1x against the fastest release, with peak RSS 15–40x below it everywhere; the 10x bar
-  is not met on two gate projects and is not pursued further now. The remaining levers (overlap
-  analysis with parsing; the chain-bound modules) are in `docs/after-parity.md`.
-- **Status:** done (`milestone-6`).
+### E1 — The safety net
+- **Goal.** A behaviour change can be told apart from a rewrite. No output changes.
+- **Acceptance.** The recorder and manifest (D21), its baseline equal in output to
+  `milestone-6`, its size measured on noredink-ui and the type-depth workload before the format
+  is fixed (decision rule: if the corpus's full output would pass 1 GiB, the corpus is kept as
+  digests and drill-down regenerates from the baseline commit); a planted change of each class,
+  committed as a patch, reported on the digests and the full parts; the mutant manifest;
+  the crate-graph test allowing `nuni_suite` → `nuni_recheck`; the gate profile running the corpus and negative checks with debug assertions and
+  overflow checks; black-box tests for the six re-plants behind internal APIs (M5-CP2-R1-B1,
+  M5-CP3-F1, M5-CP3-F1-bit, M5-CP2-R1-N4, M5-CP4-R1-B1, M4-CP3-R1-B3); `nuni_suite` running
+  recheck and the I8/I12 comparison on conformance and the bank.
+- **Status:** planned.
 
-### M7 — The self-sufficient suite
+### E2 — Seams
+- **Goal.** One per-module path, before the crates are reworked one by one.
+- **Acceptance.** The per-module path and job builders (Interfaces, canon/types); the fuzz target
+  and the pipeline tests (moved from `nuni_types` to `nuni_driver/tests`; `nuni_types` loses its
+  dev-dependencies on syntax and canon) use them; the purity test passes on every module the pool
+  analyzes (cycle members and graph-decided modules aside), comparing diagnostics and types, and
+  is shown to fail on a planted dependence; the listing and exit policy is a driver function; one per-module record
+  keeps one record per module; the field-rank coverage assertion; the two pools share one
+  queue and stop guard, the injection
+  points sit in the shared bookkeeping, and each never-hang test is shown to hang without its
+  guard (committed as re-plants).
+- **Status:** planned.
+
+### E3 — Vocabulary
+- **Goal.** `nuni_base` and `nuni_ir` say what they are.
+- **Acceptance.** One strongly-connected-components function in `nuni_base`, used by canon and the
+  driver; `rng` leaves `nuni_base` unless the seeded I12 mode needs it there (the E3 plan
+  decides, keeping the mutant manifest matched); `nuni_ir`'s `lib.rs` split by domain; spans as
+  named types; every depth cut in `nuni_ir` records a `Limit` through its caller (if a snapshot
+  input reaches one, that `Limit` is a stated change, re-recorded in a commit of its own; the
+  same rule holds in E6 and E7).
+- **Status:** planned.
+
+### E4 — Syntax
+- **Goal.** The CST has one declared shape; `nuni_syntax` reads like its grammar.
+- **Acceptance.** E4 declares the CST as built: no kind, slot or nesting changes (reshaping
+  waits for the formatter, as a stated change). The shape table, accessors and generic walk
+  (Interfaces, D22), with the whole-tree consumers (`mutate`, matching the mutant manifest;
+  `dump cst`; the snapshot recorder; the harness; the syntax tests) moved onto the walk; shape conformance (Verification); syntax's `messages`
+  module; the lexer and parser reworked line by line.
+- **Status:** planned.
+
+### E5 — Canonicalization
+- **Goal.** Canonicalization reads accessors and says what it does.
+- **Acceptance.** No `children()`, raw token scan or `SyntaxKind` dispatch on a node's interior in
+  canon, the driver or the fuzz target, and `SyntaxTree::children` crate-private; canon's
+  `messages` module; every line reworked.
+- **Status:** planned.
+
+### E6 — Types
+- **Goal.** Inference, exhaustiveness and the `main` checks read like their algorithms.
+- **Acceptance.** Inference's variables, levels and scratch state as vocabulary types; every depth
+  cut in `nuni_types` records a `Limit`; `nuni_types::messages`
+  (D23); every line reworked, each module
+  opening with its algorithm and citations.
+- **Status:** planned.
+
+### E7 — Recheck, driver, CLI
+- **Goal.** The trusted checker, the driver and the binary are as small as they can be.
+- **Acceptance.** Recheck reports an error, never "equal", where its depth runs out; an allowlist
+  test of the
+  `nuni_ir` items it uses, presented as the small trusted checker; the graph's `Note`
+  diagnostics (Interfaces, the one stated output change, re-recorded; the CLI prints them as
+  `note`, and `projected_verdict` skips them) with a check that every
+  non-`Accept` verdict but a shadowed module has one; a test pinning the limit order (parser 512
+  < builder 1,000 < inference 10,000); every line of the driver and CLI reworked.
+- **Status:** planned.
+
+### E8 — Suite, harness, tools; close
+- **Goal.** The gate code, tests and tools are reworked last, and the phase is recorded.
+- **Acceptance.** `nuni_suite`, `nuni_parity`, the fuzz targets, perf scripts and tests reworked in
+  a step of their own, after which the planted changes are re-run; the crate-graph test moves to
+  `nuni_suite`; the Unicode table generator leaves the harness; the gate projects re-measured;
+  the plan matches the code; fresh `simplicity-auditor` and `architecture-auditor` passes clean;
+  tagged `elegance`.
+- **Status:** planned.
+
+### M7 — The self-sufficient suite (after E8; `docs/architecture-review.md` D-3)
 - **Goal.** nuni's own suite catches, with no oracle, what the oracle caught, so the harness
   can be retired after the formatter.
 - **Acceptance.**
@@ -646,10 +704,13 @@ garbage, S6 look up a rule.
 
 ## Review history
 Kept in `docs/review-log.md` ("Architecture plan").
-- M5 CP1: `nuni_sema` split into `nuni_canon` and `nuni_types` (owner's decision; Components,
-  Interfaces, D1); type construction and the payload rule moved to `nuni_ir`.
-- M5 cleanup (OPEN, M5-D1): `nuni_types::check` takes canonicalization's diagnostics. The
-  split had left three callers (the driver, the fuzz target, the test helper) each deciding
-  the no-`Limit` rule and merging the two lists; `TypesInput::canon_errors` is gone.
-- M6 plan (OPEN, M6-D4): the speed bar is timed against 0.19.1, 0.19.2 and 0.19.3 (brief); the spike found 0.19.3 fastest and nuni at 4.9x, with about 40 of 60 ms in loading, parse waves and end-of-run work, so the risk rule's order (instantiation, allocation, then scheduling) is changed to scheduling and the serial stages first.
+- Closing check (DRY-RUN): 2 blockers fixed (type entries bounded, with a digest per type and a
+  size measurement in E1; E4 declares the CST as built); internals in E-acceptance cut back to
+  intent; the fuzz corpora named and run through `check`, the listing policy recorded, the purity
+  test's scope, `projected_verdict` and the limit-cut rule stated.
+- Elegance review, round 2: the 4 critics confirmed the round-1 fixes and raised 5 problems the fixes introduced, all fixed: the recorder rule (format or behaviour, never both; the baseline is E1's first recorder commit, its output stored); the fuzz corpora frozen at E1; the field rank owned by the session, extended after every merge, asserted from E2; `children` made private in E5, after its consumers move; the planted changes committed. Cut: the delegations to a pointer.
+- Elegance phase (2026-11-29): `docs/architecture-review.md` (verdict NEEDS WORK) became E1–E8,
+  D21–D23; drift corrected (syntax signatures, the interface's shape, the field rank, D16); M4–M6
+  cut to one line each; M7 moved after E8.
+- Elegance review, round 1 (ARCHITECT, DRY-RUN, VERIFIER, FAILURE-MODES): 18 blockers, 7 distinct, all fixed: the mutant manifest; the `Note` kind for graph diagnostics (shadowed modules exempt); a public generic walk beside the accessors; the job builders and fresh-closure purity; `nuni_ir`'s allowed algorithms and the renderer's home; the snapshot's manifest, re-record rule, inputs (fuzz corpora, limits), both retention modes and planted classes; scaling and RSS gated. Milestones reordered per crate, bottom-up (E1–E8). Cut: Check R's digest detail, the settled delegations and risks, D24–D25 into Risks.
 - blueprint final

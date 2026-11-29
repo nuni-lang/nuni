@@ -290,3 +290,8 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - Open, R1: an import cycle prints `import cycle` / `blocked` with no diagnostic naming the chain (Elm reports IMPORT CYCLE with the modules); since M3.
 - Open, R3: `nuni --version extra` is "unknown command"; D3 a project with no modules checks silently.
 - Round 2: F1 holds. F2 (new in the F1 fix): every write error was taken for a closed pipe, so output to a full disk vanished with exit 0. Fixed: only a broken pipe closes a stream quietly; any other write error is reported and exits 2 (`output_that_cannot_be_written_is_an_error`, /dev/full); verified by hand for check and --version, both streams. Open: R6 a repeated `nuni_parity run --project` is "unknown argument"; R7 harness usage errors print the whole help.
+
+## Architecture plan, notes moved out of its Review history (2026-11-29)
+- M5 CP1: `nuni_sema` split into `nuni_canon` and `nuni_types` (owner's decision; Components, Interfaces, D1); type construction and the payload rule moved to `nuni_ir`.
+- M5 cleanup (OPEN, M5-D1): `nuni_types::check` takes canonicalization's diagnostics; the split had left three callers each deciding the no-`Limit` rule; `TypesInput::canon_errors` is gone.
+- M6 plan (OPEN, M6-D4): the speed bar timed against 0.19.1–0.19.3; the risk rule's order changed to scheduling and the serial stages first.
