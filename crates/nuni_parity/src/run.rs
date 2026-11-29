@@ -508,32 +508,7 @@ pub fn compare_project(
             }
         }
     }
-    // Accepted modules free of Types errors: a dependency's Types errors do not reject it (Elm
-    // built it), and its typed IR is then partly poison.
-    let rechecked = result.modules.iter().filter(|m| {
-        m.verdict == NuniVerdict::Accept && m.diagnostics.iter().all(|d| d.phase != Phase::Types)
-    });
-    for m in rechecked {
-        let Some(t) = &m.typed else { continue };
-        // The root package's modules, through Types: a dependency may import a trusted
-        // dependency module with Types errors, whose poison then reaches it.
-        let inferred = m.package == project.root && through >= Phase::Types;
-        if inferred && let Err(e) = nuni_recheck::poison_free(t) {
-            report.mismatches.push(format!(
-                "recheck {} {}: accepted, but {}",
-                project.packages[m.package].name, m.name, e.message
-            ));
-        }
-        if let Err(errors) = nuni_recheck::recheck(t, &result.interfaces) {
-            report.mismatches.push(format!(
-                "recheck {} {}: {} inconsistencies, first: {}",
-                project.packages[m.package].name,
-                m.name,
-                errors.len(),
-                errors[0].message
-            ));
-        }
-    }
+    report.mismatches.extend(nuni_suite::invariants::recheck(project, &result, through).problems);
     report.facts = facts(&result, project.root);
     result.modules.retain(|m| m.package == project.root);
     if let Some(name) = &hooks.inject_internal {

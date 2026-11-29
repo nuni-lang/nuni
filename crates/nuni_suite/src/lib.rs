@@ -11,6 +11,7 @@ pub mod bank;
 pub mod extract;
 pub mod header;
 pub mod instance;
+pub mod invariants;
 mod json;
 pub mod load;
 pub mod mutate;

@@ -11,6 +11,7 @@ nuni_base.workspace = true
 nuni_syntax.workspace = true
 nuni_ir.workspace = true
 nuni_driver.workspace = true
+nuni_recheck.workspace = true
 
 [lints]
 workspace = true
