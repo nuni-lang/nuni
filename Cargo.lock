@@ -348,6 +348,7 @@ dependencies = [
  "nuni_base",
  "nuni_driver",
  "nuni_ir",
+ "nuni_recheck",
  "nuni_syntax",
 ]
 

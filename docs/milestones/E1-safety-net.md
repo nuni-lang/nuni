@@ -202,6 +202,10 @@ None added; E1's close runs `perf/scaling.sh` and the peak-RSS check, as every E
    test passes; the full gate green.
 
 ## Amendments
+- CP5: four re-plants move to black-box tests (`nuni_suite/tests/regressions.rs`), not five:
+  M5-CP2-R1-N4 changes only a node's `ERRORED` flag, which no output shows (its patch left the
+  new test passing), so it keeps its views test by the plan's decision rule, as M4-CP3-R1-B3
+  keeps recheck's (`tests/replant/README.md`).
 - CP4: the recorder records each root module's interface (`iface value|union|ctor|alias|binop`):
   the alias-type plant showed nuni keeps aliases only there (inference expands them), so without
   it no output carried an alias-preserving type. Format `nuni-snapshot 2`, re-recorded.
