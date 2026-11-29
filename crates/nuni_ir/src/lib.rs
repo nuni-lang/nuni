@@ -1153,10 +1153,7 @@ pub fn display_type_within(
             if name.len() <= left {
                 out.push_str(name);
             } else {
-                let mut cut = left;
-                while !name.is_char_boundary(cut) {
-                    cut -= 1;
-                }
+                let cut = name.floor_char_boundary(left);
                 out.push_str(&name[..cut]);
                 out.push('…');
             }
@@ -1170,10 +1167,7 @@ pub fn display_type_within(
                 (Some(s), _) => {
                     // Copied at most `max_bytes` of (a written name can be any length).
                     let name = self.interner.resolve(s);
-                    let mut cut = name.len().min(self.max_bytes);
-                    while !name.is_char_boundary(cut) {
-                        cut -= 1;
-                    }
+                    let cut = name.floor_char_boundary(self.max_bytes);
                     name[..cut].to_owned()
                 }
                 (None, Some(c)) => {
