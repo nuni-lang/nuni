@@ -273,7 +273,7 @@ impl<'a> TypeBuilder<'a> {
             let r = RecordType { fields, ext: None, written_ext };
             return self.table.intern(TypeNode::Record(Box::new(r)));
         };
-        let e = self.dealias(e);
+        let e = self.table.unalias(e);
         let node = match self.table.view(e) {
             TypeView::Var { .. } | TypeView::Error => {
                 TypeNode::Record(Box::new(RecordType { fields, ext: Some(e), written_ext }))
@@ -313,13 +313,5 @@ impl<'a> TypeBuilder<'a> {
             _ => TypeNode::Error,
         };
         self.table.intern(node)
-    }
-
-    /// Follows aliases to the type they stand for.
-    pub fn dealias(&self, mut t: TypeId) -> TypeId {
-        while let TypeView::Alias { actual, .. } = self.table.view(t) {
-            t = actual;
-        }
-        t
     }
 }

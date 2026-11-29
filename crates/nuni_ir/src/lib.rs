@@ -835,6 +835,14 @@ impl TypeTable {
         self.nodes.push(TypeNode::Var { id, class, name })
     }
 
+    /// Follows aliases from `t` to the type they stand for.
+    pub fn unalias(&self, mut t: TypeId) -> TypeId {
+        while let TypeView::Alias { actual, .. } = self.view(t) {
+            t = actual;
+        }
+        t
+    }
+
     /// The node of `id`, read through a view (consumers never see the storage).
     pub fn view(&self, id: TypeId) -> TypeView<'_> {
         match &self.nodes[id] {

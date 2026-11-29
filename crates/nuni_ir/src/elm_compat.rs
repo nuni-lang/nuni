@@ -4,7 +4,7 @@
 
 use nuni_base::Interner;
 
-use crate::{TyCon, TypeId, TypeNode, TypeTable, TypeView};
+use crate::{TyCon, TypeId, TypeNode, TypeTable};
 
 /// Whether `c` is the type `[author, project, module, name]`: full canonical names, as Elm
 /// compares them (`ModuleName.basics`, `jsonEncode`, …).
@@ -18,11 +18,7 @@ pub fn named(interner: &Interner, c: TyCon, [author, project, module, name]: [&s
 
 /// Whether JSON can carry `t` (`checkPayload`), with the reason it cannot.
 pub fn payload_ok(table: &TypeTable, interner: &Interner, t: TypeId) -> Result<(), &'static str> {
-    let mut t = t;
-    while let TypeView::Alias { actual, .. } = table.view(t) {
-        t = actual;
-    }
-    match table.view(t).to_node() {
+    match table.view(table.unalias(t)).to_node() {
         TypeNode::App(c, args) => {
             let core = |module, name| named(interner, c, ["elm", "core", module, name]);
             let ok0 = named(interner, c, ["elm", "json", "Json.Encode", "Value"])

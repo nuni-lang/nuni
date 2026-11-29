@@ -41,11 +41,7 @@ fn check(
     if tainted[ty.0 as usize] {
         return None;
     }
-    let mut t = ty;
-    while let TypeView::Alias { actual, .. } = table.view(t) {
-        t = actual;
-    }
-    match table.view(t) {
+    match table.view(table.unalias(ty)) {
         TypeView::App(c, [_])
             if named(interner, c, ["elm", "virtual-dom", "VirtualDom", "Node"]) =>
         {

@@ -560,10 +560,10 @@ impl Lower<'_> {
         let tt = b.table();
         // `Type.delambda (Type.deepDealias t)`, from the right.
         let mut parts = Vec::new();
-        let mut cur = b.dealias(ty);
+        let mut cur = b.table().unalias(ty);
         while let TypeView::Fn(a, r) = tt.view(cur) {
             parts.push(a);
-            cur = b.dealias(r);
+            cur = b.table().unalias(r);
         }
         let is = |c: &TyCon, module, name| {
             nuni_ir::elm_compat::named(self.c.interner, *c, ["elm", "core", module, name])
@@ -571,7 +571,7 @@ impl Lower<'_> {
         let result = b.table().view(cur).to_node();
         match result {
             TypeNode::App(c, args) if args.len() == 1 && is(&c, "Platform.Cmd", "Cmd") => {
-                let msg = b.dealias(args[0]);
+                let msg = b.table().unalias(args[0]);
                 match parts.as_slice() {
                     [] => Err("an outgoing port needs a payload: `payload -> Cmd msg`"),
                     [payload] => {
@@ -584,13 +584,13 @@ impl Lower<'_> {
                 }
             }
             TypeNode::App(c, args) if args.len() == 1 && is(&c, "Platform.Sub", "Sub") => {
-                let msg2 = b.dealias(args[0]);
+                let msg2 = b.table().unalias(args[0]);
                 match parts.as_slice() {
                     [f] => {
-                        let f = b.dealias(*f);
+                        let f = b.table().unalias(*f);
                         match b.table().view(f).to_node() {
                             TypeNode::Fn(incoming, m1) => {
-                                let m1 = b.dealias(m1);
+                                let m1 = b.table().unalias(m1);
                                 match (b.table().view(m1), b.table().view(msg2)) {
                                     (
                                         TypeView::Var { name: n1, .. },

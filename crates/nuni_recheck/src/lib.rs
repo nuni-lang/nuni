@@ -155,7 +155,7 @@ impl<'a> Check<'a> {
     }
 
     fn view(&self, t: TypeId) -> TypeView<'_> {
-        self.t.types.view(unalias(&self.t.types, t))
+        self.t.types.view(self.t.types.unalias(t))
     }
 
     fn show(&self, t: TypeId) -> String {
@@ -176,7 +176,7 @@ impl<'a> Check<'a> {
         depth: u32,
     ) -> bool {
         let tt = &self.t.types;
-        let (a, b) = (unalias(tt, a), unalias(tt, b));
+        let (a, b) = (tt.unalias(a), tt.unalias(b));
         if a == b || self.class[a] == self.class[b] || depth > MAX_DEPTH {
             return true;
         }
@@ -269,7 +269,7 @@ impl<'a> Check<'a> {
         depth: u32,
     ) -> bool {
         let tt = &self.t.types;
-        let (s, m) = (unalias(src, s), unalias(tt, m));
+        let (s, m) = (src.unalias(s), tt.unalias(m));
         if depth > MAX_DEPTH || !seen.insert((s, m)) {
             return true;
         }
@@ -324,7 +324,7 @@ impl<'a> Check<'a> {
                 // keeping the scheme's (outer) one (`gatherFields`).
                 let arg = e1.and_then(|x| lookup(subst, x));
                 if let Some(a) = arg
-                    && let TypeView::Record { fields: fa, ext: ea, .. } = tt.view(unalias(tt, a))
+                    && let TypeView::Record { fields: fa, ext: ea, .. } = tt.view(tt.unalias(a))
                 {
                     // Compared once per filling argument when the scheme's fields are ground.
                     let key = (std::ptr::from_ref(src) as usize, s, m, a);
@@ -888,7 +888,7 @@ impl<'a> Check<'a> {
             return self.fail(msg);
         }
         let src = &*iface.types;
-        let body = unalias(src, alias.body);
+        let body = src.unalias(alias.body);
         let subst = param_subst(src, &[body], &alias.params, row);
         if !self.classes_admit(e, src, &subst) {
             return;
@@ -1158,7 +1158,7 @@ fn admits(table: &TypeTable, c: Class, t: TypeId, depth: u32) -> bool {
         return true;
     }
     let comparable = |x: TypeId| admits(table, Class::Comparable, x, depth + 1);
-    match table.view(unalias(table, t)) {
+    match table.view(table.unalias(t)) {
         TypeView::Error => true,
         TypeView::Var { class: Some(own), .. } => {
             own == c
@@ -1435,14 +1435,6 @@ fn pattern_locals(hir: &nuni_ir::Hir, p: PatId, out: &mut Vec<LocalId>) {
         PatKind::Record(r) => out.extend(hir.extra(r).iter().map(|&l| LocalId(l))),
         PatKind::Anything | PatKind::Literal(_) | PatKind::Unit | PatKind::Error => {}
     }
-}
-
-/// Follows aliases to the type they stand for.
-fn unalias(table: &TypeTable, mut t: TypeId) -> TypeId {
-    while let TypeView::Alias { actual, .. } = table.view(t) {
-        t = actual;
-    }
-    t
 }
 
 /// The variables reachable from `t` (expansions only, as the alias's arguments repeat them),

@@ -174,7 +174,7 @@ impl<'a> Infer<'a> {
                     let alias = iface.aliases.get(g.item.index() as usize)?;
                     let order = alias.record_fields.as_ref()?;
                     let TypeView::Record { fields, .. } =
-                        iface.types.view(unalias(&iface.types, alias.body))
+                        iface.types.view(iface.types.unalias(alias.body))
                     else {
                         return None;
                     };
@@ -245,12 +245,4 @@ impl Subst<'_> {
         let n = name?;
         self.names.iter().position(|&p| p == n).map(|i| self.vars[i])
     }
-}
-
-/// Follows aliases to the type they stand for.
-fn unalias(table: &TypeTable, mut t: TypeId) -> TypeId {
-    while let TypeView::Alias { actual, .. } = table.view(t) {
-        t = actual;
-    }
-    t
 }

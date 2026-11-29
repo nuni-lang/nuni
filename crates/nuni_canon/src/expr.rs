@@ -333,7 +333,7 @@ impl Lower<'_> {
         );
         let mut ty = b.ann(ann);
         for _ in 0..params {
-            let d = b.dealias(ty);
+            let d = b.table().unalias(ty);
             match b.table().view(d) {
                 TypeView::Fn(_, r) => ty = r,
                 TypeView::Error => return false,
