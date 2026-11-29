@@ -61,7 +61,7 @@ pub struct Rechecked {
 
 /// I8 and I12's configurations: 1 and 24 threads, and four interner seeds (each permutes the
 /// merge order, so a difference between two modules' symbol order shows when one swaps them).
-pub fn configurations() -> [Options; 6] {
+fn configurations() -> [Options; 6] {
     let base = Options::default();
     [
         Options { threads: 1, ..base.clone() },
@@ -80,14 +80,8 @@ pub fn deterministic(project: &Project) -> Result<(), String> {
     let want = crate::snapshot::record(project, &first)?;
     for (k, options) in rest.into_iter().enumerate() {
         let got = crate::snapshot::record(project, &options)?;
-        if got != want {
-            let at = want.iter().zip(&got).find(|(a, b)| a != b);
-            return Err(match at {
-                Some((a, b)) => format!("configuration {}: {a:?} against {b:?}", k + 1),
-                None => {
-                    format!("configuration {}: {} entries against {}", k + 1, want.len(), got.len())
-                }
-            });
+        if let Some(d) = crate::snapshot::first_difference(&want, &got) {
+            return Err(format!("configuration {}: {d}", k + 1));
         }
     }
     Ok(())

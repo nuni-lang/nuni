@@ -48,15 +48,27 @@ const RENDER_BYTES: usize = 400;
 /// diagnostic: otherwise an error naming the first difference.
 pub fn record(project: &Project, options: &Options) -> Result<Vec<Entry>, String> {
     let typed = check(project, &Options { retain: Retain::TypedIr, ..options.clone() });
-    let entries = entries(project, &typed);
     let lean = check(project, &Options { retain: Retain::InterfacesOnly, ..options.clone() });
-    retention_agrees(&entries, &outcome_entries(project, &lean))?;
-    Ok(entries)
+    let outcome = outcome_entries(project, &typed);
+    if let Some(d) = first_difference(&outcome, &outcome_entries(project, &lean)) {
+        return Err(format!("retention modes differ: {d}"));
+    }
+    Ok(entries(project, &typed, outcome))
 }
 
-/// Every entry of a checked project, sorted.
-fn entries(project: &Project, result: &ProjectResult) -> Vec<Entry> {
-    let mut out = outcome_entries(project, result);
+/// The first difference between two recordings, or `None` when they are equal.
+pub fn first_difference(a: &[Entry], b: &[Entry]) -> Option<String> {
+    if a == b {
+        return None;
+    }
+    Some(match a.iter().zip(b).find(|(x, y)| x != y) {
+        Some((x, y)) => format!("{x:?} against {y:?}"),
+        None => format!("{} entries against {}", a.len(), b.len()),
+    })
+}
+
+/// Every entry of a checked project, sorted: its `outcome` entries, then the rest.
+fn entries(project: &Project, result: &ProjectResult, mut out: Vec<Entry>) -> Vec<Entry> {
     for m in listed(result).filter(|m| m.package == project.root) {
         let module = module_name(project, m);
         let mut push = |key: String, value: String| {
@@ -189,21 +201,6 @@ fn outcome_entries(project: &Project, result: &ProjectResult) -> Vec<Entry> {
     }
     out.sort();
     out
-}
-
-/// The `InterfacesOnly` run's verdicts and diagnostics against the full run's.
-fn retention_agrees(full: &[Entry], lean: &[Entry]) -> Result<(), String> {
-    let outcome = |e: &&Entry| e.key == "verdict" || e.key.starts_with("diag ");
-    let full: Vec<&Entry> = full.iter().filter(outcome).collect();
-    let lean: Vec<&Entry> = lean.iter().collect();
-    if full == lean {
-        return Ok(());
-    }
-    let first = full.iter().zip(&lean).find(|(a, b)| a != b);
-    Err(match first {
-        Some((a, b)) => format!("retention modes differ: {a:?} against {b:?}"),
-        None => format!("retention modes differ: {} entries against {}", full.len(), lean.len()),
-    })
 }
 
 /// The modules the CLI lists: all but those Elm never reads (`ModuleOutcome::hidden`).
@@ -408,18 +405,19 @@ impl<'a> Types<'a> {
     /// A record's field names, by name (not by symbol: symbol order depends on the session,
     /// I12).
     fn field_names(&self, t: TypeId) -> Vec<&'a str> {
-        let mut names = self.fields(t);
-        names.sort_by_key(|&(f, _)| f);
-        names.into_iter().map(|(f, _)| f).collect()
+        self.sorted_fields(t).into_iter().map(|(f, _)| f).collect()
     }
 
-    fn fields(&self, t: TypeId) -> Vec<(&'a str, TypeId)> {
-        match self.table.view(t) {
+    /// A record's fields in the digest's order: by name.
+    fn sorted_fields(&self, t: TypeId) -> Vec<(&'a str, TypeId)> {
+        let mut out: Vec<(&str, TypeId)> = match self.table.view(t) {
             TypeView::Record { fields, .. } => {
                 fields.iter().map(|&(f, ty)| (name_of(self.interner, f), ty)).collect()
             }
             _ => Vec::new(),
-        }
+        };
+        out.sort_by_key(|&(f, _)| f);
+        out
     }
 
     /// A node's children, in the order the digest reads them: a record's fields by name, then
@@ -430,9 +428,7 @@ impl<'a> Types<'a> {
             TypeView::App(_, args) | TypeView::Tuple(args) => args.to_vec(),
             TypeView::Fn(a, b) => vec![a, b],
             TypeView::Record { ext, .. } => {
-                let mut named = self.fields(t);
-                named.sort_by_key(|&(f, _)| f);
-                named.into_iter().map(|(_, ty)| ty).chain(ext).collect()
+                self.sorted_fields(t).into_iter().map(|(_, ty)| ty).chain(ext).collect()
             }
             TypeView::Alias { args, actual, .. } => {
                 args.iter().copied().chain(std::iter::once(actual)).collect()
@@ -650,7 +646,7 @@ mod tests {
         // One entry per expression, whatever their keys: equal keys are a multiset.
         let p = project(PROGRAM);
         let result = check(&p, &Options { retain: Retain::TypedIr, ..options(None) });
-        let e = entries(&p, &result);
+        let e = entries(&p, &result, outcome_entries(&p, &result));
         let m = result.modules.iter().find(|m| m.package == p.root).expect("Main");
         let exprs = m.typed.as_ref().expect("typed").hir.exprs.len();
         assert_eq!(e.iter().filter(|x| x.key.starts_with("expr ")).count(), exprs);
@@ -658,15 +654,16 @@ mod tests {
     }
 
     #[test]
-    fn a_retention_difference_is_an_error() {
+    fn a_retention_difference_is_found() {
         let p = project(PROGRAM);
-        let full = entries(&p, &check(&p, &Options { retain: Retain::TypedIr, ..options(None) }));
+        let full =
+            outcome_entries(&p, &check(&p, &Options { retain: Retain::TypedIr, ..options(None) }));
         let mut lean = outcome_entries(&p, &check(&p, &options(None)));
-        assert!(retention_agrees(&full, &lean).is_ok());
+        assert_eq!(first_difference(&full, &lean), None);
         lean[0].value.push('!');
-        assert!(retention_agrees(&full, &lean).is_err());
+        assert!(first_difference(&full, &lean).is_some_and(|d| d.contains("against")));
         lean[0].value.pop();
         lean.pop();
-        assert!(retention_agrees(&full, &lean).is_err());
+        assert!(first_difference(&full, &lean).is_some_and(|d| d.contains("entries against")));
     }
 }
