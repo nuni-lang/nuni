@@ -374,18 +374,6 @@ mod tests {
     }
 
     #[test]
-    fn a_broken_item_declared_first_does_not_take_a_clean_items_names() {
-        // regress: M5-CP2-R1-B1. A broken union declares a constructor `C` and a type name
-        // `T` that clean declarations after it declare too: the clean ones own the names, with
-        // no clash, so `z` and `w` keep their type errors (plan M5, recovery).
-        let src = "module M exposing (..)\n\n\ntype T\n    = A\n    | C (\n\n\ntype U\n    = C\n    | D\n\n\ntype alias T =\n    U\n\n\nz : ()\nz =\n    C\n\n\nw : T\nw =\n    ()\n";
-        let (out, _, syntax) = analyze_src(src, "M");
-        assert_eq!(syntax.len(), 1, "{syntax:?}");
-        let phases: Vec<_> = out.diagnostics.iter().map(|d| d.phase).collect();
-        assert_eq!(phases, [Phase::Types, Phase::Types], "{:?}", out.diagnostics);
-    }
-
-    #[test]
     fn a_broken_port_declared_first_does_not_clash_with_a_clean_one() {
         // A port is a value like a definition: broken (its type does not parse), it leaves the
         // name to the clean port `p` after it, with no clash (cleanup M5: the rule had judged a
@@ -554,17 +542,6 @@ mod tests {
     }
 
     #[test]
-    fn a_broken_definition_keeps_its_annotations_name() {
-        // regress: M5-CP4-R1-B1: the name the parser skipped after `f`'s annotation (`c`)
-        // named the broken definition, so the use of `f` was not found.
-        let src = "module M exposing (..)\n\n\nf : a -> b c\n\n\ng =\n    f\n\n\nh =\n    1\n";
-        let (out, _, syntax) = analyze_src(src, "M");
-        assert!(!syntax.is_empty());
-        let names: Vec<_> = out.diagnostics.iter().filter(|d| d.phase == Phase::Names).collect();
-        assert!(names.is_empty(), "{names:?}");
-    }
-
-    #[test]
     fn mismatch_messages_stay_small_however_large_the_types() {
         // regress: M5-CP6-R1-B2: each message printed its whole type, so n uses of an
         // n-field record's function gave n² bytes of messages (I5).
@@ -666,38 +643,6 @@ mod tests {
         let limits: Vec<_> = out.diagnostics.iter().filter(|d| d.kind == DiagKind::Limit).collect();
         assert_eq!(limits.len(), 1, "{limits:?}");
         assert!(limits[0].primary.start < at, "the Limit is in `g`: {limits:?}");
-    }
-
-    #[test]
-    fn a_tuple_of_deep_patterns_is_checked_within_the_budget() {
-        // regress: M5-CP3-F1 (finos/morphir-elm `Morphir.IR.SDK.Maybe`, reduced): without row
-        // relevance the exploration multiplied the components' paths and spent the budget. The
-        // tuple needs demotion; the list of four (the module's own shape) needs the relevance
-        // bit as well, since the per-kid last-row cut alone leaves it over the budget.
-        let name = |s: &str| {
-            format!("[ [ \"morphir\" ], [ \"s\", \"d\", \"k\" ] ], [ [ \"maybe\" ] ], [ \"{s}\" ]")
-        };
-        let just = |v: &str| format!("Apply () (Con () ( {} )) {v}", name("just"));
-        let nothing = format!("Con () ( {} )", name("nothing"));
-        let body = format!(
-            "type V s\n    = Apply () (V s) (V s)\n    | Con () ( List (List s), List (List s), List s )\n    | Other\n\n\nf a b c =\n    case ( a, b, c ) of\n        ( {}, {}, {} ) ->\n            1\n\n        ( _, _, {nothing} ) ->\n            2\n\n        ( _, {nothing}, _ ) ->\n            3\n\n        ( {nothing}, _, _ ) ->\n            4\n\n        _ ->\n            5\n",
-            just("x"),
-            just("y"),
-            just("z")
-        );
-        let row = |i: usize| {
-            let cells: Vec<&str> =
-                (0..4).map(|j| if j == i { nothing.as_str() } else { "_" }).collect();
-            format!("        [ {} ] ->\n            {i}\n\n", cells.join(", "))
-        };
-        let firsts: Vec<String> = ["w", "x", "y", "z"].iter().map(|v| just(v)).collect();
-        let list = format!(
-            "\n\ng a b c d =\n    case [ a, b, c, d ] of\n        [ {} ] ->\n            9\n\n{}        _ ->\n            5\n",
-            firsts.join(", "),
-            (0..4).rev().map(row).collect::<String>()
-        );
-        let body = body + &list;
-        assert!(patterns(&body).is_empty(), "{:?}", patterns(&body));
     }
 
     #[test]

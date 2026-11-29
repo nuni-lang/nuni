@@ -21,6 +21,7 @@ pub fn recheck(project: &Project, result: &ProjectResult, through: Phase) -> Rec
             continue;
         }
         out.modules += 1;
+        out.root_modules += usize::from(m.package == project.root);
         out.typed_exprs += t
             .expr_type
             .iter()
@@ -50,6 +51,8 @@ pub fn recheck(project: &Project, result: &ProjectResult, through: Phase) -> Rec
 pub struct Rechecked {
     /// Accepted modules rechecked.
     pub modules: usize,
+    /// Of those, the root package's.
+    pub root_modules: usize,
     /// Their expressions with a real (non-poison) type: shows the rules had something to check.
     pub typed_exprs: usize,
     /// One line per failure.

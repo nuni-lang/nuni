@@ -12,7 +12,9 @@ fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn holds(dir: &str, at_least: usize) {
+/// `at_least` tests in `dir`, and `rechecked` accepted root modules among them (most
+/// conformance tests are rejections: 131 of 326 were accepted at E1).
+fn holds(dir: &str, at_least: usize, rechecked: usize) {
     let prelude = repo().join("tests/prelude");
     let cases = test_cases(&repo().join(dir)).expect("lists the tests");
     assert!(cases.len() >= at_least, "only {} tests in {dir}", cases.len());
@@ -21,13 +23,14 @@ fn holds(dir: &str, at_least: usize) {
         let project = load_case(case, &prelude).expect("loads").project;
         let options = Options { retain: Retain::TypedIr, ..Options::default() };
         let r = recheck(&project, &check(&project, &options), CHECKED_THROUGH);
-        modules += r.modules;
+        modules += r.root_modules;
         problems.extend(r.problems.into_iter().map(|p| format!("{case:?}: {p}")));
         if let Err(e) = deterministic(&project) {
             problems.push(format!("{case:?}: {e}"));
         }
     }
-    assert!(modules > at_least, "only {modules} accepted modules rechecked in {dir}");
+    // The tests' own modules (the prelude's are rechecked too, but are not what is counted).
+    assert!(modules >= rechecked, "only {modules} accepted root modules rechecked in {dir}");
     assert!(
         problems.is_empty(),
         "{} problems, first: {:#?}",
@@ -38,10 +41,10 @@ fn holds(dir: &str, at_least: usize) {
 
 #[test]
 fn conformance_rechecks_and_is_deterministic() {
-    holds("tests/conformance", 278);
+    holds("tests/conformance", 278, 120);
 }
 
 #[test]
 fn the_bank_rechecks_and_is_deterministic() {
-    holds("tests/bank", 1_000);
+    holds("tests/bank", 1_000, 500);
 }

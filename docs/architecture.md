@@ -618,8 +618,8 @@ and peak RSS within their bars, and a line pass of every file it touches.
   digests and drill-down regenerates from the baseline commit); a planted change of each class,
   committed as a patch, reported on the digests and the full parts; the mutant manifest;
   the crate-graph test allowing `nuni_suite` → `nuni_recheck`; the gate profile running the corpus and negative checks with debug assertions and
-  overflow checks; black-box tests for the six re-plants behind internal APIs (M5-CP2-R1-B1,
-  M5-CP3-F1, M5-CP3-F1-bit, M5-CP2-R1-N4, M5-CP4-R1-B1, M4-CP3-R1-B3); `nuni_suite` running
+  overflow checks; black-box tests for the re-plants behind internal APIs where an output shows the
+  bug (four of six; the exceptions and why in `tests/replant/README.md`); `nuni_suite` running
   recheck and the I8/I12 comparison on conformance and the bank.
 - **Status:** planned.
 
@@ -713,4 +713,6 @@ Kept in `docs/review-log.md` ("Architecture plan").
   D21–D23; drift corrected (syntax signatures, the interface's shape, the field rank, D16); M4–M6
   cut to one line each; M7 moved after E8.
 - Elegance review, round 1 (ARCHITECT, DRY-RUN, VERIFIER, FAILURE-MODES): 18 blockers, 7 distinct, all fixed: the mutant manifest; the `Note` kind for graph diagnostics (shadowed modules exempt); a public generic walk beside the accessors; the job builders and fresh-closure purity; `nuni_ir`'s allowed algorithms and the renderer's home; the snapshot's manifest, re-record rule, inputs (fuzz corpora, limits), both retention modes and planted classes; scaling and RSS gated. Milestones reordered per crate, bottom-up (E1–E8). Cut: Check R's digest detail, the settled delegations and risks, D24–D25 into Risks.
+- E1 CP5: E1's acceptance names four black-box re-plants, not six: two bugs (M4-CP3-R1-B3,
+  M5-CP2-R1-N4) show in no output, so their tests stay on internal interfaces.
 - blueprint final
