@@ -79,7 +79,7 @@ COMMANDS
       An elm.json Elm would refuse (bad JSON, a missing source directory, an
       application without elm/core or elm/json, missing packages) is an input error.
       `--through` and `--jobs` may come before or after <dir>. --jobs N checks on at
-      most N threads (N at least 1; the default is the number of CPUs available).
+      most N threads (N at least 1; the default is the number of physical cores available).
       PHASE is the last phase checked: syntax, imports, names, types, patterns
       (exhaustiveness: missing and redundant patterns) or main (the default: `main` is
       an `Html msg` or a `Program flags model msg` whose flags JSON can carry).
@@ -363,8 +363,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             let dir = dir.as_str();
             let load_start = std::time::Instant::now();
             let packages = packages_root()?;
-            let threads =
-                jobs.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
+            let threads = jobs.unwrap_or_else(default_threads);
             let (project, paths) = nuni_elm_project::load_with_threads(
                 Path::new(dir),
                 &nuni_elm_project::Packages { root: &packages, solution: None },
@@ -499,6 +498,31 @@ fn check_args(args: &[&str]) -> Result<(String, Phase, Option<usize>), String> {
     }
     let dir = dir.ok_or_else(|| format!("check: which directory?\n{USAGE}"))?;
     Ok((dir, through.unwrap_or(Phase::Main), jobs))
+}
+
+/// `check`'s default thread count: the physical cores this process may use. SMT siblings
+/// slow the jobs more than they add (plan M6, CP5: noredink-ui 30.9 ms on 12 threads, 33.4
+/// on 24). Linux's topology names each core's CPUs; elsewhere, or if it cannot be read, every
+/// CPU available.
+fn default_threads() -> usize {
+    let available = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let mut cores = std::collections::BTreeSet::new();
+    if let Ok(dir) = std::fs::read_dir("/sys/devices/system/cpu") {
+        for e in dir.flatten() {
+            let name = e.file_name();
+            let is_cpu = name
+                .to_str()
+                .and_then(|n| n.strip_prefix("cpu"))
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+            if is_cpu
+                && let Ok(siblings) =
+                    std::fs::read_to_string(e.path().join("topology/core_cpus_list"))
+            {
+                cores.insert(siblings.trim().to_owned());
+            }
+        }
+    }
+    if cores.is_empty() { available } else { cores.len().min(available) }
 }
 
 /// When `main` started, for `NUNI_TIMINGS`'s total.
