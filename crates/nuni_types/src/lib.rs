@@ -485,7 +485,11 @@ mod tests {
                 out.diagnostics.iter().filter(|d| d.phase == Phase::Patterns).collect();
             assert!(patterns.is_empty(), "{body}\n{patterns:?}");
             let errors = syntax.iter().chain(&out.diagnostics);
-            assert!(errors.clone().any(|d| d.kind == DiagKind::Error), "{body}\n{:?}", out.diagnostics);
+            assert!(
+                errors.clone().any(|d| d.kind == DiagKind::Error),
+                "{body}\n{:?}",
+                out.diagnostics
+            );
         }
     }
 
@@ -511,7 +515,9 @@ mod tests {
         let limit = |src: &str| {
             let (out, _, _) = analyze_src(src, "M");
             let limits = out.diagnostics.iter().filter(|d| d.kind == DiagKind::Limit);
-            limits.inspect(|d| assert_eq!(d.code, codes::WORK_LIMIT)).count()
+            limits
+                .inspect(|d| assert_eq!((d.phase, d.code), (Phase::Patterns, codes::WORK_LIMIT)))
+                .count()
         };
         assert_eq!(limit(&src), 1);
         assert_eq!(limit(&format!("{src}\ng =\n    nope\n")), 0);
