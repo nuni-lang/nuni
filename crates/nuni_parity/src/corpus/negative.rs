@@ -192,12 +192,30 @@ fn compare_verdicts(
 }
 
 impl Corpus {
-    /// elm-format's test files as one-module applications under the cache, fetched once.
-    pub(crate) fn elm_format_cases(
+    /// elm-format's cases the suite judges (GLSL ones excluded: nuni does not parse GLSL
+    /// blocks), the package root they load against, and how many were excluded.
+    pub(crate) fn elm_format_suite(
         &self,
         repo: &str,
         commit: &str,
-    ) -> Result<Vec<PathBuf>, String> {
+    ) -> Result<(Vec<PathBuf>, PathBuf, usize), String> {
+        let mut cases = Vec::new();
+        let mut glsl = 0;
+        for dir in self.elm_format_cases(repo, commit)? {
+            let modules = module_paths(&dir)?;
+            let src = std::fs::read(dir.join(&modules[0])).map_err(|e| e.to_string())?;
+            if has_glsl_block(&src) {
+                glsl += 1;
+            } else {
+                cases.push(dir);
+            }
+        }
+        let home = self.oracle.ensure_elm_home().map_err(|e| e.to_string())?;
+        Ok((cases, home.join("0.19.1/packages"), glsl))
+    }
+
+    /// elm-format's test files as one-module applications under the cache, fetched once.
+    fn elm_format_cases(&self, repo: &str, commit: &str) -> Result<Vec<PathBuf>, String> {
         let root = self.cache.join("negative/elm-format").join(commit);
         if !root.exists() {
             let zip =
@@ -253,16 +271,11 @@ impl Corpus {
         // elm-format's files.
         let mut glsl = 0;
         if let Some((repo, commit)) = &spec.elm_format {
-            for dir in self.elm_format_cases(repo, commit)? {
+            let (dirs, packages, excluded) = self.elm_format_suite(repo, commit)?;
+            glsl = excluded;
+            for dir in dirs {
                 let id = dir.file_name().expect("a name").to_string_lossy().into_owned();
                 let modules = module_paths(&dir)?;
-                let src = std::fs::read(dir.join(&modules[0])).map_err(|e| e.to_string())?;
-                if has_glsl_block(&src) {
-                    glsl += 1;
-                    continue;
-                }
-                let packages = self.oracle.ensure_elm_home().map_err(|e| e.to_string())?;
-                let packages = packages.join("0.19.1/packages");
                 let pkgs = nuni_elm_project::Packages { root: &packages, solution: None };
                 let report = nuni_elm_project::load_with(&dir, &pkgs)
                     .map_err(|e| e.to_string())

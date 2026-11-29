@@ -1126,14 +1126,7 @@ impl Corpus {
             let loaded = outcome.map(|o| {
                 let project = nuni_elm_project::load_with(&m.dir, &pkgs).map(|(mut p, _)| {
                     if stripped {
-                        let root = p.root;
-                        for module in &mut p.packages[root].modules {
-                            if let Ok(text) = std::str::from_utf8(&module.bytes)
-                                && let Some(new) = crate::oracle::strip_annotations(text)
-                            {
-                                module.bytes = new.into_bytes();
-                            }
-                        }
+                        strip_root_annotations(&mut p);
                     }
                     p
                 });
@@ -1385,7 +1378,20 @@ fn uses_glsl(dir: &Path) -> bool {
 }
 
 /// Whether Elm source contains a GLSL block, by the lexer's rules.
-pub(crate) fn has_glsl_block(b: &[u8]) -> bool {
+/// The annotation-stripped corpus's member (`Variant::StrippedAnnotations`): its root
+/// modules' annotations removed in memory.
+pub(crate) fn strip_root_annotations(p: &mut nuni_driver::Project) {
+    let root = p.root;
+    for module in &mut p.packages[root].modules {
+        if let Ok(text) = std::str::from_utf8(&module.bytes)
+            && let Some(new) = crate::oracle::strip_annotations(text)
+        {
+            module.bytes = new.into_bytes();
+        }
+    }
+}
+
+fn has_glsl_block(b: &[u8]) -> bool {
     nuni_syntax::SourceText::new(b.to_vec()).is_ok_and(|text| {
         nuni_syntax::lex(&text, nuni_base::FileId(0))
             .tokens

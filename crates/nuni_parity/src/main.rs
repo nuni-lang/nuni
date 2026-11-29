@@ -131,8 +131,10 @@ at the commit to record; it writes parity/snapshot.toml (one digest per set and 
 store target/self-snapshot/<baseline>/ (per-module digests, and entries for the sets of at most
 1 GiB), keeping the previous baseline's store; --refreeze-fuzz takes a new frozen copy (a stated
 change). --baseline-only rebuilds the baseline's store with the baseline's own build, in a
-worktree. check records the current tree and lists each difference (by module, and by entry for a
-stored set): exit 0 clean, 1 a difference, 2 something could not be judged.
+worktree. check records the current tree and lists each difference: the differing modules, the
+first 20 with their changed entries (for a set kept as digests only, the baseline's entries come
+from the baseline's own build in a worktree): exit 0 clean, 1 a difference, 2 something could
+not be judged.
 
 bench (run from the repository root) is the speed and memory gate of parity/bench.toml: every
 pinned elm release and nuni (--nuni, default target/release/nuni, a release build) check each
@@ -411,7 +413,7 @@ fn negative_check(rest: &[&str]) -> Result<u8, String> {
 fn self_snapshot(step: &str, rest: &[&str]) -> Result<u8, String> {
     use nuni_parity::selfsnap::{self, Set};
     let (mut jobs, mut sets, mut refreeze, mut baseline_only) = (4, Vec::new(), false, false);
-    let mut into_store = None;
+    let (mut into_store, mut projects) = (None, Vec::new());
     let mut args = rest.iter();
     while let Some(&a) = args.next() {
         match a {
@@ -427,6 +429,10 @@ fn self_snapshot(step: &str, rest: &[&str]) -> Result<u8, String> {
             "--baseline-only" if step == "record" => baseline_only = true,
             // The baseline's side of `--baseline-only` (internal).
             "--into-store" if step == "record" => into_store = Some(*args.next().ok_or(USAGE)?),
+            // The baseline's side of a drill-down (internal): `entries <manifest> --set S
+            // --project P…`.
+            "--project" if step == "entries" => projects.push(*args.next().ok_or(USAGE)?),
+            m if step == "entries" && into_store.is_none() => into_store = Some(m),
             _ => return Err(USAGE.to_owned()),
         }
     }
@@ -446,6 +452,9 @@ fn self_snapshot(step: &str, rest: &[&str]) -> Result<u8, String> {
             return Ok(code);
         }
         ("record", Some(manifest)) => selfsnap::record_into_store(run, Path::new(manifest))?,
+        ("entries", Some(manifest)) => {
+            selfsnap::print_entries(run, Path::new(manifest), &projects)?
+        }
         ("record", None) if baseline_only => selfsnap::rebuild_store(run)?,
         ("record", None) if run.sets.is_empty() => selfsnap::record(run, refreeze)?,
         _ => return Err(USAGE.to_owned()),

@@ -162,6 +162,11 @@ impl Ctx {
                 let mut out = Vec::new();
                 for target in FUZZ_TARGETS {
                     for (name, path) in list_dir(&root.join(target))? {
+                        // An input without its flag byte: the target skips it too.
+                        let empty = std::fs::metadata(&path).is_ok_and(|m| m.len() == 0);
+                        if target == "parse_roundtrip_wellformed" && empty {
+                            continue;
+                        }
                         let id = format!("{target}/{name}");
                         out.push(Input { id, source: Source::Fuzz(target, path) });
                     }
@@ -198,14 +203,8 @@ impl Ctx {
         let spec = crate::corpus::negative::parse_spec(&text)?;
         let mut out = Vec::new();
         if let Some((repo, commit)) = &spec.elm_format {
-            let home = c.oracle.ensure_elm_home().map_err(|e| e.to_string())?;
-            let packages = home.join("0.19.1/packages");
-            for dir in c.elm_format_cases(repo, commit)? {
-                let modules = crate::corpus::module_paths(&dir)?;
-                let src = std::fs::read(dir.join(&modules[0])).map_err(|e| e.to_string())?;
-                if crate::corpus::has_glsl_block(&src) {
-                    continue;
-                }
+            let (cases, packages, _) = c.elm_format_suite(repo, commit)?;
+            for dir in cases {
                 let id =
                     format!("elm-format/{}", dir.file_name().expect("a name").to_string_lossy());
                 let source = Source::Elm {
@@ -257,18 +256,14 @@ impl Ctx {
                     let rel = Path::new(path.strip_prefix("src/").unwrap_or(path));
                     (nuni_elm_project::module_name(rel).unwrap_or_default(), bytes)
                 });
-                let root = p.root;
-                for module in &mut p.packages[root].modules {
-                    if let Some((name, bytes)) = &mutated
-                        && module.name == *name
-                    {
-                        module.bytes = (*bytes).clone();
-                    } else if *strip
-                        && let Ok(text) = std::str::from_utf8(&module.bytes)
-                        && let Some(new) = crate::oracle::strip_annotations(text)
-                    {
-                        module.bytes = new.into_bytes();
-                    }
+                if let Some((name, bytes)) = mutated {
+                    let root = p.root;
+                    let module = p.packages[root].modules.iter_mut().find(|m| m.name == name);
+                    module.ok_or_else(|| format!("no module {name} to mutate"))?.bytes =
+                        bytes.clone();
+                }
+                if *strip {
+                    crate::corpus::strip_root_annotations(&mut p);
                 }
                 Ok(p)
             }
@@ -370,10 +365,10 @@ struct SetRecord {
 fn record_set(
     ctx: &Ctx,
     set: Set,
+    inputs: &[Input],
     jobs: usize,
     entries: Option<&Path>,
 ) -> Result<SetRecord, String> {
-    let inputs = ctx.inputs(set)?;
     if inputs.is_empty() {
         return Err(format!("the {} set has no inputs", set.name()));
     }
@@ -386,7 +381,7 @@ fn record_set(
     };
     let mut write_error = None;
     crate::corpus::parallel(
-        &inputs,
+        inputs,
         jobs,
         |input| record_one(ctx, input),
         |input, r| match r {
@@ -600,7 +595,7 @@ fn record_into(
     stage: &Path,
 ) -> Result<(SetRecord, bool), String> {
     let entries = stage.join(format!("{}.entries", set.name()));
-    let r = record_set(ctx, set, jobs, Some(&entries))?;
+    let r = record_set(ctx, set, &ctx.inputs(set)?, jobs, Some(&entries))?;
     std::fs::write(stage.join(format!("{}.modules", set.name())), modules_text(&r))
         .map_err(|e| e.to_string())?;
     let keep = r.bytes <= STORE_LIMIT;
@@ -621,7 +616,14 @@ struct SetCheck {
 /// from the store when it has them.
 fn check_set(ctx: &Ctx, set: Set, jobs: usize, manifest: &Manifest, store: &Path) -> SetCheck {
     let mut out = SetCheck { differences: Vec::new(), cannot_judge: Vec::new() };
-    let r = match record_set(ctx, set, jobs, None) {
+    let inputs = match ctx.inputs(set) {
+        Ok(i) => i,
+        Err(e) => {
+            out.cannot_judge.push(format!("{}: {e}", set.name()));
+            return out;
+        }
+    };
+    let r = match record_set(ctx, set, &inputs, jobs, None) {
         Ok(r) => r,
         Err(e) => {
             out.cannot_judge.push(format!("{}: {e}", set.name()));
@@ -633,11 +635,13 @@ fn check_set(ctx: &Ctx, set: Set, jobs: usize, manifest: &Manifest, store: &Path
     let prefix = format!("{}/", set.name());
     let want: BTreeMap<&String, &u64> =
         manifest.digests.iter().filter(|(k, _)| k.starts_with(&prefix)).collect();
-    let mut differing = Vec::new();
+    let mut differing = BTreeSet::new();
     for (k, d) in &want {
         match now.get(*k) {
             None => out.differences.push(format!("{k}: in the baseline, not recorded now")),
-            Some(n) if n != *d => differing.push((*k).clone()),
+            Some(n) if n != *d => {
+                differing.insert((*k).clone());
+            }
             Some(_) => {}
         }
     }
@@ -647,11 +651,8 @@ fn check_set(ctx: &Ctx, set: Set, jobs: usize, manifest: &Manifest, store: &Path
     if differing.is_empty() {
         return out;
     }
-    // Where: per module from the store, then per entry for a stored set.
-    let stored = std::fs::read_to_string(store.join(format!("{}.modules", set.name())))
-        .ok()
-        .map(|t| parse_modules(&t));
-    let Some(stored) = stored else {
+    // Where: the modules whose digests differ from the store's.
+    let Ok(text) = std::fs::read_to_string(store.join(format!("{}.modules", set.name()))) else {
         out.differences.extend(differing.iter().map(|k| {
             format!(
                 "{k}: differs (no store at {}: `self-snapshot record --baseline-only` rebuilds it)",
@@ -660,54 +661,177 @@ fn check_set(ctx: &Ctx, set: Set, jobs: usize, manifest: &Manifest, store: &Path
         }));
         return out;
     };
-    for (id, (_, modules)) in &r.projects {
-        let key = set.manifest_key(id);
-        if !differing.contains(&key) {
+    let stored = parse_modules(&text);
+    let mut modules: Vec<(String, String)> = Vec::new();
+    for (id, (_, now)) in &r.projects {
+        if !differing.contains(&set.manifest_key(id)) {
             continue;
         }
         let empty = BTreeMap::new();
         let base = stored.get(id).unwrap_or(&empty);
-        let names: BTreeSet<&String> = base.keys().chain(modules.keys()).collect();
-        for m in names {
-            if base.get(m) != modules.get(m) {
-                let detail = if manifest.stored.contains(set.name()) {
-                    first_differences(ctx, set, id, m, store)
-                } else {
-                    String::new()
-                };
-                out.differences.push(format!("{}/{id} {m}: differs{detail}", set.name()));
-            }
-        }
+        let names: BTreeSet<&String> = base.keys().chain(now.keys()).collect();
+        let changed = names.into_iter().filter(|m| base.get(*m) != now.get(*m));
+        modules.extend(changed.map(|m| (id.clone(), m.clone())));
+    }
+    // And what: the first modules' entries, the baseline's against the current ones.
+    let shown = &modules[..modules.len().min(DETAIL_MODULES)];
+    let detail = entry_differences(ctx, set, &inputs, shown, manifest, store, jobs);
+    for (id, m) in shown {
+        let lines = match &detail {
+            Ok(d) => d.get(&(id.clone(), m.clone())).cloned().unwrap_or_default(),
+            Err(e) => format!(" (entries not shown: {e})"),
+        };
+        out.differences.push(format!("{}/{id} {m}: differs{lines}", set.name()));
+    }
+    if modules.len() > shown.len() {
+        let rest = modules.len() - shown.len();
+        out.differences.push(format!("{}: {rest} more modules differ", set.name()));
     }
     out
 }
 
-/// The first entries of one module that differ from the stored baseline.
-fn first_differences(ctx: &Ctx, set: Set, id: &str, module: &str, store: &Path) -> String {
-    let Ok(text) = std::fs::read_to_string(store.join(format!("{}.entries", set.name()))) else {
-        return String::new();
+/// How many differing modules `check` shows entries of; the rest are counted.
+const DETAIL_MODULES: usize = 20;
+
+/// For each `(project, module)` of `shown`: the first entries removed and added since the
+/// baseline. The baseline's lines come from the store, read once, or for a set it keeps only
+/// digests of, from the baseline's own build ([`baseline_entries`]); the current ones from one
+/// recording per project.
+fn entry_differences(
+    ctx: &Ctx,
+    set: Set,
+    inputs: &[Input],
+    shown: &[(String, String)],
+    manifest: &Manifest,
+    store: &Path,
+    jobs: usize,
+) -> Result<BTreeMap<(String, String), String>, String> {
+    let wanted: BTreeSet<&(String, String)> = shown.iter().collect();
+    let projects: BTreeSet<&String> = shown.iter().map(|(p, _)| p).collect();
+    let keep = |l: &str, into: &mut BTreeMap<(String, String), BTreeSet<String>>| {
+        let mut f = l.split('\t');
+        if let (Some(p), Some(m)) = (f.next(), f.next()) {
+            let key = (p.to_owned(), m.to_owned());
+            if wanted.contains(&key) {
+                into.entry(key).or_default().insert(l.to_owned());
+            }
+        }
     };
-    let Ok(inputs) = ctx.inputs(set) else { return String::new() };
-    let Some(input) = inputs.into_iter().find(|i| i.id == id) else { return String::new() };
-    let Ok(now) = record_one(ctx, &input) else { return String::new() };
-    let lines = |t: &str| -> BTreeSet<String> {
-        t.lines()
-            .filter(|l| {
-                let mut f = l.split('\t');
-                f.next() == Some(id) && f.next() == Some(module)
-            })
-            .map(str::to_owned)
-            .collect()
-    };
-    let (base, now) = (lines(&text), lines(&now.text));
+    let mut base = BTreeMap::new();
+    if manifest.stored.contains(set.name()) {
+        use std::io::BufRead as _;
+        let path = store.join(format!("{}.entries", set.name()));
+        let file = std::fs::File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        for l in std::io::BufReader::new(file).lines() {
+            keep(&l.map_err(|e| e.to_string())?, &mut base);
+        }
+    } else {
+        let ids: Vec<&str> = projects.iter().map(|p| p.as_str()).collect();
+        for l in baseline_entries(&ctx.repo, manifest, set, &ids, jobs)?.lines() {
+            keep(l, &mut base);
+        }
+    }
+    let mut now = BTreeMap::new();
+    for input in inputs.iter().filter(|i| projects.contains(&i.id)) {
+        for l in record_one(ctx, input)?.text.lines() {
+            keep(l, &mut now);
+        }
+    }
+    let empty = BTreeSet::new();
+    Ok(shown
+        .iter()
+        .map(|key| {
+            let (b, n) = (base.get(key).unwrap_or(&empty), now.get(key).unwrap_or(&empty));
+            let mut lines = String::new();
+            for l in b.difference(n).take(3) {
+                lines.push_str(&format!("\n    - {l}"));
+            }
+            for l in n.difference(b).take(3) {
+                lines.push_str(&format!("\n    + {l}"));
+            }
+            (key.clone(), lines)
+        })
+        .collect())
+}
+
+/// The baseline commit's own `nuni_parity`, built in a worktree at that commit (one for the
+/// repository, under the main worktree's `target/self-snapshot`). Returns it and the worktree.
+fn baseline_build(
+    repo: &Path,
+    manifest: &Manifest,
+    jobs: usize,
+) -> Result<(PathBuf, PathBuf), String> {
+    let main = main_worktree(repo)?;
+    let tree = main.join("target/self-snapshot/worktree");
+    if tree.exists() {
+        git(&tree, &["checkout", "--detach", "--quiet", &manifest.baseline])?;
+    } else {
+        let path = tree.to_string_lossy().into_owned();
+        git(repo, &["worktree", "add", "--detach", "--quiet", &path, &manifest.baseline])?;
+    }
+    let target = main.join("target/self-snapshot/build");
+    let status = Command::new("cargo")
+        .args(["build", "--release", "-q", "-j", &jobs.to_string(), "-p", "nuni_parity"])
+        .env("CARGO_TARGET_DIR", &target)
+        .current_dir(&tree)
+        .status()
+        .map_err(|e| format!("cargo: {e}"))?;
+    if !status.success() {
+        return Err(format!("building the baseline {} failed", manifest.baseline));
+    }
+    Ok((target.join("release/nuni_parity"), tree))
+}
+
+/// Some of a set's projects' entries as the baseline records them: its own build, run in its
+/// worktree (`self-snapshot entries`), which refuses a manifest of another format.
+fn baseline_entries(
+    repo: &Path,
+    manifest: &Manifest,
+    set: Set,
+    projects: &[&str],
+    jobs: usize,
+) -> Result<String, String> {
+    let (bin, tree) = baseline_build(repo, manifest, jobs)?;
+    let path = repo.join(MANIFEST).canonicalize().map_err(|e| e.to_string())?;
+    let mut cmd = Command::new(bin);
+    cmd.args(["self-snapshot", "entries"]).arg(&path).args(["--set", set.name()]);
+    for p in projects {
+        cmd.args(["--project", p]);
+    }
+    let out = cmd.current_dir(&tree).output().map_err(|e| format!("the baseline's build: {e}"))?;
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("the baseline's recorder: {}", why.trim()));
+    }
+    String::from_utf8(out.stdout).map_err(|e| e.to_string())
+}
+
+/// `self-snapshot entries <manifest> --set S --project P…` (internal: the baseline's side of
+/// [`baseline_entries`]): the named projects' entries, recorded in this tree, which must be the
+/// manifest's baseline at the manifest's format.
+pub fn print_entries(run: Run, manifest: &Path, projects: &[&str]) -> Result<String, String> {
+    let m = baseline_manifest(&run, manifest)?;
+    let [set] = run.sets[..] else { return Err("entries takes one --set".into()) };
+    let ctx = Ctx::new(run.repo.clone(), run.corpus, frozen_fuzz(&run.cache, &m.fuzz).ok());
     let mut out = String::new();
-    for l in base.difference(&now).take(3) {
-        out.push_str(&format!("\n    - {l}"));
+    for input in ctx.inputs(set)?.iter().filter(|i| projects.contains(&i.id.as_str())) {
+        out.push_str(&record_one(&ctx, input)?.text);
     }
-    for l in now.difference(&base).take(3) {
-        out.push_str(&format!("\n    + {l}"));
+    Ok(out)
+}
+
+/// The manifest at `path`, checked to be of this recorder's format and of this tree's commit.
+fn baseline_manifest(run: &Run, path: &Path) -> Result<Manifest, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let m = Manifest::parse(&text)?;
+    if m.format != FORMAT {
+        return Err(format!("this recorder is {FORMAT:?}, the manifest's {:?}", m.format));
     }
-    out
+    let head = git(&run.repo, &["rev-parse", "HEAD"])?.trim().to_owned();
+    if head != m.baseline {
+        return Err(format!("this tree is {head}, the baseline {}", m.baseline));
+    }
+    Ok(m)
 }
 
 /// What both commands are given.
@@ -827,26 +951,9 @@ fn list_dirs(dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
 /// baseline, by the baseline's own binary in a worktree at that commit.
 pub fn rebuild_store(run: Run) -> Result<String, String> {
     let m = run.manifest()?;
-    let main = main_worktree(&run.repo)?;
-    let tree = main.join("target/self-snapshot/worktree");
-    if tree.exists() {
-        git(&tree, &["checkout", "--detach", "--quiet", &m.baseline])?;
-    } else {
-        let path = tree.to_string_lossy().into_owned();
-        git(&run.repo, &["worktree", "add", "--detach", "--quiet", &path, &m.baseline])?;
-    }
-    let target = main.join("target/self-snapshot/build");
-    let status = Command::new("cargo")
-        .args(["build", "--release", "-q", "-j", &run.jobs.to_string(), "-p", "nuni_parity"])
-        .env("CARGO_TARGET_DIR", &target)
-        .current_dir(&tree)
-        .status()
-        .map_err(|e| format!("cargo: {e}"))?;
-    if !status.success() {
-        return Err(format!("building the baseline {} failed", m.baseline));
-    }
+    let (bin, tree) = baseline_build(&run.repo, &m, run.jobs)?;
     let manifest = run.repo.join(MANIFEST).canonicalize().map_err(|e| e.to_string())?;
-    let mut cmd = Command::new(target.join("release/nuni_parity"));
+    let mut cmd = Command::new(bin);
     cmd.args(["self-snapshot", "record", "--into-store"])
         .arg(&manifest)
         .args(["--jobs", &run.jobs.to_string()])
@@ -865,16 +972,7 @@ pub fn rebuild_store(run: Run) -> Result<String, String> {
 /// this tree, which must be the manifest's baseline, and publishes each set's store files
 /// only when every digest matches the manifest.
 pub fn record_into_store(run: Run, manifest: &Path) -> Result<String, String> {
-    let text =
-        std::fs::read_to_string(manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
-    let m = Manifest::parse(&text)?;
-    if m.format != FORMAT {
-        return Err(format!("this recorder is {FORMAT:?}, the manifest's {:?}", m.format));
-    }
-    let head = git(&run.repo, &["rev-parse", "HEAD"])?.trim().to_owned();
-    if head != m.baseline {
-        return Err(format!("this tree is {head}, the baseline {}", m.baseline));
-    }
+    let m = baseline_manifest(&run, manifest)?;
     let sets = run.sets();
     let ctx = Ctx::new(run.repo.clone(), run.corpus, frozen_fuzz(&run.cache, &m.fuzz).ok());
     let store = store_dir(&run.repo, &m.baseline)?;

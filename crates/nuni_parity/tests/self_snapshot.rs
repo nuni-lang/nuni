@@ -43,9 +43,15 @@ fn run(repo: &Path, cache: &Path, args: &[&str]) -> (i32, String) {
     (out.status.code().expect("an exit code"), text)
 }
 
+const BASELINE: &str = "0000000000000000000000000000000000000000";
+
 fn manifest(repo: &Path, format: &str, digests: &[(&str, &str)]) {
+    manifest_with(repo, format, "none", "", digests);
+}
+
+fn manifest_with(repo: &Path, format: &str, fuzz: &str, stored: &str, digests: &[(&str, &str)]) {
     let mut text = format!(
-        "format = \"{format}\"\nbaseline = \"0000000000000000000000000000000000000000\"\nfuzz = \"none\"\nstored = []\n\n[digests]\n"
+        "format = \"{format}\"\nbaseline = \"{BASELINE}\"\nfuzz = \"{fuzz}\"\nstored = [{stored}]\n\n[digests]\n"
     );
     for (k, d) in digests {
         text.push_str(&format!("\"{k}\" = \"{d}\"\n"));
@@ -124,4 +130,58 @@ fn record_refuses_a_dirty_tree() {
     assert!(out.contains("the tree is dirty") && out.contains("new.elm"), "{out}");
     // A partial record is not offered: every set or none.
     assert_eq!(run(&repo, &cache, &["record", "--set", "conformance"]).0, 2);
+}
+
+#[test]
+fn a_difference_is_shown_by_module_and_entry_from_the_store() {
+    let (repo, cache) = scratch("self-snapshot-store");
+    // The baseline's store says `Main` was rejected; it is accepted now.
+    let store = repo.join("target/self-snapshot").join(BASELINE);
+    std::fs::create_dir_all(&store).unwrap();
+    std::fs::write(
+        store.join("conformance.modules"),
+        "grammar/ok.elm\tapp/Main\t0000000000000002\n",
+    )
+    .unwrap();
+    std::fs::write(
+        store.join("conformance.entries"),
+        "grammar/ok.elm\tapp/Main\tverdict\treject syntax\n",
+    )
+    .unwrap();
+    let stored = "\"conformance\"";
+    manifest_with(
+        &repo,
+        FORMAT,
+        "none",
+        stored,
+        &[("conformance/grammar/ok.elm", "0000000000000001")],
+    );
+    let (code, out) = run(&repo, &cache, &["check", "--set", "conformance"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("DIFFERS conformance/grammar/ok.elm app/Main: differs"), "{out}");
+    assert!(out.contains("    - grammar/ok.elm\tapp/Main\tverdict\treject syntax"), "{out}");
+    // The current entries the store lacks (the first three, in order).
+    assert!(out.contains("    + grammar/ok.elm\tapp/Main\tcst\t"), "{out}");
+    // A module only the store has is a difference too.
+    std::fs::write(
+        store.join("conformance.modules"),
+        "grammar/ok.elm\tapp/Gone\t0000000000000002\n",
+    )
+    .unwrap();
+    let (_, out) = run(&repo, &cache, &["check", "--set", "conformance"]);
+    assert!(out.contains("app/Gone: differs") && out.contains("app/Main: differs"), "{out}");
+}
+
+#[test]
+fn a_frozen_fuzz_copy_that_does_not_hash_to_its_name_cannot_be_judged() {
+    let (repo, cache) = scratch("self-snapshot-fuzz");
+    let copy = cache.join("snapshot/fuzz/abc");
+    for target in ["analyze_no_panic", "parse_roundtrip_wellformed"] {
+        std::fs::create_dir_all(copy.join(target)).unwrap();
+        std::fs::write(copy.join(target).join("one"), "module Main exposing (..)\n").unwrap();
+    }
+    manifest_with(&repo, FORMAT, "abc", "", &[]);
+    let (code, out) = run(&repo, &cache, &["check", "--set", "fuzz"]);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("CANNOT JUDGE fuzz") && out.contains("hashes to"), "{out}");
 }
