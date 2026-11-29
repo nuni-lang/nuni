@@ -274,7 +274,7 @@ gains its bank and the regressions of M1–M3.
   `Operator::ALL`.
 - CP6: first errors as Elm's, before / with the annotation position / with argument regions
   too (Types): negative suite 71 / 207 / 620 of 753, corpus 0 / 2 / 8 of 20, stripped 0 / 0 /
-  7 of 19; conformance position differences 98 / 91 / 63, none newly differing; no other
+  7 of 19; conformance position differences 99 / 91 / 63, none newly differing; no other
   phase moved. Argument regions were not in the plan: a call's argument that does not fit is
   reported at the argument and a non-function at the function (Elm's `CallArg`), no longer
   from the function to the argument; kept by the same rule (matches rose). 37 regions frozen.

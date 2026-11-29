@@ -568,6 +568,27 @@ mod tests {
     }
 
     #[test]
+    fn mismatch_messages_stay_small_however_large_the_types() {
+        // regress: M5 CP6 review B2: each message printed its whole type, so n uses of an
+        // n-field record's function gave n² bytes of messages (I5).
+        let n = 2000;
+        let fields: Vec<String> = (0..n).map(|i| format!("f{i} : ()")).collect();
+        let uses: String = (0..n).map(|i| format!("\n\n\nx{i} =\n    g ()\n")).collect();
+        let src = format!(
+            "module M exposing (..)\n\n\ntype alias R =\n    {{ {} }}\n\n\ng : R -> ()\ng _ =\n    ()\n{uses}",
+            fields.join(", ")
+        );
+        let (out, _, _) = analyze_src(&src, "M");
+        let mismatches: Vec<_> =
+            out.diagnostics.iter().filter(|d| d.code == codes::TYPE_MISMATCH).collect();
+        assert!(!mismatches.is_empty());
+        let longest = mismatches.iter().map(|d| d.message.len()).max().unwrap_or(0);
+        assert!(longest < 2_000, "a message of {longest} bytes");
+        let total: usize = out.diagnostics.iter().map(|d| d.message.len()).sum();
+        assert!(total < 64 * src.len(), "{total} bytes of messages for {} of source", src.len());
+    }
+
+    #[test]
     fn a_spent_budget_is_a_limit_unless_an_earlier_error_decides() {
         // Every row of anything is copied into each present constructor's matrix: n present
         // constructors (of n + 1) and n rows of anything spend about 2n² cells, past the

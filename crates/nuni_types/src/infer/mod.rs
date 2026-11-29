@@ -171,6 +171,9 @@ struct Infer<'a> {
     budget: u64,
     /// Whether freezing cut a type at the depth limit (then a `Limit`).
     freeze_cut: bool,
+    /// The first pair of types a failing [`Infer::expect`] found unequal, as they were before
+    /// unification linked them: copies of their contents, for the message.
+    conflict: Option<(u32, u32)>,
     /// Per field rank, the [`Infer::repeats`] pass that last saw it (`field_epoch`).
     field_mark: Vec<u32>,
     field_epoch: u32,
@@ -305,6 +308,7 @@ pub fn infer(
         // bounded by a constant times the module's size.
         budget: 64 * (n_exprs as u64 + hir.anns.len() as u64 + hir.pats.len() as u64) + 100_000,
         freeze_cut: false,
+        conflict: None,
         field_mark: Vec::new(),
         field_epoch: 0,
         seg_nodes: Vec::new(),

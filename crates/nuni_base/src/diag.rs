@@ -296,10 +296,30 @@ mod tests {
             let (name, rest) = l.split_once(": DiagCode = DiagCode(")?;
             Some((name, rest.split_once(')')?.0))
         });
+        // Each row under its phase's section: the code's first digit names the phase.
+        let mut section = "";
+        let mut rows = std::collections::HashMap::new();
+        for l in appendix.lines() {
+            if let Some(h) = l.strip_prefix("## ") {
+                section = h;
+            } else if let Some(r) = l.strip_prefix("| ").and_then(|r| r.split_once(" |")) {
+                rows.insert(r.0, section);
+            }
+        }
         let mut n = 0;
         for (name, code) in codes {
             n += 1;
             assert!(appendix.contains(&format!("| {code} | `{name}` |")), "{code} {name}");
+            let phase = match &code[..1] {
+                "1" => "Syntax",
+                "2" => "Imports",
+                "3" => "Names",
+                "4" => "Types",
+                "5" => "Patterns",
+                "6" => "Main",
+                _ => "Limits",
+            };
+            assert!(rows[code].starts_with(phase), "{code} {name} is under {}", rows[code]);
         }
         assert_eq!(
             n,

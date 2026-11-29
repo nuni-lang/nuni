@@ -342,6 +342,31 @@ fn check_defaults_to_main() {
 }
 
 #[test]
+fn a_mismatch_names_the_types_that_differ() {
+    // regress: M5 CP6 review B1: the message was built after unification had linked the two
+    // sides, so a pair of private structures printed one merged type twice.
+    let dir = app_dir("mismatch-message-app");
+    std::fs::write(
+        std::path::Path::new(&dir).join("src/Main.elm"),
+        "module Main exposing (..)\n\n\na : List Int -> Int\na _ =\n    0\n\n\nb =\n    a [ \"s\" ]\n\n\nk : List Int\nk =\n    []\n\n\nappend : List x -> List x -> List x\nappend p _ =\n    p\n\n\nj =\n    append k [ \"x\" ]\n\n\nc : List String\nc =\n    [ 1.5 ]\n",
+    )
+    .unwrap();
+    let (_, err, code) = nuni(&["check", &dir]);
+    assert_eq!(code, 1, "{err}");
+    let messages: Vec<&str> =
+        err.lines().filter_map(|l| l.split_once("[types 4001]: ").map(|(_, m)| m)).collect();
+    assert_eq!(
+        messages,
+        [
+            "found `String` where `Int` is expected",
+            "found `String` where `Int` is expected",
+            "found `Float` where `String` is expected",
+        ],
+        "{err}"
+    );
+}
+
+#[test]
 fn check_through_a_phase() {
     let dir = app_dir("through-app");
     // The default is `main`; the missing import is an Imports error there, and through Names.

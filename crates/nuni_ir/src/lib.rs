@@ -1103,14 +1103,30 @@ pub const DISPLAY_NODE_LIMIT: usize = 100_000;
 /// annotation variables under their written names, other variables named `a`, `b`, … in order
 /// of first appearance, and constrained ones `number`, `number1`, … (as `elm repl` does).
 pub fn display_type(table: &TypeTable, ty: TypeId, interner: &nuni_base::Interner) -> String {
+    display_type_within(table, ty, interner, DISPLAY_NODE_LIMIT)
+}
+
+/// [`display_type`], printing at most `limit` type nodes (then `…`).
+pub fn display_type_within(
+    table: &TypeTable,
+    ty: TypeId,
+    interner: &nuni_base::Interner,
+    limit: usize,
+) -> String {
     struct Names<'a> {
         interner: &'a nuni_base::Interner,
         given: HashMap<u32, String>,
+        limit: usize,
         nodes: usize,
         plain: usize,
         classed: HashMap<Class, usize>,
     }
     impl Names<'_> {
+        /// Whether the node limit is reached: a list of parts stops there (after the `…`).
+        fn spent(&self) -> bool {
+            self.nodes > self.limit
+        }
+
         fn of(&mut self, id: u32, class: Option<Class>, name: Option<Symbol>) -> String {
             if let Some(n) = self.given.get(&id) {
                 return n.clone();
@@ -1167,7 +1183,7 @@ pub fn display_type(table: &TypeTable, ty: TypeId, interner: &nuni_base::Interne
     }
     fn go(t: &TypeTable, ty: TypeId, names: &mut Names<'_>, out: &mut String, depth: u32) {
         names.nodes += 1;
-        if depth > 10_000 || names.nodes > DISPLAY_NODE_LIMIT {
+        if depth > 10_000 || names.spent() {
             if !out.ends_with('…') {
                 out.push('…');
             }
@@ -1200,6 +1216,9 @@ pub fn display_type(table: &TypeTable, ty: TypeId, interner: &nuni_base::Interne
                         out.push_str(", ");
                     }
                     go(t, *x, names, out, depth + 1);
+                    if names.spent() {
+                        break;
+                    }
                 }
                 out.push_str(" )");
             }
@@ -1222,6 +1241,9 @@ pub fn display_type(table: &TypeTable, ty: TypeId, interner: &nuni_base::Interne
                         out.push_str(names.interner.resolve(*f));
                         out.push_str(" : ");
                         go(t, *ft, names, out, depth + 1);
+                        if names.spent() {
+                            break;
+                        }
                     }
                     out.push_str(" }");
                 }
@@ -1232,6 +1254,7 @@ pub fn display_type(table: &TypeTable, ty: TypeId, interner: &nuni_base::Interne
     let mut names = Names {
         interner,
         given: HashMap::default(),
+        limit,
         nodes: 0,
         plain: 0,
         classed: HashMap::default(),

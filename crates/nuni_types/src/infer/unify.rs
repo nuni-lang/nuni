@@ -188,14 +188,23 @@ impl Infer<'_> {
             return Ok(());
         }
         let (ga, gb) = (self.ground[a as usize], self.ground[b as usize]);
+        let (ca, cb) = (self.content[a as usize], self.content[b as usize]);
         if ga && gb {
             // Never linked to each other: equal or not, structurally.
-            return if self.ground_eq(a, b, depth) { Ok(()) } else { Err(Fail::Mismatch) };
+            if self.ground_eq(a, b, depth) {
+                return Ok(());
+            }
+            self.note_conflict(ca, cb);
+            return Err(Fail::Mismatch);
         }
-        let (ca, cb) = (self.content[a as usize], self.content[b as usize]);
         let res = self.unify_roots(a, b, ca, cb, ga, gb, depth);
-        if res.is_err() && !(ga || gb) {
-            self.after_failed_link(a, b, ca, cb);
+        if let Err(fail) = &res {
+            if matches!(fail, Fail::Mismatch) {
+                self.note_conflict(ca, cb);
+            }
+            if !(ga || gb) {
+                self.after_failed_link(a, b, ca, cb);
+            }
         }
         res
     }
@@ -222,6 +231,18 @@ impl Infer<'_> {
                 self.new_walk();
                 self.break_cycles(m, 0);
             }
+        }
+    }
+
+    /// Records the innermost failing pair (the first noted), as copies of the contents the two
+    /// roots had before this unification linked them (linking happens before the children are
+    /// compared, so the roots themselves may now be one).
+    #[cold]
+    #[inline(never)]
+    fn note_conflict(&mut self, ca: Content, cb: Content) {
+        if self.conflict.is_none() {
+            let (a, b) = (self.fresh(ca), self.fresh(cb));
+            self.conflict = Some((a, b));
         }
     }
 
@@ -440,11 +461,13 @@ impl Infer<'_> {
             self.poison(expected);
             return;
         }
+        self.conflict = None;
         let Err(fail) = self.unify(actual, expected, 0) else { return };
         match fail {
             Fail::Mismatch => {
-                let (actual, expected) = self.show_pair(actual, expected);
-                let msg = format!("this is `{actual}`, but `{expected}` is expected here");
+                let (found, wanted) = self.conflict.take().unwrap_or((actual, expected));
+                let (found, wanted) = self.show_pair(found, wanted);
+                let msg = format!("found `{found}` where `{wanted}` is expected");
                 self.report(codes::TYPE_MISMATCH, at, &msg)
             }
             Fail::Infinite => {

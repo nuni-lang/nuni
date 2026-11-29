@@ -3,6 +3,9 @@
 
 use super::*;
 
+/// The most type nodes a mismatch message prints of each type.
+const MESSAGE_TYPE_NODES: usize = 60;
+
 /// Each variable's frozen type, by root: a slice over every variable when the module is
 /// frozen, a map when only a few are (an error's types, [`Infer::show_pair`]).
 pub(super) trait Memo {
@@ -36,6 +39,10 @@ impl Infer<'_> {
         memo: &mut M,
         depth: u32,
     ) -> TypeId {
+        // Charged per visit, memo hits too: a record of n fields costs n (I5, for the messages'
+        // freezes; the module's own freeze runs after inference, where the budget no longer
+        // decides anything).
+        self.work += 1;
         let r = self.find(v);
         if let Some(t) = memo.get(r) {
             return t;
@@ -127,7 +134,9 @@ impl Infer<'_> {
     }
 
     /// `actual` and `expected` as types are written, for a mismatch's message: frozen into a
-    /// table of their own (the module's freeze memo and its record memo are left as they are).
+    /// table of their own (the module's freeze memo and its record memo are left as they are),
+    /// the freeze charged to the work budget, each printed up to [`MESSAGE_TYPE_NODES`]
+    /// nodes (I5: a message's size does not grow with the types).
     pub(super) fn show_pair(&mut self, actual: u32, expected: u32) -> (String, String) {
         let records = std::mem::take(&mut self.record_memo);
         let cut = self.freeze_cut;
@@ -137,7 +146,7 @@ impl Infer<'_> {
         let e = self.freeze(expected, &mut table, &mut memo, 0);
         self.record_memo = records;
         self.freeze_cut = cut;
-        let show = |t| nuni_ir::display_type(&table, t, self.interner);
+        let show = |t| nuni_ir::display_type_within(&table, t, self.interner, MESSAGE_TYPE_NODES);
         (show(a), show(e))
     }
 }
