@@ -1,5 +1,5 @@
 replant: M5-CP4-R1-B1
-test: cargo -p nuni_syntax --test views a_definition_is_named_on_its_definition_line
+test: cargo -p nuni_suite --test regressions a_broken_definition_keeps_its_annotations_name
 Any name after a broken annotation names the definition: a skipped token (`c` in `f : a -> b c`) does.
 
 diff --git a/crates/nuni_syntax/src/ast.rs b/crates/nuni_syntax/src/ast.rs

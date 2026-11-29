@@ -1,5 +1,5 @@
 replant: M5-CP3-F1
-test: cargo -p nuni_types --lib a_tuple_of_deep_patterns_is_checked_within_the_budget
+test: cargo -p nuni_suite --test regressions deep_patterns_in_a_tuple_and_a_list_are_checked_within_the_budget
 No relevance bit: rows of anything left in the present constructors' matrices are explored as if they decided their reach, so a list of deep patterns spends the budget (found at the M5 close: only the corpus caught it).
 
 diff --git a/crates/nuni_types/src/patterns/space.rs b/crates/nuni_types/src/patterns/space.rs
