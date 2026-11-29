@@ -193,7 +193,11 @@ fn compare_verdicts(
 
 impl Corpus {
     /// elm-format's test files as one-module applications under the cache, fetched once.
-    fn elm_format_cases(&self, repo: &str, commit: &str) -> Result<Vec<PathBuf>, String> {
+    pub(crate) fn elm_format_cases(
+        &self,
+        repo: &str,
+        commit: &str,
+    ) -> Result<Vec<PathBuf>, String> {
         let root = self.cache.join("negative/elm-format").join(commit);
         if !root.exists() {
             let zip =

@@ -137,7 +137,7 @@ impl Outlines for MetaOutlines<'_> {
 }
 
 /// Runs `f` over `items` on `jobs` threads, handing each result to `done` on this thread.
-fn parallel<T: Sync, R: Send>(
+pub(crate) fn parallel<T: Sync, R: Send>(
     items: &[T],
     jobs: usize,
     f: impl Fn(&T) -> R + Sync,
@@ -1385,7 +1385,7 @@ fn uses_glsl(dir: &Path) -> bool {
 }
 
 /// Whether Elm source contains a GLSL block, by the lexer's rules.
-fn has_glsl_block(b: &[u8]) -> bool {
+pub(crate) fn has_glsl_block(b: &[u8]) -> bool {
     nuni_syntax::SourceText::new(b.to_vec()).is_ok_and(|text| {
         nuni_syntax::lex(&text, nuni_base::FileId(0))
             .tokens

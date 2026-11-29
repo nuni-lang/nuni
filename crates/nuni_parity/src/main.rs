@@ -81,6 +81,9 @@ const USAGE: &str = "usage:
   nuni_parity corpus snapshot|solve|fetch|build|report [--jobs N] [--retry] [--variant V]
   nuni_parity corpus check [--through <phase>] [--stripped]
   nuni_parity negative check [--jobs N] [--spec FILE]
+  nuni_parity self-snapshot record [--jobs N] [--refreeze-fuzz]
+  nuni_parity self-snapshot record --baseline-only [--jobs N] [--set S]...
+  nuni_parity self-snapshot check [--jobs N] [--set S]...
   nuni_parity bench parse
   nuni_parity bench oracle-phases <name@version>...
   nuni_parity bench setup [--nuni PATH]
@@ -120,6 +123,16 @@ report prints the yield; check compares nuni with every member's cached build, t
 --stripped checks the annotation-stripped corpus against its two builds). negative check judges the negative suite in
 parity/negative.toml (elm-format's test files, the conformance tests, corpus mutants in four
 strata) and compares nuni's verdicts with it through the last phase nuni checks. Results are recorded in parity/corpus.toml; re-runs skip what is done.
+
+self-snapshot (run from the repository root; architecture D21) records everything nuni outputs
+on fixed inputs: the sets conformance, bank, adversarial, negative, corpus, stripped and fuzz
+(a copy of two fuzz corpora frozen under $NUNI_CACHE/snapshot/fuzz). record needs a clean tree
+at the commit to record; it writes parity/snapshot.toml (one digest per set and project) and the
+store target/self-snapshot/<baseline>/ (per-module digests, and entries for the sets of at most
+1 GiB), keeping the previous baseline's store; --refreeze-fuzz takes a new frozen copy (a stated
+change). --baseline-only rebuilds the baseline's store with the baseline's own build, in a
+worktree. check records the current tree and lists each difference (by module, and by entry for a
+stored set): exit 0 clean, 1 a difference, 2 something could not be judged.
 
 bench (run from the repository root) is the speed and memory gate of parity/bench.toml: every
 pinned elm release and nuni (--nuni, default target/release/nuni, a release build) check each
@@ -394,6 +407,53 @@ fn negative_check(rest: &[&str]) -> Result<u8, String> {
     Ok(code)
 }
 
+/// `self-snapshot record|check`, from the repository root.
+fn self_snapshot(step: &str, rest: &[&str]) -> Result<u8, String> {
+    use nuni_parity::selfsnap::{self, Set};
+    let (mut jobs, mut sets, mut refreeze, mut baseline_only) = (4, Vec::new(), false, false);
+    let mut into_store = None;
+    let mut args = rest.iter();
+    while let Some(&a) = args.next() {
+        match a {
+            "--jobs" => {
+                let n = args.next().ok_or(USAGE)?;
+                jobs = n.parse::<usize>().map_err(|_| format!("bad --jobs {n:?}"))?;
+            }
+            "--set" => {
+                let n = args.next().ok_or(USAGE)?;
+                sets.push(Set::parse(n).ok_or_else(|| format!("unknown set {n:?}"))?);
+            }
+            "--refreeze-fuzz" if step == "record" => refreeze = true,
+            "--baseline-only" if step == "record" => baseline_only = true,
+            // The baseline's side of `--baseline-only` (internal).
+            "--into-store" if step == "record" => into_store = Some(*args.next().ok_or(USAGE)?),
+            _ => return Err(USAGE.to_owned()),
+        }
+    }
+    existing("parity")?;
+    let oracle = Oracle::from_env().map_err(|e| e.to_string())?;
+    let run = selfsnap::Run {
+        repo: std::path::PathBuf::from("."),
+        cache: oracle.root.clone(),
+        corpus: corpus_here().ok(),
+        jobs,
+        sets,
+    };
+    let out = match (step, into_store) {
+        ("check", None) => {
+            let (out, code) = selfsnap::check(run);
+            print!("{out}");
+            return Ok(code);
+        }
+        ("record", Some(manifest)) => selfsnap::record_into_store(run, Path::new(manifest))?,
+        ("record", None) if baseline_only => selfsnap::rebuild_store(run)?,
+        ("record", None) if run.sets.is_empty() => selfsnap::record(run, refreeze)?,
+        _ => return Err(USAGE.to_owned()),
+    };
+    print!("{out}");
+    Ok(0)
+}
+
 /// `bench parse`: lex and parse every corpus module in memory on one thread.
 fn bench_parse() -> Result<u8, String> {
     let c = corpus_here()?;
@@ -554,6 +614,7 @@ fn main() -> ExitCode {
         ["spec-coverage"] => spec_coverage("docs/spec", "tests/conformance"),
         ["corpus", step, rest @ ..] => corpus(step, rest),
         ["negative", "check", rest @ ..] => negative_check(rest),
+        ["self-snapshot", step, rest @ ..] => self_snapshot(step, rest),
         ["bench", "parse"] => bench_parse(),
         ["bench", "setup", rest @ ..] => bench_setup(rest),
         ["bench-exec", timeout, stdout, cmd @ ..] => {

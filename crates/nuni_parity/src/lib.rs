@@ -14,6 +14,7 @@ pub mod oracle;
 pub mod phase;
 pub mod record;
 pub mod run;
+pub mod selfsnap;
 pub mod unicode;
 
 /// Whether oracle-backed tests must run rather than skip (`NUNI_REQUIRE_ORACLE=1`).
