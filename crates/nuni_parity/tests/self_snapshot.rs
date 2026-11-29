@@ -69,14 +69,24 @@ fn check_exits_0_clean_1_on_a_difference_and_2_when_it_cannot_judge() {
     manifest(&repo, FORMAT, &[]);
     let (code, out) = check(&["--set", "conformance"]);
     assert_eq!(code, 1, "{out}");
-    let line = out.lines().find(|l| l.starts_with("DIFFERS conformance/grammar/ok.elm")).expect(&out);
+    let line =
+        out.lines().find(|l| l.starts_with("DIFFERS conformance/grammar/ok.elm")).expect(&out);
     assert!(line.ends_with("not in the baseline"), "{out}");
     let digest = line.split('(').nth(1).and_then(|r| r.split(')').next()).expect("a digest");
 
     // The baseline with that digest: clean.
     manifest(&repo, FORMAT, &[("conformance/grammar/ok.elm", digest)]);
     let (code, out) = check(&["--set", "conformance"]);
-    assert_eq!((code, out.lines().last()), (0, Some("self-snapshot check against 0000000000000000000000000000000000000000: 0 differences, 0 cannot be judged")), "{out}");
+    assert_eq!(
+        (code, out.lines().last()),
+        (
+            0,
+            Some(
+                "self-snapshot check against 0000000000000000000000000000000000000000: 0 differences, 0 cannot be judged"
+            )
+        ),
+        "{out}"
+    );
 
     // A changed digest, and a project the baseline has that is not recorded now.
     manifest(
@@ -87,7 +97,10 @@ fn check_exits_0_clean_1_on_a_difference_and_2_when_it_cannot_judge() {
     let (code, out) = check(&["--set", "conformance"]);
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("DIFFERS conformance/grammar/ok.elm"), "{out}");
-    assert!(out.contains("DIFFERS conformance/gone.elm: in the baseline, not recorded now"), "{out}");
+    assert!(
+        out.contains("DIFFERS conformance/gone.elm: in the baseline, not recorded now"),
+        "{out}"
+    );
 
     // Another format, a set without its inputs, a missing frozen fuzz copy: cannot judge.
     manifest(&repo, "nuni-snapshot 0", &[("conformance/grammar/ok.elm", digest)]);
