@@ -85,28 +85,28 @@ pub(crate) struct Lower<'a> {
     nameless_flagged: bool,
 }
 
-/// What a later declaration of a name already declared at the top level does. A broken item
-/// (one with a syntax error) never clashes, and a clean one takes a name whose first owner is
-/// broken, so a recovered part adds no diagnostic (plan M5, recovery).
-enum Claim {
-    /// The first owner keeps the name, silently.
-    Keep,
-    /// The later declaration takes the name, silently.
-    Take,
-    /// A clash, reported at the later declaration.
-    Clash,
-}
-
-impl Claim {
-    fn of(later_broken: bool, first_broken: bool) -> Claim {
-        if later_broken {
-            Claim::Keep
-        } else if first_broken {
-            Claim::Take
-        } else {
-            Claim::Clash
-        }
+/// Claims `name` for `item`, a later declaration of a top-level name, in `map`: whether it
+/// clashes with the first owner. A broken item (one with a syntax error) never clashes and
+/// keeps no name another owns, and a clean one takes a name whose first owner is broken, so a
+/// recovered part adds no diagnostic (plan M5, recovery).
+fn claim(
+    map: &mut HashMap<Symbol, ItemRef>,
+    name: Symbol,
+    item: ItemRef,
+    broken: impl Fn(ItemRef) -> bool,
+) -> bool {
+    let Some(&first) = map.get(&name) else {
+        map.insert(name, item);
+        return false;
+    };
+    if broken(item) {
+        return false;
     }
+    if broken(first) {
+        map.insert(name, item);
+        return false;
+    }
+    true
 }
 
 impl<'a> Lower<'a> {
@@ -511,7 +511,7 @@ impl<'a> Lower<'a> {
                 Some((k, n)) => (n, self.token_bytes(k)),
                 None => (NO_NAME, self.node_bytes(d)),
             };
-            self.nameless_flagged |= name == NO_NAME && self.c.tree.node(d).errored();
+            self.nameless_flagged |= name == NO_NAME && self.in_flagged(name_span);
             self.hir.defs.push(Def {
                 name,
                 name_span,
@@ -553,30 +553,21 @@ impl<'a> Lower<'a> {
             });
             named.push((name, name_span));
         }
-        for (i, (name, at)) in named.into_iter().enumerate() {
+        for (i, &(name, at)) in named.iter().enumerate() {
             if name == NO_NAME {
                 continue;
             }
             let item = ItemRef::new(ItemKind::Value, i as u32);
-            let Some(&first) = self.top.get(&name) else {
-                self.top.insert(name, item);
-                continue;
+            // A value (a definition or a port) is broken when its name lies in a flagged item.
+            let flagged = &self.flagged;
+            let broken = |v: ItemRef| {
+                v.kind() == ItemKind::Value
+                    && named.get(v.index() as usize).is_some_and(|&(_, a)| inside(flagged, a))
             };
-            let first_broken = first.kind() == ItemKind::Value
-                && (first.index() as usize) < self.hir.defs.len()
-                && self.in_flagged(self.hir.defs[DefIndex(first.index())].name_span);
-            match Claim::of(self.in_flagged(at), first_broken) {
-                Claim::Keep => {}
-                Claim::Take => {
-                    self.top.insert(name, item);
-                }
-                Claim::Clash => {
-                    let msg = format!(
-                        "there are multiple top-level definitions of `{}`",
-                        self.text(name)
-                    );
-                    self.names(codes::NAME_CLASH, at, msg);
-                }
+            if claim(&mut self.top, name, item, broken) {
+                let msg =
+                    format!("there are multiple top-level definitions of `{}`", self.text(name));
+                self.names(codes::NAME_CLASH, at, msg);
             }
         }
         effects

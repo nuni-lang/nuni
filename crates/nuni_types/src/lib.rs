@@ -402,6 +402,19 @@ mod tests {
         assert_eq!(phases, [Phase::Types, Phase::Types], "{:?}", out.diagnostics);
     }
 
+    #[test]
+    fn a_broken_port_declared_first_does_not_clash_with_a_clean_one() {
+        // A port is a value like a definition: broken (its type does not parse), it leaves the
+        // name to the clean port `p` after it, with no clash (cleanup M5: the rule had judged a
+        // first owner broken only when it was a definition; definitions claim before ports).
+        let src = "port module M exposing (..)\n\n\nport p : Int -> (\n\n\nport p : Int -> Int\n";
+        let (out, _, syntax) = analyze_src(src, "M");
+        assert!(!syntax.is_empty());
+        let clashes: Vec<_> =
+            out.diagnostics.iter().filter(|d| d.code == codes::NAME_CLASH).collect();
+        assert!(clashes.is_empty(), "{clashes:?}");
+    }
+
     /// The Patterns diagnostics of `body` (declarations after a header and a union `T`),
     /// as (code, line, message).
     fn patterns(body: &str) -> Vec<(nuni_base::DiagCode, usize, String)> {

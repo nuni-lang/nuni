@@ -12,7 +12,7 @@ use nuni_syntax::{NodeId, SyntaxKind, TokenKind};
 
 use super::env::Exposed;
 use super::env::Lookup;
-use super::{Claim, Lower};
+use super::{Lower, claim};
 use nuni_ir::builder::TypeBuilder;
 
 impl Lower<'_> {
@@ -66,26 +66,17 @@ impl Lower<'_> {
                 });
                 ItemRef::new(ItemKind::Alias, i)
             };
-            if self.in_flagged(name_span) || self.c.tree.node(d).errored() {
+            if self.in_flagged(name_span) {
                 self.poisoned.insert(item);
                 self.nameless_flagged |= name == super::NO_NAME;
             }
             if name == super::NO_NAME {
                 continue;
             }
-            let Some(&first) = self.top_types.get(&name) else {
-                self.top_types.insert(name, item);
-                continue;
-            };
-            match Claim::of(self.poisoned.contains(&item), self.poisoned.contains(&first)) {
-                Claim::Keep => {}
-                Claim::Take => {
-                    self.top_types.insert(name, item);
-                }
-                Claim::Clash => {
-                    let msg = format!("there are multiple types named `{}`", self.text(name));
-                    self.names(codes::DUPLICATE_TYPE, name_span, msg);
-                }
+            let poisoned = &self.poisoned;
+            if claim(&mut self.top_types, name, item, |i| poisoned.contains(&i)) {
+                let msg = format!("there are multiple types named `{}`", self.text(name));
+                self.names(codes::DUPLICATE_TYPE, name_span, msg);
             }
         }
     }
@@ -227,19 +218,10 @@ impl Lower<'_> {
         if self.in_flagged(at) {
             self.poisoned.insert(item);
         }
-        let Some(&first) = self.top_ctors.get(&name) else {
-            self.top_ctors.insert(name, item);
-            return;
-        };
-        match Claim::of(self.poisoned.contains(&item), self.poisoned.contains(&first)) {
-            Claim::Keep => {}
-            Claim::Take => {
-                self.top_ctors.insert(name, item);
-            }
-            Claim::Clash => {
-                let msg = format!("there are multiple constructors named `{}`", self.text(name));
-                self.names(codes::DUPLICATE_CTOR, at, msg);
-            }
+        let poisoned = &self.poisoned;
+        if claim(&mut self.top_ctors, name, item, |i| poisoned.contains(&i)) {
+            let msg = format!("there are multiple constructors named `{}`", self.text(name));
+            self.names(codes::DUPLICATE_CTOR, at, msg);
         }
     }
 
