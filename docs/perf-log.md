@@ -684,10 +684,11 @@ Rejected:
 
 Explained, not changed:
 - w2-longline and s5-line through Types: a constant ~15 M Ir (about 3 ms) at 100,000 and 800,000
-  alike (107.2 → 122.4 M Ir, 410.8 → 425.8 M), so not the long line: per-module work on elm/core's
-  13 modules (canonicalization 7.4 → 10.4 M, inference +4.5 M, parsing +5.6 M), for M5's
-  recovery flags, the literal pool and checking annotated bodies against their annotations.
-  Invisible on w1-typical (within noise). For the full pass: which of those three it is.
+  alike (107.2 → 122.4 M Ir, 410.8 → 425.8 M). Their main module is rejected at Syntax (Elm's
+  16-bit column); M4 analyzed it against no imports, M5's recovery (S3) resolves them, so
+  elm/core's 13 modules are lexed, parsed and typed (`lex` called once in M4, 13 times in M5;
+  corrected by the guard audit). Required by the plan; w1-typical, which loads elm/core in both,
+  moves 107.9 → 108.4 M Ir (+0.5%).
 - The new phases' cost is linear (above). Profiles (callgrind, through Main): list-pattern-100000
   `Space::head` 10.4% and `Matrix::split` 8.7% + 3.3% (the exploration, per element);
   union-tuple-20000, s5-case-8x and case-int-20000 flat (lexing and `advance_elm_col` on top,
@@ -701,7 +702,30 @@ case-ctor 74/131/249 M (x1.77, x1.90), case-int 47/78/140 (x1.64, x1.80), case-s
 x1.95), union-tuple 116/217/417 (x1.86, x1.92), cons-chain 162/306/588 (x1.89, x1.92),
 list-pattern 119/220/424 (x1.85, x1.92): linear.
 
+Audit (perf-auditor, GUARD): CHANGES REQUIRED, two blockers, both fixed:
+- B1, rows of anything copied into every present constructor's matrix when the column misses one
+  (n·w cells: x3.75/x3.87 per doubling at n = 50/100/200, a `Limit` from n = 400 where Elm
+  accepts). The fix I had logged (skip a kid with no relevant row yet) was unsound. Kept:
+  the reach copies a row of anything into a kid only up to the kid's last relevant row
+  (relevance only falls going down, so a later row is never reached there and shadows nothing
+  relevant); witnesses copy every row. `missing-then-wild` (perf/gen/patgen.py) 1,000/2,000/
+  10,000: 52/90/374 M Ir, Accept (linear); the test that needed the old blowup to reach the
+  budget now uses the shape with every constructor present (n·w there is inherent: Elm's
+  `isExhaustive` and rustc pay it; I5's `Limit` stands). A/B through Main against 7df4c49: the
+  other pattern workloads within noise.
+- B2, the matrix layout against the plan: the row origin is inline (plan amended: a row moves
+  as one block); the head table did not conform (per `Hir::heads`, an `Int` map lookup in
+  every `Space::head`, called about four times per cell per level). Kept: a per-`PatId` head
+  table, aliases resolved once. A/B through Main, 20 runs, load 2.3–2.5: list-pattern-100000
+  −8.6%, cons-chain-100000 −8.8%, s5-case-8x −7.9%, union-tuple-20000 −2.8%, case-int-20000
+  −1.8%, w1-typical-8000 −1.2%, case-ctor-20000 +1.5% (noise).
+
 Deferred to full pass:
-- The constant ~15 M Ir per run above.
-- `Space::head` is called several times per cell in a deep list pattern's exploration (about 440
-  Ir per element of list-pattern-100000); caching the head in the cell would halve it.
+- O1, the literal pool's second copy of each literal (case-str-20000 +19 M Ir through Types over
+  M4, about 955 Ir per string pattern: `literal::text`, the map's key `Vec`s, rehash): writing
+  the text onto `literal_bytes` and looking it up by slice needs a raw table (`hashbrown`, an
+  external dependency outside `nuni_parity`, or a hand-written one); estimated −8% on that
+  adversarial workload, nothing on realistic code.
+- O2, the spine constant: about 2,600 Ir per element of a list or `::` chain in the Patterns
+  phase (`split` 827 Ir per call on 1–3-row matrices); a single-kid split in place.
+- O3, `Space::head` per cell: now one table read, but still about four per cell per level.
