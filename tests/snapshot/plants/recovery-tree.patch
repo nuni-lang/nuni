@@ -1,0 +1,15 @@
+plant: recovery-tree
+sets: fuzz negative
+A recovery tree's shape: an unparsable declaration's error node is wrapped twice.
+diff --git a/crates/nuni_syntax/src/parse/module.rs b/crates/nuni_syntax/src/parse/module.rs
+index c2ef5c4..a49323e 100644
+--- a/crates/nuni_syntax/src/parse/module.rs
++++ b/crates/nuni_syntax/src/parse/module.rs
+@@ -271,6 +271,7 @@ impl Parser<'_> {
+                     self.bump();
+                 }
+                 self.finish(SyntaxKind::Error, m);
++                self.finish(SyntaxKind::Error, m);
+             }
+         }
+     }

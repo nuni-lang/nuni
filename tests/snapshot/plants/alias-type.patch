@@ -1,0 +1,17 @@
+plant: alias-type
+sets: corpus
+An alias-preserving type (Elm's gates compare expansions): the builder drops aliases.
+diff --git a/crates/nuni_ir/src/builder.rs b/crates/nuni_ir/src/builder.rs
+index 13829a9..1483f68 100644
+--- a/crates/nuni_ir/src/builder.rs
++++ b/crates/nuni_ir/src/builder.rs
+@@ -163,7 +163,8 @@ impl<'a> TypeBuilder<'a> {
+                     TypeNode::App(con, args)
+                 } else {
+                     let actual = self.expand(g, &args, depth + 1);
+-                    TypeNode::Alias(Box::new(AliasType { con, args, actual }))
++                    let _ = (con, args);
++                    return actual;
+                 }
+             }
+         };

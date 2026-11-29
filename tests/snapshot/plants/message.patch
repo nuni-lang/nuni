@@ -1,0 +1,16 @@
+plant: message
+sets: conformance
+A diagnostic's wording: the duplicate-type message.
+diff --git a/crates/nuni_canon/src/decls.rs b/crates/nuni_canon/src/decls.rs
+index 68838cd..cc304d9 100644
+--- a/crates/nuni_canon/src/decls.rs
++++ b/crates/nuni_canon/src/decls.rs
+@@ -75,7 +75,7 @@ impl Lower<'_> {
+             }
+             let poisoned = &self.poisoned;
+             if claim(&mut self.top_types, name, item, |i| poisoned.contains(&i)) {
+-                let msg = format!("there are multiple types named `{}`", self.text(name));
++                let msg = format!("there are several types named `{}`", self.text(name));
+                 self.names(codes::DUPLICATE_TYPE, name_span, msg);
+             }
+         }
