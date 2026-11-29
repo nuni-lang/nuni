@@ -84,8 +84,9 @@ it (conformance tests carry `-- regress:`, Rust tests `// regress:`):
 
 Without a test, and why: 83c4944's `\r` in single-line strings and 27a00f6 (positions and
 speed: no verdict); 83c4944's sharing-preserving instantiation (speed); 4ad9d25's bad escape
-stopping before a newline (recovery after a syntax error: the verdict is Syntax either way); 83c4944's `FILE_TOO_LARGE` and b1d4bce's `UNSUPPORTED` (features, and
-the second's constructs all exist since M4); the kernel-import rules (reviewed into place,
+stopping before a newline (recovery after a syntax error: the verdict is Syntax either
+way); 83c4944's `FILE_TOO_LARGE` and b1d4bce's `UNSUPPORTED` (features, and the second's
+constructs all exist since M4); the kernel-import rules (reviewed into place,
 no fixing commit; `imports/kernel-in-application.elm`); 63c9d49, 32b7593, c32dfb0, 0edaf43,
 99c14c6, b8d4541, fc112db, 4b06678, 47cc00f, d36d36b, 670584f, 2e2d5d0 (the harness and the
 CLI's usage, out of scope). The sweep: every commit up to `milestone-3` whose subject or body
