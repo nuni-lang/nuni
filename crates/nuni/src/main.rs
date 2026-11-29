@@ -22,13 +22,16 @@ use nuni_base::{DiagKind, Diagnostic, LineIndex, Phase};
 use nuni_driver::{ModuleOutcome, Options, ProjectResult, Retain, Verdict, check};
 use nuni_syntax::{SyntaxTree, TokenKind};
 
-/// The CLI's two output streams. A reader that goes away (`nuni check DIR | head`) closes
-/// its stream: later writes to it are dropped, and the command runs on to its real exit code
-/// instead of panicking as `println!` does on a broken pipe.
+/// The CLI's two output streams. A reader that goes away (`nuni check DIR | head`, a broken
+/// pipe) closes its stream: later writes to it are dropped, and the command runs on to its
+/// real exit code instead of panicking as `println!` does. Any other write error (a full
+/// disk) is a failure: `main` reports it and exits 2, so truncated output never passes.
 #[derive(Default)]
 struct Output {
     stdout_closed: bool,
     stderr_closed: bool,
+    /// The first write that failed for a reason other than a broken pipe.
+    failed: Option<String>,
 }
 
 impl Output {
@@ -43,8 +46,13 @@ impl Output {
         } else {
             std::io::stdout().lock().write_fmt(text)
         };
-        // Nowhere is left to report a failed write to: the stream is closed for good.
-        *closed = done.is_err();
+        if let Err(e) = done {
+            *closed = true;
+            if e.kind() != std::io::ErrorKind::BrokenPipe && self.failed.is_none() {
+                let stream = if to_stderr { "stderr" } else { "stdout" };
+                self.failed = Some(format!("nuni: writing to {stream} failed: {e}"));
+            }
+        }
     }
 }
 
@@ -602,11 +610,18 @@ fn main() -> ExitCode {
     STARTED.get_or_init(std::time::Instant::now);
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut o = Output::default();
-    match run(&args, &mut o) {
+    let code = match run(&args, &mut o) {
         Ok(code) => code,
         Err(e) => {
             errln!(&mut o, "{e}");
             ExitCode::from(2)
         }
+    };
+    match o.failed.take() {
+        Some(why) => {
+            errln!(&mut o, "{why}");
+            ExitCode::from(2)
+        }
+        None => code,
     }
 }

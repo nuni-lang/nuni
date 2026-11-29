@@ -635,3 +635,16 @@ fn a_reader_that_goes_away_ends_output_not_the_exit_code() {
         assert_eq!(status.code(), Some(1), "{stream} closed: the check still decides the code");
     }
 }
+
+#[test]
+fn output_that_cannot_be_written_is_an_error() {
+    // regress: M6-ACC-F2 (output to a full disk was dropped silently with exit 0)
+    let Ok(full) = std::fs::OpenOptions::new().write(true).open("/dev/full") else {
+        eprintln!("skipped: no /dev/full");
+        return;
+    };
+    let out =
+        Command::new(env!("CARGO_BIN_EXE_nuni")).arg("--version").stdout(full).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("writing to stdout failed"), "{out:?}");
+}
