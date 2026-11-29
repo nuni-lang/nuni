@@ -427,8 +427,7 @@ fn check_headers(headers: &[(String, Header)], through: Phase, report: &mut crat
             }
         }
         if let Some(want) = h.region {
-            let got =
-                o.first_error.map(|r| nuni_suite::header::Region { start: r.start, end: r.end });
+            let got = o.first_error.map(nuni_suite::header::Region::from);
             if got != Some(want) {
                 lines.push(format!(
                     "{module}: the oracle's first error is at {got:?}, the header says {want}"

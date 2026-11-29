@@ -113,7 +113,7 @@ pub fn exit_code(mismatch: bool, not_comparable: bool) -> u8 {
 /// The first-error metric by phase (plan M5): of the modules both sides reject at a phase,
 /// how many have the same first-error region (indexed as [`Phase::ALL`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct FirstErrors([(usize, usize); 6]);
+pub struct FirstErrors([(usize, usize); Phase::ALL.len()]);
 
 impl FirstErrors {
     /// Counts one agreed rejection at `phase`, `exact` when the regions are equal.
@@ -561,8 +561,7 @@ pub fn compare_project(
             };
             let mut r = Record::new(id, &m.name, verdict);
             r.phase = phase;
-            r.first_error = nuni_suite::runner::first_error(m, phase)
-                .map(|g| Region { start: g.start, end: g.end });
+            r.first_error = nuni_suite::runner::first_error(m, phase).map(Region::from);
             if verdict == Verdict::Accept && types_through >= Phase::Types {
                 r.types = module_types(m, &result.interner);
             }
@@ -862,9 +861,9 @@ pub fn compare_judged(
         }
         if or.first_error != nr.first_error && ov.0 == Verdict::Reject {
             // The whole region: two errors can start at the same place and end apart.
-            let at = |r: &Record| match r.first_error {
-                Some(Region { start: [l, c], end: [el, ec] }) => format!("{l}:{c}-{el}:{ec}"),
-                None => "none".to_owned(),
+            let at = |r: &Record| {
+                r.first_error
+                    .map_or("none".to_owned(), |g| nuni_suite::header::Region::from(g).to_string())
             };
             report.first_error_differs.push(format!("{m}: oracle {}, nuni {}", at(or), at(nr)));
         }

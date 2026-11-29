@@ -65,6 +65,18 @@ pub struct Region {
     pub end: [u32; 2],
 }
 
+impl From<Region> for nuni_suite::header::Region {
+    fn from(r: Region) -> Self {
+        nuni_suite::header::Region { start: r.start, end: r.end }
+    }
+}
+
+impl From<nuni_suite::header::Region> for Region {
+    fn from(r: nuni_suite::header::Region) -> Self {
+        Region { start: r.start, end: r.end }
+    }
+}
+
 /// One module's parity record.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Record {
