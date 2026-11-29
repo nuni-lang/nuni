@@ -4,9 +4,10 @@
 //! An entry is `(module, key, value)`. Keys use names this format owns, never Rust enum names
 //! or ID numbers, so a refactor that renumbers or renames internals leaves them unchanged:
 //!
-//! - `verdict`, for every module the CLI lists (dependencies included);
-//! - `diag <kind> <phase> <code> <start>-<end>`: the message, labels and Elm position;
-//! - `type <name>`: a top-level value's type;
+//! - `verdict` (and the shadowing package, if any) and `diag <kind> <phase> <code>
+//!   <start>-<end>` (the message, labels and Elm position), for every module the CLI lists,
+//!   dependencies included;
+//! - for the root package's modules: `type <name>`: a top-level value's type;
 //! - `expr <start>-<end> <kind>`: one per expression, its type;
 //! - `resolve <name>`: the resolution digest (Check R's);
 //! - `tokens`, `cst`: digests of what `dump tokens` and `dump cst` print.
@@ -16,11 +17,10 @@
 //! of first occurrence within the entry), so a change past the rendering's bound still shows.
 //! Entries with equal keys are a multiset: [`record`] sorts them by key, then value.
 
-use std::collections::HashMap;
-
+use nuni_base::hash::{Fnv1a, FxHashMap};
 use nuni_base::{DiagKind, Interner};
 use nuni_driver::{ModuleOutcome, Options, Project, ProjectResult, Retain, Verdict, check};
-use nuni_ir::{ExprKind, TypeId, TypeTable, TypeView};
+use nuni_ir::{ExprKind, TyCon, TypeId, TypeTable, TypeView};
 
 /// The format's version. A commit that changes what is recorded or how changes this, and
 /// changes no frontend behaviour (D21).
@@ -88,7 +88,7 @@ fn entries(project: &Project, result: &ProjectResult) -> Vec<Entry> {
     out
 }
 
-/// The entries both retention modes produce: verdicts and diagnostics.
+/// The entries both retention modes produce: every listed module's verdict and diagnostics.
 fn outcome_entries(project: &Project, result: &ProjectResult) -> Vec<Entry> {
     let mut out = Vec::new();
     for m in listed(result) {
@@ -188,64 +188,71 @@ fn expr_kind(k: &ExprKind) -> &'static str {
     }
 }
 
-/// FNV-1a, 64 bits: stable across platforms and releases, unlike `std`'s hasher.
-#[derive(Clone, Copy)]
-struct Fnv(u64);
+/// A digest over [`Fnv1a`] (fixed values, for what persists), fed length-prefixed strings so
+/// concatenations cannot collide.
+#[derive(Clone, Copy, Default)]
+struct Digest(Fnv1a);
 
-impl Fnv {
-    fn new() -> Self {
-        Fnv(0xcbf2_9ce4_8422_2325)
-    }
-
-    fn bytes(mut self, bytes: &[u8]) -> Self {
-        for &b in bytes {
-            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
-        }
+impl Digest {
+    fn str(mut self, s: &str) -> Self {
+        self.0.write(&(s.len() as u64).to_le_bytes());
+        self.0.write(s.as_bytes());
         self
     }
 
-    /// A length-prefixed string, so concatenations cannot collide.
-    fn str(self, s: &str) -> Self {
-        self.bytes(&(s.len() as u64).to_le_bytes()).bytes(s.as_bytes())
+    fn u64(mut self, n: u64) -> Self {
+        self.0.write(&n.to_le_bytes());
+        self
     }
 
-    fn u64(self, n: u64) -> Self {
-        self.bytes(&n.to_le_bytes())
+    fn finish(self) -> u64 {
+        self.0.finish()
     }
 }
 
 fn digest_text(text: &str) -> String {
-    format!("{:016x}", Fnv::new().str(text).0)
+    format!("{:016x}", Digest::default().str(text).finish())
 }
+
+/// The most distinct nodes one type's digest walks: a type that shares a variable-carrying
+/// spine with many others (`x1 = [x0]`, `x2 = [x1]`, …) costs at most this per entry. A larger
+/// type's value says `capped`; a change past the cap is unseen, as past the rendering's bound.
+const DIGEST_NODES: usize = 10_000;
 
 /// Type values of one module's table.
 struct Types<'a> {
     table: &'a TypeTable,
     interner: &'a Interner,
     /// Digests of variable-free nodes, which do not depend on the entry they occur in.
-    ground: HashMap<TypeId, u64>,
+    ground: FxHashMap<TypeId, u64>,
 }
 
 impl<'a> Types<'a> {
     fn new(table: &'a TypeTable, interner: &'a Interner) -> Self {
-        Types { table, interner, ground: HashMap::new() }
+        Types { table, interner, ground: FxHashMap::default() }
     }
 
     /// The rendering and the digest.
     fn value(&mut self, ty: TypeId) -> String {
         let shown =
             nuni_ir::display_type_within(self.table, ty, self.interner, RENDER_NODES, RENDER_BYTES);
-        format!("{shown} #{:016x}", self.digest(ty))
+        match self.digest(ty) {
+            Some(d) => format!("{shown} #{d:016x}"),
+            None => format!("{shown} #capped"),
+        }
     }
 
-    /// The structural digest of `ty`, without recursion: a post-order walk over an explicit
-    /// stack, each node's digest combining its children's. Within the entry every node is
-    /// digested once (`seen`), so the cost is linear in its distinct nodes; a variable's number
-    /// is fixed at its first occurrence, so a shared node digests the same at every use.
-    fn digest(&mut self, ty: TypeId) -> u64 {
-        let mut seen: HashMap<TypeId, (u64, bool)> = HashMap::new();
-        let mut vars: HashMap<u32, u64> = HashMap::new();
-        let mut stack = vec![(ty, false)];
+    /// The structural digest of `ty`, or `None` past [`DIGEST_NODES`]. A post-order walk over
+    /// an explicit stack, each node's digest combining its children's. Within the entry every
+    /// node is digested once (`seen`), so the cost is linear in its distinct nodes; a
+    /// variable's number is fixed at its first occurrence, so a shared node digests the same at
+    /// every use.
+    fn digest(&mut self, ty: TypeId) -> Option<u64> {
+        // Per node: its digest and whether it is variable-free.
+        let mut seen: FxHashMap<TypeId, (u64, bool)> = FxHashMap::default();
+        let mut vars: FxHashMap<u32, u64> = FxHashMap::default();
+        // (node, its children once expanded).
+        let mut stack: Vec<(TypeId, Option<Vec<TypeId>>)> = vec![(ty, None)];
         while let Some((t, expanded)) = stack.pop() {
             if seen.contains_key(&t) {
                 continue;
@@ -254,71 +261,102 @@ impl<'a> Types<'a> {
                 seen.insert(t, (d, true));
                 continue;
             }
-            let children = self.children(t);
-            if !expanded && !children.is_empty() {
-                stack.push((t, true));
-                // Reversed, so the first child is digested (and numbers its variables) first.
-                stack.extend(children.iter().rev().map(|&c| (c, false)));
-                continue;
-            }
-            let child = |c: TypeId| seen[&c];
-            let ground = children.iter().all(|&c| child(c).1);
-            let mut h = Fnv::new();
-            let text = |s| self.interner.resolve(s);
-            match self.table.view(t) {
-                TypeView::Var { id, class, name } => {
-                    let next = vars.len() as u64;
-                    let n = *vars.entry(id).or_insert(next);
-                    h = h.str("var").u64(n).str(class.map_or("", |c| c.name()));
-                    h = h.str(name.map_or("", text));
-                }
-                TypeView::App(c, _) | TypeView::Alias { con: c, .. } => {
-                    let alias = matches!(self.table.view(t), TypeView::Alias { .. });
-                    h = h.str(if alias { "alias" } else { "app" });
-                    h = h.str(text(c.author)).str(text(c.project)).str(text(c.module));
-                    h = h.str(text(c.name));
-                }
-                TypeView::Fn(..) => h = h.str("fn"),
-                TypeView::Unit => h = h.str("unit"),
-                TypeView::Tuple(_) => h = h.str("tuple"),
-                TypeView::Record { fields, ext, written_ext } => {
-                    h = h.str("record").u64(u64::from(written_ext)).u64(u64::from(ext.is_some()));
-                    // By name, not by symbol: symbol order depends on the session (I12).
-                    let mut named: Vec<(&str, TypeId)> =
-                        fields.iter().map(|&(f, ty)| (text(f), ty)).collect();
-                    named.sort_by_key(|&(f, _)| f);
-                    for (f, ty) in named {
-                        h = h.str(f).u64(child(ty).0);
+            let children = match expanded {
+                Some(children) => children,
+                None => {
+                    if seen.len() + stack.len() >= DIGEST_NODES {
+                        return None;
                     }
-                    if let Some(e) = ext {
-                        h = h.u64(child(e).0);
+                    let children = self.children(t);
+                    if !children.is_empty() {
+                        // Reversed, so the first child is digested (and numbers its variables)
+                        // first.
+                        let pending: Vec<_> = children.iter().rev().map(|&c| (c, None)).collect();
+                        stack.push((t, Some(children)));
+                        stack.extend(pending);
+                        continue;
                     }
+                    children
                 }
-                TypeView::Error => h = h.str("error"),
-            }
-            if !matches!(self.table.view(t), TypeView::Record { .. }) {
-                for &c in &children {
-                    h = h.u64(child(c).0);
-                }
-            }
-            let ground = ground && !matches!(self.table.view(t), TypeView::Var { .. });
+            };
+            let (d, ground) = self.node(t, &children, &seen, &mut vars);
             if ground {
-                self.ground.insert(t, h.0);
+                self.ground.insert(t, d);
             }
-            seen.insert(t, (h.0, ground));
+            seen.insert(t, (d, ground));
         }
-        seen[&ty].0
+        Some(seen[&ty].0)
     }
 
-    /// A node's children, in the order the digest reads them.
+    /// One node's digest from its children's, and whether it is variable-free.
+    fn node(
+        &self,
+        t: TypeId,
+        children: &[TypeId],
+        seen: &FxHashMap<TypeId, (u64, bool)>,
+        vars: &mut FxHashMap<u32, u64>,
+    ) -> (u64, bool) {
+        let text = |s| self.interner.resolve(s);
+        let con = |h: Digest, c: TyCon| {
+            h.str(text(c.author)).str(text(c.project)).str(text(c.module)).str(text(c.name))
+        };
+        let mut h = Digest::default();
+        match self.table.view(t) {
+            TypeView::Var { id, class, name } => {
+                let next = vars.len() as u64;
+                let n = *vars.entry(id).or_insert(next);
+                let h = h.str("var").u64(n).str(class.map_or("", |c| c.name()));
+                return (h.str(name.map_or("", text)).finish(), false);
+            }
+            TypeView::App(c, _) => h = con(h.str("app"), c),
+            TypeView::Alias { con: c, .. } => h = con(h.str("alias"), c),
+            TypeView::Fn(..) => h = h.str("fn"),
+            TypeView::Unit => h = h.str("unit"),
+            TypeView::Tuple(_) => h = h.str("tuple"),
+            TypeView::Record { ext, written_ext, .. } => {
+                h = h.str("record").u64(u64::from(written_ext)).u64(u64::from(ext.is_some()));
+                // The field names, in the order `children` gives their types.
+                for f in self.field_names(t) {
+                    h = h.str(f);
+                }
+            }
+            TypeView::Error => h = h.str("error"),
+        }
+        let mut ground = true;
+        for c in children {
+            let (d, g) = seen[c];
+            h = h.u64(d);
+            ground &= g;
+        }
+        (h.finish(), ground)
+    }
+
+    /// A record's field names, by name (not by symbol: symbol order depends on the session,
+    /// I12).
+    fn field_names(&self, t: TypeId) -> Vec<&'a str> {
+        let mut names = self.fields(t);
+        names.sort_by_key(|&(f, _)| f);
+        names.into_iter().map(|(f, _)| f).collect()
+    }
+
+    fn fields(&self, t: TypeId) -> Vec<(&'a str, TypeId)> {
+        match self.table.view(t) {
+            TypeView::Record { fields, .. } => {
+                fields.iter().map(|&(f, ty)| (self.interner.resolve(f), ty)).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// A node's children, in the order the digest reads them: a record's fields by name, then
+    /// its extension.
     fn children(&self, t: TypeId) -> Vec<TypeId> {
         match self.table.view(t) {
             TypeView::Var { .. } | TypeView::Unit | TypeView::Error => Vec::new(),
             TypeView::App(_, args) | TypeView::Tuple(args) => args.to_vec(),
             TypeView::Fn(a, b) => vec![a, b],
-            TypeView::Record { fields, ext, .. } => {
-                let mut named: Vec<(&str, TypeId)> =
-                    fields.iter().map(|&(f, ty)| (self.interner.resolve(f), ty)).collect();
+            TypeView::Record { ext, .. } => {
+                let mut named = self.fields(t);
                 named.sort_by_key(|&(f, _)| f);
                 named.into_iter().map(|(_, ty)| ty).chain(ext).collect()
             }
@@ -370,8 +408,9 @@ mod tests {
     }
 
     #[test]
-    fn variables_are_numbered_by_first_occurrence() {
-        // `swap`'s `(a, b) -> (b, a)` and a flipped copy differ; renaming variables does not.
+    fn variable_structure_and_names_are_recorded() {
+        // `(a, b) -> (b, a)` and `(a, b) -> (a, b)` differ; so do two written names for one
+        // variable (written names are what the CLI prints).
         let types = |src: &str| {
             let e = record(&project(src), &options(None)).expect("records");
             e.into_iter().find(|x| x.key == "type f").expect("f").value
@@ -399,7 +438,7 @@ mod tests {
     }
 
     /// The digest of the last node of a table built by `build`.
-    fn digest_of(build: impl FnOnce(&mut TypeTable, &mut Interner) -> TypeId) -> u64 {
+    fn digest_of(build: impl FnOnce(&mut TypeTable, &mut Interner) -> TypeId) -> Option<u64> {
         let mut table = TypeTable::from_distinct(Vec::new());
         let mut interner = Interner::new();
         let ty = build(&mut table, &mut interner);
@@ -449,6 +488,23 @@ mod tests {
     }
 
     #[test]
+    fn a_type_past_the_digest_cap_says_so() {
+        use nuni_ir::TypeNode;
+        let wide = |n: u32| {
+            digest_of(|t, _| {
+                let mut ty = t.push_var(0, None, None);
+                for i in 1..n {
+                    let v = t.push_var(i, None, None);
+                    ty = t.intern(TypeNode::Fn(v, ty));
+                }
+                ty
+            })
+        };
+        assert!(wide(100).is_some());
+        assert!(wide(DIGEST_NODES as u32).is_none());
+    }
+
+    #[test]
     fn nothing_is_merged() {
         // One entry per expression, whatever their keys: equal keys are a multiset.
         let p = project(PROGRAM);
@@ -468,6 +524,7 @@ mod tests {
         assert!(retention_agrees(&full, &lean).is_ok());
         lean[0].value.push('!');
         assert!(retention_agrees(&full, &lean).is_err());
+        lean[0].value.pop();
         lean.pop();
         assert!(retention_agrees(&full, &lean).is_err());
     }

@@ -42,8 +42,8 @@ Constraints).
 - `record(project, &Options) -> Vec<Entry>` checks a project with `Retain::TypedIr` and turns each
   root module's result into entries; it also checks with `Retain::InterfacesOnly` and fails (a
   recorder error, not an entry) unless verdicts and diagnostics are identical.
-- Every module's verdict is recorded, dependencies included; the other entries are the root
-  modules'.
+- Every listed module's verdict (with its shadowing package) and diagnostics are recorded,
+  dependencies included, as the CLI prints them; the other entries are the root modules'.
 - An `Entry` is `(module, key, value)` as plain text, the module as `package/Module`. Keys use names the format owns, never Rust
   enum names or ID numbers: `verdict`, `diag <kind> <phase> <code> <start>-<end>`, `type <def>` (the
   top-level type, aliases kept and expanded), `expr <start>-<end> <kind>` (one per HIR expression,
@@ -202,6 +202,9 @@ None added; E1's close runs `perf/scaling.sh` and the peak-RSS check, as every E
    test passes; the full gate green.
 
 ## Amendments
+- CP1: dependencies' diagnostics and a root module's shadowing are recorded (the plan said root
+  modules only; the CLI prints both). The type digest walks at most 10,000 distinct nodes per
+  entry, then records `#capped`.
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES): 14 blockers, 9 distinct, all fixed: the mutant manifest's scope (default spec only) and key (member, path, bytes; replaces `mutant_hashes.rs`); the fuzz flag byte; M4-CP3-R1-B3 keeps its recheck-API test; the baseline is the recorded commit; the type digest (ground memo, per-entry numbering, full names, name-ordered fields); resolution and token entries, the suite's I8/I12 on recorder entries; no vacuous pass (exit 2, both-way keys, plants need a clean tree); each adversarial workload asserted to reach its `Limit`; size rule per set, entries in `target/`. D1 (baseline pruning) decided as E1-D4, not asked: no cache deletion needed. Cut: FNV and the memo's layout.
