@@ -216,3 +216,16 @@ Scope: `git diff milestone-6..HEAD`: new `nuni_suite::{snapshot, adversarial, in
 `invariants.rs`, `self_snapshot.rs`, `mutant_manifest.rs`, scripts `tests/snapshot/check-plants.sh`,
 `tests/lib/patched-worktree.sh`. Warnings: 0 (clippy -D warnings, workspace). Benchmarks: none
 touched (no hot frontend code changed; the dump move is the CLI's `dump`).
+Hunt (simplicity-auditor, 12 opportunities, all taken):
+- delete: `tests/snapshot.rs` (invariants.rs records the same cases under six configurations,
+  the first with the same options); `prune_store`'s worktree/build clauses (only 40-hex names
+  are deleted); determinism.rs's forwarding `differs`; an `Oracle` built only for its root.
+- dedupe: the frozen fuzz copy resolved in `Ctx::inputs` only (four sites; its error reaches
+  check's one cannot-judge path, and the baseline side no longer hashes ~88k files it does not
+  read); `fuzz_files` (three loops); `Manifest::digests_of` (two filters); `run_baseline` and
+  `Ctx::for_baseline` (the baseline protocol twice per side; arguments unchanged);
+  `snapshot::first_difference` (record and the determinism check); one outcome comparison in
+  `record` (a prefix filter re-derived it); `sorted_fields` (two sorts per record node).
+- simplify: the store's per-set staging through `stage_path` (a failed set leaves nothing).
+- polish: `manifest` for the internal steps' path (it was `into_store`); `configurations`
+  private.
