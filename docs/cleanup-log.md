@@ -207,3 +207,12 @@ match the oracle; negative suite through Main 0 mismatches (first errors as Elm'
 corpus 13,927 and stripped 10,918 modules, 0 mismatches; fuzz 144 s, no new artifacts.
 Conventions: per-message bounds, recheck's shared layout readers, the bank and `regress:`,
 `stage_then_publish`.
+
+## E1 the safety net (milestone mode, 2026-11-29)
+Baseline: HEAD after CP5 (full suite, clippy, 17 re-plants, 6 plants, self-snapshot clean).
+Scope: `git diff milestone-6..HEAD`: new `nuni_suite::{snapshot, adversarial, invariants}`
+(672, 203, 94 lines), `nuni_parity::selfsnap` (1,106), the mutant manifest in
+`corpus/negative.rs`, `nuni_syntax::dump` (moved from the binary), tests `regressions.rs`,
+`invariants.rs`, `self_snapshot.rs`, `mutant_manifest.rs`, scripts `tests/snapshot/check-plants.sh`,
+`tests/lib/patched-worktree.sh`. Warnings: 0 (clippy -D warnings, workspace). Benchmarks: none
+touched (no hot frontend code changed; the dump move is the CLI's `dump`).
