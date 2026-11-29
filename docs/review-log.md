@@ -71,6 +71,7 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - Persistent harness output is written staged and renamed; every run is under a timeout.
 - Exact-output harness tests need each new summary line (twice: the first-error counter, the patterns sanity line).
 - Judge scaling on instruction counts (fixed costs hide n²), and A/B under one load against the previous tag (machine drift read as regressions at M4).
+
 ## M2 checkpoint 4 (module structure)
 - N2 (for M3/M4): `tests/conformance/grammar/kernel-effect-module` matches the oracle at Names only because nuni reports UNSUPPORTED for the custom type, while Elm rejects for missing effect-manager functions. When sema handles custom types, nuni needs Elm's effect-manager checks for this test to keep passing.
 
