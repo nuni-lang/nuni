@@ -58,7 +58,8 @@ const TAIL: &str = "  elm-format: 0 cases, 0 modules match, 0 mismatches, 0 inte
                     \x20 first errors as Elm's: syntax 0/1\n\
                     \x20 sanity: the oracle rejects 0 of 0 mutants at Syntax (0.0%; at least 15% needed)\n\
                     \x20 sanity (names): the oracle rejects 0 of 0 mutants at Imports or Names (0.0%; at least 15% needed)\n\
-                    \x20 sanity (types): the oracle rejects 0 of 0 mutants at Types (0.0%; at least 15% needed)\n";
+                    \x20 sanity (types): the oracle rejects 0 of 0 mutants at Types (0.0%; at least 15% needed)\n\
+                    \x20 sanity (patterns): the oracle rejects 0 of 0 mutants at Patterns (0.0%; at least 15% needed)\n";
 
 #[test]
 fn a_matching_suite_exits_0() {

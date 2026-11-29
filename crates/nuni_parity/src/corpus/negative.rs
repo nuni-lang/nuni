@@ -1,8 +1,8 @@
 //! The negative suite (milestone 2, 3 and 4 plans, "Negative suite"): `nuni_parity negative
 //! check`.
 //!
-//! Three sources of cases, each judged by the oracle and compared with nuni through `CHECKED_THROUGH`
-//! (verdicts: Gate A; Gate B runs on the corpus, which has typed builds):
+//! Three sources of cases, each judged by the oracle and compared with nuni through
+//! `CHECKED_THROUGH` (verdicts: Gate A; Gate B runs on the corpus, which has typed builds):
 //!
 //! - **elm-format's `tests/test-files`** at a pinned commit, each file a one-module application
 //!   at its module's path (GLSL excluded). Many are old (0.16–0.18) syntax, so many are

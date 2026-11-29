@@ -220,3 +220,8 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 ## M5 CP4 (`main`), round 1
 - B1 the definition-line name rule took any name after a broken annotation (`f : a -> b c` was named `c`: a spurious `names 3001` for uses of `f`, and a real undefined `c` hidden): the token counts only when it repeats the annotation's name; regress tests in `views.rs` and `nuni_types` (red on the old rule). N1 `facts` names a nameless definition `?` (`NO_NAME` in `nuni_ir`); N2 a definition's harness span starts at its annotation; N3 every `main` is checked (a clean one after a broken one); N4 an unannotated type-error test; N5 the help's default tested.
 - Round 2: approved. N1 (accepted): neither type-error conformance test can fail without the poison skip (a Main error beside a Types one changes neither verdict nor first error); the unit case `main = nope` is the one that can. Full suite (release): 54 binaries pass.
+
+## M5 CP5 (negative strata and I9), round 1
+- Approved, no blockers. N2 three rewrapped `//!` lines past 100 columns, fixed. N3 (noted): `narrow-wildcard` on a variable the body uses gives a Names mutant; sanity is 81.7%, so only a reseed would need it.
+- Open, N1: the Patterns and Main I9 runs plant no diagnostic cascade (0 of 0): their diagnostic comparison is exercised only by the probe's keep check (and by the shared code's 1,586 cascades in the Types run). A second probe the mutated definition can make redundant would show it bites directly.
+- After approval the full suite caught `negative_check`'s exact summary missing the patterns sanity line (as at CP1: exact-output harness tests need each new summary line); fixed. Full suite (release): 55 binaries pass.

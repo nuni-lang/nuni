@@ -1,8 +1,9 @@
 //! I8 and I12 (milestone 3, checkpoint 8; milestone 4, checkpoint 7): results never depend on
 //! the thread count, nor on symbol numbering. Every corpus member, every conformance test (among
 //! them `types/record-field-order.elm`, whose error depends on the order shared record fields
-//! are unified in) and the names, types and patterns strata's mutants are checked through Main under six configurations (1 and 24 threads; four interner
-//! seeds, which also permute the cross-file merge order), and everything observable about each
+//! are unified in) and the names, types and patterns strata's mutants are checked through Main
+//! under six configurations (1 and 24 threads; four interner seeds, which also permute the
+//! cross-file merge order), and everything observable about each
 //! root module must be the same: verdict, diagnostics with messages, labels and spans,
 //! inferred types and resolution digests. Needs the oracle's home (dependencies) and, for the
 //! corpus and the mutants, the fetched corpus.

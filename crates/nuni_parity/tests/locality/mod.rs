@@ -1,8 +1,9 @@
 //! I9, recovery locality (architecture, "I9 definition"), shared by the Names (milestone 3),
-//! Types (milestone 4), Patterns and Main (milestone 5) tests: a local mutation inside one top-level definition's body leaves the
-//! diagnostics of the checked phase, and the resolution digests (`nuni_suite::extract::module_digests`),
-//! of every definition that does not refer to it, directly or through others, unchanged,
-//! modulo shifted spans; through Types, their types (`nuni_suite::extract::module_types`) too.
+//! Types (milestone 4), Patterns and Main (milestone 5) tests: a local mutation inside one
+//! top-level definition's body leaves the diagnostics of the checked phase, and the resolution
+//! digests (`nuni_suite::extract::module_digests`), of every definition that does not refer
+//! to it, directly or through others, unchanged, modulo shifted spans; through Types, their
+//! types (`nuni_suite::extract::module_types`) too.
 //!
 //! Seeded mutants of corpus modules: a token after a definition's `=` is deleted, duplicated,
 //! swapped with the next or preceded by a copy of another token of the file. A mutant is kept
