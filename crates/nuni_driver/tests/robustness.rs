@@ -110,7 +110,7 @@ fn import_errors_cycles_and_blocking() {
     let got = verdicts(&r);
     assert_eq!(got, want.map(|(n, v)| (n.to_owned(), v)));
     assert_eq!(codes_of(&r, "Main"), [codes::IMPORT_NOT_FOUND.0]);
-    // regress: M5 S3 (a broken module reported only its syntax error)
+    // S3 (plan M5): a broken module reports more than its syntax error.
     let broken = codes_of(&r, "Broken");
     assert!(broken.contains(&codes::IMPORT_NOT_FOUND.0), "{broken:?}");
     // Resolved imports are listed by id, failed ones are not.

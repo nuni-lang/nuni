@@ -1,0 +1,16 @@
+replant: M5-CP2-R1-N4
+test: cargo -p nuni_syntax --test views an_item_with_a_syntax_error_is_flagged_and_its_neighbours_are_not
+An indented first token's leftovers are not flagged as a broken item.
+
+diff --git a/crates/nuni_syntax/src/parse/mod.rs b/crates/nuni_syntax/src/parse/mod.rs
+index dd5d383..0ab2ebc 100644
+--- a/crates/nuni_syntax/src/parse/mod.rs
++++ b/crates/nuni_syntax/src/parse/mod.rs
+@@ -433,7 +433,6 @@ impl<'t> Parser<'t> {
+                 "declarations must start at the left edge (column 1)",
+             );
+             self.skip_to_boundary();
+-            self.end_item();
+         }
+         // `chompHeader`: `module`, `port module`, or `effect module` (the `port` and `effect`
+         // keywords commit to a header, so a headerless file cannot start with them).

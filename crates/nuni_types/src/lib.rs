@@ -379,7 +379,7 @@ mod tests {
 
     #[test]
     fn a_broken_item_is_bound_to_poison_and_adds_nothing() {
-        // regress: M5 S3. Each broken item (a syntax error inside it) keeps its names; their
+        // S3 (plan M5). Each broken item (a syntax error inside it) keeps its names; their
         // uses elsewhere add no diagnostic (plan M5, recovery).
         let src = "module M exposing (..)\n\n\ntype T\n    = A Int\n    | (\n\n\ntype alias R =\n    { f : \n\n\nb =\n    1 +\n\n\nb =\n    2\n\n\nuseCtor =\n    A 1 2 3\n\n\nuseType : T -> R\nuseType t =\n    t\n\n\nc =\n    1 +\n\n\nuseDef =\n    c \"s\" b\n\n\nreal =\n    nope\n";
         let (out, _, syntax) = analyze_src(src, "M");
@@ -549,7 +549,8 @@ mod tests {
         assert_eq!(main("M", alone), (vec![codes::BAD_MAIN], 1));
         // A type holding the poison type passes; only its own error is reported.
         assert_eq!(main("M", "main =\n    nope\n"), (vec![], 1));
-        // A clean `main` after a broken one (S3) is checked, the broken one passes.
+        // A clean `main` after a broken one (S3) is checked, the broken one passes
+        // (regress: M5-CP4-R1-N3).
         let broken_first = "main : Int\nmain =\n    (\n\n\nmain =\n    ()\n";
         assert_eq!(main("M", broken_first).0, vec![codes::BAD_MAIN_TYPE]);
         // Another name is not checked.
@@ -558,7 +559,7 @@ mod tests {
 
     #[test]
     fn a_broken_definition_keeps_its_annotations_name() {
-        // regress: M5 CP4 review B1: the name the parser skipped after `f`'s annotation (`c`)
+        // regress: M5-CP4-R1-B1: the name the parser skipped after `f`'s annotation (`c`)
         // named the broken definition, so the use of `f` was not found.
         let src = "module M exposing (..)\n\n\nf : a -> b c\n\n\ng =\n    f\n\n\nh =\n    1\n";
         let (out, _, syntax) = analyze_src(src, "M");
@@ -569,7 +570,7 @@ mod tests {
 
     #[test]
     fn mismatch_messages_stay_small_however_large_the_types() {
-        // regress: M5 CP6 review B2: each message printed its whole type, so n uses of an
+        // regress: M5-CP6-R1-B2: each message printed its whole type, so n uses of an
         // n-field record's function gave n² bytes of messages (I5).
         let n = 2000;
         let fields: Vec<String> = (0..n).map(|i| format!("f{i} : ()")).collect();
@@ -632,7 +633,7 @@ mod tests {
 
     #[test]
     fn a_tuple_of_deep_patterns_is_checked_within_the_budget() {
-        // regress: M5 CP3 (finos/morphir-elm `Morphir.IR.SDK.Maybe`, reduced): without row
+        // regress: M5-CP3-F1 (finos/morphir-elm `Morphir.IR.SDK.Maybe`, reduced): without row
         // relevance the exploration multiplied the components' paths and spent the budget.
         let name = |s: &str| {
             format!("[ [ \"morphir\" ], [ \"s\", \"d\", \"k\" ] ], [ [ \"maybe\" ] ], [ \"{s}\" ]")

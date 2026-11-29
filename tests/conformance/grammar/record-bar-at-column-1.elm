@@ -1,5 +1,6 @@
 -- nuni-test: grammar.decl.type
 -- expect: reject syntax
+-- regress: b1d4bce
 module Main exposing (..)
 
 

@@ -1,5 +1,6 @@
 -- nuni-test: lex.number.form
 -- expect: reject syntax
+-- regress: 4ad9d25
 module Main exposing (..)
 
 

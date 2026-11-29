@@ -150,6 +150,7 @@ fn tabs_are_errors_in_whitespace_and_block_comments_only() {
 
 #[test]
 fn the_first_declaration_must_start_at_column_1() {
+    // regress: 83c4944
     use nuni_base::codes;
     for src in [" x = 1\n", " module Main exposing (..)\n\nx = 1\n"] {
         let tree = check(src.as_bytes());
@@ -464,6 +465,7 @@ fn the_adversarial_shapes_parse_without_diagnostics() {
 
 #[test]
 fn a_file_that_is_not_utf8_gets_one_diagnostic_and_bad_bytes_stand_alone() {
+    // regress: ea1d415
     use nuni_base::codes;
     let not_utf8 = |src: &[u8]| {
         let t = check(src);

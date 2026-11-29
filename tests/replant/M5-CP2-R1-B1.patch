@@ -1,0 +1,17 @@
+replant: M5-CP2-R1-B1
+test: cargo -p nuni_types --lib a_broken_item_declared_first_does_not_take_a_clean_items_names
+A broken item declared first keeps its names against a clean one after it: a spurious clash.
+
+diff --git a/crates/nuni_canon/src/lib.rs b/crates/nuni_canon/src/lib.rs
+index cf1bf63..93f9313 100644
+--- a/crates/nuni_canon/src/lib.rs
++++ b/crates/nuni_canon/src/lib.rs
+@@ -101,7 +101,7 @@ impl Claim {
+     fn of(later_broken: bool, first_broken: bool) -> Claim {
+         if later_broken {
+             Claim::Keep
+-        } else if first_broken {
++        } else if false && first_broken {
+             Claim::Take
+         } else {
+             Claim::Clash

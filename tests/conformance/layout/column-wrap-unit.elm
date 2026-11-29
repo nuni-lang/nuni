@@ -1,5 +1,6 @@
 -- nuni-test: layout.column.wrap, grammar.expr.paren
 -- expect: reject syntax
+-- regress: 649ffa6
 module Main exposing (..)
 
 

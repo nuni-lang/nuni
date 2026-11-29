@@ -1,0 +1,17 @@
+replant: M5-CP4-R1-B1
+test: cargo -p nuni_syntax --test views a_definition_is_named_on_its_definition_line
+Any name after a broken annotation names the definition: a skipped token (`c` in `f : a -> b c`) does.
+
+diff --git a/crates/nuni_syntax/src/ast.rs b/crates/nuni_syntax/src/ast.rs
+index 1cd6081..d9a3610 100644
+--- a/crates/nuni_syntax/src/ast.rs
++++ b/crates/nuni_syntax/src/ast.rs
+@@ -303,7 +303,7 @@ impl<'t> ValueDecl<'t> {
+             let after = tree.node(ann.syntax().id).end_token..tree.node(self.0.id).end_token;
+             let syms = &tree.name_syms;
+             tree.first_significant_in(after)
+-                .filter(|&t| syms.get(t).is_some() && syms.get(t) == syms.get(first))
++                .filter(|&t| syms.get(t).is_some())
+         });
+         Some(defined.unwrap_or(first))
+     }

@@ -1,5 +1,6 @@
 -- nuni-test: grammar.expr.negation
 -- expect: reject syntax
+-- regress: 649ffa6
 module Main exposing (..)
 
 

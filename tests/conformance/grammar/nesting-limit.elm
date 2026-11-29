@@ -1,6 +1,7 @@
 -- nuni-test: limits.nesting
 -- expect: limit
 -- ledger: nesting-limit
+-- regress: d7c82f0
 module Main exposing (..)
 
 -- 600 nested parentheses: elm 0.19.1 accepts this, nuni stops at its nesting limit.

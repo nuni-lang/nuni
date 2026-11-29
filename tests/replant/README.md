@@ -38,3 +38,51 @@ systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 timeout 9000 \
   lacked a test and a spec rule), M4-CP1 N4/N5, M4-CP3-R1-N1 (a ledger entry), M4-CP4-R1-N2
   and N4 (Elm accidents, logged).
 - Performance bugs (CP4-R1-B3, the guard pass) and harness bugs are out of scope.
+
+## Milestones 1-3 bugs (`regress: <fixing commit>`)
+Frontend bugs whose effect is a verdict, type or digest, each with the test that reproduces
+it (conformance tests carry `-- regress:`, Rust tests `// regress:`):
+- 83c4944: a tab in a block comment accepted (`lex/tab-in-block-comment.elm`); the first
+  declaration not checked for column 1 (`the_first_declaration_must_start_at_column_1`);
+  tree walks of shared types, exponential (`types_shared_by_unification_are_walked_once`).
+- 42181de: a header without declarations accepted (`grammar/header-only-imports.elm`).
+- addf1da: a headerless source-directory module accepted (`grammar/module-header-missing.elm`).
+- ea1d415: a file that is not UTF-8, and a malformed lead byte swallowing the next token
+  (`a_file_that_is_not_utf8_gets_one_diagnostic_and_bad_bytes_stand_alone`).
+- 4ad9d25: hex literals not wrapping as Elm's accumulator (`lex/number-hex-largest.elm`,
+  `lex/number-hex-overflow.elm`); an invalid character's token (`lex/invalid-character.elm`);
+  the module's doc comment (`lex/doc-comment-module-and-declaration.elm`).
+- c63b718: `--` after `..`, and `::--` as one operator (`lex/comment-after-dotdot.elm`,
+  `grammar/expr-operator-with-comment-chars.elm`).
+- b1d4bce: a column-1 `:` or `|` taken as an annotation or an extension
+  (`grammar/annotation-colon-at-column-1.elm`, `grammar/record-bar-at-column-1.elm`).
+- 649ffa6: a negated argument, `(` at a wrapped column and `(..)` decided by fall-backs Elm
+  does not take (`grammar/expr-negated-argument-needs-term.elm`, `layout/column-wrap-unit.elm`,
+  `grammar/header-exposes-dot-dot-operator.elm`, `a_negated_argument_is_decided_by_position`).
+- d7c82f0: the depth limit enforced on the recursion, not the tree (`grammar/nesting-limit.elm`).
+- fa444c7: a module's own operators out of scope, infix associativity
+  (`names/own-operator`, `names/operator-non-associative.elm`).
+- 0c05508: an interface's `by_name` listing unexposed values (`names/qualified-unexposed`).
+- 6988ec8: `--through syntax` judged by the import graph (`check_through_a_phase`).
+- ce73ad6: a module a dependency shadows, and elm.json's required dependencies
+  (`imports/shadowed`, `check_explains_a_module_a_dependency_shadows`,
+  `check_needs_elm_json_in_an_application`).
+
+Without a test, and why: 83c4944's `\r` in single-line strings and 27a00f6 (positions and
+speed: no verdict); 83c4944's `FILE_TOO_LARGE` and b1d4bce's `UNSUPPORTED` (features, and
+the second's constructs all exist since M4); the kernel-import rules (reviewed into place,
+no fixing commit; `imports/kernel-in-application.elm`); 63c9d49, 32b7593, c32dfb0, 0edaf43,
+99c14c6, b8d4541, fc112db, 47cc00f, d36d36b, 670584f, 2e2d5d0 (the harness and the CLI's
+usage, out of scope).
+
+## Milestone 5
+Patches: M5-CP2-R1-B1, M5-CP2-R1-N4, M5-CP3-F1, M5-CP4-R1-B1. Without a patch:
+- M5-CP4-R1-N3 (only the first `main` checked): recovery output only, the verdict is the
+  same; its unit test carries `regress:`.
+- M5-CP6-R1-B1 and B2 (a message printing one merged type twice; messages growing with
+  occurrences times type size): message text, not a verdict, type or digest; their tests
+  carry `regress:`.
+- M5-CP3 (a per-head `erroneous` walk, quadratic) and M5-CP6-R1-N6: performance.
+- Not bugs in behavior: M5-CP1-R1-B1 (layout), M5-CP3-R1-B1 and M5-CP5-R1-N1 (tests that
+  could not fail), the annotated `main` errors a line early (CP4; a position, a metric).
+- Harness bugs (M5-CP7-R1-B1, the CP4 `facts` panic) are out of scope.

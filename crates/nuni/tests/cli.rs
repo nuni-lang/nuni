@@ -343,7 +343,7 @@ fn check_defaults_to_main() {
 
 #[test]
 fn a_mismatch_names_the_types_that_differ() {
-    // regress: M5 CP6 review B1: the message was built after unification had linked the two
+    // regress: M5-CP6-R1-B1: the message was built after unification had linked the two
     // sides, so a pair of private structures printed one merged type twice.
     let dir = app_dir("mismatch-message-app");
     std::fs::write(
@@ -368,6 +368,7 @@ fn a_mismatch_names_the_types_that_differ() {
 
 #[test]
 fn check_through_a_phase() {
+    // regress: 6988ec8
     let dir = app_dir("through-app");
     // The default is `main`; the missing import is an Imports error there, and through Names.
     let (out, err, code) = nuni(&["check", &dir]);
@@ -387,7 +388,7 @@ fn check_through_a_phase() {
 
 #[test]
 fn check_reports_every_error_of_a_file_with_a_syntax_error() {
-    // regress: M5 S3. A syntax error, a type error and an unknown name, each in its own item:
+    // S3 (plan M5). A syntax error, a type error and an unknown name, each in its own item:
     // all three are reported, and the syntax error still decides the verdict.
     let dir = app_dir("s3-app");
     let main = "module Main exposing (..)\n\n\na =\n    1 +\n\n\nb : ()\nb =\n    \"s\"\n\n\nc =\n    undefinedName\n";
@@ -467,6 +468,7 @@ fn check_hides_a_dependency_only_a_broken_module_reaches() {
 
 #[test]
 fn check_explains_a_module_a_dependency_shadows() {
+    // regress: ce73ad6
     // Elm never reads `src/Json/Decode.elm` here (elm/json exposes `Json.Decode`): `elm make
     // src/Main.elm` and `elm make src/Json/Decode.elm` both succeed (checked with elm 0.19.1),
     // so the project is fine. (A local `List.elm` would make Main's default `import List`
@@ -493,6 +495,7 @@ fn check_explains_a_module_a_dependency_shadows() {
 
 #[test]
 fn check_needs_elm_json_in_an_application() {
+    // regress: ce73ad6
     // `Elm/Outline.hs`: MISSING DEPENDENCY.
     let dir = app_dir("no-json-app");
     let json = r#"{"type": "application", "source-directories": ["src"], "elm-version": "0.19.1",

@@ -127,6 +127,7 @@ fn if_case_and_let_blocks() {
 
 #[test]
 fn a_negated_argument_is_decided_by_position() {
+    // regress: 649ffa6
     // `\r` does not move Elm's position: `f -\r1` passes `-1`, `f\r-1` subtracts.
     assert_eq!(
         app("x =\n    f -\r1\n"),

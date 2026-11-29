@@ -42,6 +42,7 @@ fn short_chains_are_accepted() {
 
 #[test]
 fn types_shared_by_unification_are_walked_once() {
+    // regress: 83c4944
     // Each `sel p_i (\z -> sel z p_(i+1))` unifies p_i with p_(i+1) -> p_(i+1): the type of
     // `h` is a DAG whose tree expansion doubles per parameter. Walking it as a tree would take
     // 2^40 steps.
