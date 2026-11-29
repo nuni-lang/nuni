@@ -695,6 +695,12 @@ Explained, not changed:
   MB (inference's `fresh` 10.7 MB); case-ctor-20000 52,568 blocks, 48.4 MB (CST `children` 21,031,
   `poisoned` 20,000).
 
+Scaling, on instruction counts (callgrind, through Main, after the hasher fix), per doubling:
+case-ctor 74/131/249 M (x1.77, x1.90), case-int 47/78/140 (x1.64, x1.80), case-str 52/87/158
+(x1.68, x1.81), case-int-rep 46/76/136 (x1.64, x1.78), small-after-big 289/562/1,099 (x1.94,
+x1.95), union-tuple 116/217/417 (x1.86, x1.92), cons-chain 162/306/588 (x1.89, x1.92),
+list-pattern 119/220/424 (x1.85, x1.92): linear.
+
 Deferred to full pass:
 - The constant ~15 M Ir per run above.
 - `Space::head` is called several times per cell in a deep list pattern's exploration (about 440
