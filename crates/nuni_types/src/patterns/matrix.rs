@@ -634,7 +634,7 @@ mod tests {
             let mut interner = Interner::new();
             let mut b = Builder::new(&mut interner);
             let ids: Vec<PatId> = rows.iter().map(|p| b.pat(p)).collect();
-            let space = Space::new(&b.hir, &interner, ModuleId(0), &HashMap::default());
+            let space = Space::new(&b.hir, &interner, &HashMap::default());
             let mut m = Matrix::new(&space);
             let mut budget = u64::MAX;
             let got = m.reach(&space, &ids, &mut budget).expect("well-typed");

@@ -24,7 +24,6 @@ use space::{Cell, Space};
 pub(crate) struct Input<'a> {
     pub typed: &'a TypedIr,
     pub file: FileId,
-    pub module: ModuleId,
     pub interner: &'a nuni_base::Interner,
     pub imports: &'a HashMap<ModuleId, &'a Interface>,
     /// Per type of the typed IR's table, whether the poison type is in it ([`crate::tainted`]).
@@ -59,7 +58,7 @@ struct Spent;
 /// The module's Patterns diagnostics.
 pub(crate) fn check(input: &Input<'_>) -> Vec<Diagnostic> {
     let hir = &input.typed.hir;
-    let space = Space::new(hir, input.interner, input.module, input.imports);
+    let space = Space::new(hir, input.interner, input.imports);
     let mut c = Checker {
         matrix: Matrix::new(&space),
         space,

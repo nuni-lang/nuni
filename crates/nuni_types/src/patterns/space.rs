@@ -84,9 +84,9 @@ impl<'a> Space<'a> {
     pub fn new(
         hir: &'a Hir,
         interner: &'a Interner,
-        module: ModuleId,
         imports: &HashMap<ModuleId, &Interface>,
     ) -> Self {
+        let module = hir.module;
         let built_in = |arity: Vec<u32>| Family { arity, names: Vec::new(), infinite: false };
         let literal = || Family { arity: Vec::new(), names: Vec::new(), infinite: true };
         let mut families = vec![

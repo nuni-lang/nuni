@@ -107,7 +107,7 @@ struct Infer<'a> {
     /// The non-ground expansions shared within the current annotation.
     alias_scope: HashMap<(u32, Vec<u32>), u32>,
     /// The imported modules' interfaces.
-    ifaces: HashMap<ModuleId, &'a Interface>,
+    ifaces: &'a HashMap<ModuleId, &'a Interface>,
     /// Per imported table, whether each type reaches no variable (ground), computed once.
     /// Imported ground types, converted once per module and shared.
     conv_ground: HashMap<(ModuleId, TypeId), u32>,
@@ -244,7 +244,7 @@ pub fn infer(
     file: FileId,
     interner: &Interner,
     field_rank: &[u32],
-    ifaces: HashMap<ModuleId, &Interface>,
+    ifaces: &HashMap<ModuleId, &Interface>,
     tycon: &dyn Fn(&Hir, nuni_ir::GlobalRef) -> TyCon,
 ) -> (TypedIr, Vec<Diagnostic>) {
     let n_exprs = hir.exprs.len();

@@ -110,9 +110,11 @@ both in turn)
   resolved imports (`nuni_ir::Import`: a `ModuleId` and its interface, in the driver's order;
   the importing module's own name-to-`ModuleId` map comes from the driver, already resolved
   per package scope).
-- `nuni_types::check(Hir, &TypesInput) -> ModuleOutput`. `TypesInput` carries the module ID,
-  file, canonical name, interner, the same imports, the session's field rank (field symbols
-  ordered by string, computed once after the phase-2 merge) and `through`.
+- `nuni_types::check(Hir, Vec<Diagnostic>, &TypesInput) -> ModuleOutput`: the HIR and
+  canonicalization's diagnostics, which come first in the output (an error among them also
+  means a Patterns check out of budget ends without a `Limit`). `TypesInput` carries the
+  module ID, file, canonical name, interner, the same imports, the session's field rank (field
+  symbols ordered by string, computed once after the phase-2 merge) and `through`.
 - `ModuleOutput { interface: Arc<Interface>, typed: TypedIr, diagnostics }`. An interface is
   always produced, and erroneous parts carry the poison type `Error`.
 - Type construction from annotations (`nuni_ir::builder`) and the port and flags payload rule
@@ -640,4 +642,7 @@ garbage, S6 look up a rule.
 Kept in `docs/review-log.md` ("Architecture plan").
 - M5 CP1: `nuni_sema` split into `nuni_canon` and `nuni_types` (owner's decision; Components,
   Interfaces, D1); type construction and the payload rule moved to `nuni_ir`.
+- M5 cleanup (OPEN, M5-D1): `nuni_types::check` takes canonicalization's diagnostics. The
+  split had left three callers (the driver, the fuzz target, the test helper) each deciding
+  the no-`Limit` rule and merging the two lists; `TypesInput::canon_errors` is gone.
 - blueprint final

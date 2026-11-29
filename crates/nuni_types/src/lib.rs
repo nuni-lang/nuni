@@ -36,40 +36,32 @@ pub struct TypesInput<'a> {
     pub through: Phase,
     /// The session's field rank ([`field_rank`]): record fields unify in name order (I12).
     pub field_rank: &'a [u32],
-    /// Whether canonicalization reported an error: then a Patterns or Main check that runs
-    /// out of budget ends without a `Limit`, which would hide that error's verdict.
-    pub canon_errors: bool,
 }
 
-/// Infers the types of a canonicalized module and extracts its interface. The diagnostics
-/// are this crate's (Types); canonicalization's come before them.
-pub fn check(hir: Hir, input: &TypesInput<'_>) -> ModuleOutput {
-    let mut diagnostics = Vec::new();
+/// Infers the types of a canonicalized module, checks its patterns and its `main`, and
+/// extracts its interface. The diagnostics are canonicalization's (`canon`), then this
+/// crate's; with an error among canonicalization's, a Patterns check that runs out of budget
+/// ends without a `Limit`, which would hide that error's verdict.
+pub fn check(hir: Hir, canon: Vec<Diagnostic>, input: &TypesInput<'_>) -> ModuleOutput {
+    let ifaces = interfaces(input);
+    let mut diagnostics = canon;
     let typed = if input.through >= Phase::Types {
-        let (typed, type_diags) = infer::infer(
-            hir,
-            input.file,
-            input.interner,
-            input.field_rank,
-            interfaces(input),
-            &tycons(input),
-        );
+        let tycon = |hir: &Hir, g| tycon(hir, &ifaces, input.module, input.canonical, g);
+        let (typed, type_diags) =
+            infer::infer(hir, input.file, input.interner, input.field_rank, &ifaces, &tycon);
         diagnostics.extend(type_diags);
         typed
     } else {
         infer::untyped(hir)
     };
     if input.through >= Phase::Patterns {
-        let imports = interfaces(input);
         let tainted = tainted(&typed.types);
-        let earlier_errors =
-            input.canon_errors || diagnostics.iter().any(|d| d.kind == DiagKind::Error);
+        let earlier_errors = diagnostics.iter().any(|d| d.kind == DiagKind::Error);
         diagnostics.extend(patterns::check(&patterns::Input {
             typed: &typed,
             file: input.file,
-            module: input.module,
             interner: input.interner,
-            imports: &imports,
+            imports: &ifaces,
             tainted: &tainted,
             earlier_errors,
         }));
@@ -82,7 +74,7 @@ pub fn check(hir: Hir, input: &TypesInput<'_>) -> ModuleOutput {
             ));
         }
     }
-    let interface = interface(input, &typed);
+    let interface = interface(input, &ifaces, &typed);
     ModuleOutput { interface: Arc::new(interface), typed, diagnostics }
 }
 
@@ -140,14 +132,6 @@ pub struct ModuleOutput {
 /// The interfaces of a module's imports, by module.
 fn interfaces<'a>(input: &TypesInput<'a>) -> HashMap<ModuleId, &'a Interface> {
     input.imports.iter().filter_map(|i| Some((i.module, i.interface?))).collect()
-}
-
-/// Resolves type heads to canonical names, for inference.
-fn tycons<'a>(
-    input: &'a TypesInput<'a>,
-) -> impl Fn(&nuni_ir::Hir, nuni_ir::GlobalRef) -> nuni_ir::TyCon + 'a {
-    let ifaces = interfaces(input);
-    move |hir, g| tycon(hir, &ifaces, input.module, input.canonical, g)
 }
 
 /// Copies the types the schemes of `values` reach from the module's table, once each and
@@ -220,9 +204,12 @@ fn scheme_types(
 /// The interface: every value (exposed or not, so item indices are the home module's), the
 /// unions, constructors, aliases and exposed operators, with their types in one table holding
 /// only what they reach; `by_name` lists what importers may name.
-fn interface(input: &TypesInput<'_>, typed: &TypedIr) -> Interface {
+fn interface(
+    input: &TypesInput<'_>,
+    ifaces: &HashMap<ModuleId, &Interface>,
+    typed: &TypedIr,
+) -> Interface {
     let hir = &typed.hir;
-    let ifaces = interfaces(input);
     // The values' schemes first, by a plain copy: their nodes come from the module's
     // hash-consed table, so they are distinct and need no hashing. Declared types are interned
     // into the same table after them (only a module that declares types pays for the index).
@@ -237,7 +224,7 @@ fn interface(input: &TypesInput<'_>, typed: &TypedIr) -> Interface {
     let (nodes, quants) = scheme_types(&typed.types, &typed.quants, &mut values);
     let mut b = TypeBuilder::with_table(
         hir,
-        &ifaces,
+        ifaces,
         input.module,
         input.interner,
         input.canonical,
@@ -359,7 +346,7 @@ mod tests {
             defaults: &[],
             imports: &[],
         };
-        let (hir, mut diags) = nuni_canon::canonicalize(&input);
+        let (hir, diags) = nuni_canon::canonicalize(&input);
         let rank = crate::field_rank(&interner);
         let types = crate::TypesInput {
             module: ModuleId(0),
@@ -369,12 +356,8 @@ mod tests {
             imports: &[],
             through: Phase::Main,
             field_rank: &rank,
-            canon_errors: diags.iter().any(|d| d.kind == DiagKind::Error),
         };
-        let mut out = crate::check(hir, &types);
-        diags.append(&mut out.diagnostics);
-        out.diagnostics = diags;
-        (out, interner, tree.diagnostics)
+        (crate::check(hir, diags, &types), interner, tree.diagnostics)
     }
 
     #[test]

@@ -297,6 +297,9 @@ gains its bank and the regressions of M1–M3.
   CP3-F1, CP4-R1-B1); CP6 moved code under three M4 patches (two refreshed, one judged by a new
   unannotated test). `check.sh`: 16 re-plants, all caught. Free-form `regress:` notes in M5
   tests normalized to review references (`M5-CP6-R1-B1`); the S3 tests cite the scenario.
+- Cleanup: `check(Hir, Vec<Diagnostic>, &TypesInput)` takes canonicalization's diagnostics and
+  returns them first (three callers had repeated the merge and the `canon_errors` rule);
+  `TypesInput::canon_errors` is gone (architecture amended, M5-D1 OPEN).
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 18 blockers, 9 distinct; all
