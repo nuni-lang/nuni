@@ -278,8 +278,10 @@ gains its bank and the regressions of M1–M3.
   phase moved. Argument regions were not in the plan: a call's argument that does not fit is
   reported at the argument and a non-function at the function (Elm's `CallArg`), no longer
   from the function to the argument; kept by the same rule (matches rose). 37 regions frozen.
-  Mismatch messages print both types through a scratch freeze (`Infer::show_pair`; `freeze`
-  is generic over its memo, a map there). The appendix is `docs/spec/appendix-diagnostics.md`,
+  Mismatch messages print the innermost pair that differs, as it was before unification
+  linked it (`note_conflict`), through a scratch freeze charged to the work budget, each type
+  capped at 60 nodes and about 400 bytes (`display_type_within`; review: I5); `freeze` is
+  generic over its memo, a map there. The appendix is `docs/spec/appendix-diagnostics.md`,
   checked against `codes` by a unit test.
 
 ## Review history

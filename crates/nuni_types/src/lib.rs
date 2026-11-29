@@ -578,14 +578,26 @@ mod tests {
             "module M exposing (..)\n\n\ntype alias R =\n    {{ {} }}\n\n\ng : R -> ()\ng _ =\n    ()\n{uses}",
             fields.join(", ")
         );
-        let (out, _, _) = analyze_src(&src, "M");
-        let mismatches: Vec<_> =
-            out.diagnostics.iter().filter(|d| d.code == codes::TYPE_MISMATCH).collect();
-        assert!(!mismatches.is_empty());
-        let longest = mismatches.iter().map(|d| d.message.len()).max().unwrap_or(0);
-        assert!(longest < 2_000, "a message of {longest} bytes");
-        let total: usize = out.diagnostics.iter().map(|d| d.message.len()).sum();
-        assert!(total < 64 * src.len(), "{total} bytes of messages for {} of source", src.len());
+        // And with one field whose name is 20,000 characters long (review round 2).
+        let long = format!("f{}", "x".repeat(20_000));
+        let uses: String = (0..500).map(|i| format!("\n\n\ny{i} =\n    g ()\n")).collect();
+        let long_src = format!(
+            "module M exposing (..)\n\n\ntype alias R =\n    {{ {long} : () }}\n\n\ng : R -> ()\ng _ =\n    ()\n{uses}"
+        );
+        for src in [src, long_src] {
+            let (out, _, _) = analyze_src(&src, "M");
+            let mismatches: Vec<_> =
+                out.diagnostics.iter().filter(|d| d.code == codes::TYPE_MISMATCH).collect();
+            assert!(!mismatches.is_empty());
+            let longest = mismatches.iter().map(|d| d.message.len()).max().unwrap_or(0);
+            assert!(longest < 2_000, "a message of {longest} bytes");
+            let total: usize = out.diagnostics.iter().map(|d| d.message.len()).sum();
+            assert!(
+                total < 64 * src.len(),
+                "{total} bytes of messages for {} of source",
+                src.len()
+            );
+        }
     }
 
     #[test]

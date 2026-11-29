@@ -3,7 +3,7 @@
 
 use super::*;
 
-/// The most type nodes a mismatch message prints of each type.
+/// The most type nodes a mismatch message prints of each type (and about 400 bytes).
 const MESSAGE_TYPE_NODES: usize = 60;
 
 /// Each variable's frozen type, by root: a slice over every variable when the module is
@@ -136,7 +136,8 @@ impl Infer<'_> {
     /// `actual` and `expected` as types are written, for a mismatch's message: frozen into a
     /// table of their own (the module's freeze memo and its record memo are left as they are),
     /// the freeze charged to the work budget, each printed up to [`MESSAGE_TYPE_NODES`]
-    /// nodes (I5: a message's size does not grow with the types).
+    /// nodes and about 400 bytes (I5: a message's size grows with neither the types nor their
+    /// names).
     pub(super) fn show_pair(&mut self, actual: u32, expected: u32) -> (String, String) {
         let records = std::mem::take(&mut self.record_memo);
         let cut = self.freeze_cut;
@@ -146,7 +147,8 @@ impl Infer<'_> {
         let e = self.freeze(expected, &mut table, &mut memo, 0);
         self.record_memo = records;
         self.freeze_cut = cut;
-        let show = |t| nuni_ir::display_type_within(&table, t, self.interner, MESSAGE_TYPE_NODES);
+        let show =
+            |t| nuni_ir::display_type_within(&table, t, self.interner, MESSAGE_TYPE_NODES, 400);
         (show(a), show(e))
     }
 }

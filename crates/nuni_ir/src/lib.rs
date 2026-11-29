@@ -1103,28 +1103,48 @@ pub const DISPLAY_NODE_LIMIT: usize = 100_000;
 /// annotation variables under their written names, other variables named `a`, `b`, … in order
 /// of first appearance, and constrained ones `number`, `number1`, … (as `elm repl` does).
 pub fn display_type(table: &TypeTable, ty: TypeId, interner: &nuni_base::Interner) -> String {
-    display_type_within(table, ty, interner, DISPLAY_NODE_LIMIT)
+    display_type_within(table, ty, interner, DISPLAY_NODE_LIMIT, usize::MAX)
 }
 
-/// [`display_type`], printing at most `limit` type nodes (then `…`).
+/// [`display_type`], printing at most `limit` type nodes and about `max_bytes` bytes (a name
+/// is cut on a character boundary), then `…`: the work and the text do not grow with the
+/// type's size or its names' lengths.
 pub fn display_type_within(
     table: &TypeTable,
     ty: TypeId,
     interner: &nuni_base::Interner,
     limit: usize,
+    max_bytes: usize,
 ) -> String {
     struct Names<'a> {
         interner: &'a nuni_base::Interner,
         given: HashMap<u32, String>,
         limit: usize,
+        max_bytes: usize,
         nodes: usize,
         plain: usize,
         classed: HashMap<Class, usize>,
     }
     impl Names<'_> {
-        /// Whether the node limit is reached: a list of parts stops there (after the `…`).
-        fn spent(&self) -> bool {
-            self.nodes > self.limit
+        /// Whether the node or byte limit is reached: a list of parts stops there (after the
+        /// `…`).
+        fn spent(&self, out: &str) -> bool {
+            self.nodes > self.limit || out.len() >= self.max_bytes
+        }
+
+        /// Writes `name`, cut to the bytes left (on a character boundary, then `…`).
+        fn put(&self, out: &mut String, name: &str) {
+            let left = self.max_bytes.saturating_sub(out.len());
+            if name.len() <= left {
+                out.push_str(name);
+            } else {
+                let mut cut = left;
+                while !name.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                out.push_str(&name[..cut]);
+                out.push('…');
+            }
         }
 
         fn of(&mut self, id: u32, class: Option<Class>, name: Option<Symbol>) -> String {
@@ -1132,7 +1152,15 @@ pub fn display_type_within(
                 return n.clone();
             }
             let n = match (name, class) {
-                (Some(s), _) => self.interner.resolve(s).to_owned(),
+                (Some(s), _) => {
+                    // Copied at most `max_bytes` of (a written name can be any length).
+                    let name = self.interner.resolve(s);
+                    let mut cut = name.len().min(self.max_bytes);
+                    while !name.is_char_boundary(cut) {
+                        cut -= 1;
+                    }
+                    name[..cut].to_owned()
+                }
                 (None, Some(c)) => {
                     let k = self.classed.entry(c).or_insert(0);
                     let n =
@@ -1160,7 +1188,7 @@ pub fn display_type_within(
         out: &mut String,
         depth: u32,
     ) {
-        out.push_str(names.interner.resolve(c.name));
+        names.put(out, names.interner.resolve(c.name));
         for a in args {
             out.push(' ');
             let atomic = match t.view(*a) {
@@ -1183,7 +1211,7 @@ pub fn display_type_within(
     }
     fn go(t: &TypeTable, ty: TypeId, names: &mut Names<'_>, out: &mut String, depth: u32) {
         names.nodes += 1;
-        if depth > 10_000 || names.spent() {
+        if depth > 10_000 || names.spent(out) {
             if !out.ends_with('…') {
                 out.push('…');
             }
@@ -1192,7 +1220,7 @@ pub fn display_type_within(
         match t.view(ty) {
             TypeView::Var { id, class, name } => {
                 let n = names.of(id, class, name);
-                out.push_str(&n);
+                names.put(out, &n);
             }
             TypeView::App(c, args) => applied(t, &c, args, names, out, depth),
             TypeView::Alias { con, args, .. } => applied(t, &con, args, names, out, depth),
@@ -1216,7 +1244,7 @@ pub fn display_type_within(
                         out.push_str(", ");
                     }
                     go(t, *x, names, out, depth + 1);
-                    if names.spent() {
+                    if names.spent(out) {
                         break;
                     }
                 }
@@ -1238,10 +1266,10 @@ pub fn display_type_within(
                         if i > 0 {
                             out.push_str(", ");
                         }
-                        out.push_str(names.interner.resolve(*f));
+                        names.put(out, names.interner.resolve(*f));
                         out.push_str(" : ");
                         go(t, *ft, names, out, depth + 1);
-                        if names.spent() {
+                        if names.spent(out) {
                             break;
                         }
                     }
@@ -1255,6 +1283,7 @@ pub fn display_type_within(
         interner,
         given: HashMap::default(),
         limit,
+        max_bytes,
         nodes: 0,
         plain: 0,
         classed: HashMap::default(),
@@ -1277,6 +1306,21 @@ pub struct Import<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bounded_display_cuts_names_on_character_boundaries() {
+        let mut interner = nuni_base::Interner::new();
+        let mut t = TypeTable::default();
+        let wide = interner.intern(&"é".repeat(1_000));
+        let con = TyCon { name: wide, ..TyCon::INT };
+        let ty = t.intern(TypeNode::App(con, Vec::new()));
+        for max in [0, 1, 2, 3, 41] {
+            let shown = display_type_within(&t, ty, &interner, 60, max);
+            assert!(shown.len() <= max + '…'.len_utf8(), "{max}: {} bytes", shown.len());
+            assert!(shown.ends_with('…'), "{shown}");
+        }
+        assert_eq!(display_type(&t, ty, &interner), "é".repeat(1_000));
+    }
 
     #[test]
     fn alias_classes_equate_types_equal_after_expansion() {
