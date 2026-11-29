@@ -39,6 +39,11 @@ systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 timeout 9000 \
   and N4 (Elm accidents, logged).
 - Performance bugs (CP4-R1-B3, the guard pass) and harness bugs are out of scope.
 
+Since M5 CP6 an annotated body is checked against its annotation as it is walked, so
+`types/infinite-through-structure.elm` meets a mismatch before the cycle: M4-CP8-R1-F1 is judged
+by `types/infinite-through-link-unannotated.elm`, where the cycle is the occurs check's. M5 CP6
+also refreshed M4-CP3-R1-B1 and M4-CP8-R2-B1 (their code moved).
+
 ## Milestones 1-3 bugs (`regress: <fixing commit>`)
 Frontend bugs whose effect is a verdict, type or digest, each with the test that reproduces
 it (conformance tests carry `-- regress:`, Rust tests `// regress:`):

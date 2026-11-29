@@ -291,6 +291,12 @@ gains its bank and the regressions of M1–M3.
   2.3 MB, 0 dropped, 0 mismatches; frozen accepted / rejected in its phases: types 199 / 201,
   names 203 / 197, mutants 67 / 333. A generator-level check (`bank_generators.rs`) judges
   each generator's phases and spread with nuni alone, before oracle builds are spent.
+- CP8: M1-M3 bugs carry their fixing commit (`regress: <hash>`): 18 conformance tests, 7 Rust
+  tests, one new test (`names/qualified-unexposed`, 0c05508); the others are listed with the
+  reason in `tests/replant/README.md`. M5's verdict bugs have patches (CP2-R1-B1, CP2-R1-N4,
+  CP3-F1, CP4-R1-B1); CP6 moved code under three M4 patches (two refreshed, one judged by a new
+  unannotated test). `check.sh`: 16 re-plants, all caught. Free-form `regress:` notes in M5
+  tests normalized to review references (`M5-CP6-R1-B1`); the S3 tests cite the scenario.
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 18 blockers, 9 distinct; all
