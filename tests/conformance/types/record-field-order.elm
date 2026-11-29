@@ -1,5 +1,6 @@
 -- nuni-test: types.record.unify
 -- expect: reject types
+-- expect-region: 15:7-15:41
 module Main exposing (..)
 
 -- Shared fields unify in name order (`alpha`, `mid`, `zeta`), never in the order symbols were

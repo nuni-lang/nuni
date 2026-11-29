@@ -1,6 +1,7 @@
 -- nuni-test: types.let.annotation
 -- expect: reject types
 -- regress: M4-ACC-F1
+-- expect-region: 10:11-10:16
 module Main exposing (..)
 
 

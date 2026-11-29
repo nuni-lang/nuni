@@ -3,16 +3,41 @@
 
 use super::*;
 
+/// Each variable's frozen type, by root: a slice over every variable when the module is
+/// frozen, a map when only a few are (an error's types, [`Infer::show_pair`]).
+pub(super) trait Memo {
+    fn get(&self, r: u32) -> Option<TypeId>;
+    fn set(&mut self, r: u32, t: TypeId);
+}
+
+impl Memo for [Option<TypeId>] {
+    fn get(&self, r: u32) -> Option<TypeId> {
+        self[r as usize]
+    }
+    fn set(&mut self, r: u32, t: TypeId) {
+        self[r as usize] = Some(t);
+    }
+}
+
+impl Memo for HashMap<u32, TypeId> {
+    fn get(&self, r: u32) -> Option<TypeId> {
+        self.get(&r).copied()
+    }
+    fn set(&mut self, r: u32, t: TypeId) {
+        self.insert(r, t);
+    }
+}
+
 impl Infer<'_> {
-    pub(super) fn freeze(
+    pub(super) fn freeze<M: Memo + ?Sized>(
         &mut self,
         v: u32,
         table: &mut TypeTable,
-        memo: &mut [Option<TypeId>],
+        memo: &mut M,
         depth: u32,
     ) -> TypeId {
         let r = self.find(v);
-        if let Some(t) = memo[r as usize] {
+        if let Some(t) = memo.get(r) {
             return t;
         }
         let node = if depth >= MAX_TYPE_DEPTH {
@@ -54,7 +79,7 @@ impl Infer<'_> {
                     // memoized by both (instances of one shared range freeze it once).
                     let rest = self.freeze(ext, table, memo, depth + 1);
                     if let Some(&t) = self.record_memo.get(&(start, len, rest)) {
-                        memo[r as usize] = Some(t);
+                        memo.set(r, t);
                         return t;
                     }
                     let mut fields: Vec<(Symbol, TypeId)> = (start..start + len)
@@ -86,7 +111,7 @@ impl Infer<'_> {
                         written_ext: false,
                     })));
                     self.record_memo.insert((start, len, rest), t);
-                    memo[r as usize] = Some(t);
+                    memo.set(r, t);
                     return t;
                 }
                 Content::Error => TypeNode::Error,
@@ -97,7 +122,22 @@ impl Infer<'_> {
             TypeNode::Var { id, class, name } => table.push_var(id, class, name),
             other => table.intern(other),
         };
-        memo[r as usize] = Some(t);
+        memo.set(r, t);
         t
+    }
+
+    /// `actual` and `expected` as types are written, for a mismatch's message: frozen into a
+    /// table of their own (the module's freeze memo and its record memo are left as they are).
+    pub(super) fn show_pair(&mut self, actual: u32, expected: u32) -> (String, String) {
+        let records = std::mem::take(&mut self.record_memo);
+        let cut = self.freeze_cut;
+        let mut table = TypeTable::default();
+        let mut memo: HashMap<u32, TypeId> = HashMap::default();
+        let a = self.freeze(actual, &mut table, &mut memo, 0);
+        let e = self.freeze(expected, &mut table, &mut memo, 0);
+        self.record_memo = records;
+        self.freeze_cut = cut;
+        let show = |t| nuni_ir::display_type(&table, t, self.interner);
+        (show(a), show(e))
     }
 }

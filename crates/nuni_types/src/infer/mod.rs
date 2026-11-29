@@ -327,25 +327,25 @@ pub fn infer(
 
     let mut table = TypeTable::default();
     // Freezing creates no variables, so the memo is sized once, indexed by variable.
-    let mut memo = vec![None; inf.parent.len()];
+    let memo: &mut [Option<TypeId>] = &mut vec![None; inf.parent.len()];
     // A skolem still standing for itself freezes to its annotation variable's type, so an
     // annotated body's type is its scheme's type (a skolem bound to `Error` stays poison).
     for (s, g) in std::mem::take(&mut inf.skolems) {
         if inf.find(s) == s && matches!(inf.content[s as usize], Content::Rigid(..)) {
-            let t = inf.freeze(g, &mut table, &mut memo, 0);
+            let t = inf.freeze(g, &mut table, memo, 0);
             memo[s as usize] = Some(t);
         }
     }
     let expr_type = (0..n_exprs)
         .map(|i| {
             let v = inf.expr_var[ExprId(i as u32)];
-            inf.freeze(v, &mut table, &mut memo, 0)
+            inf.freeze(v, &mut table, memo, 0)
         })
         .collect();
     let pat_type = (0..hir.pats.len())
         .map(|i| {
             let v = inf.pat_var[PatId(i as u32)];
-            inf.freeze(v, &mut table, &mut memo, 0)
+            inf.freeze(v, &mut table, memo, 0)
         })
         .collect();
     let mut quants = Vec::new();
@@ -353,15 +353,15 @@ pub fn infer(
         .map(|i| {
             let d = DefIndex(i as u32);
             let dv = inf.def_var[d];
-            let ty = inf.freeze(dv, &mut table, &mut memo, 0);
-            let quant = inf.freeze_gen(inf.def_gen[d], &mut table, &mut memo, &mut quants);
+            let ty = inf.freeze(dv, &mut table, memo, 0);
+            let quant = inf.freeze_gen(inf.def_gen[d], &mut table, memo, &mut quants);
             Scheme { quant, ty }
         })
         .collect();
     let other_scheme = (0..hir.other_values.len())
         .map(|k| {
-            let ty = inf.freeze(inf.other_var[k], &mut table, &mut memo, 0);
-            let quant = inf.freeze_gen(inf.other_gen[k], &mut table, &mut memo, &mut quants);
+            let ty = inf.freeze(inf.other_var[k], &mut table, memo, 0);
+            let quant = inf.freeze_gen(inf.other_gen[k], &mut table, memo, &mut quants);
             Scheme { quant, ty }
         })
         .collect();
@@ -369,7 +369,7 @@ pub fn infer(
     let local_type = (0..hir.locals.len())
         .map(|i| match inf.local_var[LocalId(i as u32)] {
             NONE => error,
-            v => inf.freeze(v, &mut table, &mut memo, 0),
+            v => inf.freeze(v, &mut table, memo, 0),
         })
         .collect();
     // A generalized local's quantifiers: its type's generic variables at its generalization,
@@ -380,7 +380,7 @@ pub fn infer(
             if inf.local_var[l] == NONE || !inf.local_poly[l] {
                 return nuni_ir::Range::default();
             }
-            inf.freeze_gen(inf.local_gen[l], &mut table, &mut memo, &mut quants)
+            inf.freeze_gen(inf.local_gen[l], &mut table, memo, &mut quants)
         })
         .collect();
     let mut inst_rows: Vec<(ExprId, Vec<u32>)> = std::mem::take(&mut inf.inst);
@@ -390,7 +390,7 @@ pub fn infer(
     for (e, vars) in inst_rows {
         let start = inst_args.len() as u32;
         for v in vars {
-            inst_args.push(inf.freeze(v, &mut table, &mut memo, 0));
+            inst_args.push(inf.freeze(v, &mut table, memo, 0));
         }
         inst.push((e, start, inst_args.len() as u32 - start));
     }

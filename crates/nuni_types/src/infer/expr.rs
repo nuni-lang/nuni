@@ -46,12 +46,10 @@ impl Infer<'_> {
                     let p = self.fresh(Content::Flex(None));
                     let r = self.fresh(Content::Flex(None));
                     let want = self.fresh(Content::Fn(p, r));
-                    // From the function to the argument, whichever comes first (an operator's
-                    // left operand precedes it).
-                    let (fs, xs) = (hir.expr_span[func], hir.expr_span[a]);
-                    let at_arg = (fs.0.min(xs.0), fs.1.max(xs.1));
-                    self.expect(f, want, at_arg);
-                    self.expect(val, p, at_arg);
+                    // A function that is not one at the function, an argument that does not
+                    // fit at the argument (Elm's `constrainCall` and `CallArg` regions).
+                    self.expect(f, want, hir.expr_span[func]);
+                    self.expect(val, p, hir.expr_span[a]);
                     let top = stack.last_mut().expect("the call is still on the stack");
                     debug_assert_eq!(top.call, call);
                     top.f = r;
@@ -337,5 +335,74 @@ impl Infer<'_> {
     pub(super) fn def_body(&mut self, d: DefIndex) -> u32 {
         let def = self.hir.defs[d];
         self.function_type(def.params, def.body)
+    }
+
+    /// Checks `\params -> body` against `want`, an annotation's type (Elm's `constrainDef` of
+    /// a `TypedDef`): each parameter's pattern against its argument type, at the pattern, then
+    /// the body against the result type ([`Infer::check`]).
+    pub(super) fn check_function(&mut self, params: nuni_ir::Range, body: ExprId, want: u32) {
+        let hir = self.hir;
+        let ps = hir.extra(params);
+        let mut rest = want;
+        for (i, &p) in ps.iter().enumerate() {
+            let p = PatId(p);
+            let pv = self.pattern(p);
+            let r = self.find(rest);
+            let Content::Fn(arg, result) = self.content_of(r) else {
+                // More parameters than the annotation has arguments (a Names error), or an
+                // erroneous annotation: the rest is inferred and matched as a whole.
+                let more: Vec<u32> = ps[i + 1..].iter().map(|&q| self.pattern(PatId(q))).collect();
+                let mut t = self.expr(body);
+                for &v in more.iter().rev() {
+                    t = self.fresh(Content::Fn(v, t));
+                }
+                let t = self.fresh(Content::Fn(pv, t));
+                self.expect(t, rest, hir.expr_span[body]);
+                return;
+            };
+            self.expect(pv, arg, hir.pat_span[p]);
+            rest = result;
+        }
+        self.check(body, rest);
+    }
+
+    /// Checks `e` against `want`, a type an annotation gives it: the branches of an `if` or a
+    /// `case`, and a `let`'s body, are each checked against it (Elm's `TypedIfBranch`,
+    /// `TypedCaseBranch`); any other expression's type is matched with it at the expression.
+    pub(super) fn check(&mut self, e: ExprId, want: u32) {
+        let hir = self.hir;
+        match hir.exprs[e] {
+            ExprKind::If { branches, otherwise } => {
+                for pair in hir.extra(branches).chunks(2) {
+                    let (c, b) = (ExprId(pair[0]), ExprId(pair[1]));
+                    let cv = self.expr(c);
+                    let bool_ = self.app(TyCon::BOOL, &[]);
+                    self.expect(cv, bool_, hir.expr_span[c]);
+                    self.check(b, want);
+                }
+                self.check(otherwise, want);
+            }
+            ExprKind::Case { scrutinee, branches } => {
+                let sv = self.expr(scrutinee);
+                for pair in hir.extra(branches).chunks(2) {
+                    let (p, b) = (PatId(pair[0]), ExprId(pair[1]));
+                    let pv = self.pattern(p);
+                    self.expect(pv, sv, hir.pat_span[p]);
+                    self.check(b, want);
+                }
+            }
+            ExprKind::Let { defs, body } => {
+                for group in hir.let_groups(defs) {
+                    self.let_group(group);
+                }
+                self.check(body, want);
+            }
+            _ => {
+                let t = self.expr(e);
+                self.expect(t, want, hir.expr_span[e]);
+                return;
+            }
+        }
+        self.expr_var[e] = want;
     }
 }

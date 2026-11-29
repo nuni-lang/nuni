@@ -442,11 +442,11 @@ impl Infer<'_> {
         }
         let Err(fail) = self.unify(actual, expected, 0) else { return };
         match fail {
-            Fail::Mismatch => self.report(
-                codes::TYPE_MISMATCH,
-                at,
-                "this expression has a type that does not match what is expected here",
-            ),
+            Fail::Mismatch => {
+                let (actual, expected) = self.show_pair(actual, expected);
+                let msg = format!("this is `{actual}`, but `{expected}` is expected here");
+                self.report(codes::TYPE_MISMATCH, at, &msg)
+            }
             Fail::Infinite => {
                 self.report(codes::INFINITE_TYPE, at, "this would need an infinite type")
             }

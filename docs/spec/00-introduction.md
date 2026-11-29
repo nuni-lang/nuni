@@ -10,7 +10,8 @@ says so.
 The specification covers the static semantics of nuni: lexical structure, layout, grammar,
 modules and imports, names and scope, types and type inference, and patterns and
 exhaustiveness. How programs evaluate (strict evaluation, structural equality) is described
-informatively until a backend exists. Features kept only for parity with Elm — kernel
+informatively until a backend exists (chapter 8). The appendix lists every diagnostic code with
+its phase and Elm's title. Features kept only for parity with Elm — kernel
 imports, effect modules, ports and infix declarations — are specified only as far as checking
 existing Elm code needs (chapter 3 marks them), and will be removed; GLSL is not supported.
 

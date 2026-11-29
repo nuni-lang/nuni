@@ -1,5 +1,6 @@
 -- nuni-test: types.ctor
 -- expect: reject types
+-- expect-region: 10:5-10:8
 module Main exposing (..)
 
 

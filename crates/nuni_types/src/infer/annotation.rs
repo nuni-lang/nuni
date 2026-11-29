@@ -196,15 +196,15 @@ impl Infer<'_> {
         t
     }
 
-    /// Checks `body` (an annotated definition's type, `ann`) against rigid copies of the
-    /// annotation's generic variables, with their names in scope as rigid (RTV) while it is
-    /// checked. Returns the skolems.
+    /// Checks the annotated definition `\params -> body` against its annotation's type, `ann`
+    /// ([`Infer::check_function`]), over rigid copies of the annotation's generic variables,
+    /// with their names in scope as rigid (RTV) while it is checked. Returns the skolems.
     pub(super) fn check_annotated(
         &mut self,
         binder: Binder,
         ann: u32,
-        body: impl FnOnce(&mut Self) -> u32,
-        at: (u32, u32),
+        params: nuni_ir::Range,
+        body: ExprId,
     ) -> Vec<u32> {
         let mut vars = Vec::new();
         self.new_walk();
@@ -222,9 +222,8 @@ impl Infer<'_> {
         }
         let expected = self.instantiate(ann, 0);
         self.checking.push((binder, expected));
-        let bt = body(self);
+        self.check_function(params, body, expected);
         self.checking.pop();
-        self.expect(bt, expected, at);
         for (name, old) in shadowed.into_iter().rev() {
             match old {
                 Some(v) => self.rtv.insert(name, v),

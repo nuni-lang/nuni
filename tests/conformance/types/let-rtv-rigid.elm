@@ -1,5 +1,6 @@
 -- nuni-test: types.let.annotation
 -- expect: reject types
+-- expect-region: 12:15-12:16
 module Main exposing (..)
 
 

@@ -1,5 +1,6 @@
 -- nuni-test: types.record.annotation
 -- expect: reject types
+-- expect-region: 10:7-10:23
 module Main exposing (..)
 
 

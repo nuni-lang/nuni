@@ -287,6 +287,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_spec_appendix_lists_every_code() {
+        // `docs/spec/appendix-diagnostics.md` has one row per code, `| 1001 | `PARSE_ERROR` |`.
+        let appendix = include_str!("../../../docs/spec/appendix-diagnostics.md");
+        let source = include_str!("diag.rs");
+        let codes = source.lines().filter_map(|l| {
+            let l = l.trim().strip_prefix("pub const ")?;
+            let (name, rest) = l.split_once(": DiagCode = DiagCode(")?;
+            Some((name, rest.split_once(')')?.0))
+        });
+        let mut n = 0;
+        for (name, code) in codes {
+            n += 1;
+            assert!(appendix.contains(&format!("| {code} | `{name}` |")), "{code} {name}");
+        }
+        assert_eq!(
+            n,
+            appendix.lines().filter(|l| l.starts_with("| ") && !l.starts_with("| Code")).count()
+        );
+    }
+
+    #[test]
     fn phase_order_is_elm_evaluation_order() {
         // Patterns (nitpick) runs before the `main` checks (optimize) in Compile.hs.
         assert!(Phase::Types < Phase::Patterns);

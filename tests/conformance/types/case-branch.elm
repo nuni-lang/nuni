@@ -1,5 +1,6 @@
 -- nuni-test: types.case
 -- expect: reject types
+-- expect-region: 8:13-8:14
 module Main exposing (..)
 
 

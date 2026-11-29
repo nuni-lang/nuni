@@ -1,5 +1,6 @@
 -- nuni-test: types.call
 -- expect: reject types
+-- expect-region: 10:9-10:10
 module Main exposing (..)
 
 

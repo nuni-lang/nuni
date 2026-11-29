@@ -107,8 +107,8 @@ impl Infer<'_> {
             let skolems = self.check_annotated(
                 Binder::Local(def.local.expect("annotated")),
                 v,
-                |inf| inf.function_type(def.params, def.body),
-                at,
+                def.params,
+                def.body,
             );
             // A skolem now standing for a type from outside the definition (its level fell to
             // the enclosing one's): the annotation is more general than the definition. Nothing
@@ -318,8 +318,8 @@ impl Infer<'_> {
         self.cur_level = outer + 1;
         for &d in group {
             if let Some(&ann) = rigid_of.get(&d) {
-                let at = self.hir.defs[d].name_span;
-                self.check_annotated(Binder::Def(d), ann, |inf| inf.def_body(d), at);
+                let def = self.hir.defs[d];
+                self.check_annotated(Binder::Def(d), ann, def.params, def.body);
             }
         }
         self.cur_level = outer;
