@@ -38,7 +38,7 @@ pub fn make(
     // A run killed while staging leaves only its hidden staging directory: cleared here.
     for e in std::fs::read_dir(&bank).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') && name.contains(".stage-") && e.path().is_dir() {
+        if crate::oracle::is_stage(&name) && e.path().is_dir() {
             std::fs::remove_dir_all(e.path())
                 .map_err(|err| format!("{}: {err}", e.path().display()))?;
         }

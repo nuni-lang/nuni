@@ -212,6 +212,12 @@ pub(crate) fn stage_path(dest: &Path) -> PathBuf {
     dest.with_file_name(format!(".{name}.stage-{}-{n}", std::process::id()))
 }
 
+/// Whether `name` is a staging name [`stage_path`] makes (a run killed while staging leaves
+/// one).
+pub(crate) fn is_stage(name: &str) -> bool {
+    name.starts_with('.') && name.contains(".stage-")
+}
+
 /// Renames `staged` to `dest`. An existing destination is success (another writer won the
 /// race, and its copy is equivalent); the staged copy is removed.
 pub(crate) fn rename_into(staged: &Path, dest: &Path) -> Result<(), String> {
