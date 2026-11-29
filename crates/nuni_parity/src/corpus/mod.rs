@@ -1377,7 +1377,6 @@ fn uses_glsl(dir: &Path) -> bool {
         .any(|p| std::fs::read(dir.join(p)).is_ok_and(|b| has_glsl_block(&b)))
 }
 
-/// Whether Elm source contains a GLSL block, by the lexer's rules.
 /// The annotation-stripped corpus's member (`Variant::StrippedAnnotations`): its root
 /// modules' annotations removed in memory.
 pub(crate) fn strip_root_annotations(p: &mut nuni_driver::Project) {
@@ -1391,6 +1390,7 @@ pub(crate) fn strip_root_annotations(p: &mut nuni_driver::Project) {
     }
 }
 
+/// Whether Elm source contains a GLSL block, by the lexer's rules.
 fn has_glsl_block(b: &[u8]) -> bool {
     nuni_syntax::SourceText::new(b.to_vec()).is_ok_and(|text| {
         nuni_syntax::lex(&text, nuni_base::FileId(0))
