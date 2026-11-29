@@ -23,7 +23,9 @@ fn the_suite_loader_builds_what_the_elm_loader_builds() {
     let prelude = repo().join("tests/prelude");
     let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("suite-loader");
     let mut problems = Vec::new();
-    let cases = test_cases(&repo().join("tests/conformance")).unwrap();
+    // Every test the frozen suite loads: the conformance tests and the bank.
+    let mut cases = test_cases(&repo().join("tests/conformance")).unwrap();
+    cases.extend(test_cases(&repo().join("tests/bank")).unwrap());
     for case in &cases {
         let (ours, dir) = match case {
             TestCase::Dir(d) => (nuni_suite::load::load(d, &prelude), d.clone()),

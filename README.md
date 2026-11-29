@@ -47,6 +47,8 @@ nuni_parity run --project DIR [--through PHASE]   # one project, both sides
 nuni_parity conformance                           # tests/conformance against both
 nuni_parity freeze                                # write the oracle's answers into their headers
 nuni_parity spec-coverage                         # every spec rule has a test
+nuni_parity bank types 1 400                      # generate bank programs (tests/bank/README.md)
+nuni_parity freeze tests/bank                     # write the oracle's answers into the bank
 nuni_parity corpus snapshot|solve|fetch|build     # pin and build the corpus (hours, once)
 nuni_parity corpus check | corpus report          # compare on the corpus; its yield
 nuni_parity negative check                        # the negative suite (syntax, names and types strata)

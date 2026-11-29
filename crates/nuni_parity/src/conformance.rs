@@ -66,7 +66,6 @@ pub struct Prepared {
     pub through: Phase,
 }
 
-/// Every conformance test under `dir`, prepared to run through its phase (at most `cap`).
 /// Whether the tests prepared must cite a rule: conformance tests do; `freeze` also takes
 /// tests that cite none (the bank), frozen through `cap`.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -75,6 +74,7 @@ enum Rules {
     Optional,
 }
 
+/// Every test under `dir`, prepared to run through its phase (at most `cap`).
 fn prepare_all(
     oracle: &crate::oracle::Oracle,
     dir: &Path,

@@ -35,6 +35,13 @@ pub fn make(
 ) -> Result<Made, String> {
     let ledger = crate::ledger::load(repo)?;
     let bank = repo.join("tests/bank").join(generator.name());
+    // A run killed while staging leaves only its hidden staging directory: cleared here.
+    for e in std::fs::read_dir(&bank).into_iter().flatten().flatten() {
+        if e.file_name().to_string_lossy().starts_with('.') {
+            std::fs::remove_dir_all(e.path())
+                .map_err(|err| format!("{}: {err}", e.path().display()))?;
+        }
+    }
     let mut made = Made::default();
     for n in 0..count {
         let id = format!("{seed}-{n}");
@@ -44,9 +51,17 @@ pub fn make(
             continue;
         }
         let program = generator.program(seed, n);
-        // Judged where the oracle builds it, outside the repository (rewritten in place: a
-        // program is a function of its id, and nothing under the cache is deleted).
-        let project = oracle.root.join("bank").join(generator.name()).join(&id);
+        // Judged where the oracle builds it, outside the repository, in a directory named by
+        // the program's contents (nothing under the cache is deleted, so a stale module of an
+        // older program cannot be judged with this one).
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for (path, text) in &program.modules {
+            for b in path.bytes().chain([0]).chain(text.bytes()).chain([0]) {
+                hash = (hash ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        let project =
+            oracle.root.join("bank").join(generator.name()).join(format!("{id}-{hash:016x}"));
         program.write(&project).map_err(|e| format!("{}: {e}", project.display()))?;
         let mut report =
             crate::run::run_project(oracle, &project, CHECKED_THROUGH, &Default::default())
@@ -63,7 +78,10 @@ pub fn make(
         }
         made.mismatches
             .extend(report.mismatches.iter().map(|m| format!("{}/{id}: {m}", generator.name())));
-        program.write(&target).map_err(|e| format!("{}: {e}", target.display()))?;
+        // Published whole or not at all: an existing directory is a finished program.
+        crate::oracle::stage_then_publish(&target, |d| {
+            program.write(d).map_err(|e| format!("{}: {e}", d.display()))
+        })?;
         made.written += 1;
     }
     Ok(made)
