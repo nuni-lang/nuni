@@ -4,12 +4,14 @@ A compiler frontend for the Elm language, in Rust. It reproduces elm 0.19.1's ve
 (every module accepted or rejected, in the same phase) and is checked against the official
 compiler on the whole package ecosystem; native code generation comes later.
 
-**Status (milestone 4 done; milestone 5, exhaustiveness, `main` and recovery, next):** the
-full 0.19.1 syntax except GLSL (a lossless, error-recovering parser at about 5M lines/s),
-imports, name resolution and type inference for the whole language, matching elm 0.19.1 on
-the corpus (13,927 modules judged through Types with every definition's type compared, and
-10,916 with every annotation removed), the negative suite and the conformance tests, which
-also run with no oracle as a frozen suite against the vendored elm/core and elm/json. Plans:
+**Status (milestone 5 done; milestone 6, speed and memory gates, next):** every phase Elm
+0.19.1 checks: the full syntax except GLSL (a lossless, error-recovering parser at about 5M
+lines/s), imports, name resolution, type inference, exhaustiveness and the `main` checks,
+matching elm 0.19.1 on the corpus (13,927 modules judged through every phase with every
+definition's type compared, and 10,918 with every annotation removed), the negative suite and
+the conformance tests. A file with a syntax error still reports its other errors. Those
+tests, and a bank of 1,200 generated programs, also run with no oracle as a frozen suite
+against the vendored elm/core and elm/json. Plans:
 `docs/architecture.md`, `docs/milestones/`; the language spec: `docs/spec/`.
 
 ## Build
@@ -26,7 +28,7 @@ cargo test -p nuni_suite      # nuni against every test's header: no oracle, the
 nuni dump tokens File.elm    # every token, trivia included (they reproduce the file)
 nuni dump cst File.elm       # the lossless syntax tree
 nuni dump types File.elm     # inferred top-level types (--expressions: every expression's)
-nuni check path/to/project   # every module of the elm.json project there, through Types (--through PHASE)
+nuni check path/to/project   # every module of the elm.json project there, every phase (--through PHASE)
 ```
 
 `nuni check` reads the dependencies' sources from `$ELM_HOME/0.19.1/packages` (`~/.elm` by
@@ -51,7 +53,7 @@ nuni_parity bank types 1 400                      # generate bank programs (test
 nuni_parity freeze tests/bank                     # write the oracle's answers into the bank
 nuni_parity corpus snapshot|solve|fetch|build     # pin and build the corpus (hours, once)
 nuni_parity corpus check | corpus report          # compare on the corpus; its yield
-nuni_parity negative check                        # the negative suite (syntax, names, types, patterns)
+nuni_parity negative check                        # the negative suite, through every phase
 nuni_parity bench parse                           # lex+parse throughput on the corpus
 ```
 

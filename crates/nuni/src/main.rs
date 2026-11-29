@@ -28,8 +28,8 @@ const USAGE: &str = "usage:
   nuni --help";
 
 const HELP: &str =
-    "nuni: an Elm-syntax compiler frontend (the full syntax, modules, imports, names and
-types).
+    "nuni: an Elm-syntax compiler frontend (the full syntax, modules, imports, names, types,
+patterns and `main`).
 
 COMMANDS
   nuni dump tokens <file> [--json]
@@ -70,7 +70,7 @@ COMMANDS
       every diagnostic on stderr as
       `FILE:LINE:COLUMN: KIND [PHASE CODE]: MESSAGE`. A module with a syntax error
       still reports the errors of its other declarations (one with a syntax error is
-      skipped), and a module only such modules import is not listed. A dependency
+      skipped) when every module it imports is accepted, and a module only such modules import is not listed. A dependency
       module nuni does not accept is listed as `dependency PACKAGE Module: VERDICT` (a
       nuni bug: Elm built it), its diagnostics labelled `PACKAGE:Module:LINE:COLUMN`.
       An elm.json Elm would refuse (bad JSON, a missing source directory, an
@@ -454,8 +454,10 @@ fn check_args(args: &[&str]) -> Result<(String, Phase), String> {
                 return Err(format!("check: --through given twice\n{USAGE}"));
             }
             Some(p) => {
-                through =
-                    Some(Phase::parse(p).ok_or_else(|| format!("unknown phase {p:?}\n{USAGE}"))?);
+                through = Some(Phase::parse(p).ok_or_else(|| {
+                    let all = Phase::ALL.map(Phase::as_str).join(", ");
+                    format!("unknown phase {p:?}; the phases are {all}\n{USAGE}")
+                })?);
             }
             None if a.starts_with("--") => {
                 return Err(format!("check: unknown option {a:?}\n{USAGE}"));

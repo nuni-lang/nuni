@@ -382,7 +382,7 @@ fn check_through_a_phase() {
     // An unknown phase is a usage error.
     let (_, err, code) = nuni(&["check", &dir, "--through", "typos"]);
     assert_eq!(code, 2);
-    assert!(err.contains("unknown phase"), "{err}");
+    assert!(err.contains("unknown phase") && err.contains("the phases are syntax,"), "{err}");
     assert_eq!(nuni(&["check", &dir, "--through"]).2, 2);
 }
 

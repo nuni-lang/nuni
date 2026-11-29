@@ -251,3 +251,12 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 ## M5 CP8 (backfill and freeze), rounds 1-2
 - B1 the `(..)` bug was tagged with the expressions fix (649ffa6) on the exposing-list test, and the sweep (subjects only) missed e9a9db7 (exposing lists) and 30d68ab (`a .| b`): retagged, the sweep redone over commit bodies (4b06678, d36d36b: harness). N1 a stale `regress:` dropped; N2 aa48e73 tagged with why it no longer reaches a verdict; N3 two reasons added; N4 the refreshed re-plants' run kept. Round 2: approved. Full suite (release): 59 binaries pass.
 - Lesson: a backfill sweep reads commit bodies, not only subjects, and checks that each test it tags was added or changed by the commit it names.
+
+## M5 acceptance test
+- ACCEPT, no failures. Fixed: README's status, `check` and negative-suite lines (D1, D3); `nuni --help`'s first line (D2) and its recovery promise, now conditional on the imports being accepted (D4, the R1 behavior, which matches Elm); `--through` with an unknown phase lists the phases (R5, CLI test).
+- Open, R1 (with D4): a syntax-broken module whose import is rejected reports only its syntax error, silently; a note saying its other errors are held back would explain it.
+- Open, R2: one problem reported twice: `main = … main` gives `names 3004` and `main 6003` (BAD MAIN could skip a `main` canonicalization already reported as cyclic); `case 1 of` then a column-1 branch, and an empty file, each give two syntax errors at one place.
+- Open, R3: BAD FLAGS says "JSON cannot carry this type" without naming the inner type (`Char` inside `List ( Int, Char )`); `payload_ok` could return the offending type.
+- Open, R4: `blocked` names no blocking import; `--help` does not define `blocked` or `import cycle`.
+- Open, R5 (rest): `nuni_parity run` without `--project` prints only the help; with a missing directory it reports an oracle setup failure.
+- D5 (noted): the `main` rules live in chapter 04 (modules), as the plan put them; the appendix links them.
