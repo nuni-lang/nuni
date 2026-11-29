@@ -516,62 +516,75 @@ fn the_trace_names_four_phases_and_counts_their_work() {
     }
 }
 
+/// `src`, padded past 64 KiB with a comment, so the pools start several workers for it.
+fn big(name: &str, imports: &[&str], body: &str) -> ModuleSource {
+    let mut text = src(name, imports, body);
+    text.push_str("\n\n{- ");
+    text.push_str(&"padding ".repeat(9_000));
+    text.push_str("-}\n");
+    module(name, &text)
+}
+
 #[test]
 fn a_parse_panic_is_internal_and_blocks_its_importers() {
-    // Plan M6, Scheduling: every job runs under `catch_unwind`; the pool drains.
-    let project = Project {
-        packages: vec![app(vec![
-            module("Broken", &src("Broken", &[], "1")),
-            module("UsesBroken", &src("UsesBroken", &["Broken"], "1")),
-            module("Fine", &src("Fine", &[], "1")),
-        ])],
-        root: 0,
-    };
+    // Plan M6, Scheduling: every job runs under `catch_unwind`, and the pool drains, also
+    // with several workers running (the modules are large enough to start them).
+    let mut mods =
+        vec![big("Broken", &[], "1"), big("UsesBroken", &["Broken"], "1"), big("Fine", &[], "1")];
+    for i in 0..8 {
+        mods.push(big(&format!("Other{i}"), &[], "1"));
+    }
+    let project = Project { packages: vec![app(mods)], root: 0 };
     for threads in [1, 2, 8] {
         let inject = Inject { parse_panic: vec!["Broken".into()], ..Inject::default() };
         let r = run(project.clone(), Options { threads, inject, ..Options::default() });
-        let want = [
-            ("Broken", Verdict::Internal),
-            ("Fine", Verdict::Accept),
-            ("UsesBroken", Verdict::Blocked),
-        ];
-        assert_eq!(verdicts(&r), want.map(|(n, v)| (n.to_owned(), v)), "threads {threads}");
+        assert_eq!(verdict_of(&r, "Broken"), Verdict::Internal, "threads {threads}");
+        assert_eq!(verdict_of(&r, "UsesBroken"), Verdict::Blocked, "threads {threads}");
+        assert_eq!(verdict_of(&r, "Fine"), Verdict::Accept, "threads {threads}");
         assert_eq!(codes_of(&r, "Broken"), [codes::INTERNAL.0]);
+        assert!(r.timings[0].threads > 1 || threads == 1, "{:?}", r.timings[0]);
     }
+}
+
+/// Whether checking `project` panics (rather than returning), within 60 s: a hang fails.
+fn crashes(project: Project, options: Options) -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let crashed = std::panic::catch_unwind(|| check(&project, &options)).is_err();
+        let _ = tx.send(crashed);
+    });
+    rx.recv_timeout(Duration::from_secs(60)).expect("the check hangs")
 }
 
 #[test]
 fn a_panic_outside_a_job_crashes_the_check_and_never_hangs() {
-    let project = Project {
-        packages: vec![app(vec![
-            module("A", &src("A", &[], "1")),
-            module("B", &src("B", &["A"], "1")),
-        ])],
-        root: 0,
-    };
-    for threads in [1, 8] {
-        let options = Options {
-            threads,
-            inject: Inject { resolve_panic: true, ..Inject::default() },
-            ..Options::default()
-        };
-        let p = project.clone();
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let crashed = std::panic::catch_unwind(|| check(&p, &options)).is_err();
-            let _ = tx.send(crashed);
-        });
-        let crashed = rx.recv_timeout(Duration::from_secs(60)).expect("the check hangs");
-        assert!(crashed, "threads {threads}: a phase-2 panic must reach the caller");
+    // Each pool's bookkeeping panics after one module while other workers wait for work:
+    // the stop flag must end the pool, so the panic reaches the caller. Also phase 2's.
+    let mut mods = vec![big("A", &[], "1")];
+    for i in 0..12 {
+        mods.push(big(&format!("U{i}"), &["A"], "A.x"));
+    }
+    let project = Project { packages: vec![app(mods)], root: 0 };
+    let injections = [
+        Inject { crawl_panic: vec!["U3".into()], ..Inject::default() },
+        Inject { schedule_panic: vec!["U3".into()], ..Inject::default() },
+        Inject { resolve_panic: true, ..Inject::default() },
+    ];
+    for inject in injections {
+        for threads in [1, 8] {
+            let options = Options { threads, inject: inject.clone(), ..Options::default() };
+            assert!(crashes(project.clone(), options), "threads {threads}: {inject:?}");
+        }
     }
 }
 
 #[test]
 fn a_module_many_import_is_read_once() {
-    // Thirty importers reach `Common` at once: it is queued once, so it has one result.
+    // Thirty large importers reach `Common` on several workers at once: it is queued once
+    // (the crawl asserts a module is never parsed twice), so it has one result.
     let mut mods = vec![module("Common", &src("Common", &[], "1"))];
     for i in 0..30 {
-        mods.push(module(&format!("U{i}"), &src(&format!("U{i}"), &["Common"], "Common.x")));
+        mods.push(big(&format!("U{i}"), &["Common"], "Common.x"));
     }
     let project = Project { packages: vec![app(mods)], root: 0 };
     for threads in [1, 8, 24] {
@@ -579,5 +592,6 @@ fn a_module_many_import_is_read_once() {
         assert_eq!(r.modules.iter().filter(|m| m.name == "Common").count(), 1);
         assert!(r.modules.iter().all(|m| m.verdict == Verdict::Accept), "threads {threads}");
         assert_eq!(r.modules.len(), 31);
+        assert!(r.timings[0].threads > 1 || threads == 1, "{:?}", r.timings[0]);
     }
 }

@@ -112,6 +112,11 @@ pub struct Inject {
     pub parse_panic: Vec<String>,
     /// Phase 2 panics, outside any job: the check must crash, never hang.
     pub resolve_panic: bool,
+    /// The crawl's bookkeeping panics after parsing these modules, outside any job, while
+    /// other workers wait: the stop flag must end the crawl.
+    pub crawl_panic: Vec<String>,
+    /// Phase 3's bookkeeping panics after analyzing these modules, outside any analysis.
+    pub schedule_panic: Vec<String>,
     /// Analysis of these modules ends in a work limit.
     pub limit: Vec<String>,
 }
@@ -694,10 +699,12 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
             name,
             canonical,
             file: FileId(i as u32),
-            // A module whose parse panicked before its source was made has none.
-            source: sources[i]
-                .take()
-                .unwrap_or_else(|| SourceText::new(Vec::new()).expect("an empty source")),
+            // A module whose parse panicked has the empty source its empty tree was lexed
+            // from (I1, I3: a tree and its source agree), whether or not its own was made.
+            source: match sources[i].take() {
+                Some(s) if !panicked => s,
+                _ => SourceText::new(Vec::new()).expect("an empty source"),
+            },
             tree,
             diagnostics,
             imports,

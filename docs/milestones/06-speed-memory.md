@@ -265,6 +265,9 @@ One job queue for both phases behind the existing mutex; its shape is the implem
   source passes 64 KiB per running worker, and the loader's passes by package and file
   counts (the first A/B: small workloads +5–17% from thread starts). Lazy workers also start
   when a job is taken, so two large roots parse in parallel from the start.
+  The loader's first error changes when a project has two problems: the solution is now
+  computed before the walks, and every walk before any read, so a read error in an earlier
+  package wins over a walk or `elm.json` error in a later one (one problem: the same error).
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES): 15 blockers (8 distinct), all fixed: panics in one pool (`catch_unwind` on every job, a stop flag, injected parse and phase-2 panics); validated timed runs; exact-version work copies; staged homes and results; a defined trace and measurable CP4 criteria; exact commands with no `nice` or polling; a load wait before each batch; `mega`'s home and `run --elm-home`; RSS without `unsafe` (`nix`). A spike split the serial time (load 7.7, waves 16.7, finish 6, drops 1.4 ms). Cut: the queue layout. From the non-blocking findings: parallel reads in the loader, standalone roots, the determinism test's place, lazy workers instead of `BYTES_PER_WORKER`, `mega`'s refill, the results fields.

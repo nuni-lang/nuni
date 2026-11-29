@@ -432,7 +432,7 @@ fn read_modules(dir: &Path, source_dirs: &[String]) -> Result<Walked, LoadError>
             let rel_path: Vec<&str> =
                 rel.components().filter_map(|c| c.as_os_str().to_str()).collect();
             paths.push(format!("{sd}/{}", rel_path.join("/")));
-            // Read later, in parallel (`read_bytes`).
+            // Read later, in parallel (`load_with_threads`).
             modules.push(ModuleSource { name, bytes: Vec::new(), in_source_dir: true });
             found.push(f);
         }

@@ -170,6 +170,7 @@ where
         }
         let (parsed, shadowed, targets) = c.meter.job(|| job(c, i));
         let mut q = c.queue.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pushed = 0;
         for t in &targets {
             if let Target::Module(m) = *t
                 && !q.out.queued[m]
@@ -177,15 +178,30 @@ where
                 q.out.queued[m] = true;
                 q.pending.push(m);
                 q.pending_bytes += c.bytes(m);
+                pushed += 1;
             }
+        }
+        // A module is parsed at most once (the `queued` bit above): a second result is a bug.
+        assert!(q.out.parsed[i].is_none(), "module {i} parsed twice");
+        let name = &c.project.packages[c.order[i].0].modules[c.order[i].1].name;
+        if c.options.inject.crawl_panic.contains(name) {
+            panic!("injected by the robustness test, outside a job");
         }
         q.out.parsed[i] = Some(parsed);
         q.out.shadowed[i] = shadowed;
         q.out.targets[i] = targets;
         q.running -= 1;
+        let over = q.pending.is_empty() && q.running == 0;
         let spawn = should_spawn(c, &mut q);
         drop(q);
-        c.wake.notify_all();
+        // Wake one waiter per job queued; everyone when the crawl is over.
+        if over {
+            c.wake.notify_all();
+        } else {
+            for _ in 0..pushed {
+                c.wake.notify_one();
+            }
+        }
         if spawn {
             start(s, c);
         }

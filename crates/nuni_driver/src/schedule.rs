@@ -156,6 +156,9 @@ pub(crate) fn run(
             };
             let out = meter.job(|| analyze(&slots[i], i, interner, &field_rank, options, &ifaces));
             let mut g = queue.lock().unwrap_or_else(|e| e.into_inner());
+            if options.inject.schedule_panic.contains(&slots[i].name) {
+                panic!("injected by the robustness test, outside an analysis");
+            }
             match job {
                 Job::Recovering => {
                     // Its errors are real (S3); the syntax error still decides its verdict.
