@@ -1,8 +1,8 @@
 //! The bank's generators, oracle-free: each program loads, and nuni's verdict on its `Main`
 //! is in the generator's phases (`types`: accept or Types; `names`: accept, Imports or Names)
-//! and spread over them. The
-//! oracle's verdicts are the bank's frozen headers; this checks the generators before any is
-//! spent on them, and that a generator's output is a function of `(seed, n)`.
+//! and spread over them. The oracle's verdicts are the bank's frozen headers; this checks the
+//! generators before any is spent on them, and that a generator's output is a function of
+//! `(seed, n)`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

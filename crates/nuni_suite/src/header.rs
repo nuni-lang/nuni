@@ -251,7 +251,12 @@ pub fn test_cases(dir: &Path) -> std::io::Result<Vec<TestCase>> {
             continue;
         }
         for e in std::fs::read_dir(&d)? {
-            let p = e?.path();
+            let e = e?;
+            // A hidden entry (a killed `bank` run's staging directory) is no test.
+            if e.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let p = e.path();
             if p.is_dir() {
                 stack.push(p);
             } else if p.extension().is_some_and(|x| x == "elm") {

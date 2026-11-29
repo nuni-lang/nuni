@@ -37,7 +37,8 @@ pub fn make(
     let bank = repo.join("tests/bank").join(generator.name());
     // A run killed while staging leaves only its hidden staging directory: cleared here.
     for e in std::fs::read_dir(&bank).into_iter().flatten().flatten() {
-        if e.file_name().to_string_lossy().starts_with('.') {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') && name.contains(".stage-") && e.path().is_dir() {
             std::fs::remove_dir_all(e.path())
                 .map_err(|err| format!("{}: {err}", e.path().display()))?;
         }
@@ -54,12 +55,14 @@ pub fn make(
         // Judged where the oracle builds it, outside the repository, in a directory named by
         // the program's contents (nothing under the cache is deleted, so a stale module of an
         // older program cannot be judged with this one).
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut h = nuni_base::hash::Fnv1a::default();
         for (path, text) in &program.modules {
-            for b in path.bytes().chain([0]).chain(text.bytes()).chain([0]) {
-                hash = (hash ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+            for part in [path.as_bytes(), text.as_bytes()] {
+                h.write(part);
+                h.write(&[0]);
             }
         }
+        let hash = h.finish();
         let project =
             oracle.root.join("bank").join(generator.name()).join(format!("{id}-{hash:016x}"));
         program.write(&project).map_err(|e| format!("{}: {e}", project.display()))?;

@@ -1,17 +1,11 @@
 //! The mutation operators' output is fixed (plan M5, risks): the first 50 mutants of every
 //! `parity/negative.toml` line, as drawn from the corpus (member, module, bytes), hash as
 //! recorded when the operators moved to `nuni_suite`. A change would invalidate the oracle's
-//! cached mutant builds (hundreds of fresh Elm builds). Needs the fetched corpus.
+//! cached mutant builds (hundreds of fresh Elm builds). Needs the fetched corpus. The hash is
+//! FNV-1a, whose values are fixed.
 
+use nuni_base::hash::Fnv1a;
 use nuni_parity::corpus::negative::{MutantSpec, mutants, parse_spec};
-
-/// FNV-1a, 64-bit: stable across toolchains (`DefaultHasher` is not).
-fn fnv(h: &mut u64, bytes: &[u8]) {
-    for &b in bytes {
-        *h ^= u64::from(b);
-        *h = h.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-}
 
 /// Each line's hash, `operator-seed` first.
 const RECORDED: &[(&str, u64)] = &[
@@ -48,15 +42,15 @@ fn the_first_mutants_of_every_line_are_as_recorded() {
     let mut got = Vec::new();
     for ms in &spec.mutants {
         let first = MutantSpec { count: ms.count.min(50), ..ms.clone() };
-        let mut h = 0xcbf2_9ce4_8422_2325;
+        let mut h = Fnv1a::default();
         for m in mutants(&members, &first) {
             let (member, path, bytes) = m.unwrap();
             for part in [member.key.as_bytes(), path.as_bytes(), &bytes] {
-                fnv(&mut h, part);
-                fnv(&mut h, &[0]);
+                h.write(part);
+                h.write(&[0]);
             }
         }
-        got.push((format!("{}-{}", ms.op.name(), ms.seed), h));
+        got.push((format!("{}-{}", ms.op.name(), ms.seed), h.finish()));
     }
     let want: Vec<(String, u64)> = RECORDED.iter().map(|&(k, h)| (k.to_owned(), h)).collect();
     if want != got {
