@@ -5,6 +5,7 @@
 //! [`check`] always produces an interface and a typed IR, even for a broken module:
 //! erroneous parts carry the poison type, so dependents can keep checking (I6).
 
+mod elm_compat;
 pub mod infer;
 mod patterns;
 
@@ -60,6 +61,7 @@ pub fn check(hir: Hir, input: &TypesInput<'_>) -> ModuleOutput {
     };
     if input.through >= Phase::Patterns {
         let imports = interfaces(input);
+        let tainted = tainted(&typed.types);
         let earlier_errors =
             input.canon_errors || diagnostics.iter().any(|d| d.kind == DiagKind::Error);
         diagnostics.extend(patterns::check(&patterns::Input {
@@ -68,8 +70,17 @@ pub fn check(hir: Hir, input: &TypesInput<'_>) -> ModuleOutput {
             module: input.module,
             interner: input.interner,
             imports: &imports,
+            tainted: &tainted,
             earlier_errors,
         }));
+        if input.through >= Phase::Main {
+            diagnostics.extend(elm_compat::check_main(
+                &typed,
+                input.file,
+                input.interner,
+                &tainted,
+            ));
+        }
     }
     let interface = interface(input, &typed);
     ModuleOutput { interface: Arc::new(interface), typed, diagnostics }
@@ -92,6 +103,27 @@ pub fn field_rank(interner: &Interner) -> Vec<u32> {
         rank[s as usize] = i as u32;
     }
     rank
+}
+
+/// Per type of the module's table, whether the poison type is in it (a node's children
+/// precede it).
+pub(crate) fn tainted(types: &nuni_ir::TypeTable) -> Vec<bool> {
+    let mut bad: Vec<bool> = Vec::with_capacity(types.len());
+    for i in 0..types.len() {
+        let b = |t: &TypeId| bad[t.0 as usize];
+        let v = match types.view(TypeId(i as u32)) {
+            TypeView::Error => true,
+            TypeView::Var { .. } | TypeView::Unit => false,
+            TypeView::Fn(a, r) => b(&a) || b(&r),
+            TypeView::App(_, xs) | TypeView::Tuple(xs) => xs.iter().any(b),
+            TypeView::Record { fields, ext, .. } => {
+                fields.iter().any(|(_, t)| b(t)) || ext.as_ref().is_some_and(b)
+            }
+            TypeView::Alias { args, actual, .. } => b(&actual) || args.iter().any(b),
+        };
+        bad.push(v);
+    }
+    bad
 }
 
 /// What [`check`] produces.
@@ -491,6 +523,34 @@ mod tests {
                 out.diagnostics
             );
         }
+    }
+
+    #[test]
+    fn main_is_checked_for_its_type_and_its_recursion() {
+        // The fixture has no elm/core, so a `Program` is the conformance tests' (chapter 04).
+        let main = |module: &str, body: &str| {
+            let src = format!("module {module} exposing (..)\n\n\n{body}");
+            let (out, _, _) = analyze_src(&src, module);
+            let errors: Vec<_> =
+                out.diagnostics.iter().filter(|d| d.kind == DiagKind::Error).collect();
+            let main: Vec<_> =
+                errors.iter().filter(|d| d.phase == Phase::Main).map(|d| d.code).collect();
+            (main, errors.len())
+        };
+        // A `Node` is `elm/virtual-dom`'s, not one of the module's own.
+        let own_node = "type Node a\n    = Node a\n\n\nmain : Node ()\nmain =\n    Node ()\n";
+        assert_eq!(main("VirtualDom", own_node), (vec![codes::BAD_MAIN_TYPE], 1));
+        assert_eq!(main("M", "main =\n    ()\n"), (vec![codes::BAD_MAIN_TYPE], 1));
+        // In a group with another definition, or alone but referring to itself.
+        let pair =
+            "main =\n    f ()\n\n\nf x =\n    let\n        _ =\n            main\n    in\n    x\n";
+        assert_eq!(main("M", pair), (vec![codes::BAD_MAIN], 1));
+        let alone = "main =\n    (\\_ -> main) ()\n";
+        assert_eq!(main("M", alone), (vec![codes::BAD_MAIN], 1));
+        // A type holding the poison type passes; only its own error is reported.
+        assert_eq!(main("M", "main =\n    nope\n"), (vec![], 1));
+        // Another name is not checked.
+        assert_eq!(main("M", "mains =\n    ()\n"), (vec![], 0));
     }
 
     #[test]

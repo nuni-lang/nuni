@@ -292,9 +292,17 @@ impl<'t> ValueDecl<'t> {
         self.0.child_of(SyntaxKind::Annotation).and_then(|id| Annotation::cast(self.0.tree, id))
     }
 
-    /// The defined name's token (an annotation repeats the same name).
+    /// The defined name's token: the definition's, after the annotation if there is one (Elm
+    /// locates a definition there; the annotation's name is only matched against it). A
+    /// broken definition with no name after its annotation has the annotation's.
     pub fn name_token(self) -> Option<u32> {
-        self.0.first_token()
+        let tree = self.0.tree;
+        let defined = self.annotation().and_then(|ann| {
+            let after = tree.node(ann.syntax().id).end_token..tree.node(self.0.id).end_token;
+            tree.first_significant_in(after)
+                .filter(|&t| tree.tokens.kind[t as usize] == crate::TokenKind::LowerName)
+        });
+        defined.or_else(|| self.0.first_token())
     }
 
     /// Fills `out` with the parameter patterns, in source order.

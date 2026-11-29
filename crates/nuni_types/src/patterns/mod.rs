@@ -15,7 +15,7 @@ mod space;
 
 use nuni_base::hash::FxHashMap as HashMap;
 use nuni_base::{Diagnostic, FileId, ModuleId, Phase, Span, codes};
-use nuni_ir::{ExprId, ExprKind, Interface, LetDefId, PatId, PatKind, TypeId, TypeView, TypedIr};
+use nuni_ir::{ExprId, ExprKind, Interface, LetDefId, PatId, PatKind, TypedIr};
 
 use matrix::{Matrix, Stop, Token};
 use space::{Cell, Space};
@@ -27,6 +27,8 @@ pub(crate) struct Input<'a> {
     pub module: ModuleId,
     pub interner: &'a nuni_base::Interner,
     pub imports: &'a HashMap<ModuleId, &'a Interface>,
+    /// Per type of the typed IR's table, whether the poison type is in it ([`crate::tainted`]).
+    pub tainted: &'a [bool],
     /// Whether the module already has a Names or Types error: a spent budget then ends the
     /// phase without a `Limit`, so that error decides the verdict.
     pub earlier_errors: bool,
@@ -62,7 +64,6 @@ pub(crate) fn check(input: &Input<'_>) -> Vec<Diagnostic> {
         matrix: Matrix::new(&space),
         space,
         input,
-        tainted: tainted(&input.typed.types),
         // I5: work (matrix cells written) is bounded by a constant times the module's size.
         budget: 64 * (hir.pats.len() as u64 + hir.exprs.len() as u64) + 100_000,
         stack: Vec::new(),
@@ -81,32 +82,10 @@ pub(crate) fn check(input: &Input<'_>) -> Vec<Diagnostic> {
     c.diags
 }
 
-/// Per type of the module's table, whether the poison type is in it (a node's children
-/// precede it).
-fn tainted(types: &nuni_ir::TypeTable) -> Vec<bool> {
-    let mut bad: Vec<bool> = Vec::with_capacity(types.len());
-    for i in 0..types.len() {
-        let b = |t: &TypeId| bad[t.0 as usize];
-        let v = match types.view(TypeId(i as u32)) {
-            TypeView::Error => true,
-            TypeView::Var { .. } | TypeView::Unit => false,
-            TypeView::Fn(a, r) => b(&a) || b(&r),
-            TypeView::App(_, xs) | TypeView::Tuple(xs) => xs.iter().any(b),
-            TypeView::Record { fields, ext, .. } => {
-                fields.iter().any(|(_, t)| b(t)) || ext.as_ref().is_some_and(b)
-            }
-            TypeView::Alias { args, actual, .. } => b(&actual) || args.iter().any(b),
-        };
-        bad.push(v);
-    }
-    bad
-}
-
 struct Checker<'a> {
     input: &'a Input<'a>,
     space: Space<'a>,
     matrix: Matrix,
-    tainted: Vec<bool>,
     budget: u64,
     /// The walk's pending steps, the next one last.
     stack: Vec<Task>,
@@ -247,7 +226,7 @@ impl Checker<'_> {
         let t = self.input.typed;
         let mut stack = vec![p];
         while let Some(q) = stack.pop() {
-            if self.tainted[t.pat_type[q].0 as usize] {
+            if self.input.tainted[t.pat_type[q].0 as usize] {
                 return true;
             }
             match t.hir.pats[q] {

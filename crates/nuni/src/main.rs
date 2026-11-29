@@ -72,12 +72,13 @@ COMMANDS
       still reports the errors of its other declarations (one with a syntax error is
       skipped), and a module only such modules import is not listed. A dependency
       module nuni does not accept is listed as `dependency PACKAGE Module: VERDICT` (a
-      nuni bug: Elm built it), its diagnostics labelled `PACKAGE:Module:LINE:COLUMN`. An elm.json Elm would refuse
-      (bad JSON, a missing source directory, an application without elm/core or
-      elm/json, missing packages) is an input error. `--through` may come first.
-      PHASE is the last phase checked: syntax, imports, names, types (the default),
-      patterns (exhaustiveness: missing and redundant patterns) or main. The `main`
-      checks are not done yet, so main checks through patterns.
+      nuni bug: Elm built it), its diagnostics labelled `PACKAGE:Module:LINE:COLUMN`.
+      An elm.json Elm would refuse (bad JSON, a missing source directory, an
+      application without elm/core or elm/json, missing packages) is an input error.
+      `--through` may come first.
+      PHASE is the last phase checked: syntax, imports, names, types, patterns
+      (exhaustiveness: missing and redundant patterns) or main (the default: `main` is
+      an `Html msg` or a `Program flags model msg` whose flags JSON can carry).
 
 `dump` treats the file as a standalone module, named after its header or `Main` if it
 has none (as Elm allows for a file outside the source directories; `check` requires a
@@ -466,7 +467,7 @@ fn check_args(args: &[&str]) -> Result<(String, Phase), String> {
         }
     }
     let dir = dir.ok_or_else(|| format!("check: which directory?\n{USAGE}"))?;
-    Ok((dir, through.unwrap_or(Phase::Types)))
+    Ok((dir, through.unwrap_or(Phase::Main)))
 }
 
 fn main() -> ExitCode {

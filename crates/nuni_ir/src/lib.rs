@@ -506,6 +506,9 @@ pub struct Hir {
     pub scc_members: Vec<DefIndex>,
     /// Group boundaries into `scc_members`, starting with 0.
     pub scc_bounds: Vec<u32>,
+    /// Per group, whether it is recursive: two or more definitions, or one that refers to
+    /// itself (Elm's `DeclareRec`).
+    pub scc_recursive: Vec<bool>,
     /// The heads of constructor patterns and type applications, referenced by index.
     pub heads: Vec<GlobalRef>,
     /// Union types, in source order.
@@ -555,17 +558,25 @@ impl Hir {
         self.scc_bounds.windows(2).map(|w| &self.scc_members[w[0] as usize..w[1] as usize])
     }
 
-    /// Replaces the groups (each a list of definitions, dependencies first).
+    /// Replaces the groups (each a list of definitions, dependencies first, and whether it is
+    /// recursive).
     pub fn set_sccs(
         &mut self,
-        groups: impl IntoIterator<Item = impl IntoIterator<Item = DefIndex>>,
+        groups: impl IntoIterator<Item = (impl IntoIterator<Item = DefIndex>, bool)>,
     ) {
         self.scc_members.clear();
         self.scc_bounds = vec![0];
-        for g in groups {
+        self.scc_recursive.clear();
+        for (g, recursive) in groups {
             self.scc_members.extend(g);
             self.scc_bounds.push(self.scc_members.len() as u32);
+            self.scc_recursive.push(recursive);
         }
+    }
+
+    /// Whether `d` is in a recursive group.
+    pub fn recursive(&self, d: DefIndex) -> bool {
+        self.sccs().zip(&self.scc_recursive).any(|(g, &r)| r && g.contains(&d))
     }
 
     /// A `let`'s definitions (its `defs`, as `LetDefId`s) split into groups of mutually

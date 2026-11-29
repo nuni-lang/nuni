@@ -230,8 +230,13 @@ impl SyntaxTree {
     /// previous significant token, so only its leading trivia is skipped: O(trivia).
     pub fn first_significant(&self, id: NodeId) -> Option<u32> {
         let n = self.node(id);
-        // A documented declaration starts after its doc comment, as in Elm.
-        (n.first_token..n.end_token).find(|&t| {
+        self.first_significant_in(n.first_token..n.end_token)
+    }
+
+    /// The first significant token of `tokens`: not trivia, nor a doc comment (a documented
+    /// declaration starts after its doc comment, as in Elm).
+    pub fn first_significant_in(&self, tokens: std::ops::Range<u32>) -> Option<u32> {
+        tokens.into_iter().find(|&t| {
             let k = self.tokens.kind[t as usize];
             !k.is_trivia() && k != TokenKind::DocComment
         })

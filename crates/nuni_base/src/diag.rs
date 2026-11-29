@@ -205,6 +205,14 @@ pub mod codes {
     /// value.
     pub const UNSAFE_PATTERN: DiagCode = DiagCode(5003);
 
+    // 6xxx — `main`.
+    /// A `main` that is neither a `VirtualDom.Node` nor a `Platform.Program`.
+    pub const BAD_MAIN_TYPE: DiagCode = DiagCode(6001);
+    /// A `Platform.Program` whose flags JSON cannot carry.
+    pub const BAD_FLAGS: DiagCode = DiagCode(6002);
+    /// A `main` in a recursive group.
+    pub const BAD_MAIN: DiagCode = DiagCode(6003);
+
     // 9xxx — limits and internal errors.
     /// Syntactic nesting deeper than the limit.
     pub const NESTING_LIMIT: DiagCode = DiagCode(9001);

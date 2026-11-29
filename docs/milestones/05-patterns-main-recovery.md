@@ -255,6 +255,14 @@ gains its bank and the regressions of M1–M3.
   canonicalization's errors). `CHECKED_THROUGH` and the `nuni_parity` defaults moved to
   Patterns at CP3 (to Main at CP4), all from the one constant. Missing values: at most four,
   then `…`.
+- CP4: HIR groups keep canonicalization's cycle test (`Hir::scc_recursive`, `Hir::recursive`)
+  for `BAD MAIN`. A definition's `name_span` is its definition line's name, Elm's region for
+  a definition, not its annotation's (evidence: every annotated `main` error was a line early;
+  negative suite first errors as Elm's: names 400 to 497, types 68 to 69, corpus unchanged).
+  `nuni_ir::elm_compat::named` is the one canonical-name comparison (ports, payloads, `main`);
+  the poison-type table is computed once per module for Patterns and Main. An accepted
+  `VirtualDom.Node` main has no conformance test: the prelude holds only elm/core and elm/json
+  (D20); the corpus covers it.
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 18 blockers, 9 distinct; all

@@ -504,7 +504,10 @@ impl<'a> Lower<'a> {
     ) -> Vec<(u32, u32)> {
         let mut named: Vec<(Symbol, (u32, u32))> = Vec::new();
         for &d in values {
-            let tok = self.first_sig(d).and_then(|k| self.sym_of(k).map(|s| (k, s.1)));
+            let tok = ast::ValueDecl::cast(self.c.tree, d)
+                .and_then(|v| v.name_token())
+                .or_else(|| self.first_sig(d))
+                .and_then(|k| self.sym_of(k).map(|s| (k, s.1)));
             let (name, name_span) = match tok {
                 Some((k, n)) => (n, self.token_bytes(k)),
                 None => (NO_NAME, self.node_bytes(d)),
@@ -621,11 +624,9 @@ impl<'a> Lower<'a> {
             .map(|i| self.deps[DefIndex::from_usize(i)].0.iter().map(|d| d.index()).collect())
             .collect();
         let sccs = tarjan(n, &all);
-        for scc in &sccs {
-            let cyclic = scc.len() > 1 || all[scc[0]].contains(&scc[0]);
-            if !cyclic {
-                continue;
-            }
+        let cyclic: Vec<bool> =
+            sccs.iter().map(|scc| scc.len() > 1 || all[scc[0]].contains(&scc[0])).collect();
+        for (scc, _) in sccs.iter().zip(&cyclic).filter(|(_, c)| **c) {
             // Direct references from zero-parameter definitions, within the component.
             let local: HashMap<usize, usize> =
                 scc.iter().enumerate().map(|(k, &d)| (d, k)).collect();
@@ -656,7 +657,9 @@ impl<'a> Lower<'a> {
                 }
             }
         }
-        self.hir.set_sccs(sccs.into_iter().map(|s| s.into_iter().map(DefIndex::from_usize)));
+        self.hir.set_sccs(
+            sccs.into_iter().zip(cyclic).map(|(s, c)| (s.into_iter().map(DefIndex::from_usize), c)),
+        );
     }
 }
 

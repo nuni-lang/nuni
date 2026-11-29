@@ -1,10 +1,20 @@
 //! Elm 0.19.1 rules over types that exist only for parity (architecture: Non-goals, parity
 //! scaffolding), deleted with it: what a port or `main`'s flags may carry
-//! (`Canonicalize/Effects.hs`, `checkPayload`).
+//! (`Canonicalize/Effects.hs`, `checkPayload`), and the canonical names those rules compare.
 
 use nuni_base::Interner;
 
-use crate::{TypeId, TypeNode, TypeTable, TypeView};
+use crate::{TyCon, TypeId, TypeNode, TypeTable, TypeView};
+
+/// Whether `c` is the type `[author, project, module, name]`: full canonical names, as Elm
+/// compares them (`ModuleName.basics`, `jsonEncode`, …).
+pub fn named(interner: &Interner, c: TyCon, [author, project, module, name]: [&str; 4]) -> bool {
+    let text = |s| interner.resolve(s);
+    text(c.author) == author
+        && text(c.project) == project
+        && text(c.module) == module
+        && text(c.name) == name
+}
 
 /// Whether JSON can carry `t` (`checkPayload`), with the reason it cannot.
 pub fn payload_ok(table: &TypeTable, interner: &Interner, t: TypeId) -> Result<(), &'static str> {
@@ -14,16 +24,8 @@ pub fn payload_ok(table: &TypeTable, interner: &Interner, t: TypeId) -> Result<(
     }
     match table.view(t).to_node() {
         TypeNode::App(c, args) => {
-            // Full canonical names, as Elm compares (`ModuleName.basics`, `jsonEncode`, …).
-            let text = |s| interner.resolve(s);
-            let is = |author: &str, project: &str, module: &str, name: &str| {
-                text(c.author) == author
-                    && text(c.project) == project
-                    && text(c.module) == module
-                    && text(c.name) == name
-            };
-            let core = |module: &str, name: &str| is("elm", "core", module, name);
-            let ok0 = is("elm", "json", "Json.Encode", "Value")
+            let core = |module, name| named(interner, c, ["elm", "core", module, name]);
+            let ok0 = named(interner, c, ["elm", "json", "Json.Encode", "Value"])
                 || core("String", "String")
                 || core("Basics", "Int")
                 || core("Basics", "Float")
@@ -32,15 +34,15 @@ pub fn payload_ok(table: &TypeTable, interner: &Interner, t: TypeId) -> Result<(
             match args.as_slice() {
                 [] if ok0 => Ok(()),
                 [a] if ok1 => payload_ok(table, interner, *a),
-                _ => Err("a port cannot carry this type"),
+                _ => Err("JSON cannot carry this type"),
             }
         }
         TypeNode::Unit => Ok(()),
         TypeNode::Tuple(xs) => xs.iter().try_for_each(|&x| payload_ok(table, interner, x)),
-        TypeNode::Var { .. } => Err("a port cannot carry a type variable"),
-        TypeNode::Fn(..) => Err("a port cannot carry a function"),
+        TypeNode::Var { .. } => Err("JSON cannot carry a type variable"),
+        TypeNode::Fn(..) => Err("JSON cannot carry a function"),
         TypeNode::Record(r) if r.ext.is_some() || r.written_ext => {
-            Err("a port cannot carry an extensible record")
+            Err("JSON cannot carry an extensible record")
         }
         TypeNode::Record(r) => {
             r.fields.iter().try_for_each(|&(_, x)| payload_ok(table, interner, x))

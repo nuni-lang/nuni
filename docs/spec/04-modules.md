@@ -3,8 +3,9 @@
 A project is a set of modules: the root application's or package's own, found under its source
 directories (`src/A/B.elm` is module `A.B`), and its dependencies', which `elm.json` names. This
 chapter says which module an import names and when a module is not compiled at all because of
-its imports (elm 0.19.1 `builder/src/Build.hs`, `builder/src/Elm/Details.hs`). Each rule is an
-Imports-phase rule.
+its imports (elm 0.19.1 `builder/src/Build.hs`, `builder/src/Elm/Details.hs`), and what a
+module's `main` may be. The imports rules are Imports-phase rules; the `main` rules are
+Main-phase rules, checked after a module's patterns.
 
 ## Imports
 
@@ -50,3 +51,25 @@ project is reported. A module with syntax errors has no imports in this graph.
 **[imports.blocked]** A module is compiled only when every module it imports compiled. Otherwise
 it is blocked: Elm reports nothing about it. A module's own import errors are reported even when
 another of its imports failed.
+
+## `main`
+
+A module that defines a top-level `main`, whatever the module's name, is checked as a program
+entry point (elm 0.19.1 `compiler/src/Optimize/Module.hs`, `addDecls` and `addDefHelp`). Each
+error is at `main`'s name. A `main` whose type has an error elsewhere is not checked for its
+type.
+
+<a id="main.type"></a>
+**[main.type]** `main`'s type, after its aliases are expanded, is elm/virtual-dom's
+`VirtualDom.Node msg` (which `Html msg` is) or elm/core's `Platform.Program flags model msg`;
+otherwise it is an error (`BAD MAIN TYPE`). A module's own type of the same name is not
+`VirtualDom.Node`.
+
+<a id="main.flags"></a>
+**[main.flags]** A `Program`'s `flags` is a payload as a port's is (names.port): a type
+variable, a function or an extensible record in it is an error (`BAD FLAGS`), as is any other
+type than those names.port lists.
+
+<a id="main.recursive"></a>
+**[main.recursive]** `main` in a group of mutually dependent definitions (names.cycle), or
+alone but referring to itself, is an error (`BAD MAIN`), whatever its type.

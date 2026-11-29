@@ -565,11 +565,8 @@ impl Lower<'_> {
             parts.push(a);
             cur = b.dealias(r);
         }
-        let is = |c: &TyCon, module: &str, name: &str| {
-            self.text(c.module) == module
-                && self.text(c.name) == name
-                && c.author == Symbol::ELM
-                && c.project == Symbol::CORE
+        let is = |c: &TyCon, module, name| {
+            nuni_ir::elm_compat::named(self.c.interner, *c, ["elm", "core", module, name])
         };
         let result = b.table().view(cur).to_node();
         match result {

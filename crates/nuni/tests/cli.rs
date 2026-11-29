@@ -326,23 +326,24 @@ fn app_dir(name: &str) -> String {
 }
 
 #[test]
-fn check_defaults_to_types() {
-    // An error only Types finds: rejected by default, accepted through Names.
-    let dir = app_dir("types-default-app");
+fn check_defaults_to_main() {
+    // An error only the `main` checks find: rejected by default, accepted through Patterns.
+    let dir = app_dir("main-default-app");
     std::fs::write(
         std::path::Path::new(&dir).join("src/Main.elm"),
-        "module Main exposing (..)\n\n\nx =\n    [ (), [] ]\n",
+        "module Main exposing (..)\n\n\nmain =\n    ()\n",
     )
     .unwrap();
     let (out, err, code) = nuni(&["check", &dir]);
-    assert_eq!((out.as_str(), code), ("Main: rejected (types)\n", 1), "{err}");
-    assert_eq!(nuni(&["check", &dir, "--through", "names"]).0, "Main: ok\n");
+    assert_eq!((out.as_str(), code), ("Main: rejected (main)\n", 1), "{err}");
+    assert!(err.contains("[main 6001]"), "{err}");
+    assert_eq!(nuni(&["check", &dir, "--through", "patterns"]).0, "Main: ok\n");
 }
 
 #[test]
 fn check_through_a_phase() {
     let dir = app_dir("through-app");
-    // The default is `types`; the missing import is an Imports error there, and through Names.
+    // The default is `main`; the missing import is an Imports error there, and through Names.
     let (out, err, code) = nuni(&["check", &dir]);
     assert_eq!((out.as_str(), code), ("Main: rejected (imports)\n", 1), "{err}");
     assert!(err.contains("[imports 2001]"), "{err}");
