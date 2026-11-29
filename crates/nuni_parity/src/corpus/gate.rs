@@ -64,6 +64,8 @@ pub struct Project {
     pub member: Option<String>,
     /// Whether it gates.
     pub gate: bool,
+    /// For `mega`: the hash of the tree setup must build (`None` until the first setup).
+    pub mega_hash: Option<String>,
 }
 
 /// Every key `bench.toml` may use, by where it appears.
@@ -139,6 +141,7 @@ pub fn parse_spec(text: &str) -> Result<Spec, String> {
                 spec.projects.push(Project {
                     name: need("name")?.to_owned(),
                     member: field(line, "member").map(str::to_owned),
+                    mega_hash: field(line, "mega_hash").map(str::to_owned),
                     gate: match need("gate")? {
                         "true" => true,
                         "false" => false,
@@ -293,6 +296,9 @@ pub fn validate(what: &str, run: &Run, nuni: Option<(&Record, &[u8])>) -> Result
 
 /// The marker a published directory carries last: the snapshot it was built from.
 const MARKER: &str = ".bench-complete";
+
+/// Inside `mega`: its solution, drops and lines (a dot file, outside its hash).
+const MEGA_RECORD: &str = ".mega.json";
 
 /// Whether `dir` is published for `snapshot`.
 pub fn is_complete(dir: &Path, snapshot: &str) -> bool {
@@ -504,20 +510,25 @@ impl Corpus {
         let bench = self.bench_dir();
         let mut out = String::new();
         for p in &spec.projects {
-            let Some(key) = &p.member else {
-                out.push_str(&format!("{}: built by `bench setup` at CP2; skipped\n", p.name));
-                continue;
+            let (key, src, deps) = match &p.member {
+                Some(key) => {
+                    let e = self.bench_entry(&m, key)?;
+                    (key.clone(), self.member_dir(key, &e), e.deps)
+                }
+                None => {
+                    let (dir, deps, note) = self.mega(p, &snapshot)?;
+                    out.push_str(&note);
+                    ("mega".to_owned(), dir, deps)
+                }
             };
-            let e = self.bench_entry(&m, key)?;
-            let solution: Vec<(String, String)> = e
-                .deps
+            let key = &key;
+            let solution: Vec<(String, String)> = deps
                 .iter()
                 .map(|d| {
                     let (n, v) = d.rsplit_once('@').expect("manifest keys parse");
                     (n.to_owned(), v.to_owned())
                 })
                 .collect();
-            let src = self.member_dir(key, &e);
             // One work copy per release: they differ at most in an application's
             // `elm-version`. nuni checks 0.19.1's.
             for r in &releases {
@@ -589,7 +600,7 @@ impl Corpus {
                     &self.cache,
                     &self.cache.join("artifacts"),
                     &registry_dat,
-                    self.staged(&meta, &e.deps)?,
+                    self.staged(&meta, &deps)?,
                 )?
                 .keep();
                 Ok(())
@@ -635,6 +646,49 @@ impl Corpus {
     /// The work copy elm `version` builds (nuni checks 0.19.1's).
     fn work_dir(&self, version: &str, p: &Project) -> PathBuf {
         self.bench_dir().join("work").join(version).join(&p.name)
+    }
+
+    /// `mega`, built once per snapshot into `bench/mega`: its directory, its solution and a
+    /// line for the report. Its tree must hash to `bench.toml`'s `mega_hash`; without one,
+    /// the report gives the hash to commit.
+    fn mega(&self, p: &Project, snapshot: &str) -> Result<(PathBuf, Vec<String>, String), String> {
+        let dir = self.bench_dir().join("mega");
+        publish_once(&dir, snapshot, |stage| {
+            let built = self.build_mega(stage)?;
+            fetch::write_atomic(
+                &stage.join(MEGA_RECORD),
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "deps": built.deps, "dropped": built.dropped, "lines": built.lines,
+                }))
+                .expect("JSON")
+                .as_bytes(),
+            )
+        })?;
+        let record: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(dir.join(MEGA_RECORD)).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        let deps: Vec<String> = record["deps"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|d| d.as_str().map(str::to_owned)).collect())
+            .unwrap_or_default();
+        let hash = super::mega::tree_hash(&dir)?;
+        let note = match &p.mega_hash {
+            Some(h) if *h == hash => {
+                format!("mega: {} lines, hash matches bench.toml\n", record["lines"])
+            }
+            Some(h) => {
+                return Err(format!(
+                    "mega hashes to {hash}, not bench.toml's {h}: the corpus or the selection changed"
+                ));
+            }
+            None => format!(
+                "mega: {} lines, {} packages dropped; commit mega_hash = \"{hash}\" in bench.toml\n",
+                record["lines"],
+                record["dropped"].as_array().map_or(0, Vec::len)
+            ),
+        };
+        Ok((dir, deps, note))
     }
 
     fn release_home(&self, r: &Tool, p: &Project) -> PathBuf {
@@ -698,11 +752,16 @@ impl Corpus {
                         && is_complete(&self.work_dir(&r.version, p), &snapshot)
                 });
             if !ready || !record_path.exists() {
-                if p.member.is_none() {
-                    report.push_str(&format!("{}: not set up yet (CP2); skipped\n", p.name));
-                    continue;
-                }
                 return Err(format!("{}: run `bench setup` first", p.name));
+            }
+            if p.member.is_none() {
+                let hash = super::mega::tree_hash(&bench.join("mega"))?;
+                if p.mega_hash.as_deref() != Some(hash.as_str()) {
+                    return Err(format!(
+                        "mega hashes to {hash}, not bench.toml's {:?}: commit it, or rerun setup",
+                        p.mega_hash
+                    ));
+                }
             }
             let record: Record =
                 serde_json::from_slice(&std::fs::read(&record_path).map_err(|e| e.to_string())?)

@@ -247,6 +247,12 @@ One job queue for both phases behind the existing mutex; its shape is the implem
   so an application's copy names its release. The copies differ in that field only, and nuni
   checks 0.19.1's. The fill copies name their release the same way.
 
+- CP2: the drop loop builds with 0.19.1 only. The newer releases then build `mega` in setup's
+  usual offline check, where a rejection is a setup error naming the module. None rejected
+  it: 159,002 lines, 48 dependencies, no drops, all three releases accept it. A package that
+  another vendored package depends on is never vendored itself, and one whose solution would
+  include a vendored package is skipped (the plan's collision rule, applied both ways).
+
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES): 15 blockers (8 distinct), all fixed: panics in one pool (`catch_unwind` on every job, a stop flag, injected parse and phase-2 panics); validated timed runs; exact-version work copies; staged homes and results; a defined trace and measurable CP4 criteria; exact commands with no `nice` or polling; a load wait before each batch; `mega`'s home and `run --elm-home`; RSS without `unsafe` (`nix`). A spike split the serial time (load 7.7, waves 16.7, finish 6, drops 1.4 ms). Cut: the queue layout. From the non-blocking findings: parallel reads in the loader, standalone roots, the determinism test's place, lazy workers instead of `BYTES_PER_WORKER`, `mega`'s refill, the results fields.
 - Round 2: 3 new blockers, fixed: per-(tool, project) homes (a shared one brought back the virtual-dom clash), fill-only copies pinning indirect dependencies (spike: today's online fill matches noredink-ui's 35-package solution for both releases), `nuni --version`, named scaling generators with a per-importer formula. Also: the stager's persistent mode and snapshot marker, `timings` as an Interfaces amendment outside I8, the loader's thread count, workers started only when needed, `mega` built by every release.

@@ -12,14 +12,16 @@
 //!   listed, never matched.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use nuni_base::{DiagKind, Phase};
 use nuni_driver::{Options, Retain, Verdict as NuniVerdict, check};
 use sha2::{Digest, Sha256};
 
 use crate::elmbin::{self, Aliases};
-use crate::oracle::{Oracle, OracleError, OracleVerdict, Variant, elmi_name, module_verdicts};
+use crate::oracle::{
+    Oracle, OracleError, OracleVerdict, RunSpec, Variant, elmi_name, module_verdicts,
+};
 use crate::record::{Record, Region, Verdict};
 use nuni_suite::extract::module_types;
 use nuni_suite::normtype::{normalize, same};
@@ -240,9 +242,13 @@ impl Tally {
     }
 }
 
-/// Test hooks, all off in normal runs.
+/// How a run differs from the default: test hooks (all off in normal runs) and the package
+/// home.
 #[derive(Clone, Debug, Default)]
 pub struct Hooks {
+    /// The `ELM_HOME` both sides read packages from, instead of the oracle's shared one
+    /// (`run --elm-home`: `mega` is compared in the home it was built with).
+    pub elm_home: Option<PathBuf>,
     /// Replace every nuni type with a wrong one before comparing.
     pub corrupt_nuni_types: bool,
     /// Corrupt every nuni resolution digest before comparing (Check R must catch it).
@@ -263,18 +269,26 @@ pub fn run_project(
     through: Phase,
     hooks: &Hooks,
 ) -> Result<Report, OracleError> {
-    let packages = oracle.ensure_elm_home()?.join("0.19.1/packages");
+    let home = match &hooks.elm_home {
+        Some(h) => h.clone(),
+        None => oracle.ensure_elm_home()?,
+    };
+    let packages = home.join("0.19.1/packages");
     let (project, paths) = nuni_elm_project::load_with(
         dir,
         &nuni_elm_project::Packages { root: &packages, solution: None },
     )
     .map_err(|e| OracleError::Setup(e.to_string()))?;
     let id = project_id(dir, &project.packages[project.root].modules);
-    let pristine = oracle.run(dir, Variant::Pristine, &paths);
+    // A home of its own keys the cache by its path: what it holds is not the shared one.
+    let extra = hooks.elm_home.as_ref().map(|h| h.display().to_string()).unwrap_or_default();
+    let spec =
+        RunSpec { elm_home: hooks.elm_home.as_deref(), key_extra: &extra, ..RunSpec::default() };
+    let pristine = oracle.run_with(dir, Variant::Pristine, &paths, &spec);
     // Types come from the `exposing (..)` rewrite; a comparison through Syntax needs none, so
     // that build is skipped.
     let typed = if pristine.is_ok() && through >= Phase::Types {
-        oracle.run(dir, Variant::RewriteExposing, &paths)
+        oracle.run_with(dir, Variant::RewriteExposing, &paths, &spec)
     } else {
         Err(OracleError::Setup("types not needed".into()))
     };

@@ -12,4 +12,5 @@ projects = [
   { name = "noredink-ui", member = "NoRedInk/noredink-ui@35.9.3", gate = true },
   { name = "elm-pages", member = "dillonkearns/elm-pages@12.4.0", gate = true },
   { name = "elm-spa-example", member = "rtfeldman/elm-spa-example", gate = false },
+  { name = "mega", gate = true, mega_hash = "07706689d137848623652d999c396cf48690f3f9942e3cdd06fa3b470572ec11" },
 ]

@@ -15,6 +15,7 @@ pub mod bench;
 pub mod fetch;
 pub mod gate;
 pub mod manifest;
+pub mod mega;
 pub mod negative;
 pub mod registry;
 pub mod solver;

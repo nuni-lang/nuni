@@ -73,7 +73,7 @@ fn decode(path: &str) -> Result<(), String> {
 
 const USAGE: &str = "usage:
   nuni_parity decode <file.elmi|file.elmo|artifacts.dat>
-  nuni_parity run --project <dir> [--through <phase>]
+  nuni_parity run --project <dir> [--through <phase>] [--elm-home <dir>]
   nuni_parity conformance [<dir>]
   nuni_parity freeze [<dir>]
   nuni_parity bank types|names|mutants <seed> <count>
@@ -99,6 +99,7 @@ phase: syntax, imports, names, types, patterns or main (the default); a rejectio
 phase counts as accept on both sides. The parity records (JSON lines) go to the directory it
 prints. The cache lives in $NUNI_CACHE (default ~/.cache/nuni): oracle/ holds Elm's cached
 outputs, records/ the records, elm-home/ Elm's isolated package cache.
+--elm-home gives both sides another package home (bench's, for mega).
 
 bank writes programs 0..<count> of <seed> into tests/bank/<generator>/<seed>-<n>/, judging
 each with nuni and Elm first: a program Elm cannot judge or a ledger rule touches is dropped,
@@ -178,10 +179,33 @@ fn write_records(
     Ok(Some(dir))
 }
 
-fn run(dir: &str, through: Phase) -> Result<u8, String> {
+/// `run`'s options after the project: `--through PHASE` and `--elm-home DIR`.
+fn run_args(rest: &[&str]) -> Result<(Phase, Option<std::path::PathBuf>), String> {
+    let (mut through, mut home) = (CHECKED_THROUGH, None);
+    let mut it = rest.iter();
+    while let Some(&a) = it.next() {
+        match a {
+            "--through" => {
+                let p = it.next().ok_or("--through needs a phase")?;
+                through = Phase::parse(p).ok_or_else(|| {
+                    format!(
+                        "unknown phase {p:?}; the phases are {}",
+                        Phase::ALL.map(Phase::as_str).join(", ")
+                    )
+                })?;
+            }
+            "--elm-home" => home = Some(it.next().ok_or("--elm-home needs a directory")?.into()),
+            _ => return Err(format!("run: unknown argument {a:?}\n{USAGE}")),
+        }
+    }
+    Ok((through, home))
+}
+
+fn run(dir: &str, through: Phase, elm_home: Option<std::path::PathBuf>) -> Result<u8, String> {
     let oracle = Oracle::from_env().map_err(|e| e.to_string())?;
+    let hooks = nuni_parity::run::Hooks { elm_home, ..Default::default() };
     let report = nuni_base::on_big_stack(|| {
-        nuni_parity::run::run_project(&oracle, Path::new(dir), through, &Default::default())
+        nuni_parity::run::run_project(&oracle, Path::new(dir), through, &hooks)
     })
     .map_err(|e| e.to_string())?;
     let records = write_records(&oracle, &report)?;
@@ -509,14 +533,9 @@ fn main() -> ExitCode {
             Ok(0)
         }
         ["decode", path] => nuni_base::on_big_stack(|| decode(path)).map(|()| 0),
-        ["run", "--project", dir] => run(dir, CHECKED_THROUGH),
-        ["run", "--project", dir, "--through", p] => match Phase::parse(p) {
-            Some(phase) => run(dir, phase),
-            None => Err(format!(
-                "unknown phase {p:?}; the phases are {}",
-                Phase::ALL.map(Phase::as_str).join(", ")
-            )),
-        },
+        ["run", "--project", dir, rest @ ..] => {
+            run_args(rest).and_then(|(through, home)| run(dir, through, home))
+        }
         ["conformance"] => conformance("tests/conformance"),
         ["conformance", dir] => conformance(dir),
         ["freeze"] => freeze("tests/conformance"),
