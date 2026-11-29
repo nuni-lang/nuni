@@ -40,4 +40,14 @@ mod tests {
         assert_eq!(r.next_u64(), 0xe220_a839_7b1d_cdaf);
         assert_eq!(r.next_u64(), 0x6e78_9e6a_a1b9_65f4);
     }
+
+    #[test]
+    fn below_is_pinned() {
+        // The negative suite's mutants are drawn with `below` (plan E1, the mutant manifest),
+        // so its values are pinned too: the first four from seed 0 (computed from the
+        // reference sequence, `x % n`).
+        let mut r = SplitMix64::new(0);
+        let got: Vec<usize> = [10, 1_000, 7, 1 << 20].iter().map(|&n| r.below(n)).collect();
+        assert_eq!(got, [5, 700, 2, 819_692]);
+    }
 }

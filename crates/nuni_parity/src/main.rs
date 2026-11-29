@@ -80,7 +80,7 @@ const USAGE: &str = "usage:
   nuni_parity spec-coverage
   nuni_parity corpus snapshot|solve|fetch|build|report [--jobs N] [--retry] [--variant V]
   nuni_parity corpus check [--through <phase>] [--stripped]
-  nuni_parity negative check [--jobs N] [--spec FILE]
+  nuni_parity negative check [--jobs N] [--spec FILE] [--record-mutants]
   nuni_parity self-snapshot record [--jobs N] [--refreeze-fuzz]
   nuni_parity self-snapshot record --baseline-only [--jobs N] [--set S]...
   nuni_parity self-snapshot check [--jobs N] [--set S]...
@@ -122,7 +122,9 @@ report prints the yield; check compares nuni with every member's cached build, t
 --through (default: the last phase nuni checks, with the types too, from the rewrite-exposing builds;
 --stripped checks the annotation-stripped corpus against its two builds). negative check judges the negative suite in
 parity/negative.toml (elm-format's test files, the conformance tests, corpus mutants in four
-strata) and compares nuni's verdicts with it through the last phase nuni checks. Results are recorded in parity/corpus.toml; re-runs skip what is done.
+strata) and compares nuni's verdicts with it through the last phase nuni checks. Its mutants
+are pinned by parity/mutants.toml: a run stops (exit 2) if any differs, unless --spec names
+another manifest; --record-mutants rewrites the pins (a stated change). Results are recorded in parity/corpus.toml; re-runs skip what is done.
 
 self-snapshot (run from the repository root; architecture D21) records everything nuni outputs
 on fixed inputs: the sets conformance, bank, adversarial, negative, corpus, stripped and fuzz
@@ -388,23 +390,41 @@ fn corpus(step: &str, rest: &[&str]) -> Result<u8, String> {
 /// or another manifest of the same form, such as fresh seeds for mutation fuzzing), from the
 /// repository root.
 fn negative_check(rest: &[&str]) -> Result<u8, String> {
-    let (mut jobs, mut spec_path) = (2, "parity/negative.toml");
+    let (mut jobs, mut spec_path, mut record) = (2, None, false);
     let mut args = rest.iter();
-    while let Some(a) = args.next() {
-        match (*a, args.next()) {
-            ("--jobs", Some(n)) => {
+    while let Some(&a) = args.next() {
+        match a {
+            "--jobs" => {
+                let n = args.next().ok_or(USAGE)?;
                 jobs = n.parse::<usize>().map_err(|_| format!("bad --jobs {n:?}"))?;
             }
-            ("--spec", Some(p)) => spec_path = p,
+            "--spec" => spec_path = Some(*args.next().ok_or(USAGE)?),
+            "--record-mutants" => record = true,
             _ => return Err(USAGE.to_owned()),
         }
     }
+    // The committed suite's mutants are pinned (plan E1); another spec's (mutation fuzzing's
+    // fresh seeds) are not.
+    let pinned = spec_path.is_none();
+    let spec_path = spec_path.unwrap_or("parity/negative.toml");
     let text = std::fs::read_to_string(spec_path)
         .map_err(|e| format!("{spec_path}: {e} (run from the repository root)"))?;
     let spec = nuni_parity::corpus::negative::parse_spec(&text)?;
     let c = corpus_here()?;
+    if record {
+        if !pinned {
+            return Err("--record-mutants pins parity/negative.toml's mutants only".into());
+        }
+        let members = c.mutable_members()?;
+        let generated = nuni_parity::corpus::negative::suite_mutants(&members, &spec);
+        let text = nuni_parity::corpus::negative::render_mutant_manifest(&generated)?;
+        let path = nuni_parity::corpus::negative::MUTANT_MANIFEST;
+        std::fs::write(path, text).map_err(|e| format!("{path}: {e}"))?;
+        println!("pinned {} mutants in {path}", generated.len());
+        return Ok(0);
+    }
     let hooks = env_hooks();
-    let (out, code) = c.negative_check(&spec, jobs, &hooks)?;
+    let (out, code) = c.negative_check(&spec, pinned, jobs, &hooks)?;
     print!("{out}");
     Ok(code)
 }

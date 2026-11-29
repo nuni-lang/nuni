@@ -36,6 +36,8 @@ fn repo(name: &str) -> Option<(PathBuf, PathBuf)> {
         "# no elm-format files, no mutants\nmutants = [\n]\n",
     )
     .unwrap();
+    // No mutants, all pinned.
+    std::fs::write(repo.join("parity/mutants.toml"), "# none\n").unwrap();
     Some((repo, cache))
 }
 
@@ -87,6 +89,17 @@ fn an_internal_error_fails_the_run_and_bad_arguments_exit_2() {
     assert_eq!(out.matches("nuni internal error (after syntax)").count(), 2, "{out}");
     assert!(out.starts_with("INTERNAL grammar/"), "{out}");
     assert_eq!(negative_check(&repo, &cache, &["--jobs", "x"], None).0, 2);
+    // The committed suite's mutants must be pinned: without the manifest the run stops; another
+    // spec (fresh seeds) is not pinned.
+    std::fs::rename(repo.join("parity/mutants.toml"), repo.join("pins.toml")).unwrap();
+    let (code, out) = negative_check(&repo, &cache, &[], None);
+    assert!(
+        code == 2 && out.contains("parity/mutants.toml") && out.contains("--record-mutants"),
+        "{out}"
+    );
+    let (code, out) = negative_check(&repo, &cache, &["--spec", "parity/negative.toml"], None);
+    assert_eq!(code, 0, "{out}");
+    std::fs::rename(repo.join("pins.toml"), repo.join("parity/mutants.toml")).unwrap();
     std::fs::remove_file(repo.join("parity/negative.toml")).unwrap();
     let (code, out) = negative_check(&repo, &cache, &[], None);
     assert_eq!(code, 2, "{out}");

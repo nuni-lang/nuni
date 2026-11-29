@@ -218,20 +218,20 @@ impl Ctx {
             }
         }
         let members = c.mutable_members()?;
-        for ms in &spec.mutants {
-            for (i, mutant) in crate::corpus::negative::mutants(&members, ms).enumerate() {
-                let (member, path, bytes) = mutant?;
-                out.push(Input {
-                    id: format!("mutant/{}-{}-{i}", ms.op.name(), ms.seed),
-                    source: Source::Elm {
-                        dir: member.dir.clone(),
-                        packages: c.cache.join("src"),
-                        solution: Some(member.solution.clone()),
-                        strip: false,
-                        replace: Some((path, bytes)),
-                    },
-                });
-            }
+        let generated = crate::corpus::negative::suite_mutants(&members, &spec);
+        crate::corpus::negative::check_mutant_manifest(&self.repo, &generated)?;
+        for crate::corpus::negative::Generated { id, drawn, .. } in generated {
+            let (member, path, bytes) = drawn?;
+            out.push(Input {
+                id: format!("mutant/{id}"),
+                source: Source::Elm {
+                    dir: member.dir.clone(),
+                    packages: c.cache.join("src"),
+                    solution: Some(member.solution.clone()),
+                    strip: false,
+                    replace: Some((path, bytes)),
+                },
+            });
         }
         Ok(out)
     }

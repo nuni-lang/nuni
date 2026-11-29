@@ -21,6 +21,7 @@
 //!   stratum, the oracle rejects at least 15% of the mutants in its phases (Syntax; Imports or
 //!   Names; Types; Patterns), or the suite is too tame to judge (exit 2).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use nuni_base::Phase;
@@ -123,6 +124,100 @@ pub fn mutants<'m>(
             })
             .ok_or_else(|| "no mutable module found".to_owned())
     })
+}
+
+/// The mutant manifest (plan E1): one digest per generated mutant of `parity/negative.toml`,
+/// so a change to the operators, the generator or the corpus cannot swap the suite unseen.
+pub const MUTANT_MANIFEST: &str = "parity/mutants.toml";
+
+/// One generated mutant of a spec.
+pub struct Generated<'m> {
+    /// Its spec line.
+    pub line: &'m MutantSpec,
+    /// `operator-seed-index`.
+    pub id: String,
+    /// The member, the module's path and the mutated bytes, or why the generator found none.
+    pub drawn: Result<(&'m super::Member, String, Vec<u8>), String>,
+}
+
+/// Every mutant of `spec`, in order.
+pub fn suite_mutants<'m>(
+    members: &'m [(super::Member, Vec<String>)],
+    spec: &'m Spec,
+) -> Vec<Generated<'m>> {
+    let mut out = Vec::new();
+    for line in &spec.mutants {
+        for (i, drawn) in mutants(members, line).enumerate() {
+            out.push(Generated {
+                line,
+                id: format!("{}-{}-{i}", line.op.name(), line.seed),
+                drawn,
+            });
+        }
+    }
+    out
+}
+
+/// A mutant's digest: SHA-256 over its member's key, the module's path and the bytes, so the
+/// same bytes drawn from another member (another project to the oracle) differ.
+fn mutant_digest(member: &str, path: &str, bytes: &[u8]) -> String {
+    let mut all = Vec::with_capacity(member.len() + path.len() + bytes.len() + 2);
+    for part in [member.as_bytes(), path.as_bytes(), bytes] {
+        all.extend_from_slice(part);
+        all.push(0);
+    }
+    crate::oracle::sha256_hex(&all)
+}
+
+/// The manifest's text for `generated` (a mutant the generator found none for has no digest
+/// and cannot be pinned).
+pub fn render_mutant_manifest(generated: &[Generated<'_>]) -> Result<String, String> {
+    let mut out = String::from(
+        "# The negative suite's mutants, pinned (plan E1): `negative check --record-mutants`\n\
+         # rewrites it; `negative check` stops on any difference.\n",
+    );
+    for Generated { id, drawn, .. } in generated {
+        let (member, path, bytes) = drawn.as_ref().map_err(|e| format!("{id}: {e}"))?;
+        out.push_str(&format!("{id} = {}\n", mutant_digest(&member.key, path, bytes)));
+    }
+    Ok(out)
+}
+
+/// Checks `generated` against the committed manifest, both ways: a missing manifest, a mutant
+/// it lacks or has more of, another digest, or one the generator now finds none for is an
+/// error naming the first.
+pub fn check_mutant_manifest(repo: &Path, generated: &[Generated<'_>]) -> Result<(), String> {
+    let path = repo.join(MUTANT_MANIFEST);
+    let text = std::fs::read_to_string(&path).map_err(|e| {
+        format!("{}: {e} (`negative check --record-mutants` writes it)", path.display())
+    })?;
+    let mut want: BTreeMap<&str, &str> = BTreeMap::new();
+    for l in text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+        let (k, v) =
+            l.split_once(" = ").ok_or_else(|| format!("{MUTANT_MANIFEST}: bad line {l:?}"))?;
+        want.insert(k, v);
+    }
+    let stop = |why: String| {
+        Err(format!(
+            "{MUTANT_MANIFEST}: {why} (a changed mutant set is a stated change: `--record-mutants`)"
+        ))
+    };
+    for Generated { id, drawn, .. } in generated {
+        let Some(digest) = want.remove(id.as_str()) else {
+            return stop(format!("mutant {id} is not pinned"));
+        };
+        match drawn {
+            Err(e) => return stop(format!("mutant {id}: {e}")),
+            Ok((member, path, bytes)) if mutant_digest(&member.key, path, bytes) != digest => {
+                return stop(format!("mutant {id} ({} {path}) differs", member.key));
+            }
+            Ok(_) => {}
+        }
+    }
+    if let Some(id) = want.keys().next() {
+        return stop(format!("mutant {id} is pinned but no longer generated"));
+    }
+    Ok(())
 }
 
 /// The sanity rule's inputs: of a stratum's judged mutants, how many the oracle rejected in
@@ -262,6 +357,7 @@ impl Corpus {
     pub fn negative_check(
         &self,
         spec: &Spec,
+        pinned: bool,
         jobs: usize,
         hooks: &Hooks,
     ) -> Result<(String, u8), String> {
@@ -306,44 +402,45 @@ impl Corpus {
         if members.is_empty() && !spec.mutants.is_empty() {
             return Err("no built corpus package to mutate (run `corpus build`)".into());
         }
+        let generated = suite_mutants(&members, spec);
+        if pinned {
+            check_mutant_manifest(&self.repo, &generated)?;
+        }
         let mut planned = Vec::new();
-        for ms in &spec.mutants {
-            for (i, mutant) in mutants(&members, ms).enumerate() {
-                let (member, path, bytes) = mutant?;
-                let id = format!("{}-{}-{i}", ms.op.name(), ms.seed);
-                // One directory per (member, mutant): a mutant ID can draw another member when
-                // the corpus changes, and the old member's files must not be read with the
-                // new one's (Elm builds only the modules it is given; nuni reads `src/`).
-                let dir = self
-                    .cache
-                    .join("negative/mutants")
-                    .join(member.key.replace(['/', '@'], "_"))
-                    .join(&id);
-                for p in member.modules.iter().map(String::as_str).chain(["elm.json"]) {
-                    let to = dir.join(p);
-                    let want = if p == path {
-                        bytes.clone()
-                    } else {
-                        std::fs::read(member.dir.join(p)).map_err(|e| e.to_string())?
-                    };
+        for Generated { line: ms, id, drawn } in generated {
+            let (member, path, bytes) = drawn?;
+            // One directory per (member, mutant): a mutant ID can draw another member when
+            // the corpus changes, and the old member's files must not be read with the
+            // new one's (Elm builds only the modules it is given; nuni reads `src/`).
+            let dir = self
+                .cache
+                .join("negative/mutants")
+                .join(member.key.replace(['/', '@'], "_"))
+                .join(&id);
+            for p in member.modules.iter().map(String::as_str).chain(["elm.json"]) {
+                let to = dir.join(p);
+                let want = if p == path {
+                    bytes.clone()
+                } else {
+                    std::fs::read(member.dir.join(p)).map_err(|e| e.to_string())?
+                };
+                if std::fs::read(&to).ok().as_ref() != Some(&want) {
+                    super::fetch::write_atomic(&to, &want)?;
+                }
+            }
+            // A kernel package's own `Elm.Kernel.X` imports need its `.js` files.
+            let kernel = member.dir.join("src/Elm/Kernel");
+            for js in std::fs::read_dir(&kernel).into_iter().flatten().flatten() {
+                let from = js.path();
+                if from.extension().is_some_and(|x| x == "js") {
+                    let want = std::fs::read(&from).map_err(|e| e.to_string())?;
+                    let to = dir.join("src/Elm/Kernel").join(js.file_name());
                     if std::fs::read(&to).ok().as_ref() != Some(&want) {
                         super::fetch::write_atomic(&to, &want)?;
                     }
                 }
-                // A kernel package's own `Elm.Kernel.X` imports need its `.js` files.
-                let kernel = member.dir.join("src/Elm/Kernel");
-                for js in std::fs::read_dir(&kernel).into_iter().flatten().flatten() {
-                    let from = js.path();
-                    if from.extension().is_some_and(|x| x == "js") {
-                        let want = std::fs::read(&from).map_err(|e| e.to_string())?;
-                        let to = dir.join("src/Elm/Kernel").join(js.file_name());
-                        if std::fs::read(&to).ok().as_ref() != Some(&want) {
-                            super::fetch::write_atomic(&to, &want)?;
-                        }
-                    }
-                }
-                planned.push((id, member, path, dir, ms.op.stratum()));
             }
+            planned.push((id, member, path, dir, ms.op.stratum()));
         }
         // Each mutant is compared as soon as its build is judged, and only its comparison is
         // kept: holding every outcome (each with its member's `.elmi` and `.elmo` bytes) until
@@ -516,6 +613,68 @@ impl Corpus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_mutant_manifest_stops_on_every_kind_of_difference() {
+        let repo =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/unit-tmp/mutant-manifest");
+        std::fs::create_dir_all(repo.join("parity")).unwrap();
+        let member = super::super::Member {
+            key: "a/b@1.0.0".into(),
+            dir: PathBuf::new(),
+            modules: Vec::new(),
+            outcome: None,
+            typed: None,
+            crash: None,
+            solution: Vec::new(),
+        };
+        let line = MutantSpec { op: Operator::ALL[0], seed: 1, count: 2 };
+        let make = |bytes: &[&[u8]]| -> Vec<Generated<'_>> {
+            bytes
+                .iter()
+                .enumerate()
+                .map(|(i, b)| Generated {
+                    line: &line,
+                    id: format!("x-1-{i}"),
+                    drawn: Ok((&member, "src/A.elm".into(), b.to_vec())),
+                })
+                .collect()
+        };
+        let pinned = make(&[b"one", b"two"]);
+        let check = |g: &[Generated<'_>]| check_mutant_manifest(&repo, g);
+        let _ = std::fs::remove_file(repo.join(MUTANT_MANIFEST));
+        assert!(check(&pinned).unwrap_err().contains("--record-mutants"));
+        std::fs::write(repo.join(MUTANT_MANIFEST), render_mutant_manifest(&pinned).unwrap())
+            .unwrap();
+        assert_eq!(check(&pinned), Ok(()));
+        assert!(
+            check(&make(&[b"one", b"2"]))
+                .unwrap_err()
+                .contains("x-1-1 (a/b@1.0.0 src/A.elm) differs")
+        );
+        assert!(
+            check(&make(&[b"one"]))
+                .unwrap_err()
+                .contains("x-1-1 is pinned but no longer generated")
+        );
+        assert!(check(&make(&[b"one", b"two", b"3"])).unwrap_err().contains("x-1-2 is not pinned"));
+        let mut failed = make(&[b"one", b"two"]);
+        failed[1].drawn = Err("no mutable module found".into());
+        assert!(check(&failed).unwrap_err().contains("x-1-1: no mutable module found"));
+        // The member is part of the digest: the same bytes from another member differ.
+        let other = super::super::Member {
+            key: "c/d@1.0.0".into(),
+            dir: PathBuf::new(),
+            modules: Vec::new(),
+            outcome: None,
+            typed: None,
+            crash: None,
+            solution: Vec::new(),
+        };
+        let mut moved = make(&[b"one", b"two"]);
+        moved[0].drawn = Ok((&other, "src/A.elm".into(), b"one".to_vec()));
+        assert!(check(&moved).unwrap_err().contains("x-1-0 (c/d@1.0.0 src/A.elm) differs"));
+    }
 
     #[test]
     fn the_manifest_parses() {
