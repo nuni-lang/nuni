@@ -261,3 +261,6 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - Open, R4: `blocked` names no blocking import; `--help` does not define `blocked` or `import cycle`.
 - Open, R5 (rest): `nuni_parity run` without `--project` prints only the help; with a missing directory it reports an oracle setup failure.
 - D5 (noted): the `main` rules live in chapter 04 (modules), as the plan put them; the appendix links them.
+
+## M6 CP1 (releases and the bench harness), rounds 1-2
+- B1 nuni runs counted at any exit code (an input error or panic would time as a fast pass): only 0 or 1 with setup's record, setup validated the same way, a record with no module accepted refused. B2 `--project` with an unknown name measured nothing and exited 0: refused, listing the names. N1 a CLI byte test at every `--jobs`; N2 stderr kept beside stdout and quoted in errors; N3-N5 help, doc, commit checked before measuring. Round 2: approved. Full suite (release, oracle required): 60 binaries pass.

@@ -551,8 +551,8 @@ fn version_names_the_build() {
 
 #[test]
 fn every_thread_count_prints_the_same_bytes() {
-    // I8 at the CLI (plan M6): `--jobs` reaches the check, and the output is identical at
-    // every thread count, stdout and stderr. Several modules, errors in two of them.
+    // I8 at the CLI (plan M6): the output is identical at every thread count, stdout and
+    // stderr. Several modules, errors in two of them.
     let dir = app_dir("jobs-app");
     let src = std::path::Path::new(&dir).join("src");
     std::fs::write(

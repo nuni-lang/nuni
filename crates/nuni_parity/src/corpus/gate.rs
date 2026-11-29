@@ -664,6 +664,30 @@ impl Corpus {
         let mut rows: Vec<Row> = Vec::new();
         let mut gates = Vec::new();
         let mut any_under_load = false;
+        // Before measuring: a results file must name its commit.
+        let commit = std::process::Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(&self.repo)
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            .unwrap_or_default();
+        let cpu = std::fs::read_to_string("/proc/cpuinfo")
+            .ok()
+            .and_then(|s| {
+                s.lines()
+                    .find(|l| l.starts_with("model name"))
+                    .and_then(|l| l.split(':').nth(1))
+                    .map(|m| m.trim().to_owned())
+            })
+            .unwrap_or_default();
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        if commit.is_empty() {
+            return Err("bench: `git rev-parse HEAD` failed; run it from the repository".into());
+        }
         for p in select(spec, only)? {
             let work = self.work_dir("0.19.1", p);
             let nuni_home = bench.join(format!("home-nuni-{}", p.name));
@@ -768,29 +792,6 @@ impl Corpus {
             }
         }
         let code = exit_code(&gates, any_under_load);
-        let commit = std::process::Command::new("git")
-            .args(["rev-parse", "HEAD"])
-            .current_dir(&self.repo)
-            .output()
-            .ok()
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-            .unwrap_or_default();
-        let cpu = std::fs::read_to_string("/proc/cpuinfo")
-            .ok()
-            .and_then(|s| {
-                s.lines()
-                    .find(|l| l.starts_with("model name"))
-                    .and_then(|l| l.split(':').nth(1))
-                    .map(|m| m.trim().to_owned())
-            })
-            .unwrap_or_default();
-        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        if commit.is_empty() {
-            return Err("bench: `git rev-parse HEAD` failed; run it from the repository".into());
-        }
         let short = &commit[..commit.len().min(12)];
         fetch::write_atomic(
             &bench.join("results").join(format!("{stamp}-{short}.json")),
