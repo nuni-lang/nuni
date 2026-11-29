@@ -58,6 +58,8 @@ command set is a sketch, not fixed:
 | `nuni build` | compile | the backend |
 | `nuni run [--watch]` | build and run; `--watch` rebuilds on change | the backend |
 | `nuni format` | format files in place (`--check` for CI) | formatter parity |
+| `nuni test [--watch]` | run the project's tests | a test runner (needs the backend) |
+| `nuni bench` | run the project's benchmarks: medians, spread, and A/B against a saved baseline | the backend, after `test` |
 | `nuni lsp` | the language server on stdio | divergence (Editor tooling, language-ideas.md) |
 | `nuni add <pkg>`, `nuni rm <pkg>` | edit the project manifest's dependencies | nuni's own project format and packages |
 
@@ -72,8 +74,8 @@ Decisions, OPEN:
   hidden group, `nuni debug <phase> <file>`, so the user-facing surface stays the short list
   above.
 - **Shape rules:** every command works from any directory inside a project (it finds the
-  manifest upward, like cargo); `--watch` is a shared flag (`check --watch` too) rather than
+  manifest upward, like cargo); `--watch` is a shared flag (`check --watch`, `test --watch` too) rather than
   a `run`-only one; `rm` is an alias of `remove`; exit codes are 0 ok, 1 errors reported,
   2 usage, as `check` already does.
-- Likely additions when their pieces exist: `new`/`init`, `test`, `doc` (already in the
-  "one binary for everything" list in language-ideas.md).
+- Likely additions when their pieces exist: `new`/`init`, `doc` (already in the "one binary
+  for everything" list in language-ideas.md).
