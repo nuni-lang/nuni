@@ -42,6 +42,21 @@ struct Queue {
     /// Per module: whether an import finished with a verdict other than `Accept`.
     blocked: Vec<bool>,
     results: Vec<Analyzed>,
+    /// Set by a panic outside an analysis (the queue's own bookkeeping): every worker leaves,
+    /// so the scope joins and re-raises it instead of waiting forever.
+    stop: bool,
+}
+
+/// Sets [`Queue::stop`] when a worker unwinds outside an analysis.
+struct StopOnPanic<'a>(&'a Mutex<Queue>, &'a Condvar);
+
+impl Drop for StopOnPanic<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).stop = true;
+            self.1.notify_all();
+        }
+    }
 }
 
 /// Gives every slot a verdict; results are indexed like `slots`.
@@ -73,6 +88,7 @@ pub(crate) fn run(
             .collect(),
         blocked: vec![false; n],
         results: (0..n).map(|_| Analyzed::default()).collect(),
+        stop: false,
     };
     for (i, s) in slots.iter().enumerate() {
         match s.decided {
@@ -98,10 +114,14 @@ pub(crate) fn run(
     let queue = Mutex::new(q);
     let wake = Condvar::new();
     let work = || {
+        let _guard = StopOnPanic(&queue, &wake);
         loop {
             let job = {
                 let mut g = queue.lock().unwrap_or_else(|e| e.into_inner());
                 loop {
+                    if g.stop {
+                        break None;
+                    }
                     if let Some(i) = g.ready.pop() {
                         break Some((i, Job::Counted));
                     }
@@ -200,6 +220,7 @@ pub(crate) fn run(
         });
     }
     let q = queue.into_inner().unwrap_or_else(|e| e.into_inner());
+    assert!(!q.stop, "phase 3 stopped on a panic outside an analysis");
     debug_assert!(
         q.unfinished == 0 && q.ready.is_empty() && q.extra.is_empty() && q.recovering.is_empty()
     );
@@ -323,11 +344,7 @@ fn analyze(
             interface: Some(out.interface),
         },
         Err(panic) => {
-            let what = panic
-                .downcast_ref::<&str>()
-                .map(|s| (*s).to_owned())
-                .or_else(|| panic.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "a panic".to_owned());
+            let what = crate::panic_message(&*panic);
             Analyzed {
                 verdict: None,
                 diagnostics: vec![Diagnostic::internal(

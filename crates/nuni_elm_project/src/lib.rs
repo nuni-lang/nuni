@@ -188,9 +188,19 @@ fn solution_of(elm: &ElmJson, pkgs: &Packages<'_>) -> Result<Vec<(String, Versio
 /// returns each root module's path relative to `dir` (`src/A/B.elm`, with `/` separators), in
 /// the order of the root package's modules.
 pub fn load_with(dir: &Path, pkgs: &Packages<'_>) -> Result<(Project, Vec<String>), LoadError> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    load_with_threads(dir, pkgs, threads)
+}
+
+/// [`load_with`], reading the module files on at most `threads` threads (`nuni check
+/// --jobs`). A read error is the first in walk order, whatever the thread count.
+pub fn load_with_threads(
+    dir: &Path,
+    pkgs: &Packages<'_>,
+    threads: usize,
+) -> Result<(Project, Vec<String>), LoadError> {
     let elm = read_elm_json(dir)?;
     required_dependencies(&elm).map_err(|e| at_file(dir, e))?;
-    let (modules, paths) = read_modules(dir, &elm.source_dirs)?;
     let solution = solution_of(&elm, pkgs)?;
     let index: std::collections::HashMap<&str, usize> =
         solution.iter().enumerate().map(|(i, (n, _))| (n.as_str(), i + 1)).collect();
@@ -204,29 +214,65 @@ pub fn load_with(dir: &Path, pkgs: &Packages<'_>) -> Result<(Project, Vec<String
             })
             .collect()
     };
-    let name = elm.name.clone().unwrap_or_else(|| "app".to_owned());
-    let mut packages = vec![Package {
-        direct_deps: deps_of(&elm.dependencies)?,
-        exposed: elm.exposed.clone(),
-        kernel_modules: kernel_modules(dir),
-        modules,
-        name,
-    }];
+    // Two parallel passes: each package's elm.json and walk, then every file's read (the root
+    // package holds most of the bytes, so one job per package would serialize on it).
+    // Results and the first error come in package and walk order, whatever the thread count.
+    let dirs: Vec<PathBuf> = std::iter::once(dir.to_path_buf())
+        .chain(solution.iter().map(|(n, v)| pkgs.root.join(n).join(v.to_string())))
+        .collect();
+    // A thread costs about as much as walking a few packages or reading a few dozen files, so
+    // each pass starts no more than its work pays for (small projects stay on one thread).
+    let walkers = threads.min(1 + dirs.len() / PACKAGES_PER_THREAD);
+    let loaded = parallel_in_order(walkers, dirs.len(), |i| -> Result<Option<Loaded>, LoadError> {
+        let pdir = &dirs[i];
+        if i > 0 && !pdir.is_dir() {
+            return Ok(None);
+        }
+        let json = if i == 0 { None } else { Some(read_elm_json(pdir)?) };
+        let source_dirs = json.as_ref().map_or(&elm.source_dirs, |j| &j.source_dirs);
+        let Walked { modules, paths, files } = read_modules(pdir, source_dirs)?;
+        Ok(Some(Loaded { json, modules, paths, files, kernel_modules: kernel_modules(pdir) }))
+    });
+    let mut loaded = loaded;
+    let files: Vec<&PathBuf> =
+        loaded.iter().flatten().flatten().flat_map(|l| l.files.iter()).collect();
+    let readers = threads.min(1 + files.len() / FILES_PER_THREAD);
+    let mut bytes = parallel_in_order(readers, files.len(), |i| {
+        std::fs::read(files[i]).map_err(|e| LoadError(format!("{}: {e}", files[i].display())))
+    })
+    .into_iter();
+    for l in loaded.iter_mut().flatten().flatten() {
+        for m in &mut l.modules {
+            m.bytes = bytes.next().expect("one read per file")?;
+        }
+    }
+    let mut packages = Vec::with_capacity(dirs.len());
+    let mut root_paths = Vec::new();
     let mut missing = Vec::new();
-    for (n, v) in &solution {
-        let pdir = pkgs.root.join(n).join(v.to_string());
-        if !pdir.is_dir() {
+    for (i, l) in loaded.into_iter().enumerate() {
+        let Some(l) = l? else {
+            let (n, v) = &solution[i - 1];
             missing.push(format!("{n} {v}"));
             continue;
-        }
-        let pjson = read_elm_json(&pdir)?;
-        let (modules, _) = read_modules(&pdir, &pjson.source_dirs)?;
-        packages.push(Package {
-            name: n.clone(),
-            direct_deps: deps_of(&pjson.dependencies)?,
-            exposed: pjson.exposed,
-            kernel_modules: kernel_modules(&pdir),
-            modules,
+        };
+        packages.push(match l.json {
+            None => {
+                root_paths = l.paths;
+                Package {
+                    direct_deps: deps_of(&elm.dependencies)?,
+                    exposed: elm.exposed.clone(),
+                    kernel_modules: l.kernel_modules,
+                    modules: l.modules,
+                    name: elm.name.clone().unwrap_or_else(|| "app".to_owned()),
+                }
+            }
+            Some(pjson) => Package {
+                name: solution[i - 1].0.clone(),
+                direct_deps: deps_of(&pjson.dependencies)?,
+                exposed: pjson.exposed,
+                kernel_modules: l.kernel_modules,
+                modules: l.modules,
+            },
         });
     }
     if !missing.is_empty() {
@@ -236,7 +282,63 @@ pub fn load_with(dir: &Path, pkgs: &Packages<'_>) -> Result<(Project, Vec<String
             missing.join(", ")
         )));
     }
-    Ok((Project { packages, root: 0 }, paths))
+    Ok((Project { packages, root: 0 }, root_paths))
+}
+
+/// The modules a walk found: each without its bytes yet, with its path relative to the
+/// project and its file.
+struct Walked {
+    modules: Vec<ModuleSource>,
+    paths: Vec<String>,
+    files: Vec<PathBuf>,
+}
+
+/// Packages walked, and files read, per loading thread at least (M6 CP4: below that a thread
+/// costs more than it saves; noredink-ui, 36 packages and 323 files, still gets the threads).
+const PACKAGES_PER_THREAD: usize = 4;
+const FILES_PER_THREAD: usize = 16;
+
+/// One package as a loading job returns it (`json` is `None` for the root).
+struct Loaded {
+    json: Option<ElmJson>,
+    modules: Vec<ModuleSource>,
+    paths: Vec<String>,
+    files: Vec<PathBuf>,
+    kernel_modules: Vec<String>,
+}
+
+/// `f` over `0..n` on at most `threads` threads, the results in index order.
+fn parallel_in_order<R: Send>(threads: usize, n: usize, f: impl Fn(usize) -> R + Sync) -> Vec<R> {
+    let workers = threads.clamp(1, n.max(1));
+    if workers == 1 {
+        return (0..n).map(f).collect();
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut out: Vec<Option<R>> = (0..n).map(|_| None).collect();
+    let parts: Vec<Vec<(usize, R)>> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut mine = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if i >= n {
+                            break mine;
+                        }
+                        mine.push((i, f(i)));
+                    }
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
+            .collect()
+    });
+    for (i, r) in parts.into_iter().flatten() {
+        out[i] = Some(r);
+    }
+    out.into_iter().map(|r| r.expect("every index ran")).collect()
 }
 
 /// A standalone file as the one module of an application that depends on the newest elm/core
@@ -252,7 +354,7 @@ pub fn load_file(bytes: Vec<u8>, root: &Path) -> Result<Project, LoadError> {
         .ok_or_else(|| LoadError(format!("elm/core is not installed under {}", root.display())))?;
     let pdir = core.join(newest.to_string());
     let pjson = read_elm_json(&pdir)?;
-    let (modules, _) = read_modules(&pdir, &pjson.source_dirs)?;
+    let Walked { modules, files: found, .. } = read_modules(&pdir, &pjson.source_dirs)?;
     let app = Package {
         name: "app".to_owned(),
         direct_deps: vec![1],
@@ -266,6 +368,10 @@ pub fn load_file(bytes: Vec<u8>, root: &Path) -> Result<Project, LoadError> {
         kernel_modules: kernel_modules(&pdir),
         modules,
     };
+    let mut core = core;
+    for (m, f) in core.modules.iter_mut().zip(&found) {
+        m.bytes = std::fs::read(f).map_err(|e| LoadError(format!("{}: {e}", f.display())))?;
+    }
     Ok(Project { packages: vec![app, core], root: 0 })
 }
 
@@ -308,12 +414,10 @@ fn at_file(dir: &Path, e: LoadError) -> LoadError {
 }
 
 /// The modules under `source_dirs` of `dir`, and their paths relative to `dir`.
-fn read_modules(
-    dir: &Path,
-    source_dirs: &[String],
-) -> Result<(Vec<ModuleSource>, Vec<String>), LoadError> {
+fn read_modules(dir: &Path, source_dirs: &[String]) -> Result<Walked, LoadError> {
     let mut modules = Vec::new();
     let mut paths = Vec::new();
+    let mut found = Vec::new();
     for sd in source_dirs {
         let root = dir.join(sd);
         let mut files = Vec::new();
@@ -325,15 +429,15 @@ fn read_modules(
             }
             let name = module_name(rel)
                 .ok_or_else(|| LoadError(format!("{}: non-UTF-8 path", f.display())))?;
-            let bytes =
-                std::fs::read(&f).map_err(|e| LoadError(format!("{}: {e}", f.display())))?;
             let rel_path: Vec<&str> =
                 rel.components().filter_map(|c| c.as_os_str().to_str()).collect();
             paths.push(format!("{sd}/{}", rel_path.join("/")));
-            modules.push(ModuleSource { name, bytes, in_source_dir: true });
+            // Read later, in parallel (`read_bytes`).
+            modules.push(ModuleSource { name, bytes: Vec::new(), in_source_dir: true });
+            found.push(f);
         }
     }
-    Ok((modules, paths))
+    Ok(Walked { modules, paths, files: found })
 }
 
 /// The kernel modules of the sources at `dir`: `Elm.Kernel.X` for each `src/Elm/Kernel/X.js`.

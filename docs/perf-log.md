@@ -798,3 +798,34 @@ modules at 8x) 1.92/1.97/1.98; importers (1,000 importers of 10,000 values at 8x
 1.68/1.81/1.91. Per importer, the interface alone doubling: 143,127 / 143,238 / 143,400 /
 145,694 Ir (x1.001/1.001/1.016; bound 1.10). poly-dag-20 and let-double-20 end in `limit`.
 No CP5 item from scaling.
+
+### CP4: one pool, pipelined discovery, parallel loading (2026-11-29, load 1.0–2.1)
+Trace (`NUNI_TIMINGS=1`, median of 20, ms) after CP4, against CP3's:
+
+| Project | load | parse (busy, threads) | resolve | analyze (busy, threads) | finish | total (CP3) |
+|---|---|---|---|---|---|---|
+| noredink-ui | 4.0 (8.0) | 6.5 (86.4, 24) (16.0) | 2.1 | 18.5 (133.0, 24) | 5.9 | 37.7 (51.9) |
+| elm-pages | 4.8 (10.4) | 7.6 (111.7, 24) (18.8) | 2.7 | 31.5 (160.8, 24) | 7.1 | 54.5 (70.0) |
+| mega | 5.8 (12.8) | 10.7 (178.1, 24) (20.7) | 3.2 | 23.8 (342.0, 24) | 10.0 | 55.4 (71.7) |
+| elm-spa-example | 1.0 (1.8) | 2.3 (8.5, 5) (7.2) | 0.5 | 8.6 (21.5, 24) | 1.3 | 13.8 (19.8) |
+
+Changes: phase 1 is one crawl (`crawl.rs`): a parse job resolves its imports and queues what
+it reaches, workers start as work appears; the loader walks each package and reads each file
+in parallel. Every job is under `catch_unwind`, and a panic outside one stops the pool.
+- Parsing every file up front (no import chain) was tried: parse 6.0–7.6 ms against 6.8–7.4,
+  not kept; the crawl still never reads a module nothing imports.
+- Thread count, whole check on noredink-ui: `--jobs` 4 48–52 ms, 8 35–39, 12 33–34, 24 (the
+  default) 37–39. SMT siblings slow the jobs: parse busy doubles from 8 to 24 threads.
+- First A/B against milestone-5 (119 workloads): small workloads +5–17% (let-dag-15 +17%,
+  top-dag-20 +16%), from thread starts in the loader and the crawl; `--jobs 1` was faster on
+  each. Fixed by starting a worker only for 64 KiB of queued source per running worker, and
+  by sizing the loader's passes; then rec-imported-* +5–12% (two large roots parsed one after
+  the other: the first worker started only after a job): fixed by considering a start when a
+  job is taken too.
+- Final A/B (`perf/ab.sh`, through main, 15 runs, 119 workloads, load 1.3–4.6): median −1.2%;
+  over 3% only mm-wide-4x, mm-bigiface-8x, let-double-15 and s5-case-8x, re-measured at load
+  1.1: −0.7%, −1.2%, −2.7%, +2.1% (s5-case-4x +2.9%). Faster: mm-types-1x −19.7%,
+  mm-both-8x −19.1%, mm-layer-1x −17.2%, chain10k 1x/4x −14.2%, importers-4x −13.5%,
+  mm-chain-1x −12.3%, mm-bigiface-1x −11.7%.
+Gates unchanged: 61 test binaries; conformance 326; negative suite, corpus 13,927 and stripped
+10,918 with 0 mismatches and the same first-error counts; fuzz 60 s per target clean.

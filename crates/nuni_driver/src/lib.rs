@@ -15,10 +15,11 @@
 //! Results are sorted by module and each module's diagnostics by (span, phase, code,
 //! message), so output never depends on scheduling (I8).
 
+mod crawl;
 mod imports;
 mod schedule;
 
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -107,6 +108,10 @@ pub struct Options {
 pub struct Inject {
     /// Analysis of these modules panics.
     pub panic: Vec<String>,
+    /// Parsing these modules panics (phase 1).
+    pub parse_panic: Vec<String>,
+    /// Phase 2 panics, outside any job: the check must crash, never hang.
+    pub resolve_panic: bool,
     /// Analysis of these modules ends in a work limit.
     pub limit: Vec<String>,
 }
@@ -377,11 +382,6 @@ fn imports_of(
     out
 }
 
-/// Source bytes per parsing worker. Starting a thread costs about as much as lexing and parsing
-/// 10 KiB; this keeps the dozen small modules of elm/core's default imports on one thread
-/// (W1 with 24 threads, a worker per module: +7.7%, M3 CP3).
-const BYTES_PER_WORKER: usize = 256 << 10;
-
 /// A package's default imports. Elm requires elm/core in every project; a project built
 /// without it (an in-memory test project) gets none rather than eleven failures.
 fn defaults_of(project: &Project, package: usize) -> &'static [nuni_canon::ImportSpec] {
@@ -390,42 +390,13 @@ fn defaults_of(project: &Project, package: usize) -> &'static [nuni_canon::Impor
     if has_core { nuni_canon::default_imports(&pkg.name) } else { &[] }
 }
 
-/// Runs `f` on every index in `0..n` over at most `workers` threads with 64 MiB stacks, and
-/// returns the results in index order. Inline when one worker suffices.
-fn parallel_map<R: Send>(workers: usize, n: usize, f: impl Fn(usize) -> R + Sync) -> Vec<R> {
-    let workers = workers.clamp(1, n.max(1));
-    if workers == 1 {
-        return (0..n).map(f).collect();
-    }
-    let next = AtomicUsize::new(0);
-    let parts: Vec<Vec<(usize, R)>> = std::thread::scope(|s| {
-        let handles: Vec<_> = (0..workers)
-            .map(|_| {
-                std::thread::Builder::new()
-                    .stack_size(nuni_base::STACK_SIZE)
-                    .spawn_scoped(s, || {
-                        let mut out = Vec::new();
-                        loop {
-                            let i = next.fetch_add(1, Ordering::Relaxed);
-                            if i >= n {
-                                break out;
-                            }
-                            out.push((i, f(i)));
-                        }
-                    })
-                    .expect("spawning a worker")
-            })
-            .collect();
-        handles
-            .into_iter()
-            .map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
-            .collect()
-    });
-    let mut out: Vec<Option<R>> = (0..n).map(|_| None).collect();
-    for (i, r) in parts.into_iter().flatten() {
-        out[i] = Some(r);
-    }
-    out.into_iter().map(|r| r.expect("every index ran")).collect()
+/// The message of a caught panic.
+pub(crate) fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
+    panic
+        .downcast_ref::<&str>()
+        .map(|s| (*s).to_owned())
+        .or_else(|| panic.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "a panic".to_owned())
 }
 
 /// An empty interface, for a module that was not analyzed (or whose analysis panicked).
@@ -445,7 +416,7 @@ fn empty_interface(module: ModuleId, canonical: nuni_ir::ModuleName) -> Arc<Inte
 }
 
 /// A module after phase 1.
-struct Parsed<'s> {
+pub(crate) struct Parsed<'s> {
     tree: SyntaxTree,
     local: LocalInterner<'s>,
     diagnostics: Vec<Diagnostic>,
@@ -456,6 +427,8 @@ struct Parsed<'s> {
     /// Its header and imports parsed (`SyntaxTree::analyzable`): with syntax errors elsewhere,
     /// its imports are resolved and its other declarations analyzed (plan M5, recovery).
     analyzable: bool,
+    /// Its parse panicked: decided `Internal`, its imports not followed.
+    panicked: bool,
 }
 
 /// A [`Parsed`] module after the phase-2 merge, without its local table.
@@ -467,6 +440,7 @@ struct Read {
     name: String,
     ok: bool,
     analyzable: bool,
+    panicked: bool,
 }
 
 /// A module after phase 2.
@@ -505,7 +479,7 @@ struct Slot {
 }
 
 /// Phase 1 for one module: its source, tree, header checks and imports.
-fn parse_one<'s>(
+pub(crate) fn parse_one<'s>(
     project: &Project,
     order: &[(usize, usize)],
     sources: &'s [OnceLock<SourceText>],
@@ -555,28 +529,7 @@ fn parse_one<'s>(
     let analyzable = ok || tree.analyzable();
     let imports =
         if analyzable { imports_of(&tree, source.bytes(), file, project, p) } else { Vec::new() };
-    Parsed { tree, local, diagnostics: diags, name, imports, ok, analyzable }
-}
-
-/// Phase 1 for the modules of `wave`, in parallel.
-fn parse_wave<'s>(
-    project: &Project,
-    order: &[(usize, usize)],
-    sources: &'s [OnceLock<SourceText>],
-    (threads, meter): (usize, &Meter),
-    wave: &[usize],
-    parsed: &mut [Option<Parsed<'s>>],
-) {
-    let bytes: usize =
-        wave.iter().map(|&i| project.packages[order[i].0].modules[order[i].1].bytes.len()).sum();
-    let workers = threads.min(1 + bytes / BYTES_PER_WORKER);
-    meter.workers(workers.clamp(1, wave.len().max(1)));
-    let out = parallel_map(workers, wave.len(), |k| {
-        meter.job(|| parse_one(project, order, sources, wave[k]))
-    });
-    for (&i, p) in wave.iter().zip(out) {
-        parsed[i] = Some(p);
-    }
+    Parsed { tree, local, diagnostics: diags, name, imports, ok, analyzable, panicked: false }
 }
 
 /// Checks a project. Never fails: every problem is a diagnostic or a verdict.
@@ -602,61 +555,31 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
     let threads = options.threads.max(1);
     let n = order.len();
 
-    // Phases 1 and 2 as a crawl, the way Elm's builder crawls (`Build.hs:255-333`): parse the
-    // root package's modules, resolve their imports, then parse the dependency modules they
-    // reach, until nothing new is reached. A dependency module nothing imports is never read.
-    // The set parsed depends only on the graph, never on scheduling.
+    // Phase 1, the crawl (`crawl.rs`): from the root package's modules to every module they
+    // reach, each parsed once and its imports resolved as soon as it is.
     let sources: Vec<OnceLock<SourceText>> = (0..n).map(|_| OnceLock::new()).collect();
-    let mut parsed: Vec<Option<Parsed<'_>>> = (0..n).map(|_| None).collect();
-    let mut targets: Vec<Vec<Target>> = vec![Vec::new(); n];
-    let mut shadowed: Vec<Option<usize>> = vec![None; n];
-    let mut wave: Vec<usize> = (0..n).filter(|&i| order[i].0 == project.root).collect();
-    let mut queued = vec![false; n];
-    for &i in &wave {
-        queued[i] = true;
-    }
-    parse_wave(project, &order, &sources, (threads, &parse_meter), &wave, &mut parsed);
-    // Every module's name: dependency modules are named by their paths, the root package's
-    // (all parsed now) by their headers when standalone.
-    let all_names: Vec<String> = (0..n)
-        .map(|i| match &parsed[i] {
-            Some(p) => p.name.clone(),
-            None => project.packages[order[i].0].modules[order[i].1].name.clone(),
-        })
-        .collect();
+    let empty = SourceText::new(Vec::new()).expect("an empty source");
+    let all_names: Vec<String> =
+        order.iter().map(|&(p, m)| project.packages[p].modules[m].name.clone()).collect();
     let scope = imports::Scope::new(project, order.iter().map(|&(p, _)| p).collect(), &all_names);
-    loop {
-        let mut next = Vec::new();
-        for &i in &wave {
-            let p = parsed[i].as_mut().expect("parsed in this wave");
-            // A shadowed module is never read (`Build.hs:276-278`), as in Elm. A syntax-broken
-            // one is never part of the graph Elm checks; when its header and imports parsed, its
-            // imports are still followed, so its other declarations can be analyzed (the
-            // modules only it reaches are hidden from the results).
-            shadowed[i] = scope.shadowed(i, &p.name);
-            if !p.analyzable || shadowed[i].is_some() {
-                continue;
-            }
-            targets[i] = scope.resolve(i, &p.imports, &mut p.diagnostics);
-            for t in &targets[i] {
-                if let Target::Module(m) = *t
-                    && !queued[m]
-                {
-                    queued[m] = true;
-                    next.push(m);
-                }
-            }
-        }
-        if next.is_empty() {
-            break;
-        }
-        next.sort_unstable();
-        parse_wave(project, &order, &sources, (threads, &parse_meter), &next, &mut parsed);
-        wave = next;
-    }
+    let roots: Vec<usize> = (0..n).filter(|&i| order[i].0 == project.root).collect();
+    let crawl::Crawled { parsed, targets, shadowed, queued } = crawl::crawl(
+        project,
+        &order,
+        &sources,
+        &empty,
+        &scope,
+        options,
+        (threads, &parse_meter),
+        roots,
+    );
+    let mut parsed = parsed;
     drop(scope);
     let parse = parse_meter.phase("parse", start.elapsed());
     let resolve_start = Instant::now();
+    if options.inject.resolve_panic {
+        panic!("injected by the robustness test");
+    }
     // Cycles, and the modules Elm reads, over the syntax-clean modules only.
     let broken: Vec<bool> = parsed.iter().map(|p| p.as_ref().is_some_and(|p| !p.ok)).collect();
     let clean_targets: Vec<Vec<Target>> = targets
@@ -703,9 +626,9 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
     // The local tables, which borrow the sources, end here.
     let mut read: Vec<Read> = Vec::with_capacity(n);
     for (slot, p) in parsed.into_iter().enumerate() {
-        if let Some(Parsed { tree, local, diagnostics, name, ok, analyzable, .. }) = p {
+        if let Some(Parsed { tree, local, diagnostics, name, ok, analyzable, panicked, .. }) = p {
             drop(local);
-            read.push(Read { slot, tree, diagnostics, name, ok, analyzable });
+            read.push(Read { slot, tree, diagnostics, name, ok, analyzable, panicked });
         }
     }
     let mut sources: Vec<Option<SourceText>> =
@@ -715,7 +638,7 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
         id_of[r.slot] = Some(ModuleId(k as u32));
     }
     let mut slots: Vec<Slot> = Vec::with_capacity(read.len());
-    for Read { slot: i, tree, diagnostics, name, ok, analyzable } in read {
+    for Read { slot: i, tree, diagnostics, name, ok, analyzable, panicked } in read {
         let pk = order[i].0;
         let (author, proj) =
             project.packages[pk].name.split_once('/').unwrap_or(("author", "project"));
@@ -751,7 +674,9 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
         }
         // Elm never reads a shadowed module (`Build.hs:276-278`): blocked, whatever it holds.
         let diagnostics = if shadowed[i].is_some() { Vec::new() } else { diagnostics };
-        let decided = if shadowed[i].is_some() {
+        let decided = if panicked {
+            Some(Verdict::Internal)
+        } else if shadowed[i].is_some() {
             graph.then_some(Verdict::Blocked).or(Some(Verdict::Accept))
         } else if !ok {
             Some(Verdict::Reject(Phase::Syntax))
@@ -769,7 +694,10 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
             name,
             canonical,
             file: FileId(i as u32),
-            source: sources[i].take().expect("read modules have a source"),
+            // A module whose parse panicked before its source was made has none.
+            source: sources[i]
+                .take()
+                .unwrap_or_else(|| SourceText::new(Vec::new()).expect("an empty source")),
             tree,
             diagnostics,
             imports,

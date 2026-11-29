@@ -228,7 +228,11 @@ fn injected_panics_and_limits_block_dependents_and_the_pool_drains() {
     for threads in [0, 1, 3, 64] {
         let options = Options {
             threads,
-            inject: Inject { panic: vec!["Panics".into()], limit: vec!["Limited".into()] },
+            inject: Inject {
+                panic: vec!["Panics".into()],
+                limit: vec!["Limited".into()],
+                ..Inject::default()
+            },
             ..Options::default()
         };
         let r = run(project(), options);
@@ -386,8 +390,8 @@ fn through_syntax_ignores_the_import_graph() {
 }
 
 #[test]
-fn a_large_wave_parses_in_parallel_with_the_same_result() {
-    // Over 256 KiB in the first wave, so phase 1 runs several workers (I8 on that path).
+fn many_large_modules_parse_on_many_workers_with_the_same_result() {
+    // Forty large root modules: the crawl starts several workers (I8 on that path).
     let modules: Vec<ModuleSource> = (0..40)
         .map(|i| {
             let mut text = src(&format!("M{i}"), &[], "1");
@@ -509,5 +513,71 @@ fn the_trace_names_four_phases_and_counts_their_work() {
         assert!(
             r.timings[0].threads as usize <= threads && r.timings[2].threads as usize <= threads
         );
+    }
+}
+
+#[test]
+fn a_parse_panic_is_internal_and_blocks_its_importers() {
+    // Plan M6, Scheduling: every job runs under `catch_unwind`; the pool drains.
+    let project = Project {
+        packages: vec![app(vec![
+            module("Broken", &src("Broken", &[], "1")),
+            module("UsesBroken", &src("UsesBroken", &["Broken"], "1")),
+            module("Fine", &src("Fine", &[], "1")),
+        ])],
+        root: 0,
+    };
+    for threads in [1, 2, 8] {
+        let inject = Inject { parse_panic: vec!["Broken".into()], ..Inject::default() };
+        let r = run(project.clone(), Options { threads, inject, ..Options::default() });
+        let want = [
+            ("Broken", Verdict::Internal),
+            ("Fine", Verdict::Accept),
+            ("UsesBroken", Verdict::Blocked),
+        ];
+        assert_eq!(verdicts(&r), want.map(|(n, v)| (n.to_owned(), v)), "threads {threads}");
+        assert_eq!(codes_of(&r, "Broken"), [codes::INTERNAL.0]);
+    }
+}
+
+#[test]
+fn a_panic_outside_a_job_crashes_the_check_and_never_hangs() {
+    let project = Project {
+        packages: vec![app(vec![
+            module("A", &src("A", &[], "1")),
+            module("B", &src("B", &["A"], "1")),
+        ])],
+        root: 0,
+    };
+    for threads in [1, 8] {
+        let options = Options {
+            threads,
+            inject: Inject { resolve_panic: true, ..Inject::default() },
+            ..Options::default()
+        };
+        let p = project.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let crashed = std::panic::catch_unwind(|| check(&p, &options)).is_err();
+            let _ = tx.send(crashed);
+        });
+        let crashed = rx.recv_timeout(Duration::from_secs(60)).expect("the check hangs");
+        assert!(crashed, "threads {threads}: a phase-2 panic must reach the caller");
+    }
+}
+
+#[test]
+fn a_module_many_import_is_read_once() {
+    // Thirty importers reach `Common` at once: it is queued once, so it has one result.
+    let mut mods = vec![module("Common", &src("Common", &[], "1"))];
+    for i in 0..30 {
+        mods.push(module(&format!("U{i}"), &src(&format!("U{i}"), &["Common"], "Common.x")));
+    }
+    let project = Project { packages: vec![app(mods)], root: 0 };
+    for threads in [1, 8, 24] {
+        let r = run(project.clone(), Options { threads, ..Options::default() });
+        assert_eq!(r.modules.iter().filter(|m| m.name == "Common").count(), 1);
+        assert!(r.modules.iter().all(|m| m.verdict == Verdict::Accept), "threads {threads}");
+        assert_eq!(r.modules.len(), 31);
     }
 }

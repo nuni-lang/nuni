@@ -363,9 +363,12 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             let dir = dir.as_str();
             let load_start = std::time::Instant::now();
             let packages = packages_root()?;
-            let (project, paths) = nuni_elm_project::load_with(
+            let threads =
+                jobs.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
+            let (project, paths) = nuni_elm_project::load_with_threads(
                 Path::new(dir),
                 &nuni_elm_project::Packages { root: &packages, solution: None },
+                threads,
             )
             .map_err(|e| e.to_string())?;
             // The loader returns one relative path per module of the root package, in order.
@@ -376,8 +379,6 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 .map(|(m, p)| (m.name.as_str(), p.as_str()))
                 .collect();
             let load = load_start.elapsed();
-            let threads =
-                jobs.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
             let result = check(&project, &Options { through, threads, ..Options::default() });
             let output_start = std::time::Instant::now();
             let mut failed = false;

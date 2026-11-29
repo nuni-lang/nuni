@@ -252,6 +252,19 @@ One job queue for both phases behind the existing mutex; its shape is the implem
   it: 159,002 lines, 48 dependencies, no drops, all three releases accept it. A package that
   another vendored package depends on is never vendored itself, and one whose solution would
   include a vendored package is skipped (the plan's collision rule, applied both ways).
+- CP4 (evidence, named to the reviewer): two of CP4's own bars are missed, the milestone's gate
+  unchanged. `load` is 4.0 ms (bar 3): reading the same 323 files serially costs 2.3–3.3 ms
+  and walking their directories 2.2 ms on this btrfs; the loader now walks each package and
+  reads each file in parallel (8.0 → 4.0 ms). `parse` wall is 6.5 ms (bar 6) with busy / wall
+  13: the jobs' summed time doubles from 8 to 24 threads (45 → 86 ms), contention rather than
+  waiting, since parsing every file up front (no import chain at all) gave 6.0–7.6 ms. 12
+  threads beat 24 on the whole check (33–34 against 37–39 ms): defaulting to physical cores
+  and the contention are CP5's first items. Two pools, not one: phase 3 keeps its pool, as
+  phase 2 is a barrier between them (the trace: `resolve` is 5.6% of `total`, under the
+  15% rule) and a second spawn costs nothing measurable. A worker starts only when queued
+  source passes 64 KiB per running worker, and the loader's passes by package and file
+  counts (the first A/B: small workloads +5–17% from thread starts). Lazy workers also start
+  when a job is taken, so two large roots parse in parallel from the start.
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES): 15 blockers (8 distinct), all fixed: panics in one pool (`catch_unwind` on every job, a stop flag, injected parse and phase-2 panics); validated timed runs; exact-version work copies; staged homes and results; a defined trace and measurable CP4 criteria; exact commands with no `nice` or polling; a load wait before each batch; `mega`'s home and `run --elm-home`; RSS without `unsafe` (`nix`). A spike split the serial time (load 7.7, waves 16.7, finish 6, drops 1.4 ms). Cut: the queue layout. From the non-blocking findings: parallel reads in the loader, standalone roots, the determinism test's place, lazy workers instead of `BYTES_PER_WORKER`, `mega`'s refill, the results fields.
