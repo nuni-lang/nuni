@@ -22,6 +22,37 @@ use nuni_base::{DiagKind, Diagnostic, LineIndex, Phase};
 use nuni_driver::{ModuleOutcome, Options, ProjectResult, Retain, Verdict, check};
 use nuni_syntax::{SyntaxTree, TokenKind};
 
+/// The CLI's two output streams. A reader that goes away (`nuni check DIR | head`) closes
+/// its stream: later writes to it are dropped, and the command runs on to its real exit code
+/// instead of panicking as `println!` does on a broken pipe.
+#[derive(Default)]
+struct Output {
+    stdout_closed: bool,
+    stderr_closed: bool,
+}
+
+impl Output {
+    fn write(&mut self, to_stderr: bool, text: std::fmt::Arguments<'_>) {
+        use std::io::Write;
+        let closed = if to_stderr { &mut self.stderr_closed } else { &mut self.stdout_closed };
+        if *closed {
+            return;
+        }
+        let done = if to_stderr {
+            std::io::stderr().lock().write_fmt(text)
+        } else {
+            std::io::stdout().lock().write_fmt(text)
+        };
+        // Nowhere is left to report a failed write to: the stream is closed for good.
+        *closed = done.is_err();
+    }
+}
+
+macro_rules! out { ($o:expr, $($t:tt)*) => { $o.write(false, format_args!($($t)*)) } }
+macro_rules! outln { ($o:expr, $($t:tt)*) => { $o.write(false, format_args!("{}\n", format_args!($($t)*))) } }
+macro_rules! err { ($o:expr, $($t:tt)*) => { $o.write(true, format_args!($($t)*)) } }
+macro_rules! errln { ($o:expr, $($t:tt)*) => { $o.write(true, format_args!("{}\n", format_args!($($t)*))) } }
+
 const USAGE: &str = "usage:
   nuni dump tokens <file> [--json]
   nuni dump cst <file> [--json]
@@ -79,7 +110,9 @@ COMMANDS
       An elm.json Elm would refuse (bad JSON, a missing source directory, an
       application without elm/core or elm/json, missing packages) is an input error.
       `--through` and `--jobs` may come before or after <dir>. --jobs N checks on at
-      most N threads (N at least 1; the default is the number of physical cores available).
+      most N threads (N at least 1; the default is the number of physical cores available;
+      a phase with little work uses fewer). NUNI_TIMINGS=1 prints each phase's wall and busy
+      time in microseconds on stderr (perf/README.md).
       PHASE is the last phase checked: syntax, imports, names, types, patterns
       (exhaustiveness: missing and redundant patterns) or main (the default: `main` is
       an `Html msg` or a `Program flags model msg` whose flags JSON can carry).
@@ -313,17 +346,17 @@ fn verdict_text(v: Verdict) -> String {
     }
 }
 
-fn run(args: &[String]) -> Result<ExitCode, String> {
+fn run(args: &[String], o: &mut Output) -> Result<ExitCode, String> {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     match a.as_slice() {
         ["--version"] => {
             // A release build has no debug assertions: `nuni_parity bench` refuses the other.
             let build = if cfg!(debug_assertions) { "debug" } else { "release" };
-            println!("nuni {} ({build})", env!("CARGO_PKG_VERSION"));
+            outln!(o, "nuni {} ({build})", env!("CARGO_PKG_VERSION"));
             Ok(ExitCode::SUCCESS)
         }
         ["--help" | "-h" | "help"] => {
-            println!("{HELP}");
+            outln!(o, "{HELP}");
             Ok(ExitCode::SUCCESS)
         }
         ["dump", what @ ("tokens" | "cst" | "types"), rest @ ..] => {
@@ -336,11 +369,12 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 let result = check(&project, &options);
                 let m = result.modules.iter().find(|m| m.package == 0).ok_or("no module")?;
                 if expressions {
-                    print!("{}", dump_expression_types(&result, m, json));
+                    out!(o, "{}", dump_expression_types(&result, m, json));
                 } else {
-                    print!("{}", dump_types(&result, m, json));
+                    out!(o, "{}", dump_types(&result, m, json));
                 }
-                eprint!(
+                err!(
+                    o,
                     "{}",
                     diagnostics_text(&m.diagnostics, m.source.bytes(), &m.line_index, file)
                 );
@@ -350,8 +384,9 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                     "tokens" => dump_tokens(p.source.bytes(), &p.tree, json),
                     _ => dump_cst(&p.tree, json),
                 };
-                print!("{out}");
-                eprint!(
+                out!(o, "{out}");
+                err!(
+                    o,
                     "{}",
                     diagnostics_text(&p.diagnostics, p.source.bytes(), &p.line_index, file)
                 );
@@ -395,17 +430,19 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 // with its diagnostics; accepted dependency modules are not listed.
                 let type_errors = m.diagnostics.iter().any(|d| d.phase == Phase::Types);
                 if root || m.verdict != Verdict::Accept || type_errors {
-                    eprint!(
+                    err!(
+                        o,
                         "{}",
                         diagnostics_text(&m.diagnostics, m.source.bytes(), &m.line_index, &label)
                     );
                 }
                 if let Some(dep) = shadowing {
-                    println!("{}: not compiled ({dep} exposes a module of this name)", m.name);
+                    outln!(o, "{}: not compiled ({dep} exposes a module of this name)", m.name);
                 } else if root {
-                    println!("{}: {}", m.name, verdict_text(m.verdict));
+                    outln!(o, "{}: {}", m.name, verdict_text(m.verdict));
                 } else if m.verdict != Verdict::Accept {
-                    println!(
+                    outln!(
+                        o,
                         "dependency {} {}: {}",
                         project.packages[m.package].name,
                         m.name,
@@ -414,14 +451,16 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 } else if type_errors {
                     // Elm built it, so its type errors do not reject it; they are still nuni's
                     // to explain (a nuni bug, or an Elm accident in the ledger).
-                    println!(
+                    outln!(
+                        o,
                         "dependency {} {}: accepted (elm built it), with type errors nuni finds",
-                        project.packages[m.package].name, m.name
+                        project.packages[m.package].name,
+                        m.name
                     );
                 }
             }
             if std::env::var_os("NUNI_TIMINGS").is_some_and(|v| v == "1") {
-                print_timings(load, &result.timings, output_start.elapsed());
+                print_timings(o, load, &result.timings, output_start.elapsed());
             }
             // The process ends next: freeing every module's tree, source and interface one by
             // one would only delay that (plan M6, CP5: 1.4 ms on noredink-ui), so they are left
@@ -493,7 +532,7 @@ fn check_args(args: &[&str]) -> Result<(String, Phase, Option<usize>), String> {
             jobs = Some(n.parse::<usize>().ok().filter(|&n| n >= 1).ok_or_else(|| {
                 format!("check: --jobs needs a number of threads, at least 1 (got {n:?})\n{USAGE}")
             })?);
-        } else if a.starts_with("--") {
+        } else if a.starts_with('-') {
             return Err(format!("check: unknown option {a:?}\n{USAGE}"));
         } else if dir.is_some() {
             return Err(format!("check: one directory only (also got {a:?})\n{USAGE}"));
@@ -536,17 +575,20 @@ static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::n
 /// `NUNI_TIMINGS=1` (perf/README.md): one stderr line per phase, the CLI's own load and
 /// output first and last, then the total since `main` started.
 fn print_timings(
+    o: &mut Output,
     load: std::time::Duration,
     phases: &[nuni_driver::PhaseTime],
     output: std::time::Duration,
 ) {
-    let line = |name: &str, wall: std::time::Duration, busy: std::time::Duration, threads: u32| {
-        eprintln!(
-            "timing {name} wall={} busy={} threads={threads}",
-            wall.as_micros(),
-            busy.as_micros()
-        );
-    };
+    let mut line =
+        |name: &str, wall: std::time::Duration, busy: std::time::Duration, threads: u32| {
+            errln!(
+                o,
+                "timing {name} wall={} busy={} threads={threads}",
+                wall.as_micros(),
+                busy.as_micros()
+            );
+        };
     line("load", load, load, 1);
     for p in phases {
         line(p.name, p.wall, p.busy, p.threads);
@@ -559,10 +601,11 @@ fn print_timings(
 fn main() -> ExitCode {
     STARTED.get_or_init(std::time::Instant::now);
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match run(&args) {
+    let mut o = Output::default();
+    match run(&args, &mut o) {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("{e}");
+            errln!(&mut o, "{e}");
             ExitCode::from(2)
         }
     }

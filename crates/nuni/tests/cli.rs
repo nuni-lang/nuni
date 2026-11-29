@@ -531,6 +531,7 @@ fn check_takes_its_option_on_either_side_and_says_what_is_wrong() {
         (vec!["check", &dir, "--through"], "needs a phase"),
         (vec!["check", &dir, "extra"], "one directory only"),
         (vec!["check", &dir, "--fast"], "unknown option"),
+        (vec!["check", &dir, "-j", "2"], "unknown option \"-j\""),
         (vec!["check", &dir, "--through=syntax", "--through", "names"], "twice"),
         (vec!["check", &dir, "--jobs"], "needs a number of threads"),
         (vec!["check", &dir, "--jobs", "0"], "at least 1"),
@@ -604,4 +605,33 @@ fn timings_name_every_phase_in_order() {
     // Off by default.
     let (_, quiet, _) = nuni(&["check", &dir]);
     assert!(!quiet.contains("timing "), "{quiet}");
+}
+
+#[test]
+fn a_reader_that_goes_away_ends_output_not_the_exit_code() {
+    // regress: M6-ACC-F1 (`nuni check DIR | head -1` panicked on the broken pipe, exit 101)
+    let dir = app_dir("pipe-app");
+    let src = std::path::Path::new(&dir).join("src");
+    std::fs::write(
+        src.join("Main.elm"),
+        "module Main exposing (..)\n\nimport Bad\n\n\nx =\n    1\n",
+    )
+    .unwrap();
+    std::fs::write(src.join("Bad.elm"), "module Bad exposing (y)\n\n\ny =\n    \"s\" + 1\n")
+        .unwrap();
+    for stream in ["stdout", "stderr"] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_nuni"));
+        cmd.args(["check", &dir]).env("ELM_HOME", elm_home()).env_remove("NUNI_TIMINGS");
+        if stream == "stdout" {
+            cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+        } else {
+            cmd.stderr(std::process::Stdio::piped()).stdout(std::process::Stdio::null());
+        }
+        let mut child = cmd.spawn().unwrap();
+        // Close the reading end before nuni writes: every write meets a broken pipe.
+        drop(child.stdout.take());
+        drop(child.stderr.take());
+        let status = child.wait().unwrap();
+        assert_eq!(status.code(), Some(1), "{stream} closed: the check still decides the code");
+    }
 }

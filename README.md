@@ -4,14 +4,15 @@ A compiler frontend for the Elm language, in Rust. It reproduces elm 0.19.1's ve
 (every module accepted or rejected, in the same phase) and is checked against the official
 compiler on the whole package ecosystem; native code generation comes later.
 
-**Status (milestone 5 done; milestone 6, speed and memory gates, next):** every phase Elm
+**Status (parity done: milestone 6 closed; the elegance phase next, `docs/after-parity.md`):** every phase Elm
 0.19.1 checks: the full syntax except GLSL (a lossless, error-recovering parser at about 5M
 lines/s), imports, name resolution, type inference, exhaustiveness and the `main` checks,
 matching elm 0.19.1 on the corpus (13,927 modules judged through every phase with every
 definition's type compared, and 10,918 with every annotation removed), the negative suite and
 the conformance tests. A file with a syntax error still reports its other errors. Those
 tests, and a bank of 1,200 generated programs, also run with no oracle as a frozen suite
-against the vendored elm/core and elm/json. Plans:
+against the vendored elm/core and elm/json. A cold check of a project runs 8–18x faster than
+the fastest official release with 15–40x less memory (`nuni_parity bench`). Plans:
 `docs/architecture.md`, `docs/milestones/`; the language spec: `docs/spec/`.
 
 ## Build
@@ -29,7 +30,11 @@ nuni dump tokens File.elm    # every token, trivia included (they reproduce the 
 nuni dump cst File.elm       # the lossless syntax tree
 nuni dump types File.elm     # inferred top-level types (--expressions: every expression's)
 nuni check path/to/project   # every module of the elm.json project there, every phase (--through PHASE, --jobs N)
+nuni --version               # and whether this is a release build
 ```
+
+`NUNI_TIMINGS=1 nuni check DIR` prints where the time went, phase by phase, on stderr
+(`perf/README.md`).
 
 `nuni check` reads the dependencies' sources from `$ELM_HOME/0.19.1/packages` (`~/.elm` by
 default), where `elm make` installs them. It judges every module under the source

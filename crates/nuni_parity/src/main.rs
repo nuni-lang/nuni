@@ -182,9 +182,15 @@ fn write_records(
 /// `run`'s options after the project: `--through PHASE` and `--elm-home DIR`.
 fn run_args(rest: &[&str]) -> Result<(Phase, Option<std::path::PathBuf>), String> {
     let (mut through, mut home) = (CHECKED_THROUGH, None);
+    let mut seen: Vec<&str> = Vec::new();
     let mut it = rest.iter();
     while let Some(&a) = it.next() {
+        let repeated = seen.contains(&a);
+        seen.push(a);
         match a {
+            "--through" | "--elm-home" if repeated => {
+                return Err(format!("run: {a} given twice\n{USAGE}"));
+            }
             "--through" => {
                 let p = it.next().ok_or("--through needs a phase")?;
                 through = Phase::parse(p).ok_or_else(|| {
@@ -413,7 +419,7 @@ fn bench_options<'a>(rest: &[&'a str], project: bool) -> Result<(String, Option<
 
 fn bench_spec() -> Result<nuni_parity::corpus::gate::Spec, String> {
     let text = std::fs::read_to_string("parity/bench.toml")
-        .map_err(|e| format!("parity/bench.toml: {e}"))?;
+        .map_err(|e| format!("parity/bench.toml: {e} (run bench from the repository root)"))?;
     nuni_parity::corpus::gate::parse_spec(&text)
 }
 

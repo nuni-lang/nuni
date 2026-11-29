@@ -275,3 +275,8 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 ## M6 CP4 (one pool, pipelined discovery, parallel loading, panics), rounds 1-2
 - B1 the read-once test could not fail (tiny modules: one worker, and a second parse overwrote silently): the crawl asserts parse-once, the test pads its importers past 64 KiB. B2 the never-hang guards had no test that could fail (the phase-2 panic fires between the pools): `crawl_panic` and `schedule_panic` inject in each pool's bookkeeping; without either guard the test hangs and fails (worktree mutations). N1 one wake per queued job; N2 a panicked module's source matches its tree; N3 the loader's first-error order recorded; N4, N5. Round 2: approved.
 - Lesson: a concurrency test must make the workers race: size its inputs past the spawn threshold and assert the thread count it got.
+
+## M6 acceptance test
+- REJECT, round 1: F1 `nuni check DIR | head` panicked on the broken pipe (exit 101; older than M6: `println!` since M1). Fixed: one `Output` closes a stream whose reader is gone and the command keeps its exit code (`a_reader_that_goes_away_ends_output_not_the_exit_code`). Fixed too: R2 `-j` is an unknown option; R4 `nuni_parity run` refuses repeats; R5 bench names the repository root; D1 README status; D2 `NUNI_TIMINGS` in the README and `--help`; D4 the help says small phases use fewer threads.
+- Open, R1: an import cycle prints `import cycle` / `blocked` with no diagnostic naming the chain (Elm reports IMPORT CYCLE with the modules); since M3.
+- Open, R3: `nuni --version extra` is "unknown command"; D3 a project with no modules checks silently.
