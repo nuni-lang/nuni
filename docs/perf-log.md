@@ -675,3 +675,27 @@ Kept:
   w3-chain-16000 −0.3%, let-dag-20 −0.7%, case-ctor-20000 +2.1%, w2-longline-800000 −2.4%,
   s5-line-4x −0.9%: within noise. Gate: 59 binaries, conformance 326, negative suite, corpus and
   stripped 0 mismatches with unchanged first-error counts (no output depends on hash order, I12).
+
+Rejected:
+- A scratch stack for the Patterns check's `poisoned` (DHAT, case-ctor-20000: 20,000 of its
+  52,568 blocks, one `vec![p]` per row). Through Main, 25 runs each, load 1.9–2.0: case-ctor-20000
+  +2.3%, case-int-20000 +0.1%, union-tuple-20000 −1.7%, s5-case-8x +0.7%: no win (80 KB of
+  4-byte blocks); reverted.
+
+Explained, not changed:
+- w2-longline and s5-line through Types: a constant ~15 M Ir (about 3 ms) at 100,000 and 800,000
+  alike (107.2 → 122.4 M Ir, 410.8 → 425.8 M), so not the long line: per-module work on elm/core's
+  13 modules (canonicalization 7.4 → 10.4 M, inference +4.5 M, parsing +5.6 M), for M5's
+  recovery flags, the literal pool and checking annotated bodies against their annotations.
+  Invisible on w1-typical (within noise). For the full pass: which of those three it is.
+- The new phases' cost is linear (above). Profiles (callgrind, through Main): list-pattern-100000
+  `Space::head` 10.4% and `Matrix::split` 8.7% + 3.3% (the exploration, per element);
+  union-tuple-20000, s5-case-8x and case-int-20000 flat (lexing and `advance_elm_col` on top,
+  `head` 2–4%). No frame over 20%. Allocations (DHAT): list-pattern-100000 12,302 blocks, 41.4
+  MB (inference's `fresh` 10.7 MB); case-ctor-20000 52,568 blocks, 48.4 MB (CST `children` 21,031,
+  `poisoned` 20,000).
+
+Deferred to full pass:
+- The constant ~15 M Ir per run above.
+- `Space::head` is called several times per cell in a deep list pattern's exploration (about 440
+  Ir per element of list-pattern-100000); caching the head in the cell would halve it.
