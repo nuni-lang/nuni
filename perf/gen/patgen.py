@@ -11,6 +11,9 @@ n log n in the branches, and stays within I5.
   constructor with `True`, then `( _, False )`: Accept.
 - `cons-chain-N`, `list-pattern-N`: one pattern `_ :: … :: _` and one `[ _, … ]` of N
   elements: no overflow, within I5.
+- `missing-then-wild-N`: a `case` over a pair of unions of N + 1 and N constructors, N rows
+  naming N of the first's constructors, then N rows of anything there (M5 guard B1: each such
+  row had been copied into every constructor's matrix): Accept, linear.
 Sizes 5,000, 10,000 and 20,000 (100,000 for the chains) for scaling.
 Usage: patgen.py OUT_DIR [ELM_JSON]"""
 import os, sys
@@ -54,6 +57,14 @@ for n in (5000, 10000, 20000):
     put(f"small-after-big-{n}", HEAD + "f n =\n" + case("n", ints) + "\n\n" + small)
     pairs = [(f"( C{k}, True )", str(k)) for k in range(n)] + [("( _, False )", "0")]
     put(f"union-tuple-{n}", HEAD + union(n) + "f u b =\n" + case("( u, b )", pairs))
+
+
+for n in (1000, 2000, 10000):
+    rows = [(f"( C{k}, D0 )", "()") for k in range(n)] + [(f"( _, D{k} )", "()") for k in range(n)]
+    put(
+        f"missing-then-wild-{n}",
+        HEAD + union(n + 1) + union(n).replace("type U", "type V").replace("C", "D") + "f u v =\n" + case("( u, v )", rows),
+    )
 
 
 def lines(n, sep, open_="", close=""):

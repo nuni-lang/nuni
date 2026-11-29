@@ -598,11 +598,11 @@ mod tests {
     }
 
     #[test]
-    fn a_spent_budget_is_a_limit_unless_an_earlier_error_decides() {
-        // Every row of anything is copied into each present constructor's matrix: n present
-        // constructors (of n + 1) and n rows of anything spend about 2n² cells, past the
-        // budget of about 64 per node.
-        let n = 1000;
+    fn a_column_missing_constructors_is_checked_in_linear_time() {
+        // regress: M5 guard B1. n constructors present of n + 1, then n rows of anything: each
+        // was copied into every constructor's matrix (n² cells, a `Limit` from n = 400 where
+        // Elm accepts); the reach copies a row only up to each matrix's last relevant row.
+        let n = 2000;
         let union = |t: &str, c: &str, k: usize| {
             let ctors: Vec<_> = (0..k).map(|i| format!("{c}{i}")).collect();
             format!("type {t}\n    = {}\n\n\n", ctors.join("\n    | "))
@@ -614,6 +614,37 @@ mod tests {
         let src = format!(
             "module M exposing (..)\n\n\n{}{}f u v =\n    case ( u, v ) of\n{rows}",
             union("U", "C", n + 1),
+            union("V", "D", n)
+        );
+        let (out, _, _) = analyze_src(&src, "M");
+        assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+        // A row of anything still shadows what follows it where it is relevant.
+        let redundant = patterns(
+            "type V\n    = X\n    | Y\n\n\nf t v =\n    case ( t, v ) of\n        ( _, X ) ->\n            ()\n\n        ( A, X ) ->\n            ()\n\n        _ ->\n            ()\n",
+        );
+        assert_eq!(redundant.len(), 1, "{redundant:?}");
+        assert_eq!(redundant[0].0, codes::REDUNDANT_PATTERN);
+    }
+
+    #[test]
+    fn a_spent_budget_is_a_limit_unless_an_earlier_error_decides() {
+        // With every constructor present (no default matrix), every row of anything is
+        // relevant in each constructor's matrix: n constructors and n rows of anything cost
+        // about n² cells, past the budget of about 64 per node (inherent: Elm's `isExhaustive`
+        // and rustc's usefulness check pay it too; with a constructor missing, the reach
+        // stops at each matrix's last relevant row and this shape is linear).
+        let n = 1000;
+        let union = |t: &str, c: &str, k: usize| {
+            let ctors: Vec<_> = (0..k).map(|i| format!("{c}{i}")).collect();
+            format!("type {t}\n    = {}\n\n\n", ctors.join("\n    | "))
+        };
+        let rows: String = (0..n)
+            .map(|i| format!("        ( C{i}, D0 ) ->\n            ()\n\n"))
+            .chain((0..n).map(|j| format!("        ( _, D{j} ) ->\n            ()\n\n")))
+            .collect();
+        let src = format!(
+            "module M exposing (..)\n\n\n{}{}f u v =\n    case ( u, v ) of\n{rows}",
+            union("U", "C", n),
             union("V", "D", n)
         );
         let limit = |src: &str| {

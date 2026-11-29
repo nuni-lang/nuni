@@ -78,6 +78,12 @@ pub(super) struct Matrix {
     kids: Vec<Kid>,
     /// Per kid: its frame, and where its next row goes.
     built: Vec<(Frame, usize)>,
+    /// Per kid, for a reach: the last row relevant in it (`usize::MAX`: none); and the kids by
+    /// that row, last first.
+    last: Vec<usize>,
+    by_last: Vec<u32>,
+    /// Per row, how many rows of anything come before it (and the count after the last).
+    wild_before: Vec<u32>,
     args: Vec<Cell>,
     reached: Vec<bool>,
     /// The witness prefixes: a token and its parent.
@@ -94,6 +100,9 @@ impl Matrix {
             present: Vec::new(),
             kids: Vec::new(),
             built: Vec::new(),
+            last: Vec::new(),
+            by_last: Vec::new(),
+            wild_before: Vec::new(),
             args: Vec::new(),
             reached: Vec::new(),
             tokens: Vec::new(),
@@ -139,7 +148,7 @@ impl Matrix {
             if !complete {
                 self.kids.push(Kid { head: None, prefix: NONE });
             }
-            self.split(space, f, rows, !complete, budget)?;
+            self.split(space, f, rows, Some(!complete), budget)?;
         }
         Ok(Reach {
             redundant: self.reached[..n].iter().position(|&r| !r),
@@ -214,7 +223,7 @@ impl Matrix {
             }
             // The first kid is explored first: last on the stack.
             self.kids.reverse();
-            self.split(space, f, f.rows, false, budget)?;
+            self.split(space, f, f.rows, None, budget)?;
         }
         self.arena.clear();
         self.frames.clear();
@@ -272,19 +281,23 @@ impl Matrix {
     /// Replaces `f`, the arena's last region, by its kids (`self.kids`), pushed in order: a
     /// row whose first pattern is a kid's constructor goes into that kid, its arguments in
     /// front; a row of anything there goes into every kid, as many anythings in front as the
-    /// kid's constructor takes (irrelevant there when `demote`, as a default kid decides its
-    /// reach); other rows go nowhere. Only `f`'s first `rows` rows count.
+    /// kid's constructor takes; other rows go nowhere. Only `f`'s first `rows` rows count.
+    ///
+    /// For a reach (`demote` given), a row of anything is irrelevant in a constructor's kid
+    /// when `demote` (a default kid decides its reach), and a kid gets its rows only up to its
+    /// last relevant one: a row after it is never reached there and shadows no relevant row,
+    /// so it is not copied (without this, n present constructors and w rows of anything cost
+    /// n·w cells; M5 guard). Witnesses (`None`) need every row.
     fn split(
         &mut self,
         space: &Space<'_>,
         f: Frame,
         rows: usize,
-        demote: bool,
+        demote: Option<bool>,
         budget: &mut u64,
     ) -> Result<(), Stop> {
         let stride = f.width + 1;
         let kid_width = |k: &Kid| f.width - 1 + k.head.map_or(0, |h| space.arity(h) as usize);
-        // Count each kid's rows.
         self.epoch += 1;
         let epoch = self.epoch;
         for (i, k) in self.kids.iter().enumerate() {
@@ -292,27 +305,92 @@ impl Matrix {
                 self.seen[h.tag as usize] = (epoch, i as u32);
             }
         }
-        self.built.clear();
-        self.built.extend(
-            self.kids
-                .iter()
-                .map(|k| (Frame { start: 0, rows: 0, width: kid_width(k), prefix: k.prefix }, 0)),
-        );
-        let mut wild = 0;
-        for r in 0..rows {
-            match space.head(self.arena[f.start + r * stride + 1]) {
-                Some(h) if self.seen[h.tag as usize].0 == epoch => {
-                    self.built[self.seen[h.tag as usize].1 as usize].0.rows += 1;
+        // Where each row goes (`Some(kid)`, or `None` for every kid), and for a reach each
+        // kid's last relevant row.
+        let kid_of = |c: Cell, seen: &[(u32, u32)]| -> Option<Option<usize>> {
+            match space.head(c) {
+                Some(h) if seen[h.tag as usize].0 == epoch => {
+                    Some(Some(seen[h.tag as usize].1 as usize))
                 }
-                Some(_) => {}
-                None => wild += 1,
+                Some(_) => None,
+                None => Some(None),
+            }
+        };
+        const NO_ROW: usize = usize::MAX;
+        self.last.clear();
+        self.last.resize(self.kids.len(), if demote.is_some() { NO_ROW } else { rows });
+        self.wild_before.clear();
+        let mut wild = 0u32;
+        if let Some(demote) = demote {
+            // A row of anything's last relevant row, in a constructor's kid and in the default.
+            let (mut wild_ctor, mut wild_default) = (NO_ROW, NO_ROW);
+            for r in 0..rows {
+                self.wild_before.push(wild);
+                let row = f.start + r * stride;
+                let relevant = self.arena[row].relevant();
+                match kid_of(self.arena[row + 1], &self.seen) {
+                    Some(Some(i)) if relevant => self.last[i] = r,
+                    Some(None) => {
+                        wild += 1;
+                        if relevant {
+                            wild_default = r;
+                            if !demote {
+                                wild_ctor = r;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for (i, k) in self.kids.iter().enumerate() {
+                let w = if k.head.is_some() { wild_ctor } else { wild_default };
+                let l = &mut self.last[i];
+                *l = if *l == NO_ROW {
+                    w
+                } else if w == NO_ROW {
+                    *l
+                } else {
+                    (*l).max(w)
+                };
+            }
+        } else {
+            for r in 0..rows {
+                self.wild_before.push(wild);
+                if matches!(kid_of(self.arena[f.start + r * stride + 1], &self.seen), Some(None)) {
+                    wild += 1;
+                }
             }
         }
+        self.wild_before.push(wild);
+        // Each kid's rows: its constructor's up to its last row, and the rows of anything up
+        // to it.
+        self.built.clear();
+        for (i, k) in self.kids.iter().enumerate() {
+            let last = self.last[i];
+            let rows_of_anything =
+                if last == NO_ROW { 0 } else { self.wild_before[(last + 1).min(rows)] as usize };
+            let frame =
+                Frame { start: 0, rows: rows_of_anything, width: kid_width(k), prefix: k.prefix };
+            self.built.push((frame, 0));
+        }
+        for r in 0..rows {
+            if let Some(Some(i)) = kid_of(self.arena[f.start + r * stride + 1], &self.seen)
+                && self.last[i] != NO_ROW
+                && r <= self.last[i]
+            {
+                self.built[i].0.rows += 1;
+            }
+        }
+        // The kids by their last row, last first: a row of anything goes to a prefix of them.
+        self.by_last.clear();
+        self.by_last
+            .extend((0..self.kids.len() as u32).filter(|&i| self.last[i as usize] != NO_ROW));
+        let last = &self.last;
+        self.by_last.sort_unstable_by_key(|&i| std::cmp::Reverse(last[i as usize]));
         // Lay the kids out after `f`.
         let base = self.arena.len();
         let mut end = base;
         for (frame, at) in &mut self.built {
-            frame.rows += wild;
             frame.start = end;
             *at = end;
             end += frame.rows * (frame.width + 1);
@@ -323,9 +401,11 @@ impl Matrix {
             let row = f.start + r * stride;
             let (origin, first) = (self.arena[row], self.arena[row + 1]);
             let rest = row + 2..row + stride;
-            match space.head(first) {
-                Some(h) if self.seen[h.tag as usize].0 == epoch => {
-                    let i = self.seen[h.tag as usize].1 as usize;
+            match kid_of(first, &self.seen) {
+                Some(Some(i)) => {
+                    if self.last[i] == NO_ROW || r > self.last[i] {
+                        continue;
+                    }
                     self.args.clear();
                     space.args(first, &mut self.args);
                     let at = self.built[i].1;
@@ -335,13 +415,18 @@ impl Matrix {
                     self.arena.copy_within(rest.clone(), to);
                     self.built[i].1 = to + rest.len();
                 }
-                Some(_) => {}
-                None => {
-                    for i in 0..self.kids.len() {
+                None => {}
+                Some(None) => {
+                    for k in 0..self.by_last.len() {
+                        let i = self.by_last[k] as usize;
+                        if self.last[i] < r {
+                            break;
+                        }
                         let at = self.built[i].1;
                         let head = self.kids[i].head;
                         let lead = head.map_or(0, |h| space.arity(h) as usize);
-                        let relevant = origin.relevant() && !(demote && head.is_some());
+                        let relevant =
+                            origin.relevant() && !(demote == Some(true) && head.is_some());
                         self.arena[at] = Cell::origin(origin.row(), relevant);
                         self.arena[at + 1..at + 1 + lead].fill(Cell::WILD);
                         self.arena.copy_within(rest.clone(), at + 1 + lead);
