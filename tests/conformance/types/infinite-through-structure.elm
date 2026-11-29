@@ -1,6 +1,5 @@
 -- nuni-test: types.infinite
 -- expect: reject types
--- regress: M4-CP8-R1-F1
 -- expect-region: 21:17-21:19
 module Main exposing (..)
 

@@ -330,6 +330,7 @@ fn operator_runs_are_named_on_their_first_character() {
 /// are worked by hand: `\xE0` is 3 wide, `\xF0` 4 wide.
 #[test]
 fn strings_step_over_whole_characters() {
+    // regress: aa48e73
     use nuni_base::codes::UNTERMINATED_LITERAL;
     use nuni_syntax::TokenKind::*;
     let tokens = |src: &[u8]| {

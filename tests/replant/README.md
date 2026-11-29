@@ -41,7 +41,8 @@ systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 timeout 9000 \
 
 Since M5 CP6 an annotated body is checked against its annotation as it is walked, so
 `types/infinite-through-structure.elm` meets a mismatch before the cycle: M4-CP8-R1-F1 is judged
-by `types/infinite-through-link-unannotated.elm`, where the cycle is the occurs check's. M5 CP6
+by `types/infinite-through-link-unannotated.elm`, where the cycle is the occurs check's (the
+annotated test keeps its verdict and region, without the tag). M5 CP6
 also refreshed M4-CP3-R1-B1 and M4-CP8-R2-B1 (their code moved).
 
 ## Milestones 1-3 bugs (`regress: <fixing commit>`)
@@ -61,9 +62,17 @@ it (conformance tests carry `-- regress:`, Rust tests `// regress:`):
   `grammar/expr-operator-with-comment-chars.elm`).
 - b1d4bce: a column-1 `:` or `|` taken as an annotation or an extension
   (`grammar/annotation-colon-at-column-1.elm`, `grammar/record-bar-at-column-1.elm`).
-- 649ffa6: a negated argument, `(` at a wrapped column and `(..)` decided by fall-backs Elm
-  does not take (`grammar/expr-negated-argument-needs-term.elm`, `layout/column-wrap-unit.elm`,
-  `grammar/header-exposes-dot-dot-operator.elm`, `a_negated_argument_is_decided_by_position`).
+- 649ffa6: a negated argument, `(` at a wrapped column and `(..)` in an expression decided by
+  fall-backs Elm does not take (`grammar/expr-negated-argument-needs-term.elm`,
+  `layout/column-wrap-unit.elm`, `grammar/expr-dot-dot-reference.elm`,
+  `a_negated_argument_is_decided_by_position`).
+- e9a9db7: `(..)` taken as an exposed operator, the same mistake in exposing lists
+  (`grammar/header-exposes-dot-dot-operator.elm`, `grammar/import-exposes-dot-dot-operator.elm`).
+- 30d68ab: a dot between operands not always an accessor (`a .| b` accepted;
+  `grammar/expr-dot-operator.elm`).
+- aa48e73: a string's scan stopping inside a UTF-8 character, moving token boundaries
+  (`strings_step_over_whole_characters`); since ea1d415 such a file is rejected as not UTF-8
+  first, so the token effect no longer reaches a verdict.
 - d7c82f0: the depth limit enforced on the recursion, not the tree (`grammar/nesting-limit.elm`).
 - fa444c7: a module's own operators out of scope, infix associativity
   (`names/own-operator`, `names/operator-non-associative.elm`).
@@ -74,11 +83,13 @@ it (conformance tests carry `-- regress:`, Rust tests `// regress:`):
   `check_needs_elm_json_in_an_application`).
 
 Without a test, and why: 83c4944's `\r` in single-line strings and 27a00f6 (positions and
-speed: no verdict); 83c4944's `FILE_TOO_LARGE` and b1d4bce's `UNSUPPORTED` (features, and
+speed: no verdict); 83c4944's sharing-preserving instantiation (speed); 4ad9d25's bad escape
+stopping before a newline (recovery after a syntax error: the verdict is Syntax either way); 83c4944's `FILE_TOO_LARGE` and b1d4bce's `UNSUPPORTED` (features, and
 the second's constructs all exist since M4); the kernel-import rules (reviewed into place,
 no fixing commit; `imports/kernel-in-application.elm`); 63c9d49, 32b7593, c32dfb0, 0edaf43,
-99c14c6, b8d4541, fc112db, 47cc00f, d36d36b, 670584f, 2e2d5d0 (the harness and the CLI's
-usage, out of scope).
+99c14c6, b8d4541, fc112db, 4b06678, 47cc00f, d36d36b, 670584f, 2e2d5d0 (the harness and the
+CLI's usage, out of scope). The sweep: every commit up to `milestone-3` whose subject or body
+says it fixed or found a bug.
 
 ## Milestone 5
 Patches: M5-CP2-R1-B1, M5-CP2-R1-N4, M5-CP3-F1, M5-CP4-R1-B1. Without a patch:
