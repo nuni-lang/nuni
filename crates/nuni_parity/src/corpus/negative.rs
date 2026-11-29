@@ -598,6 +598,42 @@ fn mutate_parsed(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u
     (out != src).then_some(out)
 }
 
+impl Corpus {
+    /// The corpus members mutants are drawn from, each with its syntax-clean modules: built
+    /// packages of at most 30 modules.
+    pub fn mutable_members(&self) -> Result<Vec<(super::Member, Vec<String>)>, String> {
+        Ok(self
+            .members()?
+            .into_iter()
+            .filter(|x| x.key.contains('@') && x.outcome.is_some() && x.modules.len() <= 30)
+            .filter_map(|x| {
+                let clean: Vec<String> = x.syntax_clean().into_iter().cloned().collect();
+                (!clean.is_empty()).then_some((x, clean))
+            })
+            .collect())
+    }
+}
+
+/// The mutants of one `negative.toml` line, in order: for each, a member and module drawn by
+/// the line's seed (up to 1,000 draws until one mutates) and the mutated bytes.
+pub fn mutants<'m>(
+    members: &'m [(super::Member, Vec<String>)],
+    ms: &MutantSpec,
+) -> impl Iterator<Item = Result<(&'m super::Member, String, Vec<u8>), String>> + use<'m> {
+    let mut rng = SplitMix64::new(ms.seed);
+    let op = ms.op;
+    (0..ms.count).map(move |_| {
+        (0..1000)
+            .find_map(|_| {
+                let (member, clean) = &members[rng.below(members.len())];
+                let path = &clean[rng.below(clean.len())];
+                let src = std::fs::read(member.dir.join(path)).ok()?;
+                mutate(&src, op, &mut rng).map(|b| (member, path.clone(), b))
+            })
+            .ok_or_else(|| "no mutable module found".to_owned())
+    })
+}
+
 /// The sanity rule's inputs: of the judged mutants, how many the oracle rejected at Syntax.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Sanity {
@@ -757,29 +793,14 @@ impl Corpus {
         // (a module the mutation does not reach keeps its Elm bug).
         let ledger = crate::ledger::load(&self.repo)?;
         let m = self.load()?;
-        let members: Vec<_> = self
-            .members()?
-            .into_iter()
-            .filter(|x| x.key.contains('@') && x.outcome.is_some() && x.modules.len() <= 30)
-            .filter_map(|x| {
-                let clean: Vec<String> = x.syntax_clean().into_iter().cloned().collect();
-                (!clean.is_empty()).then_some((x, clean))
-            })
-            .collect();
+        let members = self.mutable_members()?;
         if members.is_empty() && !spec.mutants.is_empty() {
             return Err("no built corpus package to mutate (run `corpus build`)".into());
         }
         let mut planned = Vec::new();
         for ms in &spec.mutants {
-            let mut rng = SplitMix64::new(ms.seed);
-            for i in 0..ms.count {
-                let mutant = (0..1000).find_map(|_| {
-                    let (member, clean) = &members[rng.below(members.len())];
-                    let path = &clean[rng.below(clean.len())];
-                    let src = std::fs::read(member.dir.join(path)).ok()?;
-                    mutate(&src, ms.op, &mut rng).map(|b| (member, path.clone(), b))
-                });
-                let (member, path, bytes) = mutant.ok_or("no mutable module found")?;
+            for (i, mutant) in mutants(&members, ms).enumerate() {
+                let (member, path, bytes) = mutant?;
                 let id = format!("{}-{}-{i}", ms.op.name(), ms.seed);
                 // One directory per (member, mutant): a mutant ID can draw another member when
                 // the corpus changes, and the old member's files must not be read with the
