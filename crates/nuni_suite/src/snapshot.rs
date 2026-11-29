@@ -10,6 +10,8 @@
 //! - for the root package's modules: `type <name>`: a top-level value's type;
 //! - `expr <start>-<end> <kind>`: one per expression, its type;
 //! - `resolve <name>`: the resolution digest (Check R's);
+//! - `iface value|union|ctor|alias|binop <name>`: the module's interface, what importers see
+//!   (its alias bodies and constructor arguments are where aliases are kept);
 //! - `tokens`, `cst`: digests of what `dump tokens` and `dump cst` print.
 //!
 //! A type's value is a bounded rendering plus a structural digest of the whole type (aliases
@@ -24,7 +26,7 @@ use nuni_ir::{ExprKind, TyCon, TypeId, TypeTable, TypeView};
 
 /// The format's version. A commit that changes what is recorded or how changes this, and
 /// changes no frontend behaviour (D21).
-pub const FORMAT: &str = "nuni-snapshot 1";
+pub const FORMAT: &str = "nuni-snapshot 2";
 
 /// One recorded fact.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -74,7 +76,7 @@ fn entries(project: &Project, result: &ProjectResult) -> Vec<Entry> {
             .map(|(i, d)| (d.name, ir.def_scheme[i].ty))
             .chain(hir.other_values.iter().zip(&ir.other_scheme).map(|(o, s)| (o.name, s.ty)));
         for (name, ty) in named {
-            push(format!("type {}", result.interner.resolve(name)), types.value(ty));
+            push(format!("type {}", name_of(&result.interner, name)), types.value(ty));
         }
         for (e, kind) in hir.exprs.iter_enumerated() {
             let (start, end) = hir.expr_span[e];
@@ -83,8 +85,77 @@ fn entries(project: &Project, result: &ProjectResult) -> Vec<Entry> {
         for (name, digest) in crate::extract::module_digests(m, result) {
             push(format!("resolve {name}"), digest);
         }
+        if let Some(iface) = result.interfaces.get(m.id.0 as usize) {
+            for (key, value) in interface_entries(iface, &result.interner) {
+                push(key, value);
+            }
+        }
     }
     out.sort();
+    out
+}
+
+/// A symbol's text, or `<no name>` for one the interner does not hold: a declaration that
+/// failed to parse can reach an interface with a placeholder name (a syntax-rejected
+/// `type type alias R` does).
+fn name_of(interner: &Interner, s: nuni_base::Symbol) -> &str {
+    if (s.as_u32() as usize) < interner.len() { interner.resolve(s) } else { "<no name>" }
+}
+
+/// A module's interface as entries: every value, union, constructor, alias and operator.
+fn interface_entries(iface: &nuni_ir::Interface, interner: &Interner) -> Vec<(String, String)> {
+    use nuni_ir::{Assoc, Visibility};
+    let text = |s| name_of(interner, s);
+    let names =
+        |xs: &[nuni_base::Symbol]| xs.iter().map(|&x| text(x)).collect::<Vec<_>>().join(" ");
+    let exposed = |e: bool| if e { "exposed" } else { "private" };
+    let mut types = Types::new(&iface.types, interner);
+    let mut out = Vec::new();
+    for v in &iface.values {
+        let value = format!("{} {}", exposed(v.exposed), types.value(v.scheme.ty));
+        out.push((format!("iface value {}", text(v.name)), value));
+    }
+    for u in &iface.unions {
+        let vis = match u.visibility {
+            Visibility::Open => "open",
+            Visibility::Closed => "closed",
+            Visibility::Private => "private",
+        };
+        let ctors: Vec<&str> =
+            u.ctors.iter().map(|&c| text(iface.ctors[c as usize].name)).collect();
+        let value = format!("{vis} ({}) = {}", names(&u.params), ctors.join(" | "));
+        out.push((format!("iface union {}", text(u.name)), value));
+    }
+    for c in &iface.ctors {
+        let args: Vec<String> = c.args.iter().map(|&a| types.value(a)).collect();
+        let value = format!(
+            "{} {}: {}",
+            text(iface.unions[c.union as usize].name),
+            c.tag,
+            args.join(" | ")
+        );
+        out.push((format!("iface ctor {}", text(c.name)), value));
+    }
+    for a in &iface.aliases {
+        let fields =
+            a.record_fields.as_deref().map_or(String::new(), |f| format!(" {{{}}}", names(f)));
+        let value = format!(
+            "{} ({}){fields} = {}",
+            exposed(a.exposed),
+            names(&a.params),
+            types.value(a.body)
+        );
+        out.push((format!("iface alias {}", text(a.name)), value));
+    }
+    for b in &iface.binops {
+        let assoc = match b.assoc {
+            Assoc::Left => "left",
+            Assoc::Non => "non",
+            Assoc::Right => "right",
+        };
+        let func = iface.values.get(b.func as usize).map_or("?", |v| text(v.name));
+        out.push((format!("iface binop {}", text(b.name)), format!("{assoc} {} {func}", b.prec)));
+    }
     out
 }
 
@@ -299,7 +370,7 @@ impl<'a> Types<'a> {
         seen: &FxHashMap<TypeId, (u64, bool)>,
         vars: &mut FxHashMap<u32, u64>,
     ) -> (u64, bool) {
-        let text = |s| self.interner.resolve(s);
+        let text = |s| name_of(self.interner, s);
         let con = |h: Digest, c: TyCon| {
             h.str(text(c.author)).str(text(c.project)).str(text(c.module)).str(text(c.name))
         };
@@ -345,7 +416,7 @@ impl<'a> Types<'a> {
     fn fields(&self, t: TypeId) -> Vec<(&'a str, TypeId)> {
         match self.table.view(t) {
             TypeView::Record { fields, .. } => {
-                fields.iter().map(|&(f, ty)| (self.interner.resolve(f), ty)).collect()
+                fields.iter().map(|&(f, ty)| (name_of(self.interner, f), ty)).collect()
             }
             _ => Vec::new(),
         }
@@ -393,7 +464,16 @@ mod tests {
     #[test]
     fn records_every_class() {
         let e = record(&project(PROGRAM), &options(None)).expect("records");
-        for key in ["verdict", "tokens", "cst", "type swap", "type origin", "resolve twice"] {
+        for key in [
+            "verdict",
+            "tokens",
+            "cst",
+            "type swap",
+            "type origin",
+            "resolve twice",
+            "iface value swap",
+            "iface alias Point",
+        ] {
             assert!(e.iter().any(|x| x.key == key), "no {key} entry in {e:#?}");
         }
         assert!(e.iter().any(|x| x.key.starts_with("diag error types ")));

@@ -295,3 +295,7 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - M5 CP1: `nuni_sema` split into `nuni_canon` and `nuni_types` (owner's decision; Components, Interfaces, D1); type construction and the payload rule moved to `nuni_ir`.
 - M5 cleanup (OPEN, M5-D1): `nuni_types::check` takes canonicalization's diagnostics; the split had left three callers each deciding the no-`Limit` rule; `TypesInput::canon_errors` is gone.
 - M6 plan (OPEN, M6-D4): the speed bar timed against 0.19.1–0.19.3; the risk rule's order changed to scheduling and the serial stages first.
+
+## E1 CP4: found while planting changes
+- For E5: a syntax-rejected `type type alias R` (tests/bank/mutants/1-232) leaves a union in the module's interface whose name is not a symbol of the session (`u32::MAX - 1`); `Interner::resolve` panics on it. Importers cannot name it, but nothing should carry an unresolvable symbol: give a nameless declaration no interface item, or `NO_NAME`.
+- For E3: the type builder's alias nodes are never observed through importers (`import_type` follows an alias to its expansion; inference's own `alias_type` keeps no alias either). Only the interface itself keeps them (alias bodies, constructor arguments), which the self-snapshot now records. Decide whether interfaces keep aliases on purpose (an LSP's hover, `docs.json`) and say so, or drop the wrappers.

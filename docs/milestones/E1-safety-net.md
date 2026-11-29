@@ -202,6 +202,9 @@ None added; E1's close runs `perf/scaling.sh` and the peak-RSS check, as every E
    test passes; the full gate green.
 
 ## Amendments
+- CP4: the recorder records each root module's interface (`iface value|union|ctor|alias|binop`):
+  the alias-type plant showed nuni keeps aliases only there (inference expands them), so without
+  it no output carried an alias-preserving type. Format `nuni-snapshot 2`, re-recorded.
 - CP1: dependencies' diagnostics and a root module's shadowing are recorded (the plan said root
   modules only; the CLI prints both). The type digest walks at most 10,000 distinct nodes per
   entry, then records `#capped`.
