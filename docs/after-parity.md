@@ -47,3 +47,33 @@ Found reviewing the crate structure (2026-11-28). The `nuni_sema` split itself i
 - Alm (github.com/boxed/alm, 2026): the only other Elm compiler in Rust found; one crate,
   phase modules, compared against `elm make` on error fixtures. None of these has an
   independent typed-IR checker like `nuni_recheck`.
+
+## The `nuni` toolchain CLI
+The owner's direction (2026-11-29): one cargo-style binary, well organised, eventually. The
+command set is a sketch, not fixed:
+
+| Command | Does | Comes with |
+|---|---|---|
+| `nuni check` | type-check the project, no output files | exists (developer form) |
+| `nuni build` | compile | the backend |
+| `nuni run [--watch]` | build and run; `--watch` rebuilds on change | the backend |
+| `nuni format` | format files in place (`--check` for CI) | formatter parity |
+| `nuni lsp` | the language server on stdio | divergence (Editor tooling, language-ideas.md) |
+| `nuni add <pkg>`, `nuni rm <pkg>` | edit the project manifest's dependencies | nuni's own project format and packages |
+
+Decisions, OPEN:
+- **Parser: `clap` with derive**, in the `nuni` binary only. D10 (std-only) stays for the
+  frontend crates; the architecture's "the CLI uses `std` only" line is relaxed when the
+  switch happens. Reason: subcommands, help, completions and errors come consistent and free,
+  and the binary is the one place a dependency costs nothing in the hot path.
+- **When:** at the first second real command (`format`, after formatter parity), not before:
+  today's CLI is a developer tool for parity, and reshaping it twice buys nothing.
+- **The developer dumps** (`--through`, token/CST/HIR/type dumps, `--json`) move under one
+  hidden group, `nuni debug <phase> <file>`, so the user-facing surface stays the short list
+  above.
+- **Shape rules:** every command works from any directory inside a project (it finds the
+  manifest upward, like cargo); `--watch` is a shared flag (`check --watch` too) rather than
+  a `run`-only one; `rm` is an alias of `remove`; exit codes are 0 ok, 1 errors reported,
+  2 usage, as `check` already does.
+- Likely additions when their pieces exist: `new`/`init`, `test`, `doc` (already in the
+  "one binary for everything" list in language-ideas.md).
