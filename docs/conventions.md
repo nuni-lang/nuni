@@ -16,14 +16,14 @@ Rules the plans don't spell out; `docs/architecture.md` wins over this file.
   diagnostics; spines (calls of operator chains, arrow chains, `::` patterns) are walked from
   an explicit stack (`Infer::expr`), never by hopping stacks. Such work runs inside
   `nuni_base::on_big_stack` (64 MiB); never spawn such threads by hand.
-- Walks over unified types carry visit marks (DAGs: `new_walk`/`visited`); printers cap.
+- Walks over unified types carry visit marks (DAGs: `new_walk`/`visited`); what a message
+  prints is bounded in nodes and bytes (`display_type_within`), its work charged (I5).
 
 ## Errors and diagnostics
 - User-facing problems are `nuni_base::Diagnostic`s with a stable `nuni_base::codes` code;
   a code number never changes meaning.
-- Harness and IO errors are `Result<_, String>` or a small per-module enum, printed by the
-  binaries with a non-zero exit. A parity exception is a `parity/ledger.toml` entry with a
-  test; checks print every firing (`LEDGER <id>: …`, `corpus/mod.rs`).
+- Harness and IO errors are `Result<_, String>` or a small enum, printed with a non-zero
+  exit. A parity exception is a `parity/ledger.toml` entry with a test; checks print firings.
 
 ## Data
 - Data lives in flat arrays addressed by `u32` newtype IDs (`newtype_index!`), not pointer
@@ -35,23 +35,23 @@ Rules the plans don't spell out; `docs/architecture.md` wins over this file.
 - Spans are byte offsets. Convert to lines and columns only at the output edge, through
   `LineIndex`; the Elm column rule lives only in `nuni_base::line_index::advance_elm_col`.
 - Never let the numeric order of `Symbol`s reach output (I12): sort user-visible lists by
-  string. `nuni_recheck` shares no code with inference (I7); the harness walks HIR children
-  through `nuni_suite::extract::expr_children`.
+  string. Recheck shares no code with inference (I7) beyond `nuni_ir`'s layout readers
+  (`unalias`, `let_groups`); HIR children: `nuni_suite::extract::expr_children`.
 
 ## Documentation
 - Every module opens with a `//!` comment: what it does, its algorithm, a citation (paper,
   book, or elm/compiler 0.19.1 `file:line`). Public items have docs; comments say *why*.
 
 ## Tests
-- Unit tests in `#[cfg(test)] mod tests`, cross-crate ones in `crates/<crate>/tests/`;
-  parity fixtures in `tests/parity-fixtures/`, conformance tests in `tests/conformance/`.
+- Unit tests in `#[cfg(test)] mod tests`, cross-crate ones in `crates/<crate>/tests/`; then
+  `tests/{parity-fixtures,conformance,bank}/`. A bug's test carries `regress: <ref>`.
 - Every test must be able to fail: break the code it covers once and watch it go red.
   Expected values come from an independent source (a table, the oracle, a hand calculation),
   never from the code under test.
 - Oracle and corpus tests start from `nuni_parity::testing::{oracle_or_skip,
   corpus_members_or_skip}` (a visible skip; `NUNI_REQUIRE_ORACLE=1` makes it a failure).
-- Seeded randomness: `nuni_base::rng::SplitMix64`. Harness writes: `oracle::stage_path` +
-  `rename_into` or `write_atomic`; folds: `run::Tally`.
+- Seeded randomness: `nuni_base::rng::SplitMix64`. Harness writes: `write_atomic` (a file),
+  `stage_then_publish` (a directory); folds: `run::Tally`.
 
 ## Naming and style
 - `rustfmt`; `cargo clippy --workspace --all-targets -- -D warnings` clean; methods of a

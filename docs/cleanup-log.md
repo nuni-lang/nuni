@@ -190,3 +190,20 @@ mismatches; 16 re-plants caught). Benchmarks: docs/perf-log.md (M5 CP3).
 - simplify, and a stated behavior change: the Patterns check scans its groups (O6): each definition's and `let` definition's parameters, each destructuring, each lambda's parameters and each `case`, in the HIR's arrays; the `Task` stack, `drain` and `children` (a second per-`ExprKind` child list) are gone. The diagnostics are sorted after, so only which group a spent budget stops at can move. Verified by the gates (corpus, negative suite, conformance: an unreachable expression would add diagnostics).
 - polish (O15): stale since the split or the new phases (nuni_types' module doc and `ModuleOutput`, "sema" in nuni_ir and nuni_base, the negative suite's milestone list, `Sanity`, `stratum_hit` and `negative_check` docs, "three strata" in the help and README), the fuzz target's long doc line, `NUNI_I9_DUMP` documented and read in one `dump`, `flag_items_at` lists the root's children directly; strict lints: the 2 qualifications and the 19 unreachable `pub` fixed (only the 3 generated unicode_tables.rs items remain).
 - review (simplicity-auditor, REVIEW): B1 the scan's order shows where the budget runs out (the `Limit`'s span, and the Patterns errors listed before it, with an earlier error); verdicts and phases unchanged. The old dependency-ordered walk cannot be rebuilt from the flat arrays cheaply, and neither order is Elm's (Elm has no budget): kept as a stated behavior change, pinned by `a_spent_budget_is_a_limit_unless_an_earlier_error_decides` (two groups over budget: the `Limit` is at the first in source order). O1 two doc lines rewrapped; D1 the owner's instruction recorded, the plan's CP1 amendment marked superseded.
+- deferred to full pass: none new (the auditor's O8, `first_error_differs`, is left with its reason above).
+
+### After (c5a0a82)
+The cleanup range (9a21e64..c5a0a82, 15 commits): 435 insertions, 498 deletions in crates/ and
+fuzz/, including 3 new tests. Crates: nuni_canon 3,031 → 3,001, nuni_types 5,678 → 5,611,
+nuni_ir 1,745 → 1,739, nuni_recheck 1,903 → 1,895, nuni_driver 2,322 → 2,333 (the `Read`
+struct), nuni_suite 3,857 → 3,873 and nuni_parity 13,263 → 13,288 (named helpers, the tests),
+the rest unchanged. Strict lints: only the 3 generated unicode_tables.rs items (baseline also
+2 qualifications and 19 unreachable `pub`). No dependency added or removed. Two behavior
+changes, each stated with a test: a broken port no longer clashes with a clean one (46ddfc2);
+a spent Patterns budget stops at the first group in the HIR's order (bb05a2d). Hot code
+touched (inference's interface map and constructor table, the Patterns scan): measured by the
+guard's regression gate next. Full gate: 59 test binaries green in release; conformance 326
+match the oracle; negative suite through Main 0 mismatches (first errors as Elm's unchanged);
+corpus 13,927 and stripped 10,918 modules, 0 mismatches; fuzz 144 s, no new artifacts.
+Conventions: per-message bounds, recheck's shared layout readers, the bank and `regress:`,
+`stage_then_publish`.
