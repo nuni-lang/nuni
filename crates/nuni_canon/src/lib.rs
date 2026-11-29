@@ -41,8 +41,7 @@ use nuni_syntax::{NodeId, SyntaxKind, TokenKind};
 
 use env::{Foreign, Lookup};
 
-/// The symbol of a name the source does not give one (a nameless declaration, `(..)`).
-pub(crate) const NO_NAME: Symbol = Symbol::from_raw(u32::MAX);
+pub(crate) use nuni_ir::NO_NAME;
 
 pub(crate) struct Lower<'a> {
     c: &'a ModuleInput<'a>,

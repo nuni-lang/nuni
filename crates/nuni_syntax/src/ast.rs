@@ -293,16 +293,19 @@ impl<'t> ValueDecl<'t> {
     }
 
     /// The defined name's token: the definition's, after the annotation if there is one (Elm
-    /// locates a definition there; the annotation's name is only matched against it). A
-    /// broken definition with no name after its annotation has the annotation's.
+    /// locates a definition there; the annotation's name is only matched against it). When no
+    /// token after the annotation repeats its name (a broken definition, whose next name may be
+    /// one the parser skipped), the annotation's.
     pub fn name_token(self) -> Option<u32> {
         let tree = self.0.tree;
+        let first = self.0.first_token()?;
         let defined = self.annotation().and_then(|ann| {
             let after = tree.node(ann.syntax().id).end_token..tree.node(self.0.id).end_token;
+            let syms = &tree.name_syms;
             tree.first_significant_in(after)
-                .filter(|&t| tree.tokens.kind[t as usize] == crate::TokenKind::LowerName)
+                .filter(|&t| syms.get(t).is_some() && syms.get(t) == syms.get(first))
         });
-        defined.or_else(|| self.0.first_token())
+        Some(defined.unwrap_or(first))
     }
 
     /// Fills `out` with the parameter patterns, in source order.

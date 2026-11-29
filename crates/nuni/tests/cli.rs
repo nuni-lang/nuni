@@ -338,6 +338,7 @@ fn check_defaults_to_main() {
     assert_eq!((out.as_str(), code), ("Main: rejected (main)\n", 1), "{err}");
     assert!(err.contains("[main 6001]"), "{err}");
     assert_eq!(nuni(&["check", &dir, "--through", "patterns"]).0, "Main: ok\n");
+    assert!(nuni(&["--help"]).0.contains("or main (the default"));
 }
 
 #[test]

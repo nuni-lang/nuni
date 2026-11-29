@@ -31,6 +31,22 @@ fn a_definition_exposes_its_annotation_parameters_and_body() {
 }
 
 #[test]
+fn a_definition_is_named_on_its_definition_line() {
+    let name_at = |src: &str| {
+        let t = tree(src);
+        let decl =
+            Syntax::root(&t).children_rev().find(|&c| t.node(c).kind == SyntaxKind::ValueDecl);
+        let k = ast::ValueDecl::cast(&t, decl.unwrap()).unwrap().name_token().unwrap();
+        t.tokens.start[k as usize]
+    };
+    assert_eq!(name_at("f : a -> a\nf x =\n    x\n"), 11);
+    assert_eq!(name_at("f x =\n    x\n"), 0);
+    // regress: M5 CP4 review B1. A broken definition whose next name is one the parser
+    // skipped (`c`) keeps its annotation's name.
+    assert_eq!(name_at("f : a -> b c\n"), 0);
+}
+
+#[test]
 fn a_definition_without_a_body_has_none() {
     let t = tree("f x =\n");
     let decl = Syntax::root(&t).children_rev().find(|&c| t.node(c).kind == SyntaxKind::ValueDecl);

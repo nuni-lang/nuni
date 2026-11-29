@@ -549,8 +549,22 @@ mod tests {
         assert_eq!(main("M", alone), (vec![codes::BAD_MAIN], 1));
         // A type holding the poison type passes; only its own error is reported.
         assert_eq!(main("M", "main =\n    nope\n"), (vec![], 1));
+        // A clean `main` after a broken one (S3) is checked, the broken one passes.
+        let broken_first = "main : Int\nmain =\n    (\n\n\nmain =\n    ()\n";
+        assert_eq!(main("M", broken_first).0, vec![codes::BAD_MAIN_TYPE]);
         // Another name is not checked.
         assert_eq!(main("M", "mains =\n    ()\n"), (vec![], 0));
+    }
+
+    #[test]
+    fn a_broken_definition_keeps_its_annotations_name() {
+        // regress: M5 CP4 review B1: the name the parser skipped after `f`'s annotation (`c`)
+        // named the broken definition, so the use of `f` was not found.
+        let src = "module M exposing (..)\n\n\nf : a -> b c\n\n\ng =\n    f\n\n\nh =\n    1\n";
+        let (out, _, syntax) = analyze_src(src, "M");
+        assert!(!syntax.is_empty());
+        let names: Vec<_> = out.diagnostics.iter().filter(|d| d.phase == Phase::Names).collect();
+        assert!(names.is_empty(), "{names:?}");
     }
 
     #[test]

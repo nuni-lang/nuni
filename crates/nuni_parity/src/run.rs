@@ -309,7 +309,10 @@ fn facts(result: &nuni_driver::ProjectResult, root: usize) -> Facts {
         f.imports.insert(m.name.clone(), imports);
         let Some(t) = &m.typed else { continue };
         let hir = &t.hir;
-        let name = |d: nuni_ir::DefIndex| result.interner.resolve(hir.defs[d].name).to_owned();
+        let name = |d: nuni_ir::DefIndex| match hir.defs[d].name {
+            nuni_ir::NO_NAME => "?".to_owned(),
+            s => result.interner.resolve(s).to_owned(),
+        };
         let mut rec: BTreeSet<String> = hir
             .sccs()
             .filter(|g| g.len() > 1 && g.iter().any(|&d| hir.defs[d].annotation.is_none()))
@@ -320,7 +323,11 @@ fn facts(result: &nuni_driver::ProjectResult, root: usize) -> Facts {
         let mut spans: Vec<(u32, u32, nuni_ir::DefIndex)> = hir
             .defs
             .iter_enumerated()
-            .map(|(i, d)| (d.name_span.0, hir.expr_span[d.body].1, i))
+            // From the annotation, which precedes the definition's name.
+            .map(|(i, d)| {
+                let start = d.annotation.map_or(d.name_span.0, |a| hir.ann_span[a].0);
+                (start.min(d.name_span.0), hir.expr_span[d.body].1, i)
+            })
             .collect();
         spans.sort_unstable();
         let holder = |at: u32| {

@@ -494,6 +494,10 @@ pub struct BinopDecl {
     pub exposed: bool,
 }
 
+/// The symbol of a name the source does not give one (a nameless declaration, `(..)`): never
+/// in the interner.
+pub const NO_NAME: Symbol = Symbol::from_raw(u32::MAX);
+
 /// A module's canonical HIR.
 #[derive(Clone, Debug, Default)]
 pub struct Hir {

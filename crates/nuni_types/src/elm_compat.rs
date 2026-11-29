@@ -4,18 +4,31 @@
 
 use nuni_base::{Diagnostic, FileId, Interner, Phase, Span, Symbol, codes};
 use nuni_ir::elm_compat::{named, payload_ok};
-use nuni_ir::{TypeView, TypedIr};
+use nuni_ir::{DefIndex, TypeView, TypedIr};
 
-/// The `main` diagnostic of a module, if any. A `main` whose type holds the poison type
-/// passes: its error is reported where it arose.
+/// The `main` diagnostics of a module: one per definition named `main` that is not one
+/// (more than one only beside a Names error, as when a broken file repeats it). A `main`
+/// whose type holds the poison type passes: its error is reported where it arose.
 pub(crate) fn check_main(
     typed: &TypedIr,
     file: FileId,
     interner: &Interner,
     tainted: &[bool],
+) -> Vec<Diagnostic> {
+    let hir = &typed.hir;
+    let mains = hir.defs.iter_enumerated().filter(|(_, d)| d.name == Symbol::MAIN);
+    mains.filter_map(|(d, _)| check(typed, d, file, interner, tainted)).collect()
+}
+
+/// The diagnostic of definition `d`, named `main`, if it is not a valid one.
+fn check(
+    typed: &TypedIr,
+    d: DefIndex,
+    file: FileId,
+    interner: &Interner,
+    tainted: &[bool],
 ) -> Option<Diagnostic> {
     let hir = &typed.hir;
-    let d = hir.defs.iter_enumerated().find(|(_, d)| d.name == Symbol::MAIN)?.0;
     let at = hir.defs[d].name_span;
     let error = |code, msg: String| {
         Some(Diagnostic::error(Phase::Main, code, Span::new(file, at.0, at.1), msg))
