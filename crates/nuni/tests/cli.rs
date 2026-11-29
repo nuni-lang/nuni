@@ -7,6 +7,8 @@ fn nuni(args: &[&str]) -> (String, String, i32) {
     let out = Command::new(env!("CARGO_BIN_EXE_nuni"))
         .args(args)
         .env("ELM_HOME", elm_home())
+        // A trace exported in the caller's shell would change stderr.
+        .env_remove("NUNI_TIMINGS")
         .output()
         .expect("running nuni");
     (

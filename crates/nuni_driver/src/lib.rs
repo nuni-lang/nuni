@@ -226,6 +226,12 @@ impl Meter {
         self.threads.fetch_max(n as u32, Ordering::Relaxed);
     }
 
+    /// A phase that runs on the calling thread: busy for all of it, on one thread (as the CLI
+    /// reports its own).
+    fn serial(name: &'static str, wall: Duration) -> PhaseTime {
+        PhaseTime { name, wall, busy: wall, threads: 1 }
+    }
+
     fn phase(&self, name: &'static str, wall: Duration) -> PhaseTime {
         PhaseTime {
             name,
@@ -786,7 +792,7 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
     }
 
     // Phase 3.
-    let resolve = Meter::default().phase("resolve", resolve_start.elapsed());
+    let resolve = Meter::serial("resolve", resolve_start.elapsed());
     let analyze_start = Instant::now();
     let analyze_meter = Meter::default();
     let analyzed = schedule::run(&slots, &interner, options, (threads, &analyze_meter));
@@ -821,7 +827,9 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
             hidden: slot.hidden,
         });
     }
-    let finish = Meter::default().phase("finish", finish_start.elapsed());
+    // Phases 1 and 2's sources and trees moved into the slots, so nothing large is left to
+    // free here; dropping the result is the caller's (the CLI's `output`, or its exit).
+    let finish = Meter::serial("finish", finish_start.elapsed());
     ProjectResult { modules, interfaces, interner, timings: vec![parse, resolve, analyze, finish] }
 }
 

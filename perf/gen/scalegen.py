@@ -7,6 +7,9 @@ Invariants: adversarial). Usage: scalegen.py OUT_DIR ELM_JSON
   importers of 10,000 values at 8x): both grow.
 - `importers-iface-Kx`: 1,000 importers of a `Big` of 1,250·K values: only the interface
   grows, so the cost per importer must not (architecture: Performance workloads).
+- `listchain-Kx`: 12,500·K definitions, each wrapping the previous one in `List` (100,000 at
+  8x): the type nests as deep as the chain, so inference ends in a `limit` (I5) in time
+  linear in the chain.
 - `big-alone-Kx`: `Big` of 1,250·K values alone, for the per-importer cost
   (Ir(importers-iface) − Ir(big-alone)) / 1,000."""
 import os, shutil, sys
@@ -44,3 +47,5 @@ for k in (1, 2, 4, 8):
     put(f"importers-{k}x", [big(values)] + [importer(i, values) for i in range(125 * k)])
     put(f"importers-iface-{k}x", [big(values)] + [importer(i, values) for i in range(1000)])
     put(f"big-alone-{k}x", [big(values)])
+    chain = "".join(f"\n\nx{i} =\n    [ x{i - 1} ]\n" for i in range(1, 12500 * k))
+    put(f"listchain-{k}x", [("Main.elm", "module Main exposing (..)\n\n\nx0 =\n    1\n" + chain)])

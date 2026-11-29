@@ -787,8 +787,11 @@ busy/wall 2.9 on 8 threads (the waves), and load and finish are single-threaded.
 CP4/CP5 by share of the noredink-ui run (56 ms): analyze 35%, parse 29%, load 14%, finish 11%,
 outside main 7%, resolve 4%.
 
-Scaling (`perf/scaling.sh`, callgrind Ir, every size parameter doubled together; bound 2.3x):
-s5-nest 1.79/1.87/1.94; s5-line 1.77/1.87/1.93; w3-chain 1.78/1.87/1.93; s5-chain
+Scaling (`perf/scaling.sh`, callgrind Ir, every size parameter doubled together; bound 2.3x;
+each family keeps one verdict set at every size: s5-line `rejected (syntax)`, w3-chain and
+listchain `limit`, the rest `ok`): s5-nest 1.79/1.87/1.94; s5-line 1.77/1.87/1.93; w3-chain
+(chained lambdas) 1.78/1.87/1.93; listchain (100,000 definitions at 8x, each wrapping the last
+in `List`; the review's catch: no generator made it) 1.94/1.97/1.99; s5-chain
 1.96/1.98/1.99; s5-elseif 1.48/1.64/1.79; s5-record 1.68/1.85/1.91; rec-imported-closed
 1.88/1.95/1.96; rec-imported-ext 1.89/1.95/1.98; s5-case 1.86/1.91/1.96; chain10k (10,000
 modules at 8x) 1.92/1.97/1.98; importers (1,000 importers of 10,000 values at 8x)

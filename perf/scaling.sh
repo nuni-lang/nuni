@@ -10,9 +10,18 @@
 N=${1:-target/release/nuni}; W=target/perf/workloads; fail=0
 ir() { valgrind --tool=callgrind --callgrind-out-file=/dev/null "$N" check "$W/$1" 2>&1 >/dev/null \
   | sed -n 's/.*Collected : \([0-9]*\).*/\1/p'; }
+# The verdicts a workload gets, as a set (`ok limit`, ...): a family keeps one shape at every
+# size, so a crash or an early failure at one size is caught, not measured. Exit 0 or 1 only.
+shape() { local out code; out=$("$N" check "$W/$1" 2>/dev/null); code=$?
+  [ $code -le 1 ] || { echo "exit-$code"; return; }
+  printf '%s\n' "$out" | sed -n 's/^[^ ]*: //p' | sort -u | tr '\n' ' '; }
 family() {  # NAME SIZE...: the workloads NAME-SIZE, in doubling order
-  local name=$1; shift; local prev="" line="$name"
+  local name=$1; shift; local prev="" line="$name" first=""
   for s in "$@"; do
+    local sh; sh=$(shape "$name-$s")
+    if [ -z "$first" ]; then first=$sh; line="$line [$sh]"
+    elif [ "$sh" != "$first" ]; then echo "FAIL $name-$s: verdicts [$sh], not [$first]"; fail=1; return; fi
+    case "$sh" in exit-*) echo "FAIL $name-$s: $sh"; fail=1; return;; esac
     local n; n=$(ir "$name-$s")
     if [ -z "$n" ]; then echo "FAIL $name-$s: no measurement"; fail=1; return; fi
     if [ -n "$prev" ]; then
@@ -27,7 +36,8 @@ family() {  # NAME SIZE...: the workloads NAME-SIZE, in doubling order
 K="1x 2x 4x 8x"
 family s5-nest $K          # nesting 500 deep
 family s5-line $K          # one line of 10 MB at 8x
-family w3-chain 2000 4000 8000 16000   # chained definitions, each wrapping the last in List
+family w3-chain 2000 4000 8000 16000   # x_k = \_ -> x_(k-1): chained lambdas (W3)
+family listchain $K        # 100,000 definitions at 8x, each wrapping the last in List
 family s5-chain $K         # an operator chain of 100,000 terms at 1x
 family s5-elseif $K        # 1,000 else-if branches at 1x
 family s5-record $K        # a record of 5,000 fields at 1x
