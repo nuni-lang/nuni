@@ -917,6 +917,8 @@ pub fn record(run: Run, refreeze_fuzz: bool) -> Result<String, String> {
         (Some(m), false) if !m.fuzz.is_empty() => m.fuzz.clone(),
         _ => freeze_fuzz(&run.repo, &run.cache)?,
     };
+    // Checked before recording: the fuzz set is recorded last, after minutes of the others.
+    frozen_fuzz(&run.cache, &fuzz)?;
     let store = store_dir(&run.repo, &head)?;
     let repo = run.repo.clone();
     let mut manifest = Manifest {
