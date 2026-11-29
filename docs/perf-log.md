@@ -878,3 +878,12 @@ RSS 2.07 GiB (`bench-exec`). Entries per set, which decide the size rule (1 GiB)
 - Negative and fuzz sit 7–9% under the limit; growth past it moves them to digests only, which
   the manifest's `stored` list records (drill-down then goes through the baseline's build).
 - Two recordings at c7c7ac4 and 6c49b25 gave the same 8,788 digests.
+
+## E1 CP4: the gate profile, and the snapshot at format 2 (2026-11-29)
+- `[profile.gate]` (release with debug assertions and overflow checks): `corpus check` 55 s
+  against release's 51 s (1.08x, under the plan's 3x rule, same result), so `self-snapshot
+  check` runs under it too; the whole snapshot under gate: 182 s, clean. Load 2.4–3.7.
+- Format 2 (interfaces recorded), at 21e97c1: entries conformance 0.66 MB, bank 8.75 MB,
+  adversarial 0.50 MB, negative 1,051 MB (0.98 GiB, stored, 2% under the limit), corpus 1,318 MB,
+  stripped 1,270 MB, fuzz 1,083 MB (1.01 GiB: now digests only). The E1 CP2 table above is
+  format 1.

@@ -12,6 +12,9 @@
 set -u
 root=$(git rev-parse --show-toplevel) || exit 2
 cd "$root" || exit 2
+. "$root/tests/lib/patched-worktree.sh"
+# The plants are applied to HEAD, so HEAD is what must be clean: refuse a dirty tree.
+git diff --quiet HEAD || { echo "the tree is dirty: commit first (the plants apply to HEAD)"; exit 2; }
 wt="$root/target/snapshot-plants/worktree"
 [ $# -gt 0 ] || set -- tests/snapshot/plants/*.patch
 # HEAD and the plants build into separate directories: one shared directory lets a plant's
@@ -26,15 +29,17 @@ all=$(for p in "$@"; do sets_of "$p"; done | tr ' ' '\n' | sort -u | tr '\n' ' '
 args=$(for s in $all; do printf -- '--set %s ' "$s"; done)
 build "$root" "$head_target" || { echo "HEAD does not build"; exit 2; }
 # shellcheck disable=SC2086
-"$head_target/release/nuni_parity" self-snapshot check --jobs 4 $args >/dev/null 2>&1
+out=$("$head_target/release/nuni_parity" self-snapshot check --jobs 4 $args 2>&1)
 clean=$?
-if [ "$clean" != 0 ]; then echo "HEAD is not clean (self-snapshot check exits $clean)"; exit 2; fi
+if [ "$clean" != 0 ]; then
+    printf '%s\n' "$out"
+    echo "HEAD is not clean (self-snapshot check exits $clean)"
+    exit 2
+fi
 
 failed=0
 for p in "$@"; do
-    git worktree remove --force "$wt" 2>/dev/null
-    git worktree add --force --detach "$wt" HEAD >/dev/null 2>&1 || { echo "$p: no worktree"; exit 2; }
-    if ! git -C "$wt" apply "$root/$p"; then echo "FAIL $p: does not apply"; failed=1; continue; fi
+    patched_worktree "$wt" "$p" || { failed=1; continue; }
     if ! build "$wt" "$plant_target"; then echo "FAIL $p: does not build"; failed=1; continue; fi
     sets=$(sets_of "$p")
     args=$(for s in $sets; do printf -- '--set %s ' "$s"; done)

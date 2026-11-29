@@ -11,19 +11,14 @@
 set -u
 root=$(git rev-parse --show-toplevel) || exit 2
 cd "$root" || exit 2
+. "$root/tests/lib/patched-worktree.sh"
 wt="$root/target/replant/worktree"
 export CARGO_TARGET_DIR="$root/target/replant/target"
 [ $# -gt 0 ] || set -- tests/replant/*.patch
 failed=0
 for p in "$@"; do
     test=$(sed -n 's/^test: //p' "$p" | head -n 1)
-    git worktree remove --force "$wt" 2>/dev/null
-    git worktree add --force --detach "$wt" HEAD >/dev/null 2>&1 || { echo "$p: no worktree"; exit 2; }
-    if ! git -C "$wt" apply "$root/$p"; then
-        echo "FAIL $p: does not apply"
-        failed=1
-        continue
-    fi
+    patched_worktree "$wt" "$p" || { failed=1; continue; }
     case "$test" in
         suite\ *)
             path=${test#suite }

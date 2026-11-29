@@ -456,6 +456,7 @@ mod tests {
 
     const PROGRAM: &str = "module Main exposing (..)\n\n\
         type alias Point = { y : Int, x : Int }\n\n\
+        type Shape = Dot | Circle Float | Box Point Point\n\n\
         swap : (a, b) -> (b, a)\nswap (a, b) = (b, a)\n\n\
         origin : Point\norigin = { x = 0, y = 0 }\n\n\
         twice f x = f (f x)\n\n\
@@ -473,6 +474,8 @@ mod tests {
             "resolve twice",
             "iface value swap",
             "iface alias Point",
+            "iface union Shape",
+            "iface ctor Circle",
         ] {
             assert!(e.iter().any(|x| x.key == key), "no {key} entry in {e:#?}");
         }

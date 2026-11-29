@@ -67,6 +67,20 @@ nuni_parity bench setup                           # pinned releases, mega, homes
 nuni_parity bench [--project NAME]                # the speed and memory gate (parity/bench.toml)
 ```
 
+At every elegance milestone's close (plan E1) the corpus, negative and self-snapshot checks run
+from the gate profile, a release build with debug assertions and overflow checks
+(`cargo build --release` is the default; it costs about 1.1x, `docs/perf-log.md` "E1 CP4"):
+
+```sh
+cargo build --profile gate -p nuni_parity        # target/gate/nuni_parity
+target/gate/nuni_parity corpus check              # likewise negative check, self-snapshot check
+tests/snapshot/check-plants.sh                   # each planted output change is reported
+tests/replant/check.sh                           # each re-planted bug fails its test
+```
+
+Both scripts run under the memory cap (CLAUDE.md); `check-plants.sh` needs a clean tree and a
+recorded baseline.
+
 A project for `run` is a directory with an `elm.json` whose dependencies are in the oracle's
 home (seeded from `~/.elm/0.19.1`). The smallest application that Elm accepts lists
 `elm/core` and `elm/json` (Elm requires the latter in every application):
