@@ -343,7 +343,8 @@ fn analyze(
         Ok(out) => Analyzed {
             verdict: None,
             diagnostics: out.diagnostics.into_iter().filter(|d| d.phase <= slot.through).collect(),
-            typed: Some(out.typed),
+            // Unless kept, the typed IR is freed here, in parallel, not by `finish`.
+            typed: (options.retain == crate::Retain::TypedIr).then_some(out.typed),
             interface: Some(out.interface),
         },
         Err(panic) => {
