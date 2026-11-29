@@ -218,10 +218,8 @@ impl Gen<'_> {
             Ty::MaybeStr if leaf => "Nothing".to_owned(),
             Ty::MaybeStr => format!("(Just {})", self.simple(Ty::Str, d)),
             Ty::R => {
-                let own: Vec<String> =
-                    self.vars.iter().filter(|(_, t)| *t == Ty::R).map(|(n, _)| n.clone()).collect();
-                if !own.is_empty() && self.rng.below(2) == 0 {
-                    let r = own[self.rng.below(own.len())].clone();
+                if !vars.is_empty() && self.rng.below(2) == 0 {
+                    let r = vars[self.rng.below(vars.len())].clone();
                     format!("{{ {r} | a = {} }}", self.simple(Ty::Int, d))
                 } else {
                     let (a, b) = (self.simple(Ty::Int, d), self.simple(Ty::Str, d));
