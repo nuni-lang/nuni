@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use nuni_driver::{Options, Project, Retain, check};
-use nuni_parity::corpus::negative::{Operator, Stratum};
+use nuni_suite::mutate::{Operator, Stratum};
 
 /// Everything observable about a project's root modules under `options`.
 fn observe(project: &Project, options: Options) -> Vec<String> {
