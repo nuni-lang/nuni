@@ -15,3 +15,4 @@ pub mod load;
 pub mod mutate;
 pub mod normtype;
 pub mod runner;
+pub mod snapshot;
