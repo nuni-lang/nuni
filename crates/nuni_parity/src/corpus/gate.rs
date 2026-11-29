@@ -11,8 +11,9 @@
 //! published whole, with a marker naming the corpus snapshot, and timing runs offline.
 //!
 //! Each timed run is spawned by a short-lived `bench-exec` helper ([`exec`]), so the helper's
-//! children's peak RSS is that run's alone (M6-D3); a run is valid only if Elm exits 0 or
-//! nuni prints exactly what setup recorded.
+//! children's peak RSS is that run's alone (M6-D3); a run is valid only if Elm exits 0, or
+//! nuni exits 0 or 1 and prints exactly what setup recorded. Each `bench` run writes
+//! `$NUNI_CACHE/bench/results/<unix seconds>-<commit, 12 hex>.json`.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -267,12 +268,12 @@ impl Record {
     }
 }
 
-/// Whether a timed run counts: Elm exited 0 (a signal or another code is an error), nuni also
-/// printed what setup recorded.
+/// Whether a run counts: Elm exited 0; nuni exited 0 or 1 (1: the project has errors, which
+/// the record pins) and printed what setup recorded. A signal, an input error (2) or a panic
+/// (101) is an error, never a timing.
 pub fn validate(what: &str, run: &Run, nuni: Option<(&Record, &[u8])>) -> Result<(), String> {
     let ok = match nuni {
-        // nuni exits 1 when the project has errors; the record decides.
-        Some(_) => run.code.is_some(),
+        Some(_) => matches!(run.code, Some(0 | 1)),
         None => run.code == Some(0),
     };
     if !ok {
@@ -599,15 +600,24 @@ impl Corpus {
                 let dir = self.work_dir(&r.version, p);
                 let run =
                     self.measure(&elm_command(r, &modules), &dir, &self.release_home(r, p))?;
-                validate(&format!("{} on {}", r.name, p.name), &run, None)?;
+                validate(&format!("{} on {}", r.name, p.name), &run, None).map_err(|e| {
+                    format!("{e}{}", exec::stderr_tail(&self.bench_dir().join("out/discard")))
+                })?;
             }
             let stdout = bench.join("out").join(format!("{}.stdout", p.name));
             let run = exec::run_measured(&nuni_command(&nuni, &work, None), &work, &home, &stdout)?;
             let printed = std::fs::read(&stdout).map_err(|e| e.to_string())?;
-            if run.code.is_none() {
-                return Err(format!("nuni on {}: killed by a signal", p.name));
-            }
             let record = Record::of(&printed);
+            // The record must describe a real check: what nuni printed is taken on trust.
+            validate(&format!("nuni on {}", p.name), &run, Some((&record, &printed)))
+                .map_err(|e| format!("{e}{}", exec::stderr_tail(&stdout)))?;
+            if record.accepted == 0 {
+                return Err(format!(
+                    "nuni on {}: accepted no module{}",
+                    p.name,
+                    exec::stderr_tail(&stdout)
+                ));
+            }
             fetch::write_atomic(
                 &bench.join(format!("record-{}.json", p.name)),
                 serde_json::to_string(&record).expect("JSON").as_bytes(),
@@ -654,7 +664,7 @@ impl Corpus {
         let mut rows: Vec<Row> = Vec::new();
         let mut gates = Vec::new();
         let mut any_under_load = false;
-        for p in spec.projects.iter().filter(|p| only.is_none_or(|o| o == p.name)) {
+        for p in select(spec, only)? {
             let work = self.work_dir("0.19.1", p);
             let nuni_home = bench.join(format!("home-nuni-{}", p.name));
             let record_path = bench.join(format!("record-{}.json", p.name));
@@ -691,7 +701,8 @@ impl Corpus {
                     let run = exec::run_measured(&cmd, dir, home, &stdout)?;
                     let printed = std::fs::read(&stdout).map_err(|e| e.to_string())?;
                     let what = format!("{} ({threads}) on {}", tool.name, p.name);
-                    validate(&what, &run, nuni_record.map(|r| (r, &printed[..])))?;
+                    validate(&what, &run, nuni_record.map(|r| (r, &printed[..])))
+                        .map_err(|e| format!("{e}{}", exec::stderr_tail(&stdout)))?;
                     if i >= spec.warmup {
                         runs.push(run);
                     }
@@ -777,6 +788,9 @@ impl Corpus {
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
+        if commit.is_empty() {
+            return Err("bench: `git rev-parse HEAD` failed; run it from the repository".into());
+        }
         let short = &commit[..commit.len().min(12)];
         fetch::write_atomic(
             &bench.join("results").join(format!("{stamp}-{short}.json")),
@@ -791,6 +805,21 @@ impl Corpus {
             .as_bytes(),
         )?;
         Ok((report, code))
+    }
+}
+
+/// The projects `bench` runs: all, or the one named (a name not in `bench.toml` is an error,
+/// so a typo never measures nothing and passes).
+pub fn select<'a>(spec: &'a Spec, only: Option<&str>) -> Result<Vec<&'a Project>, String> {
+    match only {
+        None => Ok(spec.projects.iter().collect()),
+        Some(o) => match spec.projects.iter().find(|p| p.name == o) {
+            Some(p) => Ok(vec![p]),
+            None => {
+                let names: Vec<&str> = spec.projects.iter().map(|p| p.name.as_str()).collect();
+                Err(format!("bench: no project {o:?}; bench.toml has {}", names.join(", ")))
+            }
+        },
     }
 }
 
@@ -862,6 +891,19 @@ pub mod exec {
             .ok_or_else(|| format!("bench-exec failed: {}", String::from_utf8_lossy(&out.stderr)))
     }
 
+    /// Where a run's stderr goes: beside its stdout.
+    fn stderr_path(stdout: &Path) -> std::path::PathBuf {
+        stdout.with_extension("stderr")
+    }
+
+    /// The last lines of the stderr of the run whose stdout is `stdout`, for an error message.
+    pub fn stderr_tail(stdout: &Path) -> String {
+        let text = std::fs::read_to_string(stderr_path(stdout)).unwrap_or_default();
+        let lines: Vec<&str> = text.lines().collect();
+        let tail = lines[lines.len().saturating_sub(12)..].join("\n");
+        if tail.is_empty() { String::new() } else { format!("; its stderr ends:\n{tail}") }
+    }
+
     /// `wall_ns max_rss_kib code` (`code` is `signal` when a signal ended the child).
     fn parse_report(s: &str) -> Option<Run> {
         let mut it = s.split_whitespace();
@@ -886,7 +928,9 @@ pub mod exec {
         let mut child = std::process::Command::new(prog)
             .args(args)
             .stdout(file)
-            .stderr(std::process::Stdio::null())
+            .stderr(
+                std::fs::File::create(stderr_path(Path::new(stdout))).map_err(|e| e.to_string())?,
+            )
             .stdin(std::process::Stdio::null())
             .spawn()
             .map_err(|e| format!("{prog}: {e}"))?;
@@ -981,6 +1025,15 @@ projects = [
         assert!(parse_spec(&release).unwrap_err().contains("unknown key \"url\""));
     }
 
+    #[test]
+    fn an_unknown_project_is_refused() {
+        let s = parse_spec(SPEC).unwrap();
+        assert_eq!(select(&s, None).unwrap().len(), 2);
+        assert_eq!(select(&s, Some("mega")).unwrap()[0].name, "mega");
+        let e = select(&s, Some("noredink")).unwrap_err();
+        assert!(e.contains("no project \"noredink\"") && e.contains("noredink-ui, mega"), "{e}");
+    }
+
     fn stats(ms: f64, mib: u64) -> Stats {
         Stats { median_ms: ms, spread: 1.0, max_rss_kib: mib * 1024 }
     }
@@ -1025,6 +1078,9 @@ projects = [
         assert_eq!(record.accepted, 1);
         assert!(validate("nuni", &run(Some(1)), Some((&record, printed))).is_ok());
         assert!(validate("nuni", &run(None), Some((&record, printed))).is_err());
+        // An input error or a panic prints nothing a timing could stand for.
+        assert!(validate("nuni", &run(Some(2)), Some((&record, printed))).is_err());
+        assert!(validate("nuni", &run(Some(101)), Some((&record, printed))).is_err());
         let other = b"A: ok\nB: ok\n";
         assert!(validate("nuni", &run(Some(0)), Some((&record, other))).is_err());
     }

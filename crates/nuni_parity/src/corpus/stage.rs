@@ -74,8 +74,8 @@ impl Home {
         Home::create_in(dir, corpus, store, registry_dat, staged)
     }
 
-    /// Stages a home in `dir`, which must not exist yet (a stage path, for a home that is
-    /// published and kept: `bench`'s).
+    /// Stages a home in `dir`, a fresh directory (a stage, for a home that is published and
+    /// kept: `bench`'s).
     pub fn create_in(
         dir: PathBuf,
         corpus: &Path,

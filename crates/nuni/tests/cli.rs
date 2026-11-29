@@ -548,3 +548,28 @@ fn version_names_the_build() {
     let build = if cfg!(debug_assertions) { "debug" } else { "release" };
     assert_eq!((out, code), (format!("nuni {} ({build})\n", env!("CARGO_PKG_VERSION")), 0));
 }
+
+#[test]
+fn every_thread_count_prints_the_same_bytes() {
+    // I8 at the CLI (plan M6): `--jobs` reaches the check, and the output is identical at
+    // every thread count, stdout and stderr. Several modules, errors in two of them.
+    let dir = app_dir("jobs-app");
+    let src = std::path::Path::new(&dir).join("src");
+    std::fs::write(
+        src.join("Main.elm"),
+        "module Main exposing (..)\n\nimport A\nimport B\nimport C\n\n\nmain_ =\n    A.a + B.b + C.c\n",
+    )
+    .unwrap();
+    std::fs::write(src.join("A.elm"), "module A exposing (a)\n\n\na =\n    1\n").unwrap();
+    std::fs::write(src.join("B.elm"), "module B exposing (b)\n\n\nb =\n    \"x\" + 1\n").unwrap();
+    std::fs::write(src.join("C.elm"), "module C exposing (c)\n\nimport A\n\n\nc =\n    A.nope\n")
+        .unwrap();
+    let default = nuni(&["check", &dir]);
+    assert_eq!(default.2, 1, "{default:?}");
+    for jobs in ["1", "2", "4"] {
+        assert_eq!(nuni(&["check", &dir, "--jobs", jobs]), default, "--jobs {jobs}");
+    }
+    for _ in 0..4 {
+        assert_eq!(nuni(&["check", &dir]), default, "a repeated run");
+    }
+}

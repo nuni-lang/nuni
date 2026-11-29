@@ -84,6 +84,9 @@ COMMANDS
       (exhaustiveness: missing and redundant patterns) or main (the default: `main` is
       an `Html msg` or a `Program flags model msg` whose flags JSON can carry).
 
+  nuni --version
+      `nuni VERSION (release)`, or `(debug)` for a build with debug assertions.
+
 `dump` treats the file as a standalone module, named after its header or `Main` if it
 has none (as Elm allows for a file outside the source directories; `check` requires a
 header). `dump types` checks it as the one module of an application depending on the
