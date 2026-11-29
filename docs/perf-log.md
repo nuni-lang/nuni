@@ -829,3 +829,31 @@ in parallel. Every job is under `catch_unwind`, and a panic outside one stops th
   mm-chain-1x −12.3%, mm-bigiface-1x −11.7%.
 Gates unchanged: 61 test binaries; conformance 326; negative suite, corpus 13,927 and stripped
 10,918 with 0 mismatches and the same first-error counts; fuzz 60 s per target clean.
+
+### CP5: the gate, profile-led (2026-11-29, load 1.4–2.8)
+Kept, one commit each (noredink-ui trace `total`, medians of 20, or whole-process hyperfine):
+- Line indexes built in the parse jobs, not serially in `finish` (`8a9e6f5`): finish 6.3 → 3.9 ms.
+- The typed IR freed by the analysis worker unless retained (`f3ddefb`): finish 3.9 → 0.8 ms.
+- `nuni check` defaults to the physical cores (`88f7c29`): SMT siblings slow the jobs (12
+  threads 30.9 ms, 24 threads 33.4); total 33.5 → 30.1 ms; elm-pages 50.7 → 44.2, mega 55.4 → 44.1.
+- The CLI leaves its result to the process exit (`48ab5d6`): 36.8 → 34.6 ms (whole process,
+  40 runs, A/B against the previous binary).
+Rejected: mimalloc as the binary's global allocator (spike, A/B, 30 runs): noredink-ui +9.0%,
+elm-pages +2.0%, mega +1.9%. Waking one worker per queued job (CP4 review N1): no change.
+
+`bench` after the four (load 1.8–1.9): noredink-ui 33.5 ms, 8.7x (CP3 4.9x); elm-pages 48.2 ms,
+8.2x (5.0x); mega 49.3 ms, 18.1x (10.9x); elm-spa-example 12.8 ms, 8.7x. Peak RSS 43–85 MiB.
+
+Where it stands (noredink-ui, ms): load 4.2, parse 6.7, resolve 2.0, analyze 16.2, finish 0.7,
+outside main about 4 (a bare `nuni --version` is 0.64 ms: the rest is exit-time teardown).
+- Analysis is chain-bound. Per-module times on one thread: noredink-ui 278 modules, 76.6 ms
+  in all, the longest import chain 11.2 ms over 21 modules (Css 2.7, Nri.Ui.UiIcon.V2 2.0);
+  elm-pages 377 modules, 93.2 ms, the chain 21.2 ms over 23 (Test.PagesProgram alone 8.1 ms,
+  Pages.Internal.Platform 3.7, Char.Extra 2.1). In parallel, busy time is about 1.4x the
+  one-thread sum (contention).
+- A schedule simulation from logged parse-completion times and analysis times (12 workers,
+  validated: its barrier model ends within about 3 ms of the measured end): starting each
+  module's analysis when it and its imports are done, instead of after the phase-2 barrier,
+  ends analysis 7.5–8.6 ms sooner on noredink-ui and 5.1–7.4 ms on elm-pages.
+- Instruction profile of elm-pages (1.44 G Ir): flat; malloc and free about 8%, memcpy 4%,
+  `advance_elm_col` 2.9%, the lexer's scalar path 2.0%, inference's unify/occurs/child 1–2%.

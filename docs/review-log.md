@@ -271,3 +271,7 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 ## M6 CP3 (trace, baseline, scaling), rounds 1-2
 - B1 the architecture's List chain (100,000 definitions, each wrapping the last in `List`) had no generator: `w3-chain` is chained lambdas, mislabelled in the script. Added `listchain` (linear, `limit` at every size). N1 serial phases report busy = wall; N3 scaling.sh requires one verdict set per family and exit 0 or 1; N4 the CLI tests clear `NUNI_TIMINGS`; N2 rebutted (the trees and sources move into the results before `finish`). Round 2: approved.
 - Lesson: map every architecture workload to its generator by reading the generator, not its name.
+
+## M6 CP4 (one pool, pipelined discovery, parallel loading, panics), rounds 1-2
+- B1 the read-once test could not fail (tiny modules: one worker, and a second parse overwrote silently): the crawl asserts parse-once, the test pads its importers past 64 KiB. B2 the never-hang guards had no test that could fail (the phase-2 panic fires between the pools): `crawl_panic` and `schedule_panic` inject in each pool's bookkeeping; without either guard the test hangs and fails (worktree mutations). N1 one wake per queued job; N2 a panicked module's source matches its tree; N3 the loader's first-error order recorded; N4, N5. Round 2: approved.
+- Lesson: a concurrency test must make the workers race: size its inputs past the spawn threshold and assert the thread count it got.
