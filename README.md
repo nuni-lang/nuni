@@ -45,7 +45,7 @@ points reach).
 `$NUNI_CACHE` (default `~/.cache/nuni`).
 
 ```sh
-nuni_parity run --project DIR [--through PHASE]   # one project, both sides
+nuni_parity run --project DIR [--through PHASE] [--elm-home DIR]   # one project, both sides
 nuni_parity conformance                           # tests/conformance against both
 nuni_parity freeze                                # write the oracle's answers into their headers
 nuni_parity spec-coverage                         # every spec rule has a test
@@ -55,6 +55,8 @@ nuni_parity corpus snapshot|solve|fetch|build     # pin and build the corpus (ho
 nuni_parity corpus check | corpus report          # compare on the corpus; its yield
 nuni_parity negative check                        # the negative suite, through every phase
 nuni_parity bench parse                           # lex+parse throughput on the corpus
+nuni_parity bench setup                           # pinned releases, mega, homes (once, online)
+nuni_parity bench [--project NAME]                # the speed and memory gate (parity/bench.toml)
 ```
 
 A project for `run` is a directory with an `elm.json` whose dependencies are in the oracle's

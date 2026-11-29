@@ -264,3 +264,6 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 
 ## M6 CP1 (releases and the bench harness), rounds 1-2
 - B1 nuni runs counted at any exit code (an input error or panic would time as a fast pass): only 0 or 1 with setup's record, setup validated the same way, a record with no module accepted refused. B2 `--project` with an unknown name measured nothing and exited 0: refused, listing the names. N1 a CLI byte test at every `--jobs`; N2 stderr kept beside stdout and quoted in errors; N3-N5 help, doc, commit checked before measuring. Round 2: approved. Full suite (release, oracle required): 60 binaries pass.
+
+## M6 CP2 (mega), round 1
+- Approved, no blockers. Fixed: N1 work copies and homes built from an earlier mega of the same snapshot are refused (modules hash and installed versions checked against the current mega, in setup and bench); N2 `--elm-home` made absolute; N3 a test of ranges that share no version; N4 a project-level report naming a vendored file drops its package; N5 README and the kernel-author rule stated.

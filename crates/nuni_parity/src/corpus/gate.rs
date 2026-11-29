@@ -390,6 +390,20 @@ fn fill_elm_json(solution: &[(String, String)], version: &str) -> String {
     .to_string()
 }
 
+/// The hash of a project's modules, by path then content (`elm.json` aside, which work copies
+/// rewrite).
+fn modules_hash(dir: &Path) -> Result<String, String> {
+    let mut all = Vec::new();
+    for f in module_paths(dir)? {
+        let bytes = std::fs::read(dir.join(&f)).map_err(|e| format!("{f}: {e}"))?;
+        all.extend_from_slice(f.as_bytes());
+        all.push(0);
+        all.extend_from_slice(sha256_hex(&bytes).as_bytes());
+        all.push(b'\n');
+    }
+    Ok(sha256_hex(&all))
+}
+
 /// The `(package, version)` directories installed in a release's home.
 fn installed(home: &Path, version: &str) -> Result<Vec<(String, String)>, String> {
     let root = home.join(version).join("packages");
@@ -605,6 +619,9 @@ impl Corpus {
                 .keep();
                 Ok(())
             })?;
+            if p.member.is_none() {
+                self.check_mega_copies(&releases, p)?;
+            }
             // Every release builds the work copy offline once, and nuni's output is recorded.
             let modules = module_paths(&work)?;
             for r in &releases {
@@ -691,6 +708,41 @@ impl Corpus {
         Ok((dir, deps, note))
     }
 
+    /// What was built from `mega` is of the `mega` there now: a work copy or home kept from
+    /// an earlier `mega` of the same snapshot (its markers name only the snapshot) is refused.
+    fn check_mega_copies(&self, releases: &[Tool], p: &Project) -> Result<(), String> {
+        let mega = self.bench_dir().join("mega");
+        let want = modules_hash(&mega)?;
+        let record: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(mega.join(MEGA_RECORD)).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        let mut deps: Vec<(String, String)> = record["deps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|d| d.as_str()?.rsplit_once('@').map(|(n, v)| (n.to_owned(), v.to_owned())))
+            .collect();
+        deps.sort();
+        let stale = |what: &Path| {
+            format!(
+                "{} was built from another mega; remove it and rerun `bench setup`",
+                what.display()
+            )
+        };
+        for r in releases {
+            let work = self.work_dir(&r.version, p);
+            if modules_hash(&work)? != want {
+                return Err(stale(&work));
+            }
+            let home = self.release_home(r, p);
+            if installed(&home, &r.version)? != deps {
+                return Err(stale(&home));
+            }
+        }
+        Ok(())
+    }
+
     fn release_home(&self, r: &Tool, p: &Project) -> PathBuf {
         self.bench_dir().join(format!("home-{}-{}", r.version, p.name))
     }
@@ -762,6 +814,7 @@ impl Corpus {
                         p.mega_hash
                     ));
                 }
+                self.check_mega_copies(&releases, p)?;
             }
             let record: Record =
                 serde_json::from_slice(&std::fs::read(&record_path).map_err(|e| e.to_string())?)

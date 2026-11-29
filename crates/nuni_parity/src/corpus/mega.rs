@@ -3,7 +3,8 @@
 //! vendored as source directories.
 //!
 //! [`select`] takes packages in manifest order and keeps one when nothing about it conflicts
-//! with those already taken: it is not a kernel package or a second version; its module names
+//! with those already taken: it is not by `elm` or `elm-explorations` (the kernel authors; a
+//! package of theirs without kernel code is skipped too, by rule) or a second version; its module names
 //! are new; it neither depends on a taken package nor is one's dependency (a vendored package
 //! must not also be a dependency); its dependency ranges intersect the others'; the merged
 //! ranges solve; and no solved dependency exposes a module a vendored package defines. It
@@ -325,6 +326,16 @@ impl Corpus {
                     }
                 }
                 Some(t) => {
+                    // A project-level report may still name a module's file.
+                    let path = r["path"].as_str().unwrap_or("");
+                    if let Some(c) = package_of_path(&taken, path) {
+                        why.push((c.key.clone(), format!("{path}: {t}")));
+                        dropped.insert(c.key.clone());
+                        if dropped.len() > MAX_DROPS {
+                            return Err(format!("mega: more than {MAX_DROPS} drops: {why:?}"));
+                        }
+                        continue;
+                    }
                     return Err(format!(
                         "mega: elm 0.19.1 failed with {t} (no module named): {}",
                         serde_json::to_string(r).unwrap_or_default()
@@ -416,6 +427,17 @@ mod tests {
         // Kernel, second version, module clash, depends on vendored, no version in range, no
         // solution, a dependency exposing a vendored module: skipped. 30 lines stops it.
         assert_eq!(run(&cands, 30, &[]), ["a/one@1.0.0", "g/fine@1.0.0", "h/late@1.0.0"]);
+        // Ranges that share no version with those taken: skipped before any solving (the
+        // table solver would accept `x/lib` at 1.0.0 <= v < 1.2.0 alone).
+        let disjoint = [
+            cand("a/one@1.0.0", &["One"], 10, &[("x/lib", "1.0.0 <= v < 1.2.0")]),
+            cand("b/two@1.0.0", &["Two"], 10, &[("x/lib", "1.3.0 <= v < 2.0.0")]),
+            cand("c/three@1.0.0", &["Three"], 10, &[]),
+        ];
+        let mut never = |_: &Roots| -> Option<Solution> { Some(BTreeMap::new()) };
+        let s = select(&disjoint, 100, &BTreeSet::new(), &mut never, &mut exposed);
+        let keys: Vec<&str> = s.taken.iter().map(|&i| disjoint[i].key.as_str()).collect();
+        assert_eq!(keys, ["a/one@1.0.0", "c/three@1.0.0"]);
         // A drop resumes in the same order and refills to the target.
         assert_eq!(
             run(&cands, 30, &["g/fine@1.0.0"]),

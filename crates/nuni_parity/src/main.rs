@@ -194,7 +194,11 @@ fn run_args(rest: &[&str]) -> Result<(Phase, Option<std::path::PathBuf>), String
                     )
                 })?;
             }
-            "--elm-home" => home = Some(it.next().ok_or("--elm-home needs a directory")?.into()),
+            "--elm-home" => {
+                // Absolute: Elm runs in a work directory of its own, and the cache keys on it.
+                let d = it.next().ok_or("--elm-home needs a directory")?;
+                home = Some(std::fs::canonicalize(d).map_err(|e| format!("{d}: {e}"))?);
+            }
             _ => return Err(format!("run: unknown argument {a:?}\n{USAGE}")),
         }
     }
