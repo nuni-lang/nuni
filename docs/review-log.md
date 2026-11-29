@@ -267,3 +267,7 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 
 ## M6 CP2 (mega), round 1
 - Approved, no blockers. Fixed: N1 work copies and homes built from an earlier mega of the same snapshot are refused (modules hash and installed versions checked against the current mega, in setup and bench); N2 `--elm-home` made absolute; N3 a test of ranges that share no version; N4 a project-level report naming a vendored file drops its package; N5 README and the kernel-author rule stated.
+
+## M6 CP3 (trace, baseline, scaling), rounds 1-2
+- B1 the architecture's List chain (100,000 definitions, each wrapping the last in `List`) had no generator: `w3-chain` is chained lambdas, mislabelled in the script. Added `listchain` (linear, `limit` at every size). N1 serial phases report busy = wall; N3 scaling.sh requires one verdict set per family and exit 0 or 1; N4 the CLI tests clear `NUNI_TIMINGS`; N2 rebutted (the trees and sources move into the results before `finish`). Round 2: approved.
+- Lesson: map every architecture workload to its generator by reading the generator, not its name.
