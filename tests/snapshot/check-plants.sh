@@ -13,18 +13,20 @@ set -u
 root=$(git rev-parse --show-toplevel) || exit 2
 cd "$root" || exit 2
 wt="$root/target/snapshot-plants/worktree"
-export CARGO_TARGET_DIR="$root/target/snapshot-plants/target"
 [ $# -gt 0 ] || set -- tests/snapshot/plants/*.patch
-bin="$CARGO_TARGET_DIR/release/nuni_parity"
-build() { (cd "$1" && cargo build -q --release -j 4 -p nuni_parity); }
+# HEAD and the plants build into separate directories: one shared directory lets a plant's
+# binary stand in for HEAD's.
+head_target="$root/target"
+plant_target="$root/target/snapshot-plants/target"
+build() { (cd "$1" && CARGO_TARGET_DIR="$2" cargo build -q --release -j 4 -p nuni_parity); }
 sets_of() { sed -n 's/^sets: //p' "$1" | head -n 1; }
 
 # HEAD must be clean on every set a plant heads, or a report proves nothing.
 all=$(for p in "$@"; do sets_of "$p"; done | tr ' ' '\n' | sort -u | tr '\n' ' ')
 args=$(for s in $all; do printf -- '--set %s ' "$s"; done)
-build "$root" || { echo "HEAD does not build"; exit 2; }
+build "$root" "$head_target" || { echo "HEAD does not build"; exit 2; }
 # shellcheck disable=SC2086
-"$bin" self-snapshot check --jobs 4 $args >/dev/null 2>&1
+"$head_target/release/nuni_parity" self-snapshot check --jobs 4 $args >/dev/null 2>&1
 clean=$?
 if [ "$clean" != 0 ]; then echo "HEAD is not clean (self-snapshot check exits $clean)"; exit 2; fi
 
@@ -33,11 +35,11 @@ for p in "$@"; do
     git worktree remove --force "$wt" 2>/dev/null
     git worktree add --force --detach "$wt" HEAD >/dev/null 2>&1 || { echo "$p: no worktree"; exit 2; }
     if ! git -C "$wt" apply "$root/$p"; then echo "FAIL $p: does not apply"; failed=1; continue; fi
-    if ! build "$wt"; then echo "FAIL $p: does not build"; failed=1; continue; fi
+    if ! build "$wt" "$plant_target"; then echo "FAIL $p: does not build"; failed=1; continue; fi
     sets=$(sets_of "$p")
     args=$(for s in $sets; do printf -- '--set %s ' "$s"; done)
     # shellcheck disable=SC2086
-    out=$(cd "$wt" && "$bin" self-snapshot check --jobs 4 $args 2>&1)
+    out=$(cd "$wt" && "$plant_target/release/nuni_parity" self-snapshot check --jobs 4 $args 2>&1)
     code=$?
     if [ "$code" != 1 ]; then echo "FAIL $p: exit $code, not 1"; failed=1; continue; fi
     for s in $sets; do
