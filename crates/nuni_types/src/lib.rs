@@ -467,28 +467,54 @@ mod tests {
 
     #[test]
     fn an_ill_typed_or_poisoned_group_is_skipped() {
-        // An unknown constructor (Names), a type error in the scrutinee's pattern (Types):
-        // no Patterns error either way (plan M5-D4).
-        let (out, _, _) = analyze_src(
-            "module M exposing (..)\n\n\ntype T\n    = A\n    | B\n\n\nf t =\n    case t of\n        Nope ->\n            ()\n\n\ng t =\n    case t of\n        A ->\n            ()\n\n        () ->\n            ()\n",
-            "M",
+        // Each group reports a Patterns error unless its skip holds (plan M5-D4, I6): an
+        // unknown constructor (an error pattern), a constructor of a union with an erroneous
+        // declaration (the poison family) or of one in a broken item, a pattern whose type
+        // holds the poison type, and a column whose patterns disagree on their family.
+        let head = "module M exposing (..)\n\n\ntype T\n    = A\n    | B\n\n\n";
+        let cases = [
+            "f t =\n    case t of\n        Nope ->\n            ()\n\n        A ->\n            ()\n",
+            "type U\n    = X Nope\n    | Y\n\n\nf u =\n    case u of\n        Y ->\n            ()\n",
+            "type V\n    = P\n    | Q (\n\n\nf v =\n    case v of\n        P ->\n            ()\n\n        _ ->\n            ()\n",
+            "type W a\n    = W1 a\n    | W2\n\n\nf : W Nope -> ()\nf (W1 _) =\n    ()\n",
+            "f t =\n    case t of\n        A ->\n            ()\n\n        () ->\n            ()\n",
+        ];
+        for body in cases {
+            let (out, _, syntax) = analyze_src(&format!("{head}{body}"), "M");
+            let patterns: Vec<_> =
+                out.diagnostics.iter().filter(|d| d.phase == Phase::Patterns).collect();
+            assert!(patterns.is_empty(), "{body}\n{patterns:?}");
+            let errors = syntax.iter().chain(&out.diagnostics);
+            assert!(errors.clone().any(|d| d.kind == DiagKind::Error), "{body}\n{:?}", out.diagnostics);
+        }
+    }
+
+    #[test]
+    fn a_spent_budget_is_a_limit_unless_an_earlier_error_decides() {
+        // Every row of anything is copied into each present constructor's matrix: n present
+        // constructors (of n + 1) and n rows of anything spend about 2n² cells, past the
+        // budget of about 64 per node.
+        let n = 1000;
+        let union = |t: &str, c: &str, k: usize| {
+            let ctors: Vec<_> = (0..k).map(|i| format!("{c}{i}")).collect();
+            format!("type {t}\n    = {}\n\n\n", ctors.join("\n    | "))
+        };
+        let rows: String = (0..n)
+            .map(|i| format!("        ( C{i}, D0 ) ->\n            ()\n\n"))
+            .chain((0..n).map(|j| format!("        ( _, D{j} ) ->\n            ()\n\n")))
+            .collect();
+        let src = format!(
+            "module M exposing (..)\n\n\n{}{}f u v =\n    case ( u, v ) of\n{rows}",
+            union("U", "C", n + 1),
+            union("V", "D", n)
         );
-        assert!(
-            out.diagnostics.iter().all(|d| d.phase != Phase::Patterns),
-            "{:?}",
-            out.diagnostics
-        );
-        assert!(out.diagnostics.iter().any(|d| d.phase == Phase::Types), "{:?}", out.diagnostics);
-        // A constructor of a union whose declaration has an error, or of one in a broken item
-        // (a syntax error): poison patterns.
-        let (out, _, syntax) = analyze_src(
-            "module M exposing (..)\n\n\ntype U\n    = X Nope\n    | Y\n\n\ntype V\n    = P\n    | Q (\n\n\nf u =\n    case u of\n        Y ->\n            ()\n\n\ng v =\n    case v of\n        P ->\n            ()\n",
-            "M",
-        );
-        assert_eq!(syntax.len(), 1, "{syntax:?}");
-        let patterns: Vec<_> =
-            out.diagnostics.iter().filter(|d| d.phase == Phase::Patterns).collect();
-        assert!(patterns.is_empty(), "{patterns:?}");
+        let limit = |src: &str| {
+            let (out, _, _) = analyze_src(src, "M");
+            let limits = out.diagnostics.iter().filter(|d| d.kind == DiagKind::Limit);
+            limits.inspect(|d| assert_eq!(d.code, codes::WORK_LIMIT)).count()
+        };
+        assert_eq!(limit(&src), 1);
+        assert_eq!(limit(&format!("{src}\ng =\n    nope\n")), 0);
     }
 
     #[test]

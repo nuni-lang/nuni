@@ -590,6 +590,12 @@ Deferred to full pass:
   at 6 GiB), O5 (`field_rank` sorts every symbol serially: 4.9% of mm-wide), O7 (IPC 1.81 on
   noredink-ui; the full-check ratio 5.9x is under 10x, so the architecture's risk rule applies
   at M6).
+- Patterns (M5 CP3 review N2): in a column that lacks a constructor, each row of anything is
+  copied into every present constructor's matrix before relevance drops it, so n present
+  constructors and w rows of anything cost about 2nw cells against a budget of 64 per node; a
+  1,000-constructor case of that shape ends in a `Limit` where Elm accepts (adversarial; the
+  corpus has none; the test `a_spent_budget_is_a_limit_unless_an_earlier_error_decides`
+  builds it). Not writing a demoted row into a kid that holds no relevant row yet would fix it.
 - Earlier entries below this line still stand:
 - Per-use and per-unification allocations in inference (CP3 N2, CP4 N1): `unify_record` and
   `segments` vectors (8.6% of blocks), `freeze` (5.4%), `alias_type`'s argument vectors

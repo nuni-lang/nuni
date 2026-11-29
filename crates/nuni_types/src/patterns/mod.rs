@@ -241,7 +241,8 @@ impl Checker<'_> {
         Ok(())
     }
 
-    /// Whether `p` or a pattern in it is a poison pattern or has a type with the poison type.
+    /// Whether `p` or a pattern in it is a constructor of the poison family or has a type with
+    /// the poison type (as an error pattern always does: inference gives it that type).
     fn poisoned(&self, p: PatId) -> bool {
         let t = self.input.typed;
         let mut stack = vec![p];
@@ -250,7 +251,6 @@ impl Checker<'_> {
                 return true;
             }
             match t.hir.pats[q] {
-                PatKind::Error => return true,
                 PatKind::Ctor { args, .. } => {
                     if self.space.head(Cell::of(q)).is_some_and(|h| h.family == space::POISON) {
                         return true;
@@ -266,7 +266,8 @@ impl Checker<'_> {
                 | PatKind::Anything
                 | PatKind::Literal(_)
                 | PatKind::Record(_)
-                | PatKind::Unit => {}
+                | PatKind::Unit
+                | PatKind::Error => {}
             }
         }
         false

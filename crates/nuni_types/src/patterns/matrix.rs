@@ -256,7 +256,8 @@ impl Matrix {
             let Some(h) = space.head(self.arena[f.start + r * (f.width + 1) + 1]) else {
                 continue;
             };
-            if h.family == POISON || family.is_some_and(|x| x != h.family) {
+            debug_assert_ne!(h.family, POISON, "a poisoned group is skipped before");
+            if family.is_some_and(|x| x != h.family) {
                 return Err(Stop::Disagree);
             }
             family = Some(h.family);
