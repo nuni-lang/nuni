@@ -423,6 +423,11 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             if std::env::var_os("NUNI_TIMINGS").is_some_and(|v| v == "1") {
                 print_timings(load, &result.timings, output_start.elapsed());
             }
+            // The process ends next: freeing every module's tree, source and interface one by
+            // one would only delay that (plan M6, CP5: 1.4 ms on noredink-ui), so they are left
+            // to the exit.
+            std::mem::forget(result);
+            std::mem::forget(project);
             Ok(if failed { ExitCode::from(1) } else { ExitCode::SUCCESS })
         }
         [] => Err(USAGE.into()),
