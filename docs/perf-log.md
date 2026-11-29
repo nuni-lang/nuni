@@ -857,3 +857,24 @@ outside main about 4 (a bare `nuni --version` is 0.64 ms: the rest is exit-time 
   ends analysis 7.5–8.6 ms sooner on noredink-ui and 5.1–7.4 ms on elm-pages.
 - Instruction profile of elm-pages (1.44 G Ir): flat; malloc and free about 8%, memcpy 4%,
   `advance_elm_col` 2.9%, the lexer's scalar path 2.0%, inference's unify/occurs/child 1–2%.
+
+## E1 CP2: the self-snapshot's size and time (2026-11-29)
+`nuni_parity self-snapshot record --jobs 4`, release, at 6c49b25 (load under 4): 163 s wall, peak
+RSS 2.07 GiB (`bench-exec`). Entries per set, which decide the size rule (1 GiB):
+
+| Set | Projects | Entries | Time | Store |
+|---|---|---|---|---|
+| conformance | 326 | 0.6 MB | 0.4 s | entries |
+| bank | 1,200 | 7.6 MB | 2 s | entries |
+| adversarial | 5 | 0.3 MB | 0.04 s | entries |
+| negative | 3,467 | 995 MB (0.93 GiB) | 24 s | entries |
+| corpus | 1,894 | 1.25 GB | 18 s | digests only |
+| stripped | 1,894 | 1.21 GB | 18 s | digests only |
+| fuzz | 88,744 | 980 MB (0.91 GiB) | 101 s | entries |
+
+- Fuzz rule (minimize if over 30 min at `--jobs 4`): 101 s, so the frozen copy is the whole
+  corpora. The manifest holds one digest per fuzz target, not per input (88,744 lines would be
+  about 4 MB): 498 KB, 8,788 digests.
+- Negative and fuzz sit 7–9% under the limit; growth past it moves them to digests only, which
+  the manifest's `stored` list records (drill-down then goes through the baseline's build).
+- Two recordings at c7c7ac4 and 6c49b25 gave the same 8,788 digests.
