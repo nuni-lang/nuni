@@ -671,7 +671,9 @@ mod tests {
     #[test]
     fn a_tuple_of_deep_patterns_is_checked_within_the_budget() {
         // regress: M5-CP3-F1 (finos/morphir-elm `Morphir.IR.SDK.Maybe`, reduced): without row
-        // relevance the exploration multiplied the components' paths and spent the budget.
+        // relevance the exploration multiplied the components' paths and spent the budget. The
+        // tuple needs demotion; the list of four (the module's own shape) needs the relevance
+        // bit as well, since the per-kid last-row cut alone leaves it over the budget.
         let name = |s: &str| {
             format!("[ [ \"morphir\" ], [ \"s\", \"d\", \"k\" ] ], [ [ \"maybe\" ] ], [ \"{s}\" ]")
         };
@@ -683,7 +685,19 @@ mod tests {
             just("y"),
             just("z")
         );
-        assert!(patterns(&body).is_empty());
+        let row = |i: usize| {
+            let cells: Vec<&str> =
+                (0..4).map(|j| if j == i { nothing.as_str() } else { "_" }).collect();
+            format!("        [ {} ] ->\n            {i}\n\n", cells.join(", "))
+        };
+        let firsts: Vec<String> = ["w", "x", "y", "z"].iter().map(|v| just(v)).collect();
+        let list = format!(
+            "\n\ng a b c d =\n    case [ a, b, c, d ] of\n        [ {} ] ->\n            9\n\n{}        _ ->\n            5\n",
+            firsts.join(", "),
+            (0..4).rev().map(row).collect::<String>()
+        );
+        let body = body + &list;
+        assert!(patterns(&body).is_empty(), "{:?}", patterns(&body));
     }
 
     #[test]

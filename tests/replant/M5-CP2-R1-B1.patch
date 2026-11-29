@@ -3,15 +3,15 @@ test: cargo -p nuni_types --lib a_broken_item_declared_first_does_not_take_a_cle
 A broken item declared first keeps its names against a clean one after it: a spurious clash.
 
 diff --git a/crates/nuni_canon/src/lib.rs b/crates/nuni_canon/src/lib.rs
-index cf1bf63..93f9313 100644
+index 6e72576..faa015b 100644
 --- a/crates/nuni_canon/src/lib.rs
 +++ b/crates/nuni_canon/src/lib.rs
-@@ -101,7 +101,7 @@ impl Claim {
-     fn of(later_broken: bool, first_broken: bool) -> Claim {
-         if later_broken {
-             Claim::Keep
--        } else if first_broken {
-+        } else if false && first_broken {
-             Claim::Take
-         } else {
-             Claim::Clash
+@@ -102,7 +102,7 @@ fn claim(
+     if broken(item) {
+         return false;
+     }
+-    if broken(first) {
++    if false && broken(first) {
+         map.insert(name, item);
+         return false;
+     }

@@ -1,17 +1,17 @@
 replant: M5-CP3-F1
 test: cargo -p nuni_types --lib a_tuple_of_deep_patterns_is_checked_within_the_budget
-No row relevance: a tuple of deep patterns multiplies its components' paths and spends the budget.
+No demotion: rows of anything stay relevant in the present constructors' matrices, so a tuple of deep patterns multiplies its components' paths and spends the budget.
 
 diff --git a/crates/nuni_types/src/patterns/matrix.rs b/crates/nuni_types/src/patterns/matrix.rs
-index b6340a4..f35a0dd 100644
+index 0c11bf8..32e344b 100644
 --- a/crates/nuni_types/src/patterns/matrix.rs
 +++ b/crates/nuni_types/src/patterns/matrix.rs
-@@ -341,7 +341,7 @@ impl Matrix {
-                         let at = self.built[i].1;
-                         let head = self.kids[i].head;
-                         let lead = head.map_or(0, |h| space.arity(h) as usize);
--                        let relevant = origin.relevant() && !(demote && head.is_some());
-+                        let relevant = origin.relevant() && !(false && demote && head.is_some());
-                         self.arena[at] = Cell::origin(origin.row(), relevant);
-                         self.arena[at + 1..at + 1 + lead].fill(Cell::WILD);
-                         self.arena.copy_within(rest.clone(), at + 1 + lead);
+@@ -148,7 +148,7 @@ impl Matrix {
+             if !complete {
+                 self.kids.push(Kid { head: None, prefix: NONE });
+             }
+-            self.split(space, f, rows, Some(!complete), budget)?;
++            self.split(space, f, rows, Some(false && !complete), budget)?;
+         }
+         Ok(Reach {
+             redundant: self.reached[..n].iter().position(|&r| !r),
