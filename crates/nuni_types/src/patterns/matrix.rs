@@ -85,7 +85,7 @@ pub(super) struct Matrix {
 }
 
 impl Matrix {
-    pub fn new(space: &Space<'_>) -> Matrix {
+    pub(super) fn new(space: &Space<'_>) -> Matrix {
         Matrix {
             arena: Vec::new(),
             frames: Vec::new(),
@@ -104,7 +104,7 @@ impl Matrix {
     /// group is exhaustive: one exploration of the rows and a final row of anything, whose
     /// reach means some value is missing. A row is reached when it is the first row of a
     /// matrix that has no columns left.
-    pub fn reach(
+    pub(super) fn reach(
         &mut self,
         space: &Space<'_>,
         rows: &[PatId],
@@ -150,7 +150,7 @@ impl Matrix {
     /// Up to `cap` values no row matches, as Elm lists them: in a column with no
     /// constructor (anything or literals), anything; in one missing constructors, each of
     /// those with anything as arguments, in declaration order; else each constructor in turn.
-    pub fn witnesses(
+    pub(super) fn witnesses(
         &mut self,
         space: &Space<'_>,
         rows: &[PatId],

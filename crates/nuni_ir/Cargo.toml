@@ -1,6 +1,6 @@
 [package]
 name = "nuni_ir"
-description = "Data definitions shared by sema, recheck and the backend: HIR, types, typed IR, interfaces."
+description = "Data definitions shared by canonicalization, types, recheck and the backend: HIR, types, typed IR, interfaces."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

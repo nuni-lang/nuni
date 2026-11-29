@@ -9,7 +9,7 @@
 //!    [`Interner`] in sorted (package, module) order. [`Interner::merge`] returns a
 //!    [`Remap`] from local to global IDs. The same name always gets the same [`Symbol`].
 //!
-//! After phase 2 the interner is only read, through `&Interner`, so sema cannot intern
+//! After phase 2 the interner is only read, through `&Interner`, so analysis cannot intern
 //! (the borrow checker enforces it). A later serial merge, for fuzzing against prebuilt
 //! interfaces or for incremental checking, appends new IDs and never changes existing ones.
 //!

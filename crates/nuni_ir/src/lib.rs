@@ -1,5 +1,5 @@
-//! Data definitions shared by sema, recheck and the future backend: the canonical HIR, the
-//! hash-consed type table, schemes, the typed IR, and module interfaces.
+//! Data definitions shared by canonicalization, types, recheck and the future backend: the
+//! canonical HIR, the hash-consed type table, schemes, the typed IR, and module interfaces.
 //!
 //! Everything here is plain data in flat arrays addressed by `u32` IDs (data-oriented
 //! design; architecture: Data formats & layout). Variable-length children live in a shared
@@ -940,7 +940,7 @@ fn quantifiers_in(pool: &[TypeId], s: Scheme) -> &[TypeId] {
     &pool[s.quant.as_usize()]
 }
 
-/// The HIR with types: what sema produces and recheck verifies.
+/// The HIR with types: what `nuni_types` produces and recheck verifies.
 #[derive(Clone, Debug, Default)]
 pub struct TypedIr {
     /// The canonical HIR.

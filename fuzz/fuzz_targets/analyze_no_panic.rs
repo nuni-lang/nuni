@@ -1,6 +1,6 @@
 //! `nuni_canon::canonicalize`, then `nuni_types::check`, on any module (architecture:
-//! Verification, fuzz targets): canonicalization and inference never panic and never report an internal error, whatever the tree, against fixed
-//! elm/core interfaces, and an accepted module's typed IR passes recheck (I7) and holds no
+//! Verification, fuzz targets): canonicalization and inference never panic and never report
+//! an internal error, whatever the tree, against fixed elm/core interfaces, and an accepted module's typed IR passes recheck (I7) and holds no
 //! poison. elm/core 1.0.5 is analyzed once, through Types, from the corpus cache
 //! (or `$NUNI_FUZZ_ELM_CORE`); each input is then parsed as an application's `Main`, its
 //! imports resolved against elm/core's modules by name, and analyzed through Main. Without

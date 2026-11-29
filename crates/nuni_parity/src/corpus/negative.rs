@@ -1,4 +1,4 @@
-//! The negative suite (milestone 2, 3 and 4 plans, "Negative suite"): `nuni_parity negative
+//! The negative suite (milestone 2 to 5 plans, "Negative suite"): `nuni_parity negative
 //! check`.
 //!
 //! Three sources of cases, each judged by the oracle and compared with nuni through
@@ -125,7 +125,8 @@ pub fn mutants<'m>(
     })
 }
 
-/// The sanity rule's inputs: of the judged mutants, how many the oracle rejected at Syntax.
+/// The sanity rule's inputs: of a stratum's judged mutants, how many the oracle rejected in
+/// its phases.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Sanity {
     judged: usize,
@@ -143,7 +144,7 @@ impl Sanity {
         }
     }
 
-    /// At least 15% rejected at Syntax (or no mutants at all).
+    /// At least 15% rejected in the stratum's phases (or no mutants at all).
     fn holds(&self) -> bool {
         self.judged == 0 || self.share >= 15.0
     }
@@ -160,7 +161,7 @@ struct Case {
     id: String,
     report: Result<Report, String>,
     /// For a mutant: its stratum, and whether the oracle rejected it in that stratum's
-    /// phases (Syntax; Imports or Names; Types).
+    /// phases ([`Stratum::phases`]).
     stratum_hit: Option<(Stratum, bool)>,
 }
 
@@ -232,7 +233,7 @@ impl Corpus {
         Ok(dirs)
     }
 
-    /// `negative check`: the whole suite through Syntax, building what is not cached (at most
+    /// `negative check`: the whole suite through `CHECKED_THROUGH`, building what is not cached (at most
     /// `jobs` oracle builds at once). Returns the output and the exit code: 1 on any mismatch
     /// or nuni internal error, else 2 if anything was not comparable or the sanity rule fails,
     /// else 0.

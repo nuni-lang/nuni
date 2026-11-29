@@ -589,10 +589,9 @@ fn flag_items_at(tree: &mut SyntaxTree, offsets: &[u32]) {
     if offsets.is_empty() {
         return;
     }
-    let items: Vec<NodeId> = crate::ast::Syntax::root(tree).children_rev().collect();
-    let ranges: Vec<(u32, u32, NodeId)> = items
+    let ranges: Vec<(u32, u32, NodeId)> = tree
+        .children(tree.root())
         .into_iter()
-        .rev()
         .map(|c| {
             let n = tree.node(c);
             (tree.tokens.start[n.first_token as usize], tree.tokens.start[n.end_token as usize], c)

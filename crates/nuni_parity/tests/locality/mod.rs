@@ -49,6 +49,15 @@ pub(crate) struct Config {
     pub min_cascades: (usize, usize),
 }
 
+/// For investigation: with `NUNI_I9_DUMP=<dir>`, writes a failing mutant there as `name`
+/// (`mutant.elm`, one that was not local; `broken.elm`, a broken definition that added an
+/// error).
+fn dump(name: &str, mutant: &[u8]) {
+    if let Some(dir) = std::env::var_os("NUNI_I9_DUMP") {
+        let _ = std::fs::write(std::path::Path::new(&dir).join(name), mutant);
+    }
+}
+
 fn parse(bytes: &[u8], opts: nuni_syntax::ParseOptions) -> SyntaxTree {
     let text = SourceText::new(bytes.to_vec()).expect("under 4 GiB");
     nuni_syntax::parse(nuni_syntax::lex(&text, FileId(0)), FileId(0), opts).0
@@ -365,11 +374,8 @@ pub(crate) fn run(cfg: &Config) {
             problems
         };
         let found = judge(&refs, true);
-        if !found.is_empty()
-            && let Some(dir) = std::env::var_os("NUNI_I9_DUMP")
-        {
-            // For investigation: the mutant that was not local.
-            let _ = std::fs::write(std::path::Path::new(&dir).join("mutant.elm"), &mutant);
+        if !found.is_empty() {
+            dump("mutant.elm", &mutant);
         }
         problems.extend(found);
         changed += usize::from(if cfg.phase >= Phase::Types {
@@ -426,9 +432,7 @@ pub(crate) fn run(cfg: &Config) {
             let new: Vec<_> = after.iter().filter(|d| !before.contains(d)).collect();
             if !new.is_empty() {
                 problems.push(format!("{} {path}: broken definition {k} adds {new:?}", m.key));
-                if let Some(dir) = std::env::var_os("NUNI_I9_DUMP") {
-                    let _ = std::fs::write(std::path::Path::new(&dir).join("broken.elm"), &mutant);
-                }
+                dump("broken.elm", &mutant);
             }
         }
         if own(o1, decls[k]) != own(o2, mdecls[k]) {

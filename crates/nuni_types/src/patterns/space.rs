@@ -47,23 +47,23 @@ pub(super) struct Cell {
 }
 
 impl Cell {
-    pub const WILD: Cell = Cell { pat: u32::MAX, at: 0 };
+    pub(super) const WILD: Cell = Cell { pat: u32::MAX, at: 0 };
 
-    pub fn of(p: PatId) -> Cell {
+    pub(super) fn of(p: PatId) -> Cell {
         Cell { pat: p.0, at: 0 }
     }
 
     /// A row's origin, stored in the cell before its patterns: the group's row it came from,
     /// and whether the matrix it is in may decide that row's reach.
-    pub fn origin(row: u32, relevant: bool) -> Cell {
+    pub(super) fn origin(row: u32, relevant: bool) -> Cell {
         Cell { pat: row, at: u32::from(relevant) }
     }
 
-    pub fn row(self) -> u32 {
+    pub(super) fn row(self) -> u32 {
         self.pat
     }
 
-    pub fn relevant(self) -> bool {
+    pub(super) fn relevant(self) -> bool {
         self.at == 1
     }
 }
@@ -81,7 +81,7 @@ pub(super) struct Space<'a> {
 }
 
 impl<'a> Space<'a> {
-    pub fn new(
+    pub(super) fn new(
         hir: &'a Hir,
         interner: &'a Interner,
         imports: &HashMap<ModuleId, &Interface>,
@@ -140,7 +140,7 @@ impl<'a> Space<'a> {
     }
 
     /// The most tags any family uses (an upper bound on a column's distinct heads).
-    pub fn max_tags(&self) -> usize {
+    pub(super) fn max_tags(&self) -> usize {
         let finite = self.families.iter().map(|f| f.arity.len()).max().unwrap_or(0);
         finite.max(self.int_tag.len()).max(self.hir.literal_ends.len())
     }
@@ -157,7 +157,7 @@ impl<'a> Space<'a> {
 
     /// The constructor `c` is, or `None` for anything. A poison pattern's family is
     /// [`POISON`].
-    pub fn head(&self, c: Cell) -> Option<Head> {
+    pub(super) fn head(&self, c: Cell) -> Option<Head> {
         let c = self.resolve(c);
         if c == Cell::WILD {
             return None;
@@ -178,7 +178,7 @@ impl<'a> Space<'a> {
     }
 
     /// Pushes the argument patterns of `c`, a constructor.
-    pub fn args(&self, c: Cell, out: &mut Vec<Cell>) {
+    pub(super) fn args(&self, c: Cell, out: &mut Vec<Cell>) {
         let c = self.resolve(c);
         let hir = self.hir;
         match hir.pats[PatId(c.pat)] {
@@ -195,7 +195,7 @@ impl<'a> Space<'a> {
     }
 
     /// A constructor's number of arguments.
-    pub fn arity(&self, h: Head) -> u32 {
+    pub(super) fn arity(&self, h: Head) -> u32 {
         self.families[h.family as usize].arity.get(h.tag as usize).copied().unwrap_or(0)
     }
 }

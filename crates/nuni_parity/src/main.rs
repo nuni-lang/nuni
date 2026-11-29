@@ -115,7 +115,7 @@ each member offline, in a private ELM_HOME holding exactly its solved versions (
 report prints the yield; check compares nuni with every member's cached build, through
 --through (default: the last phase nuni checks, with the types too, from the rewrite-exposing builds;
 --stripped checks the annotation-stripped corpus against its two builds). negative check judges the negative suite in
-parity/negative.toml (elm-format's test files, the conformance tests, corpus mutants in three
+parity/negative.toml (elm-format's test files, the conformance tests, corpus mutants in four
 strata) and compares nuni's verdicts with it through the last phase nuni checks. Results are recorded in parity/corpus.toml; re-runs skip what is done.
 
 Exit codes: 0 everything matched; 1 a mismatch (or, for spec-coverage, a problem); 2 nothing

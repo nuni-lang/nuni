@@ -51,7 +51,7 @@ nuni_parity bank types 1 400                      # generate bank programs (test
 nuni_parity freeze tests/bank                     # write the oracle's answers into the bank
 nuni_parity corpus snapshot|solve|fetch|build     # pin and build the corpus (hours, once)
 nuni_parity corpus check | corpus report          # compare on the corpus; its yield
-nuni_parity negative check                        # the negative suite (syntax, names and types strata)
+nuni_parity negative check                        # the negative suite (syntax, names, types, patterns)
 nuni_parity bench parse                           # lex+parse throughput on the corpus
 ```
 

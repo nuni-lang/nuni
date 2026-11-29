@@ -1,5 +1,5 @@
-//! Types over the HIR of one module: inference, then interface extraction (later,
-//! exhaustiveness and the `main` checks). Pure: no IO, no syntax (the crate graph forbids
+//! Types over the HIR of one module: inference, exhaustiveness, the `main` checks, then
+//! interface extraction. Pure: no IO, no syntax (the crate graph forbids
 //! `nuni_syntax`), and other modules are seen only through their interfaces.
 //!
 //! [`check`] always produces an interface and a typed IR, even for a broken module:
@@ -99,7 +99,7 @@ pub fn field_rank(interner: &Interner) -> Vec<u32> {
 
 /// Per type of the module's table, whether the poison type is in it (a node's children
 /// precede it).
-pub(crate) fn tainted(types: &nuni_ir::TypeTable) -> Vec<bool> {
+pub(crate) fn tainted(types: &TypeTable) -> Vec<bool> {
     let mut bad: Vec<bool> = Vec::with_capacity(types.len());
     for i in 0..types.len() {
         let b = |t: &TypeId| bad[t.0 as usize];
@@ -125,7 +125,7 @@ pub struct ModuleOutput {
     pub interface: Arc<Interface>,
     /// The typed IR.
     pub typed: TypedIr,
-    /// Types diagnostics.
+    /// Canonicalization's diagnostics, then this crate's (Types, Patterns, Main).
     pub diagnostics: Vec<Diagnostic>,
 }
 
