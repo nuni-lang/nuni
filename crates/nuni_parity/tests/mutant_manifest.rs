@@ -11,7 +11,7 @@ fn every_mutant_is_as_pinned() {
     let spec =
         parse_spec(&std::fs::read_to_string(repo.join("parity/negative.toml")).unwrap()).unwrap();
     let members = corpus.mutable_members().unwrap();
-    let generated = suite_mutants(&members, &spec);
+    let generated = suite_mutants(&members, &spec).unwrap();
     assert_eq!(generated.len(), spec.mutants.iter().map(|m| m.count).sum::<usize>());
     check_mutant_manifest(&repo, &generated).unwrap();
 }

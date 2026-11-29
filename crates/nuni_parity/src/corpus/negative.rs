@@ -140,11 +140,15 @@ pub struct Generated<'m> {
     pub drawn: Result<(&'m super::Member, String, Vec<u8>), String>,
 }
 
-/// Every mutant of `spec`, in order.
+/// Every mutant of `spec`, in order; an error when there are mutants to make and no member to
+/// draw them from.
 pub fn suite_mutants<'m>(
     members: &'m [(super::Member, Vec<String>)],
     spec: &'m Spec,
-) -> Vec<Generated<'m>> {
+) -> Result<Vec<Generated<'m>>, String> {
+    if members.is_empty() && !spec.mutants.is_empty() {
+        return Err("no built corpus package to mutate (run `corpus build`)".into());
+    }
     let mut out = Vec::new();
     for line in &spec.mutants {
         for (i, drawn) in mutants(members, line).enumerate() {
@@ -155,7 +159,7 @@ pub fn suite_mutants<'m>(
             });
         }
     }
-    out
+    Ok(out)
 }
 
 /// A mutant's digest: SHA-256 over its member's key, the module's path and the bytes, so the
@@ -195,7 +199,9 @@ pub fn check_mutant_manifest(repo: &Path, generated: &[Generated<'_>]) -> Result
     for l in text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
         let (k, v) =
             l.split_once(" = ").ok_or_else(|| format!("{MUTANT_MANIFEST}: bad line {l:?}"))?;
-        want.insert(k, v);
+        if want.insert(k, v).is_some() {
+            return Err(format!("{MUTANT_MANIFEST}: {k} is pinned twice"));
+        }
     }
     let stop = |why: String| {
         Err(format!(
@@ -362,6 +368,13 @@ impl Corpus {
         hooks: &Hooks,
     ) -> Result<(String, u8), String> {
         let through = nuni_suite::runner::CHECKED_THROUGH;
+        // The mutants first: a pinned suite whose mutants changed stops before anything is
+        // judged.
+        let members = self.mutable_members()?;
+        let generated = suite_mutants(&members, spec)?;
+        if pinned {
+            check_mutant_manifest(&self.repo, &generated)?;
+        }
         let mut cases: Vec<(&str, Case)> = Vec::new();
 
         // elm-format's files.
@@ -398,14 +411,6 @@ impl Corpus {
         // (a module the mutation does not reach keeps its Elm bug).
         let ledger = crate::ledger::load(&self.repo)?;
         let m = self.load()?;
-        let members = self.mutable_members()?;
-        if members.is_empty() && !spec.mutants.is_empty() {
-            return Err("no built corpus package to mutate (run `corpus build`)".into());
-        }
-        let generated = suite_mutants(&members, spec);
-        if pinned {
-            check_mutant_manifest(&self.repo, &generated)?;
-        }
         let mut planned = Vec::new();
         for Generated { line: ms, id, drawn } in generated {
             let (member, path, bytes) = drawn?;
@@ -661,6 +666,11 @@ mod tests {
         let mut failed = make(&[b"one", b"two"]);
         failed[1].drawn = Err("no mutable module found".into());
         assert!(check(&failed).unwrap_err().contains("x-1-1: no mutable module found"));
+        let twice = render_mutant_manifest(&pinned).unwrap() + "x-1-0 = 00\n";
+        std::fs::write(repo.join(MUTANT_MANIFEST), twice).unwrap();
+        assert!(check(&pinned).unwrap_err().contains("x-1-0 is pinned twice"));
+        std::fs::write(repo.join(MUTANT_MANIFEST), render_mutant_manifest(&pinned).unwrap())
+            .unwrap();
         // The member is part of the digest: the same bytes from another member differ.
         let other = super::super::Member {
             key: "c/d@1.0.0".into(),

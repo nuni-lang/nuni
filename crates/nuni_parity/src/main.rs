@@ -416,10 +416,10 @@ fn negative_check(rest: &[&str]) -> Result<u8, String> {
             return Err("--record-mutants pins parity/negative.toml's mutants only".into());
         }
         let members = c.mutable_members()?;
-        let generated = nuni_parity::corpus::negative::suite_mutants(&members, &spec);
+        let generated = nuni_parity::corpus::negative::suite_mutants(&members, &spec)?;
         let text = nuni_parity::corpus::negative::render_mutant_manifest(&generated)?;
         let path = nuni_parity::corpus::negative::MUTANT_MANIFEST;
-        std::fs::write(path, text).map_err(|e| format!("{path}: {e}"))?;
+        nuni_parity::corpus::fetch::write_atomic(Path::new(path), text.as_bytes())?;
         println!("pinned {} mutants in {path}", generated.len());
         return Ok(0);
     }

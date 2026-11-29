@@ -99,6 +99,10 @@ fn an_internal_error_fails_the_run_and_bad_arguments_exit_2() {
     );
     let (code, out) = negative_check(&repo, &cache, &["--spec", "parity/negative.toml"], None);
     assert_eq!(code, 0, "{out}");
+    // A pin the suite no longer generates stops it too.
+    std::fs::write(repo.join("parity/mutants.toml"), "x-1-0 = 00\n").unwrap();
+    let (code, out) = negative_check(&repo, &cache, &[], None);
+    assert!(code == 2 && out.contains("x-1-0 is pinned but no longer generated"), "{out}");
     std::fs::rename(repo.join("pins.toml"), repo.join("parity/mutants.toml")).unwrap();
     std::fs::remove_file(repo.join("parity/negative.toml")).unwrap();
     let (code, out) = negative_check(&repo, &cache, &[], None);

@@ -218,7 +218,7 @@ impl Ctx {
             }
         }
         let members = c.mutable_members()?;
-        let generated = crate::corpus::negative::suite_mutants(&members, &spec);
+        let generated = crate::corpus::negative::suite_mutants(&members, &spec)?;
         crate::corpus::negative::check_mutant_manifest(&self.repo, &generated)?;
         for crate::corpus::negative::Generated { id, drawn, .. } in generated {
             let (member, path, bytes) = drawn?;

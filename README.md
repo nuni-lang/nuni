@@ -59,6 +59,9 @@ nuni_parity freeze tests/bank                     # write the oracle's answers i
 nuni_parity corpus snapshot|solve|fetch|build     # pin and build the corpus (hours, once)
 nuni_parity corpus check | corpus report          # compare on the corpus; its yield
 nuni_parity negative check                        # the negative suite, through every phase
+nuni_parity negative check --record-mutants       # re-pin its mutants (parity/mutants.toml)
+nuni_parity self-snapshot check [--set S]         # nuni's whole output against the baseline
+nuni_parity self-snapshot record                  # re-record the baseline (a clean tree)
 nuni_parity bench parse                           # lex+parse throughput on the corpus
 nuni_parity bench setup                           # pinned releases, mega, homes (once, online)
 nuni_parity bench [--project NAME]                # the speed and memory gate (parity/bench.toml)
