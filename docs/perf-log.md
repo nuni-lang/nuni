@@ -652,3 +652,26 @@ multiplied the components' paths on a tuple of deep patterns (finos/morphir-elm 
 budget; fixed by row relevance, as `rustc_pattern_analysis`); (2) a local union's poison was
 decided per constructor head, quadratic in a 20,000-constructor union (0.75 s; now once per
 family, 25 ms).
+
+## Milestone 5 guard optimize (2026-11-29, load 1.2–4.1)
+Release with debug symbols and frame pointers (`target/perf`), the same box. Regression gate as
+an A/B under one load (`perf/ab.sh`: 15 runs after 2 warm-ups, median; the milestone-4 build
+and M5 through Types, and M5 through Main) over all 110 workloads
+(`target/perf/m5-guard-ab.txt`): median change through Types +0.15%, through Main +2.2%; noise
+threshold 3% (spreads 3–10% at these sizes). Beyond it, through Types:
+- case-str 5,000/10,000/20,000 +24/+45/+168% (superlinear): fixed below.
+- w2-longline +9 to +20% and s5-line +4.5 to +10%: a constant ~3 ms at every size.
+- let-dag, mm-wide, rec-ext and others −3 to −9%; s5-case-2x +6.5% (1x −3.6%): noise.
+Through Main, the new phases: linear in size, as the plan's budgets say (list-pattern
+25k/50k/100k +3.9/+7.0/+12.6 ms, cons-chain +3.1/+7.2/+11.1, s5-case +2.8/+6.3/+11/+23).
+
+Kept:
+- `FxHasher::finish` rotates the state's high bits down (as rustc-hash 2); `hash_bytes` keeps
+  the raw state for the interner, which slots by the top bits. Evidence: case-str-20000, 45% of
+  Ir in the literal pool's `HashMap<(bool, Vec<u8>), u32>` (`rustc_entry`, `insert_no_grow`):
+  `"s0"`..`"s19999"` fell in 10 distinct low-bit slots of 32,768 (14,000+ after). A/B, load
+  1.7–2.3: case-str 5,000/10,000/20,000 −12.5/−17.7/−52.8%; w1-typical-8000 −1.3%, mm-wide-8x
+  +1.5%, mm-both-8x +0.7%, mm-bigiface-8x −0.6%, s5-chain-8x +0.6%, rec-imported-poly-4x +1.5%,
+  w3-chain-16000 −0.3%, let-dag-20 −0.7%, case-ctor-20000 +2.1%, w2-longline-800000 −2.4%,
+  s5-line-4x −0.9%: within noise. Gate: 59 binaries, conformance 326, negative suite, corpus and
+  stripped 0 mismatches with unchanged first-error counts (no output depends on hash order, I12).

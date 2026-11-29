@@ -2,15 +2,15 @@
 //!
 //! The algorithm is the "Fx" hash used by rustc and Firefox: each word is folded into the
 //! state with a rotate, xor and multiply by a fixed odd constant. The multiply leaves the
-//! entropy in the *high* bits: tables of our own take their slot from the top bits (see
-//! `interner::home_slot`), never from `hash & mask`.
+//! entropy in the *high* bits: tables of our own take their slot from the top bits of
+//! [`hash_bytes`] (see `interner::home_slot`), never from `hash & mask`.
 //!
-//! `FxHashMap` (over `std::collections::HashMap`, which does take slots from the low bits) is
-//! safe for the keys the frontend uses: small dense integers (IDs, symbols), whose low bits
-//! vary, and structural type nodes, which hash several words. It is **not** safe for keys
-//! that differ only in their high bits (such as `n << 40`): those share their low hash bits
-//! and collide. Fx is not resistant to adversarial collisions either; that is acceptable for
-//! compiler-internal tables keyed by source names.
+//! `std::collections::HashMap` takes its slot from the low bits, so [`Hasher::finish`]
+//! rotates the high bits down (as rustc-hash 2 does): without it, keys that differ only in
+//! their later bytes or high bits (short strings like `"s1"`..`"s20000"`, `n << 40`) shared
+//! their low bits and probed quadratically (M5 guard: a `case` of 20,000 string literals
+//! spent 45% of its time in the literal pool's map). Fx is not resistant to adversarial
+//! collisions; that is acceptable for compiler-internal tables keyed by source names.
 //!
 //! Reference: rustc-hash (<https://github.com/rust-lang/rustc-hash>), the original FxHasher.
 
@@ -66,9 +66,10 @@ impl Hasher for FxHasher {
         self.add(i as u64);
     }
 
+    /// The state with its high bits rotated down, for tables that slot by the low bits.
     #[inline]
     fn finish(&self) -> u64 {
-        self.hash
+        self.hash.rotate_left(26)
     }
 }
 
@@ -81,12 +82,13 @@ pub type FxHashMap<K, V> = std::collections::HashMap<K, V, FxBuildHasher>;
 /// A `HashSet` using [`FxHasher`].
 pub type FxHashSet<K> = std::collections::HashSet<K, FxBuildHasher>;
 
-/// Hashes a byte string with [`FxHasher`].
+/// Hashes a byte string with [`FxHasher`]: the raw state, its entropy in the high bits (for
+/// tables that slot by the top bits, as the interner's).
 #[inline]
 pub fn hash_bytes(bytes: &[u8]) -> u64 {
     let mut h = FxHasher::default();
     h.write(bytes);
-    h.finish()
+    h.hash
 }
 
 /// FNV-1a, 64-bit: a hash whose values are fixed (FxHasher's may change between versions), for
@@ -133,6 +135,20 @@ mod tests {
     fn distinguishes_trailing_zero_bytes() {
         assert_ne!(hash_bytes(b"a"), hash_bytes(b"a\0"));
         assert_ne!(hash_bytes(b""), hash_bytes(b"\0"));
+    }
+
+    #[test]
+    fn short_similar_keys_spread_over_the_low_bits() {
+        // regress: M5 guard. `std`'s map slots by the low bits; before `finish` rotated, these
+        // keys shared them (a 20,000-string literal pool probed quadratically).
+        let slots: FxHashSet<u64> = (0..20_000)
+            .map(|n| {
+                let mut h = FxHasher::default();
+                h.write(format!("s{n}").as_bytes());
+                h.finish() & 0x7fff
+            })
+            .collect();
+        assert!(slots.len() > 14_000, "{} distinct low-bit slots of 20,000", slots.len());
     }
 
     #[test]
