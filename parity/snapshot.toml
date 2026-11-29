@@ -1,7 +1,7 @@
 # The self-snapshot's baseline (architecture D21, plan E1): written by
 # `nuni_parity self-snapshot record`, read by `self-snapshot check`.
 format = "nuni-snapshot 1"
-baseline = "c7c7ac47ab232046f33f84e6bef84e8fd0de8ef9"
+baseline = "6c49b25c7e433c8de2d888df22d5f9c67d7c7f77"
 fuzz = "7872f1fd3f9bf2b56b3020c5ccbab8e9838d9d5b9492580323b2122ee05d20e1"
 stored = ["adversarial", "bank", "conformance", "fuzz", "negative"]
 
