@@ -115,18 +115,37 @@ struct Input {
     source: Source,
 }
 
-/// What a recording needs: the repository, and the corpus when a set needs it.
+/// What a recording needs: the repository, the corpus when a set needs it, and where the
+/// frozen fuzz copy is (resolved, and checked against its hash, only when the fuzz set is
+/// listed).
 struct Ctx {
     repo: PathBuf,
     corpus: Option<Corpus>,
-    /// The frozen fuzz copy, when the fuzz set is recorded.
-    fuzz: Option<PathBuf>,
+    cache: PathBuf,
+    fuzz: String,
     workloads: Vec<Workload>,
 }
 
 impl Ctx {
-    fn new(repo: PathBuf, corpus: Option<Corpus>, fuzz: Option<PathBuf>) -> Ctx {
-        Ctx { repo, corpus, fuzz, workloads: nuni_suite::adversarial::workloads() }
+    fn new(run: Run, fuzz: String) -> Ctx {
+        let workloads = nuni_suite::adversarial::workloads();
+        Ctx { repo: run.repo, corpus: run.corpus, cache: run.cache, fuzz, workloads }
+    }
+
+    /// The baseline's side of a drill-down or a store rebuild: `run` in the baseline's
+    /// worktree, given the manifest's path. The manifest must be of this recorder's format and
+    /// name this tree's commit.
+    fn for_baseline(run: Run, path: &Path) -> Result<(Ctx, Manifest), String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let m = Manifest::parse(&text)?;
+        if m.format != FORMAT {
+            return Err(format!("this recorder is {FORMAT:?}, the manifest's {:?}", m.format));
+        }
+        let head = git(&run.repo, &["rev-parse", "HEAD"])?.trim().to_owned();
+        if head != m.baseline {
+            return Err(format!("this tree is {head}, the baseline {}", m.baseline));
+        }
+        Ok((Ctx::new(run, m.fuzz.clone()), m))
     }
 
     fn prelude(&self) -> PathBuf {
@@ -158,18 +177,18 @@ impl Ctx {
                 .map(|(i, w)| Input { id: w.name.to_owned(), source: Source::Workload(i) })
                 .collect()),
             Set::Fuzz => {
-                let root = self.fuzz.as_ref().ok_or("the fuzz set needs its frozen copy")?;
+                let root = frozen_fuzz(&self.cache, &self.fuzz)?;
                 let mut out = Vec::new();
-                for target in FUZZ_TARGETS {
-                    for (name, path) in list_dir(&root.join(target))? {
-                        // An input without its flag byte: the target skips it too.
-                        let empty = std::fs::metadata(&path).is_ok_and(|m| m.len() == 0);
-                        if target == "parse_roundtrip_wellformed" && empty {
-                            continue;
-                        }
-                        let id = format!("{target}/{name}");
-                        out.push(Input { id, source: Source::Fuzz(target, path) });
+                for (target, name, path) in fuzz_files(&root)? {
+                    // An input without its flag byte: the target skips it too.
+                    let empty = std::fs::metadata(&path).is_ok_and(|m| m.len() == 0);
+                    if target == "parse_roundtrip_wellformed" && empty {
+                        continue;
                     }
+                    out.push(Input {
+                        id: format!("{target}/{name}"),
+                        source: Source::Fuzz(target, path),
+                    });
                 }
                 Ok(out)
             }
@@ -474,6 +493,16 @@ impl Manifest {
         Ok(m)
     }
 
+    /// One set's digests.
+    fn digests_of(&self, set: Set) -> BTreeMap<String, u64> {
+        let prefix = format!("{}/", set.name());
+        self.digests
+            .iter()
+            .filter(|(k, _)| k.starts_with(&prefix))
+            .map(|(k, &d)| (k.clone(), d))
+            .collect()
+    }
+
     /// The manifest's text.
     pub fn render(&self) -> String {
         let stored: Vec<String> = self.stored.iter().map(|s| format!("\"{s}\"")).collect();
@@ -493,14 +522,22 @@ impl Manifest {
     }
 }
 
+/// The fuzz inputs under `root` (a frozen copy, or `fuzz/corpus`): target, name and path, by
+/// target and name.
+fn fuzz_files(root: &Path) -> Result<Vec<(&'static str, String, PathBuf)>, String> {
+    let mut out = Vec::new();
+    for target in FUZZ_TARGETS {
+        out.extend(list_dir(&root.join(target))?.into_iter().map(|(n, p)| (target, n, p)));
+    }
+    Ok(out)
+}
+
 /// The frozen fuzz copy's list hash: SHA-256 over each input's `target/name` and SHA-256.
 fn fuzz_list_hash(root: &Path) -> Result<String, String> {
     let mut list = String::new();
-    for target in FUZZ_TARGETS {
-        for (name, path) in list_dir(&root.join(target))? {
-            let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            list.push_str(&format!("{target}/{name} {}\n", crate::oracle::sha256_hex(&bytes)));
-        }
+    for (target, name, path) in fuzz_files(root)? {
+        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        list.push_str(&format!("{target}/{name} {}\n", crate::oracle::sha256_hex(&bytes)));
     }
     Ok(crate::oracle::sha256_hex(list.as_bytes()))
 }
@@ -515,10 +552,10 @@ fn freeze_fuzz(repo: &Path, cache: &Path) -> Result<String, String> {
         crate::oracle::stage_then_publish(&dest, |stage| {
             for target in FUZZ_TARGETS {
                 std::fs::create_dir_all(stage.join(target)).map_err(|e| e.to_string())?;
-                for (name, path) in list_dir(&from.join(target))? {
-                    std::fs::copy(&path, stage.join(target).join(&name))
-                        .map_err(|e| format!("{}: {e}", path.display()))?;
-                }
+            }
+            for (target, name, path) in fuzz_files(&from)? {
+                std::fs::copy(&path, stage.join(target).join(&name))
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
             }
             Ok(())
         })?;
@@ -632,20 +669,18 @@ fn check_set(ctx: &Ctx, set: Set, jobs: usize, manifest: &Manifest, store: &Path
     };
     out.cannot_judge.extend(r.errors.iter().cloned());
     let now = manifest_digests(set, &r);
-    let prefix = format!("{}/", set.name());
-    let want: BTreeMap<&String, &u64> =
-        manifest.digests.iter().filter(|(k, _)| k.starts_with(&prefix)).collect();
+    let want = manifest.digests_of(set);
     let mut differing = BTreeSet::new();
     for (k, d) in &want {
-        match now.get(*k) {
+        match now.get(k) {
             None => out.differences.push(format!("{k}: in the baseline, not recorded now")),
-            Some(n) if n != *d => {
-                differing.insert((*k).clone());
+            Some(n) if n != d => {
+                differing.insert(k.clone());
             }
             Some(_) => {}
         }
     }
-    for (k, d) in now.iter().filter(|(k, _)| !want.contains_key(k)) {
+    for (k, d) in now.iter().filter(|(k, _)| !want.contains_key(*k)) {
         out.differences.push(format!("{k}: recorded now ({d:016x}), not in the baseline"));
     }
     if differing.is_empty() {
@@ -782,23 +817,25 @@ fn baseline_build(
     Ok((target.join("release/nuni_parity"), tree))
 }
 
-/// Some of a set's projects' entries as the baseline records them: its own build, run in its
-/// worktree (`self-snapshot entries`), which refuses a manifest of another format.
-fn baseline_entries(
+/// Runs the baseline's own build in its worktree: `self-snapshot <step…> <manifest> <rest…>`
+/// (the arguments every baseline since E1 takes). Returns its output.
+fn run_baseline(
     repo: &Path,
     manifest: &Manifest,
-    set: Set,
-    projects: &[&str],
     jobs: usize,
+    step: &[&str],
+    rest: &[String],
 ) -> Result<String, String> {
     let (bin, tree) = baseline_build(repo, manifest, jobs)?;
     let path = repo.join(MANIFEST).canonicalize().map_err(|e| e.to_string())?;
-    let mut cmd = Command::new(bin);
-    cmd.args(["self-snapshot", "entries"]).arg(&path).args(["--set", set.name()]);
-    for p in projects {
-        cmd.args(["--project", p]);
-    }
-    let out = cmd.current_dir(&tree).output().map_err(|e| format!("the baseline's build: {e}"))?;
+    let out = Command::new(bin)
+        .arg("self-snapshot")
+        .args(step)
+        .arg(&path)
+        .args(rest)
+        .current_dir(&tree)
+        .output()
+        .map_err(|e| format!("the baseline's build: {e}"))?;
     if !out.status.success() {
         let why = String::from_utf8_lossy(&out.stderr);
         return Err(format!("the baseline's recorder: {}", why.trim()));
@@ -806,32 +843,31 @@ fn baseline_entries(
     String::from_utf8(out.stdout).map_err(|e| e.to_string())
 }
 
+/// Some of a set's projects' entries as the baseline records them (`self-snapshot entries`).
+fn baseline_entries(
+    repo: &Path,
+    manifest: &Manifest,
+    set: Set,
+    projects: &[&str],
+    jobs: usize,
+) -> Result<String, String> {
+    let mut rest = vec!["--set".to_owned(), set.name().to_owned()];
+    for p in projects {
+        rest.extend(["--project".to_owned(), (*p).to_owned()]);
+    }
+    run_baseline(repo, manifest, jobs, &["entries"], &rest)
+}
+
 /// `self-snapshot entries <manifest> --set S --project P…` (internal: the baseline's side of
-/// [`baseline_entries`]): the named projects' entries, recorded in this tree, which must be the
-/// manifest's baseline at the manifest's format.
+/// [`baseline_entries`]): the named projects' entries, recorded in this tree.
 pub fn print_entries(run: Run, manifest: &Path, projects: &[&str]) -> Result<String, String> {
-    let m = baseline_manifest(&run, manifest)?;
     let [set] = run.sets[..] else { return Err("entries takes one --set".into()) };
-    let ctx = Ctx::new(run.repo.clone(), run.corpus, frozen_fuzz(&run.cache, &m.fuzz).ok());
+    let (ctx, _) = Ctx::for_baseline(run, manifest)?;
     let mut out = String::new();
     for input in ctx.inputs(set)?.iter().filter(|i| projects.contains(&i.id.as_str())) {
         out.push_str(&record_one(&ctx, input)?.text);
     }
     Ok(out)
-}
-
-/// The manifest at `path`, checked to be of this recorder's format and of this tree's commit.
-fn baseline_manifest(run: &Run, path: &Path) -> Result<Manifest, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let m = Manifest::parse(&text)?;
-    if m.format != FORMAT {
-        return Err(format!("this recorder is {FORMAT:?}, the manifest's {:?}", m.format));
-    }
-    let head = git(&run.repo, &["rev-parse", "HEAD"])?.trim().to_owned();
-    if head != m.baseline {
-        return Err(format!("this tree is {head}, the baseline {}", m.baseline));
-    }
-    Ok(m)
 }
 
 /// What both commands are given.
@@ -881,10 +917,16 @@ pub fn record(run: Run, refreeze_fuzz: bool) -> Result<String, String> {
         (Some(m), false) if !m.fuzz.is_empty() => m.fuzz.clone(),
         _ => freeze_fuzz(&run.repo, &run.cache)?,
     };
-    let ctx = Ctx::new(run.repo.clone(), run.corpus, Some(frozen_fuzz(&run.cache, &fuzz)?));
     let store = store_dir(&run.repo, &head)?;
-    let mut manifest =
-        Manifest { format: FORMAT.into(), baseline: head.clone(), fuzz, ..Manifest::default() };
+    let repo = run.repo.clone();
+    let mut manifest = Manifest {
+        format: FORMAT.into(),
+        baseline: head.clone(),
+        fuzz: fuzz.clone(),
+        ..Manifest::default()
+    };
+    let jobs = run.jobs;
+    let ctx = Ctx::new(run, fuzz);
     let mut report = String::new();
     // A store of this commit left by an earlier, interrupted or repeated record is replaced
     // (the store is rebuildable; it is in `target/`, not the cache).
@@ -896,7 +938,7 @@ pub fn record(run: Run, refreeze_fuzz: bool) -> Result<String, String> {
         std::fs::create_dir_all(stage).map_err(|e| e.to_string())?;
         for set in Set::ALL {
             let started = std::time::Instant::now();
-            let (r, kept) = record_into(&ctx, set, run.jobs, stage)?;
+            let (r, kept) = record_into(&ctx, set, jobs, stage)?;
             if let Some(e) = r.errors.first() {
                 return Err(format!("{} recording errors; the first: {e}", r.errors.len()));
             }
@@ -915,8 +957,8 @@ pub fn record(run: Run, refreeze_fuzz: bool) -> Result<String, String> {
         }
         Ok(())
     })?;
-    crate::corpus::fetch::write_atomic(&run.repo.join(MANIFEST), manifest.render().as_bytes())?;
-    prune_store(&run.repo, &head, old.as_ref().map(|m| m.baseline.as_str()))?;
+    crate::corpus::fetch::write_atomic(&repo.join(MANIFEST), manifest.render().as_bytes())?;
+    prune_store(&repo, &head, old.as_ref().map(|m| m.baseline.as_str()))?;
     report
         .push_str(&format!("baseline {head}: {} digests in {MANIFEST}\n", manifest.digests.len()));
     Ok(report)
@@ -949,59 +991,44 @@ fn list_dirs(dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
 /// baseline, by the baseline's own binary in a worktree at that commit.
 pub fn rebuild_store(run: Run) -> Result<String, String> {
     let m = run.manifest()?;
-    let (bin, tree) = baseline_build(&run.repo, &m, run.jobs)?;
-    let manifest = run.repo.join(MANIFEST).canonicalize().map_err(|e| e.to_string())?;
-    let mut cmd = Command::new(bin);
-    cmd.args(["self-snapshot", "record", "--into-store"])
-        .arg(&manifest)
-        .args(["--jobs", &run.jobs.to_string()])
-        .current_dir(&tree);
+    let mut rest = vec!["--jobs".to_owned(), run.jobs.to_string()];
     for s in &run.sets {
-        cmd.args(["--set", s.name()]);
+        rest.extend(["--set".to_owned(), s.name().to_owned()]);
     }
-    let status = cmd.status().map_err(|e| format!("the baseline's nuni_parity: {e}"))?;
-    if !status.success() {
-        return Err("the baseline's recorder failed".into());
-    }
-    Ok(format!("rebuilt the store of {}\n", m.baseline))
+    let out = run_baseline(&run.repo, &m, run.jobs, &["record", "--into-store"], &rest)?;
+    Ok(format!("{out}rebuilt the store of {}\n", m.baseline))
 }
 
 /// The baseline's side of [`rebuild_store`] (`--into-store <manifest>`): records the sets in
 /// this tree, which must be the manifest's baseline, and publishes each set's store files
 /// only when every digest matches the manifest.
 pub fn record_into_store(run: Run, manifest: &Path) -> Result<String, String> {
-    let m = baseline_manifest(&run, manifest)?;
-    let sets = run.sets();
-    let ctx = Ctx::new(run.repo.clone(), run.corpus, frozen_fuzz(&run.cache, &m.fuzz).ok());
-    let store = store_dir(&run.repo, &m.baseline)?;
+    let (sets, jobs) = (run.sets(), run.jobs);
+    let (ctx, m) = Ctx::for_baseline(run, manifest)?;
+    let store = store_dir(&ctx.repo, &m.baseline)?;
     std::fs::create_dir_all(&store).map_err(|e| e.to_string())?;
     let mut out = String::new();
     for set in sets {
-        let stage = store.join(format!("{}.staging", set.name()));
+        // Staged apart, so a failed set leaves nothing in the store.
+        let stage = crate::oracle::stage_path(&store.join(set.name()));
         std::fs::create_dir_all(&stage).map_err(|e| e.to_string())?;
-        let (r, _) = record_into(&ctx, set, run.jobs, &stage)?;
-        let prefix = format!("{}/", set.name());
-        let want: BTreeMap<String, u64> = m
-            .digests
-            .iter()
-            .filter(|(k, _)| k.starts_with(&prefix))
-            .map(|(k, d)| (k.clone(), *d))
-            .collect();
-        if manifest_digests(set, &r) != want || !r.errors.is_empty() {
-            let _ = std::fs::remove_dir_all(&stage);
-            return Err(format!(
-                "{}: this tree does not record the manifest's digests",
-                set.name()
-            ));
-        }
-        for (name, path) in list_dir(&stage)? {
-            if name.ends_with(".entries") && !m.stored.contains(set.name()) {
-                continue;
+        let recorded = record_into(&ctx, set, jobs, &stage).and_then(|(r, _)| {
+            if manifest_digests(set, &r) != m.digests_of(set) || !r.errors.is_empty() {
+                return Err(format!(
+                    "{}: this tree does not record the manifest's digests",
+                    set.name()
+                ));
             }
-            std::fs::rename(&path, store.join(&name)).map_err(|e| e.to_string())?;
-        }
-        std::fs::remove_dir_all(&stage).map_err(|e| e.to_string())?;
-        out.push_str(&format!("{}: {} projects\n", set.name(), r.projects.len()));
+            for (name, path) in list_dir(&stage)? {
+                if name.ends_with(".entries") && !m.stored.contains(set.name()) {
+                    continue;
+                }
+                std::fs::rename(&path, store.join(&name)).map_err(|e| e.to_string())?;
+            }
+            Ok(r.projects.len())
+        });
+        let _ = std::fs::remove_dir_all(&stage);
+        out.push_str(&format!("{}: {} projects\n", set.name(), recorded?));
     }
     Ok(out)
 }
@@ -1019,26 +1046,12 @@ pub fn check(run: Run) -> (String, u8) {
         let e = format!("the manifest is {:?}, this recorder {FORMAT:?} (re-record)", m.format);
         return (format!("CANNOT JUDGE {e}\n"), 2);
     }
-    let sets = run.sets();
-    let fuzz = if sets.contains(&Set::Fuzz) {
-        match frozen_fuzz(&run.cache, &m.fuzz) {
-            Ok(d) => Some(d),
-            Err(e) => {
-                out.push_str(&format!("CANNOT JUDGE fuzz: {e}\n"));
-                None
-            }
-        }
-    } else {
-        None
-    };
+    let (sets, jobs) = (run.sets(), run.jobs);
     let store = store_dir(&run.repo, &m.baseline).unwrap_or_default();
-    let ctx = Ctx::new(run.repo.clone(), run.corpus, fuzz);
-    let (mut differences, mut cannot) = (0, usize::from(!out.is_empty()));
+    let ctx = Ctx::new(run, m.fuzz.clone());
+    let (mut differences, mut cannot) = (0, 0);
     for set in sets {
-        if set == Set::Fuzz && ctx.fuzz.is_none() {
-            continue;
-        }
-        let c = check_set(&ctx, set, run.jobs, &m, &store);
+        let c = check_set(&ctx, set, jobs, &m, &store);
         for d in &c.differences {
             out.push_str(&format!("DIFFERS {d}\n"));
         }
