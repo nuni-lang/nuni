@@ -374,9 +374,9 @@ fn record_one(ctx: &Ctx, input: &Input) -> Result<Recorded, String> {
 /// errors.
 #[derive(Default)]
 struct SetRecord {
-    pub projects: BTreeMap<String, (u64, BTreeMap<String, u64>)>,
-    pub bytes: u64,
-    pub errors: Vec<String>,
+    projects: BTreeMap<String, (u64, BTreeMap<String, u64>)>,
+    bytes: u64,
+    errors: Vec<String>,
 }
 
 /// Records `set` with `jobs` workers, writing its entries to `entries` (one line per entry,

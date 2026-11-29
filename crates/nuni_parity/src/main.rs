@@ -433,7 +433,9 @@ fn negative_check(rest: &[&str]) -> Result<u8, String> {
 fn self_snapshot(step: &str, rest: &[&str]) -> Result<u8, String> {
     use nuni_parity::selfsnap::{self, Set};
     let (mut jobs, mut sets, mut refreeze, mut baseline_only) = (4, Vec::new(), false, false);
-    let (mut into_store, mut projects) = (None, Vec::new());
+    // Both internal steps take the manifest's path: `record --into-store <manifest>` and
+    // `entries <manifest>`.
+    let (mut manifest, mut projects) = (None, Vec::new());
     let mut args = rest.iter();
     while let Some(&a) = args.next() {
         match a {
@@ -448,11 +450,11 @@ fn self_snapshot(step: &str, rest: &[&str]) -> Result<u8, String> {
             "--refreeze-fuzz" if step == "record" => refreeze = true,
             "--baseline-only" if step == "record" => baseline_only = true,
             // The baseline's side of `--baseline-only` (internal).
-            "--into-store" if step == "record" => into_store = Some(*args.next().ok_or(USAGE)?),
+            "--into-store" if step == "record" => manifest = Some(*args.next().ok_or(USAGE)?),
             // The baseline's side of a drill-down (internal): `entries <manifest> --set S
             // --project P…`.
             "--project" if step == "entries" => projects.push(*args.next().ok_or(USAGE)?),
-            m if step == "entries" && into_store.is_none() => into_store = Some(m),
+            m if step == "entries" && manifest.is_none() => manifest = Some(m),
             _ => return Err(USAGE.to_owned()),
         }
     }
@@ -464,7 +466,7 @@ fn self_snapshot(step: &str, rest: &[&str]) -> Result<u8, String> {
         jobs,
         sets,
     };
-    let out = match (step, into_store) {
+    let out = match (step, manifest) {
         ("check", None) => {
             let (out, code) = selfsnap::check(run);
             print!("{out}");
