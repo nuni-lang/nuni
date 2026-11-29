@@ -93,14 +93,11 @@ fn outcome_entries(project: &Project, result: &ProjectResult) -> Vec<Entry> {
     let mut out = Vec::new();
     for m in listed(result) {
         let module = module_name(project, m);
-        out.push(Entry {
-            module: module.clone(),
-            key: "verdict".into(),
-            value: verdict(m.verdict),
-        });
-        if m.package != project.root {
-            continue;
+        let mut value = verdict(m.verdict);
+        if let Some(p) = m.shadowed_by {
+            value.push_str(&format!(" shadowed-by {}", project.packages[p].name));
         }
+        out.push(Entry { module: module.clone(), key: "verdict".into(), value });
         let src = m.source.bytes();
         for d in &m.diagnostics {
             let p = m.line_index.elm_position(src, d.primary.start);
@@ -214,8 +211,8 @@ fn digest_text(text: &str) -> String {
     format!("{:016x}", Digest::default().str(text).finish())
 }
 
-/// The most distinct nodes one type's digest walks: a type that shares a variable-carrying
-/// spine with many others (`x1 = [x0]`, `x2 = [x1]`, …) costs at most this per entry. A larger
+/// The most distinct variable-carrying nodes one type's digest walks: a type that shares such
+/// a spine with many others (`x1 = [x0]`, `x2 = [x1]`, …) costs at most this per entry. A larger
 /// type's value says `capped`; a change past the cap is unseen, as past the rendering's bound.
 const DIGEST_NODES: usize = 10_000;
 
@@ -253,6 +250,10 @@ impl<'a> Types<'a> {
         let mut vars: FxHashMap<u32, u64> = FxHashMap::default();
         // (node, its children once expanded).
         let mut stack: Vec<(TypeId, Option<Vec<TypeId>>)> = vec![(ty, None)];
+        // Distinct variable-carrying nodes digested: what the cap counts. Variable-free ones
+        // are bounded per module by the memo, and counting them would make the cap depend on
+        // which earlier entries filled it.
+        let mut carrying = 0;
         while let Some((t, expanded)) = stack.pop() {
             if seen.contains_key(&t) {
                 continue;
@@ -264,9 +265,6 @@ impl<'a> Types<'a> {
             let children = match expanded {
                 Some(children) => children,
                 None => {
-                    if seen.len() + stack.len() >= DIGEST_NODES {
-                        return None;
-                    }
                     let children = self.children(t);
                     if !children.is_empty() {
                         // Reversed, so the first child is digested (and numbers its variables)
@@ -282,6 +280,11 @@ impl<'a> Types<'a> {
             let (d, ground) = self.node(t, &children, &seen, &mut vars);
             if ground {
                 self.ground.insert(t, d);
+            } else {
+                carrying += 1;
+                if carrying > DIGEST_NODES {
+                    return None;
+                }
             }
             seen.insert(t, (d, ground));
         }
@@ -501,7 +504,62 @@ mod tests {
             })
         };
         assert!(wide(100).is_some());
-        assert!(wide(DIGEST_NODES as u32).is_none());
+        assert!(wide(DIGEST_NODES as u32 + 1).is_none());
+    }
+
+    #[test]
+    fn the_cap_does_not_depend_on_entry_order() {
+        use nuni_ir::TypeNode;
+        // A deep variable-free spine under a variable, digested after or without its spine.
+        let mut table = TypeTable::from_distinct(Vec::new());
+        let interner = Interner::new();
+        let mut spine = table.intern(TypeNode::Unit);
+        for _ in 0..DIGEST_NODES * 2 {
+            spine = table.intern(TypeNode::Fn(spine, spine));
+        }
+        let v = table.push_var(0, None, None);
+        let top = table.intern(TypeNode::Fn(v, spine));
+        let alone = Types::new(&table, &interner).digest(top);
+        let mut types = Types::new(&table, &interner);
+        types.digest(spine);
+        assert_eq!(types.digest(top), alone);
+        assert!(alone.is_some());
+    }
+
+    /// A project whose root `Main` imports `Dep`, a dependency with a type error, and has a
+    /// module of the dependency's exposed name `Shadow`.
+    fn with_dependency() -> Project {
+        let mut p = project("module Main exposing (..)\n\nimport Dep\n\nmain = Dep.x\n");
+        let source = |name: &str, text: &str| nuni_driver::ModuleSource {
+            name: name.into(),
+            bytes: text.as_bytes().to_vec(),
+            in_source_dir: true,
+        };
+        let deps = p.packages[p.root].direct_deps.clone();
+        p.packages.push(nuni_driver::Package {
+            name: "author/dep".into(),
+            direct_deps: deps,
+            exposed: vec!["Dep".into(), "Shadow".into()],
+            kernel_modules: Vec::new(),
+            modules: vec![
+                source("Dep", "module Dep exposing (x)\n\nx : Int\nx = \"one\"\n"),
+                source("Shadow", "module Shadow exposing (y)\n\ny = 1\n"),
+            ],
+        });
+        let dep = p.packages.len() - 1;
+        let root = p.root;
+        p.packages[root].direct_deps.push(dep);
+        p.packages[root].modules.push(source("Shadow", "module Shadow exposing (z)\n\nz = 2\n"));
+        p
+    }
+
+    #[test]
+    fn dependencies_and_shadowing_are_recorded() {
+        let e = record(&with_dependency(), &options(None)).expect("records");
+        let of = |module: &'static str| e.iter().filter(move |x| x.module == module);
+        assert!(of("author/dep/Dep").any(|x| x.key.starts_with("diag error types ")), "{e:#?}");
+        let shadow = of("app/Shadow").find(|x| x.key == "verdict").expect("verdict");
+        assert_eq!(shadow.value, "blocked shadowed-by author/dep");
     }
 
     #[test]
