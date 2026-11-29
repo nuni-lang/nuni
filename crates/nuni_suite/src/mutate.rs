@@ -154,17 +154,8 @@ pub fn mutate(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u8>>
     if sig.len() < 2 {
         return None;
     }
-    let range = |t: u32| {
-        let (s, e) = toks.range(t);
-        (s as usize, e as usize)
-    };
-    let splice = |at: usize, cut: usize, put: &[u8]| -> Vec<u8> {
-        let mut out = Vec::with_capacity(src.len() + put.len());
-        out.extend_from_slice(&src[..at]);
-        out.extend_from_slice(put);
-        out.extend_from_slice(&src[cut..]);
-        out
-    };
+    let range = |t: u32| token_bytes(&toks, t);
+    let splice = |at, cut, put: &[u8]| splice(src, at, cut, put);
     let k = rng.below(sig.len() - 1);
     let (s, e) = range(sig[k]);
     let out = match op {
@@ -222,6 +213,51 @@ pub fn mutate(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u8>>
     (out != src).then_some(out)
 }
 
+/// `src` with `at..cut` replaced by `put`.
+fn splice(src: &[u8], at: usize, cut: usize, put: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(src.len() + put.len());
+    out.extend_from_slice(&src[..at]);
+    out.extend_from_slice(put);
+    out.extend_from_slice(&src[cut..]);
+    out
+}
+
+/// Token `t`'s byte range.
+fn token_bytes(toks: &nuni_syntax::Tokens, t: u32) -> (usize, usize) {
+    let (s, e) = toks.range(t);
+    (s as usize, e as usize)
+}
+
+/// One of `xs`, drawn by `rng` (a draw is made for an empty list too, so a mutant's stream
+/// does not depend on whether a list was empty).
+fn pick<'x, T>(rng: &mut SplitMix64, xs: &'x [T]) -> Option<&'x T> {
+    xs.get(rng.below(xs.len().max(1)))
+}
+
+/// Every node of `kind`, in the tree's order.
+fn nodes_of(
+    tree: &nuni_syntax::SyntaxTree,
+    kind: nuni_syntax::SyntaxKind,
+) -> impl Iterator<Item = nuni_syntax::NodeId> + '_ {
+    (0..tree.nodes.len())
+        .map(<nuni_syntax::NodeId as nuni_base::Idx>::from_usize)
+        .filter(move |&n| tree.node(n).kind == kind)
+}
+
+/// The bytes that drop entry `k` of a list of at least two: the entry and the separator after
+/// it, or before it for the last one.
+fn drop_entry(
+    items: &[nuni_syntax::NodeId],
+    k: usize,
+    node_bytes: impl Fn(nuni_syntax::NodeId) -> Option<(usize, usize)>,
+) -> Option<(usize, usize)> {
+    if k + 1 < items.len() {
+        Some((node_bytes(items[k])?.0, node_bytes(items[k + 1])?.0))
+    } else {
+        Some((node_bytes(items[k - 1])?.1, node_bytes(items[k])?.1))
+    }
+}
+
 /// The names, types and patterns strata's operators, on the parsed module: each touches a
 /// name, an import, a definition, an expression or a `case`, so most mutants break a rule of
 /// their stratum rather than the syntax.
@@ -234,17 +270,8 @@ fn mutate_parsed(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u
         Default::default(),
     );
     let toks = &tree.tokens;
-    let bytes = |t: u32| {
-        let (s, e) = toks.range(t);
-        (s as usize, e as usize)
-    };
-    let splice = |at: usize, cut: usize, put: &[u8]| -> Vec<u8> {
-        let mut out = Vec::with_capacity(src.len() + put.len());
-        out.extend_from_slice(&src[..at]);
-        out.extend_from_slice(put);
-        out.extend_from_slice(&src[cut..]);
-        out
-    };
+    let bytes = |t: u32| token_bytes(toks, t);
+    let splice = |at, cut, put: &[u8]| splice(src, at, cut, put);
     let node_bytes = |n: nuni_syntax::NodeId| -> Option<(usize, usize)> {
         Some((bytes(tree.first_significant(n)?).0, bytes(tree.last_significant(n)?).1))
     };
@@ -262,7 +289,7 @@ fn mutate_parsed(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u
                     _ => false,
                 })
                 .collect();
-            let t = *names.get(rng.below(names.len().max(1)))?;
+            let t = *pick(rng, &names)?;
             let (s, e) = bytes(t);
             if op == Operator::Rename {
                 splice(e, e, b"_")
@@ -282,7 +309,7 @@ fn mutate_parsed(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u
         Operator::DropImport => {
             let imports: Vec<_> =
                 top.iter().copied().filter(|&n| tree.node(n).kind == SyntaxKind::Import).collect();
-            let n = *imports.get(rng.below(imports.len().max(1)))?;
+            let n = *pick(rng, &imports)?;
             let (s, e) = node_bytes(n)?;
             splice(s, e, b"")
         }
@@ -309,14 +336,8 @@ fn mutate_parsed(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u
                     }
                 }
             }
-            let items = &lists.get(rng.below(lists.len().max(1)))?;
-            let k = rng.below(items.len());
-            // The entry and the comma after it, or before it for the last one.
-            let (s, e) = if k + 1 < items.len() {
-                (node_bytes(items[k])?.0, node_bytes(items[k + 1])?.0)
-            } else {
-                (node_bytes(items[k - 1])?.1, node_bytes(items[k])?.1)
-            };
+            let items = pick(rng, &lists)?;
+            let (s, e) = drop_entry(items, rng.below(items.len()), node_bytes)?;
             splice(s, e, b"")
         }
         Operator::DuplicateDefinition => {
@@ -325,7 +346,7 @@ fn mutate_parsed(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u
                 .copied()
                 .filter(|&n| tree.node(n).kind == SyntaxKind::ValueDecl)
                 .collect();
-            let n = *defs.get(rng.below(defs.len().max(1)))?;
+            let n = *pick(rng, &defs)?;
             let (s, e) = node_bytes(n)?;
             let mut put = b"\n\n\n".to_vec();
             put.extend_from_slice(&src[s..e]);
@@ -333,9 +354,7 @@ fn mutate_parsed(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u
         }
         Operator::SwapArgs | Operator::WrapList | Operator::DropCtorArg => {
             // Calls, with their function and arguments (CST children in source order).
-            let calls: Vec<Vec<nuni_syntax::NodeId>> = (0..tree.nodes.len())
-                .map(<nuni_syntax::NodeId as nuni_base::Idx>::from_usize)
-                .filter(|&n| tree.node(n).kind == SyntaxKind::ECall)
+            let calls: Vec<Vec<nuni_syntax::NodeId>> = nodes_of(&tree, SyntaxKind::ECall)
                 .map(|n| tree.children(n))
                 .filter(|c| match op {
                     Operator::SwapArgs => c.len() >= 3,
@@ -352,26 +371,17 @@ fn mutate_parsed(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u
                     _ => c.len() >= 2,
                 })
                 .collect();
-            let c = calls.get(rng.below(calls.len().max(1)))?;
+            let c = pick(rng, &calls)?;
             match op {
                 Operator::SwapArgs => {
                     let i = 1 + rng.below(c.len() - 2);
                     let (a, b) = (node_bytes(c[i])?, node_bytes(c[i + 1])?);
-                    let mut out = src[..a.0].to_vec();
-                    out.extend_from_slice(&src[b.0..b.1]);
-                    out.extend_from_slice(&src[a.1..b.0]);
-                    out.extend_from_slice(&src[a.0..a.1]);
-                    out.extend_from_slice(&src[b.1..]);
-                    out
+                    let swapped = [&src[b.0..b.1], &src[a.1..b.0], &src[a.0..a.1]].concat();
+                    splice(a.0, b.1, &swapped)
                 }
                 Operator::WrapList => {
                     let (a, b) = node_bytes(c[1 + rng.below(c.len() - 1)])?;
-                    let mut out = src[..a].to_vec();
-                    out.push(b'[');
-                    out.extend_from_slice(&src[a..b]);
-                    out.push(b']');
-                    out.extend_from_slice(&src[b..]);
-                    out
+                    splice(a, b, &[b"[", &src[a..b], b"]"].concat())
                 }
                 _ => {
                     let n = c.len();
@@ -395,15 +405,13 @@ fn mutate_parsed(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u
                     )
                 })
                 .collect();
-            let t = *lits.get(rng.below(lits.len().max(1)))?;
+            let t = *pick(rng, &lits)?;
             let (s, e) = bytes(t);
             let numeric = matches!(toks.kind[t as usize], TokenKind::Int | TokenKind::Float);
             splice(s, e, if numeric { b"\"0\"" } else { b"0" })
         }
         Operator::DropField => {
-            let records: Vec<Vec<nuni_syntax::NodeId>> = (0..tree.nodes.len())
-                .map(<nuni_syntax::NodeId as nuni_base::Idx>::from_usize)
-                .filter(|&n| tree.node(n).kind == SyntaxKind::ERecord)
+            let records: Vec<Vec<nuni_syntax::NodeId>> = nodes_of(&tree, SyntaxKind::ERecord)
                 .map(|n| {
                     tree.children(n)
                         .into_iter()
@@ -412,14 +420,8 @@ fn mutate_parsed(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u
                 })
                 .filter(|f| f.len() >= 2)
                 .collect();
-            let fields = records.get(rng.below(records.len().max(1)))?;
-            let k = rng.below(fields.len());
-            // The field and the comma after it, or before it for the last one.
-            let (s, e) = if k + 1 < fields.len() {
-                (node_bytes(fields[k])?.0, node_bytes(fields[k + 1])?.0)
-            } else {
-                (node_bytes(fields[k - 1])?.1, node_bytes(fields[k])?.1)
-            };
+            let fields = pick(rng, &records)?;
+            let (s, e) = drop_entry(fields, rng.below(fields.len()), node_bytes)?;
             splice(s, e, b"")
         }
         Operator::DropBranch
@@ -427,9 +429,7 @@ fn mutate_parsed(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u
         | Operator::RepeatBranch
         | Operator::SubsumedBranch => {
             // Each `case`'s branches, with their patterns (CST children in source order).
-            let cases: Vec<Vec<nuni_syntax::NodeId>> = (0..tree.nodes.len())
-                .map(<nuni_syntax::NodeId as nuni_base::Idx>::from_usize)
-                .filter(|&n| tree.node(n).kind == SyntaxKind::ECase)
+            let cases: Vec<Vec<nuni_syntax::NodeId>> = nodes_of(&tree, SyntaxKind::ECase)
                 .map(|n| {
                     let kids = tree.children(n).into_iter();
                     kids.filter(|&c| tree.node(c).kind == SyntaxKind::CaseBranch).collect()
@@ -438,27 +438,18 @@ fn mutate_parsed(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u
                 .collect();
             let pattern = |b: nuni_syntax::NodeId| tree.children(b)[0];
             let kind = |n: nuni_syntax::NodeId| tree.node(n).kind;
-            // Where a branch starts, and the text that starts a branch there after another:
-            // the blank line and the branches' indentation.
-            let start = |b| node_bytes(b).map(|r| r.0);
+            // The text that starts a branch at `at` after another: the blank line and the
+            // branches' indentation.
             let gap = |at: usize| {
                 let line = src[..at].iter().rposition(|&c| c == b'\n').map_or(0, |i| i + 1);
                 let mut g = b"\n\n".to_vec();
                 g.extend(std::iter::repeat_n(b' ', at - line));
                 g
             };
-            let pick = |rng: &mut SplitMix64, of: &[Vec<nuni_syntax::NodeId>]| {
-                of.get(rng.below(of.len().max(1))).cloned()
-            };
             match op {
                 Operator::DropBranch => {
                     let bs = pick(rng, &cases)?;
-                    let k = rng.below(bs.len());
-                    let (s, e) = if k + 1 < bs.len() {
-                        (start(bs[k])?, start(bs[k + 1])?)
-                    } else {
-                        (node_bytes(bs[k - 1])?.1, node_bytes(bs[k])?.1)
-                    };
+                    let (s, e) = drop_entry(bs, rng.below(bs.len()), node_bytes)?;
                     splice(s, e, b"")
                 }
                 Operator::NarrowWildcard => {

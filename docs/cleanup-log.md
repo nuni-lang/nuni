@@ -174,3 +174,4 @@ qualifications (nuni_types lib.rs), 13 unreachable `pub` in `nuni_types::pattern
 `nuni_suite` json.rs, and the 3 generated unicode_tables.rs items. Full gate green at
 3902843 (59 binaries in release; corpus, stripped, negative suite and conformance 0
 mismatches; 16 re-plants caught). Benchmarks: docs/perf-log.md (M5 CP3).
+- dedup: `mutate.rs`'s helpers (O1): `splice` and `token_bytes` (two copies each), `pick` (eight), `nodes_of` (three), `drop_entry` (three: exposing, fields, branches, the last the same rule); `SwapArgs` and `WrapList` are splices. Byte for byte: `mutant_hashes.rs` and `each_program_is_its_generators_output` hold.
