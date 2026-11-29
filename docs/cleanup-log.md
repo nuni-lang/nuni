@@ -159,3 +159,18 @@ before the cleanup (13,927 and 10,916 match, 0 mismatches), `negative check` out
 byte-identical (0 mismatches), fuzz 60 s per target clean (4 targets). Conventions: spines
 from an explicit stack, ledger firings printed, recheck independent of inference, the shared
 HIR walk.
+
+## milestone 5 (exhaustiveness, `main`, recovery)
+
+### Baseline (3902843)
+Scope: `git diff milestone-4..HEAD` (70 Rust files, 25,599 lines; the split moved inference
+into `nuni_types/src/infer/`, new: `patterns/` 1,200, `nuni_suite` `mutate.rs` 583 and
+`bank/` 560, `nuni_canon/src/literal.rs`, `nuni_types/src/elm_compat.rs`, `nuni_parity`
+`bank.rs`). Crates: nuni 1,019, nuni_base 1,455, nuni_canon 3,031, nuni_driver 2,322,
+nuni_elm_project 819, nuni_ir 1,745, nuni_parity 13,263, nuni_recheck 1,903, nuni_suite 3,857,
+nuni_syntax 6,633, nuni_types 5,678. 95 crates in Cargo.lock. Strict lints
+(`unused_qualifications`, `unreachable_pub`, `unused_crate_dependencies`): 2 unnecessary
+qualifications (nuni_types lib.rs), 13 unreachable `pub` in `nuni_types::patterns`, 6 in
+`nuni_suite` json.rs, and the 3 generated unicode_tables.rs items. Full gate green at
+3902843 (59 binaries in release; corpus, stripped, negative suite and conformance 0
+mismatches; 16 re-plants caught). Benchmarks: docs/perf-log.md (M5 CP3).
