@@ -1,5 +1,5 @@
 replant: M4-CP8-R1-F1
-test: suite types/infinite-through-structure.elm
+test: suite types/infinite-through-link-unannotated.elm
 The occurs check looks only for the bound variable: a cycle closed through a link of two structures (`elem :: after`, both `List a`) is missed.
 
 diff --git a/crates/nuni_types/src/infer/unify.rs b/crates/nuni_types/src/infer/unify.rs

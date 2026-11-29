@@ -3,10 +3,10 @@ test: suite types/group-annotated-last.elm
 A top-level group checks its annotated bodies before solving its unannotated members (M1's order, not Elm's `recDefsHelp`).
 
 diff --git a/crates/nuni_types/src/infer/group.rs b/crates/nuni_types/src/infer/group.rs
-index e20fd63..3f0d67b 100644
+index 66e3dd3..cfda153 100644
 --- a/crates/nuni_types/src/infer/group.rs
 +++ b/crates/nuni_types/src/infer/group.rs
-@@ -296,8 +296,15 @@ impl Infer<'_> {
+@@ -294,8 +294,15 @@ impl Infer<'_> {
              self.def_var[d] = t;
              self.def_generalized(d);
          }
@@ -16,15 +16,15 @@ index e20fd63..3f0d67b 100644
 +        self.cur_level = outer + 1;
 +        for &d in group {
 +            if let Some(&ann) = rigid_of.get(&d) {
-+                let at = self.hir.defs[d].name_span;
-+                self.check_annotated(Binder::Def(d), ann, |inf| inf.def_body(d), at);
++                let def = self.hir.defs[d];
++                self.check_annotated(Binder::Def(d), ann, def.params, def.body);
 +            }
 +        }
 +        self.cur_level = outer + 1;
          let flexible = |d: DefIndex| !rigid_of.contains_key(&d);
          for &d in group {
              if flexible(d) {
-@@ -316,14 +323,6 @@ impl Infer<'_> {
+@@ -314,14 +321,6 @@ impl Infer<'_> {
                  self.def_generalized(d);
              }
          }
@@ -32,8 +32,8 @@ index e20fd63..3f0d67b 100644
 -        self.cur_level = outer + 1;
 -        for &d in group {
 -            if let Some(&ann) = rigid_of.get(&d) {
--                let at = self.hir.defs[d].name_span;
--                self.check_annotated(Binder::Def(d), ann, |inf| inf.def_body(d), at);
+-                let def = self.hir.defs[d];
+-                self.check_annotated(Binder::Def(d), ann, def.params, def.body);
 -            }
 -        }
          self.cur_level = outer;
