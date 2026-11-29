@@ -67,10 +67,19 @@ pub struct Prepared {
 }
 
 /// Every conformance test under `dir`, prepared to run through its phase (at most `cap`).
+/// Whether the tests prepared must cite a rule: conformance tests do; `freeze` also takes
+/// tests that cite none (the bank), frozen through `cap`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Rules {
+    Required,
+    Optional,
+}
+
 fn prepare_all(
     oracle: &crate::oracle::Oracle,
     dir: &Path,
     cap: Phase,
+    rules: Rules,
 ) -> Result<Vec<Prepared>, String> {
     let repo = dir
         .canonicalize()
@@ -84,7 +93,9 @@ fn prepare_all(
         let headers = nuni_suite::runner::load_case(&case, &prelude)
             .map_err(|e| format!("{rel}: {e}"))?
             .headers;
-        if !headers.iter().any(|(_, h)| !h.rules.is_empty()) {
+        if rules == Rules::Required
+            && !headers.iter().any(|(_, h)| !h.rules.is_empty() && h.expect.is_some())
+        {
             return Err(format!(
                 "{rel}: a conformance test needs `-- nuni-test:` and `-- expect:` lines"
             ));
@@ -132,7 +143,9 @@ pub fn run_all(
     };
     let tests_root = repo.as_ref().map(|r| r.join("tests/conformance"));
     let mut out = Vec::new();
-    for Prepared { rel, case, headers, project, through } in prepare_all(oracle, dir, cap)? {
+    for Prepared { rel, case, headers, project, through } in
+        prepare_all(oracle, dir, cap, Rules::Required)?
+    {
         let mut report = crate::run::run_project(oracle, &project, through, hooks)
             .map_err(|e| format!("{rel}: {e}"))?;
         check_headers(&headers, through, &mut report);
@@ -197,7 +210,7 @@ pub struct Frozen {
 pub fn freeze(oracle: &crate::oracle::Oracle, dir: &Path, cap: Phase) -> Result<Frozen, String> {
     use crate::run::project as at;
     let mut out = Frozen::default();
-    for prepared in prepare_all(oracle, dir, cap)? {
+    for prepared in prepare_all(oracle, dir, cap, Rules::Optional)? {
         let Prepared { rel, case, headers, project, through } = prepared;
         if headers.iter().any(|(_, h)| h.ledger.is_some()) {
             out.skipped.push(format!("{rel}: ledgered"));

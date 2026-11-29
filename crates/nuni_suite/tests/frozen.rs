@@ -1,5 +1,6 @@
-//! The frozen suite: nuni against every conformance test's headers, with no oracle, on the
-//! vendored prelude (architecture D20, layer 2). A wrong header of each kind must fail it.
+//! The frozen suite: nuni against every conformance test's and bank program's headers, with no
+//! oracle, on the vendored prelude (architecture D20, layer 2). A wrong header of each kind
+//! must fail it.
 
 use std::path::{Path, PathBuf};
 
@@ -18,6 +19,13 @@ fn prelude() -> PathBuf {
 fn every_conformance_test_meets_its_headers() {
     let out = run(&repo().join("tests/conformance"), &prelude(), CHECKED_THROUGH).unwrap();
     assert!(out.tests >= 278, "only {} tests", out.tests);
+    assert!(out.failures.is_empty(), "{} failures: {:#?}", out.failures.len(), out.failures);
+}
+
+#[test]
+fn every_bank_program_meets_its_headers() {
+    let out = run(&repo().join("tests/bank"), &prelude(), CHECKED_THROUGH).unwrap();
+    assert!(out.tests >= 1_000, "only {} programs", out.tests);
     assert!(out.failures.is_empty(), "{} failures: {:#?}", out.failures.len(), out.failures);
 }
 

@@ -265,8 +265,8 @@ pub fn test_cases(dir: &Path) -> std::io::Result<Vec<TestCase>> {
 
 /// The phase a test is compared through (plan M2-D4), from all its modules' headers: the last
 /// phase its cited rules' spec chapters cover (lexical structure, layout and grammar are
-/// Syntax), its expected rejections' phases, Names when it states digests and Types when it
-/// states types; never beyond `cap`.
+/// Syntax; a test citing none, `cap`), its expected rejections' phases, Names when it states
+/// digests and Types when it states types; never beyond `cap`.
 pub fn test_phase<'h>(headers: impl IntoIterator<Item = &'h Header>, cap: Phase) -> Phase {
     let chapter = |rule: &str| match rule.split('.').next().unwrap_or("") {
         "lex" | "layout" | "grammar" | "limits" => Phase::Syntax,
@@ -295,8 +295,8 @@ pub fn test_phase<'h>(headers: impl IntoIterator<Item = &'h Header>, cap: Phase)
             phase = phase.max(Phase::Types);
         }
     }
-    // A test citing no rule is checked through Types.
-    phase.max(rules.unwrap_or(Phase::Types)).min(cap)
+    // A test citing no rule (the bank) is checked through `cap` (plan M5, harness).
+    phase.max(rules.unwrap_or(cap)).min(cap)
 }
 
 /// The `elm.json` of a one-module test application: elm/core and elm/json, the prelude.
@@ -387,5 +387,7 @@ mod tests {
         let quiet = Header { expect: Some(Expect::Accept), ..Header::default() };
         assert_eq!(test_phase([&main, &quiet], Phase::Types), Phase::Syntax);
         assert_eq!(test_phase([&quiet], Phase::Types), Phase::Types);
+        // A test citing no rule (the bank) is checked through the cap.
+        assert_eq!(test_phase([&quiet], Phase::Main), Phase::Main);
     }
 }

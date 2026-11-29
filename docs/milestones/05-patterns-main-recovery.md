@@ -283,6 +283,14 @@ gains its bank and the regressions of M1–M3.
   capped at 60 nodes and about 400 bytes (`display_type_within`; review: I5); `freeze` is
   generic over its memo, a map there. The appendix is `docs/spec/appendix-diagnostics.md`,
   checked against `codes` by a unit test.
+- CP7: the operators moved with their types (`Operator`, `Stratum`); the plan's "first 50
+  mutants hash the same" is `mutant_hashes.rs`, recorded before the move. A test citing no
+  rule is checked through the cap (it was Types), `freeze` takes such tests and the runner
+  requires `-- expect:` only to run one. `mutants` draws its base programs without a planted
+  error (with them, 13% were accepted). Bank: 1,200 programs (400 per generator, seed 1),
+  2.3 MB, 0 dropped, 0 mismatches; frozen accepted / rejected in its phases: types 199 / 201,
+  names 203 / 197, mutants 67 / 333. A generator-level check (`bank_generators.rs`) judges
+  each generator's phases and spread with nuni alone, before oracle builds are spent.
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 18 blockers, 9 distinct; all

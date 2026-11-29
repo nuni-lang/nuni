@@ -6,6 +6,7 @@
 //! - `run --project <dir> [--through <phase>]`: compare nuni with elm 0.19.1 on one project.
 //! - `conformance [<dir>]`: run the conformance tests (`tests/conformance` by default).
 //! - `freeze [<dir>]`: write the oracle's answers into the conformance tests' headers.
+//! - `bank <generator> <seed> <count>`: generate bank programs into `tests/bank/`.
 //! - `spec-coverage`: check that every spec rule has a test and every cited rule exists.
 
 use std::process::ExitCode;
@@ -75,6 +76,7 @@ const USAGE: &str = "usage:
   nuni_parity run --project <dir> [--through <phase>]
   nuni_parity conformance [<dir>]
   nuni_parity freeze [<dir>]
+  nuni_parity bank types|names|mutants <seed> <count>
   nuni_parity spec-coverage
   nuni_parity corpus snapshot|solve|fetch|build|report [--jobs N] [--retry] [--variant V]
   nuni_parity corpus check [--through <phase>] [--stripped]
@@ -91,10 +93,14 @@ constructor. Types are normalized: constructors are qualified as `package:Module
 
 run checks <dir> (an Elm project with an elm.json) with nuni and with elm 0.19.1, which the
 harness downloads, verifies and runs offline itself. --through stops the comparison after a
-phase: syntax, imports, names, types, patterns (the default) or main; a rejection in a later
+phase: syntax, imports, names, types, patterns or main (the default); a rejection in a later
 phase counts as accept on both sides. The parity records (JSON lines) go to the directory it
 prints. The cache lives in $NUNI_CACHE (default ~/.cache/nuni): oracle/ holds Elm's cached
 outputs, records/ the records, elm-home/ Elm's isolated package cache.
+
+bank writes programs 0..<count> of <seed> into tests/bank/<generator>/<seed>-<n>/, judging
+each with nuni and Elm first: a program Elm cannot judge or a ledger rule touches is dropped,
+one where they disagree is written and listed. `freeze tests/bank` then writes their headers.
 
 conformance runs every test under <dir> (default tests/conformance) against nuni and Elm;
 spec-coverage checks docs/spec against tests/conformance. Without arguments both read paths
@@ -207,6 +213,31 @@ fn conformance(dir: &str) -> Result<u8, String> {
     }
     println!("{} conformance tests, exit {code}", outcomes.len());
     Ok(code)
+}
+
+fn bank(generator: &str, seed: &str, count: &str) -> Result<u8, String> {
+    let g = nuni_suite::bank::Generator::of_name(generator)
+        .ok_or_else(|| format!("unknown generator {generator:?}\n{USAGE}"))?;
+    let number = |s: &str| s.parse::<u64>().map_err(|_| format!("not a number: {s:?}\n{USAGE}"));
+    let (seed, count) = (number(seed)?, number(count)?);
+    let oracle = Oracle::from_env().map_err(|e| e.to_string())?;
+    let made = nuni_base::on_big_stack(|| {
+        nuni_parity::bank::make(&oracle, Path::new("."), g, seed, count)
+    })?;
+    for d in &made.dropped {
+        println!("DROPPED {d}");
+    }
+    for m in &made.mismatches {
+        println!("MISMATCH {m}");
+    }
+    println!(
+        "bank: {} written, {} kept, {} dropped, {} with mismatches",
+        made.written,
+        made.kept,
+        made.dropped.len(),
+        made.mismatches.len()
+    );
+    Ok(u8::from(!made.mismatches.is_empty()))
 }
 
 fn freeze(dir: &str) -> Result<u8, String> {
@@ -441,6 +472,7 @@ fn main() -> ExitCode {
         ["conformance", dir] => conformance(dir),
         ["freeze"] => freeze("tests/conformance"),
         ["freeze", dir] => freeze(dir),
+        ["bank", generator, seed, count] => bank(generator, seed, count),
         ["spec-coverage"] => spec_coverage("docs/spec", "tests/conformance"),
         ["corpus", step, rest @ ..] => corpus(step, rest),
         ["negative", "check", rest @ ..] => negative_check(rest),

@@ -70,9 +70,6 @@ pub fn load_case(case: &TestCase, prelude: &Path) -> Result<Loaded, String> {
         }
     };
     let headers = strip_headers(&mut project)?;
-    if !headers.iter().any(|(_, h)| h.expect.is_some()) {
-        return Err("no module has an `-- expect:` header".into());
-    }
     Ok(Loaded { project, headers })
 }
 
@@ -153,6 +150,9 @@ pub fn judge(
 /// Runs one test through its phase (at most `cap`): its disagreements with its headers.
 pub fn run_case(case: &TestCase, prelude: &Path, cap: Phase) -> Result<Vec<String>, String> {
     let Loaded { project, headers } = load_case(case, prelude)?;
+    if !headers.iter().any(|(_, h)| h.expect.is_some()) {
+        return Err("no module has an `-- expect:` header".into());
+    }
     let through = header::test_phase(headers.iter().map(|(_, h)| h), cap);
     let result =
         check(&project, &Options { retain: Retain::TypedIr, through, ..Options::default() });

@@ -6,6 +6,7 @@
 //! It must not use `nuni_elm_project`, dependency solving or `ELM_HOME`; `nuni_parity` may
 //! depend on it, never the reverse.
 
+pub mod bank;
 pub mod extract;
 pub mod header;
 pub mod instance;
