@@ -130,10 +130,12 @@ gains its bank and the regressions of M1–M3.
 
 ## Data layout
 - Pattern matrix: cells `(PatId or WILD, list offset)` in one flat array with a fixed width
-  per matrix, a parallel `row_origin` for per-row reachability, frames on one explicit stack
-  over one scratch arena (no per-row or per-level allocation; no synthetic HIR patterns).
-- A per-module `head_info`, parallel to `Hir::heads`, built once: union key, tag, constructor
-  count, so the hot loop reads one compact entry. Grouping by head is linear, with nothing
+  per matrix, each row led by its origin cell (the group's row and a relevance bit) for
+  per-row reachability, frames on one explicit stack over one scratch arena (no per-row or
+  per-level allocation; no synthetic HIR patterns).
+- A per-module head table, per `PatId` (aliases resolved), built once: family and tag (a
+  list literal its length), the arity per family and tag, so the hot loop reads one compact
+  entry. Grouping by head is linear, with nothing
   observable (witness order, the redundant branch reported) depending on hash or symbol order
   (I12); scratch is reset in time proportional to what was used.
 - No other core structure changes.
@@ -300,6 +302,12 @@ gains its bank and the regressions of M1–M3.
 - Cleanup: `check(Hir, Vec<Diagnostic>, &TypesInput)` takes canonicalization's diagnostics and
   returns them first (three callers had repeated the merge and the `canon_errors` rule);
   `TypesInput::canon_errors` is gone (architecture amended, M5-D1 OPEN).
+- Guard: the row origin is an inline cell leading each row, not a parallel array (a row moves
+  as one block in `copy_within`); the head table is per `PatId` with aliases resolved (it was
+  per `Hir::heads` entry, with `Int` tags looked up in a map on every call: `Space::head` 12%
+  of list-pattern-100000; list, `::` and s5-case workloads −8 to −9% after). The reach copies
+  a row of anything into a kid only up to that kid's last relevant row (n·w cells before;
+  `missing-then-wild`, `a_column_missing_constructors_is_checked_in_linear_time`).
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 18 blockers, 9 distinct; all

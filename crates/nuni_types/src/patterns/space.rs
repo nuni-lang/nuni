@@ -74,11 +74,18 @@ pub(super) struct Space<'a> {
     /// For printing constructor names.
     pub interner: &'a Interner,
     pub families: Vec<Family>,
-    /// Per [`Hir::heads`] entry that a constructor pattern uses: its constructor.
-    ctor: Vec<Head>,
-    /// Each `Int` literal's tag, dense in first-occurrence order.
-    int_tag: HashMap<i64, u32>,
+    /// Per pattern (`p as x` resolved), its head, decided once: a constructor, [`ANYTHING`]'s
+    /// family for a pattern of anything, or [`LIST_OF`]'s with a list literal's length as
+    /// its tag (a list cell's head depends on its offset). The hot loop reads one entry.
+    pat_head: Vec<Head>,
+    /// How many distinct `Int` literals the module's patterns have (their tags are dense).
+    ints: usize,
 }
+
+/// [`Space::pat_head`]'s family for a pattern of anything.
+const ANYTHING: u32 = u32::MAX - 1;
+/// [`Space::pat_head`]'s family for a list literal, its tag the list's length.
+const LIST_OF: u32 = u32::MAX - 2;
 
 impl<'a> Space<'a> {
     pub(super) fn new(
@@ -129,20 +136,47 @@ impl<'a> Space<'a> {
             });
             ctor[i] = Head { family, tag };
         }
-        let mut int_tag = HashMap::default();
+        // Each `Int` literal's tag, dense in first-occurrence order.
+        let mut int_tag: HashMap<i64, u32> = HashMap::default();
         for p in hir.pats.iter() {
             if let PatKind::Literal(PatLit::Int(v)) = *p {
                 let next = int_tag.len() as u32;
                 int_tag.entry(v).or_insert(next);
             }
         }
-        Space { hir, interner, families, ctor, int_tag }
+        let own_head = |p: &PatKind| {
+            let h = |family, tag| Head { family, tag };
+            match *p {
+                PatKind::Var(_)
+                | PatKind::Anything
+                | PatKind::Record(_)
+                | PatKind::Error
+                | PatKind::Alias(..) => h(ANYTHING, 0),
+                PatKind::Literal(PatLit::Int(v)) => h(INT, int_tag[&v]),
+                PatKind::Literal(PatLit::Char(id)) => h(CHAR, id),
+                PatKind::Literal(PatLit::Str(id)) => h(STR, id),
+                PatKind::Unit => h(UNIT, 0),
+                PatKind::Tuple(r) => h(if r.len == 2 { PAIR } else { TRIPLE }, 0),
+                PatKind::List(r) => h(LIST_OF, r.len),
+                PatKind::Cons(..) => h(LIST, 1),
+                PatKind::Ctor { head, .. } => ctor[head as usize],
+            }
+        };
+        let resolve = |mut p: PatId| {
+            while let PatKind::Alias(inner, _) = hir.pats[p] {
+                p = inner;
+            }
+            p
+        };
+        let pat_head =
+            hir.pats.iter_enumerated().map(|(p, _)| own_head(&hir.pats[resolve(p)])).collect();
+        Space { hir, interner, families, pat_head, ints: int_tag.len() }
     }
 
     /// The most tags any family uses (an upper bound on a column's distinct heads).
     pub(super) fn max_tags(&self) -> usize {
         let finite = self.families.iter().map(|f| f.arity.len()).max().unwrap_or(0);
-        finite.max(self.int_tag.len()).max(self.hir.literal_ends.len())
+        finite.max(self.ints).max(self.hir.literal_ends.len())
     }
 
     /// `c` with every `p as x` around it removed.
@@ -158,22 +192,15 @@ impl<'a> Space<'a> {
     /// The constructor `c` is, or `None` for anything. A poison pattern's family is
     /// [`POISON`].
     pub(super) fn head(&self, c: Cell) -> Option<Head> {
-        let c = self.resolve(c);
         if c == Cell::WILD {
             return None;
         }
-        let h = |family, tag| Some(Head { family, tag });
-        match self.hir.pats[PatId(c.pat)] {
-            PatKind::Var(_) | PatKind::Anything | PatKind::Record(_) | PatKind::Error => None,
-            PatKind::Alias(..) => unreachable!("resolved"),
-            PatKind::Literal(PatLit::Int(v)) => h(INT, self.int_tag[&v]),
-            PatKind::Literal(PatLit::Char(id)) => h(CHAR, id),
-            PatKind::Literal(PatLit::Str(id)) => h(STR, id),
-            PatKind::Unit => h(UNIT, 0),
-            PatKind::Tuple(r) => h(if r.len == 2 { PAIR } else { TRIPLE }, 0),
-            PatKind::List(r) => h(LIST, u32::from(c.at < r.len)),
-            PatKind::Cons(..) => h(LIST, 1),
-            PatKind::Ctor { head, .. } => Some(self.ctor[head as usize]),
+        let h = self.pat_head[c.pat as usize];
+        match h.family {
+            ANYTHING => None,
+            // `[]` (tag 0) past the last element, `::` (tag 1) before it.
+            LIST_OF => Some(Head { family: LIST, tag: u32::from(c.at < h.tag) }),
+            _ => Some(h),
         }
     }
 
