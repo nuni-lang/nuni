@@ -49,33 +49,42 @@ Found reviewing the crate structure (2026-11-28). The `nuni_sema` split itself i
   independent typed-IR checker like `nuni_recheck`.
 
 ## The `nuni` toolchain CLI
-The owner's direction (2026-11-29): one cargo-style binary, well organised, eventually. The
-command set is a sketch, not fixed:
+Agreed with the owner (2026-11-29), as the target; commands arrive with the pieces they need.
+One cargo-style binary, one name per command and per flag: no aliases, no short flags.
 
-| Command | Does | Comes with |
-|---|---|---|
-| `nuni check` | type-check the project, no output files | exists (developer form) |
-| `nuni build` | compile | the backend |
-| `nuni run [--watch]` | build and run; `--watch` rebuilds on change | the backend |
-| `nuni format` | format files in place (`--check` for CI) | formatter parity |
-| `nuni test [--watch]` | run the project's tests | a test runner (needs the backend) |
-| `nuni bench` | run the project's benchmarks: medians, spread, and A/B against a saved baseline | the backend, after `test` |
-| `nuni lsp` | the language server on stdio | divergence (Editor tooling, language-ideas.md) |
-| `nuni add <pkg>`, `nuni rm <pkg>` | edit the project manifest's dependencies | nuni's own project format and packages |
+| Group | Commands |
+|---|---|
+| Starting a project | `new <name>` (`--lib` for a package), `init` (in the current directory) |
+| The everyday loop | `check`, `build` (`--release`), `run`, `test`, `bench`, `format` (`--check`, `-` for stdin), `fix` |
+| Dependencies | `add <pkg>[@version]`, `remove <pkg>`, `update [pkg]`, `tree` |
+| Publishing | `diff [v1] [v2]` (public API changes), `bump` (next version from the diff), `publish` (refuses when `bump` disagrees) |
+| Tools | `doc`, `lsp` (stdio), `explain <code>`, `clean`, `debug` (hidden: phase dumps, `--through`) |
 
-Decisions, OPEN:
-- **Parser: `clap` with derive**, in the `nuni` binary only. D10 (std-only) stays for the
-  frontend crates; the architecture's "the CLI uses `std` only" line is relaxed when the
-  switch happens. Reason: subcommands, help, completions and errors come consistent and free,
-  and the binary is the one place a dependency costs nothing in the hot path.
-- **When:** at the first second real command (`format`, after formatter parity), not before:
-  today's CLI is a developer tool for parity, and reshaping it twice buys nothing.
-- **The developer dumps** (`--through`, token/CST/HIR/type dumps, `--json`) move under one
-  hidden group, `nuni debug <phase> <file>`, so the user-facing surface stays the short list
-  above.
-- **Shape rules:** every command works from any directory inside a project (it finds the
-  manifest upward, like cargo); `--watch` is a shared flag (`check --watch`, `test --watch` too) rather than
-  a `run`-only one; `rm` is an alias of `remove`; exit codes are 0 ok, 1 errors reported,
-  2 usage, as `check` already does.
-- Likely additions when their pieces exist: `new`/`init`, `doc` (already in the "one binary
-  for everything" list in language-ideas.md).
+- `--watch` is a shared flag on `check`, `build`, `test` and `run`, not a command.
+- Global flags: `--quiet`, `--verbose`, `--color auto|always|never`,
+  `--message-format human|json` (one JSON shape for CI and editors; today's `--json` grows
+  into it), `--directory <dir>`.
+- Every command finds the manifest upward, like cargo. Exit codes: 0 ok, 1 errors reported,
+  2 usage, as `check` has now.
+- **Tests follow elm-explorations/test**: test modules live in `tests/`; every exposed value
+  of type `Test` (`describe`, `test`, `fuzz`, `Expect`) is found and run, with no `main`.
+  `nuni test [files]`, `--seed <n>`, `--fuzz <runs>`.
+- **Benchmarks the same way**: exposed `Benchmark` values in `benchmarks/`, an API shaped
+  like elm-explorations/benchmark (`describe`, `benchmark`, `compare`); `--save <name>` and
+  `--baseline <name>` compare against earlier runs.
+- **`doc`**: the compiler emits structured docs (module and value comments, checked types),
+  and `nuni doc` renders them into a static site in the build directory: the project and its
+  dependencies, cross-linked, with search; `--open`, `--json` for the data alone. One
+  renderer, shared with any future registry. Examples in doc comments are compiled and run
+  by `nuni test`. **The site is beautiful**: a designed, modern reading experience
+  (typography, layout, dark mode, fast search), not the generic generated look. Treat its
+  design as product work, not an afterthought.
+- No `repl`: there is no interpreter. No `lint` (warnings belong to `check`), no `watch`
+  command, no `install`, no toolchain manager for now.
+- `fix` applies the compiler's suggested fixes. Open: whether it also migrates code across
+  language changes, Elm to nuni included (recommended).
+- Open: packages from git and paths first, a registry later (recommended); `run <file>`
+  without a project, for scripts (recommended).
+- Parser: `clap` with derive, in the `nuni` binary only (D10 stays for the frontend crates).
+  The switch happens at the first second real command (`format`); the developer dumps move
+  under `debug` then.
