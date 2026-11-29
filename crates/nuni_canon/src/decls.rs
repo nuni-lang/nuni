@@ -547,12 +547,9 @@ impl Lower<'_> {
             parts.push(a);
             cur = b.table().unalias(r);
         }
-        let is = |c: &TyCon, module, name| {
-            nuni_ir::elm_compat::named(self.c.interner, *c, ["elm", "core", module, name])
-        };
         let result = b.table().view(cur).to_node();
         match result {
-            TypeNode::App(c, args) if args.len() == 1 && is(&c, "Platform.Cmd", "Cmd") => {
+            TypeNode::App(c, args) if args.len() == 1 && c == TyCon::CMD => {
                 let msg = b.table().unalias(args[0]);
                 match parts.as_slice() {
                     [] => Err("an outgoing port needs a payload: `payload -> Cmd msg`"),
@@ -565,7 +562,7 @@ impl Lower<'_> {
                     _ => Err("an outgoing port takes one argument"),
                 }
             }
-            TypeNode::App(c, args) if args.len() == 1 && is(&c, "Platform.Sub", "Sub") => {
+            TypeNode::App(c, args) if args.len() == 1 && c == TyCon::SUB => {
                 let msg2 = b.table().unalias(args[0]);
                 match parts.as_slice() {
                     [f] => {

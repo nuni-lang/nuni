@@ -21,12 +21,9 @@ pub fn payload_ok(table: &TypeTable, interner: &Interner, t: TypeId) -> Result<(
     match table.view(table.unalias(t)).to_node() {
         TypeNode::App(c, args) => {
             let core = |module, name| named(interner, c, ["elm", "core", module, name]);
-            let ok0 = named(interner, c, ["elm", "json", "Json.Encode", "Value"])
-                || core("String", "String")
-                || core("Basics", "Int")
-                || core("Basics", "Float")
-                || core("Basics", "Bool");
-            let ok1 = core("List", "List") || core("Maybe", "Maybe") || core("Array", "Array");
+            let ok0 = [TyCon::STRING, TyCon::INT, TyCon::FLOAT, TyCon::BOOL].contains(&c)
+                || named(interner, c, ["elm", "json", "Json.Encode", "Value"]);
+            let ok1 = c == TyCon::LIST || core("Maybe", "Maybe") || core("Array", "Array");
             match args.as_slice() {
                 [] if ok0 => Ok(()),
                 [a] if ok1 => payload_ok(table, interner, *a),
