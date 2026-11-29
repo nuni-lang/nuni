@@ -641,8 +641,8 @@ fn check_set(ctx: &Ctx, set: Set, jobs: usize, manifest: &Manifest, store: &Path
             Some(_) => {}
         }
     }
-    for k in now.keys().filter(|k| !want.contains_key(k)) {
-        out.differences.push(format!("{k}: recorded now, not in the baseline"));
+    for (k, d) in now.iter().filter(|(k, _)| !want.contains_key(k)) {
+        out.differences.push(format!("{k}: recorded now ({d:016x}), not in the baseline"));
     }
     if differing.is_empty() {
         return out;
