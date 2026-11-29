@@ -927,10 +927,8 @@ pub fn record(run: Run, refreeze_fuzz: bool) -> Result<String, String> {
 fn prune_store(repo: &Path, current: &str, previous: Option<&str>) -> Result<(), String> {
     let root = main_worktree(repo)?.join("target/self-snapshot");
     for (name, path) in list_dirs(&root)? {
-        let keep = name == current
-            || Some(name.as_str()) == previous
-            || name == "worktree"
-            || name == "build";
+        // Only commit-named directories are stores (`worktree` and `build` are not).
+        let keep = name == current || Some(name.as_str()) == previous;
         if !keep && name.len() == 40 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
             std::fs::remove_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         }

@@ -8,11 +8,6 @@ use nuni_driver::{Options, check};
 use nuni_suite::invariants::deterministic;
 use nuni_suite::mutate::{Operator, Stratum};
 
-/// The first difference across the six configurations, if any.
-fn differs(project: &nuni_driver::Project) -> Option<String> {
-    deterministic(project).err()
-}
-
 #[test]
 fn corpus_members_and_mutants_are_deterministic() {
     let Some(members) = nuni_parity::testing::corpus_members_or_skip() else { return };
@@ -25,7 +20,7 @@ fn corpus_members_and_mutants_are_deterministic() {
         let pkgs = nuni_elm_project::Packages { root: &src, solution: Some(&m.solution) };
         let Ok((project, _)) = nuni_elm_project::load_with(&m.dir, &pkgs) else { continue };
         n += 1;
-        if let Some(d) = differs(&project) {
+        if let Err(d) = deterministic(&project) {
             problems.push(format!("{}: {d}", m.key));
         }
         // The names, types and patterns strata's mutants of this member, if any were made
@@ -48,7 +43,7 @@ fn corpus_members_and_mutants_are_deterministic() {
             let Ok((project, _)) = nuni_elm_project::load_with(&e.path(), &pkgs) else { continue };
             n += 1;
             *seen.entry(format!("{stratum:?}")).or_insert(0) += 1;
-            if let Some(d) = differs(&project) {
+            if let Err(d) = deterministic(&project) {
                 problems.push(format!("{} {name}: {d}", m.key));
             }
         }

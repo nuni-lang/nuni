@@ -457,10 +457,9 @@ fn self_snapshot(step: &str, rest: &[&str]) -> Result<u8, String> {
         }
     }
     existing("parity")?;
-    let oracle = Oracle::from_env().map_err(|e| e.to_string())?;
     let run = selfsnap::Run {
         repo: std::path::PathBuf::from("."),
-        cache: oracle.root.clone(),
+        cache: nuni_parity::oracle::default_cache_root().map_err(|e| e.to_string())?,
         corpus: corpus_here().ok(),
         jobs,
         sets,
