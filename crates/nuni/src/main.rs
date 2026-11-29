@@ -361,6 +361,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         ["check", rest @ ..] => {
             let (dir, through, jobs) = check_args(rest)?;
             let dir = dir.as_str();
+            let load_start = std::time::Instant::now();
             let packages = packages_root()?;
             let (project, paths) = nuni_elm_project::load_with(
                 Path::new(dir),
@@ -374,9 +375,11 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 .zip(&paths)
                 .map(|(m, p)| (m.name.as_str(), p.as_str()))
                 .collect();
+            let load = load_start.elapsed();
             let threads =
                 jobs.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
             let result = check(&project, &Options { through, threads, ..Options::default() });
+            let output_start = std::time::Instant::now();
             let mut failed = false;
             // A module read only through syntax-broken modules is one Elm never reads.
             for m in result.modules.iter().filter(|m| !m.hidden) {
@@ -416,6 +419,9 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                         project.packages[m.package].name, m.name
                     );
                 }
+            }
+            if std::env::var_os("NUNI_TIMINGS").is_some_and(|v| v == "1") {
+                print_timings(load, &result.timings, output_start.elapsed());
             }
             Ok(if failed { ExitCode::from(1) } else { ExitCode::SUCCESS })
         }
@@ -494,7 +500,34 @@ fn check_args(args: &[&str]) -> Result<(String, Phase, Option<usize>), String> {
     Ok((dir, through.unwrap_or(Phase::Main), jobs))
 }
 
+/// When `main` started, for `NUNI_TIMINGS`'s total.
+static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// `NUNI_TIMINGS=1` (perf/README.md): one stderr line per phase, the CLI's own load and
+/// output first and last, then the total since `main` started.
+fn print_timings(
+    load: std::time::Duration,
+    phases: &[nuni_driver::PhaseTime],
+    output: std::time::Duration,
+) {
+    let line = |name: &str, wall: std::time::Duration, busy: std::time::Duration, threads: u32| {
+        eprintln!(
+            "timing {name} wall={} busy={} threads={threads}",
+            wall.as_micros(),
+            busy.as_micros()
+        );
+    };
+    line("load", load, load, 1);
+    for p in phases {
+        line(p.name, p.wall, p.busy, p.threads);
+    }
+    line("output", output, output, 1);
+    let total = STARTED.get().map(|t| t.elapsed()).unwrap_or_default();
+    line("total", total, total, 1);
+}
+
 fn main() -> ExitCode {
+    STARTED.get_or_init(std::time::Instant::now);
     let args: Vec<String> = std::env::args().skip(1).collect();
     match run(&args) {
         Ok(code) => code,

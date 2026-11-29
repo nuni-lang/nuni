@@ -486,3 +486,28 @@ fn a_module_only_a_broken_module_reaches_is_hidden() {
         main.diagnostics.iter().map(|d| (d.phase, d.code.0, d.message.as_str())).collect();
     assert!(codes.iter().any(|c| c.1 == codes::TYPE_MISMATCH.0), "{codes:?}");
 }
+
+#[test]
+fn the_trace_names_four_phases_and_counts_their_work() {
+    // Plan M6, timing trace: parse, resolve, analyze, finish, in order; the parse and analyze
+    // jobs report busy time on at least one worker.
+    let mods: Vec<ModuleSource> = (0..6)
+        .map(|i| {
+            let imports: Vec<String> = (0..i).map(|j| format!("M{j}")).collect();
+            let imports: Vec<&str> = imports.iter().map(String::as_str).collect();
+            module(&format!("M{i}"), &src(&format!("M{i}"), &imports, "1"))
+        })
+        .collect();
+    let project = Project { packages: vec![app(mods)], root: 0 };
+    for threads in [1, 4] {
+        let r = run(project.clone(), Options { threads, ..Options::default() });
+        let names: Vec<&str> = r.timings.iter().map(|t| t.name).collect();
+        assert_eq!(names, ["parse", "resolve", "analyze", "finish"]);
+        for t in [&r.timings[0], &r.timings[2]] {
+            assert!(t.busy > Duration::ZERO && t.threads >= 1, "{t:?}");
+        }
+        assert!(
+            r.timings[0].threads as usize <= threads && r.timings[2].threads as usize <= threads
+        );
+    }
+}

@@ -18,8 +18,9 @@
 mod imports;
 mod schedule;
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use nuni_base::{
     DiagKind, Diagnostic, FileId, Interner, LineIndex, LocalInterner, ModuleId, Phase, Span, codes,
@@ -185,6 +186,54 @@ pub struct ProjectResult {
     pub interfaces: Vec<Arc<Interface>>,
     /// The session interner, for resolving symbols in outputs.
     pub interner: Interner,
+    /// Where the time went, phase by phase (plan M6, timing trace): the only field that
+    /// differs between runs (I8 covers the rest).
+    pub timings: Vec<PhaseTime>,
+}
+
+/// One phase of a [`check`]: `parse` (phase 1, with discovery), `resolve` (phase 2),
+/// `analyze` (phase 3) or `finish` (the results).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PhaseTime {
+    /// The phase.
+    pub name: &'static str,
+    /// Its elapsed time.
+    pub wall: Duration,
+    /// The time workers spent in its jobs, summed.
+    pub busy: Duration,
+    /// How many workers ran its jobs (at most, for a phase run in rounds).
+    pub threads: u32,
+}
+
+/// Busy time and workers, as jobs report them.
+#[derive(Default)]
+pub(crate) struct Meter {
+    busy_ns: AtomicU64,
+    threads: AtomicU32,
+}
+
+impl Meter {
+    /// Runs one job, counting its time.
+    pub(crate) fn job<R>(&self, f: impl FnOnce() -> R) -> R {
+        let t = Instant::now();
+        let r = f();
+        self.busy_ns.fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        r
+    }
+
+    /// Records that `n` workers ran.
+    pub(crate) fn workers(&self, n: usize) {
+        self.threads.fetch_max(n as u32, Ordering::Relaxed);
+    }
+
+    fn phase(&self, name: &'static str, wall: Duration) -> PhaseTime {
+        PhaseTime {
+            name,
+            wall,
+            busy: Duration::from_nanos(self.busy_ns.load(Ordering::Relaxed)),
+            threads: self.threads.load(Ordering::Relaxed),
+        }
+    }
 }
 
 /// The verdict for a module's own diagnostics, by the architecture plan's precedence
@@ -508,14 +557,17 @@ fn parse_wave<'s>(
     project: &Project,
     order: &[(usize, usize)],
     sources: &'s [OnceLock<SourceText>],
-    threads: usize,
+    (threads, meter): (usize, &Meter),
     wave: &[usize],
     parsed: &mut [Option<Parsed<'s>>],
 ) {
     let bytes: usize =
         wave.iter().map(|&i| project.packages[order[i].0].modules[order[i].1].bytes.len()).sum();
     let workers = threads.min(1 + bytes / BYTES_PER_WORKER);
-    let out = parallel_map(workers, wave.len(), |k| parse_one(project, order, sources, wave[k]));
+    meter.workers(workers.clamp(1, wave.len().max(1)));
+    let out = parallel_map(workers, wave.len(), |k| {
+        meter.job(|| parse_one(project, order, sources, wave[k]))
+    });
     for (&i, p) in wave.iter().zip(out) {
         parsed[i] = Some(p);
     }
@@ -527,6 +579,8 @@ pub fn check(project: &Project, options: &Options) -> ProjectResult {
 }
 
 fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
+    let start = Instant::now();
+    let parse_meter = Meter::default();
     // Modules in sorted (package, module) order: this order fixes symbol IDs and outputs.
     let mut order: Vec<(usize, usize)> = project
         .packages
@@ -555,7 +609,7 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
     for &i in &wave {
         queued[i] = true;
     }
-    parse_wave(project, &order, &sources, threads, &wave, &mut parsed);
+    parse_wave(project, &order, &sources, (threads, &parse_meter), &wave, &mut parsed);
     // Every module's name: dependency modules are named by their paths, the root package's
     // (all parsed now) by their headers when standalone.
     let all_names: Vec<String> = (0..n)
@@ -591,10 +645,12 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
             break;
         }
         next.sort_unstable();
-        parse_wave(project, &order, &sources, threads, &next, &mut parsed);
+        parse_wave(project, &order, &sources, (threads, &parse_meter), &next, &mut parsed);
         wave = next;
     }
     drop(scope);
+    let parse = parse_meter.phase("parse", start.elapsed());
+    let resolve_start = Instant::now();
     // Cycles, and the modules Elm reads, over the syntax-clean modules only.
     let broken: Vec<bool> = parsed.iter().map(|p| p.as_ref().is_some_and(|p| !p.ok)).collect();
     let clean_targets: Vec<Vec<Target>> = targets
@@ -730,7 +786,12 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
     }
 
     // Phase 3.
-    let analyzed = schedule::run(&slots, &interner, options, threads);
+    let resolve = Meter::default().phase("resolve", resolve_start.elapsed());
+    let analyze_start = Instant::now();
+    let analyze_meter = Meter::default();
+    let analyzed = schedule::run(&slots, &interner, options, (threads, &analyze_meter));
+    let analyze = analyze_meter.phase("analyze", analyze_start.elapsed());
+    let finish_start = Instant::now();
 
     let keep = options.retain == Retain::TypedIr;
     let mut modules = Vec::with_capacity(slots.len());
@@ -760,7 +821,8 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
             hidden: slot.hidden,
         });
     }
-    ProjectResult { modules, interfaces, interner }
+    let finish = Meter::default().phase("finish", finish_start.elapsed());
+    ProjectResult { modules, interfaces, interner, timings: vec![parse, resolve, analyze, finish] }
 }
 
 #[cfg(test)]

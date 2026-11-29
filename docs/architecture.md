@@ -133,7 +133,8 @@ both in turn)
 - **`ProjectResult`** is, per analyzed module, its package, its resolved imports and
   `ModuleOutcome { verdict, diagnostics, typed: Option<TypedIr> }`, plus a
   `ModuleId → Arc<Interface>` table (each interface names its module) and project errors
-  (M3).
+  (M3), and `timings: Vec<PhaseTime { name, wall, busy, threads }>` per phase (M6; the only
+  field that varies between runs).
   Gate B needs `Retain::TypedIr`.
 - **Verdicts.** The first matching rule wins, which mirrors `Build.hs:323-492`:
   1. `Reject(Syntax)`, for the module's own syntax errors, including a header whose name does

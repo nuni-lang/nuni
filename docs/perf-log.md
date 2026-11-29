@@ -753,3 +753,45 @@ the guard: `case-str` +0.9/+1.4/+3.2 ms at 5,000/10,000/20,000 (the literal pool
 O1, deferred); `w2-longline` +2.2 to +3.1 ms and `s5-line` +3.1 to +5.4 ms at every size, a
 near-constant cost; the rest (`s5-chain-8x` +6.7%, `case-int-10000` +6.2%, `mm-layer-1x` +6.0%
 and smaller) within twice their 4–8% spreads, several at load above 4.
+
+## Milestone 6 work
+### CP3: baseline, trace and scaling (2026-11-29, load 1.6–4.0)
+Ryzen 9 5900X, `target/release` binaries; `nuni_parity bench` (10 runs after 2 warm-ups per
+command, a load wait before each batch, medians) at CP3's tree, the gate's first full
+run. Elm runs `unshare -rn elm-<v> make <every module> --output=/dev/null` cold in its own home;
+nuni runs `nuni check` on the 0.19.1 work copy.
+
+| Project | 0.19.1 | 0.19.2 | 0.19.3 | nuni | ratio | nuni peak / release peak |
+|---|---|---|---|---|---|---|
+| noredink-ui | 307.5 ms | 278.8 | **273.7** | 56.0 ms | 4.9x | 62 / 1,299 MiB |
+| elm-pages | 429.9 | 387.8 | **387.1** | 77.6 | 5.0x | 76 / 1,436 MiB |
+| elm-spa-example (not gated) | 118.1 | 113.0 | **108.5** | 21.1 | 5.2x | 14 / 252 MiB |
+| mega (159,002 lines) | 931.5 | **867.9** | 943.1 | 80.0 | 10.9x | 118 / 3,373 MiB |
+| noredink-ui, one thread | 648.3 | 557.8 | 579.5 | 138.3 | 4.0x (to 0.19.2) | |
+
+Memory passes everywhere by 11–29x. Speed fails on the two mid-size gate projects. `mega`
+passes: nuni's throughput is fine, and the deficit is fixed per-check cost.
+
+Trace (`NUNI_TIMINGS=1`, median of 20 runs, ms; busy is the jobs' summed time):
+
+| Project | outside main | load | parse (busy, threads) | resolve | analyze (busy, threads) | finish | output | total |
+|---|---|---|---|---|---|---|---|---|
+| noredink-ui | 4.1 | 8.0 | 16.0 (45.8, 8) | 2.0 | 19.4 (134.2, 24) | 6.0 | 0.2 | 51.9 |
+| elm-pages | 7.6 | 10.4 | 18.8 (56.6, 8) | 2.6 | 30.9 (160.6, 24) | 7.0 | 0.2 | 70.0 |
+| mega | 8.3 | 12.8 | 20.7 (111.1, 15) | 3.3 | 23.8 (347.0, 24) | 10.5 | 0.4 | 71.7 |
+| elm-spa-example | 1.3 | 1.8 | 7.2 (8.2, 2) | 0.4 | 8.9 (22.5, 24) | 1.2 | 0.1 | 19.8 |
+
+The phase walls sum to `total` within 1% on each. On noredink-ui the 28 ms budget is spent
+by load, parse, resolve and finish alone (32 ms), all serial or wave-bound: parse runs at
+busy/wall 2.9 on 8 threads (the waves), and load and finish are single-threaded. Ranked for
+CP4/CP5 by share of the noredink-ui run (56 ms): analyze 35%, parse 29%, load 14%, finish 11%,
+outside main 7%, resolve 4%.
+
+Scaling (`perf/scaling.sh`, callgrind Ir, every size parameter doubled together; bound 2.3x):
+s5-nest 1.79/1.87/1.94; s5-line 1.77/1.87/1.93; w3-chain 1.78/1.87/1.93; s5-chain
+1.96/1.98/1.99; s5-elseif 1.48/1.64/1.79; s5-record 1.68/1.85/1.91; rec-imported-closed
+1.88/1.95/1.96; rec-imported-ext 1.89/1.95/1.98; s5-case 1.86/1.91/1.96; chain10k (10,000
+modules at 8x) 1.92/1.97/1.98; importers (1,000 importers of 10,000 values at 8x)
+1.68/1.81/1.91. Per importer, the interface alone doubling: 143,127 / 143,238 / 143,400 /
+145,694 Ir (x1.001/1.001/1.016; bound 1.10). poly-dag-20 and let-double-20 end in `limit`.
+No CP5 item from scaling.

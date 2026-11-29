@@ -573,3 +573,33 @@ fn every_thread_count_prints_the_same_bytes() {
         assert_eq!(nuni(&["check", &dir]), default, "a repeated run");
     }
 }
+
+#[test]
+fn timings_name_every_phase_in_order() {
+    let dir = app_dir("timings-app");
+    std::fs::write(
+        std::path::Path::new(&dir).join("src/Main.elm"),
+        "module Main exposing (..)\n\n\nx =\n    1\n",
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_nuni"))
+        .args(["check", &dir])
+        .env("ELM_HOME", elm_home())
+        .env("NUNI_TIMINGS", "1")
+        .output()
+        .unwrap();
+    let err = String::from_utf8(out.stderr).unwrap();
+    let names: Vec<&str> =
+        err.lines().filter_map(|l| l.strip_prefix("timing ")?.split(' ').next()).collect();
+    assert_eq!(names, ["load", "parse", "resolve", "analyze", "finish", "output", "total"]);
+    for l in err.lines().filter(|l| l.starts_with("timing ")) {
+        let f: Vec<&str> = l.split(' ').collect();
+        assert!(
+            f[2].starts_with("wall=") && f[3].starts_with("busy=") && f[4].starts_with("threads="),
+            "{l}"
+        );
+    }
+    // Off by default.
+    let (_, quiet, _) = nuni(&["check", &dir]);
+    assert!(!quiet.contains("timing "), "{quiet}");
+}

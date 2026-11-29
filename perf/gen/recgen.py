@@ -28,7 +28,7 @@ def put(name, src, extra=None):
             g.write(f.read())
 
 
-for k in (1, 2, 4):
+for k in (1, 2, 4, 8):
     n, m = 5000 * k, 1000 * k
     fields = "\n".join(("    { " if i == 0 else "    , ") + f"f{i} : Int" for i in range(n)) + "\n    }\n"
     values = "\n".join(("    { " if i == 0 else "    , ") + f"f{i} = {i}" for i in range(n))
@@ -56,6 +56,10 @@ for k in (1, 2, 4):
     put(f"rec-imported-closed-{k}x", main_closed, {"Big": big_closed})
     put(f"rec-imported-ext-{k}x", main_ext, {"Big": big_ext})
 
+    # The product workloads stop at 4x: their cost is fields × uses by design (I5's
+    # per-use budget bounds them), so they are not scaling workloads (plan M6).
+    if k > 4:
+        continue
     # mm-types: one module of 50 values with 1,000-field record types, 200·k users.
     lib_fields = "\n".join(("    { " if i == 0 else "    , ") + f"g{i} : Int" for i in range(1000)) + "\n    }\n"
     lib_value = "\n".join(("    { " if i == 0 else "    , ") + f"g{i} = {i}" for i in range(1000)) + "\n    }\n"

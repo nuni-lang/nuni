@@ -49,7 +49,7 @@ pub(crate) fn run(
     slots: &[Slot],
     interner: &Interner,
     options: &Options,
-    threads: usize,
+    (threads, meter): (usize, &crate::Meter),
 ) -> Vec<Analyzed> {
     let n = slots.len();
     // Phase 3 reads the interner only, so the field order is fixed for the session.
@@ -134,7 +134,7 @@ pub(crate) fn run(
                     Vec::new()
                 }
             };
-            let out = analyze(&slots[i], i, interner, &field_rank, options, &ifaces);
+            let out = meter.job(|| analyze(&slots[i], i, interner, &field_rank, options, &ifaces));
             let mut g = queue.lock().unwrap_or_else(|e| e.into_inner());
             match job {
                 Job::Recovering => {
@@ -186,6 +186,7 @@ pub(crate) fn run(
         })
         .count();
     let workers = threads.clamp(1, analyzed.max(1));
+    meter.workers(workers);
     if workers == 1 {
         work();
     } else {
