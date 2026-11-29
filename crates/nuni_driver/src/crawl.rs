@@ -114,6 +114,7 @@ fn job<'s>(c: &Ctx<'_, 's>, i: usize) -> (Parsed<'s>, Option<usize>, Vec<Target>
             let (p, m) = c.order[i];
             let opts = crate::parse_options(&c.project.packages[p].name);
             let (tree, local) = nuni_syntax::parse(nuni_syntax::lex(c.empty, file), file, opts);
+            let line_index = nuni_base::LineIndex::new(c.empty.bytes(), &tree.tokens.cr_ranges);
             let parsed = Parsed {
                 tree,
                 local,
@@ -127,6 +128,7 @@ fn job<'s>(c: &Ctx<'_, 's>, i: usize) -> (Parsed<'s>, Option<usize>, Vec<Target>
                 ok: true,
                 analyzable: false,
                 panicked: true,
+                line_index,
             };
             (parsed, None, Vec::new())
         }

@@ -434,6 +434,8 @@ pub(crate) struct Parsed<'s> {
     analyzable: bool,
     /// Its parse panicked: decided `Internal`, its imports not followed.
     panicked: bool,
+    /// Its line index, made in the parse job (a scan of its bytes, parallel there).
+    line_index: LineIndex,
 }
 
 /// A [`Parsed`] module after the phase-2 merge, without its local table.
@@ -446,6 +448,7 @@ struct Read {
     ok: bool,
     analyzable: bool,
     panicked: bool,
+    line_index: LineIndex,
 }
 
 /// A module after phase 2.
@@ -455,6 +458,7 @@ struct Slot {
     canonical: nuni_ir::ModuleName,
     file: FileId,
     source: SourceText,
+    line_index: LineIndex,
     tree: SyntaxTree,
     diagnostics: Vec<Diagnostic>,
     /// Its resolved imports, without repeats.
@@ -534,7 +538,18 @@ pub(crate) fn parse_one<'s>(
     let analyzable = ok || tree.analyzable();
     let imports =
         if analyzable { imports_of(&tree, source.bytes(), file, project, p) } else { Vec::new() };
-    Parsed { tree, local, diagnostics: diags, name, imports, ok, analyzable, panicked: false }
+    let line_index = LineIndex::new(source.bytes(), &tree.tokens.cr_ranges);
+    Parsed {
+        tree,
+        local,
+        diagnostics: diags,
+        name,
+        imports,
+        ok,
+        analyzable,
+        panicked: false,
+        line_index,
+    }
 }
 
 /// Checks a project. Never fails: every problem is a diagnostic or a verdict.
@@ -631,9 +646,20 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
     // The local tables, which borrow the sources, end here.
     let mut read: Vec<Read> = Vec::with_capacity(n);
     for (slot, p) in parsed.into_iter().enumerate() {
-        if let Some(Parsed { tree, local, diagnostics, name, ok, analyzable, panicked, .. }) = p {
+        if let Some(Parsed {
+            tree,
+            local,
+            diagnostics,
+            name,
+            ok,
+            analyzable,
+            panicked,
+            line_index,
+            ..
+        }) = p
+        {
             drop(local);
-            read.push(Read { slot, tree, diagnostics, name, ok, analyzable, panicked });
+            read.push(Read { slot, tree, diagnostics, name, ok, analyzable, panicked, line_index });
         }
     }
     let mut sources: Vec<Option<SourceText>> =
@@ -643,7 +669,7 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
         id_of[r.slot] = Some(ModuleId(k as u32));
     }
     let mut slots: Vec<Slot> = Vec::with_capacity(read.len());
-    for Read { slot: i, tree, diagnostics, name, ok, analyzable, panicked } in read {
+    for Read { slot: i, tree, diagnostics, name, ok, analyzable, panicked, line_index } in read {
         let pk = order[i].0;
         let (author, proj) =
             project.packages[pk].name.split_once('/').unwrap_or(("author", "project"));
@@ -705,6 +731,7 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
                 Some(s) if !panicked => s,
                 _ => SourceText::new(Vec::new()).expect("an empty source"),
             },
+            line_index,
             tree,
             diagnostics,
             imports,
@@ -745,7 +772,6 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
         let interface = out.interface.unwrap_or_else(|| empty_interface(id, slot.canonical));
         debug_assert_eq!(interface.canonical, slot.canonical, "an interface names its module");
         interfaces.push(interface);
-        let line_index = LineIndex::new(slot.source.bytes(), &slot.tree.tokens.cr_ranges);
         modules.push(ModuleOutcome {
             package: slot.package,
             name: slot.name,
@@ -756,7 +782,7 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
             imports: slot.imports,
             typed: if keep { out.typed } else { None },
             source: slot.source,
-            line_index,
+            line_index: slot.line_index,
             tree: keep.then_some(slot.tree),
             shadowed_by: slot.shadowed_by,
             hidden: slot.hidden,
