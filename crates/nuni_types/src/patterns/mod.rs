@@ -15,7 +15,7 @@ mod space;
 
 use nuni_base::hash::FxHashMap as HashMap;
 use nuni_base::{Diagnostic, FileId, ModuleId, Phase, Span, codes};
-use nuni_ir::{ExprId, ExprKind, Interface, LetDefId, PatId, PatKind, TypedIr};
+use nuni_ir::{ExprKind, Interface, PatId, PatKind, TypedIr};
 
 use matrix::{Matrix, Stop, Token};
 use space::{Cell, Space};
@@ -44,18 +44,12 @@ enum Group {
     Case,
 }
 
-/// A step of the walk.
-#[derive(Clone, Copy)]
-enum Task {
-    Expr(ExprId),
-    Pattern(Group, PatId),
-    Case(ExprId),
-}
-
 /// The work budget was spent; the phase ends.
 struct Spent;
 
-/// The module's Patterns diagnostics.
+/// The module's Patterns diagnostics: every pattern group is checked once, wherever it sits
+/// (the diagnostics are sorted by position after, so the order decides only which group a
+/// spent budget stops at).
 pub(crate) fn check(input: &Input<'_>) -> Vec<Diagnostic> {
     let hir = &input.typed.hir;
     let space = Space::new(hir, input.interner, input.imports);
@@ -65,19 +59,9 @@ pub(crate) fn check(input: &Input<'_>) -> Vec<Diagnostic> {
         input,
         // I5: work (matrix cells written) is bounded by a constant times the module's size.
         budget: 64 * (hir.pats.len() as u64 + hir.exprs.len() as u64) + 100_000,
-        stack: Vec::new(),
         diags: Vec::new(),
     };
-    for scc in hir.sccs() {
-        for &d in scc {
-            let def = &hir.defs[d];
-            let params = hir.extra(def.params).iter().map(|&p| Task::Pattern(Group::Arg, PatId(p)));
-            c.stack.extend(params.chain([Task::Expr(def.body)]).rev());
-            if c.drain().is_err() {
-                return c.diags;
-            }
-        }
-    }
+    let _ = c.all_groups();
     c.diags
 }
 
@@ -86,83 +70,46 @@ struct Checker<'a> {
     space: Space<'a>,
     matrix: Matrix,
     budget: u64,
-    /// The walk's pending steps, the next one last.
-    stack: Vec<Task>,
     diags: Vec<Diagnostic>,
 }
 
 impl Checker<'_> {
-    /// Runs the walk until the stack is empty.
-    fn drain(&mut self) -> Result<(), Spent> {
-        while let Some(t) = self.stack.pop() {
-            match t {
-                Task::Expr(e) => self.children(e),
-                Task::Pattern(g, p) => {
-                    self.group(g, self.input.typed.hir.pat_span[p], &[p])?;
+    /// Checks the module's pattern groups: each definition's, `let` definition's and lambda's
+    /// parameters, each `let` destructuring, each `case` (Elm's `checkDef` and `checkExpr`).
+    fn all_groups(&mut self) -> Result<(), Spent> {
+        let hir = &self.input.typed.hir;
+        let args = |r| hir.extra(r).iter().map(|&p| PatId(p));
+        for def in hir.defs.iter() {
+            for p in args(def.params) {
+                self.group(Group::Arg, hir.pat_span[p], &[p])?;
+            }
+        }
+        for def in hir.let_defs.iter() {
+            match def.pattern {
+                Some(p) => self.group(Group::Destruct, hir.pat_span[p], &[p])?,
+                None => {
+                    for p in args(def.params) {
+                        self.group(Group::Arg, hir.pat_span[p], &[p])?;
+                    }
                 }
-                Task::Case(e) => {
-                    let hir = &self.input.typed.hir;
-                    let ExprKind::Case { branches, .. } = hir.exprs[e] else { continue };
+            }
+        }
+        for (e, expr) in hir.exprs.iter_enumerated() {
+            match *expr {
+                ExprKind::Lambda { params, .. } => {
+                    for p in args(params) {
+                        self.group(Group::Arg, hir.pat_span[p], &[p])?;
+                    }
+                }
+                ExprKind::Case { branches, .. } => {
                     let rows: Vec<PatId> =
                         hir.extra(branches).chunks(2).map(|b| PatId(b[0])).collect();
                     self.group(Group::Case, hir.expr_span[e], &rows)?;
                 }
+                _ => {}
             }
         }
         Ok(())
-    }
-
-    /// Pushes the steps under `e`.
-    fn children(&mut self, e: ExprId) {
-        let hir = &self.input.typed.hir;
-        let mark = self.stack.len();
-        let exprs = |r| hir.extra(r).iter().map(|&x| Task::Expr(ExprId(x)));
-        let args = |r| hir.extra(r).iter().map(|&p| Task::Pattern(Group::Arg, PatId(p)));
-        let values = |r| hir.extra(r).chunks(2).map(|f| Task::Expr(ExprId(f[1])));
-        match hir.exprs[e] {
-            ExprKind::Lambda { params, body } => {
-                self.stack.extend(args(params).chain([Task::Expr(body)]));
-            }
-            ExprKind::Call { func, args } => {
-                self.stack.push(Task::Expr(func));
-                self.stack.extend(exprs(args));
-            }
-            ExprKind::Negate(x) | ExprKind::Access { record: x, .. } => {
-                self.stack.push(Task::Expr(x));
-            }
-            ExprKind::List(r) | ExprKind::Tuple(r) => self.stack.extend(exprs(r)),
-            ExprKind::If { branches, otherwise } => {
-                self.stack.extend(exprs(branches).chain([Task::Expr(otherwise)]));
-            }
-            ExprKind::Let { defs, body } => {
-                for &d in hir.extra(defs) {
-                    let def = &hir.let_defs[LetDefId(d)];
-                    match def.pattern {
-                        Some(p) => self.stack.push(Task::Pattern(Group::Destruct, p)),
-                        None => self.stack.extend(args(def.params)),
-                    }
-                    self.stack.push(Task::Expr(def.body));
-                }
-                self.stack.push(Task::Expr(body));
-            }
-            ExprKind::Case { scrutinee, branches } => {
-                self.stack.extend([Task::Expr(scrutinee), Task::Case(e)]);
-                let bodies = hir.extra(branches).chunks(2).map(|b| Task::Expr(ExprId(b[1])));
-                self.stack.extend(bodies);
-            }
-            ExprKind::Update { record, fields } => {
-                self.stack.push(Task::Expr(record));
-                self.stack.extend(values(fields));
-            }
-            ExprKind::Record(fields) => self.stack.extend(values(fields)),
-            ExprKind::Literal(_)
-            | ExprKind::Local(_)
-            | ExprKind::Global(_)
-            | ExprKind::Kernel(..)
-            | ExprKind::Accessor(_)
-            | ExprKind::Error => {}
-        }
-        self.stack[mark..].reverse();
     }
 
     /// Checks one pattern group (`checkPatterns`), whose error is reported at `region`.
