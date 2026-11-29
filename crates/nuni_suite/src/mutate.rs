@@ -3,6 +3,7 @@
 //! each applies one edit to a module at a place a seeded generator picks, in four strata
 //! (Syntax; Names; Types; Patterns), and the negative suite's sanity rule is per stratum.
 
+use nuni_base::Phase;
 use nuni_base::rng::SplitMix64;
 
 /// A mutation operator.
@@ -65,6 +66,32 @@ pub enum Stratum {
     Types,
     /// Rejected at Patterns.
     Patterns,
+}
+
+impl Stratum {
+    /// Every stratum, in manifest order.
+    pub const ALL: [Stratum; 4] =
+        [Stratum::Syntax, Stratum::Names, Stratum::Types, Stratum::Patterns];
+
+    /// Its name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Stratum::Syntax => "syntax",
+            Stratum::Names => "names",
+            Stratum::Types => "types",
+            Stratum::Patterns => "patterns",
+        }
+    }
+
+    /// The phases its mutants are meant to be rejected in (the sanity rule's).
+    pub fn phases(self) -> &'static [Phase] {
+        match self {
+            Stratum::Syntax => &[Phase::Syntax],
+            Stratum::Names => &[Phase::Imports, Phase::Names],
+            Stratum::Types => &[Phase::Types],
+            Stratum::Patterns => &[Phase::Patterns],
+        }
+    }
 }
 
 impl Operator {

@@ -352,12 +352,7 @@ impl Corpus {
             // phases.
             let hit = outcome.as_ref().ok().map(|o: &crate::oracle::Outcome| {
                 module_verdicts(o, std::slice::from_ref(&name)).iter().any(|(_, v)| match v {
-                    OracleVerdict::Reject(p, _) => match stratum {
-                        Stratum::Syntax => *p == Phase::Syntax,
-                        Stratum::Names => matches!(p, Phase::Imports | Phase::Names),
-                        Stratum::Types => *p == Phase::Types,
-                        Stratum::Patterns => *p == Phase::Patterns,
-                    },
+                    OracleVerdict::Reject(p, _) => stratum.phases().contains(p),
                     _ => false,
                 })
             });
@@ -460,12 +455,21 @@ impl Corpus {
             ));
             all.merge(t);
         }
-        let strata = [
-            (Sanity::of(&stratum(Stratum::Syntax)), "", "at Syntax"),
-            (Sanity::of(&stratum(Stratum::Names)), " (names)", "at Imports or Names"),
-            (Sanity::of(&stratum(Stratum::Types)), " (types)", "at Types"),
-            (Sanity::of(&stratum(Stratum::Patterns)), " (patterns)", "at Patterns"),
-        ];
+        // Each stratum's line: `sanity (names): … at Imports or Names` (the syntax stratum's
+        // unlabeled, as the first).
+        let strata: Vec<(Sanity, String, String)> = Stratum::ALL
+            .into_iter()
+            .map(|s| {
+                let label =
+                    if s == Stratum::Syntax { String::new() } else { format!(" ({})", s.name()) };
+                let capital = |p: &Phase| {
+                    let n = p.as_str();
+                    n[..1].to_uppercase() + &n[1..]
+                };
+                let phases = s.phases().iter().map(capital).collect::<Vec<_>>().join(" or ");
+                (Sanity::of(&stratum(s)), label, format!("at {phases}"))
+            })
+            .collect();
         out.push_str(&format!(
             "negative check through {}: {} mismatches, {} internal errors, {} not compared, {} unjudged, {} ledger firings\n",
             through.as_str(),
