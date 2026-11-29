@@ -93,7 +93,10 @@ CLI's usage, out of scope). The sweep: every commit up to `milestone-3` whose su
 says it fixed or found a bug.
 
 ## Milestone 5
-Patches: M5-CP2-R1-B1, M5-CP2-R1-N4, M5-CP3-F1, M5-CP4-R1-B1. Without a patch:
+Patches: M5-CP2-R1-B1, M5-CP2-R1-N4, M5-CP3-F1, M5-CP3-F1-bit, M5-CP4-R1-B1. M5-CP3-F1 has two:
+the pruning has two mechanisms (demotion, and the relevance bit), and each alone, removed,
+brings the bug back (the bit's patch was added at the close, when only the corpus caught
+it). Without a patch:
 - M5-CP4-R1-N3 (only the first `main` checked): recovery output only, the verdict is the
   same; its unit test carries `regress:`.
 - M5-CP6-R1-B1 and B2 (a message printing one merged type twice; messages growing with

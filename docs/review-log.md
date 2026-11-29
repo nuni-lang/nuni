@@ -71,6 +71,7 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - Persistent harness output is written staged and renamed; every run is under a timeout.
 - Exact-output harness tests need each new summary line (twice: the first-error counter, the patterns sanity line).
 - Judge scaling on instruction counts (fixed costs hide n²), and A/B under one load against the previous tag (machine drift read as regressions at M4).
+- Re-plant each mechanism of a fix on its own, and regenerate patches after cleanup and guard reshape the code: the reduced M5-CP3-F1 test passed with the relevance bit gone, and only the corpus (98 modules) noticed. Reduce from the real module's shape, not a guess at it.
 
 ## M2 checkpoint 4 (module structure)
 - N2 (for M3/M4): `tests/conformance/grammar/kernel-effect-module` matches the oracle at Names only because nuni reports UNSUPPORTED for the custom type, while Elm rejects for missing effect-manager functions. When sema handles custom types, nuni needs Elm's effect-manager checks for this test to keep passing.
@@ -225,7 +226,7 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - N2 (open, for CP5's I9 over all phases): the syntax mode mutates only value bodies; broken unions and aliases (where B1 was) need a mode whose referrers are type-level (uses of the type or its constructors).
 
 ## M5 CP3 (exhaustiveness), round 1
-- B1 two of the four skip cases could not fail (an error pattern and a broken union's constructor became rows of anything, exhaustive either way): five cases, each reporting an error without its skip; mutation of the taint, poison-family and disagreement checks each red. The error-pattern arm duplicated the taint check (an error pattern is always typed `Error`) and the matrix's poison check duplicated the group check: both removed, the matrix asserts it. N1 the no-`Limit`-after-an-earlier-error rule tested. N2 (rows of anything copied into each present constructor's matrix: 2nw cells, a `Limit` where Elm accepts on an adversarial case) under Deferred to full pass in the perf log. N3 accepted.
+- B1 two of the four skip cases could not fail (an error pattern and a broken union's constructor became rows of anything, exhaustive either way): five cases, each reporting an error without its skip; mutation of the taint, poison-family and disagreement checks each red. The error-pattern arm duplicated the taint check (an error pattern is always typed `Error`) and the matrix's poison check duplicated the group check: both removed, the matrix asserts it. N1 the no-`Limit`-after-an-earlier-error rule tested. N2 (rows of anything copied into each present constructor's matrix: 2nw cells, a `Limit` where Elm accepts on an adversarial case): fixed in the M5 guard (B1, each kid's last relevant row). N3 accepted.
 - Round 2: approved (N1 the `Limit` test counts only Patterns' limits). Full suite (release): 54 binaries pass.
 - Open, pre-existing (M4), for the M5 cleanup: the debug build fails `elmo::tests::nesting_up_to_the_limit_decodes_and_beyond_it_is_an_error` (stack overflow): `Decoder::expr_inner`'s debug frame is about 16.6 KB, so 64 MiB holds about 3,900 of the 20,000 levels `MAX_DEPTH` allows. The gates run `--release`; the README's `cargo test --workspace` is a debug build.
 

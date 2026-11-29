@@ -615,7 +615,7 @@ garbage, S6 look up a rule.
     Inside the inference crate, constraint generation, solving and unification are separate
     modules (as in Elm's `Type.*` and Roc's crates); the solver becomes its own crate only
     when a test needs it apart from the HIR.
-- **Status:** planned.
+- **Status:** done (`milestone-5`).
 
 ### M6 — Speed and memory gates
 - **Goal.** Meet the performance bars.

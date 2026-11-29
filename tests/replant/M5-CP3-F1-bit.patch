@@ -1,0 +1,17 @@
+replant: M5-CP3-F1
+test: cargo -p nuni_types --lib a_tuple_of_deep_patterns_is_checked_within_the_budget
+No relevance bit: rows of anything left in the present constructors' matrices are explored as if they decided their reach, so a list of deep patterns spends the budget (found at the M5 close: only the corpus caught it).
+
+diff --git a/crates/nuni_types/src/patterns/space.rs b/crates/nuni_types/src/patterns/space.rs
+index cdff004..9fd2356 100644
+--- a/crates/nuni_types/src/patterns/space.rs
++++ b/crates/nuni_types/src/patterns/space.rs
+@@ -56,7 +56,7 @@ impl Cell {
+     /// A row's origin, stored in the cell before its patterns: the group's row it came from,
+     /// and whether the matrix it is in may decide that row's reach.
+     pub(super) fn origin(row: u32, relevant: bool) -> Cell {
+-        Cell { pat: row, at: u32::from(relevant) }
++        Cell { pat: row, at: u32::from(relevant || true) }
+     }
+ 
+     pub(super) fn row(self) -> u32 {

@@ -729,3 +729,27 @@ Deferred to full pass:
 - O2, the spine constant: about 2,600 Ir per element of a list or `::` chain in the Patterns
   phase (`split` 827 Ir per call on 1–3-row matrices); a single-kid split in place.
 - O3, `Space::head` per cell: now one table read, but still about four per cell per level.
+
+## Milestone 5 close: long budgets (2026-11-29)
+Fuzz at the long budgets, under the memory cap: `lex_roundtrip` 1 h (4,764,855 runs),
+`lex_simd_vs_scalar` 1 h (4,341,889), `parse_roundtrip_wellformed` 2 h (297,111),
+`analyze_no_panic` 2 h through Main (2,019,052): no crash, no new artifact; the two older
+`analyze_no_panic` artifacts replay without a crash.
+Oracle mutation fuzzing: 1,050 mutants, 50 per operator over all twenty-one (seeds 5001–5021,
+`negative check --spec target/perf/m5-close/mutfuzz.toml`, `--jobs 1`), through Main: 0
+mismatches, 0 internal errors, 0 not compared, 0 unjudged, 8 ledger firings; 4,502 modules
+match. The oracle rejects 60.3% (syntax), 80.4% (names), 95.2% (types) and 84.0% (patterns)
+of each stratum's mutants in its phase. Nothing joins the suite.
+Re-plants: two M5 patches no longer applied after cleanup and guard and were regenerated. With
+only the relevance bit removed, M5-CP3-F1's reduced test (a 3-tuple) still passed, while the
+corpus's `Morphir.IR.SDK.Maybe` hit the budget and blocked 97 modules behind it (98
+mismatches, 2 not compared). Demotion and the per-kid last-row cut cover the tuple; the module's
+own shape, a list of four deep patterns, needs the bit too. The test now checks that shape, and
+`M5-CP3-F1-bit` re-plants the bit alone; seventeen re-plants, each caught.
+Regression gate: `perf/ab.sh` milestone-4 against HEAD over all 113 workloads
+(`target/perf/m5-close/ab.txt`), **partly under load** (1.6–8.6; above 4 for about 30 of them):
+median through Types +0.3%, through Main +2.3%. Beyond the 3% threshold through Types, as at
+the guard: `case-str` +0.9/+1.4/+3.2 ms at 5,000/10,000/20,000 (the literal pool's second copy,
+O1, deferred); `w2-longline` +2.2 to +3.1 ms and `s5-line` +3.1 to +5.4 ms at every size, a
+near-constant cost; the rest (`s5-chain-8x` +6.7%, `case-int-10000` +6.2%, `mm-layer-1x` +6.0%
+and smaller) within twice their 4–8% spreads, several at load above 4.
