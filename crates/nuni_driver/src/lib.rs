@@ -709,28 +709,14 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
     let start = Instant::now();
     let parse_meter = Meter::default();
     let order = sorted_order(project);
-    let threads = options.threads.max(1);
     let n = order.len();
 
     // Phase 1, the crawl (`crawl.rs`): from the root package's modules to every module they
     // reach, each parsed once and its imports resolved as soon as it is.
     let sources: Vec<OnceLock<SourceText>> = (0..n).map(|_| OnceLock::new()).collect();
     let empty = SourceText::new(Vec::new()).expect("an empty source");
-    let all_names: Vec<String> =
-        order.iter().map(|&(p, m)| project.packages[p].modules[m].name.clone()).collect();
-    let scope = imports::Scope::new(project, order.iter().map(|&(p, _)| p).collect(), &all_names);
-    let roots: Vec<usize> = (0..n).filter(|&i| order[i].0 == project.root).collect();
-    let crawl::Crawled { mut modules, locals, targets, queued } = crawl::crawl(
-        project,
-        &order,
-        &sources,
-        &empty,
-        &scope,
-        options,
-        (threads, &parse_meter),
-        roots,
-    );
-    drop(scope);
+    let crawl::Crawled { mut modules, locals, targets, queued } =
+        crawl::crawl(project, &order, &sources, &empty, options, &parse_meter);
     let parse = parse_meter.phase("parse", start.elapsed());
     let resolve_start = Instant::now();
     if options.inject.resolve_panic {
@@ -806,7 +792,7 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
     let resolve = Meter::serial("resolve", resolve_start.elapsed());
     let analyze_start = Instant::now();
     let analyze_meter = Meter::default();
-    let analyzed = schedule::run(&modules, &interner, options, (threads, &analyze_meter));
+    let analyzed = schedule::run(&modules, &interner, options, &analyze_meter);
     let analyze = analyze_meter.phase("analyze", analyze_start.elapsed());
     let finish_start = Instant::now();
 

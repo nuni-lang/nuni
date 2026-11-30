@@ -16,7 +16,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use nuni_base::{FileId, LocalInterner};
 use nuni_syntax::SourceText;
 
-use crate::imports::{Scope, Target};
+use crate::imports::{self, Scope, Target};
 use crate::pool::{self, Next, State, Workers};
 use crate::{Meter, Module, Options, Pool, Project, panic_message, parse_one};
 
@@ -60,9 +60,14 @@ const BYTES_PER_WORKER: usize = 64 << 10;
 
 impl Ctx<'_, '_> {
     fn bytes(&self, i: usize) -> usize {
-        let (p, m) = self.order[i];
-        self.project.packages[p].modules[m].bytes.len()
+        source_bytes(self.project, self.order, i)
     }
+}
+
+/// The source size of module `i` of the sorted order.
+fn source_bytes(project: &Project, order: &[(usize, usize)], i: usize) -> usize {
+    let (p, m) = order[i];
+    project.packages[p].modules[m].bytes.len()
 }
 
 /// One module's job: parse it, then (unless it is broken past its imports or shadowed)
@@ -188,21 +193,21 @@ where
     pool::spawn(s, move || work(s, c));
 }
 
-/// Crawls from `roots`, the root package's modules. The scopes name every module by its path,
-/// a standalone root included: nothing imports a standalone file, and its own name (from its
-/// header) is decided by its parse.
-#[allow(clippy::too_many_arguments)]
+/// Crawls from the root package's modules, on up to `options.threads` workers. The scopes name
+/// every module by its path, a standalone root included: nothing imports a standalone file,
+/// and its own name (from its header) is decided by its parse.
 pub(crate) fn crawl<'s>(
     project: &Project,
     order: &[(usize, usize)],
     sources: &'s [std::sync::OnceLock<SourceText>],
     empty: &'s SourceText,
-    scope: &Scope<'_>,
     options: &Options,
-    (threads, meter): (usize, &Meter),
-    roots: Vec<usize>,
+    meter: &Meter,
 ) -> Crawled<'s> {
     let n = order.len();
+    let (packages, names) = imports::scope_inputs(project, order);
+    let scope = Scope::new(project, packages, &names);
+    let roots: Vec<usize> = (0..n).filter(|&i| order[i].0 == project.root).collect();
     let mut queued = vec![false; n];
     for &i in &roots {
         queued[i] = true;
@@ -218,16 +223,13 @@ pub(crate) fn crawl<'s>(
         order,
         sources,
         empty,
-        scope,
+        scope: &scope,
         options,
-        threads: threads.max(1),
+        threads: options.threads.max(1),
         meter,
         workers: Workers::new(
             Jobs {
-                pending_bytes: roots
-                    .iter()
-                    .map(|&i| project.packages[order[i].0].modules[order[i].1].bytes.len())
-                    .sum(),
+                pending_bytes: roots.iter().map(|&i| source_bytes(project, order, i)).sum(),
                 pending: roots,
                 out,
             },

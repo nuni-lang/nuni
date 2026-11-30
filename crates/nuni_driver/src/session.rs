@@ -23,8 +23,10 @@ use crate::{
 /// A checked project, to analyze single modules against.
 pub struct Session {
     project: Project,
-    /// Every module of the project, in the sorted order `check` uses.
-    order: Vec<(usize, usize)>,
+    /// Per position in the sorted order `check` uses: each module's package and name, as the
+    /// package scopes read them.
+    packages: Vec<usize>,
+    names: Vec<String>,
     /// Per position in the order: the module's `ModuleId` in the check, if it was read.
     ids: Vec<Option<ModuleId>>,
     /// Per position in the order: its resolved imports, for the cycle search (none for a
@@ -86,9 +88,11 @@ impl Session {
                     m.imports.iter().map(|id| Target::Module(position[id.0 as usize])).collect();
             }
         }
+        let (packages, names) = imports::scope_inputs(project, &order);
         Session {
             project: project.clone(),
-            order,
+            packages,
+            names,
             ids,
             edges,
             verdicts,
@@ -127,25 +131,19 @@ impl Session {
         through: Phase,
     ) -> SessionOutput {
         let project = &self.project;
-        let n = self.order.len();
+        let n = self.names.len();
         let written = ModuleSource { name: "Main".to_owned(), bytes, in_source_dir: false };
         let cell = OnceLock::new();
         // Parsed first as a new file; once its name is known, it takes the place (and the
         // file ID) of the module it stands in for.
         let (mut m, local) = parse_one(project, package, &written, FileId(n as u32), &cell);
-        let at = (0..n)
-            .find(|&i| {
-                let (p, k) = self.order[i];
-                p == package && project.packages[p].modules[k].name == m.name
-            })
-            .unwrap_or(n);
+        let at =
+            (0..n).find(|&i| self.packages[i] == package && self.names[i] == m.name).unwrap_or(n);
         let id =
             self.ids.get(at).copied().flatten().unwrap_or(ModuleId(self.verdicts.len() as u32));
 
         // Its imports, through the package scopes over the project's modules and this one.
-        let mut names: Vec<String> =
-            self.order.iter().map(|&(p, k)| project.packages[p].modules[k].name.clone()).collect();
-        let mut packages: Vec<usize> = self.order.iter().map(|&(p, _)| p).collect();
+        let (mut packages, mut names) = (self.packages.clone(), self.names.clone());
         if at == n {
             names.push(m.name.clone());
             packages.push(package);

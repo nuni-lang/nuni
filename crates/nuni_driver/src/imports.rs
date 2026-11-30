@@ -50,6 +50,14 @@ pub(crate) struct Scope<'a> {
     foreign: Vec<HashMap<&'a str, Vec<usize>>>,
 }
 
+/// What [`Scope::new`] reads of the modules of `order`: each one's package and name.
+pub(crate) fn scope_inputs(
+    project: &Project,
+    order: &[(usize, usize)],
+) -> (Vec<usize>, Vec<String>) {
+    order.iter().map(|&(p, m)| (p, project.packages[p].modules[m].name.clone())).unzip()
+}
+
 impl<'a> Scope<'a> {
     /// The scope of every slot `i`, named `names[i]`, of package `package[i]`.
     pub(crate) fn new(project: &'a Project, package: Vec<usize>, names: &'a [String]) -> Scope<'a> {

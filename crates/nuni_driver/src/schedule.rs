@@ -49,7 +49,7 @@ pub(crate) fn run(
     modules: &[Module],
     interner: &Interner,
     options: &Options,
-    (threads, meter): (usize, &crate::Meter),
+    meter: &crate::Meter,
 ) -> Vec<Outcome> {
     let n = modules.len();
     // Phase 3 reads the interner only, so the field order is fixed for the session.
@@ -103,7 +103,7 @@ pub(crate) fn run(
         .iter()
         .filter(|m| m.through >= Phase::Names && !matches!(m.decision, Decision::Done(_)))
         .count();
-    let workers = threads.clamp(1, analyzed.max(1));
+    let workers = options.threads.clamp(1, analyzed.max(1));
     meter.workers(workers);
 
     let pool = Workers::new(q, workers);
