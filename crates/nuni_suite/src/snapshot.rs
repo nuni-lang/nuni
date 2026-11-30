@@ -6,7 +6,9 @@
 //!
 //! - `verdict` (and the shadowing package, if any) and `diag <kind> <phase> <code>
 //!   <start>-<end>` (the message, labels and Elm position), for every module the CLI lists,
-//!   dependencies included;
+//!   dependencies included, and `listing`: whether the CLI prints its diagnostics and the line
+//!   it gives it ([`nuni_driver::listing`]); and one `exit` entry, the exit code, under the
+//!   module name `<project>`;
 //! - for the root package's modules: `type <name>`: a top-level value's type;
 //! - `expr <start>-<end> <kind>`: one per expression, its type;
 //! - `resolve <name>`: the resolution digest (Check R's);
@@ -21,12 +23,15 @@
 
 use nuni_base::hash::{Fnv1a, FxHashMap};
 use nuni_base::{DiagKind, Interner};
-use nuni_driver::{ModuleOutcome, Options, Project, ProjectResult, Retain, Verdict, check};
+use nuni_driver::{Line, ModuleOutcome, Options, Project, ProjectResult, Retain, Verdict, check};
 use nuni_ir::{ExprKind, TyCon, TypeId, TypeTable, TypeView};
 
 /// The format's version. A commit that changes what is recorded or how changes this, and
 /// changes no frontend behaviour (D21).
-pub const FORMAT: &str = "nuni-snapshot 2";
+pub const FORMAT: &str = "nuni-snapshot 3";
+
+/// The module name of the entries about the whole project.
+pub const PROJECT: &str = "<project>";
 
 /// One recorded fact.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -69,7 +74,9 @@ pub fn first_difference(a: &[Entry], b: &[Entry]) -> Option<String> {
 
 /// Every entry of a checked project, sorted: its `outcome` entries, then the rest.
 fn entries(project: &Project, result: &ProjectResult, mut out: Vec<Entry>) -> Vec<Entry> {
-    for m in listed(project, result).filter(|m| m.package == project.root) {
+    let listing = nuni_driver::listing(project, result);
+    let listed = listing.modules.iter().map(|l| &result.modules[l.module]);
+    for m in listed.filter(|m| m.package == project.root) {
         let module = module_name(project, m);
         let mut push = |key: String, value: String| {
             out.push(Entry { module: module.clone(), key, value });
@@ -183,9 +190,22 @@ fn interface_entries(iface: &nuni_ir::Interface, interner: &Interner) -> Vec<(St
 
 /// The entries both retention modes produce: every listed module's verdict and diagnostics.
 fn outcome_entries(project: &Project, result: &ProjectResult) -> Vec<Entry> {
-    let mut out = Vec::new();
-    for m in listed(project, result) {
+    let listing = nuni_driver::listing(project, result);
+    let exit = listing.exit.to_string();
+    let mut out = vec![Entry { module: PROJECT.into(), key: "exit".into(), value: exit }];
+    for l in &listing.modules {
+        let m = &result.modules[l.module];
         let module = module_name(project, m);
+        let printed = if l.diagnostics { "printed" } else { "quiet" };
+        let line = match l.line {
+            Some(Line::Root(v)) => format!("root {}", verdict(v)),
+            Some(Line::Shadowed(p)) => format!("shadowed {}", project.packages[p].name),
+            Some(Line::Dependency(v)) => format!("dependency {}", verdict(v)),
+            Some(Line::DependencyTypeErrors) => "dependency-type-errors".into(),
+            None => "none".into(),
+        };
+        let value = format!("{printed} {line}");
+        out.push(Entry { module: module.clone(), key: "listing".into(), value });
         let mut value = verdict(m.verdict);
         if let Some(p) = m.shadowed_by {
             value.push_str(&format!(" shadowed-by {}", project.packages[p].name));
@@ -211,14 +231,6 @@ fn outcome_entries(project: &Project, result: &ProjectResult) -> Vec<Entry> {
     }
     out.sort();
     out
-}
-
-/// The modules the CLI lists ([`nuni_driver::listing`]).
-fn listed<'r>(
-    project: &Project,
-    result: &'r ProjectResult,
-) -> impl Iterator<Item = &'r ModuleOutcome> {
-    nuni_driver::listing(project, result).modules.into_iter().map(|l| &result.modules[l.module])
 }
 
 fn module_name(project: &Project, m: &ModuleOutcome) -> String {
@@ -476,6 +488,8 @@ mod tests {
         let e = record(&project(PROGRAM), &options(None)).expect("records");
         for key in [
             "verdict",
+            "listing",
+            "exit",
             "tokens",
             "cst",
             "type swap",
@@ -490,7 +504,7 @@ mod tests {
         }
         assert!(e.iter().any(|x| x.key.starts_with("diag error types ")));
         assert!(e.iter().any(|x| x.key.starts_with("expr ") && x.key.ends_with(" call")));
-        assert!(e.iter().all(|x| x.module.contains('/')));
+        assert!(e.iter().all(|x| x.module.contains('/') || x.module == PROJECT));
     }
 
     #[test]
