@@ -396,7 +396,7 @@ impl<'a> Check<'a> {
             ExprKind::Local(l) => {
                 let b = self.t.local_type[l];
                 let tir = self.t;
-                let quants = slice(&tir.quants, tir.local_quant[l]);
+                let quants = &tir.quants[tir.local_quant[l].as_usize()];
                 // Through its row when the binder is generalized (an unannotated one used in its
                 // own group has none, and is used at the binder's type).
                 let ok = match self.row(e) {
@@ -637,7 +637,7 @@ impl<'a> Check<'a> {
     /// The use `e`'s instantiation row (`TypedIr::inst`), if it has one.
     fn row(&self, e: ExprId) -> Option<&'a [TypeId]> {
         let tir = self.t;
-        self.inst.get(&e).map(|&r| slice(&tir.inst_args, r))
+        self.inst.get(&e).map(|&r| &tir.inst_args[r.as_usize()])
     }
 
     /// A use of a value: its definition's scheme under the use's `inst` row.
@@ -1019,7 +1019,7 @@ impl<'a> Check<'a> {
             if matches!(self.view(tir.local_type[l]), TypeView::Error) {
                 continue;
             }
-            let quants = slice(&tir.quants, q);
+            let quants = &tir.quants[q.as_usize()];
             let mut own = Vec::new();
             if !self.is_ground(&tir.types, tir.local_type[l]) {
                 variables(&tir.types, tir.local_type[l], &mut HashSet::default(), &mut own);
@@ -1183,10 +1183,6 @@ fn lookup(subst: &[(TypeId, TypeId)], q: TypeId) -> Option<TypeId> {
 /// A field's type in a record's fields (sorted by symbol).
 fn field(fields: &[(nuni_base::Symbol, TypeId)], f: nuni_base::Symbol) -> Option<TypeId> {
     fields.binary_search_by_key(&f, |&(g, _)| g).ok().map(|i| fields[i].1)
-}
-
-fn slice(pool: &[TypeId], r: Range<TypeId>) -> &[TypeId] {
-    &pool[r.as_usize()]
 }
 
 /// Where an expression sits: under another expression, as a top-level definition's body, or
@@ -1376,7 +1372,7 @@ impl Tree {
                                     pattern_locals(hir, q, &mut ls);
                                 }
                                 for l in ls {
-                                    let quants = slice(&tir.quants, tir.local_quant[l]);
+                                    let quants = &tir.quants[tir.local_quant[l].as_usize()];
                                     let mut vs = Vec::new();
                                     variables(
                                         &tir.types,
