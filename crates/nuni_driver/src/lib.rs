@@ -420,13 +420,20 @@ fn empty_interface(module: ModuleId, canonical: nuni_ir::ModuleName) -> Arc<Inte
     })
 }
 
-/// A module after phase 1.
-pub(crate) struct Parsed<'s> {
-    tree: SyntaxTree,
-    local: LocalInterner<'s>,
-    diagnostics: Vec<Diagnostic>,
+/// One module, from its parse to its verdict: phase 1 fills its tree and what the tree says,
+/// phase 2 what the project says about it, and phase 3 reads it. Its file-local name table is
+/// not in it but beside it (the crawl's `locals`): that table borrows the sources, which move
+/// into the records once the merge has consumed it, so a record has no lifetime.
+pub(crate) struct Module {
+    // Phase 1.
+    package: usize,
+    /// Its index in the sorted order of every module of the project.
+    file: FileId,
     name: String,
-    imports: Vec<Import>,
+    tree: SyntaxTree,
+    diagnostics: Vec<Diagnostic>,
+    /// Its imports as written (the default ones first), to resolve.
+    written: Vec<Import>,
     /// No syntax errors.
     ok: bool,
     /// Its header and imports parsed (`SyntaxTree::analyzable`): with syntax errors elsewhere,
@@ -436,40 +443,30 @@ pub(crate) struct Parsed<'s> {
     panicked: bool,
     /// Its line index, made in the parse job (a scan of its bytes, parallel there).
     line_index: LineIndex,
-}
+    /// The dependency package exposing a module of this name, which Elm reads instead.
+    shadowed_by: Option<usize>,
+    /// Its default imports.
+    defaults: &'static [nuni_canon::ImportSpec],
+    /// Whether its package is a kernel package.
+    kernel: bool,
+    /// A dependency's module: Elm built its package, so its own Types errors do not decide its
+    /// verdict (they are nuni's to explain: a nuni bug, or an Elm accident Elm accepts and the
+    /// ledger records). They stay among its diagnostics.
+    trusted: bool,
 
-/// A [`Parsed`] module after the phase-2 merge, without its local table.
-struct Read {
-    /// Its index among the modules read.
-    slot: usize,
-    tree: SyntaxTree,
-    diagnostics: Vec<Diagnostic>,
-    name: String,
-    ok: bool,
-    analyzable: bool,
-    panicked: bool,
-    line_index: LineIndex,
-}
-
-/// A module after phase 2.
-struct Slot {
-    package: usize,
-    name: String,
-    canonical: nuni_ir::ModuleName,
-    file: FileId,
+    // Phase 2.
+    /// Set by the merge, which interns it.
+    canonical: Option<nuni_ir::ModuleName>,
+    /// Its own after the merge; until then (and for a module whose parse panicked) the empty
+    /// source an empty tree is lexed from (I1, I3: a tree and its source agree).
     source: SourceText,
-    line_index: LineIndex,
-    tree: SyntaxTree,
-    diagnostics: Vec<Diagnostic>,
     /// Its resolved imports, without repeats.
     imports: Vec<ModuleId>,
     /// Per import, in order (the default ones first): the module, or `None` for a kernel
     /// module or a failed import.
     targets: Vec<Option<ModuleId>>,
-    /// Its default imports.
-    defaults: &'static [nuni_canon::ImportSpec],
-    /// Whether its package is a kernel package.
-    kernel: bool,
+    /// The last phase its analysis runs.
+    through: Phase,
     /// A verdict decided in phase 2 (syntax or import errors, a cycle, shadowing).
     decided: Option<Verdict>,
     /// Syntax-broken with its header and imports parsed and resolved: analyzed, for its
@@ -477,34 +474,62 @@ struct Slot {
     recover: bool,
     /// Read only through syntax-broken modules: Elm never reads it (`ModuleOutcome::hidden`).
     hidden: bool,
-    /// The dependency package exposing a module of this name, which Elm reads instead.
-    shadowed_by: Option<usize>,
-    /// The last phase its analysis runs.
-    through: Phase,
-    /// A dependency's module: Elm built its package, so its own Types errors do not decide its
-    /// verdict (they are nuni's to explain: a nuni bug, or an Elm accident Elm accepts and the
-    /// ledger records). They stay among its diagnostics.
-    trusted: bool,
 }
 
-/// Phase 1 for one module: its source, tree, header checks and imports.
+impl Module {
+    /// Module `i` of the sorted order with its tree, before anything is known of it.
+    fn new(project: &Project, order: &[(usize, usize)], i: usize, tree: SyntaxTree) -> Module {
+        let (p, m) = order[i];
+        let package = &project.packages[p];
+        Module {
+            package: p,
+            file: FileId(i as u32),
+            name: package.modules[m].name.clone(),
+            line_index: LineIndex::new(&[], &tree.tokens.cr_ranges),
+            tree,
+            diagnostics: Vec::new(),
+            written: Vec::new(),
+            ok: true,
+            analyzable: false,
+            panicked: false,
+            shadowed_by: None,
+            defaults: defaults_of(project, p),
+            kernel: parse_options(&package.name).kernel,
+            trusted: p != project.root,
+            canonical: None,
+            source: SourceText::new(Vec::new()).expect("an empty source"),
+            imports: Vec::new(),
+            targets: Vec::new(),
+            through: Phase::Syntax,
+            decided: None,
+            recover: false,
+            hidden: false,
+        }
+    }
+
+    fn canonical(&self) -> nuni_ir::ModuleName {
+        self.canonical.expect("the merge names every module read")
+    }
+}
+
+/// Phase 1 for module `i` of the sorted order: its source, tree, header checks and imports.
 pub(crate) fn parse_one<'s>(
     project: &Project,
     order: &[(usize, usize)],
     sources: &'s [OnceLock<SourceText>],
     i: usize,
-) -> Parsed<'s> {
+) -> (Module, LocalInterner<'s>) {
     let (p, m) = order[i];
     let file = FileId(i as u32);
-    let module = &project.packages[p].modules[m];
-    let (text, mut diags) = source_text(module.bytes.clone(), file);
+    let written = &project.packages[p].modules[m];
+    let (text, mut diags) = source_text(written.bytes.clone(), file);
     let source = sources[i].get_or_init(|| text);
     let opts = parse_options(&project.packages[p].name);
     let (mut tree, local) = nuni_syntax::parse(nuni_syntax::lex(source, file), file, opts);
     diags.append(&mut tree.diagnostics);
     // Headers: a module of a source directory is named by its path and must say so; a
     // standalone file is named by its header.
-    let name = match (header_name(&tree, source.bytes(), file), module.in_source_dir) {
+    let name = match (header_name(&tree, source.bytes(), file), written.in_source_dir) {
         (None, true) => {
             diags.push(Diagnostic::error(
                 Phase::Syntax,
@@ -512,44 +537,41 @@ pub(crate) fn parse_one<'s>(
                 Span::new(file, 0, 0),
                 format!(
                     "this module needs a header, such as `module {} exposing (..)`",
-                    module.name
+                    written.name
                 ),
             ));
-            module.name.clone()
+            written.name.clone()
         }
-        (Some((written, span)), true) => {
-            if written != module.name {
+        (Some((header, span)), true) => {
+            if header != written.name {
                 diags.push(Diagnostic::error(
                     Phase::Syntax,
                     codes::MODULE_NAME_MISMATCH,
                     span,
                     format!(
-                        "this file should be named after `{written}`, but its path says `{}`",
-                        module.name
+                        "this file should be named after `{header}`, but its path says `{}`",
+                        written.name
                     ),
                 ));
             }
-            module.name.clone()
+            written.name.clone()
         }
-        (Some((written, _)), false) => written,
+        (Some((header, _)), false) => header,
         (None, false) => "Main".to_owned(),
     };
     let ok = !diags.iter().any(|d| d.kind == DiagKind::Error && d.phase == Phase::Syntax);
     let analyzable = ok || tree.analyzable();
-    let imports =
-        if analyzable { imports_of(&tree, source.bytes(), file, project, p) } else { Vec::new() };
     let line_index = LineIndex::new(source.bytes(), &tree.tokens.cr_ranges);
-    Parsed {
-        tree,
-        local,
-        diagnostics: diags,
-        name,
-        imports,
-        ok,
-        analyzable,
-        panicked: false,
-        line_index,
+    let mut module = Module::new(project, order, i, tree);
+    if analyzable {
+        module.written = imports_of(&module.tree, source.bytes(), file, project, p);
     }
+    module.name = name;
+    module.diagnostics = diags;
+    module.ok = ok;
+    module.analyzable = analyzable;
+    module.line_index = line_index;
+    (module, local)
 }
 
 /// Checks a project. Never fails: every problem is a diagnostic or a verdict.
@@ -583,7 +605,7 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
         order.iter().map(|&(p, m)| project.packages[p].modules[m].name.clone()).collect();
     let scope = imports::Scope::new(project, order.iter().map(|&(p, _)| p).collect(), &all_names);
     let roots: Vec<usize> = (0..n).filter(|&i| order[i].0 == project.root).collect();
-    let crawl::Crawled { parsed, targets, shadowed, queued } = crawl::crawl(
+    let crawl::Crawled { mut modules, locals, targets, queued } = crawl::crawl(
         project,
         &order,
         &sources,
@@ -593,7 +615,6 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
         (threads, &parse_meter),
         roots,
     );
-    let mut parsed = parsed;
     drop(scope);
     let parse = parse_meter.phase("parse", start.elapsed());
     let resolve_start = Instant::now();
@@ -601,7 +622,7 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
         panic!("injected by the robustness test");
     }
     // Cycles, and the modules Elm reads, over the syntax-clean modules only.
-    let broken: Vec<bool> = parsed.iter().map(|p| p.as_ref().is_some_and(|p| !p.ok)).collect();
+    let broken: Vec<bool> = modules.iter().map(|m| m.as_ref().is_some_and(|m| !m.ok)).collect();
     let clean_targets: Vec<Vec<Target>> = targets
         .iter()
         .enumerate()
@@ -630,7 +651,7 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
     };
     // Merged in the sorted order, so symbol numbers are deterministic; in the I12 test mode
     // (a seeded interner) in a seeded permutation of it, so that no output may depend on it.
-    let mut merge_order: Vec<usize> = (0..n).filter(|&i| parsed[i].is_some()).collect();
+    let mut merge_order: Vec<usize> = (0..n).filter(|&i| modules[i].is_some()).collect();
     if let Some(seed) = options.interner_seed {
         let mut rng = nuni_base::rng::SplitMix64::new(seed ^ 0x05ee_d0ff_11e5);
         for k in (1..merge_order.len()).rev() {
@@ -638,78 +659,62 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
         }
     }
     for &i in &merge_order {
-        if let Some(p) = &mut parsed[i] {
-            let remap = interner.merge(&p.local);
-            p.tree.name_syms.remap(&remap);
-        }
+        let (Some(m), Some(local)) = (&mut modules[i], &locals[i]) else {
+            unreachable!("a module read has its local table")
+        };
+        let remap = interner.merge(local);
+        m.tree.name_syms.remap(&remap);
     }
-    // The local tables, which borrow the sources, end here.
-    let mut read: Vec<Read> = Vec::with_capacity(n);
-    for (slot, p) in parsed.into_iter().enumerate() {
-        if let Some(Parsed {
-            tree,
-            local,
-            diagnostics,
-            name,
-            ok,
-            analyzable,
-            panicked,
-            line_index,
-            ..
-        }) = p
-        {
-            drop(local);
-            read.push(Read { slot, tree, diagnostics, name, ok, analyzable, panicked, line_index });
-        }
-    }
+    // The local tables, which borrow the sources, end here, and the sources move into the
+    // records. The unread modules drop out, so a record's index is its `ModuleId`.
+    drop(locals);
     let mut sources: Vec<Option<SourceText>> =
         sources.into_iter().map(OnceLock::into_inner).collect();
     let mut id_of = vec![None; n];
-    for (k, r) in read.iter().enumerate() {
-        id_of[r.slot] = Some(ModuleId(k as u32));
+    for (k, i) in (0..n).filter(|&i| modules[i].is_some()).enumerate() {
+        id_of[i] = Some(ModuleId(k as u32));
     }
-    let mut slots: Vec<Slot> = Vec::with_capacity(read.len());
-    for Read { slot: i, tree, diagnostics, name, ok, analyzable, panicked, line_index } in read {
-        let pk = order[i].0;
+    let mut modules: Vec<Module> = modules.into_iter().flatten().collect();
+    for m in &mut modules {
+        let i = m.file.0 as usize;
         let (author, proj) =
-            project.packages[pk].name.split_once('/').unwrap_or(("author", "project"));
-        let canonical = nuni_ir::ModuleName {
+            project.packages[m.package].name.split_once('/').unwrap_or(("author", "project"));
+        m.canonical = Some(nuni_ir::ModuleName {
             author: interner.intern(author),
             project: interner.intern(proj),
-            module: interner.intern(&name),
-        };
-        let mut imports = Vec::new();
-        let mut slot_targets = Vec::with_capacity(targets[i].len());
+            module: interner.intern(&m.name),
+        });
         for t in &targets[i] {
-            if let Target::Module(m) = *t {
-                let id = id_of[m].expect("every import target is read");
-                if !imports.contains(&id) {
-                    imports.push(id);
+            if let Target::Module(t) = *t {
+                let id = id_of[t].expect("every import target is read");
+                if !m.imports.contains(&id) {
+                    m.imports.push(id);
                 }
-                slot_targets.push(Some(id));
+                m.targets.push(Some(id));
             } else {
-                slot_targets.push(None);
+                m.targets.push(None);
             }
         }
-        let through = if pk == project.root {
+        m.through = if m.package == project.root {
             options.through
         } else {
             options.through.min(DEPENDENCY_CEILING)
         };
         // Through Syntax, the import graph decides nothing: no Imports diagnostics, cycles or
         // import errors (and, in the scheduler, no blocking).
-        let graph = through >= Phase::Imports;
-        let mut diagnostics = diagnostics;
+        let graph = m.through >= Phase::Imports;
         if !graph {
-            diagnostics.retain(|d| d.phase != Phase::Imports);
+            m.diagnostics.retain(|d| d.phase != Phase::Imports);
         }
         // Elm never reads a shadowed module (`Build.hs:276-278`): blocked, whatever it holds.
-        let diagnostics = if shadowed[i].is_some() { Vec::new() } else { diagnostics };
-        let decided = if panicked {
+        if m.shadowed_by.is_some() {
+            m.diagnostics.clear();
+        }
+        m.decided = if m.panicked {
             Some(Verdict::Internal)
-        } else if shadowed[i].is_some() {
+        } else if m.shadowed_by.is_some() {
             graph.then_some(Verdict::Blocked).or(Some(Verdict::Accept))
-        } else if !ok {
+        } else if !m.ok {
             Some(Verdict::Reject(Phase::Syntax))
         } else if graph && in_cycle[i] {
             // Elm looks for cycles before checking any module (`Build.hs:574-585`), so a
@@ -720,78 +725,66 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
         } else {
             None
         };
-        slots.push(Slot {
-            package: pk,
-            name,
-            canonical,
-            file: FileId(i as u32),
-            // A module whose parse panicked has the empty source its empty tree was lexed
-            // from (I1, I3: a tree and its source agree), whether or not its own was made.
-            source: match sources[i].take() {
-                Some(s) if !panicked => s,
-                _ => SourceText::new(Vec::new()).expect("an empty source"),
-            },
-            line_index,
-            tree,
-            diagnostics,
-            imports,
-            targets: slot_targets,
-            defaults: defaults_of(project, pk),
-            kernel: parse_options(&project.packages[pk].name).kernel,
-            decided,
-            shadowed_by: shadowed[i],
-            through,
-            trusted: pk != project.root,
-            // Broken but analyzable, with every import resolved: analyzed once its imports
-            // finish `Accept`.
-            recover: !ok
-                && analyzable
-                && graph
-                && shadowed[i].is_none()
-                && !targets[i].contains(&Target::Problem),
-            hidden: !visible[i],
-        });
+        if !m.panicked
+            && let Some(source) = sources[i].take()
+        {
+            m.source = source;
+        }
+        // Broken but analyzable, with every import resolved: analyzed once its imports
+        // finish `Accept`.
+        m.recover = !m.ok
+            && m.analyzable
+            && graph
+            && m.shadowed_by.is_none()
+            && !targets[i].contains(&Target::Problem);
+        m.hidden = !visible[i];
     }
 
     // Phase 3.
     let resolve = Meter::serial("resolve", resolve_start.elapsed());
     let analyze_start = Instant::now();
     let analyze_meter = Meter::default();
-    let analyzed = schedule::run(&slots, &interner, options, (threads, &analyze_meter));
+    let analyzed = schedule::run(&modules, &interner, options, (threads, &analyze_meter));
     let analyze = analyze_meter.phase("analyze", analyze_start.elapsed());
     let finish_start = Instant::now();
 
     let keep = options.retain == Retain::TypedIr;
-    let mut modules = Vec::with_capacity(slots.len());
-    let mut interfaces = Vec::with_capacity(slots.len());
-    for (k, (slot, out)) in slots.into_iter().zip(analyzed).enumerate() {
+    let mut outcomes = Vec::with_capacity(modules.len());
+    let mut interfaces = Vec::with_capacity(modules.len());
+    for (k, (m, out)) in modules.into_iter().zip(analyzed).enumerate() {
         let id = ModuleId(k as u32);
-        let mut diagnostics = slot.diagnostics;
+        let canonical = m.canonical();
+        let mut diagnostics = m.diagnostics;
         diagnostics.extend(out.diagnostics);
         diagnostics.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
-        let interface = out.interface.unwrap_or_else(|| empty_interface(id, slot.canonical));
-        debug_assert_eq!(interface.canonical, slot.canonical, "an interface names its module");
+        let interface = out.interface.unwrap_or_else(|| empty_interface(id, canonical));
+        debug_assert_eq!(interface.canonical, canonical, "an interface names its module");
         interfaces.push(interface);
-        modules.push(ModuleOutcome {
-            package: slot.package,
-            name: slot.name,
+        outcomes.push(ModuleOutcome {
+            package: m.package,
+            name: m.name,
             id,
-            file: slot.file,
+            file: m.file,
             verdict: out.verdict.expect("every module gets a verdict"),
             diagnostics,
-            imports: slot.imports,
+            imports: m.imports,
             typed: if keep { out.typed } else { None },
-            source: slot.source,
-            line_index: slot.line_index,
-            tree: keep.then_some(slot.tree),
-            shadowed_by: slot.shadowed_by,
-            hidden: slot.hidden,
+            source: m.source,
+            line_index: m.line_index,
+            tree: keep.then_some(m.tree),
+            shadowed_by: m.shadowed_by,
+            hidden: m.hidden,
         });
     }
-    // Phases 1 and 2's sources and trees moved into the slots, so nothing large is left to
-    // free here; dropping the result is the caller's (the CLI's `output`, or its exit).
+    // The sources and trees moved into the records, so nothing large is left to free here;
+    // dropping the result is the caller's (the CLI's `output`, or its exit).
     let finish = Meter::serial("finish", finish_start.elapsed());
-    ProjectResult { modules, interfaces, interner, timings: vec![parse, resolve, analyze, finish] }
+    ProjectResult {
+        modules: outcomes,
+        interfaces,
+        interner,
+        timings: vec![parse, resolve, analyze, finish],
+    }
 }
 
 #[cfg(test)]

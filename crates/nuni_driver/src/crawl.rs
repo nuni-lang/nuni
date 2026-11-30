@@ -15,20 +15,20 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Condvar, Mutex};
 
-use nuni_base::{Diagnostic, FileId, Phase, Span};
+use nuni_base::{Diagnostic, FileId, LocalInterner, Phase, Span};
 use nuni_syntax::SourceText;
 
 use crate::imports::{Scope, Target};
-use crate::{Meter, Options, Parsed, Project, panic_message, parse_one};
+use crate::{Meter, Module, Options, Project, panic_message, parse_one};
 
 /// What the crawl leaves for phase 2, per module of the sorted order.
 pub(crate) struct Crawled<'s> {
     /// The modules parsed (reached).
-    pub parsed: Vec<Option<Parsed<'s>>>,
+    pub modules: Vec<Option<Module>>,
+    /// Their file-local name tables, for the merge.
+    pub locals: Vec<Option<LocalInterner<'s>>>,
     /// Each one's resolved imports.
     pub targets: Vec<Vec<Target>>,
-    /// The dependency package that shadows it, if one does.
-    pub shadowed: Vec<Option<usize>>,
     /// Whether it was reached (parsed).
     pub queued: Vec<bool>,
 }
@@ -88,49 +88,39 @@ impl Drop for StopOnPanic<'_, '_, '_> {
 
 /// One module's job: parse it, then (unless it is broken past its imports or shadowed)
 /// resolve its imports. A panic anywhere in it is that module's `Internal` error.
-fn job<'s>(c: &Ctx<'_, 's>, i: usize) -> (Parsed<'s>, Option<usize>, Vec<Target>) {
+fn job<'s>(c: &Ctx<'_, 's>, i: usize) -> (Module, LocalInterner<'s>, Vec<Target>) {
     let run = || {
         let (p, m) = c.order[i];
         if c.options.inject.parse_panic.contains(&c.project.packages[p].modules[m].name) {
             panic!("injected by the robustness test");
         }
-        let mut parsed = parse_one(c.project, c.order, c.sources, i);
+        let (mut module, local) = parse_one(c.project, c.order, c.sources, i);
         // A shadowed module is never read (`Build.hs:276-278`), as in Elm. A syntax-broken one
         // is never part of the graph Elm checks; when its header and imports parsed, its
         // imports are still followed, so its other declarations can be analyzed (the modules
         // only it reaches are hidden from the results).
-        let shadowed = c.scope.shadowed(i, &parsed.name);
-        let targets = if parsed.analyzable && shadowed.is_none() {
-            c.scope.resolve(i, &parsed.imports, &mut parsed.diagnostics)
+        module.shadowed_by = c.scope.shadowed(i, &module.name);
+        let targets = if module.analyzable && module.shadowed_by.is_none() {
+            c.scope.resolve(i, &module.written, &mut module.diagnostics)
         } else {
             Vec::new()
         };
-        (parsed, shadowed, targets)
+        (module, local, targets)
     };
     match catch_unwind(AssertUnwindSafe(run)) {
         Ok(done) => done,
         Err(panic) => {
             let file = FileId(i as u32);
-            let (p, m) = c.order[i];
-            let opts = crate::parse_options(&c.project.packages[p].name);
+            let opts = crate::parse_options(&c.project.packages[c.order[i].0].name);
             let (tree, local) = nuni_syntax::parse(nuni_syntax::lex(c.empty, file), file, opts);
-            let line_index = nuni_base::LineIndex::new(c.empty.bytes(), &tree.tokens.cr_ranges);
-            let parsed = Parsed {
-                tree,
-                local,
-                diagnostics: vec![Diagnostic::internal(
-                    Phase::Syntax,
-                    Span::new(file, 0, 0),
-                    format!("internal error: {}", panic_message(&*panic)),
-                )],
-                name: c.project.packages[p].modules[m].name.clone(),
-                imports: Vec::new(),
-                ok: true,
-                analyzable: false,
-                panicked: true,
-                line_index,
-            };
-            (parsed, None, Vec::new())
+            let mut module = Module::new(c.project, c.order, i, tree);
+            module.diagnostics = vec![Diagnostic::internal(
+                Phase::Syntax,
+                Span::new(file, 0, 0),
+                format!("internal error: {}", panic_message(&*panic)),
+            )];
+            module.panicked = true;
+            (module, local, Vec::new())
         }
     }
 }
@@ -170,7 +160,7 @@ where
         if spawn {
             start(s, c);
         }
-        let (parsed, shadowed, targets) = c.meter.job(|| job(c, i));
+        let (module, local, targets) = c.meter.job(|| job(c, i));
         let mut q = c.queue.lock().unwrap_or_else(|e| e.into_inner());
         let mut pushed = 0;
         for t in &targets {
@@ -184,13 +174,13 @@ where
             }
         }
         // A module is parsed at most once (the `queued` bit above): a second result is a bug.
-        assert!(q.out.parsed[i].is_none(), "module {i} parsed twice");
+        assert!(q.out.modules[i].is_none(), "module {i} parsed twice");
         let name = &c.project.packages[c.order[i].0].modules[c.order[i].1].name;
         if c.options.inject.crawl_panic.contains(name) {
             panic!("injected by the robustness test, outside a job");
         }
-        q.out.parsed[i] = Some(parsed);
-        q.out.shadowed[i] = shadowed;
+        q.out.modules[i] = Some(module);
+        q.out.locals[i] = Some(local);
         q.out.targets[i] = targets;
         q.running -= 1;
         let over = q.pending.is_empty() && q.running == 0;
@@ -256,9 +246,9 @@ pub(crate) fn crawl<'s>(
         queued[i] = true;
     }
     let out = Crawled {
-        parsed: (0..n).map(|_| None).collect(),
+        modules: (0..n).map(|_| None).collect(),
+        locals: (0..n).map(|_| None).collect(),
         targets: vec![Vec::new(); n],
-        shadowed: vec![None; n],
         queued,
     };
     let ctx = Ctx {

@@ -17,7 +17,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use nuni_base::{DiagKind, Diagnostic, Interner, ModuleId, Phase, Span, codes};
 use nuni_ir::{Interface, TypedIr};
 
-use crate::{Options, Slot, Verdict, verdict};
+use crate::{Module, Options, Verdict, verdict};
 
 /// What phase 3 produced for one module.
 #[derive(Default)]
@@ -59,18 +59,18 @@ impl Drop for StopOnPanic<'_> {
     }
 }
 
-/// Gives every slot a verdict; results are indexed like `slots`.
+/// Gives every module a verdict; results are indexed like `modules`.
 pub(crate) fn run(
-    slots: &[Slot],
+    modules: &[Module],
     interner: &Interner,
     options: &Options,
     (threads, meter): (usize, &crate::Meter),
 ) -> Vec<Analyzed> {
-    let n = slots.len();
+    let n = modules.len();
     // Phase 3 reads the interner only, so the field order is fixed for the session.
     let field_rank = nuni_types::field_rank(interner);
     let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for (i, s) in slots.iter().enumerate() {
+    for (i, s) in modules.iter().enumerate() {
         for m in &s.imports {
             dependents[m.0 as usize].push(i);
         }
@@ -82,7 +82,7 @@ pub(crate) fn run(
         unfinished: n,
         // Through Syntax the graph decides nothing, so nothing waits (cycles are not decided
         // then, and their members would wait on each other).
-        waiting: slots
+        waiting: modules
             .iter()
             .map(|s| if waits(s) || s.recover { s.imports.len() as u32 } else { 0 })
             .collect(),
@@ -90,7 +90,7 @@ pub(crate) fn run(
         results: (0..n).map(|_| Analyzed::default()).collect(),
         stop: false,
     };
-    for (i, s) in slots.iter().enumerate() {
+    for (i, s) in modules.iter().enumerate() {
         match s.decided {
             Some(v) => {
                 if v == Verdict::Reject(Phase::Syntax) && s.through >= Phase::Names {
@@ -100,7 +100,7 @@ pub(crate) fn run(
                         q.recovering.push(i);
                     }
                 }
-                finish(&mut q, &dependents, slots, i, v);
+                finish(&mut q, &dependents, modules, i, v);
             }
             None if s.imports.is_empty() || !waits(s) => q.ready.push(i),
             None => {}
@@ -144,7 +144,7 @@ pub(crate) fn run(
             // The imports' published interfaces (every import has finished `Accept`).
             let ifaces: Vec<Option<Arc<Interface>>> = {
                 let g = queue.lock().unwrap_or_else(|e| e.into_inner());
-                let s = &slots[i];
+                let s = &modules[i];
                 if job != Job::Alone {
                     s.targets
                         .iter()
@@ -154,9 +154,10 @@ pub(crate) fn run(
                     Vec::new()
                 }
             };
-            let out = meter.job(|| analyze(&slots[i], i, interner, &field_rank, options, &ifaces));
+            let out =
+                meter.job(|| analyze(&modules[i], i, interner, &field_rank, options, &ifaces));
             let mut g = queue.lock().unwrap_or_else(|e| e.into_inner());
-            if options.inject.schedule_panic.contains(&slots[i].name) {
+            if options.inject.schedule_panic.contains(&modules[i].name) {
                 panic!("injected by the robustness test, outside an analysis");
             }
             match job {
@@ -171,19 +172,19 @@ pub(crate) fn run(
                 }
                 Job::Counted => {
                     // The module's own phase 1–2 diagnostics (a size limit) count too.
-                    let all: Vec<Diagnostic> = slots[i]
+                    let all: Vec<Diagnostic> = modules[i]
                         .diagnostics
                         .iter()
                         .chain(&out.diagnostics)
                         .filter(|d| {
-                            !(slots[i].trusted
+                            !(modules[i].trusted
                                 && d.phase == Phase::Types
                                 && d.kind == DiagKind::Error)
                         })
                         .cloned()
                         .collect();
                     g.results[i] = out;
-                    finish(&mut g, &dependents, slots, i, verdict(&all));
+                    finish(&mut g, &dependents, modules, i, verdict(&all));
                 }
                 Job::Alone => {
                     // Analyzed against no imports, its errors would be noise beside the syntax
@@ -201,7 +202,7 @@ pub(crate) fn run(
     };
     // Workers for the modules that are analyzed (not decided, and checked past Imports):
     // a thread for a module whose analysis is a no-op costs more than it saves.
-    let analyzed = slots
+    let analyzed = modules
         .iter()
         .filter(|s| {
             s.through >= Phase::Names
@@ -242,13 +243,13 @@ enum Job {
 }
 
 /// Whether a module waits for its imports: only when its imports can block it.
-fn waits(s: &Slot) -> bool {
+fn waits(s: &Module) -> bool {
     s.through >= Phase::Imports
 }
 
 /// Records module `i`'s verdict and releases the dependents whose last import it was.
 /// Iterative: a long chain of blocked modules must not recurse.
-fn finish(q: &mut Queue, dependents: &[Vec<usize>], slots: &[Slot], i: usize, v: Verdict) {
+fn finish(q: &mut Queue, dependents: &[Vec<usize>], modules: &[Module], i: usize, v: Verdict) {
     let mut stack = vec![(i, v)];
     while let Some((i, v)) = stack.pop() {
         debug_assert!(q.results[i].verdict.is_none(), "a module finishes once");
@@ -257,8 +258,8 @@ fn finish(q: &mut Queue, dependents: &[Vec<usize>], slots: &[Slot], i: usize, v:
         for &d in &dependents[i] {
             // A recovering module is decided already; its analysis waits for every import
             // to finish `Accept`, as a counted module's verdict does.
-            let counted = slots[d].decided.is_none() && waits(&slots[d]);
-            if !slots[d].recover && !counted {
+            let counted = modules[d].decided.is_none() && waits(&modules[d]);
+            if !modules[d].recover && !counted {
                 continue;
             }
             q.blocked[d] |= v != Verdict::Accept;
@@ -266,8 +267,8 @@ fn finish(q: &mut Queue, dependents: &[Vec<usize>], slots: &[Slot], i: usize, v:
             if q.waiting[d] > 0 {
                 continue;
             }
-            if slots[d].recover {
-                if !q.blocked[d] && slots[d].through >= Phase::Names {
+            if modules[d].recover {
+                if !q.blocked[d] && modules[d].through >= Phase::Names {
                     q.recovering.push(d);
                 }
             } else if q.blocked[d] {
@@ -281,19 +282,19 @@ fn finish(q: &mut Queue, dependents: &[Vec<usize>], slots: &[Slot], i: usize, v:
 
 /// Analyzes one module through its `through` phase, under `catch_unwind`.
 fn analyze(
-    slot: &Slot,
+    module: &Module,
     i: usize,
     interner: &Interner,
     field_rank: &[u32],
     options: &Options,
     ifaces: &[Option<Arc<Interface>>],
 ) -> Analyzed {
-    if slot.through < Phase::Names {
+    if module.through < Phase::Names {
         return Analyzed::default();
     }
     // A recovering module (a syntax error, analyzable) reads its imports like any other;
     // an `Alone` one gets no interfaces, so no imports.
-    let imports: Vec<nuni_ir::Import<'_>> = slot
+    let imports: Vec<nuni_ir::Import<'_>> = module
         .targets
         .iter()
         .zip(ifaces)
@@ -304,36 +305,36 @@ fn analyze(
         .collect();
     let input = nuni_canon::ModuleInput {
         module: ModuleId(i as u32),
-        file: slot.file,
-        source: slot.source.bytes(),
-        tree: &slot.tree,
+        file: module.file,
+        source: module.source.bytes(),
+        tree: &module.tree,
         interner,
-        canonical: slot.canonical,
-        kernel: slot.kernel,
-        defaults: slot.defaults,
+        canonical: module.canonical(),
+        kernel: module.kernel,
+        defaults: module.defaults,
         imports: &imports,
     };
     let types = nuni_types::TypesInput {
         module: input.module,
-        file: slot.file,
+        file: module.file,
         interner,
-        canonical: slot.canonical,
+        canonical: module.canonical(),
         imports: &imports,
-        through: slot.through,
+        through: module.through,
         field_rank,
     };
     let inject = &options.inject;
     let run = || {
-        if inject.panic.contains(&slot.name) {
+        if inject.panic.contains(&module.name) {
             panic!("injected by the robustness test");
         }
         let (hir, diagnostics) = nuni_canon::canonicalize(&input);
         let mut out = nuni_types::check(hir, diagnostics, &types);
-        if inject.limit.contains(&slot.name) {
+        if inject.limit.contains(&module.name) {
             out.diagnostics.push(Diagnostic::limit(
                 Phase::Names,
                 codes::WORK_LIMIT,
-                Span::new(slot.file, 0, 0),
+                Span::new(module.file, 0, 0),
                 "injected by the robustness test".to_owned(),
             ));
         }
@@ -342,7 +343,11 @@ fn analyze(
     match catch_unwind(AssertUnwindSafe(run)) {
         Ok(out) => Analyzed {
             verdict: None,
-            diagnostics: out.diagnostics.into_iter().filter(|d| d.phase <= slot.through).collect(),
+            diagnostics: out
+                .diagnostics
+                .into_iter()
+                .filter(|d| d.phase <= module.through)
+                .collect(),
             // Unless kept, the typed IR is freed here, in parallel, not by `finish`.
             typed: (options.retain == crate::Retain::TypedIr).then_some(out.typed),
             interface: Some(out.interface),
@@ -353,7 +358,7 @@ fn analyze(
                 verdict: None,
                 diagnostics: vec![Diagnostic::internal(
                     Phase::Names,
-                    Span::new(slot.file, 0, 0),
+                    Span::new(module.file, 0, 0),
                     format!("internal error: {what}"),
                 )],
                 typed: None,
