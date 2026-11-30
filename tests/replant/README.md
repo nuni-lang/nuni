@@ -125,3 +125,6 @@ Not fixed bugs but guards the pool rework must keep: `E2-stop-guard-crawl` and
 `E2-stop-guard-analyze` each run one pool's workers without the shared stop guard, so a panic
 outside a job hangs the others; each pool's never-hang test in `robustness.rs` must fail
 (the checker's 15-minute timeout, or the test's own 60 s one).
+`E2-purity` makes analysis read what every module of the check interned (the interner's size,
+in a limit's message) rather than only its imports' names; `nuni_suite`'s purity test, which
+analyzes each module again over its own imports only, must fail.
