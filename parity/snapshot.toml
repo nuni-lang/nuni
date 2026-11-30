@@ -1,12 +1,12 @@
 # The self-snapshot's baseline (architecture D21, plan E1): written by
 # `nuni_parity self-snapshot record`, read by `self-snapshot check`.
 format = "nuni-snapshot 3"
-baseline = "ba18f69aa8f2f9d1dd85f6959cecb5f286b7cfa0"
+baseline = "974d652ff467138a730fa29a325199c2456d55c5"
 fuzz = "7872f1fd3f9bf2b56b3020c5ccbab8e9838d9d5b9492580323b2122ee05d20e1"
 stored = ["adversarial", "bank", "conformance", "negative"]
 
 [digests]
-"adversarial/alias-arrows" = "8b30c719ce42565d"
+"adversarial/alias-arrows" = "02c3cea4156ff7d2"
 "adversarial/arrow-chain" = "51f97308f3bd98fb"
 "adversarial/definition-chain" = "a95ef989da03bd5f"
 "adversarial/nesting" = "c290ee5152f40d98"
