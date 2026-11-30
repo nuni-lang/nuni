@@ -1,6 +1,11 @@
 //! A module's interface: what its importers see (values, unions, constructors, aliases and
 //! operators, with their types in the interface's own table), and an import as analysis reads
 //! it.
+//!
+//! The interface's types keep their alias nodes on purpose (in alias bodies and constructor
+//! arguments): the self-snapshot and recheck read them, and so will the M7 alias-preserving
+//! metric, hover and `docs.json`. An importer's inference expands them
+//! (`nuni_types`'s `infer/import.rs`), so they never reach another module's types.
 
 use std::sync::Arc;
 

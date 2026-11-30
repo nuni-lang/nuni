@@ -21,8 +21,8 @@ Found reviewing the crate structure (2026-11-28). The `nuni_sema` split itself i
 - Inference's scratch state (mark/epoch arrays, raw `u32` variables) becomes one vocabulary
   type. (M5 CP1 already split `infer.rs` into a module tree by job, with the store's layout
   code in its own module.)
-- `rng` leaves `nuni_base`: no compiler phase uses it (generators, mutants and the SIMD lexer
-  tests do). It moves to `nuni_suite` or behind a test-only feature.
+- `rng` stays in `nuni_base` (E3-D1): the seeded interner (`Interner::with_seed`, the I12
+  mode) needs it, and the interner is base vocabulary.
 - Diagnostics become data: messages are rendered in one place, not built with `format!`
   inside the passes (39 such calls in `nuni_sema` at M4, many copying Elm's wording).
 - `nuni_elm_project` is replaced by nuni's own project format, and the `nuni` CLI's
