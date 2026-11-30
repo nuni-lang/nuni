@@ -700,7 +700,7 @@ and peak RSS within their bars, and a line pass of every file it touches.
   tagged `elegance`.
 - **Status:** planned.
 
-### M7 — The self-sufficient suite (after E8; `docs/architecture-review.md` D-3)
+### M7 — The self-sufficient suite (after E8; `docs/architecture-review.md` D-3; owner confirmed 2026-11-30)
 - **Goal.** nuni's own suite catches, with no oracle, what the oracle caught, so the harness
   can be retired after the formatter.
 - **Acceptance.**
