@@ -23,7 +23,9 @@
 
 use nuni_base::hash::{Fnv1a, FxHashMap};
 use nuni_base::{DiagKind, Interner};
-use nuni_driver::{Line, ModuleOutcome, Options, Project, ProjectResult, Retain, Verdict, check};
+use nuni_driver::{
+    Line, Listing, ModuleOutcome, Options, Project, ProjectResult, Retain, Verdict, check,
+};
 use nuni_ir::{ExprKind, TyCon, TypeId, TypeTable, TypeView};
 
 /// The format's version. A commit that changes what is recorded or how changes this, and
@@ -54,11 +56,12 @@ const RENDER_BYTES: usize = 400;
 pub fn record(project: &Project, options: &Options) -> Result<Vec<Entry>, String> {
     let typed = check(project, &Options { retain: Retain::TypedIr, ..options.clone() });
     let lean = check(project, &Options { retain: Retain::InterfacesOnly, ..options.clone() });
-    let outcome = outcome_entries(project, &typed);
-    if let Some(d) = first_difference(&outcome, &outcome_entries(project, &lean)) {
+    let (outcome, listing) = outcome_entries(project, &typed);
+    let (lean_outcome, _) = outcome_entries(project, &lean);
+    if let Some(d) = first_difference(&outcome, &lean_outcome) {
         return Err(format!("retention modes differ: {d}"));
     }
-    Ok(entries(project, &typed, outcome))
+    Ok(entries(project, &typed, &listing, outcome))
 }
 
 /// The first difference between two recordings, or `None` when they are equal.
@@ -73,8 +76,12 @@ pub fn first_difference(a: &[Entry], b: &[Entry]) -> Option<String> {
 }
 
 /// Every entry of a checked project, sorted: its `outcome` entries, then the rest.
-fn entries(project: &Project, result: &ProjectResult, mut out: Vec<Entry>) -> Vec<Entry> {
-    let listing = nuni_driver::listing(project, result);
+fn entries(
+    project: &Project,
+    result: &ProjectResult,
+    listing: &Listing,
+    mut out: Vec<Entry>,
+) -> Vec<Entry> {
     let listed = listing.modules.iter().map(|l| &result.modules[l.module]);
     for m in listed.filter(|m| m.package == project.root) {
         let module = module_name(project, m);
@@ -189,7 +196,7 @@ fn interface_entries(iface: &nuni_ir::Interface, interner: &Interner) -> Vec<(St
 }
 
 /// The entries both retention modes produce: every listed module's verdict and diagnostics.
-fn outcome_entries(project: &Project, result: &ProjectResult) -> Vec<Entry> {
+fn outcome_entries(project: &Project, result: &ProjectResult) -> (Vec<Entry>, Listing) {
     let listing = nuni_driver::listing(project, result);
     let exit = listing.exit.to_string();
     let mut out = vec![Entry { module: PROJECT.into(), key: "exit".into(), value: exit }];
@@ -230,7 +237,7 @@ fn outcome_entries(project: &Project, result: &ProjectResult) -> Vec<Entry> {
         }
     }
     out.sort();
-    out
+    (out, listing)
 }
 
 fn module_name(project: &Project, m: &ModuleOutcome) -> String {
@@ -673,7 +680,8 @@ mod tests {
         // One entry per expression, whatever their keys: equal keys are a multiset.
         let p = project(PROGRAM);
         let result = check(&p, &Options { retain: Retain::TypedIr, ..options(None) });
-        let e = entries(&p, &result, outcome_entries(&p, &result));
+        let (outcome, listing) = outcome_entries(&p, &result);
+        let e = entries(&p, &result, &listing, outcome);
         let m = result.modules.iter().find(|m| m.package == p.root).expect("Main");
         let exprs = m.typed.as_ref().expect("typed").hir.exprs.len();
         assert_eq!(e.iter().filter(|x| x.key.starts_with("expr ")).count(), exprs);
@@ -684,8 +692,9 @@ mod tests {
     fn a_retention_difference_is_found() {
         let p = project(PROGRAM);
         let full =
-            outcome_entries(&p, &check(&p, &Options { retain: Retain::TypedIr, ..options(None) }));
-        let mut lean = outcome_entries(&p, &check(&p, &options(None)));
+            outcome_entries(&p, &check(&p, &Options { retain: Retain::TypedIr, ..options(None) }))
+                .0;
+        let mut lean = outcome_entries(&p, &check(&p, &options(None))).0;
         assert_eq!(first_difference(&full, &lean), None);
         lean[0].value.push('!');
         assert!(first_difference(&full, &lean).is_some_and(|d| d.contains("against")));

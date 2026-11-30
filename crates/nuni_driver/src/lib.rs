@@ -105,12 +105,13 @@ pub struct Options {
     /// The last phase to run: verdicts use the diagnostics of the phases up to it. Modules
     /// outside the root package stop at [`DEPENDENCY_CEILING`] if it comes first.
     pub through: Phase,
-    /// Faults injected into analysis, for the driver's robustness tests.
+    /// Faults injected into the check, for the driver's robustness tests.
     #[doc(hidden)]
     pub inject: Inject,
 }
 
-/// Faults the robustness tests inject into phase 3, by module name.
+/// Faults the robustness tests inject into a check, by module name: into phase 1's parses,
+/// phase 2, the pools' bookkeeping, and phase 3's analyses.
 #[doc(hidden)]
 #[derive(Clone, Debug, Default)]
 pub struct Inject {
