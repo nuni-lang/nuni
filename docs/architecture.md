@@ -144,8 +144,8 @@ both in turn)
   tests, later the LSP) start from source bytes and a session built from prebuilt interfaces
   by name and a package scope; the driver's own job builder resolves the imports and merges
   the module's local table (the append-only merge Symbols reserves), so import resolution and
-  merging exist once. The field rank belongs to the session and the job builder extends it
-  after every merge; a debug assertion that it covers every field arrives with the builder
+  merging exist once. The field rank belongs to the session; the job builder computes it for
+  each call's own copy of the session interner (a call never changes the session); a debug assertion that it covers every field arrives with the builder
   (E2).
 - `ModuleOutput { interface: Arc<Interface>, typed: TypedIr, diagnostics }`. An interface is
   always produced, and erroneous parts carry the poison type `Error`.
@@ -678,7 +678,10 @@ and peak RSS within their bars, and a line pass of every file it touches.
   diagnostics (Interfaces, the one stated output change, re-recorded; the CLI prints them as
   `note`, and `projected_verdict` skips them) with a check that every
   non-`Accept` verdict but a shadowed module has one; a test pinning the limit order (parser 512
-  < builder 1,000 < inference 10,000); every line of the driver and CLI reworked.
+  < builder 1,000 < inference 10,000); every line of the driver reworked; the CLI's arguments parsed by `clap` (derive), the
+  one external crate the `nuni` binary takes (`docs/after-parity.md`, the toolchain CLI; the
+  frontend crates stay dependency-free, D10), its usage and error texts a stated output
+  change.
 - **Status:** planned.
 
 ### E8 — Suite, harness, tools; close
@@ -715,4 +718,6 @@ Kept in `docs/review-log.md` ("Architecture plan").
 - Elegance review, round 1 (ARCHITECT, DRY-RUN, VERIFIER, FAILURE-MODES): 18 blockers, 7 distinct, all fixed: the mutant manifest; the `Note` kind for graph diagnostics (shadowed modules exempt); a public generic walk beside the accessors; the job builders and fresh-closure purity; `nuni_ir`'s allowed algorithms and the renderer's home; the snapshot's manifest, re-record rule, inputs (fuzz corpora, limits), both retention modes and planted classes; scaling and RSS gated. Milestones reordered per crate, bottom-up (E1–E8). Cut: Check R's digest detail, the settled delegations and risks, D24–D25 into Risks.
 - E1 CP5: E1's acceptance names four black-box re-plants, not six: two bugs (M4-CP3-R1-B3,
   M5-CP2-R1-N4) show in no output, so their tests stay on internal interfaces.
+- 2026-11-29 (owner): `clap` moves into E7, where the CLI is reworked, instead of waiting for
+  the toolchain commands.
 - blueprint final

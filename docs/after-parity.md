@@ -58,7 +58,7 @@ One cargo-style binary, one name per command and per flag: no aliases, no short 
 | The everyday loop | `check`, `build` (`--release`), `run`, `test`, `bench`, `format` (`--check`, `-` for stdin), `fix` |
 | Dependencies | `add <pkg>[@version]`, `remove <pkg>`, `update [pkg]`, `tree` |
 | Publishing | `diff [v1] [v2]` (public API changes), `bump` (next version from the diff), `publish` (refuses when `bump` disagrees) |
-| Tools | `doc`, `lsp` (stdio), `explain <code>`, `clean`, `debug` (hidden: phase dumps, `--through`) |
+| Tools | `doc`, `lsp` (stdio), `mcp` (stdio), `explain <code>`, `clean`, `debug` (hidden: phase dumps, `--through`) |
 
 - `--watch` is a shared flag on `check`, `build`, `test` and `run`, not a command.
 - Global flags: `--quiet`, `--verbose`, `--color auto|always|never`,
@@ -86,8 +86,28 @@ One cargo-style binary, one name per command and per flag: no aliases, no short 
 - Open: packages from git and paths first, a registry later (recommended); `run <file>`
   without a project, for scripts (recommended).
 - Parser: `clap` with derive, in the `nuni` binary only (D10 stays for the frontend crates).
-  The switch happens at the first second real command (`format`); the developer dumps move
-  under `debug` then.
+  The switch happens in E7, where the CLI is reworked (owner, 2026-11-29); the developer
+  dumps move under `debug` when `format` arrives.
+
+### Diagnostics for humans and for machines (owner, 2026-11-29)
+nuni is a personal project, so no model will have been trained on it: everything an LLM needs
+must come from the tool itself, current and versioned with the compiler.
+- **Data first.** `Diagnostic` stays plain data with a stable code (never re-meant), a primary
+  span, labels, and from the first divergence from Elm's wording a help text and suggested
+  fixes as text edits. The frontend crates never render.
+- **Rendering at the edge.** The `nuni` binary renders the human form with a snippet renderer
+  (miette, ariadne or annotate-snippets: chosen when nuni's messages start to differ from
+  Elm's); `--message-format json` gives the same data, byte offsets and line/column both.
+- **`explain <code>`** pages are written for people and models alike: the rule, a minimal
+  wrong and right example, the fix. They are part of the docs `doc` and `mcp` serve.
+- **`nuni mcp`**: a Model Context Protocol server over stdio (Svelte ships one for the same
+  reason). Tools: the language guide and spec, bundled in the binary, with search; package API
+  docs (the `doc` data); `check` of a file or project returning the JSON diagnostics;
+  `explain`; type and documentation at a position; `format`; `fix` returning edits. It is a
+  thin layer over the LSP's engine (the per-module `Session` of E2), so it comes after `lsp`.
+  Its protocol crate, like `clap`, lives in the binary only.
+- **Order:** the JSON format and `explain` first (they serve CI, editors and models), then
+  `lsp`, then `mcp`.
 
 ## Performance after the elegance phase
 Milestone 6 closed below its 10x bar on two gate projects (owner's decision, 2026-11-29):
