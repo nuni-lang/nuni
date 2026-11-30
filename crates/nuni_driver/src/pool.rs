@@ -19,7 +19,8 @@ pub(crate) struct Workers<J> {
     wake: Condvar,
 }
 
-/// Behind the lock: the phase's job lists and the pool's own counts.
+/// Behind the lock: the phase's job lists and the pool's own counts. `idle` and `started` serve
+/// the crawl's lazy spawn policy; phase 3 starts a fixed number and reads neither.
 pub(crate) struct State<J> {
     pub jobs: J,
     /// Jobs taken and not yet done.

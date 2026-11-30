@@ -598,6 +598,8 @@ fn a_panic_outside_an_analysis_crashes_the_check_and_never_hangs() {
 
 #[test]
 fn a_panic_in_phase_2_crashes_the_check() {
+    // Phase 2 runs on the calling thread, outside both pools: its panic reaches the caller
+    // directly. Kept beside the pools' cases as the third way a check can crash.
     crashes_on_any_thread_count(Inject { resolve_panic: true, ..Inject::default() });
 }
 
