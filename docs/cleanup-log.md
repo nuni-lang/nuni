@@ -234,3 +234,7 @@ Hunt (simplicity-auditor, 12 opportunities, all taken):
 Commit 553f176. Scope: milestone-E1..553f176 (`nuni_driver`: lib, analyze, decide, pool, crawl,
 schedule, session, listing; the CLI's check output; the recorder's listing; purity, pipeline,
 session tests; the fuzz target). Driver source 2,365 lines (lib 867, session 262, imports 259, crawl 251, schedule 243, pool 146, decide 144, analyze 128, listing 65). clippy -D warnings clean.
+- delete: analyze_module, ModuleJob, Faults, Analyzed crate-private (no outside caller; Session is the entry point); Session::analyze starts its own big stack (all four callers wrapped it); Workers::lock private (pool.rs is its only caller).
+- dedupe: Module::analyze builds the job, runs analyze_module and conclude for phase 3 and the session (the Alone rule was written four times); ModuleJob, Faults and analyze_module private to analyze.rs; it takes the check's Options (retention, injected faults).
+- dedupe: parse_source (tree, local table, line index) for parse_file, parse_one and the panic path; Module::panicked builds a panicked parse's record.
+- flatten: the crawl builds its scope and roots (check's only use of them), threads read from Options (it travelled beside them and was clamped three times), the crawl's too_many_arguments allow gone; scope_inputs is the one builder of the scopes' inputs (the session computes it once in new).

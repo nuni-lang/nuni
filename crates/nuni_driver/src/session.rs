@@ -29,9 +29,9 @@ pub struct Session {
     names: Vec<String>,
     /// Per position in the order: the module's `ModuleId` in the check, if it was read.
     ids: Vec<Option<ModuleId>>,
-    /// Per position in the order: its resolved imports, for the cycle search (none for a
-    /// module the check did not read or found syntax-broken, as in `check`).
-    edges: Vec<Vec<Target>>,
+    /// Per position in the order: the modules that import it, by position (the check's
+    /// syntax-clean modules' resolved imports, the edges its cycle search reads).
+    importers: Vec<Vec<usize>>,
     /// Per `ModuleId`: the check's verdicts and interfaces.
     verdicts: Vec<Verdict>,
     interfaces: Vec<Arc<Interface>>,
@@ -81,11 +81,10 @@ impl Session {
         // syntax-broken module's (`!ok`): only phase 1 reports Syntax errors, so its verdict
         // says which modules those are.
         let position: Vec<usize> = result.modules.iter().map(|m| m.file.0 as usize).collect();
-        let mut edges = vec![Vec::new(); order.len()];
-        for m in &result.modules {
-            if m.verdict != Verdict::Reject(Phase::Syntax) {
-                edges[m.file.0 as usize] =
-                    m.imports.iter().map(|id| Target::Module(position[id.0 as usize])).collect();
+        let mut importers = vec![Vec::new(); order.len() + 1];
+        for m in result.modules.iter().filter(|m| m.verdict != Verdict::Reject(Phase::Syntax)) {
+            for id in &m.imports {
+                importers[position[id.0 as usize]].push(m.file.0 as usize);
             }
         }
         let (packages, names) = imports::scope_inputs(project, &order);
@@ -94,7 +93,7 @@ impl Session {
             packages,
             names,
             ids,
-            edges,
+            importers,
             verdicts,
             interfaces: result.interfaces,
             interner: result.interner,
@@ -109,6 +108,23 @@ impl Session {
         };
         let result = crate::check(&project, &crate::Options::default());
         Session::new(&project, result)
+    }
+
+    /// Which positions reach position `at` through the check's imports (`at` itself, and the
+    /// new position past the order, which nothing imports, included). A stale edge out of the
+    /// module `at` stands in for leads back only to `at`, which is marked already.
+    fn reaching(&self, at: usize) -> Vec<bool> {
+        let mut reaches = vec![false; self.importers.len()];
+        reaches[at] = true;
+        let mut stack = vec![at];
+        while let Some(v) = stack.pop() {
+            for &u in &self.importers[v] {
+                if !std::mem::replace(&mut reaches[u], true) {
+                    stack.push(u);
+                }
+            }
+        }
+        reaches
     }
 
     /// The index of the project's root package.
@@ -156,36 +172,13 @@ impl Session {
             Vec::new()
         };
 
-        // Its cycles: the check's graph, with this module's edges in place of the old one's.
-        let mut edges = self.edges.clone();
-        edges.resize(names.len(), Vec::new());
-        edges[at] = if m.ok { targets.clone() } else { Vec::new() };
-        let mut reachable: Vec<bool> = self.ids.iter().map(Option::is_some).collect();
-        reachable.resize(names.len(), false);
-        reachable[at] = true;
-        let in_cycle = imports::cycles(&edges, &reachable)[at];
         // The modules that reach this one: the check decided them with the old module in its
-        // place, so their verdicts do not hold for this one. (For a syntax-clean module, an
-        // import among them is a cycle; a broken one, as in `check`, is blocked by itself.)
-        let mut importers = vec![Vec::new(); names.len()];
-        for (u, out) in edges.iter().enumerate() {
-            for t in out {
-                if let Target::Module(v) = *t {
-                    importers[v].push(u);
-                }
-            }
-        }
-        // It reaches itself: a self-import, which a broken module's (empty) edges do not show.
-        let mut reaches = vec![false; names.len()];
-        reaches[at] = true;
-        let mut stack = vec![at];
-        while let Some(v) = stack.pop() {
-            for &u in &importers[v] {
-                if !std::mem::replace(&mut reaches[u], true) {
-                    stack.push(u);
-                }
-            }
-        }
+        // place, so their verdicts do not hold for it. It reaches itself (a self-import).
+        let reaches = self.reaching(at);
+        // `check` finds cycles among the syntax-clean modules: this one is in one when one of
+        // its own imports reaches it, a self-import included.
+        let in_cycle =
+            m.ok && targets.iter().any(|t| matches!(*t, Target::Module(t) if reaches[t]));
 
         // Its names, in a copy of the session interner.
         let mut interner = self.interner.clone();

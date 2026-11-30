@@ -193,6 +193,10 @@ explanation.
 - Cleanup: `analyze_module` and its job, faults and output are crate-private (the plan said
   pub): every caller outside the driver goes through `Session`, which is the LSP's entry
   point too; they become public when a second outside caller needs them.
+- Cleanup: the session finds its module's cycle membership from the modules that reach it
+  (one reverse search over the check's import edges, built once per session), not through
+  `imports::cycles`: an import of its own that reaches it is a cycle, so one walk answers both
+  that and which importers' verdicts are stale.
 - CP5: the harness's dependency check reads `Line::Dependency`, which leaves out a shadowed
   dependency module (the old filter reported it as `Blocked`). Elm cannot build such a package
   (`Details.hs:579-581`: `crawlModule` gives `Nothing`, so `BD_BadBuild`), so no project Elm
