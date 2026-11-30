@@ -528,7 +528,10 @@ shifted spans.
 The spec-coverage gate applies to the Elm phase only.
 
 Fuzz targets each have a short budget, run after every change, and a long budget, run at
-milestone close and in /harden. Every target runs its work on a 64 MiB-stack thread.
+milestone close and in /harden. In the elegance phase (owner, 2026-11-29) a close runs the long
+budget only for targets over code the milestone changed (lexer and parser targets at E4,
+`analyze_no_panic` at E5 and E6) and every target at E8; other targets get 10 minutes, since
+the self-snapshot already checks the code a milestone leaves alone. Every target runs its work on a 64 MiB-stack thread.
 
 | Target | Short | Long |
 |---|---|---|
@@ -726,4 +729,6 @@ Kept in `docs/review-log.md` ("Architecture plan").
   the toolchain commands.
 - 2026-11-29 (owner): one set of lexer scans survives. D4 superseded on its own measurement
   (SIMD saves 3%); E4 removes the SIMD scans and I4.
+- 2026-11-29 (owner): elegance closes fuzz at the long budget only the targets over changed
+  code; the others run 10 minutes.
 - blueprint final
