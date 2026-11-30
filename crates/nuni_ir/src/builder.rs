@@ -165,8 +165,8 @@ impl<'a> TypeBuilder<'a> {
         }
         let hir = self.hir;
         let node = match hir.anns[a] {
-            AnnKind::Var(v) => match subst.iter().find(|(n, _)| *n == v) {
-                Some(&(_, t)) => return self.fit(t, at),
+            AnnKind::Var(v) => match substituted(subst, v) {
+                Some(t) => return self.fit(t, at),
                 None => return self.var(v),
             },
             AnnKind::Unit => TypeNode::Unit,
@@ -200,8 +200,8 @@ impl<'a> TypeBuilder<'a> {
                 fs.sort_by_key(|(s, _)| *s);
                 let ext = (ext != u32::MAX).then(|| {
                     let v = Symbol::from_raw(ext);
-                    match subst.iter().find(|(n, _)| *n == v) {
-                        Some(&(_, t)) => self.fit(t, at + 1),
+                    match substituted(subst, v) {
+                        Some(t) => self.fit(t, at + 1),
                         None => self.var(v),
                     }
                 });
@@ -271,8 +271,7 @@ impl<'a> TypeBuilder<'a> {
             return self.fit(c, at);
         }
         let node = match src.view(t) {
-            TypeView::Var { name: Some(n), .. } if subst.iter().any(|(s, _)| *s == n) => {
-                let to = subst.iter().find(|(s, _)| *s == n).expect("checked").1;
+            TypeView::Var { name: Some(n), .. } if let Some(to) = substituted(subst, n) => {
                 memo.insert(t, to);
                 return self.fit(to, at);
             }
@@ -394,4 +393,9 @@ fn children<'t>(view: TypeView<'t>) -> impl Iterator<Item = TypeId> + 't {
         TypeView::Var { .. } | TypeView::Unit | TypeView::Error => (&[][..], &[][..], [None, None]),
     };
     list.iter().copied().chain(fields.iter().map(|&(_, f)| f)).chain(more.into_iter().flatten())
+}
+
+/// The type `name` is replaced by, if `subst` replaces it.
+fn substituted(subst: &[(Symbol, TypeId)], name: Symbol) -> Option<TypeId> {
+    subst.iter().find(|(n, _)| *n == name).map(|&(_, t)| t)
 }
