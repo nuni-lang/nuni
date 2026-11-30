@@ -707,22 +707,58 @@ fn sorted_order(project: &Project) -> Vec<(usize, usize)> {
 
 fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
     let start = Instant::now();
-    let parse_meter = Meter::default();
     let order = sorted_order(project);
-    let n = order.len();
 
     // Phase 1, the crawl (`crawl.rs`): from the root package's modules to every module they
     // reach, each parsed once and its imports resolved as soon as it is.
-    let sources: Vec<OnceLock<SourceText>> = (0..n).map(|_| OnceLock::new()).collect();
+    let parse_meter = Meter::default();
+    let sources: Vec<OnceLock<SourceText>> = order.iter().map(|_| OnceLock::new()).collect();
     let empty = SourceText::new(Vec::new()).expect("an empty source");
-    let crawl::Crawled { mut modules, locals, targets, queued } =
-        crawl::crawl(project, &order, &sources, &empty, options, &parse_meter);
+    let crawled = crawl::crawl(project, &order, &sources, &empty, options, &parse_meter);
     let parse = parse_meter.phase("parse", start.elapsed());
+
+    // Phase 2: the graph, the merge and each module's decision.
     let resolve_start = Instant::now();
+    let (mut modules, interner) = resolve(project, options, &order, crawled);
+    // The local tables, which borrowed the sources, are gone: the sources move into the
+    // records (a module whose parse panicked keeps the empty one its tree was lexed from).
+    let mut sources: Vec<Option<SourceText>> =
+        sources.into_iter().map(OnceLock::into_inner).collect();
+    for m in modules.iter_mut().filter(|m| !m.panicked) {
+        if let Some(source) = sources[m.file.0 as usize].take() {
+            m.source = source;
+        }
+    }
+    let resolve = Meter::serial("resolve", resolve_start.elapsed());
+
+    // Phase 3 (`schedule.rs`).
+    let analyze_start = Instant::now();
+    let analyze_meter = Meter::default();
+    let analyzed = schedule::run(&modules, &interner, options, &analyze_meter);
+    let analyze = analyze_meter.phase("analyze", analyze_start.elapsed());
+
+    let finish_start = Instant::now();
+    let (modules, interfaces) = outcomes(modules, analyzed, options.retain);
+    // The sources and trees moved into the records, so nothing large is left to free here;
+    // dropping the result is the caller's (the CLI's `output`, or its exit).
+    let finish = Meter::serial("finish", finish_start.elapsed());
+    ProjectResult { modules, interfaces, interner, timings: vec![parse, resolve, analyze, finish] }
+}
+
+/// Phase 2 (serial): cycles and the modules Elm reads, over the syntax-clean modules; the merge
+/// of the local tables into the session interner; each module read settled. The records come
+/// back indexed by `ModuleId` (the unread modules drop out), with the interner.
+fn resolve(
+    project: &Project,
+    options: &Options,
+    order: &[(usize, usize)],
+    crawled: crawl::Crawled<'_>,
+) -> (Vec<Module>, Interner) {
     if options.inject.resolve_panic {
         panic!("injected by the robustness test");
     }
-    // Cycles, and the modules Elm reads, over the syntax-clean modules only.
+    let crawl::Crawled { mut modules, locals, targets, queued } = crawled;
+    let n = order.len();
     let broken: Vec<bool> = modules.iter().map(|m| m.as_ref().is_some_and(|m| !m.ok)).collect();
     let clean_targets: Vec<Vec<Target>> = targets
         .iter()
@@ -745,13 +781,12 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
         }
     }
 
-    // Interning, in the sorted order over the modules read.
+    // Merged in the sorted order, so symbol numbers are deterministic; in the I12 test mode
+    // (a seeded interner) in a seeded permutation of it, so that no output may depend on it.
     let mut interner = match options.interner_seed {
         Some(seed) => Interner::with_seed(seed),
         None => Interner::new(),
     };
-    // Merged in the sorted order, so symbol numbers are deterministic; in the I12 test mode
-    // (a seeded interner) in a seeded permutation of it, so that no output may depend on it.
     let mut merge_order: Vec<usize> = (0..n).filter(|&i| modules[i].is_some()).collect();
     if let Some(seed) = options.interner_seed {
         let mut rng = nuni_base::rng::SplitMix64::new(seed ^ 0x05ee_d0ff_11e5);
@@ -766,11 +801,7 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
         let remap = interner.merge(local);
         m.tree.name_syms.remap(&remap);
     }
-    // The local tables, which borrow the sources, end here, and the sources move into the
-    // records. The unread modules drop out, so a record's index is its `ModuleId`.
-    drop(locals);
-    let mut sources: Vec<Option<SourceText>> =
-        sources.into_iter().map(OnceLock::into_inner).collect();
+
     let mut id_of = vec![None; n];
     for (k, i) in (0..n).filter(|&i| modules[i].is_some()).enumerate() {
         id_of[i] = Some(ModuleId(k as u32));
@@ -778,25 +809,21 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
     let mut modules: Vec<Module> = modules.into_iter().flatten().collect();
     for m in &mut modules {
         let i = m.file.0 as usize;
-        if !m.panicked
-            && let Some(source) = sources[i].take()
-        {
-            m.source = source;
-        }
         let id = |t: usize| Some(id_of[t].expect("every import target is read"));
         m.settle(project, &mut interner, options.through, &targets[i], id, in_cycle[i]);
         m.hidden = !visible[i];
     }
+    (modules, interner)
+}
 
-    // Phase 3.
-    let resolve = Meter::serial("resolve", resolve_start.elapsed());
-    let analyze_start = Instant::now();
-    let analyze_meter = Meter::default();
-    let analyzed = schedule::run(&modules, &interner, options, &analyze_meter);
-    let analyze = analyze_meter.phase("analyze", analyze_start.elapsed());
-    let finish_start = Instant::now();
-
-    let keep = options.retain == Retain::TypedIr;
+/// The records and phase 3's outcomes as results: each module's diagnostics sorted, and its
+/// interface (an empty one when it was not analyzed) by `ModuleId`.
+fn outcomes(
+    modules: Vec<Module>,
+    analyzed: Vec<schedule::Outcome>,
+    retain: Retain,
+) -> (Vec<ModuleOutcome>, Vec<Arc<Interface>>) {
+    let keep = retain == Retain::TypedIr;
     let mut outcomes = Vec::with_capacity(modules.len());
     let mut interfaces = Vec::with_capacity(modules.len());
     for (k, (m, out)) in modules.into_iter().zip(analyzed).enumerate() {
@@ -824,15 +851,7 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
             hidden: m.hidden,
         });
     }
-    // The sources and trees moved into the records, so nothing large is left to free here;
-    // dropping the result is the caller's (the CLI's `output`, or its exit).
-    let finish = Meter::serial("finish", finish_start.elapsed());
-    ProjectResult {
-        modules: outcomes,
-        interfaces,
-        interner,
-        timings: vec![parse, resolve, analyze, finish],
-    }
+    (outcomes, interfaces)
 }
 
 #[cfg(test)]
