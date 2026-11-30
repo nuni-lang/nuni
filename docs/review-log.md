@@ -82,14 +82,17 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - Map every architecture workload to a generator by reading the generator, not its name (the List chain had none).
 - Output through a stream type: a closed pipe ends output quietly, any other write error is reported and fails (two acceptance rounds: a panic, then silence).
 
-## E2 checkpoint 1 (one module record)
-- N3 (for CP3): `Module::new` takes a position in the sorted order; `Session::analyze` builds a record for a header-named module that may have none, so split a constructor taking package, file and name.
+## For E6 (from the E3 plan's closing check)
+- Inference's expansion of local aliases (`annotation_type` → `alias_type` → `annotation_type`, `nuni_types/src/infer/annotation.rs`) takes no depth: `f : A100000` over a 100,000-alias rename chain would overflow the stack and abort past `catch_unwind`. A missing bound, not a cut: give it `MAX_TYPE_DEPTH` (aliases counted, as the builder from E3) and a `Limit`.
 
-## E2 checkpoint 2 (one pool)
-- N1 (for the close): let-dag-15 leaned positive in three small A/B runs (+3.6%, +4.9%, +1.4%, each inside its 6.5–9.1% spread). Look again at the close's A/B; if it persists, A/B b74df99 (CP1) against 730f5a7 (CP2) to place it.
-
-## E2 checkpoint 4 (purity)
-- The full suite after CP4 ran its 62 test binaries green, but its doctests compiled last, after CP5 edits had begun in the tree, and failed on them. Never edit sources while a full suite runs: compile phases are not over when the first test result appears.
+## Lessons — E2 (seams)
+- When a component reuses another's results to answer one question, ask which of those results the question invalidates: the session trusted verdicts the check computed with the old module in place (CP3 B1, a stand-in reaching itself).
+- Write the equivalence test with the refactor: `Session` against `check` on the same text (tests/session.rs) caught what purity alone, which only compares accepted analyses, could not.
+- Make a regression test sensitive before trusting it: the first transitive-case test passed with the fix disabled; break the fix and watch each test fail.
+- Never edit sources while a full suite runs: doctests compile last, after the first test result appears (CP4's suite failed on CP5's half-written edits).
+- Policy split across phases belongs in one module of small functions (`decide.rs`): the old scheduler re-derived "does it wait" in three places and per edge.
+- A planned `pub` that no outside caller needs is a cost, not a feature: the cleanup found every caller going through `Session`.
+- Fuzz targets read their fixtures from the vendored prelude, never a cache that may be absent: two targets degraded silently without it.
 
 ## Lessons — E1 (the safety net)
 - Prove each planted class reaches output before trusting a snapshot: the first alias plant was clean because nothing recorded interfaces, the only place aliases live.
