@@ -6,7 +6,9 @@
 use std::time::Duration;
 
 use nuni_base::{Phase, codes};
-use nuni_driver::{Inject, ModuleSource, Options, Package, Project, ProjectResult, Verdict, check};
+use nuni_driver::{
+    Inject, ModuleSource, Options, Package, Pool, Project, ProjectResult, Verdict, check,
+};
 
 fn module(name: &str, src: &str) -> ModuleSource {
     ModuleSource { name: name.into(), bytes: src.as_bytes().to_vec(), in_source_dir: true }
@@ -556,27 +558,47 @@ fn crashes(project: Project, options: Options) -> bool {
     rx.recv_timeout(Duration::from_secs(60)).expect("the check hangs")
 }
 
-#[test]
-fn a_panic_outside_a_job_crashes_the_check_and_never_hangs() {
-    // regress: M6-CP4-R1-B2 (no test could fail if a pool's stop guard went missing)
-    // Each pool's bookkeeping panics after one module while other workers wait for work:
-    // the stop flag must end the pool, so the panic reaches the caller. Also phase 2's.
+/// Thirteen large modules, twelve importing one: enough work that, with 8 threads, other
+/// workers wait while one module's bookkeeping panics.
+fn crowd() -> Project {
     let mut mods = vec![big("A", &[], "1")];
     for i in 0..12 {
         mods.push(big(&format!("U{i}"), &["A"], "A.x"));
     }
-    let project = Project { packages: vec![app(mods)], root: 0 };
-    let injections = [
-        Inject { crawl_panic: vec!["U3".into()], ..Inject::default() },
-        Inject { schedule_panic: vec!["U3".into()], ..Inject::default() },
-        Inject { resolve_panic: true, ..Inject::default() },
-    ];
-    for inject in injections {
-        for threads in [1, 8] {
-            let options = Options { threads, inject: inject.clone(), ..Options::default() };
-            assert!(crashes(project.clone(), options), "threads {threads}: {inject:?}");
-        }
+    Project { packages: vec![app(mods)], root: 0 }
+}
+
+/// The check crashes (never hangs) with `inject`, on one thread and on eight.
+fn crashes_on_any_thread_count(inject: Inject) {
+    for threads in [1, 8] {
+        let options = Options { threads, inject: inject.clone(), ..Options::default() };
+        assert!(crashes(crowd(), options), "threads {threads}: {inject:?}");
     }
+}
+
+#[test]
+fn a_panic_outside_a_crawl_job_crashes_the_check_and_never_hangs() {
+    // regress: M6-CP4-R1-B2 (no test could fail if a pool's stop guard went missing)
+    // The crawl's bookkeeping panics after one module while other workers wait for work: the
+    // stop flag must end the pool, so the panic reaches the caller.
+    crashes_on_any_thread_count(Inject {
+        bookkeeping_panic: vec![(Pool::Crawl, "U3".into())],
+        ..Inject::default()
+    });
+}
+
+#[test]
+fn a_panic_outside_an_analysis_crashes_the_check_and_never_hangs() {
+    // regress: M6-CP4-R1-B2
+    crashes_on_any_thread_count(Inject {
+        bookkeeping_panic: vec![(Pool::Analyze, "U3".into())],
+        ..Inject::default()
+    });
+}
+
+#[test]
+fn a_panic_in_phase_2_crashes_the_check() {
+    crashes_on_any_thread_count(Inject { resolve_panic: true, ..Inject::default() });
 }
 
 #[test]

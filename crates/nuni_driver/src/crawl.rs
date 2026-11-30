@@ -1,25 +1,24 @@
 //! Phase 1 as one pipelined crawl (plan M6, Scheduling): the way Elm's builder crawls
 //! (`Build.hs:255-333`), a module is parsed, its imports resolved against the package scopes,
 //! and every module it reaches queued at once; a dependency module nothing imports is never
-//! parsed. One queue, behind one mutex and condvar, feeds a pool whose workers start only
-//! when ready jobs outnumber idle workers, up to `threads`.
+//! parsed. One queue on the shared pool ([`crate::pool`]) feeds workers that start only when
+//! ready jobs outnumber idle workers, up to `threads`.
 //!
 //! The crawl ends when every queued module is parsed (queued equals parsed, under the mutex).
 //! The set parsed depends only on the graph, never on scheduling, and each module's results
 //! only on its own source and the scopes, so the outputs do not depend on the thread count
 //! (I8). Every job runs under `catch_unwind`: a panic gives the module an `Internal`
-//! diagnostic and follows none of its imports. A panic outside a job (the queue's own
-//! bookkeeping) sets the stop flag and wakes every worker, so the scope joins and re-raises
-//! it: the crawl crashes visibly, never hangs.
+//! diagnostic and follows none of its imports. A panic outside a job crashes the crawl, never
+//! hangs it (the pool's stop flag).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Condvar, Mutex};
 
 use nuni_base::{Diagnostic, FileId, LocalInterner, Phase, Span};
 use nuni_syntax::SourceText;
 
 use crate::imports::{Scope, Target};
-use crate::{Meter, Module, Options, Project, panic_message, parse_one};
+use crate::pool::{self, Next, State, Workers};
+use crate::{Meter, Module, Options, Pool, Project, panic_message, parse_one};
 
 /// What the crawl leaves for phase 2, per module of the sorted order.
 pub(crate) struct Crawled<'s> {
@@ -33,18 +32,11 @@ pub(crate) struct Crawled<'s> {
     pub queued: Vec<bool>,
 }
 
-struct Queue<'s> {
+/// The crawl's jobs: the modules queued and not yet taken, and what the taken ones left.
+struct Jobs<'s> {
     pending: Vec<usize>,
     /// The source bytes of `pending`.
     pending_bytes: usize,
-    /// Jobs taken and not yet finished.
-    running: usize,
-    /// Workers waiting for a job.
-    idle: usize,
-    /// Workers started.
-    started: usize,
-    /// Set by a panic outside a job: every worker leaves.
-    stop: bool,
     out: Crawled<'s>,
 }
 
@@ -59,8 +51,7 @@ struct Ctx<'a, 's> {
     options: &'a Options,
     threads: usize,
     meter: &'a Meter,
-    queue: Mutex<Queue<'s>>,
-    wake: Condvar,
+    workers: Workers<Jobs<'s>>,
 }
 
 /// Source bytes queued per worker before another starts: starting a thread costs about as
@@ -71,18 +62,6 @@ impl Ctx<'_, '_> {
     fn bytes(&self, i: usize) -> usize {
         let (p, m) = self.order[i];
         self.project.packages[p].modules[m].bytes.len()
-    }
-}
-
-/// Sets the stop flag when a worker unwinds outside a job, so no other worker waits forever.
-struct StopOnPanic<'c, 'a, 's>(&'c Ctx<'a, 's>);
-
-impl Drop for StopOnPanic<'_, '_, '_> {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            self.0.queue.lock().unwrap_or_else(|e| e.into_inner()).stop = true;
-            self.0.wake.notify_all();
-        }
     }
 }
 
@@ -132,67 +111,57 @@ where
     'a: 'scope,
     's: 'scope,
 {
-    let _guard = StopOnPanic(c);
+    let _guard = c.workers.guard();
     loop {
-        let (i, spawn) = {
-            let mut q = c.queue.lock().unwrap_or_else(|e| e.into_inner());
-            let i = loop {
-                if q.stop {
-                    return;
+        let Some((i, spawn)) = c
+            .workers
+            .take(|q| match q.jobs.pending.pop() {
+                Some(i) => {
+                    q.jobs.pending_bytes -= c.bytes(i);
+                    Next::Job(i)
                 }
-                if let Some(i) = q.pending.pop() {
-                    q.pending_bytes -= c.bytes(i);
-                    q.running += 1;
-                    break i;
-                }
-                if q.running == 0 {
-                    // Queued equals parsed: the crawl is over.
-                    drop(q);
-                    c.wake.notify_all();
-                    return;
-                }
-                q.idle += 1;
-                q = c.wake.wait(q).unwrap_or_else(|e| e.into_inner());
-                q.idle -= 1;
-            };
+                // Queued equals parsed: the crawl is over.
+                None if q.running == 0 => Next::Over,
+                None => Next::Wait,
+            })
             // Work left beside this job: the roots' own parallelism starts here.
-            (i, should_spawn(c, &mut q))
+            .map(|(i, mut q)| (i, should_spawn(c, &mut q)))
+        else {
+            return;
         };
         if spawn {
             start(s, c);
         }
         let (module, local, targets) = c.meter.job(|| job(c, i));
-        let mut q = c.queue.lock().unwrap_or_else(|e| e.into_inner());
-        let mut pushed = 0;
-        for t in &targets {
-            if let Target::Module(m) = *t
-                && !q.out.queued[m]
-            {
-                q.out.queued[m] = true;
-                q.pending.push(m);
-                q.pending_bytes += c.bytes(m);
-                pushed += 1;
-            }
-        }
-        // A module is parsed at most once (the `queued` bit above): a second result is a bug.
-        assert!(q.out.modules[i].is_none(), "module {i} parsed twice");
         let name = &c.project.packages[c.order[i].0].modules[c.order[i].1].name;
-        if c.options.inject.crawl_panic.contains(name) {
-            panic!("injected by the robustness test, outside a job");
-        }
-        q.out.modules[i] = Some(module);
-        q.out.locals[i] = Some(local);
-        q.out.targets[i] = targets;
-        q.running -= 1;
-        let over = q.pending.is_empty() && q.running == 0;
-        let spawn = should_spawn(c, &mut q);
-        drop(q);
+        let inject = c.options.inject.bookkeeping(Pool::Crawl, name);
+        let (over, pushed, spawn) = c.workers.done(inject, |q| {
+            let mut pushed = 0;
+            for t in &targets {
+                if let Target::Module(m) = *t
+                    && !q.jobs.out.queued[m]
+                {
+                    q.jobs.out.queued[m] = true;
+                    q.jobs.pending.push(m);
+                    q.jobs.pending_bytes += c.bytes(m);
+                    pushed += 1;
+                }
+            }
+            // A module is parsed at most once (the `queued` bit above): a second result is a
+            // bug.
+            assert!(q.jobs.out.modules[i].is_none(), "module {i} parsed twice");
+            q.jobs.out.modules[i] = Some(module);
+            q.jobs.out.locals[i] = Some(local);
+            q.jobs.out.targets[i] = targets;
+            let over = q.jobs.pending.is_empty() && q.running == 0;
+            (over, pushed, should_spawn(c, q))
+        });
         // Wake one waiter per job queued; everyone when the crawl is over.
         if over {
-            c.wake.notify_all();
+            c.workers.wake_all();
         } else {
             for _ in 0..pushed {
-                c.wake.notify_one();
+                c.workers.wake_one();
             }
         }
         if spawn {
@@ -204,9 +173,9 @@ where
 /// Whether to start another worker, counting it as started: more ready jobs than idle
 /// workers, enough of their bytes to pay for a thread (M6 CP4: the dozen small default imports
 /// of elm/core stay on the threads already running), and fewer than `threads`.
-fn should_spawn(c: &Ctx<'_, '_>, q: &mut Queue<'_>) -> bool {
-    let spawn = q.pending.len() > q.idle
-        && q.pending_bytes >= BYTES_PER_WORKER * q.started
+fn should_spawn(c: &Ctx<'_, '_>, q: &mut State<Jobs<'_>>) -> bool {
+    let spawn = q.jobs.pending.len() > q.idle
+        && q.jobs.pending_bytes >= BYTES_PER_WORKER * q.started
         && q.started < c.threads;
     if spawn {
         q.started += 1;
@@ -215,16 +184,13 @@ fn should_spawn(c: &Ctx<'_, '_>, q: &mut Queue<'_>) -> bool {
     spawn
 }
 
-/// Starts a worker on a 64 MiB stack (I5).
+/// Starts a crawl worker.
 fn start<'scope, 'a, 's>(s: &'scope std::thread::Scope<'scope, '_>, c: &'scope Ctx<'a, 's>)
 where
     'a: 'scope,
     's: 'scope,
 {
-    std::thread::Builder::new()
-        .stack_size(nuni_base::STACK_SIZE)
-        .spawn_scoped(s, move || work(s, c))
-        .expect("spawning a worker");
+    pool::spawn(s, move || work(s, c));
 }
 
 /// Crawls from `roots`, the root package's modules. The scopes name every module by its path,
@@ -261,25 +227,22 @@ pub(crate) fn crawl<'s>(
         options,
         threads: threads.max(1),
         meter,
-        queue: Mutex::new(Queue {
-            pending_bytes: roots
-                .iter()
-                .map(|&i| project.packages[order[i].0].modules[order[i].1].bytes.len())
-                .sum(),
-            pending: roots,
-            running: 0,
-            idle: 0,
-            started: 1,
-            stop: false,
-            out,
-        }),
-        wake: Condvar::new(),
+        workers: Workers::new(
+            Jobs {
+                pending_bytes: roots
+                    .iter()
+                    .map(|&i| project.packages[order[i].0].modules[order[i].1].bytes.len())
+                    .sum(),
+                pending: roots,
+                out,
+            },
+            1,
+        ),
     };
     meter.workers(1);
     // The calling thread is the first worker (a 64 MiB one: `check` runs on a big stack).
     std::thread::scope(|s| work(s, &ctx));
-    let q = ctx.queue.into_inner().unwrap_or_else(|e| e.into_inner());
-    assert!(!q.stop, "the crawl stopped on a panic outside a job");
-    debug_assert!(q.pending.is_empty() && q.running == 0);
-    q.out
+    let jobs = ctx.workers.into_jobs();
+    debug_assert!(jobs.pending.is_empty());
+    jobs.out
 }

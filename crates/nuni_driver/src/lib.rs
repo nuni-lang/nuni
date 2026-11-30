@@ -17,6 +17,7 @@
 
 mod crawl;
 mod imports;
+mod pool;
 mod schedule;
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -112,13 +113,28 @@ pub struct Inject {
     pub parse_panic: Vec<String>,
     /// Phase 2 panics, outside any job: the check must crash, never hang.
     pub resolve_panic: bool,
-    /// The crawl's bookkeeping panics after parsing these modules, outside any job, while
-    /// other workers wait: the stop flag must end the crawl.
-    pub crawl_panic: Vec<String>,
-    /// Phase 3's bookkeeping panics after analyzing these modules, outside any analysis.
-    pub schedule_panic: Vec<String>,
+    /// A pool's bookkeeping panics after the job of these modules, outside any job, while
+    /// other workers wait: the stop flag must end the pool.
+    pub bookkeeping_panic: Vec<(Pool, String)>,
     /// Analysis of these modules ends in a work limit.
     pub limit: Vec<String>,
+}
+
+impl Inject {
+    /// Whether `pool`'s bookkeeping panics after module `name`'s job.
+    pub(crate) fn bookkeeping(&self, pool: Pool, name: &str) -> bool {
+        self.bookkeeping_panic.iter().any(|(p, n)| *p == pool && n == name)
+    }
+}
+
+/// A worker pool, for [`Inject::bookkeeping_panic`].
+#[doc(hidden)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pool {
+    /// Phase 1's crawl.
+    Crawl,
+    /// Phase 3's analysis.
+    Analyze,
 }
 
 impl Default for Options {

@@ -1,4 +1,4 @@
-//! Phase 3: a ready queue behind one mutex and condvar (architecture: Concurrency model).
+//! Phase 3: a ready queue on the shared pool ([`crate::pool`]; architecture: Concurrency model).
 //!
 //! A module decided in phase 2 finishes at once. Any other waits for its imports to finish;
 //! then it is `Blocked` if one of them did not finish `Accept`, and otherwise it is analyzed.
@@ -12,12 +12,13 @@
 //! while one is pending.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::Arc;
 
 use nuni_base::{DiagKind, Diagnostic, Interner, ModuleId, Phase, Span, codes};
 use nuni_ir::{Interface, TypedIr};
 
-use crate::{Module, Options, Verdict, verdict};
+use crate::pool::{self, Next, Workers};
+use crate::{Module, Options, Pool, Verdict, verdict};
 
 /// What phase 3 produced for one module.
 #[derive(Default)]
@@ -28,7 +29,8 @@ pub(crate) struct Analyzed {
     pub interface: Option<Arc<Interface>>,
 }
 
-struct Queue {
+/// Phase 3's jobs and the verdicts so far.
+struct Jobs {
     /// Modules whose imports all finished `Accept`, to analyze.
     ready: Vec<usize>,
     /// Syntax-broken modules to analyze for their diagnostics only.
@@ -42,21 +44,6 @@ struct Queue {
     /// Per module: whether an import finished with a verdict other than `Accept`.
     blocked: Vec<bool>,
     results: Vec<Analyzed>,
-    /// Set by a panic outside an analysis (the queue's own bookkeeping): every worker leaves,
-    /// so the scope joins and re-raises it instead of waiting forever.
-    stop: bool,
-}
-
-/// Sets [`Queue::stop`] when a worker unwinds outside an analysis.
-struct StopOnPanic<'a>(&'a Mutex<Queue>, &'a Condvar);
-
-impl Drop for StopOnPanic<'_> {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            self.0.lock().unwrap_or_else(|e| e.into_inner()).stop = true;
-            self.1.notify_all();
-        }
-    }
 }
 
 /// Gives every module a verdict; results are indexed like `modules`.
@@ -75,7 +62,7 @@ pub(crate) fn run(
             dependents[m.0 as usize].push(i);
         }
     }
-    let mut q = Queue {
+    let mut q = Jobs {
         ready: Vec::new(),
         extra: Vec::new(),
         recovering: Vec::new(),
@@ -88,7 +75,6 @@ pub(crate) fn run(
             .collect(),
         blocked: vec![false; n],
         results: (0..n).map(|_| Analyzed::default()).collect(),
-        stop: false,
     };
     for (i, s) in modules.iter().enumerate() {
         match s.decided {
@@ -111,95 +97,6 @@ pub(crate) fn run(
     q.extra.reverse();
     q.recovering.reverse();
 
-    let queue = Mutex::new(q);
-    let wake = Condvar::new();
-    let work = || {
-        let _guard = StopOnPanic(&queue, &wake);
-        loop {
-            let job = {
-                let mut g = queue.lock().unwrap_or_else(|e| e.into_inner());
-                loop {
-                    if g.stop {
-                        break None;
-                    }
-                    if let Some(i) = g.ready.pop() {
-                        break Some((i, Job::Counted));
-                    }
-                    if let Some(i) = g.recovering.pop() {
-                        break Some((i, Job::Recovering));
-                    }
-                    if let Some(i) = g.extra.pop() {
-                        break Some((i, Job::Alone));
-                    }
-                    if g.unfinished == 0 {
-                        break None;
-                    }
-                    g = wake.wait(g).unwrap_or_else(|e| e.into_inner());
-                }
-            };
-            let Some((i, job)) = job else {
-                wake.notify_all();
-                return;
-            };
-            // The imports' published interfaces (every import has finished `Accept`).
-            let ifaces: Vec<Option<Arc<Interface>>> = {
-                let g = queue.lock().unwrap_or_else(|e| e.into_inner());
-                let s = &modules[i];
-                if job != Job::Alone {
-                    s.targets
-                        .iter()
-                        .map(|t| t.and_then(|m| g.results[m.0 as usize].interface.clone()))
-                        .collect()
-                } else {
-                    Vec::new()
-                }
-            };
-            let out =
-                meter.job(|| analyze(&modules[i], i, interner, &field_rank, options, &ifaces));
-            let mut g = queue.lock().unwrap_or_else(|e| e.into_inner());
-            if options.inject.schedule_panic.contains(&modules[i].name) {
-                panic!("injected by the robustness test, outside an analysis");
-            }
-            match job {
-                Job::Recovering => {
-                    // Its errors are real (S3); the syntax error still decides its verdict.
-                    // Its interface is kept for the results (its typed IR names its own values
-                    // through it); no importer reads it, since every importer is `Blocked`.
-                    let r = &mut g.results[i];
-                    r.diagnostics = out.diagnostics;
-                    r.typed = out.typed;
-                    r.interface = out.interface;
-                }
-                Job::Counted => {
-                    // The module's own phase 1–2 diagnostics (a size limit) count too.
-                    let all: Vec<Diagnostic> = modules[i]
-                        .diagnostics
-                        .iter()
-                        .chain(&out.diagnostics)
-                        .filter(|d| {
-                            !(modules[i].trusted
-                                && d.phase == Phase::Types
-                                && d.kind == DiagKind::Error)
-                        })
-                        .cloned()
-                        .collect();
-                    g.results[i] = out;
-                    finish(&mut g, &dependents, modules, i, verdict(&all));
-                }
-                Job::Alone => {
-                    // Analyzed against no imports, its errors would be noise beside the syntax
-                    // error that decides it; internal errors and limits are still nuni's to
-                    // see.
-                    let r = &mut g.results[i];
-                    r.diagnostics =
-                        out.diagnostics.into_iter().filter(|d| d.kind != DiagKind::Error).collect();
-                    r.typed = out.typed;
-                }
-            }
-            drop(g);
-            wake.notify_all();
-        }
-    };
     // Workers for the modules that are analyzed (not decided, and checked past Imports):
     // a thread for a module whose analysis is a no-op costs more than it saves.
     let analyzed = modules
@@ -211,20 +108,94 @@ pub(crate) fn run(
         .count();
     let workers = threads.clamp(1, analyzed.max(1));
     meter.workers(workers);
+
+    let pool = Workers::new(q, workers);
+    let work = || {
+        let _guard = pool.guard();
+        loop {
+            let next = |q: &mut pool::State<Jobs>| {
+                if let Some(i) = q.jobs.ready.pop() {
+                    Next::Job((i, Job::Counted))
+                } else if let Some(i) = q.jobs.recovering.pop() {
+                    Next::Job((i, Job::Recovering))
+                } else if let Some(i) = q.jobs.extra.pop() {
+                    Next::Job((i, Job::Alone))
+                } else if q.jobs.unfinished == 0 {
+                    Next::Over
+                } else {
+                    Next::Wait
+                }
+            };
+            let Some(((i, job), q)) = pool.take(next) else { return };
+            // The imports' published interfaces (every import has finished `Accept`).
+            let ifaces: Vec<Option<Arc<Interface>>> = if job != Job::Alone {
+                modules[i]
+                    .targets
+                    .iter()
+                    .map(|t| t.and_then(|m| q.jobs.results[m.0 as usize].interface.clone()))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            drop(q);
+            let out =
+                meter.job(|| analyze(&modules[i], i, interner, &field_rank, options, &ifaces));
+            let inject = options.inject.bookkeeping(Pool::Analyze, &modules[i].name);
+            pool.done(inject, |q| {
+                let jobs = &mut q.jobs;
+                match job {
+                    Job::Recovering => {
+                        // Its errors are real (S3); the syntax error still decides its verdict.
+                        // Its interface is kept for the results (its typed IR names its own values
+                        // through it); no importer reads it, since every importer is `Blocked`.
+                        let r = &mut jobs.results[i];
+                        r.diagnostics = out.diagnostics;
+                        r.typed = out.typed;
+                        r.interface = out.interface;
+                    }
+                    Job::Counted => {
+                        // The module's own phase 1–2 diagnostics (a size limit) count too.
+                        let all: Vec<Diagnostic> = modules[i]
+                            .diagnostics
+                            .iter()
+                            .chain(&out.diagnostics)
+                            .filter(|d| {
+                                !(modules[i].trusted
+                                    && d.phase == Phase::Types
+                                    && d.kind == DiagKind::Error)
+                            })
+                            .cloned()
+                            .collect();
+                        jobs.results[i] = out;
+                        finish(jobs, &dependents, modules, i, verdict(&all));
+                    }
+                    Job::Alone => {
+                        // Analyzed against no imports, its errors would be noise beside the syntax
+                        // error that decides it; internal errors and limits are still nuni's to
+                        // see.
+                        let r = &mut jobs.results[i];
+                        r.diagnostics = out
+                            .diagnostics
+                            .into_iter()
+                            .filter(|d| d.kind != DiagKind::Error)
+                            .collect();
+                        r.typed = out.typed;
+                    }
+                }
+            });
+            pool.wake_all();
+        }
+    };
     if workers == 1 {
         work();
     } else {
         std::thread::scope(|s| {
             for _ in 0..workers {
-                std::thread::Builder::new()
-                    .stack_size(nuni_base::STACK_SIZE)
-                    .spawn_scoped(s, work)
-                    .expect("spawning a worker");
+                pool::spawn(s, work);
             }
         });
     }
-    let q = queue.into_inner().unwrap_or_else(|e| e.into_inner());
-    assert!(!q.stop, "phase 3 stopped on a panic outside an analysis");
+    let q = pool.into_jobs();
     debug_assert!(
         q.unfinished == 0 && q.ready.is_empty() && q.extra.is_empty() && q.recovering.is_empty()
     );
@@ -249,7 +220,7 @@ fn waits(s: &Module) -> bool {
 
 /// Records module `i`'s verdict and releases the dependents whose last import it was.
 /// Iterative: a long chain of blocked modules must not recurse.
-fn finish(q: &mut Queue, dependents: &[Vec<usize>], modules: &[Module], i: usize, v: Verdict) {
+fn finish(q: &mut Jobs, dependents: &[Vec<usize>], modules: &[Module], i: usize, v: Verdict) {
     let mut stack = vec![(i, v)];
     while let Some((i, v)) = stack.pop() {
         debug_assert!(q.results[i].verdict.is_none(), "a module finishes once");
