@@ -221,11 +221,15 @@ impl Session {
         }
         diagnostics.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
         let interface = interface.unwrap_or_else(|| empty_interface(id, m.canonical()));
+        // Its ID is one of the check's, or the next free one.
         let mut deps = self.interfaces.clone();
-        if deps.len() <= id.0 as usize {
-            deps.resize(id.0 as usize + 1, interface.clone());
+        match deps.get_mut(id.0 as usize) {
+            Some(d) => *d = interface.clone(),
+            None => {
+                debug_assert_eq!(id.0 as usize, deps.len(), "a new module takes the next ID");
+                deps.push(interface.clone());
+            }
         }
-        deps[id.0 as usize] = interface.clone();
         SessionOutput {
             id,
             name: m.name,
