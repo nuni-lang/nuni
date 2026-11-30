@@ -1,34 +1,25 @@
-//! Inference through the whole module pipeline (moved from `nuni_types`, which no longer
-//! depends on syntax or canonicalization for its tests): each source goes through
+//! Inference through the whole module pipeline: each source goes through
 //! [`Session::analyze`], the way `check` analyzes a module. Expected values come from Elm
 //! 0.19.1's `compiler/src/Type/Unify.hs` (`unifyFlexSuper`, `combineRigidSupers`,
 //! `atomMatchesSuper`), not from this crate.
 
-use nuni_base::{DiagKind, Interner, Phase, codes};
-use nuni_driver::Session;
-
-/// What the old pipeline helper returned: the analysis's own diagnostics (no syntax ones),
-/// the typed IR and the interface.
-struct Output {
-    diagnostics: Vec<nuni_base::Diagnostic>,
-    typed: nuni_ir::TypedIr,
-    interface: std::sync::Arc<nuni_ir::Interface>,
-}
+use nuni_base::{DiagKind, Diagnostic, Phase, codes};
+use nuni_driver::{Session, SessionOutput};
 
 /// `src` analyzed through Main as module `module` (its header's name) of an application with
-/// no dependencies: the output, the interner and the parser's diagnostics.
-fn analyze_src(src: &str, module: &str) -> (Output, Interner, Vec<nuni_base::Diagnostic>) {
-    let bytes = src.as_bytes().to_vec();
+/// no dependencies: the output without its syntax diagnostics, and those.
+fn analyze_src(src: &str, module: &str) -> (SessionOutput, Vec<Diagnostic>) {
     let session = Session::empty();
-    let out = session.analyze(bytes, session.root(), Phase::Main);
+    let mut out = session.analyze(src.as_bytes().to_vec(), session.root(), Phase::Main);
     assert_eq!(out.name, module, "the module is named by its header");
-    let (syntax, diagnostics) = out.diagnostics.into_iter().partition(|d| d.phase == Phase::Syntax);
-    let output = Output {
-        diagnostics,
-        typed: out.typed.expect("the module was analyzed"),
-        interface: out.interface,
-    };
-    (output, out.interner, syntax)
+    let syntax;
+    (syntax, out.diagnostics) = out.diagnostics.into_iter().partition(|d| d.phase == Phase::Syntax);
+    (out, syntax)
+}
+
+/// The typed IR of a module the session analyzed.
+fn typed(out: &SessionOutput) -> &nuni_ir::TypedIr {
+    out.typed.as_ref().expect("the module was analyzed")
 }
 
 #[test]
@@ -36,7 +27,7 @@ fn a_broken_item_is_bound_to_poison_and_adds_nothing() {
     // S3 (plan M5). Each broken item (a syntax error inside it) keeps its names; their
     // uses elsewhere add no diagnostic (plan M5, recovery).
     let src = "module M exposing (..)\n\n\ntype T\n    = A Int\n    | (\n\n\ntype alias R =\n    { f : \n\n\nb =\n    1 +\n\n\nb =\n    2\n\n\nuseCtor =\n    A 1 2 3\n\n\nuseType : T -> R\nuseType t =\n    t\n\n\nc =\n    1 +\n\n\nuseDef =\n    c \"s\" b\n\n\nreal =\n    nope\n";
-    let (out, _, syntax) = analyze_src(src, "M");
+    let (out, syntax) = analyze_src(src, "M");
     assert_eq!(syntax.len(), 4, "{syntax:?}");
     let found: Vec<_> = out.diagnostics.iter().map(|d| (d.code, d.phase)).collect();
     // Only `real`'s unknown name: no arity, clash, type or alias error from the broken
@@ -50,7 +41,7 @@ fn a_broken_port_declared_first_does_not_clash_with_a_clean_one() {
     // name to the clean port `p` after it, with no clash (cleanup M5: the rule had judged a
     // first owner broken only when it was a definition; definitions claim before ports).
     let src = "port module M exposing (..)\n\n\nport p : Int -> (\n\n\nport p : Int -> Int\n";
-    let (out, _, syntax) = analyze_src(src, "M");
+    let (out, syntax) = analyze_src(src, "M");
     assert!(!syntax.is_empty());
     let clashes: Vec<_> = out.diagnostics.iter().filter(|d| d.code == codes::NAME_CLASH).collect();
     assert!(clashes.is_empty(), "{clashes:?}");
@@ -61,7 +52,7 @@ fn a_broken_port_declared_first_does_not_clash_with_a_clean_one() {
 fn patterns(body: &str) -> Vec<(nuni_base::DiagCode, usize, String)> {
     let src =
         format!("module M exposing (..)\n\n\ntype T\n    = A\n    | B ()\n    | C\n\n\n{body}");
-    let (out, _, syntax) = analyze_src(&src, "M");
+    let (out, syntax) = analyze_src(&src, "M");
     assert!(syntax.is_empty(), "{syntax:?}");
     let other: Vec<_> = out.diagnostics.iter().filter(|d| d.phase != Phase::Patterns).collect();
     assert!(other.is_empty(), "{other:?}");
@@ -166,7 +157,7 @@ fn an_ill_typed_or_poisoned_group_is_skipped() {
         "f t =\n    case t of\n        A ->\n            ()\n\n        () ->\n            ()\n",
     ];
     for body in cases {
-        let (out, _, syntax) = analyze_src(&format!("{head}{body}"), "M");
+        let (out, syntax) = analyze_src(&format!("{head}{body}"), "M");
         let patterns: Vec<_> =
             out.diagnostics.iter().filter(|d| d.phase == Phase::Patterns).collect();
         assert!(patterns.is_empty(), "{body}\n{patterns:?}");
@@ -180,7 +171,7 @@ fn main_is_checked_for_its_type_and_its_recursion() {
     // The fixture has no elm/core, so a `Program` is the conformance tests' (chapter 04).
     let main = |module: &str, body: &str| {
         let src = format!("module {module} exposing (..)\n\n\n{body}");
-        let (out, _, _) = analyze_src(&src, module);
+        let (out, _) = analyze_src(&src, module);
         let errors: Vec<_> = out.diagnostics.iter().filter(|d| d.kind == DiagKind::Error).collect();
         let main: Vec<_> =
             errors.iter().filter(|d| d.phase == Phase::Main).map(|d| d.code).collect();
@@ -224,7 +215,7 @@ fn mismatch_messages_stay_small_however_large_the_types() {
         "module M exposing (..)\n\n\ntype alias R =\n    {{ {long} : () }}\n\n\ng : R -> ()\ng _ =\n    ()\n{uses}"
     );
     for src in [src, long_src] {
-        let (out, _, _) = analyze_src(&src, "M");
+        let (out, _) = analyze_src(&src, "M");
         let mismatches: Vec<_> =
             out.diagnostics.iter().filter(|d| d.code == codes::TYPE_MISMATCH).collect();
         assert!(!mismatches.is_empty());
@@ -254,7 +245,7 @@ fn a_column_missing_constructors_is_checked_in_linear_time() {
         union("U", "C", n + 1),
         union("V", "D", n)
     );
-    let (out, _, _) = analyze_src(&src, "M");
+    let (out, _) = analyze_src(&src, "M");
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     // A row of anything still shadows what follows it where it is relevant.
     let redundant = patterns(
@@ -286,7 +277,7 @@ fn a_spent_budget_is_a_limit_unless_an_earlier_error_decides() {
         union("V", "D", n)
     );
     let limit = |src: &str| {
-        let (out, _, _) = analyze_src(src, "M");
+        let (out, _) = analyze_src(src, "M");
         let limits = out.diagnostics.iter().filter(|d| d.kind == DiagKind::Limit);
         limits
             .inspect(|d| assert_eq!((d.phase, d.code), (Phase::Patterns, codes::WORK_LIMIT)))
@@ -299,7 +290,7 @@ fn a_spent_budget_is_a_limit_unless_an_earlier_error_decides() {
     // budget, the `Limit` is at the first `case` (cleanup M5; the walk had gone group by
     // group in dependency order).
     let second = format!("{src}\ng u v =\n    case ( u, v ) of\n{rows}");
-    let (out, _, _) = analyze_src(&second, "M");
+    let (out, _) = analyze_src(&second, "M");
     let at = second.find("g u v =").expect("g") as u32;
     let limits: Vec<_> = out.diagnostics.iter().filter(|d| d.kind == DiagKind::Limit).collect();
     assert_eq!(limits.len(), 1, "{limits:?}");
@@ -322,9 +313,10 @@ fn every_pattern_group_reports_its_own_error() {
 
 /// Every definition's displayed type, and the diagnostics.
 fn infer(src: &str) -> (Vec<String>, Vec<nuni_base::Diagnostic>) {
-    let (out, interner, mut diags) = analyze_src(src, "Main");
-    diags.extend(out.diagnostics);
-    let t = &out.typed;
+    let (out, mut diags) = analyze_src(src, "Main");
+    let interner = &out.interner;
+    diags.extend(out.diagnostics.iter().cloned());
+    let t = typed(&out);
     let types = t
         .hir
         .defs
@@ -333,7 +325,7 @@ fn infer(src: &str) -> (Vec<String>, Vec<nuni_base::Diagnostic>) {
             format!(
                 "{} : {}",
                 interner.resolve(d.name),
-                nuni_ir::display_type(&t.types, t.def_scheme[i].ty, &interner)
+                nuni_ir::display_type(&t.types, t.def_scheme[i].ty, interner)
             )
         })
         .collect();
@@ -349,7 +341,8 @@ use nuni_base::on_big_stack;
 #[test]
 fn by_name_lists_only_exposed_values() {
     let src = "module M exposing (shown)\n\n\nshown =\n    1\n\n\nhidden =\n    2\n";
-    let (out, interner, _) = analyze_src(src, "M");
+    let (out, _) = analyze_src(src, "M");
+    let interner = &out.interner;
     let iface = out.interface;
     let names: Vec<&str> = iface.by_name.iter().map(|(s, _)| interner.resolve(*s)).collect();
     assert_eq!(names, ["shown"]);
@@ -360,7 +353,8 @@ fn by_name_lists_only_exposed_values() {
 /// The fields (by name, with their types) and the extension, if any, of the record the
 /// alias `name` stands for, as the module's interface holds it (built by `TypeBuilder`).
 fn alias_record(src: &str, name: &str) -> (Vec<(String, String)>, Option<String>) {
-    let (out, interner, _) = analyze_src(src, "Main");
+    let (out, _) = analyze_src(src, "Main");
+    let interner = &out.interner;
     let iface = &out.interface;
     let alias = iface.aliases.iter().find(|a| interner.resolve(a.name) == name);
     let mut a = alias.expect("the alias exists").body;
@@ -370,7 +364,7 @@ fn alias_record(src: &str, name: &str) -> (Vec<(String, String)>, Option<String>
     let nuni_ir::TypeView::Record { fields, ext, .. } = iface.types.view(a) else {
         panic!("a record")
     };
-    let show = |ty| nuni_ir::display_type(&iface.types, ty, &interner);
+    let show = |ty| nuni_ir::display_type(&iface.types, ty, interner);
     let mut fs: Vec<(String, String)> =
         fields.iter().map(|&(f, ty)| (interner.resolve(f).to_owned(), show(ty))).collect();
     fs.sort();
@@ -383,7 +377,7 @@ fn an_if_recovery_leaves_short_does_not_panic() {
     // branches; its (condition, branch) pairs were odd and inference indexed past them.
     let src = " (..)\n\n--    a - b\n\n\ncount n =\n    if n <= - 1)\n\n\nisEven n =\n    if  log \"xain exp";
     on_big_stack(move || {
-        let (out, _, syntax) = analyze_src(src, "Main");
+        let (out, syntax) = analyze_src(src, "Main");
         assert!(!syntax.is_empty(), "the source has a syntax error");
         assert!(out.diagnostics.iter().all(|d| d.kind != DiagKind::Internal));
     });
@@ -415,8 +409,9 @@ fn an_extensible_alias_applied_to_a_record_flattens() {
 #[test]
 fn the_interface_table_holds_only_the_schemes_types() {
     let src = "id x =\n    x\n\na =\n    id 1\n\nb =\n    (\\p q -> q) \"s\" 1.5\n";
-    let (out, interner, _) = analyze_src(src, "Main");
-    let (iface, typed) = (&out.interface, &out.typed);
+    let (out, _) = analyze_src(src, "Main");
+    let interner = &out.interner;
+    let (iface, typed) = (&out.interface, typed(&out));
     assert!(
         iface.types.len() < typed.types.len(),
         "{} vs {}",
@@ -427,12 +422,12 @@ fn the_interface_table_holds_only_the_schemes_types() {
         let module_ty = nuni_ir::display_type(
             &typed.types,
             typed.def_scheme[nuni_ir::DefIndex(i as u32)].ty,
-            &interner,
+            interner,
         );
-        assert_eq!(nuni_ir::display_type(&iface.types, v.scheme.ty, &interner), module_ty);
+        assert_eq!(nuni_ir::display_type(&iface.types, v.scheme.ty, interner), module_ty);
         // The same quantifiers, in the same order, copied into the interface's pool.
         let show = |table, qs: &[nuni_ir::TypeId]| -> Vec<String> {
-            qs.iter().map(|&q| nuni_ir::display_type(table, q, &interner)).collect()
+            qs.iter().map(|&q| nuni_ir::display_type(table, q, interner)).collect()
         };
         let module_scheme = typed.def_scheme[nuni_ir::DefIndex(i as u32)];
         assert_eq!(
