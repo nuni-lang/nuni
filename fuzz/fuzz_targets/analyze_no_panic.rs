@@ -16,7 +16,8 @@ fn session() -> &'static Session {
     static SESSION: OnceLock<Session> = OnceLock::new();
     SESSION.get_or_init(|| {
         let prelude = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/prelude");
-        let project = nuni_suite::load::load_file(Vec::new(), prelude.as_ref()).expect("the prelude");
+        let project =
+            nuni_suite::load::load_file(Vec::new(), prelude.as_ref()).expect("the prelude");
         let mut main = String::from("module Main exposing (..)\n\n");
         for pkg in project.packages.iter().filter(|p| p.name.starts_with("elm/")) {
             for m in &pkg.exposed {
@@ -24,8 +25,8 @@ fn session() -> &'static Session {
             }
         }
         main.push_str("\n\nmain =\n    0\n");
-        let project = nuni_suite::load::load_file(main.into_bytes(), prelude.as_ref())
-            .expect("the prelude");
+        let project =
+            nuni_suite::load::load_file(main.into_bytes(), prelude.as_ref()).expect("the prelude");
         nuni_base::on_big_stack(|| {
             let options = nuni_driver::Options { through: Phase::Types, ..Default::default() };
             let result = nuni_driver::check(&project, &options);

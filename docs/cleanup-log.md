@@ -238,3 +238,11 @@ session tests; the fuzz target). Driver source 2,365 lines (lib 867, session 262
 - dedupe: Module::analyze builds the job, runs analyze_module and conclude for phase 3 and the session (the Alone rule was written four times); ModuleJob, Faults and analyze_module private to analyze.rs; it takes the check's Options (retention, injected faults).
 - dedupe: parse_source (tree, local table, line index) for parse_file, parse_one and the panic path; Module::panicked builds a panicked parse's record.
 - flatten: the crawl builds its scope and roots (check's only use of them), threads read from Options (it travelled beside them and was clamped three times), the crawl's too_many_arguments allow gone; scope_inputs is the one builder of the scopes' inputs (the session computes it once in new).
+- simplify: the session's cycle membership from the one reverse search it already needed (importer lists built once in Session::new; no per-call edge clone or Tarjan pass).
+- simplify: phase 3's dependents hold only modules that wait for their imports (finish re-tested it per edge); the Alone list renamed extra to alone with its real contract.
+- simplify: SessionOutput's deps replace the module's own interface or push it (was a resize filled with it).
+- polish: check_on_this_thread (140 lines, three phases) reads as the pipeline; phase 2 is resolve(), the results outcomes().
+- polish: the record, its constructors, settle and phase 1's parse move to module.rs; lib.rs is the public types and the pipeline.
+- polish: the recorder computes the listing once (outcome_entries returns it for entries); Inject's docs name every phase it reaches.
+- polish: pipeline.rs's helper returns the SessionOutput and the syntax diagnostics (the Output struct imitated the deleted helper).
+- polish: parse_roundtrip_wellformed takes elm/core from the vendored prelude and requires it (it fell back silently to no dependencies without the corpus cache); the fuzz crate drops nuni_elm_project.
