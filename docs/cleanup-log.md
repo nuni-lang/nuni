@@ -259,3 +259,13 @@ into hir, types, typed, interface, display, and builder; the readers of spans an
 canon, types, recheck, the suite, the harness and the CLI; the driver's cycles and limits
 tests). In-scope files 15,057 lines (builder 418, hir 597, graph 156, span 99). clippy
 -D warnings clean; full release suite 67 binaries green; self-snapshot 0 differences.
+- simplify: the builder's depths fill forward over the table (a node follows its children), no
+  stack or sentinel; linear once per builder (A/B at the guard).
+- dedupe: one substitution lookup in the builder (`copy` searched twice, then `expect`ed).
+- simplify: a cut port is a guard (`continue`), not an `Option<Result>` matched three ways;
+  `check_port` reads the table it is given; canon's SCC callers use `cycles()` or `iter()`.
+- polish: the suite's type extraction bounds depth by `MAX_TYPE_DEPTH` (a literal 10,000).
+- flatten: recheck's `slice` forwarder inlined (ranges are typed).
+- dedupe: one project builder in the limits tests (two built the same package).
+- delete: `ByteRange::len`, `is_empty` (no caller; compiled without them; plan amended).
+- kept: the driver's `cycles_need_no_recursion` (a test of code that still exists).
