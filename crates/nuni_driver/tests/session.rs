@@ -40,7 +40,7 @@ fn agrees(old: &[(&str, &str)], new: &str) {
     let old = project(old);
     let session = Session::new(&old, check(&old, &Options::default()));
     let bytes = new.as_bytes().to_vec();
-    let out = nuni_base::on_big_stack(|| session.analyze(bytes, 0, Phase::Main));
+    let out = session.analyze(bytes, 0, Phase::Main);
     assert_eq!(out.verdict, a.verdict);
     assert_eq!(shown(&out.diagnostics), shown(&a.diagnostics));
 }

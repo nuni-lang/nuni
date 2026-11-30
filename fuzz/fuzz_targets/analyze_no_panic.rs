@@ -37,6 +37,7 @@ fn session() -> &'static Session {
 fuzz_target!(|data: &[u8]| {
     let session = session();
     let bytes = data.to_vec();
+    // On a big stack for recheck, which walks the typed IR.
     nuni_base::on_big_stack(move || {
         let out = session.analyze(bytes, session.root(), Phase::Main);
         let internal: Vec<_> =

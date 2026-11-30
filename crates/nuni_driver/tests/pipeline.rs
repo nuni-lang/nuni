@@ -19,10 +19,8 @@ struct Output {
 /// no dependencies: the output, the interner and the parser's diagnostics.
 fn analyze_src(src: &str, module: &str) -> (Output, Interner, Vec<nuni_base::Diagnostic>) {
     let bytes = src.as_bytes().to_vec();
-    let out = nuni_base::on_big_stack(move || {
-        let session = Session::empty();
-        session.analyze(bytes, session.root(), Phase::Main)
-    });
+    let session = Session::empty();
+    let out = session.analyze(bytes, session.root(), Phase::Main);
     assert_eq!(out.name, module, "the module is named by its header");
     let (syntax, diagnostics) = out.diagnostics.into_iter().partition(|d| d.phase == Phase::Syntax);
     let output = Output {

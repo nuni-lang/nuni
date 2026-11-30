@@ -12,62 +12,60 @@ use nuni_syntax::SyntaxTree;
 use crate::Retain;
 
 /// Everything one module's analysis reads.
-pub struct ModuleJob<'a> {
+pub(crate) struct ModuleJob<'a> {
     /// Its ID, which its interface and typed IR carry.
-    pub module: ModuleId,
+    pub(crate) module: ModuleId,
     /// The file its spans use.
-    pub file: FileId,
+    pub(crate) file: FileId,
     /// Its source bytes.
-    pub source: &'a [u8],
+    pub(crate) source: &'a [u8],
     /// Its tree, its name symbols merged into `interner`.
-    pub tree: &'a SyntaxTree,
+    pub(crate) tree: &'a SyntaxTree,
     /// The session interner.
-    pub interner: &'a Interner,
+    pub(crate) interner: &'a Interner,
     /// Its canonical name.
-    pub canonical: ModuleName,
+    pub(crate) canonical: ModuleName,
     /// Whether its package is a kernel package.
-    pub kernel: bool,
+    pub(crate) kernel: bool,
     /// Its package's default imports.
-    pub defaults: &'static [nuni_canon::ImportSpec],
+    pub(crate) defaults: &'static [nuni_canon::ImportSpec],
     /// Per import, in order (the default ones first): the module and its interface (`None`
     /// for a kernel module or a failed import).
-    pub imports: &'a [nuni_ir::Import<'a>],
+    pub(crate) imports: &'a [nuni_ir::Import<'a>],
     /// [`nuni_types::field_rank`] of `interner`: it must cover every symbol.
-    pub field_rank: &'a [u32],
+    pub(crate) field_rank: &'a [u32],
     /// The last phase to run.
-    pub through: Phase,
+    pub(crate) through: Phase,
     /// Whether to keep the typed IR.
-    pub retain: Retain,
+    pub(crate) retain: Retain,
     /// Faults the robustness tests inject.
-    #[doc(hidden)]
-    pub faults: Faults,
+    pub(crate) faults: Faults,
 }
 
 /// Faults injected into one analysis, inside its `catch_unwind`.
-#[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Faults {
+pub(crate) struct Faults {
     /// The analysis panics.
-    pub panic: bool,
+    pub(crate) panic: bool,
     /// The analysis ends in a work limit.
-    pub limit: bool,
+    pub(crate) limit: bool,
 }
 
 /// What an analysis produced.
 #[derive(Debug, Default)]
-pub struct Analyzed {
+pub(crate) struct Analyzed {
     /// Its diagnostics up to `through`, unsorted.
-    pub diagnostics: Vec<Diagnostic>,
+    pub(crate) diagnostics: Vec<Diagnostic>,
     /// The typed IR, with [`Retain::TypedIr`].
-    pub typed: Option<TypedIr>,
+    pub(crate) typed: Option<TypedIr>,
     /// The interface, unless the analysis panicked or did not run.
-    pub interface: Option<Arc<Interface>>,
+    pub(crate) interface: Option<Arc<Interface>>,
 }
 
 /// Analyzes one module through `job.through`, under `catch_unwind`: a panic is an `Internal`
 /// diagnostic. Before Names nothing runs. It runs on the caller's thread, which must have a
 /// big stack ([`nuni_base::STACK_SIZE`]; the pool's workers have one).
-pub fn analyze_module(job: &ModuleJob<'_>) -> Analyzed {
+pub(crate) fn analyze_module(job: &ModuleJob<'_>) -> Analyzed {
     if job.through < Phase::Names {
         return Analyzed::default();
     }

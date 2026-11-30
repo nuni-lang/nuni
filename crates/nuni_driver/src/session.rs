@@ -114,9 +114,18 @@ impl Session {
 
     /// Analyzes `bytes` as a module of package `package` (an index into the session's
     /// project) through `through`. The module is named by its header, as a standalone file,
-    /// and stands in for the package's module of that name if there is one. Must run on a big
-    /// stack ([`nuni_base::STACK_SIZE`]).
+    /// and stands in for the package's module of that name if there is one. It runs on a big
+    /// stack of its own, as `check` does.
     pub fn analyze(&self, bytes: Vec<u8>, package: usize, through: Phase) -> SessionOutput {
+        nuni_base::on_big_stack(|| self.analyze_on_this_thread(bytes, package, through))
+    }
+
+    fn analyze_on_this_thread(
+        &self,
+        bytes: Vec<u8>,
+        package: usize,
+        through: Phase,
+    ) -> SessionOutput {
         let project = &self.project;
         let n = self.order.len();
         let written = ModuleSource { name: "Main".to_owned(), bytes, in_source_dir: false };

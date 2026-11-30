@@ -229,3 +229,8 @@ Hunt (simplicity-auditor, 12 opportunities, all taken):
 - simplify: the store's per-set staging through `stage_path` (a failed set leaves nothing).
 - polish: `manifest` for the internal steps' path (it was `into_store`); `configurations`
   private.
+
+## E2 (seams), milestone mode — baseline (2026-11-30)
+Commit 553f176. Scope: milestone-E1..553f176 (`nuni_driver`: lib, analyze, decide, pool, crawl,
+schedule, session, listing; the CLI's check output; the recorder's listing; purity, pipeline,
+session tests; the fuzz target). Driver source 2,365 lines (lib 867, session 262, imports 259, crawl 251, schedule 243, pool 146, decide 144, analyze 128, listing 65). clippy -D warnings clean.

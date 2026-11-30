@@ -54,7 +54,7 @@ impl<J> Workers<J> {
 
     /// The state. A poisoned lock is taken anyway: the panic that poisoned it is on its way
     /// to the caller through the stop flag.
-    pub(crate) fn lock(&self) -> MutexGuard<'_, State<J>> {
+    fn lock(&self) -> MutexGuard<'_, State<J>> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 

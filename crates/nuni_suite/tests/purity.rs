@@ -85,7 +85,7 @@ fn pure(dir: &str) -> (usize, usize) {
             }
             let session = Session::new(&small, check(&small, &options));
             let bytes = m.source.bytes().to_vec();
-            let out = nuni_base::on_big_stack(|| session.analyze(bytes, root, CHECKED_THROUGH));
+            let out = session.analyze(bytes, root, CHECKED_THROUGH);
             compared += 1;
             let at = format!("{case:?} {}", m.name);
             if out.verdict != m.verdict {
