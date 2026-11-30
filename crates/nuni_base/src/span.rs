@@ -84,16 +84,4 @@ impl ByteRange {
     pub fn in_file(self, file: FileId) -> Span {
         Span::new(file, self.start, self.end)
     }
-
-    /// The length in bytes.
-    #[inline]
-    pub fn len(self) -> u32 {
-        self.end - self.start
-    }
-
-    /// Whether the range covers no bytes.
-    #[inline]
-    pub fn is_empty(self) -> bool {
-        self.start == self.end
-    }
 }
