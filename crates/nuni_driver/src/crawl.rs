@@ -13,7 +13,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use nuni_base::{Diagnostic, FileId, LocalInterner, Phase, Span};
+use nuni_base::{FileId, LocalInterner};
 use nuni_syntax::SourceText;
 
 use crate::imports::{Scope, Target};
@@ -90,19 +90,11 @@ fn job<'s>(c: &Ctx<'_, 's>, i: usize) -> (Module, LocalInterner<'s>, Vec<Target>
     match catch_unwind(AssertUnwindSafe(run)) {
         Ok(done) => done,
         Err(panic) => {
-            let file = FileId(i as u32);
             let (p, m) = c.order[i];
-            let opts = crate::parse_options(&c.project.packages[p].name);
-            let (tree, local) = nuni_syntax::parse(nuni_syntax::lex(c.empty, file), file, opts);
-            let line_index = nuni_base::LineIndex::new(c.empty.bytes(), &tree.tokens.cr_ranges);
             let name = c.project.packages[p].modules[m].name.clone();
-            let mut module = Module::new(c.project, p, file, name, tree, line_index);
-            module.diagnostics = vec![Diagnostic::internal(
-                Phase::Syntax,
-                Span::new(file, 0, 0),
-                format!("internal error: {}", panic_message(&*panic)),
-            )];
-            module.panicked = true;
+            let message = panic_message(&*panic);
+            let (module, local) =
+                Module::panicked(c.project, p, FileId(i as u32), name, c.empty, &message);
             (module, local, Vec::new())
         }
     }

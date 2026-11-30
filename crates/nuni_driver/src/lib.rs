@@ -330,14 +330,24 @@ pub fn parse_file(bytes: Vec<u8>) -> ParsedFile {
     nuni_base::on_big_stack(|| {
         let file = FileId(0);
         let (source, mut diagnostics) = source_text(bytes, file);
-        let (mut tree, _) =
-            nuni_syntax::parse(nuni_syntax::lex(&source, file), file, parse_options("app"));
+        let (mut tree, _, line_index) = parse_source(&source, file, parse_options("app"));
         diagnostics.append(&mut tree.diagnostics);
         diagnostics.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
         let name = header_name(&tree, source.bytes(), file).map_or("Main".to_owned(), |(n, _)| n);
-        let line_index = LineIndex::new(source.bytes(), &tree.tokens.cr_ranges);
         ParsedFile { name, source, tree, diagnostics, line_index }
     })
+}
+
+/// `source` lexed and parsed as `file`: its tree (its diagnostics still in it), the file-local
+/// name table and the line index.
+fn parse_source<'s>(
+    source: &'s SourceText,
+    file: FileId,
+    opts: nuni_syntax::ParseOptions,
+) -> (SyntaxTree, LocalInterner<'s>, LineIndex) {
+    let (tree, local) = nuni_syntax::parse(nuni_syntax::lex(source, file), file, opts);
+    let line_index = LineIndex::new(source.bytes(), &tree.tokens.cr_ranges);
+    (tree, local, line_index)
 }
 
 /// The source text of a file; a file that is too large gets an empty text and a Limit.
@@ -533,6 +543,29 @@ impl Module {
         }
     }
 
+    /// Module `name` of package `p`, read as `file`, whose parse panicked with `message`: an
+    /// `Internal` diagnostic and the tree of `empty` (I1, I3: a tree and its source agree),
+    /// its imports not followed.
+    fn panicked<'s>(
+        project: &Project,
+        p: usize,
+        file: FileId,
+        name: String,
+        empty: &'s SourceText,
+        message: &str,
+    ) -> (Module, LocalInterner<'s>) {
+        let opts = parse_options(&project.packages[p].name);
+        let (tree, local, line_index) = parse_source(empty, file, opts);
+        let mut module = Module::new(project, p, file, name, tree, line_index);
+        module.diagnostics = vec![Diagnostic::internal(
+            Phase::Syntax,
+            Span::new(file, 0, 0),
+            format!("internal error: {message}"),
+        )];
+        module.panicked = true;
+        (module, local)
+    }
+
     fn canonical(&self) -> nuni_ir::ModuleName {
         self.canonical.expect("the merge names every module read")
     }
@@ -604,7 +637,7 @@ pub(crate) fn parse_one<'s>(
     let (text, mut diags) = source_text(written.bytes.clone(), file);
     let source = cell.get_or_init(|| text);
     let opts = parse_options(&project.packages[p].name);
-    let (mut tree, local) = nuni_syntax::parse(nuni_syntax::lex(source, file), file, opts);
+    let (mut tree, local, line_index) = parse_source(source, file, opts);
     diags.append(&mut tree.diagnostics);
     // Headers: a module of a source directory is named by its path and must say so; a
     // standalone file is named by its header.
@@ -640,7 +673,6 @@ pub(crate) fn parse_one<'s>(
     };
     let ok = !diags.iter().any(|d| d.kind == DiagKind::Error && d.phase == Phase::Syntax);
     let analyzable = ok || tree.analyzable();
-    let line_index = LineIndex::new(source.bytes(), &tree.tokens.cr_ranges);
     let mut module = Module::new(project, p, file, name, tree, line_index);
     if analyzable {
         module.written = imports_of(&module.tree, source.bytes(), file, project, p);
