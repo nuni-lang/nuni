@@ -546,8 +546,15 @@ impl Hir {
     /// A `let`'s definitions (its `defs`, as `LetDefId`s) split into groups of mutually
     /// dependent definitions, in dependency order: each group ends at a definition marked
     /// [`LetDef::group_end`].
-    pub fn let_groups(&self, defs: Range<LetDefId>) -> impl Iterator<Item = &[u32]> {
-        self.extra[defs.as_usize()].split_inclusive(|&d| self.let_defs[LetDefId(d)].group_end)
+    pub fn let_groups(&self, defs: Range<LetDefId>) -> impl Iterator<Item = Range<LetDefId>> {
+        let mut start = defs.start;
+        self.extra[defs.as_usize()].split_inclusive(|&d| self.let_defs[LetDefId(d)].group_end).map(
+            move |g| {
+                let group = Range::new(start, g.len() as u32);
+                start += group.len;
+                group
+            },
+        )
     }
 
     /// The text of pool entry `id` (a [`PatLit::Char`] or [`PatLit::Str`]).
@@ -573,6 +580,7 @@ impl Hir {
         &self,
         r: Range<(A, B)>,
     ) -> impl ExactSizeIterator<Item = (A, B)> + '_ {
+        debug_assert!(r.len % 2 == 0, "a pair range of odd length {}", r.len);
         self.extra[r.as_usize()]
             .as_chunks::<2>()
             .0

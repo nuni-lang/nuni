@@ -353,10 +353,7 @@ fn facts(result: &nuni_driver::ProjectResult, root: usize) -> Facts {
         for (e, k) in hir.exprs.iter_enumerated() {
             let nuni_ir::ExprKind::Let { defs, .. } = *k else { continue };
             let affected = hir.let_groups(defs).any(|group| {
-                group.len() > 1
-                    && group
-                        .iter()
-                        .any(|&d| hir.let_defs[nuni_ir::LetDefId(d)].annotation.is_none())
+                group.len > 1 && hir.ids(group).any(|d| hir.let_defs[d].annotation.is_none())
             });
             if !affected {
                 continue;

@@ -2,15 +2,15 @@ plant: limit-place
 sets: adversarial
 A Limit's place: inference's limits one byte later.
 diff --git a/crates/nuni_types/src/infer/mod.rs b/crates/nuni_types/src/infer/mod.rs
-index d053cf4..8197fdb 100644
+index 71c6ba6..b310d42 100644
 --- a/crates/nuni_types/src/infer/mod.rs
 +++ b/crates/nuni_types/src/infer/mod.rs
-@@ -223,7 +223,7 @@ impl<'a> Infer<'a> {
-     pub(super) fn limit(&mut self, code: DiagCode, at: (u32, u32), msg: &str) {
+@@ -224,7 +224,7 @@ impl<'a> Infer<'a> {
+     pub(super) fn limit(&mut self, code: DiagCode, at: ByteRange, msg: &str) {
          if !self.limited {
              self.limited = true;
 -            let span = self.span(at);
-+            let span = self.span((at.0 + 1, at.1));
++            let span = self.span(ByteRange::new(at.start + 1, at.end));
              self.diags.push(Diagnostic::limit(Phase::Types, code, span, msg));
          }
      }

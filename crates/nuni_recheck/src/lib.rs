@@ -1251,7 +1251,7 @@ impl Tree {
                 ExprKind::Let { defs, body } => {
                     set(body, p);
                     for group in hir.let_groups(defs) {
-                        let group: Vec<LetDefId> = group.iter().map(|&d| LetDefId(d)).collect();
+                        let group: Vec<LetDefId> = hir.ids(group).collect();
                         for &d in &group {
                             set(hir.let_defs[d].body, Up::LetDef(d));
                             let_of.insert(d, (e, group.clone()));

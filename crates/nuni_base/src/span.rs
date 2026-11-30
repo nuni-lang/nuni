@@ -1,9 +1,10 @@
 //! Source locations and the IDs of files and modules.
 //!
-//! A [`Span`] is a half-open byte range in one file; a [`ByteRange`] is the same range where the
-//! file is known from context (a module's HIR, whose spans are all in its one file). Byte offsets are the only stored form;
-//! line and column are derived on demand through [`crate::LineIndex`], because the two
-//! consumers want different columns (Elm counts code points, an LSP counts UTF-16 units).
+//! A [`Span`] is a half-open byte range in one file; a [`ByteRange`] is the same range where
+//! the file is known from context (a module's HIR, whose spans are all in its one file). Byte
+//! offsets are the only stored form; line and column are derived on demand through
+//! [`crate::LineIndex`], because the two consumers want different columns (Elm counts code
+//! points, an LSP counts UTF-16 units).
 
 use crate::newtype_index;
 

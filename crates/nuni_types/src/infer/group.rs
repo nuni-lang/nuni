@@ -9,11 +9,11 @@ impl Infer<'_> {
     /// first (annotated ones from their annotations, generalized at once; the others
     /// monomorphic within the group), then bodies, then generalization at the `let`'s level.
     /// A destructuring generalizes each local it binds on its own (`constrainDestruct`).
-    pub(super) fn let_group(&mut self, group: &[u32]) {
+    pub(super) fn let_group(&mut self, group: Range<LetDefId>) {
         let hir = self.hir;
         let outer = self.cur_level;
         self.cur_level = outer + 1;
-        let defs: Vec<LetDef> = group.iter().map(|&d| hir.let_defs[LetDefId(d)]).collect();
+        let defs: Vec<LetDef> = hir.ids(group).map(|d| hir.let_defs[d]).collect();
         // Per definition: its type variable.
         let mut vars = Vec::with_capacity(defs.len());
         for def in &defs {
