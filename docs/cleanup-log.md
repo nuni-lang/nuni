@@ -246,3 +246,9 @@ session tests; the fuzz target). Driver source 2,365 lines (lib 867, session 262
 - polish: the recorder computes the listing once (outcome_entries returns it for entries); Inject's docs name every phase it reaches.
 - polish: pipeline.rs's helper returns the SessionOutput and the syntax diagnostics (the Output struct imitated the deleted helper).
 - polish: parse_roundtrip_wellformed takes elm/core from the vendored prelude and requires it (it fell back silently to no dependencies without the corpus cache); the fuzz crate drops nuni_elm_project.
+- Gate after the cleanup (ce6e1e5): full suite 67 binaries green; self-snapshot 0 differences.
+  Driver source after: 2,411 lines (lib 585, module 333, imports 267, crawl 245, session 244,
+  schedule 205, analyze 178, pool 146, decide 144, listing 65): the growth over the baseline is
+  `Module::analyze`'s and the module split's docs; check_on_this_thread 140 lines to 45.
+- For the owner: `analyze_module` and its job became crate-private, against the plan's "(pub)"
+  (the cleanup review's B1; plan Amendments); a one-line revert if a public entry is wanted.
