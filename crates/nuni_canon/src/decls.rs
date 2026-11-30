@@ -94,26 +94,27 @@ impl Lower<'_> {
                     .then_some((a.name, i))
             })
             .collect();
-        let edges: Vec<Vec<usize>> = aliases
+        let edges: Vec<Vec<u32>> = aliases
             .iter()
             .map(|&d| {
                 let mut heads = Vec::new();
                 if let Some(body) = self.type_child(d) {
                     self.unqualified_heads(body, &mut heads);
                 }
-                heads.iter().filter_map(|h| alias_index.get(h).copied()).collect()
+                heads.iter().filter_map(|h| alias_index.get(h).map(|&i| i as u32)).collect()
             })
             .collect();
         let mut recursive = vec![false; aliases.len()];
-        for scc in super::tarjan(aliases.len(), &edges) {
-            if scc.len() > 1 || edges[scc[0]].contains(&scc[0]) {
-                let first = scc[0];
+        let sccs = nuni_base::graph::sccs(&edges);
+        for (c, scc) in sccs.iter().enumerate() {
+            if sccs.cyclic(c) {
+                let first = scc[0] as usize;
                 let a = &self.hir.aliases[first];
                 let msg = format!("the type alias `{}` refers to itself", self.text(a.name));
                 let at = a.name_span;
                 self.names(codes::RECURSIVE_ALIAS, at, msg);
-                for i in scc {
-                    recursive[i] = true;
+                for &i in scc {
+                    recursive[i as usize] = true;
                 }
             }
         }

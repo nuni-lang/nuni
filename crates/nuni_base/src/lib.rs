@@ -1,10 +1,11 @@
 //! Foundations shared by every nuni crate: byte spans, file and module IDs, diagnostics and
-//! the phase order, the line index, the deterministic symbol interner, a fast hasher and
-//! typed index vectors.
+//! the phase order, the line index, the deterministic symbol interner, a fast hasher, typed
+//! index vectors and the strongly connected components every graph walk shares.
 //!
 //! This crate knows no syntax. Everything here is small, `std`-only and allocation-light.
 
 pub mod diag;
+pub mod graph;
 pub mod hash;
 pub mod index;
 pub mod interner;

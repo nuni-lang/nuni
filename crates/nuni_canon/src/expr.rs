@@ -695,13 +695,13 @@ impl Lower<'_> {
         }
 
         // Cycles (`detectCycles`): a cycle may run only through functions.
-        let edges: Vec<Vec<usize>> =
-            frame_data.deps.iter().map(|d| d.iter().map(|&n| n as usize).collect()).collect();
-        let sccs = super::tarjan(defs.len(), &edges);
+        let sccs = nuni_base::graph::sccs(&frame_data.deps);
         let mut ids = Vec::with_capacity(defs.len());
-        for scc in &sccs {
-            let cyclic = scc.len() > 1 || edges[scc[0]].contains(&scc[0]);
-            if cyclic && let Some(&bad) = scc.iter().find(|&&i| no_params[i]) {
+        for (c, scc) in sccs.iter().enumerate() {
+            if sccs.cyclic(c)
+                && let Some(&bad) = scc.iter().find(|&&i| no_params[i as usize])
+            {
+                let bad = bad as usize;
                 let at = match defs[bad].local {
                     Some(l) => self.hir.locals[l].1,
                     None => self.node_bytes(nodes[bad].0),
@@ -713,7 +713,7 @@ impl Lower<'_> {
                 self.names(codes::CYCLIC_VALUE, at, msg);
             }
             for (k, &i) in scc.iter().enumerate() {
-                let mut def = defs[i];
+                let mut def = defs[i as usize];
                 def.group_end = k + 1 == scc.len();
                 ids.push(self.hir.let_defs.push(def).0);
             }

@@ -161,75 +161,28 @@ impl<'a> Scope<'a> {
     }
 }
 
-/// Members of import cycles among reachable slots (Tarjan's algorithm, iterative): every
-/// strongly connected component with more than one member, or a module importing itself
-/// (`Build.hs:612-631` reports a `CyclicSCC`, which includes a self-loop).
+/// Members of import cycles among reachable slots ([`nuni_base::graph::sccs`]): every strongly
+/// connected component with more than one member, or a module importing itself
+/// (`Build.hs:612-631` reports a `CyclicSCC`, which includes a self-loop). An unreachable
+/// module's imports are left out; no reachable module imports one (the crawl queues every
+/// target of every module it parses), so this only keeps unreachable cycles out.
 pub(crate) fn cycles(targets: &[Vec<Target>], reachable: &[bool]) -> Vec<bool> {
-    const UNSEEN: u32 = u32::MAX;
-    let n = targets.len();
-    let edges = |v: usize| {
-        targets[v].iter().filter_map(|t| match *t {
-            Target::Module(m) => Some(m),
-            _ => None,
+    let edges: Vec<Vec<u32>> = targets
+        .iter()
+        .zip(reachable)
+        .map(|(ts, &r)| {
+            let modules = ts.iter().filter_map(|t| match *t {
+                Target::Module(m) => Some(m as u32),
+                Target::Kernel | Target::Problem => None,
+            });
+            if r { modules.collect() } else { Vec::new() }
         })
-    };
-    let mut index = vec![UNSEEN; n];
-    let mut low = vec![0u32; n];
-    let mut on_stack = vec![false; n];
-    let mut stack: Vec<usize> = Vec::new();
-    let mut in_cycle = vec![false; n];
-    let mut next = 0u32;
-    // (vertex, position in its edge list)
-    let mut call: Vec<(usize, usize)> = Vec::new();
-    for root in (0..n).filter(|&v| reachable[v]) {
-        if index[root] != UNSEEN {
-            continue;
-        }
-        call.push((root, 0));
-        index[root] = next;
-        low[root] = next;
-        next += 1;
-        stack.push(root);
-        on_stack[root] = true;
-        while let Some(&mut (v, ref mut pos)) = call.last_mut() {
-            // The next module edge of `v`, from `pos` on (linear in its imports overall).
-            let next_edge = targets[v][*pos..].iter().position(|t| matches!(t, Target::Module(_)));
-            if let Some(k) = next_edge {
-                let Target::Module(w) = targets[v][*pos + k] else { unreachable!() };
-                *pos += k + 1;
-                if index[w] == UNSEEN {
-                    index[w] = next;
-                    low[w] = next;
-                    next += 1;
-                    stack.push(w);
-                    on_stack[w] = true;
-                    call.push((w, 0));
-                } else if on_stack[w] {
-                    low[v] = low[v].min(index[w]);
-                }
-                continue;
-            }
-            call.pop();
-            if let Some(&(parent, _)) = call.last() {
-                low[parent] = low[parent].min(low[v]);
-            }
-            if low[v] == index[v] {
-                let mut members = Vec::new();
-                loop {
-                    let w = stack.pop().expect("v is on the stack");
-                    on_stack[w] = false;
-                    members.push(w);
-                    if w == v {
-                        break;
-                    }
-                }
-                let self_loop = edges(v).any(|w| w == v);
-                if members.len() > 1 || self_loop {
-                    for w in members {
-                        in_cycle[w] = true;
-                    }
-                }
-            }
+        .collect();
+    let sccs = nuni_base::graph::sccs(&edges);
+    let mut in_cycle = vec![false; targets.len()];
+    for c in (0..sccs.len()).filter(|&c| sccs.cyclic(c)) {
+        for &m in sccs.get(c) {
+            in_cycle[m as usize] = true;
         }
     }
     in_cycle
@@ -244,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn tarjan_finds_every_cycle_and_self_import() {
+    fn cycles_are_found_with_self_imports_among_reachable_modules() {
         // 0 -> 1 -> 2 -> 0 is a cycle; 3 -> 3 imports itself; 4 -> 0 depends on the cycle;
         // 5 -> 6 is acyclic.
         let g = graph(&[&[1], &[2], &[0], &[3], &[0], &[6], &[]]);
@@ -256,7 +209,7 @@ mod tests {
     }
 
     #[test]
-    fn tarjan_is_iterative() {
+    fn cycles_need_no_recursion() {
         // A 200,000-long chain closed into a cycle, and a chain with no cycle.
         let n = 200_000;
         let mut g: Vec<Vec<Target>> = (0..n).map(|i| vec![Target::Module((i + 1) % n)]).collect();

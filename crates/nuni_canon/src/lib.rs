@@ -28,6 +28,7 @@ pub(crate) mod env;
 mod expr;
 mod literal;
 
+use nuni_base::graph;
 use nuni_base::hash::FxHashMap as HashMap;
 
 use nuni_base::{
@@ -610,106 +611,47 @@ impl<'a> Lower<'a> {
 
     fn order(&mut self) {
         let n = self.hir.defs.len();
-        let all: Vec<Vec<usize>> = (0..n)
-            .map(|i| self.deps[DefIndex::from_usize(i)].0.iter().map(|d| d.index()).collect())
+        let all: Vec<Vec<u32>> = (0..n)
+            .map(|i| {
+                self.deps[DefIndex::from_usize(i)].0.iter().map(|d| d.index() as u32).collect()
+            })
             .collect();
-        let sccs = tarjan(n, &all);
-        let cyclic: Vec<bool> =
-            sccs.iter().map(|scc| scc.len() > 1 || all[scc[0]].contains(&scc[0])).collect();
-        for (scc, _) in sccs.iter().zip(&cyclic).filter(|(_, c)| **c) {
+        let sccs = graph::sccs(&all);
+        for c in (0..sccs.len()).filter(|&c| sccs.cyclic(c)) {
+            let scc = sccs.get(c);
             // Direct references from zero-parameter definitions, within the component.
-            let local: HashMap<usize, usize> =
-                scc.iter().enumerate().map(|(k, &d)| (d, k)).collect();
-            let direct: Vec<Vec<usize>> = scc
+            let local: HashMap<u32, u32> =
+                scc.iter().enumerate().map(|(k, &d)| (d, k as u32)).collect();
+            let direct: Vec<Vec<u32>> = scc
                 .iter()
                 .map(|&d| {
-                    let def = &self.hir.defs[DefIndex::from_usize(d)];
+                    let def = &self.hir.defs[DefIndex::from_usize(d as usize)];
                     if def.params.len > 0 {
                         return Vec::new();
                     }
-                    self.deps[DefIndex::from_usize(d)]
+                    self.deps[DefIndex::from_usize(d as usize)]
                         .1
                         .iter()
-                        .filter_map(|x| local.get(&x.index()).copied())
+                        .filter_map(|x| local.get(&(x.index() as u32)).copied())
                         .collect()
                 })
                 .collect();
-            for sub in tarjan(scc.len(), &direct) {
-                let bad = sub.len() > 1 || direct[sub[0]].contains(&sub[0]);
-                if bad {
-                    let first = DefIndex::from_usize(scc[*sub.iter().min().expect("non-empty")]);
-                    let def = self.hir.defs[first];
-                    let msg = format!(
-                        "the `{}` value is defined directly in terms of itself, causing an infinite loop",
-                        self.text(def.name)
-                    );
-                    self.names(codes::CYCLIC_VALUE, def.name_span, msg);
-                }
+            let subs = graph::sccs(&direct);
+            for k in (0..subs.len()).filter(|&k| subs.cyclic(k)) {
+                // The component's first member (members are ascending).
+                let first = DefIndex::from_usize(scc[subs.get(k)[0] as usize] as usize);
+                let def = self.hir.defs[first];
+                let msg = format!(
+                    "the `{}` value is defined directly in terms of itself, causing an infinite loop",
+                    self.text(def.name)
+                );
+                self.names(codes::CYCLIC_VALUE, def.name_span, msg);
             }
         }
-        self.hir.set_sccs(
-            sccs.into_iter().zip(cyclic).map(|(s, c)| (s.into_iter().map(DefIndex::from_usize), c)),
-        );
+        self.hir.set_sccs((0..sccs.len()).map(|c| {
+            (sccs.get(c).iter().map(|&d| DefIndex::from_usize(d as usize)), sccs.cyclic(c))
+        }));
     }
-}
-
-/// Tarjan's strongly connected components (Tarjan 1972), iterative so deep dependency chains
-/// cannot overflow the stack. Components come out in reverse topological order: every
-/// component appears after the components it depends on. Each component's members are in
-/// ascending order.
-pub fn tarjan(n: usize, edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
-    const UNSEEN: usize = usize::MAX;
-    let mut index = vec![UNSEEN; n];
-    let mut low = vec![0; n];
-    let mut on_stack = vec![false; n];
-    let mut stack = Vec::new();
-    let mut out = Vec::new();
-    let mut next = 0;
-    for root in 0..n {
-        if index[root] != UNSEEN {
-            continue;
-        }
-        let mut call: Vec<(usize, usize)> = vec![(root, 0)];
-        index[root] = next;
-        low[root] = next;
-        next += 1;
-        stack.push(root);
-        on_stack[root] = true;
-        while let Some(&mut (v, ref mut i)) = call.last_mut() {
-            if let Some(&w) = edges[v].get(*i) {
-                *i += 1;
-                if index[w] == UNSEEN {
-                    index[w] = next;
-                    low[w] = next;
-                    next += 1;
-                    stack.push(w);
-                    on_stack[w] = true;
-                    call.push((w, 0));
-                } else if on_stack[w] {
-                    low[v] = low[v].min(index[w]);
-                }
-            } else {
-                call.pop();
-                if let Some(&(parent, _)) = call.last() {
-                    low[parent] = low[parent].min(low[v]);
-                }
-                if low[v] == index[v] {
-                    let mut comp = Vec::new();
-                    loop {
-                        let w = stack.pop().expect("on stack");
-                        on_stack[w] = false;
-                        comp.push(w);
-                        if w == v {
-                            break;
-                        }
-                    }
-                    comp.sort_unstable();
-                    out.push(comp);
-                }
-            }
-        }
-    }
-    out
 }
 
 /// What [`canonicalize`] reads.
@@ -818,31 +760,4 @@ pub fn canonicalize(c: &ModuleInput<'_>) -> (Hir, Vec<Diagnostic>) {
 fn inside(ranges: &[(u32, u32)], at: (u32, u32)) -> bool {
     let i = ranges.partition_point(|&(s, _)| s <= at.0);
     i > 0 && at.1 <= ranges[i - 1].1
-}
-
-#[cfg(test)]
-mod tests {
-    use super::tarjan;
-
-    #[test]
-    fn tarjan_orders_dependencies_first_and_finds_self_loops() {
-        // 0 -> 1 -> 2 -> 1, 3 -> 3, 4 alone.
-        let edges = vec![vec![1], vec![2], vec![1], vec![3], vec![]];
-        let sccs = tarjan(5, &edges);
-        let pos = |x: usize| sccs.iter().position(|c| c.contains(&x)).unwrap();
-        assert!(pos(1) < pos(0), "dependencies come first: {sccs:?}");
-        assert_eq!(sccs[pos(1)], vec![1, 2]);
-        assert_eq!(sccs[pos(3)], vec![3]);
-        assert_eq!(sccs.len(), 4);
-    }
-
-    #[test]
-    fn tarjan_handles_long_chains_without_recursion() {
-        let n = 200_000;
-        let edges: Vec<Vec<usize>> =
-            (0..n).map(|i| if i + 1 < n { vec![i + 1] } else { vec![] }).collect();
-        let sccs = tarjan(n, &edges);
-        assert_eq!(sccs.len(), n);
-        assert_eq!(sccs[0], vec![n - 1]);
-    }
 }
