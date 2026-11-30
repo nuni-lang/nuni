@@ -7,17 +7,18 @@ use nuni_driver::{
 };
 use nuni_ir::TypeView;
 
-fn project(src: String) -> Project {
+/// One application package of these modules.
+fn project(modules: Vec<(&str, String)>) -> Project {
+    let modules = modules
+        .into_iter()
+        .map(|(name, src)| ModuleSource {
+            name: name.into(),
+            bytes: src.into_bytes(),
+            in_source_dir: true,
+        })
+        .collect();
     Project {
-        packages: vec![Package {
-            name: "app".into(),
-            modules: vec![ModuleSource {
-                name: "Main".into(),
-                bytes: src.into_bytes(),
-                in_source_dir: true,
-            }],
-            ..Package::default()
-        }],
+        packages: vec![Package { name: "app".into(), modules, ..Package::default() }],
         root: 0,
     }
 }
@@ -29,7 +30,7 @@ fn chained_definitions_deepen_types_until_the_limit() {
     for n in 1..20_000 {
         src.push_str(&format!("\n\nx{n} =\n    \\_ -> x{}\n", n - 1));
     }
-    let result = check(&project(src), &Options::default());
+    let result = check(&project(vec![("Main", src)]), &Options::default());
     let m = &result.modules[0];
     assert_eq!(m.verdict, Verdict::Limit, "{:?}", m.diagnostics.first());
 }
@@ -40,7 +41,7 @@ fn short_chains_are_accepted() {
     for n in 1..100 {
         src.push_str(&format!("\n\nx{n} =\n    \\_ -> x{}\n", n - 1));
     }
-    let result = check(&project(src), &Options::default());
+    let result = check(&project(vec![("Main", src)]), &Options::default());
     assert_eq!(result.modules[0].verdict, Verdict::Accept, "{:?}", result.modules[0].diagnostics);
 }
 
@@ -63,7 +64,7 @@ fn types_shared_by_unification_are_walked_once() {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let r = check(
-            &project(src),
+            &project(vec![("Main", src)]),
             &Options { retain: nuni_driver::Retain::TypedIr, ..Options::default() },
         );
         let _ = tx.send(r);
@@ -83,7 +84,7 @@ fn types_shared_by_unification_are_walked_once() {
 #[test]
 fn a_header_naming_another_module_is_a_syntax_error_at_the_name() {
     let src = "module Other exposing (..)\n\n\nx =\n    1\n".to_owned();
-    let result = check(&project(src), &Options::default());
+    let result = check(&project(vec![("Main", src)]), &Options::default());
     let m = &result.modules[0];
     assert_eq!(m.verdict, Verdict::Reject(nuni_base::Phase::Syntax));
     let d = m
@@ -98,7 +99,7 @@ fn a_header_naming_another_module_is_a_syntax_error_at_the_name() {
 #[test]
 fn a_source_directory_module_needs_a_header() {
     for src in ["", "x =\n    1\n", "-- a comment\nx =\n    1\n"] {
-        let result = check(&project(src.to_owned()), &Options::default());
+        let result = check(&project(vec![("Main", src.to_owned())]), &Options::default());
         let m = &result.modules[0];
         assert_eq!(m.verdict, Verdict::Reject(nuni_base::Phase::Syntax), "{src:?}");
         assert!(
@@ -111,7 +112,7 @@ fn a_source_directory_module_needs_a_header() {
 
 #[test]
 fn a_standalone_file_needs_no_header() {
-    let mut p = project("x =\n    1\n".to_owned());
+    let mut p = project(vec![("Main", "x =\n    1\n".to_owned())]);
     p.packages[0].modules[0].in_source_dir = false;
     let result = check(&p, &Options::default());
     assert_eq!(result.modules[0].verdict, Verdict::Accept, "{:?}", result.modules[0].diagnostics);
@@ -128,7 +129,7 @@ fn aliases_used_twice_by_each_other_are_expanded_once() {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let options = Options { through: nuni_base::Phase::Names, ..Options::default() };
-        let _ = tx.send(check(&project(src), &options));
+        let _ = tx.send(check(&project(vec![("Main", src)]), &options));
     });
     let result = rx
         .recv_timeout(std::time::Duration::from_secs(30))
@@ -140,7 +141,7 @@ fn aliases_used_twice_by_each_other_are_expanded_once() {
 /// `Ops` declaring `+` and `Main` using it.
 fn with_plus(main: String) -> Project {
     let ops = "module Ops exposing (..)\n\n\ninfix left 6 (+) = add\n\n\nadd a b =\n    a\n";
-    let mut p = project(main);
+    let mut p = project(vec![("Main", main)]);
     p.packages[0].name = "elm/core".into();
     p.packages[0].modules.push(ModuleSource {
         name: "Ops".into(),
@@ -217,7 +218,7 @@ fn an_arrow_chain_past_the_type_depth_is_a_limit() {
             src.push_str("\n    -> U");
         }
         src.push_str("\nf x =\n    f x\n");
-        project(src)
+        project(vec![("Main", src)])
     };
     for n in [20_000, 300_000] {
         let (v, d) = main_verdict(chain(n));
@@ -237,7 +238,7 @@ fn a_cons_pattern_chain_of_300_000_is_checked() {
         src.push_str(&format!("\n            :: a{i}"));
     }
     src.push_str("\n            :: rest ->\n            rest\n\n        _ ->\n            l\n");
-    let (v, d) = main_verdict(project(src));
+    let (v, d) = main_verdict(project(vec![("Main", src)]));
     assert_eq!(v, Verdict::Accept, "{d:?}");
 }
 
@@ -258,18 +259,7 @@ fn arrow_alias(name: &str, arrows: usize) -> String {
 
 /// One application package of these modules, checked with the typed IR kept.
 fn check_modules(modules: Vec<(&str, String)>) -> ProjectResult {
-    let modules = modules
-        .into_iter()
-        .map(|(name, src)| ModuleSource {
-            name: name.into(),
-            bytes: src.into_bytes(),
-            in_source_dir: true,
-        })
-        .collect();
-    let p = Project {
-        packages: vec![Package { name: "app".into(), modules, ..Package::default() }],
-        root: 0,
-    };
+    let p = project(modules);
     let options = Options { retain: Retain::TypedIr, ..Options::default() };
     nuni_base::on_big_stack(move || check(&p, &options))
 }
