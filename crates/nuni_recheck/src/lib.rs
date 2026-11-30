@@ -47,7 +47,7 @@ pub fn recheck(typed: &TypedIr, deps: &[Arc<Interface>]) -> Result<(), Vec<Reche
         t: typed,
         deps,
         class: nuni_ir::alias_classes(&typed.types),
-        inst: typed.inst.iter().map(|&(e, start, len)| (e, (start, len))).collect(),
+        inst: typed.inst.iter().copied().collect(),
         errors: Vec::new(),
         ground: Default::default(),
         ground_pairs: Default::default(),
@@ -137,7 +137,7 @@ struct Check<'a> {
     t: &'a TypedIr,
     deps: &'a [Arc<Interface>],
     class: IndexVec<TypeId, u32>,
-    inst: HashMap<ExprId, (u32, u32)>,
+    inst: HashMap<ExprId, Range<TypeId>>,
     errors: Vec<RecheckError>,
     /// Per scheme table (by address) and type: whether it reaches no variable, and for a
     /// record whether its fields all are (its extension aside).
@@ -431,14 +431,12 @@ impl<'a> Check<'a> {
             ExprKind::Global(g) if g.item.kind() == ItemKind::Ctor => self.ctor_use(e, g, t),
             ExprKind::Global(g) if g.item.kind() == ItemKind::Alias => self.alias_ctor_use(e, g, t),
             ExprKind::Record(r) => {
-                let pairs = hir.extra(r);
                 let ok = match self.view(t) {
                     TypeView::Record { fields, ext: None, .. } => {
-                        fields.len() * 2 == pairs.len()
-                            && pairs.chunks(2).all(|p| match p {
-                                [f, x] => field(fields, nuni_base::Symbol::from_raw(*f))
-                                    .is_some_and(|y| self.eq(y, self.t.expr_type[ExprId(*x)])),
-                                _ => false,
+                        let mut pairs = hir.pairs(r);
+                        fields.len() == pairs.len()
+                            && pairs.all(|(f, x)| {
+                                field(fields, f).is_some_and(|y| self.eq(y, self.t.expr_type[x]))
                             })
                     }
                     _ => false,
@@ -473,11 +471,8 @@ impl<'a> Check<'a> {
             ExprKind::Update { record, fields } => {
                 let rt = self.t.expr_type[record];
                 let ok = (matches!(self.view(rt), TypeView::Error) || self.eq(t, rt))
-                    && hir.extra(fields).chunks(2).all(|p| match p {
-                        [f, x] => self
-                            .field_of(t, nuni_base::Symbol::from_raw(*f))
-                            .is_some_and(|y| self.eq(y, self.t.expr_type[ExprId(*x)])),
-                        _ => false,
+                    && hir.pairs(fields).all(|(f, x)| {
+                        self.field_of(t, f).is_some_and(|y| self.eq(y, self.t.expr_type[x]))
                     });
                 if !ok {
                     self.fail(format!("{e:?}: an update recorded as {}", self.show(t)));
@@ -501,8 +496,8 @@ impl<'a> Check<'a> {
                     TypeView::App(c, [elem]) if c == TyCon::LIST => *elem,
                     _ => return self.fail(format!("{e:?}: a list recorded as {}", self.show(t))),
                 };
-                for &x in hir.extra(r) {
-                    let xt = self.t.expr_type[ExprId(x)];
+                for x in hir.ids(r) {
+                    let xt = self.t.expr_type[x];
                     if !self.eq(xt, elem) {
                         let msg = format!(
                             "{e:?}: list entry {} in a list of {}",
@@ -516,12 +511,9 @@ impl<'a> Check<'a> {
             ExprKind::Tuple(r) => {
                 let ok = match self.view(t) {
                     TypeView::Tuple(xs) => {
-                        let members = hir.extra(r);
+                        let members = hir.ids(r);
                         xs.len() == members.len()
-                            && xs
-                                .iter()
-                                .zip(members)
-                                .all(|(&x, &m)| self.eq(x, self.t.expr_type[ExprId(m)]))
+                            && xs.iter().zip(members).all(|(&x, m)| self.eq(x, self.t.expr_type[m]))
                     }
                     _ => false,
                 };
@@ -530,9 +522,8 @@ impl<'a> Check<'a> {
                 }
             }
             ExprKind::If { branches, otherwise } => {
-                for pair in hir.extra(branches).chunks(2) {
-                    let (c, b) =
-                        (self.t.expr_type[ExprId(pair[0])], self.t.expr_type[ExprId(pair[1])]);
+                for (c, b) in hir.pairs(branches) {
+                    let (c, b) = (self.t.expr_type[c], self.t.expr_type[b]);
                     if !matches!(self.view(c), TypeView::Error | TypeView::App(TyCon::BOOL, [])) {
                         self.fail(format!("{e:?}: an `if` condition of type {}", self.show(c)));
                     }
@@ -555,9 +546,8 @@ impl<'a> Check<'a> {
             }
             ExprKind::Case { scrutinee, branches } => {
                 let st = self.t.expr_type[scrutinee];
-                for pair in hir.extra(branches).chunks(2) {
-                    let (p, b) =
-                        (self.t.pat_type[PatId(pair[0])], self.t.expr_type[ExprId(pair[1])]);
+                for (p, b) in hir.pairs(branches) {
+                    let (p, b) = (self.t.pat_type[p], self.t.expr_type[b]);
                     if !self.eq(p, st) {
                         self.fail(format!(
                             "{e:?}: a `case` pattern {} on a scrutinee of {}",
@@ -599,8 +589,8 @@ impl<'a> Check<'a> {
             }
             ExprKind::Call { func, args } => {
                 let mut cur = self.t.expr_type[func];
-                for &a in hir.extra(args) {
-                    let at = self.t.expr_type[ExprId(a)];
+                for a in hir.ids(args) {
+                    let at = self.t.expr_type[a];
                     match self.view(cur) {
                         // A poisoned function leaves its result unconstrained (I6).
                         TypeView::Error => return,
@@ -647,9 +637,7 @@ impl<'a> Check<'a> {
     /// The use `e`'s instantiation row (`TypedIr::inst`), if it has one.
     fn row(&self, e: ExprId) -> Option<&'a [TypeId]> {
         let tir = self.t;
-        self.inst
-            .get(&e)
-            .map(|&(start, len)| &tir.inst_args[start as usize..(start + len) as usize])
+        self.inst.get(&e).map(|&r| slice(&tir.inst_args, r))
     }
 
     /// A use of a value: its definition's scheme under the use's `inst` row.
@@ -826,7 +814,7 @@ impl<'a> Check<'a> {
                 let ok = match self.view(t) {
                     TypeView::Tuple(xs) => {
                         xs.len() == r.len as usize
-                            && xs.iter().zip(hir.extra(r)).all(|(&x, &q)| self.eq(x, pt(PatId(q))))
+                            && xs.iter().zip(hir.ids(r)).all(|(&x, q)| self.eq(x, pt(q)))
                     }
                     _ => false,
                 };
@@ -835,7 +823,7 @@ impl<'a> Check<'a> {
             PatKind::List(r) => {
                 let ok = match self.view(t) {
                     TypeView::App(c, [e]) if c == TyCon::LIST => {
-                        hir.extra(r).iter().all(|&q| self.eq(*e, pt(PatId(q))))
+                        hir.ids(r).all(|q| self.eq(*e, pt(q)))
                     }
                     _ => false,
                 };
@@ -852,8 +840,7 @@ impl<'a> Check<'a> {
             }
             PatKind::Ctor { head, args } => self.ctor_pattern(hir.heads[head as usize], args, t),
             PatKind::Record(r) => {
-                let ok = hir.extra(r).iter().all(|&l| {
-                    let l = LocalId(l);
+                let ok = hir.ids(r).all(|l| {
                     self.field_of(t, hir.locals[l].0).is_some_and(|y| self.eq(y, tir.local_type[l]))
                 });
                 (!ok).then(|| "is a record of other fields".to_owned())
@@ -921,7 +908,12 @@ impl<'a> Check<'a> {
 
     /// A constructor pattern of type `t`: the union applied to some arguments, and each
     /// argument pattern its constructor argument type under them (and their classes).
-    fn ctor_pattern(&mut self, g: nuni_ir::GlobalRef, args: Range, t: TypeId) -> Option<String> {
+    fn ctor_pattern(
+        &mut self,
+        g: nuni_ir::GlobalRef,
+        args: Range<PatId>,
+        t: TypeId,
+    ) -> Option<String> {
         let Some(iface) = self.deps.get(g.module.0 as usize) else {
             return Some(format!("has no interface for {:?}", g.module));
         };
@@ -944,12 +936,12 @@ impl<'a> Check<'a> {
             }
         }
         let tir = self.t;
-        let pats = tir.hir.extra(args);
+        let pats = tir.hir.ids(args);
         if pats.len() != ctor.args.len() {
             return Some("has the wrong number of arguments".to_owned());
         }
-        for (&a, &q) in ctor.args.iter().zip(pats) {
-            if !self.scheme_eq(src, a, &subst, tir.pat_type[PatId(q)]) {
+        for (&a, q) in ctor.args.iter().zip(pats) {
+            if !self.scheme_eq(src, a, &subst, tir.pat_type[q]) {
                 return Some("has an argument of another type".to_owned());
             }
         }
@@ -1056,12 +1048,12 @@ impl<'a> Check<'a> {
     fn peel_params(
         &mut self,
         ty: TypeId,
-        params: Range,
+        params: Range<PatId>,
     ) -> Result<Option<TypeId>, (TypeId, TypeId)> {
         let tir = self.t;
         let mut cur = ty;
-        for &p in tir.hir.extra(params) {
-            let pt = tir.pat_type[PatId(p)];
+        for p in tir.hir.ids(params) {
+            let pt = tir.pat_type[p];
             match self.view(cur) {
                 TypeView::Error => return Ok(None),
                 TypeView::Fn(a, r) if self.eq(a, pt) => cur = r,
@@ -1193,7 +1185,7 @@ fn field(fields: &[(nuni_base::Symbol, TypeId)], f: nuni_base::Symbol) -> Option
     fields.binary_search_by_key(&f, |&(g, _)| g).ok().map(|i| fields[i].1)
 }
 
-fn slice(pool: &[TypeId], r: Range) -> &[TypeId] {
+fn slice(pool: &[TypeId], r: Range<TypeId>) -> &[TypeId] {
     &pool[r.as_usize()]
 }
 
@@ -1223,63 +1215,58 @@ struct Tree {
 impl Tree {
     fn new(hir: &nuni_ir::Hir) -> Tree {
         let mut up = vec![None; hir.exprs.len()];
-        let mut set = |e: u32, u: Up| up[e as usize] = Some(u);
+        let mut set = |e: ExprId, u: Up| up[e.0 as usize] = Some(u);
         let mut let_of = HashMap::default();
         let mut branch_pat = HashMap::default();
         for (e, k) in hir.exprs.iter_enumerated() {
             let p = Up::Expr(e);
             match *k {
-                ExprKind::Lambda { body, .. } => set(body.0, p),
+                ExprKind::Lambda { body, .. } => set(body, p),
                 ExprKind::Call { func, args } => {
-                    set(func.0, p);
-                    for &a in hir.extra(args) {
+                    set(func, p);
+                    for a in hir.ids(args) {
                         set(a, p);
                     }
                 }
-                ExprKind::Negate(x) | ExprKind::Access { record: x, .. } => set(x.0, p),
+                ExprKind::Negate(x) | ExprKind::Access { record: x, .. } => set(x, p),
                 ExprKind::List(r) | ExprKind::Tuple(r) => {
-                    for &x in hir.extra(r) {
+                    for x in hir.ids(r) {
                         set(x, p);
                     }
                 }
                 ExprKind::If { branches, otherwise } => {
-                    for &x in hir.extra(branches) {
-                        set(x, p);
+                    for (c, b) in hir.pairs(branches) {
+                        set(c, p);
+                        set(b, p);
                     }
-                    set(otherwise.0, p);
+                    set(otherwise, p);
                 }
                 ExprKind::Case { scrutinee, branches } => {
-                    set(scrutinee.0, p);
-                    for pair in hir.extra(branches).chunks(2) {
-                        if let [q, b] = pair {
-                            set(*b, p);
-                            branch_pat.insert(ExprId(*b), PatId(*q));
-                        }
+                    set(scrutinee, p);
+                    for (q, b) in hir.pairs(branches) {
+                        set(b, p);
+                        branch_pat.insert(b, q);
                     }
                 }
                 ExprKind::Let { defs, body } => {
-                    set(body.0, p);
+                    set(body, p);
                     for group in hir.let_groups(defs) {
                         let group: Vec<LetDefId> = group.iter().map(|&d| LetDefId(d)).collect();
                         for &d in &group {
-                            set(hir.let_defs[d].body.0, Up::LetDef(d));
+                            set(hir.let_defs[d].body, Up::LetDef(d));
                             let_of.insert(d, (e, group.clone()));
                         }
                     }
                 }
                 ExprKind::Update { record, fields } => {
-                    set(record.0, p);
-                    for pair in hir.extra(fields).chunks(2) {
-                        if let [_, x] = pair {
-                            set(*x, p);
-                        }
+                    set(record, p);
+                    for (_, x) in hir.pairs(fields) {
+                        set(x, p);
                     }
                 }
                 ExprKind::Record(fields) => {
-                    for pair in hir.extra(fields).chunks(2) {
-                        if let [_, x] = pair {
-                            set(*x, p);
-                        }
+                    for (_, x) in hir.pairs(fields) {
+                        set(x, p);
                     }
                 }
                 ExprKind::Literal(_)
@@ -1291,7 +1278,7 @@ impl Tree {
             }
         }
         for (d, def) in hir.defs.iter_enumerated() {
-            set(def.body.0, Up::Def(d));
+            set(def.body, Up::Def(d));
         }
         let mut binder = HashMap::default();
         for (d, def) in hir.let_defs.iter_enumerated() {
@@ -1372,8 +1359,8 @@ impl Tree {
                 Some(Up::Expr(p)) => {
                     match hir.exprs[p] {
                         ExprKind::Lambda { params, body } if body == child => {
-                            for &q in hir.extra(params) {
-                                add(tir.pat_type[PatId(q)], &mut env);
+                            for q in hir.ids(params) {
+                                add(tir.pat_type[q], &mut env);
                             }
                         }
                         ExprKind::Case { .. } => {
@@ -1382,8 +1369,8 @@ impl Tree {
                             }
                         }
                         ExprKind::Let { defs, body } if body == child => {
-                            for &x in hir.extra(defs) {
-                                let def = hir.let_defs[LetDefId(x)];
+                            for x in hir.ids(defs) {
+                                let def = hir.let_defs[x];
                                 let mut ls: Vec<LocalId> = def.local.into_iter().collect();
                                 if let Some(q) = def.pattern {
                                     pattern_locals(hir, q, &mut ls);
@@ -1419,20 +1406,20 @@ fn pattern_locals(hir: &nuni_ir::Hir, p: PatId, out: &mut Vec<LocalId>) {
             out.push(l);
         }
         PatKind::Tuple(r) | PatKind::List(r) => {
-            for &x in hir.extra(r) {
-                pattern_locals(hir, PatId(x), out);
+            for x in hir.ids(r) {
+                pattern_locals(hir, x, out);
             }
         }
         PatKind::Ctor { args, .. } => {
-            for &x in hir.extra(args) {
-                pattern_locals(hir, PatId(x), out);
+            for x in hir.ids(args) {
+                pattern_locals(hir, x, out);
             }
         }
         PatKind::Cons(h, t) => {
             pattern_locals(hir, h, out);
             pattern_locals(hir, t, out);
         }
-        PatKind::Record(r) => out.extend(hir.extra(r).iter().map(|&l| LocalId(l))),
+        PatKind::Record(r) => out.extend(hir.ids(r)),
         PatKind::Anything | PatKind::Literal(_) | PatKind::Unit | PatKind::Error => {}
     }
 }

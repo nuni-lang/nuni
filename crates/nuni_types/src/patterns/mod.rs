@@ -14,7 +14,7 @@ mod matrix;
 mod space;
 
 use nuni_base::hash::FxHashMap as HashMap;
-use nuni_base::{Diagnostic, FileId, ModuleId, Phase, Span, codes};
+use nuni_base::{ByteRange, Diagnostic, FileId, ModuleId, Phase, codes};
 use nuni_ir::{ExprKind, Interface, PatId, PatKind, TypedIr};
 
 use matrix::{Matrix, Stop, Token};
@@ -78,9 +78,8 @@ impl Checker<'_> {
     /// parameters, each `let` destructuring, each `case` (Elm's `checkDef` and `checkExpr`).
     fn all_groups(&mut self) -> Result<(), Spent> {
         let hir = &self.input.typed.hir;
-        let args = |r| hir.extra(r).iter().map(|&p| PatId(p));
         for def in hir.defs.iter() {
-            for p in args(def.params) {
+            for p in hir.ids(def.params) {
                 self.group(Group::Arg, hir.pat_span[p], &[p])?;
             }
         }
@@ -88,7 +87,7 @@ impl Checker<'_> {
             match def.pattern {
                 Some(p) => self.group(Group::Destruct, hir.pat_span[p], &[p])?,
                 None => {
-                    for p in args(def.params) {
+                    for p in hir.ids(def.params) {
                         self.group(Group::Arg, hir.pat_span[p], &[p])?;
                     }
                 }
@@ -97,13 +96,12 @@ impl Checker<'_> {
         for (e, expr) in hir.exprs.iter_enumerated() {
             match *expr {
                 ExprKind::Lambda { params, .. } => {
-                    for p in args(params) {
+                    for p in hir.ids(params) {
                         self.group(Group::Arg, hir.pat_span[p], &[p])?;
                     }
                 }
                 ExprKind::Case { branches, .. } => {
-                    let rows: Vec<PatId> =
-                        hir.extra(branches).chunks(2).map(|b| PatId(b[0])).collect();
+                    let rows: Vec<PatId> = hir.pairs(branches).map(|(p, _)| p).collect();
                     self.group(Group::Case, hir.expr_span[e], &rows)?;
                 }
                 _ => {}
@@ -113,7 +111,7 @@ impl Checker<'_> {
     }
 
     /// Checks one pattern group (`checkPatterns`), whose error is reported at `region`.
-    fn group(&mut self, g: Group, region: (u32, u32), rows: &[PatId]) -> Result<(), Spent> {
+    fn group(&mut self, g: Group, region: ByteRange, rows: &[PatId]) -> Result<(), Spent> {
         if rows.iter().any(|&p| self.poisoned(p)) {
             return Ok(());
         }
@@ -180,10 +178,10 @@ impl Checker<'_> {
                     if self.space.head(Cell::of(q)).is_some_and(|h| h.family == space::POISON) {
                         return true;
                     }
-                    stack.extend(t.hir.extra(args).iter().map(|&x| PatId(x)));
+                    stack.extend(t.hir.ids(args));
                 }
                 PatKind::Tuple(r) | PatKind::List(r) => {
-                    stack.extend(t.hir.extra(r).iter().map(|&x| PatId(x)));
+                    stack.extend(t.hir.ids(r));
                 }
                 PatKind::Cons(h, tl) => stack.extend([h, tl]),
                 PatKind::Alias(inner, _) => stack.push(inner),
@@ -198,16 +196,16 @@ impl Checker<'_> {
         false
     }
 
-    fn report(&mut self, code: nuni_base::DiagCode, at: (u32, u32), msg: String) {
-        let span = Span::new(self.input.file, at.0, at.1);
+    fn report(&mut self, code: nuni_base::DiagCode, at: ByteRange, msg: String) {
+        let span = at.in_file(self.input.file);
         self.diags.push(Diagnostic::error(Phase::Patterns, code, span, msg));
     }
 
     /// Ends the phase on a spent budget: a `Limit`, unless an earlier error decides the
     /// verdict.
-    fn spent(&mut self, at: (u32, u32)) -> Spent {
+    fn spent(&mut self, at: ByteRange) -> Spent {
         if !self.input.earlier_errors {
-            let span = Span::new(self.input.file, at.0, at.1);
+            let span = at.in_file(self.input.file);
             let msg = "checking patterns exceeded its work budget";
             self.diags.push(Diagnostic::limit(Phase::Patterns, codes::WORK_LIMIT, span, msg));
         }

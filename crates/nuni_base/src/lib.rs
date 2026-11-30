@@ -18,5 +18,5 @@ pub use diag::{DiagCode, DiagKind, Diagnostic, Phase, codes};
 pub use index::{Idx, IndexVec};
 pub use interner::{Interner, LocalInterner, LocalSym, Remap, Symbol};
 pub use line_index::{ElmPosition, LineIndex};
-pub use span::{FileId, ModuleId, Span};
+pub use span::{ByteRange, FileId, ModuleId, Span};
 pub use stack::{STACK_SIZE, on_big_stack};

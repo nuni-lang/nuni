@@ -453,7 +453,7 @@ impl Infer<'_> {
     }
 
     /// Unifies and reports a failure at `at`; the parts become `Error` so it is reported once.
-    pub(super) fn expect(&mut self, actual: u32, expected: u32, at: (u32, u32)) {
+    pub(super) fn expect(&mut self, actual: u32, expected: u32, at: ByteRange) {
         // Past the budget nothing is unified: both sides become `Error`, so a type left
         // unsolved is shown as unknown (`?`), not as a variable it never was.
         if self.over_budget(at) {

@@ -194,7 +194,7 @@ fn scheme_types(
             quants.push(copy(module, &mut out, &mut map, q));
         }
         v.scheme = Scheme {
-            quant: nuni_ir::Range { start, len: s.quant.len },
+            quant: nuni_ir::Range::new(start, s.quant.len),
             ty: copy(module, &mut out, &mut map, s.ty),
         };
     }
@@ -236,7 +236,7 @@ fn interface(
     for (u, d) in hir.unions.iter().enumerate() {
         let mut ids = Vec::new();
         for (tag, c) in d.ctors.iter().enumerate() {
-            let args = hir.extra(c.args).iter().map(|&a| b.ann(nuni_ir::AnnId(a))).collect();
+            let args = hir.ids(c.args).map(|a| b.ann(a)).collect();
             ids.push(ctors.len() as u32);
             ctors.push(ICtor { name: c.name, union: u as u32, tag: tag as u32, args });
         }

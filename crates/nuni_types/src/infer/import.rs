@@ -124,7 +124,7 @@ impl<'a> Infer<'a> {
 
     /// A use of another module's value: a fresh instance of its scheme, the quantifiers'
     /// copies recorded as the use's row (in scheme order).
-    pub(super) fn import_value(&mut self, e: ExprId, g: nuni_ir::GlobalRef, at: (u32, u32)) -> u32 {
+    pub(super) fn import_value(&mut self, e: ExprId, g: nuni_ir::GlobalRef, at: ByteRange) -> u32 {
         let Some(&iface) = self.ifaces.get(&g.module) else { return self.fresh(Content::Error) };
         let Some(value) = iface.values.get(g.item.index() as usize) else {
             return self.fresh(Content::Error);
@@ -215,7 +215,7 @@ impl<'a> Infer<'a> {
     pub(super) fn import_alias(
         &mut self,
         g: nuni_ir::GlobalRef,
-        args: nuni_ir::Range,
+        args: nuni_ir::Range<AnnId>,
         rigids: &mut HashMap<Symbol, u32>,
     ) -> u32 {
         let Some(&iface) = self.ifaces.get(&g.module) else { return self.fresh(Content::Error) };
@@ -223,8 +223,7 @@ impl<'a> Infer<'a> {
             return self.fresh(Content::Error);
         };
         let hir = self.hir;
-        let arg_types: Vec<u32> =
-            hir.extra(args).iter().map(|&a| self.annotation_type(AnnId(a), rigids)).collect();
+        let arg_types: Vec<u32> = hir.ids(args).map(|a| self.annotation_type(a, rigids)).collect();
         let subst = Subst { names: &alias.params, vars: &arg_types };
         self.begin_import(g.module);
         self.import_type(g.module, alias.body, &subst, 0)

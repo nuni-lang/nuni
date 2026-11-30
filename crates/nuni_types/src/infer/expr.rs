@@ -37,11 +37,10 @@ impl Infer<'_> {
                 let ExprKind::Call { func, args } = hir.exprs[top.call] else {
                     unreachable!("only calls are stacked")
                 };
-                let argv = hir.extra(args);
                 if top.next == 0 {
                     top.f = val;
                 } else {
-                    let a = ExprId(argv[top.next - 1]);
+                    let a = hir.at(args, top.next - 1);
                     let (call, f) = (top.call, top.f);
                     let p = self.fresh(Content::Flex(None));
                     let r = self.fresh(Content::Flex(None));
@@ -56,8 +55,8 @@ impl Infer<'_> {
                 }
                 let top = stack.last_mut().expect("the call is still on the stack");
                 top.next += 1;
-                if top.next <= argv.len() {
-                    cur = ExprId(argv[top.next - 1]);
+                if top.next <= args.len as usize {
+                    cur = hir.at(args, top.next - 1);
                     break;
                 }
                 let Frame { call, f, .. } = stack.pop().expect("a call");
@@ -123,15 +122,15 @@ impl Infer<'_> {
             ExprKind::List(r) => {
                 let elem = self.fresh(Content::Flex(None));
                 let hir = self.hir;
-                for &x in hir.extra(r) {
-                    let xv = self.expr(ExprId(x));
-                    self.expect(xv, elem, hir.expr_span[ExprId(x)]);
+                for x in hir.ids(r) {
+                    let xv = self.expr(x);
+                    self.expect(xv, elem, hir.expr_span[x]);
                 }
                 self.app(TyCon::LIST, &[elem])
             }
             ExprKind::Tuple(r) => {
                 let hir = self.hir;
-                let xs: Vec<u32> = hir.extra(r).iter().map(|&x| self.expr(ExprId(x))).collect();
+                let xs: Vec<u32> = hir.ids(r).map(|x| self.expr(x)).collect();
                 let (start, len) = self.range(&xs);
                 self.fresh(Content::Tuple(start, len))
             }
@@ -139,8 +138,7 @@ impl Infer<'_> {
                 // Conditions are `Bool`; the branches and the final `else` share one type.
                 let result = self.fresh(Content::Flex(None));
                 let hir = self.hir;
-                for pair in hir.extra(branches).chunks(2) {
-                    let (c, b) = (ExprId(pair[0]), ExprId(pair[1]));
+                for (c, b) in hir.pairs(branches) {
                     let cv = self.expr(c);
                     let bool_ = self.app(TyCon::BOOL, &[]);
                     self.expect(cv, bool_, hir.expr_span[c]);
@@ -156,8 +154,7 @@ impl Infer<'_> {
                 let sv = self.expr(scrutinee);
                 let result = self.fresh(Content::Flex(None));
                 let hir = self.hir;
-                for pair in hir.extra(branches).chunks(2) {
-                    let (p, b) = (PatId(pair[0]), ExprId(pair[1]));
+                for (p, b) in hir.pairs(branches) {
                     let pv = self.pattern(p);
                     self.expect(pv, sv, hir.pat_span[p]);
                     let bv = self.expr(b);
@@ -176,19 +173,11 @@ impl Infer<'_> {
             // `{ f = e, … }`: a closed record of the fields' types.
             ExprKind::Record(r) => {
                 let hir = self.hir;
-                let fields: Vec<(Symbol, u32)> = hir
-                    .extra(r)
-                    .chunks(2)
-                    .filter_map(|p| match p {
-                        [f, x] => Some((Symbol::from_raw(*f), *x)),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>();
                 // In name order, as Elm's `Map` of fields is constrained.
-                let mut fields = fields;
+                let mut fields: Vec<(Symbol, ExprId)> = hir.pairs(r).collect();
                 fields.sort_by_key(|&(f, _)| self.rank(f));
                 let fields: Vec<(Symbol, u32)> =
-                    fields.into_iter().map(|(f, x)| (f, self.expr(ExprId(x)))).collect();
+                    fields.into_iter().map(|(f, x)| (f, self.expr(x))).collect();
                 if fields.is_empty() {
                     self.empty_record
                 } else {
@@ -215,14 +204,7 @@ impl Infer<'_> {
             // value's type, so an update keeps every field's type.
             ExprKind::Update { record, fields } => {
                 let hir = self.hir;
-                let mut pairs: Vec<(Symbol, ExprId)> = hir
-                    .extra(fields)
-                    .chunks(2)
-                    .filter_map(|p| match p {
-                        [f, x] => Some((Symbol::from_raw(*f), ExprId(*x))),
-                        _ => None,
-                    })
-                    .collect();
+                let mut pairs: Vec<(Symbol, ExprId)> = hir.pairs(fields).collect();
                 // In name order, as Elm's `Map` of updates is constrained.
                 pairs.sort_by_key(|&(f, _)| self.rank(f));
                 let ext = self.fresh(Content::Flex(None));
@@ -307,7 +289,7 @@ impl Infer<'_> {
         let params = self.class_params(&union.params);
         let mut names: HashMap<Symbol, u32> =
             union.params.iter().copied().zip(params.iter().copied()).collect();
-        let args: Vec<AnnId> = hir.extra(union.ctors[k].args).iter().map(|&a| AnnId(a)).collect();
+        let args: Vec<AnnId> = hir.ids(union.ctors[k].args).collect();
         let arg_types: Vec<u32> =
             args.iter().map(|&a| self.annotation_type(a, &mut names)).collect();
         let con = (self.tycon)(
@@ -323,8 +305,8 @@ impl Infer<'_> {
 
     /// The type of `\params -> body`: the parameters' types, then the body's, folded into
     /// arrows from the right.
-    pub(super) fn function_type(&mut self, params: nuni_ir::Range, body: ExprId) -> u32 {
-        let ps: Vec<PatId> = self.hir.extra(params).iter().map(|&p| PatId(p)).collect();
+    pub(super) fn function_type(&mut self, params: nuni_ir::Range<PatId>, body: ExprId) -> u32 {
+        let ps: Vec<PatId> = self.hir.ids(params).collect();
         let pvs: Vec<u32> = ps.iter().map(|&p| self.pattern(p)).collect();
         let mut t = self.expr(body);
         for &pv in pvs.iter().rev() {
@@ -341,18 +323,22 @@ impl Infer<'_> {
     /// Checks `\params -> body` against `want`, an annotation's type (Elm's `constrainDef` of
     /// a `TypedDef`): each parameter's pattern against its argument type, at the pattern, then
     /// the body against the result type ([`Infer::check`]).
-    pub(super) fn check_function(&mut self, params: nuni_ir::Range, body: ExprId, want: u32) {
+    pub(super) fn check_function(
+        &mut self,
+        params: nuni_ir::Range<PatId>,
+        body: ExprId,
+        want: u32,
+    ) {
         let hir = self.hir;
-        let ps = hir.extra(params);
+        let mut ps = hir.ids(params);
         let mut rest = want;
-        for (i, &p) in ps.iter().enumerate() {
-            let p = PatId(p);
+        while let Some(p) = ps.next() {
             let pv = self.pattern(p);
             let r = self.find(rest);
             let Content::Fn(arg, result) = self.content_of(r) else {
                 // More parameters than the annotation has arguments (a Names error), or an
                 // erroneous annotation: the rest is inferred and matched as a whole.
-                let more: Vec<u32> = ps[i + 1..].iter().map(|&q| self.pattern(PatId(q))).collect();
+                let more: Vec<u32> = ps.map(|q| self.pattern(q)).collect();
                 let mut t = self.expr(body);
                 for &v in more.iter().rev() {
                     t = self.fresh(Content::Fn(v, t));
@@ -374,8 +360,7 @@ impl Infer<'_> {
         let hir = self.hir;
         match hir.exprs[e] {
             ExprKind::If { branches, otherwise } => {
-                for pair in hir.extra(branches).chunks(2) {
-                    let (c, b) = (ExprId(pair[0]), ExprId(pair[1]));
+                for (c, b) in hir.pairs(branches) {
                     let cv = self.expr(c);
                     let bool_ = self.app(TyCon::BOOL, &[]);
                     self.expect(cv, bool_, hir.expr_span[c]);
@@ -385,8 +370,7 @@ impl Infer<'_> {
             }
             ExprKind::Case { scrutinee, branches } => {
                 let sv = self.expr(scrutinee);
-                for pair in hir.extra(branches).chunks(2) {
-                    let (p, b) = (PatId(pair[0]), ExprId(pair[1]));
+                for (p, b) in hir.pairs(branches) {
                     let pv = self.pattern(p);
                     self.expect(pv, sv, hir.pat_span[p]);
                     self.check(b, want);

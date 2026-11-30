@@ -399,7 +399,7 @@ pub fn alias_classes(table: &TypeTable) -> IndexVec<TypeId, u32> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Scheme {
     /// Quantified variables (`Var` nodes of the owner's table), in instantiation order.
-    pub quant: Range,
+    pub quant: Range<TypeId>,
     /// The type.
     pub ty: TypeId,
 }

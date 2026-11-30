@@ -147,7 +147,7 @@ pub fn module_digests(
                 ExprKind::Global(g) => {
                     let name = name_of(g)?;
                     (targets.contains(&g) || name == NEGATE)
-                        .then(|| (name, hir.extra(args).iter().map(|&a| ExprId(a)).collect()))
+                        .then(|| (name, hir.ids(args).collect()))
                 }
                 _ => None,
             },
@@ -244,30 +244,28 @@ pub fn expr_children(hir: &Hir, e: ExprId, out: &mut Vec<ExprId>) {
         ExprKind::Lambda { body, .. } => out.push(body),
         ExprKind::Call { func, args } => {
             out.push(func);
-            out.extend(hir.extra(args).iter().map(|&a| ExprId(a)));
+            out.extend(hir.ids(args));
         }
         ExprKind::Negate(x) => out.push(x),
-        ExprKind::List(r) | ExprKind::Tuple(r) => {
-            out.extend(hir.extra(r).iter().map(|&a| ExprId(a)))
-        }
+        ExprKind::List(r) | ExprKind::Tuple(r) => out.extend(hir.ids(r)),
         ExprKind::If { branches, otherwise } => {
-            out.extend(hir.extra(branches).iter().map(|&a| ExprId(a)));
+            out.extend(hir.pairs(branches).flat_map(|(c, b)| [c, b]));
             out.push(otherwise);
         }
         ExprKind::Let { defs, body } => {
-            out.extend(hir.extra(defs).iter().map(|&d| hir.let_defs[nuni_ir::LetDefId(d)].body));
+            out.extend(hir.ids(defs).map(|d| hir.let_defs[d].body));
             out.push(body);
         }
         ExprKind::Case { scrutinee, branches } => {
             out.push(scrutinee);
-            out.extend(hir.extra(branches).chunks(2).map(|p| ExprId(p[1])));
+            out.extend(hir.pairs(branches).map(|(_, b)| b));
         }
         ExprKind::Access { record, .. } => out.push(record),
         ExprKind::Update { record, fields } => {
             out.push(record);
-            out.extend(hir.extra(fields).chunks(2).map(|p| ExprId(p[1])));
+            out.extend(hir.pairs(fields).map(|(_, x)| x));
         }
-        ExprKind::Record(r) => out.extend(hir.extra(r).chunks(2).map(|p| ExprId(p[1]))),
+        ExprKind::Record(r) => out.extend(hir.pairs(r).map(|(_, x)| x)),
         _ => {}
     }
 }

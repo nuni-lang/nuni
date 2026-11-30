@@ -2,7 +2,7 @@
 //! scaffolding deleted with it: a module's `main` is a `VirtualDom.Node`, or a
 //! `Platform.Program` whose flags JSON can carry, and is not in a recursive group.
 
-use nuni_base::{Diagnostic, FileId, Interner, Phase, Span, Symbol, codes};
+use nuni_base::{Diagnostic, FileId, Interner, Phase, Symbol, codes};
 use nuni_ir::elm_compat::{named, payload_ok};
 use nuni_ir::{DefIndex, TypeView, TypedIr};
 
@@ -30,9 +30,8 @@ fn check(
 ) -> Option<Diagnostic> {
     let hir = &typed.hir;
     let at = hir.defs[d].name_span;
-    let error = |code, msg: String| {
-        Some(Diagnostic::error(Phase::Main, code, Span::new(file, at.0, at.1), msg))
-    };
+    let error =
+        |code, msg: String| Some(Diagnostic::error(Phase::Main, code, at.in_file(file), msg));
     if hir.recursive(d) {
         return error(codes::BAD_MAIN, "`main` cannot be defined in terms of itself".into());
     }

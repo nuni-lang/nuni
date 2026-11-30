@@ -256,14 +256,14 @@ impl Infer<'_> {
         table: &mut TypeTable,
         memo: &mut [Option<TypeId>],
         quants: &mut Vec<TypeId>,
-    ) -> nuni_ir::Range {
+    ) -> nuni_ir::Range<TypeId> {
         let start = quants.len() as u32;
         let (from, len) = range;
         for k in from..from + len {
             let g = self.local_gen_pool[k as usize];
             quants.push(self.freeze(g, table, memo, 0));
         }
-        nuni_ir::Range { start, len: quants.len() as u32 - start }
+        nuni_ir::Range::new(start, quants.len() as u32 - start)
     }
 
     /// The generic variables [`Self::record_gen`] recorded in `range`.

@@ -339,8 +339,8 @@ fn facts(result: &nuni_driver::ProjectResult, root: usize) -> Facts {
             .iter_enumerated()
             // From the annotation, which precedes the definition's name.
             .map(|(i, d)| {
-                let start = d.annotation.map_or(d.name_span.0, |a| hir.ann_span[a].0);
-                (start.min(d.name_span.0), hir.expr_span[d.body].1, i)
+                let start = d.annotation.map_or(d.name_span.start, |a| hir.ann_span[a].start);
+                (start.min(d.name_span.start), hir.expr_span[d.body].end, i)
             })
             .collect();
         spans.sort_unstable();
@@ -361,7 +361,7 @@ fn facts(result: &nuni_driver::ProjectResult, root: usize) -> Facts {
             if !affected {
                 continue;
             }
-            if let Some(d) = holder(hir.expr_span[e].0) {
+            if let Some(d) = holder(hir.expr_span[e].start) {
                 rec.insert(name(d));
             }
         }
@@ -377,7 +377,7 @@ fn facts(result: &nuni_driver::ProjectResult, root: usize) -> Facts {
             if g.item.kind() != nuni_ir::ItemKind::Value {
                 continue;
             }
-            let Some(d) = holder(hir.expr_span[e].0) else { continue };
+            let Some(d) = holder(hir.expr_span[e].start) else { continue };
             let (Some(target), Some(iface)) =
                 (name_of.get(&g.module), result.interfaces.get(g.module.0 as usize))
             else {

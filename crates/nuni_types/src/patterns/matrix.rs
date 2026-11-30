@@ -476,6 +476,7 @@ mod tests {
     //! and a recursive union `T = A | B Int | C T T`: the same first redundant row, the same
     //! exhaustiveness, and every witness a value no row matches.
 
+    use nuni_base::ByteRange;
     use nuni_base::hash::FxHashMap as HashMap;
     use nuni_base::{Interner, ModuleId};
     use nuni_ir::{
@@ -643,15 +644,15 @@ mod tests {
                 hir.literal_ends.push(hir.literal_bytes.len() as u32);
             }
             let var = hir.anns.push(AnnKind::Var(interner.intern("x")));
-            hir.ann_span.push((0, 0));
+            hir.ann_span.push(ByteRange::default());
             let mut ctor = |name: &str, arity: u32| {
                 let args = hir.push_extra(std::iter::repeat_n(var.0, arity as usize));
-                CtorDecl { name: interner.intern(name), name_span: (0, 0), args }
+                CtorDecl { name: interner.intern(name), name_span: ByteRange::default(), args }
             };
             let ctors = vec![ctor("A", 0), ctor("B", 1), ctor("C", 2)];
             hir.unions.push(UnionDecl {
                 name: interner.intern("T"),
-                name_span: (0, 0),
+                name_span: ByteRange::default(),
                 params: Vec::new(),
                 ctors,
                 visibility: Visibility::Open,
@@ -660,7 +661,7 @@ mod tests {
         }
 
         fn push(&mut self, k: PatKind) -> PatId {
-            self.hir.pat_span.push((0, 0));
+            self.hir.pat_span.push(ByteRange::default());
             self.hir.pats.push(k)
         }
 

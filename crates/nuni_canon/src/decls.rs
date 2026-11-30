@@ -3,7 +3,7 @@
 //! `exposing` list (`Module.hs` `canonicalizeExports`).
 
 use nuni_base::hash::{FxHashMap as HashMap, FxHashSet as HashSet};
-use nuni_base::{Symbol, codes, graph};
+use nuni_base::{ByteRange, Symbol, codes, graph};
 use nuni_ir::{
     AliasDecl, AnnId, AnnKind, Assoc, BinopDecl, CtorDecl, GlobalRef, ItemKind, ItemRef, TyCon,
     TypeNode, TypeView, UnionDecl, Visibility,
@@ -170,7 +170,7 @@ impl Lower<'_> {
             self.type_vars(body, &mut vars);
             let used: HashSet<Symbol> = vars.iter().map(|(v, _)| *v).collect();
             let unused: Vec<&Symbol> = params.iter().filter(|p| !used.contains(p)).collect();
-            let unbound: Vec<&(Symbol, (u32, u32))> =
+            let unbound: Vec<&(Symbol, ByteRange)> =
                 vars.iter().filter(|(v, _)| !params.contains(v)).collect();
             if !unused.is_empty() || !unbound.is_empty() {
                 let at = self.hir.aliases[i].name_span;
@@ -215,7 +215,7 @@ impl Lower<'_> {
         }
     }
 
-    fn add_ctor(&mut self, name: Symbol, at: (u32, u32), item: ItemRef) {
+    fn add_ctor(&mut self, name: Symbol, at: ByteRange, item: ItemRef) {
         if self.in_flagged(at) {
             self.poisoned.insert(item);
         }
@@ -295,7 +295,7 @@ impl Lower<'_> {
     }
 
     /// Every type variable a type mentions, with its span: `TVar`s and record extensions.
-    fn type_vars(&self, id: NodeId, out: &mut Vec<(Symbol, (u32, u32))>) {
+    fn type_vars(&self, id: NodeId, out: &mut Vec<(Symbol, ByteRange)>) {
         let t = self.c.tree;
         let mut stack = vec![id];
         while let Some(n) = stack.pop() {
@@ -322,7 +322,7 @@ impl Lower<'_> {
 
     /// A type's head: the module's own type, else an imported one (`Env.findType`,
     /// `findTypeQual`), with its arity.
-    fn type_head(&mut self, tok: u32, at: (u32, u32)) -> Option<(GlobalRef, usize)> {
+    fn type_head(&mut self, tok: u32, at: ByteRange) -> Option<(GlobalRef, usize)> {
         let (qual, name) = self.sym_of(tok)?;
         let found = match qual {
             None => match self.top_types.get(&name) {
@@ -409,7 +409,7 @@ impl Lower<'_> {
                 let mut parts = parts;
                 let mut result = parts.pop().unwrap_or_else(|| self.push_ann(AnnKind::Error, at));
                 while let Some(arg) = parts.pop() {
-                    let span = (self.hir.ann_span[arg].0, at.1);
+                    let span = self.hir.ann_span[arg].to(at);
                     result = self.push_ann(AnnKind::Arrow(arg, result), span);
                 }
                 return result;
@@ -481,8 +481,7 @@ impl Lower<'_> {
             else {
                 continue;
             };
-            let (s, e) = self.token_bytes(prec_tok);
-            let prec = std::str::from_utf8(&self.c.source[s as usize..e as usize])
+            let prec = std::str::from_utf8(&self.c.source[self.token_bytes(prec_tok).as_usize()])
                 .ok()
                 .and_then(|p| p.parse::<u8>().ok())
                 .unwrap_or(0);

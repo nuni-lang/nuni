@@ -27,10 +27,10 @@ pub struct TypedIr {
     pub local_type: IndexVec<LocalId, TypeId>,
     /// The quantifiers of a generalized local (a `let` definition, or a local a destructuring
     /// `let` binds), a range of `quants`; empty when the binder is monomorphic.
-    pub local_quant: IndexVec<LocalId, Range>,
-    /// `(ExprId, start, len)` into `inst_args`, sorted by `ExprId`: the instantiation of every
-    /// use of a generalized definition, in the order of its scheme's quantifiers.
-    pub inst: Vec<(ExprId, u32, u32)>,
+    pub local_quant: IndexVec<LocalId, Range<TypeId>>,
+    /// A range of `inst_args` per use of a generalized definition, sorted by `ExprId`: its
+    /// instantiation, in the order of its scheme's quantifiers.
+    pub inst: Vec<(ExprId, Range<TypeId>)>,
     /// Instantiation arguments.
     pub inst_args: Vec<TypeId>,
 }

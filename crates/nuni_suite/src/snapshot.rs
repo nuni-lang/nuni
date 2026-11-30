@@ -125,7 +125,7 @@ pub fn type_entries(ir: &nuni_ir::TypedIr, interner: &Interner) -> Vec<(String, 
         out.push((format!("type {}", name_of(interner, name)), types.value(ty)));
     }
     for (e, kind) in hir.exprs.iter_enumerated() {
-        let (start, end) = hir.expr_span[e];
+        let nuni_base::ByteRange { start, end } = hir.expr_span[e];
         out.push((format!("expr {start}-{end} {}", expr_kind(kind)), types.value(ir.expr_type[e])));
     }
     out

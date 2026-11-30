@@ -1,25 +1,88 @@
 //! The canonical HIR: expressions, patterns and annotations as flat arrays of kinds with
 //! their spans, children as ranges of the shared `extra` array, and the module's declarations.
 
-use nuni_base::{IndexVec, ModuleId, Symbol};
+use std::marker::PhantomData;
+
+use nuni_base::{ByteRange, IndexVec, ModuleId, Symbol};
 
 use crate::*;
 
-/// A `(start, len)` range into an `extra` array.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-pub struct Range {
+/// A `(start, len)` range of `u32`s in an `extra` array (the HIR's, or a quantifier pool),
+/// typed by what it holds: `Range<ExprId>` is expressions, read with [`Hir::ids`];
+/// `Range<(Symbol, ExprId)>` is interleaved pairs, read with [`Hir::pairs`]. `len` counts
+/// `u32`s, so a pair range is twice as long as its number of pairs.
+pub struct Range<T> {
     /// First element.
     pub start: u32,
-    /// Number of elements.
+    /// Number of `u32`s.
     pub len: u32,
+    of: PhantomData<fn() -> T>,
 }
 
-impl Range {
+impl<T> Range<T> {
+    /// The range of `len` `u32`s from `start`.
+    pub const fn new(start: u32, len: u32) -> Self {
+        Range { start, len, of: PhantomData }
+    }
+
     /// The range as a `usize` range.
     pub fn as_usize(self) -> std::ops::Range<usize> {
         self.start as usize..(self.start + self.len) as usize
     }
 }
+
+// By hand: derives would require `T` to implement each trait, and a range is plain data
+// whatever it holds.
+impl<T> Clone for Range<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T> Copy for Range<T> {}
+impl<T> PartialEq for Range<T> {
+    fn eq(&self, other: &Self) -> bool {
+        (self.start, self.len) == (other.start, other.len)
+    }
+}
+impl<T> Eq for Range<T> {}
+impl<T> std::hash::Hash for Range<T> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        (self.start, self.len).hash(state);
+    }
+}
+impl<T> Default for Range<T> {
+    fn default() -> Self {
+        Range::new(0, 0)
+    }
+}
+impl<T> std::fmt::Debug for Range<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Range({}, {})", self.start, self.len)
+    }
+}
+
+/// What a [`Range`] holds: a value stored as one `u32`.
+pub trait Packed: Copy {
+    /// The value stored as `raw`.
+    fn unpack(raw: u32) -> Self;
+}
+
+impl Packed for Symbol {
+    fn unpack(raw: u32) -> Self {
+        Symbol::from_raw(raw)
+    }
+}
+
+macro_rules! packed_ids {
+    ($($id:ident),*) => {$(
+        impl Packed for $id {
+            fn unpack(raw: u32) -> Self {
+                $id(raw)
+            }
+        }
+    )*};
+}
+packed_ids!(ExprId, PatId, AnnId, LocalId, LetDefId);
 
 /// The kind of an item an [`ItemRef`] points at.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -124,7 +187,7 @@ pub enum ExprKind {
     /// `\p… -> body`: parameters (PatIds in `extra`), body.
     Lambda {
         /// Parameter patterns, as `PatId`s in `extra`.
-        params: Range,
+        params: Range<PatId>,
         /// The body.
         body: ExprId,
     },
@@ -134,25 +197,25 @@ pub enum ExprKind {
         /// The function.
         func: ExprId,
         /// The arguments, as `ExprId`s in `extra`.
-        args: Range,
+        args: Range<ExprId>,
     },
     /// A kernel value, `Elm.Kernel.Module.name` (module, name).
     Kernel(Symbol, Symbol),
     /// `-e`.
     Negate(ExprId),
     /// `[e, …]` (ExprIds in `extra`).
-    List(Range),
+    List(Range<ExprId>),
     /// `if c then e else …`: (condition, branch) ExprId pairs in `extra`, then the final branch.
     If {
         /// Condition and branch pairs.
-        branches: Range,
+        branches: Range<(ExprId, ExprId)>,
         /// The final `else`.
         otherwise: ExprId,
     },
     /// `let …  in body`: `LetDefId`s in `extra`, in dependency order (see [`LetDef::group_end`]).
     Let {
         /// The definitions.
-        defs: Range,
+        defs: Range<LetDefId>,
         /// The body.
         body: ExprId,
     },
@@ -161,7 +224,7 @@ pub enum ExprKind {
         /// The scrutinee.
         scrutinee: ExprId,
         /// The branches.
-        branches: Range,
+        branches: Range<(PatId, ExprId)>,
     },
     /// `.field`.
     Accessor(Symbol),
@@ -177,12 +240,12 @@ pub enum ExprKind {
         /// The record (a variable).
         record: ExprId,
         /// The updated fields.
-        fields: Range,
+        fields: Range<(Symbol, ExprId)>,
     },
     /// `{ f = e, … }`: (field Symbol, ExprId) pairs in `extra`, in source order.
-    Record(Range),
+    Record(Range<(Symbol, ExprId)>),
     /// `(a, b)` or `(a, b, c)` (ExprIds in `extra`).
-    Tuple(Range),
+    Tuple(Range<ExprId>),
     /// An expression that failed to canonicalize; its type is the poison type.
     Error,
 }
@@ -202,7 +265,7 @@ pub struct LetDef {
     /// A destructuring's pattern (`None` for a function or value definition).
     pub pattern: Option<PatId>,
     /// Parameters, as `PatId`s in `extra`.
-    pub params: Range,
+    pub params: Range<PatId>,
     /// The body.
     pub body: ExprId,
     /// The annotation, if any.
@@ -225,14 +288,14 @@ pub enum PatKind {
         /// The constructor, in [`Hir::heads`].
         head: u32,
         /// Argument patterns.
-        args: Range,
+        args: Range<PatId>,
     },
     /// `{ a, b }`: the bound locals, `LocalId`s in `extra` (each local's name is its field).
-    Record(Range),
+    Record(Range<LocalId>),
     /// `(a, b)` or `(a, b, c)` (PatIds in `extra`).
-    Tuple(Range),
+    Tuple(Range<PatId>),
     /// `[p, …]` (PatIds in `extra`).
-    List(Range),
+    List(Range<PatId>),
     /// `p :: q`.
     Cons(PatId, PatId),
     /// `p as x`.
@@ -255,19 +318,19 @@ pub enum AnnKind {
         /// The type, in [`Hir::heads`].
         head: u32,
         /// Arguments.
-        args: Range,
+        args: Range<AnnId>,
     },
     /// `a -> b`.
     Arrow(AnnId, AnnId),
     /// `()`.
     Unit,
     /// `(a, b)` or `(a, b, c)` (AnnIds in `extra`).
-    Tuple(Range),
+    Tuple(Range<AnnId>),
     /// `{ r | f : t, … }`: (field Symbol, AnnId) pairs in `extra`; `ext` is the extension
     /// variable's symbol, or `u32::MAX` for none.
     Record {
         /// Fields.
-        fields: Range,
+        fields: Range<(Symbol, AnnId)>,
         /// The extension variable.
         ext: u32,
     },
@@ -283,9 +346,9 @@ pub struct Def {
     /// The defined name.
     pub name: Symbol,
     /// Byte range of the name.
-    pub name_span: (u32, u32),
+    pub name_span: ByteRange,
     /// Parameters, as `PatId`s in the HIR's `extra`.
-    pub params: Range,
+    pub params: Range<PatId>,
     /// The body.
     pub body: ExprId,
     /// The annotation, if any.
@@ -300,7 +363,7 @@ pub struct UnionDecl {
     /// The name.
     pub name: Symbol,
     /// Byte range of the name.
-    pub name_span: (u32, u32),
+    pub name_span: ByteRange,
     /// Type parameters.
     pub params: Vec<Symbol>,
     /// Constructors, in order. Constructor `k` of the module overall (unions in source order)
@@ -316,9 +379,9 @@ pub struct CtorDecl {
     /// The name.
     pub name: Symbol,
     /// Byte range of the name.
-    pub name_span: (u32, u32),
+    pub name_span: ByteRange,
     /// Argument types (AnnIds in `extra`).
-    pub args: Range,
+    pub args: Range<AnnId>,
 }
 
 /// A type alias declaration.
@@ -327,7 +390,7 @@ pub struct AliasDecl {
     /// The name.
     pub name: Symbol,
     /// Byte range of the name.
-    pub name_span: (u32, u32),
+    pub name_span: ByteRange,
     /// Type parameters.
     pub params: Vec<Symbol>,
     /// The aliased type.
@@ -355,7 +418,7 @@ pub struct OtherValue {
     /// The name.
     pub name: Symbol,
     /// Byte range of the name.
-    pub name_span: (u32, u32),
+    pub name_span: ByteRange,
     /// What it is.
     pub kind: OtherValueKind,
     /// A port's type.
@@ -418,19 +481,19 @@ pub struct Hir {
     /// Expressions.
     pub exprs: IndexVec<ExprId, ExprKind>,
     /// Byte range of each expression.
-    pub expr_span: IndexVec<ExprId, (u32, u32)>,
+    pub expr_span: IndexVec<ExprId, ByteRange>,
     /// Patterns.
     pub pats: IndexVec<PatId, PatKind>,
     /// Byte range of each pattern.
-    pub pat_span: IndexVec<PatId, (u32, u32)>,
+    pub pat_span: IndexVec<PatId, ByteRange>,
     /// Annotation nodes.
     pub anns: IndexVec<AnnId, AnnKind>,
     /// Byte range of each annotation node.
-    pub ann_span: IndexVec<AnnId, (u32, u32)>,
+    pub ann_span: IndexVec<AnnId, ByteRange>,
     /// Locals: name and binder span.
-    pub locals: IndexVec<LocalId, (Symbol, (u32, u32))>,
+    pub locals: IndexVec<LocalId, (Symbol, ByteRange)>,
     /// Variable-length children.
-    pub extra: Vec<u32>,
+    extra: Vec<u32>,
     /// The pool of `Char` and `String` pattern literals: each distinct (kind, text) once, in
     /// first-occurrence order, its text exactly the `ES.String` Elm's parser builds
     /// (`Parse/String.hs`: escapes kept as written, `\u{…}` as `\uXXXX`, `'` in a string and
@@ -442,6 +505,11 @@ pub struct Hir {
 }
 
 impl Hir {
+    /// An empty HIR of `module`.
+    pub fn new(module: ModuleId) -> Self {
+        Hir { module, ..Hir::default() }
+    }
+
     /// The groups of mutually dependent definitions, dependencies first.
     pub fn sccs(&self) -> impl Iterator<Item = &[DefIndex]> {
         self.scc_bounds.windows(2).map(|w| &self.scc_members[w[0] as usize..w[1] as usize])
@@ -478,8 +546,8 @@ impl Hir {
     /// A `let`'s definitions (its `defs`, as `LetDefId`s) split into groups of mutually
     /// dependent definitions, in dependency order: each group ends at a definition marked
     /// [`LetDef::group_end`].
-    pub fn let_groups(&self, defs: Range) -> impl Iterator<Item = &[u32]> {
-        self.extra(defs).split_inclusive(|&d| self.let_defs[LetDefId(d)].group_end)
+    pub fn let_groups(&self, defs: Range<LetDefId>) -> impl Iterator<Item = &[u32]> {
+        self.extra[defs.as_usize()].split_inclusive(|&d| self.let_defs[LetDefId(d)].group_end)
     }
 
     /// The text of pool entry `id` (a [`PatLit::Char`] or [`PatLit::Str`]).
@@ -489,15 +557,33 @@ impl Hir {
         &self.literal_bytes[start..self.literal_ends[i] as usize]
     }
 
-    /// The `extra` elements of a range.
-    pub fn extra(&self, r: Range) -> &[u32] {
-        &self.extra[r.as_usize()]
+    /// The elements of a range.
+    pub fn ids<T: Packed>(&self, r: Range<T>) -> impl ExactSizeIterator<Item = T> + '_ {
+        self.extra[r.as_usize()].iter().map(|&x| T::unpack(x))
+    }
+
+    /// Element `i` of a range.
+    pub fn at<T: Packed>(&self, r: Range<T>, i: usize) -> T {
+        debug_assert!(i < r.len as usize, "element {i} of a range of {}", r.len);
+        T::unpack(self.extra[r.start as usize + i])
+    }
+
+    /// The pairs of a pair range.
+    pub fn pairs<A: Packed, B: Packed>(
+        &self,
+        r: Range<(A, B)>,
+    ) -> impl ExactSizeIterator<Item = (A, B)> + '_ {
+        self.extra[r.as_usize()]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[a, b]| (A::unpack(a), B::unpack(b)))
     }
 
     /// Appends `items` to `extra`, returning their range.
-    pub fn push_extra(&mut self, items: impl IntoIterator<Item = u32>) -> Range {
+    pub fn push_extra<T>(&mut self, items: impl IntoIterator<Item = u32>) -> Range<T> {
         let start = self.extra.len() as u32;
         self.extra.extend(items);
-        Range { start, len: self.extra.len() as u32 - start }
+        Range::new(start, self.extra.len() as u32 - start)
     }
 }

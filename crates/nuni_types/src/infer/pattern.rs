@@ -20,15 +20,15 @@ impl Infer<'_> {
             PatKind::Literal(PatLit::Char(_)) => self.app(TyCon::CHAR, &[]),
             PatKind::Unit => self.unit_node,
             PatKind::Tuple(r) => {
-                let xs: Vec<u32> = hir.extra(r).iter().map(|&x| self.pattern(PatId(x))).collect();
+                let xs: Vec<u32> = hir.ids(r).map(|x| self.pattern(x)).collect();
                 let (start, len) = self.range(&xs);
                 self.fresh(Content::Tuple(start, len))
             }
             PatKind::List(r) => {
                 let elem = self.fresh(Content::Flex(None));
-                for &x in hir.extra(r) {
-                    let xv = self.pattern(PatId(x));
-                    self.expect(xv, elem, hir.pat_span[PatId(x)]);
+                for x in hir.ids(r) {
+                    let xv = self.pattern(x);
+                    self.expect(xv, elem, hir.pat_span[x]);
                 }
                 self.app(TyCon::LIST, &[elem])
             }
@@ -68,16 +68,16 @@ impl Infer<'_> {
                 let g = hir.heads[head as usize];
                 match self.ctor_parts(g) {
                     Some((_, arg_types, result)) => {
-                        for (&a, &want) in hir.extra(args).iter().zip(&arg_types) {
-                            let av = self.pattern(PatId(a));
-                            self.expect(av, want, hir.pat_span[PatId(a)]);
+                        for (a, &want) in hir.ids(args).zip(&arg_types) {
+                            let av = self.pattern(a);
+                            self.expect(av, want, hir.pat_span[a]);
                         }
                         result
                     }
                     None => {
                         // Still bind the arguments' locals (poisoned, like the pattern).
-                        for &a in hir.extra(args) {
-                            let av = self.pattern(PatId(a));
+                        for a in hir.ids(args) {
+                            let av = self.pattern(a);
                             self.poison(av);
                         }
                         self.fresh(Content::Error)
@@ -87,10 +87,8 @@ impl Infer<'_> {
             // `{ a, b }`: `{ a : t, b : u | r }`, each local bound at its field's type.
             PatKind::Record(r) => {
                 let fields: Vec<(Symbol, u32)> = hir
-                    .extra(r)
-                    .iter()
-                    .map(|&l| {
-                        let l = LocalId(l);
+                    .ids(r)
+                    .map(|l| {
                         let v = self.fresh(Content::Flex(None));
                         self.local_var[l] = v;
                         (hir.locals[l].0, v)
@@ -115,13 +113,13 @@ impl Infer<'_> {
                 out.push(l);
             }
             PatKind::Tuple(r) | PatKind::List(r) => {
-                for &x in hir.extra(r) {
-                    self.pattern_locals(PatId(x), out);
+                for x in hir.ids(r) {
+                    self.pattern_locals(x, out);
                 }
             }
             PatKind::Ctor { args, .. } => {
-                for &x in hir.extra(args) {
-                    self.pattern_locals(PatId(x), out);
+                for x in hir.ids(args) {
+                    self.pattern_locals(x, out);
                 }
             }
             PatKind::Cons(..) => {
@@ -133,7 +131,7 @@ impl Infer<'_> {
                 }
                 self.pattern_locals(q, out);
             }
-            PatKind::Record(r) => out.extend(hir.extra(r).iter().map(|&l| LocalId(l))),
+            PatKind::Record(r) => out.extend(hir.ids(r)),
             PatKind::Anything | PatKind::Literal(_) | PatKind::Unit | PatKind::Error => {}
         }
     }

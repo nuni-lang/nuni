@@ -129,8 +129,8 @@ fn every_corruption_fails() {
 
         // An instantiation row of the wrong length.
         let mut t = base.clone();
-        let (_, start, len) = t.inst[0];
-        t.inst[0] = (t.inst[0].0, start, len + 1);
+        let (start, len) = (t.inst[0].1.start, t.inst[0].1.len);
+        t.inst[0].1.len += 1;
         let extra = t.inst_args[start as usize];
         t.inst_args.insert((start + len) as usize, extra);
         fails(&t, &deps, "instantiation arguments");
@@ -160,7 +160,7 @@ fn every_corruption_fails() {
         let mut t = base.clone();
         let q = t.types.push_var(u32::MAX - 1, None, None);
         let s = &mut t.def_scheme[nuni_ir::DefIndex(1)];
-        s.quant = nuni_ir::Range { start: t.quants.len() as u32, len: 1 };
+        s.quant = nuni_ir::Range::new(t.quants.len() as u32, 1);
         t.quants.push(q);
         fails(&t, &deps, "quantifiers");
 
@@ -198,19 +198,19 @@ fn every_corruption_fails() {
         let mut t = base.clone();
         let e = kind(|k| matches!(k, ExprKind::If { .. }), &t);
         let ExprKind::If { branches, .. } = t.hir.exprs[e] else { unreachable!() };
-        let cond = nuni_ir::ExprId(t.hir.extra(branches)[0]);
+        let (cond, _) = t.hir.pairs(branches).next().expect("a branch");
         t.expr_type[cond] = string_of(&mut t);
         fails(&t, &deps, "`if` condition");
         let mut t = base.clone();
         let e = kind(|k| matches!(k, ExprKind::Case { .. }), &t);
         let ExprKind::Case { branches, .. } = t.hir.exprs[e] else { unreachable!() };
-        let pat = nuni_ir::PatId(t.hir.extra(branches)[0]);
+        let (pat, _) = t.hir.pairs(branches).next().expect("a branch");
         t.pat_type[pat] = string_of(&mut t);
         fails(&t, &deps, "`case` pattern");
         let mut t = base.clone();
         let e = kind(|k| matches!(k, ExprKind::List(_)), &t);
         let ExprKind::List(r) = t.hir.exprs[e] else { unreachable!() };
-        let entry = nuni_ir::ExprId(t.hir.extra(r)[0]);
+        let entry = t.hir.at(r, 0);
         t.expr_type[entry] = string_of(&mut t);
         fails(&t, &deps, "list entry");
         let mut t = base.clone();
@@ -232,20 +232,20 @@ fn every_corruption_fails() {
         let mut t = base.clone();
         let e = kind(|k| matches!(k, ExprKind::Case { .. }), &t);
         let ExprKind::Case { branches, .. } = t.hir.exprs[e] else { unreachable!() };
-        let body = nuni_ir::ExprId(t.hir.extra(branches)[1]);
+        let (_, body) = t.hir.pairs(branches).next().expect("a branch");
         t.expr_type[body] = string_of(&mut t);
         fails(&t, &deps, "`case` branch");
         let ctor = kind(
             |k| matches!(k, ExprKind::Global(g) if g.item.kind() == nuni_ir::ItemKind::Ctor),
             &base,
         );
-        let row = base.inst.iter().position(|&(e, _, _)| e == ctor).expect("a constructor row");
+        let row = base.inst.iter().position(|&(e, _)| e == ctor).expect("a constructor row");
         let mut t = base.clone();
-        t.inst[row].2 = 0;
+        t.inst[row].1.len = 0;
         fails(&t, &deps, "union parameters");
         let mut t = base.clone();
         let s = string_of(&mut t);
-        t.inst_args[t.inst[row].1 as usize] = s;
+        t.inst_args[t.inst[row].1.start as usize] = s;
         fails(&t, &deps, "constructor");
         // Poison in an accepted module: recheck lets `Error` equal anything, `poison_free` not.
         assert!(nuni_recheck::poison_free(&base).is_ok());
@@ -261,10 +261,10 @@ fn every_corruption_fails() {
             |k| matches!(k, ExprKind::Global(g) if g.item.kind() == nuni_ir::ItemKind::Ctor),
             &base,
         );
-        let row = base.inst.iter().position(|&(e, _, _)| e == ctor).expect("a constructor row");
+        let row = base.inst.iter().position(|&(e, _)| e == ctor).expect("a constructor row");
         let mut t = base.clone();
         let s = string_of(&mut t);
-        t.inst_args[t.inst[row].1 as usize] = s;
+        t.inst_args[t.inst[row].1.start as usize] = s;
         fails(&t, &deps, "instantiates a Number variable");
 
         // A lambda whose type does not match its body (in `k = \a b -> a`).
@@ -279,12 +279,12 @@ fn every_corruption_fails() {
         // (`\a b -> a`), a top-level definition (`apply f x`) and a `let` function (`id a`).
         let mut t = base.clone();
         let ExprKind::Lambda { params, .. } = t.hir.exprs[e] else { unreachable!() };
-        let a = nuni_ir::PatId(t.hir.extra(params)[0]);
+        let a = t.hir.at(params, 0);
         t.pat_type[a] = string_of(&mut t);
         fails(&t, &deps, "lambda type");
         let mut t = base.clone();
         let apply = t.hir.defs.iter().find(|d| d.params.len == 2).expect("apply");
-        let x = nuni_ir::PatId(t.hir.extra(apply.params)[1]);
+        let x = t.hir.at(apply.params, 1);
         t.pat_type[x] = string_of(&mut t);
         fails(&t, &deps, "does not take parameter");
 
@@ -299,24 +299,24 @@ fn every_corruption_fails() {
         let k = local_def(&|d| d.annotation.is_none() && d.params.len == 0);
         let destructuring = defs.iter().find(|d| d.pattern.is_some()).expect("a destructuring");
         let mut t = base.clone();
-        let a = nuni_ir::PatId(t.hir.extra(id.params)[0]);
+        let a = t.hir.at(id.params, 0);
         t.pat_type[a] = string_of(&mut t);
         fails(&t, &deps, "local type");
         let (g, id, k) = (g.local.unwrap(), id.local.unwrap(), k.local.unwrap());
         assert!(base.local_quant[id].len == 1 && base.local_quant[g].len == 0);
         let use_of = |t: &TypedIr, l| {
             let e = first(t, &|x| matches!(x, ExprKind::Local(m) if *m == l));
-            t.inst.iter().position(|&(u, _, _)| u == e).expect("a row")
+            t.inst.iter().position(|&(u, _)| u == e).expect("a row")
         };
         // A generalized local's row: short, and wrong.
         let mut t = base.clone();
         let row = use_of(&t, id);
-        t.inst[row].2 = 0;
+        t.inst[row].1.len = 0;
         fails(&t, &deps, "instantiation arguments for local");
         let mut t = base.clone();
         let row = use_of(&t, id);
         let s = string_of(&mut t);
-        t.inst_args[t.inst[row].1 as usize] = s;
+        t.inst_args[t.inst[row].1.start as usize] = s;
         fails(&t, &deps, "used at");
         // Under-generalization: a quantifier dropped (the uses' rows no longer fit).
         let mut t = base.clone();
@@ -331,7 +331,7 @@ fn every_corruption_fails() {
                 nuni_ir::TypeView::Fn(a, _) => a,
                 _ => v,
             };
-            t.local_quant[l] = nuni_ir::Range { start: t.quants.len() as u32, len: 1 };
+            t.local_quant[l] = nuni_ir::Range::new(t.quants.len() as u32, 1);
             t.quants.push(v);
             fails(&t, &deps, "which a binder in scope fixes");
         }
@@ -372,9 +372,9 @@ fn every_corruption_fails() {
         );
         let k = base.hir.let_defs.iter().find_map(|d| d.local).expect("k");
         let g = nuni_ir::DefIndex(1);
-        let y = nuni_ir::PatId(base.hir.extra(base.hir.defs[g].params)[1]);
+        let y = base.hir.at(base.hir.defs[g].params, 1);
         let mut t = base.clone();
-        t.local_quant[k] = nuni_ir::Range { start: t.quants.len() as u32, len: 1 };
+        t.local_quant[k] = nuni_ir::Range::new(t.quants.len() as u32, 1);
         let v = t.pat_type[y];
         t.quants.push(v);
         fails(&t, &deps, "which a binder in scope fixes");
@@ -423,13 +423,13 @@ fn every_corruption_fails() {
             &base,
             &|k| matches!(k, ExprKind::Global(g) if g.item.kind() == nuni_ir::ItemKind::Alias),
         );
-        let row = base.inst.iter().position(|&(e, _, _)| e == ctor).expect("a row");
+        let row = base.inst.iter().position(|&(e, _)| e == ctor).expect("a row");
         let mut t = base.clone();
-        t.inst[row].2 = 0;
+        t.inst[row].1.len = 0;
         fails(&t, &deps, "alias parameters");
         let mut t = base.clone();
         let s = string_of(&mut t);
-        t.inst_args[t.inst[row].1 as usize] = s;
+        t.inst_args[t.inst[row].1.start as usize] = s;
         fails(&t, &deps, "constructor");
     });
 }

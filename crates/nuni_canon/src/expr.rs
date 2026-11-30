@@ -14,7 +14,7 @@
 //!   aliases are expanded (`gatherTypedArgs`).
 
 use nuni_base::hash::FxHashSet as HashSet;
-use nuni_base::{Idx, Symbol, codes, graph};
+use nuni_base::{ByteRange, Idx, Symbol, codes, graph};
 use nuni_ir::{
     AnnId, AnnKind, Assoc, DefIndex, ExprId, ExprKind, GlobalRef, ItemKind, LetDef, Literal,
     LocalId, PatId, PatKind, PatLit, Range, TypeView,
@@ -32,7 +32,7 @@ pub(super) struct LetFrame {
 }
 
 /// A name a pattern binds.
-type Bind = (Symbol, (u32, u32), LocalId);
+type Bind = (Symbol, ByteRange, LocalId);
 
 /// An operator in a chain.
 #[derive(Clone, Copy)]
@@ -40,20 +40,20 @@ pub(super) struct Op {
     func: GlobalRef,
     assoc: Assoc,
     prec: u8,
-    at: (u32, u32),
+    at: ByteRange,
 }
 
 impl Lower<'_> {
-    pub(super) fn push_expr(&mut self, kind: ExprKind, at: (u32, u32)) -> ExprId {
+    pub(super) fn push_expr(&mut self, kind: ExprKind, at: ByteRange) -> ExprId {
         self.hir.expr_span.push(at);
         self.hir.exprs.push(kind)
     }
 
-    pub(super) fn error_expr(&mut self, at: (u32, u32)) -> ExprId {
+    pub(super) fn error_expr(&mut self, at: ByteRange) -> ExprId {
         self.push_expr(ExprKind::Error, at)
     }
 
-    fn push_pat(&mut self, kind: PatKind, at: (u32, u32)) -> PatId {
+    fn push_pat(&mut self, kind: PatKind, at: ByteRange) -> PatId {
         self.hir.pat_span.push(at);
         self.hir.pats.push(kind)
     }
@@ -151,7 +151,7 @@ impl Lower<'_> {
                 let mut parts = parts;
                 let Some(mut rest) = parts.pop() else { return self.push_pat(PatKind::Error, at) };
                 while let Some(head) = parts.pop() {
-                    let span = (self.hir.pat_span[head].0, at.1);
+                    let span = self.hir.pat_span[head].to(at);
                     rest = self.push_pat(PatKind::Cons(head, rest), span);
                 }
                 return rest;
@@ -187,8 +187,7 @@ impl Lower<'_> {
     /// its first occurrence. A float is no pattern (a Syntax error).
     fn pattern_literal(&mut self, tok: u32) -> Option<PatLit> {
         let kind = self.c.tree.tokens.kind[tok as usize];
-        let (s, e) = self.token_bytes(tok);
-        let token = &self.c.source[s as usize..e as usize];
+        let token = &self.c.source[self.token_bytes(tok).as_usize()];
         let is_char = match kind {
             TokenKind::Int => return Some(PatLit::Int(super::literal::int_value(token))),
             TokenKind::Char => true,
@@ -206,7 +205,7 @@ impl Lower<'_> {
     }
 
     /// `Ctor p…` (`canonicalizeCtor`): arity, and no record-alias constructor.
-    fn ctor_pattern(&mut self, id: NodeId, at: (u32, u32), binds: &mut Vec<Bind>) -> PatId {
+    fn ctor_pattern(&mut self, id: NodeId, at: ByteRange, binds: &mut Vec<Bind>) -> PatId {
         let kids = self.kids(id);
         let args: Vec<PatId> = kids.iter().map(|&c| self.pattern(c, binds)).collect();
         self.give(kids);
@@ -246,7 +245,7 @@ impl Lower<'_> {
         &mut self,
         qual: Option<Symbol>,
         name: Symbol,
-        at: (u32, u32),
+        at: ByteRange,
     ) -> Option<GlobalRef> {
         match qual {
             None => match self.top_ctors.get(&name) {
@@ -278,7 +277,7 @@ impl Lower<'_> {
     /// Lowers the parameters and body of a definition or a lambda (`id`'s pattern children,
     /// then its one other child). A lambda's body is `delayed`: references in it do not count
     /// as direct uses for the cycle check.
-    pub(super) fn function(&mut self, id: NodeId, delayed: bool) -> (Range, ExprId) {
+    pub(super) fn function(&mut self, id: NodeId, delayed: bool) -> (Range<PatId>, ExprId) {
         let t = self.c.tree;
         let mut pats = self.take();
         let body_node = if let Some(d) = ast::ValueDecl::cast(t, id) {
@@ -349,7 +348,7 @@ impl Lower<'_> {
         ann: Option<AnnId>,
         params: usize,
         name: Symbol,
-        at: (u32, u32),
+        at: ByteRange,
     ) {
         if let Some(a) = ann
             && self.annotation_too_short(a, params)
@@ -365,7 +364,7 @@ impl Lower<'_> {
     // ---- expressions ----
 
     /// A variable or constructor reference (`findVar`, `findVarQual`, `findCtor`).
-    fn var(&mut self, tok: u32, at: (u32, u32)) -> ExprId {
+    fn var(&mut self, tok: u32, at: ByteRange) -> ExprId {
         let t = self.c.tree;
         let kind = t.tokens.kind[tok as usize];
         let Some((qual, name)) = self.sym_of(tok) else { return self.error_expr(at) };
@@ -420,7 +419,7 @@ impl Lower<'_> {
         }
     }
 
-    fn exprs(&mut self, nodes: &[NodeId]) -> Range {
+    fn exprs(&mut self, nodes: &[NodeId]) -> Range<ExprId> {
         let ids: Vec<ExprId> = nodes.iter().map(|&c| self.expr(c)).collect();
         self.hir.push_extra(ids.into_iter().map(|e| e.0))
     }
@@ -545,7 +544,7 @@ impl Lower<'_> {
     }
 
     /// `f = e, …` of a record or an update: each field once (`Dups.checkFields`).
-    fn fields(&mut self, id: NodeId) -> Range {
+    fn fields(&mut self, id: NodeId) -> Range<(Symbol, ExprId)> {
         let t = self.c.tree;
         let mut seen: HashSet<Symbol> = HashSet::default();
         let mut pairs = Vec::new();
@@ -570,7 +569,7 @@ impl Lower<'_> {
         self.hir.push_extra(pairs)
     }
 
-    fn case(&mut self, id: NodeId, at: (u32, u32)) -> ExprId {
+    fn case(&mut self, id: NodeId, at: ByteRange) -> ExprId {
         let t = self.c.tree;
         let kids = t.children(id);
         let Some((&scrutinee, branches)) = kids.split_first() else { return self.error_expr(at) };
@@ -598,7 +597,7 @@ impl Lower<'_> {
     }
 
     /// `let … in body` (`canonicalizeLet`).
-    fn let_expr(&mut self, id: NodeId, at: (u32, u32)) -> ExprId {
+    fn let_expr(&mut self, id: NodeId, at: ByteRange) -> ExprId {
         let t = self.c.tree;
         let kids = t.children(id);
         let decls: Vec<NodeId> = kids
@@ -764,7 +763,7 @@ impl Lower<'_> {
 
     /// An operator chain, grouped by precedence and associativity (`runBinopStepper`), as
     /// nested calls of each operator's function. Iterative: chains may be very long.
-    fn binops(&mut self, id: NodeId, at: (u32, u32)) -> ExprId {
+    fn binops(&mut self, id: NodeId, at: ByteRange) -> ExprId {
         let t = self.c.tree;
         let mut operands = Vec::new();
         let mut ops: Vec<Option<Op>> = Vec::new();
@@ -791,9 +790,8 @@ impl Lower<'_> {
                 } else if top.prec == op.prec
                     && !(top.assoc == Assoc::Right && op.assoc == Assoc::Right)
                 {
-                    let src = |a: (u32, u32)| {
-                        String::from_utf8_lossy(&self.c.source[a.0 as usize..a.1 as usize])
-                            .into_owned()
+                    let src = |a: ByteRange| {
+                        String::from_utf8_lossy(&self.c.source[a.as_usize()]).into_owned()
                     };
                     let msg = format!(
                         "`{}` and `{}` have the same precedence but cannot be grouped: \
@@ -827,7 +825,7 @@ impl Lower<'_> {
         let l = out.pop().expect("a left operand");
         let func = self.push_expr(ExprKind::Global(op.func), op.at);
         let args = self.hir.push_extra([l.0, r.0]);
-        let span = (self.hir.expr_span[l].0, self.hir.expr_span[r].1);
+        let span = self.hir.expr_span[l].to(self.hir.expr_span[r]);
         out.push(self.push_expr(ExprKind::Call { func, args }, span));
     }
 }

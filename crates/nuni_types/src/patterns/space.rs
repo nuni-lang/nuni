@@ -210,10 +210,10 @@ impl<'a> Space<'a> {
         let hir = self.hir;
         match hir.pats[PatId(c.pat)] {
             PatKind::Tuple(r) | PatKind::Ctor { args: r, .. } => {
-                out.extend(hir.extra(r).iter().map(|&q| Cell::of(PatId(q))));
+                out.extend(hir.ids(r).map(Cell::of));
             }
             PatKind::List(r) if c.at < r.len => {
-                out.push(Cell::of(PatId(hir.extra(r)[c.at as usize])));
+                out.push(Cell::of(hir.at(r, c.at as usize)));
                 out.push(Cell { pat: c.pat, at: c.at + 1 });
             }
             PatKind::Cons(h, t) => out.extend([Cell::of(h), Cell::of(t)]),
@@ -252,7 +252,7 @@ fn imported(iface: &Interface, u: u32) -> Family {
 /// canonicalize: its constructors are poison patterns.
 fn erroneous(hir: &Hir, u: u32) -> bool {
     let ctors = &hir.unions[u as usize].ctors;
-    ctors.iter().any(|c| hir.extra(c.args).iter().any(|&a| ann_has_error(hir, nuni_ir::AnnId(a))))
+    ctors.iter().any(|c| hir.ids(c.args).any(|a| ann_has_error(hir, a)))
 }
 
 /// Whether an annotation contains one that failed to canonicalize.
@@ -264,15 +264,10 @@ fn ann_has_error(hir: &Hir, root: nuni_ir::AnnId) -> bool {
             AnnKind::Var(_) | AnnKind::Unit => {}
             AnnKind::Arrow(x, y) => stack.extend([x, y]),
             AnnKind::App { args: r, .. } | AnnKind::Tuple(r) => {
-                stack.extend(hir.extra(r).iter().map(|&x| nuni_ir::AnnId(x)));
+                stack.extend(hir.ids(r));
             }
             AnnKind::Record { fields, .. } => {
-                stack.extend(
-                    hir.extra(fields)
-                        .chunks(2)
-                        .filter_map(|p| p.get(1))
-                        .map(|&x| nuni_ir::AnnId(x)),
-                );
+                stack.extend(hir.pairs(fields).map(|(_, a)| a));
             }
         }
     }

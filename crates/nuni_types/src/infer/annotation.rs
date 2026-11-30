@@ -28,17 +28,12 @@ impl Infer<'_> {
                 }
                 let c = (self.tycon)(self.hir, g);
                 let hir = self.hir;
-                let xs: Vec<u32> = hir
-                    .extra(args)
-                    .iter()
-                    .map(|&x| self.annotation_type(AnnId(x), rigids))
-                    .collect();
+                let xs: Vec<u32> = hir.ids(args).map(|x| self.annotation_type(x, rigids)).collect();
                 self.app(c, &xs)
             }
             AnnKind::Tuple(r) => {
                 let hir = self.hir;
-                let xs: Vec<u32> =
-                    hir.extra(r).iter().map(|&x| self.annotation_type(AnnId(x), rigids)).collect();
+                let xs: Vec<u32> = hir.ids(r).map(|x| self.annotation_type(x, rigids)).collect();
                 let (start, len) = self.range(&xs);
                 self.node(Content::Tuple(start, len))
             }
@@ -72,18 +67,8 @@ impl Infer<'_> {
             AnnKind::Unit => self.unit_node,
             AnnKind::Record { fields, ext } => {
                 let hir = self.hir;
-                let fs: Vec<(Symbol, u32)> = hir
-                    .extra(fields)
-                    .chunks(2)
-                    .filter_map(|p| match p {
-                        [f, a] => Some((Symbol::from_raw(*f), *a)),
-                        _ => None,
-                    })
-                    .collect();
-                let fs: Vec<(Symbol, u32)> = fs
-                    .into_iter()
-                    .map(|(f, a)| (f, self.annotation_type(AnnId(a), rigids)))
-                    .collect();
+                let fs: Vec<(Symbol, u32)> =
+                    hir.pairs(fields).map(|(f, a)| (f, self.annotation_type(a, rigids))).collect();
                 let tail = if ext == u32::MAX {
                     self.empty_record
                 } else {
@@ -124,7 +109,7 @@ impl Infer<'_> {
     /// `{ ext | fields }` where `ext` is a type: a variable or the poison type extends the
     /// record, a record (an extensible alias applied to a record) is merged into it, the
     /// written fields winning (`gatherFields`), and anything else is the bad-extension error.
-    pub(super) fn extended(&mut self, fields: Vec<(Symbol, u32)>, ext: u32, at: (u32, u32)) -> u32 {
+    pub(super) fn extended(&mut self, fields: Vec<(Symbol, u32)>, ext: u32, at: ByteRange) -> u32 {
         let e = self.find(ext);
         match self.content_of(e) {
             Content::Flex(_) | Content::Rigid(..) | Content::Error | Content::EmptyRecord => {
@@ -159,7 +144,7 @@ impl Infer<'_> {
         &mut self,
         ann: AnnId,
         g: nuni_ir::GlobalRef,
-        args: nuni_ir::Range,
+        args: nuni_ir::Range<AnnId>,
         rigids: &mut HashMap<Symbol, u32>,
     ) -> u32 {
         let hir = self.hir;
@@ -168,8 +153,7 @@ impl Infer<'_> {
         }
         let idx = g.item.index();
         let Some(decl) = hir.aliases.get(idx as usize) else { return self.fresh(Content::Error) };
-        let arg_types: Vec<u32> =
-            hir.extra(args).iter().map(|&a| self.annotation_type(AnnId(a), rigids)).collect();
+        let arg_types: Vec<u32> = hir.ids(args).map(|a| self.annotation_type(a, rigids)).collect();
         let key: Vec<u32> = arg_types.iter().map(|&t| self.find(t)).collect();
         if let Some(&v) = self.alias_memo.get(&(idx, key.clone())) {
             return v;
@@ -203,7 +187,7 @@ impl Infer<'_> {
         &mut self,
         binder: Binder,
         ann: u32,
-        params: nuni_ir::Range,
+        params: nuni_ir::Range<PatId>,
         body: ExprId,
     ) -> Vec<u32> {
         let mut vars = Vec::new();

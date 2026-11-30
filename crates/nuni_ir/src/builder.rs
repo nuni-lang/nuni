@@ -132,14 +132,13 @@ impl<'a> TypeBuilder<'a> {
             }
             AnnKind::Tuple(r) => {
                 let xs: Vec<TypeId> =
-                    hir.extra(r).iter().map(|&x| self.ann_in(AnnId(x), subst, depth + 1)).collect();
+                    hir.ids(r).map(|x| self.ann_in(x, subst, depth + 1)).collect();
                 TypeNode::Tuple(xs.into_boxed_slice())
             }
             AnnKind::Record { fields, ext } => {
-                let raw = hir.extra(fields);
-                let mut fs: Vec<(Symbol, TypeId)> = raw
-                    .chunks(2)
-                    .map(|p| (Symbol::from_raw(p[0]), self.ann_in(AnnId(p[1]), subst, depth + 1)))
+                let mut fs: Vec<(Symbol, TypeId)> = hir
+                    .pairs(fields)
+                    .map(|(name, a)| (name, self.ann_in(a, subst, depth + 1)))
                     .collect();
                 fs.sort_by_key(|(s, _)| *s);
                 let ext = (ext != u32::MAX).then(|| {
@@ -153,11 +152,8 @@ impl<'a> TypeBuilder<'a> {
             }
             AnnKind::App { head, args } => {
                 let g = hir.heads[head as usize];
-                let args: Vec<TypeId> = hir
-                    .extra(args)
-                    .iter()
-                    .map(|&x| self.ann_in(AnnId(x), subst, depth + 1))
-                    .collect();
+                let args: Vec<TypeId> =
+                    hir.ids(args).map(|x| self.ann_in(x, subst, depth + 1)).collect();
                 let con = tycon(hir, self.interfaces, self.module, self.canonical, g);
                 if g == GlobalRef::LIST || g.item.kind() == ItemKind::Union {
                     TypeNode::App(con, args)

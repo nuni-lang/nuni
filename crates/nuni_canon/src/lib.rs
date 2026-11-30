@@ -32,7 +32,7 @@ use nuni_base::graph;
 use nuni_base::hash::FxHashMap as HashMap;
 
 use nuni_base::{
-    Diagnostic, FileId, Idx, IndexVec, Interner, ModuleId, Phase, Span, Symbol, codes,
+    ByteRange, Diagnostic, FileId, Idx, IndexVec, Interner, ModuleId, Phase, Span, Symbol, codes,
 };
 use nuni_ir::{
     AnnId, AnnKind, Def, DefIndex, ExprId, GlobalRef, Hir, ItemKind, ItemRef, LocalId, Range,
@@ -75,7 +75,7 @@ pub(crate) struct Lower<'a> {
     let_node_of: HashMap<LocalId, (u32, u32)>,
     /// The byte ranges of top-level items the parser reported an error in, in order and
     /// disjoint (plan M5, recovery): no diagnostic comes from inside one.
-    flagged: Vec<(u32, u32)>,
+    flagged: Vec<ByteRange>,
     /// The module's own types and constructors declared in such an item: a use of one is the
     /// poison node, with no diagnostic.
     poisoned: nuni_base::hash::FxHashSet<ItemRef>,
@@ -111,23 +111,23 @@ fn claim(
 }
 
 impl<'a> Lower<'a> {
-    fn span(&self, (s, e): (u32, u32)) -> Span {
-        Span::new(self.c.file, s, e)
+    fn span(&self, at: ByteRange) -> Span {
+        at.in_file(self.c.file)
     }
 
     /// Whether `at` lies in a top-level item the parser reported an error in.
-    fn in_flagged(&self, at: (u32, u32)) -> bool {
+    fn in_flagged(&self, at: ByteRange) -> bool {
         inside(&self.flagged, at)
     }
 
-    fn names(&mut self, code: nuni_base::DiagCode, at: (u32, u32), msg: String) {
+    fn names(&mut self, code: nuni_base::DiagCode, at: ByteRange, msg: String) {
         let span = self.span(at);
         self.diags.push(Diagnostic::error(Phase::Names, code, span, msg));
     }
 
     /// The byte range of a node, from its first to its last significant token (trivia
     /// excluded).
-    fn node_bytes(&self, id: NodeId) -> (u32, u32) {
+    fn node_bytes(&self, id: NodeId) -> ByteRange {
         // Tight scans: this runs for every expression, pattern and type (S5 chains).
         let t = self.c.tree;
         let n = t.node(id);
@@ -139,17 +139,18 @@ impl<'a> Lower<'a> {
         }
         if first == n.end_token {
             let at = t.tokens.start[n.first_token as usize];
-            return (at, at);
+            return ByteRange::new(at, at);
         }
         let mut last = n.end_token - 1;
         while kinds[last as usize].is_trivia() {
             last -= 1;
         }
-        (t.tokens.start[first as usize], t.tokens.start[last as usize + 1])
+        ByteRange::new(t.tokens.start[first as usize], t.tokens.start[last as usize + 1])
     }
 
-    fn token_bytes(&self, tok: u32) -> (u32, u32) {
-        self.c.tree.tokens.range(tok)
+    fn token_bytes(&self, tok: u32) -> ByteRange {
+        let (start, end) = self.c.tree.tokens.range(tok);
+        ByteRange::new(start, end)
     }
 
     /// The first significant token of a node.
@@ -273,7 +274,7 @@ impl<'a> Lower<'a> {
         what: &str,
         q: Option<Symbol>,
         name: Symbol,
-        at: (u32, u32),
+        at: ByteRange,
         l: Lookup,
     ) -> Option<GlobalRef> {
         match l {
@@ -389,7 +390,7 @@ impl<'a> Lower<'a> {
                 }
             }
             for (k, p) in self.foreign.import(imp.module, iface, prefix, spec.open, &exposing) {
-                self.import_problem(p, exposing[k], (0, 0), spec.module);
+                self.import_problem(p, exposing[k], ByteRange::default(), spec.module);
             }
         }
         let t = self.c.tree;
@@ -422,7 +423,7 @@ impl<'a> Lower<'a> {
         &mut self,
         p: env::ImportProblem,
         entry: env::Exposed,
-        at: (u32, u32),
+        at: ByteRange,
         module: &str,
     ) {
         let (code, msg) = match p {
@@ -502,7 +503,7 @@ impl<'a> Lower<'a> {
         ports: &[NodeId],
         header: Option<NodeId>,
     ) -> Vec<(u32, u32)> {
-        let mut named: Vec<(Symbol, (u32, u32))> = Vec::new();
+        let mut named: Vec<(Symbol, ByteRange)> = Vec::new();
         for &d in values {
             let tok = ast::ValueDecl::cast(self.c.tree, d)
                 .and_then(|v| v.name_token())
@@ -603,7 +604,7 @@ impl<'a> Lower<'a> {
         Some(self.ty(ty))
     }
 
-    fn push_ann(&mut self, kind: AnnKind, at: (u32, u32)) -> AnnId {
+    fn push_ann(&mut self, kind: AnnKind, at: ByteRange) -> AnnId {
         self.hir.ann_span.push(at);
         self.hir.anns.push(kind)
     }
@@ -722,13 +723,13 @@ pub fn default_imports(package: &str) -> &'static [ImportSpec] {
 }
 
 /// An entry of an `exposing` list with its byte range.
-type ExposedAt = (env::Exposed, (u32, u32));
+type ExposedAt = (env::Exposed, ByteRange);
 
 /// Canonicalizes one module.
 pub fn canonicalize(c: &ModuleInput<'_>) -> (Hir, Vec<Diagnostic>) {
     let mut l = Lower {
         c,
-        hir: Hir { module: c.module, ..Hir::default() },
+        hir: Hir::new(c.module),
         diags: Vec::new(),
         foreign: Foreign::new(),
         top: HashMap::default(),
@@ -751,12 +752,12 @@ pub fn canonicalize(c: &ModuleInput<'_>) -> (Hir, Vec<Diagnostic>) {
     };
     l.module();
     let Lower { hir, mut diags, flagged, .. } = l;
-    diags.retain(|d| !inside(&flagged, (d.primary.start, d.primary.end)));
+    diags.retain(|d| !inside(&flagged, ByteRange::new(d.primary.start, d.primary.end)));
     (hir, diags)
 }
 
 /// Whether `at` lies inside one of the sorted, disjoint `ranges`.
-fn inside(ranges: &[(u32, u32)], at: (u32, u32)) -> bool {
-    let i = ranges.partition_point(|&(s, _)| s <= at.0);
-    i > 0 && at.1 <= ranges[i - 1].1
+fn inside(ranges: &[ByteRange], at: ByteRange) -> bool {
+    let i = ranges.partition_point(|r| r.start <= at.start);
+    i > 0 && at.end <= ranges[i - 1].end
 }

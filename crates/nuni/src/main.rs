@@ -169,8 +169,8 @@ fn dump_expression_types(result: &ProjectResult, m: &ModuleOutcome, json: bool) 
     let hir = &typed.hir;
     let mut order: Vec<nuni_ir::ExprId> = hir.exprs.iter_enumerated().map(|(e, _)| e).collect();
     order.sort_by_key(|&e| {
-        let (s, t) = hir.expr_span[e];
-        (s, std::cmp::Reverse(t), e)
+        let at = hir.expr_span[e];
+        (at.start, std::cmp::Reverse(at.end), e)
     });
     let src = m.source.bytes();
     let mut out = String::new();
@@ -178,8 +178,9 @@ fn dump_expression_types(result: &ProjectResult, m: &ModuleOutcome, json: bool) 
         out.push('[');
     }
     for (i, &e) in order.iter().enumerate() {
-        let (s, t) = hir.expr_span[e];
-        let (a, b) = (m.line_index.elm_position(src, s), m.line_index.elm_position(src, t));
+        let at = hir.expr_span[e];
+        let (a, b) =
+            (m.line_index.elm_position(src, at.start), m.line_index.elm_position(src, at.end));
         let ty = nuni_ir::display_type(&typed.types, typed.expr_type[e], &result.interner);
         if json {
             if i > 0 {

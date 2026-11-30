@@ -30,11 +30,12 @@
 use nuni_base::hash::FxHashMap as HashMap;
 
 use nuni_base::{
-    DiagCode, Diagnostic, FileId, IndexVec, Interner, ModuleId, Phase, Span, Symbol, codes,
+    ByteRange, DiagCode, Diagnostic, FileId, IndexVec, Interner, ModuleId, Phase, Span, Symbol,
+    codes,
 };
 use nuni_ir::{
     AnnId, AnnKind, Class, DefIndex, ExprId, ExprKind, Hir, Interface, ItemKind, LetDef, LetDefId,
-    Literal, LocalId, PatId, PatKind, PatLit, RecordType, Scheme, TyCon, TypeId, TypeNode,
+    Literal, LocalId, PatId, PatKind, PatLit, Range, RecordType, Scheme, TyCon, TypeId, TypeNode,
     TypeTable, TypeView, TypedIr,
 };
 
@@ -211,16 +212,16 @@ mod store;
 mod unify;
 
 impl<'a> Infer<'a> {
-    pub(super) fn span(&self, (s, e): (u32, u32)) -> Span {
-        Span::new(self.file, s, e)
+    pub(super) fn span(&self, at: ByteRange) -> Span {
+        at.in_file(self.file)
     }
 
-    pub(super) fn report(&mut self, code: DiagCode, at: (u32, u32), msg: &str) {
+    pub(super) fn report(&mut self, code: DiagCode, at: ByteRange, msg: &str) {
         let span = self.span(at);
         self.diags.push(Diagnostic::error(Phase::Types, code, span, msg));
     }
 
-    pub(super) fn limit(&mut self, code: DiagCode, at: (u32, u32), msg: &str) {
+    pub(super) fn limit(&mut self, code: DiagCode, at: ByteRange, msg: &str) {
         if !self.limited {
             self.limited = true;
             let span = self.span(at);
@@ -229,7 +230,7 @@ impl<'a> Infer<'a> {
     }
 
     /// Whether the work budget is spent; then the `Limit` is reported at `at` (once).
-    pub(super) fn over_budget(&mut self, at: (u32, u32)) -> bool {
+    pub(super) fn over_budget(&mut self, at: ByteRange) -> bool {
         let over = self.work > self.budget;
         if over {
             self.limit(codes::WORK_LIMIT, at, "type inference exceeded its work budget");
@@ -391,7 +392,7 @@ pub fn infer(
         for v in vars {
             inst_args.push(inf.freeze(v, &mut table, memo, 0));
         }
-        inst.push((e, start, inst_args.len() as u32 - start));
+        inst.push((e, Range::new(start, inst_args.len() as u32 - start)));
     }
     if inf.freeze_cut {
         // Only a type deep in its own right is cut: a cycle left by an error would be cut too,
@@ -399,7 +400,7 @@ pub fn infer(
         debug_assert!(!inf.diags.is_empty(), "a recorded type cut with no Types diagnostic");
         inf.limit(
             codes::TYPE_DEPTH_LIMIT,
-            (0, 0),
+            ByteRange::default(),
             "a recorded type is nested more than 10,000 levels deep",
         );
     }

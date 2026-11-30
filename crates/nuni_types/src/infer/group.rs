@@ -220,7 +220,7 @@ impl Infer<'_> {
         let router2 = self.app(TyCon::ROUTER, &[m2, sm2]);
         let t2 = task(self, s2);
         let on_self = arrows(self, &[router2, sm2, s2, t2]);
-        let check = |inf: &mut Self, name: &str, want: u32| -> Option<(u32, u32)> {
+        let check = |inf: &mut Self, name: &str, want: u32| -> Option<ByteRange> {
             let d = find(inf, name)?;
             let vars = inf.gen_vars(inf.def_gen[d]);
             let have = inf.instance_at(None, inf.def_var[d], &vars);
