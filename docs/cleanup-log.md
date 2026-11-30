@@ -252,3 +252,10 @@ session tests; the fuzz target). Driver source 2,365 lines (lib 867, session 262
   `Module::analyze`'s and the module split's docs; check_on_this_thread 140 lines to 45.
 - For the owner: `analyze_module` and its job became crate-private, against the plan's "(pub)"
   (the cleanup review's B1; plan Amendments); a one-line revert if a public entry is wanted.
+
+## E3 (vocabulary), milestone mode — baseline (2026-11-30)
+Commit d299329. Scope: milestone-E2..d299329 (`nuni_base` graph, span, lib; `nuni_ir` split
+into hir, types, typed, interface, display, and builder; the readers of spans and ranges in
+canon, types, recheck, the suite, the harness and the CLI; the driver's cycles and limits
+tests). In-scope files 15,057 lines (builder 418, hir 597, graph 156, span 99). clippy
+-D warnings clean; full release suite 67 binaries green; self-snapshot 0 differences.
