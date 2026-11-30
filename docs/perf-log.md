@@ -913,3 +913,12 @@ runs, load 2.0–3.7, 20 workloads: −11.9% (chain10k-8x, old spread 16.6%) to 
 known bar from milestone 6): noredink-ui 31.2 ms, 9.6x (M6 close 8.7x); elm-pages 49.3 ms, 8.3x
 (8.2x); mega 51.2 ms, 17.1x (18.1x); elm-spa-example 13.3 ms, 8.2x; peak RSS 11.7–84.7 MiB.
 No change to the speed or memory of a check.
+
+## E3 guard (2026-11-30)
+E3 changed code on measured paths (canon's SCCs, the HIR's range readers, the type builder)
+but added no workload. `perf/ab.sh` milestone-E2 against c445bb7+cleanup (cf27d04), 15 runs,
+load 3.4–4.1, 22 workloads (letgen, mmgen, scalegen, W1, S5 chain and record, rec-ext): −10.1%
+(w1-typical-8000, spread 8.0%) to +6.8% (s5-chain-8x, spread 4.8%); s5-chain re-measured alone
+(load 2.9–3.3): 8x −0.6% and −1.8% (spread 2.6–2.9%), 4x −0.9%: noise. Every other workload
+within its spread. `perf/scaling.sh`: at most 1.99x per doubling, per-importer flat
+(x0.994–x1.018). No guard change, no audit (the guard changed no code).
