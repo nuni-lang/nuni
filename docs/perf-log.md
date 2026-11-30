@@ -896,3 +896,11 @@ mm-bigiface-8x −2.8%, case-ctor-20000 +1.3%, listchain-8x −0.5%, big-alone-8
 the spread (≤5.0%). `perf/scaling.sh`: every workload at most 1.99x per doubling. Fuzz:
 `lex_roundtrip` and `lex_simd_vs_scalar` 1 h each, `parse_roundtrip_wellformed` ~45 min (stopped
 by the new close rule), `analyze_no_panic` 10 min (174,219 runs): no findings.
+
+## E2 CP5: the self-snapshot at format 3 (2026-11-30)
+Format 3 adds a `listing` entry per listed module and an `exit` entry per project
+(`<project>`). Store at ba18f69: negative 1,058,571,731 bytes of entries (stored; 1.4% under
+`STORE_LIMIT`, 1 GiB, against 2% at format 2), corpus 1,324 MB, stripped 1,275 MB, fuzz
+1,100 MB (digests only); bank 9.55 MB, conformance 0.90 MB, adversarial 0.50 MB. `fuzz.modules`
+grew from 8.6 MB to 16.5 MB (each one-module fuzz project gains a `<project>` digest). The next
+format that grows entries will move `negative` to digests only.

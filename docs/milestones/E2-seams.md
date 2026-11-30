@@ -190,6 +190,10 @@ explanation.
 ## Amendments
 - CP3: `decide` lives in `decide.rs`, `analyze_module` in `analyze.rs` (the plan said `lib.rs`): each is its own concept, and `lib.rs` was 870 lines. `decide` is four functions (`decide`, `own_verdict`, `needs_imports`, `after_imports`) and `conclude`, since phase 3 applies the policy in two steps (before and after the imports finish).
 - CP3: a session module keeps the file ID of a new file (past the sorted order), even when it stands in for a module: its name is known only after parsing; purity compares span offsets, not files. `Session::root()` added for callers that analyze in the root package.
+- CP5: the harness's dependency check reads `Line::Dependency`, which leaves out a shadowed
+  dependency module (the old filter reported it as `Blocked`). Elm cannot build such a package
+  (`Details.hs:579-581`: `crawlModule` gives `Nothing`, so `BD_BadBuild`), so no project Elm
+  built has one.
 - CP3: the fuzz target's session is built from the vendored prelude (`nuni_suite::load`), not the corpus cache, so it no longer silently runs without elm/core.
 
 ## Review history

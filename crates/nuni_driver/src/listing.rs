@@ -30,7 +30,7 @@ pub struct Listed {
 pub enum Line {
     /// A root module and its verdict.
     Root(Verdict),
-    /// A root module a dependency's module of the same name shadows, by package index: Elm
+    /// A module a direct dependency's module of the same name shadows, by package index: Elm
     /// never reads it, so it has no verdict of its own.
     Shadowed(usize),
     /// A dependency module nuni does not accept: Elm built it, so this is a nuni bug.

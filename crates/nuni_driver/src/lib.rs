@@ -199,8 +199,8 @@ pub struct ModuleOutcome {
     pub line_index: LineIndex,
     /// The tree, with [`Retain::TypedIr`] (`dump cst`).
     pub tree: Option<SyntaxTree>,
-    /// For a root module a direct dependency's module of the same name shadows: that
-    /// dependency's package index. Elm never reads this file (`Build.hs:276-278`), so the
+    /// For a module a direct dependency's module of the same name shadows (its package's
+    /// dependency, for a root or a dependency module): that dependency's package index. Elm never reads this file (`Build.hs:276-278`), so the
     /// verdict is [`Verdict::Blocked`] with no diagnostic; importing the name is ambiguous.
     pub shadowed_by: Option<usize>,
     /// A dependency module read only through syntax-broken modules (so that their other
