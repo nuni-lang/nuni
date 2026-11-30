@@ -206,9 +206,10 @@ small ones of E2 CP2; a regression past the noise is a revert or an explanation.
   builder's cut is sticky and every cut happens inside `ann`, which records the first, so a
   reused cut expansion changes nothing (a mutant dropping the taint passed every test).
   Four tests beyond the plan's list pin the cut on the way up (a substituted argument and a
-  reused node, each in a local expansion and in an imported copy).
+  reused node, each in a local expansion and in an imported copy). Inference's depth message
+  is one constant, `TYPE_DEPTH_MESSAGE`.
 - Cleanup: `ByteRange` has no `len()` (nothing called it); `as_usize()` slices a file's text and
-  `to(last)` joins two ranges, the two operations its readers use. Inference's depth message is one constant, `TYPE_DEPTH_MESSAGE`.
+  `to(last)` joins two ranges, the two operations its readers use.
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 14 blockers, 7 distinct, all fixed: the builder's cuts redesigned under I5 (result depth at the shared 10,000, arrow spines iterative, both cuts, a taint the memo keeps, one sticky `Limit` per builder with its phase named, no `BAD_PORT` cascade); `alias-arrows` a planned re-record, not a risk; pair ranges typed (`len` in `u32`s, `Hir::pairs`); the alias docs' readers corrected; the display guard kept as an output bound (a frozen type can be deeper); CP2's move check. Also: `sccs` over the callers' lists with a self-loop flag, `TypedIr::inst` typed, the sixth span, plants and the re-plant to refresh, the A/B's binaries and generators.

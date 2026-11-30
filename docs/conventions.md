@@ -13,8 +13,8 @@ Rules the plans don't spell out; `docs/architecture.md` wins over this file.
   module by module, with a `// SAFETY:` comment on every block and Miri coverage.
 - Library code never panics on user input; panics are for broken invariants, caught per
   module by the driver (`Internal` verdict; every profile keeps `panic = "unwind"`).
-- Deep recursion is bounded: CST nesting ≤ 512 and type-term depth ≤ 10,000, giving `Limit`
-  diagnostics; spines (calls of operator chains, arrow chains, `::` patterns) are walked from
+- Deep recursion is bounded: CST nesting ≤ 512 and type-term depth below
+  `nuni_base::MAX_TYPE_DEPTH` (every phase's one bound), giving `Limit` diagnostics; spines (calls of operator chains, arrow chains, `::` patterns) are walked from
   an explicit stack (`Infer::expr`), never by hopping stacks. Such work runs inside
   `nuni_base::on_big_stack` (64 MiB); never spawn such threads by hand.
 - Type walks carry visit marks (`new_walk`/`visited`); printed types are bounded in nodes and
@@ -27,16 +27,15 @@ Rules the plans don't spell out; `docs/architecture.md` wins over this file.
 
 ## Data
 - Flat arrays addressed by `u32` newtype IDs, not pointer trees; variable-length children in
-  a shared `extra` array as `(start, len)`.
+  `Hir`'s private `extra`, as a `Range<T>` read through `Hir::ids`, `at` and `pairs`
+  (`nuni_ir/src/hir.rs`). Strongly connected components: `nuni_base::graph::sccs` only.
 - Outside `nuni_syntax`, read the CST through `nuni_syntax::ast` views, not `children()`;
   parser loops repeat through `Parser::repeat` (it stops when nothing was consumed).
-- Canonicalization allocates nothing per node it can avoid (`own_token`s, the `kids` pool).
-- Spans are byte offsets, turned into lines and columns only at the output edge (`LineIndex`;
-  the Elm column rule only in `advance_elm_col`).
+- Spans are byte offsets (`Span`; `ByteRange` where the file is known, as in a HIR), turned
+  into lines and columns only at the output edge (`LineIndex`; Elm's rule: `advance_elm_col`).
 - Never let the numeric order of `Symbol`s reach output (I12): sort user-visible lists by
-  string. Recheck shares no code with inference (I7) beyond `nuni_ir`'s layout readers
-  (`unalias`, `Hir::ids`, `at`, `pairs`, `let_groups`); HIR children:
-  `nuni_suite::extract::expr_children`.
+  string. Recheck shares no code with inference (I7) but `nuni_ir`'s layout readers (`unalias`,
+  the range readers, `let_groups`); HIR children: `nuni_suite::extract::expr_children`.
 
 ## Documentation
 - Every module opens with a `//!` comment: what it does, its algorithm, a citation (paper, book,
