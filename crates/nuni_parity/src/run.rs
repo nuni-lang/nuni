@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use nuni_base::{DiagKind, Phase};
-use nuni_driver::{Options, Retain, Verdict as NuniVerdict, check};
+use nuni_driver::{Line, Options, Retain, Verdict as NuniVerdict, check, listing};
 use sha2::{Digest, Sha256};
 
 use crate::elmbin::{self, Aliases};
@@ -485,12 +485,13 @@ pub fn compare_project(
         })
         .collect();
     // Elm built every dependency module it read: one nuni does not accept is a mismatch.
-    for m in result.modules.iter().filter(|m| m.package != project.root && !m.hidden) {
-        if m.verdict != NuniVerdict::Accept {
+    for l in listing(project, &result).modules {
+        if let Some(Line::Dependency(v)) = l.line {
+            let m = &result.modules[l.module];
             let first = m.diagnostics.first().map_or(String::new(), |d| format!(": {}", d.message));
             report.mismatches.push(format!(
-                "dependency {} {}: nuni says {:?}, but Elm built it{first}",
-                project.packages[m.package].name, m.name, m.verdict
+                "dependency {} {}: nuni says {v:?}, but Elm built it{first}",
+                project.packages[m.package].name, m.name
             ));
         }
     }

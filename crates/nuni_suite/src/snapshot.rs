@@ -69,7 +69,7 @@ pub fn first_difference(a: &[Entry], b: &[Entry]) -> Option<String> {
 
 /// Every entry of a checked project, sorted: its `outcome` entries, then the rest.
 fn entries(project: &Project, result: &ProjectResult, mut out: Vec<Entry>) -> Vec<Entry> {
-    for m in listed(result).filter(|m| m.package == project.root) {
+    for m in listed(project, result).filter(|m| m.package == project.root) {
         let module = module_name(project, m);
         let mut push = |key: String, value: String| {
             out.push(Entry { module: module.clone(), key, value });
@@ -184,7 +184,7 @@ fn interface_entries(iface: &nuni_ir::Interface, interner: &Interner) -> Vec<(St
 /// The entries both retention modes produce: every listed module's verdict and diagnostics.
 fn outcome_entries(project: &Project, result: &ProjectResult) -> Vec<Entry> {
     let mut out = Vec::new();
-    for m in listed(result) {
+    for m in listed(project, result) {
         let module = module_name(project, m);
         let mut value = verdict(m.verdict);
         if let Some(p) = m.shadowed_by {
@@ -213,9 +213,12 @@ fn outcome_entries(project: &Project, result: &ProjectResult) -> Vec<Entry> {
     out
 }
 
-/// The modules the CLI lists: all but those Elm never reads (`ModuleOutcome::hidden`).
-fn listed(result: &ProjectResult) -> impl Iterator<Item = &ModuleOutcome> {
-    result.modules.iter().filter(|m| !m.hidden)
+/// The modules the CLI lists ([`nuni_driver::listing`]).
+fn listed<'r>(
+    project: &Project,
+    result: &'r ProjectResult,
+) -> impl Iterator<Item = &'r ModuleOutcome> {
+    nuni_driver::listing(project, result).modules.into_iter().map(|l| &result.modules[l.module])
 }
 
 fn module_name(project: &Project, m: &ModuleOutcome) -> String {

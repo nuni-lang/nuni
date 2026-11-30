@@ -88,6 +88,9 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 ## E2 checkpoint 2 (one pool)
 - N1 (for the close): let-dag-15 leaned positive in three small A/B runs (+3.6%, +4.9%, +1.4%, each inside its 6.5–9.1% spread). Look again at the close's A/B; if it persists, A/B b74df99 (CP1) against 730f5a7 (CP2) to place it.
 
+## E2 checkpoint 4 (purity)
+- The full suite after CP4 ran its 62 test binaries green, but its doctests compiled last, after CP5 edits had begun in the tree, and failed on them. Never edit sources while a full suite runs: compile phases are not over when the first test result appears.
+
 ## Lessons — E1 (the safety net)
 - Prove each planted class reaches output before trusting a snapshot: the first alias plant was clean because nothing recorded interfaces, the only place aliases live.
 - A scripted edit must fail when it matches nothing, rustfmt's reflowed lines included: a CP1 fix was reported done and never applied.

@@ -19,7 +19,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use nuni_base::{DiagKind, Diagnostic, LineIndex, Phase};
-use nuni_driver::{ModuleOutcome, Options, ProjectResult, Retain, Verdict, check};
+use nuni_driver::{Line, ModuleOutcome, Options, ProjectResult, Retain, Verdict, check};
 use nuni_syntax::dump::json_str;
 
 /// The CLI's two output streams. A reader that goes away (`nuni check DIR | head`, a broken
@@ -331,48 +331,39 @@ fn run(args: &[String], o: &mut Output) -> Result<ExitCode, String> {
             let load = load_start.elapsed();
             let result = check(&project, &Options { through, threads, ..Options::default() });
             let output_start = std::time::Instant::now();
-            let mut failed = false;
-            // A module read only through syntax-broken modules is one Elm never reads.
-            for m in result.modules.iter().filter(|m| !m.hidden) {
+            let listing = nuni_driver::listing(&project, &result);
+            for l in &listing.modules {
+                let m = &result.modules[l.module];
                 let root = m.package == project.root;
                 let label = match path_of.get(m.name.as_str()) {
                     Some(p) if root => Path::new(dir).join(p).display().to_string(),
                     _ => format!("{}:{}", project.packages[m.package].name, m.name),
                 };
-                // Elm never reads a root module a dependency's shadows: no verdict of its own.
-                let shadowing = m.shadowed_by.map(|d| project.packages[d].name.as_str());
-                failed |= m.verdict != Verdict::Accept && shadowing.is_none();
-                // Elm built every dependency: one that nuni rejects is a nuni bug, reported
-                // with its diagnostics; accepted dependency modules are not listed.
-                let type_errors = m.diagnostics.iter().any(|d| d.phase == Phase::Types);
-                if root || m.verdict != Verdict::Accept || type_errors {
+                if l.diagnostics {
                     err!(
                         o,
                         "{}",
                         diagnostics_text(&m.diagnostics, m.source.bytes(), &m.line_index, &label)
                     );
                 }
-                if let Some(dep) = shadowing {
-                    outln!(o, "{}: not compiled ({dep} exposes a module of this name)", m.name);
-                } else if root {
-                    outln!(o, "{}: {}", m.name, verdict_text(m.verdict));
-                } else if m.verdict != Verdict::Accept {
-                    outln!(
+                let package = &project.packages[m.package].name;
+                match l.line {
+                    Some(Line::Shadowed(dep)) => outln!(
                         o,
-                        "dependency {} {}: {}",
-                        project.packages[m.package].name,
+                        "{}: not compiled ({} exposes a module of this name)",
                         m.name,
-                        verdict_text(m.verdict)
-                    );
-                } else if type_errors {
-                    // Elm built it, so its type errors do not reject it; they are still nuni's
-                    // to explain (a nuni bug, or an Elm accident in the ledger).
-                    outln!(
+                        project.packages[dep].name
+                    ),
+                    Some(Line::Root(v)) => outln!(o, "{}: {}", m.name, verdict_text(v)),
+                    Some(Line::Dependency(v)) => {
+                        outln!(o, "dependency {package} {}: {}", m.name, verdict_text(v));
+                    }
+                    Some(Line::DependencyTypeErrors) => outln!(
                         o,
-                        "dependency {} {}: accepted (elm built it), with type errors nuni finds",
-                        project.packages[m.package].name,
+                        "dependency {package} {}: accepted (elm built it), with type errors nuni finds",
                         m.name
-                    );
+                    ),
+                    None => {}
                 }
             }
             if std::env::var_os("NUNI_TIMINGS").is_some_and(|v| v == "1") {
@@ -383,7 +374,7 @@ fn run(args: &[String], o: &mut Output) -> Result<ExitCode, String> {
             // to the exit.
             std::mem::forget(result);
             std::mem::forget(project);
-            Ok(if failed { ExitCode::from(1) } else { ExitCode::SUCCESS })
+            Ok(ExitCode::from(listing.exit))
         }
         [] => Err(USAGE.into()),
         ["dump", ..] => Err(format!("dump: expected tokens, cst or types, then a file\n{USAGE}")),

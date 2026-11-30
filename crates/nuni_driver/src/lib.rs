@@ -19,6 +19,7 @@ mod analyze;
 mod crawl;
 mod decide;
 mod imports;
+mod listing;
 mod pool;
 mod schedule;
 mod session;
@@ -35,6 +36,7 @@ use nuni_syntax::{SourceText, SyntaxKind, SyntaxTree};
 
 pub use analyze::{Analyzed, Faults, ModuleJob, analyze_module};
 use imports::{Import, Target};
+pub use listing::{Line, Listed, Listing, listing};
 pub use session::{Session, SessionOutput};
 
 /// One module's source.
