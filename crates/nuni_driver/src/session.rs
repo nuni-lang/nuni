@@ -13,11 +13,11 @@ use std::sync::{Arc, OnceLock};
 use nuni_base::{Diagnostic, FileId, Interner, ModuleId, Phase};
 use nuni_ir::{Interface, TypedIr};
 
-use crate::decide::{self, Analysis};
+use crate::decide;
 use crate::imports::{self, Scope, Target};
 use crate::{
-    Faults, ModuleJob, ModuleSource, Package, Project, ProjectResult, Retain, Verdict,
-    analyze_module, empty_interface, parse_one, sorted_order,
+    ModuleSource, Options, Package, Project, ProjectResult, Retain, Verdict, empty_interface,
+    parse_one, sorted_order,
 };
 
 /// A checked project, to analyze single modules against.
@@ -216,39 +216,17 @@ impl Session {
         let mut diagnostics = m.diagnostics.clone();
         let (mut typed, mut interface) = (None, None);
         if let Some(a) = analysis {
-            let imports: Vec<nuni_ir::Import<'_>> = m
+            let interfaces: Vec<Option<&Interface>> = m
                 .targets
                 .iter()
-                .map(|&t| nuni_ir::Import {
-                    module: t.unwrap_or(ModuleId(u32::MAX)),
-                    interface: t
-                        .filter(|_| a != Analysis::Alone)
-                        .and_then(|t| self.interfaces.get(t.0 as usize))
-                        .map(Arc::as_ref),
-                })
+                .map(|t| t.and_then(|t| self.interfaces.get(t.0 as usize)).map(Arc::as_ref))
                 .collect();
-            let out = analyze_module(&ModuleJob {
-                module: id,
-                file: m.file,
-                source: m.source.bytes(),
-                tree: &m.tree,
-                interner: &interner,
-                canonical: m.canonical(),
-                kernel: m.kernel,
-                defaults: m.defaults,
-                imports: &imports,
-                field_rank: &rank,
-                through: m.through,
-                retain: Retain::TypedIr,
-                faults: Faults::default(),
-            });
-            let (v, found) = decide::conclude(a, &m.diagnostics, m.trusted, out.diagnostics);
+            let options = Options { retain: Retain::TypedIr, ..Options::default() };
+            let (v, out) = m.analyze(id, a, &interner, &rank, &interfaces, &options);
             verdict = verdict.or(v);
-            diagnostics.extend(found);
+            diagnostics.extend(out.diagnostics);
             typed = out.typed;
-            if a != Analysis::Alone {
-                interface = out.interface;
-            }
+            interface = out.interface;
         }
         diagnostics.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
         let interface = interface.unwrap_or_else(|| empty_interface(id, m.canonical()));

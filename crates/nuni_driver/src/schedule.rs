@@ -18,7 +18,7 @@ use nuni_ir::Interface;
 
 use crate::decide::{self, Analysis, Decision};
 use crate::pool::{self, Next, Workers};
-use crate::{Analyzed, Faults, Module, ModuleJob, Options, Pool, Verdict, analyze_module};
+use crate::{Analyzed, Module, Options, Pool, Verdict};
 
 /// What phase 3 gives one module: its verdict, and what its analysis produced.
 #[derive(Default)]
@@ -124,67 +124,25 @@ pub(crate) fn run(
                 }
             };
             let Some(((i, job), q)) = pool.take(next) else { return };
-            // The imports' published interfaces (every import has finished `Accept`).
-            let ifaces: Vec<Option<Arc<Interface>>> = if job != Analysis::Alone {
-                modules[i]
-                    .targets
-                    .iter()
-                    .map(|t| {
-                        t.and_then(|m| q.jobs.results[m.0 as usize].analyzed.interface.clone())
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            drop(q);
-            let m = &modules[i];
-            // A recovering module (a syntax error, analyzable) reads its imports like any
-            // other; an `Alone` one gets no interfaces, so no imports.
-            let imports: Vec<nuni_ir::Import<'_>> = m
+            // The imports' published interfaces (every import has finished `Accept`), cloned
+            // under the lock the take still holds.
+            let ifaces: Vec<Option<Arc<Interface>>> = modules[i]
                 .targets
                 .iter()
-                .zip(&ifaces)
-                .map(|(t, iface)| nuni_ir::Import {
-                    module: t.unwrap_or(ModuleId(u32::MAX)),
-                    interface: iface.as_deref(),
-                })
+                .map(|t| t.and_then(|m| q.jobs.results[m.0 as usize].analyzed.interface.clone()))
                 .collect();
-            let job_input = ModuleJob {
-                module: ModuleId(i as u32),
-                file: m.file,
-                source: m.source.bytes(),
-                tree: &m.tree,
-                interner,
-                canonical: m.canonical(),
-                kernel: m.kernel,
-                defaults: m.defaults,
-                imports: &imports,
-                field_rank: &field_rank,
-                through: m.through,
-                retain: options.retain,
-                faults: Faults {
-                    panic: options.inject.panic.contains(&m.name),
-                    limit: options.inject.limit.contains(&m.name),
-                },
-            };
-            let out = meter.job(|| analyze_module(&job_input));
-            let inject = options.inject.bookkeeping(Pool::Analyze, &modules[i].name);
+            drop(q);
+            let m = &modules[i];
+            let interfaces: Vec<Option<&Interface>> = ifaces.iter().map(Option::as_deref).collect();
+            let (verdict, analyzed) = meter.job(|| {
+                let id = ModuleId(i as u32);
+                m.analyze(id, job, interner, &field_rank, &interfaces, options)
+            });
+            let inject = options.inject.bookkeeping(Pool::Analyze, &m.name);
             pool.done(inject, |q| {
-                let jobs = &mut q.jobs;
-                let m = &modules[i];
-                let (v, diagnostics) =
-                    decide::conclude(job, &m.diagnostics, m.trusted, out.diagnostics);
-                let r = &mut jobs.results[i].analyzed;
-                r.diagnostics = diagnostics;
-                r.typed = out.typed;
-                // A recovering module's interface is kept for the results (its typed IR names
-                // its own values through it); no importer reads it, since every importer is
-                // `Blocked`. An `Alone` one's, made against no imports, is not.
-                if job != Analysis::Alone {
-                    r.interface = out.interface;
-                }
-                if let Some(v) = v {
-                    finish(jobs, &dependents, modules, i, v);
+                q.jobs.results[i].analyzed = analyzed;
+                if let Some(v) = verdict {
+                    finish(&mut q.jobs, &dependents, modules, i, v);
                 }
             });
             pool.wake_all();

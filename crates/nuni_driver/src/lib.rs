@@ -34,7 +34,7 @@ use nuni_base::{
 use nuni_ir::{Interface, TypeTable, TypedIr};
 use nuni_syntax::{SourceText, SyntaxKind, SyntaxTree};
 
-use analyze::{Analyzed, Faults, ModuleJob, analyze_module};
+use analyze::Analyzed;
 use imports::{Import, Target};
 pub use listing::{Line, Listed, Listing, listing};
 pub use session::{Session, SessionOutput};
