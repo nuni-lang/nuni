@@ -27,7 +27,7 @@ fn to_raw_in(
     depth: u32,
     budget: &mut usize,
 ) -> RawType {
-    if depth > 10_000 || *budget == 0 {
+    if depth > nuni_base::MAX_TYPE_DEPTH || *budget == 0 {
         return RawType::Con("nuni:Internal.TooLarge".into(), Vec::new());
     }
     *budget -= 1;
