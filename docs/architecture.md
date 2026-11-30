@@ -626,7 +626,7 @@ and peak RSS within their bars, and a line pass of every file it touches.
   overflow checks; black-box tests for the re-plants behind internal APIs where an output shows the
   bug (four of six; the exceptions and why in `tests/replant/README.md`); `nuni_suite` running
   recheck and the I8/I12 comparison on conformance and the bank.
-- **Status:** planned.
+- **Status:** done (milestone-E1).
 
 ### E2 — Seams
 - **Goal.** One per-module path, before the crates are reworked one by one.

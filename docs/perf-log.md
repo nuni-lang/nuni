@@ -887,3 +887,12 @@ RSS 2.07 GiB (`bench-exec`). Entries per set, which decide the size rule (1 GiB)
   adversarial 0.50 MB, negative 1,051 MB (0.98 GiB, stored, 2% under the limit), corpus 1,318 MB,
   stripped 1,270 MB, fuzz 1,083 MB (1.01 GiB: now digests only). The E1 CP2 table above is
   format 1.
+
+## E1 close (2026-11-29)
+E1 changed no code on the `check` path (the dump moved into `nuni_syntax`; tests only), so guard
+is the regression gate alone. `perf/ab.sh` milestone-6 against HEAD, 15 runs, load 1.6–2.9:
+w1-typical-8000 −1.8%, s5-chain-8x +0.7%, chain10k-8x −1.0%, importers-8x +0.3%,
+mm-bigiface-8x −2.8%, case-ctor-20000 +1.3%, listchain-8x −0.5%, big-alone-8x −0.5%: all within
+the spread (≤5.0%). `perf/scaling.sh`: every workload at most 1.99x per doubling. Fuzz:
+`lex_roundtrip` and `lex_simd_vs_scalar` 1 h each, `parse_roundtrip_wellformed` ~45 min (stopped
+by the new close rule), `analyze_no_panic` 10 min (174,219 runs): no findings.

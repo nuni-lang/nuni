@@ -82,6 +82,17 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - Map every architecture workload to a generator by reading the generator, not its name (the List chain had none).
 - Output through a stream type: a closed pipe ends output quietly, any other write error is reported and fails (two acceptance rounds: a panic, then silence).
 
+## Lessons — E1 (the safety net)
+- Prove each planted class reaches output before trusting a snapshot: the first alias plant was clean because nothing recorded interfaces, the only place aliases live.
+- A scripted edit must fail when it matches nothing, rustfmt's reflowed lines included: a CP1 fix was reported done and never applied.
+- Give a patched tree its own target directory: a shared one let a plant's binary stand in for HEAD's.
+- Settle a persisted format's every rule before recording it (variable numbering, field order, what is memoized and capped): reviewers found the digest's numbering contradicting itself twice.
+- Log a size rule's measurement per format: a set 9% under the limit crossed it when the format grew (fuzz, format 2).
+- Run a re-plant's patch against its new test before re-pointing it: two of six bugs show in no output and keep internal tests.
+- One function per policy, then delete the copies: recheck's acceptance rule lived in three places, determinism's comparison in two.
+- A harness command never skips: exit 2 "cannot judge" for every missing input, and a test pins it.
+- Size a close's fuzzing to what the milestone changed (owner): E1 spent 6 of its 9 close hours fuzzing code it did not touch.
+
 ## M2 checkpoint 4 (module structure)
 - N2 (for M3/M4): `tests/conformance/grammar/kernel-effect-module` matches the oracle at Names only because nuni reports UNSUPPORTED for the custom type, while Elm rejects for missing effect-manager functions. When sema handles custom types, nuni needs Elm's effect-manager checks for this test to keep passing.
 
