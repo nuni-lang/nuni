@@ -82,6 +82,9 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - Map every architecture workload to a generator by reading the generator, not its name (the List chain had none).
 - Output through a stream type: a closed pipe ends output quietly, any other write error is reported and fails (two acceptance rounds: a panic, then silence).
 
+## E2 checkpoint 1 (one module record)
+- N3 (for CP3): `Module::new` takes a position in the sorted order; `Session::analyze` builds a record for a header-named module that may have none, so split a constructor taking package, file and name.
+
 ## Lessons — E1 (the safety net)
 - Prove each planted class reaches output before trusting a snapshot: the first alias plant was clean because nothing recorded interfaces, the only place aliases live.
 - A scripted edit must fail when it matches nothing, rustfmt's reflowed lines included: a CP1 fix was reported done and never applied.

@@ -1,5 +1,5 @@
 //! Dependencies are checked through Types (milestone 4). Elm built every dependency package,
-//! so a dependency module's own Types errors do not reject it (`Slot::trusted` in the driver):
+//! so a dependency module's own Types errors do not reject it (`Module::trusted` in the driver):
 //! each is either a nuni bug or an Elm accident Elm accepts. This test keeps that set to the
 //! known accidents, so a nuni bug in a dependency cannot hide behind the trust.
 use nuni_driver::{Options, Retain, check};

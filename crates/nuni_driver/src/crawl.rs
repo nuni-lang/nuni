@@ -113,7 +113,8 @@ fn job<'s>(c: &Ctx<'_, 's>, i: usize) -> (Module, LocalInterner<'s>, Vec<Target>
             let file = FileId(i as u32);
             let opts = crate::parse_options(&c.project.packages[c.order[i].0].name);
             let (tree, local) = nuni_syntax::parse(nuni_syntax::lex(c.empty, file), file, opts);
-            let mut module = Module::new(c.project, c.order, i, tree);
+            let line_index = nuni_base::LineIndex::new(c.empty.bytes(), &tree.tokens.cr_ranges);
+            let mut module = Module::new(c.project, c.order, i, tree, line_index);
             module.diagnostics = vec![Diagnostic::internal(
                 Phase::Syntax,
                 Span::new(file, 0, 0),

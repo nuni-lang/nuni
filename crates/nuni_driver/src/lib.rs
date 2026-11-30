@@ -477,15 +477,22 @@ pub(crate) struct Module {
 }
 
 impl Module {
-    /// Module `i` of the sorted order with its tree, before anything is known of it.
-    fn new(project: &Project, order: &[(usize, usize)], i: usize, tree: SyntaxTree) -> Module {
+    /// Module `i` of the sorted order with its tree and line index, before anything else is
+    /// known of it.
+    fn new(
+        project: &Project,
+        order: &[(usize, usize)],
+        i: usize,
+        tree: SyntaxTree,
+        line_index: LineIndex,
+    ) -> Module {
         let (p, m) = order[i];
         let package = &project.packages[p];
         Module {
             package: p,
             file: FileId(i as u32),
             name: package.modules[m].name.clone(),
-            line_index: LineIndex::new(&[], &tree.tokens.cr_ranges),
+            line_index,
             tree,
             diagnostics: Vec::new(),
             written: Vec::new(),
@@ -562,7 +569,7 @@ pub(crate) fn parse_one<'s>(
     let ok = !diags.iter().any(|d| d.kind == DiagKind::Error && d.phase == Phase::Syntax);
     let analyzable = ok || tree.analyzable();
     let line_index = LineIndex::new(source.bytes(), &tree.tokens.cr_ranges);
-    let mut module = Module::new(project, order, i, tree);
+    let mut module = Module::new(project, order, i, tree, line_index);
     if analyzable {
         module.written = imports_of(&module.tree, source.bytes(), file, project, p);
     }
@@ -570,7 +577,6 @@ pub(crate) fn parse_one<'s>(
     module.diagnostics = diags;
     module.ok = ok;
     module.analyzable = analyzable;
-    module.line_index = line_index;
     (module, local)
 }
 
