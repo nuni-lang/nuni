@@ -180,8 +180,8 @@ pub(crate) fn cycles(targets: &[Vec<Target>], reachable: &[bool]) -> Vec<bool> {
         .collect();
     let sccs = nuni_base::graph::sccs(&edges);
     let mut in_cycle = vec![false; targets.len()];
-    for c in (0..sccs.len()).filter(|&c| sccs.cyclic(c)) {
-        for &m in sccs.get(c) {
+    for scc in sccs.cycles() {
+        for &m in scc {
             in_cycle[m as usize] = true;
         }
     }

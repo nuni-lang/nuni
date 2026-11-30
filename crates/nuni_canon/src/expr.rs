@@ -14,7 +14,7 @@
 //!   aliases are expanded (`gatherTypedArgs`).
 
 use nuni_base::hash::FxHashSet as HashSet;
-use nuni_base::{Idx, Symbol, codes};
+use nuni_base::{Idx, Symbol, codes, graph};
 use nuni_ir::{
     AnnId, AnnKind, Assoc, DefIndex, ExprId, ExprKind, GlobalRef, ItemKind, LetDef, Literal,
     LocalId, PatId, PatKind, PatLit, Range, TypeView,
@@ -695,7 +695,7 @@ impl Lower<'_> {
         }
 
         // Cycles (`detectCycles`): a cycle may run only through functions.
-        let sccs = nuni_base::graph::sccs(&frame_data.deps);
+        let sccs = graph::sccs(&frame_data.deps);
         let mut ids = Vec::with_capacity(defs.len());
         for (c, scc) in sccs.iter().enumerate() {
             if sccs.cyclic(c)

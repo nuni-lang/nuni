@@ -3,7 +3,7 @@
 //! `exposing` list (`Module.hs` `canonicalizeExports`).
 
 use nuni_base::hash::{FxHashMap as HashMap, FxHashSet as HashSet};
-use nuni_base::{Symbol, codes};
+use nuni_base::{Symbol, codes, graph};
 use nuni_ir::{
     AliasDecl, AnnId, AnnKind, Assoc, BinopDecl, CtorDecl, GlobalRef, ItemKind, ItemRef, TyCon,
     TypeNode, TypeView, UnionDecl, Visibility,
@@ -105,7 +105,7 @@ impl Lower<'_> {
             })
             .collect();
         let mut recursive = vec![false; aliases.len()];
-        let sccs = nuni_base::graph::sccs(&edges);
+        let sccs = graph::sccs(&edges);
         for (c, scc) in sccs.iter().enumerate() {
             if sccs.cyclic(c) {
                 let first = scc[0] as usize;

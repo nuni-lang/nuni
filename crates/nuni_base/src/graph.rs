@@ -10,7 +10,7 @@
 
 /// The components of a graph, flat: component `c`'s members are `members[starts[c]..
 /// starts[c + 1]]`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sccs {
     members: Vec<u32>,
     starts: Vec<u32>,
@@ -37,6 +37,11 @@ impl Sccs {
     /// The components, dependencies first.
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &[u32]> + '_ {
         (0..self.len()).map(|c| self.get(c))
+    }
+
+    /// The cyclic components, dependencies first.
+    pub fn cycles(&self) -> impl Iterator<Item = &[u32]> + '_ {
+        (0..self.len()).filter(|&c| self.cyclic(c)).map(|c| self.get(c))
     }
 
     /// Whether component `c` is a cycle: more than one member, or a member with an edge to
@@ -125,6 +130,7 @@ mod tests {
         assert_eq!(components(&s), [vec![1, 2], vec![0], vec![3], vec![4]]);
         let cyclic: Vec<bool> = (0..s.len()).map(|c| s.cyclic(c)).collect();
         assert_eq!(cyclic, [true, false, true, false]);
+        assert_eq!(s.cycles().collect::<Vec<_>>(), [&[1, 2][..], &[3]]);
     }
 
     #[test]

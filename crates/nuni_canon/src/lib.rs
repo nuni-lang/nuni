@@ -617,8 +617,7 @@ impl<'a> Lower<'a> {
             })
             .collect();
         let sccs = graph::sccs(&all);
-        for c in (0..sccs.len()).filter(|&c| sccs.cyclic(c)) {
-            let scc = sccs.get(c);
+        for scc in sccs.cycles() {
             // Direct references from zero-parameter definitions, within the component.
             let local: HashMap<u32, u32> =
                 scc.iter().enumerate().map(|(k, &d)| (d, k as u32)).collect();
@@ -637,9 +636,9 @@ impl<'a> Lower<'a> {
                 })
                 .collect();
             let subs = graph::sccs(&direct);
-            for k in (0..subs.len()).filter(|&k| subs.cyclic(k)) {
+            for sub in subs.cycles() {
                 // The component's first member (members are ascending).
-                let first = DefIndex::from_usize(scc[subs.get(k)[0] as usize] as usize);
+                let first = DefIndex::from_usize(scc[sub[0] as usize] as usize);
                 let def = self.hir.defs[first];
                 let msg = format!(
                     "the `{}` value is defined directly in terms of itself, causing an infinite loop",
