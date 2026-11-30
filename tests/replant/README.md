@@ -119,3 +119,9 @@ of an internal interface, because no output shows their bug:
 - M4-CP3-R1-B3 (recheck missing an under-generalized `let` local): correct inference never
   produces that typed IR, so only a corrupted one reaches it; its test uses `nuni_recheck`'s
   public API, the trusted checker's contract.
+
+## E2 (elegance)
+Not fixed bugs but guards the pool rework must keep: `E2-stop-guard-crawl` and
+`E2-stop-guard-analyze` each run one pool's workers without the shared stop guard, so a panic
+outside a job hangs the others; each pool's never-hang test in `robustness.rs` must fail
+(the checker's 15-minute timeout, or the test's own 60 s one).

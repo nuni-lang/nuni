@@ -1,0 +1,16 @@
+replant: E2-stop-guard-analyze
+test: cargo -p nuni_driver --test robustness a_panic_outside_an_analysis_crashes_the_check_and_never_hangs
+Phase 3's workers run without the pool's stop guard: a panic outside an analysis leaves the others waiting forever.
+
+diff --git a/crates/nuni_driver/src/schedule.rs b/crates/nuni_driver/src/schedule.rs
+index 35c3081..1645cb0 100644
+--- a/crates/nuni_driver/src/schedule.rs
++++ b/crates/nuni_driver/src/schedule.rs
+@@ -111,7 +111,6 @@ pub(crate) fn run(
+ 
+     let pool = Workers::new(q, workers);
+     let work = || {
+-        let _guard = pool.guard();
+         loop {
+             let next = |q: &mut pool::State<Jobs>| {
+                 if let Some(i) = q.jobs.ready.pop() {
