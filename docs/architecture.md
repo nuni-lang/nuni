@@ -639,7 +639,7 @@ and peak RSS within their bars, and a line pass of every file it touches.
   queue and stop guard, the injection
   points sit in the shared bookkeeping, and each never-hang test is shown to hang without its
   guard (committed as re-plants).
-- **Status:** planned.
+- **Status:** done (milestone-E2).
 
 ### E3 — Vocabulary
 - **Goal.** `nuni_base` and `nuni_ir` say what they are.
