@@ -131,7 +131,7 @@ importer's inference expands them (`infer/import.rs`). That closes the review-lo
   `Limit`, `Types`, `TYPE_DEPTH_LIMIT` and `Main`: `Blocked` (`holds` takes the module). The rest
   go to `crates/nuni_driver/tests/limits.rs`: the boundary, `Lib`'s `A` 9,999 arrows (the deepest
   accepted) and `Main`'s `f : A` defined without parameters, so `A` is the root of `f`'s type:
-  `Lib` accepted and no error type in `f` (`Expect::ErrorType`'s check kept there, inverted, for the
+  `Lib` accepted and no error type in `f` (`Expect::ErrorType`'s check moved there, inverted, for the
   silent-poison symptom); and `f : A` with a parameter, a Names `Limit` by design (canon's
   annotation builder counts `A`'s alias node, 10,000 deep); an alias chain declared top-down (so the memo cannot shorten it)
   past 10,000 deep; a rename chain of 100,000 aliases declared top-down (one `Limit`, no stack
@@ -200,6 +200,13 @@ small ones of E2 CP2; a regression past the noise is a revert or an explanation.
   a tuple, converted once in canon's `token_bytes`. `Hir::at(r, i)` joins `ids` and `pairs`: a
   call's arguments are read by position in inference's call stack (no copy per call). `extra`
   is private (`Hir::new(module)` for canon's construction), so a range is the only way in.
+- CP4: the port test asserts one Names `Limit` and no `BAD_PORT`, not a Types `Limit` too:
+  inference converts an imported alias from depth 0 wherever it sits, so it never cuts that
+  type (evidence: the test; logged for E6 in the review log). The memo keeps no taint: a
+  builder's cut is sticky and every cut happens inside `ann`, which records the first, so a
+  reused cut expansion changes nothing (a mutant dropping the taint passed every test).
+  Two tests beyond the plan's list pin the cut on the way up (a substituted argument, a
+  reused expansion). Inference's depth message is one constant, `TYPE_DEPTH_MESSAGE`.
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 14 blockers, 7 distinct, all fixed: the builder's cuts redesigned under I5 (result depth at the shared 10,000, arrow spines iterative, both cuts, a taint the memo keeps, one sticky `Limit` per builder with its phase named, no `BAD_PORT` cascade); `alias-arrows` a planned re-record, not a risk; pair ranges typed (`len` in `u32`s, `Hir::pairs`); the alias docs' readers corrected; the display guard kept as an output bound (a frozen type can be deeper); CP2's move check. Also: `sccs` over the callers' lists with a self-loop flag, `TypedIr::inst` typed, the sixth span, plants and the re-plant to refresh, the A/B's binaries and generators.

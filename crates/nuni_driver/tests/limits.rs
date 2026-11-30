@@ -1,7 +1,11 @@
 //! I5 through the whole pipeline: deep types built without deep syntax end in `Limit`, never
 //! a crash.
 
-use nuni_driver::{ModuleSource, Options, Package, Project, Verdict, check};
+use nuni_base::{DiagCode, DiagKind, Phase, codes};
+use nuni_driver::{
+    ModuleOutcome, ModuleSource, Options, Package, Project, ProjectResult, Retain, Verdict, check,
+};
+use nuni_ir::TypeView;
 
 fn project(src: String) -> Project {
     Project {
@@ -235,4 +239,225 @@ fn a_cons_pattern_chain_of_300_000_is_checked() {
     src.push_str("\n            :: rest ->\n            rest\n\n        _ ->\n            l\n");
     let (v, d) = main_verdict(project(src));
     assert_eq!(v, Verdict::Accept, "{d:?}");
+}
+
+// The type builder's cuts (plan E3, CP4): the depth of the type it builds, aliases counted,
+// cut at `MAX_TYPE_DEPTH` (a node 10,000 or more from the root) with one `Limit` per builder.
+
+const LIB_HEAD: &str = "module Lib exposing (..)\n\n\ntype U\n    = U\n";
+
+/// `type alias {name} = U -> U -> … -> U` with `arrows` arrows.
+fn arrow_alias(name: &str, arrows: usize) -> String {
+    let mut s = format!("\n\ntype alias {name} =\n    U");
+    for _ in 0..arrows {
+        s.push_str("\n    -> U");
+    }
+    s.push('\n');
+    s
+}
+
+/// One application package of these modules, checked with the typed IR kept.
+fn check_modules(modules: Vec<(&str, String)>) -> ProjectResult {
+    let modules = modules
+        .into_iter()
+        .map(|(name, src)| ModuleSource {
+            name: name.into(),
+            bytes: src.into_bytes(),
+            in_source_dir: true,
+        })
+        .collect();
+    let p = Project {
+        packages: vec![Package { name: "app".into(), modules, ..Package::default() }],
+        root: 0,
+    };
+    let options = Options { retain: Retain::TypedIr, ..Options::default() };
+    nuni_base::on_big_stack(move || check(&p, &options))
+}
+
+fn outcome<'r>(r: &'r ProjectResult, name: &str) -> &'r ModuleOutcome {
+    r.modules.iter().find(|m| m.name == name).expect("the module")
+}
+
+/// The (phase, code) of each `Limit` of a module.
+fn limits(m: &ModuleOutcome) -> Vec<(Phase, DiagCode)> {
+    m.diagnostics.iter().filter(|d| d.kind == DiagKind::Limit).map(|d| (d.phase, d.code)).collect()
+}
+
+/// Whether the type of `Main`'s top-level `def` holds the poison type anywhere.
+fn has_error_type(r: &ProjectResult, def: &str) -> bool {
+    let typed = outcome(r, "Main").typed.as_ref().expect("Main was analyzed");
+    let (i, _) = typed
+        .hir
+        .defs
+        .iter_enumerated()
+        .find(|(_, d)| r.interner.resolve(d.name) == def)
+        .expect("the definition");
+    let t = &typed.types;
+    let mut seen = std::collections::HashSet::new();
+    let mut stack = vec![typed.def_scheme[i].ty];
+    while let Some(x) = stack.pop() {
+        if !seen.insert(x) {
+            continue;
+        }
+        match t.view(x) {
+            TypeView::Error => return true,
+            TypeView::App(_, xs) | TypeView::Tuple(xs) => stack.extend(xs),
+            TypeView::Fn(a, b) => stack.extend([a, b]),
+            TypeView::Record { fields, ext, .. } => {
+                stack.extend(fields.iter().map(|&(_, f)| f).chain(ext));
+            }
+            TypeView::Alias { args, actual, .. } => {
+                stack.extend(args.iter().copied().chain([actual]))
+            }
+            TypeView::Var { .. } | TypeView::Unit => {}
+        }
+    }
+    false
+}
+
+#[test]
+fn the_deepest_alias_a_module_accepts_imports_whole() {
+    // `A` is 9,999 arrows: its deepest node is 9,999 from its root, the deepest accepted.
+    // `f : A` has no parameters, so `A` is the root of its type, imported whole.
+    let lib = format!("{LIB_HEAD}{}", arrow_alias("A", 9_999));
+    let main = "module Main exposing (..)\n\nimport Lib exposing (A)\n\n\nf : A\nf =\n    g\n\n\ng x =\n    g x\n";
+    let r = check_modules(vec![("Lib", lib), ("Main", main.into())]);
+    assert_eq!(outcome(&r, "Lib").verdict, Verdict::Accept, "{:?}", outcome(&r, "Lib").diagnostics);
+    assert_eq!(
+        outcome(&r, "Main").verdict,
+        Verdict::Accept,
+        "{:?}",
+        outcome(&r, "Main").diagnostics
+    );
+    assert!(!has_error_type(&r, "f"), "`f`'s type was cut");
+}
+
+#[test]
+fn an_annotation_that_needs_its_alias_expanded_counts_the_alias() {
+    // With a parameter, canonicalization expands `A` to count its arrows: the alias node
+    // and its 9,999 arrows are 10,000 deep, so its builder cuts (by design: the alias counts).
+    let lib = format!("{LIB_HEAD}{}", arrow_alias("A", 9_999));
+    let main = "module Main exposing (..)\n\nimport Lib exposing (A)\n\n\nf : A\nf x =\n    f x\n";
+    let r = check_modules(vec![("Lib", lib), ("Main", main.into())]);
+    let m = outcome(&r, "Main");
+    assert_eq!(m.verdict, Verdict::Limit, "{:?}", m.diagnostics);
+    assert_eq!(limits(m), [(Phase::Names, codes::TYPE_DEPTH_LIMIT)], "{:?}", m.diagnostics);
+}
+
+#[test]
+fn an_alias_chain_declared_top_down_is_cut_at_the_depth() {
+    // `A_i = U -> A_(i+1)`: building `A0` first expands every later alias inside it, two
+    // levels each, so its type passes 10,000 deep however the memo is used.
+    let mut src = String::from("module Main exposing (..)\n\n\ntype U\n    = U\n");
+    let n = 6_000;
+    for i in 0..n {
+        src.push_str(&format!("\n\ntype alias A{i} =\n    U -> A{}\n", i + 1));
+    }
+    src.push_str(&format!("\n\ntype alias A{n} =\n    U\n"));
+    let r = check_modules(vec![("Main", src)]);
+    let m = outcome(&r, "Main");
+    assert_eq!(m.verdict, Verdict::Limit, "{:?}", m.diagnostics.first());
+    assert_eq!(limits(m), [(Phase::Types, codes::TYPE_DEPTH_LIMIT)]);
+}
+
+#[test]
+fn a_rename_chain_of_100_000_aliases_is_one_limit() {
+    // `A_i = A_(i+1)`, declared top-down: the recursion is cut on the way down, so the
+    // stack never holds more than the depth's frames.
+    let mut src = String::from("module Main exposing (..)\n\n\ntype U\n    = U\n");
+    let n = 100_000;
+    for i in 0..n {
+        src.push_str(&format!("\n\ntype alias A{i} =\n    A{}\n", i + 1));
+    }
+    src.push_str(&format!("\n\ntype alias A{n} =\n    U\n"));
+    let r = check_modules(vec![("Main", src)]);
+    let m = outcome(&r, "Main");
+    assert_eq!(m.verdict, Verdict::Limit, "{:?}", m.diagnostics.first());
+    assert_eq!(limits(m), [(Phase::Types, codes::TYPE_DEPTH_LIMIT)]);
+}
+
+#[test]
+fn an_imported_alias_copied_past_the_depth_is_cut() {
+    // `C` puts `Lib`'s 6,000-arrow `B` under 5,000 arrows of its own: the copy of `B`'s body
+    // passes 10,000 deep.
+    let lib = format!("{LIB_HEAD}{}", arrow_alias("B", 6_000));
+    let mut main = String::from(
+        "module Main exposing (..)\n\nimport Lib exposing (B, U)\n\n\ntype alias C =\n    U",
+    );
+    for _ in 0..5_000 {
+        main.push_str("\n    -> U");
+    }
+    main.push_str("\n    -> B\n");
+    let r = check_modules(vec![("Lib", lib), ("Main", main)]);
+    assert_eq!(outcome(&r, "Lib").verdict, Verdict::Accept);
+    let m = outcome(&r, "Main");
+    assert_eq!(m.verdict, Verdict::Limit, "{:?}", m.diagnostics.first());
+    assert_eq!(limits(m), [(Phase::Types, codes::TYPE_DEPTH_LIMIT)]);
+}
+
+/// `Main` declaring `U`, then `decls`, checked alone: its `Limit`s.
+fn main_limits(decls: &str) -> Vec<(Phase, DiagCode)> {
+    let src = format!("module Main exposing (..)\n\n\ntype U\n    = U\n{decls}");
+    let r = check_modules(vec![("Main", src)]);
+    limits(outcome(&r, "Main"))
+}
+
+/// `U -> U -> … -> {last}` with `arrows` arrows, on one line.
+fn arrows_to(arrows: usize, last: &str) -> String {
+    format!("{}{last}", "U -> ".repeat(arrows))
+}
+
+#[test]
+fn an_argument_substituted_deep_into_an_alias_is_measured_there() {
+    // `Deep a` puts `a` 5,001 below its root; the 5,000-arrow argument, built 1 below, lands
+    // there: 10,001 deep. Only the depth of what substitution brings in shows it.
+    let decls = format!(
+        "\n\ntype alias Deep a =\n    {}\n\n\ntype alias X =\n    Deep ({})\n",
+        arrows_to(5_000, "a"),
+        arrows_to(5_000, "U")
+    );
+    assert_eq!(main_limits(&decls), [(Phase::Types, codes::TYPE_DEPTH_LIMIT)]);
+}
+
+#[test]
+fn an_expansion_reused_deeper_is_measured_there() {
+    // `B` (6,000 arrows) is expanded first near the root, then reused from the memo under
+    // 5,000 arrows: 11,002 deep there.
+    let decls = format!(
+        "\n\ntype alias B =\n    {}\n\n\ntype alias C =\n    ( B, {} )\n",
+        arrows_to(6_000, "U"),
+        arrows_to(5_000, "B")
+    );
+    assert_eq!(main_limits(&decls), [(Phase::Types, codes::TYPE_DEPTH_LIMIT)]);
+}
+
+#[test]
+fn an_alias_1_001_arrows_deep_is_accepted() {
+    // Cut silently before E3 (the builder counted recursion past 1,000).
+    let lib = format!("{LIB_HEAD}{}", arrow_alias("A", 1_001));
+    let main =
+        "module Main exposing (..)\n\nimport Lib exposing (A)\n\n\nf : A -> ()\nf _ =\n    ()\n";
+    let r = check_modules(vec![("Lib", lib), ("Main", main.into())]);
+    assert_eq!(
+        outcome(&r, "Main").verdict,
+        Verdict::Accept,
+        "{:?}",
+        outcome(&r, "Main").diagnostics
+    );
+    assert!(!has_error_type(&r, "f"), "`f`'s type was cut");
+}
+
+#[test]
+fn a_port_whose_type_is_cut_is_a_limit_not_a_bad_port() {
+    // `out : A -> Cmd msg` with `A` 9,999 arrows: canonicalization's port builder counts the
+    // alias, so `A`'s arrows end 10,001 deep, and the builder cuts. (Inference converts an
+    // imported alias from depth 0 wherever it sits, so it does not cut here: logged for E6.)
+    let lib = format!("{LIB_HEAD}{}", arrow_alias("A", 9_999));
+    let cmd = "module Platform.Cmd exposing (..)\n\n\ntype Cmd msg\n    = Cmd\n";
+    let main = "port module Main exposing (..)\n\nimport Lib exposing (A)\nimport Platform.Cmd exposing (Cmd)\n\n\nport out : A -> Cmd msg\n";
+    let r = check_modules(vec![("Lib", lib), ("Platform.Cmd", cmd.into()), ("Main", main.into())]);
+    let m = outcome(&r, "Main");
+    assert_eq!(m.verdict, Verdict::Limit, "{:?}", m.diagnostics);
+    assert_eq!(limits(m), [(Phase::Names, codes::TYPE_DEPTH_LIMIT)], "{:?}", m.diagnostics);
+    assert!(m.diagnostics.iter().all(|d| d.code != codes::BAD_PORT), "{:?}", m.diagnostics);
 }

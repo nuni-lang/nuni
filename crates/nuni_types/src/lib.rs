@@ -12,7 +12,7 @@ mod patterns;
 use std::sync::Arc;
 
 use nuni_base::hash::FxHashMap as HashMap;
-use nuni_base::{DiagKind, Diagnostic, FileId, Interner, ModuleId, Phase, Symbol};
+use nuni_base::{DiagKind, Diagnostic, FileId, Interner, ModuleId, Phase, Symbol, codes};
 use nuni_ir::builder::{TypeBuilder, tycon};
 use nuni_ir::{
     Hir, IAlias, IBinop, ICtor, IUnion, IValue, Import, Interface, ItemKind, ItemRef, Scheme,
@@ -74,7 +74,19 @@ pub fn check(hir: Hir, canon: Vec<Diagnostic>, input: &TypesInput<'_>) -> Module
             ));
         }
     }
-    let interface = interface(input, &ifaces, &typed);
+    let (interface, cut) = interface(input, &ifaces, &typed);
+    // The interface's builder cut a declared type at the depth: one `Limit`, unless inference
+    // already reported the depth (the same type, seen through an annotation).
+    let reported =
+        diagnostics.iter().any(|d| d.phase == Phase::Types && d.code == codes::TYPE_DEPTH_LIMIT);
+    if let Some(a) = cut
+        && input.through >= Phase::Types
+        && !reported
+    {
+        let span = typed.hir.ann_span[a].in_file(input.file);
+        let msg = nuni_base::TYPE_DEPTH_MESSAGE;
+        diagnostics.push(Diagnostic::limit(Phase::Types, codes::TYPE_DEPTH_LIMIT, span, msg));
+    }
     ModuleOutput { interface: Arc::new(interface), typed, diagnostics }
 }
 
@@ -203,12 +215,13 @@ fn scheme_types(
 
 /// The interface: every value (exposed or not, so item indices are the home module's), the
 /// unions, constructors, aliases and exposed operators, with their types in one table holding
-/// only what they reach; `by_name` lists what importers may name.
+/// only what they reach; `by_name` lists what importers may name. With it, the first
+/// declared type its builder cut at the depth.
 fn interface(
     input: &TypesInput<'_>,
     ifaces: &HashMap<ModuleId, &Interface>,
     typed: &TypedIr,
-) -> Interface {
+) -> (Interface, Option<nuni_ir::AnnId>) {
     let hir = &typed.hir;
     // The values' schemes first, by a plain copy: their nodes come from the module's
     // hash-consed table, so they are distinct and need no hashing. Declared types are interned
@@ -294,7 +307,8 @@ fn interface(
     }
     by_name.sort_by_key(|&(s, r)| (s, r.kind() as u8, r.index()));
     by_name.dedup();
-    Interface {
+    let cut = b.cut();
+    let interface = Interface {
         module: input.module,
         canonical: input.canonical,
         values,
@@ -305,5 +319,6 @@ fn interface(
         by_name,
         types: Arc::new(b.into_table().freeze()),
         quants,
-    }
+    };
+    (interface, cut)
 }

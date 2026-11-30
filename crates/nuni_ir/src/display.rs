@@ -116,7 +116,9 @@ pub fn display_type_within(
     }
     fn go(t: &TypeTable, ty: TypeId, names: &mut Names<'_>, out: &mut String, depth: u32) {
         names.nodes += 1;
-        if depth > 10_000 || names.spent(out) {
+        // An output bound, like the node cap: a frozen type shares nodes, so a path through
+        // it may pass the depth a type is built to.
+        if depth > nuni_base::MAX_TYPE_DEPTH || names.spent(out) {
             if !out.ends_with('…') {
                 out.push('…');
             }

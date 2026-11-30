@@ -473,11 +473,7 @@ impl Infer<'_> {
             Fail::Infinite => {
                 self.report(codes::INFINITE_TYPE, at, "this would need an infinite type")
             }
-            Fail::TooDeep => self.limit(
-                codes::TYPE_DEPTH_LIMIT,
-                at,
-                "this type is nested more than 10,000 levels deep",
-            ),
+            Fail::TooDeep => self.limit(codes::TYPE_DEPTH_LIMIT, at, nuni_base::TYPE_DEPTH_MESSAGE),
         }
         // Both sides become the poison type, so the failure is reported once.
         self.poison(actual);

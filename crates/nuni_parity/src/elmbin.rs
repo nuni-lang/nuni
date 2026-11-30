@@ -35,8 +35,7 @@ use std::fmt;
 
 use nuni_suite::normtype::RawType;
 
-/// The deepest type term the decoder accepts (architecture I5: type-term depth).
-pub const MAX_TYPE_DEPTH: u32 = 10_000;
+use nuni_base::MAX_TYPE_DEPTH;
 
 /// Why decoding failed, and where.
 #[derive(Clone, PartialEq, Eq, Debug)]

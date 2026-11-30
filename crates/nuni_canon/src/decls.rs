@@ -521,24 +521,26 @@ impl Lower<'_> {
                 continue; // already rejected
             }
             let at = self.hir.other_values[k - 1].name_span;
-            if let Err(why) = self.check_port(ann) {
-                let name = self.hir.other_values[k - 1].name;
-                let msg = format!("the port `{}` has an unsupported type: {why}", self.text(name));
-                self.names(codes::BAD_PORT, at, msg);
+            let mut b = self.builder();
+            let ty = b.ann(ann);
+            // A type cut at the depth is reported as such, not judged as a port's.
+            let checked = if b.cut().is_some() { None } else { Some(self.check_port(&b, ty)) };
+            match checked {
+                None => self.depth_limit(ann),
+                Some(Ok(())) => {}
+                Some(Err(why)) => {
+                    let name = self.hir.other_values[k - 1].name;
+                    let msg =
+                        format!("the port `{}` has an unsupported type: {why}", self.text(name));
+                    self.names(codes::BAD_PORT, at, msg);
+                }
             }
         }
     }
 
-    fn check_port(&self, ann: AnnId) -> Result<(), &'static str> {
+    /// Whether `ty`, a port's type `b` built, is one a port may have.
+    fn check_port(&self, b: &TypeBuilder<'_>, ty: nuni_ir::TypeId) -> Result<(), &'static str> {
         const INCOMING: &str = "an incoming port must be `(payload -> msg) -> Sub msg`";
-        let mut b = TypeBuilder::new(
-            &self.hir,
-            &self.foreign.interfaces,
-            self.c.module,
-            self.c.interner,
-            self.c.canonical,
-        );
-        let ty = b.ann(ann);
         let tt = b.table();
         // `Type.delambda (Type.deepDealias t)`, from the right.
         let mut parts = Vec::new();

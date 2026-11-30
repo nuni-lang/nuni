@@ -51,7 +51,7 @@ impl Infer<'_> {
                         self.limit(
                             codes::TYPE_DEPTH_LIMIT,
                             hir.ann_span[ann],
-                            "this type is nested more than 10,000 levels deep",
+                            nuni_base::TYPE_DEPTH_MESSAGE,
                         );
                         return self.fresh(Content::Error);
                     }

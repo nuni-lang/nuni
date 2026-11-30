@@ -5,14 +5,22 @@
 
 use nuni_base::{DiagCode, Phase, codes};
 
-/// What a workload's recording must hold.
+/// What a workload's recording must hold: a `Limit` of this phase and code in `module`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Expect {
-    /// A `Limit` diagnostic of this phase and code.
-    Limit(Phase, DiagCode),
-    /// A top-level value whose type is the poison type: the type builder's depth cut, which
-    /// reports nothing yet (architecture E3 makes it a `Limit`).
-    ErrorType(&'static str),
+pub struct Expect {
+    /// The module the `Limit` is in.
+    pub module: &'static str,
+    /// Its phase.
+    pub phase: Phase,
+    /// Its code.
+    pub code: DiagCode,
+}
+
+impl Expect {
+    /// A `Limit` in `Main`.
+    const fn main(phase: Phase, code: DiagCode) -> Expect {
+        Expect { module: "Main", phase, code }
+    }
 }
 
 /// One workload: an application's modules.
@@ -46,7 +54,7 @@ pub fn workloads() -> Vec<Workload> {
                 ")".repeat(nesting)
             ),
             others: Vec::new(),
-            expect: Expect::Limit(Phase::Syntax, codes::NESTING_LIMIT),
+            expect: Expect::main(Phase::Syntax, codes::NESTING_LIMIT),
         },
         Workload {
             name: "arrow-chain",
@@ -60,7 +68,7 @@ pub fn workloads() -> Vec<Workload> {
                 s
             },
             others: Vec::new(),
-            expect: Expect::Limit(Phase::Types, codes::TYPE_DEPTH_LIMIT),
+            expect: Expect::main(Phase::Types, codes::TYPE_DEPTH_LIMIT),
         },
         Workload {
             name: "definition-chain",
@@ -72,11 +80,11 @@ pub fn workloads() -> Vec<Workload> {
                 s
             },
             others: Vec::new(),
-            expect: Expect::Limit(Phase::Types, codes::WORK_LIMIT),
+            expect: Expect::main(Phase::Types, codes::WORK_LIMIT),
         },
         Workload {
-            // The builder makes interfaces: an alias 1,001 arrows deep is cut in `Lib`'s
-            // interface, and `Main` sees it there.
+            // The type builder makes interfaces: an alias 10,001 arrows deep is cut in `Lib`'s
+            // (a `Limit`), and `Main`, which imports it, is blocked.
             name: "alias-arrows",
             source: "module Main exposing (..)\n\nimport Lib exposing (A)\n\n\nf : A -> ()\nf _ =\n    ()\n"
                 .into(),
@@ -84,13 +92,13 @@ pub fn workloads() -> Vec<Workload> {
                 let mut s = String::from(
                     "module Lib exposing (A, U(..))\n\n\ntype U\n    = U\n\n\ntype alias A =\n    U",
                 );
-                for _ in 0..1_001 {
+                for _ in 0..10_001 {
                     s.push_str("\n    -> U");
                 }
                 s.push('\n');
                 s
             })],
-            expect: Expect::ErrorType("f"),
+            expect: Expect { module: "Lib", phase: Phase::Types, code: codes::TYPE_DEPTH_LIMIT },
         },
         Workload {
             name: "pattern-budget",
@@ -111,7 +119,7 @@ pub fn workloads() -> Vec<Workload> {
                 )
             },
             others: Vec::new(),
-            expect: Expect::Limit(Phase::Patterns, codes::WORK_LIMIT),
+            expect: Expect::main(Phase::Patterns, codes::WORK_LIMIT),
         },
     ]
 }
@@ -143,61 +151,20 @@ mod tests {
         let prelude = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/prelude");
         let project = w.project(&prelude);
         let entries = crate::snapshot::record(&project, &Options::default())?;
-        let main = || entries.iter().filter(|e| e.module == "app/Main");
-        let held = match w.expect {
-            Expect::Limit(phase, code) => {
-                let key = format!("diag limit {} {} ", phase.as_str(), code.0);
-                main().any(|e| e.key.starts_with(&key))
-            }
-            Expect::ErrorType(name) => has_error_type(&project, name),
-        };
-        let got: Vec<_> =
-            main().filter(|e| e.key == "verdict" || e.key.starts_with("diag ")).collect();
-        if held {
-            Ok(())
-        } else {
-            Err(format!("{}: expected {:?}, recorded {got:?}", w.name, w.expect))
+        let module = format!("app/{}", w.expect.module);
+        let of_module = || entries.iter().filter(|e| e.module == module);
+        let key = format!("diag limit {} {} ", w.expect.phase.as_str(), w.expect.code.0);
+        if of_module().any(|e| e.key.starts_with(&key)) {
+            return Ok(());
         }
+        let got: Vec<_> =
+            of_module().filter(|e| e.key == "verdict" || e.key.starts_with("diag ")).collect();
+        Err(format!("{}: expected {:?}, recorded {got:?}", w.name, w.expect))
     }
 
     #[test]
     fn every_workload_reaches_its_limit() {
         let failed: Vec<String> = workloads().into_iter().filter_map(|w| holds(w).err()).collect();
         assert!(failed.is_empty(), "{failed:#?}");
-    }
-
-    /// Whether `Main`'s value `name` has the poison type somewhere in its type (past the
-    /// rendering's bound, so the walk is over the table).
-    fn has_error_type(project: &nuni_driver::Project, name: &str) -> bool {
-        let options = Options { retain: nuni_driver::Retain::TypedIr, ..Options::default() };
-        let result = nuni_driver::check(project, &options);
-        let main = result.modules.iter().find(|m| m.name == "Main").expect("Main");
-        let typed = main.typed.as_ref().expect("typed");
-        let def =
-            typed.hir.defs.iter_enumerated().find(|(_, d)| result.interner.resolve(d.name) == name);
-        let Some((i, _)) = def else { return false };
-        let table = &typed.types;
-        let mut stack = vec![typed.def_scheme[i].ty];
-        let mut seen = std::collections::HashSet::new();
-        while let Some(t) = stack.pop() {
-            if !seen.insert(t) {
-                continue;
-            }
-            match table.view(t) {
-                nuni_ir::TypeView::Error => return true,
-                nuni_ir::TypeView::Fn(a, b) => stack.extend([a, b]),
-                nuni_ir::TypeView::App(_, xs) | nuni_ir::TypeView::Tuple(xs) => stack.extend(xs),
-                nuni_ir::TypeView::Alias { args, actual, .. } => {
-                    stack.extend(args);
-                    stack.push(actual);
-                }
-                nuni_ir::TypeView::Record { fields, ext, .. } => {
-                    stack.extend(fields.iter().map(|f| f.1));
-                    stack.extend(ext);
-                }
-                nuni_ir::TypeView::Var { .. } | nuni_ir::TypeView::Unit => {}
-            }
-        }
-        false
     }
 }

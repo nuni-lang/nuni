@@ -39,8 +39,7 @@ use nuni_ir::{
     TypeTable, TypeView, TypedIr,
 };
 
-/// The deepest type term inference builds (architecture I5).
-pub const MAX_TYPE_DEPTH: u32 = 10_000;
+use nuni_base::MAX_TYPE_DEPTH;
 
 const GENERIC: u32 = u32::MAX;
 

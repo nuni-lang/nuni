@@ -39,7 +39,7 @@ pub struct RecheckError {
 
 /// The deepest type walked; beyond it a comparison gives up as equal (inference's own depth
 /// limit keeps real types shallower).
-const MAX_DEPTH: u32 = 10_000;
+const MAX_DEPTH: u32 = nuni_base::MAX_TYPE_DEPTH;
 
 /// Verifies `typed` against the interfaces of its dependencies, indexed by `ModuleId`.
 pub fn recheck(typed: &TypedIr, deps: &[Arc<Interface>]) -> Result<(), Vec<RecheckError>> {

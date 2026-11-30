@@ -84,6 +84,7 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 
 ## For E6 (from the E3 plan's closing check)
 - Inference's expansion of local aliases (`annotation_type` → `alias_type` → `annotation_type`, `nuni_types/src/infer/annotation.rs`) takes no depth: `f : A100000` over a 100,000-alias rename chain would overflow the stack and abort past `catch_unwind`. A missing bound, not a cut: give it `MAX_TYPE_DEPTH` (aliases counted, as the builder from E3) and a `Limit`.
+- Found at E3 CP4: inference converts an imported alias's body from depth 0 wherever the alias sits (`import_alias` and `import_value` pass 0 to `import_type`), and measures no annotation's total depth: `port out : A -> Cmd msg` with `A` 9,999 arrows keeps a 10,000-deep type with no Types `Limit` (canonicalization's builder reports the Names one). Pass the position down, as the builder does, so inference's and the builder's measures agree.
 
 ## Lessons — E2 (seams)
 - When a component reuses another's results to answer one question, ask which of those results the question invalidates: the session trusted verdicts the check computed with the old module in place (CP3 B1, a stand-in reaching itself).

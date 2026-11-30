@@ -125,6 +125,24 @@ impl<'a> Lower<'a> {
         self.diags.push(Diagnostic::error(Phase::Names, code, span, msg));
     }
 
+    /// The `Limit` of a type builder that cut annotation `a` at the depth (one per builder).
+    fn depth_limit(&mut self, a: AnnId) {
+        let span = self.span(self.hir.ann_span[a]);
+        let msg = nuni_base::TYPE_DEPTH_MESSAGE;
+        self.diags.push(Diagnostic::limit(Phase::Names, codes::TYPE_DEPTH_LIMIT, span, msg));
+    }
+
+    /// A type builder for this module's annotations.
+    fn builder(&self) -> nuni_ir::builder::TypeBuilder<'_> {
+        nuni_ir::builder::TypeBuilder::new(
+            &self.hir,
+            &self.foreign.interfaces,
+            self.c.module,
+            self.c.interner,
+            self.c.canonical,
+        )
+    }
+
     /// The byte range of a node, from its first to its last significant token (trivia
     /// excluded).
     fn node_bytes(&self, id: NodeId) -> ByteRange {

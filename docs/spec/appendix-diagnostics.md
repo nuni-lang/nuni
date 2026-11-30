@@ -106,7 +106,7 @@ This list is informative: the rules are the chapters'.
 | Code | Name | Elm title | Meaning |
 |---|---|---|---|
 | 9001 | `NESTING_LIMIT` | none | Syntactic nesting past the limit. |
-| 9002 | `TYPE_DEPTH_LIMIT` | none | A type deeper than 10,000 levels. |
+| 9002 | `TYPE_DEPTH_LIMIT` | none | A type deeper than 10,000 levels: one inference builds (Types), a declared type the interface's builder builds (Types, when inference reported none), or a port's or an annotation's type canonicalization builds to check it, aliases counted (Names). |
 | 9003 | `WORK_LIMIT` | none | Inference or pattern checking past its work budget (I5). |
 | 9004 | `FILE_TOO_LARGE` | none | A source file of 4 GiB or more. |
 | 9900 | `INTERNAL` | none | A nuni bug. |

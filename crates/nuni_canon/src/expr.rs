@@ -308,10 +308,10 @@ impl Lower<'_> {
     }
 
     /// Whether an annotation has fewer arrows than `params`, after expanding aliases
-    /// (`gatherTypedArgs`, `AnnotationTooShort`).
-    pub(super) fn annotation_too_short(&self, ann: AnnId, params: usize) -> bool {
+    /// (`gatherTypedArgs`, `AnnotationTooShort`); `None` when its type is cut at the depth.
+    pub(super) fn annotation_too_short(&self, ann: AnnId, params: usize) -> Option<bool> {
         if params == 0 {
-            return false;
+            return Some(false);
         }
         // Enough arrows written: no alias needs expanding (the common case, without a table).
         let mut arrows = 0;
@@ -321,25 +321,22 @@ impl Lower<'_> {
             a = r;
         }
         if arrows >= params {
-            return false;
+            return Some(false);
         }
-        let mut b = nuni_ir::builder::TypeBuilder::new(
-            &self.hir,
-            &self.foreign.interfaces,
-            self.c.module,
-            self.c.interner,
-            self.c.canonical,
-        );
+        let mut b = self.builder();
         let mut ty = b.ann(ann);
+        if b.cut().is_some() {
+            return None;
+        }
         for _ in 0..params {
             let d = b.table().unalias(ty);
             match b.table().view(d) {
                 TypeView::Fn(_, r) => ty = r,
-                TypeView::Error => return false,
-                _ => return true,
+                TypeView::Error => return Some(false),
+                _ => return Some(true),
             }
         }
-        false
+        Some(false)
     }
 
     /// Checks a definition's annotation against its parameters.
@@ -350,14 +347,17 @@ impl Lower<'_> {
         name: Symbol,
         at: ByteRange,
     ) {
-        if let Some(a) = ann
-            && self.annotation_too_short(a, params)
-        {
-            let msg = format!(
-                "the annotation of `{}` says it takes fewer arguments than it is defined with",
-                self.text(name)
-            );
-            self.names(codes::ANNOTATION_TOO_SHORT, at, msg);
+        let Some(a) = ann else { return };
+        match self.annotation_too_short(a, params) {
+            Some(true) => {
+                let msg = format!(
+                    "the annotation of `{}` says it takes fewer arguments than it is defined with",
+                    self.text(name)
+                );
+                self.names(codes::ANNOTATION_TOO_SHORT, at, msg);
+            }
+            Some(false) => {}
+            None => self.depth_limit(a),
         }
     }
 
