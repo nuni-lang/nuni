@@ -191,6 +191,10 @@ small ones of E2 CP2; a regression past the noise is a revert or an explanation.
    re-record commit; the full gate green.
 
 ## Amendments
+- CP1 (review): `Sccs` has no `Default` (its empty value has `starts: [0]`), and gains `cycles()`
+  for the three callers that read only the cyclic components.
+- CP2: the one test module split by file (the display test to `display.rs`, the two
+  `alias_classes` tests to `types.rs`), so the move adds a second `mod tests` header and brace.
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES, DATA-LAYOUT): 14 blockers, 7 distinct, all fixed: the builder's cuts redesigned under I5 (result depth at the shared 10,000, arrow spines iterative, both cuts, a taint the memo keeps, one sticky `Limit` per builder with its phase named, no `BAD_PORT` cascade); `alias-arrows` a planned re-record, not a risk; pair ranges typed (`len` in `u32`s, `Hir::pairs`); the alias docs' readers corrected; the display guard kept as an output bound (a frozen type can be deeper); CP2's move check. Also: `sccs` over the callers' lists with a self-loop flag, `TypedIr::inst` typed, the sixth span, plants and the re-plant to refresh, the A/B's binaries and generators.
