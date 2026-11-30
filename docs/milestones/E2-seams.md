@@ -192,7 +192,8 @@ explanation.
 - CP3: a session module keeps the file ID of a new file (past the sorted order), even when it stands in for a module: its name is known only after parsing; purity compares span offsets, not files. `Session::root()` added for callers that analyze in the root package.
 - Cleanup: `analyze_module` and its job, faults and output are crate-private (the plan said
   pub): every caller outside the driver goes through `Session`, which is the LSP's entry
-  point too; they become public when a second outside caller needs them.
+  point too; they become public when a second outside caller needs them. (The cleanup review
+  flagged this as a planned interface changed; recorded for the owner, a one-line revert.)
 - Cleanup: the session finds its module's cycle membership from the modules that reach it
   (one reverse search over the check's import edges, built once per session), not through
   `imports::cycles`: an import of its own that reaches it is a cycle, so one walk answers both

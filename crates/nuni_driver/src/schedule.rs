@@ -124,12 +124,18 @@ pub(crate) fn run(
             };
             let Some(((i, job), q)) = pool.take(next) else { return };
             // The imports' published interfaces (every import has finished `Accept`), cloned
-            // under the lock the take still holds.
-            let ifaces: Vec<Option<Arc<Interface>>> = modules[i]
-                .targets
-                .iter()
-                .map(|t| t.and_then(|m| q.jobs.results[m.0 as usize].analyzed.interface.clone()))
-                .collect();
+            // under the lock the take still holds; an `Alone` analysis reads none.
+            let ifaces: Vec<Option<Arc<Interface>>> = if job == Analysis::Alone {
+                Vec::new()
+            } else {
+                modules[i]
+                    .targets
+                    .iter()
+                    .map(|t| {
+                        t.and_then(|m| q.jobs.results[m.0 as usize].analyzed.interface.clone())
+                    })
+                    .collect()
+            };
             drop(q);
             let m = &modules[i];
             let interfaces: Vec<Option<&Interface>> = ifaces.iter().map(Option::as_deref).collect();

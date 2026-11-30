@@ -2,7 +2,7 @@
 //! builder for callers outside the pool (the fuzz target, the pipeline tests, the purity test
 //! and, later, the LSP). A module goes through the same steps as in [`crate::check`] (parse,
 //! resolve its imports through the package scopes, find its cycles, [`crate::decide`], then
-//! [`analyze_module`]), with its imports' verdicts and interfaces taken from the check.
+//! `Module::analyze`), with its imports' verdicts and interfaces taken from the check.
 //!
 //! Nothing a call does joins the session: each copies the session interner, merges the
 //! module's names into the copy and ranks its fields there, so every call starts from the same

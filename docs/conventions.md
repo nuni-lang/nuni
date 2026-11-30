@@ -5,6 +5,8 @@ Rules the plans don't spell out; `docs/architecture.md` wins over this file.
 ## Crates and dependencies
 - Crate graph as in the architecture (`tests/crate_graph.rs`); only `nuni_parity` uses external
   crates (`cargo add`; dev-dependencies are fine). Pinned nightly; each `#![feature]` says why.
+- The driver: one record per module (`module.rs`), its policy only in `decide.rs`, one analysis
+  path (`Module::analyze`), pools on `pool.rs`, reports from `listing`; outsiders use `Session`.
 
 ## Safety and panics
 - `unsafe_code` is denied workspace-wide. Only `nuni_base` and `nuni_syntax::lex` may opt out,
@@ -19,10 +21,9 @@ Rules the plans don't spell out; `docs/architecture.md` wins over this file.
   bytes (`display_type_within`), their work charged (I5).
 
 ## Errors and diagnostics
-- User-facing problems are `Diagnostic`s with a stable `codes` code (never re-meant).
-- Harness and IO errors are `Result<_, String>` or a small enum, printed with a non-zero
-  exit (0 clean, 1 a difference, 2 cannot judge; never a skip). Parity exceptions are
-  `parity/ledger.toml` entries with a test.
+- User-facing problems are `Diagnostic`s with a stable `codes` code (never re-meant). Harness
+  and IO errors are `Result<_, String>` or a small enum, printed with a non-zero exit (0 clean,
+  1 a difference, 2 cannot judge; never a skip). Parity exceptions are ledger entries with a test.
 
 ## Data
 - Flat arrays addressed by `u32` newtype IDs, not pointer trees; variable-length children in
@@ -42,11 +43,10 @@ Rules the plans don't spell out; `docs/architecture.md` wins over this file.
 
 ## Tests
 - Unit tests in `mod tests`, cross-crate ones in `crates/<crate>/tests/`, then `tests/`; a bug's
-  test carries `regress: <ref>`.
-- Every test must be able to fail (break its code once, watch it go red); expected values
-  come from an independent source (a table, the oracle, a hand calculation).
+  test carries `regress: <ref>`. Every test can fail (break its code once, watch it go red);
+  expected values come from an independent source (a table, the oracle, a hand calculation).
 - Oracle and corpus tests start from `nuni_parity::testing::{oracle_or_skip, corpus_or_skip}`
-  (a visible skip; `NUNI_REQUIRE_ORACLE=1` makes it a failure).
+  (a visible skip; `NUNI_REQUIRE_ORACLE=1` fails it).
 - Seeded randomness: `nuni_base::rng::SplitMix64`. Harness writes: `write_atomic` (a file),
   `stage_then_publish` (a directory); folds: `run::Tally`. A re-plant's test goes through
   `nuni_driver::check` on source text where any output shows the bug (`tests/regressions.rs`).
