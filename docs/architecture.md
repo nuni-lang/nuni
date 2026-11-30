@@ -216,6 +216,8 @@ both in turn)
 - **Lexer algorithm.**
   - 64-byte blocks are classified into bitmasks with `std::simd` (simdjson-style).
   - A scalar twin lexer always exists and must produce identical output (I4).
+  - Until E4, which removes the SIMD scans (D4): one lexer with plain scans remains, and I4,
+    its fuzz target and `lex_scalar` go with them.
 
 ### CST
 - **Layout.** A flat **postorder** array per file, `NodeId(u32)` index (Carbon):
@@ -559,7 +561,7 @@ disagreement it finds is appended to the negative suite.
 | D1 | Crates as in Components | single crate; one crate per pass | The boundaries enforce five things: syntax is free of semantics, inference is free of syntax (M5, owner: `nuni_canon` / `nuni_types` replace `nuni_sema`), recheck is independent, the harness is never linked, and the driver does no IO. Fewer crates keep build times down (Roc's lesson). | OPEN |
 | D2 | Flat postorder CST, half-open token ranges | rowan green/red trees; preorder | Postorder makes wrapping free and construction O(n). Incremental reparsing is a non-goal. | OPEN |
 | D3 | Trivia as tokens, plus a view of significant tokens | trivia attached to tokens | Lossless by construction; the parser never sees trivia. Doc comments are not trivia (M2). | OPEN |
-| D4 | SIMD bitmask lexer with a scalar twin | scalar only; SIMD only for strings and comments | Every trick in the book (user); the twin serves as its oracle. Rule: if lexing is under 15% of lex+parse at M2 close, keep SIMD only for comment and string scanning. Applied at M2 close: lexing is 81% of lex+parse on the corpus, so the SIMD lexer stays; its cost is per-token bookkeeping, not the scans. | OPEN |
+| D4 | SIMD bitmask lexer with a scalar twin | scalar only; SIMD only for strings and comments | Every trick in the book (user); the twin serves as its oracle. Rule: if lexing is under 15% of lex+parse at M2 close, keep SIMD only for comment and string scanning. Applied at M2 close: lexing is 81% of lex+parse on the corpus, so the SIMD lexer stays; its cost is per-token bookkeeping, not the scans. Superseded 2026-11-29 (owner: "only one should survive"): the scans save 3% (perf-log, M2 CP3), short runs of 1–8 bytes; E4 keeps the scalar scans and removes `simd.rs`, the `Scan` generic, I4 and `portable_simd` (the crates' only nightly feature). A faster lexer later is a redesign measured against this one, not a twin. | OPEN |
 | D5 | Precedence resolved in canonicalize; HIR spines walked iteratively | precedence in the parser; n-ary HIR nodes | Precedence comes from imports, as in Elm. Iterative walks keep binary nodes simple for the backend. | OPEN |
 | D6 | Direct level-based inference, no constraint tree | Elm-style generate-then-solve | Nothing to allocate for constraints; the canonical literature. Error regions are only a metric. | OPEN |
 | D7 | One hash-consed `TypeTable`, also used for interfaces | separate representations for interface types | O(1) equality; one conversion fewer. | OPEN |
@@ -652,7 +654,9 @@ and peak RSS within their bars, and a line pass of every file it touches.
   waits for the formatter, as a stated change). The shape table, accessors and generic walk
   (Interfaces, D22), with the whole-tree consumers (`mutate`, matching the mutant manifest;
   `dump cst`; the snapshot recorder; the harness; the syntax tests) moved onto the walk; shape conformance (Verification); syntax's `messages`
-  module; the lexer and parser reworked line by line.
+  module; the lexer and parser reworked line by line; one set of scans (D4: the scalar ones;
+  `simd.rs`, the `Scan` generic, `lex_scalar`, I4 and its fuzz target removed, and the source
+  padding too unless the lexer still relies on it).
 - **Status:** planned.
 
 ### E5 — Canonicalization
@@ -720,4 +724,6 @@ Kept in `docs/review-log.md` ("Architecture plan").
   M5-CP2-R1-N4) show in no output, so their tests stay on internal interfaces.
 - 2026-11-29 (owner): `clap` moves into E7, where the CLI is reworked, instead of waiting for
   the toolchain commands.
+- 2026-11-29 (owner): one set of lexer scans survives. D4 superseded on its own measurement
+  (SIMD saves 3%); E4 removes the SIMD scans and I4.
 - blueprint final
