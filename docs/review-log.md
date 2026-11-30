@@ -124,7 +124,7 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - N1: an interner overflow in phase 2 panics instead of a `Limit` (unreachable in practice).
 
 ## M3 CP4+5: environment, exports, declarations and types
-- N2: `TypeBuilder` turns a type past depth 1,000 into `Error` with no `Limit` (the architecture's type-term limit is 10,000, with `Limit`); a port behind a deeper alias chain would get a false BAD_PORT. Give it the I5 limit and a diagnostic; the alias-expansion memo (`TypeBuilder::expanded`) is keyed without depth, so a cut-off `Error` must not be reused at a shallower depth (cache the limit with it).
+- N2 (done at E3 CP4: the I5 depth with one `Limit` per builder, no false BAD_PORT; the memo keeps no taint, see the E3 plan's CP4 amendment): `TypeBuilder` turns a type past depth 1,000 into `Error` with no `Limit` (the architecture's type-term limit is 10,000, with `Limit`); a port behind a deeper alias chain would get a false BAD_PORT. Give it the I5 limit and a diagnostic; the alias-expansion memo (`TypeBuilder::expanded`) is keyed without depth, so a cut-off `Error` must not be reused at a shallower depth (cache the limit with it).
 - N5: done in part (own tokens without a vector, the import scope without per-name lists); the rest (`ty()`'s child vectors, ID collects) measured nothing on the guard workloads and is deferred to the full pass (perf-log, guard audit O3).
 
 ## M3 CP6: expressions, patterns and Check R

@@ -432,6 +432,37 @@ fn an_expansion_reused_deeper_is_measured_there() {
 }
 
 #[test]
+fn an_argument_substituted_deep_into_an_imported_alias_is_measured_there() {
+    // As above, with `Deep` in `Lib`: the argument lands 5,001 below `Deep`'s root as its body
+    // is copied.
+    let lib = format!("{LIB_HEAD}\n\ntype alias Deep a =\n    {}\n", arrows_to(5_000, "a"));
+    let main = format!(
+        "module Main exposing (..)\n\nimport Lib exposing (Deep, U)\n\n\ntype alias X =\n    Deep ({})\n",
+        arrows_to(5_000, "U")
+    );
+    let r = check_modules(vec![("Lib", lib), ("Main", main)]);
+    assert_eq!(outcome(&r, "Lib").verdict, Verdict::Accept);
+    assert_eq!(limits(outcome(&r, "Main")), [(Phase::Types, codes::TYPE_DEPTH_LIMIT)]);
+}
+
+#[test]
+fn a_node_an_imported_alias_shares_is_measured_where_it_is_reused() {
+    // `Lib`'s `D` holds `List (6,000 arrows)` twice, one node: near the root, and under 3,000
+    // arrows (9,002 deep, accepted). `Main` puts `D` under 1,000 arrows: the copy reuses the
+    // shared node 4,002 below the root, 10,003 deep.
+    let chain = format!("List ({})", arrows_to(6_000, "U"));
+    let lib =
+        format!("{LIB_HEAD}\n\ntype alias D =\n    ( {chain}, {} )\n", arrows_to(3_000, &chain));
+    let main = format!(
+        "module Main exposing (..)\n\nimport Lib exposing (D, U)\n\n\ntype alias X =\n    {}\n",
+        arrows_to(1_000, "D")
+    );
+    let r = check_modules(vec![("Lib", lib), ("Main", main)]);
+    assert_eq!(outcome(&r, "Lib").verdict, Verdict::Accept, "{:?}", outcome(&r, "Lib").diagnostics);
+    assert_eq!(limits(outcome(&r, "Main")), [(Phase::Types, codes::TYPE_DEPTH_LIMIT)]);
+}
+
+#[test]
 fn an_alias_1_001_arrows_deep_is_accepted() {
     // Cut silently before E3 (the builder counted recursion past 1,000).
     let lib = format!("{LIB_HEAD}{}", arrow_alias("A", 1_001));

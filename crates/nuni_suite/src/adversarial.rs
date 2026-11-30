@@ -39,12 +39,12 @@ pub struct Workload {
 /// budget runs out near `x250` (200 definitions stay within it).
 const DEFINITION_CHAIN: usize = 300;
 
-/// The parser's nesting limit (`nuni_syntax::MAX_DEPTH`), the type depth (inference's and the
-/// type table's), the type builder's alias expansion depth, and the pattern checker's work
-/// budget.
+/// The parser's nesting limit (`nuni_syntax::MAX_DEPTH`), the type depth (I5's, which
+/// inference and the type builder share: an annotation's arrows, an alias's), inference's work
+/// budget, and the pattern checker's.
 pub fn workloads() -> Vec<Workload> {
     let nesting = nuni_syntax::MAX_DEPTH as usize + 1;
-    let type_depth = 10_001;
+    let type_depth = nuni_base::MAX_TYPE_DEPTH as usize + 1;
     vec![
         Workload {
             name: "nesting",
@@ -92,7 +92,7 @@ pub fn workloads() -> Vec<Workload> {
                 let mut s = String::from(
                     "module Lib exposing (A, U(..))\n\n\ntype U\n    = U\n\n\ntype alias A =\n    U",
                 );
-                for _ in 0..10_001 {
+                for _ in 0..type_depth {
                     s.push_str("\n    -> U");
                 }
                 s.push('\n');
