@@ -80,19 +80,8 @@ fn entries(project: &Project, result: &ProjectResult, mut out: Vec<Entry>) -> Ve
             push("cst".into(), digest_text(&nuni_syntax::dump::cst(tree, false)));
         }
         let Some(ir) = &m.typed else { continue };
-        let mut types = Types::new(&ir.types, &result.interner);
-        let hir = &ir.hir;
-        let named = hir
-            .defs
-            .iter_enumerated()
-            .map(|(i, d)| (d.name, ir.def_scheme[i].ty))
-            .chain(hir.other_values.iter().zip(&ir.other_scheme).map(|(o, s)| (o.name, s.ty)));
-        for (name, ty) in named {
-            push(format!("type {}", name_of(&result.interner, name)), types.value(ty));
-        }
-        for (e, kind) in hir.exprs.iter_enumerated() {
-            let (start, end) = hir.expr_span[e];
-            push(format!("expr {start}-{end} {}", expr_kind(kind)), types.value(ir.expr_type[e]));
+        for (key, value) in type_entries(ir, &result.interner) {
+            push(key, value);
         }
         for (name, digest) in crate::extract::module_digests(m, result) {
             push(format!("resolve {name}"), digest);
@@ -104,6 +93,27 @@ fn entries(project: &Project, result: &ProjectResult, mut out: Vec<Entry>) -> Ve
         }
     }
     out.sort();
+    out
+}
+
+/// A typed module's `type <name>` and `expr <start>-<end> <kind>` entries (keys and values),
+/// in IR order.
+pub fn type_entries(ir: &nuni_ir::TypedIr, interner: &Interner) -> Vec<(String, String)> {
+    let mut types = Types::new(&ir.types, interner);
+    let hir = &ir.hir;
+    let named = hir
+        .defs
+        .iter_enumerated()
+        .map(|(i, d)| (d.name, ir.def_scheme[i].ty))
+        .chain(hir.other_values.iter().zip(&ir.other_scheme).map(|(o, s)| (o.name, s.ty)));
+    let mut out = Vec::new();
+    for (name, ty) in named {
+        out.push((format!("type {}", name_of(interner, name)), types.value(ty)));
+    }
+    for (e, kind) in hir.exprs.iter_enumerated() {
+        let (start, end) = hir.expr_span[e];
+        out.push((format!("expr {start}-{end} {}", expr_kind(kind)), types.value(ir.expr_type[e])));
+    }
     out
 }
 
