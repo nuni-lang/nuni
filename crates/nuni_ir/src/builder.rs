@@ -60,7 +60,7 @@ pub struct TypeBuilder<'a> {
     interner: &'a Interner,
     canonical: ModuleName,
     table: TypeTable,
-    /// Per `TypeId`: the edges from it to its deepest node, or [`UNKNOWN`].
+    /// Per `TypeId`, as far as measured: the edges from it to its deepest node.
     depths: Vec<u32>,
     /// Alias expansions by (alias, arguments): types are DAGs, and an alias used twice in
     /// another's body must not be expanded twice (`type alias A2 = ( A1, A1 )` chains). A cut
@@ -71,8 +71,6 @@ pub struct TypeBuilder<'a> {
     /// The first annotation [`TypeBuilder::ann`] cut in.
     first_cut: Option<AnnId>,
 }
-
-const UNKNOWN: u32 = u32::MAX;
 
 impl<'a> TypeBuilder<'a> {
     /// A builder with an empty table, for module `module` (`canonical`) of `hir`.
@@ -151,31 +149,12 @@ impl<'a> TypeBuilder<'a> {
     }
 
     /// The edges from `t` to its deepest node, an alias node counting one over its arguments
-    /// and expansion. Iterative: a type in the table may be deep.
+    /// and expansion. A table's nodes follow their children, so depths fill forward.
     fn depth(&mut self, t: TypeId) -> u32 {
-        if self.depths.len() < self.table.len() {
-            self.depths.resize(self.table.len(), UNKNOWN);
-        }
-        if self.depths[t.index()] != UNKNOWN {
-            return self.depths[t.index()];
-        }
-        let mut stack = vec![(t, false)];
-        while let Some((x, children_done)) = stack.pop() {
-            if self.depths[x.index()] != UNKNOWN {
-                continue;
-            }
-            let view = self.table.view(x);
-            if children_done {
-                let deepest = children(view).map(|c| self.depths[c.index()]).max();
-                self.depths[x.index()] = deepest.map_or(0, |d| d.saturating_add(1));
-            } else {
-                stack.push((x, true));
-                stack.extend(
-                    children(view)
-                        .filter(|c| self.depths[c.index()] == UNKNOWN)
-                        .map(|c| (c, false)),
-                );
-            }
+        while self.depths.len() <= t.index() {
+            let x = TypeId::from_usize(self.depths.len());
+            let deepest = children(self.table.view(x)).map(|c| self.depths[c.index()]).max();
+            self.depths.push(deepest.map_or(0, |d| d.saturating_add(1)));
         }
         self.depths[t.index()]
     }
