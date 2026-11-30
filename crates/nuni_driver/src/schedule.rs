@@ -31,8 +31,9 @@ pub(crate) struct Outcome {
 struct Jobs {
     /// Modules whose imports all finished `Accept`, to analyze.
     ready: Vec<usize>,
-    /// Syntax-broken modules to analyze for their diagnostics only.
-    extra: Vec<usize>,
+    /// Syntax-broken modules to analyze against no imports, for their limits and internal
+    /// errors only.
+    alone: Vec<usize>,
     /// Recovering modules whose imports all finished `Accept`, to analyze with them.
     recovering: Vec<usize>,
     /// Modules without a verdict yet.
@@ -54,28 +55,26 @@ pub(crate) fn run(
     let n = modules.len();
     // Phase 3 reads the interner only, so the field order is fixed for the session.
     let field_rank = nuni_types::field_rank(interner);
+    // Only a module whose decision needs its imports' verdicts waits for them, so only it is
+    // a dependent. Through Syntax the graph decides nothing, so nothing waits (cycles are not
+    // decided then, and their members would wait on each other).
+    let waits: Vec<bool> =
+        modules.iter().map(|m| decide::needs_imports(m.decision, m.through)).collect();
     let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for (i, s) in modules.iter().enumerate() {
+    for (i, s) in modules.iter().enumerate().filter(|&(i, _)| waits[i]) {
         for m in &s.imports {
             dependents[m.0 as usize].push(i);
         }
     }
     let mut q = Jobs {
         ready: Vec::new(),
-        extra: Vec::new(),
+        alone: Vec::new(),
         recovering: Vec::new(),
         unfinished: n,
-        // Through Syntax the graph decides nothing, so nothing waits (cycles are not decided
-        // then, and their members would wait on each other).
         waiting: modules
             .iter()
-            .map(|m| {
-                if decide::needs_imports(m.decision, m.through) {
-                    m.imports.len() as u32
-                } else {
-                    0
-                }
-            })
+            .zip(&waits)
+            .map(|(m, &w)| if w { m.imports.len() as u32 } else { 0 })
             .collect(),
         blocked: vec![false; n],
         results: (0..n).map(|_| Outcome::default()).collect(),
@@ -86,7 +85,7 @@ pub(crate) fn run(
         }
         // Released here only if it waits for nothing; otherwise by its last import's `finish`
         // (which may come earlier in this loop).
-        if (m.imports.is_empty() || !decide::needs_imports(m.decision, m.through))
+        if (m.imports.is_empty() || !waits[i])
             && let Some(v) = release(&mut q, modules, i)
         {
             finish(&mut q, &dependents, modules, i, v);
@@ -94,7 +93,7 @@ pub(crate) fn run(
     }
     // Pop in module order (I8 holds regardless; this keeps one-thread runs predictable).
     q.ready.reverse();
-    q.extra.reverse();
+    q.alone.reverse();
     q.recovering.reverse();
 
     // Workers for the modules that are analyzed (not decided, and checked past Imports):
@@ -115,7 +114,7 @@ pub(crate) fn run(
                     Next::Job((i, Analysis::Counted))
                 } else if let Some(i) = q.jobs.recovering.pop() {
                     Next::Job((i, Analysis::Recovering))
-                } else if let Some(i) = q.jobs.extra.pop() {
+                } else if let Some(i) = q.jobs.alone.pop() {
                     Next::Job((i, Analysis::Alone))
                 } else if q.jobs.unfinished == 0 {
                     Next::Over
@@ -159,7 +158,7 @@ pub(crate) fn run(
     }
     let q = pool.into_jobs();
     debug_assert!(
-        q.unfinished == 0 && q.ready.is_empty() && q.extra.is_empty() && q.recovering.is_empty()
+        q.unfinished == 0 && q.ready.is_empty() && q.alone.is_empty() && q.recovering.is_empty()
     );
     q.results
 }
@@ -173,9 +172,6 @@ fn finish(q: &mut Jobs, dependents: &[Vec<usize>], modules: &[Module], i: usize,
         q.results[i].verdict = Some(v);
         q.unfinished -= 1;
         for &d in &dependents[i] {
-            if !decide::needs_imports(modules[d].decision, modules[d].through) {
-                continue;
-            }
             q.blocked[d] |= v != Verdict::Accept;
             q.waiting[d] -= 1;
             if q.waiting[d] == 0
@@ -194,7 +190,7 @@ fn release(q: &mut Jobs, modules: &[Module], i: usize) -> Option<Verdict> {
     match analysis {
         Some(Analysis::Counted) => q.ready.push(i),
         Some(Analysis::Recovering) => q.recovering.push(i),
-        Some(Analysis::Alone) => q.extra.push(i),
+        Some(Analysis::Alone) => q.alone.push(i),
         None => {}
     }
     v
