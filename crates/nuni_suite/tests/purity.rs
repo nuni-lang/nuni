@@ -103,8 +103,14 @@ fn pure(dir: &str) -> (usize, usize) {
             let types = |ir: Option<&nuni_ir::TypedIr>, interner| {
                 ir.map(|ir| type_entries(ir, interner)).unwrap_or_default()
             };
-            if types(out.typed.as_ref(), &out.interner) != types(m.typed.as_ref(), &full.interner) {
-                problems.push(format!("{at}: types differ"));
+            let (a, b) =
+                (types(out.typed.as_ref(), &out.interner), types(m.typed.as_ref(), &full.interner));
+            if a != b {
+                let first = a.iter().zip(&b).find(|(x, y)| x != y);
+                problems.push(match first {
+                    Some((x, y)) => format!("{at}: type {x:?} against {y:?}"),
+                    None => format!("{at}: {} type entries against {}", a.len(), b.len()),
+                });
             }
         }
     }

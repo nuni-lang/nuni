@@ -76,6 +76,7 @@ cargo build --profile gate -p nuni_parity        # target/gate/nuni_parity
 target/gate/nuni_parity corpus check              # likewise negative check, self-snapshot check
 tests/snapshot/check-plants.sh                   # each planted output change is reported
 tests/replant/check.sh                           # each re-planted bug fails its test
+cargo test --profile gate -p nuni_suite --test purity   # purity with the driver's assertions on
 ```
 
 Both scripts run under the memory cap (CLAUDE.md); `check-plants.sh` needs a clean tree and a
