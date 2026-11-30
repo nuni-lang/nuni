@@ -6,14 +6,13 @@ use nuni_base::hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use nuni_base::{ByteRange, Symbol, codes, graph};
 use nuni_ir::{
     AliasDecl, AnnId, AnnKind, Assoc, BinopDecl, CtorDecl, GlobalRef, ItemKind, ItemRef, TyCon,
-    TypeNode, TypeView, UnionDecl, Visibility,
+    TypeId, TypeNode, TypeTable, TypeView, UnionDecl, Visibility,
 };
 use nuni_syntax::{NodeId, SyntaxKind, TokenKind};
 
 use super::env::Exposed;
 use super::env::Lookup;
 use super::{Lower, claim};
-use nuni_ir::builder::TypeBuilder;
 
 impl Lower<'_> {
     /// A union's or alias's name token and parameter tokens (its own lower names before `=`).
@@ -106,16 +105,13 @@ impl Lower<'_> {
             .collect();
         let mut recursive = vec![false; aliases.len()];
         let sccs = graph::sccs(&edges);
-        for (c, scc) in sccs.iter().enumerate() {
-            if sccs.cyclic(c) {
-                let first = scc[0] as usize;
-                let a = &self.hir.aliases[first];
-                let msg = format!("the type alias `{}` refers to itself", self.text(a.name));
-                let at = a.name_span;
-                self.names(codes::RECURSIVE_ALIAS, at, msg);
-                for &i in scc {
-                    recursive[i as usize] = true;
-                }
+        for scc in sccs.cycles() {
+            let a = &self.hir.aliases[scc[0] as usize];
+            let msg = format!("the type alias `{}` refers to itself", self.text(a.name));
+            let at = a.name_span;
+            self.names(codes::RECURSIVE_ALIAS, at, msg);
+            for &i in scc {
+                recursive[i as usize] = true;
             }
         }
 
@@ -524,60 +520,57 @@ impl Lower<'_> {
             let mut b = self.builder();
             let ty = b.ann(ann);
             // A type cut at the depth is reported as such, not judged as a port's.
-            let checked = if b.cut().is_some() { None } else { Some(self.check_port(&b, ty)) };
-            match checked {
-                None => self.depth_limit(ann),
-                Some(Ok(())) => {}
-                Some(Err(why)) => {
-                    let name = self.hir.other_values[k - 1].name;
-                    let msg =
-                        format!("the port `{}` has an unsupported type: {why}", self.text(name));
-                    self.names(codes::BAD_PORT, at, msg);
-                }
+            if b.cut().is_some() {
+                self.depth_limit(ann);
+                continue;
+            }
+            if let Err(why) = self.check_port(b.table(), ty) {
+                let name = self.hir.other_values[k - 1].name;
+                let msg = format!("the port `{}` has an unsupported type: {why}", self.text(name));
+                self.names(codes::BAD_PORT, at, msg);
             }
         }
     }
 
-    /// Whether `ty`, a port's type `b` built, is one a port may have.
-    fn check_port(&self, b: &TypeBuilder<'_>, ty: nuni_ir::TypeId) -> Result<(), &'static str> {
+    /// Whether `ty`, a port's type in `tt`, is one a port may have.
+    fn check_port(&self, tt: &TypeTable, ty: TypeId) -> Result<(), &'static str> {
         const INCOMING: &str = "an incoming port must be `(payload -> msg) -> Sub msg`";
-        let tt = b.table();
         // `Type.delambda (Type.deepDealias t)`, from the right.
         let mut parts = Vec::new();
-        let mut cur = b.table().unalias(ty);
+        let mut cur = tt.unalias(ty);
         while let TypeView::Fn(a, r) = tt.view(cur) {
             parts.push(a);
-            cur = b.table().unalias(r);
+            cur = tt.unalias(r);
         }
-        let result = b.table().view(cur).to_node();
+        let result = tt.view(cur).to_node();
         match result {
             TypeNode::App(c, args) if args.len() == 1 && c == TyCon::CMD => {
-                let msg = b.table().unalias(args[0]);
+                let msg = tt.unalias(args[0]);
                 match parts.as_slice() {
                     [] => Err("an outgoing port needs a payload: `payload -> Cmd msg`"),
                     [payload] => {
-                        if !matches!(b.table().view(msg), TypeView::Var { .. }) {
+                        if !matches!(tt.view(msg), TypeView::Var { .. }) {
                             return Err("an outgoing port's command must be `Cmd msg`");
                         }
-                        nuni_ir::elm_compat::payload_ok(b.table(), self.c.interner, *payload)
+                        nuni_ir::elm_compat::payload_ok(tt, self.c.interner, *payload)
                     }
                     _ => Err("an outgoing port takes one argument"),
                 }
             }
             TypeNode::App(c, args) if args.len() == 1 && c == TyCon::SUB => {
-                let msg2 = b.table().unalias(args[0]);
+                let msg2 = tt.unalias(args[0]);
                 match parts.as_slice() {
                     [f] => {
-                        let f = b.table().unalias(*f);
-                        match b.table().view(f).to_node() {
+                        let f = tt.unalias(*f);
+                        match tt.view(f).to_node() {
                             TypeNode::Fn(incoming, m1) => {
-                                let m1 = b.table().unalias(m1);
-                                match (b.table().view(m1), b.table().view(msg2)) {
+                                let m1 = tt.unalias(m1);
+                                match (tt.view(m1), tt.view(msg2)) {
                                     (
                                         TypeView::Var { name: n1, .. },
                                         TypeView::Var { name: n2, .. },
                                     ) if n1 == n2 => nuni_ir::elm_compat::payload_ok(
-                                        b.table(),
+                                        tt,
                                         self.c.interner,
                                         incoming,
                                     ),

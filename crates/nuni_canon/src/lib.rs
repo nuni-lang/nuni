@@ -666,8 +666,8 @@ impl<'a> Lower<'a> {
                 self.names(codes::CYCLIC_VALUE, def.name_span, msg);
             }
         }
-        self.hir.set_sccs((0..sccs.len()).map(|c| {
-            (sccs.get(c).iter().map(|&d| DefIndex::from_usize(d as usize)), sccs.cyclic(c))
+        self.hir.set_sccs(sccs.iter().enumerate().map(|(c, scc)| {
+            (scc.iter().map(|&d| DefIndex::from_usize(d as usize)), sccs.cyclic(c))
         }));
     }
 }
