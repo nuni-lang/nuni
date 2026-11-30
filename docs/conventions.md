@@ -35,7 +35,8 @@ Rules the plans don't spell out; `docs/architecture.md` wins over this file.
   the Elm column rule only in `advance_elm_col`).
 - Never let the numeric order of `Symbol`s reach output (I12): sort user-visible lists by
   string. Recheck shares no code with inference (I7) beyond `nuni_ir`'s layout readers
-  (`unalias`, `Hir::ids`, `at`, `pairs`, `let_groups`); HIR children: `nuni_suite::extract::expr_children`.
+  (`unalias`, `Hir::ids`, `at`, `pairs`, `let_groups`); HIR children:
+  `nuni_suite::extract::expr_children`.
 
 ## Documentation
 - Every module opens with a `//!` comment: what it does, its algorithm, a citation (paper, book,
