@@ -904,3 +904,12 @@ Format 3 adds a `listing` entry per listed module and an `exit` entry per projec
 1,100 MB (digests only); bank 9.55 MB, conformance 0.90 MB, adversarial 0.50 MB. `fuzz.modules`
 grew from 8.6 MB to 16.5 MB (each one-module fuzz project gains a `<project>` digest). The next
 format that grows entries will move `negative` to digests only.
+
+## E2 guard and close (2026-11-30)
+The record and the pool are on the measured path. `perf/ab.sh` milestone-E1 against a1f7d90, 15
+runs, load 2.0–3.7, 20 workloads: −11.9% (chain10k-8x, old spread 16.6%) to +2.9%
+(big-alone-8x), every one within its spread; let-dag-15, which leaned positive at CP2, +0.8%.
+`perf/scaling.sh`: at most 1.99x per doubling. `nuni_parity bench` (load 1.2–3.3; exit 1, the
+known bar from milestone 6): noredink-ui 31.2 ms, 9.6x (M6 close 8.7x); elm-pages 49.3 ms, 8.3x
+(8.2x); mega 51.2 ms, 17.1x (18.1x); elm-spa-example 13.3 ms, 8.2x; peak RSS 11.7–84.7 MiB.
+No change to the speed or memory of a check.
