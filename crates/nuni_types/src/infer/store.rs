@@ -113,8 +113,13 @@ impl Infer<'_> {
         v
     }
 
+    /// `f`'s place in the field order. The rank covers the session interner (the driver
+    /// asserts it), so a symbol past it is a bug: debug builds stop there; release builds
+    /// order it last, as before.
     pub(super) fn rank(&self, f: Symbol) -> u32 {
-        self.field_rank.get(f.as_u32() as usize).copied().unwrap_or(u32::MAX)
+        let rank = self.field_rank.get(f.as_u32() as usize).copied();
+        debug_assert!(rank.is_some(), "field {f:?} is outside the field rank");
+        rank.unwrap_or(u32::MAX)
     }
 
     /// A record of `fields` (in any order; sorted here by rank) over `ext`, or `ext` itself

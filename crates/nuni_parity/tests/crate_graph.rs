@@ -28,16 +28,25 @@ const UNCHECKED: &[&str] = &["nuni_parity"];
 /// The names of normal, build and target-specific dependencies in a manifest (every
 /// `…dependencies` section and `[…dependencies.<name>]` table, but not dev-dependencies).
 fn dependencies(manifest: &str) -> BTreeSet<String> {
+    read_dependencies(manifest, false)
+}
+
+/// The crates a manifest names in its dev-dependencies (either form).
+fn dev_dependencies(manifest: &str) -> BTreeSet<String> {
+    read_dependencies(manifest, true)
+}
+
+fn read_dependencies(manifest: &str, dev: bool) -> BTreeSet<String> {
     let mut in_deps = false;
     let mut out = BTreeSet::new();
     for line in manifest.lines() {
         let line = line.trim();
         if let Some(header) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             let header = header.trim();
-            let is_dev = header.contains("dev-dependencies");
-            in_deps = !is_dev && header.ends_with("dependencies");
+            let wanted = header.contains("dev-dependencies") == dev;
+            in_deps = wanted && header.ends_with("dependencies");
             // `[dependencies.foo]` or `[target.'cfg(x)'.dependencies.foo]` names one crate.
-            if !is_dev
+            if wanted
                 && let Some((section, name)) = header.rsplit_once('.')
                 && section.ends_with("dependencies")
             {
@@ -93,4 +102,17 @@ fn reader_sees_every_dependency_form_but_dev() {
     let m = "[dependencies.alpha]\nversion = \"1\"\n\n[build-dependencies]\nbeta = \"1\"\n\n[target.'cfg(unix)'.dependencies]\ngamma = \"1\"\n\n[dev-dependencies]\ndelta = \"1\"\n";
     let deps = dependencies(m);
     assert_eq!(deps, ["alpha", "beta", "gamma"].iter().map(|s| (*s).to_owned()).collect());
+    assert_eq!(dev_dependencies(m), ["delta".to_owned()].into_iter().collect());
+}
+
+#[test]
+fn types_tests_need_neither_syntax_nor_canonicalization() {
+    // Plan E2: the pipeline tests go through the driver's `Session`, so `nuni_types` tests
+    // itself against its own inputs only.
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("crates dir");
+    let manifest = std::fs::read_to_string(crates.join("nuni_types/Cargo.toml")).expect("manifest");
+    let dev = dev_dependencies(&manifest);
+    for forbidden in ["nuni_syntax", "nuni_canon", "nuni_driver"] {
+        assert!(!dev.contains(forbidden), "nuni_types dev-depends on {forbidden}");
+    }
 }

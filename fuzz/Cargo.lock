@@ -75,13 +75,11 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "nuni_base",
- "nuni_canon",
  "nuni_driver",
  "nuni_elm_project",
- "nuni_ir",
  "nuni_recheck",
+ "nuni_suite",
  "nuni_syntax",
- "nuni_types",
 ]
 
 [[package]]
@@ -130,6 +128,17 @@ version = "0.1.0"
 dependencies = [
  "nuni_base",
  "nuni_ir",
+]
+
+[[package]]
+name = "nuni_suite"
+version = "0.1.0"
+dependencies = [
+ "nuni_base",
+ "nuni_driver",
+ "nuni_ir",
+ "nuni_recheck",
+ "nuni_syntax",
 ]
 
 [[package]]

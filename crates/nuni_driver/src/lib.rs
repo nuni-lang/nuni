@@ -15,10 +15,13 @@
 //! Results are sorted by module and each module's diagnostics by (span, phase, code,
 //! message), so output never depends on scheduling (I8).
 
+mod analyze;
 mod crawl;
+mod decide;
 mod imports;
 mod pool;
 mod schedule;
+mod session;
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -30,7 +33,9 @@ use nuni_base::{
 use nuni_ir::{Interface, TypeTable, TypedIr};
 use nuni_syntax::{SourceText, SyntaxKind, SyntaxTree};
 
+pub use analyze::{Analyzed, Faults, ModuleJob, analyze_module};
 use imports::{Import, Target};
+pub use session::{Session, SessionOutput};
 
 /// One module's source.
 #[derive(Clone, Debug)]
@@ -483,31 +488,28 @@ pub(crate) struct Module {
     targets: Vec<Option<ModuleId>>,
     /// The last phase its analysis runs.
     through: Phase,
-    /// A verdict decided in phase 2 (syntax or import errors, a cycle, shadowing).
-    decided: Option<Verdict>,
-    /// Syntax-broken with its header and imports parsed and resolved: analyzed, for its
-    /// diagnostics, once every import finished `Accept` (plan M5, recovery).
-    recover: bool,
+    /// What its own facts decide ([`decide::decide`]).
+    decision: decide::Decision,
     /// Read only through syntax-broken modules: Elm never reads it (`ModuleOutcome::hidden`).
     hidden: bool,
 }
 
 impl Module {
-    /// Module `i` of the sorted order with its tree and line index, before anything else is
+    /// Module `name` of package `p` with its tree and line index, before anything else is
     /// known of it.
     fn new(
         project: &Project,
-        order: &[(usize, usize)],
-        i: usize,
+        p: usize,
+        file: FileId,
+        name: String,
         tree: SyntaxTree,
         line_index: LineIndex,
     ) -> Module {
-        let (p, m) = order[i];
         let package = &project.packages[p];
         Module {
             package: p,
-            file: FileId(i as u32),
-            name: package.modules[m].name.clone(),
+            file,
+            name,
             line_index,
             tree,
             diagnostics: Vec::new(),
@@ -524,8 +526,7 @@ impl Module {
             imports: Vec::new(),
             targets: Vec::new(),
             through: Phase::Syntax,
-            decided: None,
-            recover: false,
+            decision: decide::Decision::Waits,
             hidden: false,
         }
     }
@@ -533,20 +534,73 @@ impl Module {
     fn canonical(&self) -> nuni_ir::ModuleName {
         self.canonical.expect("the merge names every module read")
     }
+
+    /// Phase 2 for this module, once its names are merged into `interner`: its canonical name,
+    /// its resolved imports (`targets`, each module by its index in the sorted order, `id`
+    /// giving its `ModuleId`; `None` for one the check did not read), the phase it runs
+    /// through (`through`, capped for a dependency), and its decision.
+    fn settle(
+        &mut self,
+        project: &Project,
+        interner: &mut Interner,
+        through: Phase,
+        targets: &[Target],
+        id: impl Fn(usize) -> Option<ModuleId>,
+        in_cycle: bool,
+    ) {
+        let (author, proj) =
+            project.packages[self.package].name.split_once('/').unwrap_or(("author", "project"));
+        self.canonical = Some(nuni_ir::ModuleName {
+            author: interner.intern(author),
+            project: interner.intern(proj),
+            module: interner.intern(&self.name),
+        });
+        for t in targets {
+            let id = match *t {
+                Target::Module(t) => id(t),
+                Target::Kernel | Target::Problem => None,
+            };
+            if let Some(id) = id
+                && !self.imports.contains(&id)
+            {
+                self.imports.push(id);
+            }
+            self.targets.push(id);
+        }
+        self.through =
+            if self.package == project.root { through } else { through.min(DEPENDENCY_CEILING) };
+        // Through Syntax, the import graph decides nothing: no Imports diagnostics, cycles or
+        // import errors (and, in the scheduler, no blocking).
+        if self.through < Phase::Imports {
+            self.diagnostics.retain(|d| d.phase != Phase::Imports);
+        }
+        // Elm never reads a shadowed module (`Build.hs:276-278`): blocked, whatever it holds.
+        if self.shadowed_by.is_some() {
+            self.diagnostics.clear();
+        }
+        self.decision = decide::decide(&decide::Facts {
+            panicked: self.panicked,
+            shadowed: self.shadowed_by.is_some(),
+            ok: self.ok,
+            analyzable: self.analyzable,
+            in_cycle,
+            import_problem: targets.contains(&Target::Problem),
+            through: self.through,
+        });
+    }
 }
 
-/// Phase 1 for module `i` of the sorted order: its source, tree, header checks and imports.
+/// Phase 1 for `written`, a module of package `p` read as `file`: its source (kept in
+/// `cell`, which the local table borrows), tree, header checks and imports.
 pub(crate) fn parse_one<'s>(
     project: &Project,
-    order: &[(usize, usize)],
-    sources: &'s [OnceLock<SourceText>],
-    i: usize,
+    p: usize,
+    written: &ModuleSource,
+    file: FileId,
+    cell: &'s OnceLock<SourceText>,
 ) -> (Module, LocalInterner<'s>) {
-    let (p, m) = order[i];
-    let file = FileId(i as u32);
-    let written = &project.packages[p].modules[m];
     let (text, mut diags) = source_text(written.bytes.clone(), file);
-    let source = sources[i].get_or_init(|| text);
+    let source = cell.get_or_init(|| text);
     let opts = parse_options(&project.packages[p].name);
     let (mut tree, local) = nuni_syntax::parse(nuni_syntax::lex(source, file), file, opts);
     diags.append(&mut tree.diagnostics);
@@ -585,11 +639,10 @@ pub(crate) fn parse_one<'s>(
     let ok = !diags.iter().any(|d| d.kind == DiagKind::Error && d.phase == Phase::Syntax);
     let analyzable = ok || tree.analyzable();
     let line_index = LineIndex::new(source.bytes(), &tree.tokens.cr_ranges);
-    let mut module = Module::new(project, order, i, tree, line_index);
+    let mut module = Module::new(project, p, file, name, tree, line_index);
     if analyzable {
         module.written = imports_of(&module.tree, source.bytes(), file, project, p);
     }
-    module.name = name;
     module.diagnostics = diags;
     module.ok = ok;
     module.analyzable = analyzable;
@@ -601,10 +654,9 @@ pub fn check(project: &Project, options: &Options) -> ProjectResult {
     nuni_base::on_big_stack(|| check_on_this_thread(project, options))
 }
 
-fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
-    let start = Instant::now();
-    let parse_meter = Meter::default();
-    // Modules in sorted (package, module) order: this order fixes symbol IDs and outputs.
+/// Every module of `project` as (package, module) indices, sorted by (package name, module
+/// name): this order fixes file IDs, symbol IDs and outputs.
+fn sorted_order(project: &Project) -> Vec<(usize, usize)> {
     let mut order: Vec<(usize, usize)> = project
         .packages
         .iter()
@@ -616,6 +668,13 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
         let kb = (&project.packages[b.0].name, &project.packages[b.0].modules[b.1].name);
         ka.cmp(&kb)
     });
+    order
+}
+
+fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
+    let start = Instant::now();
+    let parse_meter = Meter::default();
+    let order = sorted_order(project);
     let threads = options.threads.max(1);
     let n = order.len();
 
@@ -699,66 +758,13 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
     let mut modules: Vec<Module> = modules.into_iter().flatten().collect();
     for m in &mut modules {
         let i = m.file.0 as usize;
-        let (author, proj) =
-            project.packages[m.package].name.split_once('/').unwrap_or(("author", "project"));
-        m.canonical = Some(nuni_ir::ModuleName {
-            author: interner.intern(author),
-            project: interner.intern(proj),
-            module: interner.intern(&m.name),
-        });
-        for t in &targets[i] {
-            if let Target::Module(t) = *t {
-                let id = id_of[t].expect("every import target is read");
-                if !m.imports.contains(&id) {
-                    m.imports.push(id);
-                }
-                m.targets.push(Some(id));
-            } else {
-                m.targets.push(None);
-            }
-        }
-        m.through = if m.package == project.root {
-            options.through
-        } else {
-            options.through.min(DEPENDENCY_CEILING)
-        };
-        // Through Syntax, the import graph decides nothing: no Imports diagnostics, cycles or
-        // import errors (and, in the scheduler, no blocking).
-        let graph = m.through >= Phase::Imports;
-        if !graph {
-            m.diagnostics.retain(|d| d.phase != Phase::Imports);
-        }
-        // Elm never reads a shadowed module (`Build.hs:276-278`): blocked, whatever it holds.
-        if m.shadowed_by.is_some() {
-            m.diagnostics.clear();
-        }
-        m.decided = if m.panicked {
-            Some(Verdict::Internal)
-        } else if m.shadowed_by.is_some() {
-            graph.then_some(Verdict::Blocked).or(Some(Verdict::Accept))
-        } else if !m.ok {
-            Some(Verdict::Reject(Phase::Syntax))
-        } else if graph && in_cycle[i] {
-            // Elm looks for cycles before checking any module (`Build.hs:574-585`), so a
-            // cycle member is a project error even when it also has import errors.
-            Some(Verdict::ProjectError)
-        } else if graph && targets[i].contains(&Target::Problem) {
-            Some(Verdict::Reject(Phase::Imports))
-        } else {
-            None
-        };
         if !m.panicked
             && let Some(source) = sources[i].take()
         {
             m.source = source;
         }
-        // Broken but analyzable, with every import resolved: analyzed once its imports
-        // finish `Accept`.
-        m.recover = !m.ok
-            && m.analyzable
-            && graph
-            && m.shadowed_by.is_none()
-            && !targets[i].contains(&Target::Problem);
+        let id = |t: usize| Some(id_of[t].expect("every import target is read"));
+        m.settle(project, &mut interner, options.through, &targets[i], id, in_cycle[i]);
         m.hidden = !visible[i];
     }
 
@@ -777,9 +783,9 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
         let id = ModuleId(k as u32);
         let canonical = m.canonical();
         let mut diagnostics = m.diagnostics;
-        diagnostics.extend(out.diagnostics);
+        diagnostics.extend(out.analyzed.diagnostics);
         diagnostics.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
-        let interface = out.interface.unwrap_or_else(|| empty_interface(id, canonical));
+        let interface = out.analyzed.interface.unwrap_or_else(|| empty_interface(id, canonical));
         debug_assert_eq!(interface.canonical, canonical, "an interface names its module");
         interfaces.push(interface);
         outcomes.push(ModuleOutcome {
@@ -790,7 +796,7 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
             verdict: out.verdict.expect("every module gets a verdict"),
             diagnostics,
             imports: m.imports,
-            typed: if keep { out.typed } else { None },
+            typed: if keep { out.analyzed.typed } else { None },
             source: m.source,
             line_index: m.line_index,
             tree: keep.then_some(m.tree),

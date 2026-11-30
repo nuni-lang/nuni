@@ -188,6 +188,9 @@ explanation.
    the re-record; the full gate green.
 
 ## Amendments
+- CP3: `decide` lives in `decide.rs`, `analyze_module` in `analyze.rs` (the plan said `lib.rs`): each is its own concept, and `lib.rs` was 870 lines. `decide` is four functions (`decide`, `own_verdict`, `needs_imports`, `after_imports`) and `conclude`, since phase 3 applies the policy in two steps (before and after the imports finish).
+- CP3: a session module keeps the file ID of a new file (past the sorted order), even when it stands in for a module: its name is known only after parsing; purity compares span offsets, not files. `Session::root()` added for callers that analyze in the root package.
+- CP3: the fuzz target's session is built from the vendored prelude (`nuni_suite::load`), not the corpus cache, so it no longer silently runs without elm/core.
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES): 13 blockers, 6 distinct, all fixed: the bookkeeping injection keyed by pool (phase 3's was unreachable); `Session` specified (package index, header naming, per-call interner copy so calls never depend on each other, the shared `decide`, a verdict in its output); purity through `Session` (so it also checks `Session` against the pool), with a floor of smaller closures; the small-workload A/B (lesson M6); the record's fields and indexing; the rank assertion's decision rule. Also: the faults inside `analyze_module`'s `catch_unwind`, one listing rule for CLI, recorder and harness, the dev-dependency check.

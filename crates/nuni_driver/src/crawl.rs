@@ -73,7 +73,8 @@ fn job<'s>(c: &Ctx<'_, 's>, i: usize) -> (Module, LocalInterner<'s>, Vec<Target>
         if c.options.inject.parse_panic.contains(&c.project.packages[p].modules[m].name) {
             panic!("injected by the robustness test");
         }
-        let (mut module, local) = parse_one(c.project, c.order, c.sources, i);
+        let written = &c.project.packages[p].modules[m];
+        let (mut module, local) = parse_one(c.project, p, written, FileId(i as u32), &c.sources[i]);
         // A shadowed module is never read (`Build.hs:276-278`), as in Elm. A syntax-broken one
         // is never part of the graph Elm checks; when its header and imports parsed, its
         // imports are still followed, so its other declarations can be analyzed (the modules
@@ -90,10 +91,12 @@ fn job<'s>(c: &Ctx<'_, 's>, i: usize) -> (Module, LocalInterner<'s>, Vec<Target>
         Ok(done) => done,
         Err(panic) => {
             let file = FileId(i as u32);
-            let opts = crate::parse_options(&c.project.packages[c.order[i].0].name);
+            let (p, m) = c.order[i];
+            let opts = crate::parse_options(&c.project.packages[p].name);
             let (tree, local) = nuni_syntax::parse(nuni_syntax::lex(c.empty, file), file, opts);
             let line_index = nuni_base::LineIndex::new(c.empty.bytes(), &tree.tokens.cr_ranges);
-            let mut module = Module::new(c.project, c.order, i, tree, line_index);
+            let name = c.project.packages[p].modules[m].name.clone();
+            let mut module = Module::new(c.project, p, file, name, tree, line_index);
             module.diagnostics = vec![Diagnostic::internal(
                 Phase::Syntax,
                 Span::new(file, 0, 0),

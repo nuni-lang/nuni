@@ -10,9 +10,5 @@ publish.workspace = true
 nuni_base.workspace = true
 nuni_ir.workspace = true
 
-[dev-dependencies]
-nuni_syntax.workspace = true
-nuni_canon.workspace = true
-
 [lints]
 workspace = true
