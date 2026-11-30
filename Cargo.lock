@@ -364,9 +364,7 @@ name = "nuni_types"
 version = "0.1.0"
 dependencies = [
  "nuni_base",
- "nuni_canon",
  "nuni_ir",
- "nuni_syntax",
 ]
 
 [[package]]

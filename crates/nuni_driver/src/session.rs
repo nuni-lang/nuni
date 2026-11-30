@@ -75,7 +75,9 @@ impl Session {
             verdicts.push(m.verdict);
         }
         // A read module's edges are its resolved imports; the check's results keep them as
-        // `ModuleId`s, so map them back to positions in the order.
+        // `ModuleId`s, so map them back to positions in the order. `check` leaves out a
+        // syntax-broken module's (`!ok`): only phase 1 reports Syntax errors, so its verdict
+        // says which modules those are.
         let position: Vec<usize> = result.modules.iter().map(|m| m.file.0 as usize).collect();
         let mut edges = vec![Vec::new(); order.len()];
         for m in &result.modules {
@@ -155,6 +157,28 @@ impl Session {
         reachable.resize(names.len(), false);
         reachable[at] = true;
         let in_cycle = imports::cycles(&edges, &reachable)[at];
+        // The modules that reach this one: the check decided them with the old module in its
+        // place, so their verdicts do not hold for this one. (For a syntax-clean module, an
+        // import among them is a cycle; a broken one, as in `check`, is blocked by itself.)
+        let mut importers = vec![Vec::new(); names.len()];
+        for (u, out) in edges.iter().enumerate() {
+            for t in out {
+                if let Target::Module(v) = *t {
+                    importers[v].push(u);
+                }
+            }
+        }
+        // It reaches itself: a self-import, which a broken module's (empty) edges do not show.
+        let mut reaches = vec![false; names.len()];
+        reaches[at] = true;
+        let mut stack = vec![at];
+        while let Some(v) = stack.pop() {
+            for &u in &importers[v] {
+                if !std::mem::replace(&mut reaches[u], true) {
+                    stack.push(u);
+                }
+            }
+        }
 
         // Its names, in a copy of the session interner.
         let mut interner = self.interner.clone();
@@ -169,8 +193,15 @@ impl Session {
         // module they can import, so this is their bug.
         let unread = targets.iter().any(|t| matches!(*t, Target::Module(t) if ids(t).is_none()));
         debug_assert!(!unread, "{} imports a module the session's check did not read", m.name);
-        let imports_accept = !unread
-            && m.imports.iter().all(|i| self.verdicts.get(i.0 as usize) == Some(&Verdict::Accept));
+        let accepted = |t: &Target| match *t {
+            Target::Module(t) => {
+                !reaches[t]
+                    && ids(t)
+                        .is_some_and(|i| self.verdicts.get(i.0 as usize) == Some(&Verdict::Accept))
+            }
+            Target::Kernel | Target::Problem => true,
+        };
+        let imports_accept = targets.iter().all(accepted);
         let (after, analysis) = decide::after_imports(m.decision, m.through, imports_accept);
         let mut verdict = decide::own_verdict(m.decision).or(after);
         let mut diagnostics = m.diagnostics.clone();
