@@ -649,7 +649,7 @@ and peak RSS within their bars, and a line pass of every file it touches.
   named types; every depth cut in `nuni_ir` records a `Limit` through its caller (if a snapshot
   input reaches one, that `Limit` is a stated change, re-recorded in a commit of its own; the
   same rule holds in E6 and E7).
-- **Status:** planned.
+- **Status:** done (milestone-E3).
 
 ### E4 — Syntax
 - **Goal.** The CST has one declared shape; `nuni_syntax` reads like its grammar.
