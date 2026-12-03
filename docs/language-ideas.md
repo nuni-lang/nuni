@@ -148,6 +148,12 @@ through monomorphization, and direct, hoisted bounds checks on `Bytes` access. W
 scalar parser should land within roughly 2–5× of hand-written C (Koka and Roc are the
 evidence).
 
+The goal is code compiled as efficiently as possible, so one possibility is to treat records
+as plain structs (flat, unboxed values) whenever possible, avoiding allocation, indirection
+and reference counting. Records are immutable, so the representation never changes a
+program's meaning. Recursive types need a box, large or widely shared records may be cheaper
+boxed, and fixed field offsets for extensible records depend on monomorphization.
+
 ## 5. `Simd`: portable vectors as plain values
 To write fast parsers in nuni instead of the runtime, a small module of fixed-width vector
 types and pure lane-wise operations (the model is Rust's `std::simd` and Zig's `@Vector`,
