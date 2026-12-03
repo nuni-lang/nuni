@@ -53,6 +53,17 @@ is written rather than language design.
   exposes `Dict` without constructors is accepted and imports no constructors (`toPublicUnion`).
   Report it (spec `names.import.exposing`).
 
+- **A bare-variable alias does not match a rigid.** With `type alias Id a = a`,
+  `g : a -> Id a; g x = x` is a TYPE MISMATCH in elm 0.19.1 (`Type/Unify.hs` `unifyRigid`
+  rejects any alias). nuni accepts it: a parity gap, confirmed by probe 2026-12-03.
+- **Applications of one alias compare arguments only.** With `type alias E r = { r | x : Int }`,
+  `f : E { x : String } -> E { x : Bool }; f r = r` is rejected by elm 0.19.1 though both
+  expand to `{ x : Int }` (`unifyAlias` never compares expansions). nuni accepts it: a parity
+  gap, confirmed by probe 2026-12-03.
+- **UTF-8 is not checked on read.** elm 0.19.1 compiles a file with a stray Latin-1 byte in a
+  comment (`-- \xE9ab`). nuni rejects it, and spec chapter 1 wrongly says Elm refuses to read
+  such files: a parity gap, confirmed by probe 2026-12-03. 0.19.4 does reject them.
+
 ## Build and tooling behaviour
 
 - **Silent module shadowing.** A local module named like a dependency's module is never parsed:
