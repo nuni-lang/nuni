@@ -131,7 +131,7 @@ impl Parser<'_> {
                         self.pattern();
                         n += 1;
                     }
-                    self.expect(TokenKind::RParen, messages::MISSING_CLOSE_PAREN);
+                    self.expect(TokenKind::RParen, messages::UNCLOSED_PAREN);
                     self.finish(if n == 1 { SyntaxKind::PParen } else { SyntaxKind::PTuple }, m);
                 }
             }

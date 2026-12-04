@@ -355,7 +355,7 @@ impl Parser<'_> {
             self.expr();
             n += 1;
         }
-        self.expect(TokenKind::RParen, messages::MISSING_CLOSE_PAREN);
+        self.expect(TokenKind::RParen, messages::UNCLOSED_PAREN);
         if n == 1 { SyntaxKind::EParen } else { SyntaxKind::ETuple }
     }
 
@@ -536,10 +536,7 @@ impl Parser<'_> {
                     && self.peek() == Some(TokenKind::LowerName)
                     && self.sym_at(0) == name)
                 {
-                    self.error(
-                        codes::ANNOTATION_NAME_MISMATCH,
-                        messages::ANNOTATION_WITHOUT_DEFINITION,
-                    );
+                    self.error(codes::ANNOTATION_NAME_MISMATCH, messages::ANNOTATION_NAME_MISMATCH);
                     self.finish(SyntaxKind::ValueDecl, m);
                     return;
                 }

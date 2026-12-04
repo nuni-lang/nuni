@@ -13,6 +13,9 @@ impl Message {
     }
 }
 
+/// A file of 4 GiB or more ([`TooLarge`](crate::TooLarge); the driver reports it).
+pub(crate) const FILE_TOO_LARGE: Message = Message("source files must be smaller than 4 GiB");
+
 /// The nesting limit's message; it names [`MAX_DEPTH`](crate::MAX_DEPTH) (checked below).
 pub(crate) const NESTED_TOO_DEEP: Message = Message("this is nested more than 512 levels deep");
 
@@ -83,7 +86,7 @@ pub(crate) const MISSING_DECLARATION: Message = Message("expected a declaration"
 pub(crate) const MISSING_DEFINITION_EQUALS: Message = Message("expected `=` in this definition");
 pub(crate) const MISSING_EQUALS: Message = Message("expected `=`");
 pub(crate) const STUCK_IN_ANNOTATION: Message = Message("I got stuck in this type annotation");
-pub(crate) const ANNOTATION_WITHOUT_DEFINITION: Message =
+pub(crate) const ANNOTATION_NAME_MISMATCH: Message =
     Message("a type annotation must be followed by the definition of the same name");
 pub(crate) const MISSING_TYPE_NAME: Message = Message("expected a type name");
 pub(crate) const MISSING_TYPE_EQUALS: Message = Message("expected `=` in this type declaration");
@@ -107,7 +110,7 @@ pub(crate) const MISSING_TYPE: Message = Message("expected a type");
 pub(crate) const MISSING_FIELD_COLON: Message = Message("expected `:` after the field name");
 pub(crate) const UNCLOSED_RECORD_TYPE: Message = Message("expected `}` to close the record type");
 pub(crate) const MISSING_FIELD_NAME: Message = Message("expected a field name");
-pub(crate) const MISSING_CLOSE_PAREN: Message = Message("expected `)`");
+pub(crate) const UNCLOSED_PAREN: Message = Message("expected `)`");
 
 // Patterns.
 pub(crate) const MISSING_PATTERN: Message = Message("expected a pattern");

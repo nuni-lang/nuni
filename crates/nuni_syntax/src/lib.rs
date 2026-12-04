@@ -24,7 +24,7 @@ pub struct TooLarge;
 
 impl std::fmt::Display for TooLarge {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("source files must be smaller than 4 GiB")
+        f.write_str(messages::FILE_TOO_LARGE.text())
     }
 }
 

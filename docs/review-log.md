@@ -338,3 +338,10 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 - N1 (for the E4 close report): the scalar scans cost the lexing phase +5.6% on `bench parse`
   (+6.1% under load), just over the 5% the owner accepted per workload; the workload itself
   (lex+parse) is +4.4%. SWAR was tried and rejected (perf-log "E4 CP1"). Name it to the owner.
+
+## E4 CP2: messages
+- N3 (for the close report): the one-off literal check (`target/e4-cp2/literal_check.py`)
+  compared sets of texts; the reviewer's site-by-site check (`target/e4-cp2/sitecheck.py`:
+  inline each constant back, diff against pre-CP2 modulo whitespace) proved each message sits at
+  its old call site, which neither the set check nor the snapshot can see for untriggered
+  messages. N1 (4 GiB text into `messages`) and N2 (names) applied in review round 1.

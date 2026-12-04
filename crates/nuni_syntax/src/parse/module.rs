@@ -286,10 +286,7 @@ impl Parser<'_> {
                 self.skip_to_boundary();
             }
             if self.peek() != Some(TokenKind::LowerName) || self.sym_at(0) != name {
-                self.error(
-                    codes::ANNOTATION_NAME_MISMATCH,
-                    messages::ANNOTATION_WITHOUT_DEFINITION,
-                );
+                self.error(codes::ANNOTATION_NAME_MISMATCH, messages::ANNOTATION_NAME_MISMATCH);
                 self.finish(SyntaxKind::ValueDecl, m);
                 return;
             }
