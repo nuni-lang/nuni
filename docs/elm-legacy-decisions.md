@@ -147,7 +147,7 @@ is written rather than language design.
   Elm (conformance `types/annotated-self-recursion.elm`, `types/annotated-nested-recursion.elm`,
   `types/annotated-recursion-through-member.elm`; found by the M4 acceptance test).
   After parity nuni forbids the through-another-definition case as well, and non-regular
-  types with it (`language-ideas.md`, Backend; owner, 2026-12-04).
+  types with it (`language-ideas.md`, Backend: decisions; owner, 2026-12-04).
 
 - **Literal patterns are compared by spelling.** Exhaustiveness compares a `Char` or `String`
   pattern's escaped text, not its value (`Nitpick/PatternMatches.hs` over `ES.String`), so

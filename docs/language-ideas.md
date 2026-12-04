@@ -331,34 +331,102 @@ front end on compiler queries with no oracle output, built natively after diverg
 - **Keep the corpus until formatter parity:** it is the formatter's oracle data too. It (and
   everything Elm-specific) is deleted after that; no Elm packages are carried over.
 
-## Backend: current thinking
-Decided by the owner (2026-12-04, recorded in the brief): Cranelift, libc allowed, Linux
-x86-64 first and multiplatform later. TLS, crypto, compression and DNS come from existing
-libraries (rustls or OpenSSL, zlib, zstd) through platform effects rather than being
-reimplemented. Cranelift's trade-off: fast compilation, a solid register allocator, SIMD
-types; no auto-vectorization and fewer loop optimizations than LLVM, roughly 70–90% of
-LLVM `-O2` on ordinary code. The architecture changes when the backend is planned.
-The owner's direction (2026-12-04): the middle end hands Cranelift the most optimized IR
-possible, so Cranelift's weaker optimizer matters as little as it can.
+## Backend: decisions
+Owner decisions (2026-12-04, also in the brief): Cranelift is the code generator, libc is
+allowed, Linux x86-64 comes first and nuni is multiplatform later. TLS, crypto, compression
+and DNS come from existing libraries (rustls or OpenSSL, zlib, zstd) through platform
+effects. nuni's own middle end does the optimizing and hands Cranelift the most efficient
+IR it can. That is necessary, not optional: Cranelift "doesn't currently perform mid-level
+optimizations" (`cranelift/docs/compare-llvm.md`), has no auto-vectorizer, and published
+runtime comparisons put it from about 10% to over 2x behind LLVM (Wasmtime/V8 readings on
+the Bytecode Alliance Zulip; Wasmer's 2021 benchmarks); no primary source gives a firmer
+number. Its value is compile speed, a JIT (`cranelift-jit`, for a REPL and test runner),
+and x86-64, AArch64 (both with full SIMD), RISC-V and s390x object code.
 
-**Decided (owner, 2026-12-04): no polymorphic recursion, no non-regular types.** After
-parity, every use of a definition inside its own recursive group is at that definition's
-own type parameters (direct or through another member), and a type's recursive occurrences
-take its own parameters unchanged (`type Nested a = Nest (Nested (List a))` is rejected).
-Why: (1) Hindley-Milner inference stays complete, so no program ever needs an annotation to
-type-check (inference with polymorphic recursion is undecidable: Henglein 1993;
-Kfoury, Tiuryn and Urzyczyn 1993); (2) every program monomorphizes completely, so every
-value has a static layout and nothing is boxed for lack of a type, which makes performance
-predictable from the source; (3) it replaces Elm's inconsistent half-rule (see
-`elm-legacy-decisions.md`) with one that is uniform. Lost: nested data types, whose use is
-encoding invariants (perfect trees, well-scoped terms) in types; opaque types and library
-structures cover those needs.
+The rest was decided by Claude on the owner's instruction ("pick whatever's fastest"),
+after research with sources (2026-12-04). Each choice is OPEN to measurement when the
+backend is planned.
 
-Cranelift also means nuni need not be Linux-only (it emits x86-64, ARM64 and RISC-V code as
-ELF, Mach-O or COFF). The line between portable and platform-specific: the language, `Task`,
-sockets, files and `Simd` are one API with identical results everywhere; underneath, the
-runtime has a per-OS I/O backend (`io_uring` on Linux, `kqueue` on macOS and BSD, IOCP on
-Windows) and per-CPU `Simd` lowering (SSE/AVX, NEON, scalar). The runtime's I/O interface
-would be completion-based, the model `io_uring` and IOCP share, so `kqueue` is the one that
-adapts. Semantics are the same on every platform and the test suite proves it per platform;
-only performance differs, and Linux (where servers run) is tuned first.
+**No polymorphic recursion, no non-regular types** (owner, 2026-12-04). After parity, every
+use of a definition inside its own recursive group is at that definition's own type
+parameters (direct or through another member), and a type's recursive occurrences take its
+own parameters unchanged (`type Nested a = Nest (Nested (List a))` is rejected). Why: (1)
+Hindley-Milner inference stays complete, so no program needs an annotation to type-check
+(inference with polymorphic recursion reduces to semi-unification, which is undecidable:
+Henglein, TOPLAS 1993; Kfoury, Tiuryn and Urzyczyn 1993); (2) every program monomorphizes
+completely, so every value has a static layout and nothing is boxed for lack of a type; (3)
+it replaces Elm's inconsistent half-rule (`elm-legacy-decisions.md`) with a uniform one.
+Precedent: Standard ML has none; Rust stops with "reached the recursion limit while
+instantiating". Lost: nested data types, whose use is encoding invariants in types.
+
+**Monomorphization by layout.** One copy per layout, as Go's GC-shape stenciling does
+(`proposal/design/generics-implementation-gcshape.md`). The layout key includes which
+words are pointers, since reference-count code depends on it; equality, comparison and
+hashing differ by type even when layouts match, so they get a copy per type. Finite is not
+small (`f` at `(a, a)` doubles per level), so the middle end has an instance budget per
+definition and reports a limit past it, like the frontend's other limits.
+
+**Memory: Perceus reference counting**, no cycle collector. Immutable inductive data is
+never cyclic (Perceus, PLDI 2021, section 2.7.4; Koka ships none); the two remaining
+sources are closed off: local recursive functions are lambda-lifted so no closure holds
+itself, and recursive values (`xs = 1 :: xs`) are rejected, as Elm already does. Order of
+importance, from Lean's ablations ("Counting Immutable Beans", IFL 2019, Fig. 6): reuse
+(off: geomean about 1.4x slower, up to 3.2x), then non-atomic counts (all-atomic: 1.13x to
+2.31x slower; Perceus reports 5% to 59%), then borrowed parameters (about 2% overall, up to
+16% on some). Values are marked shared when they cross threads, and only those use atomic
+counts (Lean's single-/multi-threaded tags). Allocator: mimalloc-style per-thread sharded
+free lists (Leijen, Zorn, de Moura, MSR-TR-2019-18), which Koka and Lean use.
+
+**Closures: lambda sets with an erased fallback.** Every function type carries its lambda
+set. Where the set is finite and known, a closure is a tagged value with its captures as an
+inline payload and a call is a switch (a direct call when the set has one member), so
+captures are ordinary values that inlining, unboxing and reuse all see. Elsewhere (recursive
+lambda sets, a set past the instance budget, a value crossing a foreign boundary) it is an
+erased closure: one allocation holding a code pointer, drop glue, the count and the
+captures. Evidence: lambda set specialization gave up to 6.85x under MLton and 3.45x under
+OCaml (Brandon et al., PLDI 2023); Roc ships this hybrid. Risk, also from Roc's tracker:
+compile time and code size (#13560 solver time about n^4 on deep currying, #13627 build 10 s
+to 129 s, #13686 non-termination), and recursive lambda sets. Hence the budget, an explicit
+fallback rule, and compile-time workloads for deep currying and many call sites.
+
+**`Int`: 64-bit, overflow traps in every build.** `+`, `-` and `*` jump to one shared cold
+abort on overflow (Cranelift's overflow-flag instructions and `trapnz`; the shape clang emits
+as `add; jo; ud2`), and the middle end removes checks it proves unnecessary. Explicit
+operations cover the other cases: wrapping (hashing, PRNGs, checksums) and checked ones
+returning `Maybe`. No bigint by default (a tag test per operation, and `Int` would stop
+being a plain scalar); an arbitrary-precision type can be a library. Why not wrapping,
+which is strictly fastest: trap-only checks measured 1.01x on bzip2 (Dan Luu, "Integer
+overflow checking cost") and about 10% of the cost of Rust's checks on algorithm
+benchmarks (Zhang et al., "Towards Understanding the Runtime Performance of Rust"), while
+35% of studied packages overflowed in their own tests (Dietz, Li, Regehr, Adve, TOSEM
+2015); and one behavior in every build, unlike Rust's debug/release split (RFC 560). Roc
+made the same choice. Decision rule: the backend plan measures the perf workloads with
+checks on and off after check elimination; past 5% geomean, revisit.
+
+**`Task`: stackless state machines, thread-per-core.** After monomorphization, `Task`
+chains compile to state machines holding only the live values at each suspension, with
+slots reused across states, and `andThen`/`map` chains fuse into one frame per request.
+Pure code never suspends, so it stays on the native stack; `Task` is the only colour. One
+worker per core, each with its own `io_uring` ring (glommio and monoio on Linux), tasks
+pinned so their counts stay non-atomic; moving a value to another core is explicit and
+marks it shared. Cancellation drops the frame (generated drop glue per state) and cancels
+the pending operation. Evidence is per mechanism, not a head-to-head: stackful designs pay
+per-task stacks (BEAM spawns at 338 words, Erlang memory docs), and Rust shows nested state
+machines bloat without slot reuse (Rust 2026 project goal on async future memory). Risks:
+a long CPU-bound handler blocks its core, and per-core rings make load balancing harder.
+Decision rule: add work stealing (and atomic counts for stolen tasks) only if measured
+imbalance shows it.
+
+**Platforms.** The language, `Task`, sockets, files and `Simd` are one API with identical
+results everywhere; underneath, the runtime has a per-OS I/O backend (`io_uring` on Linux,
+`kqueue` on macOS and BSD, IOCP on Windows) behind a completion-based interface (the model
+`io_uring` and IOCP share; `kqueue` adapts), and per-CPU `Simd` lowering (SSE/AVX, NEON,
+scalar). The test suite proves the semantics per platform; Linux is tuned first.
+
+**Middle-end pipeline** (each stage its own IR, each with an interpreter and a checker, so
+stages are diffed against each other the way recheck checks inference): Core (desugared,
+explicit types, decision trees, join points for case-of-case without duplication: Maurer,
+Downen, Ariola, Peyton Jones, PLDI 2017), monomorphization by layout, lambda sets, functional
+optimization (inlining, specialization, known-constructor, case-of-case, unboxing, fusion),
+lowering to explicit layouts, Perceus (dup/drop, borrowing, reuse, drop specialization),
+then Cranelift.
