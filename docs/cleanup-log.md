@@ -367,3 +367,14 @@ read as the grammar:
   `effect_manager`, `port_decl`; in `expr.rs` `term_start_at`, `starts_term`,
   `starts_neg_term`, `starts_block`, `block`, `neg_term`, `at_negated_argument`,
   `field_name`, `if_expr`; `starts_pattern_term`, `starts_type_term`.
+
+## E4 (syntax), milestone mode — baseline (2026-12-04)
+Commit 0b28e92. Scope: `git diff --name-only milestone-E3..HEAD` (the lexer, the parser,
+`shape`, `ast`, `walk`, `messages`, `cst`, `dump`, the syntax tests, `mutate`, the harness
+files moved onto accessors, the fuzz target), 10,114 lines in scope (lex 1,191, shape 1,089,
+parse/mod 794, ast 699, corpus/mod 1,576). Dependencies: 89 crates in the normal tree, none
+added or removed by E4 (one fuzz target removed). clippy clean; with `-W unused -W dead_code
+-W unreachable_pub -W clippy::redundant_pub_crate`: no unused or dead code, only visibility
+style (`pub(crate)` in private modules, 141). Full release suite at dde1cab: 71 binaries,
+423 passed. Benchmarks: `docs/perf-log.md` (E4 CP1, CP4) and the CP5/CP6 callgrind numbers
+above.

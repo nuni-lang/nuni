@@ -166,13 +166,6 @@ pub enum SyntaxKind {
     Eof,
 }
 
-impl SyntaxKind {
-    /// Whether this is a pattern node.
-    pub fn is_pattern(self) -> bool {
-        (SyntaxKind::PVar..=SyntaxKind::PRecord).contains(&self)
-    }
-}
-
 impl Node {
     /// On a top-level node (header, import, declaration, or the `Error` node that ends one):
     /// the parser reported an error in its item (plan M5, recovery).
