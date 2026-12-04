@@ -341,6 +341,19 @@ LLVM `-O2` on ordinary code. The architecture changes when the backend is planne
 The owner's direction (2026-12-04): the middle end hands Cranelift the most optimized IR
 possible, so Cranelift's weaker optimizer matters as little as it can.
 
+**Decided (owner, 2026-12-04): no polymorphic recursion, no non-regular types.** After
+parity, every use of a definition inside its own recursive group is at that definition's
+own type parameters (direct or through another member), and a type's recursive occurrences
+take its own parameters unchanged (`type Nested a = Nest (Nested (List a))` is rejected).
+Why: (1) Hindley-Milner inference stays complete, so no program ever needs an annotation to
+type-check (inference with polymorphic recursion is undecidable: Henglein 1993;
+Kfoury, Tiuryn and Urzyczyn 1993); (2) every program monomorphizes completely, so every
+value has a static layout and nothing is boxed for lack of a type, which makes performance
+predictable from the source; (3) it replaces Elm's inconsistent half-rule (see
+`elm-legacy-decisions.md`) with one that is uniform. Lost: nested data types, whose use is
+encoding invariants (perfect trees, well-scoped terms) in types; opaque types and library
+structures cover those needs.
+
 Cranelift also means nuni need not be Linux-only (it emits x86-64, ARM64 and RISC-V code as
 ELF, Mach-O or COFF). The line between portable and platform-specific: the language, `Task`,
 sockets, files and `Simd` are one API with identical results everywhere; underneath, the
