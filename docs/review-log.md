@@ -333,3 +333,8 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 
 ## E3 CP2: found while running the suite in debug
 - Pre-existing (master d1cdd44 too): in a debug build, `nuni_parity`'s `elmo::tests::nesting_up_to_the_limit_decodes_and_beyond_it_is_an_error` overflows its 64 MiB `on_big_stack` thread (the decoder recursion at `MAX_DEPTH` 20,000 needs more than ~3.3 KB per level unoptimized), aborting the whole test binary. Every gate runs `--release`, so it never showed; but README's `cargo test --workspace` aborts. Parity-only code (deleted after formatter parity): for E8 either make the decoder's frames smaller or iterative, or run that test's decode on a stack sized for debug.
+
+## E4 CP1: one set of scans
+- N1 (for the E4 close report): the scalar scans cost the lexing phase +5.6% on `bench parse`
+  (+6.1% under load), just over the 5% the owner accepted per workload; the workload itself
+  (lex+parse) is +4.4%. SWAR was tried and rejected (perf-log "E4 CP1"). Name it to the owner.
