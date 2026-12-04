@@ -1,5 +1,4 @@
-//! The lexer on the whole corpus (milestone 2, checkpoints 2 and 3): I1 and I4 (the SIMD and
-//! scalar lexers agree) on every module, and no Syntax diagnostic from the lexer in any module
+//! The lexer on the whole corpus (milestone 2, checkpoints 2 and 3): I1 on every module, and no Syntax diagnostic from the lexer in any module
 //! whose syntax the oracle accepted.
 //!
 //! Needs the fetched and built corpus (`nuni_parity corpus …`); without it the test skips
@@ -13,8 +12,7 @@ fn the_corpus_lexes_and_tiles() {
     let (mut files, mut clean, mut problems) = (0usize, 0usize, Vec::new());
     let mut core_checked = 0usize;
     let (mut rejected, mut caught, mut uncaught) = (0usize, 0usize, Vec::new());
-    let (mut simd_time, mut scalar_time, mut bytes_total) =
-        (std::time::Duration::ZERO, std::time::Duration::ZERO, 0usize);
+    let (mut lex_time, mut bytes_total) = (std::time::Duration::ZERO, 0usize);
     for m in &members {
         let clean_set: std::collections::HashSet<&String> = m.syntax_clean().into_iter().collect();
         // The modules the oracle rejects in the Syntax phase (its per-module verdicts).
@@ -37,17 +35,11 @@ fn the_corpus_lexes_and_tiles() {
             let text = nuni_syntax::SourceText::new(bytes).expect("under 4 GiB");
             let t0 = std::time::Instant::now();
             let lexed = nuni_syntax::lex(&text, FileId(0));
-            simd_time += t0.elapsed();
-            let t0 = std::time::Instant::now();
-            let scalar = nuni_syntax::lex_scalar(&text, FileId(0));
-            scalar_time += t0.elapsed();
+            lex_time += t0.elapsed();
             bytes_total += text.bytes().len();
             files += 1;
             if let Err(e) = lexed.tokens.verify(text.bytes().len() as u32) {
                 problems.push(format!("{} {path}: I1: {e}", m.key));
-            }
-            if let Err(e) = lexed.same_as(&scalar) {
-                problems.push(format!("{} {path}: I4: {e}", m.key));
             }
             // The lexer's incremental columns against `LineIndex`, which scans from each line's
             // start (an independent path through the same column rule).
@@ -72,7 +64,8 @@ fn the_corpus_lexes_and_tiles() {
             // no Syntax diagnostic in a module whose syntax the oracle accepted.
             // The options the loader would give: from the member's own `elm.json`.
             let opts = nuni_parity::corpus::parse_options_of(&m.dir);
-            let (tree, _) = nuni_syntax::parse(scalar, FileId(0), opts);
+            // `parse` takes the lexing, and `lexed` is still read below: lex again.
+            let (tree, _) = nuni_syntax::parse(nuni_syntax::lex(&text, FileId(0)), FileId(0), opts);
             if tree.print(text.bytes()) != text.bytes() {
                 problems.push(format!("{} {path}: I2: the tree does not reprint the file", m.key));
             }
@@ -161,9 +154,7 @@ fn the_corpus_lexes_and_tiles() {
         uncaught.len(),
         &uncaught[..uncaught.len().min(8)]
     );
-    eprintln!(
-        "{bytes_total} bytes: lex (SIMD scans) {simd_time:?}, lex_scalar {scalar_time:?} (time only meaningful in --release)"
-    );
+    eprintln!("{bytes_total} bytes lexed in {lex_time:?} (time only meaningful in --release)");
     assert!(files > 10_000, "only {files} corpus modules");
     // Guards against a drifted cache key, which would leave no outcome and check nothing.
     assert!(clean > 10_000, "only {clean} modules have oracle verdicts");

@@ -1,13 +1,9 @@
 //! Lexer, lossless CST and error-recovering parser for nuni's Elm-syntax source.
 //!
 //! This crate knows no names, types or other modules, so the future formatter can depend on
-//! it alone. Its contract (architecture plan, Interfaces): [`SourceText::new`] pads the input;
+//! it alone. Its contract (architecture plan, Interfaces): [`SourceText::new`] bounds the input's size;
 //! [`lex`] produces [`Tokens`]; [`parse`] produces a [`SyntaxTree`] that always covers every
 //! byte and carries its own diagnostics; [`SyntaxTree::print`] reproduces the input exactly.
-
-// `std::simd` for the lexer's block scans (architecture D4, `lex/simd.rs`); the toolchain is the
-// pinned nightly.
-#![feature(portable_simd)]
 
 pub mod ast;
 pub mod cst;
@@ -17,13 +13,8 @@ pub mod parse;
 pub mod unicode;
 
 pub use cst::{Node, NodeId, SyntaxKind, SyntaxTree};
-pub use lex::{
-    COL_MASK, Lexed, NO_QUALIFIER, NameSyms, POS_ADJACENT, TokenKind, Tokens, lex, lex_scalar,
-};
+pub use lex::{COL_MASK, Lexed, NO_QUALIFIER, NameSyms, POS_ADJACENT, TokenKind, Tokens, lex};
 pub use parse::{MAX_DEPTH, ParseOptions, parse};
-
-/// Padding after the text, so block-wise (SIMD) loads never need a tail path.
-pub const PADDING: usize = 64;
 
 /// The input is 4 GiB or larger: offsets are `u32`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -37,8 +28,8 @@ impl std::fmt::Display for TooLarge {
 
 impl std::error::Error for TooLarge {}
 
-/// One source file's bytes, padded with [`PADDING`] zero bytes. The text need not be UTF-8,
-/// and may contain NUL bytes: the padding is only a *possible* end, confirmed by length.
+/// One source file's bytes, under 4 GiB (offsets are `u32`). The text need not be UTF-8, and
+/// may contain NUL bytes, which the lexer treats as content.
 #[derive(Clone, Debug)]
 pub struct SourceText {
     buf: Box<[u8]>,
@@ -47,24 +38,17 @@ pub struct SourceText {
 
 impl SourceText {
     /// Wraps `bytes`, refusing inputs of 4 GiB or more.
-    pub fn new(mut bytes: Vec<u8>) -> Result<SourceText, TooLarge> {
+    pub fn new(bytes: Vec<u8>) -> Result<SourceText, TooLarge> {
         let len = u32::try_from(bytes.len()).map_err(|_| TooLarge)?;
         if len == u32::MAX {
             return Err(TooLarge);
         }
-        bytes.resize(bytes.len() + PADDING, 0);
         Ok(SourceText { buf: bytes.into_boxed_slice(), len })
     }
 
-    /// The text, without padding.
+    /// The text.
     #[inline]
     pub fn bytes(&self) -> &[u8] {
-        &self.buf[..self.len as usize]
-    }
-
-    /// The text with its padding.
-    #[inline]
-    pub fn padded(&self) -> &[u8] {
         &self.buf
     }
 

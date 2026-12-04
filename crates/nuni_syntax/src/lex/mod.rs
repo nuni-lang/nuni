@@ -24,11 +24,9 @@
 //! whitespace adds no column while a `\r` in a comment adds one (`Parse/Space.hs:146,170,234`).
 //!
 //! Name-bearing tokens are interned into a file-local table as they are lexed (architecture:
-//! Symbols, phase 1). This is the scalar lexer; the SIMD twin must match it exactly (I4).
+//! Symbols, phase 1). The hot loops step over runs of bytes with the five scans below.
 
 use nuni_base::{Diagnostic, FileId, LocalInterner, LocalSym, Phase, Span, codes};
-
-mod simd;
 
 use crate::SourceText;
 use crate::unicode;
@@ -309,30 +307,7 @@ pub struct Lexed<'s> {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-impl Lexed<'_> {
-    /// Whether `other` is exactly the same lexing (I4): tokens and the significant view,
-    /// `\r` ranges, names (by text), and diagnostics. Returns the first difference.
-    pub fn same_as(&self, other: &Lexed<'_>) -> Result<(), String> {
-        let (a, b) = (&self.tokens, &other.tokens);
-        let field = |name: &str, eq: bool| if eq { Ok(()) } else { Err(format!("{name} differ")) };
-        field("token kinds", a.kind == b.kind)?;
-        field("token starts", a.start == b.start)?;
-        field("significant tokens", a.sig == b.sig && a.sig_kind == b.sig_kind)?;
-        field("columns", a.sig_col == b.sig_col)?;
-        field("\\r ranges", a.cr_ranges == b.cr_ranges)?;
-        field("name tokens", self.name_syms.tokens == other.name_syms.tokens)?;
-        let text = |l: &Lexed<'_>| -> Vec<(Option<String>, String)> {
-            let r = |s: u32| l.names.resolve(LocalSym::from_u32(s)).to_owned();
-            l.name_syms
-                .syms
-                .iter()
-                .map(|&(q, n)| ((q != NO_QUALIFIER).then(|| r(q)), r(n)))
-                .collect()
-        };
-        field("names", text(self) == text(other))?;
-        field("diagnostics", self.diagnostics == other.diagnostics)
-    }
-}
+impl Lexed<'_> {}
 
 /// Elm's operator characters (`Parse/Symbol.hs` `binopCharSet`).
 const fn op_char(b: u8) -> bool {
@@ -450,57 +425,43 @@ fn inner(src: &[u8], i: usize) -> usize {
     }
 }
 
-/// The byte scans the lexer's hot loops make, in two implementations that must agree (I4):
-/// [`Scalar`] and the `std::simd` twin [`simd::Simd`]. Each takes the padded buffer (at least
-/// [`crate::PADDING`] bytes past `len`, all zero, so a 64-byte load at any `i < len` is in
-/// bounds), the text's length, and a start `i < len`, and returns an index in `i..=len`.
-pub(crate) trait Scan {
-    /// The first index whose byte is neither a space nor `\r`.
-    fn spaces_end(p: &[u8], len: usize, i: usize) -> usize;
-    /// The first index whose byte is `\n`.
-    fn line_end(p: &[u8], len: usize, i: usize) -> usize;
-    /// The first index whose byte is `{`, `-` or a tab (what a block comment's body must look
-    /// at).
-    fn comment_next(p: &[u8], len: usize, i: usize) -> usize;
-    /// The first index whose byte is not an ASCII letter, digit or `_`.
-    fn ascii_ident_end(p: &[u8], len: usize, i: usize) -> usize;
-    /// The first index whose byte is `"`, `\`, `\n`, or a UTF-8 start byte (`0xC0` and up): what
-    /// a string's body must look at. Start bytes are included because Elm steps over a whole
-    /// character by its start byte's width (`getCharWidth`), even when a later byte of it is `"`;
-    /// continuation bytes (`0x80`-`0xBF`) have width 1 and are skipped.
-    fn string_next(p: &[u8], len: usize, i: usize) -> usize;
+/// The byte scans the lexer's hot loops make. Each takes the text and a start `i < len`, and
+/// returns the first index in `i..=len` whose byte is in its stop set, or `len`
+/// (`scan_tests` pins the sets).
+fn find(src: &[u8], i: usize, stop: impl Fn(u8) -> bool) -> usize {
+    src[i..].iter().position(|&b| stop(b)).map_or(src.len(), |k| i + k)
 }
 
-/// The scalar scans: the twin's oracle.
-pub(crate) struct Scalar;
-
-fn scalar_find(p: &[u8], len: usize, i: usize, stop: impl Fn(u8) -> bool) -> usize {
-    p[i..len].iter().position(|&b| stop(b)).map_or(len, |k| i + k)
+/// The first index whose byte is neither a space nor `\r`.
+fn spaces_end(src: &[u8], i: usize) -> usize {
+    find(src, i, |b| b != b' ' && b != b'\r')
 }
 
-impl Scan for Scalar {
-    fn spaces_end(p: &[u8], len: usize, i: usize) -> usize {
-        scalar_find(p, len, i, |b| b != b' ' && b != b'\r')
-    }
-    fn line_end(p: &[u8], len: usize, i: usize) -> usize {
-        scalar_find(p, len, i, |b| b == b'\n')
-    }
-    fn comment_next(p: &[u8], len: usize, i: usize) -> usize {
-        scalar_find(p, len, i, |b| matches!(b, b'{' | b'-' | b'\t'))
-    }
-    fn ascii_ident_end(p: &[u8], len: usize, i: usize) -> usize {
-        scalar_find(p, len, i, |b| !(b.is_ascii_alphanumeric() || b == b'_'))
-    }
-    fn string_next(p: &[u8], len: usize, i: usize) -> usize {
-        scalar_find(p, len, i, |b| matches!(b, b'"' | b'\\' | b'\n') || b >= 0xC0)
-    }
+/// The first index whose byte is `\n`.
+fn line_end(src: &[u8], i: usize) -> usize {
+    find(src, i, |b| b == b'\n')
 }
 
-struct Lexer<'s, S: Scan> {
+/// The first index whose byte is `{`, `-` or a tab (what a block comment's body must look at).
+fn comment_next(src: &[u8], i: usize) -> usize {
+    find(src, i, |b| matches!(b, b'{' | b'-' | b'\t'))
+}
+
+/// The first index whose byte is not an ASCII letter, digit or `_`.
+fn ascii_ident_end(src: &[u8], i: usize) -> usize {
+    find(src, i, |b| !(b.is_ascii_alphanumeric() || b == b'_'))
+}
+
+/// The first index whose byte is `"`, `\`, `\n`, or a UTF-8 start byte (`0xC0` and up): what a
+/// string's body must look at. Start bytes are included because Elm steps over a whole
+/// character by its start byte's width (`getCharWidth`), even when a later byte of it is `"`;
+/// continuation bytes (`0x80`-`0xBF`) have width 1 and are skipped.
+fn string_next(src: &[u8], i: usize) -> usize {
+    find(src, i, |b| matches!(b, b'"' | b'\\' | b'\n') || b >= 0xC0)
+}
+
+struct Lexer<'s> {
     src: &'s [u8],
-    /// `src` plus its zero padding, for the scans.
-    padded: &'s [u8],
-    scan: std::marker::PhantomData<S>,
     file: FileId,
     out: Tokens,
     names: LocalInterner<'s>,
@@ -521,13 +482,13 @@ struct Lexer<'s, S: Scan> {
     prev_end: Option<(u16, u16)>,
 }
 
-impl<'s, S: Scan> Lexer<'s, S> {
+impl<'s> Lexer<'s> {
     /// The end of the name-continuing characters from `i` (`chompInnerChars`): ASCII runs by
     /// scan, other characters one at a time.
     fn inner_end(&self, mut i: usize) -> usize {
         loop {
             if i < self.src.len() {
-                i = S::ascii_ident_end(self.padded, self.src.len(), i);
+                i = ascii_ident_end(self.src, i);
             }
             match inner(self.src, i) {
                 0 => return i,
@@ -652,7 +613,7 @@ impl<'s, S: Scan> Lexer<'s, S> {
                     self.line_start = i;
                 }
                 b' ' | b'\r' => {
-                    i = S::spaces_end(self.padded, n, i);
+                    i = spaces_end(src, i);
                     self.push(TokenKind::Whitespace, start);
                 }
                 b'\t' => {
@@ -663,7 +624,7 @@ impl<'s, S: Scan> Lexer<'s, S> {
                     self.tab_diag(start, i);
                 }
                 b'-' if src.get(i + 1) == Some(&b'-') => {
-                    i = S::line_end(self.padded, n, i);
+                    i = line_end(src, i);
                     self.push(TokenKind::LineComment, start);
                     self.out.cr_ranges.push((start as u32, i as u32));
                 }
@@ -863,7 +824,7 @@ impl<'s, S: Scan> Lexer<'s, S> {
         let mut tabs: Option<usize> = None;
         while *i < n && depth > 0 {
             // Skip to the next byte that matters; a pending run of tabs ends before it.
-            let next = S::comment_next(self.padded, n, *i);
+            let next = comment_next(src, *i);
             if next > *i {
                 if let Some(t) = tabs.take() {
                     self.tab_diag(t, *i);
@@ -1078,7 +1039,7 @@ impl<'s, S: Scan> Lexer<'s, S> {
             if *i >= n {
                 break false;
             }
-            let next = S::string_next(self.padded, n, *i);
+            let next = string_next(src, *i);
             if next > *i {
                 *i = next;
                 continue;
@@ -1172,23 +1133,11 @@ impl<'s, S: Scan> Lexer<'s, S> {
 }
 
 /// Lexes `src`. Never fails: problems are reported as diagnostics and invalid bytes become
-/// [`TokenKind::Invalid`] tokens. Uses the `std::simd` scans.
+/// [`TokenKind::Invalid`] tokens.
 pub fn lex<'s>(src: &'s SourceText, file: FileId) -> Lexed<'s> {
-    lex_with::<simd::Simd>(src, file)
-}
-
-/// [`lex`] with the scalar scans: the SIMD lexer's oracle (I4). Its output must equal
-/// [`lex`]'s exactly.
-pub fn lex_scalar<'s>(src: &'s SourceText, file: FileId) -> Lexed<'s> {
-    lex_with::<Scalar>(src, file)
-}
-
-fn lex_with<'s, S: Scan>(src: &'s SourceText, file: FileId) -> Lexed<'s> {
     let bytes = src.bytes();
-    let mut lx = Lexer::<S> {
+    let mut lx = Lexer {
         src: bytes,
-        padded: src.padded(),
-        scan: std::marker::PhantomData,
         file,
         out: Tokens::default(),
         names: LocalInterner::new(),
@@ -1215,14 +1164,11 @@ fn lex_with<'s, S: Scan>(src: &'s SourceText, file: FileId) -> Lexed<'s> {
 
 #[cfg(test)]
 mod scan_tests {
-    use super::{Scalar, Scan};
-    use crate::SourceText;
+    type ScanFn = fn(&[u8], usize) -> usize;
 
-    type ScanFn = fn(&[u8], usize, usize) -> usize;
-
-    /// The bytes each scan stops at, written out independently of the scans. `stops` lists them,
-    /// or, for the two scans that stop at everything outside a small class, `!stops` lists the
-    /// class they run over.
+    /// The bytes each scan stops at, written out independently of the scans: `class` lists
+    /// them, or, for the two scans that stop at everything outside a small class
+    /// (`complement`), the class they run over.
     fn stop_set(class: &[u8], complement: bool) -> [bool; 256] {
         let mut set = [complement; 256];
         for &b in class {
@@ -1231,29 +1177,23 @@ mod scan_tests {
         set
     }
 
-    fn cases() -> Vec<(&'static str, [bool; 256])> {
-        let ident: Vec<u8> =
-            (b'a'..=b'z').chain(b'A'..=b'Z').chain(b'0'..=b'9').chain([b'_']).collect();
-        let string: Vec<u8> = [b'"', b'\\', b'\n'].into_iter().chain(0xC0..=0xFF).collect();
-        vec![
-            ("spaces_end", stop_set(b" \r", true)),
-            ("line_end", stop_set(b"\n", false)),
-            ("comment_next", stop_set(b"{-\t", false)),
-            ("ascii_ident_end", stop_set(&ident, true)),
-            ("string_next", stop_set(&string, false)),
-        ]
-    }
-
-    fn scans<S: Scan>() -> [ScanFn; 5] {
-        [S::spaces_end, S::line_end, S::comment_next, S::ascii_ident_end, S::string_next]
-    }
-
     /// Each scan stops exactly at its stop set: a byte in the set stops it where it stands, a
-    /// byte outside it is stepped over, whether it comes first, after a run, or past a 64-byte
-    /// block boundary; with no stop the scan returns the length. (I1 checks only that tokens
-    /// tile, which a scan stopping early inside a string would still satisfy.)
-    fn check(scan: [ScanFn; 5]) {
-        for ((name, stops), f) in cases().into_iter().zip(scan) {
+    /// byte outside it is stepped over, whether it comes first or after a run; with no stop
+    /// the scan returns the length. (I1 checks only that tokens tile, which a scan stopping
+    /// early inside a string would still satisfy.)
+    #[test]
+    fn scans_stop_exactly_at_their_stop_sets() {
+        let ident: Vec<u8> =
+            (b'a'..=b'z').chain(b'A'..=b'Z').chain(b'0'..=b'9').chain(*b"_").collect();
+        let string: Vec<u8> = b"\"\\\n".iter().copied().chain(0xC0..=0xFF).collect();
+        let cases: [(&str, ScanFn, [bool; 256]); 5] = [
+            ("spaces_end", super::spaces_end, stop_set(b" \r", true)),
+            ("line_end", super::line_end, stop_set(b"\n", false)),
+            ("comment_next", super::comment_next, stop_set(b"{-\t", false)),
+            ("ascii_ident_end", super::ascii_ident_end, stop_set(&ident, true)),
+            ("string_next", super::string_next, stop_set(&string, false)),
+        ];
+        for (name, scan, stops) in cases {
             // A filler byte the scan runs over.
             let fill = (0..=255u8).find(|&b| !stops[b as usize]).unwrap();
             for b in 0..=255u8 {
@@ -1261,22 +1201,10 @@ mod scan_tests {
                     let mut bytes = vec![fill; prefix];
                     bytes.push(b);
                     bytes.extend([fill; 3]);
-                    let text = SourceText::new(bytes).unwrap();
-                    let n = text.bytes().len();
-                    let want = if stops[b as usize] { prefix } else { n };
-                    assert_eq!(
-                        f(text.padded(), n, 0),
-                        want,
-                        "{name}: byte {b:#04x} after {prefix}"
-                    );
+                    let want = if stops[b as usize] { prefix } else { bytes.len() };
+                    assert_eq!(scan(&bytes, 0), want, "{name}: byte {b:#04x} after {prefix}");
                 }
             }
         }
-    }
-
-    #[test]
-    fn scans_stop_exactly_at_their_stop_sets() {
-        check(scans::<Scalar>());
-        check(scans::<super::simd::Simd>());
     }
 }

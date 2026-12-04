@@ -39,7 +39,6 @@ Parity scaffolding is isolated and marked for removal: kernel imports, effect mo
   - Edition 2024.
   - That nightly's borrow checker defaults to Polonius (`-Z help` shows `polonius` with
     default `next`). Code may rely on it.
-  - `#![feature(portable_simd)]` was verified: a `u8x64` compare to bitmask works.
 - **License.** MIT OR Apache-2.0.
 - **Clean room.** Spottt/elm-compiler is not read for code. elm/compiler's Haskell source is
   read as a spec, never translated.
@@ -107,8 +106,7 @@ Signatures are shapes only. Private names are left to the milestones.
   the order in which Elm runs its phases. `DiagCode` is a stable `u16`, documented in the spec appendix.
 
 **`nuni_syntax`**
-- `SourceText::new(Vec<u8>) -> Result<SourceText, TooLarge>` refuses inputs of 4 GiB or more,
-  and pads the buffer with 64 zero bytes.
+- `SourceText::new(Vec<u8>) -> Result<SourceText, TooLarge>` refuses inputs of 4 GiB or more.
 - `lex(&SourceText, FileId) -> Lexed` (tokens, the file-local interner, `NameSyms`, the
   lexical diagnostics).
 - `parse(Lexed, FileId, ParseOptions { kernel: bool, package: bool }) -> (SyntaxTree,
@@ -193,9 +191,7 @@ both in turn)
 ## Data formats & layout
 
 ### Source and tokens
-- **Source.** One buffer per file, padded with 64 zero bytes so SIMD loads need no tail path.
-  A zero byte is only a *possible* end: the lexer confirms the end by position. NUL inside
-  comments and strings is content.
+- **Source.** One buffer per file, as read. NUL inside comments and strings is content.
 - **Tokens** (struct-of-arrays):
   - `kind: Vec<TokenKind(u8)>` and `start: Vec<u32>`, with a final sentinel equal to the
     length;
@@ -214,10 +210,9 @@ both in turn)
   The parser's hot loop reads these three arrays in order and never scans text. Layout rules
   compare `sig_col`.
 - **Lexer algorithm.**
-  - 64-byte blocks are classified into bitmasks with `std::simd` (simdjson-style).
-  - A scalar twin lexer always exists and must produce identical output (I4).
-  - Until E4, which removes the SIMD scans (D4): one lexer with plain scans remains, and I4,
-    its fuzz target and `lex_scalar` go with them.
+  - Plain scalar scans step over runs of bytes (spaces, line ends, comment and string bodies,
+    ASCII name characters); a unit test pins each scan's stop set. E4 removed the SIMD twin,
+    I4 and the source padding (D4).
 
 ### CST
 - **Layout.** A flat **postorder** array per file, `NodeId(u32)` index (Carbon):
@@ -471,7 +466,7 @@ manifest").
 | I1 | Tokens tile the file; each is non-empty; the sentinel equals the length. | debug assertion after `lex` | fuzz `lex_roundtrip` |
 | I2 | `print(parse(x)) == x` for every byte string. | none | fuzz, whole corpus |
 | I3 | CST well formed. Postorder with consistent `subtree_size`. Children's ranges are ordered, disjoint and inside the parent; tokens that lie in no child belong to the parent. The root covers `[0, n)`, with `Eof` last. | `SyntaxTree::verify()` (debug, tests) | fuzz, corpus |
-| I4 | The SIMD lexer and the scalar lexer agree. | none | fuzz `lex_simd_vs_scalar` |
+| I4 | Retired at E4 with the SIMD scans (D4); the number is not reused. | — | — |
 | I5 | Bounded resources. CST nesting depth is at most 512, and type-term depth at most 10,000; beyond either, `Limit`. Inference work is bounded by a constant × (module tokens + distinct `TypeId`s reached while instantiating interface types); beyond that, `Limit`. HIR passes walk spines iteratively. A limit must never fire on corpus code. | counters | fuzz, adversarial workloads, corpus count of `limit` = 0 |
 | I6 | `Error` unifies silently: unification never fails at an `Error` node, so a poisoned part (an earlier error, or a failed unification, which Elm also turns into `Error`) adds no diagnostic of its own. A later mismatch between the real parts around it is still reported, as Elm does (`[ [ 1, "a" ], "b" ]` gives two). | a test per form that a poisoned child adds no Types diagnostic | corpus and mutants (Gate A verdicts) |
 | I7 | The typed IR is internally consistent. | `nuni_recheck` | corpus |
@@ -536,7 +531,6 @@ the self-snapshot already checks the code a milestone leaves alone. Every target
 | Target | Short | Long |
 |---|---|---|
 | `lex_roundtrip` (I1) | 30 s | 1 h |
-| `lex_simd_vs_scalar` (I4) | 30 s | 1 h |
 | `parse_roundtrip_wellformed` (I2, I3, I5) | 60 s | 2 h |
 | `analyze_no_panic` (I5, I6), against fixed elm/core interfaces | 60 s | 2 h |
 

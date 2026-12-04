@@ -27,13 +27,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "lex_simd_vs_scalar"
-path = "fuzz_targets/lex_simd_vs_scalar.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "parse_roundtrip_wellformed"
 path = "fuzz_targets/parse_roundtrip_wellformed.rs"
 test = false

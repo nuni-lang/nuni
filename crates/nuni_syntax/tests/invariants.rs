@@ -16,9 +16,6 @@ fn check(bytes: &[u8]) -> SyntaxTree {
         .tokens
         .verify(src.len())
         .unwrap_or_else(|e| panic!("I1 on {:?}: {e}", String::from_utf8_lossy(bytes)));
-    lexed
-        .same_as(&nuni_syntax::lex_scalar(&src, FileId(0)))
-        .unwrap_or_else(|e| panic!("I4 on {:?}: {e}", String::from_utf8_lossy(bytes)));
     // The lexer's incremental Elm columns equal `LineIndex`'s, which scans from the line start.
     let index = nuni_base::LineIndex::new(src.bytes(), &lexed.tokens.cr_ranges);
     for (k, &t) in lexed.tokens.sig.iter().enumerate() {
