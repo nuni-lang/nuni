@@ -24,7 +24,7 @@
 //! whitespace adds no column while a `\r` in a comment adds one (`Parse/Space.hs:146,170,234`).
 //!
 //! Name-bearing tokens are interned into a file-local table as they are lexed (architecture:
-//! Symbols, phase 1). The hot loops step over runs of bytes with the five scans below.
+//! Symbols, phase 1). The loops step over runs of bytes with the scans below (`find`).
 
 use nuni_base::{Diagnostic, FileId, LocalInterner, LocalSym, Phase, Span, codes};
 
@@ -175,8 +175,8 @@ impl TokenKind {
 /// The interned names of one file's name-bearing tokens, in token order: `(qualifier, name)`
 /// local symbols, with [`NO_QUALIFIER`] for unqualified names. `tokens[k]` is the token index
 /// of the `k`th name-bearing token. A qualified name gives `(qualifier, name)`, and the first
-/// character of an operator run gives `(NO_QUALIFIER, run)` with the whole run's text (runs that
-/// are only punctuation, `= : | -> . ..`, carry none).
+/// character of an operator run gives `(NO_QUALIFIER, run)` with the whole run's text (the
+/// lexer's `PUNCTUATION_RUNS` carry none).
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct NameSyms {
     /// Token indices of name-bearing tokens, ascending.
@@ -335,6 +335,22 @@ const fn op_kind(b: u8) -> Option<TokenKind> {
     })
 }
 
+/// The token of a one-byte punctuation character.
+fn punct_kind(b: u8) -> Option<TokenKind> {
+    use TokenKind::*;
+    Some(match b {
+        b'(' => LParen,
+        b')' => RParen,
+        b'[' => LBracket,
+        b']' => RBracket,
+        b'{' => LBrace,
+        b'}' => RBrace,
+        b',' => Comma,
+        b'\\' => Backslash,
+        _ => return None,
+    })
+}
+
 /// Whether `b` is an operator character: a table, because `run` asks of nearly every byte.
 fn op_char(b: u8) -> bool {
     const OP_CHAR: [bool; 256] = {
@@ -349,11 +365,15 @@ fn op_char(b: u8) -> bool {
     OP_CHAR[b as usize]
 }
 
-/// The punctuation words Elm follows with whitespace, so a `--` right after one starts a
-/// comment (`x =-- note`), where after any other run it extends the operator (`+--`).
+/// The punctuation words Elm follows with whitespace (`word1`/`word2` then `spaces`), so a
+/// `--` right after one starts a comment (`x =-- note`), where after any other run it extends
+/// the operator (`+--`). `::` is one of them in patterns; `.` is not (Elm reads a field or a
+/// name right after it, never whitespace).
 const SPACED_WORDS: [&[u8]; 6] = [b"=", b"->", b":", b"|", b"::", b".."];
 
-/// The operator runs that are only punctuation: their first token carries no name.
+/// The operator runs that are only punctuation, which no operator site reads as a name: their
+/// first token carries none. `.` is one (field access, qualified names); `::` is not, being an
+/// operator in expressions.
 const PUNCTUATION_RUNS: [&[u8]; 6] = [b"=", b":", b"|", b"->", b".", b".."];
 
 /// Elm's 14 reserved words (`Parse/Variable.hs` `reservedWords`). `alias`, `infix`, `effect`,
@@ -382,37 +402,31 @@ fn keyword(s: &[u8]) -> Option<TokenKind> {
 /// The width of the character at `src[i..]` by its lead byte, as Elm steps characters
 /// (`Parse/Primitives.hs` `getCharWidth`), never past the end.
 fn char_width(src: &[u8], i: usize) -> usize {
-    let w = match src[i] {
-        b if b < 0xC0 => 1,
-        b if b < 0xE0 => 2,
-        b if b < 0xF0 => 3,
-        b if b < 0xF8 => 4,
-        _ => 1,
-    };
-    w.min(src.len() - i)
+    lead_width(src[i]).unwrap_or(1).min(src.len() - i)
+}
+
+/// The width a UTF-8 lead byte announces, if it is one (`0xC0`-`0xF7`).
+fn lead_width(b: u8) -> Option<usize> {
+    match b {
+        0xC0..=0xDF => Some(2),
+        0xE0..=0xEF => Some(3),
+        0xF0..=0xF7 => Some(4),
+        _ => None,
+    }
 }
 
 /// The width of a stray character outside literals and comments: a well-formed sequence, or one
 /// byte, so a malformed lead byte never swallows the token after it (the file is refused as
 /// not UTF-8 anyway).
 fn stray_width(src: &[u8], i: usize) -> usize {
-    match src[i] {
-        b if b < 0xC0 => 1,
-        _ => decode(src, i).map_or(1, |(_, w)| w),
-    }
+    decode(src, i).map_or(1, |(_, w)| w)
 }
 
-/// The code point of a well-formed multi-byte UTF-8 sequence at `src[i..]` (lead byte at least
-/// `0xC0`), with its width. Overlong forms, surrogates and values above U+10FFFF are refused, so
+/// The code point of a well-formed multi-byte UTF-8 sequence at `src[i..]`, with its width. Overlong forms, surrogates and values above U+10FFFF are refused, so
 /// a name is always valid UTF-8. (Elm decodes such bytes without checking; files with malformed
 /// UTF-8 in names are not specified.)
 fn decode(src: &[u8], i: usize) -> Option<(u32, usize)> {
-    let width = match src[i] {
-        0xC0..=0xDF => 2,
-        0xE0..=0xEF => 3,
-        0xF0..=0xF7 => 4,
-        _ => return None,
-    };
+    let width = lead_width(src[i])?;
     let bytes = src.get(i..i + width)?;
     let c = std::str::from_utf8(bytes).ok()?.chars().next()?;
     Some((c as u32, width))
@@ -429,8 +443,8 @@ fn class_width(
 ) -> usize {
     match src.get(i) {
         Some(&b) if b < 0x80 => usize::from(ascii(b)),
-        Some(&b) if b >= 0xC0 => decode(src, i).filter(|&(c, _)| wide(c)).map_or(0, |(_, w)| w),
-        _ => 0,
+        Some(_) => decode(src, i).filter(|&(c, _)| wide(c)).map_or(0, |(_, w)| w),
+        None => 0,
     }
 }
 
@@ -449,9 +463,8 @@ fn inner(src: &[u8], i: usize) -> usize {
     class_width(src, i, |b| b.is_ascii_alphanumeric() || b == b'_', unicode::is_continue)
 }
 
-/// The byte scans the lexer's hot loops make. Each takes the text and a start `i < len`, and
-/// returns the first index in `i..=len` whose byte is in its stop set, or `len`
-/// (`scan_tests` pins the sets).
+/// The byte scans the lexer's loops make: from `i`, the first index in `i..len` whose byte is
+/// in the scan's stop set, or `len`. Each scan below names its set (`scan_tests` pins them).
 fn find(src: &[u8], i: usize, stop: impl Fn(u8) -> bool) -> usize {
     src[i..].iter().position(|&b| stop(b)).map_or(src.len(), |k| i + k)
 }
@@ -459,6 +472,26 @@ fn find(src: &[u8], i: usize, stop: impl Fn(u8) -> bool) -> usize {
 /// The first index whose byte is neither a space nor `\r`.
 fn spaces_end(src: &[u8], i: usize) -> usize {
     find(src, i, |b| b != b' ' && b != b'\r')
+}
+
+/// The first index whose byte is not a tab.
+fn tabs_end(src: &[u8], i: usize) -> usize {
+    find(src, i, |b| b != b'\t')
+}
+
+/// The first index whose byte is not an operator character.
+fn ops_end(src: &[u8], i: usize) -> usize {
+    find(src, i, |b| !op_char(b))
+}
+
+/// The first index whose byte is not an ASCII digit.
+fn digits_end(src: &[u8], i: usize) -> usize {
+    find(src, i, |b| !b.is_ascii_digit())
+}
+
+/// The first index whose byte is not an ASCII hex digit.
+fn hex_end(src: &[u8], i: usize) -> usize {
+    find(src, i, |b| !b.is_ascii_hexdigit())
 }
 
 /// The first index whose byte is `\n`.
@@ -511,9 +544,7 @@ impl<'s> Lexer<'s> {
     /// scan, other characters one at a time.
     fn inner_end(&self, mut i: usize) -> usize {
         loop {
-            if i < self.src.len() {
-                i = ascii_ident_end(self.src, i);
-            }
+            i = ascii_ident_end(self.src, i);
             match inner(self.src, i) {
                 0 => return i,
                 w => i += w,
@@ -641,7 +672,7 @@ impl<'s> Lexer<'s> {
                     self.push(TokenKind::Whitespace, start);
                 }
                 b'\t' => {
-                    i = find(src, i, |b| b != b'\t');
+                    i = tabs_end(src, i);
                     self.push(TokenKind::Tab, start);
                     self.tab_diag(start, i);
                 }
@@ -671,22 +702,11 @@ impl<'s> Lexer<'s> {
                 b'"' => self.string(&mut i),
                 b'\'' => self.char_literal(&mut i),
                 _ if op_char(b) => self.operator_run(&mut i),
-                b'(' | b')' | b'[' | b']' | b'{' | b'}' | b',' | b'\\' => {
-                    i += 1;
-                    let kind = match b {
-                        b'(' => TokenKind::LParen,
-                        b')' => TokenKind::RParen,
-                        b'[' => TokenKind::LBracket,
-                        b']' => TokenKind::RBracket,
-                        b'{' => TokenKind::LBrace,
-                        b'}' => TokenKind::RBrace,
-                        b',' => TokenKind::Comma,
-                        _ => TokenKind::Backslash,
-                    };
-                    self.token(kind, start, i);
-                }
                 _ => {
-                    if lower_start(src, i) > 0 {
+                    if let Some(kind) = punct_kind(b) {
+                        i += 1;
+                        self.token(kind, start, i);
+                    } else if lower_start(src, i) > 0 {
                         self.lower(&mut i);
                     } else if upper_start(src, i) > 0 {
                         self.upper(&mut i);
@@ -713,7 +733,7 @@ impl<'s> Lexer<'s> {
     /// operator sites.
     ///
     /// A `--` inside a run is a comment when what precedes it in the run is a punctuation word
-    /// Elm follows with whitespace (`=`, `->`, `:`, `|`, `::`, `..`), as in `x =-- note`;
+    /// Elm follows with whitespace ([`SPACED_WORDS`]), as in `x =-- note`;
     /// otherwise it belongs to the operator (`a +-- b` is the operator `+--`). Either way the
     /// first token's name is the *uncut* run, Elm's `chompOps` from that character: at an
     /// operator site `1 ::-- c` is then the unknown operator `::--` (a Names error), as in Elm,
@@ -721,7 +741,7 @@ impl<'s> Lexer<'s> {
     fn operator_run(&mut self, i: &mut usize) {
         let src = self.src;
         let start = *i;
-        let uncut = find(src, start, |b| !op_char(b));
+        let uncut = ops_end(src, start);
         let end = (start + 1..uncut)
             .find(|&k| src[k..].starts_with(b"--") && SPACED_WORDS.contains(&&src[start..k]))
             .unwrap_or(uncut);
@@ -757,7 +777,7 @@ impl<'s> Lexer<'s> {
         let start = *i;
         *i = self.inner_end(start + upper_start(src, start));
         let mut kind = TokenKind::UpperName;
-        while *i < src.len() && src[*i] == b'.' {
+        while src.get(*i) == Some(&b'.') {
             if let w @ 1.. = upper_start(src, *i + 1) {
                 *i = self.inner_end(*i + 1 + w);
                 kind = TokenKind::QualUpper;
@@ -785,11 +805,28 @@ impl<'s> Lexer<'s> {
         let body = start + b"[glsl|".len();
         let close = src[body..].windows(2).position(|w| w == b"|]");
         *i = close.map_or(src.len(), |k| body + k + 2);
-        self.push(TokenKind::Glsl, start);
-        self.out.cr_ranges.push((start as u32, *i as u32));
-        self.significant(TokenKind::Glsl, start, *i);
-        if close.is_none() {
-            self.diag(codes::UNTERMINATED_LITERAL, start, *i, messages::UNCLOSED_GLSL);
+        let unclosed = close.is_none().then_some(messages::UNCLOSED_GLSL);
+        self.literal(TokenKind::Glsl, start, *i, true, unclosed);
+    }
+
+    /// Pushes the literal `start..end` (a string, char or GLSL block), reporting it `unclosed`.
+    /// Where `cr_counts`, a `\r` in it advances the column: that range is recorded before the
+    /// token's end column is measured (`significant`), which reads it.
+    fn literal(
+        &mut self,
+        kind: TokenKind,
+        start: usize,
+        end: usize,
+        cr_counts: bool,
+        unclosed: Option<Message>,
+    ) {
+        self.push(kind, start);
+        if cr_counts {
+            self.out.cr_ranges.push((start as u32, end as u32));
+        }
+        self.significant(kind, start, end);
+        if let Some(msg) = unclosed {
+            self.diag(codes::UNTERMINATED_LITERAL, start, end, msg);
         }
     }
 
@@ -857,11 +894,6 @@ impl<'s> Lexer<'s> {
         let src = self.src;
         let n = src.len();
         let start = *i;
-        let digits = |j: &mut usize| {
-            while *j < n && src[*j].is_ascii_digit() {
-                *j += 1;
-            }
-        };
         let bad = |lx: &mut Self, at: usize, msg: Message| {
             lx.diag(codes::BAD_NUMBER, at, (at + 1).min(n), msg);
         };
@@ -891,10 +923,7 @@ impl<'s> Lexer<'s> {
                 }
                 if next < 0 {
                     bad(self, *i, messages::HEX_TOO_LARGE);
-                    *i += 1;
-                    while *i < n && src[*i].is_ascii_hexdigit() {
-                        *i += 1;
-                    }
+                    *i = hex_end(src, *i + 1);
                     return TokenKind::Int;
                 }
                 acc = next;
@@ -902,25 +931,23 @@ impl<'s> Lexer<'s> {
             }
         }
         if src[*i] == b'0' && src.get(*i + 1).is_some_and(u8::is_ascii_digit) {
-            *i += 1;
-            bad(self, *i, messages::LEADING_ZERO);
-            digits(i);
+            bad(self, *i + 1, messages::LEADING_ZERO);
+            *i = digits_end(src, *i + 1);
             return TokenKind::Int;
         }
-        digits(i);
+        *i = digits_end(src, *i);
         let mut kind = TokenKind::Int;
         // `chompZero`: after a lone `0`, only `x`, `.` or a non-name character may follow, so
         // `0e5` is an error, unlike `1e5`.
-        if *i == start + 1 && src[start] == b'0' && *i < n && src[*i] != b'.' {
+        if *i == start + 1 && src[start] == b'0' && src.get(*i).is_some_and(|&b| b != b'.') {
             if inner(src, *i) > 0 {
                 bad(self, *i, messages::NUMBER_RUNS_INTO_NAME);
             }
             return kind;
         }
-        if *i < n && src[*i] == b'.' {
+        if src.get(*i) == Some(&b'.') {
             if src.get(*i + 1).is_some_and(u8::is_ascii_digit) {
-                *i += 1;
-                digits(i);
+                *i = digits_end(src, *i + 1);
                 kind = TokenKind::Float;
             } else {
                 bad(self, *i, messages::MISSING_FRACTION_DIGIT);
@@ -932,9 +959,8 @@ impl<'s> Lexer<'s> {
             if matches!(src.get(j), Some(b'+' | b'-')) {
                 j += 1;
             }
-            if j < n && src[j].is_ascii_digit() {
-                digits(&mut j);
-                *i = j;
+            if src.get(j).is_some_and(u8::is_ascii_digit) {
+                *i = digits_end(src, j);
                 return TokenKind::Float;
             }
             bad(self, *i, messages::MISSING_EXPONENT_DIGITS);
@@ -965,10 +991,7 @@ impl<'s> Lexer<'s> {
                     );
                     return Some(open.min(src.len()));
                 }
-                let mut j = open + 1;
-                while j < src.len() && src[j].is_ascii_hexdigit() {
-                    j += 1;
-                }
+                let j = hex_end(src, open + 1);
                 let digits = j - open - 1;
                 let close_ok = src.get(j) == Some(&b'}');
                 let code =
@@ -1035,16 +1058,10 @@ impl<'s> Lexer<'s> {
             }
         };
         let kind = if multi { TokenKind::MultiString } else { TokenKind::String };
-        self.push(kind, start);
         // A `\r` adds a column in a single-line string but not in a `"""` one
         // (`Parse/String.hs`).
-        if !multi {
-            self.out.cr_ranges.push((start as u32, *i as u32));
-        }
-        self.significant(kind, start, *i);
-        if !closed {
-            self.diag(codes::UNTERMINATED_LITERAL, start, *i, messages::UNCLOSED_STRING);
-        }
+        let unclosed = (!closed).then_some(messages::UNCLOSED_STRING);
+        self.literal(kind, start, *i, !multi, unclosed);
     }
 
     /// A char literal at `*i`: exactly one character or escape between `'`s
@@ -1081,12 +1098,9 @@ impl<'s> Lexer<'s> {
                 }
             }
         };
-        self.push(TokenKind::Char, start);
-        self.out.cr_ranges.push((start as u32, *i as u32));
-        self.significant(TokenKind::Char, start, *i);
-        if !closed {
-            self.diag(codes::UNTERMINATED_LITERAL, start, *i, messages::UNCLOSED_CHAR);
-        } else if chars != 1 {
+        let unclosed = (!closed).then_some(messages::UNCLOSED_CHAR);
+        self.literal(TokenKind::Char, start, *i, true, unclosed);
+        if closed && chars != 1 {
             self.diag(codes::BAD_CHAR, start, *i, messages::CHAR_NOT_ONE);
         }
     }
@@ -1127,8 +1141,8 @@ mod scan_tests {
     type ScanFn = fn(&[u8], usize) -> usize;
 
     /// The bytes each scan stops at, written out independently of the scans: `class` lists
-    /// them, or, for the two scans that stop at everything outside a small class
-    /// (`complement`), the class they run over.
+    /// them, or, for a scan that stops at everything outside a small class (`complement`), the
+    /// class it runs over.
     fn stop_set(class: &[u8], complement: bool) -> [bool; 256] {
         let mut set = [complement; 256];
         for &b in class {
@@ -1147,8 +1161,12 @@ mod scan_tests {
         let ident: Vec<u8> =
             (b'a'..=b'z').chain(b'A'..=b'Z').chain(b'0'..=b'9').chain(*b"_").collect();
         let string: Vec<u8> = b"\"\\\n".iter().copied().chain(0xC0..=0xFF).collect();
-        let cases: [(&str, ScanFn, [bool; 256]); 5] = [
+        let cases: [(&str, ScanFn, [bool; 256]); 9] = [
             ("spaces_end", super::spaces_end, stop_set(b" \r", true)),
+            ("tabs_end", super::tabs_end, stop_set(b"\t", true)),
+            ("ops_end", super::ops_end, stop_set(b"+-/*=.<>:&|^?%!", true)),
+            ("digits_end", super::digits_end, stop_set(b"0123456789", true)),
+            ("hex_end", super::hex_end, stop_set(b"0123456789abcdefABCDEF", true)),
             ("line_end", super::line_end, stop_set(b"\n", false)),
             ("comment_next", super::comment_next, stop_set(b"{-\t", false)),
             ("ascii_ident_end", super::ascii_ident_end, stop_set(&ident, true)),

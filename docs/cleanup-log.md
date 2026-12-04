@@ -286,10 +286,28 @@ the frozen `parse_roundtrip_wellformed` copy, as `lex_roundtrip` has none). Cost
 - simplify: `intern_name` names the token just pushed (both callers computed the index).
 - flatten: the `[glsl|` block is a method like every other multi-byte token, found by one
   `windows` search; `#[inline(never)]`, as inlined into `run` it cost W2 +2% (layout).
-- polish: the tab run is a `find`; exponent and sign checks are `matches!` on `get`.
+- polish: `run`'s tab run is a scan and its `glsl` arm a call; `number`'s exponent and sign
+  checks are `matches!` on `get`.
+- Review round 1 (reviewer's differential: 3.7M inputs, old and new lexers identical; mine
+  after the round: 20,000 generated inputs, `dump tokens`/`dump cst` and diagnostics identical
+  against d7c3a51; snapshot 0 differences; fuzz 60 s, 93,043 runs; callgrind through `syntax`
+  against CP4: W1 +0.6%, W2 +0.7%):
+  - dedupe: `lead_width` is the one UTF-8 lead-byte table (`char_width` and `decode` each had
+    one); `stray_width`'s and `class_width`'s ASCII guards went with it (`decode` refuses
+    non-lead bytes).
+  - dedupe: `literal` is the one tail of a string, char or GLSL token (push, the `\r` range
+    before the end column is measured, `significant`, the unclosed report), its order stated.
+  - simplify: every byte run is a named scan pinned by `scan_tests` (`tabs_end`, `ops_end`,
+    `digits_end`, `hex_end` added): `number`'s digit closure and hex loop, `escape`'s hex loop
+    and the tab and operator runs; `find`'s doc corrected (`i..len`, no precondition), so
+    `inner_end` lost its length guard; `upper` and `number` read bytes through `get`.
+  - polish: `punct_kind` maps the one-byte punctuation (`run` matched each byte twice); the
+    two punctuation lists say why `.` and `::` differ, and the `NameSyms` and `operator_run`
+    docs link them instead of restating them.
 - kept: `TokenKind` (`is_trivia`, `is_op_char`, `COUNT`), `NameSyms` (`remap`, `get`,
   `get_near`), `Tokens` (`len`, `is_empty`, `range`, `verify`), `keyword`, `char_width`,
   `stray_width`, `decode`, `find` and the five scans, `Lexer::inner_end`, `push`, `diag`,
   `elm_col`, `lines_in`, `significant`, `token`, `name`, `tab_diag` (four reports of one kind),
-  `lower`, `upper`, `block_comment` (its tab-run rule, which spans a nested `{-`, is the
-  snapshot's), `number`, `escape`, `string`, `char_literal`, `lex`, `scan_tests`.
+  `lower`, `block_comment` (its tab-run rule, which spans a nested `{-`, is the snapshot's),
+  `lex`. Changed above: `run`, `operator_run`, `glsl`, `upper`, `number`, `escape`, `string`,
+  `char_literal`, the width and class functions, `scan_tests`.
