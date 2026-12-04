@@ -417,6 +417,78 @@ a long CPU-bound handler blocks its core, and per-core rings make load balancing
 Decision rule: add work stealing (and atomic counts for stolen tasks) only if measured
 imbalance shows it.
 
+**Numeric types** (Claude, on research; the owner may override). `Int` and `Float` are the
+only types with full arithmetic; everything else is for a specific job.
+- `Int`: 64-bit, overflow traps (above). Bit patterns (hashes, checksums, `u64` wire fields)
+  live in `Int` through wrapping operations, logical and arithmetic shifts, and popcount,
+  leading/trailing zeros, rotate and byte swap with defined results at zero (Go's
+  `math/bits` model; Cranelift has all of them). No unsigned arithmetic types: the Google
+  C++ style guide ("On Unsigned Integers"), the C++ Core Guidelines (ES.100-ES.107: unsigned
+  only for bit manipulation) and Swift ("`Int` is preferred, even when the values to be
+  stored are known to be nonnegative") agree, and Go's maintainers kept `len` signed for the
+  same `len - 1` bugs.
+- `Float`: 64-bit IEEE. No implicit fused multiply-add (an explicit `fma`, correctly rounded
+  everywhere); `min`/`max` with NaN and signed zero pinned once, as base Wasm SIMD does.
+- `Byte`: unsigned 8-bit, a storage and bit type: no `+`; `toInt`, `fromInt : Int -> Maybe
+  Byte`, `wrap`, and bitwise operations. Literals are checked against the expected type at
+  compile time (`0xFF : Byte` is fine, `256 : Byte` is an error). It is what `Bytes` holds
+  and what `Simd` lanes are made of.
+- `Decimal`: built in, Roc's representation (a 128-bit integer scaled by 10^18,
+  `src/builtins/dec.zig`; Roc's tutorial: "the best default choice for ... currency"), with
+  trapping `+ - *` and division and rounding that name their rounding mode. Built in rather
+  than a library because it needs a 128-bit representation and literals (`12.50`).
+- `BigInt`: a library type backed by runtime primitives; arbitrary precision costs a tag
+  check per operation (Koka's `kklib/integer.h`; Lean's small `Int` is only 32-bit), so it
+  stays out of `Int`.
+- Literals: an integer literal is `Int`, `Float` or `Decimal` (and `Byte` when expected); a
+  fractional literal is `Float` or `Decimal`; unconstrained, they default to `Int` and
+  `Float`. Elm's `number` class grows to include `Decimal`.
+- Not now: other sized integers and `Float32`. Narrower types pay off only in memory density
+  and SIMD lanes, never in arithmetic: on current cores 32- and 64-bit add and multiply cost
+  the same (Agner Fog's tables: Skylake and Zen 4; only Intel's 64-bit divide is slower).
+  Binary formats read and write fixed widths through `Bytes` functions that return `Int`. If
+  a workload shows record or array density matters, add storage-only sized types then; no
+  language makes "storage only" a formal rule (Ada's packed components come closest), so it
+  waits for evidence. `Float32` arrives with `Simd` float lanes if ever needed.
+
+**`Simd` and CPU primitives.** Fixed 128-bit vectors only: the common width of SSE, NEON and
+Wasm SIMD128, which every portable design settles on (Rust `std::simd`, Zig `@Vector`, .NET
+`Vector128`, Highway); wider is not always faster (simdjson's Loongson 256-bit kernel is 5%
+slower than its 128-bit one, `doc/implementation-selection.md`) and AVX-512 downclocks some
+Intel parts (.NET 8 intrinsics post). Every operation has one exact result on every CPU:
+`lookup` gives 0 for indices of 16 and over, float `min`/`max` pin NaN and signed zero, no
+relaxed operations (the Wasm relaxed-SIMD proposal shows what nondeterminism looks like).
+Masks offer `firstSet`, `count`, `any` and `all` beside `bits`, because AArch64 has no
+movemask and the cheap `shrn` form gives 4 bits per lane (Arm's measurements: 3-15%). The
+scalar lowering is the reference every lowering is tested against on x86-64 and AArch64.
+The CPU level is chosen at compile time, never in the language: x86-64-v2 by default (POPCNT,
+SSE4.2, SSSE3 `pshufb`), raisable to v3; ARMv8-A with NEON. Runtime dispatch can come later
+since results are identical either way. CRC32C, AES rounds and carry-less multiply are pure
+functions with one definition; Cranelift has no opcodes for them (checked: none in
+`cranelift/codegen/meta/src/shared/instructions.rs`), so they start as runtime primitives
+using the hardware, and become Cranelift opcodes upstream only if a profile shows the call
+matters. Float parsing and shortest printing stay runtime primitives.
+
+**Calling C.** Roc's platform model: nuni code never calls C; the platform's host, written
+in Rust, wraps C libraries and offers them as pure functions and `Task`s, so purity and
+memory safety hold by construction. The host boundary uses the C calling convention
+(System V on Linux) with no runtime transition, unlike Go's cgo at about 50-60 ns per call
+(golang/go#42469) or GHC's `safe` calls; nuni-to-nuni calls use Cranelift's `Tail`
+convention, for guaranteed tail calls (state machines, mutual recursion). Crossing rules,
+after Lean 4's FFI (its reference manual): scalars unboxed; buffers lent as pointer and
+length for one call, copied or owned by the host if kept; reference-counted values
+borrowed by default, owned explicitly; structs by pointer (Cranelift's by-value struct
+passing is fragile, and removed on AArch64); no varargs (Cranelift has none,
+wasmtime#1030), so the host wraps variadic C; no callbacks from C into nuni (the host turns
+events into `Task` completions); C resources are host handles with explicit close and a
+finalizer as backstop. Blocking C calls go to a bounded blocking pool and complete back on
+the owning core's ring (tokio's `spawn_blocking`, monoio's pluggable pool; Go retakes a
+blocked thread's processor after a 20 us sysmon tick, `runtime/proc.go`); sans-I/O libraries
+run on the cores themselves (rustls: "doesn't make or accept TCP connections"; c-ares on
+socket-state callbacks). Main risk: the host keeps the ownership contract by hand, and a
+mismatch is a use-after-free nuni cannot see; so the host's API is declared once in nuni
+types and the compiler generates the Rust side of each crossing.
+
 **Platforms.** The language, `Task`, sockets, files and `Simd` are one API with identical
 results everywhere; underneath, the runtime has a per-OS I/O backend (`io_uring` on Linux,
 `kqueue` on macOS and BSD, IOCP on Windows) behind a completion-based interface (the model
