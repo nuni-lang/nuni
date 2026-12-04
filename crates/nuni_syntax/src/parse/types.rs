@@ -30,38 +30,17 @@ impl Parser<'_> {
         )
     }
 
-    /// A type expression.
+    /// A type expression, one level of nesting.
     pub(super) fn tipe(&mut self) {
-        if !self.enter() {
-            self.missing();
-            self.leave();
-            return;
-        }
-        let m = self.mark();
-        self.type_app();
-        let mut arrows = 0;
-        while self.eat_word(ARROW) {
-            self.type_app();
-            arrows += 1;
-        }
-        if arrows > 0 {
-            self.finish(SyntaxKind::TArrow, m);
-        }
-        self.leave();
+        self.nested(|p| {
+            let m = p.mark();
+            p.joined(m, ARROW, Self::type_app, SyntaxKind::TArrow);
+        });
     }
 
     /// `Upper term*` or a term (`Parse/Type.hs` `app`).
     fn type_app(&mut self) {
-        if matches!(self.peek(), Some(TokenKind::UpperName | TokenKind::QualUpper))
-            && self.continues()
-        {
-            let m = self.mark();
-            self.bump();
-            self.repeat(Self::starts_type_term, Self::type_term);
-            self.finish(SyntaxKind::TCon, m);
-        } else {
-            self.type_term();
-        }
+        self.applied(Self::starts_type_term, Self::type_term, SyntaxKind::TCon);
     }
 
     /// One type term (`Parse/Type.hs` `term`).
@@ -82,19 +61,19 @@ impl Parser<'_> {
                     self.bump();
                     self.finish(SyntaxKind::TUnit, m);
                 } else {
-                    self.tipe();
-                    let mut n = 1;
-                    while self.eat(TokenKind::Comma) {
-                        self.tipe();
-                        n += 1;
-                    }
+                    let n = self.comma_list(Self::tipe);
                     self.expect(TokenKind::RParen, messages::UNCLOSED_PAREN);
                     self.finish(if n == 1 { SyntaxKind::TParen } else { SyntaxKind::TTuple }, m);
                 }
             }
             Some(TokenKind::LBrace) if self.continues() => {
                 self.bump();
-                self.record_type_body();
+                self.record_fields(
+                    (TokenKind::Colon, messages::MISSING_FIELD_COLON),
+                    Self::tipe,
+                    SyntaxKind::TField,
+                    messages::UNCLOSED_RECORD_TYPE,
+                );
                 self.finish(SyntaxKind::TRecord, m);
             }
             _ => {
@@ -102,37 +81,5 @@ impl Parser<'_> {
                 self.missing();
             }
         }
-    }
-
-    /// After `{`: `}`, or `ext | field, …}`, or `field, …}`.
-    fn record_type_body(&mut self) {
-        if self.eat(TokenKind::RBrace) {
-            return;
-        }
-        if self.peek() == Some(TokenKind::LowerName)
-            && self.peek_at(1) == Some(TokenKind::Bar)
-            && self.continues()
-            && self.continues_at(1)
-        {
-            // `{ r | … }`: the extension variable and `|` are the record's own tokens.
-            self.bump();
-            self.bump();
-        }
-        loop {
-            let f = self.mark();
-            if self.eat(TokenKind::LowerName) {
-                if self.expect(TokenKind::Colon, messages::MISSING_FIELD_COLON) {
-                    self.tipe();
-                }
-            } else {
-                self.error(codes::PARSE_ERROR, messages::MISSING_FIELD_NAME);
-                self.missing();
-            }
-            self.finish(SyntaxKind::TField, f);
-            if !self.eat(TokenKind::Comma) {
-                break;
-            }
-        }
-        self.expect(TokenKind::RBrace, messages::UNCLOSED_RECORD_TYPE);
     }
 }

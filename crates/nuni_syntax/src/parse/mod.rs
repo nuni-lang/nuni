@@ -116,6 +116,10 @@ struct Parser<'t> {
 /// No name at this significant token.
 const NO_SYM: u32 = u32::MAX;
 
+/// A qualified name (`A.b`): named, so not a punctuation run, but equal to no unqualified name
+/// (`sym_at` is compared with the local symbols of words, of `-` and of annotated names).
+const QUALIFIED: u32 = NO_SYM - 1;
+
 /// Where a node started: the node count and its first token.
 #[derive(Clone, Copy)]
 struct Mark {
@@ -211,31 +215,36 @@ impl<'t> Parser<'t> {
         Mark { nodes: self.nodes.len(), first: self.after_prev() }
     }
 
+    /// Closes a node of `kind` begun at `m`: it holds the nodes and tokens since.
     fn finish(&mut self, kind: SyntaxKind, m: Mark) {
         let end = self.after_prev().max(m.first);
-        let subtree_size = (self.nodes.len() - m.nodes + 1) as u32;
-        self.nodes.push(Node {
-            kind,
-            flags: 0,
-            first_token: m.first,
-            end_token: end,
-            subtree_size,
-        });
+        self.push_node(kind, m.first, end, self.nodes.len() - m.nodes + 1);
     }
 
+    /// An empty `Missing` node where something required is absent.
     fn missing(&mut self) {
         let at = self.after_prev();
-        self.nodes.push(Node {
-            kind: SyntaxKind::Missing,
-            flags: 0,
-            first_token: at,
-            end_token: at,
-            subtree_size: 1,
-        });
+        self.push_node(SyntaxKind::Missing, at, at, 1);
+    }
+
+    fn push_node(&mut self, kind: SyntaxKind, first: u32, end: u32, subtree_size: usize) {
+        let subtree_size = subtree_size as u32;
+        self.nodes.push(Node { kind, flags: 0, first_token: first, end_token: end, subtree_size });
     }
 
     fn bump(&mut self) {
         self.pos += 1;
+    }
+
+    fn bump_n(&mut self, n: usize) {
+        self.pos += n;
+    }
+
+    /// Consumes every token up to the next top-level item.
+    fn bump_to_boundary(&mut self) {
+        while !self.at_boundary() {
+            self.bump();
+        }
     }
 
     /// Whether the significant tokens at `self.pos + k` match `word`, each byte-adjacent to
@@ -250,9 +259,7 @@ impl<'t> Parser<'t> {
     /// Consumes the punctuation word `word` if it is next and continues the declaration.
     fn eat_word(&mut self, word: &[TokenKind]) -> bool {
         if self.at_word(0, word) && self.continues() {
-            for _ in word {
-                self.bump();
-            }
+            self.bump_n(word.len());
             true
         } else {
             false
@@ -280,19 +287,94 @@ impl<'t> Parser<'t> {
         }
     }
 
-    /// The rest of a definition after its annotation: the name, the parameters, `=` and the
-    /// body, closed as a `ValueDecl` begun at `m` (Elm's `definition`, the same at the top
-    /// level and in `let`).
-    fn definition(&mut self, m: Mark) {
-        self.bump(); // the defined name
-        self.repeat(Self::starts_pattern_term, Self::param);
-        if self.eat(TokenKind::Equals) {
-            self.expr();
+    /// Parses `one` as one level of nesting (I5): past [`MAX_DEPTH`], a `Missing` instead.
+    fn nested(&mut self, one: fn(&mut Self)) {
+        if self.enter() {
+            one(self);
         } else {
-            self.error(codes::PARSE_ERROR, messages::MISSING_DEFINITION_EQUALS);
             self.missing();
         }
-        self.finish(SyntaxKind::ValueDecl, m);
+        self.leave();
+    }
+
+    /// `one ("," one)*`: returns how many.
+    fn comma_list(&mut self, one: fn(&mut Self)) -> usize {
+        one(self);
+        let mut n = 1;
+        while self.eat(TokenKind::Comma) {
+            one(self);
+            n += 1;
+        }
+        n
+    }
+
+    /// `Upper term*` or a term (types' `app`, patterns' `exprPart`): a head name with its
+    /// arguments is a `kind` node.
+    fn applied(&mut self, starts: fn(&Self) -> bool, term: fn(&mut Self), kind: SyntaxKind) {
+        if matches!(self.peek(), Some(TokenKind::UpperName | TokenKind::QualUpper))
+            && self.continues()
+        {
+            let m = self.mark();
+            self.bump();
+            self.repeat(starts, term);
+            self.finish(kind, m);
+        } else {
+            term(self);
+        }
+    }
+
+    /// `one (word one)*`, one flat `kind` node begun at `m` when there is a `word` (`->` in
+    /// types, `::` in patterns).
+    fn joined(&mut self, m: Mark, word: &[TokenKind], one: fn(&mut Self), kind: SyntaxKind) {
+        one(self);
+        let mut joins = 0;
+        while self.eat_word(word) {
+            one(self);
+            joins += 1;
+        }
+        if joins > 0 {
+            self.finish(kind, m);
+        }
+    }
+
+    /// After `{` of a record or record type: `}`, or `[base |] field, … }` where a field is
+    /// `name sep value`, a `field` node. Returns whether there is a base (an update or an
+    /// extensible record type).
+    fn record_fields(
+        &mut self,
+        (sep, sep_msg): (TokenKind, Message),
+        value: fn(&mut Self),
+        field: SyntaxKind,
+        close_msg: Message,
+    ) -> bool {
+        if self.eat(TokenKind::RBrace) {
+            return false;
+        }
+        // `{ r | … }`: the base and `|` are the record's own tokens.
+        let base = self.peek() == Some(TokenKind::LowerName)
+            && self.continues()
+            && self.peek_at(1) == Some(TokenKind::Bar)
+            && self.continues_at(1);
+        if base {
+            self.bump_n(2);
+        }
+        loop {
+            let f = self.mark();
+            if self.eat(TokenKind::LowerName) {
+                if self.expect(sep, sep_msg) {
+                    value(self);
+                }
+            } else {
+                self.error(codes::PARSE_ERROR, messages::MISSING_FIELD_NAME);
+                self.missing();
+            }
+            self.finish(field, f);
+            if !self.eat(TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect(TokenKind::RBrace, close_msg);
+        base
     }
 
     /// Requires `k` next, in the current declaration.
@@ -306,47 +388,61 @@ impl<'t> Parser<'t> {
         }
     }
 
-    /// Whether the next tokens are an operator in parentheses, `(op)`, all adjacent (Elm:
-    /// `word1 '('`, `Symbol.operator`, `word1 ')'`), and not a reserved one (`.`, `|`, `->`,
-    /// `=`, `:`, `Parse/Symbol.hs`). Returns the number of operator characters.
-    fn paren_operator(&self) -> Option<usize> {
-        if self.peek() != Some(TokenKind::LParen) || !self.continues() {
-            return None;
-        }
+    /// The number of byte-adjacent operator-character tokens from `self.pos + k`.
+    fn op_run(&self, k: usize) -> usize {
         let mut n = 0;
-        while self.peek_at(1 + n).is_some_and(TokenKind::is_op_char) && self.adjacent(1 + n) {
+        while self.peek_at(k + n).is_some_and(TokenKind::is_op_char)
+            && (n == 0 || self.adjacent(k + n))
+        {
             n += 1;
         }
+        n
+    }
+
+    /// Whether the run at `self.pos + k` is punctuation, not an operator (`=`, `|`, `->`,
+    /// `:`, `.`, `..`; `Parse/Symbol.hs` `operator`). The lexer names no such run.
+    fn reserved_run(&self, k: usize) -> bool {
+        self.sym_at(k) == NO_SYM
+    }
+
+    /// The operator of an operator reference, after its `(`: a run at `self.pos + k` closed
+    /// by an adjacent `)` (Elm's `Symbol.operator`, then `word1 ')'`), and not reserved; `..`
+    /// is the exception, an operator to Elm, which reserves only `.`, `|`, `->`, `=` and `:`.
+    /// Returns its length.
+    fn closed_operator(&self, k: usize) -> Option<usize> {
+        let n = self.op_run(k);
         let closed =
-            n > 0 && self.peek_at(1 + n) == Some(TokenKind::RParen) && self.adjacent(1 + n);
-        // A reserved run has no name (see `lex`); `..` has none either, but it is an operator
-        // to Elm's `Symbol.operator`, which reserves only `.`, `|`, `->`, `=` and `:`.
-        let dot_dot = n == 2 && self.peek_at(1) == Some(TokenKind::Dot);
-        (closed && (dot_dot || self.sym_at(1) != NO_SYM)).then_some(n)
+            n > 0 && self.peek_at(k + n) == Some(TokenKind::RParen) && self.adjacent(k + n);
+        let dot_dot = n == 2 && self.peek_at(k) == Some(TokenKind::Dot);
+        (closed && (dot_dot || !self.reserved_run(k))).then_some(n)
     }
 
+    /// Whether the next tokens are an operator in parentheses, `(op)`, all adjacent (Elm:
+    /// `word1 '('`, [`Parser::closed_operator`]). Returns the number of operator characters.
+    fn paren_operator(&self) -> Option<usize> {
+        if self.peek() != Some(TokenKind::LParen) || !self.continues() || !self.adjacent(1) {
+            return None;
+        }
+        self.closed_operator(1)
+    }
+
+    /// The span of significant token `at`, if there is one.
+    fn span_of(&self, at: usize) -> Option<Span> {
+        let (s, e) = self.toks.range(*self.toks.sig.get(at)?);
+        Some(Span::new(self.file, s, e))
+    }
+
+    /// The current token's span, or an empty one at the end of the file.
     fn span_of_current(&self) -> Span {
-        match self.toks.sig.get(self.pos) {
-            Some(&t) => {
-                let (s, e) = self.toks.range(t);
-                Span::new(self.file, s, e)
-            }
-            None => {
-                let end = *self.toks.start.last().unwrap_or(&0);
-                Span::new(self.file, end, end)
-            }
-        }
+        self.span_of(self.pos).unwrap_or_else(|| {
+            let end = *self.toks.start.last().unwrap_or(&0);
+            Span::new(self.file, end, end)
+        })
     }
 
-    /// The span of the significant token at `self.pos + k`.
+    /// The span of the significant token at `self.pos + k`, else the current one's.
     fn span_at(&self, k: usize) -> Span {
-        match self.toks.sig.get(self.pos + k) {
-            Some(&t) => {
-                let (s, e) = self.toks.range(t);
-                Span::new(self.file, s, e)
-            }
-            None => self.span_of_current(),
-        }
+        self.span_of(self.pos + k).unwrap_or_else(|| self.span_of_current())
     }
 
     fn error(&mut self, code: DiagCode, msg: Message) {
@@ -363,9 +459,7 @@ impl<'t> Parser<'t> {
             return;
         }
         let m = self.mark();
-        while !self.at_boundary() {
-            self.bump();
-        }
+        self.bump_to_boundary();
         self.finish(SyntaxKind::Error, m);
     }
 
@@ -422,7 +516,6 @@ impl<'t> Parser<'t> {
     // ---- file structure ----
 
     fn file(&mut self) {
-        let m = Mark { nodes: 0, first: 0 };
         // The header and every declaration start on a fresh line at column 1
         // (`Parse/Module.hs` `freshLine`); an indented first token is a syntax error.
         if !self.at_end() && !self.at_boundary() {
@@ -466,23 +559,9 @@ impl<'t> Parser<'t> {
         }
         self.check_effects();
         // Eof owns the trailing trivia.
-        let eof_first = self.after_prev();
         let n_tokens = self.toks.len() as u32;
-        self.nodes.push(Node {
-            kind: SyntaxKind::Eof,
-            flags: 0,
-            first_token: eof_first,
-            end_token: n_tokens,
-            subtree_size: 1,
-        });
-        let subtree_size = self.nodes.len() as u32 + 1;
-        self.nodes.push(Node {
-            kind: SyntaxKind::File,
-            flags: 0,
-            first_token: m.first,
-            end_token: n_tokens,
-            subtree_size,
-        });
+        self.push_node(SyntaxKind::Eof, self.after_prev(), n_tokens, 1);
+        self.push_node(SyntaxKind::File, 0, n_tokens, self.nodes.len() + 1);
     }
 
     /// Elm's `checkEffects` (`Parse/Module.hs:108-137`), after the whole module parsed: which
@@ -540,7 +619,7 @@ pub fn parse(
         }
         if k < tokens.sig.len() && tokens.sig[k] == tok {
             let (q, name) = name_syms.syms[n];
-            sig_sym[k] = if q == NO_QUALIFIER { name } else { NO_SYM - 1 };
+            sig_sym[k] = if q == NO_QUALIFIER { name } else { QUALIFIED };
         }
     }
     let ctx_syms = CTX_WORDS.map(|w| LocalSym::as_u32(names.intern(w)));
@@ -621,7 +700,7 @@ fn limit_depth(tree: &mut SyntaxTree, file: FileId) {
         }
         height[i] = h + 1;
     }
-    let items: Vec<NodeId> = crate::ast::Syntax::root(tree).children_rev().collect();
+    let items: Vec<NodeId> = Syntax::root(tree).children_rev().collect();
     for item in items.into_iter().rev() {
         if height[item.0 as usize] < MAX_DEPTH {
             continue;
@@ -642,7 +721,7 @@ fn limit_depth(tree: &mut SyntaxTree, file: FileId) {
             let mut deep = item;
             loop {
                 let want = height[deep.0 as usize] - 1;
-                match crate::ast::Syntax::new(tree, deep)
+                match Syntax::new(tree, deep)
                     .children_rev()
                     .find(|c| height[c.0 as usize] == want && want > 0)
                 {

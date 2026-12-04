@@ -21,29 +21,12 @@
 
 use nuni_base::codes;
 
-use super::{ARROW, NO_SYM, Parser};
+use super::{ARROW, Parser};
 use crate::cst::SyntaxKind;
 use crate::lex::TokenKind;
 use crate::messages;
 
 impl Parser<'_> {
-    /// The number of byte-adjacent operator-character tokens from `self.pos + k`.
-    fn op_run(&self, k: usize) -> usize {
-        let mut n = 0;
-        while self.peek_at(k + n).is_some_and(TokenKind::is_op_char)
-            && (n == 0 || self.adjacent(k + n))
-        {
-            n += 1;
-        }
-        n
-    }
-
-    /// Whether the run at `self.pos + k` is punctuation, not an operator (`=`, `|`, `->`,
-    /// `:`, `.`, `..`; `Parse/Symbol.hs` `operator`). The lexer names no such run.
-    fn reserved_run(&self, k: usize) -> bool {
-        self.sym_at(k) == NO_SYM
-    }
-
     /// Whether a term starts at `self.pos + k` (by kind only).
     fn term_start_at(&self, k: usize) -> bool {
         match self.peek_at(k) {
@@ -93,22 +76,18 @@ impl Parser<'_> {
             )
     }
 
-    /// An expression (`expression`).
+    /// An expression (`expression`), one level of nesting.
     pub(super) fn expr(&mut self) {
-        if !self.enter() {
-            self.missing();
-            self.leave();
-            return;
-        }
-        if self.starts_block() {
-            self.block();
-        } else if self.starts_neg_term() {
-            self.chain();
-        } else {
-            self.error(codes::PARSE_ERROR, messages::MISSING_EXPRESSION);
-            self.missing();
-        }
-        self.leave();
+        self.nested(|p| {
+            if p.starts_block() {
+                p.block();
+            } else if p.starts_neg_term() {
+                p.chain();
+            } else {
+                p.error(codes::PARSE_ERROR, messages::MISSING_EXPRESSION);
+                p.missing();
+            }
+        });
     }
 
     /// `let`, `if`, `case` or a lambda.
@@ -152,7 +131,7 @@ impl Parser<'_> {
         loop {
             let before = self.pos;
             if self.at_negated_argument() {
-                let n = self.mark();
+                let neg = self.mark();
                 self.bump();
                 if self.continues() && self.term_start_at(0) {
                     self.term();
@@ -160,7 +139,7 @@ impl Parser<'_> {
                     self.error(codes::PARSE_ERROR, messages::MISSING_NEGATED_TERM);
                     self.missing();
                 }
-                self.finish(SyntaxKind::ENegate, n);
+                self.finish(SyntaxKind::ENegate, neg);
             } else if self.starts_term()
                 || (self.continues() && self.peek() == Some(TokenKind::Dot))
             {
@@ -191,11 +170,8 @@ impl Parser<'_> {
             && self.peek().is_some_and(TokenKind::is_op_char)
             && !self.reserved_run(0)
         {
-            let n = self.op_run(0);
             let o = self.mark();
-            for _ in 0..n {
-                self.bump();
-            }
+            self.bump_n(self.op_run(0));
             self.finish(SyntaxKind::Operator, o);
             ops += 1;
             if self.starts_block() {
@@ -255,7 +231,13 @@ impl Parser<'_> {
                 false
             }
             Some(TokenKind::LBrace) => {
-                let update = self.record();
+                self.bump(); // {
+                let update = self.record_fields(
+                    (TokenKind::Equals, messages::MISSING_FIELD_EQUALS),
+                    Self::expr,
+                    SyntaxKind::EField,
+                    messages::UNCLOSED_RECORD,
+                );
                 self.finish(
                     if update { SyntaxKind::ERecordUpdate } else { SyntaxKind::ERecord },
                     m,
@@ -325,20 +307,13 @@ impl Parser<'_> {
                 return SyntaxKind::EUnit;
             }
             if self.peek().is_some_and(TokenKind::is_op_char) {
-                let n = self.op_run(0);
-                let closed = self.peek_at(n) == Some(TokenKind::RParen) && self.adjacent(n);
-                // `..` is an operator to Elm's `Symbol.operator`, though the lexer names no
-                // punctuation run.
-                let dot_dot = n == 2 && self.peek() == Some(TokenKind::Dot);
-                if closed && (dot_dot || !self.reserved_run(0)) {
-                    for _ in 0..=n {
-                        self.bump();
-                    }
+                if let Some(n) = self.closed_operator(0) {
+                    self.bump_n(n + 1);
                     return SyntaxKind::EOperatorRef;
                 }
                 // `(-x …)` negates, and `(.x …)` is an accessor (Elm falls through to
                 // `expression` for a `.`); any other operator must be closed at once.
-                let minus = n == 1 && self.peek() == Some(TokenKind::Minus);
+                let minus = self.op_run(0) == 1 && self.peek() == Some(TokenKind::Minus);
                 if !minus && self.peek() != Some(TokenKind::Dot) {
                     self.error(codes::PARSE_ERROR, messages::UNCLOSED_OPERATOR_REF);
                     while self.continues() && self.peek() != Some(TokenKind::RParen) {
@@ -349,12 +324,7 @@ impl Parser<'_> {
                 }
             }
         }
-        self.expr();
-        let mut n = 1;
-        while self.eat(TokenKind::Comma) {
-            self.expr();
-            n += 1;
-        }
+        let n = self.comma_list(Self::expr);
         self.expect(TokenKind::RParen, messages::UNCLOSED_PAREN);
         if n == 1 { SyntaxKind::EParen } else { SyntaxKind::ETuple }
     }
@@ -362,50 +332,10 @@ impl Parser<'_> {
     /// After `[`: `]` or items (`list`).
     fn list(&mut self) {
         self.bump(); // [
-        if self.eat(TokenKind::RBracket) {
-            return;
+        if !self.eat(TokenKind::RBracket) {
+            self.comma_list(Self::expr);
+            self.expect(TokenKind::RBracket, messages::UNCLOSED_LIST);
         }
-        loop {
-            self.expr();
-            if !self.eat(TokenKind::Comma) {
-                break;
-            }
-        }
-        self.expect(TokenKind::RBracket, messages::UNCLOSED_LIST);
-    }
-
-    /// After `{`: `}`, `name | field = e, … }` or `field = e, … }` (`record`). Returns whether
-    /// it is an update.
-    fn record(&mut self) -> bool {
-        self.bump(); // {
-        if self.eat(TokenKind::RBrace) {
-            return false;
-        }
-        let update = self.peek() == Some(TokenKind::LowerName)
-            && self.continues()
-            && self.peek_at(1) == Some(TokenKind::Bar)
-            && self.continues_at(1);
-        if update {
-            self.bump();
-            self.bump();
-        }
-        loop {
-            let f = self.mark();
-            if self.eat(TokenKind::LowerName) {
-                if self.expect(TokenKind::Equals, messages::MISSING_FIELD_EQUALS) {
-                    self.expr();
-                }
-            } else {
-                self.error(codes::PARSE_ERROR, messages::MISSING_FIELD_NAME);
-                self.missing();
-            }
-            self.finish(SyntaxKind::EField, f);
-            if !self.eat(TokenKind::Comma) {
-                break;
-            }
-        }
-        self.expect(TokenKind::RBrace, messages::UNCLOSED_RECORD);
-        update
     }
 
     /// `\pat … -> e` (`function`).
@@ -526,20 +456,15 @@ impl Parser<'_> {
         self.first_ok = Some(self.pos);
         if self.peek() == Some(TokenKind::LowerName) {
             let name = self.sym_at(0);
-            if self.peek_at(1) == Some(TokenKind::Colon) && self.continues_at(1) {
-                let a = self.mark();
-                self.bump(); // name
-                self.bump(); // :
-                self.tipe();
-                self.finish(SyntaxKind::Annotation, a);
-                if !(self.aligned()
+            // The definition repeats the annotated name on an aligned line.
+            if self.annotation()
+                && !(self.aligned()
                     && self.peek() == Some(TokenKind::LowerName)
                     && self.sym_at(0) == name)
-                {
-                    self.error(codes::ANNOTATION_NAME_MISMATCH, messages::ANNOTATION_NAME_MISMATCH);
-                    self.finish(SyntaxKind::ValueDecl, m);
-                    return;
-                }
+            {
+                self.error(codes::ANNOTATION_NAME_MISMATCH, messages::ANNOTATION_NAME_MISMATCH);
+                self.finish(SyntaxKind::ValueDecl, m);
+                return;
             }
             self.definition(m);
         } else if self.starts_pattern_term() {

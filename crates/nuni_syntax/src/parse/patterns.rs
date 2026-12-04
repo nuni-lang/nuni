@@ -39,56 +39,27 @@ impl Parser<'_> {
         )
     }
 
-    /// A full pattern (`Parse/Pattern.hs` `expression`).
+    /// A full pattern (`Parse/Pattern.hs` `expression`), one level of nesting.
     pub(super) fn pattern(&mut self) {
-        if !self.enter() {
-            self.missing();
-            self.leave();
-            return;
-        }
-        let m = self.mark();
-        self.pattern_part();
-        let mut conses = 0;
-        while self.eat_word(CONS) {
-            self.pattern_part();
-            conses += 1;
-        }
-        if conses > 0 {
-            self.finish(SyntaxKind::PCons, m);
-        }
-        if self.eat(TokenKind::KwAs) {
-            if !self.eat(TokenKind::LowerName) {
-                self.error(codes::PARSE_ERROR, messages::MISSING_ALIAS_NAME);
-                self.missing();
+        self.nested(|p| {
+            let m = p.mark();
+            p.joined(m, CONS, Self::pattern_part, SyntaxKind::PCons);
+            if p.eat(TokenKind::KwAs) {
+                p.expect(TokenKind::LowerName, messages::MISSING_ALIAS_NAME);
+                p.finish(SyntaxKind::PAs, m);
             }
-            self.finish(SyntaxKind::PAs, m);
-        }
-        self.leave();
+        });
     }
 
     /// `Upper term*` or a term (`exprPart`).
     fn pattern_part(&mut self) {
-        if matches!(self.peek(), Some(TokenKind::UpperName | TokenKind::QualUpper))
-            && self.continues()
-        {
-            let m = self.mark();
-            self.bump();
-            self.repeat(Self::starts_pattern_term, Self::pattern_term);
-            self.finish(SyntaxKind::PCtor, m);
-        } else {
-            self.pattern_term();
-        }
+        self.applied(Self::starts_pattern_term, Self::pattern_term, SyntaxKind::PCtor);
     }
 
     /// A parameter or `let` destructuring: one pattern term, counted as a nesting level like a
     /// whole pattern (the terms inside a pattern are counted by [`Parser::pattern`]).
     pub(super) fn param(&mut self) {
-        if self.enter() {
-            self.pattern_term();
-        } else {
-            self.missing();
-        }
-        self.leave();
+        self.nested(Self::pattern_term);
     }
 
     /// One pattern term (`Parse/Pattern.hs` `term`).
@@ -125,12 +96,7 @@ impl Parser<'_> {
                 if self.eat(TokenKind::RParen) {
                     self.finish(SyntaxKind::PUnit, m);
                 } else {
-                    self.pattern();
-                    let mut n = 1;
-                    while self.eat(TokenKind::Comma) {
-                        self.pattern();
-                        n += 1;
-                    }
+                    let n = self.comma_list(Self::pattern);
                     self.expect(TokenKind::RParen, messages::UNCLOSED_PAREN);
                     self.finish(if n == 1 { SyntaxKind::PParen } else { SyntaxKind::PTuple }, m);
                 }
@@ -138,12 +104,7 @@ impl Parser<'_> {
             Some(TokenKind::LBracket) => {
                 self.bump();
                 if !self.eat(TokenKind::RBracket) {
-                    loop {
-                        self.pattern();
-                        if !self.eat(TokenKind::Comma) {
-                            break;
-                        }
-                    }
+                    self.comma_list(Self::pattern);
                     self.expect(TokenKind::RBracket, messages::UNCLOSED_LIST_PATTERN);
                 }
                 self.finish(SyntaxKind::PList, m);

@@ -311,3 +311,49 @@ the frozen `parse_roundtrip_wellformed` copy, as `lex_roundtrip` has none). Cost
   `lower`, `block_comment` (its tab-run rule, which spans a nested `{-`, is the snapshot's),
   `lex`. Changed above: `run`, `operator_run`, `glsl`, `upper`, `number`, `escape`, `string`,
   `char_literal`, the width and class functions, `scan_tests`.
+
+## E4 CP6: the parser, line by line (2026-12-04)
+`crates/nuni_syntax/src/parse/`, every function read. Behaviour frozen: self-snapshot 0
+differences; negative check 0 mismatches (3,300 mutant cases, manifest matched); `dump cst`
+(tree, tokens, diagnostics, exit code) identical to CP5's on the 2,771 `.elm` files under
+`tests/` and 15,000 generated fragment strings; `parse_roundtrip_wellformed` fuzz: the frozen
+copy's 33,577 inputs replayed (996 s; the fuzz build checks the shape table on each) and 60 s
+of mutation from empty (2,054 runs). Cost through `syntax` (callgrind, CP5 against CP6):
+w1-typical-8000 +0.09%, s5-case-8x -0.06%, s5-record-8x +0.9%.
+
+The grammar repeated six shapes; each is now one combinator in `mod.rs`, and the grammar
+files read as the grammar:
+- dedupe: `nested` (enter a nesting level or put a `Missing`): `expr`, `pattern`, `tipe`,
+  `param` each opened with the same five lines.
+- dedupe: `comma_list` (`one ("," one)*`, counted): the paren/tuple of expressions, patterns
+  and types, and both lists.
+- dedupe: `applied` (`Upper term*` or a term): `type_app` and `pattern_part` were one function.
+- dedupe: `joined` (a flat node over `one (word one)*`): `tipe`'s arrows, `pattern`'s conses.
+- dedupe: `record_fields` (`}` or `[base |] field, … }`): the expression record and the
+  record type, which tested the base the same way and looped the same fields.
+- dedupe: `annotation` (`name : type`, if one starts here): the top-level and `let` copies.
+- dedupe: `closed_operator` (a closed, non-reserved run, `..` excepted): `paren_operator` and
+  `paren`'s operator reference; `op_run` and `reserved_run` moved beside it.
+- dedupe: `span_of` (a token's span): `span_of_current` and `span_at`; `push_node`: the five
+  `Node` literals (`finish`, `missing`, `Eof`, `File`).
+- simplify: `header` maps the first token to its `Effects` constructor (were the integers
+  1, 2, 3); `expect` replaces three hand-written "eat, else error and `Missing`" blocks
+  (manager field type, import alias, `as` name); `bump_n` and `bump_to_boundary` replace five
+  counting and boundary loops; `exposing`, `type_decl` and `list` lose their `loop`/`break`
+  forms.
+- polish: `QUALIFIED` names the symbol a qualified name gets (was `NO_SYM - 1`); `definition`
+  moved to `module.rs` beside `annotation`; `limit_depth` uses the imported `Syntax`.
+- kept, `mod.rs`: `ParseOptions`, `Ctx`, `CTX_WORDS`, `Effects`, `Parser` and `Mark`;
+  `n_sig`, `at_end`, `peek`, `peek_at`, `col_at`, `at_boundary`, `continues`, `continues_at`,
+  `aligned`, `pos_adjacent`, `adjacent`, `at_ctx`, `at_ctx_at`, `sym_at`, `after_prev`, `mark`,
+  `bump`, `at_word`, `eat_word`, `eat`, `repeat`, `expect`, `error`, `skip_to_boundary`,
+  `enter`, `leave`, `begin_item`, `end_item`, `file`, `check_effects`, `parse`,
+  `flag_items_at`, `limit_depth`.
+- kept, `module.rs`: `span_from`, `module_name`, `effect_manager`, `manager_field`, `exposed`,
+  `import`, `infix`, `decl`, `value_decl`, `variant`, `port_decl`.
+- kept, `expr.rs`: `term_start_at`, `starts_term`, `starts_neg_term`, `starts_block`, `block`,
+  `neg_term`, `at_negated_argument`, `application`, `chain`, `term`, `field_name`, `paren`,
+  `lambda`, `if_expr`, `case_expr`, `let_expr`, `let_def` (each changed only where a bullet
+  above says).
+- kept, `patterns.rs`: `starts_pattern_term`, `pattern_term`; `types.rs`: `starts_type_term`,
+  `type_term`.

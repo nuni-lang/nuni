@@ -3,7 +3,7 @@
 
 use nuni_base::{Span, codes};
 
-use super::{Ctx, DOT_DOT, Effects, Parser};
+use super::{Ctx, DOT_DOT, Effects, Mark, Parser};
 use crate::cst::SyntaxKind;
 use crate::lex::TokenKind;
 use crate::messages;
@@ -23,25 +23,21 @@ impl Parser<'_> {
         let start = self.pos;
         // The header's first token is at the item's start (a boundary), so it is consumed
         // directly; `module` after `port` or `effect` must continue the line.
-        let kind = match self.peek() {
-            Some(TokenKind::KwModule) => 1,
-            Some(TokenKind::KwPort) => 2,
-            _ => 3,
+        let effects: fn(Span) -> Effects = match self.peek() {
+            Some(TokenKind::KwModule) => Effects::Plain,
+            Some(TokenKind::KwPort) => Effects::Ports,
+            _ => Effects::Manager,
         };
+        let plain = self.peek() == Some(TokenKind::KwModule);
         self.bump();
-        if kind != 1 && !self.eat(TokenKind::KwModule) {
+        if !plain && !self.eat(TokenKind::KwModule) {
             self.error(codes::PARSE_ERROR, messages::MISSING_MODULE_KEYWORD);
             self.finish(SyntaxKind::ModuleHeader, m);
             return;
         }
-        let span = self.span_from(start);
-        self.effects = match kind {
-            1 => Effects::Plain(span),
-            2 => Effects::Ports(span),
-            _ => Effects::Manager(span),
-        };
+        self.effects = effects(self.span_from(start));
         self.module_name();
-        if kind == 3 {
+        if matches!(self.effects, Effects::Manager(_)) {
             self.effect_manager();
         }
         if self.expect(TokenKind::KwExposing, messages::MISSING_EXPOSING) {
@@ -102,10 +98,7 @@ impl Parser<'_> {
         };
         self.bump();
         self.expect(TokenKind::Equals, messages::MISSING_EQUALS);
-        if !self.eat(TokenKind::UpperName) {
-            self.error(codes::PARSE_ERROR, messages::MISSING_TYPE_NAME);
-            self.missing();
-        }
+        self.expect(TokenKind::UpperName, messages::MISSING_TYPE_NAME);
         self.finish(SyntaxKind::ManagerField, m);
         Some(w)
     }
@@ -122,14 +115,7 @@ impl Parser<'_> {
             self.eat_word(DOT_DOT);
             self.finish(SyntaxKind::ExposeAll, all);
         } else {
-            loop {
-                if !self.exposed() {
-                    break;
-                }
-                if !self.eat(TokenKind::Comma) {
-                    break;
-                }
-            }
+            while self.exposed() && self.eat(TokenKind::Comma) {}
         }
         self.expect(TokenKind::RParen, messages::UNCLOSED_EXPOSING);
         self.finish(SyntaxKind::Exposing, m);
@@ -139,9 +125,7 @@ impl Parser<'_> {
     fn exposed(&mut self) -> bool {
         let m = self.mark();
         if let Some(n) = self.paren_operator() {
-            for _ in 0..n + 2 {
-                self.bump();
-            }
+            self.bump_n(n + 2);
             self.finish(SyntaxKind::ExposedOperator, m);
             return true;
         }
@@ -181,10 +165,7 @@ impl Parser<'_> {
         if self.continues() && self.peek() == Some(TokenKind::KwAs) {
             let a = self.mark();
             self.bump();
-            if !self.eat(TokenKind::UpperName) {
-                self.error(codes::PARSE_ERROR, messages::MISSING_MODULE_ALIAS);
-                self.missing();
-            }
+            self.expect(TokenKind::UpperName, messages::MISSING_MODULE_ALIAS);
             self.finish(SyntaxKind::ImportAlias, a);
         }
         if self.continues() && self.peek() == Some(TokenKind::KwExposing) {
@@ -215,11 +196,7 @@ impl Parser<'_> {
             self.error(codes::PARSE_ERROR, messages::MISSING_PRECEDENCE);
         }
         match self.paren_operator() {
-            Some(n) => {
-                for _ in 0..n + 2 {
-                    self.bump();
-                }
-            }
+            Some(n) => self.bump_n(n + 2),
             None => self.error(codes::PARSE_ERROR, messages::MISSING_INFIX_OPERATOR),
         }
         self.expect(TokenKind::Equals, messages::MISSING_EQUALS);
@@ -260,9 +237,7 @@ impl Parser<'_> {
                 };
                 self.error(codes::PARSE_ERROR, msg);
                 self.bump();
-                while !self.at_boundary() {
-                    self.bump();
-                }
+                self.bump_to_boundary();
                 self.finish(SyntaxKind::Error, m);
             }
         }
@@ -270,16 +245,9 @@ impl Parser<'_> {
 
     /// `[name : type] name p … = expr` (`valueDecl`): an annotation must be followed, on a fresh
     /// line, by the definition of the same name (`chompMatchingName`).
-    fn value_decl(&mut self, m: super::Mark) {
+    fn value_decl(&mut self, m: Mark) {
         let name = self.sym_at(0);
-        // `Space.chompAndCheckIndent` runs before the `:`, so a `:` at column 1 is no
-        // annotation (and fails as a definition).
-        if self.peek_at(1) == Some(TokenKind::Colon) && self.continues_at(1) {
-            let a = self.mark();
-            self.bump(); // name
-            self.bump(); // :
-            self.tipe();
-            self.finish(SyntaxKind::Annotation, a);
+        if self.annotation() {
             if self.continues() {
                 // Something after the type that does not continue it.
                 self.error(codes::PARSE_ERROR, messages::STUCK_IN_ANNOTATION);
@@ -294,8 +262,37 @@ impl Parser<'_> {
         self.definition(m);
     }
 
+    /// `name : type`, if one starts here (the current token is a lower name). The indentation
+    /// check runs before the `:` (`Space.chompAndCheckIndent`), so a `:` at column 1 is no
+    /// annotation (and fails as a definition). Returns whether there was one.
+    pub(super) fn annotation(&mut self) -> bool {
+        if self.peek_at(1) != Some(TokenKind::Colon) || !self.continues_at(1) {
+            return false;
+        }
+        let a = self.mark();
+        self.bump_n(2); // name :
+        self.tipe();
+        self.finish(SyntaxKind::Annotation, a);
+        true
+    }
+
+    /// The rest of a definition after its annotation: the name, the parameters, `=` and the
+    /// body, closed as a `ValueDecl` begun at `m` (Elm's `definition`, the same at the top
+    /// level and in `let`).
+    pub(super) fn definition(&mut self, m: Mark) {
+        self.bump(); // the defined name
+        self.repeat(Self::starts_pattern_term, Self::param);
+        if self.eat(TokenKind::Equals) {
+            self.expr();
+        } else {
+            self.error(codes::PARSE_ERROR, messages::MISSING_DEFINITION_EQUALS);
+            self.missing();
+        }
+        self.finish(SyntaxKind::ValueDecl, m);
+    }
+
     /// `type alias Name a … = type` or `type Name a … = Ctor … | …` (`typeDecl`).
-    fn type_decl(&mut self, m: super::Mark) {
+    fn type_decl(&mut self, m: Mark) {
         self.bump(); // type
         let alias = self.at_ctx(Ctx::Alias) && self.continues();
         if alias {
@@ -311,11 +308,9 @@ impl Parser<'_> {
             self.finish(SyntaxKind::TypeAlias, m);
             return;
         }
-        loop {
+        self.variant();
+        while self.eat(TokenKind::Bar) {
             self.variant();
-            if !self.eat(TokenKind::Bar) {
-                break;
-            }
         }
         self.finish(SyntaxKind::CustomType, m);
     }
@@ -333,7 +328,7 @@ impl Parser<'_> {
     }
 
     /// `port name : type` (`portDecl`).
-    fn port_decl(&mut self, m: super::Mark) {
+    fn port_decl(&mut self, m: Mark) {
         self.bump(); // port
         if self.peek() == Some(TokenKind::LowerName) && self.continues() {
             let span = self.span_at(0);
