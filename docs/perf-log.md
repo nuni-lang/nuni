@@ -922,3 +922,12 @@ load 3.4–4.1, 22 workloads (letgen, mmgen, scalegen, W1, S5 chain and record, 
 (load 2.9–3.3): 8x −0.6% and −1.8% (spread 2.6–2.9%), 4x −0.9%: noise. Every other workload
 within its spread. `perf/scaling.sh`: at most 1.99x per doubling, per-importer flat
 (x0.994–x1.018). No guard change, no audit (the guard changed no code).
+
+## E4 CP1: the scalar scans only
+`perf/ab.sh` milestone-E3 (f9c62be) against 836ec79, median of 15 runs, load 3.1-3.8 (output
+`target/e4-cp1/ab.txt`). Through `syntax`: w1-typical-1000 -0.4%, w1-typical-8000 -2.3%,
+w2-longline-800000 -2.9%, s5-line-8x -9.2%, s5-case-8x +0.7%, s5-record-8x +0.9%, s5-nest-8x
++3.3%, s5-chain-8x +3.0% (spreads 2.9-9.8%). Through `main`: w1-typical-1000 +0.8%,
+w1-typical-8000 -3.0%, w2-longline-800000 -3.4%, s5-line-8x -3.5%, s5-case-8x +4.3% (spread
+3.8%). All inside the plan's 5% rule; no lexing workload slowed beyond noise. The corpus lex
+test reports 175.6 MB lexed in 0.88 s on one thread.
