@@ -929,5 +929,18 @@ within its spread. `perf/scaling.sh`: at most 1.99x per doubling, per-importer f
 w2-longline-800000 -2.9%, s5-line-8x -9.2%, s5-case-8x +0.7%, s5-record-8x +0.9%, s5-nest-8x
 +3.3%, s5-chain-8x +3.0% (spreads 2.9-9.8%). Through `main`: w1-typical-1000 +0.8%,
 w1-typical-8000 -3.0%, w2-longline-800000 -3.4%, s5-line-8x -3.5%, s5-case-8x +4.3% (spread
-3.8%). All inside the plan's 5% rule; no lexing workload slowed beyond noise. The corpus lex
-test reports 175.6 MB lexed in 0.88 s on one thread.
+3.8%). All inside the plan's 5% rule.
+
+`nuni_parity bench parse` (the corpus, one thread, median of 5 runs per round, old and new
+alternating for 3 rounds; `target/e4-cp1/bench*.txt`): milestone-E3 against the scalar scans
+(3da7223) at load 1.6-2.0: lex 0.850 → 0.898 s (+5.6%), lex+parse 1.048 → 1.094 s (+4.4%;
+rounds 1.056/1.084, 1.048/1.094, 1.041/1.110). The same pair at load 3.4-3.6 read +6.1% and
++4.4%. The workload is within the 5% rule; the lexing phase alone is just over it, so it was
+investigated as the plan's risk rule asks. Tried and rejected: the four long-run scans
+(spaces, line ends, comment and string bodies) eight bytes at a time in a `u64` (SWAR, safe and
+portable). Copying every word into a buffer was slower (lex +9% against E3); loading whole
+words directly reached +2.7% against E3 in one run, but head to head against the plain loop
+under one load it was the same within noise (lex 0.886/0.887/0.886 s plain against
+0.890/0.877/0.873 s SWAR), so it was reverted: the gain D4 measured is in single-instruction
+classification of short runs (1-8 bytes), which neither scalar form reproduces. Accepted as
+the price of one set of scans (owner, "only one should survive"; D4 superseded).
