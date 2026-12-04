@@ -5,6 +5,7 @@
 //! visibly, and `NUNI_REQUIRE_ORACLE=1` turns the skip into a failure.
 
 use nuni_base::{FileId, Phase};
+use nuni_syntax::ast;
 
 #[test]
 fn the_corpus_lexes_and_tiles() {
@@ -75,20 +76,13 @@ fn the_corpus_lexes_and_tiles() {
             // The driver adds the header checks (a header, naming the file's path).
             let header_ok = {
                 let want = module_of(&m.dir, path);
-                tree.children(tree.root())
-                    .into_iter()
-                    .find(|&c| tree.node(c).kind == nuni_syntax::SyntaxKind::ModuleHeader)
-                    .is_some_and(|h| {
-                        tree.children(h)
-                            .into_iter()
-                            .find(|&c| tree.node(c).kind == nuni_syntax::SyntaxKind::ModuleName)
-                            .is_some_and(|n| {
-                                let (s, e) = (
-                                    tree.tokens.start[tree.node(n).first_token as usize],
-                                    tree.tokens.start[tree.node(n).end_token as usize],
-                                );
-                                text.bytes()[s as usize..e as usize].trim_ascii() == want.as_bytes()
-                            })
+                ast::Module::of(&tree)
+                    .items_rev()
+                    .find_map(|c| ast::ModuleHeader::cast(&tree, c))
+                    .and_then(|h| h.name()?.name())
+                    .is_some_and(|t| {
+                        let (s, e) = tree.tokens.range(t);
+                        &text.bytes()[s as usize..e as usize] == want.as_bytes()
                     })
             };
             let nuni_syntax_error =
@@ -121,9 +115,8 @@ fn the_corpus_lexes_and_tiles() {
                     .split(|&b| b == b'\n')
                     .filter(|l| l.starts_with(b"infix "))
                     .count();
-                let got = tree
-                    .children(tree.root())
-                    .into_iter()
+                let got = ast::Module::of(&tree)
+                    .items_rev()
                     .filter(|&c| tree.node(c).kind == nuni_syntax::SyntaxKind::InfixDecl)
                     .count();
                 if want != got {
@@ -170,7 +163,9 @@ fn the_corpus_lexes_and_tiles() {
 /// diagnostic whose span lies in one.
 fn dirty_header_or_infix(tree: &nuni_syntax::SyntaxTree) -> Option<String> {
     use nuni_syntax::SyntaxKind;
-    for c in tree.children(tree.root()) {
+    let mut items = Vec::new();
+    ast::Module::of(tree).items_into(&mut items);
+    for c in items {
         let kind = tree.node(c).kind;
         if kind != SyntaxKind::ModuleHeader && kind != SyntaxKind::InfixDecl {
             continue;

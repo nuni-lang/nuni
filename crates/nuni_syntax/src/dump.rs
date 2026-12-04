@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use crate::{SyntaxTree, TokenKind};
+use crate::{Event, SyntaxTree, TokenKind};
 
 /// `dump tokens`: every token's kind, byte range and text, one per line or as JSON.
 pub fn tokens(src: &[u8], tree: &SyntaxTree, json: bool) -> String {
@@ -36,38 +36,40 @@ pub fn tokens(src: &[u8], tree: &SyntaxTree, json: bool) -> String {
 
 /// `dump cst`: the tree's nodes, indented by depth, with their token ranges, or as JSON.
 pub fn cst(tree: &SyntaxTree, json: bool) -> String {
-    fn go(tree: &SyntaxTree, id: crate::NodeId, depth: usize, json: bool, out: &mut String) {
-        let n = tree.node(id);
-        let children = tree.children(id);
-        if json {
-            let _ = write!(
-                out,
-                "{{\"kind\":\"{:?}\",\"first_token\":{},\"end_token\":{},\"children\":[",
-                n.kind, n.first_token, n.end_token
-            );
-            for (i, c) in children.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
+    let mut out = String::new();
+    // The depth, and (JSON) whether a sibling was written before the next node.
+    let (mut depth, mut sibling) = (0, false);
+    for event in tree.walk() {
+        match event {
+            Event::Enter(id) => {
+                let n = tree.node(id);
+                if json {
+                    if sibling {
+                        out.push(',');
+                    }
+                    let _ = write!(
+                        out,
+                        "{{\"kind\":\"{:?}\",\"first_token\":{},\"end_token\":{},\"children\":[",
+                        n.kind, n.first_token, n.end_token
+                    );
+                } else {
+                    let indent = "  ".repeat(depth);
+                    let _ =
+                        writeln!(out, "{indent}{:?} {}..{}", n.kind, n.first_token, n.end_token);
                 }
-                go(tree, *c, depth + 1, json, out);
+                depth += 1;
+                sibling = false;
             }
-            out.push_str("]}");
-        } else {
-            let _ = writeln!(
-                out,
-                "{}{:?} {}..{}",
-                "  ".repeat(depth),
-                n.kind,
-                n.first_token,
-                n.end_token
-            );
-            for c in children {
-                go(tree, c, depth + 1, json, out);
+            Event::Exit(_) => {
+                if json {
+                    out.push_str("]}");
+                }
+                depth -= 1;
+                sibling = true;
             }
+            Event::Token(_) => {}
         }
     }
-    let mut out = String::new();
-    go(tree, tree.root(), 0, json, &mut out);
     if json {
         out.push('\n');
     }

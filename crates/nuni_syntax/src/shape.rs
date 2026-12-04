@@ -284,7 +284,10 @@ pub static SHAPES: [Shape; K::Eof as usize + 1] = [
         ],
     ),
     // `command` or `subscription` (lower names), `=`, the type.
-    shape(K::ManagerField, &[t(T::LowerName), t(T::Equals), t(T::UpperName).named("tipe")]),
+    shape(
+        K::ManagerField,
+        &[t(T::LowerName).named("name"), t(T::Equals), t(T::UpperName).named("tipe")],
+    ),
     shape(
         K::Exposing,
         &[
@@ -306,7 +309,7 @@ pub static SHAPES: [Shape; K::Eof as usize + 1] = [
             t(T::LowerName).named("name"),
             seq(&[
                 t(T::UpperName).named("name"),
-                seq(&[t(T::LParen), t(T::Dot), t(T::Dot), t(T::RParen)]).named("all").opt(),
+                seq(&[t(T::LParen).named("all"), t(T::Dot), t(T::Dot), t(T::RParen)]).opt(),
             ]),
         ])],
     ),
@@ -342,7 +345,7 @@ pub static SHAPES: [Shape; K::Eof as usize + 1] = [
             t(T::DocComment).named("doc").opt(),
             n(K::Annotation).named("annotation").opt(),
             // What follows an annotation's type and does not continue it.
-            n(K::Error).recovery(),
+            n(K::Error).named("skipped").recovery(),
             t(T::LowerName).named("name"),
             ns(PATTERN_TERM).named("param").star(),
             t(T::Equals),
@@ -610,11 +613,21 @@ pub static SHAPES: [Shape; K::Eof as usize + 1] = [
     shape(K::Eof, &[]),
 ];
 
+/// One position of an automaton: a leaf item.
+#[derive(Clone, Copy, Debug)]
+struct Leaf {
+    name: &'static str,
+    set: Set,
+    /// Whether the item is required where it stands (not optional or starred itself): what a
+    /// `Missing` stands for, by preference.
+    required: bool,
+}
+
 /// A shape compiled to its Glushkov automaton (at most 64 positions).
 #[derive(Debug)]
 struct Automaton {
-    /// Per position: its leaf's name and set.
-    leaves: Vec<(&'static str, Set)>,
+    /// Per position: its leaf.
+    leaves: Vec<Leaf>,
     /// The positions an element sequence may start with, and end with.
     first: u64,
     last: u64,
@@ -660,8 +673,8 @@ impl Automaton {
                 a.precede[q] |= 1 << p;
             }
         }
-        for (p, &(_, set)) in a.leaves.iter().enumerate() {
-            let (table, set) = match set {
+        for (p, leaf) in a.leaves.iter().enumerate() {
+            let (table, set) = match leaf.set {
                 Set::Tokens(s) => (&mut a.by_token, s),
                 Set::Nodes(s) => (&mut a.by_node, s),
             };
@@ -702,7 +715,8 @@ impl Automaton {
             Body::Leaf(set) => {
                 let p = self.leaves.len();
                 assert!(p < 64, "a shape has more than 64 leaf items");
-                self.leaves.push((item.name, set));
+                let required = matches!(item.rep, Rep::One | Rep::Plus);
+                self.leaves.push(Leaf { name: item.name, set, required });
                 self.follow.push(0);
                 (false, 1 << p, 1 << p)
             }
@@ -746,8 +760,9 @@ fn automata() -> &'static [(Automaton, Automaton)] {
 struct Stop(Option<Elem>);
 
 /// Matches node `id` strictly, right to left: each element binds the one position that
-/// accepts it among those that may come before the last one bound.
-fn strict(tree: &SyntaxTree, id: NodeId) -> Result<(), Stop> {
+/// accepts it among those that may come before the last one bound, and `f` sees each element
+/// with its position (last first).
+fn strict(tree: &SyntaxTree, id: NodeId, mut f: impl FnMut(Elem, usize)) -> Result<(), Stop> {
     let kind = tree.node(id).kind;
     let a = &automata()[kind as usize].0;
     let mut left = if SHAPES[kind as usize].counted { elements_rev(tree, id).count() } else { 0 };
@@ -762,6 +777,7 @@ fn strict(tree: &SyntaxTree, id: NodeId) -> Result<(), Stop> {
             _ => (hits & !a.first).trailing_zeros(),
         } as usize;
         left = left.saturating_sub(1);
+        f(e, p);
         cand = a.precede[p];
         cur = Some(p);
     }
@@ -771,21 +787,97 @@ fn strict(tree: &SyntaxTree, id: NodeId) -> Result<(), Stop> {
 
 /// Matches node `id` leniently, left to right (inside an errored item): `Missing` stands for
 /// any one item, items may be absent, and the match may stop anywhere; recovery items count.
-/// `scratch` holds the elements in source order.
-fn lenient(tree: &SyntaxTree, id: NodeId, scratch: &mut Vec<Elem>) -> Result<(), Stop> {
+/// Leaves `id`'s elements in source order in `elems` and, per element, the positions it may
+/// take (reached from the start) in `sets`.
+fn lenient(
+    tree: &SyntaxTree,
+    id: NodeId,
+    elems: &mut Vec<Elem>,
+    sets: &mut Vec<u64>,
+) -> Result<(), Stop> {
     let a = &automata()[tree.node(id).kind as usize].1;
-    scratch.clear();
-    scratch.extend(elements_rev(tree, id));
+    elems.clear();
+    elems.extend(elements_rev(tree, id));
+    elems.reverse();
+    sets.clear();
     let mut cand = a.first;
-    for &e in scratch.iter().rev() {
-        let missing = matches!(e, Elem::Node(c) if tree.node(c).kind == K::Missing);
-        let hits = if missing { cand } else { cand & a.accepting(tree, e) };
+    for &e in elems.iter() {
+        let hits = if is_missing(tree, e) { cand } else { cand & a.accepting(tree, e) };
         if hits == 0 {
             return Err(Stop(Some(e)));
         }
+        sets.push(hits);
         cand = bits(hits).fold(0, |next, p| next | a.follow[p]);
     }
     Ok(())
+}
+
+fn is_missing(tree: &SyntaxTree, e: Elem) -> bool {
+    matches!(e, Elem::Node(c) if tree.node(c).kind == K::Missing)
+}
+
+/// Binds a leniently matched node's elements (`lenient` left them in `elems` and `sets`) and
+/// gives each to `f` with its position, last first. Only positions from which the rest still
+/// matches are taken (a backward pass narrows `sets`); then, left to right, an element takes
+/// the earliest such position at or after the previous one's, and a `Missing` stands for what
+/// the parser left out: never a repetition already begun, a required node item if one fits,
+/// else a required token item (so `f x` with no `=`, `\x` with no `->` and a branch with no
+/// `->` bind their `Missing` as the body).
+fn bind_lenient(
+    tree: &SyntaxTree,
+    id: NodeId,
+    elems: &[Elem],
+    sets: &mut [u64],
+    f: &mut impl FnMut(Elem, usize),
+) {
+    let a = &automata()[tree.node(id).kind as usize].1;
+    for i in (0..sets.len().saturating_sub(1)).rev() {
+        let next = bits(sets[i + 1]).fold(0, |acc, q| acc | a.precede[q]);
+        sets[i] &= next;
+    }
+    let lowest = |set: u64| set.trailing_zeros() as usize;
+    let (mut cand, mut prev) = (a.first, 0);
+    let mut chosen = Vec::with_capacity(elems.len());
+    for (i, &e) in elems.iter().enumerate() {
+        let opts = sets[i] & cand;
+        let ahead = opts & !((1u64 << prev) - 1);
+        let p = if is_missing(tree, e) {
+            let fresh = if i == 0 { opts } else { opts & !((2u64 << prev) - 1) };
+            let fresh = if fresh != 0 { fresh } else { opts };
+            let of = |want: fn(&Leaf) -> bool| {
+                bits(fresh).filter(|&q| want(&a.leaves[q])).fold(0u64, |m, q| m | 1 << q)
+            };
+            let nodes = of(|l| l.required && matches!(l.set, Set::Nodes(_)));
+            let tokens = of(|l| l.required && matches!(l.set, Set::Tokens(_)));
+            lowest([nodes, tokens, fresh].into_iter().find(|&m| m != 0).unwrap_or(opts))
+        } else {
+            lowest(if ahead != 0 { ahead } else { opts })
+        };
+        chosen.push(p);
+        cand = a.follow[p];
+        prev = p;
+    }
+    for (&e, &p) in elems.iter().zip(&chosen).rev() {
+        f(e, p);
+    }
+}
+
+/// Gives each element of node `id` to `f` with the name of the item it is bound to (`""` for
+/// an unnamed one), last first: by the strict match, after it succeeded over the whole node,
+/// else by the lenient one (allocating on that path only). A node that matches neither (only
+/// a tree that does not conform) binds nothing.
+pub fn bind(tree: &SyntaxTree, id: NodeId, mut f: impl FnMut(Elem, &'static str)) {
+    let kind = tree.node(id).kind as usize;
+    if strict(tree, id, |_, _| {}).is_ok() {
+        let a = &automata()[kind].0;
+        let _ = strict(tree, id, |e, p| f(e, a.leaves[p].name));
+        return;
+    }
+    let (mut elems, mut sets) = (Vec::new(), Vec::new());
+    if lenient(tree, id, &mut elems, &mut sets).is_ok() {
+        let a = &automata()[kind].1;
+        bind_lenient(tree, id, &elems, &mut sets, &mut |e, p| f(e, a.leaves[p].name));
+    }
 }
 
 /// Checks every node of `tree` against its shape: strictly, or leniently inside an errored
@@ -810,8 +902,8 @@ pub fn conforms(tree: &SyntaxTree) -> Result<(), String> {
     if tree.node(root).kind != K::File {
         return Err(describe(root, "is the root, which must be a File"));
     }
-    strict(tree, root).map_err(|s| stopped(root, s))?;
-    let mut scratch = Vec::new();
+    strict(tree, root, |_, _| {}).map_err(|s| stopped(root, s))?;
+    let (mut elems, mut sets) = (Vec::new(), Vec::new());
     for item in Syntax::new(tree, root).children_rev() {
         let errored = tree.node(item).errored();
         let first = item.0 + 1 - tree.node(item).subtree_size;
@@ -820,11 +912,11 @@ pub fn conforms(tree: &SyntaxTree) -> Result<(), String> {
             if !errored && matches!(kind, K::Missing | K::Error) {
                 return Err(describe(id, "is outside an errored item"));
             }
-            if let Err(stop) = strict(tree, id) {
+            if let Err(stop) = strict(tree, id, |_, _| {}) {
                 if !errored {
                     return Err(stopped(id, stop));
                 }
-                lenient(tree, id, &mut scratch).map_err(|s| stopped(id, s))?;
+                lenient(tree, id, &mut elems, &mut sets).map_err(|s| stopped(id, s))?;
             }
         }
     }
@@ -853,7 +945,7 @@ mod tests {
                 // Seen elements, by [token or node][a first position or not].
                 let mut seen = [[0u64; 2]; 2];
                 for p in bits(cand) {
-                    let (side, set) = match a.leaves[p].1 {
+                    let (side, set) = match a.leaves[p].set {
                         Set::Tokens(set) => (0, set),
                         Set::Nodes(set) => (1, set),
                     };
@@ -864,7 +956,7 @@ mod tests {
                         same == 0 && (other == 0 || s.counted),
                         "{:?}: item {p} ({:?}) overlaps another item before the same position",
                         s.kind,
-                        a.leaves[p].0
+                        a.leaves[p].name
                     );
                     seen[side][first] |= set;
                 }

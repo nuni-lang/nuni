@@ -1349,22 +1349,13 @@ pub fn parse_options_of(dir: &Path) -> nuni_syntax::ParseOptions {
 
 /// The top-level value definitions of a module, and how many have no type annotation.
 fn top_level_definitions(bytes: Vec<u8>, opts: nuni_syntax::ParseOptions) -> (usize, usize) {
-    use nuni_syntax::SyntaxKind;
+    use nuni_syntax::ast::{Module, ValueDecl};
     let Ok(text) = nuni_syntax::SourceText::new(bytes) else { return (0, 0) };
     let file = nuni_base::FileId(0);
     let (tree, _) = nuni_syntax::parse(nuni_syntax::lex(&text, file), file, opts);
-    let root = tree.root();
-    let decls: Vec<_> = tree
-        .children(root)
-        .into_iter()
-        .filter(|&c| tree.node(c).kind == SyntaxKind::ValueDecl)
-        .collect();
-    let bare = decls
-        .iter()
-        .filter(|&&d| {
-            !tree.children(d).into_iter().any(|c| tree.node(c).kind == SyntaxKind::Annotation)
-        })
-        .count();
+    let decls: Vec<ValueDecl<'_>> =
+        Module::of(&tree).items_rev().filter_map(|c| ValueDecl::cast(&tree, c)).collect();
+    let bare = decls.iter().filter(|d| d.annotation().is_none()).count();
     (decls.len(), bare)
 }
 

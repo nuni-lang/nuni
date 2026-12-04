@@ -247,6 +247,14 @@ or `SyntaxKind`) and a repetition. The walk's state is one growable stack.
   them, the lenient one matches them where written (`ValueDecl`'s `Error` right after the
   annotation, `EOperatorRef`'s tokens before `)`, `PLiteral`'s `Float`, `Error`'s `Error`).
   Same four extras; a recovery bug that puts one elsewhere is now caught.
+- CP4: a single accessor whose item may be of several kinds returns `Option<NodeId>`, not a
+  `Syntax`: the existing ones (`body`, `tipe`, `inner`) keep that signature, and the new ones
+  follow it so a view's accessors read alike. Repeated items fill a caller's `Vec`
+  (`*_into`); `Module::items_rev` stays the one iterator.
+- CP4: `ValueDecl::name_token` keeps its token rule (the first significant token after the
+  annotation, if it repeats the name), and `ValueDecl::body` falls back to the recovery item
+  `skipped` (the `Error` after a broken annotation): both are today's answers on
+  `[Annotation, Error, …]`, kept until E5 reads recovered definitions.
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES): 12 blockers, 5 distinct, all fixed: shapes as regular sequences with groups (separated lists, the flat `if` chain); recovery from the parser's own mechanisms as a lenient mode inside errored items with declared extras, the clean table strict and no `Missing`/`Error` outside errored items; matching right to left (the only O(1) direction on the postorder array), the walk on a growable stack (the 512 bound was the counter's, not the tree's); the full message inventory and an acceptance that every argument is a `messages` item; counts corrected (63 kinds). Also: the stop-set tests before SIMD goes, every padding/SIMD doc line, doc comments declared, accessor return types, the canon A/B at CP4, CP3 as its own spike.

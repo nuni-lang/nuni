@@ -289,7 +289,7 @@ fn drop_entry(
 /// name, an import, a definition, an expression or a `case`, so most mutants break a rule of
 /// their stratum rather than the syntax.
 fn mutate_parsed(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u8>> {
-    use nuni_syntax::{SyntaxKind, TokenKind};
+    use nuni_syntax::{SyntaxKind, TokenKind, ast};
     let text = nuni_syntax::SourceText::new(src.to_vec()).ok()?;
     let (tree, _) = nuni_syntax::parse(
         nuni_syntax::lex(&text, nuni_base::FileId(0)),
@@ -302,7 +302,8 @@ fn mutate_parsed(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u
     let node_bytes = |n: nuni_syntax::NodeId| -> Option<(usize, usize)> {
         Some((bytes(tree.first_significant(n)?).0, bytes(tree.last_significant(n)?).1))
     };
-    let top = tree.children(tree.root());
+    let mut top: Vec<_> = ast::Module::of(&tree).items_rev().collect();
+    top.reverse();
 
     let out = match op {
         Operator::Rename | Operator::SwapCase => {
@@ -342,25 +343,17 @@ fn mutate_parsed(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u
         }
         Operator::DropExposing => {
             let mut lists = Vec::new();
-            for &n in top.iter().filter(|&&n| tree.node(n).kind == SyntaxKind::Import) {
-                for e in tree
-                    .children(n)
-                    .into_iter()
-                    .filter(|&c| tree.node(c).kind == SyntaxKind::Exposing)
-                {
-                    let items: Vec<_> = tree
-                        .children(e)
-                        .into_iter()
-                        .filter(|&c| {
-                            matches!(
-                                tree.node(c).kind,
-                                SyntaxKind::ExposedName | SyntaxKind::ExposedOperator
-                            )
-                        })
-                        .collect();
-                    if items.len() >= 2 {
-                        lists.push(items);
-                    }
+            for e in top.iter().filter_map(|&n| ast::Import::cast(&tree, n)?.exposing()) {
+                let mut items = Vec::new();
+                e.items_into(&mut items);
+                items.retain(|&c| {
+                    matches!(
+                        tree.node(c).kind,
+                        SyntaxKind::ExposedName | SyntaxKind::ExposedOperator
+                    )
+                });
+                if items.len() >= 2 {
+                    lists.push(items);
                 }
             }
             let items = pick(rng, &lists)?;
@@ -382,7 +375,11 @@ fn mutate_parsed(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u
         Operator::SwapArgs | Operator::WrapList | Operator::DropCtorArg => {
             // Calls, with their function and arguments (CST children in source order).
             let calls: Vec<Vec<nuni_syntax::NodeId>> = nodes_of(&tree, SyntaxKind::ECall)
-                .map(|n| tree.children(n))
+                .map(|n| {
+                    let mut parts = Vec::new();
+                    ast::ECall::cast(&tree, n).expect("a call").parts_into(&mut parts);
+                    parts
+                })
                 .filter(|c| match op {
                     Operator::SwapArgs => c.len() >= 3,
                     Operator::DropCtorArg => {
@@ -440,10 +437,10 @@ fn mutate_parsed(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u
         Operator::DropField => {
             let records: Vec<Vec<nuni_syntax::NodeId>> = nodes_of(&tree, SyntaxKind::ERecord)
                 .map(|n| {
-                    tree.children(n)
-                        .into_iter()
-                        .filter(|&c| tree.node(c).kind == SyntaxKind::EField)
-                        .collect::<Vec<_>>()
+                    let mut fields = Vec::new();
+                    ast::ERecord::cast(&tree, n).expect("a record").fields_into(&mut fields);
+                    fields.retain(|&c| tree.node(c).kind == SyntaxKind::EField);
+                    fields
                 })
                 .filter(|f| f.len() >= 2)
                 .collect();
@@ -458,12 +455,14 @@ fn mutate_parsed(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u
             // Each `case`'s branches, with their patterns (CST children in source order).
             let cases: Vec<Vec<nuni_syntax::NodeId>> = nodes_of(&tree, SyntaxKind::ECase)
                 .map(|n| {
-                    let kids = tree.children(n).into_iter();
-                    kids.filter(|&c| tree.node(c).kind == SyntaxKind::CaseBranch).collect()
+                    let mut branches = Vec::new();
+                    ast::ECase::cast(&tree, n).expect("a case").branches_into(&mut branches);
+                    branches.retain(|&c| tree.node(c).kind == SyntaxKind::CaseBranch);
+                    branches
                 })
                 .filter(|b: &Vec<_>| b.len() >= 2)
                 .collect();
-            let pattern = |b: nuni_syntax::NodeId| tree.children(b)[0];
+            let pattern = |b| ast::CaseBranch::cast(&tree, b).and_then(|b| b.pattern());
             let kind = |n: nuni_syntax::NodeId| tree.node(n).kind;
             // The text that starts a branch at `at` after another: the blank line and the
             // branches' indentation.
@@ -484,7 +483,9 @@ fn mutate_parsed(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u
                     let fit: Vec<_> = cases
                         .iter()
                         .filter(|bs| {
-                            let has = |k: SyntaxKind| bs.iter().any(|&b| kind(pattern(b)) == k);
+                            let has = |k: SyntaxKind| {
+                                bs.iter().any(|&b| pattern(b).is_some_and(|p| kind(p) == k))
+                            };
                             has(SyntaxKind::PCtor)
                                 && (has(SyntaxKind::PAnything) || has(SyntaxKind::PVar))
                         })
@@ -492,7 +493,10 @@ fn mutate_parsed(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u
                         .collect();
                     let bs = pick(rng, &fit)?;
                     let of_kind = |k: &[SyntaxKind]| -> Vec<nuni_syntax::NodeId> {
-                        bs.iter().map(|&b| pattern(b)).filter(|&p| k.contains(&kind(p))).collect()
+                        bs.iter()
+                            .filter_map(|&b| pattern(b))
+                            .filter(|&p| k.contains(&kind(p)))
+                            .collect()
                     };
                     let wild = of_kind(&[SyntaxKind::PAnything, SyntaxKind::PVar]);
                     let ctors = of_kind(&[SyntaxKind::PCtor]);
@@ -500,7 +504,9 @@ fn mutate_parsed(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u
                     let c = ctors[rng.below(ctors.len())];
                     let (hs, he) = bytes(tree.first_significant(c)?);
                     let mut put = src[hs..he].to_vec();
-                    for _ in 0..tree.children(c).len() {
+                    let mut args = Vec::new();
+                    ast::PCtor::cast(&tree, c).expect("a constructor").args_into(&mut args);
+                    for _ in 0..args.len() {
                         put.extend_from_slice(b" _");
                     }
                     let (s, e) = node_bytes(w)?;
@@ -518,9 +524,9 @@ fn mutate_parsed(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u
                     let bs = pick(rng, &cases)?;
                     let last = *bs.last()?;
                     let earlier = bs[rng.below(bs.len() - 1)];
-                    let (ps, pe) = node_bytes(pattern(earlier))?;
+                    let (ps, pe) = node_bytes(pattern(earlier)?)?;
                     let (ls, le) = node_bytes(last)?;
-                    let after_pattern = node_bytes(pattern(last))?.1;
+                    let after_pattern = node_bytes(pattern(last)?)?.1;
                     let mut put = src[ps..pe].to_vec();
                     put.extend_from_slice(&src[after_pattern..le]);
                     put.extend(gap(ls));

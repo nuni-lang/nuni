@@ -1,7 +1,8 @@
-//! Shape conformance in release (plan E4, Invariants): every tree the parser builds from the
-//! conformance tests, the bank and the frozen fuzz corpora matches the shape table
-//! (`nuni_syntax::shape`). `parse` asserts the same in debug and gate builds; this test is the
-//! release check.
+//! The CST in release (plan E4, Invariants), on every tree the parser builds from the
+//! conformance tests, the bank and the frozen fuzz corpora: it matches the shape table
+//! (`nuni_syntax::shape`; `parse` asserts the same in debug and gate builds), and its walk
+//! (`SyntaxTree::walk`) visits every node once, nested and in source order, with token events
+//! that reprint the input.
 //!
 //! The frozen fuzz copy lives in the cache (`$NUNI_CACHE/snapshot/fuzz`, default
 //! `~/.cache/nuni`); without it that part skips visibly, and `NUNI_REQUIRE_ORACLE=1` turns the
@@ -10,7 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use nuni_base::FileId;
-use nuni_syntax::{ParseOptions, SourceText, lex, parse, shape};
+use nuni_syntax::{Event, ParseOptions, SourceText, SyntaxTree, lex, parse, shape};
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -32,7 +33,49 @@ fn files(dir: &Path, suffix: &str, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Parses `src` under every set of options and returns the first nonconformance.
+/// The walk's events: `Enter`/`Exit` nest, every node is entered once, nodes come in source
+/// order, each token comes once and in order inside the innermost open node, and the tokens'
+/// bytes are the input.
+fn walk_holds(tree: &SyntaxTree, src: &[u8]) -> Result<(), String> {
+    let (mut open, mut entered, mut next_token, mut last_start) = (Vec::new(), 0, 0u32, 0u32);
+    let mut text = Vec::with_capacity(src.len());
+    for event in tree.walk() {
+        match event {
+            Event::Enter(id) => {
+                let first = tree.node(id).first_token;
+                if first < last_start {
+                    return Err(format!("node {} enters before the previous one", id.0));
+                }
+                last_start = first;
+                open.push(id);
+                entered += 1;
+            }
+            Event::Exit(id) => {
+                if open.pop() != Some(id) {
+                    return Err(format!("node {} exits out of order", id.0));
+                }
+            }
+            Event::Token(t) => {
+                let inner = tree.node(*open.last().ok_or("a token outside the root")?);
+                if t != next_token || !(inner.first_token..inner.end_token).contains(&t) {
+                    return Err(format!("token {t} out of order or outside its node"));
+                }
+                next_token += 1;
+                let (s, e) = tree.tokens.range(t);
+                text.extend_from_slice(&src[s as usize..e as usize]);
+            }
+        }
+    }
+    if !open.is_empty() || entered != tree.nodes.len() || next_token as usize != tree.tokens.len() {
+        return Err(format!("{entered} of {} nodes, {next_token} tokens", tree.nodes.len()));
+    }
+    if text != src {
+        return Err("the walk's tokens do not reprint the input".into());
+    }
+    Ok(())
+}
+
+/// Parses `src` under every set of options and returns the first problem.
 fn check(src: &[u8]) -> Result<(), String> {
     let src = src.to_vec();
     nuni_base::on_big_stack(move || {
@@ -41,6 +84,7 @@ fn check(src: &[u8]) -> Result<(), String> {
             let opts = ParseOptions { kernel, package };
             let (tree, _) = parse(lex(&text, FileId(0)), FileId(0), opts);
             shape::conforms(&tree).map_err(|e| format!("{opts:?}: {e}"))?;
+            walk_holds(&tree, text.bytes()).map_err(|e| format!("{opts:?}: walk: {e}"))?;
         }
         Ok(())
     })
@@ -67,6 +111,20 @@ fn the_frozen_suite_conforms() {
     files(&repo().join("tests/bank"), ".elm", &mut inputs);
     let n = holds(&inputs, false);
     assert!(n > 2_000, "only {n} modules in conformance and the bank");
+}
+
+/// The adversarial workloads (nesting past the parser's limit among them) and a `case` of
+/// 20,000 branches (S5's shape, which keeps 20,000 open siblings on the walk's stack).
+#[test]
+fn the_workloads_conform_and_walk() {
+    let mut sources: Vec<String> =
+        nuni_suite::adversarial::workloads().into_iter().map(|w| w.source).collect();
+    let branches: String =
+        (0..20_000).map(|i| format!("        {i} ->\n            {i}\n\n")).collect();
+    sources.push(format!("module Main exposing (..)\n\n\nf x =\n    case x of\n{branches}"));
+    for src in &sources {
+        check(src.as_bytes()).unwrap_or_else(|e| panic!("{}: {e}", &src[..60.min(src.len())]));
+    }
 }
 
 #[test]

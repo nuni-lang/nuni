@@ -3,22 +3,26 @@
 //! a node's kind, indented two spaces per level; tokens are not shown.
 
 use nuni_base::FileId;
-use nuni_syntax::{NodeId, ParseOptions, SourceText, SyntaxTree, lex, parse};
+use nuni_syntax::{Event, ParseOptions, SourceText, lex, parse};
 
 fn shape(src: &str, opts: ParseOptions) -> String {
     let text = SourceText::new(src.as_bytes().to_vec()).unwrap();
     let (tree, _) = parse(lex(&text, FileId(0)), FileId(0), opts);
     assert!(tree.diagnostics.is_empty(), "{src:?}: {:?}", tree.diagnostics);
-    fn go(t: &SyntaxTree, id: NodeId, depth: usize, out: &mut String) {
-        if depth > 0 {
-            out.push_str(&format!("{}{:?}\n", "  ".repeat(depth - 1), t.node(id).kind));
-        }
-        for c in t.children(id) {
-            go(t, c, depth + 1, out);
+    // Every node but the root, indented by its depth below the root.
+    let (mut out, mut depth) = (String::new(), 0usize);
+    for event in tree.walk() {
+        match event {
+            Event::Enter(id) => {
+                if depth > 0 {
+                    out.push_str(&format!("{}{:?}\n", "  ".repeat(depth - 1), tree.node(id).kind));
+                }
+                depth += 1;
+            }
+            Event::Exit(_) => depth -= 1,
+            Event::Token(_) => {}
         }
     }
-    let mut out = String::new();
-    go(&tree, tree.root(), 0, &mut out);
     out
 }
 

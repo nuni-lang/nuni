@@ -360,10 +360,21 @@ fn strings_step_over_whole_characters() {
     assert_eq!(diags, [UNTERMINATED_LITERAL]);
 }
 
-/// The tree's depth in nodes, the root included, by plain recursion (independent of the
+/// The tree's depth in nodes, the root included, by the walk's nesting (independent of the
 /// parser's own measure).
-fn depth(t: &SyntaxTree, id: nuni_syntax::NodeId) -> usize {
-    1 + t.children(id).into_iter().map(|c| depth(t, c)).max().unwrap_or(0)
+fn depth(t: &SyntaxTree) -> usize {
+    let (mut open, mut deepest) = (0usize, 0);
+    for event in t.walk() {
+        match event {
+            nuni_syntax::Event::Enter(_) => {
+                open += 1;
+                deepest = deepest.max(open);
+            }
+            nuni_syntax::Event::Exit(_) => open -= 1,
+            nuni_syntax::Event::Token(_) => {}
+        }
+    }
+    deepest
 }
 
 #[test]
@@ -396,7 +407,7 @@ fn the_tree_is_never_deeper_than_the_limit_and_the_limit_is_tight() {
         for (name, form) in forms {
             let limited = |n: usize| {
                 let t = check(form(n).as_bytes());
-                let deep = depth(&t, t.root());
+                let deep = depth(&t);
                 let lim = t.diagnostics.iter().any(|d| d.kind == DiagKind::Limit);
                 assert!(lim || deep <= max, "{name} x{n}: {deep} deep without Limit");
                 (lim, deep)

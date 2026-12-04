@@ -67,7 +67,9 @@ fn items_outside(
     region: (u32, u32),
     delta: i64,
 ) -> Vec<(SyntaxKind, i64, i64, u32)> {
-    tree.children(tree.root())
+    let mut items = Vec::new();
+    nuni_syntax::ast::Module::of(tree).items_into(&mut items);
+    items
         .into_iter()
         .filter_map(|c| {
             let n = tree.node(c);
@@ -127,10 +129,10 @@ fn syntax_recovery_is_local() {
         let (path, opts) = &modules[rng.below(modules.len())];
         let src = std::fs::read(path).expect("a corpus module");
         let tree = parse(&src, *opts);
-        let root = tree.root();
         // A top-level declaration with a body: the tokens after its own `=`.
-        let decls: Vec<_> = tree
-            .children(root)
+        let mut decls = Vec::new();
+        nuni_syntax::ast::Module::of(&tree).items_into(&mut decls);
+        let decls: Vec<_> = decls
             .into_iter()
             .filter(|&c| {
                 matches!(
@@ -144,11 +146,9 @@ fn syntax_recovery_is_local() {
         }
         let d = decls[rng.below(decls.len())];
         let node = *tree.node(d);
-        let after_ann = tree
-            .children(d)
-            .into_iter()
-            .find(|&c| tree.node(c).kind == SyntaxKind::Annotation)
-            .map_or(node.first_token, |a| tree.node(a).end_token);
+        let after_ann = nuni_syntax::ast::ValueDecl::cast(&tree, d)
+            .and_then(|v| v.annotation())
+            .map_or(node.first_token, |a| tree.node(a.syntax().id()).end_token);
         let sig = &tree.tokens.sig;
         let Some(eq) = sig.iter().copied().find(|&t| {
             t >= after_ann

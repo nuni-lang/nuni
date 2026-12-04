@@ -65,7 +65,9 @@ fn parse(bytes: &[u8], opts: nuni_syntax::ParseOptions) -> SyntaxTree {
 
 /// The byte range of each top-level value definition, in definition order.
 fn value_decls(tree: &SyntaxTree) -> Vec<(u32, u32)> {
-    tree.children(tree.root())
+    let mut items = Vec::new();
+    nuni_syntax::ast::Module::of(tree).items_into(&mut items);
+    items
         .into_iter()
         .filter(|&c| tree.node(c).kind == SyntaxKind::ValueDecl)
         .map(|c| {

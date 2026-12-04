@@ -14,10 +14,12 @@ mod messages;
 pub mod parse;
 pub mod shape;
 pub mod unicode;
+pub mod walk;
 
 pub use cst::{Node, NodeId, SyntaxKind, SyntaxTree};
 pub use lex::{COL_MASK, Lexed, NO_QUALIFIER, NameSyms, POS_ADJACENT, TokenKind, Tokens, lex};
 pub use parse::{MAX_DEPTH, ParseOptions, parse};
+pub use walk::{Event, Walk};
 
 /// The input is 4 GiB or larger: offsets are `u32`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

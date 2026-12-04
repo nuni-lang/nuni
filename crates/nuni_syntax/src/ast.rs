@@ -12,6 +12,7 @@
 //! linear on 100,000-term chains.
 
 use crate::cst::{Node, NodeId, SyntaxKind, SyntaxTree};
+use crate::shape::{self, Elem};
 
 /// The children of a node, last first: each step skips one child's whole subtree.
 #[derive(Clone, Debug)]
@@ -53,6 +54,11 @@ impl<'t> Syntax<'t> {
     /// The tree's root.
     pub fn root(tree: &'t SyntaxTree) -> Self {
         Syntax { tree, id: tree.root() }
+    }
+
+    /// The tree.
+    pub fn tree(self) -> &'t SyntaxTree {
+        self.tree
     }
 
     /// The node's ID.
@@ -255,6 +261,387 @@ views! {
     Eof = Eof;
 }
 
+impl<'t> Syntax<'t> {
+    /// The node bound to item `name`, if any (a `Missing` included).
+    fn node(self, name: &str) -> Option<NodeId> {
+        let mut found = None;
+        shape::bind(self.tree, self.id, |e, n| {
+            if let (Elem::Node(c), true) = (e, n == name) {
+                found = Some(c);
+            }
+        });
+        found
+    }
+
+    /// The token bound to item `name`, if any.
+    fn token(self, name: &str) -> Option<u32> {
+        let mut found = None;
+        shape::bind(self.tree, self.id, |e, n| {
+            if let (Elem::Token(t), true) = (e, n == name) {
+                found = Some(t);
+            }
+        });
+        found
+    }
+
+    /// Fills `out` (cleared first) with the nodes bound to any of `names`, in source order.
+    fn nodes_into(self, names: &[&str], out: &mut Vec<NodeId>) {
+        out.clear();
+        shape::bind(self.tree, self.id, |e, n| {
+            if let (Elem::Node(c), true) = (e, names.contains(&n)) {
+                out.push(c);
+            }
+        });
+        out.reverse();
+    }
+
+    /// Fills `out` (cleared first) with the tokens bound to item `name`, in source order.
+    fn tokens_into(self, name: &str, out: &mut Vec<u32>) {
+        out.clear();
+        shape::bind(self.tree, self.id, |e, n| {
+            if let (Elem::Token(t), true) = (e, n == name) {
+                out.push(t);
+            }
+        });
+        out.reverse();
+    }
+}
+
+/// Accessors over the shape table's named items (`shape::SHAPES`): `token` gives the token
+/// index, `node` the node (of several kinds, or a `Missing`), `view` the typed view (`None`
+/// for a node of another kind, such as a `Missing`), and `nodes`/`tokens` fill a caller's
+/// `Vec` in source order.
+macro_rules! items {
+    ($($view:ident { $($(#[$doc:meta])* $how:ident $f:ident = $item:literal $(: $v:ident)?;)* })*) => {$(
+        impl<'t> $view<'t> {
+            $(items!(@ $how $(#[$doc])* $f $item $(: $v)?);)*
+        }
+    )*};
+    (@token $(#[$doc:meta])* $f:ident $item:literal) => {
+        $(#[$doc])*
+        pub fn $f(self) -> Option<u32> {
+            self.0.token($item)
+        }
+    };
+    (@node $(#[$doc:meta])* $f:ident $item:literal) => {
+        $(#[$doc])*
+        pub fn $f(self) -> Option<NodeId> {
+            self.0.node($item)
+        }
+    };
+    (@view $(#[$doc:meta])* $f:ident $item:literal : $v:ident) => {
+        $(#[$doc])*
+        pub fn $f(self) -> Option<$v<'t>> {
+            self.0.node($item).and_then(|id| $v::cast(self.0.tree, id))
+        }
+    };
+    (@nodes $(#[$doc:meta])* $f:ident $item:literal) => {
+        $(#[$doc])*
+        pub fn $f(self, out: &mut Vec<NodeId>) {
+            self.0.nodes_into(&[$item], out);
+        }
+    };
+    (@tokens $(#[$doc:meta])* $f:ident $item:literal) => {
+        $(#[$doc])*
+        pub fn $f(self, out: &mut Vec<u32>) {
+            self.0.tokens_into($item, out);
+        }
+    };
+}
+
+items! {
+    ModuleHeader {
+        /// The module's name.
+        view name = "name": ModuleName;
+        /// An effect module's manager.
+        view manager = "manager": EffectManager;
+        /// The exposing list.
+        view exposing = "exposing": Exposing;
+        /// The module's doc comment.
+        token doc = "doc";
+    }
+    ModuleName {
+        /// The name's token (`A` or `A.B.C`).
+        token name = "name";
+    }
+    EffectManager {
+        /// The fields (`ManagerField`), in source order.
+        nodes fields_into = "field";
+    }
+    ManagerField {
+        /// `command` or `subscription`.
+        token name = "name";
+        /// The type the field names.
+        token tipe = "tipe";
+    }
+    Exposing {
+        /// The exposed items (`ExposedName`, `ExposedOperator`), in source order.
+        nodes items_into = "item";
+    }
+    ExposedName {
+        /// The exposed name.
+        token name = "name";
+        /// The `(` of `(..)`, exposing a type's constructors.
+        token all = "all";
+    }
+    ExposedOperator {
+        /// The operator's characters.
+        tokens ops_into = "op";
+    }
+    Import {
+        /// The imported module's name.
+        view name = "name": ModuleName;
+        /// `as A`.
+        view alias = "alias": ImportAlias;
+        /// The exposing list.
+        view exposing = "exposing": Exposing;
+    }
+    ImportAlias {
+        /// The alias.
+        token name = "name";
+    }
+    InfixDecl {
+        /// `left`, `right` or `non`.
+        token associativity = "associativity";
+        /// The precedence digit.
+        token precedence = "precedence";
+        /// The operator's characters.
+        tokens ops_into = "op";
+        /// The function's name.
+        token function = "function";
+    }
+    Annotation {
+        /// The annotated name.
+        token name = "name";
+        /// The annotated type.
+        node tipe = "tipe";
+    }
+    ValueDecl {
+        /// The doc comment.
+        token doc = "doc";
+        /// The type annotation.
+        view annotation = "annotation": Annotation;
+        /// Fills `out` with the parameter patterns, in source order.
+        nodes params_into = "param";
+    }
+    TypeAlias {
+        /// The doc comment.
+        token doc = "doc";
+        /// The alias's name.
+        token name = "name";
+        /// The type variables, in source order.
+        tokens vars_into = "var";
+        /// The aliased type.
+        node tipe = "tipe";
+    }
+    CustomType {
+        /// The doc comment.
+        token doc = "doc";
+        /// The type's name.
+        token name = "name";
+        /// The type variables, in source order.
+        tokens vars_into = "var";
+        /// The constructors (`Variant`), in source order.
+        nodes variants_into = "variant";
+    }
+    Variant {
+        /// The constructor's name.
+        token name = "name";
+        /// The argument types, in source order.
+        nodes args_into = "arg";
+    }
+    PortDecl {
+        /// The doc comment.
+        token doc = "doc";
+        /// The port's name.
+        token name = "name";
+        /// The port's type.
+        node tipe = "tipe";
+    }
+    PVar {
+        /// The bound name.
+        token name = "name";
+    }
+    PLiteral {
+        /// The literal.
+        token literal = "literal";
+    }
+    PCtor {
+        /// The constructor's name.
+        token name = "name";
+        /// The argument patterns, in source order.
+        nodes args_into = "arg";
+    }
+    PParen {
+        /// The parenthesized pattern.
+        node inner = "inner";
+    }
+    PTuple {
+        /// The parts, in source order.
+        nodes parts_into = "part";
+    }
+    PList {
+        /// The items, in source order.
+        nodes items_into = "item";
+    }
+    PCons {
+        /// The parts, in source order.
+        nodes parts_into = "part";
+    }
+    PAs {
+        /// The aliased pattern.
+        node inner = "inner";
+        /// The alias.
+        token name = "name";
+    }
+    PRecord {
+        /// The field names, in source order.
+        tokens fields_into = "field";
+    }
+    ELiteral {
+        /// The literal.
+        token literal = "literal";
+    }
+    EVar {
+        /// The name, qualified or not.
+        token name = "name";
+    }
+    ELambda {
+        /// Fills `out` with the parameter patterns, in source order.
+        nodes params_into = "param";
+        /// The body.
+        node body = "body";
+    }
+    ECall {
+        /// The function.
+        node callee = "callee";
+        /// The arguments, in source order.
+        nodes args_into = "arg";
+    }
+    EParen {
+        /// The parenthesized expression.
+        node inner = "inner";
+    }
+    ENegate {
+        /// The negated term.
+        node inner = "inner";
+    }
+    EBinOps {
+        /// The operands, in source order.
+        nodes operands_into = "operand";
+        /// The operators (`Operator`), in source order.
+        nodes ops_into = "op";
+    }
+    EOperatorRef {
+        /// The operator's characters.
+        tokens ops_into = "op";
+    }
+    EAccess {
+        /// The accessed record.
+        node record = "record";
+        /// The field name.
+        token field = "field";
+    }
+    EAccessor {
+        /// The field name.
+        token field = "field";
+    }
+    EList {
+        /// The items, in source order.
+        nodes items_into = "item";
+    }
+    ETuple {
+        /// The parts, in source order.
+        nodes parts_into = "part";
+    }
+    ERecord {
+        /// The fields (`EField`), in source order.
+        nodes fields_into = "field";
+    }
+    ERecordUpdate {
+        /// The updated record's name.
+        token record = "record";
+        /// The fields (`EField`), in source order.
+        nodes fields_into = "field";
+    }
+    EIf {
+        /// The conditions, in source order.
+        nodes conditions_into = "condition";
+        /// The branches taken when a condition holds, in source order.
+        nodes thens_into = "then";
+        /// The final `else` branch.
+        node otherwise = "otherwise";
+    }
+    ECase {
+        /// The scrutinee.
+        node scrutinee = "scrutinee";
+        /// The branches (`CaseBranch`), in source order.
+        nodes branches_into = "branch";
+    }
+    LetExpr {
+        /// The definitions (`ValueDecl`, `LetDestructure`), in source order.
+        nodes defs_into = "def";
+        /// The body.
+        node body = "body";
+    }
+    Operator {
+        /// The operator's characters.
+        tokens ops_into = "op";
+    }
+    EField {
+        /// The field name.
+        token name = "name";
+        /// The field's value.
+        node value = "value";
+    }
+    CaseBranch {
+        /// The pattern.
+        node pattern = "pattern";
+        /// The body.
+        node body = "body";
+    }
+    LetDestructure {
+        /// The pattern.
+        node pattern = "pattern";
+        /// The body.
+        node body = "body";
+    }
+    TVar {
+        /// The variable.
+        token name = "name";
+    }
+    TCon {
+        /// The type's name, qualified or not.
+        token name = "name";
+        /// The argument types, in source order.
+        nodes args_into = "arg";
+    }
+    TArrow {
+        /// Fills `out` with the argument types, then the result type.
+        nodes parts_into = "part";
+    }
+    TParen {
+        /// The parenthesized type.
+        node inner = "inner";
+    }
+    TTuple {
+        /// The parts, in source order.
+        nodes parts_into = "part";
+    }
+    TRecord {
+        /// The extended record variable (`{ r | … }`).
+        token extends = "extends";
+        /// The fields (`TField`), in source order.
+        nodes fields_into = "field";
+    }
+    TField {
+        /// The field name.
+        token name = "name";
+        /// The field's type.
+        node tipe = "tipe";
+    }
+}
+
 impl<'t> Module<'t> {
     /// The root of `tree`.
     pub fn of(tree: &'t SyntaxTree) -> Self {
@@ -265,37 +652,32 @@ impl<'t> Module<'t> {
     pub fn items_rev(self) -> Children<'t> {
         self.0.children_rev()
     }
-}
 
-impl<'t> ModuleHeader<'t> {
-    /// The exposing list.
-    pub fn exposing(self) -> Option<Exposing<'t>> {
-        self.0.child_of(SyntaxKind::Exposing).and_then(|id| Exposing::cast(self.0.tree, id))
+    /// Fills `out` (cleared first) with the items, in source order.
+    pub fn items_into(self, out: &mut Vec<NodeId>) {
+        self.0.children_into(out);
     }
 }
 
 impl Exposing<'_> {
     /// Whether this is `exposing (..)`.
     pub fn exposes_all(self) -> bool {
-        self.0.child_of(SyntaxKind::ExposeAll).is_some()
+        self.0.node("all").is_some_and(|id| self.0.tree.node(id).kind == SyntaxKind::ExposeAll)
     }
 
     /// Fills `out` with the exposed names (`ExposedName`), in source order.
     pub fn names_into(self, out: &mut Vec<NodeId>) {
-        self.0.children_where(out, |k| k == SyntaxKind::ExposedName);
+        self.items_into(out);
+        out.retain(|&id| self.0.tree.node(id).kind == SyntaxKind::ExposedName);
     }
 }
 
-impl<'t> ValueDecl<'t> {
-    /// The type annotation, if any.
-    pub fn annotation(self) -> Option<Annotation<'t>> {
-        self.0.child_of(SyntaxKind::Annotation).and_then(|id| Annotation::cast(self.0.tree, id))
-    }
-
+impl ValueDecl<'_> {
     /// The defined name's token: the definition's, after the annotation if there is one (Elm
     /// locates a definition there; the annotation's name is only matched against it). When no
     /// token after the annotation repeats its name (a broken definition, whose next name may be
-    /// one the parser skipped), the annotation's.
+    /// one the parser skipped), the annotation's. (A rule over tokens, not the item `name`: it
+    /// keeps today's answer on a definition broken after its annotation; plan E4, Amendments.)
     pub fn name_token(self) -> Option<u32> {
         let tree = self.0.tree;
         let first = self.0.first_token()?;
@@ -308,74 +690,23 @@ impl<'t> ValueDecl<'t> {
         Some(defined.unwrap_or(first))
     }
 
-    /// Fills `out` with the parameter patterns, in source order.
-    pub fn params_into(self, out: &mut Vec<NodeId>) {
-        self.0.children_where(out, SyntaxKind::is_pattern);
-    }
-
-    /// The body: the last child, unless it is a parameter or the annotation.
+    /// The body; in a definition broken after its annotation, the skipped rest (today's
+    /// answer, kept until E5 reads recovered definitions; plan E4, Amendments).
     pub fn body(self) -> Option<NodeId> {
-        body_of(self.0)
-    }
-}
-
-impl Annotation<'_> {
-    /// The annotated type.
-    pub fn tipe(self) -> Option<NodeId> {
-        self.0.last_child()
-    }
-}
-
-impl ELambda<'_> {
-    /// Fills `out` with the parameter patterns, in source order.
-    pub fn params_into(self, out: &mut Vec<NodeId>) {
-        self.0.children_where(out, SyntaxKind::is_pattern);
-    }
-
-    /// The body.
-    pub fn body(self) -> Option<NodeId> {
-        body_of(self.0)
+        self.0.node("body").or_else(|| self.0.node("skipped"))
     }
 }
 
 impl ECall<'_> {
     /// Fills `out` with the function, then the arguments.
     pub fn parts_into(self, out: &mut Vec<NodeId>) {
-        self.0.children_into(out);
-    }
-}
-
-impl EParen<'_> {
-    /// The parenthesized expression.
-    pub fn inner(self) -> Option<NodeId> {
-        self.0.last_child()
+        self.0.nodes_into(&["callee", "arg"], out);
     }
 }
 
 impl TCon<'_> {
     /// Whether the constructor is applied to arguments.
     pub fn has_args(self) -> bool {
-        self.0.has_children()
+        self.0.node("arg").is_some()
     }
-}
-
-impl TArrow<'_> {
-    /// Fills `out` with the argument types, then the result type.
-    pub fn parts_into(self, out: &mut Vec<NodeId>) {
-        self.0.children_into(out);
-    }
-}
-
-impl TParen<'_> {
-    /// The parenthesized type.
-    pub fn inner(self) -> Option<NodeId> {
-        self.0.last_child()
-    }
-}
-
-/// The last child of a definition or lambda when it is its body (not a pattern or annotation).
-fn body_of(s: Syntax<'_>) -> Option<NodeId> {
-    let last = s.last_child()?;
-    let kind = s.tree.node(last).kind;
-    (!kind.is_pattern() && kind != SyntaxKind::Annotation).then_some(last)
 }
