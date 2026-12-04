@@ -312,26 +312,49 @@ pub struct Lexed<'s> {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// Elm's operator characters (`Parse/Symbol.hs` `binopCharSet`).
-const fn op_char(b: u8) -> bool {
-    matches!(
-        b,
-        b'+' | b'-'
-            | b'/'
-            | b'*'
-            | b'='
-            | b'.'
-            | b'<'
-            | b'>'
-            | b':'
-            | b'&'
-            | b'|'
-            | b'^'
-            | b'?'
-            | b'%'
-            | b'!'
-    )
+/// The token of one of Elm's operator characters (`Parse/Symbol.hs` `binopCharSet`).
+const fn op_kind(b: u8) -> Option<TokenKind> {
+    use TokenKind::*;
+    Some(match b {
+        b'+' => Plus,
+        b'-' => Minus,
+        b'/' => Slash,
+        b'*' => Star,
+        b'=' => Equals,
+        b'.' => Dot,
+        b'<' => Lt,
+        b'>' => Gt,
+        b':' => Colon,
+        b'&' => Amp,
+        b'|' => Bar,
+        b'^' => Caret,
+        b'?' => Question,
+        b'%' => Percent,
+        b'!' => Bang,
+        _ => return None,
+    })
 }
+
+/// Whether `b` is an operator character: a table, because `run` asks of nearly every byte.
+fn op_char(b: u8) -> bool {
+    const OP_CHAR: [bool; 256] = {
+        let mut table = [false; 256];
+        let mut b = 0;
+        while b < 256 {
+            table[b] = op_kind(b as u8).is_some();
+            b += 1;
+        }
+        table
+    };
+    OP_CHAR[b as usize]
+}
+
+/// The punctuation words Elm follows with whitespace, so a `--` right after one starts a
+/// comment (`x =-- note`), where after any other run it extends the operator (`+--`).
+const SPACED_WORDS: [&[u8]; 6] = [b"=", b"->", b":", b"|", b"::", b".."];
+
+/// The operator runs that are only punctuation: their first token carries no name.
+const PUNCTUATION_RUNS: [&[u8]; 6] = [b"=", b":", b"|", b"->", b".", b".."];
 
 /// Elm's 14 reserved words (`Parse/Variable.hs` `reservedWords`). `alias`, `infix`, `effect`,
 /// `left`, `right` and `non` are ordinary lower names, recognized by the parser in position.
@@ -395,37 +418,35 @@ fn decode(src: &[u8], i: usize) -> Option<(u32, usize)> {
     Some((c as u32, width))
 }
 
-/// The width of a lower-name start at `i`, or 0 (`getLowerWidth`).
-fn lower_start(src: &[u8], i: usize) -> usize {
+/// The width of the character at `i` if it is in a class (`ascii` for single bytes,
+/// `wide` for decoded multi-byte characters), or 0.
+#[inline]
+fn class_width(
+    src: &[u8],
+    i: usize,
+    ascii: impl Fn(u8) -> bool,
+    wide: impl Fn(u32) -> bool,
+) -> usize {
     match src.get(i) {
-        Some(b'a'..=b'z') => 1,
-        Some(&b) if b >= 0xC0 => {
-            decode(src, i).filter(|&(c, _)| unicode::is_lower_start(c)).map_or(0, |(_, w)| w)
-        }
+        Some(&b) if b < 0x80 => usize::from(ascii(b)),
+        Some(&b) if b >= 0xC0 => decode(src, i).filter(|&(c, _)| wide(c)).map_or(0, |(_, w)| w),
         _ => 0,
     }
+}
+
+/// The width of a lower-name start at `i`, or 0 (`getLowerWidth`).
+fn lower_start(src: &[u8], i: usize) -> usize {
+    class_width(src, i, |b| b.is_ascii_lowercase(), unicode::is_lower_start)
 }
 
 /// The width of an upper-name start at `i`, or 0 (`getUpperWidth`).
 fn upper_start(src: &[u8], i: usize) -> usize {
-    match src.get(i) {
-        Some(b'A'..=b'Z') => 1,
-        Some(&b) if b >= 0xC0 => {
-            decode(src, i).filter(|&(c, _)| unicode::is_upper_start(c)).map_or(0, |(_, w)| w)
-        }
-        _ => 0,
-    }
+    class_width(src, i, |b| b.is_ascii_uppercase(), unicode::is_upper_start)
 }
 
 /// The width of a name-continuing character at `i`, or 0 (`getInnerWidth`).
 fn inner(src: &[u8], i: usize) -> usize {
-    match src.get(i) {
-        Some(b) if b.is_ascii_alphanumeric() || *b == b'_' => 1,
-        Some(&b) if b >= 0xC0 => {
-            decode(src, i).filter(|&(c, _)| unicode::is_continue(c)).map_or(0, |(_, w)| w)
-        }
-        _ => 0,
-    }
+    class_width(src, i, |b| b.is_ascii_alphanumeric() || b == b'_', unicode::is_continue)
 }
 
 /// The byte scans the lexer's hot loops make. Each takes the text and a start `i < len`, and
@@ -575,15 +596,15 @@ impl<'s> Lexer<'s> {
         self.significant(kind, start, end);
     }
 
-    fn intern_name(&mut self, idx: u32, qual: u32, name: &'s str) {
+    /// Gives the token just pushed the name `(qual, name)`.
+    fn intern_name(&mut self, qual: u32, name: &'s str) {
         let name = self.names.intern(name);
-        self.name_syms.tokens.push(idx);
+        self.name_syms.tokens.push(self.out.kind.len() as u32 - 1);
         self.name_syms.syms.push((qual, LocalSym::as_u32(name)));
     }
 
     /// Interns the name of the token just pushed, spanning `start..end`.
     fn name(&mut self, kind: TokenKind, start: usize, end: usize) {
-        let idx = self.out.kind.len() as u32 - 1;
         let src = self.src;
         // Names are built from ASCII and well-formed UTF-8 sequences only (see `decode`).
         let s = std::str::from_utf8(&src[start..end]).expect("names are well-formed UTF-8");
@@ -591,9 +612,9 @@ impl<'s> Lexer<'s> {
             TokenKind::QualLower | TokenKind::QualUpper => {
                 let dot = s.rfind('.').expect("a qualified name has a dot");
                 let q = self.names.intern(&s[..dot]).as_u32();
-                self.intern_name(idx, q, &s[dot + 1..]);
+                self.intern_name(q, &s[dot + 1..]);
             }
-            _ => self.intern_name(idx, NO_QUALIFIER, s),
+            _ => self.intern_name(NO_QUALIFIER, s),
         }
     }
 
@@ -620,9 +641,7 @@ impl<'s> Lexer<'s> {
                     self.push(TokenKind::Whitespace, start);
                 }
                 b'\t' => {
-                    while i < n && src[i] == b'\t' {
-                        i += 1;
-                    }
+                    i = find(src, i, |b| b != b'\t');
                     self.push(TokenKind::Tab, start);
                     self.tab_diag(start, i);
                 }
@@ -632,25 +651,7 @@ impl<'s> Lexer<'s> {
                     self.out.cr_ranges.push((start as u32, i as u32));
                 }
                 b'{' if src.get(i + 1) == Some(&b'-') => self.block_comment(&mut i),
-                b'[' if src[i..].starts_with(b"[glsl|") => {
-                    i += 6;
-                    let closed = loop {
-                        if i >= n {
-                            break false;
-                        }
-                        if src[i..].starts_with(b"|]") {
-                            i += 2;
-                            break true;
-                        }
-                        i += 1;
-                    };
-                    self.push(TokenKind::Glsl, start);
-                    self.out.cr_ranges.push((start as u32, i as u32));
-                    self.significant(TokenKind::Glsl, start, i);
-                    if !closed {
-                        self.diag(codes::UNTERMINATED_LITERAL, start, i, messages::UNCLOSED_GLSL);
-                    }
-                }
+                b'[' if src[i..].starts_with(b"[glsl|") => self.glsl(&mut i),
                 b'_' => {
                     i += 1;
                     if inner(src, i) > 0 {
@@ -720,45 +721,15 @@ impl<'s> Lexer<'s> {
     fn operator_run(&mut self, i: &mut usize) {
         let src = self.src;
         let start = *i;
-        let mut end = start;
-        while end < src.len() && op_char(src[end]) {
-            if end > start
-                && src[end..].starts_with(b"--")
-                && matches!(&src[start..end], b"=" | b"->" | b":" | b"|" | b"::" | b"..")
-            {
-                break;
-            }
-            end += 1;
-        }
-        let mut uncut = end;
-        while uncut < src.len() && op_char(src[uncut]) {
-            uncut += 1;
-        }
+        let uncut = find(src, start, |b| !op_char(b));
+        let end = (start + 1..uncut)
+            .find(|&k| src[k..].starts_with(b"--") && SPACED_WORDS.contains(&&src[start..k]))
+            .unwrap_or(uncut);
         for at in start..end {
-            let kind = match src[at] {
-                b'+' => TokenKind::Plus,
-                b'-' => TokenKind::Minus,
-                b'/' => TokenKind::Slash,
-                b'*' => TokenKind::Star,
-                b'=' => TokenKind::Equals,
-                b'.' => TokenKind::Dot,
-                b'<' => TokenKind::Lt,
-                b'>' => TokenKind::Gt,
-                b':' => TokenKind::Colon,
-                b'&' => TokenKind::Amp,
-                b'|' => TokenKind::Bar,
-                b'^' => TokenKind::Caret,
-                b'?' => TokenKind::Question,
-                b'%' => TokenKind::Percent,
-                _ => TokenKind::Bang,
-            };
-            self.token(kind, at, at + 1);
-            if at == start
-                && !matches!(&src[start..uncut], b"=" | b":" | b"|" | b"->" | b"." | b"..")
-            {
-                let idx = self.out.kind.len() as u32 - 1;
+            self.token(op_kind(src[at]).expect("an operator character"), at, at + 1);
+            if at == start && !PUNCTUATION_RUNS.contains(&&src[start..uncut]) {
                 let run = std::str::from_utf8(&src[start..uncut]).expect("ASCII");
-                self.intern_name(idx, NO_QUALIFIER, run);
+                self.intern_name(NO_QUALIFIER, run);
             }
         }
         *i = end;
@@ -804,6 +775,22 @@ impl<'s> Lexer<'s> {
         }
         self.token(kind, start, *i);
         self.name(kind, start, *i);
+    }
+
+    /// A `[glsl| … |]` block at `*i` (rare: kept out of `run`'s loop).
+    #[inline(never)]
+    fn glsl(&mut self, i: &mut usize) {
+        let src = self.src;
+        let start = *i;
+        let body = start + b"[glsl|".len();
+        let close = src[body..].windows(2).position(|w| w == b"|]");
+        *i = close.map_or(src.len(), |k| body + k + 2);
+        self.push(TokenKind::Glsl, start);
+        self.out.cr_ranges.push((start as u32, *i as u32));
+        self.significant(TokenKind::Glsl, start, *i);
+        if close.is_none() {
+            self.diag(codes::UNTERMINATED_LITERAL, start, *i, messages::UNCLOSED_GLSL);
+        }
     }
 
     /// A `{- -}` or `{-| -}` comment at `*i`.
@@ -940,9 +927,9 @@ impl<'s> Lexer<'s> {
                 return kind;
             }
         }
-        if *i < n && (src[*i] == b'e' || src[*i] == b'E') {
+        if matches!(src.get(*i), Some(b'e' | b'E')) {
             let mut j = *i + 1;
-            if j < n && (src[j] == b'+' || src[j] == b'-') {
+            if matches!(src.get(j), Some(b'+' | b'-')) {
                 j += 1;
             }
             if j < n && src[j].is_ascii_digit() {

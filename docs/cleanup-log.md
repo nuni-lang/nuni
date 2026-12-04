@@ -269,3 +269,27 @@ tests). In-scope files 15,057 lines (builder 418, hir 597, graph 156, span 99). 
 - dedupe: one project builder in the limits tests (two built the same package).
 - delete: `ByteRange::len`, `is_empty` (no caller; compiled without them; plan amended).
 - kept: the driver's `cycles_need_no_recursion` (a test of code that still exists).
+
+## E4 CP5: the lexer, line by line (2026-12-04)
+`crates/nuni_syntax/src/lex/mod.rs`, every function read. Behaviour frozen: self-snapshot 0
+differences, syntax tests green, `lex_roundtrip` fuzz 60 s (96,516 runs; seeded read-only from
+the frozen `parse_roundtrip_wellformed` copy, as `lex_roundtrip` has none). Cost through `syntax`
+(callgrind, CP4 build against CP5): w1-typical-8000 +0.26%, w2-longline-800000 -0.7%.
+- dedupe: `op_kind` is the one list of operator characters and their tokens; `op_char` is a
+  256-entry table built from it at compile time (`op_kind` called per byte cost +1.3% of
+  lexing W1 in callgrind: `run` asks of nearly every byte).
+- dedupe: `lower_start`, `upper_start`, `inner` share `class_width` (an ASCII class, else a
+  decoded character's class); each is one line naming its classes.
+- simplify: `operator_run` finds the run (`uncut`) by the scan and its cut by one search; the
+  two punctuation lists are named for why they differ (`SPACED_WORDS`, a `--` after them is a
+  comment; `PUNCTUATION_RUNS`, they carry no name).
+- simplify: `intern_name` names the token just pushed (both callers computed the index).
+- flatten: the `[glsl|` block is a method like every other multi-byte token, found by one
+  `windows` search; `#[inline(never)]`, as inlined into `run` it cost W2 +2% (layout).
+- polish: the tab run is a `find`; exponent and sign checks are `matches!` on `get`.
+- kept: `TokenKind` (`is_trivia`, `is_op_char`, `COUNT`), `NameSyms` (`remap`, `get`,
+  `get_near`), `Tokens` (`len`, `is_empty`, `range`, `verify`), `keyword`, `char_width`,
+  `stray_width`, `decode`, `find` and the five scans, `Lexer::inner_end`, `push`, `diag`,
+  `elm_col`, `lines_in`, `significant`, `token`, `name`, `tab_diag` (four reports of one kind),
+  `lower`, `upper`, `block_comment` (its tab-run rule, which spans a nested `{-`, is the
+  snapshot's), `number`, `escape`, `string`, `char_literal`, `lex`, `scan_tests`.
