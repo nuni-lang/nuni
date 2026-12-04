@@ -72,7 +72,6 @@ fn children_come_in_source_order_on_a_long_application() {
     children.reverse();
     assert_eq!(parts, children);
     assert_eq!(c.syntax().children_rev().count(), n + 1);
-    assert_eq!(c.syntax().last_child(), parts.last().copied());
 }
 
 /// Which top-level items are flagged as broken (plan M5, recovery): by kind, in order.
@@ -402,4 +401,50 @@ fn recovered_definitions_keep_todays_answers() {
     let t = tree("f = case x of\n    A\n");
     let b = ast::CaseBranch::cast(&t, find(&t, CaseBranch)).unwrap();
     assert_eq!((kind_of(&t, b.pattern()), kind_of(&t, b.body())), (PCtor, Missing));
+}
+
+/// Where the item rule answers otherwise than CP3's child rules, inside errored items only
+/// (plan E4, Amendments): the binding rule's answers, pinned.
+#[test]
+fn recovered_nodes_answer_by_the_binding_rule() {
+    use SyntaxKind::*;
+    let mut out = Vec::new();
+    // `\` alone: its one `Missing` stands for the required parameter (CP3: the body).
+    let t = tree("f = \\\n");
+    let l = ast::ELambda::cast(&t, find(&t, ELambda)).unwrap();
+    l.params_into(&mut out);
+    assert_eq!((kinds(&t, &out), l.body()), (vec![Missing], None));
+    // `(` alone, in a type: the inner type is the first `Missing` (CP3: the one for `)`).
+    let t = tree("f : (\n");
+    let p = ast::TParen::cast(&t, find(&t, TParen)).unwrap();
+    let missing: Vec<_> = (0..t.nodes.len())
+        .map(|i| NodeId(i as u32))
+        .filter(|&i| t.node(i).kind == Missing)
+        .collect();
+    assert_eq!(p.inner(), missing.first().copied());
+    // Parentheses left open around a lambda: each one's inner is the next one in (CP3: its
+    // trailing `Missing`).
+    let t = tree("f =\n    ((\\x -> x\n");
+    let outer =
+        (0..t.nodes.len()).map(|i| NodeId(i as u32)).rfind(|&i| t.node(i).kind == EParen).unwrap();
+    let inner = ast::EParen::cast(&t, outer).unwrap().inner();
+    assert_eq!(kind_of(&t, inner), EParen);
+    assert_eq!(kind_of(&t, ast::EParen::cast(&t, inner.unwrap()).unwrap().inner()), ELambda);
+}
+
+/// In a module with an error elsewhere, a node too long to keep its bindings while it is
+/// checked (more than 16 elements) is matched again: the same answers.
+#[test]
+fn a_long_node_in_a_broken_module_binds_in_full() {
+    let args: String = (0..20).map(|i| format!(" a{i}")).collect();
+    let src = format!("x =\n    f{args}\n\n\ny = )\n");
+    let t = tree(&src);
+    assert!(!t.diagnostics.is_empty());
+    let call = ast::ECall::cast(&t, find(&t, SyntaxKind::ECall)).unwrap();
+    let mut out = Vec::new();
+    call.args_into(&mut out);
+    let names: Vec<_> =
+        out.iter().map(|&a| text(&src, &t, ast::EVar::cast(&t, a).unwrap().name())).collect();
+    assert_eq!(names, (0..20).map(|i| format!("a{i}")).collect::<Vec<_>>());
+    assert_eq!(text(&src, &t, ast::EVar::cast(&t, call.callee().unwrap()).unwrap().name()), "f");
 }

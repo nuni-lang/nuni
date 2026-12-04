@@ -919,48 +919,38 @@ impl Pick {
     }
 }
 
-/// The children of node `id` bound to the items `pick` names, last first: by kind alone in a
-/// tree without errored items when the items' kinds are their own ([`kinds_of`]; nothing else in
-/// the node is read, and the caller may stop early), else by [`bind`].
-pub fn nodes<'t>(tree: &'t SyntaxTree, id: NodeId, pick: &Pick) -> Nodes<'t> {
+/// Gives `f` the children of node `id` bound to the items `pick` names, last first, until it
+/// breaks: by kind alone in a tree without errored items when the items' kinds are their own
+/// ([`kinds_of`]; nothing else in the node is read), else by [`bind`]. Neither allocates.
+pub fn nodes(tree: &SyntaxTree, id: NodeId, pick: &Pick, mut f: impl FnMut(NodeId) -> Flow) {
     match pick.kinds(tree.node(id).kind) {
         Some(kinds) if clean(tree) => {
-            let by_kind = Nodes::ByKind(tree, kinds, Syntax::new(tree, id).children_rev());
+            let mut by_kind = Syntax::new(tree, id)
+                .children_rev()
+                .filter(|&c| kinds & 1 << tree.node(c).kind as u64 != 0);
             debug_assert!(by_kind.clone().eq(bound(tree, id, pick.names)), "kinds bind alone");
-            by_kind
+            let _ = by_kind.try_for_each(f);
         }
-        _ => Nodes::Bound(bound(tree, id, pick.names).into_iter()),
-    }
-}
-
-/// The iterator of [`nodes`].
-#[derive(Clone)]
-pub enum Nodes<'t> {
-    /// The children whose kind is in the set.
-    ByKind(&'t SyntaxTree, u64, crate::ast::Children<'t>),
-    /// Bound by the shape.
-    Bound(std::vec::IntoIter<NodeId>),
-}
-
-impl Iterator for Nodes<'_> {
-    type Item = NodeId;
-
-    fn next(&mut self) -> Option<NodeId> {
-        match self {
-            Nodes::ByKind(tree, kinds, children) => {
-                children.find(|&c| *kinds & 1 << tree.node(c).kind as u64 != 0)
-            }
-            Nodes::Bound(bound) => bound.next(),
+        _ => {
+            let mut going = true;
+            bind(tree, id, |e, n| {
+                if let (Elem::Node(c), true) = (e, going && pick.names.contains(&n)) {
+                    going = f(c).is_continue();
+                }
+            });
         }
     }
 }
+
+/// Whether [`nodes`] goes on.
+pub type Flow = std::ops::ControlFlow<()>;
 
 /// Whether `tree` has no errored item ([`Node::ERRORED_ITEMS`] unset on its root).
 fn clean(tree: &SyntaxTree) -> bool {
     tree.node(tree.root()).flags & Node::ERRORED_ITEMS == 0
 }
 
-/// The children bound to any of `names` by [`bind`], last first.
+/// The children bound to any of `names` by [`bind`], last first (for the debug check).
 fn bound(tree: &SyntaxTree, id: NodeId, names: &[&str]) -> Vec<NodeId> {
     let mut out = Vec::new();
     bind(tree, id, |e, n| {
@@ -972,9 +962,11 @@ fn bound(tree: &SyntaxTree, id: NodeId, names: &[&str]) -> Vec<NodeId> {
 }
 
 /// Gives each element of node `id` to `f` with the name of the item it is bound to (`""` for
-/// an unnamed one), last first: by the strict match (in a tree with errors, after it
-/// succeeded over the whole node), else by the lenient one (allocating on that path only). A node that matches neither (only
-/// a tree that does not conform) binds nothing.
+/// an unnamed one), last first: by the strict match, else by the lenient one (allocating on
+/// that path only). In a tree without errored items the strict match runs alone, in one pass;
+/// in one with errors it is first checked over the whole node. A node that matches neither
+/// (only a tree that does not conform) binds nothing in a tree with errors, and, in one
+/// without, what came before the mismatch (a debug build stops there).
 pub fn bind(tree: &SyntaxTree, id: NodeId, mut f: impl FnMut(Elem, &'static str)) {
     let kind = tree.node(id).kind as usize;
     // In a tree without errored items every node matches strictly (`conforms`, asserted by

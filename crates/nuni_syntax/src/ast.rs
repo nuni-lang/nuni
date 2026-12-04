@@ -4,12 +4,15 @@
 //! `cast`, which checks the kind. Accessors return `Option`, because a recovered tree may lack
 //! any child.
 //!
-//! **Cost.** Nodes are stored in postorder, so children are reached from the node's end:
-//! a child fixed at the end (a body, a record, an inner expression) is O(1), and one fixed at
-//! the front is O(arity). Variable-length child lists come only as [`Children`], a
-//! non-allocating iterator in *reverse* source order, or through a `*_into` helper that fills
-//! a caller-owned scratch `Vec` in source order. There is no indexed access, so walks stay
-//! linear on 100,000-term chains.
+//! Accessors read the shape table's named items (`shape::SHAPES`, bound by `shape::bind`).
+//!
+//! **Cost.** An item accessor is O(arity) and allocates nothing (a recovered node's lenient
+//! match aside): it matches the node's elements, last first, or, in a tree without errored
+//! items where the item's node kinds are its own, scans the children by kind
+//! (`shape::nodes`), stopping at a single item's child. Variable-length lists come through a
+//! `*_into` helper that fills a caller-owned scratch `Vec` in source order, or as
+//! [`Children`], an iterator in *reverse* source order. There is no indexed access, so walks
+//! stay linear on 100,000-term chains.
 
 use crate::cst::{Node, NodeId, SyntaxKind, SyntaxTree};
 use crate::shape::{self, Elem};
@@ -82,28 +85,6 @@ impl<'t> Syntax<'t> {
         out.clear();
         out.extend(self.children_rev());
         out.reverse();
-    }
-
-    /// Fills `out` (cleared first) with the children for which `keep` holds, in source order.
-    pub fn children_where(self, out: &mut Vec<NodeId>, keep: impl Fn(SyntaxKind) -> bool) {
-        out.clear();
-        out.extend(self.children_rev().filter(|&c| keep(self.tree.node(c).kind)));
-        out.reverse();
-    }
-
-    /// The last child: O(1).
-    pub fn last_child(self) -> Option<NodeId> {
-        self.children_rev().next()
-    }
-
-    /// The first child of kind `kind`: O(arity).
-    pub fn child_of(self, kind: SyntaxKind) -> Option<NodeId> {
-        self.children_rev().filter(|&c| self.tree.node(c).kind == kind).last()
-    }
-
-    /// Whether the node has any child: O(1).
-    pub fn has_children(self) -> bool {
-        self.tree.node(self.id).subtree_size > 1
     }
 
     /// The node's first significant token (its name, for a definition), if any.
@@ -264,7 +245,12 @@ views! {
 impl<'t> Syntax<'t> {
     /// The node bound to the item `pick` names, if any (a `Missing` included).
     fn node(self, pick: &shape::Pick) -> Option<NodeId> {
-        shape::nodes(self.tree, self.id, pick).next()
+        let mut found = None;
+        shape::nodes(self.tree, self.id, pick, |c| {
+            found = Some(c);
+            shape::Flow::Break(())
+        });
+        found
     }
 
     /// The token bound to item `name`, if any.
@@ -281,7 +267,10 @@ impl<'t> Syntax<'t> {
     /// Fills `out` (cleared first) with the nodes bound to the items `pick` names, in source order.
     fn nodes_into(self, pick: &shape::Pick, out: &mut Vec<NodeId>) {
         out.clear();
-        out.extend(shape::nodes(self.tree, self.id, pick));
+        shape::nodes(self.tree, self.id, pick, |c| {
+            out.push(c);
+            shape::Flow::Continue(())
+        });
         out.reverse();
     }
 
