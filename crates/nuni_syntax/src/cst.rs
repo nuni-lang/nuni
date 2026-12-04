@@ -178,6 +178,10 @@ impl Node {
     /// the parser reported an error in its item (plan M5, recovery).
     pub const ERRORED: u16 = 1;
 
+    /// On the root: some top-level node has [`Node::ERRORED`]. Without it, every node of the
+    /// tree matches its shape strictly (`shape::conforms`).
+    pub const ERRORED_ITEMS: u16 = 2;
+
     /// Whether [`Node::ERRORED`] is set.
     pub fn errored(&self) -> bool {
         self.flags & Self::ERRORED != 0
@@ -189,7 +193,8 @@ impl Node {
 pub struct Node {
     /// The kind.
     pub kind: SyntaxKind,
-    /// Bit flags: [`Node::ERRORED`] on a top-level node; the rest reserved.
+    /// Bit flags: [`Node::ERRORED`] on a top-level node, [`Node::ERRORED_ITEMS`] on the root;
+    /// the rest reserved.
     pub flags: u16,
     /// The first token, inclusive.
     pub first_token: u32,

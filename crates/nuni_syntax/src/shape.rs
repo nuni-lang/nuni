@@ -27,7 +27,7 @@
 use std::sync::OnceLock;
 
 use crate::ast::Syntax;
-use crate::cst::{NodeId, SyntaxKind as K, SyntaxTree};
+use crate::cst::{Node, NodeId, SyntaxKind as K, SyntaxTree};
 use crate::lex::TokenKind as T;
 
 /// One element of a node: a significant own token (its index) or a child.
@@ -639,6 +639,8 @@ struct Automaton {
     /// Per token kind and per node kind: the positions that accept it.
     by_token: Vec<u64>,
     by_node: Vec<u64>,
+    /// Per item name (the unnamed one `""` included): the node kinds its leaves take.
+    node_kinds: Vec<(&'static str, u64)>,
 }
 
 /// The positions of a set.
@@ -665,6 +667,7 @@ impl Automaton {
             precede: Vec::new(),
             by_token: vec![0; T::COUNT],
             by_node: vec![0; K::Eof as usize + 1],
+            node_kinds: Vec::new(),
         };
         (a.nullable, a.first, a.last) = a.seq(items, lenient);
         a.precede = vec![0; a.leaves.len()];
@@ -680,6 +683,12 @@ impl Automaton {
             };
             for k in bits(set) {
                 table[k] |= 1 << p;
+            }
+            if let Set::Nodes(s) = leaf.set {
+                match a.node_kinds.iter_mut().find(|(n, _)| *n == leaf.name) {
+                    Some((_, kinds)) => *kinds |= s,
+                    None => a.node_kinds.push((leaf.name, s)),
+                }
             }
         }
         a
@@ -761,28 +770,42 @@ struct Stop(Option<Elem>);
 
 /// Matches node `id` strictly, right to left: each element binds the one position that
 /// accepts it among those that may come before the last one bound, and `f` sees each element
-/// with its position (last first).
+/// with its position (last first). In a counted shape (`ECall`) a tie goes to the repetition,
+/// and the leftmost element, found at the end, is rebound to the first position.
 fn strict(tree: &SyntaxTree, id: NodeId, mut f: impl FnMut(Elem, usize)) -> Result<(), Stop> {
     let kind = tree.node(id).kind;
     let a = &automata()[kind as usize].0;
-    let mut left = if SHAPES[kind as usize].counted { elements_rev(tree, id).count() } else { 0 };
-    let (mut cand, mut cur) = (a.last, None);
+    let counted = SHAPES[kind as usize].counted;
+    // The last element bound, with the positions it could take: `f` sees it one step late,
+    // once it is known whether it is the leftmost.
+    let mut held: Option<(Elem, usize, u64)> = None;
+    let mut cand = a.last;
     for e in elements_rev(tree, id) {
         let hits = cand & a.accepting(tree, e);
         let p = match hits.count_ones() {
             0 => return Err(Stop(Some(e))),
             1 => hits.trailing_zeros(),
-            // Counted (`ECall`): the first position takes the last element left.
-            _ if left == 1 => (hits & a.first).trailing_zeros(),
-            _ => (hits & !a.first).trailing_zeros(),
+            _ if counted => (hits & !a.first).trailing_zeros(),
+            _ => unreachable!("the table is deterministic from the right (tested)"),
         } as usize;
-        left = left.saturating_sub(1);
-        f(e, p);
+        if let Some((he, hp, _)) = held.replace((e, p, hits)) {
+            f(he, hp);
+        }
         cand = a.precede[p];
-        cur = Some(p);
     }
-    let complete = cur.map_or(a.nullable, |p| a.first & 1 << p != 0);
-    if complete { Ok(()) } else { Err(Stop(None)) }
+    match held {
+        None if a.nullable => Ok(()),
+        None => Err(Stop(None)),
+        Some((e, p, _)) if a.first & 1 << p != 0 => {
+            f(e, p);
+            Ok(())
+        }
+        Some((e, _, hits)) if counted && hits & a.first != 0 => {
+            f(e, (hits & a.first).trailing_zeros() as usize);
+            Ok(())
+        }
+        Some(_) => Err(Stop(None)),
+    }
 }
 
 /// Matches node `id` leniently, left to right (inside an errored item): `Missing` stands for
@@ -862,15 +885,123 @@ fn bind_lenient(
     }
 }
 
+/// How many strict bindings [`bind`] keeps from its validating pass.
+const KEPT: usize = 16;
+
+/// The node kinds items `names` of `kind`'s shape take, if no other node item of the shape
+/// takes any of them: then, in a node that matches strictly, a child's kind alone binds it.
+fn kinds_of(kind: K, names: &[&str]) -> Option<u64> {
+    let (mut mine, mut others) = (0, 0);
+    for &(name, kinds) in &automata()[kind as usize].0.node_kinds {
+        if names.contains(&name) { mine |= kinds } else { others |= kinds }
+    }
+    (mine & others == 0).then_some(mine)
+}
+
+/// Items picked by name, for one accessor: [`kinds_of`] for the node kind it last served,
+/// kept so that a hot accessor compares no names.
+pub struct Pick {
+    names: &'static [&'static str],
+    kinds: OnceLock<(K, Option<u64>)>,
+}
+
+impl Pick {
+    /// Items `names`, their kinds not yet known.
+    pub const fn new(names: &'static [&'static str]) -> Pick {
+        Pick { names, kinds: OnceLock::new() }
+    }
+
+    fn kinds(&self, kind: K) -> Option<u64> {
+        match self.kinds.get_or_init(|| (kind, kinds_of(kind, self.names))) {
+            &(k, kinds) if k == kind => kinds,
+            _ => kinds_of(kind, self.names),
+        }
+    }
+}
+
+/// The children of node `id` bound to the items `pick` names, last first: by kind alone in a
+/// tree without errored items when the items' kinds are their own ([`kinds_of`]; nothing else in
+/// the node is read, and the caller may stop early), else by [`bind`].
+pub fn nodes<'t>(tree: &'t SyntaxTree, id: NodeId, pick: &Pick) -> Nodes<'t> {
+    match pick.kinds(tree.node(id).kind) {
+        Some(kinds) if clean(tree) => {
+            let by_kind = Nodes::ByKind(tree, kinds, Syntax::new(tree, id).children_rev());
+            debug_assert!(by_kind.clone().eq(bound(tree, id, pick.names)), "kinds bind alone");
+            by_kind
+        }
+        _ => Nodes::Bound(bound(tree, id, pick.names).into_iter()),
+    }
+}
+
+/// The iterator of [`nodes`].
+#[derive(Clone)]
+pub enum Nodes<'t> {
+    /// The children whose kind is in the set.
+    ByKind(&'t SyntaxTree, u64, crate::ast::Children<'t>),
+    /// Bound by the shape.
+    Bound(std::vec::IntoIter<NodeId>),
+}
+
+impl Iterator for Nodes<'_> {
+    type Item = NodeId;
+
+    fn next(&mut self) -> Option<NodeId> {
+        match self {
+            Nodes::ByKind(tree, kinds, children) => {
+                children.find(|&c| *kinds & 1 << tree.node(c).kind as u64 != 0)
+            }
+            Nodes::Bound(bound) => bound.next(),
+        }
+    }
+}
+
+/// Whether `tree` has no errored item ([`Node::ERRORED_ITEMS`] unset on its root).
+fn clean(tree: &SyntaxTree) -> bool {
+    tree.node(tree.root()).flags & Node::ERRORED_ITEMS == 0
+}
+
+/// The children bound to any of `names` by [`bind`], last first.
+fn bound(tree: &SyntaxTree, id: NodeId, names: &[&str]) -> Vec<NodeId> {
+    let mut out = Vec::new();
+    bind(tree, id, |e, n| {
+        if let (Elem::Node(c), true) = (e, names.contains(&n)) {
+            out.push(c);
+        }
+    });
+    out
+}
+
 /// Gives each element of node `id` to `f` with the name of the item it is bound to (`""` for
-/// an unnamed one), last first: by the strict match, after it succeeded over the whole node,
-/// else by the lenient one (allocating on that path only). A node that matches neither (only
+/// an unnamed one), last first: by the strict match (in a tree with errors, after it
+/// succeeded over the whole node), else by the lenient one (allocating on that path only). A node that matches neither (only
 /// a tree that does not conform) binds nothing.
 pub fn bind(tree: &SyntaxTree, id: NodeId, mut f: impl FnMut(Elem, &'static str)) {
     let kind = tree.node(id).kind as usize;
-    if strict(tree, id, |_, _| {}).is_ok() {
+    // In a tree without errored items every node matches strictly (`conforms`, asserted by
+    // `parse` in debug builds): one pass binds it.
+    if clean(tree) {
         let a = &automata()[kind].0;
-        let _ = strict(tree, id, |e, p| f(e, a.leaves[p].name));
+        let valid = strict(tree, id, |e, p| f(e, a.leaves[p].name));
+        debug_assert!(valid.is_ok(), "a clean tree conforms");
+        return;
+    }
+    // The strict bindings of a small node are kept while it is validated, and replayed; a
+    // larger node is walked again.
+    let mut kept = [(Elem::Token(0), 0); KEPT];
+    let mut n = 0;
+    let valid = strict(tree, id, |e, p| {
+        if n < KEPT {
+            kept[n] = (e, p);
+        }
+        n += 1;
+    });
+    if valid.is_ok() {
+        let a = &automata()[kind].0;
+        if n <= KEPT {
+            kept[..n].iter().for_each(|&(e, p)| f(e, a.leaves[p].name));
+        } else {
+            let _ = strict(tree, id, |e, p| f(e, a.leaves[p].name));
+        }
         return;
     }
     let (mut elems, mut sets) = (Vec::new(), Vec::new());

@@ -944,3 +944,25 @@ under one load it was the same within noise (lex 0.886/0.887/0.886 s plain again
 0.890/0.877/0.873 s SWAR), so it was reverted: the gain D4 measured is in single-instruction
 classification of short runs (1-8 bytes), which neither scalar form reproduces. Accepted as
 the price of one set of scans (owner, "only one should survive"; D4 superseded).
+
+## E4 CP4: accessors through the shape table
+
+`perf/ab.sh` CP3 (a9232bd) against CP4 through `main`, median of 15 runs (outputs
+`target/e4-cp4/ab*.txt`; callgrind on w1-typical-1000, `target/e4-cp4/cg/`). With every
+accessor binding the whole node (`shape::bind`), W1 read +8.7% (1000) and +8.6% (8000):
+105.1M instructions became 115.7M, all of it in `bind` reached from canonicalization, which
+asks a `ValueDecl` for four items and so walked each one, tokens included, four times.
+Replaying a validated small node's bindings instead of matching it twice, and then binding a
+clean tree in one unvalidated pass, left W1 at +5-6%: the cost was the walk itself, not the
+validation.
+
+Kept: `shape::nodes`. When the node kinds of the asked items are no other node item's (computed
+once per shape, `Automaton::node_kinds`, and once per accessor, a static `shape::Pick`), a tree
+without errored items (`Node::ERRORED_ITEMS` on the root) binds them by child kind alone,
+stopping at the first hit for a single item: the old code's scan. Debug and gate builds compare
+it with `bind` on every call (the gate's self-snapshot: no disagreement). The cleanliness
+signal is a flag in the tree, not `tree.diagnostics`: the driver moves the diagnostics out,
+which made the first version bind recovered trees strictly (the gate caught it; a views test
+now covers it). Result: 107.3M instructions (+2.1%); wall clock at load 1.3: s5-line -0.7%,
+s5-case -0.2%, s5-record +2.6%, W1 +2.6% and +1.5%; W1 again at load 2.9: +0.1%, +0.8%
+(spreads 2.8-5.3%). Within noise.

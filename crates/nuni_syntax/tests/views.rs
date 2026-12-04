@@ -369,10 +369,18 @@ fn recovered_definitions_keep_todays_answers() {
     fn decl(t: &SyntaxTree) -> ast::ValueDecl<'_> {
         ast::ValueDecl::cast(t, find(t, SyntaxKind::ValueDecl)).unwrap()
     }
-    // `[Annotation, Error]`: the body is the skipped rest, the name the annotation's.
+    // `[Annotation, Error]`: the body is the skipped rest, the name the annotation's; the
+    // same once the diagnostics are moved out, as the driver does (the tree's own flags tell
+    // the accessors it is recovered).
     let src = "f : Int )\ng = 1\n";
-    let t = tree(src);
-    assert_eq!(kind_of(&t, decl(&t).body()), Error);
+    let mut t = tree(src);
+    let mut params = Vec::new();
+    for _ in 0..2 {
+        assert_eq!(kind_of(&t, decl(&t).body()), Error);
+        decl(&t).params_into(&mut params);
+        assert!(params.is_empty());
+        t.diagnostics.clear();
+    }
     assert_eq!(text(src, &t, decl(&t).name_token()), "f");
     assert_eq!(t.tokens.start[decl(&t).name_token().unwrap() as usize], 0);
     // The same broken annotation, then its definition: the definition's body, and still the

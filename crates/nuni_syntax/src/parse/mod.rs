@@ -34,6 +34,7 @@ mod types;
 
 use nuni_base::{DiagCode, Diagnostic, FileId, LocalInterner, LocalSym, Phase, Span, codes};
 
+use crate::ast::Syntax;
 use crate::cst::{Node, NodeId, SyntaxKind, SyntaxTree};
 use crate::lex::{COL_MASK, Lexed, NO_QUALIFIER, POS_ADJACENT, TokenKind, Tokens};
 use crate::messages::{self, Message};
@@ -573,6 +574,10 @@ pub fn parse(
     // at an item boundary, which `end_item` attributes).
     flag_items_at(&mut tree, &lexical);
     limit_depth(&mut tree, file);
+    let root = tree.root();
+    if Syntax::new(&tree, root).children_rev().any(|c| tree.node(c).errored()) {
+        tree.nodes[root.0 as usize].flags |= Node::ERRORED_ITEMS;
+    }
     debug_assert_eq!(tree.verify(), Ok(()));
     debug_assert_eq!(crate::shape::conforms(&tree), Ok(()));
     (tree, names)

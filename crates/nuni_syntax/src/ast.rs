@@ -262,15 +262,9 @@ views! {
 }
 
 impl<'t> Syntax<'t> {
-    /// The node bound to item `name`, if any (a `Missing` included).
-    fn node(self, name: &str) -> Option<NodeId> {
-        let mut found = None;
-        shape::bind(self.tree, self.id, |e, n| {
-            if let (Elem::Node(c), true) = (e, n == name) {
-                found = Some(c);
-            }
-        });
-        found
+    /// The node bound to the item `pick` names, if any (a `Missing` included).
+    fn node(self, pick: &shape::Pick) -> Option<NodeId> {
+        shape::nodes(self.tree, self.id, pick).next()
     }
 
     /// The token bound to item `name`, if any.
@@ -284,14 +278,10 @@ impl<'t> Syntax<'t> {
         found
     }
 
-    /// Fills `out` (cleared first) with the nodes bound to any of `names`, in source order.
-    fn nodes_into(self, names: &[&str], out: &mut Vec<NodeId>) {
+    /// Fills `out` (cleared first) with the nodes bound to the items `pick` names, in source order.
+    fn nodes_into(self, pick: &shape::Pick, out: &mut Vec<NodeId>) {
         out.clear();
-        shape::bind(self.tree, self.id, |e, n| {
-            if let (Elem::Node(c), true) = (e, names.contains(&n)) {
-                out.push(c);
-            }
-        });
+        out.extend(shape::nodes(self.tree, self.id, pick));
         out.reverse();
     }
 
@@ -326,19 +316,22 @@ macro_rules! items {
     (@node $(#[$doc:meta])* $f:ident $item:literal) => {
         $(#[$doc])*
         pub fn $f(self) -> Option<NodeId> {
-            self.0.node($item)
+            static PICK: shape::Pick = shape::Pick::new(&[$item]);
+            self.0.node(&PICK)
         }
     };
     (@view $(#[$doc:meta])* $f:ident $item:literal : $v:ident) => {
         $(#[$doc])*
         pub fn $f(self) -> Option<$v<'t>> {
-            self.0.node($item).and_then(|id| $v::cast(self.0.tree, id))
+            static PICK: shape::Pick = shape::Pick::new(&[$item]);
+            self.0.node(&PICK).and_then(|id| $v::cast(self.0.tree, id))
         }
     };
     (@nodes $(#[$doc:meta])* $f:ident $item:literal) => {
         $(#[$doc])*
         pub fn $f(self, out: &mut Vec<NodeId>) {
-            self.0.nodes_into(&[$item], out);
+            static PICK: shape::Pick = shape::Pick::new(&[$item]);
+            self.0.nodes_into(&PICK, out);
         }
     };
     (@tokens $(#[$doc:meta])* $f:ident $item:literal) => {
@@ -662,7 +655,8 @@ impl<'t> Module<'t> {
 impl Exposing<'_> {
     /// Whether this is `exposing (..)`.
     pub fn exposes_all(self) -> bool {
-        self.0.node("all").is_some_and(|id| self.0.tree.node(id).kind == SyntaxKind::ExposeAll)
+        static ALL: shape::Pick = shape::Pick::new(&["all"]);
+        self.0.node(&ALL).is_some_and(|id| self.0.tree.node(id).kind == SyntaxKind::ExposeAll)
     }
 
     /// Fills `out` with the exposed names (`ExposedName`), in source order.
@@ -693,20 +687,24 @@ impl ValueDecl<'_> {
     /// The body; in a definition broken after its annotation, the skipped rest (today's
     /// answer, kept until E5 reads recovered definitions; plan E4, Amendments).
     pub fn body(self) -> Option<NodeId> {
-        self.0.node("body").or_else(|| self.0.node("skipped"))
+        static BODY: shape::Pick = shape::Pick::new(&["body"]);
+        static SKIPPED: shape::Pick = shape::Pick::new(&["skipped"]);
+        self.0.node(&BODY).or_else(|| self.0.node(&SKIPPED))
     }
 }
 
 impl ECall<'_> {
     /// Fills `out` with the function, then the arguments.
     pub fn parts_into(self, out: &mut Vec<NodeId>) {
-        self.0.nodes_into(&["callee", "arg"], out);
+        static PARTS: shape::Pick = shape::Pick::new(&["callee", "arg"]);
+        self.0.nodes_into(&PARTS, out);
     }
 }
 
 impl TCon<'_> {
     /// Whether the constructor is applied to arguments.
     pub fn has_args(self) -> bool {
-        self.0.node("arg").is_some()
+        static ARG: shape::Pick = shape::Pick::new(&["arg"]);
+        self.0.node(&ARG).is_some()
     }
 }
