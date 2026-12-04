@@ -1,0 +1,859 @@
+//! The declared shape of every CST node kind, and the matcher that holds trees to it.
+//!
+//! A kind's shape is a regular sequence of its *elements*, in source order: its significant
+//! own tokens (trivia are not elements) and its children. Items are token sets or node-kind
+//! sets; groups of items are sequences or alternatives; any item or group is required,
+//! optional or repeated. [`SHAPES`] is the one table: the accessors, the matcher and the spec's
+//! grammar paragraphs (`docs/spec/03-grammar.md`) agree with it.
+//!
+//! Each shape compiles to a Glushkov automaton: one position per leaf item, so every matched
+//! element is bound to the item it matched. The table is deterministic read from the right
+//! (tested): from any position, the items that may come just before it accept disjoint
+//! elements, so a right-to-left walk, the O(1) direction on the postorder array, picks each
+//! element's item from the element alone. One shape is exempt and counted instead: `ECall`'s
+//! callee and arguments accept the same kinds, and the callee is the last element left.
+//!
+//! **Clean and recovered trees.** A clean node matches its shape exactly. Inside an item the
+//! parser flagged [`Node::ERRORED`](crate::Node::ERRORED), a node the strict match rejects is
+//! matched again leniently, left to right, the way the parser recovers: a `Missing` node stands
+//! for any one item, any item may be absent, the match may stop anywhere, and a few
+//! error-only extras are accepted in the kinds that declare them. Outside errored items no
+//! `Missing` or `Error` node exists.
+
+use std::sync::OnceLock;
+
+use crate::ast::Syntax;
+use crate::cst::{NodeId, SyntaxKind as K, SyntaxTree};
+use crate::lex::TokenKind as T;
+
+/// One element of a node: a significant own token (its index) or a child.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Elem {
+    /// An own token, by token index.
+    Token(u32),
+    /// A child node.
+    Node(NodeId),
+}
+
+/// A node's elements, last first: own tokens between children are found from the children's
+/// token ranges, so the walk is O(elements) and allocates nothing.
+pub fn elements_rev(tree: &SyntaxTree, id: NodeId) -> impl Iterator<Item = Elem> + '_ {
+    let first = tree.node(id).first_token;
+    let mut cursor = tree.node(id).end_token;
+    let mut children = Syntax::new(tree, id).children_rev().peekable();
+    std::iter::from_fn(move || {
+        let floor = children.peek().map_or(first, |&c| tree.node(c).end_token);
+        while cursor > floor {
+            cursor -= 1;
+            if !tree.tokens.kind[cursor as usize].is_trivia() {
+                return Some(Elem::Token(cursor));
+            }
+        }
+        let child = children.next()?;
+        cursor = tree.node(child).first_token;
+        Some(Elem::Node(child))
+    })
+}
+
+/// What a leaf item accepts.
+#[derive(Clone, Copy, Debug)]
+enum Set {
+    /// Own tokens of these kinds (bit `TokenKind as u64`).
+    Tokens(u64),
+    /// Children of these kinds (bit `SyntaxKind as u64`).
+    Nodes(u64),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Rep {
+    One,
+    Opt,
+    Star,
+    Plus,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Body {
+    Leaf(Set),
+    Seq(&'static [Item]),
+    Alt(&'static [Item]),
+}
+
+/// An item of a shape: a leaf (a token or node set) or a group, with its repetition, and a
+/// name where an accessor reads it.
+#[derive(Clone, Copy, Debug)]
+pub struct Item {
+    name: &'static str,
+    body: Body,
+    rep: Rep,
+}
+
+impl Item {
+    const fn new(body: Body) -> Item {
+        Item { name: "", body, rep: Rep::One }
+    }
+    const fn named(self, name: &'static str) -> Item {
+        Item { name, ..self }
+    }
+    const fn opt(self) -> Item {
+        Item { rep: Rep::Opt, ..self }
+    }
+    const fn star(self) -> Item {
+        Item { rep: Rep::Star, ..self }
+    }
+    const fn plus(self) -> Item {
+        Item { rep: Rep::Plus, ..self }
+    }
+}
+
+/// A kind's declared shape.
+#[derive(Clone, Copy, Debug)]
+pub struct Shape {
+    /// The kind.
+    pub kind: K,
+    items: &'static [Item],
+    /// `ECall`: the first item and the repetition after it accept the same kinds, so the
+    /// first is the last element left (counted).
+    counted: bool,
+    /// Error-only extras: elements accepted anywhere in this kind inside an errored item.
+    extra_tokens: u64,
+    extra_nodes: u64,
+}
+
+const fn shape(kind: K, items: &'static [Item]) -> Shape {
+    Shape { kind, items, counted: false, extra_tokens: 0, extra_nodes: 0 }
+}
+
+const fn toks(kinds: &[T]) -> u64 {
+    let mut set = 0;
+    let mut i = 0;
+    while i < kinds.len() {
+        set |= 1 << kinds[i] as u64;
+        i += 1;
+    }
+    set
+}
+
+const fn kinds(kinds: &[K]) -> u64 {
+    let mut set = 0;
+    let mut i = 0;
+    while i < kinds.len() {
+        set |= 1 << kinds[i] as u64;
+        i += 1;
+    }
+    set
+}
+
+/// One token kind.
+const fn t(kind: T) -> Item {
+    Item::new(Body::Leaf(Set::Tokens(1 << kind as u64)))
+}
+/// A set of token kinds.
+const fn ts(set: u64) -> Item {
+    Item::new(Body::Leaf(Set::Tokens(set)))
+}
+/// One node kind.
+const fn n(kind: K) -> Item {
+    Item::new(Body::Leaf(Set::Nodes(1 << kind as u64)))
+}
+/// A set of node kinds.
+const fn ns(set: u64) -> Item {
+    Item::new(Body::Leaf(Set::Nodes(set)))
+}
+const fn seq(items: &'static [Item]) -> Item {
+    Item::new(Body::Seq(items))
+}
+const fn alt(items: &'static [Item]) -> Item {
+    Item::new(Body::Alt(items))
+}
+
+/// Every operator character.
+const OP: u64 = toks(&[
+    T::Plus,
+    T::Minus,
+    T::Slash,
+    T::Star,
+    T::Equals,
+    T::Dot,
+    T::Lt,
+    T::Gt,
+    T::Colon,
+    T::Amp,
+    T::Bar,
+    T::Caret,
+    T::Question,
+    T::Percent,
+    T::Bang,
+]);
+/// Every token kind.
+const ANY_TOKEN: u64 = (1 << (T::KwWhere as u64 + 1)) - 1;
+/// A name of a declaration or a module.
+const UPPER: u64 = toks(&[T::UpperName, T::QualUpper]);
+
+const DECL: u64 = kinds(&[K::ValueDecl, K::TypeAlias, K::CustomType, K::PortDecl]);
+const EXPOSED: u64 = kinds(&[K::ExposedName, K::ExposedOperator]);
+
+/// What `type_term` builds: a type in an argument position.
+const TYPE_TERM: u64 = kinds(&[K::TCon, K::TVar, K::TUnit, K::TParen, K::TTuple, K::TRecord]);
+/// What `tipe` builds.
+const TYPE: u64 = TYPE_TERM | kinds(&[K::TArrow]);
+
+/// What `pattern_term` builds (a `PCtor` without arguments among them).
+const PATTERN_TERM: u64 = kinds(&[
+    K::PAnything,
+    K::PVar,
+    K::PCtor,
+    K::PLiteral,
+    K::PUnit,
+    K::PParen,
+    K::PTuple,
+    K::PList,
+    K::PRecord,
+]);
+/// What `pattern` builds.
+const PATTERN: u64 = PATTERN_TERM | kinds(&[K::PCons, K::PAs]);
+
+/// What `term` builds before any field access: the record of an `EAccess`.
+const ACCESSIBLE: u64 = kinds(&[
+    K::EVar,
+    K::ERecord,
+    K::ERecordUpdate,
+    K::EParen,
+    K::ETuple,
+    K::EUnit,
+    K::EOperatorRef,
+    K::EAccess,
+]);
+/// What `term` builds.
+const TERM: u64 = ACCESSIBLE | kinds(&[K::ELiteral, K::EGlsl, K::EList, K::EAccessor]);
+/// A callee or an argument: a term, or a negated term.
+const ARG: u64 = TERM | kinds(&[K::ENegate]);
+/// What `application` builds: an operand of an operator chain.
+const OPERAND: u64 = ARG | kinds(&[K::ECall]);
+/// What `block` builds.
+const BLOCK: u64 = kinds(&[K::ELet, K::EIf, K::ECase, K::ELambda]);
+/// What `expr` builds.
+const EXPR: u64 = OPERAND | BLOCK | kinds(&[K::EBinOps]);
+
+/// The shapes, indexed by [`SyntaxKind`](K) (checked by a test).
+pub static SHAPES: [Shape; K::Eof as usize + 1] = [
+    shape(
+        K::File,
+        &[
+            seq(&[n(K::Error).star(), n(K::ModuleHeader).named("header")]).opt(),
+            seq(&[n(K::Error).star(), n(K::Import).named("import")]).star(),
+            seq(&[n(K::Error).star(), n(K::InfixDecl).named("infix")]).star(),
+            ns(DECL | kinds(&[K::Error])).named("decl").star(),
+            n(K::Eof),
+        ],
+    ),
+    // ModuleHeader: `port` and `effect` (a lower name) come before `module`.
+    shape(
+        K::ModuleHeader,
+        &[
+            ts(toks(&[T::KwPort, T::LowerName])).opt(),
+            t(T::KwModule),
+            n(K::ModuleName).named("name"),
+            n(K::EffectManager).named("manager").opt(),
+            t(T::KwExposing),
+            n(K::Exposing).named("exposing"),
+            t(T::DocComment).named("doc").opt(),
+        ],
+    ),
+    shape(K::ModuleName, &[ts(UPPER).named("name")]),
+    shape(
+        K::EffectManager,
+        &[
+            t(T::KwWhere),
+            t(T::LBrace),
+            seq(&[n(K::ManagerField).named("field"), t(T::Comma)]).opt(),
+            n(K::ManagerField).named("field"),
+            t(T::RBrace),
+        ],
+    ),
+    // `command` or `subscription` (lower names), `=`, the type.
+    shape(K::ManagerField, &[t(T::LowerName), t(T::Equals), t(T::UpperName).named("tipe")]),
+    shape(
+        K::Exposing,
+        &[
+            t(T::LParen),
+            alt(&[
+                n(K::ExposeAll).named("all"),
+                seq(&[
+                    seq(&[ns(EXPOSED).named("item"), t(T::Comma)]).star(),
+                    ns(EXPOSED).named("item"),
+                ]),
+            ]),
+            t(T::RParen),
+        ],
+    ),
+    shape(K::ExposeAll, &[t(T::Dot), t(T::Dot)]),
+    shape(
+        K::ExposedName,
+        &[alt(&[
+            t(T::LowerName).named("name"),
+            seq(&[
+                t(T::UpperName).named("name"),
+                seq(&[t(T::LParen), t(T::Dot), t(T::Dot), t(T::RParen)]).named("all").opt(),
+            ]),
+        ])],
+    ),
+    shape(K::ExposedOperator, &[t(T::LParen), ts(OP).named("op").plus(), t(T::RParen)]),
+    shape(
+        K::Import,
+        &[
+            t(T::KwImport),
+            n(K::ModuleName).named("name"),
+            n(K::ImportAlias).named("alias").opt(),
+            seq(&[t(T::KwExposing), n(K::Exposing).named("exposing")]).opt(),
+        ],
+    ),
+    shape(K::ImportAlias, &[t(T::KwAs), t(T::UpperName).named("name")]),
+    // `infix`, the associativity (lower names), the precedence digit, `(op)`, `=`, the function.
+    shape(
+        K::InfixDecl,
+        &[
+            t(T::LowerName),
+            t(T::LowerName).named("associativity"),
+            t(T::Int).named("precedence"),
+            t(T::LParen),
+            ts(OP).named("op").plus(),
+            t(T::RParen),
+            t(T::Equals),
+            t(T::LowerName).named("function"),
+        ],
+    ),
+    shape(K::Annotation, &[t(T::LowerName).named("name"), t(T::Colon), ns(TYPE).named("tipe")]),
+    Shape {
+        extra_nodes: kinds(&[K::Error]),
+        ..shape(
+            K::ValueDecl,
+            &[
+                t(T::DocComment).named("doc").opt(),
+                n(K::Annotation).named("annotation").opt(),
+                t(T::LowerName).named("name"),
+                ns(PATTERN_TERM).named("param").star(),
+                t(T::Equals),
+                ns(EXPR).named("body"),
+            ],
+        )
+    },
+    // `type alias` (`alias` a lower name), the name, the variables, `=`, the type.
+    shape(
+        K::TypeAlias,
+        &[
+            t(T::DocComment).named("doc").opt(),
+            t(T::KwType),
+            t(T::LowerName),
+            t(T::UpperName).named("name"),
+            t(T::LowerName).named("var").star(),
+            t(T::Equals),
+            ns(TYPE).named("tipe"),
+        ],
+    ),
+    shape(
+        K::CustomType,
+        &[
+            t(T::DocComment).named("doc").opt(),
+            t(T::KwType),
+            t(T::UpperName).named("name"),
+            t(T::LowerName).named("var").star(),
+            t(T::Equals),
+            seq(&[n(K::Variant).named("variant"), t(T::Bar)]).star(),
+            n(K::Variant).named("variant"),
+        ],
+    ),
+    shape(K::Variant, &[t(T::UpperName).named("name"), ns(TYPE_TERM).named("arg").star()]),
+    shape(
+        K::PortDecl,
+        &[
+            t(T::DocComment).named("doc").opt(),
+            t(T::KwPort),
+            t(T::LowerName).named("name"),
+            t(T::Colon),
+            ns(TYPE).named("tipe"),
+        ],
+    ),
+    shape(K::PVar, &[t(T::LowerName).named("name")]),
+    shape(K::PAnything, &[t(T::Underscore)]),
+    Shape {
+        extra_tokens: toks(&[T::Float]),
+        ..shape(
+            K::PLiteral,
+            &[ts(toks(&[T::Int, T::String, T::MultiString, T::Char])).named("literal")],
+        )
+    },
+    shape(K::PCtor, &[ts(UPPER).named("name"), ns(PATTERN_TERM).named("arg").star()]),
+    shape(K::PUnit, &[t(T::LParen), t(T::RParen)]),
+    shape(K::PParen, &[t(T::LParen), ns(PATTERN).named("inner"), t(T::RParen)]),
+    shape(
+        K::PTuple,
+        &[
+            t(T::LParen),
+            seq(&[ns(PATTERN).named("part"), t(T::Comma)]).plus(),
+            ns(PATTERN).named("part"),
+            t(T::RParen),
+        ],
+    ),
+    shape(
+        K::PList,
+        &[
+            t(T::LBracket),
+            seq(&[
+                seq(&[ns(PATTERN).named("item"), t(T::Comma)]).star(),
+                ns(PATTERN).named("item"),
+            ])
+            .opt(),
+            t(T::RBracket),
+        ],
+    ),
+    shape(
+        K::PCons,
+        &[
+            seq(&[ns(PATTERN_TERM).named("part"), t(T::Colon), t(T::Colon)]).plus(),
+            ns(PATTERN_TERM).named("part"),
+        ],
+    ),
+    shape(
+        K::PAs,
+        &[
+            ns(PATTERN_TERM | kinds(&[K::PCons])).named("inner"),
+            t(T::KwAs),
+            t(T::LowerName).named("name"),
+        ],
+    ),
+    shape(
+        K::PRecord,
+        &[
+            t(T::LBrace),
+            seq(&[
+                seq(&[t(T::LowerName).named("field"), t(T::Comma)]).star(),
+                t(T::LowerName).named("field"),
+            ])
+            .opt(),
+            t(T::RBrace),
+        ],
+    ),
+    shape(
+        K::ELiteral,
+        &[ts(toks(&[T::Int, T::Float, T::String, T::MultiString, T::Char])).named("literal")],
+    ),
+    shape(K::EVar, &[ts(UPPER | toks(&[T::LowerName, T::QualLower])).named("name")]),
+    shape(
+        K::ELambda,
+        &[
+            t(T::Backslash),
+            ns(PATTERN_TERM).named("param").plus(),
+            t(T::Minus),
+            t(T::Gt),
+            ns(EXPR).named("body"),
+        ],
+    ),
+    Shape {
+        counted: true,
+        ..shape(K::ECall, &[ns(ARG).named("callee"), ns(ARG).named("arg").plus()])
+    },
+    shape(K::EParen, &[t(T::LParen), ns(EXPR).named("inner"), t(T::RParen)]),
+    shape(K::ENegate, &[t(T::Minus), ns(TERM).named("inner")]),
+    shape(
+        K::EBinOps,
+        &[
+            seq(&[ns(OPERAND).named("operand"), n(K::Operator).named("op")]).plus(),
+            ns(OPERAND | BLOCK).named("operand"),
+        ],
+    ),
+    Shape {
+        extra_tokens: ANY_TOKEN,
+        ..shape(K::EOperatorRef, &[t(T::LParen), ts(OP).named("op").plus(), t(T::RParen)])
+    },
+    shape(K::EAccess, &[ns(ACCESSIBLE).named("record"), t(T::Dot), t(T::LowerName).named("field")]),
+    shape(K::EAccessor, &[t(T::Dot), t(T::LowerName).named("field")]),
+    shape(
+        K::EList,
+        &[
+            t(T::LBracket),
+            seq(&[seq(&[ns(EXPR).named("item"), t(T::Comma)]).star(), ns(EXPR).named("item")])
+                .opt(),
+            t(T::RBracket),
+        ],
+    ),
+    shape(
+        K::ETuple,
+        &[
+            t(T::LParen),
+            seq(&[ns(EXPR).named("part"), t(T::Comma)]).plus(),
+            ns(EXPR).named("part"),
+            t(T::RParen),
+        ],
+    ),
+    shape(K::EUnit, &[t(T::LParen), t(T::RParen)]),
+    shape(
+        K::ERecord,
+        &[
+            t(T::LBrace),
+            seq(&[
+                seq(&[n(K::EField).named("field"), t(T::Comma)]).star(),
+                n(K::EField).named("field"),
+            ])
+            .opt(),
+            t(T::RBrace),
+        ],
+    ),
+    shape(
+        K::ERecordUpdate,
+        &[
+            t(T::LBrace),
+            t(T::LowerName).named("record"),
+            t(T::Bar),
+            seq(&[n(K::EField).named("field"), t(T::Comma)]).star(),
+            n(K::EField).named("field"),
+            t(T::RBrace),
+        ],
+    ),
+    shape(
+        K::EIf,
+        &[
+            seq(&[
+                t(T::KwIf),
+                ns(EXPR).named("condition"),
+                t(T::KwThen),
+                ns(EXPR).named("then"),
+                t(T::KwElse),
+            ])
+            .plus(),
+            ns(EXPR).named("otherwise"),
+        ],
+    ),
+    shape(
+        K::ECase,
+        &[
+            t(T::KwCase),
+            ns(EXPR).named("scrutinee"),
+            t(T::KwOf),
+            n(K::CaseBranch).named("branch").plus(),
+        ],
+    ),
+    shape(
+        K::ELet,
+        &[
+            t(T::KwLet),
+            ns(kinds(&[K::ValueDecl, K::LetDestructure])).named("def").plus(),
+            t(T::KwIn),
+            ns(EXPR).named("body"),
+        ],
+    ),
+    shape(K::EGlsl, &[t(T::Glsl)]),
+    shape(K::Operator, &[ts(OP).named("op").plus()]),
+    shape(K::EField, &[t(T::LowerName).named("name"), t(T::Equals), ns(EXPR).named("value")]),
+    shape(
+        K::CaseBranch,
+        &[ns(PATTERN).named("pattern"), t(T::Minus), t(T::Gt), ns(EXPR).named("body")],
+    ),
+    shape(
+        K::LetDestructure,
+        &[ns(PATTERN_TERM).named("pattern"), t(T::Equals), ns(EXPR).named("body")],
+    ),
+    shape(K::TVar, &[t(T::LowerName).named("name")]),
+    shape(K::TCon, &[ts(UPPER).named("name"), ns(TYPE_TERM).named("arg").star()]),
+    shape(
+        K::TArrow,
+        &[
+            seq(&[ns(TYPE_TERM).named("part"), t(T::Minus), t(T::Gt)]).plus(),
+            ns(TYPE_TERM).named("part"),
+        ],
+    ),
+    shape(K::TParen, &[t(T::LParen), ns(TYPE).named("inner"), t(T::RParen)]),
+    shape(K::TUnit, &[t(T::LParen), t(T::RParen)]),
+    shape(
+        K::TTuple,
+        &[
+            t(T::LParen),
+            seq(&[ns(TYPE).named("part"), t(T::Comma)]).plus(),
+            ns(TYPE).named("part"),
+            t(T::RParen),
+        ],
+    ),
+    shape(
+        K::TRecord,
+        &[
+            t(T::LBrace),
+            seq(&[
+                seq(&[t(T::LowerName).named("extends"), t(T::Bar)]).opt(),
+                seq(&[n(K::TField).named("field"), t(T::Comma)]).star(),
+                n(K::TField).named("field"),
+            ])
+            .opt(),
+            t(T::RBrace),
+        ],
+    ),
+    shape(K::TField, &[t(T::LowerName).named("name"), t(T::Colon), ns(TYPE).named("tipe")]),
+    Shape { extra_nodes: kinds(&[K::Error]), ..shape(K::Error, &[ts(ANY_TOKEN).star()]) },
+    shape(K::Missing, &[]),
+    shape(K::Eof, &[]),
+];
+
+/// A shape compiled to its Glushkov automaton (at most 64 positions).
+#[derive(Debug)]
+struct Automaton {
+    /// Per position: its leaf's name and set.
+    leaves: Vec<(&'static str, Set)>,
+    /// The positions an element sequence may start with, and end with.
+    first: u64,
+    last: u64,
+    /// Whether the empty sequence matches.
+    nullable: bool,
+    /// Per position: the positions that may come next, and just before.
+    follow: Vec<u64>,
+    precede: Vec<u64>,
+    /// Per token kind and per node kind: the positions that accept it.
+    by_token: Vec<u64>,
+    by_node: Vec<u64>,
+}
+
+/// The positions of a set.
+fn bits(mut set: u64) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        (set != 0).then(|| {
+            let p = set.trailing_zeros() as usize;
+            set &= set - 1;
+            p
+        })
+    })
+}
+
+impl Automaton {
+    /// Compiles `items`; `lenient` makes every item and group optional (the parser may stop
+    /// before any of them).
+    fn new(items: &[Item], lenient: bool) -> Automaton {
+        let mut a = Automaton {
+            leaves: Vec::new(),
+            first: 0,
+            last: 0,
+            nullable: true,
+            follow: Vec::new(),
+            precede: Vec::new(),
+            by_token: vec![0; T::KwWhere as usize + 1],
+            by_node: vec![0; K::Eof as usize + 1],
+        };
+        (a.nullable, a.first, a.last) = a.seq(items, lenient);
+        a.precede = vec![0; a.leaves.len()];
+        for p in 0..a.leaves.len() {
+            for q in bits(a.follow[p]) {
+                a.precede[q] |= 1 << p;
+            }
+        }
+        for (p, &(_, set)) in a.leaves.iter().enumerate() {
+            let (table, set) = match set {
+                Set::Tokens(s) => (&mut a.by_token, s),
+                Set::Nodes(s) => (&mut a.by_node, s),
+            };
+            for k in bits(set) {
+                table[k] |= 1 << p;
+            }
+        }
+        a
+    }
+
+    /// Every position of `from` may be followed by every position of `to`.
+    fn link(&mut self, from: u64, to: u64) {
+        for p in bits(from) {
+            self.follow[p] |= to;
+        }
+    }
+
+    /// A sequence: `(nullable, first, last)`.
+    fn seq(&mut self, items: &[Item], lenient: bool) -> (bool, u64, u64) {
+        let (mut nullable, mut first, mut last) = (true, 0, 0);
+        for item in items {
+            let (n, f, l) = self.item(item, lenient);
+            self.link(last, f);
+            if nullable {
+                first |= f;
+            }
+            last = if n { last | l } else { l };
+            nullable &= n;
+        }
+        (nullable, first, last)
+    }
+
+    fn item(&mut self, item: &Item, lenient: bool) -> (bool, u64, u64) {
+        let (n, f, l) = match item.body {
+            Body::Leaf(set) => {
+                let p = self.leaves.len();
+                assert!(p < 64, "a shape has more than 64 leaf items");
+                self.leaves.push((item.name, set));
+                self.follow.push(0);
+                (false, 1 << p, 1 << p)
+            }
+            Body::Seq(items) => self.seq(items, lenient),
+            Body::Alt(alts) => alts.iter().fold((false, 0, 0), |(n, f, l), alt| {
+                let (an, af, al) = self.item(alt, lenient);
+                (n || an, f | af, l | al)
+            }),
+        };
+        match item.rep {
+            Rep::One => (n || lenient, f, l),
+            Rep::Opt => (true, f, l),
+            Rep::Star | Rep::Plus => {
+                self.link(l, f);
+                (n || lenient || item.rep == Rep::Star, f, l)
+            }
+        }
+    }
+
+    /// The positions that accept `e`.
+    fn accepting(&self, tree: &SyntaxTree, e: Elem) -> u64 {
+        match e {
+            Elem::Token(t) => self.by_token[tree.tokens.kind[t as usize] as usize],
+            Elem::Node(c) => self.by_node[tree.node(c).kind as usize],
+        }
+    }
+}
+
+/// The compiled shapes: strict and lenient, per kind.
+fn automata() -> &'static [(Automaton, Automaton)] {
+    static ALL: OnceLock<Vec<(Automaton, Automaton)>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        SHAPES
+            .iter()
+            .map(|s| (Automaton::new(s.items, false), Automaton::new(s.items, true)))
+            .collect()
+    })
+}
+
+/// Why a node does not match its shape: the element it stopped at, if any.
+struct Stop(Option<Elem>);
+
+/// Matches node `id` strictly, right to left: each element binds the one position that
+/// accepts it among those that may come before the last one bound.
+fn strict(tree: &SyntaxTree, id: NodeId) -> Result<(), Stop> {
+    let kind = tree.node(id).kind;
+    let a = &automata()[kind as usize].0;
+    let mut left = if SHAPES[kind as usize].counted { elements_rev(tree, id).count() } else { 0 };
+    let (mut cand, mut cur) = (a.last, None);
+    for e in elements_rev(tree, id) {
+        let hits = cand & a.accepting(tree, e);
+        let p = match hits.count_ones() {
+            0 => return Err(Stop(Some(e))),
+            1 => hits.trailing_zeros(),
+            // Counted (`ECall`): the first position takes the last element left.
+            _ if left == 1 => (hits & a.first).trailing_zeros(),
+            _ => (hits & !a.first).trailing_zeros(),
+        } as usize;
+        left = left.saturating_sub(1);
+        cand = a.precede[p];
+        cur = Some(p);
+    }
+    let complete = cur.map_or(a.nullable, |p| a.first & 1 << p != 0);
+    if complete { Ok(()) } else { Err(Stop(None)) }
+}
+
+/// Matches node `id` leniently, left to right (inside an errored item): `Missing` stands for
+/// any one item, items may be absent, the match may stop anywhere, and the kind's extras are
+/// skipped. `scratch` holds the elements in source order.
+fn lenient(tree: &SyntaxTree, id: NodeId, scratch: &mut Vec<Elem>) -> Result<(), Stop> {
+    let kind = tree.node(id).kind;
+    let s = &SHAPES[kind as usize];
+    let a = &automata()[kind as usize].1;
+    scratch.clear();
+    scratch.extend(elements_rev(tree, id));
+    let mut cand = a.first;
+    for &e in scratch.iter().rev() {
+        let extra = match e {
+            Elem::Token(t) => s.extra_tokens >> tree.tokens.kind[t as usize] as u64 & 1 != 0,
+            Elem::Node(c) => s.extra_nodes >> tree.node(c).kind as u64 & 1 != 0,
+        };
+        if extra {
+            continue;
+        }
+        let missing = matches!(e, Elem::Node(c) if tree.node(c).kind == K::Missing);
+        let hits = if missing { cand } else { cand & a.accepting(tree, e) };
+        if hits == 0 {
+            return Err(Stop(Some(e)));
+        }
+        cand = bits(hits).fold(0, |next, p| next | a.follow[p]);
+    }
+    Ok(())
+}
+
+/// Checks every node of `tree` against its shape: strictly, or leniently inside an errored
+/// item; and no `Missing` or `Error` node outside one. Names the first node that does not
+/// conform.
+pub fn conforms(tree: &SyntaxTree) -> Result<(), String> {
+    let describe = |id: NodeId, why: &str| {
+        let n = tree.node(id);
+        format!("{:?} (tokens {}..{}) {why}", n.kind, n.first_token, n.end_token)
+    };
+    let stopped = |id: NodeId, stop: Stop| {
+        let at = match stop.0 {
+            Some(Elem::Token(t)) => {
+                format!("at its token {t} ({:?})", tree.tokens.kind[t as usize])
+            }
+            Some(Elem::Node(c)) => format!("at its child {:?} ({})", tree.node(c).kind, c.0),
+            None => "before its first item".to_string(),
+        };
+        describe(id, &format!("does not match its shape: stopped {at}"))
+    };
+    let root = tree.root();
+    if tree.node(root).kind != K::File {
+        return Err(describe(root, "is the root, which must be a File"));
+    }
+    strict(tree, root).map_err(|s| stopped(root, s))?;
+    let mut scratch = Vec::new();
+    for item in Syntax::new(tree, root).children_rev() {
+        let errored = tree.node(item).errored();
+        let first = item.0 + 1 - tree.node(item).subtree_size;
+        for id in (first..=item.0).map(NodeId) {
+            let kind = tree.node(id).kind;
+            if !errored && matches!(kind, K::Missing | K::Error) {
+                return Err(describe(id, "is outside an errored item"));
+            }
+            if let Err(stop) = strict(tree, id) {
+                if !errored {
+                    return Err(stopped(id, stop));
+                }
+                lenient(tree, id, &mut scratch).map_err(|s| stopped(id, s))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_kind_has_its_shape_in_kind_order() {
+        for (i, s) in SHAPES.iter().enumerate() {
+            assert_eq!(s.kind as usize, i, "{:?} is at index {i}", s.kind);
+        }
+    }
+
+    /// From any position (and from the end), the positions that may come just before accept
+    /// disjoint elements, so the right-to-left walk is deterministic; a counted shape may
+    /// overlap only with its first position.
+    #[test]
+    fn every_shape_is_deterministic_from_the_right() {
+        for (s, (a, _)) in SHAPES.iter().zip(automata()) {
+            let starts = std::iter::once(a.last).chain(a.precede.iter().copied());
+            for cand in starts {
+                let (mut tokens, mut nodes) = (0u64, 0u64);
+                for p in bits(cand) {
+                    let (seen, set) = match a.leaves[p].1 {
+                        Set::Tokens(set) => (&mut tokens, set),
+                        Set::Nodes(set) => (&mut nodes, set),
+                    };
+                    let exempt = s.counted && cand & a.first != 0;
+                    assert!(
+                        *seen & set == 0 || exempt,
+                        "{:?}: item {p} ({:?}) overlaps another item before the same position",
+                        s.kind,
+                        a.leaves[p].0
+                    );
+                    *seen |= set;
+                }
+            }
+        }
+    }
+}

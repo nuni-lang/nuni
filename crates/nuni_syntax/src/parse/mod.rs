@@ -574,6 +574,7 @@ pub fn parse(
     flag_items_at(&mut tree, &lexical);
     limit_depth(&mut tree, file);
     debug_assert_eq!(tree.verify(), Ok(()));
+    debug_assert_eq!(crate::shape::conforms(&tree), Ok(()));
     (tree, names)
 }
 

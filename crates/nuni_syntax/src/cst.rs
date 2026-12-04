@@ -26,8 +26,8 @@ newtype_index!(
 );
 
 /// The kind of a CST node. Tokens are not nodes: a node's own tokens (keywords, names,
-/// punctuation) are the ones in its range that lie in no child. The grammar chapter of the
-/// spec (`docs/spec/03-grammar.md`) gives each kind's shape.
+/// punctuation) are the ones in its range that lie in no child. Each kind's shape, its own
+/// tokens and children in order, is declared in [`crate::shape::SHAPES`].
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 #[repr(u16)]
 pub enum SyntaxKind {

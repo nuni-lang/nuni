@@ -12,6 +12,7 @@ pub mod dump;
 pub mod lex;
 mod messages;
 pub mod parse;
+pub mod shape;
 pub mod unicode;
 
 pub use cst::{Node, NodeId, SyntaxKind, SyntaxTree};

@@ -1,5 +1,5 @@
-//! I2, I3 and I5 on any input: the tree reprints the input exactly, is well formed, and the
-//! parser survives any nesting. Then the whole pipeline (`nuni_driver::check` through Names,
+//! I2, I3 and I5 on any input: the tree reprints the input exactly, is well formed, matches the
+//! shape table (`nuni_syntax::shape`), and the parser survives any nesting. Then the whole pipeline (`nuni_driver::check` through Names,
 //! so imports and canonicalization too, against elm/core's sources from the vendored prelude)
 //! runs on it: a panic anywhere
 //! fails the target (libFuzzer's panic hook aborts before the driver's `catch_unwind` could
@@ -41,6 +41,7 @@ fuzz_target!(|data: &[u8]| {
         let (tree, _) = parse(lex(&text, FileId(0)), FileId(0), opts);
         assert_eq!(tree.print(text.bytes()), text.bytes(), "I2: the tree reprints the input");
         tree.verify().expect("I3");
+        nuni_syntax::shape::conforms(&tree).expect("the tree matches the shape table");
 
         let name = match (opts.kernel, opts.package) {
             (true, _) => "elm/fuzz",

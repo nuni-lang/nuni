@@ -5,7 +5,11 @@ declaration) starts at column 1 of a fresh line, and every other token of it is 
 1 (chapter 2). Operator characters are single tokens (`lex.name.field`, chapter 1); a
 punctuation word such as `->`, `..` or `::` is written with its characters touching.
 
-Each section ends with the syntax tree's node kinds for its constructs (`nuni dump cst`).
+Each section ends with the syntax tree's node kinds for its constructs (`nuni dump cst`). The
+exact shape of every kind (its own tokens and children, in order, and which may repeat or be
+absent) is declared once, in `nuni_syntax::shape::SHAPES`; every tree the parser builds
+matches it, and inside a declaration with a syntax error it matches leniently, as recovery
+leaves it.
 
 *Parity scaffolding* (chapter 0): `port module` and `effect module` headers, port declarations,
 infix declarations and `grammar.module.effects` exist only to check existing Elm code, and
