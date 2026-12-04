@@ -64,3 +64,15 @@ fn elements_come_last_first_without_trivia() {
         .collect();
     assert_eq!(got, ["RParen", "EVar", "Comma", "EVar", "LParen"]);
 }
+
+/// The lenient match still checks kinds: an errored item's node holding a child its kind never
+/// takes does not conform (an `EVar` where the exposing list's `Missing` was).
+#[test]
+fn the_lenient_match_rejects_a_child_its_kind_never_takes() {
+    let mut t = tree("module M exposing (,)\nx = 1\n");
+    assert_eq!(conforms(&t), Ok(()));
+    let missing = t.nodes.iter().position(|n| n.kind == SyntaxKind::Missing).unwrap();
+    t.nodes[missing].kind = SyntaxKind::EVar;
+    let e = conforms(&t).expect_err("an EVar in an exposing list");
+    assert!(e.starts_with("Exposing") && e.contains("its child EVar"), "{e}");
+}

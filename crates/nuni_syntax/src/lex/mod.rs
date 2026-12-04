@@ -156,6 +156,9 @@ pub enum TokenKind {
 }
 
 impl TokenKind {
+    /// The number of kinds: [`TokenKind::KwWhere`] is the last.
+    pub const COUNT: usize = TokenKind::KwWhere as usize + 1;
+
     /// Whether the parser skips this token (whitespace, newlines, comments, tabs).
     #[inline]
     pub fn is_trivia(self) -> bool {

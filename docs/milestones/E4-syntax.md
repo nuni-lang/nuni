@@ -242,6 +242,11 @@ or `SyntaxKind`) and a repetition. The walk's state is one growable stack.
    functions listed as in CP5; `parse_roundtrip_wellformed` fuzz 60 s.
 
 ## Amendments
+- CP3 (review round 1): the error-only extras are recovery items written in the table at their
+  place (`Item::recovery`), not per-kind sets accepted anywhere: the strict automaton omits
+  them, the lenient one matches them where written (`ValueDecl`'s `Error` right after the
+  annotation, `EOperatorRef`'s tokens before `)`, `PLiteral`'s `Float`, `Error`'s `Error`).
+  Same four extras; a recovery bug that puts one elsewhere is now caught.
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES): 12 blockers, 5 distinct, all fixed: shapes as regular sequences with groups (separated lists, the flat `if` chain); recovery from the parser's own mechanisms as a lenient mode inside errored items with declared extras, the clean table strict and no `Missing`/`Error` outside errored items; matching right to left (the only O(1) direction on the postorder array), the walk on a growable stack (the 512 bound was the counter's, not the tree's); the full message inventory and an acceptance that every argument is a `messages` item; counts corrected (63 kinds). Also: the stop-set tests before SIMD goes, every padding/SIMD doc line, doc comments declared, accessor return types, the canon A/B at CP4, CP3 as its own spike.

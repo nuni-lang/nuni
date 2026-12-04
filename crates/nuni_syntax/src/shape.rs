@@ -17,8 +17,12 @@
 //! parser flagged [`Node::ERRORED`](crate::Node::ERRORED), a node the strict match rejects is
 //! matched again leniently, left to right, the way the parser recovers: a `Missing` node stands
 //! for any one item, any item may be absent, the match may stop anywhere, and a few
-//! error-only extras are accepted in the kinds that declare them. Outside errored items no
+//! recovery-only items are accepted where the table writes them. Outside errored items no
 //! `Missing` or `Error` node exists.
+//!
+//! The construction is Glushkov's (V. M. Glushkov, "The abstract theory of automata", 1961;
+//! as presented by G. Berry and R. Sethi, "From regular expressions to deterministic
+//! automata", 1986): positions are the leaves, linked by first, last and follow sets.
 
 use std::sync::OnceLock;
 
@@ -79,18 +83,24 @@ enum Body {
     Alt(&'static [Item]),
 }
 
-/// An item of a shape: a leaf (a token or node set) or a group, with its repetition, and a
-/// name where an accessor reads it.
+/// An item of a shape: a leaf (a token or node set) or a group, with its repetition, a name
+/// where an accessor reads it, and whether only recovery builds it.
 #[derive(Clone, Copy, Debug)]
 pub struct Item {
     name: &'static str,
     body: Body,
     rep: Rep,
+    recovery: bool,
 }
 
 impl Item {
     const fn new(body: Body) -> Item {
-        Item { name: "", body, rep: Rep::One }
+        Item { name: "", body, rep: Rep::One, recovery: false }
+    }
+    /// An item only the parser's recovery builds: absent from the strict shape, matched
+    /// leniently (inside errored items) where it is written.
+    const fn recovery(self) -> Item {
+        Item { recovery: true, ..self }
     }
     const fn named(self, name: &'static str) -> Item {
         Item { name, ..self }
@@ -115,13 +125,10 @@ pub struct Shape {
     /// `ECall`: the first item and the repetition after it accept the same kinds, so the
     /// first is the last element left (counted).
     counted: bool,
-    /// Error-only extras: elements accepted anywhere in this kind inside an errored item.
-    extra_tokens: u64,
-    extra_nodes: u64,
 }
 
 const fn shape(kind: K, items: &'static [Item]) -> Shape {
-    Shape { kind, items, counted: false, extra_tokens: 0, extra_nodes: 0 }
+    Shape { kind, items, counted: false }
 }
 
 const fn toks(kinds: &[T]) -> u64 {
@@ -186,7 +193,7 @@ const OP: u64 = toks(&[
     T::Bang,
 ]);
 /// Every token kind.
-const ANY_TOKEN: u64 = (1 << (T::KwWhere as u64 + 1)) - 1;
+const ANY_TOKEN: u64 = (1 << T::COUNT) - 1;
 /// A name of a declaration or a module.
 const UPPER: u64 = toks(&[T::UpperName, T::QualUpper]);
 
@@ -247,14 +254,19 @@ pub static SHAPES: [Shape; K::Eof as usize + 1] = [
             n(K::Eof),
         ],
     ),
-    // ModuleHeader: `port` and `effect` (a lower name) come before `module`.
+    // ModuleHeader: `port module`, `module`, or `effect` (a lower name) `module` with a manager.
     shape(
         K::ModuleHeader,
         &[
-            ts(toks(&[T::KwPort, T::LowerName])).opt(),
-            t(T::KwModule),
-            n(K::ModuleName).named("name"),
-            n(K::EffectManager).named("manager").opt(),
+            alt(&[
+                seq(&[t(T::KwPort).opt(), t(T::KwModule), n(K::ModuleName).named("name")]),
+                seq(&[
+                    t(T::LowerName),
+                    t(T::KwModule),
+                    n(K::ModuleName).named("name"),
+                    n(K::EffectManager).named("manager"),
+                ]),
+            ]),
             t(T::KwExposing),
             n(K::Exposing).named("exposing"),
             t(T::DocComment).named("doc").opt(),
@@ -324,20 +336,19 @@ pub static SHAPES: [Shape; K::Eof as usize + 1] = [
         ],
     ),
     shape(K::Annotation, &[t(T::LowerName).named("name"), t(T::Colon), ns(TYPE).named("tipe")]),
-    Shape {
-        extra_nodes: kinds(&[K::Error]),
-        ..shape(
-            K::ValueDecl,
-            &[
-                t(T::DocComment).named("doc").opt(),
-                n(K::Annotation).named("annotation").opt(),
-                t(T::LowerName).named("name"),
-                ns(PATTERN_TERM).named("param").star(),
-                t(T::Equals),
-                ns(EXPR).named("body"),
-            ],
-        )
-    },
+    shape(
+        K::ValueDecl,
+        &[
+            t(T::DocComment).named("doc").opt(),
+            n(K::Annotation).named("annotation").opt(),
+            // What follows an annotation's type and does not continue it.
+            n(K::Error).recovery(),
+            t(T::LowerName).named("name"),
+            ns(PATTERN_TERM).named("param").star(),
+            t(T::Equals),
+            ns(EXPR).named("body"),
+        ],
+    ),
     // `type alias` (`alias` a lower name), the name, the variables, `=`, the type.
     shape(
         K::TypeAlias,
@@ -376,13 +387,13 @@ pub static SHAPES: [Shape; K::Eof as usize + 1] = [
     ),
     shape(K::PVar, &[t(T::LowerName).named("name")]),
     shape(K::PAnything, &[t(T::Underscore)]),
-    Shape {
-        extra_tokens: toks(&[T::Float]),
-        ..shape(
-            K::PLiteral,
-            &[ts(toks(&[T::Int, T::String, T::MultiString, T::Char])).named("literal")],
-        )
-    },
+    shape(
+        K::PLiteral,
+        &[alt(&[
+            ts(toks(&[T::Int, T::String, T::MultiString, T::Char])).named("literal"),
+            t(T::Float).named("literal").recovery(),
+        ])],
+    ),
     shape(K::PCtor, &[ts(UPPER).named("name"), ns(PATTERN_TERM).named("arg").star()]),
     shape(K::PUnit, &[t(T::LParen), t(T::RParen)]),
     shape(K::PParen, &[t(T::LParen), ns(PATTERN).named("inner"), t(T::RParen)]),
@@ -462,10 +473,16 @@ pub static SHAPES: [Shape; K::Eof as usize + 1] = [
             ns(OPERAND | BLOCK).named("operand"),
         ],
     ),
-    Shape {
-        extra_tokens: ANY_TOKEN,
-        ..shape(K::EOperatorRef, &[t(T::LParen), ts(OP).named("op").plus(), t(T::RParen)])
-    },
+    shape(
+        K::EOperatorRef,
+        &[
+            t(T::LParen),
+            ts(OP).named("op").plus(),
+            // An operator not closed at once: the tokens up to `)`.
+            ts(ANY_TOKEN).recovery().star(),
+            t(T::RParen),
+        ],
+    ),
     shape(K::EAccess, &[ns(ACCESSIBLE).named("record"), t(T::Dot), t(T::LowerName).named("field")]),
     shape(K::EAccessor, &[t(T::Dot), t(T::LowerName).named("field")]),
     shape(
@@ -587,7 +604,8 @@ pub static SHAPES: [Shape; K::Eof as usize + 1] = [
         ],
     ),
     shape(K::TField, &[t(T::LowerName).named("name"), t(T::Colon), ns(TYPE).named("tipe")]),
-    Shape { extra_nodes: kinds(&[K::Error]), ..shape(K::Error, &[ts(ANY_TOKEN).star()]) },
+    // Skipped tokens; a declaration's doc comment before its line's skipped rest (an `Error`).
+    shape(K::Error, &[alt(&[ts(ANY_TOKEN), n(K::Error).recovery()]).star()]),
     shape(K::Missing, &[]),
     shape(K::Eof, &[]),
 ];
@@ -632,7 +650,7 @@ impl Automaton {
             nullable: true,
             follow: Vec::new(),
             precede: Vec::new(),
-            by_token: vec![0; T::KwWhere as usize + 1],
+            by_token: vec![0; T::COUNT],
             by_node: vec![0; K::Eof as usize + 1],
         };
         (a.nullable, a.first, a.last) = a.seq(items, lenient);
@@ -677,6 +695,9 @@ impl Automaton {
     }
 
     fn item(&mut self, item: &Item, lenient: bool) -> (bool, u64, u64) {
+        if item.recovery && !lenient {
+            return (true, 0, 0);
+        }
         let (n, f, l) = match item.body {
             Body::Leaf(set) => {
                 let p = self.leaves.len();
@@ -749,23 +770,14 @@ fn strict(tree: &SyntaxTree, id: NodeId) -> Result<(), Stop> {
 }
 
 /// Matches node `id` leniently, left to right (inside an errored item): `Missing` stands for
-/// any one item, items may be absent, the match may stop anywhere, and the kind's extras are
-/// skipped. `scratch` holds the elements in source order.
+/// any one item, items may be absent, and the match may stop anywhere; recovery items count.
+/// `scratch` holds the elements in source order.
 fn lenient(tree: &SyntaxTree, id: NodeId, scratch: &mut Vec<Elem>) -> Result<(), Stop> {
-    let kind = tree.node(id).kind;
-    let s = &SHAPES[kind as usize];
-    let a = &automata()[kind as usize].1;
+    let a = &automata()[tree.node(id).kind as usize].1;
     scratch.clear();
     scratch.extend(elements_rev(tree, id));
     let mut cand = a.first;
     for &e in scratch.iter().rev() {
-        let extra = match e {
-            Elem::Token(t) => s.extra_tokens >> tree.tokens.kind[t as usize] as u64 & 1 != 0,
-            Elem::Node(c) => s.extra_nodes >> tree.node(c).kind as u64 & 1 != 0,
-        };
-        if extra {
-            continue;
-        }
         let missing = matches!(e, Elem::Node(c) if tree.node(c).kind == K::Missing);
         let hits = if missing { cand } else { cand & a.accepting(tree, e) };
         if hits == 0 {
@@ -831,27 +843,30 @@ mod tests {
     }
 
     /// From any position (and from the end), the positions that may come just before accept
-    /// disjoint elements, so the right-to-left walk is deterministic; a counted shape may
-    /// overlap only with its first position.
+    /// disjoint elements, so the right-to-left walk is deterministic; in a counted shape an
+    /// overlap is allowed only between a first position and one that is not.
     #[test]
     fn every_shape_is_deterministic_from_the_right() {
         for (s, (a, _)) in SHAPES.iter().zip(automata()) {
             let starts = std::iter::once(a.last).chain(a.precede.iter().copied());
             for cand in starts {
-                let (mut tokens, mut nodes) = (0u64, 0u64);
+                // Seen elements, by [token or node][a first position or not].
+                let mut seen = [[0u64; 2]; 2];
                 for p in bits(cand) {
-                    let (seen, set) = match a.leaves[p].1 {
-                        Set::Tokens(set) => (&mut tokens, set),
-                        Set::Nodes(set) => (&mut nodes, set),
+                    let (side, set) = match a.leaves[p].1 {
+                        Set::Tokens(set) => (0, set),
+                        Set::Nodes(set) => (1, set),
                     };
-                    let exempt = s.counted && cand & a.first != 0;
+                    let first = usize::from(a.first & 1 << p != 0);
+                    let same = set & seen[side][first];
+                    let other = set & seen[side][1 - first];
                     assert!(
-                        *seen & set == 0 || exempt,
+                        same == 0 && (other == 0 || s.counted),
                         "{:?}: item {p} ({:?}) overlaps another item before the same position",
                         s.kind,
                         a.leaves[p].0
                     );
-                    *seen |= set;
+                    seen[side][first] |= set;
                 }
             }
         }
