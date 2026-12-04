@@ -647,12 +647,6 @@ impl Exposing<'_> {
         static ALL: shape::Pick = shape::Pick::new(&["all"]);
         self.0.node(&ALL).is_some_and(|id| self.0.tree.node(id).kind == SyntaxKind::ExposeAll)
     }
-
-    /// Fills `out` with the exposed names (`ExposedName`), in source order.
-    pub fn names_into(self, out: &mut Vec<NodeId>) {
-        self.items_into(out);
-        out.retain(|&id| self.0.tree.node(id).kind == SyntaxKind::ExposedName);
-    }
 }
 
 impl ValueDecl<'_> {
