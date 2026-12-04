@@ -28,6 +28,8 @@
 
 use nuni_base::{Diagnostic, FileId, LocalInterner, LocalSym, Phase, Span, codes};
 
+use crate::messages::{self, Message};
+
 use crate::SourceText;
 use crate::unicode;
 
@@ -500,12 +502,12 @@ impl<'s> Lexer<'s> {
         self.out.start.push(start as u32);
     }
 
-    fn diag(&mut self, code: nuni_base::DiagCode, start: usize, end: usize, msg: &str) {
+    fn diag(&mut self, code: nuni_base::DiagCode, start: usize, end: usize, msg: Message) {
         self.diags.push(Diagnostic::error(
             Phase::Syntax,
             code,
             Span::new(self.file, start as u32, end as u32),
-            msg,
+            msg.text(),
         ));
     }
 
@@ -593,7 +595,7 @@ impl<'s> Lexer<'s> {
     }
 
     fn tab_diag(&mut self, start: usize, end: usize) {
-        self.diag(codes::TAB, start, end, "tab characters are not allowed; use spaces");
+        self.diag(codes::TAB, start, end, messages::TAB);
     }
 
     fn run(&mut self) {
@@ -643,12 +645,7 @@ impl<'s> Lexer<'s> {
                     self.out.cr_ranges.push((start as u32, i as u32));
                     self.significant(TokenKind::Glsl, start, i);
                     if !closed {
-                        self.diag(
-                            codes::UNTERMINATED_LITERAL,
-                            start,
-                            i,
-                            "this GLSL block is never closed with |]",
-                        );
+                        self.diag(codes::UNTERMINATED_LITERAL, start, i, messages::UNCLOSED_GLSL);
                     }
                 }
                 b'_' => {
@@ -658,7 +655,7 @@ impl<'s> Lexer<'s> {
                         // (`Parse/Pattern.hs` `PWildcardNotVar`; `Var.lower` fails on `_`).
                         i = self.inner_end(i);
                         self.token(TokenKind::Invalid, start, i);
-                        self.diag(codes::BAD_NAME, start, i, "names cannot start with `_`");
+                        self.diag(codes::BAD_NAME, start, i, messages::UNDERSCORE_NAME);
                     } else {
                         self.token(TokenKind::Underscore, start, i);
                     }
@@ -693,12 +690,7 @@ impl<'s> Lexer<'s> {
                         // One invalid character.
                         i += stray_width(src, i);
                         self.token(TokenKind::Invalid, start, i);
-                        self.diag(
-                            codes::INVALID_CHARACTER,
-                            start,
-                            i,
-                            "this character cannot appear here",
-                        );
+                        self.diag(codes::INVALID_CHARACTER, start, i, messages::INVALID_CHARACTER);
                     }
                 }
             }
@@ -803,7 +795,7 @@ impl<'s> Lexer<'s> {
                 let dot = *i;
                 *i += 1;
                 self.token(TokenKind::Invalid, start, *i);
-                self.diag(codes::BAD_NAME, dot, *i, "expected a name after this dot");
+                self.diag(codes::BAD_NAME, dot, *i, messages::MISSING_NAME_AFTER_DOT);
                 return;
             }
         }
@@ -863,12 +855,7 @@ impl<'s> Lexer<'s> {
             self.lines_in(start, end);
         }
         if depth > 0 {
-            self.diag(
-                codes::UNTERMINATED_COMMENT,
-                start,
-                end,
-                "this block comment is never closed with -}",
-            );
+            self.diag(codes::UNTERMINATED_COMMENT, start, end, messages::UNCLOSED_BLOCK_COMMENT);
         }
     }
 
@@ -885,7 +872,7 @@ impl<'s> Lexer<'s> {
                 *j += 1;
             }
         };
-        let bad = |lx: &mut Self, at: usize, msg: &str| {
+        let bad = |lx: &mut Self, at: usize, msg: Message| {
             lx.diag(codes::BAD_NUMBER, at, (at + 1).min(n), msg);
         };
         if src[*i] == b'0' && src.get(*i + 1) == Some(&b'x') {
@@ -901,9 +888,9 @@ impl<'s> Lexer<'s> {
                     }
                     _ => {
                         if inner(src, *i) > 0 {
-                            bad(self, *i, "a number cannot run into a name");
+                            bad(self, *i, messages::NUMBER_RUNS_INTO_NAME);
                         } else if acc < 0 {
-                            bad(self, *i, "expected hexadecimal digits after 0x");
+                            bad(self, *i, messages::MISSING_HEX_DIGITS);
                         }
                         return TokenKind::Int;
                     }
@@ -913,7 +900,7 @@ impl<'s> Lexer<'s> {
                     return TokenKind::Int;
                 }
                 if next < 0 {
-                    bad(self, *i, "this hexadecimal number is too large");
+                    bad(self, *i, messages::HEX_TOO_LARGE);
                     *i += 1;
                     while *i < n && src[*i].is_ascii_hexdigit() {
                         *i += 1;
@@ -926,7 +913,7 @@ impl<'s> Lexer<'s> {
         }
         if src[*i] == b'0' && src.get(*i + 1).is_some_and(u8::is_ascii_digit) {
             *i += 1;
-            bad(self, *i, "a number cannot start with a leading zero");
+            bad(self, *i, messages::LEADING_ZERO);
             digits(i);
             return TokenKind::Int;
         }
@@ -936,7 +923,7 @@ impl<'s> Lexer<'s> {
         // `0e5` is an error, unlike `1e5`.
         if *i == start + 1 && src[start] == b'0' && *i < n && src[*i] != b'.' {
             if inner(src, *i) > 0 {
-                bad(self, *i, "a number cannot run into a name");
+                bad(self, *i, messages::NUMBER_RUNS_INTO_NAME);
             }
             return kind;
         }
@@ -946,7 +933,7 @@ impl<'s> Lexer<'s> {
                 digits(i);
                 kind = TokenKind::Float;
             } else {
-                bad(self, *i, "expected a digit after the dot");
+                bad(self, *i, messages::MISSING_FRACTION_DIGIT);
                 return kind;
             }
         }
@@ -960,12 +947,12 @@ impl<'s> Lexer<'s> {
                 *i = j;
                 return TokenKind::Float;
             }
-            bad(self, *i, "expected digits in this exponent");
+            bad(self, *i, messages::MISSING_EXPONENT_DIGITS);
             *i += 1;
             return TokenKind::Float;
         }
         if inner(src, *i) > 0 {
-            bad(self, *i, "a number cannot run into a name");
+            bad(self, *i, messages::NUMBER_RUNS_INTO_NAME);
         }
         kind
     }
@@ -980,7 +967,12 @@ impl<'s> Lexer<'s> {
                 // `\u{XXXX}`: 4 to 6 hex digits, at most 0x10FFFF.
                 let open = at + 2;
                 if src.get(open) != Some(&b'{') {
-                    self.diag(codes::BAD_ESCAPE, at, open.min(src.len()), "expected `{` after \\u");
+                    self.diag(
+                        codes::BAD_ESCAPE,
+                        at,
+                        open.min(src.len()),
+                        messages::MISSING_UNICODE_BRACE,
+                    );
                     return Some(open.min(src.len()));
                 }
                 let mut j = open + 1;
@@ -997,7 +989,7 @@ impl<'s> Lexer<'s> {
                         codes::BAD_ESCAPE,
                         at,
                         j.min(src.len()),
-                        "a unicode escape is \\u{XXXX}, 4 to 6 hex digits",
+                        messages::BAD_UNICODE_ESCAPE,
                     );
                 }
                 Some(if close_ok { j + 1 } else { j })
@@ -1005,22 +997,12 @@ impl<'s> Lexer<'s> {
             // A `\` at a line end: the bad escape stops before the newline, so a single-line
             // literal still ends on its line.
             b'\n' => {
-                self.diag(
-                    codes::BAD_ESCAPE,
-                    at,
-                    at + 1,
-                    "unknown escape; use \\n \\r \\t \\\" \\' \\\\ or \\u{XXXX}",
-                );
+                self.diag(codes::BAD_ESCAPE, at, at + 1, messages::UNKNOWN_ESCAPE);
                 Some(at + 1)
             }
             _ => {
                 let end = (at + 1 + char_width(src, at + 1)).min(src.len());
-                self.diag(
-                    codes::BAD_ESCAPE,
-                    at,
-                    end,
-                    "unknown escape; use \\n \\r \\t \\\" \\' \\\\ or \\u{XXXX}",
-                );
+                self.diag(codes::BAD_ESCAPE, at, end, messages::UNKNOWN_ESCAPE);
                 Some(end)
             }
         }
@@ -1071,7 +1053,7 @@ impl<'s> Lexer<'s> {
         }
         self.significant(kind, start, *i);
         if !closed {
-            self.diag(codes::UNTERMINATED_LITERAL, start, *i, "this string is never closed");
+            self.diag(codes::UNTERMINATED_LITERAL, start, *i, messages::UNCLOSED_STRING);
         }
     }
 
@@ -1113,19 +1095,9 @@ impl<'s> Lexer<'s> {
         self.out.cr_ranges.push((start as u32, *i as u32));
         self.significant(TokenKind::Char, start, *i);
         if !closed {
-            self.diag(
-                codes::UNTERMINATED_LITERAL,
-                start,
-                *i,
-                "this character literal is never closed",
-            );
+            self.diag(codes::UNTERMINATED_LITERAL, start, *i, messages::UNCLOSED_CHAR);
         } else if chars != 1 {
-            self.diag(
-                codes::BAD_CHAR,
-                start,
-                *i,
-                "a character literal holds exactly one character",
-            );
+            self.diag(codes::BAD_CHAR, start, *i, messages::CHAR_NOT_ONE);
         }
     }
 }
@@ -1154,7 +1126,7 @@ pub fn lex<'s>(src: &'s SourceText, file: FileId) -> Lexed<'s> {
     if let Err(e) = std::str::from_utf8(bytes) {
         let at = e.valid_up_to();
         let end = at + e.error_len().unwrap_or(bytes.len() - at);
-        lx.diag(codes::NOT_UTF8, at, end, "source files must be UTF-8; this byte sequence is not");
+        lx.diag(codes::NOT_UTF8, at, end, messages::NOT_UTF8);
     }
     debug_assert_eq!(lx.out.verify(bytes.len() as u32), Ok(()));
     Lexed { tokens: lx.out, names: lx.names, name_syms: lx.name_syms, diagnostics: lx.diags }

@@ -24,6 +24,7 @@ use nuni_base::codes;
 use super::{ARROW, NO_SYM, Parser};
 use crate::cst::SyntaxKind;
 use crate::lex::TokenKind;
+use crate::messages;
 
 impl Parser<'_> {
     /// The number of byte-adjacent operator-character tokens from `self.pos + k`.
@@ -104,7 +105,7 @@ impl Parser<'_> {
         } else if self.starts_neg_term() {
             self.chain();
         } else {
-            self.error(codes::PARSE_ERROR, "expected an expression");
+            self.error(codes::PARSE_ERROR, messages::MISSING_EXPRESSION);
             self.missing();
         }
         self.leave();
@@ -156,7 +157,7 @@ impl Parser<'_> {
                 if self.continues() && self.term_start_at(0) {
                     self.term();
                 } else {
-                    self.error(codes::PARSE_ERROR, "expected a term right after this `-`");
+                    self.error(codes::PARSE_ERROR, messages::MISSING_NEGATED_TERM);
                     self.missing();
                 }
                 self.finish(SyntaxKind::ENegate, n);
@@ -202,7 +203,7 @@ impl Parser<'_> {
                 break;
             }
             if !self.starts_neg_term() {
-                self.error(codes::PARSE_ERROR, "expected an expression after this operator");
+                self.error(codes::PARSE_ERROR, messages::MISSING_OPERAND);
                 self.missing();
                 break;
             }
@@ -243,7 +244,7 @@ impl Parser<'_> {
                 false
             }
             Some(TokenKind::Glsl) => {
-                self.error(codes::UNSUPPORTED_SYNTAX, "GLSL is not supported");
+                self.error(codes::UNSUPPORTED_SYNTAX, messages::GLSL_UNSUPPORTED);
                 self.bump();
                 self.finish(SyntaxKind::EGlsl, m);
                 false
@@ -274,7 +275,7 @@ impl Parser<'_> {
                 false
             }
             _ => {
-                self.error(codes::PARSE_ERROR, "expected an expression");
+                self.error(codes::PARSE_ERROR, messages::MISSING_EXPRESSION);
                 self.missing();
                 false
             }
@@ -303,7 +304,7 @@ impl Parser<'_> {
         if self.peek() == Some(TokenKind::LowerName) && self.adjacent(0) {
             self.bump();
         } else {
-            self.error(codes::PARSE_ERROR, "expected a field name right after this `.`");
+            self.error(codes::PARSE_ERROR, messages::MISSING_ACCESSOR_FIELD);
         }
     }
 
@@ -314,7 +315,7 @@ impl Parser<'_> {
         self.bump(); // (
         // `chompAndCheckIndent`: whatever follows continues the construct, touching or not.
         if !self.continues() {
-            self.error(codes::PARSE_ERROR, "expected an expression after `(`");
+            self.error(codes::PARSE_ERROR, messages::MISSING_PARENTHESIZED);
             self.missing();
             return SyntaxKind::EParen;
         }
@@ -339,7 +340,7 @@ impl Parser<'_> {
                 // `expression` for a `.`); any other operator must be closed at once.
                 let minus = n == 1 && self.peek() == Some(TokenKind::Minus);
                 if !minus && self.peek() != Some(TokenKind::Dot) {
-                    self.error(codes::PARSE_ERROR, "expected `)` right after this operator");
+                    self.error(codes::PARSE_ERROR, messages::UNCLOSED_OPERATOR_REF);
                     while self.continues() && self.peek() != Some(TokenKind::RParen) {
                         self.bump();
                     }
@@ -354,7 +355,7 @@ impl Parser<'_> {
             self.expr();
             n += 1;
         }
-        self.expect(TokenKind::RParen, "`)`");
+        self.expect(TokenKind::RParen, messages::MISSING_CLOSE_PAREN);
         if n == 1 { SyntaxKind::EParen } else { SyntaxKind::ETuple }
     }
 
@@ -370,7 +371,7 @@ impl Parser<'_> {
                 break;
             }
         }
-        self.expect(TokenKind::RBracket, "`]` to close the list");
+        self.expect(TokenKind::RBracket, messages::UNCLOSED_LIST);
     }
 
     /// After `{`: `}`, `name | field = e, … }` or `field = e, … }` (`record`). Returns whether
@@ -391,11 +392,11 @@ impl Parser<'_> {
         loop {
             let f = self.mark();
             if self.eat(TokenKind::LowerName) {
-                if self.expect(TokenKind::Equals, "`=` after the field name") {
+                if self.expect(TokenKind::Equals, messages::MISSING_FIELD_EQUALS) {
                     self.expr();
                 }
             } else {
-                self.error(codes::PARSE_ERROR, "expected a field name");
+                self.error(codes::PARSE_ERROR, messages::MISSING_FIELD_NAME);
                 self.missing();
             }
             self.finish(SyntaxKind::EField, f);
@@ -403,7 +404,7 @@ impl Parser<'_> {
                 break;
             }
         }
-        self.expect(TokenKind::RBrace, "`}` to close the record");
+        self.expect(TokenKind::RBrace, messages::UNCLOSED_RECORD);
         update
     }
 
@@ -412,13 +413,13 @@ impl Parser<'_> {
         let m = self.mark();
         self.bump(); // \
         if !(self.continues() && self.starts_pattern_term()) {
-            self.error(codes::PARSE_ERROR, "expected a pattern after `\\`");
+            self.error(codes::PARSE_ERROR, messages::MISSING_LAMBDA_PATTERN);
         }
         self.repeat(Self::starts_pattern_term, Self::param);
         if self.eat_word(ARROW) {
             self.expr();
         } else {
-            self.error(codes::PARSE_ERROR, "expected `->` in this lambda");
+            self.error(codes::PARSE_ERROR, messages::MISSING_LAMBDA_ARROW);
             self.missing();
         }
         self.finish(SyntaxKind::ELambda, m);
@@ -430,11 +431,11 @@ impl Parser<'_> {
         loop {
             self.bump(); // if
             self.expr();
-            if !self.expect(TokenKind::KwThen, "`then`") {
+            if !self.expect(TokenKind::KwThen, messages::MISSING_THEN) {
                 break;
             }
             self.expr();
-            if !self.expect(TokenKind::KwElse, "`else`") {
+            if !self.expect(TokenKind::KwElse, messages::MISSING_ELSE) {
                 break;
             }
             if self.peek() == Some(TokenKind::KwIf) && self.continues() {
@@ -451,12 +452,12 @@ impl Parser<'_> {
         let m = self.mark();
         self.bump(); // case
         self.expr();
-        if !self.expect(TokenKind::KwOf, "`of`") {
+        if !self.expect(TokenKind::KwOf, messages::MISSING_OF) {
             self.finish(SyntaxKind::ECase, m);
             return;
         }
         if !self.continues() {
-            self.error(codes::PARSE_ERROR, "expected a pattern after `of`");
+            self.error(codes::PARSE_ERROR, messages::MISSING_CASE_PATTERN);
             self.missing();
             self.finish(SyntaxKind::ECase, m);
             return;
@@ -472,7 +473,7 @@ impl Parser<'_> {
             if self.eat_word(ARROW) {
                 self.expr();
             } else {
-                self.error(codes::PARSE_ERROR, "expected `->` after this pattern");
+                self.error(codes::PARSE_ERROR, messages::MISSING_BRANCH_ARROW);
                 self.missing();
             }
             self.finish(SyntaxKind::CaseBranch, b);
@@ -495,7 +496,7 @@ impl Parser<'_> {
         self.indent = self.col_at(0).expect("a token");
         self.bump(); // let
         if !self.continues() {
-            self.error(codes::PARSE_ERROR, "expected a definition after `let`");
+            self.error(codes::PARSE_ERROR, messages::EMPTY_LET);
             self.missing();
         } else {
             // `withIndent`: definitions align on the first one's column.
@@ -512,7 +513,7 @@ impl Parser<'_> {
         }
         self.first_ok = None;
         self.indent = outer;
-        if self.expect(TokenKind::KwIn, "`in` after the `let` definitions") {
+        if self.expect(TokenKind::KwIn, messages::MISSING_IN) {
             self.expr();
         }
         self.finish(SyntaxKind::ELet, m);
@@ -537,7 +538,7 @@ impl Parser<'_> {
                 {
                     self.error(
                         codes::ANNOTATION_NAME_MISMATCH,
-                        "a type annotation must be followed by the definition of the same name",
+                        messages::ANNOTATION_WITHOUT_DEFINITION,
                     );
                     self.finish(SyntaxKind::ValueDecl, m);
                     return;
@@ -549,12 +550,12 @@ impl Parser<'_> {
             if self.eat(TokenKind::Equals) {
                 self.expr();
             } else {
-                self.error(codes::PARSE_ERROR, "expected `=` after this pattern");
+                self.error(codes::PARSE_ERROR, messages::MISSING_DESTRUCTURE_EQUALS);
                 self.missing();
             }
             self.finish(SyntaxKind::LetDestructure, m);
         } else {
-            self.error(codes::PARSE_ERROR, "expected a definition");
+            self.error(codes::PARSE_ERROR, messages::MISSING_DEFINITION);
             self.missing();
         }
     }

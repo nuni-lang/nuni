@@ -10,6 +10,7 @@ pub mod ast;
 pub mod cst;
 pub mod dump;
 pub mod lex;
+mod messages;
 pub mod parse;
 pub mod unicode;
 

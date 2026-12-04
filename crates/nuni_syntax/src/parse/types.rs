@@ -13,6 +13,7 @@ use nuni_base::codes;
 use super::{ARROW, Parser};
 use crate::cst::SyntaxKind;
 use crate::lex::TokenKind;
+use crate::messages;
 
 impl Parser<'_> {
     /// Whether a type term can start here.
@@ -87,7 +88,7 @@ impl Parser<'_> {
                         self.tipe();
                         n += 1;
                     }
-                    self.expect(TokenKind::RParen, "`)`");
+                    self.expect(TokenKind::RParen, messages::MISSING_CLOSE_PAREN);
                     self.finish(if n == 1 { SyntaxKind::TParen } else { SyntaxKind::TTuple }, m);
                 }
             }
@@ -97,7 +98,7 @@ impl Parser<'_> {
                 self.finish(SyntaxKind::TRecord, m);
             }
             _ => {
-                self.error(codes::PARSE_ERROR, "expected a type");
+                self.error(codes::PARSE_ERROR, messages::MISSING_TYPE);
                 self.missing();
             }
         }
@@ -120,11 +121,11 @@ impl Parser<'_> {
         loop {
             let f = self.mark();
             if self.eat(TokenKind::LowerName) {
-                if self.expect(TokenKind::Colon, "`:` after the field name") {
+                if self.expect(TokenKind::Colon, messages::MISSING_FIELD_COLON) {
                     self.tipe();
                 }
             } else {
-                self.error(codes::PARSE_ERROR, "expected a field name");
+                self.error(codes::PARSE_ERROR, messages::MISSING_FIELD_NAME);
                 self.missing();
             }
             self.finish(SyntaxKind::TField, f);
@@ -132,6 +133,6 @@ impl Parser<'_> {
                 break;
             }
         }
-        self.expect(TokenKind::RBrace, "`}` to close the record type");
+        self.expect(TokenKind::RBrace, messages::UNCLOSED_RECORD_TYPE);
     }
 }

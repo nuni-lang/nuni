@@ -36,6 +36,7 @@ use nuni_base::{DiagCode, Diagnostic, FileId, LocalInterner, LocalSym, Phase, Sp
 
 use crate::cst::{Node, NodeId, SyntaxKind, SyntaxTree};
 use crate::lex::{COL_MASK, Lexed, NO_QUALIFIER, POS_ADJACENT, TokenKind, Tokens};
+use crate::messages::{self, Message};
 
 /// The deepest syntactic nesting the parser accepts (architecture I5).
 pub const MAX_DEPTH: u32 = 512;
@@ -287,18 +288,18 @@ impl<'t> Parser<'t> {
         if self.eat(TokenKind::Equals) {
             self.expr();
         } else {
-            self.error(codes::PARSE_ERROR, "expected `=` in this definition");
+            self.error(codes::PARSE_ERROR, messages::MISSING_DEFINITION_EQUALS);
             self.missing();
         }
         self.finish(SyntaxKind::ValueDecl, m);
     }
 
     /// Requires `k` next, in the current declaration.
-    fn expect(&mut self, k: TokenKind, what: &str) -> bool {
+    fn expect(&mut self, k: TokenKind, msg: Message) -> bool {
         if self.eat(k) {
             true
         } else {
-            self.error(codes::PARSE_ERROR, &format!("expected {what}"));
+            self.error(codes::PARSE_ERROR, msg);
             self.missing();
             false
         }
@@ -347,11 +348,11 @@ impl<'t> Parser<'t> {
         }
     }
 
-    fn error(&mut self, code: DiagCode, msg: &str) {
+    fn error(&mut self, code: DiagCode, msg: Message) {
         if !self.decl_errored {
             self.decl_errored = true;
             let span = self.span_of_current();
-            self.diags.push(Diagnostic::error(Phase::Syntax, code, span, msg));
+            self.diags.push(Diagnostic::error(Phase::Syntax, code, span, msg.text()));
         }
     }
 
@@ -379,7 +380,7 @@ impl<'t> Parser<'t> {
                     Phase::Syntax,
                     codes::NESTING_LIMIT,
                     span,
-                    format!("this is nested more than {MAX_DEPTH} levels deep"),
+                    messages::NESTED_TOO_DEEP.text(),
                 ));
             }
             return false;
@@ -402,10 +403,7 @@ impl<'t> Parser<'t> {
     /// item with an error has [`Node::ERRORED`] set on each of its top-level nodes.
     fn end_item(&mut self) {
         if !self.at_boundary() {
-            self.error(
-                codes::PARSE_ERROR,
-                "I got stuck here: this does not continue the declaration",
-            );
+            self.error(codes::PARSE_ERROR, messages::STUCK_IN_DECLARATION);
             self.skip_to_boundary();
         }
         if self.decl_errored {
@@ -428,10 +426,7 @@ impl<'t> Parser<'t> {
         // (`Parse/Module.hs` `freshLine`); an indented first token is a syntax error.
         if !self.at_end() && !self.at_boundary() {
             self.begin_item();
-            self.error(
-                codes::DECLARATION_INDENTED,
-                "declarations must start at the left edge (column 1)",
-            );
+            self.error(codes::DECLARATION_INDENTED, messages::DECLARATION_INDENTED);
             self.skip_to_boundary();
             self.end_item();
         }
@@ -461,7 +456,7 @@ impl<'t> Parser<'t> {
         // A module has at least one declaration (`chompDecls` parses one before looping).
         if self.at_end() && self.diags.is_empty() {
             self.begin_item();
-            self.error(codes::PARSE_ERROR, "expected a declaration, such as `x = 1`");
+            self.error(codes::PARSE_ERROR, messages::NO_DECLARATIONS);
         }
         while !self.at_end() {
             self.begin_item();
@@ -501,29 +496,28 @@ impl<'t> Parser<'t> {
             Effects::Headerless => None,
             Effects::Plain(header) => port.map(|p| {
                 if opts.package {
-                    (codes::PORTS_IN_PACKAGE, p, "packages cannot declare ports")
+                    (codes::PORTS_IN_PACKAGE, p, messages::PORT_IN_PACKAGE)
                 } else {
-                    (codes::UNEXPECTED_PORT, header, "only a `port module` can declare ports")
+                    (codes::UNEXPECTED_PORT, header, messages::PORT_OUTSIDE_PORT_MODULE)
                 }
             }),
             Effects::Ports(header) if opts.package => {
-                Some((codes::PORTS_IN_PACKAGE, header, "packages cannot have port modules"))
+                Some((codes::PORTS_IN_PACKAGE, header, messages::PORT_MODULE_IN_PACKAGE))
             }
             Effects::Ports(header) => port.is_none().then_some((
                 codes::NO_PORTS,
                 header,
-                "this `port module` declares no ports",
+                messages::PORT_MODULE_WITHOUT_PORTS,
             )),
-            Effects::Manager(header) if !opts.kernel => Some((
-                codes::EFFECT_OUTSIDE_KERNEL,
-                header,
-                "effect modules are allowed only in elm and elm-explorations packages",
-            )),
-            Effects::Manager(header) => port
-                .map(|_| (codes::UNEXPECTED_PORT, header, "an effect module cannot declare ports")),
+            Effects::Manager(header) if !opts.kernel => {
+                Some((codes::EFFECT_OUTSIDE_KERNEL, header, messages::EFFECT_MODULE_OUTSIDE_KERNEL))
+            }
+            Effects::Manager(header) => {
+                port.map(|_| (codes::UNEXPECTED_PORT, header, messages::PORT_IN_EFFECT_MODULE))
+            }
         };
         if let Some((code, span, msg)) = problem {
-            self.diags.push(Diagnostic::error(Phase::Syntax, code, span, msg));
+            self.diags.push(Diagnostic::error(Phase::Syntax, code, span, msg.text()));
         }
     }
 }
@@ -658,7 +652,7 @@ fn limit_depth(tree: &mut SyntaxTree, file: FileId) {
                 Phase::Syntax,
                 codes::NESTING_LIMIT,
                 Span::new(file, at.0, at.1),
-                format!("this is nested more than {MAX_DEPTH} levels deep"),
+                messages::NESTED_TOO_DEEP.text(),
             ));
         }
         tree.nodes[item.0 as usize].flags |= Node::ERRORED;

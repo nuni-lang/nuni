@@ -6,6 +6,7 @@ use nuni_base::{Span, codes};
 use super::{Ctx, DOT_DOT, Effects, Parser};
 use crate::cst::SyntaxKind;
 use crate::lex::TokenKind;
+use crate::messages;
 
 impl Parser<'_> {
     /// The span from the significant token at `from` to the current one (exclusive).
@@ -29,7 +30,7 @@ impl Parser<'_> {
         };
         self.bump();
         if kind != 1 && !self.eat(TokenKind::KwModule) {
-            self.error(codes::PARSE_ERROR, "expected `module`");
+            self.error(codes::PARSE_ERROR, messages::MISSING_MODULE_KEYWORD);
             self.finish(SyntaxKind::ModuleHeader, m);
             return;
         }
@@ -43,7 +44,7 @@ impl Parser<'_> {
         if kind == 3 {
             self.effect_manager();
         }
-        if self.expect(TokenKind::KwExposing, "`exposing` after the module name") {
+        if self.expect(TokenKind::KwExposing, messages::MISSING_EXPOSING) {
             self.exposing();
         }
         // The first doc comment after the header, on a fresh line, is the module's
@@ -51,10 +52,7 @@ impl Parser<'_> {
         if self.peek() == Some(TokenKind::DocComment) && self.at_boundary() {
             self.bump();
             if !self.at_end() && self.continues() {
-                self.error(
-                    codes::PARSE_ERROR,
-                    "the module doc comment must be followed by a new line",
-                );
+                self.error(codes::PARSE_ERROR, messages::MODULE_DOC_NOT_ALONE);
             }
         }
         self.finish(SyntaxKind::ModuleHeader, m);
@@ -69,7 +67,7 @@ impl Parser<'_> {
             self.bump();
             self.finish(SyntaxKind::ModuleName, m);
         } else {
-            self.error(codes::PARSE_ERROR, "expected a module name");
+            self.error(codes::PARSE_ERROR, messages::MISSING_MODULE_NAME);
             self.missing();
         }
     }
@@ -77,8 +75,8 @@ impl Parser<'_> {
     /// `where { command = C }`, `{ subscription = S }`, or both in either order (`chompManager`).
     fn effect_manager(&mut self) {
         let m = self.mark();
-        if !self.expect(TokenKind::KwWhere, "`where` in an effect module header")
-            || !self.expect(TokenKind::LBrace, "`{` after `where`")
+        if !self.expect(TokenKind::KwWhere, messages::MISSING_EFFECT_WHERE)
+            || !self.expect(TokenKind::LBrace, messages::MISSING_EFFECT_BRACE)
         {
             self.finish(SyntaxKind::EffectManager, m);
             return;
@@ -87,7 +85,7 @@ impl Parser<'_> {
         if self.eat(TokenKind::Comma) {
             self.manager_field(first);
         }
-        self.expect(TokenKind::RBrace, "`}` to close the effect manager");
+        self.expect(TokenKind::RBrace, messages::UNCLOSED_EFFECT_MANAGER);
         self.finish(SyntaxKind::EffectManager, m);
     }
 
@@ -98,14 +96,14 @@ impl Parser<'_> {
             .into_iter()
             .find(|&w| Some(w) != other && self.at_ctx(w) && self.continues());
         let Some(w) = which else {
-            self.error(codes::PARSE_ERROR, "expected `command = …` or `subscription = …`");
+            self.error(codes::PARSE_ERROR, messages::MISSING_EFFECT_FIELD);
             self.missing();
             return None;
         };
         self.bump();
-        self.expect(TokenKind::Equals, "`=`");
+        self.expect(TokenKind::Equals, messages::MISSING_EQUALS);
         if !self.eat(TokenKind::UpperName) {
-            self.error(codes::PARSE_ERROR, "expected a type name");
+            self.error(codes::PARSE_ERROR, messages::MISSING_TYPE_NAME);
             self.missing();
         }
         self.finish(SyntaxKind::ManagerField, m);
@@ -115,7 +113,7 @@ impl Parser<'_> {
     /// `(..)` or `(item, …)` (`Parse/Module.hs` `exposing`).
     pub(super) fn exposing(&mut self) {
         let m = self.mark();
-        if !self.expect(TokenKind::LParen, "`(` to start the exposing list") {
+        if !self.expect(TokenKind::LParen, messages::MISSING_EXPOSING_PAREN) {
             self.finish(SyntaxKind::Exposing, m);
             return;
         }
@@ -133,7 +131,7 @@ impl Parser<'_> {
                 }
             }
         }
-        self.expect(TokenKind::RParen, "`)` to close the exposing list");
+        self.expect(TokenKind::RParen, messages::UNCLOSED_EXPOSING);
         self.finish(SyntaxKind::Exposing, m);
     }
 
@@ -162,13 +160,13 @@ impl Parser<'_> {
                 {
                     self.bump();
                     self.eat_word(DOT_DOT);
-                    self.expect(TokenKind::RParen, "`)` after `(..`");
+                    self.expect(TokenKind::RParen, messages::UNCLOSED_EXPOSED_CONSTRUCTORS);
                 }
                 self.finish(SyntaxKind::ExposedName, m);
                 true
             }
             _ => {
-                self.error(codes::PARSE_ERROR, "expected a name in the exposing list");
+                self.error(codes::PARSE_ERROR, messages::MISSING_EXPOSED_NAME);
                 self.missing();
                 false
             }
@@ -184,7 +182,7 @@ impl Parser<'_> {
             let a = self.mark();
             self.bump();
             if !self.eat(TokenKind::UpperName) {
-                self.error(codes::PARSE_ERROR, "expected a module alias after `as`");
+                self.error(codes::PARSE_ERROR, messages::MISSING_MODULE_ALIAS);
                 self.missing();
             }
             self.finish(SyntaxKind::ImportAlias, a);
@@ -203,7 +201,7 @@ impl Parser<'_> {
         if [Ctx::Left, Ctx::Right, Ctx::Non].iter().any(|&w| self.at_ctx(w)) && self.continues() {
             self.bump();
         } else {
-            self.error(codes::PARSE_ERROR, "expected `left`, `right` or `non`");
+            self.error(codes::PARSE_ERROR, messages::MISSING_ASSOCIATIVITY);
         }
         // `Number.precedence`: a single digit.
         let single_digit = self.peek() == Some(TokenKind::Int)
@@ -214,7 +212,7 @@ impl Parser<'_> {
         if single_digit && self.continues() {
             self.bump();
         } else {
-            self.error(codes::PARSE_ERROR, "expected a precedence from 0 to 9");
+            self.error(codes::PARSE_ERROR, messages::MISSING_PRECEDENCE);
         }
         match self.paren_operator() {
             Some(n) => {
@@ -222,11 +220,11 @@ impl Parser<'_> {
                     self.bump();
                 }
             }
-            None => self.error(codes::PARSE_ERROR, "expected an operator in parentheses"),
+            None => self.error(codes::PARSE_ERROR, messages::MISSING_INFIX_OPERATOR),
         }
-        self.expect(TokenKind::Equals, "`=`");
+        self.expect(TokenKind::Equals, messages::MISSING_EQUALS);
         if !self.eat(TokenKind::LowerName) {
-            self.error(codes::PARSE_ERROR, "expected the operator's function");
+            self.error(codes::PARSE_ERROR, messages::MISSING_INFIX_FUNCTION);
         }
         self.finish(SyntaxKind::InfixDecl, m);
     }
@@ -238,15 +236,12 @@ impl Parser<'_> {
         if self.peek() == Some(TokenKind::DocComment) {
             self.bump();
             if self.at_end() {
-                self.error(codes::PARSE_ERROR, "expected a declaration after this doc comment");
+                self.error(codes::PARSE_ERROR, messages::DOC_COMMENT_WITHOUT_DECLARATION);
                 self.finish(SyntaxKind::Error, m);
                 return;
             }
             if self.continues() {
-                self.error(
-                    codes::PARSE_ERROR,
-                    "a declaration must start on a new line after its doc comment",
-                );
+                self.error(codes::PARSE_ERROR, messages::DECLARATION_ON_DOC_LINE);
                 self.skip_to_boundary();
                 self.finish(SyntaxKind::Error, m);
                 return;
@@ -258,12 +253,10 @@ impl Parser<'_> {
             Some(TokenKind::LowerName) => self.value_decl(m),
             _ => {
                 let msg = match self.peek() {
-                    Some(TokenKind::KwModule) => "the module header must come first",
-                    Some(TokenKind::KwImport) => "imports must come before every declaration",
-                    Some(TokenKind::DocComment) => {
-                        "a doc comment must be followed by its declaration"
-                    }
-                    _ => "expected a declaration",
+                    Some(TokenKind::KwModule) => messages::MISPLACED_MODULE_HEADER,
+                    Some(TokenKind::KwImport) => messages::MISPLACED_IMPORT,
+                    Some(TokenKind::DocComment) => messages::STRAY_DOC_COMMENT,
+                    _ => messages::MISSING_DECLARATION,
                 };
                 self.error(codes::PARSE_ERROR, msg);
                 self.bump();
@@ -289,13 +282,13 @@ impl Parser<'_> {
             self.finish(SyntaxKind::Annotation, a);
             if self.continues() {
                 // Something after the type that does not continue it.
-                self.error(codes::PARSE_ERROR, "I got stuck in this type annotation");
+                self.error(codes::PARSE_ERROR, messages::STUCK_IN_ANNOTATION);
                 self.skip_to_boundary();
             }
             if self.peek() != Some(TokenKind::LowerName) || self.sym_at(0) != name {
                 self.error(
                     codes::ANNOTATION_NAME_MISMATCH,
-                    "a type annotation must be followed by the definition of the same name",
+                    messages::ANNOTATION_WITHOUT_DEFINITION,
                 );
                 self.finish(SyntaxKind::ValueDecl, m);
                 return;
@@ -312,10 +305,10 @@ impl Parser<'_> {
             self.bump();
         }
         if !self.eat(TokenKind::UpperName) {
-            self.error(codes::PARSE_ERROR, "expected a type name");
+            self.error(codes::PARSE_ERROR, messages::MISSING_TYPE_NAME);
         }
         while self.eat(TokenKind::LowerName) {}
-        self.expect(TokenKind::Equals, "`=` in this type declaration");
+        self.expect(TokenKind::Equals, messages::MISSING_TYPE_EQUALS);
         if alias {
             self.tipe();
             self.finish(SyntaxKind::TypeAlias, m);
@@ -336,7 +329,7 @@ impl Parser<'_> {
         if self.eat(TokenKind::UpperName) {
             self.repeat(Self::starts_type_term, Self::type_term);
         } else {
-            self.error(codes::PARSE_ERROR, "expected a constructor name");
+            self.error(codes::PARSE_ERROR, messages::MISSING_CONSTRUCTOR_NAME);
             self.missing();
         }
         self.finish(SyntaxKind::Variant, m);
@@ -352,9 +345,9 @@ impl Parser<'_> {
             self.last_port = Some(span);
             self.bump();
         } else {
-            self.error(codes::PARSE_ERROR, "expected the port's name");
+            self.error(codes::PARSE_ERROR, messages::MISSING_PORT_NAME);
         }
-        if self.expect(TokenKind::Colon, "`:` after the port's name") {
+        if self.expect(TokenKind::Colon, messages::MISSING_PORT_COLON) {
             self.tipe();
         }
         self.finish(SyntaxKind::PortDecl, m);

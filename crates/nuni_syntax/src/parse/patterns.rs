@@ -15,6 +15,7 @@ use nuni_base::codes;
 use super::{CONS, Parser};
 use crate::cst::SyntaxKind;
 use crate::lex::TokenKind;
+use crate::messages;
 
 impl Parser<'_> {
     /// Whether a pattern term can start here.
@@ -57,7 +58,7 @@ impl Parser<'_> {
         }
         if self.eat(TokenKind::KwAs) {
             if !self.eat(TokenKind::LowerName) {
-                self.error(codes::PARSE_ERROR, "expected a name after `as`");
+                self.error(codes::PARSE_ERROR, messages::MISSING_ALIAS_NAME);
                 self.missing();
             }
             self.finish(SyntaxKind::PAs, m);
@@ -95,7 +96,7 @@ impl Parser<'_> {
         let m = self.mark();
         match self.peek() {
             _ if !self.continues() => {
-                self.error(codes::PARSE_ERROR, "expected a pattern");
+                self.error(codes::PARSE_ERROR, messages::MISSING_PATTERN);
                 self.missing();
             }
             Some(TokenKind::Underscore) => {
@@ -115,7 +116,7 @@ impl Parser<'_> {
                 self.finish(SyntaxKind::PLiteral, m);
             }
             Some(TokenKind::Float) => {
-                self.error(codes::PARSE_ERROR, "a float cannot be a pattern");
+                self.error(codes::PARSE_ERROR, messages::FLOAT_PATTERN);
                 self.bump();
                 self.finish(SyntaxKind::PLiteral, m);
             }
@@ -130,7 +131,7 @@ impl Parser<'_> {
                         self.pattern();
                         n += 1;
                     }
-                    self.expect(TokenKind::RParen, "`)`");
+                    self.expect(TokenKind::RParen, messages::MISSING_CLOSE_PAREN);
                     self.finish(if n == 1 { SyntaxKind::PParen } else { SyntaxKind::PTuple }, m);
                 }
             }
@@ -143,7 +144,7 @@ impl Parser<'_> {
                             break;
                         }
                     }
-                    self.expect(TokenKind::RBracket, "`]` to close the list pattern");
+                    self.expect(TokenKind::RBracket, messages::UNCLOSED_LIST_PATTERN);
                 }
                 self.finish(SyntaxKind::PList, m);
             }
@@ -152,19 +153,19 @@ impl Parser<'_> {
                 if !self.eat(TokenKind::RBrace) {
                     loop {
                         if !self.eat(TokenKind::LowerName) {
-                            self.error(codes::PARSE_ERROR, "expected a field name");
+                            self.error(codes::PARSE_ERROR, messages::MISSING_FIELD_NAME);
                             break;
                         }
                         if !self.eat(TokenKind::Comma) {
                             break;
                         }
                     }
-                    self.expect(TokenKind::RBrace, "`}` to close the record pattern");
+                    self.expect(TokenKind::RBrace, messages::UNCLOSED_RECORD_PATTERN);
                 }
                 self.finish(SyntaxKind::PRecord, m);
             }
             _ => {
-                self.error(codes::PARSE_ERROR, "expected a pattern");
+                self.error(codes::PARSE_ERROR, messages::MISSING_PATTERN);
                 self.missing();
             }
         }
