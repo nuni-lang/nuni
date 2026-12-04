@@ -417,6 +417,22 @@ a long CPU-bound handler blocks its core, and per-core rings make load balancing
 Decision rule: add work stealing (and atomic counts for stolen tasks) only if measured
 imbalance shows it.
 
+**One low IR, two possible emitters.** Cranelift does the back half (instruction selection,
+register allocation, encoding, calling conventions, unwind tables, object files, JIT, several
+architectures); none of that is optimization, and writing it ourselves would likely not beat
+it (its allocator, regalloc2, is the reusable part, and the rest is most of Cranelift's `isa`
+code again). What remains open is the low-level part of the gap to LLVM: nobody has measured
+Cranelift against LLVM on input a strong middle end already optimized (the published gap, up
+to about 2x, mixes in mid-level losses; Cranelift's e-graph mid-end gained about 2%, its
+regalloc2 up to 10-20%: cfallin.org). So: the middle end ends in one narrow low IR (layouts
+explicit, reference counting inserted), Cranelift is the first emitter and the development
+tier, and the backend plan's first measurement emits the same low IR as C for clang -O2 with
+`musttail` (as Koka and Lean emit C; Lean's LLVM backend ran a few percent behind its C one)
+and compares them on the perf workloads. Decision rule: if C is faster by more than the
+measured noise on hot workloads, add it (or LLVM) as the release tier, the two-tier pattern
+of Zig, Roc, Rust and GHC; the two emitters then also check each other, as recheck checks
+inference. QBE is out (about 63-70% of commercial compilers, no SIMD).
+
 **Numeric types** (Claude, on research; the owner may override). `Int` and `Float` are the
 only types with full arithmetic; everything else is for a specific job.
 - `Int`: 64-bit, overflow traps (above). Bit patterns (hashes, checksums, `u64` wire fields)
