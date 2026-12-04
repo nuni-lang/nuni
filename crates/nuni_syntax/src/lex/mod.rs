@@ -307,8 +307,6 @@ pub struct Lexed<'s> {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-impl Lexed<'_> {}
-
 /// Elm's operator characters (`Parse/Symbol.hs` `binopCharSet`).
 const fn op_char(b: u8) -> bool {
     matches!(
@@ -1179,8 +1177,9 @@ mod scan_tests {
 
     /// Each scan stops exactly at its stop set: a byte in the set stops it where it stands, a
     /// byte outside it is stepped over, whether it comes first or after a run; with no stop
-    /// the scan returns the length. (I1 checks only that tokens tile, which a scan stopping
-    /// early inside a string would still satisfy.)
+    /// the scan returns the length. Every scan starts at 1, after a byte of its stop set, so a
+    /// scan that ignored its start would stop at 0. (I1 checks only that tokens tile, which a
+    /// scan stopping early inside a string would still satisfy.)
     #[test]
     fn scans_stop_exactly_at_their_stop_sets() {
         let ident: Vec<u8> =
@@ -1194,15 +1193,17 @@ mod scan_tests {
             ("string_next", super::string_next, stop_set(&string, false)),
         ];
         for (name, scan, stops) in cases {
-            // A filler byte the scan runs over.
+            // A filler byte the scan runs over, and one it stops at.
             let fill = (0..=255u8).find(|&b| !stops[b as usize]).unwrap();
+            let stop = (0..=255u8).find(|&b| stops[b as usize]).unwrap();
             for b in 0..=255u8 {
-                for prefix in [0usize, 1, 63, 64, 70] {
-                    let mut bytes = vec![fill; prefix];
+                for prefix in [0usize, 1, 5] {
+                    let mut bytes = vec![stop];
+                    bytes.extend(vec![fill; prefix]);
                     bytes.push(b);
                     bytes.extend([fill; 3]);
-                    let want = if stops[b as usize] { prefix } else { bytes.len() };
-                    assert_eq!(scan(&bytes, 0), want, "{name}: byte {b:#04x} after {prefix}");
+                    let want = if stops[b as usize] { 1 + prefix } else { bytes.len() };
+                    assert_eq!(scan(&bytes, 1), want, "{name}: byte {b:#04x} after {prefix}");
                 }
             }
         }

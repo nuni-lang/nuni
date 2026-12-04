@@ -1,5 +1,5 @@
-//! The lexer on the whole corpus (milestone 2, checkpoints 2 and 3): I1 on every module, and no Syntax diagnostic from the lexer in any module
-//! whose syntax the oracle accepted.
+//! The lexer on the whole corpus (milestone 2, checkpoints 2 and 3): I1 on every module, and no
+//! Syntax diagnostic from the lexer in any module whose syntax the oracle accepted.
 //!
 //! Needs the fetched and built corpus (`nuni_parity corpus …`); without it the test skips
 //! visibly, and `NUNI_REQUIRE_ORACLE=1` turns the skip into a failure.

@@ -1,9 +1,10 @@
 //! Lexer, lossless CST and error-recovering parser for nuni's Elm-syntax source.
 //!
 //! This crate knows no names, types or other modules, so the future formatter can depend on
-//! it alone. Its contract (architecture plan, Interfaces): [`SourceText::new`] bounds the input's size;
-//! [`lex`] produces [`Tokens`]; [`parse`] produces a [`SyntaxTree`] that always covers every
-//! byte and carries its own diagnostics; [`SyntaxTree::print`] reproduces the input exactly.
+//! it alone. Its contract (architecture plan, Interfaces): [`SourceText::new`] bounds the
+//! input's size; [`lex`] produces [`Tokens`]; [`parse`] produces a [`SyntaxTree`] that always
+//! covers every byte and carries its own diagnostics; [`SyntaxTree::print`] reproduces the
+//! input exactly.
 
 pub mod ast;
 pub mod cst;
@@ -33,17 +34,15 @@ impl std::error::Error for TooLarge {}
 #[derive(Clone, Debug)]
 pub struct SourceText {
     buf: Box<[u8]>,
-    len: u32,
 }
 
 impl SourceText {
     /// Wraps `bytes`, refusing inputs of 4 GiB or more.
     pub fn new(bytes: Vec<u8>) -> Result<SourceText, TooLarge> {
-        let len = u32::try_from(bytes.len()).map_err(|_| TooLarge)?;
-        if len == u32::MAX {
+        if bytes.len() >= u32::MAX as usize {
             return Err(TooLarge);
         }
-        Ok(SourceText { buf: bytes.into_boxed_slice(), len })
+        Ok(SourceText { buf: bytes.into_boxed_slice() })
     }
 
     /// The text.
@@ -55,12 +54,12 @@ impl SourceText {
     /// The length in bytes.
     #[inline]
     pub fn len(&self) -> u32 {
-        self.len
+        self.buf.len() as u32
     }
 
     /// Whether the text is empty.
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.len == 0
+        self.buf.is_empty()
     }
 }
