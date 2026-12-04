@@ -332,12 +332,12 @@ front end on compiler queries with no oracle output, built natively after diverg
   everything Elm-specific) is deleted after that; no Elm packages are carried over.
 
 ## Backend: current thinking
-The brief says no libc and no LLVM; the user has since relaxed this as a direction, not yet
-a decision. libc is likely, so TLS, crypto, compression and DNS come from existing libraries
-(rustls or OpenSSL, zlib, zstd) through platform effects rather than being reimplemented;
-Cranelift is the likely code generator (fast compilation, a solid register allocator, SIMD
+Decided by the owner (2026-12-04, recorded in the brief): Cranelift, libc allowed, Linux
+x86-64 first and multiplatform later. TLS, crypto, compression and DNS come from existing
+libraries (rustls or OpenSSL, zlib, zstd) through platform effects rather than being
+reimplemented. Cranelift's trade-off: fast compilation, a solid register allocator, SIMD
 types; no auto-vectorization and fewer loop optimizations than LLVM, roughly 70–90% of
-LLVM `-O2` on ordinary code). The brief and architecture change when the backend is planned.
+LLVM `-O2` on ordinary code. The architecture changes when the backend is planned.
 
 Cranelift also means nuni need not be Linux-only (it emits x86-64, ARM64 and RISC-V code as
 ELF, Mach-O or COFF). The line between portable and platform-specific: the language, `Task`,
