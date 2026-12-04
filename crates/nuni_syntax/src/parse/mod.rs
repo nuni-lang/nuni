@@ -308,6 +308,47 @@ impl<'t> Parser<'t> {
         n
     }
 
+    /// `[` (items `one`) `]`, the `[` next.
+    fn list(&mut self, one: fn(&mut Self), unclosed: Message) {
+        self.bump(); // [
+        if !self.eat(TokenKind::RBracket) {
+            self.comma_list(one);
+            self.expect(TokenKind::RBracket, unclosed);
+        }
+    }
+
+    /// After `(`, not unit: `one` alone is a `paren`, several are a `tuple`. Returns which.
+    fn parenthesized(
+        &mut self,
+        one: fn(&mut Self),
+        paren: SyntaxKind,
+        tuple: SyntaxKind,
+    ) -> SyntaxKind {
+        let n = self.comma_list(one);
+        self.expect(TokenKind::RParen, messages::UNCLOSED_PAREN);
+        if n == 1 { paren } else { tuple }
+    }
+
+    /// Items `one` aligned on the first one's column (`withIndent`, as `case` branches and
+    /// `let` definitions are): the first token of each sits at the indent, its alignment
+    /// checked, so it is exempt from the indent check ([`Parser::first_ok`]). An aligned token
+    /// starts another item only if a pattern (or name) starts there (`chompCaseEnd`,
+    /// `chompLetDefs`); otherwise, an aligned `)` say, the block ends.
+    fn aligned_block(&mut self, one: fn(&mut Self)) {
+        let outer = self.indent;
+        self.indent = self.col_at(0).expect("a token");
+        loop {
+            let before = self.pos;
+            self.first_ok = Some(self.pos);
+            one(self);
+            if self.pos == before || !self.aligned() || !self.starts_pattern_term() {
+                break;
+            }
+        }
+        self.first_ok = None;
+        self.indent = outer;
+    }
+
     /// `Upper term*` or a term (types' `app`, patterns' `exprPart`): a head name with its
     /// arguments is a `kind` node.
     fn applied(&mut self, starts: fn(&Self) -> bool, term: fn(&mut Self), kind: SyntaxKind) {
@@ -360,13 +401,10 @@ impl<'t> Parser<'t> {
         }
         loop {
             let f = self.mark();
-            if self.eat(TokenKind::LowerName) {
-                if self.expect(sep, sep_msg) {
-                    value(self);
-                }
-            } else {
-                self.error(codes::PARSE_ERROR, messages::MISSING_FIELD_NAME);
-                self.missing();
+            if self.expect(TokenKind::LowerName, messages::MISSING_FIELD_NAME)
+                && self.expect(sep, sep_msg)
+            {
+                value(self);
             }
             self.finish(field, f);
             if !self.eat(TokenKind::Comma) {
@@ -375,6 +413,17 @@ impl<'t> Parser<'t> {
         }
         self.expect(TokenKind::RBrace, close_msg);
         base
+    }
+
+    /// Requires the punctuation word `word` next, in the current declaration.
+    fn expect_word(&mut self, word: &[TokenKind], msg: Message) -> bool {
+        if self.eat_word(word) {
+            true
+        } else {
+            self.error(codes::PARSE_ERROR, msg);
+            self.missing();
+            false
+        }
     }
 
     /// Requires `k` next, in the current declaration.

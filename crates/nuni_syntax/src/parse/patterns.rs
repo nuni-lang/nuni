@@ -96,17 +96,13 @@ impl Parser<'_> {
                 if self.eat(TokenKind::RParen) {
                     self.finish(SyntaxKind::PUnit, m);
                 } else {
-                    let n = self.comma_list(Self::pattern);
-                    self.expect(TokenKind::RParen, messages::UNCLOSED_PAREN);
-                    self.finish(if n == 1 { SyntaxKind::PParen } else { SyntaxKind::PTuple }, m);
+                    let kind =
+                        self.parenthesized(Self::pattern, SyntaxKind::PParen, SyntaxKind::PTuple);
+                    self.finish(kind, m);
                 }
             }
             Some(TokenKind::LBracket) => {
-                self.bump();
-                if !self.eat(TokenKind::RBracket) {
-                    self.comma_list(Self::pattern);
-                    self.expect(TokenKind::RBracket, messages::UNCLOSED_LIST_PATTERN);
-                }
+                self.list(Self::pattern, messages::UNCLOSED_LIST_PATTERN);
                 self.finish(SyntaxKind::PList, m);
             }
             Some(TokenKind::LBrace) => {

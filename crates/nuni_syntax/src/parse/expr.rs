@@ -226,7 +226,7 @@ impl Parser<'_> {
                 false
             }
             Some(TokenKind::LBracket) => {
-                self.list();
+                self.list(Self::expr, messages::UNCLOSED_LIST);
                 self.finish(SyntaxKind::EList, m);
                 false
             }
@@ -324,18 +324,7 @@ impl Parser<'_> {
                 }
             }
         }
-        let n = self.comma_list(Self::expr);
-        self.expect(TokenKind::RParen, messages::UNCLOSED_PAREN);
-        if n == 1 { SyntaxKind::EParen } else { SyntaxKind::ETuple }
-    }
-
-    /// After `[`: `]` or items (`list`).
-    fn list(&mut self) {
-        self.bump(); // [
-        if !self.eat(TokenKind::RBracket) {
-            self.comma_list(Self::expr);
-            self.expect(TokenKind::RBracket, messages::UNCLOSED_LIST);
-        }
+        self.parenthesized(Self::expr, SyntaxKind::EParen, SyntaxKind::ETuple)
     }
 
     /// `\pat … -> e` (`function`).
@@ -346,11 +335,8 @@ impl Parser<'_> {
             self.error(codes::PARSE_ERROR, messages::MISSING_LAMBDA_PATTERN);
         }
         self.repeat(Self::starts_pattern_term, Self::param);
-        if self.eat_word(ARROW) {
+        if self.expect_word(ARROW, messages::MISSING_LAMBDA_ARROW) {
             self.expr();
-        } else {
-            self.error(codes::PARSE_ERROR, messages::MISSING_LAMBDA_ARROW);
-            self.missing();
         }
         self.finish(SyntaxKind::ELambda, m);
     }
@@ -392,30 +378,18 @@ impl Parser<'_> {
             self.finish(SyntaxKind::ECase, m);
             return;
         }
-        let outer = self.indent;
-        // `withIndent`: branches align on the first pattern's column.
-        self.indent = self.col_at(0).expect("a token");
-        loop {
-            let before = self.pos;
-            let b = self.mark();
-            self.first_ok = Some(self.pos);
-            self.pattern();
-            if self.eat_word(ARROW) {
-                self.expr();
-            } else {
-                self.error(codes::PARSE_ERROR, messages::MISSING_BRANCH_ARROW);
-                self.missing();
-            }
-            self.finish(SyntaxKind::CaseBranch, b);
-            // `chompCaseEnd`: an aligned token starts another branch only if a pattern starts
-            // there; otherwise (an aligned `)`, say) the `case` ends.
-            if self.pos == before || !self.aligned() || !self.starts_pattern_term() {
-                break;
-            }
-        }
-        self.first_ok = None;
-        self.indent = outer;
+        self.aligned_block(Self::case_branch);
         self.finish(SyntaxKind::ECase, m);
+    }
+
+    /// `pattern -> e`.
+    fn case_branch(&mut self) {
+        let b = self.mark();
+        self.pattern();
+        if self.expect_word(ARROW, messages::MISSING_BRANCH_ARROW) {
+            self.expr();
+        }
+        self.finish(SyntaxKind::CaseBranch, b);
     }
 
     /// `let defs in e` (`let_`).
@@ -429,17 +403,7 @@ impl Parser<'_> {
             self.error(codes::PARSE_ERROR, messages::EMPTY_LET);
             self.missing();
         } else {
-            // `withIndent`: definitions align on the first one's column.
-            self.indent = self.col_at(0).expect("a token");
-            loop {
-                let before = self.pos;
-                self.let_def();
-                // `chompLetDefs`: an aligned token starts another definition only if a name or a
-                // pattern starts there.
-                if self.pos == before || !self.aligned() || !self.starts_pattern_term() {
-                    break;
-                }
-            }
+            self.aligned_block(Self::let_def);
         }
         self.first_ok = None;
         self.indent = outer;
@@ -453,7 +417,6 @@ impl Parser<'_> {
     /// repeated on an aligned line (`definition`), or `pattern = e` (`destructure`).
     fn let_def(&mut self) {
         let m = self.mark();
-        self.first_ok = Some(self.pos);
         if self.peek() == Some(TokenKind::LowerName) {
             let name = self.sym_at(0);
             // The definition repeats the annotated name on an aligned line.
@@ -469,11 +432,8 @@ impl Parser<'_> {
             self.definition(m);
         } else if self.starts_pattern_term() {
             self.param();
-            if self.eat(TokenKind::Equals) {
+            if self.expect(TokenKind::Equals, messages::MISSING_DESTRUCTURE_EQUALS) {
                 self.expr();
-            } else {
-                self.error(codes::PARSE_ERROR, messages::MISSING_DESTRUCTURE_EQUALS);
-                self.missing();
             }
             self.finish(SyntaxKind::LetDestructure, m);
         } else {

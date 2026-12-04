@@ -23,14 +23,13 @@ impl Parser<'_> {
         let start = self.pos;
         // The header's first token is at the item's start (a boundary), so it is consumed
         // directly; `module` after `port` or `effect` must continue the line.
-        let effects: fn(Span) -> Effects = match self.peek() {
-            Some(TokenKind::KwModule) => Effects::Plain,
-            Some(TokenKind::KwPort) => Effects::Ports,
-            _ => Effects::Manager,
+        let (effects, prefixed): (fn(Span) -> Effects, bool) = match self.peek() {
+            Some(TokenKind::KwModule) => (Effects::Plain, false),
+            Some(TokenKind::KwPort) => (Effects::Ports, true),
+            _ => (Effects::Manager, true),
         };
-        let plain = self.peek() == Some(TokenKind::KwModule);
         self.bump();
-        if !plain && !self.eat(TokenKind::KwModule) {
+        if prefixed && !self.eat(TokenKind::KwModule) {
             self.error(codes::PARSE_ERROR, messages::MISSING_MODULE_KEYWORD);
             self.finish(SyntaxKind::ModuleHeader, m);
             return;
@@ -282,11 +281,8 @@ impl Parser<'_> {
     pub(super) fn definition(&mut self, m: Mark) {
         self.bump(); // the defined name
         self.repeat(Self::starts_pattern_term, Self::param);
-        if self.eat(TokenKind::Equals) {
+        if self.expect(TokenKind::Equals, messages::MISSING_DEFINITION_EQUALS) {
             self.expr();
-        } else {
-            self.error(codes::PARSE_ERROR, messages::MISSING_DEFINITION_EQUALS);
-            self.missing();
         }
         self.finish(SyntaxKind::ValueDecl, m);
     }
@@ -318,11 +314,8 @@ impl Parser<'_> {
     /// `Ctor t …` (`Parse/Type.hs` `variant`).
     fn variant(&mut self) {
         let m = self.mark();
-        if self.eat(TokenKind::UpperName) {
+        if self.expect(TokenKind::UpperName, messages::MISSING_CONSTRUCTOR_NAME) {
             self.repeat(Self::starts_type_term, Self::type_term);
-        } else {
-            self.error(codes::PARSE_ERROR, messages::MISSING_CONSTRUCTOR_NAME);
-            self.missing();
         }
         self.finish(SyntaxKind::Variant, m);
     }

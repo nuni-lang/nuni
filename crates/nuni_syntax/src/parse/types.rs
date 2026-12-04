@@ -61,9 +61,9 @@ impl Parser<'_> {
                     self.bump();
                     self.finish(SyntaxKind::TUnit, m);
                 } else {
-                    let n = self.comma_list(Self::tipe);
-                    self.expect(TokenKind::RParen, messages::UNCLOSED_PAREN);
-                    self.finish(if n == 1 { SyntaxKind::TParen } else { SyntaxKind::TTuple }, m);
+                    let kind =
+                        self.parenthesized(Self::tipe, SyntaxKind::TParen, SyntaxKind::TTuple);
+                    self.finish(kind, m);
                 }
             }
             Some(TokenKind::LBrace) if self.continues() => {
