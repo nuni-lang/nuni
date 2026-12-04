@@ -1212,3 +1212,71 @@ fn lex_with<'s, S: Scan>(src: &'s SourceText, file: FileId) -> Lexed<'s> {
     debug_assert_eq!(lx.out.verify(bytes.len() as u32), Ok(()));
     Lexed { tokens: lx.out, names: lx.names, name_syms: lx.name_syms, diagnostics: lx.diags }
 }
+
+#[cfg(test)]
+mod scan_tests {
+    use super::{Scalar, Scan};
+    use crate::SourceText;
+
+    type ScanFn = fn(&[u8], usize, usize) -> usize;
+
+    /// The bytes each scan stops at, written out independently of the scans. `stops` lists them,
+    /// or, for the two scans that stop at everything outside a small class, `!stops` lists the
+    /// class they run over.
+    fn stop_set(class: &[u8], complement: bool) -> [bool; 256] {
+        let mut set = [complement; 256];
+        for &b in class {
+            set[b as usize] = !complement;
+        }
+        set
+    }
+
+    fn cases() -> Vec<(&'static str, [bool; 256])> {
+        let ident: Vec<u8> =
+            (b'a'..=b'z').chain(b'A'..=b'Z').chain(b'0'..=b'9').chain([b'_']).collect();
+        let string: Vec<u8> = [b'"', b'\\', b'\n'].into_iter().chain(0xC0..=0xFF).collect();
+        vec![
+            ("spaces_end", stop_set(b" \r", true)),
+            ("line_end", stop_set(b"\n", false)),
+            ("comment_next", stop_set(b"{-\t", false)),
+            ("ascii_ident_end", stop_set(&ident, true)),
+            ("string_next", stop_set(&string, false)),
+        ]
+    }
+
+    fn scans<S: Scan>() -> [ScanFn; 5] {
+        [S::spaces_end, S::line_end, S::comment_next, S::ascii_ident_end, S::string_next]
+    }
+
+    /// Each scan stops exactly at its stop set: a byte in the set stops it where it stands, a
+    /// byte outside it is stepped over, whether it comes first, after a run, or past a 64-byte
+    /// block boundary; with no stop the scan returns the length. (I1 checks only that tokens
+    /// tile, which a scan stopping early inside a string would still satisfy.)
+    fn check(scan: [ScanFn; 5]) {
+        for ((name, stops), f) in cases().into_iter().zip(scan) {
+            // A filler byte the scan runs over.
+            let fill = (0..=255u8).find(|&b| !stops[b as usize]).unwrap();
+            for b in 0..=255u8 {
+                for prefix in [0usize, 1, 63, 64, 70] {
+                    let mut bytes = vec![fill; prefix];
+                    bytes.push(b);
+                    bytes.extend([fill; 3]);
+                    let text = SourceText::new(bytes).unwrap();
+                    let n = text.bytes().len();
+                    let want = if stops[b as usize] { prefix } else { n };
+                    assert_eq!(
+                        f(text.padded(), n, 0),
+                        want,
+                        "{name}: byte {b:#04x} after {prefix}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scans_stop_exactly_at_their_stop_sets() {
+        check(scans::<Scalar>());
+        check(scans::<super::simd::Simd>());
+    }
+}
