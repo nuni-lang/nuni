@@ -338,6 +338,8 @@ libraries (rustls or OpenSSL, zlib, zstd) through platform effects rather than b
 reimplemented. Cranelift's trade-off: fast compilation, a solid register allocator, SIMD
 types; no auto-vectorization and fewer loop optimizations than LLVM, roughly 70–90% of
 LLVM `-O2` on ordinary code. The architecture changes when the backend is planned.
+The owner's direction (2026-12-04): the middle end hands Cranelift the most optimized IR
+possible, so Cranelift's weaker optimizer matters as little as it can.
 
 Cranelift also means nuni need not be Linux-only (it emits x86-64, ARM64 and RISC-V code as
 ELF, Mach-O or COFF). The line between portable and platform-specific: the language, `Task`,
