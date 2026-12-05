@@ -623,8 +623,6 @@ struct Automaton {
     /// Per token kind and per node kind: the positions that accept it.
     by_token: Vec<u64>,
     by_node: Vec<u64>,
-    /// Per item name (the unnamed one `""` included): the node kinds its leaves take.
-    node_kinds: Vec<(&'static str, u64)>,
 }
 
 /// The positions of a set.
@@ -651,7 +649,6 @@ impl Automaton {
             precede: Vec::new(),
             by_token: vec![0; T::COUNT],
             by_node: vec![0; K::Eof as usize + 1],
-            node_kinds: Vec::new(),
         };
         (a.nullable, a.first, a.last) = a.seq(items, lenient);
         a.precede = vec![0; a.leaves.len()];
@@ -667,12 +664,6 @@ impl Automaton {
             };
             for k in bits(set) {
                 table[k] |= 1 << p;
-            }
-            if let Set::Nodes(s) = leaf.set {
-                match a.node_kinds.iter_mut().find(|(n, _)| *n == leaf.name) {
-                    Some((_, kinds)) => *kinds |= s,
-                    None => a.node_kinds.push((leaf.name, s)),
-                }
             }
         }
         a
@@ -872,41 +863,71 @@ fn bind_lenient(
 /// How many strict bindings [`bind`] keeps from its validating pass.
 const KEPT: usize = 16;
 
-/// The node kinds items `names` of `kind`'s shape take, if no other node item of the shape
-/// takes any of them: then, in a node that matches strictly, a child's kind alone binds it.
-fn kinds_of(kind: K, names: &[&str]) -> Option<u64> {
-    let (mut mine, mut others) = (0, 0);
-    for &(name, kinds) in &automata()[kind as usize].0.node_kinds {
-        if names.contains(&name) { mine |= kinds } else { others |= kinds }
-    }
-    (mine & others == 0).then_some(mine)
-}
-
-/// Items `names` of node kind `kind`'s shape, picked for one accessor, with their
-/// [`kinds_of`] computed once, so that a hot accessor compares no names.
+/// Items `names` of node kind `kind`'s shape, picked for one accessor. `kinds`: the node
+/// kinds those items' leaves take in the strict shape, if no other node leaf of the shape
+/// takes any of them; then, in a node that matches strictly, a child's kind alone binds it.
+/// Computed when the accessor's `static` is built, so a hot accessor compares no names.
 pub(crate) struct Pick {
     kind: K,
     names: &'static [&'static str],
-    kinds: OnceLock<Option<u64>>,
+    kinds: Option<u64>,
 }
 
 impl Pick {
-    /// Items `names` of `kind`, their node kinds not yet known.
+    /// Items `names` of `kind`.
     pub(crate) const fn new(kind: K, names: &'static [&'static str]) -> Pick {
-        Pick { kind, names, kinds: OnceLock::new() }
+        let shape = &SHAPES[kind as usize];
+        assert!(shape.kind as u16 == kind as u16, "SHAPES is indexed by kind");
+        let (mut mine, mut others) = (0, 0);
+        node_leaves(shape.items, names, &mut mine, &mut others);
+        Pick { kind, names, kinds: if mine & others == 0 { Some(mine) } else { None } }
     }
+}
 
-    fn kinds(&self) -> Option<u64> {
-        *self.kinds.get_or_init(|| kinds_of(self.kind, self.names))
+/// Adds the node kinds of the strict leaves of `items` to `mine` if the leaf is named in
+/// `names`, else to `others` (a `const fn`: the walk the strict automaton makes).
+const fn node_leaves(items: &[Item], names: &[&str], mine: &mut u64, others: &mut u64) {
+    let mut i = 0;
+    while i < items.len() {
+        let item = &items[i];
+        i += 1;
+        if item.recovery {
+            continue;
+        }
+        match item.body {
+            Body::Leaf(Set::Nodes(kinds)) if is_one_of(item.name, names) => *mine |= kinds,
+            Body::Leaf(Set::Nodes(kinds)) => *others |= kinds,
+            Body::Leaf(Set::Tokens(_)) => {}
+            Body::Seq(inner) | Body::Alt(inner) => node_leaves(inner, names, mine, others),
+        }
     }
+}
+
+/// Whether `name` is one of `names` (a `const fn`).
+const fn is_one_of(name: &str, names: &[&str]) -> bool {
+    let mut i = 0;
+    while i < names.len() {
+        let (a, b) = (name.as_bytes(), names[i].as_bytes());
+        let mut same = a.len() == b.len();
+        let mut j = 0;
+        while same && j < a.len() {
+            same = a[j] == b[j];
+            j += 1;
+        }
+        if same {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Gives `f` the children of node `id` bound to the items `pick` names, last first, until it
 /// breaks: by kind alone on a node outside errored items when the items' kinds are their own
-/// ([`kinds_of`]; nothing else in the node is read), else by [`bind`]. Neither allocates.
+/// ([`Pick`]; nothing else in the node is read), else by [`bind`]. Neither allocates.
 pub(crate) fn nodes(tree: &SyntaxTree, id: NodeId, pick: &Pick, mut f: impl FnMut(NodeId) -> Flow) {
     debug_assert_eq!(tree.node(id).kind, pick.kind, "a pick serves its own kind");
-    match pick.kinds() {
+    match pick.kinds {
         Some(kinds) if clean(tree, id) => {
             let mut by_kind = Syntax::new(tree, id)
                 .children_rev()
