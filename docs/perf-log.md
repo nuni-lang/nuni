@@ -1031,4 +1031,3 @@ Deferred to full pass:
 - Accessor cost on the by-kind path (~57 instructions per call: `OnceLock` read, the root's
   `ERRORED_ITEMS`, `children_rev` with a kind filter), 1.7% on s5-nest-8x.
 - The lexer's IPC against E3 (needs `perf stat`; install `perf`).
-- rustdoc private-link warnings are not perf, see the cleanup log.
