@@ -900,7 +900,7 @@ fn kinds_of(kind: K, names: &[&str]) -> Option<u64> {
 
 /// Items `names` of node kind `kind`'s shape, picked for one accessor, with their
 /// [`kinds_of`] computed once, so that a hot accessor compares no names.
-pub struct Pick {
+pub(crate) struct Pick {
     kind: K,
     names: &'static [&'static str],
     kinds: OnceLock<Option<u64>>,
@@ -908,7 +908,7 @@ pub struct Pick {
 
 impl Pick {
     /// Items `names` of `kind`, their node kinds not yet known.
-    pub const fn new(kind: K, names: &'static [&'static str]) -> Pick {
+    pub(crate) const fn new(kind: K, names: &'static [&'static str]) -> Pick {
         Pick { kind, names, kinds: OnceLock::new() }
     }
 
@@ -920,7 +920,7 @@ impl Pick {
 /// Gives `f` the children of node `id` bound to the items `pick` names, last first, until it
 /// breaks: by kind alone in a tree without errored items when the items' kinds are their own
 /// ([`kinds_of`]; nothing else in the node is read), else by [`bind`]. Neither allocates.
-pub fn nodes(tree: &SyntaxTree, id: NodeId, pick: &Pick, mut f: impl FnMut(NodeId) -> Flow) {
+pub(crate) fn nodes(tree: &SyntaxTree, id: NodeId, pick: &Pick, mut f: impl FnMut(NodeId) -> Flow) {
     debug_assert_eq!(tree.node(id).kind, pick.kind, "a pick serves its own kind");
     match pick.kinds() {
         Some(kinds) if clean(tree) => {
@@ -942,7 +942,7 @@ pub fn nodes(tree: &SyntaxTree, id: NodeId, pick: &Pick, mut f: impl FnMut(NodeI
 }
 
 /// Whether [`nodes`] goes on.
-pub type Flow = std::ops::ControlFlow<()>;
+pub(crate) type Flow = std::ops::ControlFlow<()>;
 
 /// Whether `tree` has no errored item ([`Node::ERRORED_ITEMS`] unset on its root).
 fn clean(tree: &SyntaxTree) -> bool {
@@ -966,7 +966,7 @@ fn bound(tree: &SyntaxTree, id: NodeId, names: &[&str]) -> Vec<NodeId> {
 /// in one with errors it is first checked over the whole node. A node that matches neither
 /// (only a tree that does not conform) binds nothing in a tree with errors, and, in one
 /// without, what came before the mismatch (a debug build stops there).
-pub fn bind(tree: &SyntaxTree, id: NodeId, mut f: impl FnMut(Elem, &'static str)) {
+pub(crate) fn bind(tree: &SyntaxTree, id: NodeId, mut f: impl FnMut(Elem, &'static str)) {
     let kind = tree.node(id).kind as usize;
     // In a tree without errored items every node matches strictly (`conforms`, asserted by
     // `parse` in debug builds): one pass binds it.
