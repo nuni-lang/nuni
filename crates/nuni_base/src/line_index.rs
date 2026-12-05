@@ -22,26 +22,28 @@
 /// one per character, except a `\r` outside `cr_ranges` (sorted, disjoint, half-open). The
 /// lexer calls this incrementally with its own cursor, and [`LineIndex::elm_position`] from
 /// the line start, so layout and reported positions follow one rule.
+///
+/// Two counts, not one pass deciding per byte: the character starts other than `\r` (a
+/// branch-free count the compiler vectorizes; 14.7% of the corpus lexing as a byte loop, E4
+/// guard), then the `\r`s inside the ranges that overlap the span (usually none).
 pub fn advance_elm_col(
     text: &[u8],
     from: usize,
     to: usize,
     cr_ranges: &[(u32, u32)],
-    mut col: u32,
+    col: u32,
 ) -> u32 {
-    let mut r = cr_ranges.partition_point(|&(_, e)| (e as usize) <= from);
-    for (i, &b) in text[from..to].iter().enumerate() {
-        let at = from + i;
-        while r < cr_ranges.len() && (cr_ranges[r].1 as usize) <= at {
-            r += 1;
+    let starts = |b: u8| b & 0b1100_0000 != 0b1000_0000 && b != b'\r';
+    let mut n = text[from..to].iter().filter(|&&b| starts(b)).count();
+    let first = cr_ranges.partition_point(|&(_, e)| (e as usize) <= from);
+    for &(s, e) in &cr_ranges[first..] {
+        if s as usize >= to {
+            break;
         }
-        let starts_char = b & 0b1100_0000 != 0b1000_0000;
-        let counted_cr = r < cr_ranges.len() && (cr_ranges[r].0 as usize) <= at;
-        if starts_char && (b != b'\r' || counted_cr) {
-            col += 1;
-        }
+        let span = (s as usize).max(from)..(e as usize).min(to);
+        n += text[span].iter().filter(|&&b| b == b'\r').count();
     }
-    col
+    col + n as u32
 }
 
 /// The spacing, in bytes, of the Elm-column checkpoints on long lines.
