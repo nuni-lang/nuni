@@ -898,24 +898,22 @@ fn kinds_of(kind: K, names: &[&str]) -> Option<u64> {
     (mine & others == 0).then_some(mine)
 }
 
-/// Items picked by name, for one accessor: [`kinds_of`] for the node kind it last served,
-/// kept so that a hot accessor compares no names.
+/// Items `names` of node kind `kind`'s shape, picked for one accessor, with their
+/// [`kinds_of`] computed once, so that a hot accessor compares no names.
 pub struct Pick {
+    kind: K,
     names: &'static [&'static str],
-    kinds: OnceLock<(K, Option<u64>)>,
+    kinds: OnceLock<Option<u64>>,
 }
 
 impl Pick {
-    /// Items `names`, their kinds not yet known.
-    pub const fn new(names: &'static [&'static str]) -> Pick {
-        Pick { names, kinds: OnceLock::new() }
+    /// Items `names` of `kind`, their node kinds not yet known.
+    pub const fn new(kind: K, names: &'static [&'static str]) -> Pick {
+        Pick { kind, names, kinds: OnceLock::new() }
     }
 
-    fn kinds(&self, kind: K) -> Option<u64> {
-        match self.kinds.get_or_init(|| (kind, kinds_of(kind, self.names))) {
-            &(k, kinds) if k == kind => kinds,
-            _ => kinds_of(kind, self.names),
-        }
+    fn kinds(&self) -> Option<u64> {
+        *self.kinds.get_or_init(|| kinds_of(self.kind, self.names))
     }
 }
 
@@ -923,7 +921,8 @@ impl Pick {
 /// breaks: by kind alone in a tree without errored items when the items' kinds are their own
 /// ([`kinds_of`]; nothing else in the node is read), else by [`bind`]. Neither allocates.
 pub fn nodes(tree: &SyntaxTree, id: NodeId, pick: &Pick, mut f: impl FnMut(NodeId) -> Flow) {
-    match pick.kinds(tree.node(id).kind) {
+    debug_assert_eq!(tree.node(id).kind, pick.kind, "a pick serves its own kind");
+    match pick.kinds() {
         Some(kinds) if clean(tree) => {
             let mut by_kind = Syntax::new(tree, id)
                 .children_rev()

@@ -387,3 +387,14 @@ above.
   views' `children_rev` read it. Broken once each (no reverse in `flag_items_at`, no `+ 1` in
   the heights, no reverse in `children`): tests red each time. Callgrind against CP6:
   w1-typical-8000 syntax -0.16%, main -0.13%; w2-longline-800000 syntax +0.02%, main +0.12%.
+- dedupe (tests): `views.rs` parses through one helper (`tree` is `parsed` with the default
+  options); its file doc says what the file tests since CP4 (af82224).
+- flatten: `Syntax::first_token`, a one-line forwarder with one caller (`name_token`), gone
+  (1dbbc45).
+- polish: `mutate.rs` reads the module's items with `items_into`, as the other harness readers
+  do (6c11ab8); the fuzz target's module doc rewrapped to 100 columns (c5117e8).
+- simplify: each `Pick` is built with its view's kind (`views!` gives every view a `KIND`), so
+  `Pick` holds `OnceLock<Option<u64>>`: the per-call kind compare, the never-taken fallback
+  and the wrong "last served" doc are gone; `nodes` debug-asserts the kind. Callgrind through
+  main against the previous step: w1-typical-8000 -0.84%, w1-broken-1000 (w1-typical-1000
+  with a broken declaration appended, so every accessor takes the errored-tree path) -0.55%.

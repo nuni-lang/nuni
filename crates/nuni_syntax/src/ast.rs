@@ -71,9 +71,12 @@ macro_rules! views {
         pub struct $name<'t>(Syntax<'t>);
 
         impl<'t> $name<'t> {
+            /// The node kind this view reads.
+            pub const KIND: SyntaxKind = SyntaxKind::$kind;
+
             /// The view of `id`, if it has this kind.
             pub fn cast(tree: &'t SyntaxTree, id: NodeId) -> Option<Self> {
-                (tree.node(id).kind == SyntaxKind::$kind).then_some($name(Syntax { tree, id }))
+                (tree.node(id).kind == Self::KIND).then_some($name(Syntax { tree, id }))
             }
 
             /// The untyped node.
@@ -264,37 +267,37 @@ impl<'t> Syntax<'t> {
 macro_rules! items {
     ($($view:ident { $($(#[$doc:meta])* $how:ident $f:ident = $item:literal $(: $v:ident)?;)* })*) => {$(
         impl<'t> $view<'t> {
-            $(items!(@ $how $(#[$doc])* $f $item $(: $v)?);)*
+            $(items!(@ $how $view $(#[$doc])* $f $item $(: $v)?);)*
         }
     )*};
-    (@token $(#[$doc:meta])* $f:ident $item:literal) => {
+    (@token $view:ident $(#[$doc:meta])* $f:ident $item:literal) => {
         $(#[$doc])*
         pub fn $f(self) -> Option<u32> {
             self.0.token($item)
         }
     };
-    (@node $(#[$doc:meta])* $f:ident $item:literal) => {
+    (@node $view:ident $(#[$doc:meta])* $f:ident $item:literal) => {
         $(#[$doc])*
         pub fn $f(self) -> Option<NodeId> {
-            static PICK: shape::Pick = shape::Pick::new(&[$item]);
+            static PICK: shape::Pick = shape::Pick::new($view::KIND, &[$item]);
             self.0.node(&PICK)
         }
     };
-    (@view $(#[$doc:meta])* $f:ident $item:literal : $v:ident) => {
+    (@view $view:ident $(#[$doc:meta])* $f:ident $item:literal : $v:ident) => {
         $(#[$doc])*
         pub fn $f(self) -> Option<$v<'t>> {
-            static PICK: shape::Pick = shape::Pick::new(&[$item]);
+            static PICK: shape::Pick = shape::Pick::new($view::KIND, &[$item]);
             self.0.node(&PICK).and_then(|id| $v::cast(self.0.tree, id))
         }
     };
-    (@nodes $(#[$doc:meta])* $f:ident $item:literal) => {
+    (@nodes $view:ident $(#[$doc:meta])* $f:ident $item:literal) => {
         $(#[$doc])*
         pub fn $f(self, out: &mut Vec<NodeId>) {
-            static PICK: shape::Pick = shape::Pick::new(&[$item]);
+            static PICK: shape::Pick = shape::Pick::new($view::KIND, &[$item]);
             self.0.nodes_into(&PICK, out);
         }
     };
-    (@tokens $(#[$doc:meta])* $f:ident $item:literal) => {
+    (@tokens $view:ident $(#[$doc:meta])* $f:ident $item:literal) => {
         $(#[$doc])*
         pub fn $f(self, out: &mut Vec<u32>) {
             self.0.tokens_into($item, out);
@@ -615,7 +618,7 @@ impl<'t> Module<'t> {
 impl Exposing<'_> {
     /// Whether this is `exposing (..)`.
     pub fn exposes_all(self) -> bool {
-        static ALL: shape::Pick = shape::Pick::new(&["all"]);
+        static ALL: shape::Pick = shape::Pick::new(Exposing::KIND, &["all"]);
         self.0.node(&ALL).is_some_and(|id| self.0.tree.node(id).kind == SyntaxKind::ExposeAll)
     }
 }
@@ -641,8 +644,8 @@ impl ValueDecl<'_> {
     /// The body; in a definition broken after its annotation, the skipped rest (today's
     /// answer, kept until E5 reads recovered definitions; plan E4, Amendments).
     pub fn body(self) -> Option<NodeId> {
-        static BODY: shape::Pick = shape::Pick::new(&["body"]);
-        static SKIPPED: shape::Pick = shape::Pick::new(&["skipped"]);
+        static BODY: shape::Pick = shape::Pick::new(ValueDecl::KIND, &["body"]);
+        static SKIPPED: shape::Pick = shape::Pick::new(ValueDecl::KIND, &["skipped"]);
         self.0.node(&BODY).or_else(|| self.0.node(&SKIPPED))
     }
 }
@@ -650,7 +653,7 @@ impl ValueDecl<'_> {
 impl ECall<'_> {
     /// Fills `out` with the function, then the arguments.
     pub fn parts_into(self, out: &mut Vec<NodeId>) {
-        static PARTS: shape::Pick = shape::Pick::new(&["callee", "arg"]);
+        static PARTS: shape::Pick = shape::Pick::new(ECall::KIND, &["callee", "arg"]);
         self.0.nodes_into(&PARTS, out);
     }
 }
@@ -658,7 +661,7 @@ impl ECall<'_> {
 impl TCon<'_> {
     /// Whether the constructor is applied to arguments.
     pub fn has_args(self) -> bool {
-        static ARG: shape::Pick = shape::Pick::new(&["arg"]);
+        static ARG: shape::Pick = shape::Pick::new(TCon::KIND, &["arg"]);
         self.0.node(&ARG).is_some()
     }
 }
