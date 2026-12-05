@@ -1091,3 +1091,11 @@ Deferred to full pass (with the auditor's evidence):
 - `Syntax::token`/`tokens_into` always go through `bind` (whole node, a string compare per
   element): give token items precomputed sets as node Picks have; not hot in the profiles.
 - The remaining accessor cost on clean s5-nest-8x (+0.8%) and the lexer's IPC (needs `perf`).
+
+### E4 close gate
+Long fuzz (frozen seeds copied to `target/e4-close/`): `lex_roundtrip` 1 h, 4,146,510 runs;
+`parse_roundtrip_wellformed` 2 h, 201,650 runs; `analyze_no_panic` 10 min, 132,001 runs; no
+crash. Oracle mutation fuzzing: 1,050 mutants, 50 per operator over all twenty-one (seeds
+8001–8021, `negative check --spec target/e4-close/mutfuzz.toml`, `--jobs 1`), through Main: 0
+mismatches, 0 internal errors; the oracle rejects 59.7% at Syntax. Suite, snapshot and negative
+check ran green after the column fix (acf2bfb) and are not repeated.
