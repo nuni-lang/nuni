@@ -1027,7 +1027,50 @@ The lexer is CP1's accepted price (+6.5% instructions; recorded at CP1 as +5.6% 
 The wall-clock gap above the instruction gap (+7% against +5.7% for lex+parse before the
 fix) is the scalar lexing loops' lower IPC and the high load; it needs `perf stat` to split.
 
-Deferred to full pass:
-- Accessor cost on the by-kind path (~57 instructions per call: `OnceLock` read, the root's
-  `ERRORED_ITEMS`, `children_rev` with a kind filter), 1.7% on s5-nest-8x.
-- The lexer's IPC against E3 (needs `perf stat`; install `perf`).
+Deferred items: see "E4 guard: audit and fixes" below (the accessor cost was fixed there).
+
+### E4 guard: audit and fixes
+
+The perf-auditor (GUARD) returned CHANGES REQUIRED: B1, one broken declaration put every
+accessor of the file on the validating path (`ERRORED_ITEMS` was one root bit): s5-nest-8x
+with a broken declaration +45.2% instructions against E3, w1-broken-1000 +7.3% (the guard
+had compared w1-broken only between E4 variants); O1, the clean-tree accessor at ~65
+instructions per call against E3's 17 (clean s5-nest-8x +8.7% wall). Fixed:
+
+- Kept: `Node::IN_ERRORED` on every node of an errored item, read per node by
+  `shape::clean` (42f75d3). Broken s5-nest-8x +45% to +5.66% against E3 (as the clean file);
+  w1-broken-1000 +7.3% to -0.18%; broken s5-case-8x +0.36%.
+- Kept: `Pick`'s item kinds computed at compile time (`node_leaves`, a `const fn`; the
+  `OnceLock`, `kinds_of` and `Automaton::node_kinds` gone) (1b7347f): let-dag-20 and
+  top-dag-20 -2.3% (the first accessor no longer builds every automaton), others -0.2 to
+  -0.3%.
+- Kept: `shape::nodes` by-kind path `#[inline]`, the binding path `nodes_by_binding`
+  `#[inline(never)]` (ae682c6): s5-nest-8x -2.12%, w1 -0.4%, mm-chain-8x -0.65%.
+
+After (callgrind through `main`, against E3): s5-nest-8x +3.07% (the scalar lexer +2.3
+points, accessors +0.8), w1-typical-1000 -0.57%, w1-typical-8000 -0.99%, w1-broken-1000
+-0.48%, s5-case-8x +0.38%, mm-chain-8x -1.27%, let-dag-20 and top-dag-20 +2.48% (lexing
+elm/core). Wall clock (`perf/ab.sh`, g-e3 against g-fin = ae682c6, load 2.2-3.4, spreads
+1.8-5.4%): every workload within noise: w1 -0.2/+0.1%, w2 -3.9%, s5-nest -0.6%, s5-case +1.7%,
+s5-line -8.2%, s5-elseif +1.1%, mm-wide +0.6%, mm-chain +2.3%, let-dag +0.7%, top-dag +2.5%,
+w1-broken -0.2%, s5-nest with a broken declaration +3.5% (spread 2.4%). Gate at ae682c6:
+release suite 71 binaries, 423 passed; self-snapshot 0 differences; negative check 0
+mismatches; fuzz 60 s each (seeded) clean. Scaling unchanged in shape (the auditor's broken
+copies of the S5 shapes: at most 1.99x per doubling).
+
+`nuni_parity bench parse` after the fixes, g-e3 against g-fin alternating, 3 rounds, load
+2.8-3.4: lex 0.839-0.840 s against 0.899-0.908 s (+7.2 to +8.1%), parse 0.192-0.194 against
+0.198-0.199 s, lex+parse 1.032-1.033 against 1.096-1.107 s (+6.1 to +7.3%). The auditor's
+own pairs read +3.9% to +5.6% for lex+parse: the same code moves 2-3% between builds (code
+layout). Instructions are fixed: the lexer +6.8% over E3 (CP1's scalar scans +6.5, CP5 +0.3),
+everything else back to E3's cost. So the lexing phase is over the 5% the owner accepted at
+CP1 (recorded then as +5.6% wall for lexing, +4.4% for lex+parse); owner's decision, asked
+at E4 close.
+
+Deferred to full pass (with the auditor's evidence):
+- `nuni_base::line_index::advance_elm_col`: 13.18G instructions, 14.7% of the corpus bench,
+  inside `Lexer::significant` (30.8% inclusive): it rescans token bytes for columns; carry
+  the column through the lexer's scans (pre-E4; medium risk, Elm's `\r` column rules).
+- `Syntax::token`/`tokens_into` always go through `bind` (whole node, a string compare per
+  element): give token items precomputed sets as node Picks have; not hot in the profiles.
+- The remaining accessor cost on clean s5-nest-8x (+0.8%) and the lexer's IPC (needs `perf`).
