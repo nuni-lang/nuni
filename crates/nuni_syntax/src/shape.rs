@@ -925,7 +925,9 @@ const fn is_one_of(name: &str, names: &[&str]) -> bool {
 /// Gives `f` the children of node `id` bound to the items `pick` names, last first, until it
 /// breaks: by kind alone on a node outside errored items when the items' kinds are their own
 /// ([`Pick`]; nothing else in the node is read), else by [`bind`]. Neither allocates.
-pub(crate) fn nodes(tree: &SyntaxTree, id: NodeId, pick: &Pick, mut f: impl FnMut(NodeId) -> Flow) {
+/// The by-kind path is inlined into each accessor; the binding path is not.
+#[inline]
+pub(crate) fn nodes(tree: &SyntaxTree, id: NodeId, pick: &Pick, f: impl FnMut(NodeId) -> Flow) {
     debug_assert_eq!(tree.node(id).kind, pick.kind, "a pick serves its own kind");
     match pick.kinds {
         Some(kinds) if clean(tree, id) => {
@@ -935,15 +937,19 @@ pub(crate) fn nodes(tree: &SyntaxTree, id: NodeId, pick: &Pick, mut f: impl FnMu
             debug_assert!(by_kind.clone().eq(bound(tree, id, pick.names)), "kinds bind alone");
             let _ = by_kind.try_for_each(f);
         }
-        _ => {
-            let mut going = true;
-            bind(tree, id, |e, n| {
-                if let (Elem::Node(c), true) = (e, going && pick.names.contains(&n)) {
-                    going = f(c).is_continue();
-                }
-            });
-        }
+        _ => nodes_by_binding(tree, id, pick, f),
     }
+}
+
+/// [`nodes`] through [`bind`].
+#[inline(never)]
+fn nodes_by_binding(tree: &SyntaxTree, id: NodeId, pick: &Pick, mut f: impl FnMut(NodeId) -> Flow) {
+    let mut going = true;
+    bind(tree, id, |e, n| {
+        if let (Elem::Node(c), true) = (e, going && pick.names.contains(&n)) {
+            going = f(c).is_continue();
+        }
+    });
 }
 
 /// Whether [`nodes`] goes on.
