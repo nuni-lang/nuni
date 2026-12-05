@@ -334,14 +334,18 @@ Findings from checkpoint reviews that were not fixed immediately, grouped by mil
 ## E3 CP2: found while running the suite in debug
 - Pre-existing (master d1cdd44 too): in a debug build, `nuni_parity`'s `elmo::tests::nesting_up_to_the_limit_decodes_and_beyond_it_is_an_error` overflows its 64 MiB `on_big_stack` thread (the decoder recursion at `MAX_DEPTH` 20,000 needs more than ~3.3 KB per level unoptimized), aborting the whole test binary. Every gate runs `--release`, so it never showed; but README's `cargo test --workspace` aborts. Parity-only code (deleted after formatter parity): for E8 either make the decoder's frames smaller or iterative, or run that test's decode on a stack sized for debug.
 
-## E4 CP1: one set of scans
-- N1 (for the E4 close report): the scalar scans cost the lexing phase +5.6% on `bench parse`
-  (+6.1% under load), just over the 5% the owner accepted per workload; the workload itself
-  (lex+parse) is +4.4%. SWAR was tried and rejected (perf-log "E4 CP1"). Name it to the owner.
-
-## E4 CP2: messages
-- N3 (for the close report): the one-off literal check (`target/e4-cp2/literal_check.py`)
-  compared sets of texts; the reviewer's site-by-site check (`target/e4-cp2/sitecheck.py`:
-  inline each constant back, diff against pre-CP2 modulo whitespace) proved each message sits at
-  its old call site, which neither the set check nor the snapshot can see for untriggered
-  messages. N1 (4 GiB text into `messages`) and N2 (names) applied in review round 1.
+## E4 Lessons
+- Compare every workload against the previous milestone tag, not only between this
+  milestone's variants, and include a broken module (w1-broken-1000, an S5 shape with a broken
+  declaration): a root flag "the tree has errors" slowed every accessor of a broken file +45%
+  and only the guard audit saw it. Facts about a node belong on the node.
+- Split hot helpers that hold a fast check and a fallback: inline fast path, `#[cold]` or
+  `#[inline(never)]` slow path (`expect` +208M on the corpus, `shape::nodes` 63 against 17
+  instructions per call until split). `impl Fn` against `fn` pointers measured the same.
+- Decide regressions by instruction counts (`perf stat`); wall clock moves 2-3% between
+  builds of the same code and more under load.
+- `tree.diagnostics` is moved out by the driver: never a signal for anything.
+- Before restructuring, add a test with independent expected values; a test comparing a
+  function with itself (the long-line column test) cannot catch a wrong rule.
+- For pure refactors the self-snapshot, the negative check and fuzzing answered every
+  equivalence question; four binary differentials found nothing they had not.

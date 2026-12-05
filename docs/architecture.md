@@ -558,7 +558,7 @@ disagreement it finds is appended to the negative suite.
 | D1 | Crates as in Components | single crate; one crate per pass | The boundaries enforce five things: syntax is free of semantics, inference is free of syntax (M5, owner: `nuni_canon` / `nuni_types` replace `nuni_sema`), recheck is independent, the harness is never linked, and the driver does no IO. Fewer crates keep build times down (Roc's lesson). | OPEN |
 | D2 | Flat postorder CST, half-open token ranges | rowan green/red trees; preorder | Postorder makes wrapping free and construction O(n). Incremental reparsing is a non-goal. | OPEN |
 | D3 | Trivia as tokens, plus a view of significant tokens | trivia attached to tokens | Lossless by construction; the parser never sees trivia. Doc comments are not trivia (M2). | OPEN |
-| D4 | SIMD bitmask lexer with a scalar twin | scalar only; SIMD only for strings and comments | Every trick in the book (user); the twin serves as its oracle. Rule: if lexing is under 15% of lex+parse at M2 close, keep SIMD only for comment and string scanning. Applied at M2 close: lexing is 81% of lex+parse on the corpus, so the SIMD lexer stays; its cost is per-token bookkeeping, not the scans. Superseded 2026-11-29 (owner: "only one should survive"): the scans save 3% (perf-log, M2 CP3), short runs of 1–8 bytes; E4 keeps the scalar scans and removes `simd.rs`, the `Scan` generic, I4 and `portable_simd` (the crates' only nightly feature). A faster lexer later is a redesign measured against this one, not a twin. | OPEN |
+| D4 | SIMD bitmask lexer with a scalar twin | scalar only; SIMD only for strings and comments | Every trick in the book (user); the twin serves as its oracle. Rule: if lexing is under 15% of lex+parse at M2 close, keep SIMD only for comment and string scanning. Applied at M2 close: lexing is 81% of lex+parse on the corpus, so the SIMD lexer stays; its cost is per-token bookkeeping, not the scans. Superseded 2026-11-29 (owner: "only one should survive"): the scans save 3% (perf-log, M2 CP3), short runs of 1–8 bytes; E4 keeps the scalar scans and removes `simd.rs`, the `Scan` generic, I4 and `portable_simd` (the crates' only nightly feature). A faster lexer later is a redesign measured against this one, not a twin. Outcome at E4 close: the scalar scans cost +6.5% lexing instructions; with the Elm column count made branch-free (E4 guard, owner's choice), lexing is +4.2% and lex+parse +3.8% against E3 on `bench parse` (perf log, E4 guard). | OPEN |
 | D5 | Precedence resolved in canonicalize; HIR spines walked iteratively | precedence in the parser; n-ary HIR nodes | Precedence comes from imports, as in Elm. Iterative walks keep binary nodes simple for the backend. | OPEN |
 | D6 | Direct level-based inference, no constraint tree | Elm-style generate-then-solve | Nothing to allocate for constraints; the canonical literature. Error regions are only a metric. | OPEN |
 | D7 | One hash-consed `TypeTable`, also used for interfaces | separate representations for interface types | O(1) equality; one conversion fewer. | OPEN |
@@ -654,7 +654,7 @@ and peak RSS within their bars, and a line pass of every file it touches.
   module; the lexer and parser reworked line by line; one set of scans (D4: the scalar ones;
   `simd.rs`, the `Scan` generic, `lex_scalar`, I4 and its fuzz target removed, and the source
   padding too unless the lexer still relies on it).
-- **Status:** planned.
+- **Status:** done (milestone-E4).
 
 ### E5 — Canonicalization
 - **Goal.** Canonicalization reads accessors and says what it does.
@@ -725,4 +725,6 @@ Kept in `docs/review-log.md` ("Architecture plan").
   (SIMD saves 3%); E4 removes the SIMD scans and I4.
 - 2026-11-29 (owner): elegance closes fuzz at the long budget only the targets over changed
   code; the others run 10 minutes.
+- 2026-12-05: D4's outcome recorded at E4 close (lexing +4.2% against E3 after the column
+  fix); E4 done.
 - blueprint final
