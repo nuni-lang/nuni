@@ -62,11 +62,6 @@ impl<'t> Syntax<'t> {
         out.extend(self.children_rev());
         out.reverse();
     }
-
-    /// The node's first significant token (its name, for a definition), if any.
-    pub fn first_token(self) -> Option<u32> {
-        self.tree.first_significant(self.id)
-    }
 }
 
 macro_rules! views {
@@ -633,7 +628,7 @@ impl ValueDecl<'_> {
     /// keeps today's answer on a definition broken after its annotation; plan E4, Amendments.)
     pub fn name_token(self) -> Option<u32> {
         let tree = self.0.tree;
-        let first = self.0.first_token()?;
+        let first = tree.first_significant(self.0.id)?;
         let defined = self.annotation().and_then(|ann| {
             let after = tree.node(ann.syntax().id).end_token..tree.node(self.0.id).end_token;
             let syms = &tree.name_syms;
