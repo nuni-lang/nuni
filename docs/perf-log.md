@@ -1064,13 +1064,30 @@ copies of the S5 shapes: at most 1.99x per doubling).
 own pairs read +3.9% to +5.6% for lex+parse: the same code moves 2-3% between builds (code
 layout). Instructions are fixed: the lexer +6.8% over E3 (CP1's scalar scans +6.5, CP5 +0.3),
 everything else back to E3's cost. So the lexing phase is over the 5% the owner accepted at
-CP1 (recorded then as +5.6% wall for lexing, +4.4% for lex+parse); owner's decision, asked
-at E4 close.
+CP1 (recorded then as +5.6% wall for lexing, +4.4% for lex+parse); asked at E4 close, the
+owner chose to fix the column computation now (below).
+
+**Columns** (owner's choice at close; `perf` installed from here on: `perf stat -e
+instructions:u,cycles:u`, and `perf record -e cycles:u` without `-g`, since call graphs are
+refused at `perf_event_paranoid` 2). `advance_elm_col` decided per byte (13.18G
+instructions, 14.7% of the corpus bench). A hand-counted column test first (bd3171d), then:
+
+- Kept: two counts, the character starts other than `\r` (branch-free, vectorized) plus the
+  `\r`s inside the overlapping ranges (acf2bfb). `perf stat` on `bench parse`: E3 74.98G
+  instructions, lex 0.857 s, lex+parse 1.058 s; E4 before 79.35G, 0.920 s, 1.126 s; after
+  77.95G, 0.893 s, 1.098 s. Lexing +4.2% and lex+parse +3.8% against E3 (load 1.3), inside
+  the 5% accepted at CP1. IPC 2.86-2.87 throughout: the gap is instructions, not stalls.
+
+`perf record` after: `Lexer::run` 21.5% of cycles, `Lexer::significant` 11.8%,
+`advance_elm_col` 11.5% (now per-call cost: two calls per token on short spans, where the
+vectorized count's setup dominates), `LocalInterner::intern` 9.1%, `inner_end` 7.6%,
+`parse` 6.5%, `from_utf8` 5.0%. Stopped there (guard time-boxed, owner 2026-12-05).
 
 Deferred to full pass (with the auditor's evidence):
-- `nuni_base::line_index::advance_elm_col`: 13.18G instructions, 14.7% of the corpus bench,
-  inside `Lexer::significant` (30.8% inclusive): it rescans token bytes for columns; carry
-  the column through the lexer's scans (pre-E4; medium risk, Elm's `\r` column rules).
+- Columns per call: carry the column through the lexer's own scans instead of two
+  `advance_elm_col` calls per token (11.5% of corpus cycles).
+- Name interning: `LocalInterner::intern` 9.1% and `from_utf8` 5.0% (each name's bytes
+  validated again, though the lexer already decoded them).
 - `Syntax::token`/`tokens_into` always go through `bind` (whole node, a string compare per
   element): give token items precomputed sets as node Picks have; not hot in the profiles.
 - The remaining accessor cost on clean s5-nest-8x (+0.8%) and the lexer's IPC (needs `perf`).
