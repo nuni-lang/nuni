@@ -302,8 +302,8 @@ fn mutate_parsed(src: &[u8], op: Operator, rng: &mut SplitMix64) -> Option<Vec<u
     let node_bytes = |n: nuni_syntax::NodeId| -> Option<(usize, usize)> {
         Some((bytes(tree.first_significant(n)?).0, bytes(tree.last_significant(n)?).1))
     };
-    let mut top: Vec<_> = ast::Module::of(&tree).items_rev().collect();
-    top.reverse();
+    let mut top = Vec::new();
+    ast::Module::of(&tree).items_into(&mut top);
 
     let out = match op {
         Operator::Rename | Operator::SwapCase => {
