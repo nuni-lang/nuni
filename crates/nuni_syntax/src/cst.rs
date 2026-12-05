@@ -166,6 +166,31 @@ pub enum SyntaxKind {
     Eof,
 }
 
+/// The children of a node, last first. In postorder a node's last child ends just before it,
+/// and each child's subtree just after its previous sibling, so each step skips one subtree.
+#[derive(Clone, Debug)]
+pub struct Children<'t> {
+    nodes: &'t [Node],
+    /// The first index of the parent's subtree.
+    first: u32,
+    /// One past the next child to yield.
+    cur: u32,
+}
+
+impl Iterator for Children<'_> {
+    type Item = NodeId;
+
+    #[inline]
+    fn next(&mut self) -> Option<NodeId> {
+        if self.cur <= self.first {
+            return None;
+        }
+        let child = self.cur - 1;
+        self.cur = child + 1 - self.nodes[child as usize].subtree_size;
+        Some(NodeId(child))
+    }
+}
+
 impl Node {
     /// On a top-level node (header, import, declaration, or the `Error` node that ends one):
     /// the parser reported an error in its item (plan M5, recovery).
@@ -250,23 +275,21 @@ impl SyntaxTree {
     /// Whether the module's header and imports parsed without error, so its imports can be
     /// resolved and its other declarations analyzed (plan M5, recovery).
     pub fn analyzable(&self) -> bool {
-        !self.children(self.root()).into_iter().any(|c| {
+        !self.children_rev(self.root()).any(|c| {
             let n = self.node(c);
             n.errored() && matches!(n.kind, SyntaxKind::ModuleHeader | SyntaxKind::Import)
         })
     }
 
+    /// The children of `id`, last first.
+    pub fn children_rev(&self, id: NodeId) -> Children<'_> {
+        let first = id.0 + 1 - self.node(id).subtree_size;
+        Children { nodes: &self.nodes, first, cur: id.0 }
+    }
+
     /// The children of `id`, in source order.
     pub fn children(&self, id: NodeId) -> Vec<NodeId> {
-        let n = self.node(id);
-        let first = id.0 + 1 - n.subtree_size;
-        let mut out = Vec::new();
-        let mut c = id.0;
-        while c > first {
-            let child = c - 1;
-            out.push(NodeId(child));
-            c = child + 1 - self.nodes[child as usize].subtree_size;
-        }
+        let mut out: Vec<NodeId> = self.children_rev(id).collect();
         out.reverse();
         out
     }

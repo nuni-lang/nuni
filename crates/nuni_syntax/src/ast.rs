@@ -14,32 +14,9 @@
 //! [`Children`], an iterator in *reverse* source order. There is no indexed access, so walks
 //! stay linear on 100,000-term chains.
 
-use crate::cst::{Node, NodeId, SyntaxKind, SyntaxTree};
+pub use crate::cst::Children;
+use crate::cst::{NodeId, SyntaxKind, SyntaxTree};
 use crate::shape::{self, Elem};
-
-/// The children of a node, last first: each step skips one child's whole subtree.
-#[derive(Clone, Debug)]
-pub struct Children<'t> {
-    nodes: &'t [Node],
-    /// The first index of the parent's subtree.
-    first: u32,
-    /// One past the next child to yield.
-    cur: u32,
-}
-
-impl Iterator for Children<'_> {
-    type Item = NodeId;
-
-    #[inline]
-    fn next(&mut self) -> Option<NodeId> {
-        if self.cur <= self.first {
-            return None;
-        }
-        let child = self.cur - 1;
-        self.cur = child + 1 - self.nodes[child as usize].subtree_size;
-        Some(NodeId(child))
-    }
-}
 
 /// Any node: its kind and its children, untyped.
 #[derive(Clone, Copy, Debug)]
@@ -76,8 +53,7 @@ impl<'t> Syntax<'t> {
 
     /// The children, last first.
     pub fn children_rev(self) -> Children<'t> {
-        let n = self.tree.node(self.id);
-        Children { nodes: &self.tree.nodes, first: self.id.0 + 1 - n.subtree_size, cur: self.id.0 }
+        self.tree.children_rev(self.id)
     }
 
     /// Fills `out` (cleared first) with the children in source order.

@@ -703,7 +703,7 @@ pub fn parse(
     flag_items_at(&mut tree, &lexical);
     limit_depth(&mut tree, file);
     let root = tree.root();
-    if Syntax::new(&tree, root).children_rev().any(|c| tree.node(c).errored()) {
+    if tree.children_rev(root).any(|c| tree.node(c).errored()) {
         tree.nodes[root.0 as usize].flags |= Node::ERRORED_ITEMS;
     }
     debug_assert_eq!(tree.verify(), Ok(()));
@@ -717,14 +717,14 @@ fn flag_items_at(tree: &mut SyntaxTree, offsets: &[u32]) {
     if offsets.is_empty() {
         return;
     }
-    let ranges: Vec<(u32, u32, NodeId)> = tree
-        .children(tree.root())
-        .into_iter()
+    let mut ranges: Vec<(u32, u32, NodeId)> = tree
+        .children_rev(tree.root())
         .map(|c| {
             let n = tree.node(c);
             (tree.tokens.start[n.first_token as usize], tree.tokens.start[n.end_token as usize], c)
         })
         .collect();
+    ranges.reverse();
     for &at in offsets {
         let i = ranges.partition_point(|&(s, _, _)| s <= at);
         if i > 0 && at < ranges[i - 1].1.max(ranges[i - 1].0 + 1) {
@@ -740,16 +740,10 @@ fn limit_depth(tree: &mut SyntaxTree, file: FileId) {
     let n = tree.nodes.len();
     let mut height = vec![0u32; n];
     for i in 0..n {
-        let first = i + 1 - tree.nodes[i].subtree_size as usize;
-        let (mut c, mut h) = (i, 0);
-        while c > first {
-            let child = c - 1;
-            h = h.max(height[child]);
-            c = child + 1 - tree.nodes[child].subtree_size as usize;
-        }
-        height[i] = h + 1;
+        let id = NodeId(i as u32);
+        height[i] = tree.children_rev(id).map(|c| height[c.0 as usize]).max().unwrap_or(0) + 1;
     }
-    let items: Vec<NodeId> = Syntax::root(tree).children_rev().collect();
+    let items: Vec<NodeId> = tree.children_rev(tree.root()).collect();
     for item in items.into_iter().rev() {
         if height[item.0 as usize] < MAX_DEPTH {
             continue;

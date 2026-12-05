@@ -378,3 +378,12 @@ added or removed by E4 (one fuzz target removed). clippy clean; with `-W unused 
 style (`pub(crate)` in private modules, 141). Full release suite at dde1cab: 71 binaries,
 423 passed. Benchmarks: `docs/perf-log.md` (E4 CP1, CP4) and the CP5/CP6 callgrind numbers
 above.
+- delete: `SyntaxKind::is_pattern` (29afd64). Its callers, `children_where` and `last_child`,
+  went in CP4; grep over crates/ and fuzz/ finds only the definition.
+- delete: `Exposing::names_into` (95c8aed). No caller at HEAD or at milestone-E3.
+- dedupe: the step to a previous sibling, written three times (`ast::Children`,
+  `SyntaxTree::children`, `limit_depth`'s heights), is `cst::Children`, built by
+  `SyntaxTree::children_rev`; `children`, `analyzable`, `flag_items_at`, `limit_depth` and the
+  views' `children_rev` read it. Broken once each (no reverse in `flag_items_at`, no `+ 1` in
+  the heights, no reverse in `children`): tests red each time. Callgrind against CP6:
+  w1-typical-8000 syntax -0.16%, main -0.13%; w2-longline-800000 syntax +0.02%, main +0.12%.
