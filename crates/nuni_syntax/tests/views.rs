@@ -1,13 +1,18 @@
 //! The typed views (`ast`): kinds are checked, children come in source order without indexed
-//! access, and fixed children are found from the node's end.
+//! access, every named item of every construct has an accessor, and on recovered trees the
+//! accessors answer by the shape table's binding rule.
 
 use nuni_base::FileId;
 use nuni_syntax::ast::{self, Syntax};
 use nuni_syntax::{NodeId, ParseOptions, SourceText, SyntaxKind, SyntaxTree, lex, parse};
 
-fn tree(src: &str) -> SyntaxTree {
+fn parsed(src: &str, opts: ParseOptions) -> SyntaxTree {
     let text = SourceText::new(src.as_bytes().to_vec()).unwrap();
-    parse(lex(&text, FileId(0)), FileId(0), ParseOptions::default()).0
+    parse(lex(&text, FileId(0)), FileId(0), opts).0
+}
+
+fn tree(src: &str) -> SyntaxTree {
+    parsed(src, ParseOptions::default())
 }
 
 fn kinds(t: &SyntaxTree, ids: &[NodeId]) -> Vec<SyntaxKind> {
@@ -115,11 +120,6 @@ fn an_item_with_a_syntax_error_is_flagged_and_its_neighbours_are_not() {
 
 // ---- every named item, per construct (plan E4, Accessors) ----
 
-fn parsed(src: &str, opts: ParseOptions) -> SyntaxTree {
-    let text = SourceText::new(src.as_bytes().to_vec()).unwrap();
-    parse(lex(&text, FileId(0)), FileId(0), opts).0
-}
-
 /// The first node of `kind`, by index (in postorder: the first one finished).
 fn find(t: &SyntaxTree, kind: SyntaxKind) -> NodeId {
     (0..t.nodes.len())
@@ -145,7 +145,7 @@ fn kind_of(t: &SyntaxTree, id: Option<NodeId>) -> SyntaxKind {
 fn a_header_and_imports_expose_every_item() {
     use SyntaxKind::*;
     let src = "port module M.N exposing (a, B(..), (+))\n\n{-| doc -}\n\nimport A.B as C exposing (..)\nimport D\n\n\nx = 1\n";
-    let t = parsed(src, ParseOptions::default());
+    let t = tree(src);
     let h = ast::ModuleHeader::cast(&t, find(&t, ModuleHeader)).unwrap();
     assert_eq!(text(src, &t, h.name().unwrap().name()), "M.N");
     assert!(h.manager().is_none());
@@ -195,7 +195,7 @@ fn an_effect_manager_and_an_infix_declaration_expose_every_item() {
 fn declarations_expose_every_item() {
     use SyntaxKind::*;
     let src = "module M exposing (..)\n\n{-| m -}\n\n\n{-| d -}\nf : Int\nf x _ =\n    x\n\n\ntype alias A a =\n    List a\n\n\ntype T a b\n    = C a\n    | D\n\n\nport p : Int\n";
-    let t = parsed(src, ParseOptions::default());
+    let t = tree(src);
     let v = ast::ValueDecl::cast(&t, find(&t, ValueDecl)).unwrap();
     assert_eq!(text(src, &t, v.doc()), "{-| d -}");
     let ann = v.annotation().unwrap();
@@ -235,7 +235,7 @@ fn declarations_expose_every_item() {
 fn patterns_expose_every_item() {
     use SyntaxKind::*;
     let src = "f (A.B x 1) ( y, _ ) [ z ] (h :: t as l) { r, s } () =\n    0\n";
-    let t = parsed(src, ParseOptions::default());
+    let t = tree(src);
     let ctor = ast::PCtor::cast(&t, find(&t, PCtor)).unwrap();
     let mut out = Vec::new();
     ctor.args_into(&mut out);
@@ -265,7 +265,7 @@ fn expressions_expose_every_item() {
     use SyntaxKind::*;
     let one = |body: &str| {
         let src = format!("x =\n    {body}\n");
-        (parsed(&src, ParseOptions::default()), src)
+        (tree(&src), src)
     };
     let mut out = Vec::new();
 
@@ -345,7 +345,7 @@ fn expressions_expose_every_item() {
 fn types_expose_every_item() {
     use SyntaxKind::*;
     let src = "t : a -> { r | f : Int } -> ( Int, b ) -> (List a) -> ()\nt =\n    t\n";
-    let t = parsed(src, ParseOptions::default());
+    let t = tree(src);
     let mut out = Vec::new();
     ast::TArrow::cast(&t, find(&t, TArrow)).unwrap().parts_into(&mut out);
     assert_eq!(kinds(&t, &out), [TVar, TRecord, TTuple, TParen, TUnit]);
