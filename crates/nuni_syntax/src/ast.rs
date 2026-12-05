@@ -7,7 +7,7 @@
 //! Accessors read the shape table's named items (`shape::SHAPES`, bound by `shape::bind`).
 //!
 //! **Cost.** An item accessor is O(arity) and allocates nothing (a recovered node's lenient
-//! match aside): it matches the node's elements, last first, or, in a tree without errored
+//! match aside): it matches the node's elements, last first, or, on a node outside errored
 //! items where the item's node kinds are its own, scans the children by kind
 //! (`shape::nodes`), stopping at a single item's child. Variable-length lists come through a
 //! `*_into` helper that fills a caller-owned scratch `Vec` in source order, or as

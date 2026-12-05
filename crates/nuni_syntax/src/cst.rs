@@ -196,9 +196,10 @@ impl Node {
     /// the parser reported an error in its item (plan M5, recovery).
     pub const ERRORED: u16 = 1;
 
-    /// On the root: some top-level node has [`Node::ERRORED`]. Without it, every node of the
-    /// tree matches its shape strictly (`shape::conforms`).
-    pub const ERRORED_ITEMS: u16 = 2;
+    /// On every node of an item with [`Node::ERRORED`], its top-level node included: the node
+    /// may match its shape only leniently. A node without it matches strictly
+    /// (`shape::conforms`), so accessors take the one-pass path there.
+    pub const IN_ERRORED: u16 = 2;
 
     /// Whether [`Node::ERRORED`] is set.
     pub fn errored(&self) -> bool {
@@ -211,8 +212,8 @@ impl Node {
 pub struct Node {
     /// The kind.
     pub kind: SyntaxKind,
-    /// Bit flags: [`Node::ERRORED`] on a top-level node, [`Node::ERRORED_ITEMS`] on the root;
-    /// the rest reserved.
+    /// Bit flags: [`Node::ERRORED`] on a top-level node, [`Node::IN_ERRORED`] on every node of
+    /// such an item; the rest reserved.
     pub flags: u16,
     /// The first token, inclusive.
     pub first_token: u32,

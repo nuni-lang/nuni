@@ -700,9 +700,13 @@ pub fn parse(
     // at an item boundary, which `end_item` attributes).
     flag_items_at(&mut tree, &lexical);
     limit_depth(&mut tree, file);
-    let root = tree.root();
-    if tree.children_rev(root).any(|c| tree.node(c).errored()) {
-        tree.nodes[root.0 as usize].flags |= Node::ERRORED_ITEMS;
+    let errored: Vec<NodeId> =
+        tree.children_rev(tree.root()).filter(|&c| tree.node(c).errored()).collect();
+    for item in errored {
+        let first = item.0 + 1 - tree.node(item).subtree_size;
+        for n in &mut tree.nodes[first as usize..=item.0 as usize] {
+            n.flags |= Node::IN_ERRORED;
+        }
     }
     debug_assert_eq!(tree.verify(), Ok(()));
     debug_assert_eq!(crate::shape::conforms(&tree), Ok(()));

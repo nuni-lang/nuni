@@ -263,13 +263,15 @@ or `SyntaxKind`) and a repetition. The walk's state is one growable stack.
   inside errored items, which nothing reads today (canonicalization skips them); every other
   existing accessor gives today's answer everywhere. The new answers are the rule's, and the
   better ones for the parens; `recovered_nodes_answer_by_the_binding_rule` pins them.
-- CP4 (performance): node accessors do not always run the match. In a tree without errored
+- CP4 (performance): node accessors do not always run the match. On a node outside errored
   items, an item whose node kinds no other node item of its shape takes is found by child
   kind alone (`shape::nodes`; the old scan's cost), checked against `bind` on every call in
-  debug builds. Whether a tree has errored items is a root flag, `Node::ERRORED_ITEMS`, set by
-  `parse`: the driver moves `tree.diagnostics` out, so the plan's "no ERRORED flag needed"
-  holds for the binding, not for this shortcut. Without it W1 read +8.7% through `main`
-  (perf log, E4 CP4).
+  debug builds. Whether a node is inside an errored item is its own flag, `Node::IN_ERRORED`,
+  set by `parse` on every node of such an item: the driver moves `tree.diagnostics` out, so
+  the plan's "no ERRORED flag needed" holds for the binding, not for this shortcut. Without
+  it W1 read +8.7% through `main` (perf log, E4 CP4). (At CP4 the flag was one bit on the
+  root; the E4 guard made it per node, since one broken declaration sent every accessor in the
+  file down the validating path: s5-nest-8x with one +45% instructions against E3.)
 
 ## Review history
 - Round 1 (DRY-RUN, VERIFIER, FAILURE-MODES): 12 blockers, 5 distinct, all fixed: shapes as regular sequences with groups (separated lists, the flat `if` chain); recovery from the parser's own mechanisms as a lenient mode inside errored items with declared extras, the clean table strict and no `Missing`/`Error` outside errored items; matching right to left (the only O(1) direction on the postorder array), the walk on a growable stack (the 512 bound was the counter's, not the tree's); the full message inventory and an acceptance that every argument is a `messages` item; counts corrected (63 kinds). Also: the stop-set tests before SIMD goes, every padding/SIMD doc line, doc comments declared, accessor return types, the canon A/B at CP4, CP3 as its own spike.

@@ -902,12 +902,12 @@ impl Pick {
 }
 
 /// Gives `f` the children of node `id` bound to the items `pick` names, last first, until it
-/// breaks: by kind alone in a tree without errored items when the items' kinds are their own
+/// breaks: by kind alone on a node outside errored items when the items' kinds are their own
 /// ([`kinds_of`]; nothing else in the node is read), else by [`bind`]. Neither allocates.
 pub(crate) fn nodes(tree: &SyntaxTree, id: NodeId, pick: &Pick, mut f: impl FnMut(NodeId) -> Flow) {
     debug_assert_eq!(tree.node(id).kind, pick.kind, "a pick serves its own kind");
     match pick.kinds() {
-        Some(kinds) if clean(tree) => {
+        Some(kinds) if clean(tree, id) => {
             let mut by_kind = Syntax::new(tree, id)
                 .children_rev()
                 .filter(|&c| kinds & 1 << tree.node(c).kind as u64 != 0);
@@ -928,9 +928,10 @@ pub(crate) fn nodes(tree: &SyntaxTree, id: NodeId, pick: &Pick, mut f: impl FnMu
 /// Whether [`nodes`] goes on.
 pub(crate) type Flow = std::ops::ControlFlow<()>;
 
-/// Whether `tree` has no errored item ([`Node::ERRORED_ITEMS`] unset on its root).
-fn clean(tree: &SyntaxTree) -> bool {
-    tree.node(tree.root()).flags & Node::ERRORED_ITEMS == 0
+/// Whether node `id` is outside every errored item ([`Node::IN_ERRORED`] unset), so it
+/// matches its shape strictly.
+fn clean(tree: &SyntaxTree, id: NodeId) -> bool {
+    tree.node(id).flags & Node::IN_ERRORED == 0
 }
 
 /// The children bound to any of `names` by [`bind`], last first (for the debug check).
@@ -946,15 +947,15 @@ fn bound(tree: &SyntaxTree, id: NodeId, names: &[&str]) -> Vec<NodeId> {
 
 /// Gives each element of node `id` to `f` with the name of the item it is bound to (`""` for
 /// an unnamed one), last first: by the strict match, else by the lenient one (allocating on
-/// that path only). In a tree without errored items the strict match runs alone, in one pass;
-/// in one with errors it is first checked over the whole node. A node that matches neither
-/// (only a tree that does not conform) binds nothing in a tree with errors, and, in one
-/// without, what came before the mismatch (a debug build stops there).
+/// that path only). Outside errored items the strict match runs alone, in one pass; inside
+/// one it is first checked over the whole node. A node that matches neither (only a tree that
+/// does not conform) binds nothing inside an errored item, and, outside, what came before the
+/// mismatch (a debug build stops there).
 pub(crate) fn bind(tree: &SyntaxTree, id: NodeId, mut f: impl FnMut(Elem, &'static str)) {
     let kind = tree.node(id).kind as usize;
-    // In a tree without errored items every node matches strictly (`conforms`, asserted by
+    // Outside errored items every node matches strictly (`conforms`, asserted by
     // `parse` in debug builds): one pass binds it.
-    if clean(tree) {
+    if clean(tree, id) {
         let a = &automata()[kind].0;
         let valid = strict(tree, id, |e, p| f(e, a.leaves[p].name));
         debug_assert!(valid.is_ok(), "a clean tree conforms");
