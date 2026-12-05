@@ -182,6 +182,28 @@ mod tests {
     }
 
     #[test]
+    fn elm_columns_follow_the_rule_by_hand() {
+        // (text, from, to, `\r` ranges, expected advance), counted by hand: one per character
+        // start (invalid bytes too, continuation bytes never), a `\r` only inside a range.
+        type Case = (&'static [u8], usize, usize, &'static [(u32, u32)], u32);
+        let cases: &[Case] = &[
+            (b"abc", 0, 3, &[], 3),
+            ("a\u{e9}b".as_bytes(), 0, 4, &[], 3),
+            ("\u{1F600}x".as_bytes(), 0, 5, &[], 2),
+            (b"a\rb", 0, 3, &[], 2),
+            (b"a\rb", 0, 3, &[(1, 2)], 3),
+            (b"\r\r\r\r", 0, 4, &[(1, 3)], 2),
+            (b"\r\r\r\r", 2, 4, &[(1, 3)], 1),
+            (b"\r\r\r\r", 0, 4, &[(0, 1), (3, 9)], 2),
+            (b"x\xffy\x80z", 0, 5, &[], 4),
+            (b"xyz", 1, 1, &[], 0),
+        ];
+        for &(text, from, to, crs, want) in cases {
+            assert_eq!(advance_elm_col(text, from, to, crs, 7), 7 + want, "{text:?} {from}..{to}");
+        }
+    }
+
+    #[test]
     fn utf16_counts_surrogate_pairs() {
         let text = "😀x";
         let idx = LineIndex::new(text.as_bytes(), &[]);
