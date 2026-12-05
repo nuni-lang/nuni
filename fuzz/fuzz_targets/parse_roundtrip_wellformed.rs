@@ -1,9 +1,9 @@
 //! I2, I3 and I5 on any input: the tree reprints the input exactly, is well formed, matches the
-//! shape table (`nuni_syntax::shape`), and the parser survives any nesting. Then the whole pipeline (`nuni_driver::check` through Names,
-//! so imports and canonicalization too, against elm/core's sources from the vendored prelude)
-//! runs on it: a panic anywhere
-//! fails the target (libFuzzer's panic hook aborts before the driver's `catch_unwind` could
-//! turn it into an `Internal` diagnostic), and so does any `Internal` diagnostic.
+//! shape table (`nuni_syntax::shape`), and the parser survives any nesting. Then the whole
+//! pipeline (`nuni_driver::check` through Names, so imports and canonicalization too, against
+//! elm/core's sources from the vendored prelude) runs on it: a panic anywhere fails the target
+//! (libFuzzer's panic hook aborts before the driver's `catch_unwind` could turn it into an
+//! `Internal` diagnostic), and so does any `Internal` diagnostic.
 //!
 //! The first byte picks the parse options (bit 0: kernel package; bits 0–1: package); the rest
 //! is the source. Seeds are the conformance tests and parity fixtures, each behind the flag
