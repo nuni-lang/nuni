@@ -174,24 +174,8 @@ const fn alt(items: &'static [Item]) -> Item {
     Item::new(Body::Alt(items))
 }
 
-/// Every operator character.
-const OP: u64 = toks(&[
-    T::Plus,
-    T::Minus,
-    T::Slash,
-    T::Star,
-    T::Equals,
-    T::Dot,
-    T::Lt,
-    T::Gt,
-    T::Colon,
-    T::Amp,
-    T::Bar,
-    T::Caret,
-    T::Question,
-    T::Percent,
-    T::Bang,
-]);
+/// Every operator character: [`T::is_op_char`]'s range, `Plus..=Bang`.
+const OP: u64 = (1 << (T::Bang as u64 + 1)) - (1 << T::Plus as u64);
 /// Every token kind.
 const ANY_TOKEN: u64 = (1 << T::COUNT) - 1;
 /// A name of a declaration or a module.

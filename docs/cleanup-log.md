@@ -400,3 +400,8 @@ above.
   with a broken declaration appended, so every accessor takes the errored-tree path) -0.55%.
 - tried, reverted: `bind`'s `KEPT` replay as two strict passes (-15 lines): +4.8% through main
   on w1-broken-1000. The replay stays; the perf log now names it as kept, with this number.
+- polish: `shape`'s `Pick`, `nodes`, `Flow` and `bind` are `pub(crate)`: only `ast.rs` uses
+  them; outside the crate the module's interface is `conforms`, the table, and
+  `Elem`/`elements_rev` (tests/shape.rs). Two rustdoc private-link warnings gone.
+- dedupe: `shape::OP` is `TokenKind::is_op_char`'s range `Plus..=Bang` as a bit range, not a
+  second list of the 15 kinds (value checked equal by a temporary const assert).
