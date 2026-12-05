@@ -972,3 +972,63 @@ during the validating pass and replayed) serves trees with errored items, since 
 binds in one pass. E4 cleanup tried two strict passes instead: callgrind through `main` on
 w1-broken-1000 (w1-typical-1000 with a broken declaration appended) +4.8% (117.3M to 122.9M),
 W1 unchanged. Reverted.
+
+## E4 guard (2026-12-04)
+
+Environment: Ryzen 9 5900X (24 threads), 62 GiB (54 available), Arch Linux; idle load
+0.7. Builds: `cargo build --release` with `CARGO_PROFILE_RELEASE_DEBUG=true` and frame
+pointers, milestone-E3 (f9c62be) in a scratch worktree against E4 (ea4ac99 then d3bbb44).
+`perf` is not installed: instruction counts come from callgrind. Outputs in
+`target/e4-guard/`.
+
+**Regression gate**, `perf/ab.sh` E3 against E4 through `main` on 29 workloads (the plan's
+W1, W2, S5 set and the largest size of every earlier family; load 1.1-2.6, spreads up to
+14%): most within ±4%; faster s5-line-8x -6.5%, cons-chain-100000 -6.7%, w2 -3.2%. Five read
+over the noise and were checked by instruction counts (callgrind through `main`):
+w1-typical-1000 +6.4% wall, +0.31% instructions; s5-elseif-8x +6.9% / -0.93%; mm-wide-8x
++6.7% / -0.22%; top-dag-20 +19% / +4.86%; let-dag-20 +5.9% / +5.12%; also s5-nest-8x +3.8% /
++5.56%, mm-chain-8x -0.36%, rec-ext-8x -0.43%, s5-case-8x -0.06%. The dag workloads' +0.82M
+is a fixed cost (17M runs) and is lexing elm/core (`Lexer::run` +0.44M): the scalar scans.
+s5-nest-8x (500,001 nested parentheses): `Lexer::run` +12M (scalar scans) and accessors +9M
+net (`EParen::inner`, 500,083 calls, one per paren, ~57 instructions each through
+`shape::nodes` against a direct child read in E3): linear, 1.7%, deferred.
+
+**Scaling** (`perf/scaling.sh`, E4): every family at most 1.99x per doubling (limit 2.3x);
+per-importer cost x1.010 at 8x; poly-dag-20 and let-double-20 end in `limit`. Conformance,
+the walk and the accessors are linear.
+
+**`nuni_parity bench parse`** (the corpus, 13,934 modules, 5.25M lines), E3 against E4
+alternating, 3 rounds, load 2.9-3.9: lex 0.886-0.900 s against 0.959-0.975 s (+7.6 to
++8.8%), lex+parse 1.100-1.120 against 1.179-1.197 s (+6.5 to +7.5%), over the plan's 5%.
+Investigated by instruction counts of the same bench at each checkpoint (callgrind, the
+whole run: 5 timed runs and the corpus load):
+
+| | total | lexer | everything else |
+|---|---|---|---|
+| E3 | 85.53G | 60.40G | 25.13G |
+| CP1 (3da7223) | 89.22G (+4.31%) | 64.32G (+6.5%) | |
+| CP4 (2b18936) | 89.07G | | |
+| CP5 (5c08111) | 89.43G | 64.53G (+0.33% on CP1) | 24.90G |
+| CP6 (dde1cab) | 89.71G | 64.53G | 25.18G |
+| ea4ac99 (cleanup) | 89.67G | 64.53G | 25.14G |
+| d3bbb44 (this guard) | 89.42G (+4.55% on E3) | 64.50G | 24.93G |
+
+The lexer is CP1's accepted price (+6.5% instructions; recorded at CP1 as +5.6% wall) plus
+0.33% from CP5's line-by-line pass. CP6's parser rework cost 280M; one change recovered it:
+
+- Kept: `parse/mod.rs` `expect`/`expect_word` inline (`eat || absent(msg)`) with one
+  `#[cold] absent` for recovery (d3bbb44). Evidence: CP5 to CP6 self cost `expect` +140M,
+  `expect_word` +68M (new), both out of line. Bench 89.67G to 89.42G (-245M); everything but
+  the lexer back to CP5 (24.93G against 24.90G).
+- Rejected: the parser combinators generic over `impl Fn` instead of `fn` pointers (the
+  calls were indirect: `starts_type_term` out of line, `applied` +35M over the two functions
+  it replaced): -50M (-0.06%), under the threshold. Reverted.
+
+The wall-clock gap above the instruction gap (+7% against +5.7% for lex+parse before the
+fix) is the scalar lexing loops' lower IPC and the high load; it needs `perf stat` to split.
+
+Deferred to full pass:
+- Accessor cost on the by-kind path (~57 instructions per call: `OnceLock` read, the root's
+  `ERRORED_ITEMS`, `children_rev` with a kind filter), 1.7% on s5-nest-8x.
+- The lexer's IPC against E3 (needs `perf stat`; install `perf`).
+- rustdoc private-link warnings are not perf, see the cleanup log.
