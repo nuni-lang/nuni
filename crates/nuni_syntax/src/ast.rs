@@ -72,7 +72,7 @@ macro_rules! views {
 
         impl<'t> $name<'t> {
             /// The node kind this view reads.
-            pub const KIND: SyntaxKind = SyntaxKind::$kind;
+            pub(crate) const KIND: SyntaxKind = SyntaxKind::$kind;
 
             /// The view of `id`, if it has this kind.
             pub fn cast(tree: &'t SyntaxTree, id: NodeId) -> Option<Self> {
