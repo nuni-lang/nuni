@@ -1,7 +1,6 @@
 # Conventions
 
 Rules the plans don't spell out; `docs/architecture.md` wins over this file.
-
 ## Crates and dependencies
 - Crate graph as in the architecture (`tests/crate_graph.rs`); only `nuni_parity` uses external
   crates (`cargo add`; dev-dependencies are fine). Pinned nightly; each `#![feature]` says why.
@@ -13,12 +12,11 @@ Rules the plans don't spell out; `docs/architecture.md` wins over this file.
   module by module, with a `// SAFETY:` comment on every block and Miri coverage.
 - Library code never panics on user input; panics are for broken invariants, caught per
   module by the driver (`Internal` verdict; every profile keeps `panic = "unwind"`).
-- Deep recursion is bounded: CST nesting ≤ 512 and type-term depth below
-  `nuni_base::MAX_TYPE_DEPTH` (every phase's one bound), giving `Limit` diagnostics; spines (calls of operator chains, arrow chains, `::` patterns) are walked from
-  an explicit stack (`Infer::expr`), never by hopping stacks. Such work runs inside
-  `nuni_base::on_big_stack` (64 MiB); never spawn such threads by hand.
-- Type walks carry visit marks (`new_walk`/`visited`); printed types are bounded in nodes and
-  bytes (`display_type_within`), their work charged (I5).
+- Deep recursion is bounded: CST nesting ≤ 512, type-term depth below `MAX_TYPE_DEPTH`
+  (`Limit` diagnostics); spines (operator, arrow, `::` chains) are walked from an explicit
+  stack (`Infer::expr`), inside `nuni_base::on_big_stack` (64 MiB), never by hand-made threads.
+- Type walks carry visit marks (`new_walk`/`visited`); printed types are bounded
+  (`display_type_within`, I5).
 
 ## Errors and diagnostics
 - User-facing problems are `Diagnostic`s with a stable `codes` code (never re-meant). Harness
@@ -29,8 +27,10 @@ Rules the plans don't spell out; `docs/architecture.md` wins over this file.
 - Flat arrays addressed by `u32` newtype IDs, not pointer trees; variable-length children in
   `Hir`'s private `extra`, as a `Range<T>` read through `Hir::ids`, `at` and `pairs`
   (`nuni_ir/src/hir.rs`). Strongly connected components: `nuni_base::graph::sccs` only.
-- Outside `nuni_syntax`, read the CST through `nuni_syntax::ast` views, not `children()`;
-  parser loops repeat through `Parser::repeat` (it stops when nothing was consumed).
+- Read the CST through `nuni_syntax::ast` views: an accessor is a named item of
+  `shape::SHAPES` (`items!`); lists come through `*_into` (a caller's `Vec`) or `*_rev`.
+- The parser builds grammar shapes from `parse/mod.rs`'s combinators (`comma_list`, `joined`,
+  `aligned_block`, …), a missing token only via `expect`/`expect_word`, loops via `repeat`.
 - Spans are byte offsets (`Span`; `ByteRange` where the file is known, as in a HIR), turned
   into lines and columns only at the output edge (`LineIndex`; Elm's rule: `advance_elm_col`).
 - Never let the numeric order of `Symbol`s reach output (I12): sort user-visible lists by
@@ -39,7 +39,8 @@ Rules the plans don't spell out; `docs/architecture.md` wins over this file.
 
 ## Documentation
 - Every module opens with a `//!` comment: what it does, its algorithm, a citation (paper, book,
-  elm/compiler 0.19.1 `file:line`). Public items have docs; comments say *why*.
+  elm/compiler 0.19.1 `file:line`). Public items have docs; comments say *why*. A kept
+  optimization is named in `docs/perf-log.md` with its measurement.
 
 ## Tests
 - Unit tests in `mod tests`, cross-crate ones in `crates/<crate>/tests/`, then `tests/`; a bug's
@@ -47,11 +48,10 @@ Rules the plans don't spell out; `docs/architecture.md` wins over this file.
   expected values come from an independent source (a table, the oracle, a hand calculation).
 - Oracle and corpus tests start from `nuni_parity::testing::{oracle_or_skip, corpus_or_skip}`
   (a visible skip; `NUNI_REQUIRE_ORACLE=1` fails it).
-- Seeded randomness: `nuni_base::rng::SplitMix64`. Harness writes: `write_atomic` (a file),
-  `stage_then_publish` (a directory); folds: `run::Tally`. A re-plant's test goes through
-  `nuni_driver::check` on source text where any output shows the bug (`tests/regressions.rs`).
-- A commit changes the self-snapshot's recorder or nuni's behaviour, never both; a stated
-  output change re-records the baseline in a commit of its own (D21, `README.md`).
+- Randomness: `nuni_base::rng::SplitMix64`; harness writes `write_atomic`/`stage_then_publish`;
+  folds `run::Tally`. A re-plant's test runs `nuni_driver::check` on text (`tests/regressions.rs`).
+- A commit changes the self-snapshot's recorder or nuni's behaviour, never both; an intended
+  output change re-records the baseline in its own commit (D21, `README.md`).
 
 ## Naming and style
 - `rustfmt`; `cargo clippy --workspace --all-targets -- -D warnings` clean; methods of a

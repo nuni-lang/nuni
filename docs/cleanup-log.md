@@ -405,3 +405,13 @@ above.
   `Elem`/`elements_rev` (tests/shape.rs). Two rustdoc private-link warnings gone.
 - dedupe: `shape::OP` is `TokenKind::is_op_char`'s range `Plus..=Bang` as a bit range, not a
   second list of the 15 kinds (value checked equal by a temporary const assert).
+- polish: the views' `KIND` is `pub(crate)` (review note 1: only the Picks read it) (ea4ac99).
+- review (simplicity-auditor, REVIEW, 0b28e92..207e86f): CLEAN, no blockers.
+- deferred to full pass: seven rustdoc warnings that predate E4 (`parse/mod.rs`'s module doc
+  links to its private submodules; `lib.rs`'s `lex`/`parse` function-or-module ambiguity).
+- conventions: CST access through the shape table's named items; the parser's combinators
+  and `expect`/`expect_word`; kept optimizations named in the perf log.
+- full gate at ea4ac99: release suite 71 binaries, 423 passed; self-snapshot 0 differences;
+  negative check 0 mismatches (3,300 mutant cases, 14,184 modules); fuzz 60 s each, seeded
+  with 300 frozen inputs: `parse_roundtrip_wellformed` 2,053 runs, `lex_roundtrip` 74,777,
+  `analyze_no_panic` 12,071, no crash.
