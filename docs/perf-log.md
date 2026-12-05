@@ -966,3 +966,9 @@ which made the first version bind recovered trees strictly (the gate caught it; 
 now covers it). Result: 107.3M instructions (+2.1%); wall clock at load 1.3: s5-line -0.7%,
 s5-case -0.2%, s5-record +2.6%, W1 +2.6% and +1.5%; W1 again at load 2.9: +0.1%, +0.8%
 (spreads 2.8-5.3%). Within noise.
+
+Kept: `bind`'s `KEPT` replay (the strict bindings of a node of at most 16 elements, kept
+during the validating pass and replayed) serves trees with errored items, since a clean tree
+binds in one pass. E4 cleanup tried two strict passes instead: callgrind through `main` on
+w1-broken-1000 (w1-typical-1000 with a broken declaration appended) +4.8% (117.3M to 122.9M),
+W1 unchanged. Reverted.

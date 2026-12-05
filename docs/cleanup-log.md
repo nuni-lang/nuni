@@ -398,3 +398,5 @@ above.
   and the wrong "last served" doc are gone; `nodes` debug-asserts the kind. Callgrind through
   main against the previous step: w1-typical-8000 -0.84%, w1-broken-1000 (w1-typical-1000
   with a broken declaration appended, so every accessor takes the errored-tree path) -0.55%.
+- tried, reverted: `bind`'s `KEPT` replay as two strict passes (-15 lines): +4.8% through main
+  on w1-broken-1000. The replay stays; the perf log now names it as kept, with this number.
