@@ -416,25 +416,23 @@ impl<'t> Parser<'t> {
     }
 
     /// Requires the punctuation word `word` next, in the current declaration.
+    #[inline]
     fn expect_word(&mut self, word: &[TokenKind], msg: Message) -> bool {
-        if self.eat_word(word) {
-            true
-        } else {
-            self.error(codes::PARSE_ERROR, msg);
-            self.missing();
-            false
-        }
+        self.eat_word(word) || self.absent(msg)
     }
 
     /// Requires `k` next, in the current declaration.
+    #[inline]
     fn expect(&mut self, k: TokenKind, msg: Message) -> bool {
-        if self.eat(k) {
-            true
-        } else {
-            self.error(codes::PARSE_ERROR, msg);
-            self.missing();
-            false
-        }
+        self.eat(k) || self.absent(msg)
+    }
+
+    /// A required token is absent: reports `msg` and puts a `Missing` (recovery, so cold).
+    #[cold]
+    fn absent(&mut self, msg: Message) -> bool {
+        self.error(codes::PARSE_ERROR, msg);
+        self.missing();
+        false
     }
 
     /// The number of byte-adjacent operator-character tokens from `self.pos + k`.
