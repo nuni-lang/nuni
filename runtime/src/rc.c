@@ -66,11 +66,32 @@ static void elmx_release(elmx_w v) {
         case ELMX_SLICE:
             elmx_bury(f[1]);
             break;
-        case ELMX_ARRAY:
-            if (ELMX_H(v)->scan) elmx_bury_words(f + 2, f[0]);
-            break;
         case ELMX_STRING:
             break;
+        case ELMX_LIST: {
+            /* Its elements go one at a time, the block waiting on the stack while one that died
+             * is freed: a list of a million objects takes one place there. Its count, done
+             * with, is how many words of element `used` have been dropped. */
+            elmx_block *b = ELMX_BLOCK(v);
+            elmx_w dead = 0;
+            if (b->h.scan) {
+                while (!dead && b->used < b->end) {
+                    elmx_w w = b->at[(size_t)b->used * b->h.tag + (size_t)b->h.rc];
+                    if (++b->h.rc == b->h.scan) b->h.rc = 0, b->used++;
+                    if (elmx_counted(w) && --ELMX_H(w)->rc == 0) dead = w;
+                }
+            }
+            if (dead) {
+                elmx_push_dead(v);
+                v = dead;
+                continue;
+            }
+            elmx_w next = b->next;
+            elmx_free(&b->h);
+            if (!elmx_counted(next) || --ELMX_H(next)->rc != 0) goto pop;
+            v = next;
+            continue;
+        }
         }
         elmx_free(ELMX_H(v));
     pop:

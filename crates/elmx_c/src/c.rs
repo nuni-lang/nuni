@@ -27,15 +27,16 @@ use elmx_base::hash::FxHashSet as HashSet;
 use elmx_base::{Idx, IndexVec, Interner, Symbol};
 use elmx_core::layout::{MAX_CTORS, MAX_POINTERS};
 use elmx_core::{Layout, LayoutId, StrId};
-use elmx_low::{Atom, BlockId, End, Func, FuncId, GlobalId, Low, Op, Stmt, Top, VarId, pointers};
+use elmx_low::{Atom, BlockId, Cell, ConstKind, End, Func, FuncId, GlobalId, Low, Op, Stmt, Top, VarId, pointers};
 
 /// The runtime, its interface first, in the order the translation unit needs it.
-pub const RUNTIME: [&str; 6] = [
+pub const RUNTIME: [&str; 7] = [
     include_str!("../../../runtime/include/elmx.h"),
     include_str!("../../../runtime/src/trap.c"),
     include_str!("../../../runtime/src/memory.c"),
     include_str!("../../../runtime/src/alloc.c"),
     include_str!("../../../runtime/src/rc.c"),
+    include_str!("../../../runtime/src/list.c"),
     include_str!("../../../runtime/src/runtime.c"),
 ];
 
@@ -48,7 +49,8 @@ const NAME_BYTES: usize = 24;
 pub fn c(low: &Low, names: &Interner) -> String {
     let mut pool = vec![0];
     for c in low.consts.iter() {
-        pool.push(pool.last().expect("a start") + 1 + c.fields.len());
+        let header = if matches!(c.kind, ConstKind::List(..)) { 4 } else { 1 };
+        pool.push(pool.last().expect("a start") + header + c.fields.len());
     }
     let mut closed: IndexVec<FuncId, Closed> = low.funcs.iter().map(|_| Closed::No).collect();
     for f in low.funcs.iter() {
@@ -59,7 +61,7 @@ pub fn c(low: &Low, names: &Interner) -> String {
             }
         }
     }
-    let mut e = Emitter { low, names, out: RUNTIME.concat(), closed, pool };
+    let mut e = Emitter { low, names, out: RUNTIME.concat(), closed, pool, lists: HashSet::default() };
     e.program();
     e.out
 }
@@ -79,6 +81,9 @@ struct Emitter<'a> {
     closed: IndexVec<FuncId, Closed>,
     /// Each constant's word in `nu_pool`, and after them the pool's size.
     pool: Vec<usize>,
+    /// The variables of the function being written that are a list's block, given with its position
+    /// by one operation.
+    lists: HashSet<VarId>,
 }
 
 /// The C type of a layout.
@@ -268,12 +273,17 @@ impl Emitter<'_> {
             let words = self.pool[low.consts.len()];
             writeln!(self.out, "static elmx_w nu_pool[{words}] = {{").unwrap();
             for c in low.consts.iter() {
-                let scan = pointers(
-                    c.fields
-                        .iter()
-                        .map(|a| a.layout(|_| unreachable!("a constant holds no variable"))),
-                );
-                write!(self.out, "    ELMX_STATIC_HDR(ELMX_CON, {}, {scan})", c.tag).unwrap();
+                match c.kind {
+                    ConstKind::Con(tag) => {
+                        let layout = |a: &Atom| a.layout(|_| unreachable!("a constant holds no variable"));
+                        let scan = pointers(c.fields.iter().map(layout));
+                        write!(self.out, "    ELMX_STATIC_HDR(ELMX_CON, {tag}, {scan})").unwrap();
+                    }
+                    ConstKind::List(Cell { width, pointers }, next) => {
+                        let (n, next) = (c.fields.len() / width as usize, self.word_literal(next));
+                        write!(self.out, "    ELMX_STATIC_LIST({width}, {pointers}, {n}, {next})").unwrap();
+                    }
+                }
                 for &a in &c.fields {
                     write!(self.out, ", {}", self.word_literal(a)).unwrap();
                 }
@@ -338,6 +348,10 @@ impl Emitter<'_> {
     fn func(&mut self, g: FuncId) {
         let f = &self.low.funcs[g];
         let signature = self.signature(g);
+        self.lists = f.stmts.iter().filter_map(|&s| match s {
+            Stmt::Let { var, op } if op.lists() => Some(var),
+            _ => None,
+        }).collect();
         writeln!(self.out, "\n{signature} {{").unwrap();
         let mut entry = vec![false; f.vars.len()];
         for &v in f.params(BlockId::ENTRY) {
@@ -365,6 +379,9 @@ impl Emitter<'_> {
                     Stmt::Free(v) => {
                         writeln!(self.out, "    elmx_free_token({});", self.var(f, v)).unwrap()
                     }
+                    Stmt::Pass { block, at, cell, kept } => {
+                        self.pass(f, block, at, cell, f.atoms(kept))
+                    }
                     Stmt::Store { slot, value } => writeln!(
                         self.out,
                         "    *{} = {};",
@@ -386,6 +403,37 @@ impl Emitter<'_> {
         self.out.push_str("}\n");
     }
 
+    /// Goes past the element at `at` of `block`, giving what is `kept` of it a reference.
+    fn pass(&mut self, f: &Func, block: VarId, at: Atom, cell: Cell, kept: &[Atom]) {
+        let (block, at) = (self.var(f, block), self.atom(f, at));
+        let width = cell.width;
+        let (mut last, mut shared) = (String::new(), String::new());
+        for (i, &a) in kept.iter().enumerate() {
+            match a {
+                Atom::Var(k) => write!(shared, " elmx_dup({});", self.var(f, k)).unwrap(),
+                _ => write!(last, " elmx_drop(elmx_list_item({block}, {at}, {i}, {width}));").unwrap(),
+            }
+        }
+        writeln!(
+            self.out,
+            "    if (elmx_unique({block})) {{{last} elmx_list_pass({block}, {at}); }} else {{{shared} \
+             elmx_unshare({block}); }}"
+        )
+        .unwrap();
+    }
+
+    /// The list of block `block` from `at` on, as the runtime takes one.
+    fn list(&self, f: &Func, block: Atom, at: Atom) -> String {
+        format!("(elmx_list){{{}, {}}}", self.atom(f, block), self.atom(f, at))
+    }
+
+    /// `words` written from C expression `to` on.
+    fn write_words(&self, line: &mut String, to: &str, words: &[String]) {
+        for (i, a) in words.iter().enumerate() {
+            write!(line, " {to}[{i}] = {a};").unwrap();
+        }
+    }
+
     /// `var = op;`
     fn stmt(&mut self, f: &Func, var: VarId, op: Op) {
         let v = self.var(f, var);
@@ -395,16 +443,22 @@ impl Emitter<'_> {
         let line = match op {
             Op::Prim(p, args) => {
                 let info = p.info();
-                let mut actual = atoms(args);
-                // Polymorphic elements travel as words, plus a flag for the RC scan.
-                for (i, (&a, param)) in f.atoms(args).iter().zip(info.params).enumerate() {
-                    if param.layout().is_none() {
-                        actual[i] = self.word(f, a);
-                        actual
-                            .push(u8::from(self.low.atom_layout(f, a) == Layout::Ptr).to_string());
+                let mut actual = Vec::new();
+                let mut args = f.atoms(args).iter().copied();
+                for param in info.params {
+                    let a = args.next().expect("a checked primitive");
+                    if param.is_list() {
+                        let at = args.next().expect("a list's position");
+                        actual.push(self.list(f, a, at));
+                    } else {
+                        actual.push(self.atom(f, a));
                     }
                 }
                 let call = format!("{}({})", info.helper, actual.join(", "));
+                if op.lists() {
+                    writeln!(self.out, "    elmx_list r{0}_ = {call}; {v} = r{0}_.block;", var.0).unwrap();
+                    return;
+                }
                 // A helper of any result type gives a word.
                 let value = if info.result.is_var() { from_word(layout, &call) } else { call };
                 format!("{v} = {value};")
@@ -420,7 +474,103 @@ impl Emitter<'_> {
                     }
                 }
             }
+            Op::Result(call, _) if self.lists.contains(&call) => format!("{v} = r{}_.at;", call.0),
             Op::Result(call, k) => format!("{v} = r{}_.r{k};", call.0),
+            Op::Item { block, at, slot, cell } => {
+                let (block, at) = (self.atom(f, block), self.atom(f, at));
+                let item = format!("elmx_list_item({block}, {at}, {slot}, {})", cell.width);
+                format!("{v} = {};", from_word(layout, &item))
+            }
+            Op::Seek(block, at, i) => format!(
+                "elmx_list r{0}_ = elmx_list_seek({1}, {2}); {v} = r{0}_.block;",
+                var.0,
+                self.list(f, block, at),
+                self.atom(f, i)
+            ),
+            Op::Append(cell, args) => {
+                let args = f.atoms(args);
+                let (list, end) = (self.list(f, args[0], args[1]), self.list(f, args[2], args[3]));
+                format!(
+                    "elmx_list r{0}_ = elmx_list_append({list}, {end}, {1}, {2}); {v} = r{0}_.block;",
+                    var.0, cell.width, cell.pointers
+                )
+            }
+            Op::Set(cell, args) | Op::Push(cell, args) => {
+                let args = f.atoms(args);
+                let list = self.list(f, args[0], args[1]);
+                let (call, words) = match op {
+                    Op::Set(..) => (format!("elmx_list_set({list}, {},", self.atom(f, args[2])), &args[3..]),
+                    _ => (format!("elmx_list_push({list},"), &args[2..]),
+                };
+                let words: Vec<String> = words.iter().map(|&a| self.word(f, a)).collect();
+                format!(
+                    "elmx_list r{0}_ = {call} (const elmx_w[]){{{1}}}, {2}, {3}); {v} = r{0}_.block;",
+                    var.0,
+                    words.join(", "),
+                    cell.width,
+                    cell.pointers
+                )
+            }
+            Op::Lend(block, at) => {
+                format!("{v} = elmx_list_lend({}, {});", self.atom(f, block), self.atom(f, at))
+            }
+            Op::More(block, at) => {
+                format!("{v} = elmx_list_more({}, {});", self.atom(f, block), self.atom(f, at))
+            }
+            Op::Out { block, at, slot, cell } => {
+                let (block, at) = (self.atom(f, block), self.atom(f, at));
+                format!("{v} = elmx_list_item({block}, {at}, {slot}, {});", cell.width)
+            }
+            Op::Put(cell, args) => {
+                let args = f.atoms(args);
+                let (block, at) = (self.atom(f, args[0]), self.atom(f, args[1]));
+                let words: Vec<String> = args[2..].iter().map(|&a| self.word(f, a)).collect();
+                let mut line =
+                    format!("{{ elmx_w *w_ = elmx_list_words({block}, {at}, {});", cell.width);
+                self.write_words(&mut line, "w_", &words);
+                line + &format!(" }} {v} = {at} + 1;")
+            }
+            Op::Cut(args) => {
+                let args = f.atoms(args);
+                let (block, to) = (self.atom(f, args[0]), self.atom(f, args[1]));
+                let rest = self.list(f, args[2], args[3]);
+                format!("elmx_list r{0}_ = elmx_list_cut({block}, {to}, {rest}); {v} = r{0}_.block;", var.0)
+            }
+            Op::Next(_, block, at) => {
+                format!("{v} = elmx_list_next({}, {});", self.atom(f, block), self.atom(f, at))
+            }
+            Op::After(block, at) => {
+                format!("{v} = elmx_list_after({}, {});", self.atom(f, block), self.atom(f, at))
+            }
+            Op::Cons(Cell { width, pointers }, args) => {
+                let (elements, rest) = f.atoms(args).split_at(args.len as usize - 2);
+                let mut line = format!(
+                    "elmx_list r{0}_ = elmx_list_front({1}, {2}, {width}, {pointers}); {v} = r{0}_.block; \
+                     {{ elmx_w *w_ = elmx_list_words({v}, r{0}_.at, {width});",
+                    var.0,
+                    self.list(f, rest[0], rest[1]),
+                    elements.len() / width as usize
+                );
+                let elements: Vec<String> = elements.iter().map(|&a| self.word(f, a)).collect();
+                self.write_words(&mut line, "w_", &elements);
+                line + " }"
+            }
+            Op::Add(Cell { width, pointers }, args) => {
+                let words = words(args);
+                let mut line = "{ elmx_w *w_;".to_owned();
+                let mut to = &words[0];
+                for element in words[1..].chunks(width as usize) {
+                    write!(line, " {v} = elmx_list_back({to}, &w_, {width}, {pointers});").unwrap();
+                    self.write_words(&mut line, "w_", element);
+                    to = &v;
+                }
+                line + " }"
+            }
+            Op::Built(args) => {
+                let args = f.atoms(args);
+                let (to, rest) = (self.atom(f, args[0]), self.list(f, args[1], args[2]));
+                format!("elmx_list r{0}_ = elmx_list_end({to}, {rest}); {v} = r{0}_.block;", var.0)
+            }
             Op::Apply(func, args) => {
                 let call = format!("elmx_apply({}, {}, a_)", self.atom(f, func), args.len);
                 format!(

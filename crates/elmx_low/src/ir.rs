@@ -15,13 +15,21 @@
 //! References are counted explicitly once Perceus has run (B-I6): a pointer-like variable
 //! owns a reference to its object, but for the value of a `Field` or `Global`, which borrows
 //! one from where it was read. Calls, applications, objects made, returns and jumps consume
-//! their pointer-like operands, as do array writes and string push ([`Prim::consumes`]). Other primitives,
-//! `Field` and `Tag` borrow theirs. A `dup` adds a reference and a `drop` gives one up.
+//! their pointer-like operands, as do list writes, string append and string push
+//! ([`Prim::consumes`]). Other primitives, `Field` and `Tag` borrow theirs. A `dup` adds a
+//! reference and a `drop` gives one up.
 //! A store consumes what it stores. A function borrows the parameters
 //! [`Func::borrowed`] names: its caller keeps them. A `take` consumes an object whose
 //! fields were read and gives the fields it lists a reference each; what it returns, a *token*,
 //! is the object's memory if no one else held it, to be used once, by a `reuse` or a `free`.
 //! Literals, constants and holes are never counted.
+//!
+//! A list is two values, a block and the position of its first element in it (`docs/list.md`):
+//! `[]` is [`Atom::Imm`] 0 and 0. A variable that holds a block owns or borrows it as any object;
+//! what [`Op::Item`] and [`Op::Next`] read borrows from it. [`Op::Cons`] and [`Op::Built`] consume
+//! their operands and give both values of a list. A list being built from its front is a block no
+//! one else holds, or `[]`'s immediate; [`Op::Add`] consumes it and gives it back. A
+//! [`Stmt::Pass`] does for a list's first element what a `take` does for an object.
 //!
 //! An object may be made with a hole, a field a later store fills (tail recursion modulo cons):
 //! the one mutation in Low, of an object no one has read yet.
@@ -90,14 +98,24 @@ pub enum Top {
     Global(GlobalId),
 }
 
-/// A constructor built only from literals and constants: static data, never allocated
-/// (`rc == 0`).
+/// An object built only from literals and constants: static data, never allocated (`rc == 0`).
 #[derive(Clone, Debug)]
 pub struct Const {
-    /// Its constructor.
-    pub tag: u32,
-    /// Its fields in slot order, pointer-like first: literals and earlier constants.
+    /// What it is.
+    pub kind: ConstKind,
+    /// What it holds, literals and earlier constants: a constructor's fields in slot order,
+    /// pointer-like first, or a list's elements one after another, each so.
     pub fields: Vec<Atom>,
+}
+
+/// What a constant is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ConstKind {
+    /// An object of this constructor.
+    Con(u32),
+    /// A block of a list of such elements, going on with the constant list at position 0 of the
+    /// atom: `[]`, or an earlier constant.
+    List(Cell, Atom),
 }
 
 /// A top-level value: its function's result, stored once.
@@ -310,6 +328,20 @@ pub enum Stmt {
         /// What fills it: pointer-like.
         value: Atom,
     },
+    /// Goes past an element of a list, consuming the list's block: the element's pointer-like
+    /// words that `kept` names, each a variable reading its slot ([`Op::Item`]), are given a
+    /// reference, and so is what follows, its last atom ([`Op::Next`]). A [`Atom::Hole`] is a word
+    /// no one keeps. A block no one else holds moves them out uncounted.
+    Pass {
+        /// The block.
+        block: VarId,
+        /// The element's position.
+        at: Atom,
+        /// What the elements are like.
+        cell: Cell,
+        /// One atom per pointer-like word of the element, then what follows it.
+        kept: Range<Atom>,
+    },
 }
 
 /// An operation.
@@ -318,11 +350,69 @@ pub enum Op {
     /// A primitive, applied to as many atoms as it takes.
     Prim(Prim, Range<Atom>),
     /// A known function, applied to its entry's parameters: its captures, then its arguments. The
-    /// value is its first result; an [`Op::Result`] for each of the others follows, in order, with
-    /// nothing but counts between.
+    /// value is its first result; an [`Op::Result`] for each of the others follows, in order,
+    /// before anything else that gives results.
     Call(FuncId, Range<Atom>),
-    /// Result `.1`, from 1, of the call whose first the variable is.
+    /// Result `.1`, from 1, of the operation whose first the variable is: a call, or one that
+    /// gives a list ([`Op::lists`]), whose position is result 1.
     Result(VarId, u32),
+    /// Word `slot` of the element at a position of a list's block.
+    Item {
+        /// The block.
+        block: Atom,
+        /// The position.
+        at: Atom,
+        /// The word.
+        slot: u32,
+        /// What the elements are like.
+        cell: Cell,
+    },
+    /// The block of the list after the element at position `.2` of block `.1`: often the same.
+    Next(Cell, Atom, Atom),
+    /// The position of that list's first element.
+    After(Atom, Atom),
+    /// A list with elements before it: the words of each, then the list's block and position.
+    Cons(Cell, Range<Atom>),
+    /// A list being built, with elements after its last: the list, then the words of each.
+    Add(Cell, Range<Atom>),
+    /// What a list being built has become: that, then the block and position of the list it goes on
+    /// with.
+    Built(Range<Atom>),
+    /// Where element `.2`, counted from 0, of the list of block `.0` and position `.1` is, which it
+    /// has: a block, borrowed from the list's, and the position in it.
+    Seek(Atom, Atom, Atom),
+    /// A list with another element in place of one it has: the list's block and position, the
+    /// element's index, and the new one's words.
+    Set(Cell, Range<Atom>),
+    /// A list with one more element at its end: the list's block and position, and the element's
+    /// words.
+    Push(Cell, Range<Atom>),
+    /// The elements of one list, then those of another: each list's block and position.
+    Append(Cell, Range<Atom>),
+    /// Whether a list, its block and position, is one block no one else holds, which can then be
+    /// written in place: 1 or 0. If so, no element before the position is left.
+    Lend(Atom, Atom),
+    /// The tag of the list at a position of a block that is written in place: `[]`'s at the
+    /// block's end.
+    More(Atom, Atom),
+    /// A pointer-like word of an element of such a block, moved out: it owns its reference, and is
+    /// read once.
+    Out {
+        /// The block.
+        block: Atom,
+        /// The position.
+        at: Atom,
+        /// The word.
+        slot: u32,
+        /// What the elements are like.
+        cell: Cell,
+    },
+    /// An element written into such a block, over one moved out: the block, borrowed, the position,
+    /// and the element's words. The value is the next position.
+    Put(Cell, Range<Atom>),
+    /// What such a block has become: the block, the position after the last element written, and the
+    /// block and position of the list it goes on with. What is after that position was moved out.
+    Cut(Range<Atom>),
     /// An unknown function (a closure) applied to arguments, as many as there are: the
     /// runtime makes a partial application of too few and applies the result to the rest of
     /// too many.
@@ -364,6 +454,26 @@ pub enum Op {
     Global(GlobalId),
     /// The incomplete-match trap: it never returns.
     Fail,
+}
+
+impl Op {
+    /// Whether its value is a block and a position in it ([`Op::Result`] 1).
+    pub fn lists(self) -> bool {
+        match self {
+            Op::Cons(..) | Op::Built(_) | Op::Cut(_) | Op::Seek(..) | Op::Set(..) | Op::Push(..) | Op::Append(..) => true,
+            Op::Prim(p, _) => p.info().result.is_list(),
+            _ => false,
+        }
+    }
+}
+
+/// What the elements of a list are like in its blocks.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Cell {
+    /// How many words each is.
+    pub width: u32,
+    /// How many of them, the first ones, are pointer-like.
+    pub pointers: u32,
 }
 
 /// Where a field is.

@@ -78,9 +78,16 @@ pub fn backend(
     match timed(&mut stages.timings, "low", || elmx_middle::lower(optimized, roots, names)) {
         Ok(low) => {
             let low = stages.low.insert(low);
-            timed(&mut stages.timings, "trmc", || elmx_middle::trmc(low));
+            timed(&mut stages.timings, "trmc", || {
+                elmx_middle::builders(low);
+                elmx_middle::trmc(low);
+                elmx_middle::early(low);
+            });
             timed(&mut stages.timings, "perceus", || elmx_middle::perceus(low));
-            timed(&mut stages.timings, "reuse", || elmx_middle::reuse(low));
+            timed(&mut stages.timings, "reuse", || {
+                elmx_middle::reuse(low);
+                elmx_middle::refill(low);
+            });
             stages.c = Some(timed(&mut stages.timings, "c", || elmx_c::c(low, names)));
         }
         Err(d) => stages.diagnostics = d,

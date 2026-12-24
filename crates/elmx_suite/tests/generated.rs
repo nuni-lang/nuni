@@ -110,6 +110,189 @@ impl Gen {
         format!("(Node {left} (Wrap {}) {right})", self.fun(2))
     }
 
+    // A list element made of an Int, in code, and the Int read back from one.
+    fn element(&mut self) -> (&'static str, &'static str) {
+        match self.0.below(6) {
+            0 => ("i + base.key", "v"),
+            1 => ("i :: Tuple.first base.pair", "List.sum v"),
+            2 => ("bump i base", "capture v 7"),
+            3 => (
+                "base.name ++ String.fromInt i",
+                "String.foldl (\\c h -> 31 * h + Char.toCode c) 0 v",
+            ),
+            4 => ("capture (bump i base)", "v base.key"),
+            _ => (
+                "if modBy 3 i == 0 then Nothing else Just (bump i base)",
+                "Maybe.withDefault (-1) (Maybe.map .key v)",
+            ),
+        }
+    }
+
+    // Use one element type per case. Project it back to Int only when observing
+    // the lists, so closures are called and the original tails must stay live.
+    fn list_cases(&mut self) -> String {
+        let (item, observe) = self.element();
+        let size = self.pick(&["3", "4", "7", "8", "9", "15", "16", "17", "31", "32", "33", "65"]);
+        let keep = self.0.below(4);
+        let cut = self.0.below(4);
+        let front = self.pick(&["0", "1", "2", "3", "8", "17"]);
+        let source = self.pick(&["suffix", "first", "longer", "original"]);
+        let mut transform = |input: &str| {
+            let mut expr = input.to_owned();
+            for _ in 0..=self.0.below(2) {
+                expr = match self.0.below(4) {
+                    0 => format!("(List.map (\\v -> item (observe v + 1)) {expr})"),
+                    1 => format!("(List.filter (\\v -> modBy 3 (observe v) /= 1) {expr})"),
+                    2 => format!("(List.append {expr} kept)"),
+                    _ => format!("(List.reverse {expr})"),
+                };
+            }
+            expr
+        };
+        let shared = transform(source);
+        let fresh = transform(&format!("(prefix item {size} [])"));
+        format!(
+            r#"prefix make n tail =
+    if n <= 0 then tail else make n :: prefix make (n - 1) tail
+
+listCases : Row -> List (List Int)
+listCases base =
+    let
+        item i = {item}
+        observe v = {observe}
+        inspect values =
+            case values of
+                [ a, b ] -> [observe b, observe a]
+                x :: y :: rest -> observe x :: observe y :: List.map observe rest
+                _ -> List.map observe values
+        shortTail values = List.drop (List.length values - {keep}) values
+        kept = shortTail (prefix item 257 [])
+        original = prefix item {size} kept
+        suffix = List.drop {cut} original
+        first = item 90 :: suffix
+        longer = item 91 :: first
+        sibling = item 92 :: suffix
+        joined = prefix item {front} {source}
+    in
+    [ inspect {shared}, inspect {fresh}, inspect joined, inspect sibling
+    , inspect longer, inspect first, inspect suffix, inspect original, inspect kept
+    ]
+"#
+        )
+    }
+
+    // Lists made of earlier ones, one operation at a time. Only some are looked at in the end: a
+    // list whose last use is an operation may be written in place, and those kept must not change.
+    fn list_story(&mut self) -> String {
+        let (item, observe) = self.element();
+        // The most elements each list so far has.
+        let mut sizes: Vec<usize> = Vec::new();
+        let mut code = String::new();
+        for step in 0..4 + self.0.below(9) {
+            let (k, n) = (self.0.below(12) as i64 - 1, 1 + self.0.below(20));
+            let made = if step < 2 {
+                let size = [0, 1, 2, 5, 8, 9, 33, 70][self.0.below(8)];
+                let make = match self.0.below(3) {
+                    0 => format!("List.map item (List.range 1 {size})"),
+                    1 => format!("List.reverse (List.map item (List.range 1 {size}))"),
+                    _ => format!("prefix item {size} []"),
+                };
+                (make, size)
+            } else {
+                // Mostly the latest, so that chains of operations come up.
+                let recent = |g: &mut Gen| {
+                    if g.0.below(2) == 0 { sizes.len() - 1 } else { g.0.below(sizes.len()) }
+                };
+                let (a, b) = (recent(self), recent(self));
+                let (x, y) = (format!("l{a}"), format!("l{b}"));
+                let size = sizes[a];
+                match self.0.below(23) {
+                    0 => (format!("List.push (item {k}) {x}"), size + 1),
+                    1 => (format!("item {k} :: {x}"), size + 1),
+                    2 | 3 if size + sizes[b] < 400 => (format!("{x} ++ {y}"), size + sizes[b]),
+                    4 => (format!("List.set {k} (item {n}) {x}"), size),
+                    5 => (format!("List.map (\\v -> item (observe v + {k})) {x}"), size),
+                    6 => (format!("List.filter (\\v -> modBy 3 (observe v) /= 1) {x}"), size),
+                    7 => (format!("List.reverse {x}"), size),
+                    8 => (format!("List.drop {k} {x}"), size),
+                    9 => (format!("List.take {n} {x}"), size),
+                    10 => (format!("List.sortBy (\\v -> modBy {n} (observe v)) {x}"), size),
+                    11 => (
+                        format!("List.sortWith (\\v w -> compare (observe w) (observe v)) {x}"),
+                        size,
+                    ),
+                    12 => (format!("List.indexedMap (\\i v -> item (i + observe v)) {x}"), size),
+                    13 => (
+                        format!("List.filterMap (\\i -> List.get i {x}) [ {k}, 0, List.length {y} - 1, {n} ]"),
+                        4,
+                    ),
+                    14 if 3 * (size + sizes[b]) < 400 => (
+                        format!("List.concat (List.set 1 {y} (List.push {x} [ {y}, {x} ]))"),
+                        2 * (size + sizes[b]),
+                    ),
+                    15 => (format!("again {n} (\\xs -> List.push (item (List.length xs)) xs) {x}"), size + n),
+                    16 => (format!("again {n} (\\xs -> xs ++ [ item (List.length xs), item {k} ]) {x}"), size + 2 * n),
+                    17 => (
+                        format!("again {n} (\\xs -> List.push (item {k}) (item {n} :: List.drop 1 xs)) {x}"),
+                        size + 2 * n,
+                    ),
+                    20 => (format!("ends (item {n}) {x}"), size),
+                    21 => (format!("ends (item {n}) (List.reverse {x})"), size),
+                    22 => (format!("swaps {x}"), size),
+                    18 => (
+                        format!("again {n} (\\xs -> List.set (List.length xs // 2) (item {k}) (List.map (\\v -> item (observe v + 1)) xs)) {x}"),
+                        size,
+                    ),
+                    _ => (format!("again {n} (List.filter (\\v -> observe v /= {k}) >> (::) (item {k})) {x}"), size + n),
+                }
+            };
+            code.push_str(&format!("        l{step} = {}\n", made.0));
+            sizes.push(made.1);
+        }
+        let last = sizes.len() - 1;
+        let kept: Vec<String> = (0..=last)
+            .filter(|&i| i == last || self.0.below(3) == 0)
+            .map(|i| format!("List.map observe l{i}"))
+            .collect();
+        format!(
+            r#"again : Int -> (a -> a) -> a -> a
+again n f x =
+    if n <= 0 then x else again (n - 1) f (f x)
+
+ends : a -> List a -> List a
+ends last xs =
+    case xs of
+        [] -> []
+        v :: rest -> (if List.isEmpty rest then last else v) :: ends last rest
+
+swaps : List a -> List a
+swaps xs =
+    case xs of
+        v :: w :: rest -> w :: v :: swaps rest
+        _ -> xs
+
+type Nest = Nest Int (List Nest)
+
+nests : Int -> List Nest -> List Nest
+nests n seen =
+    if n <= 0 then seen else nests (n - 1) (Nest n seen :: seen)
+
+weight : List Nest -> Int
+weight seen = List.sum (List.map (\(Nest n held) -> n + weight held) seen)
+
+listStory : Row -> List (List Int)
+listStory base =
+    let
+        item i = {item}
+        observe v = {observe}
+{code}    in
+    [ [ weight (nests {} []) ], {} ]
+"#,
+            self.0.below(7),
+            kept.join(", ")
+        )
+    }
+
     fn program(&mut self) -> String {
         let key = self.0.below(50);
         let name = self.pick(&["", "é", "abc", "🍋中"]);
@@ -130,6 +313,9 @@ impl Gen {
             "Node l (Wrap f) r",
         ]);
         let other = self.pick(&["shared", "rebuild shared", "Leaf (Just changed)"]);
+        let lists = self.list_cases();
+        // Drawn last, so that a seed's program is otherwise what it was before there was this.
+        let story = self.list_story();
         format!(
             r#"module Main exposing (main)
 
@@ -179,6 +365,8 @@ score tree =
         Leaf (Just row) -> capture row (Char.toCode row.mark)
         Node l (Wrap f) r -> mix (f (score l)) (score r)
 
+{lists}
+{story}
 run : Row -> String
 run base =
     let
@@ -193,7 +381,7 @@ run base =
     "ok " ++ Debug.toString
         ( (result, score (Tuple.first saved), score (Tuple.second saved))
         , (changed, base)
-        , (ys, xs)
+        , (ys, xs, (listCases base, listStory base))
         )
 
 main : String

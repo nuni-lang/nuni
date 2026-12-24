@@ -87,8 +87,6 @@ pub struct Known {
     pub order: Option<UnionId>,
     /// `Maybe`: `Just` is tag 0, `Nothing` tag 1.
     pub maybe: Option<UnionId>,
-    /// Opaque native array, parameterized by its element type.
-    pub array: Option<UnionId>,
     /// The core library's ordered dictionary.
     pub dict: Option<UnionId>,
     /// The core library's set, backed by a dictionary.

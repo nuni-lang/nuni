@@ -61,7 +61,8 @@ static void strings(void) {
            "append a view of the prefix");
     elmx_drop(changed);
     same = elmx_str_append(elmx_str_of("a", 1), elmx_str_of("b", 1));
-    elmx_w rest = elmx_cons_word(elmx_str_of("e", 1), ELMX_NIL_WORD);
+    elmx_w e = elmx_str_of("e", 1);
+    elmx_list rest = elmx_list_cons(&e, ELMX_NO_LIST, 1, 1);
     grown = elmx_str_append_many(same, elmx_str_of("c", 1), elmx_str_of("d", 1), rest);
     expect(same == grown && elmx_str_len(grown) == 5 &&
            !memcmp(elmx_str_bytes(grown), "abcde", 5), "chain reuses the unique prefix");
@@ -94,6 +95,68 @@ static void strings(void) {
     }
 }
 
+static elmx_w text(const char *s) { return elmx_str_of(s, (int64_t)strlen(s)); }
+
+static void pieces_are(elmx_list pieces, const char **expected, int64_t count) {
+    expect(pieces.at == 0 && elmx_list_length(pieces) == count, "piece count and position");
+    elmx_list l = pieces;
+    for (int64_t i = 0; i < count; i++, l = elmx_list_rest(l)) {
+        elmx_w piece = *elmx_list_words(l.block, l.at, 1);
+        size_t n = strlen(expected[i]);
+        expect(elmx_str_len(piece) == (int64_t)n && !memcmp(elmx_str_bytes(piece), expected[i], n),
+               "piece in order");
+    }
+    elmx_drop(pieces.block);
+}
+
+static elmx_w index_at(elmx_list positions, int64_t i) {
+    elmx_list at = elmx_list_seek(positions, i);
+    return elmx_list_item(at.block, at.at, 0, 1);
+}
+
+static void list_primitives(void) {
+    elmx_w empty = text(""), comma = text(","), s = text(",é,,🍋,");
+    pieces_are(elmx_str_split(empty, empty), NULL, 0);
+    pieces_are(elmx_str_split(empty, s), (const char *[]){",", "é", ",", ",", "🍋", ","}, 6);
+    pieces_are(elmx_str_split(comma, s), (const char *[]){"", "é", "", "🍋", ""}, 5);
+    pieces_are(elmx_str_lines(empty), (const char *[]){""}, 1);
+    elmx_list positions = elmx_str_indexes(comma, s);
+    expect(positions.at == 0 && elmx_list_length(positions) == 4 &&
+           index_at(positions, 0) == 0 && index_at(positions, 3) == 5,
+           "scalar indexes in a block");
+    elmx_drop(positions.block);
+    expect(elmx_list_empty(elmx_str_indexes(empty, s)), "no indexes for the empty substring");
+    elmx_drop(empty);
+    elmx_drop(comma);
+    elmx_drop(s);
+
+    s = text("x\r\ny\rz\n\r");
+    elmx_list lines = elmx_str_lines(s);
+    elmx_drop(s);
+    pieces_are(lines, (const char *[]){"x", "y", "z", "", ""}, 5);
+
+    /* Grow past the initial block and follow two different interior positions. */
+    elmx_w sep = text("::");
+    s = text("skip::e::f::g::h::i::j");
+    elmx_list fields = elmx_str_split(sep, s);
+    positions = elmx_str_indexes(sep, s);
+    elmx_drop(s);
+    elmx_drop(sep);
+    expect(elmx_list_length(positions) == 6 && index_at(positions, 5) == 19,
+           "index block grows");
+    elmx_drop(positions.block);
+    elmx_w skip = text("skip"), d = text("d");
+    elmx_w front = elmx_list_add(ELMX_EMPTY, &skip, 1, 1);
+    front = elmx_list_add(front, &d, 1, 1);
+    elmx_list rest = elmx_list_end(front, elmx_list_rest(fields));
+    elmx_dup(rest.block);
+    elmx_w joined = elmx_str_append_many(text("a"), text("b"), text("c"), elmx_list_rest(rest));
+    expect(elmx_str_len(joined) == 10 && !memcmp(elmx_str_bytes(joined), "abcdefghij", 10),
+           "append from an interior position through a shared tail");
+    elmx_drop(joined);
+    pieces_are(rest, (const char *[]){"skip", "d", "e", "f", "g", "h", "i", "j"}, 8);
+}
+
 /* Exercise word boundaries, the counter's 31-word batches, and growth
  * through both page cells and large buffers. The final view is unaligned. */
 static void utf8_growth(void) {
@@ -116,33 +179,47 @@ static void utf8_growth(void) {
     elmx_drop(view);
 }
 
-static void arrays(void) {
-    elmx_w a = elmx_array_new(1);
-    expect(a == elmx_array_push(a, 42, 0), "unique push reuses buffer");
-    expect(a == elmx_array_set(a, 0, 99, 0), "unique set reuses buffer");
-    elmx_dup(a);
-    elmx_w b = elmx_array_set(a, 0, 77, 0);
-    expect(a != b && elmx_array_get(a, 0) == 99 && elmx_array_get(b, 0) == 77,
+static void list_writes(void) {
+    elmx_list a = {elmx_list_block(1, 0, 1, 0), 0};
+    elmx_w block = a.block;
+    a = elmx_list_push(a, &(elmx_w){42}, 1, 0);
+    expect(a.block == block, "unique push reuses buffer");
+    a = elmx_list_set(a, 0, &(elmx_w){99}, 1, 0);
+    expect(a.block == block, "unique set reuses buffer");
+    elmx_dup(a.block);
+    elmx_list b = elmx_list_set(a, 0, &(elmx_w){77}, 1, 0);
+    expect(a.block != b.block && index_at(a, 0) == 99 && index_at(b, 0) == 77,
            "shared set copies");
-    elmx_drop(b);
-    for (int i = 1; i < 100000; ++i) a = elmx_array_push(a, i, 0);
-    expect(elmx_array_length(a) == 100000 && elmx_array_get(a, 99999) == 99999, "growth");
-    elmx_drop(a);
-    a = elmx_array_new(0);
-    for (int i = 0; i < 500; ++i) a = elmx_array_push(a, elmx_array_new(0), 1);
-    elmx_dup(a);
-    b = elmx_array_push(a, elmx_array_get(a, 0), 1);
-    elmx_drop(a);
-    b = elmx_array_set(b, 0, elmx_array_new(0), 1);
-    elmx_w item = elmx_array_get(b, 500);
-    elmx_drop(b);
-    expect(elmx_array_length(item) == 0, "get keeps the element alive");
+    elmx_drop(b.block);
+    for (elmx_w i = 1; i < 1000000; ++i) a = elmx_list_push(a, &i, 1, 0);
+    expect(elmx_list_length(a) == 1000000 && index_at(a, 999999) == 999999, "growth");
+    elmx_drop(a.block);
+
+    /* Share a pointer element with both versions, replace it, and retain the last reference. */
+    a = ELMX_NO_LIST;
+    for (int i = 0; i < 500; ++i) {
+        elmx_w s = text("kept");
+        a = elmx_list_push(a, &s, 1, 1);
+    }
+    elmx_dup(a.block);
+    elmx_w first = index_at(a, 0);
+    elmx_dup(first);
+    b = elmx_list_push(a, &first, 1, 1);
+    elmx_drop(a.block);
+    elmx_w other = text("other");
+    b = elmx_list_set(b, 0, &other, 1, 1);
+    elmx_w item = index_at(b, 500);
+    elmx_dup(item);
+    elmx_drop(b.block);
+    expect(elmx_str_len(item) == 4 && !memcmp(elmx_str_bytes(item), "kept", 4),
+           "get keeps the element alive");
     elmx_drop(item);
 }
 
 static void elmx_program(void) {
-    arrays();
+    list_writes();
     strings();
+    list_primitives();
     utf8_growth();
     expect(elmx_div(INT64_MIN, -1) == INT64_MIN && elmx_remainder_by(-1, INT64_MIN) == 0,
            "minimum signed integer divided by -1");

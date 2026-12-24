@@ -15,10 +15,10 @@ mod ownership;
 pub use ownership::check_ownership;
 
 use elmx_base::Idx;
-use elmx_core::Layout;
+use elmx_core::{Layout, NIL};
 use elmx_core::layout::{MAX_CTORS, MAX_POINTERS};
 
-use crate::ir::{Atom, BlockId, End, Func, FuncId, Low, Op, Stmt, Top, VarId};
+use crate::ir::{pointers, Atom, BlockId, Cell, ConstKind, End, Func, FuncId, Low, Op, Stmt, Top, VarId};
 
 /// A rule a Low program breaks.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -44,15 +44,35 @@ pub fn check(low: &Low) -> Result<(), Vec<LowError>> {
             program(format!("{k:?} holds a variable, a hole or a constant not before it"));
             continue;
         }
-        if c.tag as usize >= MAX_CTORS || c.fields.is_empty() {
-            program(format!("{k:?} is past the header's tag, or has no fields"));
-        }
+        let row = match c.kind {
+            ConstKind::Con(tag) => {
+                if tag as usize >= MAX_CTORS || c.fields.is_empty() {
+                    program(format!("{k:?} is past the header's tag, or has no fields"));
+                }
+                c.fields.len()
+            }
+            ConstKind::List(cell, next) => {
+                let width = cell.width.max(1) as usize;
+                let ends = match next {
+                    Atom::Const(j) => j < k && matches!(low.consts[j].kind, ConstKind::List(..)),
+                    next => next == Atom::Imm(NIL),
+                };
+                if !ends || c.fields.is_empty() || c.fields.len() % width != 0 {
+                    program(format!("{k:?} is no list"));
+                }
+                let held = |row: &[Atom]| pointers(row.iter().map(|a| a.layout(|_| Layout::Ptr)));
+                if c.fields.chunks(width).any(|row| held(row) != cell.pointers as usize) {
+                    program(format!("{k:?} holds elements not of its list's kind"));
+                }
+                width
+            }
+        };
         let layouts: Vec<Layout> = c
             .fields
             .iter()
             .map(|&a| a.layout(|_| unreachable!("no variable, checked above")))
             .collect();
-        if let Some(message) = slots(&layouts, "a constant's fields") {
+        if let Some(message) = layouts.chunks(row.max(1)).find_map(|row| slots(row, "a constant's fields")) {
             program(message);
         }
     }
@@ -89,6 +109,9 @@ fn slots(layouts: &[Layout], what: &str) -> Option<String> {
         None
     }
 }
+
+/// How a list's two values are held.
+const LIST: [Layout; 2] = [Layout::Ptr, Layout::Int];
 
 /// Checks one function.
 struct Checker<'a> {
@@ -185,6 +208,18 @@ impl Checker<'_> {
                         let want = [Layout::Slot, Layout::Ptr];
                         self.args(b, &[Atom::Var(slot), value], &want, "a store", &scope);
                     }
+                    Stmt::Pass { block, at, cell, kept } => {
+                        self.args(b, &[Atom::Var(block), at], &LIST, "a pass", &scope);
+                        let kept = f.atoms(kept);
+                        let mut ok = kept.len() == cell.pointers as usize + 1;
+                        ok &= kept.last().is_some_and(|&next| next != Atom::Hole);
+                        for &a in kept {
+                            ok &= a == Atom::Hole || self.atom(b, a, &scope) == Layout::Ptr;
+                        }
+                        if !ok {
+                            self.error(b, "a pass that keeps other than an element's pointers and what follows");
+                        }
+                    }
                 }
             } else {
                 let frame = stack.pop().expect("the top");
@@ -254,10 +289,24 @@ impl Checker<'_> {
         ok &= f.stmts.iter().all(|&s| match s {
             Stmt::Dup(v) | Stmt::Drop(v) | Stmt::Free(v) => v.index() < f.vars.len(),
             Stmt::Store { slot, value } => slot.index() < f.vars.len() && var(value),
+            Stmt::Pass { block, at, kept, .. } => {
+                block.index() < f.vars.len() && var(at) && kept.within(f.atoms.len())
+            }
             Stmt::Let { var: v, op } => {
                 v.index() < f.vars.len()
                     && match op {
-                        Op::Prim(_, a) | Op::Con(_, a) => a.within(f.atoms.len()),
+                        Op::Prim(_, a) | Op::Con(_, a) | Op::Cons(_, a) | Op::Add(_, a) | Op::Built(a) | Op::Put(_, a) | Op::Cut(a) | Op::Set(_, a) | Op::Push(_, a) | Op::Append(_, a) => {
+                            a.within(f.atoms.len())
+                        }
+                        Op::Seek(block, at, i) => var(block) && var(at) && var(i),
+                        Op::Item { block, at, .. }
+                        | Op::Out { block, at, .. }
+                        | Op::Next(_, block, at)
+                        | Op::After(block, at)
+                        | Op::Lend(block, at)
+                        | Op::More(block, at) => {
+                            var(block) && var(at)
+                        }
                         Op::Apply(g, a) => var(g) && a.within(f.atoms.len()),
                         Op::Call(g, a) | Op::Closure(g, a) => {
                             g.index() < self.low.funcs.len() && a.within(f.atoms.len())
@@ -364,13 +413,18 @@ impl Checker<'_> {
             Op::Prim(p, args) => {
                 let info = p.info();
                 self.args(b, f.atoms(args), &info.operands(), "a primitive", scope);
+                if op.lists() {
+                    self.results(b, var, &LIST[1..], "a primitive");
+                }
                 info.result.layout()
             }
             Op::Call(g, args) => {
                 let want = self.entry(g);
                 self.pass(b, f.atoms(args), &want, self.low.funcs[g].tokens, "a call", scope);
-                self.results(b, var, g);
-                Some(self.low.layouts[self.low.funcs[g].ret[0]])
+                let ret: Vec<Layout> =
+                    self.low.funcs[g].ret.iter().map(|&l| self.low.layouts[l]).collect();
+                self.results(b, var, &ret[1..], &format!("{g:?}"));
+                Some(ret[0])
             }
             Op::Apply(func, args) => {
                 if self.atom(b, func, scope) != Layout::Ptr || args.len == 0 {
@@ -417,6 +471,85 @@ impl Checker<'_> {
                 self.fields(b, &layouts, "a constructor's fields");
                 Some(Layout::Ptr)
             }
+            Op::Item { block, at, slot, cell } | Op::Out { block, at, slot, cell } => {
+                self.args(b, &[block, at], &LIST, "an item", scope);
+                if slot >= cell.width || (slot < cell.pointers) != (layout == Layout::Ptr) {
+                    self.error(b, "an item past its element, or of the wrong kind");
+                }
+                if matches!(op, Op::Out { .. }) && slot >= cell.pointers {
+                    self.error(b, "a scalar moved out");
+                }
+                None
+            }
+            Op::Lend(block, at) | Op::More(block, at) => {
+                self.args(b, &[block, at], &LIST, "a list written in place", scope);
+                Some(Layout::Int)
+            }
+            Op::Put(cell, args) => {
+                let (to, words) = f.atoms(args).split_at(2.min(args.len as usize));
+                self.args(b, to, &LIST, "a list written in place", scope);
+                self.elements(b, cell, words, scope);
+                if words.len() != cell.width as usize {
+                    self.error(b, "several elements written in place at once");
+                }
+                Some(Layout::Int)
+            }
+            Op::Cut(args) => {
+                let want = [Layout::Ptr, Layout::Int, Layout::Ptr, Layout::Int];
+                self.args(b, f.atoms(args), &want, "the end of a list", scope);
+                self.results(b, var, &LIST[1..], "a list");
+                Some(Layout::Ptr)
+            }
+            Op::Seek(block, at, i) => {
+                let want = [Layout::Ptr, Layout::Int, Layout::Int];
+                self.args(b, &[block, at, i], &want, "a place in a list", scope);
+                self.results(b, var, &LIST[1..], "a place in a list");
+                Some(Layout::Ptr)
+            }
+            Op::Append(_, args) => {
+                let want = [Layout::Ptr, Layout::Int, Layout::Ptr, Layout::Int];
+                self.args(b, f.atoms(args), &want, "two lists", scope);
+                self.results(b, var, &LIST[1..], "a list");
+                Some(Layout::Ptr)
+            }
+            Op::Set(cell, args) | Op::Push(cell, args) => {
+                let want = [Layout::Ptr, Layout::Int, Layout::Int];
+                let want = &want[..if matches!(op, Op::Set(..)) { 3 } else { 2 }];
+                let (list, words) = f.atoms(args).split_at(want.len().min(args.len as usize));
+                self.args(b, list, want, "a list written to", scope);
+                self.elements(b, cell, words, scope);
+                if words.len() != cell.width as usize {
+                    self.error(b, "several elements written to a list at once");
+                }
+                self.results(b, var, &LIST[1..], "a list");
+                Some(Layout::Ptr)
+            }
+            Op::Next(_, block, at) | Op::After(block, at) => {
+                self.args(b, &[block, at], &LIST, "what follows an element", scope);
+                Some(if matches!(op, Op::Next(..)) { Layout::Ptr } else { Layout::Int })
+            }
+            Op::Cons(cell, args) => {
+                let atoms = f.atoms(args);
+                let (words, list) = atoms.split_at(atoms.len().saturating_sub(2));
+                self.elements(b, cell, words, scope);
+                self.args(b, list, &LIST, "the rest of a list", scope);
+                self.results(b, var, &LIST[1..], "a list");
+                Some(Layout::Ptr)
+            }
+            Op::Add(cell, args) => {
+                let (to, words) = f.atoms(args).split_first().map_or((None, &[][..]), |(&to, w)| (Some(to), w));
+                if to.is_none_or(|to| self.atom(b, to, scope) != Layout::Ptr) {
+                    self.error(b, "elements added to no list");
+                }
+                self.elements(b, cell, words, scope);
+                Some(Layout::Ptr)
+            }
+            Op::Built(args) => {
+                let want = [Layout::Ptr, Layout::Ptr, Layout::Int];
+                self.args(b, f.atoms(args), &want, "the end of a list", scope);
+                self.results(b, var, &LIST[1..], "a list");
+                Some(Layout::Ptr)
+            }
             // Whether it follows its call is for the call to check ([`Checker::results`]).
             Op::Result(..) => None,
             Op::Root => Some(Layout::Slot),
@@ -446,22 +579,39 @@ impl Checker<'_> {
         }
     }
 
-    /// Checks that the results of `g` after its first follow its call in `b`, which binds `var`,
-    /// and that no other are taken from it.
-    fn results(&mut self, b: BlockId, var: VarId, g: FuncId) {
+    /// Checks `words`, one or more elements of a list of `cell`s.
+    fn elements(&mut self, b: BlockId, cell: Cell, words: &[Atom], scope: &Scope) {
+        let layouts: Vec<Layout> = words.iter().map(|&a| self.atom(b, a, scope)).collect();
+        let width = cell.width.max(1) as usize;
+        let row = |row: &[Layout]| {
+            row.iter().zip(0..).all(|(&l, k)| (l == Layout::Ptr) == (k < cell.pointers))
+        };
+        if cell.width == 0 || cell.width as usize > MAX_POINTERS || cell.pointers > cell.width {
+            self.error(b, "elements past a block's header");
+        }
+        if layouts.is_empty() || layouts.len() % width != 0 || !layouts.chunks(width).all(row) {
+            self.error(b, "elements not of their list's kind");
+        }
+    }
+
+    /// Checks that the results after its first of what binds `var` in `b`, held as `want`, are taken
+    /// after it in order, before anything else gives results, and that no other are taken from it.
+    fn results(&mut self, b: BlockId, var: VarId, want: &[Layout], what: &str) {
         let (f, low) = (self.f, self.low);
         let of = |s: &Stmt| match *s {
             Stmt::Let { var: r, op: Op::Result(call, k) } if call == var => Some((r, k)),
             _ => None,
         };
         let after = f.stmts(b).iter().skip_while(|s| !matches!(s, Stmt::Let { var: v, .. } if *v == var));
-        let follow = after.skip(1).filter(|s| !matches!(s, Stmt::Dup(_) | Stmt::Drop(_))).map_while(of);
+        // They are the last ones given: nothing else that gives some may come before they are taken.
+        let gives = |s: &&Stmt| matches!(s, Stmt::Let { op, .. }
+            if op.lists() || matches!(op, Op::Call(..) | Op::Apply(..)));
+        let follow = after.skip(1).take_while(|s| !gives(s)).filter_map(of);
         let held = |(r, k): (VarId, u32)| (k, low.layouts[f.vars[r].layout]);
-        let want = low.funcs[g].ret.iter().enumerate().skip(1);
-        let want: Vec<(u32, Layout)> = want.map(|(k, &l)| (k as u32, low.layouts[l])).collect();
+        let want: Vec<(u32, Layout)> = (1..).zip(want.iter().copied()).collect();
         let taken = f.stmts.iter().filter_map(of).count();
         if taken != want.len() || !follow.map(held).eq(want) {
-            self.error(b, format!("the results of {g:?} are not all taken after its call"));
+            self.error(b, format!("the results of {what} are not all taken after it"));
         }
     }
 
@@ -676,6 +826,180 @@ pub(super) mod tests {
         Range::push(&mut f.atoms, items.iter().copied())
     }
 
+    /// Prepend a (String, Int), take it apart and rebuild it in front of the tail.
+    /// The two list results carry their positions through separate Result bindings.
+    pub(crate) fn list_program(edit: impl FnOnce(&mut Build, &mut Vec<Stmt>)) -> Low {
+        use Atom::Var as V;
+        use Layout::{Int, Ptr};
+        let mut low = Low::default();
+        let mut b = Build::new(0, Ptr, &mut low);
+        b.f.ret.push(low.layouts.intern(Int));
+        let [s, tail, pos, block, at, head, number, next, after, builder, out, end] =
+            [Ptr, Ptr, Int, Ptr, Int, Ptr, Int, Ptr, Int, Ptr, Ptr, Int]
+                .map(|l| b.var(l, &mut low));
+        let start = b.var(Ptr, &mut low);
+        let cell = Cell { width: 2, pointers: 1 };
+        let item = |slot| Op::Item { block: V(block), at: V(at), slot, cell };
+        let bind = |var, op| Stmt::Let { var, op };
+        let mut stmts = vec![
+            bind(block, Op::Cons(cell, b.atoms(&[V(s), Atom::Int(7), V(tail), V(pos)]))),
+            bind(at, Op::Result(block, 1)),
+            bind(head, item(0)),
+            bind(number, item(1)),
+            bind(next, Op::Next(cell, V(block), V(at))),
+            bind(after, Op::After(V(block), V(at))),
+            Stmt::Pass { block, at: V(at), cell, kept: b.atoms(&[V(head), V(next)]) },
+            bind(builder, Op::Add(cell, b.atoms(&[V(start), V(head), V(number)]))),
+            bind(out, Op::Built(b.atoms(&[V(builder), V(next), V(after)]))),
+            bind(end, Op::Result(out, 1)),
+        ];
+        edit(&mut b, &mut stmts);
+        let results = b.atoms(&[V(out), V(end)]);
+        b.block_of(&[s, tail, pos, start], None, &stmts, End::Return(results));
+        low.roots.push(Top::Func(low.funcs.push(b.f)));
+        low
+    }
+
+    #[test]
+    fn list_operations_check() {
+        assert_eq!(check(&list_program(|_, _| {})), Ok(()));
+        // A pass may discard an element pointer, but must retain the next block.
+        let discarded = list_program(|b, stmts| {
+            let Stmt::Pass { kept, .. } = &mut stmts[6] else { unreachable!() };
+            *kept = b.atoms(&[Atom::Hole, Atom::Var(VarId(7))]);
+        });
+        assert_eq!(check(&discarded), Ok(()));
+    }
+
+    #[test]
+    fn list_reads_and_results_are_checked() {
+        let cell = Cell { width: 2, pointers: 1 };
+        let (ptr, int) = (Atom::Imm(NIL), Atom::Int(0));
+        let item = |block, at, slot| Op::Item { block, at, slot, cell };
+        let bad = [
+            (2, item(int, int, 0), "an item given Int"),
+            (2, item(ptr, ptr, 0), "an item given Ptr"),
+            (2, item(ptr, int, 2), "an item past its element"),
+            (2, item(ptr, int, 1), "of the wrong kind"),
+            (3, item(ptr, int, 0), "of the wrong kind"),
+            (4, Op::Next(cell, int, int), "what follows an element given Int"),
+            (4, Op::Next(cell, ptr, ptr), "what follows an element given Ptr"),
+            (5, Op::After(int, int), "what follows an element given Int"),
+            (5, Op::After(ptr, ptr), "what follows an element given Ptr"),
+            (4, Op::After(ptr, int), "held as Ptr, its value as Some(Int)"),
+            (5, Op::Next(cell, ptr, int), "held as Int, its value as Some(Ptr)"),
+            (1, Op::Result(VarId(3), 2), "the results of a list"),
+            (9, Op::Result(VarId(10), 0), "the results of a list"),
+            (2, item(Atom::Var(VarId(99)), int, 0), "outside the function's arrays"),
+        ];
+        for (i, op, rule) in bad {
+            let low = with(list_program(|_, _| {}), i, |_| op);
+            let errors = check(&low).expect_err(rule);
+            assert!(errors.iter().any(|e| e.message.contains(rule)), "{op:?}: {errors:?}");
+        }
+    }
+
+    #[test]
+    fn list_writes_and_passes_are_checked() {
+        let cell = Cell { width: 2, pointers: 1 };
+        let (p, i) = (Atom::Imm(NIL), Atom::Int(0));
+        let header = "elements past a block's header";
+        let element = "elements not of their list's kind";
+        let pass = "a pass that keeps other than";
+        let bad: &[(usize, Cell, &[Atom], &str)] = &[
+            (0, Cell { width: 0, pointers: 0 }, &[i, p, i], header),
+            (0, Cell { width: MAX_POINTERS as u32 + 1, pointers: 0 }, &[i, p, i], header),
+            (7, Cell { width: 1, pointers: 2 }, &[p, p], header),
+            (0, cell, &[p, i], element),
+            (0, cell, &[p, p, i], element),
+            (0, cell, &[p, i, i, p, p, i], element),
+            (0, cell, &[p, i, i, i], "the rest of a list given Int"),
+            (0, cell, &[p, i, p, p], "the rest of a list given Ptr"),
+            (0, cell, &[p], "the rest of a list with 1 operands"),
+            (7, cell, &[], "elements added to no list"),
+            (7, cell, &[i, p, i], "elements added to no list"),
+            (7, cell, &[p], element),
+            (7, cell, &[p, p], element),
+            (7, cell, &[p, p, i, p, p], element),
+            (8, cell, &[p, p], "the end of a list with 2 operands"),
+            (8, cell, &[i, p, i], "the end of a list given Int"),
+            (8, cell, &[p, i, i], "the end of a list given Int"),
+            (8, cell, &[p, p, p], "the end of a list given Ptr"),
+            (6, cell, &[p], pass),
+            (6, cell, &[p, p, p], pass),
+            (6, cell, &[p, Atom::Hole], pass),
+            (6, cell, &[i, p], pass),
+            (6, cell, &[p, i], pass),
+        ];
+        for &(index, cell, args, rule) in bad {
+            let low = list_program(|b, stmts| {
+                let a = b.atoms(args);
+                match &mut stmts[index] {
+                    Stmt::Let { op: op @ Op::Cons(..), .. } => *op = Op::Cons(cell, a),
+                    Stmt::Let { op: op @ Op::Add(..), .. } => *op = Op::Add(cell, a),
+                    Stmt::Let { op: op @ Op::Built(..), .. } => *op = Op::Built(a),
+                    Stmt::Pass { kept, .. } => *kept = a,
+                    _ => unreachable!(),
+                }
+            });
+            let errors = check(&low).expect_err(rule);
+            assert!(errors.iter().any(|e| e.message.contains(rule)), "{rule}: {errors:?}");
+        }
+        for (block, at, rule) in [
+            (VarId(2), i, "a pass given Int"),
+            (VarId(3), p, "a pass given Ptr"),
+            (VarId(99), i, "outside the function's arrays"),
+        ] {
+            let low = list_program(|b, stmts| {
+                stmts[6] = Stmt::Pass { block, at, cell, kept: b.atoms(&[p, p]) };
+            });
+            let errors = check(&low).expect_err(rule);
+            assert!(errors.iter().any(|e| e.message.contains(rule)), "{rule}: {errors:?}");
+        }
+    }
+
+    #[test]
+    fn a_constant_constructor_must_have_fields() {
+        let mut low = Low::default();
+        low.consts.push(Const { kind: ConstKind::Con(0), fields: Vec::new() });
+        let errors = check(&low).expect_err("an empty constructor");
+        assert!(errors.iter().any(|e| e.message.contains("or has no fields")), "{errors:?}");
+    }
+
+    #[test]
+    fn a_list_constants_pointer_count_must_match_its_elements() {
+        let mut low = Low::default();
+        low.consts.push(Const {
+            kind: ConstKind::List(Cell { width: 1, pointers: 1 }, Atom::Imm(NIL)),
+            fields: vec![Atom::Int(7)],
+        });
+        check(&low).expect_err("a scalar in the pointer prefix");
+    }
+
+    #[test]
+    fn list_constants_hold_complete_elements_and_end_in_an_earlier_list_or_nil() {
+        let cell = Cell { width: 2, pointers: 1 };
+        let nil = Atom::Imm(NIL);
+        let pair = [nil, Atom::Int(1)];
+        let mut low = Low::default();
+        let tail =
+            low.consts.push(Const { kind: ConstKind::List(cell, nil), fields: pair.to_vec() });
+        let head = low
+            .consts
+            .push(Const { kind: ConstKind::List(cell, Atom::Const(tail)), fields: pair.repeat(2) });
+        assert_eq!(check(&low), Ok(()));
+        for (next, fields) in [
+            (Atom::Const(head), pair.to_vec()),
+            (Atom::Int(0), pair.to_vec()),
+            (nil, vec![]),
+            (nil, vec![nil]),
+        ] {
+            low.consts[head] = Const { kind: ConstKind::List(cell, next), fields };
+            let errors = check(&low).expect_err("malformed list constant");
+            assert!(errors.iter().any(|e| e.message.contains("is no list")), "{errors:?}");
+        }
+    }
+
     #[test]
     fn a_valid_program_checks() {
         assert_eq!(check(&program()), Ok(()));
@@ -813,27 +1137,32 @@ pub(super) mod tests {
             }),
             ("holds a variable, a hole or a constant not before it", {
                 let mut low = program();
-                low.consts.push(Const { tag: 0, fields: vec![Atom::Const(ConstId(0))] });
+                low.consts
+                    .push(Const { kind: ConstKind::Con(0), fields: vec![Atom::Const(ConstId(0))] });
                 low
             }),
             ("is past the header's tag", {
                 let mut low = program();
-                low.consts.push(Const { tag: MAX_CTORS as u32, fields: vec![Atom::Int(1)] });
-                low
-            }),
-            ("or has no fields", {
-                let mut low = program();
-                low.consts.push(Const { tag: 0, fields: Vec::new() });
+                low.consts.push(Const {
+                    kind: ConstKind::Con(MAX_CTORS as u32),
+                    fields: vec![Atom::Int(1)],
+                });
                 low
             }),
             ("a constant's fields are not pointer-like first", {
                 let mut low = program();
-                low.consts.push(Const { tag: 0, fields: vec![Atom::Int(1), Atom::Imm(0)] });
+                low.consts.push(Const {
+                    kind: ConstKind::Con(0),
+                    fields: vec![Atom::Int(1), Atom::Imm(0)],
+                });
                 low
             }),
             ("a constant's fields hold 256 pointers", {
                 let mut low = program();
-                low.consts.push(Const { tag: 0, fields: vec![Atom::Imm(0); MAX_POINTERS + 1] });
+                low.consts.push(Const {
+                    kind: ConstKind::Con(0),
+                    fields: vec![Atom::Imm(0); MAX_POINTERS + 1],
+                });
                 low
             }),
             ("a global's function", {

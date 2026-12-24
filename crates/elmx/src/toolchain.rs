@@ -25,15 +25,18 @@ pub enum Profile {
 impl Profile {
     /// The compiler flags.
     pub fn flags(self) -> impl Iterator<Item = &'static str> {
-        const COMMON: [&str; 5] = [
+        const COMMON: [&str; 6] = [
             "-std=c11",
             "-pthread",
             "-fstack-clash-protection",
             "-fno-strict-aliasing",
             "-ffp-contract=off",
+            // A constant's count of 0 keeps it from being freed or grown, which gcc cannot see.
+            "-Wno-free-nonheap-object",
         ];
         let own: &[&str] = match self {
-            Profile::Normal => &["-O2"],
+            // Without the second, where a hot loop lands decides its speed: 30 % of bench Points.
+            Profile::Normal => &["-O2", "-falign-loops=32"],
             Profile::Sanitize => &[
                 "-O1",
                 "-g",

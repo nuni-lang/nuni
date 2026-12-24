@@ -8,9 +8,10 @@
  * then its fields. What the fields are is the header's kind:
  *   ELMX_CON      a constructor or a record: its fields, the pointer-like ones first (`scan`
  *                 of them), then the rest;
- *   ELMX_ARRAY    length, capacity, then elements (scan marks pointer-like elements);
  *   ELMX_STRING   its byte length, then its bytes (a builder's tag is log2 capacity);
  *   ELMX_SLICE    its byte length, backing string, and address of its first byte;
+ *   ELMX_LIST     a block of a list's elements (list.c): a tag of the words of one, `scan` of
+ *                 them pointer-like;
  *   ELMX_CLOSURE  its code's info record (elmx_info), then its captures, the pointer-like
  *                 ones first (`scan` of them);
  *   ELMX_PAP      a partial application: the closure, the count of arguments it holds, then
@@ -33,7 +34,7 @@
 
 typedef uintptr_t elmx_w;
 
-enum { ELMX_CON, ELMX_STRING, ELMX_CLOSURE, ELMX_PAP, ELMX_ARRAY, ELMX_SLICE };
+enum { ELMX_CON, ELMX_STRING, ELMX_CLOSURE, ELMX_PAP, ELMX_SLICE, ELMX_LIST };
 
 /* `rc` counts the references to the object; 0 marks one never counted: static data, an
  * immortal top-level value, or an object whose count would pass 2^31 - 1, which stops
@@ -79,6 +80,29 @@ _Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "headers are little-en
 #define ELMX_H(v) ((elmx_hdr *)(v))
 #define ELMX_F(v) ((elmx_w *)((elmx_hdr *)(v) + 1))
 
+/* A list's block, and a list, which is one and the position in it of its first element: list.c
+ * says how they are used. */
+typedef struct {
+    elmx_hdr h;
+    uint32_t used, end;
+    /* The elements it has room for, and where the list it goes on with starts. */
+    uint32_t cap, next_at;
+    /* The block of that list, or ELMX_EMPTY. */
+    elmx_w next;
+    elmx_w at[];
+} elmx_block;
+
+typedef struct {
+    elmx_w block;
+    int64_t at;
+} elmx_list;
+
+#define ELMX_BLOCK_FIELDS 3
+_Static_assert(sizeof(elmx_block) == (1 + ELMX_BLOCK_FIELDS) * sizeof(elmx_w), "a block's fields");
+
+#define ELMX_EMPTY ((elmx_w)1)
+#define ELMX_BLOCK(v) ((elmx_block *)(v))
+
 /* A closure's code: the closure itself, then its arguments, one word each. */
 typedef elmx_w (*elmx_code)(elmx_w self, const elmx_w *args);
 
@@ -112,7 +136,7 @@ enum { ELMX_NIL = 0, ELMX_CONS = 1 };
  *   - elmx_apply consumes the function and the arguments; a partial application owns the
  *     closure and the arguments it holds.
  *   - Making an object (elmx_con, elmx_closure, elmx_pap) consumes what it stores.
- *   - Array writes, string push and ++ consume their arguments. Other primitives borrow them.
+ *   - List writes, string push and ++ consume their arguments. Other primitives borrow them.
  *     Every primitive's result is its caller's.
  *   - Reading a field, a tag or a top-level value borrows: the reader dups what it keeps.
  *   - Filling a hole (ELMX_HOLE) borrows the object and consumes the value stored.

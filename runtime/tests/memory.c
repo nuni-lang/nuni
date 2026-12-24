@@ -15,22 +15,18 @@ static void expect_empty(const char *what) {
 
 static elmx_w text(const char *s) { return elmx_str_of(s, (int64_t)strlen(s)); }
 
-/* The list of Ints 0 .. n - 1, as compiled code holds one: the tail first. */
-static elmx_w int_list(int64_t n) {
-    elmx_w list = ELMX_NIL_WORD;
+/* Use many blocks so a recursive drop would still overflow the test thread's stack. */
+static elmx_list int_list(int64_t n) {
+    elmx_list list = ELMX_NO_LIST;
     while (n > 0) {
-        elmx_w cell = elmx_con(ELMX_CONS, 1, 2);
-        ELMX_F(cell)[0] = list;
-        ELMX_F(cell)[1] = (elmx_w)--n;
-        list = cell;
+        int64_t start = n > 64 ? n - 64 : 0;
+        elmx_w block = elmx_list_block((size_t)(n - start), 0, 1, 0);
+        for (elmx_w i = (elmx_w)start; i < (elmx_w)n; i++)
+            block = elmx_list_add(block, &i, 1, 0);
+        list = elmx_list_end(block, list);
+        n = start;
     }
     return list;
-}
-
-static int64_t list_length(elmx_w list) {
-    int64_t n = 0;
-    for (; ELMX_CONS_P(list); list = ELMX_F(list)[0]) n++;
-    return n;
 }
 
 static struct {
@@ -44,19 +40,21 @@ static void static_objects_and_immediates_are_not_counted(void) {
     elmx_dup(s);
     elmx_drop(s);
     elmx_drop(s);
-    elmx_drop(ELMX_NIL_WORD);
+    elmx_drop(ELMX_EMPTY);
     expect(ELMX_H(s)->rc == 0, "a static object keeps no count");
     expect_empty("static objects and immediates are not counted");
 }
 
 static void the_last_drop_frees_what_only_it_held(void) {
     elmx_w shared = text("shared");
-    elmx_w list = elmx_cons_word(shared, elmx_cons_word(text("b"), ELMX_NIL_WORD));
+    elmx_w b = text("b");
+    elmx_list tail = elmx_list_cons(&b, ELMX_NO_LIST, 1, 1);
+    elmx_list list = elmx_list_end(elmx_list_add(ELMX_EMPTY, &shared, 1, 1), tail);
     elmx_dup(shared);
-    elmx_dup(list);
-    elmx_drop(list);
+    elmx_dup(list.block);
+    elmx_drop(list.block);
     expect(elmx_live_objects() == 4, "a shared list survives one drop");
-    elmx_drop(list);
+    elmx_drop(list.block);
     expect(elmx_live_objects() == 1 && ELMX_H(shared)->rc == 1, "a shared head survives its list");
     elmx_drop(shared);
     expect_empty("the last drop frees what only it held");
@@ -68,11 +66,11 @@ static void *drop_list(void *list) {
 }
 
 static void a_long_list_is_freed_on_a_small_stack(void) {
-    elmx_w list = int_list(10000000);
+    elmx_list list = int_list(10000000);
     pthread_attr_t attr;
     pthread_t thread;
     if (pthread_attr_init(&attr) != 0 || pthread_attr_setstacksize(&attr, (size_t)1 << 16) != 0 ||
-        pthread_create(&thread, &attr, drop_list, (void *)list) != 0 || pthread_join(thread, NULL) != 0)
+        pthread_create(&thread, &attr, drop_list, (void *)list.block) != 0 || pthread_join(thread, NULL) != 0)
         elmx_internal("a thread of 64 KiB");
     expect_empty("a list of 10^7 is freed on a stack of 64 KiB");
 }
@@ -81,13 +79,13 @@ static void a_long_list_is_freed_on_a_small_stack(void) {
  * `List Int`: as compiled closure code, it consumes itself and its arguments. */
 static elmx_w mixed_code(elmx_w self, const elmx_w *a);
 
-static const elmx_info mixed = {mixed_code, 4, (const uint8_t[]){1, 0, 0, 1}};
+static const elmx_info mixed = {mixed_code, 5, (const uint8_t[]){1, 0, 0, 1, 0}};
 
 static elmx_w mixed_code(elmx_w self, const elmx_w *a) {
     const elmx_w k[] = {ELMX_F(self)[1], ELMX_F(self)[2]};
     elmx_take_captures(self);
     int64_t sum = elmx_str_len(k[0]) + (int64_t)k[1] + elmx_str_len(a[0]) + (int64_t)a[1] +
-                  (int64_t)elmx_word_float(a[2]) + list_length(a[3]);
+                  (int64_t)elmx_word_float(a[2]) + elmx_list_length((elmx_list){a[3], (int64_t)a[4]});
     elmx_drop(k[0]);
     elmx_drop(a[0]);
     elmx_drop(a[3]);
@@ -110,18 +108,22 @@ static void partial_applications_own_what_they_hold(void) {
     expect_empty("a partial application's drop frees its pointer-like arguments only");
     p = mixed_pap();
     elmx_dup(p);
-    const elmx_w last[] = {int_list(3)};
-    expect(elmx_apply(p, 1, last) == 3 + 10 + 2 + 20 + 1 + 3, "a shared partial application applied");
+    elmx_list tail = elmx_list_rest(int_list(4));
+    const elmx_w last[] = {tail.block, (elmx_w)tail.at};
+    expect(elmx_apply(p, 2, last) == 3 + 10 + 2 + 20 + 1 + 3, "a shared partial application applied");
     expect(elmx_live_objects() == 4, "a shared partial application survives its application");
     elmx_drop(p);
     expect_empty("applying a shared partial application consumes its reference");
 }
 
 static void top_level_values_are_immortal_until_released(void) {
-    elmx_w first = elmx_immortal(elmx_cons_word(text("x"), ELMX_NIL_WORD));
-    elmx_w second = elmx_con(0, 2, 2);
+    elmx_w x = text("x");
+    elmx_list list = elmx_list_cons(&x, ELMX_NO_LIST, 1, 1);
+    elmx_w first = elmx_immortal(list.block);
+    elmx_w second = elmx_con(0, 2, 3);
     ELMX_F(second)[0] = first;
     ELMX_F(second)[1] = text("y");
+    ELMX_F(second)[2] = (elmx_w)list.at;
     elmx_immortal(second);
     elmx_dup(first);
     elmx_drop(first);

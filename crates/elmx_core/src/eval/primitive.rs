@@ -82,11 +82,31 @@ impl Primitive {
             Self::Debug => return heap.string(heap.debug(args[0]).as_bytes()),
         };
         match p {
-            Prim::ArrayNew => heap.array_new(int(0)?.max(0) as usize),
-            Prim::ArrayLength => Ok(Value::Int(heap.array(args[0]).len() as i64)),
-            Prim::ArrayGet => Ok(heap.array(args[0])[int(1)? as usize]),
-            Prim::ArraySet => heap.array_write(args[0], Some(int(1)? as usize), args[2]),
-            Prim::ArrayPush => heap.array_write(args[0], None, args[1]),
+            Prim::ListLength => Ok(Value::Int(heap.list_index(args[0])?.len() as i64)),
+            Prim::ListGet => {
+                let cell = heap.list_index(args[0])?[int(1)? as usize];
+                Ok(heap.field(Value::Obj(cell), 0))
+            }
+            Prim::ListSet => {
+                // Core still has cells. Copy just the prefix and share the tail.
+                let mut xs = args[0];
+                let mut prefix = Vec::new();
+                for _ in 0..int(1)? {
+                    prefix.push(heap.field(xs, 0));
+                    xs = heap.field(xs, 1);
+                }
+                prefix.push(args[2]);
+                heap.list_onto(prefix, heap.field(xs, 1))
+            }
+            Prim::ListAppend => {
+                let items = heap.items(args[0]);
+                heap.list_onto(items, args[1])
+            }
+            Prim::ListPush => {
+                let mut items = heap.items(args[0]);
+                items.push(args[1]);
+                heap.list_onto(items, Value::Imm(UnionId::LIST, NIL))
+            }
             Prim::Add | Prim::FloatAdd => number(i64::wrapping_add, |x, y| x + y),
             Prim::Sub | Prim::FloatSub => number(i64::wrapping_sub, |x, y| x - y),
             Prim::Mul | Prim::FloatMul => number(i64::wrapping_mul, |x, y| x * y),
@@ -176,6 +196,15 @@ impl Primitive {
                 let suffix: Vec<u8> = rest.flat_map(|s| heap.str(s)).copied().collect();
                 heap.push_bytes(args[0], &suffix)
             }
+            Prim::StrRepeat => {
+                let bytes = heap.str(args[1]).repeat(int(0)?.max(0) as usize);
+                heap.string(&bytes)
+            }
+            Prim::StrJoin => {
+                let pieces: Vec<&[u8]> = heap.items(args[1]).into_iter().map(|s| heap.str(s)).collect();
+                let bytes = pieces.join(heap.str(args[0]));
+                heap.string(&bytes)
+            }
             Prim::StrSlice => heap.slice(args[2], Prim::slice(heap.str(args[2]), int(0)?, int(1)?)),
             Prim::StrSplit => {
                 let (sep, s) = (text(heap, args[0])?, text(heap, args[1])?);
@@ -213,20 +242,11 @@ impl Primitive {
                 }
                 heap.list_onto(indexes, Value::Imm(UnionId::LIST, NIL))
             }
-            Prim::StrWords | Prim::StrLines => {
+            Prim::StrLines => {
                 let s = text(heap, args[0])?;
                 let mut pieces = Vec::new();
-                if p == Prim::StrWords {
-                    for word in s.split(Prim::space).filter(|w| !w.is_empty()) {
-                        pieces.push(heap.string(word.as_bytes())?);
-                    }
-                    if pieces.is_empty() {
-                        pieces.push(heap.string(b"")?);
-                    }
-                } else {
-                    for line in s.replace("\r\n", "\n").split(['\r', '\n']) {
-                        pieces.push(heap.string(line.as_bytes())?);
-                    }
+                for line in s.replace("\r\n", "\n").split(['\r', '\n']) {
+                    pieces.push(heap.string(line.as_bytes())?);
                 }
                 heap.list_onto(pieces, Value::Imm(UnionId::LIST, NIL))
             }
@@ -239,6 +259,12 @@ impl Primitive {
             Prim::StrPrevious => {
                 Ok(Value::Int(Prim::previous(heap.str(args[0]), int(1)? as usize) as i64))
             }
+            Prim::StrSkipSpaces | Prim::StrWordEnd => Ok(Value::Int(Prim::word_scan(
+                heap.str(args[0]),
+                int(1)?,
+                p == Prim::StrSkipSpaces,
+            ))),
+            Prim::StrPiece => heap.slice(args[0], Prim::piece(heap.str(args[0]), int(1)?, int(2)?)),
             Prim::CharWidth => Ok(Value::Int(character()?.len_utf8() as i64)),
             Prim::StrPush => {
                 let Value::Char(c) = args[1] else { return Err(confused(args[1])) };

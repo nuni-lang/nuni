@@ -1,10 +1,10 @@
 //! Optimization of monomorphic Core: [`specialize`] and [`simplify`] in turn, as each finds
-//! work for the other, and [`fuse`] between them. A function copied into its caller shows which functions the caller
+//! work for the other, and [`fuse`] between them; then [`whole`], of what was not fused. A function copied into its caller shows which functions the caller
 //! passes on, and a specialized one is smaller and calls what it was given directly.
 
 use elmx_core::{Core, DefId};
 
-use crate::{fuse, simplify, specialize};
+use crate::{fuse, simplify, specialize, whole};
 
 /// How often the two run: a function passed through an object is known after the first.
 const ROUNDS: usize = 3;
@@ -18,6 +18,8 @@ pub fn optimize(core: &Core, roots: &[DefId]) -> (Core, Vec<DefId>) {
         (core, roots) = checked("fuse", fuse(&core, &roots));
         (core, roots) = checked("specialize", specialize(&core, &roots));
     }
+    (core, roots) = checked("simplify", simplify(&core, &roots));
+    (core, roots) = checked("whole", whole(&core, &roots));
     checked("simplify", simplify(&core, &roots))
 }
 

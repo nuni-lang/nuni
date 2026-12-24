@@ -25,8 +25,8 @@ mod primitive;
 use elmx_base::{Idx, IndexVec, Range};
 use elmx_core::{Limits, Outcome, StrId, Trap};
 
-use crate::ir::{Atom, BlockId, ConstId, End, FuncId, GlobalId, Low, Op, Stmt, Top, VarId};
-use heap::{Heap, Obj, Value, confused};
+use crate::ir::{Atom, BlockId, ConstId, ConstKind, End, FuncId, GlobalId, Low, Op, Stmt, Top, VarId};
+use heap::{Heap, List, Obj, Value, confused};
 
 /// Runs `low` within the default limits: its globals in order, then prints its first root
 /// and a newline if that is a global (a `String`).
@@ -108,8 +108,13 @@ impl<'l> Machine<'l> {
             depth: limits.depth,
         };
         for c in low.consts.iter() {
-            let fields = c.fields.iter().map(|&a| m.atom(a)).collect();
-            let v = m.heap.place(Obj::Con { tag: c.tag, fields });
+            let fields: Vec<Value> = c.fields.iter().map(|&a| m.atom(a)).collect();
+            let v = m.heap.place(match c.kind {
+                ConstKind::Con(tag) => Obj::Con { tag, fields: fields.into() },
+                ConstKind::List(cell, next) => {
+                    Obj::List(List { cell, words: fields, used: 0, next: (m.atom(next), 0) })
+                }
+            });
             m.consts.push(v);
         }
         m
@@ -211,7 +216,7 @@ impl<'l> Machine<'l> {
                     }
                     return Ok(self.enter(func, &[captures, args].concat()));
                 }
-                Obj::Array(_) | Obj::Con { .. } | Obj::Slice { .. } | Obj::Str(_) => {
+                Obj::Con { .. } | Obj::List(_) | Obj::Slice { .. } | Obj::Str(_) => {
                     return Err(confused(f, "a function"));
                 }
             }
@@ -253,6 +258,12 @@ impl<'l> Machine<'l> {
                 self.at.stmt += 1;
                 return Ok(Step::Run);
             }
+            Stmt::Pass { block, at, kept, .. } => {
+                let kept: Vec<Value> = func.atoms(kept).iter().map(|&a| self.atom(a)).collect();
+                self.heap.pass(self.atom(Atom::Var(block)), self.atom(at), &kept)?;
+                self.at.stmt += 1;
+                return Ok(Step::Run);
+            }
         };
         let values = |m: &Self, args: Range<Atom>| -> Vec<Value> {
             func.atoms(args).iter().map(|&a| m.atom(a)).collect()
@@ -272,7 +283,68 @@ impl<'l> Machine<'l> {
             }
             Op::Prim(p, args) => {
                 let args = values(self, args);
-                primitive::call(p, &mut self.heap, &args)?
+                let value = primitive::call(p, &mut self.heap, &args)?;
+                if op.lists() {
+                    self.results = vec![Value::Int(0)];
+                }
+                value
+            }
+            Op::Item { block, at, slot, .. } => self.heap.item(self.atom(block), self.atom(at), slot)?,
+            Op::Seek(block, at, i) => {
+                let (block, at) = self.heap.seek(self.atom(block), self.atom(at), self.atom(i))?;
+                self.results = vec![Value::Int(at)];
+                block
+            }
+            Op::Set(_, args) => {
+                let args = values(self, args);
+                let (block, at) = self.heap.set(args[0], args[1], args[2], &args[3..])?;
+                self.results = vec![at];
+                block
+            }
+            Op::Append(cell, args) => {
+                let args = values(self, args);
+                let (block, at) = self.heap.append(cell, args[0], args[1], args[2], args[3])?;
+                self.results = vec![at];
+                block
+            }
+            Op::Push(cell, args) => {
+                let args = values(self, args);
+                let (block, at) = self.heap.push_item(cell, args[0], args[1], &args[2..])?;
+                self.results = vec![at];
+                block
+            }
+            Op::Lend(block, at) => {
+                Value::Int(self.heap.lend(self.atom(block), self.atom(at))?.into())
+            }
+            Op::More(block, at) => Value::Int(self.heap.more(self.atom(block), self.atom(at))?.into()),
+            Op::Out { block, at, slot, .. } => self.heap.out(self.atom(block), self.atom(at), slot)?,
+            Op::Put(_, args) => {
+                let args = values(self, args);
+                self.heap.put(args[0], args[1], &args[2..])?
+            }
+            Op::Cut(args) => {
+                let args = values(self, args);
+                let (block, at) = self.heap.cut(args[0], args[1], args[2], args[3])?;
+                self.results = vec![at];
+                block
+            }
+            Op::Next(_, block, at) => self.heap.after(self.atom(block), self.atom(at))?.0,
+            Op::After(block, at) => Value::Int(self.heap.after(self.atom(block), self.atom(at))?.1),
+            Op::Cons(cell, args) => {
+                let mut words = values(self, args);
+                let rest = words.split_off(words.len() - 2);
+                self.results = vec![Value::Int(0)];
+                self.heap.cons(cell, words, rest[0], rest[1])?
+            }
+            Op::Add(cell, args) => {
+                let words = values(self, args);
+                self.heap.add(cell, words[0], &words[1..])?
+            }
+            Op::Built(args) => {
+                let args = values(self, args);
+                let (block, at) = self.heap.built(args[0], args[1], args[2])?;
+                self.results = vec![at];
+                block
             }
             Op::Closure(g, captures) => {
                 let captures = values(self, captures);

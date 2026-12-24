@@ -14,7 +14,33 @@ Goal: programs compiled by elmx as fast and small as C, Rust or Zig; never worse
 
 Fib (calls), Lists (map, filter, foldl), Tree (search tree inserts and folds), Records (a loop over a
 record), Points (a list of records updated), Strings (building and joining), Binary (binary trees, all
-allocation), Queens (search with lists), Parse (character by character), Append (`++`), Arrays (`Array`).
+allocation), Queens (search with lists), Parse (character by character), Append (`++`), Arrays (growing, indexing and updating a list).
+
+### Workload changes on 2026-12-24
+
+Arrays keeps the same name, inputs and Rust implementation. The Elm version now grows a list
+of two million integers with `List.push`, checks positions with `List.get`, overwrites every third
+element with `List.set` and folds the result. Older entries measured the retired Array module.
+
+Binary still builds 100 trees at depth 16. It now counts all nodes and then terminal nodes on the
+same tree. The old single walk fused with construction. The new base case returns `Leaf` below
+depth zero so the compiler also allocates the bottom level of nodes instead of sharing a constant.
+Both languages now build 131,071 nodes per tree and print `19660700`. Earlier Binary timings and
+geometric means below use the old workload and are not directly comparable.
+
+SmallLists keeps 100,000 rows of 3 to 5 integers alive for two walks, summing lengths and then values.
+SortedWalk sorts a permutation of 131,072 integers once, then makes 32 order-sensitive passes over it.
+Its time includes construction and sorting.
+
+Linked-cell baseline with `bench/run.py` pinned to CPU 8, best (median) seconds over five runs.
+All outputs matched Rust.
+
+| Workload | elmx | Rust |
+|---|---:|---:|
+| Binary, old single walk | 0.009 (0.010) | 0.437 (0.449) |
+| Binary, two walks | 0.160 (0.171) | 0.462 (0.474) |
+| SmallLists | 0.004 (0.004) | 0.004 (0.004) |
+| SortedWalk | 0.019 (0.019) | 0.006 (0.006) |
 
 ## Kept
 
@@ -35,6 +61,12 @@ Seconds, best of 5; "Rust" is the ratio to the counterpart.
 | Unions of up to 4 parts held as a tag and parts | `shape.rs`, `lower.rs` | a cell per `Just` or `Ok` crossing a call; no benchmark did, so Lookup was added | Lookup 0.039 → 0.031, others within noise |
 | Functions that walk what they borrow have a copy that frees it on the way, used when the caller is its only holder | `perceus.rs` (`consuming`) | `elmx_release` 21 % of Sort and 18 % of Tree, a second walk | Sort 0.034 → 0.025, Tree 0.163 → 0.134, Points 0.016 → 0.014; a list held elsewhere 0.096 → 0.104 |
 | Joins, array buffers, UTF-8 reads (Codex) | `runtime.c`, `String.elm`, `Array.elm`, `List.elm` | its own profiles | Append 0.021 → 0.009, Arrays 0.013 → 0.008, Fib 0.180 → 0.112, Parse 0.053 → 0.030, Strings 0.081 → 0.062 |
+| Lists as blocks of elements, built front to back and written in place (`list.md`) | `list.c`, `builders.rs`, `refill.rs`, `whole.rs`, `lower.rs` | a cell and a cache miss per element in every walk | Points 0.0136 → 0.0094, SortedWalk 0.018 → 0.009, Strings 59 → 42 MB; Queens 0.017 → 0.019; mean of 17: 0.89 |
+| `List.sortWith` on ranges by position (Codex) | `List.elm` | a list per element | Sort 0.025 → 0.012 |
+| Loops aligned to 32 bytes | `toolchain.rs` | the same code ran at 34 or 44 M cycles by where its loop landed | up to 30 %, Points |
+| `String.repeat` and `String.join` in one buffer of the final size | `runtime.c`, `String.elm` | 2,192 page faults in Parse against Rust's 373, from doubling and rounding up | Parse 0.032 → 0.028, Scan 0.035 → 0.032, both 15 → 9 MB; Lines 0.020 → 0.016 |
+| `String.lines` finds and counts line ends eight bytes at a time | `runtime.c` | two byte loops, a third of Lines | Lines 0.0156 → 0.0132 |
+| An object's fields read before a call given one of them (`early.rs`) | `early.rs` | `Dict.update` read the rest of a node after going down one side, so the node held that side and every update copied its path | Words 0.0131 → 0.0105; trees whose code reads first (`Dict.insert`, Tree) were in place already |
 
 Geometric mean against Rust: 4.19 at the start, 3.31, 3.41, 2.24, 2.07, 1.93, 1.78, 1.54, 1.48; with fusion 0.90.
 With Lines, Sort, Words and Lookup added: 1.04, 0.85, 0.88 (Sort made larger).
@@ -45,10 +77,14 @@ With Lines, Sort, Words and Lookup added: 1.04, 0.85, 0.88 (Sort made larger).
   fused halfway and Lists got slower (0.228 → 0.346). They are resolved before a body is looked at.
 - **Consuming copies used whenever the caller is done with a value**, whoever else holds it: a shared list
   took 46 % longer, every cell counted. Hence the test for a sole owner.
+- **A string's bytes and length found once, before a loop over its characters**, tried by hand in the C of Scan and
+  Parse: 151 → 172 and 124 → 127 M cycles.
 
 ## Found on the way
 
 - Function values holding other function values doubled their shape at each level: 118 nodes became 73,912.
   Shapes stop at 16 functions (`WIDTH`), and 1.98 MB of C became 0.11 MB.
+- The suite built with `--release` skips the checks between passes. `--profile gate` has them, and is what to
+  run: the debug compiler rejected valid programs for a rule of the checker that was too narrow, unseen.
 - Empty pages kept for reuse did not count against `ELMX_MEMORY`: 89 MiB held under a limit of 64. They
   are given back before live data would pass it.

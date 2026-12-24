@@ -3,30 +3,28 @@ module Main exposing (main)
 -- Grow a buffer, overwrite every third entry and read the whole result.
 
 
-import Array exposing (Array)
-
-
-build : Int -> Array Int -> Array Int
-build n array =
+build : Int -> List Int -> List Int
+build n xs =
     if n == 0 then
-        array
+        xs
 
     else
-        build (n - 1) (Array.push n array)
+        build (n - 1) (List.push n xs)
 
 
-update : Int -> Array Int -> Array Int
-update i array =
-    if i >= Array.length array then
-        array
+update : Int -> List Int -> List Int
+update i xs =
+    case List.get i xs of
+        Nothing ->
+            xs
 
-    else
-        update (i + 3) (Array.set i (i * 7) array)
+        Just _ ->
+            update (i + 3) (List.set i (i * 7) xs)
 
 
 main : String
 main =
-    build 2000000 Array.empty
+    build 2000000 []
         |> update 0
-        |> Array.foldl (+) 0
+        |> List.foldl (+) 0
         |> String.fromInt

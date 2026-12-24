@@ -162,7 +162,6 @@ impl<'a> Program<'a> {
             p.unions.get(&TyCon { module: name, name, ..TyCon::BOOL }).copied()
         };
         p.core.known = Known {
-            array: library_type("Array"),
             dict: library_type("Dict"),
             set: library_type("Set"),
             bool: p.unions.get(&TyCon::BOOL).copied(),

@@ -1,6 +1,6 @@
 module Main exposing (main)
 
--- Binary trees made, walked and dropped: allocation.
+-- Two different walks keep construction from fusing with the consumer.
 
 
 type Tree
@@ -10,8 +10,9 @@ type Tree
 
 make : Int -> Tree
 make depth =
-    if depth == 0 then
-        Node Leaf Leaf
+    -- A literal Node Leaf Leaf would put the bottom level in the constant pool.
+    if depth < 0 then
+        Leaf
 
     else
         Node (make (depth - 1)) (make (depth - 1))
@@ -27,13 +28,29 @@ count tree =
             1 + count a + count b
 
 
+terminals : Tree -> Int
+terminals tree =
+    case tree of
+        Leaf ->
+            0
+
+        Node Leaf Leaf ->
+            1
+
+        Node a b ->
+            terminals a + terminals b
+
+
 loop : Int -> Int -> Int
 loop n total =
     if n == 0 then
         total
 
     else
-        loop (n - 1) (total + count (make 16))
+        let
+            tree = make 16
+        in
+        loop (n - 1) (total + count tree + terminals tree)
 
 
 main : String

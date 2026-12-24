@@ -83,8 +83,6 @@ pub(crate) enum Obj {
     Con { union: UnionId, tag: u32, fields: Range<Value> },
     /// A record with fields: their names, in the order of their text, and their values.
     Record { names: Range<Symbol>, fields: Range<Value> },
-    /// An immutable prefix of a growable buffer.
-    Array { buffer: u32, len: u32 },
     /// A string's bytes.
     Str(Range<u8>),
     /// A function of `arity` parameters: a lambda with the values of the variables it
@@ -123,8 +121,9 @@ pub(crate) struct Heap<'c> {
     values: Vec<Value>,
     bytes: Vec<u8>,
     names: Vec<Symbol>,
-    arrays: Vec<Vec<Value>>,
-    array_bytes: usize,
+    /// The last list read by index. Cells in this arena are immutable and never move between ids.
+    indexed: Option<Value>,
+    cells: Vec<u32>,
     /// The most bytes the arrays may hold allocated.
     reserve: usize,
 }
@@ -133,8 +132,8 @@ impl<'c> Heap<'c> {
     pub(crate) fn new(core: &'c Core, reserve: usize) -> Self {
         Heap {
             core,
-            arrays: vec![],
-            array_bytes: 0,
+            indexed: None,
+            cells: Vec::new(),
             objs: Vec::new(),
             values: Vec::new(),
             bytes: Vec::new(),
@@ -148,8 +147,7 @@ impl<'c> Heap<'c> {
         self.objs.capacity() * size_of::<Obj>()
             + self.values.capacity() * size_of::<Value>()
             + self.bytes.capacity()
-            + self.arrays.capacity() * size_of::<Vec<Value>>()
-            + self.array_bytes
+            + self.cells.capacity() * size_of::<u32>()
             + self.names.capacity() * size_of::<Symbol>()
     }
 
@@ -215,57 +213,6 @@ impl<'c> Heap<'c> {
     /// Where `name` is among a record's `names`.
     fn position(&self, names: Range<Symbol>, name: Symbol) -> usize {
         names.of(&self.names).iter().position(|&n| n == name).expect("a checked access")
-    }
-
-    /// A version is an immutable prefix of a buffer. Core has no reference
-    /// counts, so append can extend the latest prefix, but a fork or set
-    /// needs its own copy. Charge the backing buffers to the arena.
-    pub(crate) fn array(&self, a: Value) -> &[Value] {
-        let Obj::Array { buffer, len } = self.obj(a) else { unreachable!("array") };
-        &self.arrays[buffer as usize][..len as usize]
-    }
-
-    fn buffer(&mut self, capacity: usize) -> Result<u32, Trap> {
-        let footprint = self.footprint();
-        make_room(&mut self.arrays, 1, footprint, self.reserve)?;
-        if capacity > (self.reserve - self.footprint()) / size_of::<Value>() {
-            return Err(Trap::OutOfMemory);
-        }
-        let buffer = self.arrays.len() as u32;
-        self.arrays.push(Vec::with_capacity(capacity));
-        self.array_bytes += capacity * size_of::<Value>();
-        Ok(buffer)
-    }
-
-    pub(crate) fn array_new(&mut self, capacity: usize) -> Result<Value, Trap> {
-        let buffer = self.buffer(capacity)?;
-        self.alloc(Obj::Array { buffer, len: 0 })
-    }
-
-    pub(crate) fn array_write(
-        &mut self,
-        a: Value,
-        at: Option<usize>,
-        value: Value,
-    ) -> Result<Value, Trap> {
-        let Obj::Array { mut buffer, len } = self.obj(a) else { unreachable!("array") };
-        if at.is_some() || self.arrays[buffer as usize].len() != len as usize {
-            self.buffer(len as usize + usize::from(at.is_none()))?;
-            let (last, rest) = self.arrays.split_last_mut().unwrap();
-            last.extend_from_slice(&rest[buffer as usize][..len as usize]);
-            buffer = rest.len() as u32;
-            if let Some(i) = at {
-                last[i] = value;
-                return self.alloc(Obj::Array { buffer, len });
-            }
-        }
-        let footprint = self.footprint();
-        let items = &mut self.arrays[buffer as usize];
-        let old = items.capacity();
-        make_room(items, 1, footprint, self.reserve)?;
-        self.array_bytes += (items.capacity() - old) * size_of::<Value>();
-        items.push(value);
-        self.alloc(Obj::Array { buffer, len: len + 1 })
     }
 
     /// A string of `bytes`.
@@ -358,7 +305,6 @@ impl<'c> Heap<'c> {
             Text(&'a str),
             Item(Value, bool),
             Tail(Value),
-            Array(&'a [Value], bool),
             Entries(Cursor, bool, bool),
         }
         use Show::*;
@@ -369,18 +315,6 @@ impl<'c> Heap<'c> {
             let (value, nested) = match task {
                 Text(s) => {
                     result.push_str(s);
-                    continue;
-                }
-                Array(items, first) => {
-                    if let Some((&head, rest)) = items.split_first() {
-                        if !first {
-                            result.push(',');
-                        }
-                        stack.push(Array(rest, false));
-                        stack.push(Item(head, false));
-                    } else {
-                        result.push(']');
-                    }
                     continue;
                 }
                 Tail(cell) => {
@@ -429,14 +363,6 @@ impl<'c> Heap<'c> {
                         std::str::from_utf8(self.str(value)).unwrap(),
                         '"',
                     )),
-                    Obj::Array { .. } => {
-                        if nested {
-                            result.push('(');
-                            stack.push(Text(")"));
-                        }
-                        result.push_str("Array.fromList [");
-                        stack.push(Array(self.array(value), true));
-                    }
                     Obj::Record { names, fields } => {
                         result.push('{');
                         stack.push(Text(if names.len == 0 { "}" } else { " }" }));
@@ -493,8 +419,7 @@ impl<'c> Heap<'c> {
     /// Structural equality, leftmost difference first; functions trap (`language.md`:
     /// functions have no equality).
     pub(crate) fn equal(&self, a: Value, b: Value) -> Result<bool, Trap> {
-        enum Check<'a> {
-            Array(&'a [Value], &'a [Value]),
+        enum Check {
             Pair(Value, Value),
             Entries(Cursor, Cursor),
         }
@@ -502,11 +427,6 @@ impl<'c> Heap<'c> {
         while let Some(check) = pairs.pop() {
             let (a, b) = match check {
                 Check::Pair(a, b) => (a, b),
-                Check::Array(xs, ys) => {
-                    let Some((&a, rest)) = xs.split_first() else { continue };
-                    pairs.push(Check::Array(rest, &ys[1..]));
-                    (a, ys[0])
-                }
                 Check::Entries(mut l, mut r) => match (l.next(self), r.next(self)) {
                     (None, None) => continue,
                     (Some((k, v)), Some((key, value))) => {
@@ -525,13 +445,6 @@ impl<'c> Heap<'c> {
                 continue;
             };
             match (self.obj(a), self.obj(b)) {
-                (Obj::Array { .. }, Obj::Array { .. }) => {
-                    let (xs, ys) = (self.array(a), self.array(b));
-                    if xs.len() != ys.len() {
-                        return Ok(false);
-                    }
-                    pairs.push(Check::Array(xs, ys));
-                }
                 (Obj::Con { union, .. }, _) if Some(union) == self.core.known.dict => {
                     pairs.push(Check::Entries(Cursor::new(a), Cursor::new(b)));
                 }
@@ -591,6 +504,23 @@ impl<'c> Heap<'c> {
         }
         let heads = self.items(a);
         self.list_onto(heads, b)
+    }
+
+    /// Index one list at a time, so a merge pass walks its cells just once.
+    pub(crate) fn list_index(&mut self, list: Value) -> Result<&[u32], Trap> {
+        if self.indexed != Some(list) {
+            self.indexed = None;
+            self.cells.clear();
+            let mut cell = list;
+            while let Value::Obj(id) = cell {
+                let footprint = self.footprint();
+                make_room(&mut self.cells, 1, footprint, self.reserve)?;
+                self.cells.push(id);
+                cell = self.field(cell, 1);
+            }
+            self.indexed = Some(list);
+        }
+        Ok(&self.cells)
     }
 
     /// The items of list `list`.

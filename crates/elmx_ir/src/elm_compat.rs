@@ -20,10 +20,9 @@ pub fn named(interner: &Interner, c: TyCon, [author, project, module, name]: [&s
 pub fn payload_ok(table: &TypeTable, interner: &Interner, t: TypeId) -> Result<(), &'static str> {
     match table.view(table.unalias(t)).to_node() {
         TypeNode::App(c, args) => {
-            let core = |module, name| named(interner, c, ["elm", "core", module, name]);
             let ok0 = [TyCon::STRING, TyCon::INT, TyCon::FLOAT, TyCon::BOOL].contains(&c)
                 || named(interner, c, ["elm", "json", "Json.Encode", "Value"]);
-            let ok1 = c == TyCon::LIST || core("Maybe", "Maybe") || core("Array", "Array");
+            let ok1 = c == TyCon::LIST || c == TyCon::MAYBE;
             match args.as_slice() {
                 [] if ok0 => Ok(()),
                 [a] if ok1 => payload_ok(table, interner, *a),

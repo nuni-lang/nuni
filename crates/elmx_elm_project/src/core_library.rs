@@ -14,8 +14,8 @@ macro_rules! modules {
 pub const NAME: &str = "elm/core";
 
 const MODULES: &[(&str, &str)] = modules![
-    "Array", "Basics", "Bitwise", "Char", "Debug", "Dict", "List", "Maybe", "Result", "Set",
-    "String", "Tuple",
+    "Basics", "Bitwise", "Char", "Debug", "Dict", "List", "Maybe", "Result", "Set", "String",
+    "Tuple",
 ];
 
 /// The package `elm/core`.

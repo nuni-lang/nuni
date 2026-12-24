@@ -112,82 +112,6 @@ static int64_t elmx_fn_eq(elmx_w a, elmx_w b) {
     elmx_trap("function-equality", 14);
 }
 
-/* The C library can extend a large, uniquely owned buffer without copying
- * its prefix. Replace its charge just as for a free and allocation. */
-static elmx_w elmx_resize_buffer(elmx_w buffer, size_t bytes) {
-    void *old = (void *)buffer;
-    elmx_live_bytes -= elmx_held(old);
-    if (!elmx_fits(bytes)) elmx_out_of_memory();
-    void *next = realloc(old, bytes);
-    if (next == NULL) elmx_out_of_memory();
-    elmx_hold(elmx_held(next));
-    return (elmx_w)next;
-}
-
-/* Arrays are one allocation: length, capacity, then one word per element.
- * scan is a flag for pointer-like elements. The library checks indices.
- * Writes consume the array and element, so rc == 1 means exclusive access. */
-static elmx_w elmx_array_new(int64_t capacity) {
-    size_t cap = capacity > 0 ? (size_t)capacity : 0;
-    if (cap > SIZE_MAX / sizeof(elmx_w) - 3) elmx_out_of_memory();
-    elmx_w a = elmx_obj(ELMX_ARRAY, 0, 0, 2 + cap);
-    ELMX_F(a)[0] = 0;
-    ELMX_F(a)[1] = cap;
-    return a;
-}
-
-static int64_t elmx_array_length(elmx_w a) { return (int64_t)ELMX_F(a)[0]; }
-
-static elmx_w elmx_array_get(elmx_w a, int64_t i) {
-    if ((size_t)i >= ELMX_F(a)[0]) elmx_fail();
-    elmx_w value = ELMX_F(a)[2 + i];
-    if (ELMX_H(a)->scan) elmx_dup(value);
-    return value;
-}
-
-static __attribute__((noinline)) elmx_w elmx_array_copy(elmx_w a, size_t need) {
-    size_t n = ELMX_F(a)[0], cap = ELMX_F(a)[1];
-    int unique = ELMX_H(a)->rc == 1;
-    if (need > cap) cap = cap ? 2 * cap : 4;
-    if (unique && ELMX_H(a)->large) {
-        if (cap > SIZE_MAX / sizeof(elmx_w) - 3) elmx_out_of_memory();
-        elmx_w b = elmx_resize_buffer(a, (cap + 3) * sizeof(elmx_w));
-        ELMX_F(b)[1] = cap;
-        return b;
-    }
-    elmx_w b = elmx_array_new((int64_t)cap);
-    ELMX_F(b)[0] = n;
-    ELMX_H(b)->scan = ELMX_H(a)->scan;
-    memcpy(ELMX_F(b) + 2, ELMX_F(a) + 2, n * sizeof(elmx_w));
-    if (unique) {
-        /* Move the references to the larger buffer. */
-        elmx_free(ELMX_H(a));
-    } else {
-        if (ELMX_H(a)->scan)
-            for (size_t i = 0; i < n; i++) elmx_dup(ELMX_F(b)[2 + i]);
-        elmx_drop(a);
-    }
-    return b;
-}
-
-static elmx_w elmx_array_push(elmx_w a, elmx_w value, uint8_t pointer) {
-    size_t n = ELMX_F(a)[0];
-    elmx_w b = elmx_unique(a) && n < ELMX_F(a)[1] ? a : elmx_array_copy(a, n + 1);
-    ELMX_H(b)->scan = pointer;
-    ELMX_F(b)[2 + n] = value;
-    ELMX_F(b)[0] = n + 1;
-    return b;
-}
-
-static elmx_w elmx_array_set(elmx_w a, int64_t i, elmx_w value, uint8_t pointer) {
-    size_t n = ELMX_F(a)[0];
-    if ((size_t)i >= n) elmx_fail();
-    elmx_w b = elmx_unique(a) ? a : elmx_array_copy(a, n);
-    if (pointer) elmx_drop(ELMX_F(b)[2 + i]);
-    ELMX_F(b)[2 + i] = value;
-    return b;
-}
-
 /* Strings. */
 
 static int64_t elmx_str_len(elmx_w s) { return (int64_t)ELMX_F(s)[0]; }
@@ -218,6 +142,11 @@ static inline int elmx_str_cmp_bytes(elmx_w a, elmx_w b, size_t n) {
         first = __builtin_bswap64(first);
         second = __builtin_bswap64(second);
         return (first > second) - (first < second);
+    }
+    if (n < 8) {
+        for (size_t i = 0; i < n; i++)
+            if (x[i] != y[i]) return (unsigned char)x[i] - (unsigned char)y[i];
+        return 0;
     }
     return memcmp(x, y, n);
 }
@@ -298,6 +227,23 @@ static elmx_w elmx_str_of(const char *b, int64_t n) {
     elmx_w s = elmx_str_new(n, &bytes);
     memcpy(bytes, b, (size_t)n);
     return s;
+}
+
+/* `String.repeat n s`: what is written so far is copied after itself, at most doubling. */
+static elmx_w elmx_str_repeat(int64_t n, elmx_w s) {
+    int64_t len = elmx_str_len(s), total;
+    if (n < 0) n = 0;
+    if (__builtin_mul_overflow(n, len, &total)) elmx_out_of_memory();
+    char *to;
+    elmx_w result = elmx_str_new(total, &to);
+    if (total == 0) return result;
+    memcpy(to, elmx_str_bytes(s), (size_t)len);
+    for (int64_t done = len; done < total;) {
+        int64_t more = done < total - done ? done : total - done;
+        memcpy(to + done, to, (size_t)more);
+        done += more;
+    }
+    return result;
 }
 
 /* Views retain the original flat buffer, never another view. Copy tiny
@@ -382,30 +328,6 @@ static elmx_w elmx_str_push(elmx_w s, int64_t c) {
     return s;
 }
 
-/* Lists: `[]` is the immediate of tag 0, and a cons cell holds its pointer-like fields
- * first, so a `String` head comes before the tail and a `Char` head after it. */
-
-#define ELMX_NIL_WORD (((elmx_w)ELMX_NIL << 1) | 1)
-
-static elmx_w elmx_cons_word(elmx_w head, elmx_w tail) {
-    elmx_w cell = elmx_con(ELMX_CONS, 2, 2);
-    ELMX_F(cell)[0] = head;
-    ELMX_F(cell)[1] = tail;
-    return cell;
-}
-
-static elmx_w elmx_cons_char(int64_t head, elmx_w tail) {
-    elmx_w cell = elmx_con(ELMX_CONS, 1, 2);
-    ELMX_F(cell)[0] = tail;
-    ELMX_F(cell)[1] = (elmx_w)head;
-    return cell;
-}
-
-#define ELMX_CONS_P(list) (((list) & 1) == 0)
-#define ELMX_STRINGS_HEAD(list) ELMX_F(list)[0]
-#define ELMX_STRINGS_TAIL(list) ELMX_F(list)[1]
-#define ELMX_CHARS_TAIL(list) ELMX_F(list)[0]
-
 /* `String.length`: the count of `Char`s. */
 static int64_t elmx_str_char_count(elmx_w s) {
     const char *b = elmx_str_bytes(s);
@@ -429,26 +351,35 @@ static int64_t elmx_str_char_count(elmx_w s) {
 }
 
 /* Measure the remaining pieces before allocating, then copy each once. */
-static int64_t elmx_str_total(elmx_w strings, int64_t n) {
-    for (elmx_w l = strings; ELMX_CONS_P(l); l = ELMX_STRINGS_TAIL(l)) {
-        int64_t m = elmx_str_len(ELMX_STRINGS_HEAD(l));
-        if (n > INT64_MAX - m) elmx_out_of_memory();
-        n += m;
+static int64_t elmx_str_total(elmx_list strings, int64_t n) {
+    while (!elmx_list_empty(strings)) {
+        const elmx_block *b = ELMX_BLOCK(strings.block);
+        for (int64_t i = strings.at; i < b->end; i++) {
+            int64_t m = elmx_str_len(b->at[i]);
+            if (n > INT64_MAX - m) elmx_out_of_memory();
+            n += m;
+        }
+        strings = (elmx_list){b->next, b->next_at};
     }
     return n;
 }
 
-static void elmx_str_copy_all(char *bytes, elmx_w strings) {
-    for (elmx_w l = strings; ELMX_CONS_P(l); l = ELMX_STRINGS_TAIL(l)) {
-        elmx_w piece = ELMX_STRINGS_HEAD(l);
-        memcpy(bytes, elmx_str_bytes(piece), (size_t)elmx_str_len(piece));
-        bytes += elmx_str_len(piece);
+static void elmx_str_copy_all(char *bytes, elmx_list strings) {
+    while (!elmx_list_empty(strings)) {
+        const elmx_block *b = ELMX_BLOCK(strings.block);
+        for (int64_t i = strings.at; i < b->end; i++) {
+            elmx_w piece = b->at[i];
+            size_t n = (size_t)elmx_str_len(piece);
+            elmx_str_copy(bytes, piece, n);
+            bytes += n;
+        }
+        strings = (elmx_list){b->next, b->next_at};
     }
 }
 
 /* A chain of ++. Pass the first three pieces directly so the common
  * accumulator ++ separator ++ field case needs no temporary list. */
-static elmx_w elmx_str_append_many(elmx_w a, elmx_w b, elmx_w c, elmx_w rest) {
+static elmx_w elmx_str_append_many(elmx_w a, elmx_w b, elmx_w c, elmx_list rest) {
     int64_t m = elmx_str_len(a), n = elmx_str_len(b), k = elmx_str_len(c);
     if (m > INT64_MAX - n || m + n > INT64_MAX - k) elmx_out_of_memory();
     size_t len = (size_t)elmx_str_total(rest, m + n + k);
@@ -460,8 +391,31 @@ static elmx_w elmx_str_append_many(elmx_w a, elmx_w b, elmx_w c, elmx_w rest) {
     ELMX_F(s)[0] = len;
     elmx_drop(b);
     elmx_drop(c);
-    elmx_drop(rest);
+    elmx_drop(rest.block);
     return s;
+}
+
+/* `String.join sep strings`, in one buffer of its size. */
+static elmx_w elmx_str_join(elmx_w sep, elmx_list strings) {
+    if (elmx_list_empty(strings)) return elmx_str_of("", 0);
+    int64_t between = elmx_str_len(sep), gaps;
+    if (__builtin_mul_overflow(elmx_list_length(strings) - 1, between, &gaps)) elmx_out_of_memory();
+    char *to;
+    elmx_w result = elmx_str_new(elmx_str_total(strings, gaps), &to);
+    for (int first = 1; !elmx_list_empty(strings);) {
+        const elmx_block *b = ELMX_BLOCK(strings.block);
+        for (int64_t i = strings.at; i < b->end; i++, first = 0) {
+            if (!first) {
+                elmx_str_copy(to, sep, (size_t)between);
+                to += between;
+            }
+            size_t n = (size_t)elmx_str_len(b->at[i]);
+            elmx_str_copy(to, b->at[i], n);
+            to += n;
+        }
+        strings = (elmx_list){b->next, b->next_at};
+    }
+    return result;
 }
 
 static int64_t elmx_next(const char *b, int64_t n, int64_t i) {
@@ -496,28 +450,39 @@ static elmx_w elmx_str_slice(int64_t from, int64_t to, elmx_w s) {
     return elmx_str_piece(s, start, end < start ? start : end);
 }
 
-/* `String.split sep s` (eval.string.split): the pieces between the occurrences of `sep`,
- * found left to right by memmem (linear: glibc searches by the two-way algorithm); an empty
- * `sep` splits into `Char`s. Built front to back through the last cell's tail. */
-static elmx_w elmx_str_split(elmx_w sep, elmx_w s) {
+/* A single-byte separator lets us size a block without repeating a substring search. */
+static size_t elmx_byte_count(const char *b, int64_t n, char byte) {
+    size_t count = 0;
+    for (int64_t i = 0; i < n; i++) count += b[i] == byte;
+    return count;
+}
+
+/* Keep empty fields, including the one after a final separator. An empty separator
+ * instead yields one string per Unicode scalar. */
+static elmx_list elmx_str_split(elmx_w sep, elmx_w s) {
     const char *b = elmx_str_bytes(s), *p = elmx_str_bytes(sep);
     int64_t n = elmx_str_len(s), m = elmx_str_len(sep);
-    elmx_w list = ELMX_NIL_WORD, *hole = &list;
+    elmx_w list = ELMX_EMPTY;
+    if (!m) {
+        if (!n) return ELMX_NO_LIST;
+        list = elmx_list_block((size_t)elmx_str_char_count(s), 0, 1, 1);
+    } else if (m == 1) {
+        list = elmx_list_block(1 + elmx_byte_count(b, n, *p), 0, 1, 1);
+    }
     for (int64_t i = 0; m > 0 || i < n;) {
         int64_t end;
         if (m == 0) {
-            end = elmx_char_offset(b + i, n - i, 1) + i;
+            end = elmx_next(b, n, i);
         } else {
             const char *at = memmem(b + i, (size_t)(n - i), p, (size_t)m);
             end = at == NULL ? n : at - b;
         }
-        elmx_w cell = elmx_cons_word(elmx_str_piece(s, i, end), ELMX_NIL_WORD);
-        *hole = cell;
-        hole = &ELMX_STRINGS_TAIL(cell);
-        if (m > 0 && end == n) break;
-        i = m == 0 ? end : end + m;
+        elmx_w piece = elmx_str_piece(s, i, end);
+        list = elmx_list_add(list, &piece, 1, 1);
+        if (end == n) break;
+        i = end + m;
     }
-    return list;
+    return elmx_list_end(list, ELMX_NO_LIST);
 }
 
 static int64_t elmx_str_contains(elmx_w sub, elmx_w s) {
@@ -563,51 +528,110 @@ static int64_t elmx_str_previous(elmx_w s, int64_t i) {
     return i > 0 && i <= elmx_str_len(s) ? elmx_prev(elmx_str_bytes(s), i) : 0;
 }
 
-static elmx_w elmx_str_indexes(elmx_w sub, elmx_w s) {
-    const char *b = elmx_str_bytes(s);
+static elmx_list elmx_str_indexes(elmx_w sub, elmx_w s) {
+    const char *b = elmx_str_bytes(s), *p = elmx_str_bytes(sub);
     int64_t n = elmx_str_len(s), m = elmx_str_len(sub);
-    elmx_w list = ELMX_NIL_WORD, *hole = &list;
-    for (int64_t i = 0, index = 0; m && i <= n - m;) {
-        const char *at = memmem(b + i, (size_t)(n - i), elmx_str_bytes(sub), (size_t)m);
+    if (!m || m > n) return ELMX_NO_LIST;
+    elmx_w list = ELMX_EMPTY;
+    if (m == 1) {
+        size_t count = elmx_byte_count(b, n, *p);
+        if (!count) return ELMX_NO_LIST;
+        list = elmx_list_block(count, 0, 1, 0);
+    }
+    for (int64_t i = 0, index = 0; i <= n - m;) {
+        const char *at = memmem(b + i, (size_t)(n - i), p, (size_t)m);
         if (!at) break;
         while (i < at - b) index += elmx_utf8_starts(b[i++]);
-        *hole = elmx_cons_char(index, ELMX_NIL_WORD); /* Int and Char share a layout. */
-        hole = &ELMX_CHARS_TAIL(*hole);
+        elmx_w word = (elmx_w)index;
+        list = elmx_list_add(list, &word, 1, 0);
         while (i < at - b + m) index += elmx_utf8_starts(b[i++]);
     }
-    return list;
+    return elmx_list_end(list, ELMX_NO_LIST);
 }
 
-/* Empty and whitespace-only strings each give one empty word, as in
- * str.trim().split(/\s+/g). Lines keep all empty pieces, including the last. */
-static elmx_w elmx_str_words(elmx_w s) {
-    const char *b = elmx_str_bytes(s);
-    int64_t n = elmx_str_len(s), i = 0;
-    elmx_w list = ELMX_NIL_WORD, *hole = &list;
-    do {
-        while (i < n && elmx_space(elmx_utf8_decode(b + i))) i = elmx_next(b, n, i);
-        if (i == n && list != ELMX_NIL_WORD) break;
-        int64_t start = i;
-        while (i < n && !elmx_space(elmx_utf8_decode(b + i))) i = elmx_next(b, n, i);
-        *hole = elmx_cons_word(elmx_str_piece(s, start, i), ELMX_NIL_WORD);
-        hole = &ELMX_STRINGS_TAIL(*hole);
-    } while (i < n);
-    return list;
+/* Clamp private byte offsets and advance past any continuation bytes. */
+static int64_t elmx_word_cursor(const char *b, int64_t n, int64_t i) {
+    if (i < 0) return 0;
+    if (i >= n) return n;
+    while (i < n && !elmx_utf8_starts(b[i])) i++;
+    return i;
 }
 
-static elmx_w elmx_str_lines(elmx_w s) {
+static int64_t elmx_word_scan(elmx_w s, int64_t i, int spaces) {
     const char *b = elmx_str_bytes(s);
     int64_t n = elmx_str_len(s);
-    elmx_w list = ELMX_NIL_WORD, *hole = &list;
+    i = elmx_word_cursor(b, n, i);
+    while (i < n) {
+        unsigned char c = (unsigned char)b[i];
+        if (__builtin_expect(c < 0x80, 1)) {
+            if ((c == 32 || (9 <= c && c <= 13)) != spaces) break;
+            i++;
+        } else {
+            if (elmx_space(elmx_utf8_decode(b + i)) != spaces) break;
+            i = elmx_next(b, n, i);
+        }
+    }
+    return i;
+}
+
+static int64_t elmx_str_skip_spaces(elmx_w s, int64_t i) { return elmx_word_scan(s, i, 1); }
+static int64_t elmx_str_word_end(elmx_w s, int64_t i) { return elmx_word_scan(s, i, 0); }
+
+static elmx_w elmx_str_word_piece(elmx_w s, int64_t start, int64_t end) {
+    const char *b = elmx_str_bytes(s);
+    int64_t n = elmx_str_len(s);
+    start = elmx_word_cursor(b, n, start);
+    end = elmx_word_cursor(b, n, end);
+    return elmx_str_piece(s, start, end < start ? start : end);
+}
+
+/* The top bit of each byte of `w` that is `c`, an ASCII byte. */
+static inline uint64_t elmx_bytes_of(uint64_t w, char c) {
+    const uint64_t low = UINT64_C(0x7F7F7F7F7F7F7F7F);
+    w ^= UINT64_C(0x0101010101010101) * (uint64_t)c;
+    return ~(((w & low) + low) | w | low);
+}
+
+/* The first CR or LF of `b` from `i` on, or `n`. */
+static inline int64_t elmx_line_end(const char *b, int64_t n, int64_t i) {
+    for (; n - i >= 8; i += 8) {
+        uint64_t w;
+        memcpy(&w, b + i, 8);
+        uint64_t ends = elmx_bytes_of(w, '\r') | elmx_bytes_of(w, '\n');
+        if (ends) return i + __builtin_ctzll(ends) / 8;
+    }
+    while (i < n && b[i] != '\r' && b[i] != '\n') i++;
+    return i;
+}
+
+/* The line ends of `b`, CRLF being one. */
+static int64_t elmx_line_ends(const char *b, int64_t n) {
+    int64_t ends = 0, i = 0;
+    /* An LF is an end, as is a CR unless an LF follows: the byte after each is read with it. */
+    for (; n - i >= 9; i += 8) {
+        uint64_t w, after;
+        memcpy(&w, b + i, 8);
+        memcpy(&after, b + i + 1, 8);
+        uint64_t at = elmx_bytes_of(w, '\n') | (elmx_bytes_of(w, '\r') & ~elmx_bytes_of(after, '\n'));
+        ends += (int64_t)(((at >> 7) * UINT64_C(0x0101010101010101)) >> 56);
+    }
+    for (; i < n; i++) ends += b[i] == '\n' || (b[i] == '\r' && (i + 1 == n || b[i + 1] != '\n'));
+    return ends;
+}
+
+static elmx_list elmx_str_lines(elmx_w s) {
+    const char *b = elmx_str_bytes(s);
+    int64_t n = elmx_str_len(s);
+    elmx_w list = elmx_list_block((size_t)elmx_line_ends(b, n) + 1, 0, 1, 1);
     for (int64_t i = 0;;) {
         int64_t start = i;
-        while (i < n && b[i] != '\r' && b[i] != '\n') i++;
-        *hole = elmx_cons_word(elmx_str_piece(s, start, i), ELMX_NIL_WORD);
-        hole = &ELMX_STRINGS_TAIL(*hole);
+        i = elmx_line_end(b, n, i);
+        elmx_w piece = elmx_str_piece(s, start, i);
+        list = elmx_list_add(list, &piece, 1, 1);
         if (i == n) break;
         if (b[i++] == '\r' && i < n && b[i] == '\n') i++;
     }
-    return list;
+    return elmx_list_end(list, ELMX_NO_LIST);
 }
 
 static int64_t elmx_char_from_code(int64_t c) {

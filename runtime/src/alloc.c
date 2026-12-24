@@ -236,6 +236,18 @@ static __attribute__((noinline)) void elmx_free_large(void *p) {
     free(p);
 }
 
+/* The C library can extend a large, uniquely owned buffer without copying
+ * its prefix. Replace its charge just as for a free and allocation. */
+static elmx_w elmx_resize_buffer(elmx_w buffer, size_t bytes) {
+    void *old = (void *)buffer;
+    elmx_live_bytes -= elmx_held(old);
+    if (!elmx_fits(bytes)) elmx_out_of_memory();
+    void *next = realloc(old, bytes);
+    if (next == NULL) elmx_out_of_memory();
+    elmx_hold(elmx_held(next));
+    return (elmx_w)next;
+}
+
 /* Whether an object of `words` words is a cell of a page. */
 #ifdef __SANITIZE_ADDRESS__
 #define ELMX_IS_SMALL(words) ((void)(words), 0)

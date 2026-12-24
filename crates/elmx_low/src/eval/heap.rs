@@ -16,9 +16,9 @@
 //! freeing gives the bytes back. Static objects
 //! are the binary's static data and cost nothing.
 
-use elmx_core::Trap;
+use elmx_core::{CONS, NIL, Trap};
 
-use crate::ir::FuncId;
+use crate::ir::{Cell, FuncId};
 
 /// A value.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -44,8 +44,8 @@ pub(crate) enum Value {
 pub(crate) enum Obj {
     /// A constructor with fields, in slot order.
     Con { tag: u32, fields: Box<[Value]> },
-    /// Flat buffer, owning one reference to each element.
-    Array(Vec<Value>),
+    /// A block of a list.
+    List(List),
     /// A string's bytes.
     Str(Vec<u8>),
     /// An immutable byte range of a flat string.
@@ -56,6 +56,39 @@ pub(crate) enum Obj {
     Pap { func: Value, args: Box<[Value]> },
 }
 
+/// A block of a list, as the runtime has it but for room before its elements: a list with one
+/// more element is always a new block here, whose position is 0. An element's word moved out of a
+/// block written in place is a hole. It owns its elements from `used`
+/// on, and what follows them.
+#[derive(Debug)]
+pub(crate) struct List {
+    /// What its elements are like.
+    pub(crate) cell: Cell,
+    /// Their words.
+    pub(crate) words: Vec<Value>,
+    /// The first element not moved out.
+    pub(crate) used: usize,
+    /// The list it goes on with: a block and a position.
+    pub(crate) next: (Value, i64),
+}
+
+impl List {
+    fn width(&self) -> usize {
+        self.cell.width as usize
+    }
+
+    /// How many elements it has, those moved out too.
+    pub(crate) fn len(&self) -> usize {
+        self.words.len() / self.width()
+    }
+
+    /// The pointer-like words of the elements from `from` to `to`.
+    fn pointers(&self, from: usize, to: usize) -> impl Iterator<Item = Value> + '_ {
+        let of = |i: usize| self.words[i * self.width()..][..self.cell.pointers as usize].iter().copied();
+        (from..to).flat_map(of)
+    }
+}
+
 /// The bytes of a header or a field.
 const WORD: usize = 8;
 
@@ -64,7 +97,7 @@ impl Obj {
     fn size(&self) -> usize {
         let words = match self {
             Obj::Con { fields, .. } => fields.len(),
-            Obj::Array(items) => 2 + items.capacity(),
+            Obj::List(list) => 3 + list.words.len(),
             Obj::Str(bytes) => 1 + bytes.capacity().div_ceil(WORD),
             Obj::Slice { .. } => 3,
             Obj::Closure { captures, .. } => 1 + captures.len(),
@@ -74,16 +107,16 @@ impl Obj {
     }
 
     /// The values it holds, each one of its references.
-    fn held(&self) -> impl Iterator<Item = Value> + '_ {
+    fn held(&self) -> Vec<Value> {
         let (first, rest) = match self {
             Obj::Con { fields, .. } => (None, &fields[..]),
-            Obj::Array(items) => (None, &items[..]),
+            Obj::List(list) => return list.pointers(list.used, list.len()).chain([list.next.0]).collect(),
             Obj::Slice { root, .. } => (Some(*root), &[][..]),
             Obj::Str(_) => (None, &[][..]),
             Obj::Closure { captures, .. } => (None, &captures[..]),
             Obj::Pap { func, args } => (Some(*func), &args[..]),
         };
-        first.into_iter().chain(rest.iter().copied())
+        first.into_iter().chain(rest.iter().copied()).collect()
     }
 }
 
@@ -183,70 +216,6 @@ impl Heap {
         Ok(())
     }
 
-    pub(crate) fn array(&self, a: Value) -> Result<&[Value], Trap> {
-        match self.obj(a)? {
-            Obj::Array(items) => Ok(items),
-            _ => Err(confused(a, "an array")),
-        }
-    }
-
-    pub(crate) fn array_new(&mut self, capacity: usize) -> Result<Value, Trap> {
-        if capacity > (self.reserve - self.used) / WORD {
-            return Err(Trap::OutOfMemory);
-        }
-        self.alloc(Obj::Array(Vec::with_capacity(capacity)))
-    }
-
-    /// Consume both references. Shared arrays retain the old elements, so
-    /// give the new array references of its own before replacing a slot.
-    pub(crate) fn array_write(
-        &mut self,
-        a: Value,
-        at: Option<usize>,
-        value: Value,
-    ) -> Result<Value, Trap> {
-        let slot = self.slot(a, "array write")?.ok_or_else(|| confused(a, "an array"))?;
-        let unique = slot.count == 1;
-        let Some(Obj::Array(items)) = &slot.obj else { return Err(confused(a, "an array")) };
-        let cap = items.capacity();
-        let growth =
-            if at.is_none() && cap == items.len() { if cap == 0 { 4 } else { cap } } else { 0 };
-        let result = if unique {
-            if growth > (self.reserve - self.used) / WORD {
-                return Err(Trap::OutOfMemory);
-            }
-            self.used += growth * WORD;
-            a
-        } else {
-            let copy = self.array_new(cap + growth)?;
-            for i in 0..self.array(a)?.len() {
-                let item = self.array(a)?[i];
-                self.dup(item)?;
-                self.array_mut(copy)?.push(item);
-            }
-            self.drop(a)?;
-            copy
-        };
-        let items = self.array_mut(result)?;
-        if let Some(i) = at {
-            let old = std::mem::replace(&mut items[i], value);
-            self.drop(old)?;
-        } else {
-            if unique && growth > 0 {
-                items.reserve_exact(growth);
-            }
-            items.push(value);
-        }
-        Ok(result)
-    }
-
-    fn array_mut(&mut self, a: Value) -> Result<&mut Vec<Value>, Trap> {
-        match self.slot(a, "array write")?.and_then(|s| s.obj.as_mut()) {
-            Some(Obj::Array(items)) => Ok(items),
-            _ => Err(confused(a, "an array")),
-        }
-    }
-
     /// A string of `bytes`, allocated.
     pub(crate) fn string(&mut self, bytes: Vec<u8>) -> Result<Value, Trap> {
         self.alloc(Obj::Str(bytes))
@@ -316,6 +285,7 @@ impl Heap {
             Value::Imm(k) => Ok(k),
             _ => match self.obj(v)? {
                 Obj::Con { tag, .. } => Ok(*tag),
+                Obj::List(_) => Ok(CONS),
                 _ => Err(confused(v, "a constructor")),
             },
         }
@@ -360,6 +330,280 @@ impl Heap {
             }
         }
         Ok(Value::Token(size as u32))
+    }
+
+    /// The block of a list `v` is.
+    pub(crate) fn list(&self, v: Value) -> Result<&List, Trap> {
+        match self.obj(v)? {
+            Obj::List(list) => Ok(list),
+            _ => Err(confused(v, "a list's block")),
+        }
+    }
+
+    /// Block `v`, which has an element at `at`, and that position.
+    fn element(&self, v: Value, at: Value) -> Result<(&List, usize), Trap> {
+        let list = self.list(v)?;
+        match at {
+            Value::Int(i) if (list.used..list.len()).contains(&(i as usize)) => Ok((list, i as usize)),
+            _ => Err(confused(at, "an element's position")),
+        }
+    }
+
+    /// Word `slot` of the element at `at` of block `v`.
+    pub(crate) fn item(&self, v: Value, at: Value, slot: u32) -> Result<Value, Trap> {
+        let (list, at) = self.element(v, at)?;
+        Ok(list.words[at * list.width() + slot as usize])
+    }
+
+    /// The list after the element at `at` of block `v`.
+    pub(crate) fn after(&self, v: Value, at: Value) -> Result<(Value, i64), Trap> {
+        let (list, at) = self.element(v, at)?;
+        Ok(if at + 1 < list.len() { (v, at as i64 + 1) } else { list.next })
+    }
+
+    /// Goes past the element at `at` of block `v`, consumed: `kept` are its pointer-like words, a
+    /// hole where one is not kept, then what follows it.
+    pub(crate) fn pass(&mut self, v: Value, at: Value, kept: &[Value]) -> Result<(), Trap> {
+        let next = self.after(v, at)?.0;
+        let (list, at) = self.element(v, at)?;
+        let words: Vec<Value> = list.pointers(at, at + 1).chain([next]).collect();
+        let last = at + 1 == list.len();
+        if words.len() != kept.len() || words.iter().zip(kept).any(|(w, k)| *k != Value::Hole && w != k) {
+            return Err(confused(v, "a block of that element"));
+        }
+        if !self.sole(v)? {
+            for &k in kept {
+                self.dup(k)?;
+            }
+            return self.drop(v);
+        }
+        // Only now: a list others hold too may have any number of elements before this one.
+        let list = self.list(v)?;
+        let before: Vec<Value> = list.pointers(list.used, at).collect();
+        for (&word, &k) in words.iter().zip(kept) {
+            if k == Value::Hole {
+                self.drop(word)?;
+            }
+        }
+        for word in before {
+            self.drop(word)?;
+        }
+        let slot = self.slot(v, "pass")?.expect("a block");
+        if last {
+            let size = slot.obj.take().expect("live").size();
+            self.used -= size;
+            self.live -= 1;
+        } else if let Some(Obj::List(list)) = &mut slot.obj {
+            list.used = at + 1;
+        }
+        Ok(())
+    }
+
+    /// Elements `words` before the list `rest`, whose first element is at `at`: a new block, all
+    /// consumed.
+    pub(crate) fn cons(&mut self, cell: Cell, words: Vec<Value>, rest: Value, at: Value) -> Result<Value, Trap> {
+        let Value::Int(at) = at else { return Err(confused(at, "a position")) };
+        self.alloc(Obj::List(List { cell, words, used: 0, next: (rest, at) }))
+    }
+
+    /// The list `to` being built with elements `words` after its last, all consumed.
+    pub(crate) fn add(&mut self, cell: Cell, to: Value, words: &[Value]) -> Result<Value, Trap> {
+        if to == Value::Imm(NIL) {
+            return self.cons(cell, words.to_vec(), to, Value::Int(0));
+        }
+        self.building(to)?.words.extend_from_slice(words);
+        self.used += WORD * words.len();
+        if self.used > self.reserve { Err(Trap::OutOfMemory) } else { Ok(to) }
+    }
+
+    /// The list `to` was being built into, going on with the list at `at` of `rest`, both consumed.
+    pub(crate) fn built(&mut self, to: Value, rest: Value, at: Value) -> Result<(Value, Value), Trap> {
+        if to == Value::Imm(NIL) {
+            return Ok((rest, at));
+        }
+        let Value::Int(i) = at else { return Err(confused(at, "a position")) };
+        self.building(to)?.next = (rest, i);
+        Ok((to, Value::Int(0)))
+    }
+
+    /// Where element `i` of the list at `at` of block `v` is.
+    pub(crate) fn seek(&self, mut v: Value, at: Value, i: Value) -> Result<(Value, i64), Trap> {
+        let (Value::Int(mut at), Value::Int(mut i)) = (at, i) else { return Err(confused(i, "an index")) };
+        loop {
+            let list = self.list(v)?;
+            let left = list.len() as i64 - at;
+            if (0..left).contains(&i) {
+                return Ok((v, at + i));
+            }
+            i -= left;
+            (v, at) = list.next;
+        }
+    }
+
+    /// The list at `at` of `v`, consumed and not empty, as one block no one else holds.
+    fn own(&mut self, v: Value, at: Value) -> Result<(Value, Value), Trap> {
+        if self.sole(v)? && self.list(v)?.next.0 == Value::Imm(NIL) {
+            return Ok((v, at));
+        }
+        let Value::Int(mut from) = at else { return Err(confused(at, "a position")) };
+        let cell = self.list(v)?.cell;
+        let (mut words, mut part) = (Vec::new(), v);
+        while part != Value::Imm(NIL) {
+            let list = self.list(part)?;
+            words.extend_from_slice(&list.words[from as usize * list.width()..]);
+            (part, from) = list.next;
+        }
+        for element in words.chunks(cell.width as usize) {
+            for &word in &element[..cell.pointers as usize] {
+                self.dup(word)?;
+            }
+        }
+        let copy = self.cons(cell, words, Value::Imm(NIL), Value::Int(0))?;
+        self.drop(v)?;
+        Ok((copy, Value::Int(0)))
+    }
+
+    /// The list at `at` of `v` with element `i` made `words`, all consumed.
+    pub(crate) fn set(&mut self, v: Value, at: Value, i: Value, words: &[Value]) -> Result<(Value, Value), Trap> {
+        let (v, at) = self.own(v, at)?;
+        let (_, place) = self.seek(v, at, i)?;
+        let list = self.building(v)?;
+        let start = place as usize * list.width();
+        let old: Vec<Value> = list.pointers(place as usize, place as usize + 1).collect();
+        list.words[start..][..words.len()].copy_from_slice(words);
+        for word in old {
+            self.drop(word)?;
+        }
+        Ok((v, at))
+    }
+
+    /// The list at `at` of `v`, then the one at `i` of `end`, both consumed: if that is the longer,
+    /// the first goes on with it, and otherwise it is copied after the first.
+    pub(crate) fn append(
+        &mut self,
+        cell: Cell,
+        v: Value,
+        at: Value,
+        end: Value,
+        i: Value,
+    ) -> Result<(Value, Value), Trap> {
+        if v == Value::Imm(NIL) {
+            return Ok((end, i));
+        }
+        if end == Value::Imm(NIL) {
+            return Ok((v, at));
+        }
+        let (v, at) = self.own(v, at)?;
+        let (list, from) = self.element(v, at)?;
+        let len = list.len() - from;
+        let Value::Int(mut from) = i else { return Err(confused(i, "a position")) };
+        let (mut words, mut part) = (Vec::new(), end);
+        while part != Value::Imm(NIL) && words.len() <= len * cell.width as usize {
+            let list = self.list(part)?;
+            words.extend_from_slice(&list.words[from as usize * list.width()..]);
+            (part, from) = list.next;
+        }
+        if words.len() > len * cell.width as usize {
+            let Value::Int(i) = i else { unreachable!("checked above") };
+            self.building(v)?.next = (end, i);
+            return Ok((v, at));
+        }
+        for element in words.chunks(cell.width as usize) {
+            for &word in &element[..cell.pointers as usize] {
+                self.dup(word)?;
+            }
+        }
+        self.add(cell, v, &words)?;
+        self.drop(end)?;
+        Ok((v, at))
+    }
+
+    /// The list at `at` of `v` with element `words` at its end, all consumed.
+    pub(crate) fn push_item(
+        &mut self,
+        cell: Cell,
+        v: Value,
+        at: Value,
+        words: &[Value],
+    ) -> Result<(Value, Value), Trap> {
+        let (v, at) = if v == Value::Imm(NIL) { (v, at) } else { self.own(v, at)? };
+        Ok((self.add(cell, v, words)?, at))
+    }
+
+    /// Whether the list at `at` of `v` is one block no one else holds, whose elements before `at` are
+    /// then dropped.
+    pub(crate) fn lend(&mut self, v: Value, at: Value) -> Result<bool, Trap> {
+        if !self.sole(v)? || self.list(v)?.next.0 != Value::Imm(NIL) {
+            return Ok(false);
+        }
+        let (list, at) = self.element(v, at)?;
+        let before: Vec<Value> = list.pointers(list.used, at).collect();
+        self.building(v)?.used = at;
+        for word in before {
+            self.drop(word)?;
+        }
+        Ok(true)
+    }
+
+    /// The tag of the list at `at` of block `v`, which is written in place.
+    pub(crate) fn more(&mut self, v: Value, at: Value) -> Result<u32, Trap> {
+        let Value::Int(at) = at else { return Err(confused(at, "a position")) };
+        Ok(if (at as usize) < self.building(v)?.len() { CONS } else { NIL })
+    }
+
+    /// Word `slot` of the element at `at` of block `v`, moved out: a hole is left.
+    pub(crate) fn out(&mut self, v: Value, at: Value, slot: u32) -> Result<Value, Trap> {
+        let place = {
+            let (list, at) = self.element(v, at)?;
+            at * list.width() + slot as usize
+        };
+        match std::mem::replace(&mut self.building(v)?.words[place], Value::Hole) {
+            Value::Hole => Err(Trap::Internal("Low eval: a word moved out twice".into())),
+            word => Ok(word),
+        }
+    }
+
+    /// Element `words`, consumed, over the one at `at` of block `v`, moved out: the position after.
+    pub(crate) fn put(&mut self, v: Value, at: Value, words: &[Value]) -> Result<Value, Trap> {
+        let start = {
+            let (list, at) = self.element(v, at)?;
+            if list.pointers(at, at + 1).any(|w| w != Value::Hole && matches!(w, Value::Obj(_))) {
+                return Err(Trap::Internal("Low eval: a write over an element not moved out".into()));
+            }
+            at * list.width()
+        };
+        self.building(v)?.words[start..][..words.len()].copy_from_slice(words);
+        let Value::Int(at) = at else { unreachable!("an element's position") };
+        Ok(Value::Int(at + 1))
+    }
+
+    /// Block `v` cut after its elements before `to`, going on with the list at `at` of `rest`, both
+    /// consumed.
+    pub(crate) fn cut(&mut self, v: Value, to: Value, rest: Value, at: Value) -> Result<(Value, Value), Trap> {
+        let (Value::Int(end), Value::Int(i)) = (to, at) else { return Err(confused(to, "a position")) };
+        let list = self.building(v)?;
+        let end = end as usize;
+        if list.pointers(end, list.len()).any(|w| matches!(w, Value::Obj(_))) {
+            return Err(Trap::Internal("Low eval: elements cut off that were not moved out".into()));
+        }
+        let cut = list.words.len() - end * list.width();
+        let used = list.used;
+        list.words.truncate(end * list.width());
+        self.used -= cut * WORD;
+        if end == used {
+            self.drop(v)?;
+            return Ok((rest, at));
+        }
+        self.building(v)?.next = (rest, i);
+        Ok((v, Value::Int(used as i64)))
+    }
+
+    /// The block of a list being built, which no one else holds.
+    fn building(&mut self, to: Value) -> Result<&mut List, Trap> {
+        match self.slot(to, "list being built")? {
+            Some(Slot { count: 1, obj: Some(Obj::List(list)) }) => Ok(list),
+            _ => Err(confused(to, "a list being built")),
+        }
     }
 
     /// `obj` in the memory of `token`, or allocated if it has none.

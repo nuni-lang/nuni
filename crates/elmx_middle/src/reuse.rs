@@ -8,6 +8,9 @@
 //! they are, uncounted, and leaves its memory, a *token*; any other is counted as before, and
 //! leaves none.
 //!
+//! A list no one else holds gives an element away in the same way ([`Stmt::Pass`]), but keeps its
+//! block, which is freed after its last element.
+//!
 //! The next object made on the way whose fields are as many is made in the token's memory
 //! ([`Op::Reuse`]), so a `map` over a list no one else holds writes the list in place and
 //! allocates nothing. If this function makes none, the token goes with a call of one that makes
@@ -22,7 +25,7 @@
 use elmx_base::hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use elmx_base::{Idx, IndexVec, NO_NAME, Range};
 use elmx_core::{Layout, LayoutId};
-use elmx_low::{Atom, BlockId, End, Func, FuncId, Low, Op, Shape, Stmt, Var, VarId};
+use elmx_low::{Atom, BlockId, Cell, End, Func, FuncId, Low, Op, Shape, Stmt, Var, VarId};
 
 /// Reuses memory in every function of counted `low`. Debug builds check the result (B-I3, B-I6).
 pub fn reuse(low: &mut Low) {
@@ -130,6 +133,17 @@ struct Reuse<'f> {
     into: Vec<Vec<BlockId>>,
 }
 
+/// What a block of statements reads of a list's first element.
+#[derive(Default)]
+struct Element {
+    /// Its position.
+    at: Option<Atom>,
+    /// Its words, by slot.
+    words: Vec<(u32, VarId)>,
+    /// The block of what follows it, and what the elements are like.
+    next: Option<(VarId, Cell)>,
+}
+
 /// The first use of a token in a run of statements.
 #[derive(Clone, Copy)]
 enum Use {
@@ -163,6 +177,8 @@ impl<'f> Reuse<'f> {
     fn block(&mut self, b: BlockId) {
         // The fields read in this block of each object, and the object's shape.
         let mut read: HashMap<VarId, (Shape, Vec<(u32, VarId)>)> = HashMap::default();
+        // The element read of each block, and what follows it.
+        let mut passed: HashMap<VarId, Element> = HashMap::default();
         // Each variable's last `dup` with nothing consuming it since.
         let mut dups: HashMap<VarId, usize> = HashMap::default();
         for (i, s) in self.f.stmts(b).to_vec().into_iter().enumerate() {
@@ -174,9 +190,21 @@ impl<'f> Reuse<'f> {
                 Stmt::Let { var, op: Op::Field(Atom::Var(of), place) } => {
                     read.entry(of).or_insert((place.shape, Vec::new())).1.push((place.slot, var));
                 }
+                Stmt::Let { var, op: Op::Item { block: Atom::Var(of), at, slot, .. } } => {
+                    let element = passed.entry(of).or_default();
+                    element.at = Some(at);
+                    element.words.push((slot, var));
+                }
+                Stmt::Let { var, op: Op::Next(cell, Atom::Var(of), at) } => {
+                    let element = passed.entry(of).or_default();
+                    element.at = Some(at);
+                    element.next = Some((var, cell));
+                }
                 Stmt::Drop(v) => {
                     if let Some((shape, fields)) = read.remove(&v) {
                         self.take((b, i), v, shape, &fields, &mut dups);
+                    } else if let Some(element) = passed.remove(&v) {
+                        self.pass((b, i), v, element, &mut dups);
                     }
                 }
                 _ => {}
@@ -199,6 +227,8 @@ impl<'f> Reuse<'f> {
             Stmt::Store { value, .. } => return atom(value),
             Stmt::Let { op, .. } => match op {
                 Op::Call(_, args) | Op::Closure(_, args) | Op::Con(_, args) => args,
+                Op::Cons(_, args) | Op::Add(_, args) | Op::Built(args) => args,
+                Op::Set(_, args) | Op::Push(_, args) | Op::Append(_, args) => args,
                 Op::Apply(func, args) => {
                     atom(func);
                     args
@@ -206,7 +236,7 @@ impl<'f> Reuse<'f> {
                 Op::Prim(p, args) if p.consumes() => args,
                 _ => return,
             },
-            Stmt::Dup(_) | Stmt::Free(_) => return,
+            Stmt::Dup(_) | Stmt::Free(_) | Stmt::Pass { .. } => return,
         };
         self.f.atoms(atoms).iter().copied().for_each(atom);
     }
@@ -229,6 +259,26 @@ impl<'f> Reuse<'f> {
             stmts.push(Stmt::Free(token));
         }
         self.plan.edits.insert(at, stmts);
+    }
+
+    /// The drop at `at` of `v`, a block an element of which was read, made a pass, if what follows
+    /// the element is kept.
+    fn pass(&mut self, at: At, v: VarId, element: Element, dups: &mut HashMap<VarId, usize>) {
+        let Element { at: Some(place), words, next: Some((next, cell)) } = element else { return };
+        let Some(dup) = dups.remove(&next) else { return };
+        self.plan.edits.insert((at.0, dup), Vec::new());
+        let mut kept = vec![Atom::Hole; cell.pointers as usize];
+        for (slot, word) in words {
+            if let Some(place @ Atom::Hole) = kept.get_mut(slot as usize)
+                && let Some(dup) = dups.remove(&word)
+            {
+                *place = Atom::Var(word);
+                self.plan.edits.insert((at.0, dup), Vec::new());
+            }
+        }
+        kept.push(Atom::Var(next));
+        let kept = Range::push(&mut self.f.atoms, kept);
+        self.plan.edits.insert(at, vec![Stmt::Pass { block: v, at: place, cell, kept }]);
     }
 
     fn token(&mut self) -> VarId {

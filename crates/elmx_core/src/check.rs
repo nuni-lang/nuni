@@ -388,9 +388,7 @@ impl Checker<'_> {
         node.push(rest);
         let positions = || info.params.iter().chain([&info.result]);
         let var = positions().zip(&node).find_map(|(p, &v)| match (p, &t[v]) {
-            (PrimType::Array, Type::Union(u, args)) if known.array == Some(*u) => {
-                args.first().copied()
-            }
+            (PrimType::Listed, Type::Union(crate::UnionId::LIST, args)) => args.first().copied(),
             _ => p.is_var().then_some(v),
         });
         let mut at = |p: &PrimType| p.intern(t, &known, var);

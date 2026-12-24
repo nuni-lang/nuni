@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use elmx::toolchain::{self, Profile};
 use elmx_base::{DiagKind, Diagnostic, Phase, codes};
-use elmx_core::{CONS, Expr, Limits, Outcome, Trap};
+use elmx_core::{Expr, Limits, Outcome, Trap};
 use elmx_driver::{Build, ModuleSource, Package, Project, ProjectResult, Roots};
 use elmx_ir::DefIndex;
 use elmx_low::{Atom, BlockId, End, Func, Low, Op, Stmt, VarId};
@@ -43,12 +43,19 @@ fn built(src: &str) -> Build {
     built_from(src, Roots::Main)
 }
 
+/// Inspect the wrapper and worker before Perceus can add consuming copies and a chooser.
+fn after_trmc(build: &Build) -> Result<Low, Vec<Diagnostic>> {
+    let (mono, roots) = build.stages.as_ref().and_then(|s| s.mono.as_ref()).expect("monomorphic");
+    let mut low = elmx_middle::lower(mono, roots, &build.result.interner)?;
+    elmx_middle::builders(&mut low);
+    elmx_middle::trmc(&mut low);
+    Ok(low)
+}
+
 /// Counted Low of `build` straight from its monomorphic program, unoptimized: what `lower` and
 /// the passes after it make of the source as it is written.
 fn plain(build: &Build) -> Result<Low, Vec<Diagnostic>> {
-    let (mono, roots) = build.stages.as_ref().and_then(|s| s.mono.as_ref()).expect("monomorphic");
-    let mut low = elmx_middle::lower(mono, roots, &build.result.interner)?;
-    elmx_middle::trmc(&mut low);
+    let mut low = after_trmc(build)?;
     elmx_middle::perceus(&mut low);
     elmx_middle::reuse(&mut low);
     Ok(low)
@@ -344,6 +351,62 @@ fn string_concat_split_and_search_are_linear() {
     assert_eq!(agreement, Ok(Agreement::Agree(b"588894 488895 500001 absent\n".to_vec())));
 }
 
+/// A list added to at both ends, one prepended to with `++` and a queue take linear time, and the
+/// queue no more memory than its elements need. Only the binary runs: eval copies a list whole.
+#[test]
+fn lists_grow_at_either_end_in_linear_time() {
+    let src = r#"module Main exposing (main)
+
+
+both : Int -> List Int -> List Int
+both n xs =
+    if n <= 0 then
+        xs
+
+    else
+        both (n - 1) (List.push n (n :: xs))
+
+
+before : Int -> List String -> List String
+before n xs =
+    if n <= 0 then
+        xs
+
+    else
+        before (n - 1) ([ "a", "b" ] ++ xs)
+
+
+queue : Int -> List Int -> List Int
+queue n xs =
+    case xs of
+        x :: rest ->
+            if n <= 0 then
+                xs
+
+            else
+                queue (n - 1) (rest ++ [ x + n ])
+
+        [] ->
+            xs
+
+
+main : String
+main =
+    String.join " "
+        (List.map String.fromInt
+            [ List.sum (both 400000 [])
+            , List.length (before 400000 [])
+            , List.sum (queue 20000000 (List.range 1 10))
+            ]
+        )
+"#;
+    let build = built(src);
+    let c = build.stages.as_ref().expect("accepted").c.as_ref().expect("C");
+    let outcome = compiled(c, &build_dir("lists-linear"), Profile::Normal).expect("runs in time");
+    // By hand: twice 1..400000; two a turn; 1..10, then 1..20000000 added in all.
+    assert_eq!(outcome.output, b"160000400000 800000 200000010000055\n");
+}
+
 /// A primitive the core library declares but eval does not know, made by renaming one in
 /// lowered Core.
 #[test]
@@ -602,7 +665,18 @@ fn a_saturated_cons_is_a_constructor() {
             _ => None,
         })
         .collect();
-    let cons = ops.iter().filter(|op| matches!(op, Op::Con(CONS, _))).count();
+    // A single Cons may prepend several elements. Count elements, excluding the
+    // final two operands which pass the existing tail and its position.
+    let cons: usize = ops
+        .iter()
+        .map(|op| match op {
+            Op::Cons(cell, args) => {
+                assert_eq!((cell.width, cell.pointers), (1, 0));
+                pair.atoms(*args).len() - 2
+            }
+            _ => 0,
+        })
+        .sum();
     assert_eq!(cons, 2, "{ops:?}");
     assert!(!ops.iter().any(|op| matches!(op, Op::Call(..) | Op::Apply(..))), "{ops:?}");
     let main = funcs(result, low, "main");
@@ -638,12 +712,12 @@ show (double [ 1, 2, 3 ]) ++ \" \" ++ show (odds [ 1, 2, 3, 4, 5 ]) ++ \" \" \
 ++ show (weave 0 [ 7, 8, 9 ]) ++ \" \" ++ String.fromInt (total (spine 4) + total (lean 3))\n";
 
 /// Each function whose recursive call sits under constructors becomes a wrapper and a worker:
-/// the worker loops through its entry, filling holes, and calls itself nowhere; the programs
+/// the worker loops through its entry, adding to a block or filling holes. The programs
 /// agree in every run, the heap empty at the end.
 #[test]
 fn recursion_under_constructors_loops() {
     let build = built(UNDER_CONSTRUCTORS);
-    let (result, low) = (&build.result, &plain(&build).expect("reaches C"));
+    let (result, low) = (&build.result, &after_trmc(&build).expect("lowers"));
     for name in ["double", "odds", "weave", "spine"] {
         let [wrapper, worker] = funcs(result, low, name)[..] else { panic!("`{name}` split") };
         let calls = |f: &Func| {
@@ -651,7 +725,18 @@ fn recursion_under_constructors_loops() {
         };
         assert_eq!(calls(wrapper), 1, "`{name}`'s wrapper runs its worker");
         assert_eq!(calls(worker), 0, "`{name}`'s worker calls nothing");
-        assert!(worker.stmts.iter().any(|s| matches!(s, Stmt::Store { .. })), "`{name}`");
+        if name == "spine" {
+            assert!(worker.stmts.iter().any(|s| matches!(s, Stmt::Store { .. })), "{name}");
+        } else {
+            assert!(
+                worker.stmts.iter().any(|s| matches!(s, Stmt::Let { op: Op::Add(..), .. })),
+                "{name}"
+            );
+            assert!(
+                worker.stmts.iter().any(|s| matches!(s, Stmt::Let { op: Op::Built(..), .. })),
+                "{name}"
+            );
+        }
         let loops = worker.blocks.iter().any(|b| matches!(b.end, End::Jump(BlockId::ENTRY, _)));
         assert!(loops, "`{name}`'s worker loops");
     }
@@ -805,13 +890,13 @@ fn allocation_past_the_live_limit_is_the_out_of_memory_trap() {
     assert_eq!(outcome.trap, Some(Trap::OutOfMemory));
 }
 
-/// A program of a list of `n` Ints, its length printed: `n` cells of 24 bytes live at once, as
-/// it is used twice.
+/// Keep 24 bytes of payload per element live across two walks. Three unboxed
+/// integers occupy as much space as an integer and the old cell's two words.
 fn a_list_of(n: u64) -> String {
     format!(
         "module Main exposing (main)\n\n\nmain : String\nmain =\n    \
-         let\n        xs =\n            List.range 1 {n}\n    in\n    \
-         String.fromInt (List.length xs + List.foldl min 0 xs)\n"
+         let\n        xs =\n            List.map (\\i -> (i, i, i)) (List.range 1 {n})\n    in\n    \
+         String.fromInt (List.length xs + List.foldl (\\(x, y, z) m -> min m (min x (min y z))) 0 xs)\n"
     )
 }
 
@@ -844,7 +929,7 @@ const HELLO: &str = "module Main exposing (main)\n\n\nmain : String\nmain =\n   
 const OUT_OF_MEMORY: (Option<i32>, &str, &str) = (Some(21), "", "elmx: trap out-of-memory\n");
 
 /// `ELMX_MEMORY` sets the program's memory: live data may fill three quarters of it, so 64
-/// MiB hold a million list cells of 32 bytes and trap at three million, with and without the
+/// MiB hold a million triples and trap at three million, with and without the
 /// sanitizers.
 #[test]
 fn live_data_may_fill_three_quarters_of_elmx_memory() {
@@ -875,7 +960,7 @@ fn a_program_out_of_memory_stays_inside_its_memory() {
 }
 
 /// Without `ELMX_MEMORY`, the memory is the machine's: under the suite's 6 GiB cap (or a
-/// larger machine) 1.4 GB of live list runs.
+/// larger machine) over a GiB of live list runs.
 #[test]
 fn without_elmx_memory_a_program_may_use_the_machines_memory() {
     let n = 45_000_000;
@@ -1112,6 +1197,17 @@ fn a_fold_frees_only_a_list_no_one_else_holds() {
     let build = built(src);
     let stages = build.stages.as_ref().expect("accepted");
     let ran = differential(stages, &build_dir("fold-frees"), &[Profile::Normal, Profile::Sanitize]);
+    assert_eq!(ran, Ok(Agreement::Agree(b"2005 547 790 34 61\n".to_vec())));
+    // A scalar-only block can be freed in one step. A block of strings gives
+    // the consuming copy work to do as it passes each element.
+    let strings = src
+        .replace("List Int", "List String")
+        .replace("3 + x", "3 + String.length x")
+        .replace("n :: build", "String.repeat n \"x\" :: build");
+    let build = built(&strings);
+    let stages = build.stages.as_ref().expect("accepted");
+    let ran =
+        differential(stages, &build_dir("fold-strings"), &[Profile::Normal, Profile::Sanitize]);
     assert_eq!(ran, Ok(Agreement::Agree(b"2005 547 790 34 61\n".to_vec())));
     let low = low(&build).expect("reaches C");
     let asks = |f: &Func| f.stmts.iter().any(|s| matches!(s, Stmt::Let { op: Op::Sole(_), .. }));

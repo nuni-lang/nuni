@@ -343,7 +343,7 @@ impl<'c> Machine<'c> {
                     continue;
                 }
                 Obj::Closure { code, arity, env } => (code, arity as usize, env),
-                Obj::Array { .. } | Obj::Con { .. } | Obj::Record { .. } | Obj::Str(_) => {
+                Obj::Con { .. } | Obj::Record { .. } | Obj::Str(_) => {
                     unreachable!("only functions are applied")
                 }
             };

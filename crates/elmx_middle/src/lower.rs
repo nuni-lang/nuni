@@ -18,9 +18,9 @@
 //!   call is an `Apply` the runtime resolves.
 //! - **Values.** A value is as many atoms as its type has parts ([`elmx_core::shape`]): a small
 //!   record or tuple is its fields, and a small union its tag and fields, in variables,
-//!   parameters, results and inside objects. Where the runtime wants one word, an array's
-//!   element, a closure's result or a top-level value, it is *packed* into an object; a union's
-//!   by a function made for its type, as which object depends on the tag.
+//!   parameters, results and inside objects. A closure's result or top-level value must fit in one
+//!   word, so a multipart value is *packed* into an object. A generated function packs
+//!   each union according to its tag.
 //! - **Objects.** A constructor's or wide record's parts are stored pointer-like first, as a
 //!   closure's captures are, so a header's count of pointers is a prefix. A record is
 //!   constructor 0 of its fields; an update reads the fields it keeps and builds a new one. A constructor of literals
@@ -34,14 +34,14 @@ use elmx_base::{
     ByteRange, Diagnostic, IndexVec, Interner, NO_NAME, Phase, Range, Span, Symbol, codes,
 };
 use elmx_core::layout::{MAX_CTORS, MAX_POINTERS};
-use elmx_core::Shapes;
+use elmx_core::{Object, Shapes};
 use elmx_core::{
     Arm, Body, Core, DefId, Expr, ExprId, Layout, LayoutError, LayoutId, Prim, PrimType, Site, TRUE, Test,
     Type, TypeId, UnionId, VarId as CoreVar, reach,
 };
 
 use elmx_low::{
-    Atom, Block, BlockId, Const, End, Func, FuncId, Global, Low, Op, Place, Shape, Stmt, Top, Var,
+    Atom, Block, BlockId, Cell, Const, ConstKind, End, Func, FuncId, Global, Low, Op, Place, Shape, Stmt, Top, Var,
     VarId,
 };
 
@@ -109,6 +109,12 @@ impl<'c> Lowering<'c> {
         }
     }
 
+    /// What the elements of list `t` are like in its blocks.
+    fn cell(&mut self, t: TypeId) -> Cell {
+        let cell = self.shapes.cell(t);
+        Cell { width: cell.layouts.len() as u32, pointers: cell.pointers }
+    }
+
     /// The only constructor with fields of union type `t`, if it has one alone.
     fn lone(&self, t: TypeId) -> Option<u32> {
         let Type::Union(u, _) = self.core.types[t] else { return None };
@@ -132,6 +138,10 @@ impl<'c> Lowering<'c> {
     /// Where the parts of constructor `tag` of flat `t` are among its own, and in its packed
     /// object.
     fn packed(&mut self, t: TypeId, tag: u32) -> Vec<(usize, Place, LayoutId)> {
+        if self.shapes.is_list(t) {
+            let place = |slot| Place { slot, shape: Shape { tag: 0, fields: 2, pointers: 1 } };
+            return vec![(0, place(0), self.ptr), (1, place(1), self.low.layouts.intern(Layout::Int))];
+        }
         let flat = self.shapes.flat(t).expect("a flat type");
         let mut all = Vec::new();
         for (k, parts) in flat.ctors[tag as usize].iter().enumerate() {
@@ -324,18 +334,76 @@ impl<'c> Lowering<'c> {
         let params = args.iter().flatten().map(|&layout| Var { name: NO_NAME, layout }).collect();
         let f = self.skeleton(site, 0, params, vec![ret]);
         let mut parts = self.low.funcs[f].params.clone().into_iter().map(Atom::Var);
-        let mut atoms = Vec::new();
-        for (&t, arg) in types.iter().zip(&args) {
-            let arg: Vec<Atom> = parts.by_ref().take(arg.len()).collect();
-            atoms.push(self.pack(f, &arg, t));
+        let values: Vec<Vec<Atom>> =
+            args.iter().map(|arg| parts.by_ref().take(arg.len()).collect()).collect();
+        if let Some(parts) = self.placed(f, p, &values, types[0]) {
+            let Atom::Var(x) = self.pack(f, &parts, result) else { unreachable!("made of variables") };
+            self.finish(f, x);
+            self.wrappers.insert((p, ty), f);
+            return f;
         }
+        let atoms = self.operands(f, p, &values, &types);
+        let int = self.low.layouts.intern(Layout::Int);
         let func = &mut self.low.funcs[f];
-        let x = func.vars.push(Var { name: NO_NAME, layout: ret });
         let args = Range::push(&mut func.atoms, atoms);
-        func.stmts.push(Stmt::Let { var: x, op: Op::Prim(p, args) });
+        let op = Op::Prim(p, args);
+        let mut x = func.bind(op, ret);
+        if let (true, Atom::Var(first)) = (op.lists(), x) {
+            let at = func.bind(Op::Result(first, 1), int);
+            x = self.pack(f, &[x, at], result);
+        }
+        let Atom::Var(x) = x else { unreachable!("made of a variable") };
         self.finish(f, x);
         self.wrappers.insert((p, ty), f);
         f
+    }
+
+    /// The value, by its parts, of primitive `p` on `values`, made in `f` after its statements so
+    /// far, if `p` reads or writes a place of its first operand, a list of `t`.
+    fn placed(&mut self, f: FuncId, p: Prim, values: &[Vec<Atom>], t: TypeId) -> Option<Vec<Atom>> {
+        if !matches!(p, Prim::ListGet | Prim::ListSet | Prim::ListPush | Prim::ListAppend) {
+            return None;
+        }
+        let (object, cell) = (self.shapes.cell(t), self.cell(t));
+        let layouts: Vec<LayoutId> = object.layouts.iter().map(|&l| self.low.layouts.intern(l)).collect();
+        let int = self.low.layouts.intern(Layout::Int);
+        let ptr = self.ptr;
+        let func = &mut self.low.funcs[f];
+        let mut args: Vec<Atom> = values[0].clone();
+        let op = if p == Prim::ListGet {
+            Op::Seek(args[0], args[1], values[1][0])
+        } else if p == Prim::ListAppend {
+            args.extend_from_slice(&values[1]);
+            Op::Append(cell, Range::push(&mut func.atoms, args))
+        } else {
+            if p == Prim::ListSet {
+                args.extend_from_slice(&values[1]);
+            }
+            args.extend(words(&object, values.last().expect("an element")));
+            let args = Range::push(&mut func.atoms, args);
+            if p == Prim::ListSet { Op::Set(cell, args) } else { Op::Push(cell, args) }
+        };
+        let block = func.bind(op, ptr);
+        let Atom::Var(first) = block else { unreachable!("a variable") };
+        let at = func.bind(Op::Result(first, 1), int);
+        if p != Prim::ListGet {
+            return Some(vec![block, at]);
+        }
+        let item = |&slot: &u32| func.bind(Op::Item { block, at, slot, cell }, layouts[slot as usize]);
+        Some(object.fields[0].iter().map(item).collect())
+    }
+
+    /// The operands of primitive `p` on `values`, arguments of `types`, made in `f`.
+    fn operands(&mut self, f: FuncId, p: Prim, values: &[Vec<Atom>], types: &[TypeId]) -> Vec<Atom> {
+        let mut atoms = Vec::new();
+        for ((value, &t), param) in values.iter().zip(types).zip(p.info().params) {
+            if param.is_list() {
+                atoms.extend_from_slice(value);
+            } else {
+                atoms.push(self.pack(f, value, t));
+            }
+        }
+        atoms
     }
 
     /// Function `f`, its result, a value of `t`, in one word: `f` itself if it is one part. For
@@ -382,6 +450,9 @@ impl<'c> Lowering<'c> {
 
     /// The parts `parts` of a value of `t` as one word, made in `f` after its statements so far.
     fn pack(&mut self, f: FuncId, parts: &[Atom], t: TypeId) -> Atom {
+        if self.shapes.is_list(t) {
+            return self.make(f, 0, parts.to_vec());
+        }
         let Some(flat) = self.shapes.flat(t) else { return parts[0] };
         let tag = match parts[0] {
             _ if !flat.tagged => 0,
@@ -479,13 +550,22 @@ impl<'c> Lowering<'c> {
     /// far: a constant if they all are.
     fn make(&mut self, f: FuncId, tag: u32, fields: Vec<Atom>) -> Atom {
         if fields.iter().all(|a| !matches!(a, Atom::Var(_))) {
-            return Atom::Const(self.low.consts.push(Const { tag, fields }));
+            return Atom::Const(self.low.consts.push(Const { kind: ConstKind::Con(tag), fields }));
         }
         let ptr = self.ptr;
         let func = &mut self.low.funcs[f];
         let fields = Range::push(&mut func.atoms, fields);
         func.bind(Op::Con(tag, fields), ptr)
     }
+}
+
+/// The words of a list's element, `parts` being its parts and `cell` where each goes.
+fn words(cell: &Object, parts: &[Atom]) -> Vec<Atom> {
+    let mut words = vec![Atom::Int(0); cell.layouts.len()];
+    for (&slot, &a) in cell.fields[0].iter().zip(parts) {
+        words[slot as usize] = a;
+    }
+    words
 }
 
 /// What a reached definition is in Low.
@@ -764,7 +844,7 @@ impl<'l, 'c> Builder<'l, 'c> {
         if self.width(t) == 1 {
             return vec![a];
         }
-        if self.l.shapes.flat(t).expect("several parts").tagged {
+        if self.l.shapes.flat(t).is_some_and(|flat| flat.tagged) {
             let f = self.l.sum(t, false);
             let args = self.slice(&[a]);
             return self.emit_call(f, args);
@@ -857,6 +937,9 @@ impl<'l, 'c> Builder<'l, 'c> {
             }
             // `{}`, a record of no fields, is unit-like.
             Expr::Record { args } if args.len == 0 => vec![Atom::Int(0)],
+            Expr::Con { .. } if self.l.shapes.is_list(body.types[e]) => {
+                return self.operands(e, dest, None, self.spine(e).into_iter());
+            }
             Expr::Con { args, .. } | Expr::Record { args } => {
                 return self.operands(e, dest, None, body.ids(args));
             }
@@ -960,6 +1043,7 @@ impl<'l, 'c> Builder<'l, 'c> {
         let atoms: Vec<Atom> = self.stack.drain(base..).collect();
         let body = self.body;
         let value = match body.exprs[e] {
+            Expr::Con { .. } if self.l.shapes.is_list(body.types[e]) => self.list(e, &atoms),
             Expr::Con { tag, args } => {
                 let args = self.split(body.ids(args), &atoms);
                 self.object(e, tag, &args)
@@ -1007,12 +1091,53 @@ impl<'l, 'c> Builder<'l, 'c> {
         values.map(&mut parts).collect()
     }
 
+    /// The elements `e`, a list, is written with, `a :: b :: …`, then what they go before.
+    fn spine(&self, mut e: ExprId) -> Vec<ExprId> {
+        let mut spine = Vec::new();
+        while let Expr::Con { args, .. } = self.body.exprs[e]
+            && let [head, tail] = self.body.ids(args).collect::<Vec<_>>()[..]
+        {
+            spine.push(head);
+            e = tail;
+        }
+        spine.push(e);
+        spine
+    }
+
+    /// The value of `e`, a list written with the elements and the rest whose parts are `atoms`: a
+    /// constant if they all are.
+    fn list(&mut self, e: ExprId, atoms: &[Atom]) -> Vec<Atom> {
+        let t = self.body.types[e];
+        let mut values = self.split(self.spine(e).into_iter(), atoms);
+        let rest = values.pop().expect("a list ends");
+        let object = self.l.shapes.cell(t);
+        let mut words: Vec<Atom> = values.iter().flat_map(|value| words(&object, value)).collect();
+        let cell = self.l.cell(t);
+        if words.iter().chain(&rest).all(|a| !matches!(a, Atom::Var(_))) {
+            let kind = ConstKind::List(cell, rest[0]);
+            return vec![Atom::Const(self.l.low.consts.push(Const { kind, fields: words })), Atom::Int(0)];
+        }
+        words.extend(rest);
+        let words = self.slice(&words);
+        self.emit_list(Op::Cons(cell, words))
+    }
+
+    /// The list `op` gives, by its parts.
+    fn emit_list(&mut self, op: Op) -> Vec<Atom> {
+        let int = self.l.low.layouts.intern(Layout::Int);
+        let block = self.bound(op, self.l.ptr);
+        vec![Atom::Var(block), self.emit(Op::Result(block, 1), int)]
+    }
+
     /// The value of `e`, constructor `tag` of its type (a record is constructor 0) of `fields`,
     /// each by its parts: those, if its type is flat, or an object of them.
     fn object(&mut self, e: ExprId, tag: u32, fields: &[Vec<Atom>]) -> Vec<Atom> {
         let t = self.body.types[e];
         // Its layout first, constant or not: that is where its header's widths are checked.
         self.layouts_of(e);
+        if self.l.shapes.is_list(t) {
+            return vec![Atom::Imm(tag), Atom::Int(0)]; // `[]`
+        }
         if let Some(flat) = self.l.shapes.flat(t) {
             let mut parts = self.l.blank(t, tag);
             for (places, field) in flat.ctors[tag as usize].iter().zip(fields) {
@@ -1038,6 +1163,21 @@ impl<'l, 'c> Builder<'l, 'c> {
         if let Some(flat) = self.l.shapes.flat(t) {
             let parts = self.value(of);
             return flat.ctors[tag as usize][k].iter().map(|&i| parts[i]).collect();
+        }
+        if self.l.shapes.is_list(t) {
+            let [block, at] = self.value(of)[..] else { unreachable!("a list's parts") };
+            let object = self.l.shapes.cell(t);
+            let cell = self.l.cell(t);
+            if k == 0 {
+                let item = |&slot: &u32| {
+                    let layout = self.l.low.layouts.intern(object.layouts[slot as usize]);
+                    self.emit(Op::Item { block, at, slot, cell }, layout)
+                };
+                return object.fields[0].iter().map(item).collect();
+            }
+            let int = self.l.low.layouts.intern(Layout::Int);
+            let next = self.emit(Op::Next(cell, block, at), self.l.ptr);
+            return vec![next, self.emit(Op::After(block, at), int)];
         }
         let object = self.atom(of);
         let places = self.l.places(t, tag, k);
@@ -1084,16 +1224,23 @@ impl<'l, 'c> Builder<'l, 'c> {
     /// Primitive `p` on `atoms`, the parts of arguments of `types`: its value, of type `result`.
     /// An operand or result of any type is one word.
     fn prim(&mut self, p: Prim, mut atoms: &[Atom], types: &[TypeId], result: TypeId, at: ExprId) -> Vec<Atom> {
-        let mut args = Vec::new();
+        let mut values = Vec::new();
         for &t in types {
             let (parts, rest) = atoms.split_at(self.width(t));
-            args.push(self.pack(parts, t));
+            values.push(parts.to_vec());
             atoms = rest;
         }
+        if let Some(parts) = self.l.placed(self.id, p, &values, types[0]) {
+            return parts;
+        }
+        let args = self.l.operands(self.id, p, &values, types);
         let args = self.slice(&args);
+        if Op::Prim(p, args).lists() {
+            return self.emit_list(Op::Prim(p, args));
+        }
         let ret = self.l.word(result, self.def, self.body.spans[at]);
         let word = self.emit(Op::Prim(p, args), ret);
-        debug_assert!(self.width(result) == 1 || p.info().result == PrimType::Any);
+        debug_assert!(self.width(result) == 1 || matches!(p.info().result, PrimType::Any | PrimType::Maybe(_)));
         self.unpack(word, result)
     }
 

@@ -1,6 +1,5 @@
 module Main exposing (main)
 
-import Array
 import Dict
 import Set
 
@@ -20,7 +19,7 @@ main =
         , Debug.toString ([], {}, Nothing)
         , Debug.toString (List.map String.toInt [ "3", "x" ])
         , Debug.toString (Dict.empty, Set.empty)
-        , Debug.toString (Just Dict.empty, Just (Set.singleton 1), Just (Array.repeat 2 3))
+        , Debug.toString (Just Dict.empty, Just (Set.singleton 1), Just (List.push 3 (List.set 0 3 [ 1 ])))
         , Debug.toString (Debug.log "record" { x = Just 3 })
         , Debug.toString (Err (Just "no"))
         , Debug.toString (String.length (Debug.toString (List.repeat 10000 3)))

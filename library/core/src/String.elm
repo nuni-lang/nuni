@@ -125,19 +125,8 @@ reverse string =
     repeat 3 "ha" == "hahaha"
 -}
 repeat : Int -> String -> String
-repeat n chunk =
-  repeatHelp n chunk ""
-
-
-repeatHelp : Int -> String -> String -> String
-repeatHelp n chunk result =
-  if n <= 0 then
-    result
-  else if n == 1 then
-    result ++ chunk
-  else
-    repeatHelp (n // 2) (chunk ++ chunk)
-      (if remainderBy 2 n == 0 then result else result ++ chunk)
+repeat =
+  Elm.Kernel.String.repeat
 
 
 {-| Replace all occurrences of some substring.
@@ -197,21 +186,8 @@ split =
     join "/" ["home","evan","Desktop"] == "home/evan/Desktop"
 -}
 join : String -> List String -> String
-join sep chunks =
-  joinHelp sep True "" chunks
-
-
-joinHelp : String -> Bool -> String -> List String -> String
-joinHelp sep first acc chunks =
-  case chunks of
-    [] ->
-      acc
-
-    chunk :: rest ->
-      if first then
-        joinHelp sep False chunk rest
-      else
-        joinHelp sep False (appendMany acc sep chunk []) rest
+join =
+  Elm.Kernel.String.join
 
 
 appendMany : String -> String -> String -> List String -> String
@@ -224,8 +200,22 @@ appendMany =
     words "How are \t you? \n Good?" == ["How","are","you?","Good?"]
 -}
 words : String -> List String
-words =
-  Elm.Kernel.String.words
+words string =
+  -- Even an empty or whitespace-only string gives one empty word.
+  wordsFrom string (skipSpaces string 0) (byteLength string)
+
+
+wordsFrom : String -> Int -> Int -> List String
+wordsFrom string start end =
+  let
+    stop = wordEnd string start
+    word = piece string start stop
+    next = skipSpaces string stop
+  in
+  if next == end then
+    [word]
+  else
+    word :: wordsFrom string next end
 
 
 {-| Break a string into lines, splitting on newlines.
@@ -616,6 +606,21 @@ width =
 previous : String -> Int -> Int
 previous =
   Elm.Kernel.String.previous
+
+
+skipSpaces : String -> Int -> Int
+skipSpaces =
+  Elm.Kernel.String.skipSpaces
+
+
+wordEnd : String -> Int -> Int
+wordEnd =
+  Elm.Kernel.String.wordEnd
+
+
+piece : String -> Int -> Int -> String
+piece =
+  Elm.Kernel.String.piece
 
 
 push : String -> Char -> String

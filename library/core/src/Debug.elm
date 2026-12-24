@@ -11,7 +11,6 @@ module Debug exposing
 -}
 
 
-import Array
 import Basics exposing (Bool, always, (++))
 import Dict
 import Elm.Kernel.Debug
@@ -91,8 +90,3 @@ showDict dict =
 showSet : Set.Set a -> String
 showSet set =
   "Set.fromList " ++ showList (Set.toList set)
-
-
-showArray : Array.Array a -> String
-showArray array =
-  "Array.fromList " ++ showList (Array.toList array)

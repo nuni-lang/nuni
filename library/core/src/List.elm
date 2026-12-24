@@ -1,6 +1,7 @@
 module List exposing
   ( singleton, repeat, range, (::)
   , map, indexedMap, foldl, foldr, filter, filterMap
+  , get, set, push
   , length, reverse, member, all, any, maximum, minimum, sum, product
   , append, concat, concatMap, intersperse, map2, map3, map4, map5
   , sort, sortBy, sortWith
@@ -16,6 +17,9 @@ with them!
 
 # Transform
 @docs map, indexedMap, foldl, foldr, filter, filterMap
+
+# Indexing
+@docs get, set, push
 
 # Utilities
 @docs length, reverse, member, all, any, maximum, minimum, sum, product
@@ -222,6 +226,70 @@ filterMap f xs =
 
         Nothing ->
           filterMap f rest
+
+
+-- INDEXING
+
+
+-- The kernel operations take the list first. Only read or write a position
+-- after checking it against the size of the existing list.
+size : List a -> Int
+size =
+  Elm.Kernel.List.size
+
+
+at : List a -> Int -> a
+at =
+  Elm.Kernel.List.at
+
+
+put : List a -> Int -> a -> List a
+put =
+  Elm.Kernel.List.put
+
+
+snoc : List a -> a -> List a
+snoc =
+  Elm.Kernel.List.push
+
+
+{-| Read an element by its zero-based index. An index outside the list
+gives `Nothing`.
+
+    get 1 ["a","b"] == Just "b"
+    get 2 ["a","b"] == Nothing
+-}
+get : Int -> List a -> Maybe a
+get i xs =
+  if i < 0 || i >= size xs then
+    Nothing
+  else
+    Just (at xs i)
+
+
+{-| Replace the element at a zero-based index. An index outside the list
+leaves it unchanged.
+
+    set 1 "c" ["a","b"] == ["a","c"]
+    set 2 "c" ["a","b"] == ["a","b"]
+-}
+set : Int -> a -> List a -> List a
+set i value xs =
+  if i < 0 || i >= size xs then
+    xs
+  else
+    put xs i value
+
+
+{-| Add one element at the end of a list.
+
+    push 3 [1,2] == [1,2,3]
+    push 1 [] == [1]
+-}
+push : a -> List a -> List a
+push value xs =
+  snoc xs value
+
 
 
 -- UTILITIES
@@ -516,7 +584,8 @@ sortBy key xs =
   sortWith (\a b -> compare (key a) (key b)) xs
 
 
-{-| Sort values with a custom comparison function.
+{-| Sort values with a custom comparison function. Elements that compare
+equal keep their original order.
 
     sortWith flippedComparison [1,2,3,4,5] == [5,4,3,2,1]
 
@@ -531,50 +600,143 @@ to define any other: `sort == sortWith compare`
 -}
 sortWith : (a -> a -> Order) -> List a -> List a
 sortWith cmp xs =
-  mergeAll cmp (map singleton xs)
-
-
--- Bottom-up merge sort. Each pass halves the number of runs. Keeping the
--- left element on EQ preserves the order of elements with equal keys.
-mergeAll : (a -> a -> Order) -> List (List a) -> List a
-mergeAll cmp runs =
-  case runs of
-    [] ->
-      []
-
-    [run] ->
-      run
-
-    _ ->
-      mergeAll cmp (mergePairs cmp runs)
-
-
-mergePairs : (a -> a -> Order) -> List (List a) -> List (List a)
-mergePairs cmp runs =
-  case runs of
-    xs :: ys :: rest ->
-      cons (merge cmp xs ys) (mergePairs cmp rest)
-
-    _ ->
-      runs
-
-
-merge : (a -> a -> Order) -> List a -> List a -> List a
-merge cmp xs ys =
-  case ( xs, ys ) of
-    ( [], _ ) ->
-      ys
-
-    ( _, [] ) ->
-      xs
-
-    ( x :: xt, y :: yt ) ->
+  case xs of
+    x :: y :: rest ->
       case cmp x y of
         GT ->
-          cons y (merge cmp xs yt)
+          if descending cmp y rest then
+            reverse xs
+          else
+            startSort cmp xs
 
         _ ->
-          cons x (merge cmp xt ys)
+          if ordered cmp y rest then
+            xs
+          else
+            startSort cmp xs
+
+    _ ->
+      xs
+
+
+-- Only reverse a strictly decreasing list. Reversing a tie would lose stability.
+descending : (a -> a -> Order) -> a -> List a -> Bool
+descending cmp prev xs =
+  case xs of
+    [] ->
+      True
+
+    x :: rest ->
+      case cmp prev x of
+        GT ->
+          descending cmp x rest
+
+        _ ->
+          False
+
+
+startSort : (a -> a -> Order) -> List a -> List a
+startSort cmp xs =
+  mergeAll cmp (size xs) 4 (sortFour cmp xs)
+
+
+ordered : (a -> a -> Order) -> a -> List a -> Bool
+ordered cmp prev xs =
+  case xs of
+    [] ->
+      True
+
+    x :: rest ->
+      case cmp prev x of
+        GT ->
+          False
+
+        _ ->
+          ordered cmp x rest
+
+
+-- Walk the input once, even when it spans many blocks. Sort four adjacent
+-- elements at a time with four rounds of compare-and-swap: (12,34), 23,
+-- (12,34), 23. Swapping only adjacent elements on GT preserves ties.
+sortFour : (a -> a -> Order) -> List a -> List a
+sortFour cmp xs =
+  case xs of
+    a :: b :: c :: d :: rest ->
+      let
+        ( p, q ) = orderPair cmp a b
+        ( r, s ) = orderPair cmp c d
+        ( u, v ) = orderPair cmp q r
+        ( w, x ) = orderPair cmp p u
+        ( y, z ) = orderPair cmp v s
+        ( l, m ) = orderPair cmp x y
+      in
+      cons w (cons l (cons m (cons z (sortFour cmp rest))))
+
+    a :: b :: c :: [] ->
+      let
+        ( p, q ) = orderPair cmp a b
+        ( r, s ) = orderPair cmp q c
+        ( x, y ) = orderPair cmp p r
+      in
+      [x,y,s]
+
+    a :: b :: [] ->
+      let
+        ( x, y ) = orderPair cmp a b
+      in
+      [x,y]
+
+    _ ->
+      xs
+
+
+orderPair : (a -> a -> Order) -> a -> a -> ( a, a )
+orderPair cmp x y =
+  case cmp x y of
+    GT ->
+      ( y, x )
+
+    _ ->
+      ( x, y )
+
+
+mergeAll : (a -> a -> Order) -> Int -> Int -> List a -> List a
+mergeAll cmp n width xs =
+  if width >= n then
+    xs
+  else
+    mergeAll cmp n (2 * width) (mergePass cmp xs n width 0 width width (min n (2 * width)))
+
+
+-- The unconsumed ranges are [i,mid) and [j,end). Emit the left item on
+-- equality for stability. Even the last partial pair uses the same builder.
+mergePass : (a -> a -> Order) -> List a -> Int -> Int -> Int -> Int -> Int -> Int -> List a
+mergePass cmp xs n width i mid j end =
+  if i == mid then
+    if j < end then
+      cons (at xs j) (mergePass cmp xs n width i mid (j + 1) end)
+    else if end == n then
+      []
+    else
+      let
+        next = min n (end + width)
+      in
+      mergePass cmp xs n width end next next (min n (next + width))
+
+  else if j == end then
+    cons (at xs i) (mergePass cmp xs n width (i + 1) mid j end)
+
+  else
+    let
+      x = at xs i
+      y = at xs j
+    in
+    case cmp x y of
+      GT ->
+        cons y (mergePass cmp xs n width i mid (j + 1) end)
+
+      _ ->
+        cons x (mergePass cmp xs n width (i + 1) mid j end)
 
 
 

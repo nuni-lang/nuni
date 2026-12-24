@@ -13,7 +13,6 @@
             "Tuple"
         ],
         "Collections": [
-            "Array",
             "List",
             "Dict",
             "Set"

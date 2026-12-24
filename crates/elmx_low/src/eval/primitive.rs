@@ -3,11 +3,12 @@
 
 use std::cmp::Ordering;
 
-use elmx_core::{CONS, EQ, FALSE, GT, JUST, LT, Layout, NIL, NOTHING, Prim, PrimType, TRUE, Trap};
+use elmx_core::{EQ, FALSE, GT, JUST, LT, Layout, NIL, NOTHING, Prim, PrimType, TRUE, Trap};
 
 use crate::eval::heap::{Heap, Obj, Value, confused};
+use crate::ir::Cell;
 
-/// The value of `p` on `args`, one per parameter.
+/// The value of `p` on `args`, one per Low operand. List results start at position zero.
 pub(crate) fn call(p: Prim, heap: &mut Heap, args: &[Value]) -> Result<Value, Trap> {
     let int = |k: usize| match args[k] {
         Value::Int(n) => Ok(n),
@@ -27,15 +28,19 @@ pub(crate) fn call(p: Prim, heap: &mut Heap, args: &[Value]) -> Result<Value, Tr
     };
     let truth = |k: usize| Ok(int(k)? == i64::from(TRUE));
     match p {
-        Prim::ArrayNew => heap.array_new(int(0)?.max(0) as usize),
-        Prim::ArrayLength => Ok(Value::Int(heap.array(args[0])?.len() as i64)),
-        Prim::ArrayGet => {
-            let item = heap.array(args[0])?[int(1)? as usize];
-            heap.dup(item)?;
-            Ok(item)
+        Prim::ListLength => {
+            let (mut block, mut at) = (args[0], int(1)?);
+            let mut n = 0;
+            while block != Value::Imm(NIL) {
+                let list = heap.list(block)?;
+                n += list.len() as i64 - at;
+                (block, at) = list.next;
+            }
+            Ok(Value::Int(n))
         }
-        Prim::ArraySet => heap.array_write(args[0], Some(int(1)? as usize), args[2]),
-        Prim::ArrayPush => heap.array_write(args[0], None, args[1]),
+        Prim::ListGet | Prim::ListSet | Prim::ListPush | Prim::ListAppend => {
+            unreachable!("lowered to list operations")
+        }
         Prim::Add => Ok(Value::Int(int(0)?.wrapping_add(int(1)?))),
         Prim::Sub => Ok(Value::Int(int(0)?.wrapping_sub(int(1)?))),
         Prim::Mul => Ok(Value::Int(int(0)?.wrapping_mul(int(1)?))),
@@ -93,13 +98,17 @@ pub(crate) fn call(p: Prim, heap: &mut Heap, args: &[Value]) -> Result<Value, Tr
             let mut suffix = heap.str(args[1])?.to_vec();
             if p == Prim::StrAppendMany {
                 suffix.extend_from_slice(heap.str(args[2])?);
-                for s in items(p, heap, args[3])? {
-                    suffix.extend_from_slice(heap.str(s)?);
+                let (mut block, mut at) = (args[3], args[4]);
+                while block != Value::Imm(NIL) {
+                    let piece = heap.item(block, at, 0)?;
+                    suffix.extend_from_slice(heap.str(piece)?);
+                    let (next, pos) = heap.after(block, at)?;
+                    (block, at) = (next, Value::Int(pos));
                 }
+                heap.drop(args[2])?;
+                heap.drop(args[3])?;
             }
-            for &s in &args[1..] {
-                heap.drop(s)?;
-            }
+            heap.drop(args[1])?;
             // Reuse a unique prefix in a loop without copying it per chunk.
             if suffix.len() >= heap.str(acc)?.len() {
                 let joined = [heap.str(acc)?, &suffix].concat();
@@ -112,6 +121,17 @@ pub(crate) fn call(p: Prim, heap: &mut Heap, args: &[Value]) -> Result<Value, Tr
             Ok(acc)
         }
         Prim::StrLength => Ok(Value::Int(text(heap, args[0])?.chars().count() as i64)),
+        Prim::StrRepeat => heap.string(heap.str(args[1])?.repeat(int(0)?.max(0) as usize)),
+        Prim::StrJoin => {
+            let (mut pieces, mut block, mut at) = (Vec::new(), args[1], args[2]);
+            while block != Value::Imm(NIL) {
+                pieces.push(heap.str(heap.item(block, at, 0)?)?);
+                let (next, pos) = heap.after(block, at)?;
+                (block, at) = (next, Value::Int(pos));
+            }
+            let bytes = pieces.join(heap.str(args[0])?);
+            heap.string(bytes)
+        }
         Prim::StrSlice => heap.slice(args[2], Prim::slice(heap.str(args[2])?, int(0)?, int(1)?)),
         Prim::StrSplit => {
             let (sep, s) = (text(heap, args[0])?, text(heap, args[1])?);
@@ -136,21 +156,13 @@ pub(crate) fn call(p: Prim, heap: &mut Heap, args: &[Value]) -> Result<Value, Tr
             };
             heap.string(t.as_bytes().to_vec())
         }
-        Prim::StrWords | Prim::StrLines => {
-            let mut s = text(heap, args[0])?;
-            let pieces: Vec<&str> = if p == Prim::StrLines {
-                s = s.replace("\r\n", "\n").replace('\r', "\n");
-                s.split('\n').collect()
-            } else if s.chars().all(Prim::space) {
-                vec![""]
-            } else {
-                s.split(Prim::space).filter(|word| !word.is_empty()).collect()
-            };
-            let words = pieces
-                .into_iter()
-                .map(|word| heap.string(word.as_bytes().to_vec()))
+        Prim::StrLines => {
+            let s = text(heap, args[0])?.replace("\r\n", "\n").replace('\r', "\n");
+            let lines = s
+                .split('\n')
+                .map(|line| heap.string(line.as_bytes().to_vec()))
                 .collect::<Result<_, _>>()?;
-            list(p, heap, words)
+            list(p, heap, lines)
         }
         Prim::StrIndexes => {
             let (sep, s) = (text(heap, args[0])?, text(heap, args[1])?);
@@ -173,6 +185,10 @@ pub(crate) fn call(p: Prim, heap: &mut Heap, args: &[Value]) -> Result<Value, Tr
         Prim::StrPrevious => {
             Ok(Value::Int(Prim::previous(heap.str(args[0])?, int(1)? as usize) as i64))
         }
+        Prim::StrSkipSpaces | Prim::StrWordEnd => {
+            Ok(Value::Int(Prim::word_scan(heap.str(args[0])?, int(1)?, p == Prim::StrSkipSpaces)))
+        }
+        Prim::StrPiece => heap.slice(args[0], Prim::piece(heap.str(args[0])?, int(1)?, int(2)?)),
         Prim::CharWidth => Ok(Value::Int(character()?.len_utf8() as i64)),
         Prim::StrPush => heap.push_char(args[0], char::from_u32(int(1)? as u32).unwrap()),
         Prim::StrUpper => heap.string(text(heap, args[0])?.to_uppercase().into_bytes()),
@@ -231,40 +247,14 @@ fn text(heap: &Heap, v: Value) -> Result<String, Trap> {
     String::from_utf8(heap.str(v)?.to_vec()).map_err(|_| confused(v, "a UTF-8 string"))
 }
 
-/// The slots of a cons cell of a list of `p`'s, head and tail: an object holds its
-/// pointer-like fields first, so a `String` head comes before the tail and a `Char` after.
-fn cons_slots(p: Prim) -> (usize, usize) {
-    let info = p.info();
-    let elem = info.params.iter().chain([&info.result]).find_map(|t| match t {
-        PrimType::List(elem) => Some(elem),
-        _ => None,
-    });
-    match elem.and_then(|e| e.layout()) {
-        Some(Layout::Ptr) => (0, 1),
-        _ => (1, 0),
+/// String primitives produce one block of strings or scalar indexes.
+fn list(p: Prim, heap: &mut Heap, words: Vec<Value>) -> Result<Value, Trap> {
+    if words.is_empty() {
+        return Ok(Value::Imm(NIL));
     }
-}
-
-/// The list of `items`, laid out for `p`'s lists.
-fn list(p: Prim, heap: &mut Heap, items: Vec<Value>) -> Result<Value, Trap> {
-    let (head, tail) = cons_slots(p);
-    items.into_iter().rev().try_fold(Value::Imm(NIL), |rest, item| {
-        let mut fields = [Value::Imm(NIL); 2];
-        (fields[head], fields[tail]) = (item, rest);
-        heap.alloc(Obj::Con { tag: CONS, fields: fields.into() })
-    })
-}
-
-/// The items of `list`, laid out for `p`'s lists.
-fn items(p: Prim, heap: &Heap, list: Value) -> Result<Vec<Value>, Trap> {
-    let (head, tail) = cons_slots(p);
-    let mut out = Vec::new();
-    let mut cell = list;
-    while heap.tag(cell)? == CONS {
-        out.push(heap.field(cell, head as u32)?);
-        cell = heap.field(cell, tail as u32)?;
-    }
-    Ok(out)
+    let PrimType::List(elem) = p.info().result else { unreachable!() };
+    let cell = Cell { width: 1, pointers: u32::from(elem.layout() == Some(Layout::Ptr)) };
+    heap.cons(cell, words, Value::Imm(NIL), Value::Int(0))
 }
 
 /// `True` or `False`.
@@ -310,16 +300,25 @@ mod tests {
         let text = heap.string(b"text".to_vec()).unwrap();
         let closure = heap.place(Obj::Closure { func: FuncId(0), captures: [].into() });
         for info in PRIMS {
-            let args: Vec<Value> = (info.params.iter())
-                .map(|p| match p {
-                    PrimType::Array => heap.alloc(Obj::Array(vec![closure; 2])).unwrap(),
+            let mut args = Vec::new();
+            for param in info.params {
+                let arg = match param {
                     PrimType::String => text,
                     PrimType::Fn | PrimType::Any => closure,
                     PrimType::Float => Value::Float(1.5f64.to_bits()),
-                    PrimType::List(_) => Value::Imm(NIL),
+                    PrimType::List(_) | PrimType::Listed => {
+                        args.extend([Value::Imm(NIL), Value::Int(0)]);
+                        continue;
+                    }
                     _ => Value::Int(1),
-                })
-                .collect();
+                };
+                args.push(arg);
+            }
+            assert_eq!(args.len(), info.operands().len());
+            if matches!(info.prim, Prim::ListGet | Prim::ListSet | Prim::ListPush | Prim::ListAppend) {
+                assert!(info.helper.is_empty());
+                continue;
+            }
             if info.prim.consumes() {
                 for &arg in &args {
                     if arg == text {
@@ -330,6 +329,35 @@ mod tests {
             let got = call(info.prim, &mut heap, &args);
             assert!(!matches!(got, Err(Trap::Internal(_))), "{info:?}: {got:?}");
         }
+    }
+
+    #[test]
+    fn append_follows_positions_and_consumes_the_block_once() -> Result<(), Trap> {
+        let mut heap = Heap::new(4096);
+        let input = heap.string(b"skip,e,f".to_vec())?;
+        let comma = heap.string(b",".to_vec())?;
+        let tail = call(Prim::StrSplit, &mut heap, &[comma, input])?;
+        let cell = Cell { width: 1, pointers: 1 };
+        assert_eq!(heap.list(tail)?.cell, cell);
+        let indexes = call(Prim::StrIndexes, &mut heap, &[comma, input])?;
+        assert_eq!(heap.list(indexes)?.cell, Cell { width: 1, pointers: 0 });
+        assert_eq!(heap.list(indexes)?.words, [Value::Int(4), Value::Int(6)]);
+        heap.drop(indexes)?;
+        heap.drop(comma)?;
+        heap.drop(input)?;
+
+        let [a, b, c, d, skip] =
+            [b'a', b'b', b'c', b'd', b'x'].map(|ch| heap.string(vec![ch]).unwrap());
+        let front = heap.cons(cell, vec![skip, d], tail, Value::Int(1))?;
+        assert_eq!(call(Prim::ListLength, &mut heap, &[front, Value::Int(1)])?, Value::Int(3));
+        heap.dup(front)?;
+        let result = call(Prim::StrAppendMany, &mut heap, &[a, b, c, front, Value::Int(1)])?;
+        assert_eq!(heap.str(result)?, b"abcdef");
+        assert_eq!(heap.item(front, Value::Int(0), 0)?, skip);
+        heap.drop(front)?;
+        heap.drop(result)?;
+        assert_eq!(heap.live(), 0);
+        Ok(())
     }
 
     fn int(p: Prim, a: i64, b: i64) -> Result<Value, Trap> {

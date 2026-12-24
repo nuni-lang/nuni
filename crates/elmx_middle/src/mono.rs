@@ -321,9 +321,6 @@ impl<'c> Mono<'c> {
         }
         let work = match &self.out.types[t] {
             Type::Union(UnionId::LIST, args) => self.helper("Debug", "showList", args)?,
-            Type::Union(u, args) if Some(*u) == self.src.known.array => {
-                self.helper("Debug", "showArray", args)?
-            }
             Type::Union(u, args) if Some(*u) == self.src.known.dict => {
                 self.helper("Debug", "showDict", args)?
             }
@@ -344,10 +341,6 @@ impl<'c> Mono<'c> {
             return Some(Expr::Prim(p));
         }
         match (base, &self.out.types[t]) {
-            (Base::Equal, Type::Union(u, args)) if Some(*u) == self.src.known.array => {
-                let work = self.helper("Array", "equal", args)?;
-                Some(self.call(work, site))
-            }
             (Base::Equal, Type::Union(u, args)) if Some(*u) == self.src.known.dict => {
                 let work = self.helper("Dict", "equal", args)?;
                 Some(self.call(work, site))
@@ -519,7 +512,7 @@ impl Gen<'_, '_> {
                         let known = self.m.src.known;
                         let group = !tuple
                             && matches!(self.m.out.types[f], Type::Union(id, _)
-                            if [known.array, known.dict, known.set].contains(&Some(id)));
+                            if [known.dict, known.set].contains(&Some(id)));
                         if group {
                             pieces.push(self.literal("("));
                         }
@@ -1187,7 +1180,6 @@ mod tests {
         core.known.bool = Some(bool);
         core.known.order = Some(order);
         core.known.maybe = Some(maybe);
-        core.known.array = Some(union(vec![vec![]]));
         let names = Interner::new();
         let mut m = Mono::new(&core, &names);
         let home = ModuleName { author: NO_NAME, project: NO_NAME, module: NO_NAME };

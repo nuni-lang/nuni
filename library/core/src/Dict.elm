@@ -408,12 +408,53 @@ moveRedRight dict =
 {-| Update the value of a dictionary for a specific key with a given function. -}
 update : comparable -> (Maybe v -> Maybe v) -> Dict comparable v -> Dict comparable v
 update targetKey alter dictionary =
-  case alter (get targetKey dictionary) of
-    Just value ->
-      insert targetKey value dictionary
+  case updateHelp targetKey alter dictionary of
+    ( original, True ) ->
+      remove targetKey original
 
-    Nothing ->
-      remove targetKey dictionary
+    ( RBNode_elm_builtin Red k v l r, False ) ->
+      RBNode_elm_builtin Black k v l r
+
+    ( updated, False ) ->
+      updated
+
+
+-- A Nothing result delegates to remove at the root. Even for a missing
+-- key, remove can rotate nodes and affect the order of calls in map.
+updateHelp : comparable -> (Maybe v -> Maybe v) -> Dict comparable v -> (Dict comparable v, Bool)
+updateHelp targetKey alter dict =
+  case dict of
+    RBEmpty_elm_builtin ->
+      case alter Nothing of
+        Just value ->
+          ( RBNode_elm_builtin Red targetKey value empty empty, False )
+
+        Nothing ->
+          ( dict, True )
+
+    RBNode_elm_builtin color key value left right ->
+      case compare targetKey key of
+        LT ->
+          let
+            ( updatedLeft, shouldRemove ) =
+              updateHelp targetKey alter left
+          in
+            ( balance color key value updatedLeft right, shouldRemove )
+
+        EQ ->
+          case alter (Just value) of
+            Just updatedValue ->
+              ( RBNode_elm_builtin color key updatedValue left right, False )
+
+            Nothing ->
+              ( dict, True )
+
+        GT ->
+          let
+            ( updatedRight, shouldRemove ) =
+              updateHelp targetKey alter right
+          in
+            ( balance color key value left updatedRight, shouldRemove )
 
 
 {-| Create a dictionary with one key-value pair. -}

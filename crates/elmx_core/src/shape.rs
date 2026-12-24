@@ -3,20 +3,23 @@
 //!
 //! A *product* (a record, a tuple, a union of one constructor) of at most [`FLAT`] parts is held
 //! as the parts of its fields, one after another, with no object of its own: in variables, as
-//! parameters and results, and inside the objects that have it as a field, so a `List Point` is
-//! one object per element. A *sum* (a union of several constructors, some with fields) of at most
+//! parameters and results, and inside the objects that have it as a field.
+//! A *sum* (a union of several constructors, some with fields) of at most
 //! [`SUM`] parts is held as its tag and then room for the parts of any one constructor, pointers
 //! first; what a value does not use holds an immediate or zero. So `Just 3` is two integers.
 //! Every other value is one part, of its type's [`Layout`]: a wider product is an object, whose
 //! fields may themselves be flat. Whether a type is flat depends on the type alone, so any two
-//! places agree on it. A sum that holds itself in any way, as a list does, is an object, and so
-//! is a product that holds itself with no such sum or array between.
+//! places agree on it. A sum that holds itself in any way, as a tree does, is an object, and so
+//! is a product that holds itself with no such sum or list between.
+//!
+//! A list is two parts, a block and the position of its first element in it, whatever its elements
+//! are, so a type may hold a list of itself. Its elements are side by side in the block, each as
+//! its parts, so a `List Point` of two numbers is one block of numbers ([`Shapes::cell`]).
 //!
 //! An object stores its pointer-like parts first, so its header's count is a prefix. Within each
 //! kind the parts go by field, a constructor's in its order and a record's by name, never by
-//! symbol (I12), and a field's parts stay in order. Where a value must be a single word, a
-//! closure's result or an array's element, a value of several parts is *packed*: the object, or
-//! immediate, of its constructor.
+//! symbol (I12), and a field's parts stay in order. Where a value must fit in a single word,
+//! as for a closure's result, its parts are *packed* into its constructor's object or immediate.
 
 use std::rc::Rc;
 
@@ -81,8 +84,26 @@ impl<'c> Shapes<'c> {
     pub fn parts(&mut self, t: TypeId) -> Rc<[Layout]> {
         match self.flat(t) {
             Some(flat) => Rc::clone(&flat.parts),
+            None if self.is_list(t) => [Layout::Ptr, Layout::Int].into(),
             None => [self.head(t)].into(),
         }
+    }
+
+    /// Whether `t` is a list.
+    pub fn is_list(&self, t: TypeId) -> bool {
+        self.union(t) == Some(UnionId::LIST)
+    }
+
+    /// What the elements of list `t` are like in its blocks: an object of one field.
+    pub fn cell(&mut self, t: TypeId) -> Rc<Object> {
+        let Type::Union(UnionId::LIST, args) = &self.types[t] else { unreachable!("a list") };
+        let element = args[0];
+        if let Some(cell) = self.objects.get(&(t, 0)) {
+            return Rc::clone(cell);
+        }
+        let cell = Rc::new(self.laid(&[element], &[0]));
+        self.objects.insert((t, 0), Rc::clone(&cell));
+        cell
     }
 
     /// How a value of `t` is held as its parts; none if it is not.
@@ -91,7 +112,7 @@ impl<'c> Shapes<'c> {
             return flat.clone();
         }
         let ctors = match self.union(t) {
-            Some(u) if self.opaque(u) => 0,
+            Some(UnionId::LIST) => 0,
             Some(u) => {
                 let ctors = &self.core.unions[u].ctors;
                 let n = ctors.len();
@@ -117,8 +138,15 @@ impl<'c> Shapes<'c> {
             return Rc::clone(object);
         }
         let types = self.fields(t, tag);
+        let object = Rc::new(self.laid(&types, &self.order_of(t, types.len())));
+        self.objects.insert((t, tag), Rc::clone(&object));
+        object
+    }
+
+    /// The parts of fields of `types`, held in `order` within each kind.
+    fn laid(&mut self, types: &[TypeId], order: &[usize]) -> Object {
         let mut slots: Vec<(Layout, usize, usize)> = Vec::new();
-        for k in self.order_of(t, types.len()) {
+        for &k in order {
             slots.extend(self.parts(types[k]).iter().enumerate().map(|(i, &l)| (l, k, i)));
         }
         // Stable: within each kind, the order above.
@@ -130,9 +158,7 @@ impl<'c> Shapes<'c> {
         }
         let layouts: Vec<Layout> = slots.into_iter().map(|(l, ..)| l).collect();
         let pointers = layouts.iter().filter(|&&l| l == Layout::Ptr).count() as u32;
-        let object = Rc::new(Object { fields, layouts, pointers });
-        self.objects.insert((t, tag), Rc::clone(&object));
-        object
+        Object { fields, layouts, pointers }
     }
 
     /// Whether the objects values of `t` are fit their headers.
@@ -255,11 +281,6 @@ impl<'c> Shapes<'c> {
         }
     }
 
-    /// Whether `u` is `Array`, whose values are the runtime's own objects.
-    fn opaque(&self, u: UnionId) -> bool {
-        self.core.known.array == Some(u)
-    }
-
     /// Whether `u` holds itself: a sum in any way, a product with no such sum, always an object,
     /// between. A property of the union, whatever its arguments, so an argument counts as held.
     /// Any cycle of types that hold each other has a union this is true of, which ends it.
@@ -280,7 +301,7 @@ impl<'c> Shapes<'c> {
                     break;
                 }
                 Type::Union(v, args) => {
-                    if self.opaque(*v) || product(u) && !product(*v) && self.endless(*v) {
+                    if *v == UnionId::LIST || product(u) && !product(*v) && self.endless(*v) {
                         continue;
                     }
                     stack.extend(args.iter());
@@ -336,9 +357,12 @@ mod tests {
         let float = f.core.types.intern(Type::Float);
         let unit = record(&mut f, &[]);
         let mut s = Shapes::new(&f.core);
-        for (t, want) in [(int, Int), (bool, Int), (many, Int), (unit, Int), (float, Float), (string, Ptr), (list, Ptr)] {
+        for (t, want) in
+            [(int, Int), (bool, Int), (many, Int), (unit, Int), (float, Float), (string, Ptr)]
+        {
             assert_eq!(*s.parts(t), [want]);
         }
+        assert_eq!(*s.parts(list), [Ptr, Int]);
     }
 
     #[test]
@@ -353,10 +377,10 @@ mod tests {
         let mut s = Shapes::new(&f.core);
         assert_eq!(*s.parts(pair), [Int, Ptr, Int]);
         assert_eq!(s.flat(pair).unwrap().ctors, [[vec![0, 1], vec![2]]]);
-        assert_eq!((&*s.parts(list), s.flat(list)), (&[Ptr][..], None));
-        let cons = s.object(list, 1);
-        assert_eq!(cons.fields, [vec![2, 0, 3], vec![1]]);
-        assert_eq!((&cons.layouts[..], cons.pointers), (&[Ptr, Ptr, Int, Int][..], 2));
+        assert_eq!((&*s.parts(list), s.flat(list)), (&[Ptr, Int][..], None));
+        let cell = s.cell(list);
+        assert_eq!(cell.fields, [vec![1, 0, 2]]);
+        assert_eq!((&cell.layouts[..], cell.pointers), (&[Ptr, Int, Int][..], 1));
         assert_eq!(s.object(pair, 0).fields, [vec![1, 0], vec![2]], "packed");
     }
 
@@ -380,7 +404,7 @@ mod tests {
         assert_eq!(*s.parts(wide), [Ptr]);
         assert_eq!(*s.parts(holds), [Ptr, Int]);
         assert_eq!((&*s.parts(never), s.flat(never)), (&[Ptr][..], None));
-        assert_eq!(*s.parts(rose), [Int, Ptr]);
+        assert_eq!(*s.parts(rose), [Int, Ptr, Int]);
     }
 
     #[test]
@@ -417,6 +441,10 @@ mod tests {
         let chain = of(&mut f, u, &[]);
         let next = of(&mut f, maybe, &[chain]);
         f.core.unions[u].ctors = vec![vec![int, next]];
+        // A sum with a direct recursive edge still needs an object.
+        let u = union(&mut f, vec![], vec![vec![], vec![]]);
+        let recursive = of(&mut f, u, &[]);
+        f.core.unions[u].ctors = vec![vec![], vec![recursive]];
         // `type Json = Null | Many (List Json)`.
         let u = union(&mut f, vec![], vec![vec![], vec![]]);
         let json = of(&mut f, u, &[]);
@@ -425,7 +453,10 @@ mod tests {
         let mut s = Shapes::new(&f.core);
         assert_eq!(*s.parts(chain), [Ptr]);
         assert_eq!(*s.parts(next), [Int, Ptr]);
-        assert_eq!(*s.parts(json), [Ptr]);
+        assert_eq!(*s.parts(recursive), [Ptr]);
+        // A list breaks the cycle. Many holds its block and position inline.
+        assert_eq!(*s.parts(json), [Int, Ptr, Int]);
+        assert_eq!(s.cell(many).layouts, [Ptr, Int, Int]);
     }
 
     #[test]

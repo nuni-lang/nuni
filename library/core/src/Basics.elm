@@ -318,7 +318,7 @@ truncate =
 
 {-| Check if values are &ldquo;the same&rdquo;.
 
-Compare tuples, records, and unions by their fields. Arrays compare by
+Compare tuples, records, and unions by their fields. Lists compare by
 element, and dictionaries and sets compare by their contents regardless
 of insertion order. Comparing functions raises a runtime error.
 -}

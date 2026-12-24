@@ -63,7 +63,7 @@ and a tuple type has two or three parts.
 <a id="names.port"></a>
 **[names.port]** A port's type, after its aliases are expanded, is `payload -> Cmd msg` or
 `(payload -> msg) -> Sub msg` with `msg` a type variable, where a payload is `Int`, `Float`,
-`Bool`, `String`, `Json.Encode.Value`, `()`, `List`, `Maybe` or `Array` of a payload, a tuple of
+`Bool`, `String`, `Json.Encode.Value`, `()`, `List` or `Maybe` of a payload, a tuple of
 payloads, or a record (not extensible) of payloads.
 
 ## Exports

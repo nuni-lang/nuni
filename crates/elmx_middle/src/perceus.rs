@@ -19,6 +19,10 @@
 //! drop the two cancel out where no one else holds the object ([`crate::reuse()`]). The value of a
 //! top-level value borrows for good.
 //!
+//! What [`Op::Item`] and [`Op::Next`] read of a list's block is a field of it here. A block frees
+//! its elements at once, so a list is owned, to be taken apart on the way, only for what a pointer
+//! in its elements is worth.
+//!
 //! A parameter is borrowed ([`Func::borrowed`]) if the function only looks at it and what is
 //! under it: a fold or a lookup then counts nothing on its way. It is owned if it is consumed,
 //! or if an object under it is followed by one made of its size, which could take its place. A
@@ -34,7 +38,7 @@
 use elmx_base::hash::FxHashMap as HashMap;
 use elmx_base::{Idx, IndexVec, Range};
 use elmx_core::{Layout, LayoutId};
-use elmx_low::{Atom, Block, BlockId, End, Func, FuncId, Low, Op, Shape, Stmt, Var, VarId};
+use elmx_low::{Atom, Block, BlockId, Cell, End, Func, FuncId, Low, Op, Shape, Stmt, Var, VarId};
 
 /// Counts `low`'s references: `dup` and `drop` wherever they belong. Debug builds check the
 /// result (B-I3, B-I6).
@@ -91,6 +95,7 @@ fn consuming(low: &mut Low) -> (Copies, Vec<(FuncId, usize)>) {
         let turns: Vec<_> = calls.chain(jumps).collect();
         let walked = (0..params.len()).find(|&i| {
             borrows(&borrowed, g, i)
+                && (!uses.bare[params[i].index()] || uses.refilled[params[i].index()])
                 && turns.iter().any(|&args| match f.atoms(args)[i] {
                     Atom::Var(v) => v != params[i] && uses.root(v) == params[i],
                     _ => false,
@@ -289,6 +294,12 @@ fn groups(low: &Low) -> IndexVec<FuncId, usize> {
     group.into_iter().collect()
 }
 
+/// What stands among the sizes of objects made for an element like `cell` added to a list being
+/// built: more than any object's size.
+fn added(cell: Cell) -> u32 {
+    1 << 31 | cell.width << 8 | cell.pointers
+}
+
 /// How a function uses its variables.
 struct Uses {
     /// The object each variable is a field of, if it is one.
@@ -300,6 +311,14 @@ struct Uses {
     reused: Vec<bool>,
     /// Whether each variable is a top-level value.
     global: Vec<bool>,
+    /// Whether each variable is a block whose elements hold no pointer.
+    bare: Vec<bool>,
+    /// Whether an element like its own is added to a list being built after an element of each
+    /// variable, a block, is read: it could take that one's place ([`crate::refill()`]).
+    refilled: Vec<bool>,
+    /// Whether each variable is a block an element was found in by its index: the list is not gone
+    /// through from its front, so nothing is moved out of it.
+    sought: Vec<bool>,
 }
 
 impl Uses {
@@ -310,7 +329,15 @@ impl Uses {
             consumed: vec![false; n],
             reused: vec![false; n],
             global: vec![false; n],
+            bare: vec![false; n],
+            refilled: vec![false; n],
+            sought: vec![false; n],
         };
+        for s in &f.stmts {
+            if let Stmt::Let { var, op: Op::Seek(..) } = *s {
+                uses.sought[var.index()] = true;
+            }
+        }
         // The sizes of the objects each block makes, and those the arms after it do.
         let mut made: Vec<Vec<u32>> = vec![Vec::new(); f.blocks.len()];
         let order = f.forward().expect("B-I3: control loops only through the entry");
@@ -331,6 +358,18 @@ impl Uses {
                             let Shape { fields, .. } = place.shape;
                             uses.reused[of.index()] |= sizes.contains(&fields);
                         }
+                        // An element's pointer kept is moved out of a block no one else holds.
+                        Op::Item { block: Atom::Var(of), .. } => {
+                            uses.from[var.index()] = Some(of);
+                            uses.reused[of.index()] |=
+                                uses.consumed[var.index()] && !uses.sought[of.index()];
+                        }
+                        Op::Next(cell, Atom::Var(of), _) => {
+                            uses.from[var.index()] = Some(of);
+                            uses.bare[of.index()] = cell.pointers == 0;
+                            uses.refilled[of.index()] |= sizes.contains(&added(cell));
+                        }
+                        Op::Seek(Atom::Var(of), ..) => uses.from[var.index()] = Some(of),
                         Op::Global(_) => uses.global[var.index()] = true,
                         Op::Con(_, args) => {
                             if !sizes.contains(&args.len) {
@@ -338,7 +377,18 @@ impl Uses {
                             }
                             f.atoms(args).iter().for_each(|&a| uses.consume(a));
                         }
-                        Op::Closure(_, args) => f.atoms(args).iter().for_each(|&a| uses.consume(a)),
+                        Op::Add(cell, args) => {
+                            sizes.push(added(cell));
+                            f.atoms(args).iter().for_each(|&a| uses.consume(a));
+                        }
+                        Op::Closure(_, args)
+                        | Op::Cons(_, args)
+                        | Op::Built(args)
+                        | Op::Set(_, args)
+                        | Op::Push(_, args)
+                | Op::Append(_, args) => {
+                            f.atoms(args).iter().for_each(|&a| uses.consume(a))
+                        }
                         Op::Prim(p, args) if p.consumes() => {
                             f.atoms(args).iter().for_each(|&a| uses.consume(a))
                         }
@@ -355,7 +405,7 @@ impl Uses {
                         }
                         _ => {}
                     },
-                    Stmt::Dup(_) | Stmt::Drop(_) | Stmt::Free(_) => {
+                    Stmt::Dup(_) | Stmt::Drop(_) | Stmt::Free(_) | Stmt::Pass { .. } => {
                         unreachable!("Low counted twice")
                     }
                 }
@@ -618,7 +668,9 @@ impl<'b> Counter<'b> {
                     after[i] = rev.len();
                     continue;
                 }
-                Stmt::Dup(_) | Stmt::Drop(_) | Stmt::Free(_) => unreachable!("Low counted twice"),
+                Stmt::Dup(_) | Stmt::Drop(_) | Stmt::Free(_) | Stmt::Pass { .. } => {
+                    unreachable!("Low counted twice")
+                }
             };
             let used = std::mem::replace(&mut self.live[var.index()], false);
             let (op, s) = match op {
@@ -644,10 +696,16 @@ impl<'b> Counter<'b> {
                     }
                 }
                 Op::Field(of, _) | Op::Tag(of, _) | Op::Sole(of) => self.borrow(of, &mut rev),
+                Op::Item { block: of, .. }
+                | Op::Next(_, of, _)
+                | Op::After(of, _)
+                | Op::Seek(of, ..) => {
+                    self.borrow(of, &mut rev)
+                }
                 Op::Slot(of, _) => self.borrow(Atom::Var(of), &mut rev),
                 _ => {}
             }
-            let read = matches!(op, Op::Field(..) | Op::Global(_));
+            let read = matches!(op, Op::Field(..) | Op::Item { .. } | Op::Next(..) | Op::Seek(..) | Op::Global(_));
             if self.owners[var.index()] == Owner::Itself && used == read {
                 rev.push(if used { Stmt::Dup(var) } else { Stmt::Drop(var) });
             }
@@ -660,7 +718,14 @@ impl<'b> Counter<'b> {
                         }
                     }
                 }
-                Op::Closure(_, args) | Op::Con(_, args) => {
+                Op::Closure(_, args)
+                | Op::Con(_, args)
+                | Op::Cons(_, args)
+                | Op::Add(_, args)
+                | Op::Built(args)
+                | Op::Set(_, args)
+                | Op::Push(_, args)
+                | Op::Append(_, args) => {
                     for &a in f.atoms(args).iter().rev() {
                         self.consume(a, &mut rev);
                     }
@@ -677,8 +742,12 @@ impl<'b> Counter<'b> {
                     }
                 }
                 Op::Prim(..) | Op::Field(..) | Op::Tag(..) | Op::Sole(_) | Op::Global(_) | Op::Fail => {}
+                Op::Item { .. } | Op::Next(..) | Op::After(..) | Op::Seek(..) => {}
                 Op::Result(..) | Op::Root | Op::Filled(_) | Op::Slot(..) => {}
                 Op::Take(..) | Op::Reuse { .. } => unreachable!("Low counted twice"),
+                Op::Lend(..) | Op::More(..) | Op::Out { .. } | Op::Put(..) | Op::Cut(_) => {
+                    unreachable!("a list is written in place only once counted")
+                }
             }
             after[i] = rev.len();
         }

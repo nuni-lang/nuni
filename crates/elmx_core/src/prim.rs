@@ -2,9 +2,9 @@
 //! primitive it is at one type, its type, the layouts Low holds its operands and result in,
 //! and the runtime's C function that does it. Monomorphization resolves primitives from it,
 //! the Core checker types them with it, the Low checker and the C emitter read it. Every
-//! operation returns an owned result. Array writes and string push consume their operands, the others
-//! borrow them (`runtime/include/elmx.h`, "Ownership"). Both Rust interpreters use the text conversion
-//! rules below. The C implementation is independent.
+//! operation returns an owned result. List writes, string push and append consume their
+//! operands. The others borrow them (`runtime/include/elmx.h`, "Ownership"). Both Rust interpreters
+//! use the text conversion rules below. The C implementation is independent.
 
 use crate::ir::Known;
 use crate::layout::Layout;
@@ -30,11 +30,11 @@ pub enum PrimType {
     Maybe(&'static PrimType),
     /// `List a`, `a` a position with no variable.
     List(&'static PrimType),
-    /// `Array a`, with the operation's variable as element.
-    Array,
+    /// `List a`, with the operation's variable as element.
+    Listed,
     /// The variable, a function type (`==` on functions).
     Fn,
-    /// The variable, any type (an array element or the result of `Debug.todo`).
+    /// The variable, any type (a list element or the result of `Debug.todo`).
     Any,
 }
 
@@ -42,6 +42,11 @@ impl PrimType {
     /// Whether it is the type variable.
     pub fn is_var(self) -> bool {
         matches!(self, PrimType::Fn | PrimType::Any)
+    }
+
+    /// Both fixed and polymorphic lists pass a block and a position.
+    pub fn is_list(self) -> bool {
+        matches!(self, PrimType::List(_) | PrimType::Listed)
     }
 
     /// Whether type `t` of `types` may stand here, `known` naming `Bool`, `Order` and `Maybe`.
@@ -53,7 +58,7 @@ impl PrimType {
             | (PrimType::String, Type::String)
             | (PrimType::Fn, Type::Fn(_))
             | (PrimType::Any, _) => true,
-            (PrimType::Array, &Type::Union(u, _)) => known.array == Some(u),
+            (PrimType::Listed, Type::Union(UnionId::LIST, args)) => args.len() == 1,
             (PrimType::Bool, &Type::Union(u, _)) => known.bool == Some(u),
             (PrimType::Order, &Type::Union(u, _)) => known.order == Some(u),
             (PrimType::Maybe(a), Type::Union(u, args)) => {
@@ -77,7 +82,7 @@ impl PrimType {
             PrimType::Float => Some(types.intern(Type::Float)),
             PrimType::Char => Some(types.intern(Type::Char)),
             PrimType::String => Some(types.intern(Type::String)),
-            PrimType::Array => union(types, known.array, &[var?]),
+            PrimType::Listed => union(types, Some(UnionId::LIST), &[var?]),
             PrimType::Bool => union(types, known.bool, &[]),
             PrimType::Order => union(types, known.order, &[]),
             PrimType::Maybe(a) => {
@@ -93,15 +98,16 @@ impl PrimType {
         }
     }
 
-    /// How Low holds a value here: none for any type, which only its use fixes.
+    /// Layout of the first word. A list starts with its block. Only the use of
+    /// a polymorphic element determines its layout.
     pub fn layout(self) -> Option<Layout> {
         match self {
             PrimType::Int | PrimType::Char | PrimType::Bool | PrimType::Order => Some(Layout::Int),
             PrimType::Float => Some(Layout::Float),
-            PrimType::Array
-            | PrimType::String
+            PrimType::String
             | PrimType::Fn
             | PrimType::Maybe(_)
+            | PrimType::Listed
             | PrimType::List(_) => Some(Layout::Ptr),
             PrimType::Any => None,
         }
@@ -123,14 +129,22 @@ pub struct PrimInfo {
     pub params: &'static [PrimType],
     /// Its result's type.
     pub result: PrimType,
-    /// The runtime's C function doing it, on its operands' layouts.
+    /// The runtime's C function, empty for primitives lowered directly to Low operations.
     pub helper: &'static str,
 }
 
 impl PrimInfo {
+    /// One layout per Low operand. A list passes its block then its position.
     /// A polymorphic element takes its layout from the actual operand.
     pub fn operands(&self) -> Vec<Option<Layout>> {
-        self.params.iter().map(|p| p.layout()).collect()
+        let mut layouts = Vec::with_capacity(self.params.len());
+        for param in self.params {
+            layouts.push(param.layout());
+            if param.is_list() {
+                layouts.push(Some(Layout::Int));
+            }
+        }
+        layouts
     }
 }
 
@@ -139,11 +153,7 @@ impl Prim {
     pub fn consumes(self) -> bool {
         matches!(
             self,
-            Prim::ArrayPush
-                | Prim::ArraySet
-                | Prim::StrPush
-                | Prim::StrAppend
-                | Prim::StrAppendMany
+            Prim::ListSet | Prim::ListPush | Prim::ListAppend | Prim::StrPush | Prim::StrAppend | Prim::StrAppendMany
         )
     }
 
@@ -272,18 +282,22 @@ prims! {
     StrAppendMany: "String.appendMany" (String, String, String, List(String)) -> String, "elmx_str_append_many";
     /// `String.length`: the count of `Char`s.
     StrLength: "String.length" (String) -> Int, "elmx_str_char_count";
-    /// Empty array with an initial capacity.
-    ArrayNew: "Array.new" (Int) -> Array, "elmx_array_new";
-    /// Number of live elements.
-    ArrayLength: "Array.length" (Array) -> Int, "elmx_array_length";
-    /// Read a checked index.
-    ArrayGet: "Array.get" (Array, Int) -> Any, "elmx_array_get";
-    /// Append, reusing an exclusive buffer.
-    ArrayPush: "Array.push" (Array, Any) -> Array, "elmx_array_push";
-    /// Update a checked index.
-    ArraySet: "Array.set" (Array, Int, Any) -> Array, "elmx_array_set";
+    /// Count the elements of an existing list.
+    ListLength: "List.size" (Listed) -> Int, "elmx_list_length";
+    /// Read a checked index, keeping the parts of the element separate.
+    ListGet: "List.at" (Listed, Int) -> Any, "";
+    /// Replace the element at a checked index.
+    ListSet: "List.put" (Listed, Int, Any) -> Listed, "";
+    /// Append one element to a list.
+    ListPush: "List.push" (Listed, Any) -> Listed, "";
+    /// The elements of one, then those of the other.
+    ListAppend: "List.join" (Listed, Listed) -> Listed, "";
     /// `String.slice` (eval.string.slice).
     StrSlice: "String.slice" (Int, Int, String) -> String, "elmx_str_slice";
+    /// `String.repeat`.
+    StrRepeat: "String.repeat" (Int, String) -> String, "elmx_str_repeat";
+    /// `String.join`.
+    StrJoin: "String.join" (String, List(String)) -> String, "elmx_str_join";
     /// `String.split` (eval.string.split).
     StrSplit: "String.split" (String, String) -> List(String), "elmx_str_split";
     /// `String.contains sub s`.
@@ -294,8 +308,6 @@ prims! {
     StrEndsWith: "String.endsWith" (String, String) -> Bool, "elmx_str_ends_with";
     /// Non-overlapping matches, in scalar indices.
     StrIndexes: "String.indexes" (String, String) -> List(Int), "elmx_str_indexes";
-    /// Split on runs of ECMAScript whitespace.
-    StrWords: "String.words" (String) -> List(String), "elmx_str_words";
     /// Split at CR, LF or CRLF.
     StrLines: "String.lines" (String) -> List(String), "elmx_str_lines";
     /// Full Unicode uppercase.
@@ -308,6 +320,12 @@ prims! {
     StrAt: "String.at" (String, Int) -> Char, "elmx_str_at";
     /// The preceding scalar's byte offset.
     StrPrevious: "String.previous" (String, Int) -> Int, "elmx_str_previous";
+    /// Advance past ECMAScript whitespace.
+    StrSkipSpaces: "String.skipSpaces" (String, Int) -> Int, "elmx_str_skip_spaces";
+    /// Advance to the next whitespace or the end.
+    StrWordEnd: "String.wordEnd" (String, Int) -> Int, "elmx_str_word_end";
+    /// Extract a string between byte cursors.
+    StrPiece: "String.piece" (String, Int, Int) -> String, "elmx_str_word_piece";
     /// Size of a scalar in bytes.
     CharWidth: "String.width" (Char) -> Int, "elmx_char_width";
     /// Append a scalar to an owned UTF-8 buffer.
@@ -403,6 +421,34 @@ impl Prim {
         bytes.get(..i).and_then(|b| b.iter().rposition(|c| c & 0xc0 != 0x80)).unwrap_or(0)
     }
 
+    /// Clamp a byte cursor and advance past any continuation bytes.
+    fn cursor(bytes: &[u8], i: i64) -> usize {
+        let mut i = (i.max(0) as usize).min(bytes.len());
+        while i < bytes.len() && bytes[i] & 0xc0 == 0x80 {
+            i += 1;
+        }
+        i
+    }
+
+    /// Advance across a run of whitespace or non-whitespace.
+    pub fn word_scan(bytes: &[u8], i: i64, spaces: bool) -> i64 {
+        let mut i = Self::cursor(bytes, i);
+        while i < bytes.len() {
+            let c = if bytes[i].is_ascii() { bytes[i] as char } else { Self::scalar_at(bytes, i) };
+            if Self::space(c) != spaces {
+                break;
+            }
+            i += c.len_utf8();
+        }
+        i as i64
+    }
+
+    /// Byte range between two cursors.
+    pub fn piece(bytes: &[u8], start: i64, end: i64) -> std::ops::Range<usize> {
+        let start = Self::cursor(bytes, start);
+        start..Self::cursor(bytes, end).max(start)
+    }
+
     /// Signed decimal. Overflow is a parse failure, independent of wrapping arithmetic.
     pub fn parse_int(text: &str) -> Option<i64> {
         text.parse().ok()
@@ -451,11 +497,37 @@ mod tests {
     }
 
     #[test]
+    fn listed_binds_the_element_and_only_writes_consume() {
+        let mut core = crate::Core::default();
+        let t = &mut core.types;
+        let elem = t.intern(Type::String);
+        let list = PrimType::Listed.intern(t, &core.known, Some(elem)).unwrap();
+        assert_eq!(t[list], Type::Union(UnionId::LIST, [elem].into()));
+        assert!(PrimType::Listed.admits(list, t, &core.known));
+        assert!(!PrimType::Listed.admits(elem, t, &core.known));
+        assert!(!PrimType::Listed.is_var());
+        assert!(!Prim::ListLength.consumes());
+        assert!(!Prim::ListGet.consumes());
+        assert!(Prim::ListSet.consumes());
+        assert!(Prim::ListPush.consumes());
+        assert!(Prim::ListAppend.consumes());
+    }
+
+    #[test]
     fn each_row_is_its_operations_and_its_operands_have_layouts() {
         for (k, info) in PRIMS.iter().enumerate() {
             assert_eq!(info.prim as usize, k, "{info:?}");
             assert_eq!(info.prim.info().prim, info.prim);
-            assert_eq!(info.operands().len(), info.params.len(), "{info:?}");
+            let mut operands = info.operands().into_iter();
+            for param in info.params {
+                if matches!(param, PrimType::List(_) | PrimType::Listed) {
+                    assert_eq!(operands.next(), Some(Some(Layout::Ptr)), "{info:?}");
+                    assert_eq!(operands.next(), Some(Some(Layout::Int)), "{info:?}");
+                } else {
+                    assert_eq!(operands.next(), Some(param.layout()), "{info:?}");
+                }
+            }
+            assert_eq!(operands.next(), None, "{info:?}");
             assert!(!info.params.is_empty(), "{info:?} is resolved at its first parameter");
         }
     }
