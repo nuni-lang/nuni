@@ -11,7 +11,9 @@ use elmx_driver::Roots;
 use elmx_suite::backend::{binary, build, checked};
 
 /// Each program, and what it reads from standard input.
-const PROGRAMS: [(&str, &[u8]); 8] = [
+const PROGRAMS: [(&str, &[u8]); 10] = [
+    ("Taken", b""),
+    ("Results", b""),
     ("Tasks", b""),
     ("Files", b"one\r\ntwo\n\nstop\nrest \xff\nend"),
     ("Network", b""),
@@ -276,20 +278,40 @@ fn with_thread_sanitizer(normal: &Path) -> PathBuf {
     races
 }
 
-/// Servers on several cores begun and cancelled again and again, with connections in all states.
-#[test]
-fn servers_begin_and_end_without_a_trace() {
-    let source = std::fs::read(repo().join("tests/host/Again.elm")).expect("the program");
+/// Runs program `name` with a port, on six cores: as usual, with ThreadSanitizer and with the
+/// sanitizers that find errors and leaks. Each time it writes its `.out`.
+fn agrees_on_six_cores(name: &str) {
+    let tests = repo().join("tests/host");
+    let source = std::fs::read(tests.join(format!("{name}.elm"))).expect("the program");
+    let want = std::fs::read_to_string(tests.join(format!("{name}.out"))).expect("its .out");
     let built = build(&elmx_suite::load::file(source), Roots::Main);
     let c = built.stages.as_ref().and_then(|s| s.c.as_ref()).expect("a program");
-    let dir = repo().join("target/elmx-run/host/Again");
+    let dir = repo().join("target/elmx-run/host").join(name);
     let normal = binary(c, &dir, Profile::Normal).unwrap_or_else(|e| panic!("{e}"));
     let sanitized = binary(c, &dir, Profile::Sanitize).unwrap_or_else(|e| panic!("{e}"));
     for program in [with_thread_sanitizer(&normal), normal, sanitized] {
-        let ran = Command::new("timeout").arg("100").arg(&program).arg(free_port().to_string()).env("ELMX_CORES", "6").output().expect("a run");
+        let ran = Command::new("timeout")
+            .arg("100")
+            .arg(&program)
+            .arg(free_port().to_string())
+            .env("ELMX_CORES", "6")
+            .output()
+            .expect("a run");
         let said = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr), ran.status.code());
-        assert_eq!((&*said.0, &*said.1, said.2), ("done\n", "", Some(0)), "{program:?}");
+        assert_eq!((&*said.0, &*said.1, said.2), (&*want, "", Some(0)), "{program:?}");
     }
+}
+
+/// Servers on several cores begun and cancelled again and again, with connections in all states.
+#[test]
+fn servers_begin_and_end_without_a_trace() {
+    agrees_on_six_cores("Again");
+}
+
+/// Cells changed by many tasks on all cores lose no change, and leave nothing behind.
+#[test]
+fn cells_lose_no_change() {
+    agrees_on_six_cores("Cells");
 }
 
 /// A server on five cores whose handlers read top-level values of every shape, a captured

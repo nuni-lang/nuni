@@ -349,14 +349,14 @@ answer handler connection head body after =
 
 respondTo : Tcp.Connection -> Head -> Response -> Task Never Bool
 respondTo connection head response =
-    Stream.write (render head.keep (head.request.method == "HEAD") response) connection.output
+    send connection.output head.keep (head.request.method == "HEAD") response
         |> Task.map (\_ -> True)
         |> Task.onError (\_ -> Task.succeed False)
 
 
 respond : Tcp.Connection -> Bool -> Bool -> Response -> Task Never ()
 respond connection keep bare response =
-    Stream.write (render keep bare response) connection.output
+    send connection.output keep bare response
         |> Task.onError (\_ -> Task.succeed ())
 
 
@@ -612,8 +612,8 @@ readLength connection length buffer =
         Task.succeed ( Bytes.slice 0 length buffer, Bytes.slice length (Bytes.width buffer) buffer )
 
     else if length - Bytes.width buffer > 65536 then
-        readLarge connection.input (length - Bytes.width buffer)
-            |> Task.andThen (\come -> readLength connection length (Bytes.append buffer come))
+        readLarge connection.input buffer (length - Bytes.width buffer)
+            |> Task.andThen (readLength connection length)
 
     else
         more connection buffer
@@ -622,9 +622,9 @@ readLength connection length buffer =
 
 {-| Let the host read up to the remaining length in one go when it is already available.
 -}
-readLarge : Stream.Input -> Int -> Task Problem Bytes
-readLarge (Host.Input fd) remaining =
-    Host.ask (Host.receive fd remaining 60000) (\_ -> Gone) (\_ raw -> Host.Bytes raw)
+readLarge : Stream.Input -> Bytes -> Int -> Task Problem Bytes
+readLarge (Host.Input fd) (Host.Bytes prefix) remaining =
+    Host.ask (Host.receiveInto fd prefix remaining 60000) (\_ -> Gone) (\_ raw -> Host.Bytes raw)
         |> Task.andThen
             (\part ->
                 if Bytes.width part == 0 then
@@ -721,8 +721,8 @@ readLine connection buffer =
 
 {-| A response as it is sent; to `HEAD` without its body.
 -}
-render : Bool -> Bool -> Response -> Bytes
-render keep bare response =
+send : Stream.Output -> Bool -> Bool -> Response -> Task () ()
+send output keep bare response =
     let
         bodiless =
             response.status == 204 || response.status == 304 || response.status < 200
@@ -750,10 +750,18 @@ render keep bare response =
                 ++ connection
     in
     if bare || bodiless then
-        Bytes.fromString head
+        Stream.writeString head output |> Task.mapError (\_ -> ())
+
+    else if Bytes.width response.body >= 65536 then
+        writePair output head response.body
 
     else
-        Bytes.append (Bytes.fromString head) response.body
+        Stream.write (Bytes.append (Bytes.fromString head) response.body) output |> Task.mapError (\_ -> ())
+
+
+writePair : Stream.Output -> String -> Bytes -> Task () ()
+writePair (Host.Output fd) head (Host.Bytes body) =
+    Host.ask (Host.sendPair fd head body) (\_ -> ()) (\_ _ -> ())
 
 
 {-| A header without line breaks: a value from a client must not start another header.

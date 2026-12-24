@@ -93,7 +93,7 @@ static inline void elmx_list_pass(elmx_w v, int64_t at) {
 static inline elmx_list elmx_list_take(elmx_list l, elmx_w *out, size_t width, size_t scan) {
     elmx_list rest = elmx_list_rest(l);
     memcpy(out, elmx_list_words(l.block, l.at, width), width * sizeof *out);
-    if (__builtin_expect(ELMX_H(l.block)->rc == 1, 1)) {
+    if (__builtin_expect(elmx_unique(l.block), 1)) {
         elmx_list_pass(l.block, l.at);
     } else {
         elmx_list_dup_words(out, scan);
@@ -111,7 +111,7 @@ static __attribute__((noinline)) elmx_list elmx_list_room(elmx_list l, size_t n,
         return (elmx_list){elmx_list_block(cap, cap, width, scan), (int64_t)cap};
     }
     elmx_block *b = ELMX_BLOCK(l.block);
-    if (b->h.rc != 1) {
+    if (!elmx_unique(l.block)) {
         size_t rest = b->end - (size_t)l.at;
         if (scan == 0 && b->next == ELMX_EMPTY && rest * width <= ELMX_SHORT) {
             elmx_w v = elmx_list_block(n + rest, n, width, scan);
@@ -144,9 +144,10 @@ static __attribute__((noinline)) elmx_list elmx_list_room(elmx_list l, size_t n,
 
 /* `l`, consumed, after `n` elements whose words the caller then writes: from the new position on. */
 static inline elmx_list elmx_list_front(elmx_list l, size_t n, uint8_t width, uint8_t scan) {
-    /* An uncounted block is a top-level value's, which would keep the elements for good. */
+    /* An uncounted block is a top-level value's, which would keep the elements for good; a negative
+     * count is of a block other threads read. */
     if (elmx_list_empty(l) || ELMX_BLOCK(l.block)->used != l.at || (size_t)l.at < n ||
-        (scan ? ELMX_H(l.block)->rc != 1 : ELMX_H(l.block)->rc == 0))
+        (scan ? elmx_rc(l.block) != 1 : elmx_rc(l.block) <= 0))
         l = elmx_list_room(l, n, width, scan);
     l.at -= (int64_t)n;
     ELMX_BLOCK(l.block)->used = (uint32_t)l.at;
@@ -212,7 +213,7 @@ static inline elmx_list elmx_list_end(elmx_w v, elmx_list l) {
  * holder, whose elements are moved out one by one and others, never more, written from the first
  * on. `lend` says whether list `v` at `at` can be. */
 static inline int64_t elmx_list_lend(elmx_w v, int64_t at) {
-    if (v & 1 || ELMX_H(v)->rc != 1 || ELMX_BLOCK(v)->next != ELMX_EMPTY) return 0;
+    if (!elmx_sole(v) || ELMX_BLOCK(v)->next != ELMX_EMPTY) return 0;
     elmx_list_trim(ELMX_BLOCK(v), at);
     return 1;
 }
@@ -306,7 +307,7 @@ static __attribute__((noinline)) elmx_list elmx_list_copy(elmx_list l, size_t mo
 /* `l`, consumed and not empty, as one block with one holder. */
 static inline elmx_list elmx_list_own(elmx_list l, size_t more, uint8_t width, uint8_t scan) {
     const elmx_block *b = ELMX_BLOCK(l.block);
-    if (__builtin_expect(b->h.rc == 1 && b->next == ELMX_EMPTY, 1)) return l;
+    if (__builtin_expect(elmx_unique(l.block) && b->next == ELMX_EMPTY, 1)) return l;
     return elmx_list_copy(l, more, width, scan);
 }
 

@@ -69,8 +69,13 @@ with its error. The runtime (`runtime/src/host.c`) keeps the fibers, timers, des
   the thread that opened it alone. A process that may open few files or map little gets fewer cores.
 - `Http` is written in Elm on `Tcp`: HTTP/1.1, connections kept open, chunked bodies. A request whose
   length is ambiguous is refused.
-- Next, if a server needs shared state: a `Cell`, changed by a pure function, its content counted atomically
-  (nuni's design). TLS and database drivers are left out too.
+- Tasks share state in a `Cell` (`library/core/src/Cell.elm`, `runtime/src/cells.c`): `new`, `read`, `update` with a
+  pure function, and `wait`, which waits until its function allows the change. This is nuni's design, but for two
+  things. A cell's value lives outside the cores' heaps, in memory any thread may free, and has negative counts,
+  changed atomically; a change copies there only what is new in the value. And nothing stops a cell from being in its
+  own value: that one is never freed. nuni refuses it by the type.
+- A change is tried without a lock, and again if another came first; after four times the others wait for it.
+- TLS and database drivers are left out.
 
 ### Handled by the runtime
 

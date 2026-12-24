@@ -185,6 +185,13 @@ receive =
     Elm.Kernel.Host.receive
 
 
+{-| Read some of the remaining bytes into the buffer that already holds the prefix.
+-}
+receiveInto : Int -> String -> Int -> Float -> (Int -> String -> Int) -> Int
+receiveInto =
+    Elm.Kernel.Host.receiveInto
+
+
 {-| The next line of standard input, with 1; 0 at the end.
 -}
 line : (Int -> String -> Int) -> Int
@@ -204,6 +211,13 @@ accept =
 send : Int -> String -> (Int -> String -> Int) -> Int
 send =
     Elm.Kernel.Host.send
+
+
+{-| Send two buffers on a socket in order.
+-}
+sendPair : Int -> String -> String -> (Int -> String -> Int) -> Int
+sendPair =
+    Elm.Kernel.Host.sendPair
 
 
 {-| Connects to an address written as numbers, and a port.

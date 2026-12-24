@@ -291,7 +291,26 @@ static __attribute__((noinline)) void *elmx_alloc_large(size_t bytes) {
     return p;
 }
 
+/* The objects of several threads: each is of the C library, which any thread may give it back to. */
+static atomic_size_t elmx_shared_objects;
+
+static elmx_w elmx_shared_obj(uint8_t kind, uint8_t tag, uint8_t scan, size_t fields) {
+    size_t bytes = (1 + fields) * sizeof(elmx_w);
+    elmx_hdr *h = atomic_fetch_add(&elmx_all_bytes, bytes) <= elmx_live_limit - bytes ? malloc(bytes) : NULL;
+    if (h == NULL) elmx_out_of_memory();
+    atomic_fetch_add_explicit(&elmx_all_bytes, elmx_held(h) - bytes, memory_order_relaxed);
+    atomic_fetch_add_explicit(&elmx_shared_objects, 1, memory_order_relaxed);
+    *h = (elmx_hdr){.rc = -1, .tag = tag, .scan = scan, .kind = kind, .large = 2};
+    return (elmx_w)h;
+}
+
 static __attribute__((noinline)) void elmx_free_large(void *p) {
+    if (((elmx_hdr *)p)->large == 2) {
+        atomic_fetch_sub_explicit(&elmx_all_bytes, elmx_held(p), memory_order_relaxed);
+        atomic_fetch_sub_explicit(&elmx_shared_objects, 1, memory_order_relaxed);
+        free(p);
+        return;
+    }
     elmx_unhold(elmx_held(p));
     elmx_large_objects--;
     free(p);
@@ -377,14 +396,15 @@ static inline elmx_w elmx_con(uint8_t tag, uint8_t scan, size_t fields) {
 
 /* An object taken apart (Low's `take`, `reuse` and `free`): `v` is an object, not an immediate,
  * and a token its memory if no one else held it, or 0. */
-static inline int elmx_unique(elmx_w v) { return ELMX_H(v)->rc == 1; }
+static inline int elmx_unique(elmx_w v) { return elmx_rc(v) == 1; }
 
 /* Whether pointer-like `v` is an object with one reference. */
 static inline int64_t elmx_sole(elmx_w v) { return !(v & 1) && elmx_unique(v); }
 
-/* Drops a reference to `v` that is not its last. */
+/* Drops a reference to `v` that is not its last, unless another thread has just dropped the rest. */
 static inline void elmx_unshare(elmx_w v) {
-    if (ELMX_H(v)->rc != 0) ELMX_H(v)->rc--;
+    if (ELMX_MOSTLY(elmx_rc(v) > 0)) ELMX_H(v)->rc--;
+    else if (!ELMX_MOSTLY(elmx_rc(v) == 0)) elmx_drop_shared(v);
 }
 
 /* Makes the header of token `v`, a constructor's, that of another. */

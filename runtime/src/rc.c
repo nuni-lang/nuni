@@ -9,6 +9,8 @@ static void elmx_stick(elmx_w v) {
     elmx_stuck++;
 }
 
+static void elmx_drop_shared(elmx_w v) { elmx_drop(v); }
+
 /* Objects whose last reference is gone, waiting to be freed: a stack the runtime owns, so
  * freeing a long structure takes no C stack. */
 ELMX_OWN struct {
@@ -24,7 +26,7 @@ static void elmx_push_dead(elmx_w v) {
 
 /* Drops a reference a freed object held to `v`: the last puts `v` on the dead stack. */
 static void elmx_bury(elmx_w v) {
-    if (elmx_counted(v) && --ELMX_H(v)->rc == 0) elmx_push_dead(v);
+    if (elmx_last(v)) elmx_push_dead(v);
 }
 
 /* Buries the `n` words at `w`, the last first, so the first is freed next: a list's heads go
@@ -44,7 +46,7 @@ static void elmx_release(elmx_w v) {
             elmx_w next = 0;
             for (size_t i = ELMX_H(v)->scan; i > 0; i--) {
                 elmx_w w = f[i - 1];
-                if (!elmx_counted(w) || --ELMX_H(w)->rc != 0) continue;
+                if (!elmx_last(w)) continue;
                 if (next) elmx_push_dead(next);
                 next = w;
             }
@@ -78,7 +80,7 @@ static void elmx_release(elmx_w v) {
                 while (!dead && b->used < b->end) {
                     elmx_w w = b->at[(size_t)b->used * b->h.tag + (size_t)b->h.rc];
                     if (++b->h.rc == b->h.scan) b->h.rc = 0, b->used++;
-                    if (elmx_counted(w) && --ELMX_H(w)->rc == 0) dead = w;
+                    if (elmx_last(w)) dead = w;
                 }
             }
             if (dead) {
@@ -88,7 +90,7 @@ static void elmx_release(elmx_w v) {
             }
             elmx_w next = b->next;
             elmx_free(&b->h);
-            if (!elmx_counted(next) || --ELMX_H(next)->rc != 0) goto pop;
+            if (!elmx_last(next)) goto pop;
             v = next;
             continue;
         }
@@ -118,7 +120,7 @@ static struct {
 } elmx_globals;
 
 static elmx_w elmx_immortal(elmx_w v) {
-    if (!elmx_counted(v)) return v;
+    if (v & 1 || elmx_rc(v) == 0) return v;
     if (elmx_globals.len == elmx_globals.cap)
         elmx_globals.items = elmx_grow(elmx_globals.items, &elmx_globals.cap, sizeof *elmx_globals.items);
     elmx_globals.items[elmx_globals.len].value = v;

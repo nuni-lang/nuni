@@ -1056,9 +1056,8 @@ static void elmx_use_signal_stack(void *at) {
     if (sigaltstack(&alt, NULL) != 0) elmx_internal("sigaltstack");
 }
 
-/* Every object of a thread that has ended is freed, unless a count stuck. */
-static void elmx_check_empty(void) {
-    size_t live = elmx_live_objects();
+/* Of `live` objects, as a thread or the program ends: all are freed, unless a count stuck. */
+static void elmx_check_empty(size_t live) {
     if (live != 0 && elmx_stuck == 0) {
         char what[64];
         snprintf(what, sizeof what, "%zu objects live at exit", live);
@@ -1090,8 +1089,9 @@ static void *elmx_thread(void *arg) {
      * counts (cores.c): LeakSanitizer alone looks after those. */
     if (!elmx_frozen) {
         elmx_release_globals();
-        elmx_check_empty();
+        elmx_check_empty(elmx_live_objects());
     }
+    elmx_check_empty(elmx_shared_objects);
     free(elmx_dead.items);
 #endif
     return NULL;

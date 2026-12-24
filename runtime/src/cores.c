@@ -35,152 +35,6 @@ struct elmx_core {
     int started;
 };
 
-/* Copying. */
-
-/* Pointer-like words still to go through: `n` of them, each `step` after the one before. */
-typedef struct {
-    elmx_w *at;
-    size_t n, step;
-} elmx_places;
-
-typedef struct {
-    elmx_places *items;
-    size_t len, cap;
-} elmx_trail;
-
-static void elmx_trail_add(elmx_trail *t, elmx_w *at, size_t n, size_t step) {
-    if (n == 0) return;
-    if (t->len == t->cap) t->items = elmx_grow(t->items, &t->cap, sizeof *t->items);
-    t->items[t->len++] = (elmx_places){at, n, step};
-}
-
-/* The next word, or NULL. What has none left goes at once, so that a long chain takes no room. */
-static elmx_w *elmx_trail_next(elmx_trail *t) {
-    if (t->len == 0) return NULL;
-    elmx_places *p = &t->items[t->len - 1];
-    elmx_w *at = p->at;
-    p->at += p->step;
-    if (--p->n == 0) t->len--;
-    return at;
-}
-
-/* Adds the pointer-like words of object `v`. */
-static void elmx_trail_into(elmx_trail *t, elmx_w v) {
-    elmx_w *f = ELMX_F(v);
-    size_t scan = ELMX_H(v)->scan;
-    switch (ELMX_H(v)->kind) {
-    case ELMX_CON: elmx_trail_add(t, f, scan, 1); break;
-    case ELMX_CLOSURE: elmx_trail_add(t, f + 1, scan, 1); break;
-    case ELMX_PAP: {
-        const uint8_t *pointer = elmx_info_of(f[0])->pointer;
-        elmx_trail_add(t, f, 1, 1);
-        for (size_t i = 0; i < f[1]; i++)
-            if (pointer[i]) elmx_trail_add(t, &f[2 + i], 1, 1);
-        break;
-    }
-    case ELMX_SLICE: elmx_trail_add(t, f + 1, 1, 1); break;
-    case ELMX_LIST: {
-        elmx_block *b = ELMX_BLOCK(v);
-        size_t width = b->h.tag;
-        elmx_trail_add(t, &b->next, 1, 1);
-        for (size_t k = 0; k < scan; k++) elmx_trail_add(t, &b->at[b->used * width + k], b->end - b->used, width);
-        break;
-    }
-    default: break;
-    }
-}
-
-/* Takes the count of every object the top-level values reach: from then on no thread writes to
- * them. They are never freed. */
-static void elmx_freeze(void) {
-    if (elmx_frozen) return;
-    elmx_frozen = 1;
-    elmx_trail t = {0};
-    for (size_t i = 0; i < elmx_globals.len; i++) {
-        elmx_trail_into(&t, elmx_globals.items[i].value);
-        for (elmx_w *at; (at = elmx_trail_next(&t));) {
-            if (!elmx_counted(*at)) continue;
-            ELMX_H(*at)->rc = 0;
-            elmx_trail_into(&t, *at);
-        }
-    }
-    free(t.items);
-}
-
-/* The copies made of objects held more than once. */
-typedef struct {
-    struct {
-        elmx_w from, to;
-    } *items;
-    size_t len, cap;
-} elmx_copies;
-
-static size_t elmx_copy_at(const elmx_copies *c, elmx_w from) {
-    size_t i = (from >> 3) * UINT64_C(0x9E3779B97F4A7C15) >> 32 & (c->cap - 1);
-    while (c->items[i].from && c->items[i].from != from) i = (i + 1) & (c->cap - 1);
-    return i;
-}
-
-static void elmx_copy_add(elmx_copies *c, elmx_w from, elmx_w to) {
-    if (2 * (c->len + 1) > c->cap) {
-        elmx_copies more = {.len = c->len, .cap = c->cap ? 2 * c->cap : 64};
-        more.items = elmx_need(calloc(more.cap, sizeof *more.items));
-        for (size_t i = 0; i < c->cap; i++)
-            if (c->items[i].from) more.items[elmx_copy_at(&more, c->items[i].from)] = c->items[i];
-        free(c->items);
-        *c = more;
-    }
-    size_t i = elmx_copy_at(c, from);
-    c->items[i].from = from;
-    c->items[i].to = to;
-    c->len++;
-}
-
-/* A copy of object `from` in this thread's heap, its pointer-like words still the original's; or one
- * more reference to the copy made before, which `*old` says. */
-static elmx_w elmx_copy_one(elmx_copies *c, elmx_w from, int *old) {
-    elmx_hdr *h = ELMX_H(from);
-    *old = 0;
-    if (h->rc > 1 && c->len > 0) {
-        elmx_w made = c->items[elmx_copy_at(c, from)].to;
-        if (made) {
-            *old = 1;
-            return elmx_dup(made), made;
-        }
-    }
-    size_t words = h->large ? malloc_usable_size(h) / sizeof(elmx_w) : elmx_page_of(h)->words;
-    elmx_w to = elmx_obj(h->kind, h->tag, h->scan, words - 1);
-    memcpy(ELMX_F(to), ELMX_F(from), (words - 1) * sizeof(elmx_w));
-    if (h->rc > 1) elmx_copy_add(c, from, to);
-    return to;
-}
-
-/* `v`, of another thread that waits meanwhile, in this thread's heap. What has no count is
- * everyone's, and stays. */
-static elmx_w elmx_copy(elmx_w v) {
-    elmx_trail t = {0};
-    elmx_copies c = {0};
-    elmx_trail_add(&t, &v, 1, 1);
-    for (elmx_w *at; (at = elmx_trail_next(&t));) {
-        if (!elmx_counted(*at)) continue;
-        int old;
-        *at = elmx_copy_one(&c, *at, &old);
-        if (old) continue;
-        elmx_w *f = ELMX_F(*at);
-        if (ELMX_H(*at)->kind != ELMX_SLICE) {
-            elmx_trail_into(&t, *at);
-        } else if (elmx_counted(f[1])) {
-            /* A piece of a string has the address of its bytes. */
-            size_t offset = f[2] - (elmx_w)elmx_str_bytes(f[1]);
-            f[1] = elmx_copy_one(&c, f[1], &old);
-            f[2] = (elmx_w)elmx_str_bytes(f[1]) + offset;
-        }
-    }
-    free(t.items);
-    free(c.items);
-    return v;
-}
-
 /* A core's own side. */
 
 /* Begins a fiber for each connection given. */
@@ -229,7 +83,7 @@ static void *elmx_core_thread(void *arg) {
     elmx_host.epoll = c->epoll;
     elmx_host.event = c->event;
     elmx_host.core = c;
-    c->begin = elmx_copy(c->begin);
+    c->begin = elmx_copy(c->begin, 0);
     c->group = elmx_need(calloc(1, sizeof *c->group));
     c->group->held = ELMX_NO_STEP;
     elmx_core_says(c, 1);
@@ -241,7 +95,7 @@ static void *elmx_core_thread(void *arg) {
     elmx_group_free(c->group);
     elmx_loop_end();
 #ifdef ELMX_CHECK
-    elmx_check_empty();
+    elmx_check_empty(elmx_live_objects());
 #endif
     free(elmx_dead.items);
     elmx_heap_end();

@@ -73,6 +73,8 @@ Seconds, best of 5; "Rust" is the ratio to the counterpart.
 | A server's connections on every core, each core with its own heap | `cores.c` | one core of 24 at work | 256 connections: 126,000 → 757,000 requests/s on 12 cores; other programs as before |
 | An integer's digits written directly, not by `snprintf` | `runtime.c` | 40 % of cycles of a JSON answer | JSON 49,000 → 69,000 requests/s on one core |
 | A large body read straight into its string | `host.c`, `Http.elm` | 17 reads for each 1 MB body | 1 MB echo 1,535 → 2,349 requests/s on one core |
+| A large body collected in one buffer, and sent with its head by one `writev` | `host.c`, `Http.elm` | 2 MB copied for each 1 MB echo | 64 KB copied; 1 MB echo on 12 cores 2,417 → 3,145 requests/s |
+| Counts of several threads, tested for only when a count is not above 0 | `elmx.h` | a price for `Cell` | none on the 18 programs (0.99); the compiler 67.5 → 71 ms |
 
 Geometric mean against Rust: 4.19 at the start, 3.31, 3.41, 2.24, 2.07, 1.93, 1.78, 1.54, 1.48; with fusion 0.90.
 With Lines, Sort, Words and Lookup added: 1.04, 0.85, 0.88 (Sort made larger).

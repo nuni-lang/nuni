@@ -1,0 +1,7 @@
+[1,2,3]
+[["a"],["a","a"],["a","a","a"]]
+[{ half = 0.5, list = [1], name = "1" },{ half = 1, list = [2], name = "2" },{ half = 1.5, list = [3], name = "3" }]
+[Point,Circle 1.5,Named "x" [3]]
+[Just (1,[Just "b"]),Nothing,Just (3,[Just "b"])]
+[11,12,13]
+[(),(),()]

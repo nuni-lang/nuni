@@ -171,8 +171,9 @@ impl Prim {
             Prim::ListSet | Prim::ListPush | Prim::ListAppend | Prim::ListSortInt | Prim::StrPush | Prim::StrAppend | Prim::StrAppendMany
                 | Prim::BytesPush
                 | Prim::HostLater | Prim::HostPush | Prim::HostHold | Prim::HostFork | Prim::HostSpread | Prim::HostJoin
-                | Prim::HostRoom | Prim::HostSettle | Prim::HostSleep | Prim::HostReceive | Prim::HostLine
-                | Prim::HostAccept | Prim::HostSend | Prim::HostJob | Prim::HostConnect
+                | Prim::HostRoom | Prim::HostSettle | Prim::HostSleep | Prim::HostReceive | Prim::HostReceiveInto | Prim::HostLine
+                | Prim::HostAccept | Prim::HostSend | Prim::HostSendPair | Prim::HostJob | Prim::HostConnect
+                | Prim::HostCellWait
         )
     }
 
@@ -467,12 +468,16 @@ prims! {
     HostSleep: "Host.sleep" (Float, Then) -> Int, "elmx_host_sleep";
     /// Some bytes of a descriptor, within so many milliseconds; 0 for no limit.
     HostReceive: "Host.receive" (Int, Int, Float, Then) -> Int, "elmx_host_receive";
+    /// Receives up to a known remaining length, extending a prefix.
+    HostReceiveInto: "Host.receiveInto" (Int, String, Int, Float, Then) -> Int, "elmx_host_receive_into";
     /// A line of standard input.
     HostLine: "Host.line" (Then) -> Int, "elmx_host_line";
     /// A listening socket's next connection.
     HostAccept: "Host.accept" (Int, Then) -> Int, "elmx_host_accept";
     /// Writes all of some bytes to a descriptor.
     HostSend: "Host.send" (Int, String, Then) -> Int, "elmx_host_send";
+    /// Writes two consecutive buffers on a socket.
+    HostSendPair: "Host.sendPair" (Int, String, String, Then) -> Int, "elmx_host_send_pair";
     /// Something a thread of the pool does.
     HostJob: "Host.job" (Int, String, String, Then) -> Int, "elmx_host_job";
     /// Connects to an address.
@@ -487,6 +492,16 @@ prims! {
     HostPrint: "Host.print" (Int, String) -> Int, "elmx_host_print";
     /// The same, and the end of a line.
     HostPrintLine: "Host.printLine" (Int, String) -> Int, "elmx_host_print_line";
+    /// A cell that holds what a function gives.
+    HostCell: "Host.cell" (Fn) -> String, "elmx_host_cell";
+    /// Its number, no other's.
+    HostCellId: "Host.cellId" (String) -> Int, "elmx_host_cell_id";
+    /// What it holds, and whether nobody else is to change it until the next of these.
+    HostCellGet: "Host.cellGet" (String, Bool) -> Fn, "elmx_host_cell_get";
+    /// Changes what it holds, if that is still the first.
+    HostCellPut: "Host.cellPut" (String, Fn, Fn) -> Bool, "elmx_host_cell_put";
+    /// Waits until it holds something else.
+    HostCellWait: "Host.cellWait" (String, Fn, Then) -> Int, "elmx_host_cell_wait";
     /// Ends the program.
     HostExit: "Host.exit" (Int) -> Any, "elmx_host_exit";
     /// The program's arguments.

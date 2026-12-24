@@ -29,7 +29,7 @@
 
 extern char **environ;
 
-enum { ELMX_RUNS, ELMX_READY, ELMX_READS, ELMX_WRITES, ELMX_SLEEPS, ELMX_WORKS, ELMX_JOINS, ELMX_ROOM };
+enum { ELMX_RUNS, ELMX_READY, ELMX_READS, ELMX_WRITES, ELMX_SLEEPS, ELMX_WORKS, ELMX_JOINS, ELMX_ROOM, ELMX_CHANGES };
 
 typedef struct elmx_fiber elmx_fiber;
 typedef struct elmx_group elmx_group;
@@ -86,6 +86,8 @@ typedef struct {
     /* The groups with fibers on other threads, and what this thread is to its own group's. */
     elmx_group *spread;
     elmx_core *core;
+    /* Fibers whose cells have changed (cells.c). */
+    struct elmx_waiting *changed;
 } elmx_hosting;
 
 ELMX_OWN elmx_hosting elmx_host;
@@ -96,6 +98,8 @@ static void elmx_wake(int event) {
     while (write(event, &one, sizeof one) < 0 && errno == EINTR) {}
 }
 
+static void elmx_cell_leave(elmx_fiber *f);
+static void elmx_cells_heard(void);
 static void elmx_cores_stop(elmx_group *g);
 static void elmx_cores_end(elmx_group *g);
 static void elmx_cores_wait(elmx_group *g);
@@ -613,7 +617,7 @@ static int elmx_can(int fd, short what) {
 
 ELMX_OWN char elmx_input[1 << 16];
 
-enum { ELMX_RECEIVE, ELMX_ACCEPT, ELMX_SEND, ELMX_CONNECT, ELMX_LINE };
+enum { ELMX_RECEIVE, ELMX_ACCEPT, ELMX_SEND, ELMX_SEND_PAIR, ELMX_CONNECT, ELMX_LINE };
 
 static elmx_w elmx_str_mend(const char *b, int64_t n);
 
@@ -650,19 +654,22 @@ static void elmx_try_read(elmx_fiber *f) {
             } else {
                 size_t max = elmx_read_size(fd, f->code);
                 char *dest = elmx_input;
-                elmx_w direct = max > sizeof elmx_input ? elmx_str_new((int64_t)max, &dest) : 0;
+                /* A body prefix may be a slice, shared, or already a unique builder.
+                 * Reserve only for queued data or one ordinary read, never for a promise. */
+                size_t len = (size_t)elmx_str_len(f->text);
+                int direct = len != 0 || max > sizeof elmx_input;
+                if (direct) {
+                    f->text = elmx_str_reserve(f->text, len + max);
+                    ELMX_F(f->text)[0] = len;
+                    dest = (char *)(ELMX_F(f->text) + 1) + len;
+                }
                 n = read(fd, dest, max);
                 /* Drained: what comes next, epoll tells, and a watched socket is not asked. */
                 if (n > 0 && (size_t)n < max && file->watched && !file->gone) file->readable = 0;
-                if (direct) {
-                    if (n > 0) {
-                        ELMX_F(direct)[0] = (elmx_w)n;
-                        elmx_answer(f, n, direct);
-                        return;
-                    }
-                    int saved = errno;
-                    elmx_drop(direct);
-                    errno = saved;
+                if (direct && n > 0) {
+                    ELMX_F(f->text)[0] = len + (size_t)n;
+                    elmx_answer(f, n, f->text);
+                    return;
                 }
             }
         }
@@ -675,7 +682,9 @@ static void elmx_try_read(elmx_fiber *f) {
                 file->reader = f;
                 return;
             }
-            elmx_answer(f, -(int64_t)errno, elmx_no_text());
+            int error = errno;
+            elmx_drop(f->text);
+            elmx_answer(f, -(int64_t)error, elmx_no_text());
             return;
         }
         if (f->op == ELMX_ACCEPT) {
@@ -686,6 +695,7 @@ static void elmx_try_read(elmx_fiber *f) {
             elmx_answer(f, handle, elmx_no_text());
             return;
         }
+        elmx_drop(f->text);
         elmx_answer(f, n, n > 0 ? elmx_str_of(elmx_input, n) : elmx_no_text());
         return;
     }
@@ -710,15 +720,27 @@ static void elmx_try_write(elmx_fiber *f) {
         elmx_answer(f, error ? -(int64_t)error : f->code, elmx_no_text());
         return;
     }
+    /* code counts all bytes sent, including any part of the first buffer. */
+    int pair = f->op == ELMX_SEND_PAIR;
+    elmx_w body = pair ? ELMX_F(f->text)[1] : f->text;
+    elmx_w head = pair ? ELMX_F(f->text)[0] : 0;
+    int64_t prefix = pair ? elmx_str_len(head) : 0;
     for (;;) {
-        size_t left = (size_t)(elmx_str_len(f->text) - f->code);
+        size_t left = (size_t)(prefix + elmx_str_len(body) - f->code);
         if (left == 0) break;
         ssize_t n = -1;
         errno = EAGAIN;
-        if (!file->blocks) n = write(fd, elmx_str_bytes(f->text) + f->code, left);
-        else if (elmx_can(fd, POLLOUT) || !elmx_watch(fd))
+        if (f->code < prefix) {
+            struct iovec parts[2] = {
+                {(void *)(elmx_str_bytes(head) + f->code), (size_t)(prefix - f->code)},
+                {(void *)elmx_str_bytes(body), (size_t)elmx_str_len(body)}
+            };
+            n = writev(fd, parts, 2);
+        } else if (!file->blocks || elmx_can(fd, POLLOUT) || !elmx_watch(fd)) {
             /* A pipe with room has it for this much. */
-            n = write(fd, elmx_str_bytes(f->text) + f->code, left < 4096 ? left : 4096);
+            if (file->blocks && left > 4096) left = 4096;
+            n = write(fd, elmx_str_bytes(body) + (f->code - prefix), left);
+        }
         if (n >= 0) {
             f->code += n;
             continue;
@@ -801,7 +823,7 @@ static void elmx_operate(int64_t handle, int op, int64_t code, elmx_w text, elmx
         return;
     }
     elmx_file *file = elmx_file_of(fd);
-    if ((op == ELMX_SEND || op == ELMX_CONNECT ? file->writer : file->reader) != NULL) {
+    if ((op == ELMX_SEND || op == ELMX_SEND_PAIR || op == ELMX_CONNECT ? file->writer : file->reader) != NULL) {
         elmx_drop(text);
         elmx_answers(then, -EBUSY, elmx_no_text());
         return;
@@ -829,6 +851,12 @@ static int64_t elmx_host_receive(int64_t fd, int64_t max, double ms, elmx_w then
     return 0;
 }
 
+static int64_t elmx_host_receive_into(int64_t fd, elmx_w prefix, int64_t left, double ms, elmx_w then) {
+    elmx_operate(fd, ELMX_RECEIVE, left, prefix, then);
+    if (ms > 0 && elmx_host.now->waits == ELMX_READS) elmx_timer_set(elmx_host.now, ms);
+    return 0;
+}
+
 static int64_t elmx_host_line(elmx_w then) {
     elmx_operate(0, ELMX_LINE, 0, elmx_no_text(), then);
     return 0;
@@ -848,6 +876,15 @@ static int64_t elmx_host_send(int64_t fd, elmx_w bytes, elmx_w then) {
     }
     if (fd == 2) elmx_flush();
     elmx_operate(fd, ELMX_SEND, 0, bytes, then);
+    return 0;
+}
+
+/* Keep both references together across partial writes, close and cancellation. */
+static int64_t elmx_host_send_pair(int64_t fd, elmx_w head, elmx_w body, elmx_w then) {
+    elmx_w pair = elmx_con(0, 2, 2);
+    ELMX_F(pair)[0] = head;
+    ELMX_F(pair)[1] = body;
+    elmx_operate(fd, ELMX_SEND_PAIR, 0, pair, then);
     return 0;
 }
 
@@ -1322,6 +1359,7 @@ static void elmx_cancel(elmx_fiber *f) {
         case ELMX_READS: elmx_files[f->fd].reader = NULL; break;
         case ELMX_WRITES: elmx_files[f->fd].writer = NULL; break;
         case ELMX_ROOM: f->of->acceptor = NULL; break;
+        case ELMX_CHANGES: elmx_cell_leave(f); break;
         default: break;
     }
     if (f->timed) elmx_timer_remove(f);
@@ -1428,6 +1466,7 @@ static void elmx_poll(int timeout) {
             uint64_t count;
             if (read(elmx_host.event, &count, sizeof count) < 0) {}
             elmx_jobs_done();
+            elmx_cells_heard();
             elmx_cores_heard();
             continue;
         }
@@ -1512,7 +1551,10 @@ static void elmx_wait_more(void) {
         while (elmx_host.ntimers && elmx_host.timers[0]->wakes <= now) {
             elmx_fiber *f = elmx_host.timers[0];
             int reads = f->waits == ELMX_READS;
-            if (reads) elmx_files[f->fd].reader = NULL;
+            if (reads) {
+                elmx_files[f->fd].reader = NULL;
+                elmx_drop(f->text);
+            }
             elmx_answer(f, reads ? -ETIMEDOUT : 0, elmx_no_text());
         }
     }

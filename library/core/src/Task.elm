@@ -177,13 +177,21 @@ concurrent tasks =
                     Host.group 0
 
                 _ =
-                    hold group (List.repeat (List.length tasks) Nothing)
+                    hold group (unknown tasks)
 
                 _ =
                     startAll group err 0 tasks
             in
             Host.join group (\_ _ -> ok (List.filterMap identity (held group)))
         )
+
+
+{-| No results yet. Its type says of what, which the runtime does not check: how a value is laid out follows
+from its type.
+-}
+unknown : List (Task x a) -> List (Maybe a)
+unknown tasks =
+    List.repeat (List.length tasks) Nothing
 
 
 startAll : Int -> (x -> Int) -> Int -> List (Task x a) -> Int

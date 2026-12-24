@@ -1247,6 +1247,10 @@ fn a_missing_drop_or_dup_is_caught() {
 
 /// The peak resident set of running process `pid` so far, in KiB (`VmHWM`), if it still runs.
 fn peak_kib(pid: u32) -> Option<u64> {
+    // Until it runs its program, a new process has the memory of this one.
+    if std::fs::read_link(format!("/proc/{pid}/exe")).ok()? == std::env::current_exe().ok()? {
+        return None;
+    }
     let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
     let line = status.lines().find_map(|l| l.strip_prefix("VmHWM:"))?;
     line.trim().strip_suffix("kB")?.trim().parse().ok()

@@ -1,0 +1,8 @@
+hits 1200
+names 70 1200 True
+queue 0
+taken 1200
+apply 6270
+ratio 600 1200 Just 9
+rooms [10,10,10]
+same (True,False)
