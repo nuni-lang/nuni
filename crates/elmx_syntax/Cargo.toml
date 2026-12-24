@@ -1,0 +1,13 @@
+[package]
+name = "elmx_syntax"
+description = "Lexer, lossless CST and error-recovering parser."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+elmx_base.workspace = true
+
+[lints]
+workspace = true

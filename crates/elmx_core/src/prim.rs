@@ -1,0 +1,473 @@
+//! Every operation of monomorphic Core and its facts, in one table ([`PRIMS`]): the source
+//! primitive it is at one type, its type, the layouts Low holds its operands and result in,
+//! and the runtime's C function that does it. Monomorphization resolves primitives from it,
+//! the Core checker types them with it, the Low checker and the C emitter read it. Every
+//! operation returns an owned result. Array writes and string push consume their operands, the others
+//! borrow them (`runtime/include/elmx.h`, "Ownership"). Both Rust interpreters use the text conversion
+//! rules below. The C implementation is independent.
+
+use crate::ir::Known;
+use crate::layout::Layout;
+use crate::types::{Type, TypeId, Types, UnionId};
+
+/// A position of an operation's type: a type, or the one type variable an operation may
+/// have, which its node's type fixes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PrimType {
+    /// `Int`.
+    Int,
+    /// `Float`.
+    Float,
+    /// `Char`.
+    Char,
+    /// `String`.
+    String,
+    /// `Bool`.
+    Bool,
+    /// `Order`.
+    Order,
+    /// `Maybe a`, `a` a position with no variable.
+    Maybe(&'static PrimType),
+    /// `List a`, `a` a position with no variable.
+    List(&'static PrimType),
+    /// `Array a`, with the operation's variable as element.
+    Array,
+    /// The variable, a function type (`==` on functions).
+    Fn,
+    /// The variable, any type (an array element or the result of `Debug.todo`).
+    Any,
+}
+
+impl PrimType {
+    /// Whether it is the type variable.
+    pub fn is_var(self) -> bool {
+        matches!(self, PrimType::Fn | PrimType::Any)
+    }
+
+    /// Whether type `t` of `types` may stand here, `known` naming `Bool`, `Order` and `Maybe`.
+    pub fn admits(self, t: TypeId, types: &Types, known: &Known) -> bool {
+        match (self, &types[t]) {
+            (PrimType::Int, Type::Int)
+            | (PrimType::Float, Type::Float)
+            | (PrimType::Char, Type::Char)
+            | (PrimType::String, Type::String)
+            | (PrimType::Fn, Type::Fn(_))
+            | (PrimType::Any, _) => true,
+            (PrimType::Array, &Type::Union(u, _)) => known.array == Some(u),
+            (PrimType::Bool, &Type::Union(u, _)) => known.bool == Some(u),
+            (PrimType::Order, &Type::Union(u, _)) => known.order == Some(u),
+            (PrimType::Maybe(a), Type::Union(u, args)) => {
+                known.maybe == Some(*u) && a.admits(args[0], types, known)
+            }
+            (PrimType::List(a), Type::Union(u, args)) => {
+                *u == UnionId::LIST && a.admits(args[0], types, known)
+            }
+            _ => false,
+        }
+    }
+
+    /// The type it is in `types`, `var` standing for the variable, if `known` has the
+    /// unions it names and `var` fits.
+    pub fn intern(self, types: &mut Types, known: &Known, var: Option<TypeId>) -> Option<TypeId> {
+        let union = |types: &mut Types, u: Option<UnionId>, args: &[TypeId]| {
+            u.map(|u| types.intern(Type::Union(u, args.into())))
+        };
+        match self {
+            PrimType::Int => Some(types.intern(Type::Int)),
+            PrimType::Float => Some(types.intern(Type::Float)),
+            PrimType::Char => Some(types.intern(Type::Char)),
+            PrimType::String => Some(types.intern(Type::String)),
+            PrimType::Array => union(types, known.array, &[var?]),
+            PrimType::Bool => union(types, known.bool, &[]),
+            PrimType::Order => union(types, known.order, &[]),
+            PrimType::Maybe(a) => {
+                let a = a.intern(types, known, None)?;
+                union(types, known.maybe, &[a])
+            }
+            PrimType::List(a) => {
+                let a = a.intern(types, known, None)?;
+                union(types, Some(UnionId::LIST), &[a])
+            }
+            PrimType::Fn => var.filter(|&v| matches!(types[v], Type::Fn(_))),
+            PrimType::Any => var,
+        }
+    }
+
+    /// How Low holds a value here: none for any type, which only its use fixes.
+    pub fn layout(self) -> Option<Layout> {
+        match self {
+            PrimType::Int | PrimType::Char | PrimType::Bool | PrimType::Order => Some(Layout::Int),
+            PrimType::Float => Some(Layout::Float),
+            PrimType::Array
+            | PrimType::String
+            | PrimType::Fn
+            | PrimType::Maybe(_)
+            | PrimType::List(_) => Some(Layout::Ptr),
+            PrimType::Any => None,
+        }
+    }
+}
+
+/// An operation's facts.
+#[derive(Debug)]
+pub struct PrimInfo {
+    /// The operation.
+    pub prim: Prim,
+    /// Whether the operation has no observable effect or explicit trap.
+    /// Optimizers must retain calls with `pure == false` even for dead results.
+    pub pure: bool,
+    /// The source primitive ([`crate::Core::primitives`]) it is, where its first parameter's
+    /// type is admitted.
+    pub name: &'static str,
+    /// Its parameters' types.
+    pub params: &'static [PrimType],
+    /// Its result's type.
+    pub result: PrimType,
+    /// The runtime's C function doing it, on its operands' layouts.
+    pub helper: &'static str,
+}
+
+impl PrimInfo {
+    /// A polymorphic element takes its layout from the actual operand.
+    pub fn operands(&self) -> Vec<Option<Layout>> {
+        self.params.iter().map(|p| p.layout()).collect()
+    }
+}
+
+impl Prim {
+    /// Writes take ownership so the buffer can be updated when uniquely held.
+    pub fn consumes(self) -> bool {
+        matches!(
+            self,
+            Prim::ArrayPush
+                | Prim::ArraySet
+                | Prim::StrPush
+                | Prim::StrAppend
+                | Prim::StrAppendMany
+        )
+    }
+
+    /// Its facts.
+    pub fn info(self) -> &'static PrimInfo {
+        &PRIMS[self as usize]
+    }
+}
+
+/// The operations and their table, from one list, so a row cannot fall out of step.
+macro_rules! prims {
+    ($(
+        $(#[doc = $doc:literal])+
+        $prim:ident: $name:literal
+            ($($param:ident $(($arg:ident))?),*) -> $result:ident $(($rarg:ident))?, $helper:literal;
+    )+) => {
+        /// An operation of monomorphic Core: one primitive at one type, a value of its node's
+        /// type ([`Prim::info`]).
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+        pub enum Prim {
+            $($(#[doc = $doc])+ $prim,)+
+        }
+
+        /// Every operation's facts, in [`Prim`]'s order.
+        pub const PRIMS: &[PrimInfo] = &[$(PrimInfo {
+            prim: Prim::$prim,
+            pure: !matches!(Prim::$prim, Prim::DebugLog | Prim::Todo | Prim::FnEq),
+            name: $name,
+            params: &[$(PrimType::$param $((&PrimType::$arg))?),*],
+            result: PrimType::$result $((&PrimType::$rarg))?,
+            helper: $helper,
+        },)+];
+    };
+}
+
+prims! {
+    /// `Int` addition, wrapping modulo 2^64, as the next two.
+    Add: "Basics.add" (Int, Int) -> Int, "elmx_add";
+    /// `Int` subtraction.
+    Sub: "Basics.sub" (Int, Int) -> Int, "elmx_sub";
+    /// `Int` multiplication.
+    Mul: "Basics.mul" (Int, Int) -> Int, "elmx_mul";
+    /// `//`: `Int` division truncating toward zero, returning zero for a zero divisor.
+    Div: "Basics.idiv" (Int, Int) -> Int, "elmx_div";
+    /// `modBy`, returning zero for a zero modulus.
+    ModBy: "Basics.modBy" (Int, Int) -> Int, "elmx_mod_by";
+    /// `Int` negation.
+    Negate: "Basics.negate" (Int) -> Int, "elmx_negate";
+    /// Remainder with dividend's sign, zero for a zero divisor.
+    RemainderBy: "Basics.remainderBy" (Int, Int) -> Int, "elmx_remainder_by";
+    /// Integer powers wrap, with fractional results truncated to zero.
+    Pow: "Basics.pow" (Int, Int) -> Int, "elmx_pow";
+    /// `Float` addition, IEEE 754 binary64.
+    FloatAdd: "Basics.add" (Float, Float) -> Float, "elmx_float_add";
+    /// `Float` subtraction.
+    FloatSub: "Basics.sub" (Float, Float) -> Float, "elmx_float_sub";
+    /// `Float` multiplication.
+    FloatMul: "Basics.mul" (Float, Float) -> Float, "elmx_float_mul";
+    /// `/`.
+    FloatDiv: "Basics.fdiv" (Float, Float) -> Float, "elmx_float_div";
+    /// `Float` negation.
+    FloatNegate: "Basics.negate" (Float) -> Float, "elmx_float_negate";
+    /// `sqrt`.
+    Sqrt: "Basics.sqrt" (Float) -> Float, "elmx_sqrt";
+    /// `toFloat`: the nearest `Float`.
+    ToFloat: "Basics.toFloat" (Int) -> Float, "elmx_to_float";
+    /// Floating-point exponentiation.
+    FloatPow: "Basics.pow" (Float, Float) -> Float, "elmx_float_pow";
+    /// Natural logarithm.
+    Log: "Basics.log" (Float) -> Float, "elmx_log";
+    /// Cosine.
+    Cos: "Basics.cos" (Float) -> Float, "elmx_cos";
+    /// Sine.
+    Sin: "Basics.sin" (Float) -> Float, "elmx_sin";
+    /// Tangent.
+    Tan: "Basics.tan" (Float) -> Float, "elmx_tan";
+    /// Inverse cosine.
+    Acos: "Basics.acos" (Float) -> Float, "elmx_acos";
+    /// Inverse sine.
+    Asin: "Basics.asin" (Float) -> Float, "elmx_asin";
+    /// Inverse tangent.
+    Atan: "Basics.atan" (Float) -> Float, "elmx_atan";
+    /// Angle of (x, y), given y then x.
+    Atan2: "Basics.atan2" (Float, Float) -> Float, "elmx_atan2";
+    /// Whether the value is NaN.
+    IsNaN: "Basics.isNaN" (Float) -> Bool, "elmx_is_nan";
+    /// Whether the value is positive or negative infinity.
+    IsInfinite: "Basics.isInfinite" (Float) -> Bool, "elmx_is_infinite";
+    /// Round ties toward positive infinity. All four conversions saturate, with NaN becoming zero.
+    Round: "Basics.round" (Float) -> Int, "elmx_round";
+    /// `floor`.
+    Floor: "Basics.floor" (Float) -> Int, "elmx_floor";
+    /// `ceiling`.
+    Ceiling: "Basics.ceiling" (Float) -> Int, "elmx_ceiling";
+    /// `truncate`.
+    Truncate: "Basics.truncate" (Float) -> Int, "elmx_truncate";
+    /// `not`.
+    Not: "Basics.not" (Bool) -> Bool, "elmx_not";
+    /// Strict `&&`.
+    And: "Basics.and" (Bool, Bool) -> Bool, "elmx_and";
+    /// Strict `||`.
+    Or: "Basics.or" (Bool, Bool) -> Bool, "elmx_or";
+    /// `xor`.
+    Xor: "Basics.xor" (Bool, Bool) -> Bool, "elmx_xor";
+    /// `==` on `Int`.
+    IntEq: "Basics.eq" (Int, Int) -> Bool, "elmx_int_eq";
+    /// `compare` on `Int`.
+    IntCompare: "Basics.compare" (Int, Int) -> Order, "elmx_int_compare";
+    /// `==` on `Char`.
+    CharEq: "Basics.eq" (Char, Char) -> Bool, "elmx_int_eq";
+    /// `compare` on `Char`.
+    CharCompare: "Basics.compare" (Char, Char) -> Order, "elmx_int_compare";
+    /// IEEE equality. NaNs are unequal to everything.
+    FloatEq: "Basics.eq" (Float, Float) -> Bool, "elmx_float_eq";
+    /// Elm compares equal, then less, otherwise greater (including unordered).
+    FloatCompare: "Basics.compare" (Float, Float) -> Order, "elmx_float_compare";
+    /// `==` on `String`.
+    StrEq: "Basics.eq" (String, String) -> Bool, "elmx_str_eq";
+    /// `compare` on `String`: bytewise, so by scalar value.
+    StrCompare: "Basics.compare" (String, String) -> Order, "elmx_str_compare";
+    /// `==` on functions: the function-equality trap.
+    FnEq: "Basics.eq" (Fn, Fn) -> Bool, "elmx_fn_eq";
+    /// `++` on `String`.
+    StrAppend: "Basics.append" (String, String) -> String, "elmx_str_append";
+    /// A fused string append chain. Three direct operands, then any remaining pieces.
+    StrAppendMany: "String.appendMany" (String, String, String, List(String)) -> String, "elmx_str_append_many";
+    /// `String.length`: the count of `Char`s.
+    StrLength: "String.length" (String) -> Int, "elmx_str_char_count";
+    /// Empty array with an initial capacity.
+    ArrayNew: "Array.new" (Int) -> Array, "elmx_array_new";
+    /// Number of live elements.
+    ArrayLength: "Array.length" (Array) -> Int, "elmx_array_length";
+    /// Read a checked index.
+    ArrayGet: "Array.get" (Array, Int) -> Any, "elmx_array_get";
+    /// Append, reusing an exclusive buffer.
+    ArrayPush: "Array.push" (Array, Any) -> Array, "elmx_array_push";
+    /// Update a checked index.
+    ArraySet: "Array.set" (Array, Int, Any) -> Array, "elmx_array_set";
+    /// `String.slice` (eval.string.slice).
+    StrSlice: "String.slice" (Int, Int, String) -> String, "elmx_str_slice";
+    /// `String.split` (eval.string.split).
+    StrSplit: "String.split" (String, String) -> List(String), "elmx_str_split";
+    /// `String.contains sub s`.
+    StrContains: "String.contains" (String, String) -> Bool, "elmx_str_contains";
+    /// `String.startsWith prefix s`.
+    StrStartsWith: "String.startsWith" (String, String) -> Bool, "elmx_str_starts_with";
+    /// `String.endsWith suffix s`.
+    StrEndsWith: "String.endsWith" (String, String) -> Bool, "elmx_str_ends_with";
+    /// Non-overlapping matches, in scalar indices.
+    StrIndexes: "String.indexes" (String, String) -> List(Int), "elmx_str_indexes";
+    /// Split on runs of ECMAScript whitespace.
+    StrWords: "String.words" (String) -> List(String), "elmx_str_words";
+    /// Split at CR, LF or CRLF.
+    StrLines: "String.lines" (String) -> List(String), "elmx_str_lines";
+    /// Full Unicode uppercase.
+    StrUpper: "String.toUpper" (String) -> String, "elmx_str_upper";
+    /// Full Unicode lowercase.
+    StrLower: "String.toLower" (String) -> String, "elmx_str_lower";
+    /// Private byte cursors for the library's UTF-8 loops.
+    StrBytes: "String.byteLength" (String) -> Int, "elmx_str_len";
+    /// Read the scalar at a byte boundary.
+    StrAt: "String.at" (String, Int) -> Char, "elmx_str_at";
+    /// The preceding scalar's byte offset.
+    StrPrevious: "String.previous" (String, Int) -> Int, "elmx_str_previous";
+    /// Size of a scalar in bytes.
+    CharWidth: "String.width" (Char) -> Int, "elmx_char_width";
+    /// Append a scalar to an owned UTF-8 buffer.
+    StrPush: "String.push" (String, Char) -> String, "elmx_str_push";
+    /// Trim ECMAScript whitespace.
+    StrTrim: "String.trim" (String) -> String, "elmx_str_trim";
+    /// `String.trimLeft`.
+    StrTrimLeft: "String.trimLeft" (String) -> String, "elmx_str_trim_left";
+    /// `String.trimRight`.
+    StrTrimRight: "String.trimRight" (String) -> String, "elmx_str_trim_right";
+    /// `String.fromInt`.
+    FromInt: "String.fromInt" (Int) -> String, "elmx_from_int";
+    /// Signed decimal integer.
+    ParseInt: "String.toInt" (String) -> Maybe(Int), "elmx_parse_int";
+    /// Shortest decimal in ECMAScript notation.
+    FromFloat: "String.fromFloat" (Float) -> String, "elmx_from_float";
+    /// Elm's numeric string grammar.
+    ParseFloat: "String.toFloat" (String) -> Maybe(Float), "elmx_parse_float";
+    /// Signed 64-bit AND.
+    BitAnd: "Bitwise.and" (Int, Int) -> Int, "elmx_bit_and";
+    /// Signed 64-bit OR.
+    BitOr: "Bitwise.or" (Int, Int) -> Int, "elmx_bit_or";
+    /// Signed 64-bit XOR.
+    BitXor: "Bitwise.xor" (Int, Int) -> Int, "elmx_bit_xor";
+    /// Signed 64-bit complement.
+    Complement: "Bitwise.complement" (Int) -> Int, "elmx_complement";
+    /// Left shift by the low six bits of the count.
+    ShiftLeft: "Bitwise.shiftLeftBy" (Int, Int) -> Int, "elmx_shift_left";
+    /// Arithmetic right shift.
+    ShiftRight: "Bitwise.shiftRightBy" (Int, Int) -> Int, "elmx_shift_right";
+    /// Logical right shift, filling with zeros.
+    ShiftRightLogical: "Bitwise.shiftRightZfBy" (Int, Int) -> Int, "elmx_shift_right_logical";
+    /// Unicode scalar value.
+    CharToCode: "Char.toCode" (Char) -> Int, "elmx_same";
+    /// Invalid code points become U+FFFD.
+    CharFromCode: "Char.fromCode" (Int) -> Char, "elmx_char_from_code";
+    /// First scalar of the uppercase mapping.
+    CharUpper: "Char.toUpper" (Char) -> Char, "elmx_char_upper";
+    /// First scalar of the lowercase mapping.
+    CharLower: "Char.toLower" (Char) -> Char, "elmx_char_lower";
+    /// Debug rendering of an integer.
+    DebugInt: "Debug.toString" (Int) -> String, "elmx_from_int";
+    /// Debug rendering of a float.
+    DebugFloat: "Debug.toString" (Float) -> String, "elmx_from_float";
+    /// Quoted string.
+    DebugString: "Debug.toString" (String) -> String, "elmx_debug_string";
+    /// Quoted character.
+    DebugChar: "Debug.toString" (Char) -> String, "elmx_debug_char";
+    /// Boolean constructor name.
+    DebugBool: "Debug.toString" (Bool) -> String, "elmx_debug_bool";
+    /// Order constructor name.
+    DebugOrder: "Debug.toString" (Order) -> String, "elmx_debug_order";
+    /// Function placeholder.
+    DebugFn: "Debug.toString" (Fn) -> String, "elmx_debug_fn";
+    /// Log a label and an already-rendered value.
+    DebugLog: "Debug.log" (String, String) -> Bool, "elmx_debug_log";
+    /// `Debug.todo`: the todo trap with its message.
+    Todo: "Debug.todo" (String) -> Any, "elmx_todo";
+}
+
+// The two Rust interpreters share the Elm text grammar. The C runtime checks
+// it independently. Literal parsing still uses the compiler's own grammar.
+impl Prim {
+    /// Byte boundaries for String.slice. A byte length as upper bound
+    /// reaches the end immediately, including for non-ASCII strings.
+    pub fn slice(bytes: &[u8], from: i64, to: i64) -> std::ops::Range<usize> {
+        let offset = |i: i64| {
+            let starts = || bytes.iter().enumerate().filter(|&(_, b)| b & 0xc0 != 0x80);
+            if i < 0 {
+                starts().rev().nth((!i) as usize).map_or(0, |(k, _)| k)
+            } else if i as usize >= bytes.len() {
+                bytes.len()
+            } else {
+                starts().nth(i as usize).map_or(bytes.len(), |(k, _)| k)
+            }
+        };
+        let start = offset(from);
+        start..offset(to).max(start)
+    }
+
+    /// Decode at most four bytes at a valid cursor, without validating the rest again.
+    pub fn scalar_at(bytes: &[u8], i: usize) -> char {
+        let Some(rest) = bytes.get(i..) else { return char::REPLACEMENT_CHARACTER };
+        let len = rest.iter().take(4).skip(1).take_while(|&&b| b & 0xc0 == 0x80).count() + 1;
+        rest.get(..len)
+            .and_then(|b| std::str::from_utf8(b).ok())
+            .and_then(|s| s.chars().next())
+            .unwrap_or(char::REPLACEMENT_CHARACTER)
+    }
+
+    /// Move back one UTF-8 scalar.
+    pub fn previous(bytes: &[u8], i: usize) -> usize {
+        bytes.get(..i).and_then(|b| b.iter().rposition(|c| c & 0xc0 != 0x80)).unwrap_or(0)
+    }
+
+    /// Signed decimal. Overflow is a parse failure, independent of wrapping arithmetic.
+    pub fn parse_int(text: &str) -> Option<i64> {
+        text.parse().ok()
+    }
+
+    /// ECMAScript WhiteSpace and LineTerminator.
+    pub fn space(c: char) -> bool {
+        c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())
+    }
+
+    /// Elm Debug's quoting of Char and String values.
+    pub fn quoted(s: &str, quote: char) -> String {
+        let mut out = String::from(quote);
+        for c in s.chars() {
+            let escaped = match c {
+                '\n' => 'n',
+                '\t' => 't',
+                '\r' => 'r',
+                '\u{b}' => 'v',
+                '\0' => '0',
+                '\\' => '\\',
+                c if c == quote => c,
+                _ => {
+                    out.push(c);
+                    continue;
+                }
+            };
+            out.push('\\');
+            out.push(escaped);
+        }
+        out.push(quote);
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effects_and_explicit_traps_are_observable() {
+        for p in [Prim::DebugLog, Prim::Todo, Prim::FnEq] {
+            assert!(!p.info().pure);
+        }
+        assert!(Prim::StrPush.info().pure);
+    }
+
+    #[test]
+    fn each_row_is_its_operations_and_its_operands_have_layouts() {
+        for (k, info) in PRIMS.iter().enumerate() {
+            assert_eq!(info.prim as usize, k, "{info:?}");
+            assert_eq!(info.prim.info().prim, info.prim);
+            assert_eq!(info.operands().len(), info.params.len(), "{info:?}");
+            assert!(!info.params.is_empty(), "{info:?} is resolved at its first parameter");
+        }
+    }
+
+    #[test]
+    fn no_two_operations_share_a_primitive_at_one_type() {
+        for (k, a) in PRIMS.iter().enumerate() {
+            for b in &PRIMS[k + 1..] {
+                let overlap =
+                    a.params[0] == b.params[0] || a.params[0].is_var() && b.params[0].is_var();
+                assert!(a.name != b.name || !overlap, "{a:?} and {b:?}");
+            }
+        }
+    }
+}

@@ -1,0 +1,384 @@
+//! Core primitives resolve on values before specialization. The monomorphic
+//! interpreter also knows the exact operation, e.g. the type of a debug value.
+
+use std::cmp::Ordering;
+
+use crate::UnionId;
+use crate::eval::heap::{Heap, Value};
+use crate::lower::{CONS, EQ, FALSE, GT, JUST, LT, NIL, NOTHING, TRUE};
+use crate::prim::{PRIMS, Prim};
+use crate::trap::Trap;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Primitive {
+    Op(Prim),
+    NotEqual,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Cons,
+    Debug,
+}
+
+impl Primitive {
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "Basics.neq" => Self::NotEqual,
+            "Basics.lt" => Self::Lt,
+            "Basics.le" => Self::Le,
+            "Basics.gt" => Self::Gt,
+            "Basics.ge" => Self::Ge,
+            "List.cons" => Self::Cons,
+            "Debug.toString" => Self::Debug,
+            // Overloads have the same arity. call chooses on the actual values.
+            _ => Self::Op(PRIMS.iter().find(|p| p.name == name)?.prim),
+        })
+    }
+
+    pub(crate) fn of(p: Prim) -> Self {
+        Self::Op(p)
+    }
+
+    pub(crate) fn arity(self) -> u32 {
+        match self {
+            Self::Op(p) => p.info().params.len() as u32,
+            Self::Debug => 1,
+            _ => 2,
+        }
+    }
+
+    pub(crate) fn call(self, heap: &mut Heap, args: &[Value]) -> Result<Value, Trap> {
+        let confused = |v: Value| Trap::Internal(format!("eval's {self:?} has no case for {v:?}"));
+        let int = |k: usize| match args[k] {
+            Value::Int(n) => Ok(n),
+            v => Err(confused(v)),
+        };
+        let float = |k: usize| args[k].float().ok_or_else(|| confused(args[k]));
+        let character = || match args[0] {
+            Value::Char(c) => char::from_u32(c).ok_or_else(|| confused(args[0])),
+            v => Err(confused(v)),
+        };
+        let ints = args.iter().all(|v| matches!(v, Value::Int(_)));
+        let known = heap.core.known;
+        let bool = |b| Value::Imm(known.bool.expect("Bool"), if b { TRUE } else { FALSE });
+        let truth = |k: usize| args[k] == bool(true);
+        let order = || heap.compare(args[0], args[1]);
+        let number = |i: fn(i64, i64) -> i64, f: fn(f64, f64) -> f64| {
+            if ints {
+                Ok(Value::Int(i(int(0)?, int(1)?)))
+            } else {
+                Ok(real(f(float(0)?, float(1)?)))
+            }
+        };
+        let p = match self {
+            Self::Op(p) => p,
+            Self::Cons => return heap.con(UnionId::LIST, CONS, args),
+            Self::NotEqual => return Ok(bool(!heap.equal(args[0], args[1])?)),
+            Self::Lt => return Ok(bool(order().is_lt())),
+            Self::Le => return Ok(bool(order().is_le())),
+            Self::Gt => return Ok(bool(order().is_gt())),
+            Self::Ge => return Ok(bool(order().is_ge())),
+            Self::Debug => return heap.string(heap.debug(args[0]).as_bytes()),
+        };
+        match p {
+            Prim::ArrayNew => heap.array_new(int(0)?.max(0) as usize),
+            Prim::ArrayLength => Ok(Value::Int(heap.array(args[0]).len() as i64)),
+            Prim::ArrayGet => Ok(heap.array(args[0])[int(1)? as usize]),
+            Prim::ArraySet => heap.array_write(args[0], Some(int(1)? as usize), args[2]),
+            Prim::ArrayPush => heap.array_write(args[0], None, args[1]),
+            Prim::Add | Prim::FloatAdd => number(i64::wrapping_add, |x, y| x + y),
+            Prim::Sub | Prim::FloatSub => number(i64::wrapping_sub, |x, y| x - y),
+            Prim::Mul | Prim::FloatMul => number(i64::wrapping_mul, |x, y| x * y),
+            Prim::FloatDiv => Ok(real(float(0)? / float(1)?)),
+            Prim::Pow | Prim::FloatPow => {
+                number(
+                    pow,
+                    |a, b| {
+                        if a.abs() == 1.0 && !b.is_finite() { f64::NAN } else { a.powf(b) }
+                    },
+                )
+            }
+            Prim::Div => {
+                let (a, b) = (int(0)?, int(1)?);
+                Ok(Value::Int(if b == 0 { 0 } else { a.wrapping_div(b) }))
+            }
+            Prim::ModBy | Prim::RemainderBy => {
+                let (m, x) = (int(0)?, int(1)?);
+                if m == 0 {
+                    return Ok(Value::Int(0));
+                }
+                let r = x.wrapping_rem(m);
+                Ok(Value::Int(if p == Prim::ModBy && r != 0 && (r < 0) != (m < 0) {
+                    r + m
+                } else {
+                    r
+                }))
+            }
+            Prim::Negate if ints => Ok(Value::Int(int(0)?.wrapping_neg())),
+            Prim::Negate | Prim::FloatNegate => Ok(real(-float(0)?)),
+            Prim::Sqrt => Ok(real(float(0)?.sqrt())),
+            Prim::Log => Ok(real(float(0)?.ln())),
+            Prim::Sin => Ok(real(float(0)?.sin())),
+            Prim::Cos => Ok(real(float(0)?.cos())),
+            Prim::Tan => Ok(real(float(0)?.tan())),
+            Prim::Asin => Ok(real(float(0)?.asin())),
+            Prim::Acos => Ok(real(float(0)?.acos())),
+            Prim::Atan => Ok(real(float(0)?.atan())),
+            Prim::Atan2 => Ok(real(float(0)?.atan2(float(1)?))),
+            Prim::IsNaN => Ok(bool(float(0)?.is_nan())),
+            Prim::IsInfinite => Ok(bool(float(0)?.is_infinite())),
+            Prim::ToFloat => Ok(real(int(0)? as f64)),
+            Prim::Round => {
+                let x = float(0)?;
+                Ok(Value::Int(if x.fract() == -0.5 { x.ceil() } else { x.round() } as i64))
+            }
+            Prim::Floor => Ok(Value::Int(float(0)?.floor() as i64)),
+            Prim::Ceiling => Ok(Value::Int(float(0)?.ceil() as i64)),
+            Prim::Truncate => Ok(Value::Int(float(0)? as i64)),
+            Prim::Not => Ok(bool(!truth(0))),
+            Prim::And => Ok(bool(truth(0) && truth(1))),
+            Prim::Or => Ok(bool(truth(0) || truth(1))),
+            Prim::Xor => Ok(bool(truth(0) != truth(1))),
+            Prim::IntEq | Prim::FloatEq | Prim::StrEq | Prim::CharEq | Prim::FnEq => {
+                Ok(bool(heap.equal(args[0], args[1])?))
+            }
+            Prim::IntCompare | Prim::FloatCompare | Prim::StrCompare | Prim::CharCompare => {
+                Ok(Value::Imm(
+                    known.order.expect("Order"),
+                    match order() {
+                        Ordering::Less => LT,
+                        Ordering::Equal => EQ,
+                        Ordering::Greater => GT,
+                    },
+                ))
+            }
+            Prim::StrAppend => heap.append(args[0], args[1]),
+            Prim::FromInt | Prim::DebugInt => heap.string(int(0)?.to_string().as_bytes()),
+            Prim::FromFloat | Prim::DebugFloat => {
+                heap.string(crate::float::to_text(float(0)?).as_bytes())
+            }
+            Prim::ParseInt | Prim::ParseFloat => {
+                let s = text(heap, args[0])?;
+                let value = if p == Prim::ParseInt {
+                    Prim::parse_int(&s).map(Value::Int)
+                } else {
+                    crate::float::from_text(&s).map(real)
+                };
+                match value {
+                    Some(v) => heap.con(known.maybe.expect("Maybe"), JUST, &[v]),
+                    None => Ok(Value::Imm(known.maybe.expect("Maybe"), NOTHING)),
+                }
+            }
+            Prim::StrLength => Ok(Value::Int(text(heap, args[0])?.chars().count() as i64)),
+            Prim::StrAppendMany => {
+                let rest = args[1..3].iter().copied().chain(heap.items(args[3]));
+                let suffix: Vec<u8> = rest.flat_map(|s| heap.str(s)).copied().collect();
+                heap.push_bytes(args[0], &suffix)
+            }
+            Prim::StrSlice => heap.slice(args[2], Prim::slice(heap.str(args[2]), int(0)?, int(1)?)),
+            Prim::StrSplit => {
+                let (sep, s) = (text(heap, args[0])?, text(heap, args[1])?);
+                let pieces: Vec<String> = if sep.is_empty() {
+                    s.chars().map(String::from).collect()
+                } else {
+                    s.split(sep.as_str()).map(String::from).collect()
+                };
+                let strings =
+                    pieces.iter().map(|p| heap.string(p.as_bytes())).collect::<Result<_, _>>()?;
+                heap.list_onto(strings, Value::Imm(UnionId::LIST, NIL))
+            }
+            Prim::StrContains => Ok(bool(text(heap, args[1])?.contains(&text(heap, args[0])?))),
+            Prim::StrStartsWith => {
+                Ok(bool(text(heap, args[1])?.starts_with(&text(heap, args[0])?)))
+            }
+            Prim::StrEndsWith => Ok(bool(text(heap, args[1])?.ends_with(&text(heap, args[0])?))),
+            Prim::StrTrim => heap.string(text(heap, args[0])?.trim_matches(Prim::space).as_bytes()),
+            Prim::StrTrimLeft => {
+                heap.string(text(heap, args[0])?.trim_start_matches(Prim::space).as_bytes())
+            }
+            Prim::StrTrimRight => {
+                heap.string(text(heap, args[0])?.trim_end_matches(Prim::space).as_bytes())
+            }
+            Prim::StrIndexes => {
+                let (sep, s) = (text(heap, args[0])?, text(heap, args[1])?);
+                let mut indexes = Vec::new();
+                if !sep.is_empty() {
+                    let (mut offset, mut index) = (0, 0);
+                    for (i, _) in s.match_indices(&sep) {
+                        index += s[offset..i].chars().count();
+                        indexes.push(Value::Int(index as i64));
+                        offset = i;
+                    }
+                }
+                heap.list_onto(indexes, Value::Imm(UnionId::LIST, NIL))
+            }
+            Prim::StrWords | Prim::StrLines => {
+                let s = text(heap, args[0])?;
+                let mut pieces = Vec::new();
+                if p == Prim::StrWords {
+                    for word in s.split(Prim::space).filter(|w| !w.is_empty()) {
+                        pieces.push(heap.string(word.as_bytes())?);
+                    }
+                    if pieces.is_empty() {
+                        pieces.push(heap.string(b"")?);
+                    }
+                } else {
+                    for line in s.replace("\r\n", "\n").split(['\r', '\n']) {
+                        pieces.push(heap.string(line.as_bytes())?);
+                    }
+                }
+                heap.list_onto(pieces, Value::Imm(UnionId::LIST, NIL))
+            }
+            Prim::StrUpper => heap.string(text(heap, args[0])?.to_uppercase().as_bytes()),
+            Prim::StrLower => heap.string(text(heap, args[0])?.to_lowercase().as_bytes()),
+            Prim::StrBytes => Ok(Value::Int(heap.str(args[0]).len() as i64)),
+            Prim::StrAt => {
+                Ok(Value::Char(Prim::scalar_at(heap.str(args[0]), int(1)? as usize) as u32))
+            }
+            Prim::StrPrevious => {
+                Ok(Value::Int(Prim::previous(heap.str(args[0]), int(1)? as usize) as i64))
+            }
+            Prim::CharWidth => Ok(Value::Int(character()?.len_utf8() as i64)),
+            Prim::StrPush => {
+                let Value::Char(c) = args[1] else { return Err(confused(args[1])) };
+                heap.push_bytes(
+                    args[0],
+                    char::from_u32(c).unwrap().encode_utf8(&mut [0; 4]).as_bytes(),
+                )
+            }
+            Prim::CharToCode => Ok(Value::Int(character()? as i64)),
+            Prim::CharFromCode => Ok(Value::Char(
+                u32::try_from(int(0)?)
+                    .ok()
+                    .and_then(char::from_u32)
+                    .unwrap_or(char::REPLACEMENT_CHARACTER) as u32,
+            )),
+            Prim::CharUpper => Ok(Value::Char(character()?.to_uppercase().next().unwrap() as u32)),
+            Prim::CharLower => Ok(Value::Char(character()?.to_lowercase().next().unwrap() as u32)),
+            Prim::BitAnd => Ok(Value::Int(int(0)? & int(1)?)),
+            Prim::BitOr => Ok(Value::Int(int(0)? | int(1)?)),
+            Prim::BitXor => Ok(Value::Int(int(0)? ^ int(1)?)),
+            Prim::Complement => Ok(Value::Int(!int(0)?)),
+            Prim::ShiftLeft => Ok(Value::Int(int(1)?.wrapping_shl(int(0)? as u32))),
+            Prim::ShiftRight => Ok(Value::Int(int(1)?.wrapping_shr(int(0)? as u32))),
+            Prim::ShiftRightLogical => {
+                Ok(Value::Int((int(1)? as u64).wrapping_shr(int(0)? as u32) as i64))
+            }
+            Prim::DebugChar => {
+                heap.string(Prim::quoted(&character()?.to_string(), '\'').as_bytes())
+            }
+            Prim::DebugString => heap.string(Prim::quoted(&text(heap, args[0])?, '"').as_bytes()),
+            Prim::DebugBool => heap.string(if truth(0) { b"True" } else { b"False" }),
+            Prim::DebugOrder => heap.string(match args[0] {
+                Value::Imm(_, LT) => b"LT",
+                Value::Imm(_, EQ) => b"EQ",
+                _ => b"GT",
+            }),
+            Prim::DebugFn => heap.string(b"<function>"),
+            Prim::DebugLog => {
+                eprintln!("{}: {}", text(heap, args[0])?, text(heap, args[1])?);
+                Ok(bool(true))
+            }
+            Prim::Todo => Err(Trap::Todo(heap.str(args[0]).to_vec())),
+        }
+    }
+}
+
+/// The text of string `v`: UTF-8, as every string is.
+fn text(heap: &Heap, v: Value) -> Result<String, Trap> {
+    String::from_utf8(heap.str(v).to_vec())
+        .map_err(|_| Trap::Internal("eval met a string that is not UTF-8".to_owned()))
+}
+
+/// A `Float`.
+fn real(x: f64) -> Value {
+    Value::Float(x.to_bits())
+}
+
+// Exponentiation by squaring avoids narrowing the exponent to u32.
+fn pow(mut b: i64, mut n: i64) -> i64 {
+    if n < 0 {
+        return match b {
+            1 => 1,
+            -1 if n & 1 == 0 => 1,
+            -1 => -1,
+            _ => 0,
+        };
+    }
+    let mut acc = 1i64;
+    while n > 0 {
+        if n & 1 == 1 {
+            acc = acc.wrapping_mul(b);
+        }
+        b = b.wrapping_mul(b);
+        n >>= 1;
+    }
+    acc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_primitive_has_a_matching_source_arity() {
+        for info in PRIMS {
+            let p = Primitive::named(info.name).unwrap();
+            assert_eq!(p.arity() as usize, info.params.len(), "{info:?}");
+        }
+    }
+
+    #[test]
+    fn arithmetic_and_bits() {
+        let mut core = crate::Core::default();
+        core.known.bool = Some(UnionId(2));
+        let mut heap = Heap::new(&core, 1024);
+        let mut op =
+            |p: Prim, a, b| Primitive::of(p).call(&mut heap, &[Value::Int(a), Value::Int(b)]);
+        for (p, a, b, want) in [
+            (Prim::Add, i64::MAX, 1, i64::MIN),
+            (Prim::Sub, i64::MIN, 1, i64::MAX),
+            (Prim::Mul, i64::MAX, 2, -2),
+            (Prim::Div, i64::MIN, -1, i64::MIN),
+            (Prim::Div, -7, 2, -3),
+            (Prim::Div, 7, 0, 0),
+            (Prim::RemainderBy, 3, -7, -1),
+            (Prim::ModBy, 3, -7, 2),
+            (Prim::Pow, -1, i64::MIN, 1),
+            (Prim::Pow, 2, 63, i64::MIN),
+            (Prim::ModBy, 0, i64::MIN, 0),
+            (Prim::RemainderBy, 0, 1, 0),
+            (Prim::BitAnd, -1, 1 << 48, 1 << 48),
+            (Prim::BitOr, 1 << 32, 1, (1 << 32) + 1),
+            (Prim::BitXor, i64::MIN, -1, i64::MAX),
+            (Prim::ShiftLeft, -1, 1, i64::MIN),
+            (Prim::ShiftLeft, 64, 5, 5),
+            (Prim::ShiftRight, 33, i64::MIN, -(1 << 30)),
+            (Prim::ShiftRightLogical, 0, -1, -1),
+            (Prim::ShiftRightLogical, 1, -1, i64::MAX),
+        ] {
+            assert_eq!(op(p, a, b), Ok(Value::Int(want)), "{p:?}");
+        }
+    }
+
+    #[test]
+    fn float_operations_use_elm_semantics() {
+        let mut core = crate::Core::default();
+        core.known.bool = Some(UnionId(2));
+        let mut heap = Heap::new(&core, 1024);
+        let mut call = |p, args: &[Value]| Primitive::of(p).call(&mut heap, args);
+        for (x, n) in [
+            (-2.5, -2),
+            (0.5, 1),
+            (f64::NAN, 0),
+            (f64::INFINITY, i64::MAX),
+            (f64::NEG_INFINITY, i64::MIN),
+        ] {
+            assert_eq!(call(Prim::Round, &[real(x)]), Ok(Value::Int(n)));
+        }
+        assert_eq!(call(Prim::FloatEq, &[real(f64::NAN); 2]), Ok(Value::Imm(UnionId(2), FALSE)));
+        assert_eq!(call(Prim::Add, &[Value::Int(1), real(0.5)]), Ok(real(1.5)));
+        assert_eq!(call(Prim::FloatPow, &[real(4.), real(0.5)]), Ok(real(2.)));
+    }
+}

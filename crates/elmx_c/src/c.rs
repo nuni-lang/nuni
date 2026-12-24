@@ -1,0 +1,574 @@
+//! Low printed as C (`language.md`, *C generation*): the runtime, then the program, one
+//! translation unit.
+//!
+//! A Low variable is a C local of its layout's type, `int64_t`, `double` or `elmx_w`, all
+//! declared at the top of their function; a block is a label, a jump assigns the target's
+//! parameters (through temporaries when there are several, as a self tail call may swap them)
+//! and `goto`s it, and a switch is a C `switch` of `goto`s, so C nests no deeper than one
+//! switch.
+//! A function of several results returns a `struct` of them, one type per sequence of layouts
+//! (`nu_r` and a letter each); the caller reads its variables from it.
+//! A function a closure is made of gets an info record (its code, arity and which arguments
+//! are pointer-like) and a wrapper with the closures' calling convention: the closure, then
+//! its arguments as an array of words. Where values are words (an object's
+//! fields, a closure's arguments and result), a `double` is held by its bits, never converted
+//! ([`to_word`], [`from_word`]); a `Float` constant is written as its bits, so it is exact.
+//! String literals, Low's constants and closures that capture nothing are static objects
+//! (`rc == 0`); top-level values are made immortal once initialized.
+//!
+//! Every name derived from the program starts with `nu_` and a kind letter and number, so it
+//! is injective and meets no C keyword, libc or runtime (`elmx_`) name; a bounded part of the
+//! source name follows, for reading.
+
+use std::fmt::Write;
+
+use elmx_base::NO_NAME;
+use elmx_base::hash::FxHashSet as HashSet;
+use elmx_base::{Idx, IndexVec, Interner, Symbol};
+use elmx_core::layout::{MAX_CTORS, MAX_POINTERS};
+use elmx_core::{Layout, LayoutId, StrId};
+use elmx_low::{Atom, BlockId, End, Func, FuncId, GlobalId, Low, Op, Stmt, Top, VarId, pointers};
+
+/// The runtime, its interface first, in the order the translation unit needs it.
+pub const RUNTIME: [&str; 6] = [
+    include_str!("../../../runtime/include/elmx.h"),
+    include_str!("../../../runtime/src/trap.c"),
+    include_str!("../../../runtime/src/memory.c"),
+    include_str!("../../../runtime/src/alloc.c"),
+    include_str!("../../../runtime/src/rc.c"),
+    include_str!("../../../runtime/src/runtime.c"),
+];
+
+/// How much of a source name a C name carries.
+const NAME_BYTES: usize = 24;
+
+/// The C program of `low`: the runtime, the program, and `elmx_program`, which evaluates the
+/// globals in order and prints the first root, if it is one, as a string. `names` resolves
+/// the source names C names carry.
+pub fn c(low: &Low, names: &Interner) -> String {
+    let mut pool = vec![0];
+    for c in low.consts.iter() {
+        pool.push(pool.last().expect("a start") + 1 + c.fields.len());
+    }
+    let mut closed: IndexVec<FuncId, Closed> = low.funcs.iter().map(|_| Closed::No).collect();
+    for f in low.funcs.iter() {
+        for s in &f.stmts {
+            if let Stmt::Let { op: Op::Closure(g, captures), .. } = *s {
+                let fresh = if captures.len == 0 { Closed::Static } else { Closed::Built };
+                closed[g] = closed[g].max(fresh);
+            }
+        }
+    }
+    let mut e = Emitter { low, names, out: RUNTIME.concat(), closed, pool };
+    e.program();
+    e.out
+}
+
+/// Whether closures are made of a function, and whether one is static.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Closed {
+    No,
+    Built,
+    Static,
+}
+
+struct Emitter<'a> {
+    low: &'a Low,
+    names: &'a Interner,
+    out: String,
+    closed: IndexVec<FuncId, Closed>,
+    /// Each constant's word in `nu_pool`, and after them the pool's size.
+    pool: Vec<usize>,
+}
+
+/// The C type of a layout.
+fn ty(layout: Layout) -> &'static str {
+    match layout {
+        Layout::Int => "int64_t",
+        Layout::Float => "double",
+        Layout::Ptr => "elmx_w",
+        Layout::Slot => "elmx_w *",
+    }
+}
+
+/// C expression `e`, of `layout`, as a word: a `double` by its bits.
+fn to_word(layout: Layout, e: &str) -> String {
+    match layout {
+        Layout::Float => format!("elmx_float_word({e})"),
+        Layout::Int | Layout::Ptr | Layout::Slot => format!("(elmx_w){e}"),
+    }
+}
+
+/// Word `e` as a value of `layout`: a `double` from its bits.
+fn from_word(layout: Layout, e: &str) -> String {
+    match layout {
+        Layout::Float => format!("elmx_word_float({e})"),
+        Layout::Int | Layout::Ptr | Layout::Slot => format!("({}){e}", ty(layout)),
+    }
+}
+
+/// A `Float`'s bits as a C constant word.
+fn float_bits(bits: u64) -> String {
+    format!("UINT64_C(0x{bits:016x})")
+}
+
+/// `bytes` as a C string literal: printable ASCII but `"`, `\` and `?` (no trigraphs) as is,
+/// every other byte an octal escape.
+fn string_literal(bytes: &[u8]) -> String {
+    let mut s = String::from("\"");
+    for &b in bytes {
+        match b {
+            0x20..=0x7e if !matches!(b, b'"' | b'\\' | b'?') => s.push(b as char),
+            _ => write!(s, "\\{b:03o}").unwrap(),
+        }
+    }
+    s.push('"');
+    s
+}
+
+impl Emitter<'_> {
+    fn layout(&self, f: &Func, v: VarId) -> Layout {
+        self.low.layouts[f.vars[v].layout]
+    }
+
+    /// A C name: `nu_`, `kind`, `id`, and for reading a bounded part of `name`.
+    fn name(&self, kind: char, id: usize, name: Symbol) -> String {
+        let mut s = format!("nu_{kind}{id}");
+        if name != NO_NAME {
+            s.push('_');
+            let readable = self.names.resolve(name).bytes().take(NAME_BYTES);
+            s.extend(readable.map(|b| if b.is_ascii_alphanumeric() { b as char } else { '_' }));
+        }
+        s
+    }
+
+    fn func_name(&self, g: FuncId) -> String {
+        self.name('f', g.0 as usize, self.low.funcs[g].site.name)
+    }
+
+    fn global_name(&self, k: GlobalId) -> String {
+        self.name('g', k.0 as usize, self.low.globals[k].site.name)
+    }
+
+    fn var(&self, f: &Func, v: VarId) -> String {
+        self.name('v', v.0 as usize, f.vars[v].name)
+    }
+
+    fn atom(&self, f: &Func, a: Atom) -> String {
+        match a {
+            Atom::Var(v) => self.var(f, v),
+            _ => self.literal(a),
+        }
+    }
+
+    /// Atom `a` of `f` as a word.
+    fn word(&self, f: &Func, a: Atom) -> String {
+        match a {
+            Atom::Var(v) => to_word(self.layout(f, v), &self.var(f, v)),
+            _ => self.word_literal(a),
+        }
+    }
+
+    /// A literal or constant atom as a constant word.
+    fn word_literal(&self, a: Atom) -> String {
+        match a {
+            Atom::Float(bits) => float_bits(bits),
+            _ => format!("(elmx_w){}", self.literal(a)),
+        }
+    }
+
+    /// A literal or constant atom as a C expression, constant but for a `Float`'s.
+    fn literal(&self, a: Atom) -> String {
+        match a {
+            Atom::Var(_) => unreachable!("a variable is not a literal"),
+            Atom::Float(bits) => from_word(Layout::Float, &float_bits(bits)),
+            Atom::Int(i64::MIN) => "INT64_MIN".into(),
+            Atom::Int(i) => format!("INT64_C({i})"),
+            Atom::Imm(k) => format!("(elmx_w)UINT64_C({})", (u64::from(k) << 1) | 1),
+            Atom::Str(s) => format!("(elmx_w)&nu_s{}", s.0),
+            Atom::Const(k) => format!("(elmx_w)&nu_pool[{}]", self.pool[k.index()]),
+            Atom::Hole => "ELMX_HOLE".into(),
+            Atom::NoToken => "0".into(),
+        }
+    }
+
+    /// `T name(params)`, the function's C signature.
+    fn signature(&self, g: FuncId) -> String {
+        let f = &self.low.funcs[g];
+        let params: Vec<String> = f
+            .params(BlockId::ENTRY)
+            .iter()
+            .map(|&v| format!("{} {}", ty(self.layout(f, v)), self.var(f, v)))
+            .collect();
+        let params = if params.is_empty() { "void".into() } else { params.join(", ") };
+        format!("static {} {}({params})", self.returned(f), self.func_name(g))
+    }
+
+    /// The C type `f` returns.
+    fn returned(&self, f: &Func) -> String {
+        match f.ret[..] {
+            [one] => ty(self.low.layouts[one]).into(),
+            _ => format!("struct {}", self.results(f)),
+        }
+    }
+
+    /// The tag of the struct of `f`'s results.
+    fn results(&self, f: &Func) -> String {
+        let letter = |&l: &LayoutId| match self.low.layouts[l] {
+            Layout::Int => 'i',
+            Layout::Float => 'f',
+            Layout::Ptr => 'p',
+            Layout::Slot => 's',
+        };
+        format!("nu_r{}", f.ret.iter().map(letter).collect::<String>())
+    }
+
+    fn program(&mut self) {
+        let low = self.low;
+        self.out.push_str("\n/* The program. */\n\n");
+        writeln!(
+            self.out,
+            "_Static_assert(ELMX_MAX_CTORS == {MAX_CTORS} && ELMX_MAX_POINTERS == {MAX_POINTERS}, \
+             \"the compiler's header widths are the runtime's\");"
+        )
+        .unwrap();
+        let mut declared = HashSet::default();
+        for f in low.funcs.iter().filter(|f| f.ret.len() > 1) {
+            let name = self.results(f);
+            if declared.insert(name.clone()) {
+                write!(self.out, "struct {name} {{").unwrap();
+                for (i, &l) in f.ret.iter().enumerate() {
+                    write!(self.out, " {} r{i};", ty(low.layouts[l])).unwrap();
+                }
+                self.out.push_str(" };\n");
+            }
+        }
+        for (g, _) in low.funcs.iter_enumerated() {
+            let signature = self.signature(g);
+            writeln!(self.out, "{signature};").unwrap();
+            if self.closed[g] != Closed::No {
+                writeln!(self.out, "static elmx_w nu_c{}(elmx_w, const elmx_w *);", g.0).unwrap();
+            }
+        }
+        for k in 0..low.strings.len() {
+            let bytes = low.strings.get(StrId(k as u32));
+            writeln!(
+                self.out,
+                "static struct {{ elmx_w h; elmx_w len; char b[{}]; }} nu_s{k} = \
+                 {{ELMX_STATIC_HDR(ELMX_STRING, 0, 0), {}, {}}};",
+                bytes.len() + 1,
+                bytes.len(),
+                string_literal(bytes)
+            )
+            .unwrap();
+        }
+        if !low.consts.is_empty() {
+            // One array, not an object each: gcc recurses through a chain of objects that
+            // refer to each other, and crashes on a list literal of a million.
+            let words = self.pool[low.consts.len()];
+            writeln!(self.out, "static elmx_w nu_pool[{words}] = {{").unwrap();
+            for c in low.consts.iter() {
+                let scan = pointers(
+                    c.fields
+                        .iter()
+                        .map(|a| a.layout(|_| unreachable!("a constant holds no variable"))),
+                );
+                write!(self.out, "    ELMX_STATIC_HDR(ELMX_CON, {}, {scan})", c.tag).unwrap();
+                for &a in &c.fields {
+                    write!(self.out, ", {}", self.word_literal(a)).unwrap();
+                }
+                self.out.push_str(",\n");
+            }
+            self.out.push_str("};\n");
+        }
+        for (g, f) in low.funcs.iter_enumerated() {
+            if self.closed[g] == Closed::No {
+                continue;
+            }
+            let args = &f.params(BlockId::ENTRY)[f.captured as usize..][..f.arity()];
+            let pointer: Vec<&str> = args
+                .iter()
+                .map(|&p| if self.layout(f, p) == Layout::Ptr { "1" } else { "0" })
+                .collect();
+            writeln!(
+                self.out,
+                "static const elmx_info nu_i{} = {{nu_c{}, {}, (const uint8_t[]){{{}}}}};",
+                g.0,
+                g.0,
+                f.arity(),
+                pointer.join(", ")
+            )
+            .unwrap();
+            if self.closed[g] == Closed::Static {
+                writeln!(
+                    self.out,
+                    "static struct {{ elmx_w h; const elmx_info *info; }} nu_k{} = \
+                     {{ELMX_STATIC_HDR(ELMX_CLOSURE, 0, 0), &nu_i{}}};",
+                    g.0, g.0
+                )
+                .unwrap();
+            }
+        }
+        for (k, global) in low.globals.iter_enumerated() {
+            let name = self.global_name(k);
+            writeln!(self.out, "static {} {name};", ty(low.layouts[global.layout])).unwrap();
+        }
+        for (g, _) in low.funcs.iter_enumerated() {
+            self.func(g);
+            if self.closed[g] != Closed::No {
+                self.wrapper(g);
+            }
+        }
+        self.out.push_str("\nstatic void elmx_program(void) {\n");
+        for (k, global) in low.globals.iter_enumerated() {
+            let (name, init) = (self.global_name(k), self.func_name(global.init));
+            let value = format!("{init}()");
+            let value = match low.layouts[global.layout] {
+                Layout::Ptr => format!("elmx_immortal({value})"),
+                Layout::Int | Layout::Float | Layout::Slot => value,
+            };
+            writeln!(self.out, "    {name} = {value};").unwrap();
+        }
+        if let Some(&Top::Global(k)) = low.roots.first() {
+            writeln!(self.out, "    elmx_print_line({});", self.global_name(k)).unwrap();
+        }
+        self.out.push_str("}\n");
+    }
+
+    fn func(&mut self, g: FuncId) {
+        let f = &self.low.funcs[g];
+        let signature = self.signature(g);
+        writeln!(self.out, "\n{signature} {{").unwrap();
+        let mut entry = vec![false; f.vars.len()];
+        for &v in f.params(BlockId::ENTRY) {
+            entry[v.0 as usize] = true;
+        }
+        for (v, _) in f.vars.iter_enumerated().filter(|&(v, _)| !entry[v.0 as usize]) {
+            writeln!(self.out, "    {} {};", ty(self.layout(f, v)), self.var(f, v)).unwrap();
+        }
+        for (b, _) in f.blocks.iter_enumerated() {
+            writeln!(self.out, "b{}:;", b.0).unwrap();
+            let mut tail = None;
+            for (i, &s) in f.stmts(b).iter().enumerate() {
+                match s {
+                    Stmt::Let { op: Op::Call(g, args), .. } if f.ret.len() > 1 && f.tail_call(b, i) => {
+                        tail = Some((g, args));
+                        break;
+                    }
+                    Stmt::Let { var, op } => self.stmt(f, var, op),
+                    Stmt::Dup(v) => {
+                        writeln!(self.out, "    elmx_dup({});", self.var(f, v)).unwrap()
+                    }
+                    Stmt::Drop(v) => {
+                        writeln!(self.out, "    elmx_drop({});", self.var(f, v)).unwrap()
+                    }
+                    Stmt::Free(v) => {
+                        writeln!(self.out, "    elmx_free_token({});", self.var(f, v)).unwrap()
+                    }
+                    Stmt::Store { slot, value } => writeln!(
+                        self.out,
+                        "    *{} = {};",
+                        self.var(f, slot),
+                        self.word(f, value)
+                    )
+                    .unwrap(),
+                }
+            }
+            match tail {
+                Some((g, args)) => {
+                    let args: Vec<String> = f.atoms(args).iter().map(|&a| self.atom(f, a)).collect();
+                    let call = format!("{}({})", self.func_name(g), args.join(", "));
+                    writeln!(self.out, "    return {call};").unwrap();
+                }
+                None => self.end(f, b),
+            }
+        }
+        self.out.push_str("}\n");
+    }
+
+    /// `var = op;`
+    fn stmt(&mut self, f: &Func, var: VarId, op: Op) {
+        let v = self.var(f, var);
+        let layout = self.layout(f, var);
+        let atoms = |s| f.atoms(s).iter().map(|&a| self.atom(f, a)).collect::<Vec<_>>();
+        let words = |s| f.atoms(s).iter().map(|&a| self.word(f, a)).collect::<Vec<_>>();
+        let line = match op {
+            Op::Prim(p, args) => {
+                let info = p.info();
+                let mut actual = atoms(args);
+                // Polymorphic elements travel as words, plus a flag for the RC scan.
+                for (i, (&a, param)) in f.atoms(args).iter().zip(info.params).enumerate() {
+                    if param.layout().is_none() {
+                        actual[i] = self.word(f, a);
+                        actual
+                            .push(u8::from(self.low.atom_layout(f, a) == Layout::Ptr).to_string());
+                    }
+                }
+                let call = format!("{}({})", info.helper, actual.join(", "));
+                // A helper of any result type gives a word.
+                let value = if info.result.is_var() { from_word(layout, &call) } else { call };
+                format!("{v} = {value};")
+            }
+            Op::Call(g, args) => {
+                let callee = &self.low.funcs[g];
+                let call = format!("{}({})", self.func_name(g), atoms(args).join(", "));
+                match callee.ret.len() {
+                    1 => format!("{v} = {call};"),
+                    _ => {
+                        let all = self.results(callee);
+                        format!("struct {all} r{0}_ = {call}; {v} = r{0}_.r0;", var.0)
+                    }
+                }
+            }
+            Op::Result(call, k) => format!("{v} = r{}_.r{k};", call.0),
+            Op::Apply(func, args) => {
+                let call = format!("elmx_apply({}, {}, a_)", self.atom(f, func), args.len);
+                format!(
+                    "{{ const elmx_w a_[] = {{{}}}; {v} = {}; }}",
+                    words(args).join(", "),
+                    from_word(layout, &call)
+                )
+            }
+            Op::Closure(g, captures) if captures.len == 0 => format!("{v} = (elmx_w)&nu_k{};", g.0),
+            Op::Closure(g, captures) => {
+                let callee = &self.low.funcs[g];
+                let layouts = callee.params(BlockId::ENTRY).iter().map(|&p| self.layout(callee, p));
+                let scan = pointers(layouts.take(captures.len as usize));
+                let mut line =
+                    format!("{v} = elmx_closure(&nu_i{}, {scan}, {});", g.0, captures.len);
+                for (i, a) in words(captures).iter().enumerate() {
+                    write!(line, " ELMX_F({v})[{}] = {a};", 1 + i).unwrap();
+                }
+                line
+            }
+            Op::Con(tag, fields) => {
+                let scan = pointers(f.atoms(fields).iter().map(|&a| self.low.atom_layout(f, a)));
+                let mut line = format!("{v} = elmx_con({tag}, {scan}, {});", fields.len);
+                for (i, a) in words(fields).iter().enumerate() {
+                    write!(line, " ELMX_F({v})[{i}] = {a};").unwrap();
+                }
+                line
+            }
+            Op::Take(of, fields) => {
+                let of = self.var(f, of);
+                let (mut last, mut shared) = (String::new(), String::new());
+                for (i, &a) in f.atoms(fields).iter().enumerate() {
+                    match a {
+                        Atom::Var(k) => write!(shared, " elmx_dup({});", self.var(f, k)).unwrap(),
+                        _ => write!(last, " elmx_drop(ELMX_F({of})[{i}]);").unwrap(),
+                    }
+                }
+                format!(
+                    "if (elmx_unique({of})) {{{last} {v} = {of}; }} else {{{shared} \
+                     elmx_unshare({of}); {v} = 0; }}"
+                )
+            }
+            Op::Reuse { token, tag, fields, header } => {
+                let scan = pointers(f.atoms(fields).iter().map(|&a| self.low.atom_layout(f, a)));
+                let token = self.var(f, token);
+                let set = if header { format!(" elmx_reuse({v}, {tag}, {scan});") } else { String::new() };
+                let mut line = format!(
+                    "if ({token}) {{ {v} = {token};{set} }} else {v} = elmx_con({tag}, {scan}, {});",
+                    fields.len
+                );
+                for (i, a) in words(fields).iter().enumerate() {
+                    write!(line, " ELMX_F({v})[{i}] = {a};").unwrap();
+                }
+                line
+            }
+            Op::Field(of, place) => {
+                let field = format!("ELMX_F({})[{}]", self.atom(f, of), place.slot);
+                format!("{v} = {};", from_word(layout, &field))
+            }
+            Op::Tag(of, None) => format!("{v} = elmx_tag({});", self.atom(f, of)),
+            Op::Tag(of, Some(k)) => format!("{v} = elmx_tag_or({}, {k});", self.atom(f, of)),
+            Op::Sole(of) => format!("{v} = elmx_sole({});", self.atom(f, of)),
+            Op::Root => format!("elmx_w r{0}_; {v} = &r{0}_;", var.0),
+            Op::Filled(root) => format!("{v} = *{};", self.atom(f, root)),
+            Op::Slot(of, slot) => format!("{v} = &ELMX_F({})[{slot}];", self.var(f, of)),
+            Op::Global(k) => format!("{v} = {};", self.global_name(k)),
+            Op::Fail => format!("{v} = {};", from_word(layout, "elmx_fail()")),
+        };
+        writeln!(self.out, "    {line}").unwrap();
+    }
+
+    fn end(&mut self, f: &Func, b: BlockId) {
+        let line = match f.blocks[b].end {
+            End::Return(results) => match f.atoms(results) {
+                &[a] => format!("return {};", self.atom(f, a)),
+                all => {
+                    let all: Vec<String> = all.iter().map(|&a| self.atom(f, a)).collect();
+                    format!("return (struct {}){{{}}};", self.results(f), all.join(", "))
+                }
+            },
+            End::Jump(to, args) => {
+                let params = f.params(to);
+                let args = f.atoms(args);
+                let mut line = String::new();
+                if let [p] = params {
+                    write!(line, "{} = {}; ", self.var(f, *p), self.atom(f, args[0])).unwrap();
+                } else if !params.is_empty() {
+                    line.push_str("{ ");
+                    for (i, (&p, &a)) in params.iter().zip(args).enumerate() {
+                        write!(line, "{} t{i}_ = {}; ", ty(self.layout(f, p)), self.atom(f, a))
+                            .unwrap();
+                    }
+                    for (i, &p) in params.iter().enumerate() {
+                        write!(line, "{} = t{i}_; ", self.var(f, p)).unwrap();
+                    }
+                    line.push_str("} ");
+                }
+                write!(line, "goto b{};", to.0).unwrap();
+                line
+            }
+            End::Switch { on, arms, default } => {
+                let mut line = format!("switch ({}) {{", self.atom(f, on));
+                for &(k, to) in f.arms(arms) {
+                    write!(line, " case {}: goto b{};", self.literal(Atom::Int(k)), to.0).unwrap();
+                }
+                match default {
+                    Some(to) => write!(line, " default: goto b{}; }}", to.0).unwrap(),
+                    None => {
+                        line.push_str(" default: elmx_internal(\"a switch without its value\"); }")
+                    }
+                }
+                line
+            }
+        };
+        writeln!(self.out, "    {line}").unwrap();
+    }
+
+    /// The closure entry of function `g`: its captures loaded from the closure, which it
+    /// consumes (`elmx_take_captures`), and its arguments from the array.
+    fn wrapper(&mut self, g: FuncId) {
+        let f = &self.low.funcs[g];
+        let params = f.params(BlockId::ENTRY);
+        let captured = f.captured as usize;
+        let args: Vec<String> = params
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| {
+                if i >= captured + f.arity() {
+                    return self.literal(Atom::NoToken);
+                }
+                let word = match i.checked_sub(captured) {
+                    None => format!("k[{i}]"),
+                    Some(j) => format!("a[{j}]"),
+                };
+                from_word(self.layout(f, p), &word)
+            })
+            .collect();
+        writeln!(self.out, "\nstatic elmx_w nu_c{}(elmx_w self, const elmx_w *a) {{", g.0).unwrap();
+        if captured > 0 {
+            let loads: Vec<String> = (1..=captured).map(|i| format!("ELMX_F(self)[{i}]")).collect();
+            writeln!(self.out, "    const elmx_w k[] = {{{}}};", loads.join(", ")).unwrap();
+        }
+        let call = format!("{}({})", self.func_name(g), args.join(", "));
+        writeln!(
+            self.out,
+            "    elmx_take_captures(self);\n    return {};\n}}",
+            to_word(self.low.layouts[f.ret[0]], &call)
+        )
+        .unwrap();
+    }
+}

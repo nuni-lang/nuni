@@ -1,0 +1,16 @@
+plant: message
+sets: conformance
+A diagnostic's wording: the duplicate-type message.
+diff --git a/crates/elmx_canon/src/messages.rs b/crates/elmx_canon/src/messages.rs
+index daf8f26..104b834 100644
+--- a/crates/elmx_canon/src/messages.rs
++++ b/crates/elmx_canon/src/messages.rs
+@@ -123,7 +123,7 @@ pub(crate) fn duplicate_value(name: &str) -> String {
+ }
+ 
+ pub(crate) fn duplicate_type(name: &str) -> String {
+-    format!("there are multiple types named `{name}`")
++    format!("there are several types named `{name}`")
+ }
+ 
+ pub(crate) fn duplicate_ctor(name: &str) -> String {

@@ -1,0 +1,15 @@
+[package]
+name = "elmx_low"
+description = "The backend's Low IR: monomorphic Core lowered to first-order functions in A-normal form, and the Low checker."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+elmx_base.workspace = true
+elmx_ir.workspace = true
+elmx_core.workspace = true
+
+[lints]
+workspace = true

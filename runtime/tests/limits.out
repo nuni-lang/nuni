@@ -1,0 +1,2 @@
+sizes are bytes or powers of 1024, and anything else is no size
+a cgroup's memory limit is the smallest of its group's and its ancestors'

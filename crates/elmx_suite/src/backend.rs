@@ -1,0 +1,305 @@
+//! The backend on test programs (invariants B-I1 to B-I6): a program built
+//! as `elmx run` builds it, every stage checked (B-I1–B-I3, B-I6), and the differential (B-I4):
+//! lowered Core's `eval`, monomorphic Core's, optimized Core's, Low's and the binary's, normal and sanitized,
+//! agree.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use elmx::toolchain::{self, Profile};
+use elmx_base::Diagnostic;
+use elmx_core::{Outcome, Trap};
+use elmx_driver::{Build, BuildOptions, Project, Roots, Stages};
+
+/// `project` built from `roots`: `main` of its module `Main`, or every monomorphic
+/// definition.
+pub fn build(project: &Project, roots: Roots) -> Build {
+    build_seeded(project, roots, None)
+}
+
+/// [`build`], with symbols numbered by an interner of `seed` (the I12 test mode) if given.
+pub fn build_seeded(project: &Project, roots: Roots, seed: Option<u64>) -> Build {
+    let entry = Some("Main".into());
+    let options = BuildOptions { threads: 1, entry, roots, interner_seed: seed };
+    elmx_driver::build(project, &options)
+}
+
+/// Why a program has no C.
+#[derive(Debug)]
+pub enum Failure {
+    /// The backend reported what its roots reach, or the entry rule failed.
+    Reported(Vec<Diagnostic>),
+    /// A stage broke its invariant (B-I1, B-I2, B-I3 or B-I6): a elmx bug.
+    Broken(String),
+}
+
+/// Checks each of `stages` (B-I1–B-I3, B-I6), down to C.
+pub fn checked(stages: &Stages) -> Result<(), Failure> {
+    let broken = |what: &str, e: &[String]| Failure::Broken(format!("{what}: {e:?}"));
+    elmx_core::check(&stages.core).map_err(|e| broken("B-I1", &first(&e)))?;
+    for (mono, _) in stages.mono.iter().chain(&stages.optimized) {
+        let checked = elmx_core::check(mono).and(elmx_core::check_monomorphic(mono));
+        checked.map_err(|e| broken("B-I1, B-I2", &first(&e)))?;
+    }
+    if let Some(low) = &stages.low {
+        elmx_low::check_ownership(low).map_err(|e| broken("B-I3, B-I6", &first(&e)))?;
+    }
+    match stages.c {
+        Some(_) => Ok(()),
+        None => Err(Failure::Reported(stages.diagnostics.clone())),
+    }
+}
+
+/// The first few of `errors`, for a message.
+fn first(errors: &[impl std::fmt::Debug]) -> Vec<String> {
+    errors.iter().take(3).map(|e| format!("{e:?}")).collect()
+}
+
+/// How long a test binary may run.
+const RUN_LIMIT: Duration = Duration::from_secs(60);
+
+/// The memory a test binary may use (`ELMX_MEMORY`): little enough that the suite's
+/// out-of-memory traps come quickly and its threads fit its memory cap together.
+pub const TEST_MEMORY: &str = "1G";
+
+/// C program `c` compiled under `profile` in `dir`, run with [`TEST_MEMORY`], and how it
+/// ended (a signal, an unknown exit or a run past [`RUN_LIMIT`] is an error).
+pub fn compiled(c: &str, dir: &Path, profile: Profile) -> Result<Outcome, String> {
+    let binary = binary(c, dir, profile)?;
+    toolchain::run(Command::new(binary).env("ELMX_MEMORY", TEST_MEMORY), RUN_LIMIT)
+}
+
+/// C program `c` compiled under `profile` in `dir`: the binary.
+pub fn binary(c: &str, dir: &Path, profile: Profile) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let binary = dir.join(match profile {
+        Profile::Normal => "normal",
+        Profile::Sanitize => "sanitized",
+    });
+    let source = binary.with_extension("c");
+    toolchain::compile(c, &source, &binary, profile).map_err(|e| format!("{e:?}"))?;
+    Ok(binary)
+}
+
+/// What the runs of a program agree on.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Agreement {
+    /// Every run gives this outcome, rendered.
+    Agree(Vec<u8>),
+    /// A run hit a limit of its own (a resource trap) where another did not: each stage's
+    /// outcome, rendered.
+    Inconclusive(Vec<(&'static str, Vec<u8>)>),
+}
+
+/// The differential on checked `stages` (B-I4): lowered, monomorphic and optimized Core
+/// and Low evaluated, the C compiled in `dir` under each of `profiles` and run, judged by [`agreement`].
+pub fn differential(
+    stages: &Stages,
+    dir: &Path,
+    profiles: &[Profile],
+) -> Result<Agreement, String> {
+    let (mono, roots) = stages.mono.as_ref().ok_or("no monomorphic program")?;
+    let (optimized, main) = stages.optimized.as_ref().ok_or("no optimized program")?;
+    let c = stages.c.as_ref().ok_or("no C program")?;
+    let mut runs = vec![
+        ("lowered", elmx_core::eval(&stages.core, stages.roots[0])),
+        ("monomorphic", elmx_core::eval(mono, roots[0])),
+        ("optimized", elmx_core::eval(optimized, main[0])),
+        ("low", elmx_low::eval(stages.low.as_ref().ok_or("no Low program")?)),
+    ];
+    for &profile in profiles {
+        let stage = if profile == Profile::Normal { "binary" } else { "sanitized binary" };
+        let outcome = compiled(c, dir, profile).map_err(|e| format!("{stage}: {e}"))?;
+        runs.push((stage, outcome));
+    }
+    agreement(&runs)
+}
+
+/// What `runs` (each stage's outcome) agree on. An interpreter that cannot run the program
+/// is a gap in elmx's interpreters, never a semantic difference; runs that end differently,
+/// but for a resource trap, are a elmx bug.
+fn agreement(runs: &[(&'static str, Outcome)]) -> Result<Agreement, String> {
+    for (stage, outcome) in runs {
+        if let Some(Trap::Internal(why)) = &outcome.trap {
+            return Err(format!("an interpreter gap: {stage} eval cannot run it: {why}"));
+        }
+    }
+    let first = &runs[0].1;
+    if runs.iter().all(|(_, o)| o == first) {
+        return Ok(Agreement::Agree(render(first)));
+    }
+    let rendered = runs.iter().map(|(stage, o)| (*stage, render(o))).collect();
+    if runs.iter().any(|(_, o)| o.trap.as_ref().is_some_and(|t| t.is_resource())) {
+        Ok(Agreement::Inconclusive(rendered))
+    } else {
+        let runs: Vec<_> = rendered.iter().map(|(s, o)| (s, String::from_utf8_lossy(o))).collect();
+        Err(format!("the runs disagree: {runs:?}"))
+    }
+}
+
+/// An outcome as a `.out` file has it: the output, then the trap's stderr line and the exit
+/// status it gives, if a trap stopped the run.
+pub fn render(outcome: &Outcome) -> Vec<u8> {
+    let mut out = outcome.output.clone();
+    if let Some(trap) = &outcome.trap {
+        out.extend(trap.line());
+        out.push(b'\n');
+        if let Some(code) = trap.exit_code() {
+            out.extend(format!("exit {code}\n").into_bytes());
+        }
+    }
+    out
+}
+
+/// A program of `tests/run/`: its name, path and source, and what its `.out` records.
+pub struct RunProgram {
+    /// The file's stem.
+    pub name: String,
+    /// The `.elm` file.
+    pub path: PathBuf,
+    /// Its source.
+    pub source: String,
+    /// The rendered outcome its `.out` holds.
+    pub out: Vec<u8>,
+}
+
+/// Every program of directory `dir` (`tests/run/`), by name.
+pub fn run_programs(dir: &Path) -> Result<Vec<RunProgram>, String> {
+    let read = |p: &Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .filter_map(|e| Some(e.ok()?.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "elm"))
+        .collect();
+    paths.sort();
+    paths
+        .into_iter()
+        .map(|path| {
+            let name = path.file_stem().expect("a stem").to_string_lossy().into_owned();
+            let source =
+                String::from_utf8(read(&path)?).map_err(|_| format!("{name}: not UTF-8"))?;
+            let out = read(&path.with_extension("out"))?;
+            Ok(RunProgram { name, path, source, out })
+        })
+        .collect()
+}
+
+/// Runs every program of `dir` (see [`run_programs`]) as the differential does, each built
+/// in its own directory under `builds`, normal and sanitized: how many there are, and a line
+/// for each whose runs disagree with its `.out` or with each other. A resource trap leaves
+/// the runs inconclusive, which is a failure unless the `.out` expects it.
+pub fn programs_agree(dir: &Path, builds: &Path) -> Result<(usize, Vec<String>), String> {
+    let programs = run_programs(dir)?;
+    let mut failures = Vec::new();
+    for RunProgram { name, source, out: want, .. } in &programs {
+        let project = crate::load::file(source.clone().into_bytes());
+        let build = build(&project, Roots::Main);
+        let Some(stages) = &build.stages else {
+            failures.push(format!("{name}: rejected"));
+            continue;
+        };
+        if let Err(e) = checked(stages) {
+            failures.push(format!("{name}: {e:?}"));
+            continue;
+        }
+        match differential(stages, &builds.join(name), &[Profile::Normal, Profile::Sanitize]) {
+            Ok(Agreement::Agree(got)) if got == *want => {}
+            Ok(Agreement::Agree(got)) => failures.push(format!(
+                "{name}:\n  got  {:?}\n  want {:?}",
+                String::from_utf8_lossy(&got),
+                String::from_utf8_lossy(want)
+            )),
+            Ok(Agreement::Inconclusive(runs)) => {
+                let runs = runs
+                    .iter()
+                    .map(|(run, out)| format!("{run}: {:?}", String::from_utf8_lossy(out)));
+                failures
+                    .push(format!("{name}: inconclusive: {}", runs.collect::<Vec<_>>().join("; ")));
+            }
+            Err(e) => failures.push(format!("{name}: {e}")),
+        }
+    }
+    Ok((programs.len(), failures))
+}
+
+/// The adversarial programs: a list literal of 10^5 elements, an `if`
+/// chain of 10^4 branches and a `++` chain of 10^4 terms.
+pub const ADVERSARIAL: [(Adversarial, usize); 3] =
+    [(Adversarial::List, 100_000), (Adversarial::If, 10_000), (Adversarial::Append, 10_000)];
+
+/// The shape of an adversarial program: one straight-line spine as long as it is given.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Adversarial {
+    /// `main` sums a list literal of `0 .. n`.
+    List,
+    /// `main` calls a function of an `if` chain of `n` branches with its last case.
+    If,
+    /// `main` appends `String.fromInt` of `0 .. n`.
+    Append,
+}
+
+impl Adversarial {
+    /// The program of size `n`, and its `.out`, computed here rather than by any stage.
+    pub fn program(self, n: usize) -> (String, Vec<u8>) {
+        let head = "module Main exposing (main)\n\n\nmain : String\nmain =\n";
+        let numbers = (0..n).map(|i| i.to_string());
+        let (src, out) = match self {
+            Adversarial::List => {
+                let items: Vec<String> = numbers.collect();
+                let src = format!(
+                    "{head}    String.fromInt (List.foldl (+) 0 [ {}\n    ])\n",
+                    items.join("\n    , ")
+                );
+                (src, (n * n.saturating_sub(1) / 2).to_string())
+            }
+            Adversarial::If => {
+                let mut src = format!("{head}    f {}\n\n\nf : Int -> String\nf n =\n    ", n - 1);
+                for i in 0..n {
+                    src.push_str(&format!("if n == {i} then\n        \"{i}\"\n\n    else "));
+                }
+                (src + "\"none\"\n", (n - 1).to_string())
+            }
+            Adversarial::Append => {
+                let terms: Vec<String> =
+                    numbers.clone().map(|i| format!("String.fromInt {i}")).collect();
+                (format!("{head}    {}\n", terms.join("\n        ++ ")), numbers.collect())
+            }
+        };
+        (src, format!("{out}\n").into_bytes())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn printed(text: &str) -> Outcome {
+        Outcome { output: text.as_bytes().to_vec(), trap: None }
+    }
+
+    fn trapped(trap: Trap) -> Outcome {
+        Outcome { output: Vec::new(), trap: Some(trap) }
+    }
+
+    #[test]
+    fn runs_agree_disagree_or_stop_at_a_limit() {
+        let agree = agreement(&[("lowered", printed("1\n")), ("binary", printed("1\n"))]);
+        assert_eq!(agree, Ok(Agreement::Agree(b"1\n".to_vec())));
+        let differ = agreement(&[("lowered", printed("1\n")), ("binary", printed("2\n"))]);
+        assert!(differ.is_err_and(|e| e.starts_with("the runs disagree")));
+        let stack = agreement(&[("lowered", trapped(Trap::Stack)), ("binary", printed("2\n"))]);
+        assert!(matches!(stack, Ok(Agreement::Inconclusive(_))), "{stack:?}");
+    }
+
+    #[test]
+    fn an_interpreter_gap_is_neither_a_difference_nor_inconclusive() {
+        let gap = trapped(Trap::Internal("no primitive".into()));
+        for other in [printed("2\n"), trapped(Trap::Stack)] {
+            let runs = [("monomorphic", gap.clone()), ("binary", other)];
+            let got = agreement(&runs);
+            let want = "an interpreter gap: monomorphic eval cannot run it: no primitive";
+            assert_eq!(got, Err(want.to_owned()));
+        }
+    }
+}

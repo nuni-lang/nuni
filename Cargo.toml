@@ -1,0 +1,46 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+elmx_base = { path = "crates/elmx_base" }
+elmx_syntax = { path = "crates/elmx_syntax" }
+elmx_ir = { path = "crates/elmx_ir" }
+elmx_canon = { path = "crates/elmx_canon" }
+elmx_types = { path = "crates/elmx_types" }
+elmx_driver = { path = "crates/elmx_driver" }
+elmx_elm_project = { path = "crates/elmx_elm_project" }
+elmx_recheck = { path = "crates/elmx_recheck" }
+elmx = { path = "crates/elmx" }
+elmx_core = { path = "crates/elmx_core" }
+elmx_low = { path = "crates/elmx_low" }
+elmx_middle = { path = "crates/elmx_middle" }
+elmx_c = { path = "crates/elmx_c" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# `catch_unwind` in the driver relies on unwinding panics (architecture: Concurrency model).
+[profile.dev]
+panic = "unwind"
+
+[profile.release]
+panic = "unwind"
+debug = "line-tables-only"
+
+# The gate profile (plan E1): release with debug assertions and overflow checks, so the
+# frontend's invariant checks run on the corpus and the negative suite at every E close.
+[profile.gate]
+inherits = "release"
+debug-assertions = true
+overflow-checks = true

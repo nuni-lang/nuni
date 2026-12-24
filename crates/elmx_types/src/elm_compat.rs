@@ -1,0 +1,66 @@
+//! Elm 0.19.1's checks on `main`, parity scaffolding deleted with it: a module's `main` is
+//! not in a recursive group (`Optimize/Module.hs:188` `addDecls`, `:207` `findMain`), and its
+//! type, its aliases expanded, is a `VirtualDom.Node` or a `Platform.Program` whose flags JSON
+//! can carry (`:245` `addDefHelp`; `Canonicalize/Effects.hs:160` `checkPayload`).
+
+use elmx_base::{Diagnostic, FileId, Interner, Phase, Symbol, codes};
+use elmx_ir::elm_compat::{named, payload_ok};
+use elmx_ir::{DefIndex, TypeView, TypedIr};
+
+use crate::messages;
+
+/// The `main` diagnostics of a module: one per definition named `main` that is not one
+/// (more than one only beside a Names error, as when a broken file repeats it). A `main`
+/// whose type holds the poison type passes: its error is reported where it arose.
+pub(crate) fn check_main(
+    typed: &TypedIr,
+    file: FileId,
+    interner: &Interner,
+    tainted: &[bool],
+) -> Vec<Diagnostic> {
+    let hir = &typed.hir;
+    let mains = hir.defs.iter_enumerated().filter(|(_, d)| d.name == Symbol::MAIN);
+    mains.filter_map(|(d, _)| check(typed, d, file, interner, tainted)).collect()
+}
+
+/// The diagnostic of definition `d`, named `main`, if it is not a valid one: recursion first,
+/// then the type, as `addDecls` reaches `addDefHelp`.
+fn check(
+    typed: &TypedIr,
+    d: DefIndex,
+    file: FileId,
+    interner: &Interner,
+    tainted: &[bool],
+) -> Option<Diagnostic> {
+    let hir = &typed.hir;
+    let at = hir.defs[d].name_span;
+    let error =
+        |code, msg: String| Some(Diagnostic::error(Phase::Main, code, at.in_file(file), msg));
+    if hir.recursive(d) {
+        return error(codes::BAD_MAIN, messages::RECURSIVE_MAIN.into());
+    }
+    let table = &typed.types;
+    let ty = typed.def_scheme[d].ty;
+    if tainted[ty.0 as usize] {
+        return None;
+    }
+    match table.view(table.unalias(ty)) {
+        TypeView::App(c, [_])
+            if named(interner, c, ["elm", "virtual-dom", "VirtualDom", "Node"]) =>
+        {
+            None
+        }
+        TypeView::App(c, [flags, _, _])
+            if named(interner, c, ["elm", "core", "Platform", "Program"]) =>
+        {
+            match payload_ok(table, interner, *flags) {
+                Ok(()) => None,
+                Err(why) => error(codes::BAD_FLAGS, messages::bad_flags(why)),
+            }
+        }
+        _ => {
+            let shown = messages::show_type(table, ty, interner);
+            error(codes::BAD_MAIN_TYPE, messages::bad_main_type(&shown))
+        }
+    }
+}
