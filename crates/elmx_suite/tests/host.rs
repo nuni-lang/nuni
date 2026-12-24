@@ -11,7 +11,9 @@ use elmx_driver::Roots;
 use elmx_suite::backend::{binary, build, checked};
 
 /// Each program, and what it reads from standard input.
-const PROGRAMS: [(&str, &[u8]); 10] = [
+const PROGRAMS: [(&str, &[u8]); 12] = [
+    ("Json", b""),
+    ("JsonTexts", include_bytes!("../../../tests/host/JsonTexts.txt")),
     ("Taken", b""),
     ("Results", b""),
     ("Tasks", b""),

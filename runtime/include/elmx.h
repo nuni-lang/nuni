@@ -144,7 +144,7 @@ enum { ELMX_NIL = 0, ELMX_CONS = 1 };
  *   - elmx_apply consumes the function and the arguments; a partial application owns the
  *     closure and the arguments it holds.
  *   - Making an object (elmx_con, elmx_closure, elmx_pap) consumes what it stores.
- *   - List writes, string push and ++ consume their arguments. Other primitives borrow them.
+ *   - List writes, string push, ++ and the pushes of JSON consume their arguments. Other primitives borrow them.
  *     Every primitive's result is its caller's.
  *   - Reading a field, a tag or a top-level value borrows: the reader dups what it keeps.
  *   - Filling a hole (ELMX_HOLE) borrows the object and consumes the value stored.

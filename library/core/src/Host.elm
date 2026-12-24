@@ -23,6 +23,18 @@ type Bytes
     = Bytes String
 
 
+{-| JSON, as `Json.Encode.Value`.
+-}
+type Json
+    = JsonNull
+    | JsonBool Bool
+    | JsonInt Int
+    | JsonFloat Float
+    | JsonString String
+    | JsonList (List Json)
+    | JsonObject (List ( String, Json ))
+
+
 type Input
     = Input Int
 

@@ -75,6 +75,13 @@ with its error. The runtime (`runtime/src/host.c`) keeps the fibers, timers, des
   changed atomically; a change copies there only what is new in the value. And nothing stops a cell from being in its
   own value: that one is never freed. nuni refuses it by the type.
 - A change is tried without a lock, and again if another came first; after four times the others wait for it.
+- JSON is read and written as elm/json does it (`library/core/src/Json/`), with `required` and `optional` for the
+  fields of a record. A text is read once in C, with SIMD (`runtime/src/json.c`), into a flat index of its values, 8 bytes
+  each, which the decoders walk; strings that are long become views of the text. Refused are a name twice in an object,
+  a number no `Float` holds, and for `int` one no `Int` holds: nothing is rounded or lost in silence. Deriving decoders
+  and encoders from types, for any format, waits for type classes.
+- A call of a kernel function whose types are not all written is refused (`mono.rs`, `fits`): what it gave used to be
+  taken for whatever its variable defaults to.
 - TLS and database drivers are left out.
 
 ### Handled by the runtime

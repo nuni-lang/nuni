@@ -173,7 +173,7 @@ impl Prim {
                 | Prim::HostLater | Prim::HostPush | Prim::HostHold | Prim::HostFork | Prim::HostSpread | Prim::HostJoin
                 | Prim::HostRoom | Prim::HostSettle | Prim::HostSleep | Prim::HostReceive | Prim::HostReceiveInto | Prim::HostLine
                 | Prim::HostAccept | Prim::HostSend | Prim::HostSendPair | Prim::HostJob | Prim::HostConnect
-                | Prim::HostCellWait
+                | Prim::HostCellWait | Prim::HostJsonPushString | Prim::HostJsonPushName | Prim::HostJsonPushInt | Prim::HostJsonPushFloat
         )
     }
 
@@ -502,6 +502,38 @@ prims! {
     HostCellPut: "Host.cellPut" (String, Fn, Fn) -> Bool, "elmx_host_cell_put";
     /// Waits until it holds something else.
     HostCellWait: "Host.cellWait" (String, Fn, Then) -> Int, "elmx_host_cell_wait";
+    /// The index of a JSON text; "" if it is none.
+    HostJsonParse: "Host.jsonParse" (String) -> String, "elmx_json_parse";
+    /// The line (0) or column (1) where the last text was refused.
+    HostJsonProblem: "Host.jsonProblem" (Int) -> Int, "elmx_json_problem";
+    /// Why it was.
+    HostJsonReason: "Host.jsonReason" (Int) -> String, "elmx_json_reason";
+    /// What a node of an index is of.
+    HostJsonKind: "Host.jsonKind" (String, Int) -> Int, "elmx_json_kind_at";
+    /// A node's `Bool`.
+    HostJsonBool: "Host.jsonBool" (String, Int) -> Bool, "elmx_json_bool_at";
+    /// The node after a value.
+    HostJsonNext: "Host.jsonNext" (String, Int) -> Int, "elmx_json_next";
+    /// The value of a name in an object, or -1.
+    HostJsonFind: "Host.jsonFind" (String, String, Int, String) -> Int, "elmx_json_find";
+    /// A node's string.
+    HostJsonText: "Host.jsonText" (String, String, Int) -> String, "elmx_json_text";
+    /// Whether a node's whole number is an `Int`.
+    HostJsonFits: "Host.jsonFits" (String, String, Int) -> Bool, "elmx_json_fits";
+    /// A node's `Int`.
+    HostJsonInt: "Host.jsonInt" (String, String, Int) -> Int, "elmx_json_int";
+    /// A node's `Float`.
+    HostJsonFloat: "Host.jsonFloat" (String, String, Int) -> Float, "elmx_json_float";
+    /// Adds a string in quotes to a text.
+    HostJsonPushString: "Host.jsonPushString" (String, String) -> String, "elmx_json_push_string";
+    /// An empty text to add to.
+    HostJsonStart: "Host.jsonStart" (Int) -> String, "elmx_json_start";
+    /// Adds a name and its colon, after a comma unless it is the first.
+    HostJsonPushName: "Host.jsonPushName" (String, Bool, String) -> String, "elmx_json_push_name";
+    /// Adds an `Int` to a text.
+    HostJsonPushInt: "Host.jsonPushInt" (String, Int) -> String, "elmx_json_push_int";
+    /// Adds a `Float` to a text.
+    HostJsonPushFloat: "Host.jsonPushFloat" (String, Float) -> String, "elmx_json_push_float";
     /// Ends the program.
     HostExit: "Host.exit" (Int) -> Any, "elmx_host_exit";
     /// The program's arguments.

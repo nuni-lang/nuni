@@ -30,15 +30,17 @@ use elmx_core::{Layout, LayoutId, StrId};
 use elmx_low::{Atom, BlockId, Cell, ConstKind, End, Func, FuncId, GlobalId, Low, Op, Stmt, Top, VarId, pointers};
 
 /// The runtime, its interface first, in the order the translation unit needs it.
-pub const RUNTIME: [&str; 11] = [
+pub const RUNTIME: [&str; 13] = [
     include_str!("../../../runtime/include/elmx.h"),
     include_str!("../../../runtime/src/trap.c"),
     include_str!("../../../runtime/src/memory.c"),
     include_str!("../../../runtime/src/alloc.c"),
     include_str!("../../../runtime/src/rc.c"),
     include_str!("../../../runtime/src/list.c"),
+    include_str!("../../../runtime/src/double.c"),
     include_str!("../../../runtime/src/runtime.c"),
     include_str!("../../../runtime/src/host.c"),
+    include_str!("../../../runtime/src/json.c"),
     include_str!("../../../runtime/src/copy.c"),
     include_str!("../../../runtime/src/cells.c"),
     include_str!("../../../runtime/src/cores.c"),

@@ -10,5 +10,8 @@ The server half works: `main : Task String ()`, files, processes, TCP and HTTP, 
 - `List` is the only sequence type, stored as blocks: see [Lists as blocks](list.md).
 - `Cell` shares state between requests: a counter 700,000 requests/s on 12 cores (Go 330,000, hyper 300,000), a
   dictionary of 10,000 with 5 % changes 790,000 (340,000, 306,000).
+- JSON (`Json.Decode`, `Json.Encode`): against serde_json even in decoding large files, 1.5 times its time for small
+  ones, and 1.1 to 2.3 times to write; 1.7 to 2.9 times as fast as Go. A service that reads and writes a record:
+  625,000 requests/s on 12 cores (hyper and serde 340,000, Go 157,000).
 - Next: to be chosen. Handing work between cores only if measured to pay.
 - Open: TLS, large request bodies (hyper is faster), long computations starving other connections of their core.

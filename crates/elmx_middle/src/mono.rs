@@ -257,7 +257,7 @@ impl<'c> Mono<'c> {
     fn resolve(&mut self, name: &str, ty: TypeId, site: Site) -> Option<Expr> {
         let Type::Fn([arg, _]) = self.out.types[ty] else { return None };
         if let Some(p) = self.prim(name, arg) {
-            return Some(Expr::Prim(p));
+            return self.fits(p, ty).then_some(Expr::Prim(p));
         }
         match name {
             "Debug.toString" => self.debug(arg, false, site),
@@ -288,6 +288,21 @@ impl<'c> Mono<'c> {
             .iter()
             .find(|i| !i.name.is_empty() && i.name == name && i.params[0].admits(arg, types, known))
             .map(|i| i.prim)
+    }
+
+    /// Whether `ty` is a type operation `p` has. The library's calls of kernel functions have
+    /// only the types that are written for them: without one, a result would be taken for whatever
+    /// its variable defaults to, and `==` on two such be always true.
+    fn fits(&self, p: Prim, mut ty: TypeId) -> bool {
+        let (types, known, info) = (&self.out.types, &self.src.known, p.info());
+        for param in info.params {
+            let Type::Fn([arg, rest]) = types[ty] else { return false };
+            if !param.admits(arg, types, known) {
+                return false;
+            }
+            ty = rest;
+        }
+        info.result.admits(ty, types, known)
     }
 
     /// A use of the definition doing `work`.

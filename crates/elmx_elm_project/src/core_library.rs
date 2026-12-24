@@ -5,8 +5,11 @@ use elmx_driver::{ModuleSource, Package};
 
 /// The sources of `library/core/src`, by module name.
 macro_rules! modules {
-    ($($name:literal),+ $(,)?) => {
-        &[$(($name, include_str!(concat!("../../../library/core/src/", $name, ".elm")))),+]
+    ($($name:literal),+ $(,)?; $($nested:literal: $file:literal),+ $(,)?) => {
+        &[
+            $(($name, include_str!(concat!("../../../library/core/src/", $name, ".elm"))),)+
+            $(($nested, include_str!(concat!("../../../library/core/src/", $file))),)+
+        ]
     };
 }
 
@@ -18,8 +21,14 @@ const HOST: &str = "Host";
 
 const MODULES: &[(&str, &str)] = modules![
     "Basics", "Bitwise", "Bytes", "Cell", "Char", "Console", "Debug", "Dict", "Env", "File", "Host", "Http", "List", "Maybe",
-    "Process", "Random", "Result", "Set", "Stream", "String", "Task", "Tcp", "Time", "Tuple",
+    "Process", "Random", "Result", "Set", "Stream", "String", "Task", "Tcp", "Time", "Tuple";
+    "Json.Decode": "Json/Decode.elm", "Json.Encode": "Json/Encode.elm",
 ];
+
+/// Whether elmx has a module of this name itself. It then stands for that of any package, such as elm/json's.
+pub fn has(module: &str) -> bool {
+    module != HOST && MODULES.iter().any(|&(name, _)| name == module)
+}
 
 /// The package `elm/core`.
 pub fn package() -> Package {

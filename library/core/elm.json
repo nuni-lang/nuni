@@ -33,6 +33,8 @@
             "Stream",
             "Tcp",
             "Http",
+            "Json.Decode",
+            "Json.Encode",
             "Bytes",
             "Cell",
             "Time",

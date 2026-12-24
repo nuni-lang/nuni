@@ -75,6 +75,12 @@ Seconds, best of 5; "Rust" is the ratio to the counterpart.
 | A large body read straight into its string | `host.c`, `Http.elm` | 17 reads for each 1 MB body | 1 MB echo 1,535 → 2,349 requests/s on one core |
 | A large body collected in one buffer, and sent with its head by one `writev` | `host.c`, `Http.elm` | 2 MB copied for each 1 MB echo | 64 KB copied; 1 MB echo on 12 cores 2,417 → 3,145 requests/s |
 | Counts of several threads, tested for only when a count is not above 0 | `elmx.h` | a price for `Cell` | none on the 18 programs (0.99); the compiler 67.5 → 71 ms |
+| A decimal read and written by our own code, not strtod and printf (Codex) | `double.c` | 3,000 ns to write one | reading 73 → 25 ns, writing 3,024 → 55 ns |
+| Eight digits read and up to eight removed at a time | `double.c`, `json.c` | 52 % and 37 % of canada.json | decoding 9.3 → 6.7 ms, encoding 8.0 → 7.4 ms |
+| A partial application that nobody else holds takes arguments in place | `runtime.c` | a copy for each field of a record decoded | small records 489 → 393 ns, with the above |
+| The text written starts with room for 256 bytes; a name with its quotes and colon in one step | `json.c`, `Encode.elm` | six copies of a growing text | small records 1,256 → 311 ns, with the above |
+| The shortest decimal by one scaled interval, not a search (Codex) | `double.c` | 52 % of writing canada.json | 7.75 → 5.90 ms |
+| Room in a text tested in place, punctuation pushed as a character, a float written into its place (Codex) | `runtime.c`, `json.c`, `Encode.elm` | 12 % of writing a request in `elmx_str_reserve` | writing: request 402 → 328 ns, canada.json 5.90 → 5.12 ms |
 
 Geometric mean against Rust: 4.19 at the start, 3.31, 3.41, 2.24, 2.07, 1.93, 1.78, 1.54, 1.48; with fusion 0.90.
 With Lines, Sort, Words and Lookup added: 1.04, 0.85, 0.88 (Sort made larger).

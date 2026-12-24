@@ -1,0 +1,92 @@
+-- records
+{ note = Nothing, ratio = -1500, size = 3, tags = ["x","y"], url = "a" }
+{ note = Just "n", ratio = 0.5, size = -9223372036854775808, tags = [], url = "é😀\n/" }
+{ note = Just "b", ratio = 0.5, size = 9223372036854775807, tags = [], url = "a" }
+error: expected a field "size"
+error: tags[1]: expected a string, but this is a number
+error: expected an object, but this is an array
+error: data.links[1].size: expected a whole number, but this is a string
+{ a = 1, b = 2, c = 3, d = 4, e = 5, f = 6, g = 7, h = 8 }
+error: ["a.b"][""]["c d"]: expected a whole number, but this is an array
+error: expected a field ""
+-- values
+0
+error: expected a whole number
+error: this number is too large for an Int
+error: this number is too large for an Int
+3
+0.1
+-65.61361699999998
+1.2345678901234568e+29
+2.2250738585072014e-308
+5e-324
+1.7976931348623157e+308
+error: expected a number, but this is a string
+True
+error: expected a boolean, but this is a number
+7
+error: expected null, but this is a number
+[Just 1,Nothing,Just 3]
+Dict.fromList [("a",2),("b",1)]
+[("b",1),("a",2)]
+error: a: expected a whole number, but this is an object
+error: expected an element 2
+error: expected an element -1
+error: [1]: expected a whole number, but this is a string
+-- choices
+["1","y"]
+error: [1]: none of the choices fits: expected a whole number, but this is an object; x: expected a string, but this is a number
+2
+Nothing
+80
+error: no such port
+Tree 1 [Tree 2 [],Tree 3 [Tree 4 []]]
+error: [1][1][1][0][0]: expected a whole number, but this is a string
+-- malformed
+error: line 1, column 1: the text ends where a value is expected
+error: line 2, column 6: a colon is expected after a name
+error: line 1, column 5: an array without an end
+error: line 1, column 4: a comma or ] is expected
+error: line 1, column 8: a name in quotes is expected
+error: line 1, column 18: an object that ends here has a name twice
+error: line 1, column 3: a control character in a string
+error: line 1, column 2: no such escape in a string
+error: line 1, column 1: a number too large for a Float
+error: line 1, column 2: a number that starts with 0
+error: line 1, column 1: no value starts like this
+error: line 1, column 3: more text after the value
+error: line 1, column 501: more than 500 arrays and objects in each other
+-- writing
+{"text":"a \"b\" \\ \n\t\u0001 é 😀","long":"sixteen bytes onsixteen bytes onsixteen bytes on\nx","numbers":[0,-1,9223372036854775807,-9223372036854775808],"floats":[0.1,-2.5,1e+21,1e-7,3,null,null],"":{"\"":false,"yes":true},"empty":[{},[],null,""]}
+{
+  "text": "a \"b\" \\ \n\t\u0001 é 😀",
+  "long": "sixteen bytes onsixteen bytes onsixteen bytes on\nx",
+  "numbers": [
+    0,
+    -1,
+    9223372036854775807,
+    -9223372036854775808
+  ],
+  "floats": [
+    0.1,
+    -2.5,
+    1e+21,
+    1e-7,
+    3,
+    null,
+    null
+  ],
+  "": {
+    "\"": false,
+    "yes": true
+  },
+  "empty": [
+    {},
+    [],
+    null,
+    ""
+  ]
+}
+True
+Ok [400,401]
+True

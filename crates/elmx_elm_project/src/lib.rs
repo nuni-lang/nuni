@@ -280,9 +280,14 @@ pub fn load_with_threads(
             Some(pjson) => Package {
                 name: solution[i - 1].0.clone(),
                 direct_deps: deps_of(&pjson.dependencies)?,
-                exposed: pjson.exposed,
                 kernel_modules: l.kernel_modules,
-                modules: l.modules,
+                // What elmx has itself stands for a package's module of that name.
+                modules: l
+                    .modules
+                    .into_iter()
+                    .filter(|m| !(core_library::has(&m.name) && pjson.exposed.contains(&m.name)))
+                    .collect(),
+                exposed: pjson.exposed.into_iter().filter(|m| !core_library::has(m)).collect(),
             },
         });
     }

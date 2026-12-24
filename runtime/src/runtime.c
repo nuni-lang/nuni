@@ -181,9 +181,7 @@ static inline void elmx_str_copy(char *dest, elmx_w s, size_t n) {
 
 /* A nonzero tag on a flat string stores log2(capacity). Slices and
  * exact-size strings have tag zero. Consume s, keeping its prefix. */
-static elmx_w elmx_str_reserve(elmx_w s, size_t need) {
-    unsigned shift = ELMX_H(s)->tag;
-    if (elmx_unique(s) && shift && need <= ((size_t)1 << shift)) return s;
+static __attribute__((noinline)) elmx_w elmx_str_grow(elmx_w s, size_t need) {
     /* When the prefix is shared, avoid reserving slack for what is often
      * a one-off join. If the result becomes an accumulator, the next
      * append will see a unique prefix and start geometric growth. */
@@ -195,7 +193,7 @@ static elmx_w elmx_str_reserve(elmx_w s, size_t need) {
         return result;
     }
     if (need > ((size_t)1 << 62)) elmx_out_of_memory();
-    shift = need <= 8 ? 3 : 64 - __builtin_clzll(need - 1);
+    unsigned shift = need <= 8 ? 3 : 64 - __builtin_clzll(need - 1);
     if (ELMX_H(s)->large && ELMX_H(s)->kind == ELMX_STRING) {
         elmx_w next = elmx_resize_buffer(s, 2 * sizeof(elmx_w) + ((size_t)1 << shift));
         ELMX_H(next)->tag = (uint8_t)shift;
@@ -205,6 +203,13 @@ static elmx_w elmx_str_reserve(elmx_w s, size_t need) {
     elmx_str_copy((char *)(ELMX_F(next) + 1), s, (size_t)elmx_str_len(s));
     elmx_drop(s);
     return next;
+}
+
+/* Keep the common append within the caller. Growth alone needs a call. */
+static inline elmx_w elmx_str_reserve(elmx_w s, size_t need) {
+    unsigned shift = ELMX_H(s)->tag;
+    if (shift && need <= ((size_t)1 << shift) && elmx_unique(s)) return s;
+    return elmx_str_grow(s, need);
 }
 
 /* Consume both references. If b aliases a or holds a view of it, the
@@ -320,10 +325,12 @@ static int64_t elmx_char_width(int64_t c) {
 
 /* Grow a unique flat UTF-8 buffer, consuming the input. The initial empty
  * literal, a slice or a shared value always starts a fresh buffer. */
-static elmx_w elmx_str_push(elmx_w s, int64_t c) {
+static inline elmx_w elmx_str_push(elmx_w s, int64_t c) {
     size_t n = (size_t)elmx_str_len(s), need = n + (size_t)elmx_char_width(c);
     s = elmx_str_reserve(s, need);
-    elmx_utf8_encode(c, (char *)(ELMX_F(s) + 1) + n);
+    char *dest = (char *)(ELMX_F(s) + 1) + n;
+    if (c < 0x80) *dest = (char)c;
+    else elmx_utf8_encode(c, dest);
     ELMX_F(s)[0] = need;
     return s;
 }
@@ -739,100 +746,12 @@ static elmx_w elmx_from_int(int64_t a) {
     return elmx_str_of(p, end - p);
 }
 
-/* A float's text (eval.float.format). */
-
-/* The number d1.d2...dk x 10^e of `digits`, in decimal form when -6 <= e < 21, in exponent form
- * otherwise, written to `out`; its length. */
-static int elmx_place(char *out, const char *digits, int k, int e) {
-    char *o = out;
-    if (e < -6 || e >= 21) {
-        *o++ = digits[0];
-        if (k > 1) *o++ = '.';
-        for (int i = 1; i < k; i++) *o++ = digits[i];
-        o += sprintf(o, "e%+d", e);
-    } else if (e < 0) {
-        *o++ = '0';
-        *o++ = '.';
-        for (int i = 0; i < -e - 1; i++) *o++ = '0';
-        for (int i = 0; i < k; i++) *o++ = digits[i];
-    } else {
-        for (int i = 0; i <= e; i++) *o++ = i < k ? digits[i] : '0';
-        if (k > e + 1) *o++ = '.';
-        for (int i = e + 1; i < k; i++) *o++ = digits[i];
-    }
-    return (int)(o - out);
-}
-
-/* The value of the k digits d1.d2...dk x 10^e, as strtod reads it. */
-static double elmx_read_digits(const char *digits, int k, int e) {
-    char text[40];
-    snprintf(text, sizeof text, "%c.%.*se%d", digits[0], k - 1, digits + 1, e);
-    return strtod(text, NULL);
-}
-
-/* The k digits after `digits` x 10^e, `up` or down, of as many digits: 9.99e4 up is 1.00e5,
- * 1.00e5 down is 9.99e4. */
-static void elmx_step_digits(char *digits, int k, int *e, int up) {
-    char last = up ? '9' : '0';
-    int i = k - 1;
-    while (i > 0 && digits[i] == last) digits[i--] = up ? '0' : '9';
-    if (up && digits[0] == '9' && i == 0) {
-        digits[0] = '1';
-        ++*e;
-    } else if (!up && digits[0] == '1' && i == 0) {
-        digits[0] = '9';
-        --*e;
-    } else {
-        digits[i] += up ? 1 : -1;
-    }
-}
-
-/* The shortest digits that read back to `a`, finite and not negative, the nearest such: into
- * `digits` (at most 17), with their decimal exponent; their count. At each count of digits
- * from 1, the nearest are printf's, correctly rounded; when they do not read back, the next
- * on `a`'s other side may, where `a`'s rounding interval is wider (above a power of two). */
-static int elmx_shortest(double a, char *digits, int *e) {
-    char sci[32];
-    for (int p = 1;; p++) {
-        snprintf(sci, sizeof sci, "%.*e", p - 1, a);
-        int k = 0;
-        const char *c = sci;
-        for (; *c != 'e'; c++)
-            if (*c != '.') digits[k++] = *c;
-        *e = atoi(c + 1);
-        double nearest = strtod(sci, NULL);
-        if (nearest == a || p == 17) return k;
-        char other[17];
-        int f = *e;
-        memcpy(other, digits, (size_t)k);
-        elmx_step_digits(other, k, &f, nearest < a);
-        if (elmx_read_digits(other, k, f) == a) {
-            memcpy(digits, other, (size_t)k);
-            *e = f;
-            return k;
-        }
-    }
-}
-
-/* `String.fromFloat`: `NaN`, `Infinity`, `-Infinity`, or the shortest digits that read back to
- * the value, the nearest such. */
 static elmx_w elmx_from_float(double x) {
-    char text[64];
-    int n;
-    if (isnan(x)) {
-        n = sprintf(text, "NaN");
-    } else if (isinf(x)) {
-        n = sprintf(text, "%sInfinity", x < 0 ? "-" : "");
-    } else {
-        char digits[17];
-        int e;
-        int k = elmx_shortest(fabs(x), digits, &e);
-        while (k > 1 && digits[k - 1] == '0') k--;
-        n = x < 0 ? 1 : 0;
-        text[0] = '-';
-        n += elmx_place(text + n, digits, k, e);
-    }
-    return elmx_str_of(text, n);
+    if (isnan(x)) return elmx_str_of("NaN", 3);
+    if (isinf(x)) return x < 0 ? elmx_str_of("-Infinity", 9) : elmx_str_of("Infinity", 8);
+    char text[32];
+    size_t n = elmx_double_write(text, x);
+    return elmx_str_of(text, (int64_t)n);
 }
 
 #define ELMX_NOTHING_WORD (((elmx_w)ELMX_NOTHING << 1) | 1)
@@ -872,22 +791,9 @@ static elmx_w elmx_parse_float(elmx_w s) {
         return elmx_just_number(elmx_float_word(b[0] == '-' ? -INFINITY : INFINITY));
     if (n == 3 && memcmp(b, "NaN", 3) == 0)
         return elmx_just_number(elmx_float_word(NAN));
-    /* Restrict strtod to decimal syntax, rejecting embedded NUL and whitespace. */
-    for (int64_t i = 0; i < n; i++) {
-        char c = b[i];
-        if ((c < '0' || c > '9') && c != '.' && c != '+' && c != '-' && c != 'e' && c != 'E')
-            return ELMX_NOTHING_WORD;
-    }
-    /* strtod needs a terminator. Keep ordinary numbers on the stack. */
-    char local[128], *end;
-    char *text = (size_t)n < sizeof local ? local : malloc((size_t)n + 1);
-    if (text == NULL) elmx_out_of_memory();
-    memcpy(text, b, (size_t)n);
-    text[n] = 0;
-    double x = strtod(text, &end);
-    int valid = end == text + n;
-    if (text != local) free(text);
-    return valid ? elmx_just_number(elmx_float_word(x)) : ELMX_NOTHING_WORD;
+    double x;
+    const char *end = elmx_read_decimal(b, b + n, &x, 0);
+    return end == b + n ? elmx_just_number(elmx_float_word(x)) : ELMX_NOTHING_WORD;
 }
 
 static char elmx_escape(char c, char quote) {
@@ -960,7 +866,8 @@ static _Noreturn elmx_w elmx_todo(elmx_w message) {
  * rest. */
 
 static elmx_w elmx_pap(elmx_w closure, int64_t n, const elmx_w *args) {
-    elmx_w p = elmx_obj(ELMX_PAP, 0, 0, 2 + (size_t)n);
+    /* With room for the arguments to come, all but the last. */
+    elmx_w p = elmx_obj(ELMX_PAP, 0, 0, 1 + (size_t)elmx_info_of(closure)->arity);
     ELMX_F(p)[0] = closure;
     ELMX_F(p)[1] = (elmx_w)n;
     memcpy(ELMX_F(p) + 2, args, (size_t)n * sizeof(elmx_w));
@@ -976,6 +883,11 @@ static elmx_w elmx_apply(elmx_w f, int64_t n, const elmx_w *args);
 static elmx_w elmx_apply_pap(elmx_w p, int64_t n, const elmx_w *args) {
     elmx_w closure = ELMX_F(p)[0];
     int64_t k = (int64_t)ELMX_F(p)[1];
+    if (elmx_unique(p) && k + n < elmx_info_of(closure)->arity) {
+        memcpy(ELMX_F(p) + 2 + k, args, (size_t)n * sizeof(elmx_w));
+        ELMX_F(p)[1] = (elmx_w)(k + n);
+        return p;
+    }
     elmx_w all[k + n];
     memcpy(all, ELMX_F(p) + 2, (size_t)k * sizeof(elmx_w));
     memcpy(all + k, args, (size_t)n * sizeof(elmx_w));

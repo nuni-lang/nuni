@@ -409,16 +409,16 @@ fn check_lists_a_rejected_dependency() {
     let packages = home.join("0.19.1/packages");
     stub_package(&packages, "elm/core", "1.0.5", &CORE_MODULES, "");
     let core = "\"elm/core\": \"1.0.0 <= v < 2.0.0\"";
-    stub_package(&packages, "elm/json", "1.1.3", &["Json.Decode", "Json.Encode"], core);
+    stub_package(&packages, "elm/json", "1.1.3", &["Json.Broken", "Json.Encode"], core);
     std::fs::write(
-        packages.join("elm/json/1.1.3/src/Json/Decode.elm"),
-        "module Json.Decode exposing (..)\n\nimport Nowhere\n\n\nstub =\n    0\n",
+        packages.join("elm/json/1.1.3/src/Json/Broken.elm"),
+        "module Json.Broken exposing (..)\n\nimport Nowhere\n\n\nstub =\n    0\n",
     )
     .unwrap();
     let dir = app_dir("dependency-app");
     std::fs::write(
         std::path::Path::new(&dir).join("src/Main.elm"),
-        "module Main exposing (..)\n\nimport Json.Decode\n\n\nx =\n    1\n",
+        "module Main exposing (..)\n\nimport Json.Broken\n\n\nx =\n    1\n",
     )
     .unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_elmx"))
@@ -429,13 +429,13 @@ fn check_lists_a_rejected_dependency() {
     let (stdout, stderr) =
         (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_eq!(
-        stdout, "Main: blocked\ndependency elm/json Json.Decode: rejected (imports)\n",
+        stdout, "Main: blocked\ndependency elm/json Json.Broken: rejected (imports)\n",
         "{stderr}"
     );
     // The blocked module says why, at its import of the failed one.
     let main = std::path::Path::new(&dir).join("src/Main.elm");
     let note = format!(
-        "{}:3:8: note [imports 2006]: `Json.Decode` has problems, so this module is not checked\n",
+        "{}:3:8: note [imports 2006]: `Json.Broken` has problems, so this module is not checked\n",
         main.display()
     );
     assert!(stderr.contains(&note), "{stderr}");
@@ -474,6 +474,28 @@ fn check_notes_an_import_cycle_and_what_it_blocks() {
 }
 
 #[test]
+fn elmx_has_its_own_json_whatever_the_project_depends_on() {
+    // `elm init` makes every project depend on elm/json, whose modules need JavaScript.
+    let home = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("json-elm-home");
+    let packages = home.join("0.19.1/packages");
+    stub_package(&packages, "elm/core", "1.0.5", &CORE_MODULES, "");
+    let core = "\"elm/core\": \"1.0.0 <= v < 2.0.0\"";
+    stub_package(&packages, "elm/json", "1.1.3", &["Json.Decode", "Json.Encode"], core);
+    let dir = app_dir("own-json-app");
+    std::fs::write(
+        std::path::Path::new(&dir).join("src/Main.elm"),
+        "module Main exposing (..)\n\nimport Json.Decode\n\n\nx =\n    Json.Decode.decodeString Json.Decode.int \"1\"\n",
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_elmx"))
+        .args(["check", &dir])
+        .env("ELM_HOME", &home)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "Main: ok\n", "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
 fn check_hides_a_dependency_only_a_broken_module_reaches() {
     // As above, but `Main` has a syntax error: Elm never reads elm/json, so elmx (which reads
     // it to check `Main`'s other declarations) does not list it.
@@ -481,16 +503,16 @@ fn check_hides_a_dependency_only_a_broken_module_reaches() {
     let packages = home.join("0.19.1/packages");
     stub_package(&packages, "elm/core", "1.0.5", &CORE_MODULES, "");
     let core = "\"elm/core\": \"1.0.0 <= v < 2.0.0\"";
-    stub_package(&packages, "elm/json", "1.1.3", &["Json.Decode", "Json.Encode"], core);
+    stub_package(&packages, "elm/json", "1.1.3", &["Json.Broken", "Json.Encode"], core);
     std::fs::write(
-        packages.join("elm/json/1.1.3/src/Json/Decode.elm"),
-        "module Json.Decode exposing (..)\n\nimport Nowhere\n\n\nstub =\n    0\n",
+        packages.join("elm/json/1.1.3/src/Json/Broken.elm"),
+        "module Json.Broken exposing (..)\n\nimport Nowhere\n\n\nstub =\n    0\n",
     )
     .unwrap();
     let dir = app_dir("hidden-dependency-app");
     std::fs::write(
         std::path::Path::new(&dir).join("src/Main.elm"),
-        "module Main exposing (..)\n\nimport Json.Decode\n\n\nx =\n    1 +\n",
+        "module Main exposing (..)\n\nimport Json.Broken\n\n\nx =\n    1 +\n",
     )
     .unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_elmx"))
@@ -501,14 +523,14 @@ fn check_hides_a_dependency_only_a_broken_module_reaches() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(stdout, "Main: rejected (syntax)\n", "{stderr}");
-    assert!(!stderr.contains("Json.Decode"), "{stderr}");
+    assert!(!stderr.contains("Json.Broken"), "{stderr}");
     assert_eq!(out.status.code(), Some(1));
 }
 
 #[test]
 fn check_explains_a_module_a_dependency_shadows() {
     // regress: ce73ad6
-    // Elm never reads `src/Json/Decode.elm` here (elm/json exposes `Json.Decode`): `elm make
+    // Elm never reads `src/Json/Decode.elm` here (a dependency exposes `Json.Decode`): `elm make
     // src/Main.elm` and `elm make src/Json/Decode.elm` both succeed (checked with elm 0.19.1),
     // so the project is fine. (A local `List.elm` would make Main's default `import List`
     // ambiguous, as in Elm.)
@@ -526,7 +548,7 @@ fn check_explains_a_module_a_dependency_shadows() {
     .unwrap();
     let (out, err, code) = elmx(&["check", &dir]);
     assert_eq!(
-        out, "Json.Decode: not compiled (elm/json exposes a module of this name)\nMain: ok\n",
+        out, "Json.Decode: not compiled (elm/core exposes a module of this name)\nMain: ok\n",
         "{err}"
     );
     assert_eq!((err.as_str(), code), ("", 0));
