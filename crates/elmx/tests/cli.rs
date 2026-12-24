@@ -496,6 +496,13 @@ fn elmx_has_its_own_json_whatever_the_project_depends_on() {
 }
 
 #[test]
+fn the_links_service_is_right() {
+    let links = concat!(env!("CARGO_MANIFEST_DIR"), "/../../programs/links");
+    let (out, err, code) = elmx(&["check", links]);
+    assert_eq!((out.as_str(), err.as_str(), code), ("Main: ok\nStore: ok\nToken: ok\n", "", 0));
+}
+
+#[test]
 fn check_hides_a_dependency_only_a_broken_module_reaches() {
     // As above, but `Main` has a syntax error: Elm never reads elm/json, so elmx (which reads
     // it to check `Main`'s other declarations) does not list it.

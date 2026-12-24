@@ -11,9 +11,10 @@ use elmx_driver::Roots;
 use elmx_suite::backend::{binary, build, checked};
 
 /// Each program, and what it reads from standard input.
-const PROGRAMS: [(&str, &[u8]); 12] = [
+const PROGRAMS: [(&str, &[u8]); 13] = [
     ("Json", b""),
     ("JsonTexts", include_bytes!("../../../tests/host/JsonTexts.txt")),
+    ("Sqlite", b""),
     ("Taken", b""),
     ("Results", b""),
     ("Tasks", b""),
@@ -203,8 +204,8 @@ fn a_server_answers_refuses_and_ends() {
         });
         assert!(started.elapsed().as_secs() < 8, "one after another: {:?}", started.elapsed());
 
-        // A signal, passed on by `timeout`, ends it, a request in progress included; the sanitized
-        // one then looks for leaks.
+        // A signal, passed on by `timeout`, ends it, a request that takes too long included; the
+        // sanitized one then looks for leaks.
         let waiting = std::thread::spawn(move || answer(port, &[b"GET /sleep/60000 HTTP/1.1\r\nHost: a\r\n\r\n"]));
         std::thread::sleep(std::time::Duration::from_millis(300));
         let killed = Command::new("kill").args(["-TERM", &server.id().to_string()]).status();
@@ -242,6 +243,145 @@ fn checking_and_building_agree_on_polymorphic_task_entries() {
             assert_eq!(stages.diagnostics.len(), 1);
             assert_eq!(stages.diagnostics[0].code, elmx_base::codes::ENTRY);
         }
+    }
+}
+
+/// Starts `program` with a port on `cores` cores, and waits until it listens.
+fn server(program: &Path, dir: &Path, port: u16, cores: &str) -> std::process::Child {
+    let server = Command::new(program)
+        .arg(port.to_string())
+        .env("ELMX_CORES", cores)
+        .current_dir(dir)
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("a process");
+    for _ in 0..500 {
+        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    server
+}
+
+fn terminate(server: &std::process::Child) {
+    let sent = Command::new("kill").args(["-TERM", &server.id().to_string()]).status();
+    assert!(sent.expect("kill").success());
+}
+
+/// It ended by itself, and had nothing to say.
+fn ended_well(server: std::process::Child, what: &str) {
+    let ended = server.wait_with_output().expect("its end");
+    let said = String::from_utf8_lossy(&ended.stderr);
+    assert_eq!((&*said, ended.status.code()), ("", Some(0)), "{what}");
+}
+
+/// A server that is told to stop answers what it has begun, and waits for nobody who is idle.
+#[test]
+fn a_server_told_to_stop_ends_what_it_has_begun() {
+    use std::io::Read as _;
+    use std::time::{Duration, Instant};
+    let source = std::fs::read(repo().join("tests/host/Server.elm")).expect("the program");
+    let built = build(&elmx_suite::load::file(source), Roots::Main);
+    let c = built.stages.as_ref().and_then(|s| s.c.as_ref()).expect("a program");
+    let dir = repo().join("target/elmx-run/host/Stop");
+    for profile in [Profile::Normal, Profile::Sanitize] {
+        let program = binary(c, &dir, profile).unwrap_or_else(|e| panic!("{e}"));
+        for cores in ["1", "4"] {
+            let what = format!("{profile:?}, {cores} cores");
+            let port = free_port();
+            let server = server(&program, &dir, port, cores);
+            let connect = || {
+                let stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("the server");
+                stream.set_read_timeout(Some(Duration::from_secs(20))).expect("a limit");
+                stream
+            };
+            let idle: Vec<_> = (0..5).map(|_| connect()).collect();
+            let mut busy: Vec<_> = (0..5).map(|_| connect()).collect();
+            for stream in &mut busy {
+                stream.write_all(b"GET /sleep/600 HTTP/1.1\r\nHost: a\r\n\r\n").expect("sent");
+            }
+            // One whose request is not all there yet.
+            let mut half = connect();
+            half.write_all(b"GET /sleep/1 HTTP/1.1\r\n").expect("sent");
+            std::thread::sleep(Duration::from_millis(200));
+            let told = Instant::now();
+            terminate(&server);
+            std::thread::sleep(Duration::from_millis(100));
+            half.write_all(b"Host: a\r\n\r\n").expect("sent");
+            for mut stream in busy.into_iter().chain([half]) {
+                let mut answer = Vec::new();
+                stream.read_to_end(&mut answer).expect("an answer, and the end");
+                assert_eq!(parts(&answer), (200, &b"slept"[..]), "{what}");
+                let head = String::from_utf8_lossy(&answer).to_lowercase();
+                assert!(head.contains("connection: close"), "{what}: {head}");
+            }
+            for mut stream in idle {
+                assert_eq!(stream.read(&mut [0; 9]).expect("the end"), 0, "{what}");
+            }
+            ended_well(server, &what);
+            assert!(told.elapsed() < Duration::from_secs(5), "{what}: {:?}", told.elapsed());
+        }
+    }
+}
+
+/// A database that tasks on four cores use at once, each in its row: every answer is as if it were alone.
+#[test]
+fn a_database_serves_all_cores() {
+    use std::io::Read as _;
+    let source = std::fs::read(repo().join("tests/host/Lanes.elm")).expect("the program");
+    let built = build(&elmx_suite::load::file(source), Roots::Main);
+    let c = built.stages.as_ref().and_then(|s| s.c.as_ref()).expect("a program");
+    let dir = repo().join("target/elmx-run/host/Lanes");
+    // What to do, and by how much that changes the row.
+    const DO: [(&str, i64); 9] = [
+        ("get", 0),
+        ("add", 1),
+        ("handoff", 1),
+        ("fail", 0),
+        ("tx", 2),
+        ("undo", 0),
+        ("nest", 1),
+        ("cancel", 0),
+        ("scan", 0),
+    ];
+    let lane = |port: u16, lane: u64| {
+        let (mut row, mut random) = (0, 0x9e37_79b9_7f4a_7c15_u64.wrapping_mul(lane + 1));
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("the server");
+        stream.set_read_timeout(Some(std::time::Duration::from_secs(20))).expect("a limit");
+        for step in 0..60 {
+            random ^= random << 13;
+            random ^= random >> 7;
+            random ^= random << 17;
+            let (what, more) = DO[(random % 9) as usize];
+            row += more;
+            let want = match what {
+                "get" | "handoff" | "nest" => row,
+                "add" | "tx" => 1,
+                _ => 0,
+            };
+            write!(stream, "GET /{what}/{lane} HTTP/1.1\r\nHost: a\r\n\r\n").expect("sent");
+            let mut answer = [0; 1024];
+            let n = stream.read(&mut answer).expect("an answer");
+            let (status, body) = parts(&answer[..n]);
+            assert_eq!((status, &*String::from_utf8_lossy(body)), (200, &*want.to_string()), "{lane}, {step}: {what}");
+        }
+    };
+    for profile in [Profile::Normal, Profile::Sanitize] {
+        let program = binary(c, &dir, profile).unwrap_or_else(|e| panic!("{e}"));
+        for end in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(dir.join(format!("model.db{end}")));
+        }
+        let port = free_port();
+        let server = server(&program, &dir, port, "4");
+        std::thread::scope(|s| {
+            for i in 0..24 {
+                s.spawn(move || lane(port, i));
+            }
+        });
+        terminate(&server);
+        ended_well(server, &format!("{profile:?}"));
+        assert!(!dir.join("model.db-wal").exists(), "the database is closed");
     }
 }
 

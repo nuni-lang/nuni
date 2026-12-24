@@ -21,8 +21,9 @@ const HOST: &str = "Host";
 
 const MODULES: &[(&str, &str)] = modules![
     "Basics", "Bitwise", "Bytes", "Cell", "Char", "Console", "Debug", "Dict", "Env", "File", "Host", "Http", "List", "Maybe",
-    "Process", "Random", "Result", "Set", "Stream", "String", "Task", "Tcp", "Time", "Tuple";
+    "Process", "Random", "Result", "Set", "Sqlite", "Stream", "String", "Task", "Tcp", "Time", "Tuple";
     "Json.Decode": "Json/Decode.elm", "Json.Encode": "Json/Encode.elm",
+    "Sqlite.Decode": "Sqlite/Decode.elm", "Sqlite.Encode": "Sqlite/Encode.elm",
 ];
 
 /// Whether elmx has a module of this name itself. It then stands for that of any package, such as elm/json's.

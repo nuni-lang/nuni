@@ -8,6 +8,7 @@ which step comes then (`Elm.Kernel.Host`), or nothing, and the fiber ends.
 
 import Basics exposing (..)
 import Elm.Kernel.Host
+import Result exposing (Result)
 import String exposing (String)
 
 
@@ -33,6 +34,29 @@ type Json
     | JsonString String
     | JsonList (List Json)
     | JsonObject (List ( String, Json ))
+
+
+{-| A value of SQLite, as `Sqlite.Encode.Value`.
+-}
+type Sql
+    = SqlNull
+    | SqlInt Int
+    | SqlFloat Float
+    | SqlText String
+    | SqlBytes String
+
+
+{-| How to read a row, as `Sqlite.Decode.Decoder`: the rows, the cell the row starts at, and the column, or -1
+for the whole row.
+-}
+type SqlDecoder a
+    = SqlDecoder (String -> Int -> Int -> Result SqlMistake a)
+
+
+{-| The column, and what is wrong there.
+-}
+type SqlMistake
+    = SqlMistake String String
 
 
 type Input
@@ -265,3 +289,139 @@ job =
 exit : Int -> a
 exit =
     Elm.Kernel.Host.exit
+
+
+{-| What the fiber waits for next ends when the program is to stop.
+-}
+idle : Int -> Int
+idle =
+    Elm.Kernel.Host.idle
+
+
+serving : Int -> Int
+serving =
+    Elm.Kernel.Host.serving
+
+
+{-| Whether the program is to stop, and its servers end what they have begun.
+-}
+stopping : Int -> Bool
+stopping =
+    Elm.Kernel.Host.stopping
+
+
+{-| `Tcp.listen`, given how to handle a descriptor; it fails with an error's number.
+
+If it is `gentle`, a signal that stops the program ends only what is `idle`, and the program goes on being
+cancelled once all handlers have ended, or after some seconds.
+
+-}
+serve : Bool -> String -> Int -> Int -> (Int -> Task Never ()) -> Task Int ()
+serve gentle host port_ limit handler =
+    Task
+        (\ok err ->
+            let
+                fd =
+                    listen host port_
+            in
+            if fd < 0 then
+                err (negate fd)
+
+            else
+                let
+                    count =
+                        if gentle then
+                            1
+
+                        else
+                            0
+
+                    _ =
+                        serving count
+
+                    end () =
+                        let
+                            _ =
+                                serving (negate count)
+                        in
+                        close fd
+
+                    _ =
+                        push (\_ _ -> end ())
+
+                    all =
+                        group 0
+
+                    _ =
+                        fork all -1 (\_ _ -> acceptAll all gentle fd (max 1 limit) handler)
+                in
+                join all
+                    (\_ _ ->
+                        let
+                            _ =
+                                pop 0
+
+                            _ =
+                                end ()
+                        in
+                        if gentle && stopping 0 then
+                            -- The rest is cancelled.
+                            sleep 1.0e9 (\_ _ -> 0)
+
+                        else
+                            ok ()
+                    )
+        )
+
+
+acceptAll : Int -> Bool -> Int -> Int -> (Int -> Task Never ()) -> Int
+acceptAll all gentle fd limit handler =
+    room all
+        limit
+        (\_ _ ->
+            let
+                _ =
+                    if gentle then
+                        idle 0
+
+                    else
+                        0
+            in
+            accept fd
+                (\connection _ ->
+                    if connection == -125 then
+                        -- The program is to stop, and nobody waits to be accepted.
+                        close fd
+
+                    else if connection < 0 then
+                        -- Too many descriptors are open, or the client has gone.
+                        sleep 10 (\_ _ -> acceptAll all gentle fd limit handler)
+
+                    else
+                        let
+                            _ =
+                                spread all connection (\c _ -> handle c handler)
+                        in
+                        acceptAll all gentle fd limit handler
+                )
+        )
+
+
+handle : Int -> (Int -> Task Never ()) -> Int
+handle fd handler =
+    let
+        _ =
+            push (\_ _ -> close fd)
+
+        (Task run) =
+            handler fd
+    in
+    run
+        (\_ ->
+            let
+                _ =
+                    pop 0
+            in
+            close fd
+        )
+        never

@@ -62,6 +62,8 @@ struct elmx_fiber {
     /* Whether it goes before the others: it takes connections, which would else wait for a turn
      * of the queue each. */
     uint8_t first;
+    /* Whether what it waits for ends when the program is to stop: nobody counts on it. */
+    uint8_t idle;
 };
 
 struct elmx_group {
@@ -98,9 +100,13 @@ static void elmx_wake(int event) {
     while (write(event, &one, sizeof one) < 0 && errno == EINTR) {}
 }
 
+/* The servers that end what they have begun before the program stops, and whether they do so now. */
+static atomic_int elmx_servers, elmx_draining;
+
 static void elmx_cell_leave(elmx_fiber *f);
 static void elmx_cells_heard(void);
 static void elmx_cores_stop(elmx_group *g);
+static void elmx_cores_drain(void);
 static void elmx_cores_end(elmx_group *g);
 static void elmx_cores_wait(elmx_group *g);
 static void elmx_cores_heard(void);
@@ -648,7 +654,8 @@ static void elmx_try_read(elmx_fiber *f) {
     for (;;) {
         ssize_t n = -1;
         errno = EAGAIN;
-        if (file->blocks ? elmx_can(fd, POLLIN) || !elmx_watch(fd) : file->readable || !file->watched) {
+        int last = f->idle && elmx_draining;
+        if (file->blocks ? elmx_can(fd, POLLIN) || !elmx_watch(fd) : file->readable || !file->watched || last) {
             if (f->op == ELMX_ACCEPT) {
                 n = accept4(fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
             } else {
@@ -678,6 +685,11 @@ static void elmx_try_read(elmx_fiber *f) {
             if (next > 0) continue;
             if (next == 0) {
                 if (!file->gone) file->readable = 0;
+                if (last) {
+                    elmx_drop(f->text);
+                    elmx_answer(f, f->op == ELMX_ACCEPT ? -ECANCELED : 0, elmx_no_text());
+                    return;
+                }
                 f->waits = ELMX_READS;
                 file->reader = f;
                 return;
@@ -970,7 +982,7 @@ static int64_t elmx_host_port(int64_t fd) {
 /* The pool. */
 
 enum { ELMX_READ_FILE, ELMX_WRITE_FILE, ELMX_APPEND_FILE, ELMX_REMOVE, ELMX_RENAME, ELMX_MAKE_DIRECTORY,
-       ELMX_LIST_DIRECTORY, ELMX_INFO, ELMX_OPEN_READ, ELMX_OPEN_WRITE, ELMX_LOOKUP, ELMX_PROCESS };
+       ELMX_LIST_DIRECTORY, ELMX_INFO, ELMX_OPEN_READ, ELMX_OPEN_WRITE, ELMX_LOOKUP, ELMX_PROCESS, ELMX_SQL };
 
 struct elmx_job {
     elmx_job *next;
@@ -988,6 +1000,7 @@ struct elmx_job {
     pid_t pid;
     int wake; /* An event that ends the wait for what the process writes. */
     int stop;
+    void (*stopped)(elmx_job *); /* Told of `stop`, if it is not NULL. */
 };
 
 #define ELMX_POOL_THREADS 4
@@ -1209,6 +1222,13 @@ static int64_t elmx_work(elmx_job *j) {
     return fd < 0 ? -(int64_t)errno : fd;
 }
 
+/* Gives a job back to the thread that waits for it. */
+static void elmx_job_give(elmx_job *j) {
+    j->next = j->host->done;
+    j->host->done = j;
+    elmx_wake(j->host->event);
+}
+
 static void *elmx_pool_thread(void *unused) {
     (void)unused;
     pthread_mutex_lock(&elmx_jobs.lock);
@@ -1224,27 +1244,30 @@ static void *elmx_pool_thread(void *unused) {
         pthread_mutex_unlock(&elmx_jobs.lock);
         j->code = elmx_work(j);
         pthread_mutex_lock(&elmx_jobs.lock);
-        j->next = j->host->done;
-        j->host->done = j;
-        elmx_wake(j->host->event);
+        elmx_job_give(j);
     }
     return NULL;
 }
 
-static void elmx_hire(void) {
+/* Starts a thread that signals leave alone: whether it runs. */
+static int elmx_start_thread(void *(*run)(void *), void *with, size_t stack) {
     pthread_attr_t attr;
     pthread_t thread;
     sigset_t all, before;
     sigfillset(&all);
     pthread_attr_init(&attr);
-    pthread_attr_setstacksize(&attr, 1 << 18);
+    pthread_attr_setstacksize(&attr, stack);
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
     pthread_sigmask(SIG_SETMASK, &all, &before);
-    int failed = pthread_create(&thread, &attr, elmx_pool_thread, NULL);
+    int failed = pthread_create(&thread, &attr, run, with);
     pthread_sigmask(SIG_SETMASK, &before, NULL);
     pthread_attr_destroy(&attr);
-    if (failed && elmx_jobs.threads == 0) elmx_out_of_memory();
-    if (!failed) elmx_jobs.threads++;
+    return !failed;
+}
+
+static void elmx_hire(void) {
+    if (elmx_start_thread(elmx_pool_thread, NULL, 1 << 18)) elmx_jobs.threads++;
+    else if (elmx_jobs.threads == 0) elmx_out_of_memory();
 }
 
 static int64_t elmx_host_job(int64_t op, elmx_w path, elmx_w data, elmx_w then) {
@@ -1297,7 +1320,9 @@ static void elmx_jobs_done(void) {
             j->code = elmx_file_open((int)j->code, 1);
             f->holds = j->code >= 0;
         }
-        elmx_answer(f, j->code, j->len ? elmx_str_of(j->bytes, (int64_t)j->len) : elmx_no_text());
+        elmx_answer(f, j->code, j->len == 0 ? elmx_no_text()
+                              : j->op == ELMX_SQL && j->code < 0 ? elmx_str_mend(j->bytes, (int64_t)j->len)
+                              : elmx_str_of(j->bytes, (int64_t)j->len));
         free(j->bytes);
         free(j->path);
         free(j);
@@ -1346,7 +1371,8 @@ static void elmx_cancel(elmx_fiber *f) {
         case ELMX_WORKS: { /* It ends by itself, but for a process. */
             elmx_job *j = (elmx_job *)(intptr_t)f->code;
             pthread_mutex_lock(&elmx_jobs.lock);
-            j->stop = 1;
+            __atomic_store_n(&j->stop, 1, __ATOMIC_RELAXED);
+            if (j->stopped) j->stopped(j);
             if (j->pid > 0) {
                 kill(j->pid, SIGKILL);
                 elmx_wake(j->wake);
@@ -1424,6 +1450,7 @@ static void elmx_step(elmx_fiber *f) {
     f->group = NULL;
     f->waits = ELMX_RUNS;
     f->holds = 0;
+    f->idle = 0;
     f->then = ELMX_NO_STEP;
     f->text = elmx_no_text();
     elmx_host.now = f;
@@ -1440,8 +1467,55 @@ static atomic_int elmx_signal;
 /* What wakes the program's first thread, the one a signal comes to. */
 static int elmx_signal_event;
 
+/* How long the servers have to end what they have begun, in ms. */
+#define ELMX_DRAIN_TIME 8000
+static double elmx_drain_until;
+static int elmx_drained;
+
+/* Ends what is idle on this thread, unless something has come for it. */
+static void elmx_drain(void) {
+    for (size_t fd = 0; fd < elmx_nfiles; fd++) {
+        elmx_fiber *f = elmx_files[fd].reader;
+        if (!f || !f->idle) continue;
+        elmx_files[fd].reader = NULL;
+        elmx_try(f);
+    }
+}
+
+/* The signal cancels the program, but servers first end what they have begun. */
 static void elmx_interrupt(void) {
-    if (elmx_signal && elmx_host.root) elmx_cancel(elmx_host.root);
+    if (!elmx_signal || !elmx_host.root) return;
+    if (elmx_servers > 0) {
+        if (!elmx_draining) {
+            elmx_drain_until = elmx_clock() + ELMX_DRAIN_TIME;
+            elmx_draining = 1;
+            elmx_drain();
+            elmx_cores_drain();
+            return;
+        }
+        if (elmx_clock() < elmx_drain_until) return;
+    } else if (elmx_draining) {
+        elmx_drained = 1;
+    }
+    elmx_cancel(elmx_host.root);
+}
+
+/* The next thing the running fiber waits for ends when the program is to stop. */
+static int64_t elmx_host_idle(int64_t unused) {
+    (void)unused;
+    elmx_host.now->idle = 1;
+    return 0;
+}
+
+/* Counts a server that ends what it has begun (1), or one that has (-1). */
+static int64_t elmx_host_serving(int64_t more) {
+    elmx_servers += (int)more;
+    return 0;
+}
+
+static int64_t elmx_host_stopping(int64_t unused) {
+    (void)unused;
+    return elmx_bool(elmx_draining);
 }
 
 static void elmx_on_signal(int signal_) {
@@ -1545,6 +1619,11 @@ static void elmx_wait_more(void) {
             left = left < 0 ? 0 : left > 1e9 ? 1e9 : ceil(left);
         }
     }
+    if (elmx_draining && elmx_host.root && elmx_servers > 0) {
+        double end = elmx_drain_until - elmx_clock();
+        end = end < 0 ? 0 : ceil(end);
+        if (left < 0 || end < left) left = end;
+    }
     elmx_poll((int)left);
     if (elmx_host.ntimers) {
         double now = elmx_clock();
@@ -1579,7 +1658,7 @@ static void elmx_host_run(void) {
     }
     elmx_flush();
 #ifndef ELMX_CHECK /* It ends as any other, to be checked. */
-    if (elmx_signal) {
+    if (elmx_signal && !elmx_drained) {
         signal(elmx_signal, SIG_DFL);
         raise(elmx_signal);
     }

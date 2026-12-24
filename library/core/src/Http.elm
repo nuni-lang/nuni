@@ -266,15 +266,21 @@ at the same time as the others, and its requests one after the other.
 
 A request may have a head of 64 KiB and a body of 16 MiB. A connection nothing comes from for a minute is closed.
 
+SIGTERM, or Ctrl-C, stops the program. The requests that have begun are answered first, if that takes no more
+than 8 seconds; then the task is cancelled, and what it is in, such as `Sqlite.withDatabase`, is closed.
+
 -}
 serve : { host : String, port_ : Int, limit : Int } -> (Request -> Task Never Response) -> Task String ()
 serve config handler =
-    Tcp.listen config
-        (\connection ->
-            requests handler connection Bytes.empty
-                |> Task.onError (\_ -> Task.succeed ())
-        )
-        |> Task.mapError Tcp.errorToString
+    Host.serve True config.host config.port_ config.limit (\fd -> requests handler { input = Host.Input fd, output = Host.Output fd } Bytes.empty)
+        |> Task.mapError
+            (\code ->
+                if code == 98 then
+                    "the address is in use"
+
+                else
+                    Host.message code
+            )
 
 
 maxHead : Int
@@ -349,7 +355,7 @@ answer handler connection head body after =
 
 respondTo : Tcp.Connection -> Head -> Response -> Task Never Bool
 respondTo connection head response =
-    send connection.output head.keep (head.request.method == "HEAD") response
+    send connection.output (head.keep && not (Host.stopping 0)) (head.request.method == "HEAD") response
         |> Task.map (\_ -> True)
         |> Task.onError (\_ -> Task.succeed False)
 
@@ -411,8 +417,27 @@ readHead connection buffer searched =
                 Task.fail (Refused 431)
 
             else
-                more connection buffer
+                (if Bytes.width buffer == 0 then
+                    idle (more connection buffer)
+
+                 else
+                    more connection buffer
+                )
                     |> Task.andThen (\longer -> readHead connection longer (max 0 (Bytes.width buffer - 3)))
+
+
+{-| Between two requests: when the program is to stop, nobody waits for the next one.
+-}
+idle : Task x a -> Task x a
+idle (Host.Task run) =
+    Host.Task
+        (\ok err ->
+            let
+                _ =
+                    Host.idle 0
+            in
+            run ok err
+        )
 
 
 endOfHead : Bytes

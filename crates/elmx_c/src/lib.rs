@@ -3,4 +3,4 @@
 
 mod c;
 
-pub use c::{RUNTIME, c};
+pub use c::{RUNTIME, SQLITE_MARK, c};

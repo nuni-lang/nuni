@@ -82,11 +82,22 @@ with its error. The runtime (`runtime/src/host.c`) keeps the fibers, timers, des
   and encoders from types, for any format, waits for type classes.
 - A call of a kernel function whose types are not all written is refused (`mono.rs`, `fits`): what it gave used to be
   taken for whatever its variable defaults to.
-- TLS and database drivers are left out.
+- TLS and the drivers of databases that are servers are left out.
+- SQLite is part of the runtime (`runtime/vendor/sqlite`, `runtime/src/sqlite.c`), linked only into a program that uses
+  `Sqlite`; it is compiled once and kept in `~/.cache/elmx`. A database has a thread that writes and up to eight that
+  read, each with its connection, so no core waits for the disk. Writes that come while the disk is busy share the next
+  commit, which is synced before any of them is answered; if it cannot be kept as a whole, or one of them leaves a
+  deferred foreign key open, each runs again on its own, so an answer is what it would have been alone. A transaction of
+  the program has the writer to itself; one in another is a savepoint. Values are named (`:id`) and never part of the
+  text. Rows are read with decoders like those of JSON.
+- `Http.serve` told to stop, by SIGTERM or SIGINT, takes no more connections, closes those that are idle, answers the
+  requests that have begun, for at most 8 seconds, and is then cancelled with the rest of the program, which exits with
+  0. `Tcp.listen` does not know what is idle, so it is cancelled at once.
 
 ### Handled by the runtime
 
-- The first SIGINT or SIGTERM cancels `main` and runs its cleanups; a second one ends the program.
+- The first SIGINT or SIGTERM cancels `main`, once its HTTP servers have ended what they had begun, and runs its
+  cleanups; a second one ends the program.
 - Standard output is written when the program waits, ends or has much to write, and at once to a
   terminal. If it cannot be written the program ends, quietly if its reader has gone, so `Console.print`
   never fails. A client that disconnects never ends a server.

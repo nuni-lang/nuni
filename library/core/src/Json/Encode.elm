@@ -1,6 +1,6 @@
 module Json.Encode exposing
     ( Value, encode
-    , string, int, float, bool, null
+    , string, int, float, bool, null, maybe
     , list, object, dict
     )
 
@@ -13,7 +13,7 @@ module Json.Encode exposing
             , ( "tags", list string tags )
             ]
 
-@docs Value, encode, string, int, float, bool, null, list, object, dict
+@docs Value, encode, string, int, float, bool, null, maybe, list, object, dict
 
 -}
 
@@ -24,6 +24,7 @@ import Elm.Kernel.Host
 import Elm.Kernel.String
 import Host exposing (Json(..))
 import List exposing ((::))
+import Maybe exposing (Maybe(..))
 import String exposing (String)
 
 
@@ -56,6 +57,21 @@ float =
 bool : Bool -> Value
 bool =
     JsonBool
+
+
+{-| `Nothing` is `null`.
+
+    maybe string link.note
+
+-}
+maybe : (a -> Value) -> Maybe a -> Value
+maybe encoder a =
+    case a of
+        Just b ->
+            encoder b
+
+        Nothing ->
+            JsonNull
 
 
 {-| -}

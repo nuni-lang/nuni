@@ -13,5 +13,10 @@ The server half works: `main : Task String ()`, files, processes, TCP and HTTP, 
 - JSON (`Json.Decode`, `Json.Encode`): against serde_json even in decoding large files, 1.5 times its time for small
   ones, and 1.1 to 2.3 times to write; 1.7 to 2.9 times as fast as Go. A service that reads and writes a record:
   625,000 requests/s on 12 cores (hyper and serde 340,000, Go 157,000).
+- SQLite (`Sqlite`, `Sqlite.Decode`, `Sqlite.Encode`): 49,000 durable inserts/s from 512 tasks at once, 960 from one;
+  670,000 reads of a row/s. `programs/links`, a service on it with sessions and JSON, against the same in Go
+  (net/http, go-sqlite3) and Rust (axum, rusqlite) on 12 cores: 231,000 lists/s (45,000, 34,000), 15,000 new links/s
+  (890, 940). The others commit each write alone. On one core Rust lists faster (35,800 to 31,300/s).
+- An HTTP server told to stop answers what it has begun and exits with 0.
 - Next: to be chosen. Handing work between cores only if measured to pay.
-- Open: TLS, large request bodies (hyper is faster), long computations starving other connections of their core.
+- Open: TLS, PostgreSQL, large request bodies (hyper is faster), long computations starving other connections of their core.

@@ -46,6 +46,12 @@ pub const RUNTIME: [&str; 13] = [
     include_str!("../../../runtime/src/cores.c"),
 ];
 
+/// What a program that uses SQLite starts with: it has to be linked.
+pub const SQLITE_MARK: &str = "#define ELMX_SQLITE\n";
+
+/// The runtime's part for SQLite, after the rest.
+const SQLITE: &str = include_str!("../../../runtime/src/sqlite.c");
+
 /// How much of a source name a C name carries.
 const NAME_BYTES: usize = 24;
 
@@ -69,10 +75,14 @@ pub fn c(low: &Low, names: &Interner) -> String {
         }
     }
     let (circles, circle) = circles(low);
+    let sqlite = low.funcs.iter().any(|f| {
+        f.stmts.iter().any(|s| matches!(s, Stmt::Let { op: Op::Prim(p, _), .. } if p.sqlite()))
+    });
+    let out = if sqlite { [SQLITE_MARK, &RUNTIME.concat(), SQLITE].concat() } else { RUNTIME.concat() };
     let mut e = Emitter {
         low,
         names,
-        out: RUNTIME.concat(),
+        out,
         closed,
         pool,
         circles,

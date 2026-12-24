@@ -174,6 +174,7 @@ impl Prim {
                 | Prim::HostRoom | Prim::HostSettle | Prim::HostSleep | Prim::HostReceive | Prim::HostReceiveInto | Prim::HostLine
                 | Prim::HostAccept | Prim::HostSend | Prim::HostSendPair | Prim::HostJob | Prim::HostConnect
                 | Prim::HostCellWait | Prim::HostJsonPushString | Prim::HostJsonPushName | Prim::HostJsonPushInt | Prim::HostJsonPushFloat
+                | Prim::HostSql | Prim::HostSqlPushInt | Prim::HostSqlPushFloat | Prim::HostSqlPushText
         )
     }
 
@@ -181,6 +182,11 @@ impl Prim {
     /// language runs without, in the Rust interpreters too.
     pub fn host(self) -> bool {
         self.info().name.starts_with("Host.")
+    }
+
+    /// Whether it is SQLite's, which is linked only into a program that uses it.
+    pub fn sqlite(self) -> bool {
+        self.info().name.starts_with("Host.sql")
     }
 
     /// Its facts.
@@ -482,6 +488,12 @@ prims! {
     HostJob: "Host.job" (Int, String, String, Then) -> Int, "elmx_host_job";
     /// Connects to an address.
     HostConnect: "Host.connect" (String, Int, Then) -> Int, "elmx_host_connect";
+    /// What the fiber waits for next ends when the program is to stop.
+    HostIdle: "Host.idle" (Int) -> Int, "elmx_host_idle";
+    /// Counts a server that ends what it has begun before the program stops (1), or one that has (-1).
+    HostServing: "Host.serving" (Int) -> Int, "elmx_host_serving";
+    /// Whether the servers are to do so now.
+    HostStopping: "Host.stopping" (Int) -> Bool, "elmx_host_stopping";
     /// Closes a descriptor.
     HostClose: "Host.close" (Int) -> Int, "elmx_host_close";
     /// Listens at an address: a descriptor, or an error below 0.
@@ -534,6 +546,26 @@ prims! {
     HostJsonPushInt: "Host.jsonPushInt" (String, Int) -> String, "elmx_json_push_int";
     /// Adds a `Float` to a text.
     HostJsonPushFloat: "Host.jsonPushFloat" (String, Float) -> String, "elmx_json_push_float";
+    /// What a database is to do (runtime/src/sqlite.c).
+    HostSql: "Host.sql" (Int, Int, Int, String, String, Then) -> Int, "elmx_host_sql";
+    /// Adds a value for a statement to others: its name, its kind, and it.
+    HostSqlPushInt: "Host.sqlPushInt" (String, String, Int, Int) -> String, "elmx_sql_push_int";
+    /// The same for a `Float`.
+    HostSqlPushFloat: "Host.sqlPushFloat" (String, String, Float) -> String, "elmx_sql_push_float";
+    /// The same for a text or bytes.
+    HostSqlPushText: "Host.sqlPushText" (String, String, Int, String) -> String, "elmx_sql_push_text";
+    /// How many rows (0) or columns (1) there are.
+    HostSqlCount: "Host.sqlCount" (String, Int) -> Int, "elmx_sql_count";
+    /// The column of a name.
+    HostSqlFind: "Host.sqlFind" (String, String) -> Int, "elmx_sql_find";
+    /// What a cell is of.
+    HostSqlKind: "Host.sqlKind" (String, Int) -> Int, "elmx_sql_kind";
+    /// A cell's `Int`.
+    HostSqlInt: "Host.sqlInt" (String, Int) -> Int, "elmx_sql_int";
+    /// A cell's `Float`.
+    HostSqlFloat: "Host.sqlFloat" (String, Int) -> Float, "elmx_sql_float";
+    /// A cell's text or bytes.
+    HostSqlText: "Host.sqlText" (String, Int) -> String, "elmx_sql_text";
     /// Ends the program.
     HostExit: "Host.exit" (Int) -> Any, "elmx_host_exit";
     /// The program's arguments.

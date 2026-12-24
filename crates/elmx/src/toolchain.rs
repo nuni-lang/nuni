@@ -2,6 +2,8 @@
 //! `$ELMX_CC`, compiling, and reading a run's exit back as an [`Outcome`]. Std-only, beside the
 //! runtime it compiles; the CLI and the suite call it, the driver never does.
 
+mod sqlite;
+
 use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::path::Path;
@@ -81,9 +83,23 @@ pub fn check_syntax(c: &str, source: &Path) -> Result<(), CompileError> {
 /// Runs the C compiler under `profile` on C program `c`, written to `source`, with `args`.
 fn cc_on(c: &str, source: &Path, profile: Profile, args: &[&OsStr]) -> Result<(), CompileError> {
     std::fs::write(source, c).map_err(CompileError::Io)?;
+    let mut all: Vec<OsString> = vec![source.into()];
+    if c.starts_with("#define ELMX_SQLITE\n") {
+        let built = sqlite::built(profile, source.parent().unwrap_or(Path::new(".")))?;
+        all.extend(["-I".into(), built.clone().into()]);
+        // An object among the arguments is one to link.
+        if args.contains(&"-o".as_ref()) {
+            all.push(built.join("sqlite3.o").into());
+        }
+    }
+    all.extend(args.iter().map(OsString::from));
+    run_cc(profile, &all)
+}
+
+/// Runs the C compiler under `profile` with `args`.
+fn run_cc(profile: Profile, args: &[OsString]) -> Result<(), CompileError> {
     let output = Command::new(cc())
         .args(profile.flags())
-        .arg(source)
         .args(args)
         .output()
         .map_err(CompileError::Io)?;

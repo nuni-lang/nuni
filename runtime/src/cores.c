@@ -215,7 +215,10 @@ static int64_t elmx_cores_ended(elmx_group *g) {
 }
 
 static void elmx_cores_heard(void) {
-    if (elmx_host.core) elmx_core_takes(elmx_host.core);
+    if (elmx_host.core) {
+        elmx_core_takes(elmx_host.core);
+        if (elmx_draining) elmx_drain();
+    }
     for (elmx_group *g = elmx_host.spread; g; g = g->next) {
         int64_t n = elmx_cores_ended(g);
         if (n > 0) elmx_group_left(g, n);
@@ -227,6 +230,17 @@ static void elmx_cores_wait(elmx_group *g) {
     for (int i = 0; i < elmx_core_count() && g->cores[i].started; i++) g->cores[i].asked = 1;
     int64_t n = elmx_cores_ended(g);
     if (n > 0) elmx_group_left(g, n);
+}
+
+/* Has each core end what is idle there, and say when its fibers end: the server waits for the last. */
+static void elmx_cores_drain(void) {
+    for (elmx_group *g = elmx_host.spread; g; g = g->next)
+        for (int i = 0; i < elmx_core_count() && g->cores[i].started; i++) {
+            g->cores[i].asked = 1;
+            elmx_wake(g->cores[i].event);
+        }
+    /* As in elmx_cores_stop. */
+    elmx_wake(elmx_host.event);
 }
 
 /* Cancels the fibers of `g` on its cores. */
@@ -285,7 +299,8 @@ static int64_t elmx_host_spread(int64_t group, int64_t code, elmx_w then) {
     elmx_drop(then);
     g->live += 1 - ended;
     best->live++;
-    if (best->asked) best->asked = 0; /* The group has room. */
+    /* The group has room. But a server that stops waits for each. */
+    if (best->asked != elmx_draining) best->asked = elmx_draining;
     pthread_mutex_lock(&best->lock);
     int first = best->len == 0;
     if (best->len == best->cap) best->given = elmx_grow(best->given, &best->cap, sizeof *best->given);
