@@ -463,6 +463,30 @@ impl Heap {
         Ok((copy, Value::Int(0)))
     }
 
+    /// Sort the consumed list by an integer slot, returning a block starting at zero.
+    pub(crate) fn sort_int(&mut self, v: Value, at: Value, slot: usize) -> Result<Value, Trap> {
+        if v == Value::Imm(NIL) {
+            return Ok(v);
+        }
+        let (v, at) = self.own(v, at)?;
+        if at != Value::Int(0) {
+            self.lend(v, at)?;
+            let list = self.building(v)?;
+            let skip = list.used * list.width();
+            list.words.drain(..skip);
+            list.used = 0;
+            self.used -= skip * WORD;
+        }
+        let list = self.building(v)?;
+        let mut elements: Vec<_> = list.words.chunks_exact(list.width()).collect();
+        elements.sort_by_key(|words| {
+            let Value::Int(key) = words[slot] else { unreachable!("an integer sort key") };
+            key
+        });
+        list.words = elements.into_iter().flatten().copied().collect();
+        Ok(v)
+    }
+
     /// The list at `at` of `v` with element `i` made `words`, all consumed.
     pub(crate) fn set(&mut self, v: Value, at: Value, i: Value, words: &[Value]) -> Result<(Value, Value), Trap> {
         let (v, at) = self.own(v, at)?;

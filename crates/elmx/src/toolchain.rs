@@ -25,7 +25,7 @@ pub enum Profile {
 impl Profile {
     /// The compiler flags.
     pub fn flags(self) -> impl Iterator<Item = &'static str> {
-        const COMMON: [&str; 6] = [
+        const COMMON: [&str; 7] = [
             "-std=c11",
             "-pthread",
             "-fstack-clash-protection",
@@ -33,6 +33,9 @@ impl Profile {
             "-ffp-contract=off",
             // A constant's count of 0 keeps it from being freed or grown, which gcc cannot see.
             "-Wno-free-nonheap-object",
+            // gcc 16.2 takes an argument that is 65536 at one call and 0 at others to be always 0
+            // (tests/host/Files.elm).
+            "-fno-ipa-vrp",
         ];
         let own: &[&str] = match self {
             // Without the second, where a hot loop lands decides its speed: 30 % of bench Points.

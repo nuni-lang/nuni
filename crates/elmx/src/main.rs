@@ -8,8 +8,8 @@
 //!                                    type of every expression
 //! elmx check <dir> [--through PHASE] [--jobs N]
 //!                                    check the Elm project in <dir> (its elm.json)
-//! elmx build <file> [-o OUT]         compile the program whose `main` is a `String`
-//! elmx run <file>                    compile it, run it, and pass its exit through
+//! elmx build <file> [-o OUT]         compile the program `main` is: a `Task String ()` or a `String`
+//! elmx run <file> [ARGUMENT...]      compile it, run it, and pass its exit through
 //! elmx --version                     the version, and whether this is a release build
 //! ```
 //!
@@ -73,7 +73,7 @@ const USAGE: &str = "usage:
   elmx dump types <file> [--expressions] [--json]
   elmx check <dir> [--through PHASE] [--jobs N]
   elmx build <file> [-o OUT]
-  elmx run <file>
+  elmx run <file> [ARGUMENT...]
   elmx --version
   elmx --help";
 
@@ -136,11 +136,12 @@ COMMANDS
       time in microseconds on stderr (perf/README.md).
       PHASE is the last phase checked: syntax, imports, names, types, patterns
       (exhaustiveness: missing and redundant patterns) or main (the default: `main` is
-      an `Html msg` or a `Program flags model msg` whose flags JSON can carry).
+      a `Task String ()` or a `String`; or what Elm has it be, which elmx does not build).
 
   elmx build <file> [-o OUT]
-      Compiles the file to a native program that prints its `main`, which must be a
-      `String`, and a newline. A file in a source directory of the nearest elm.json is
+      Compiles the file to a native program that runs its `main`, a `Task String ()` (if it
+      fails, its `String` goes to stderr and the exit status is 1), or prints it, a `String`,
+      and a newline. A file in a source directory of the nearest elm.json is
       built with that project's modules and dependencies; any other file is a program by
       itself, with elm/core. A primitive `main` reaches that elmx lacks is a `backend`
       error (8001 or 8002). The C program goes to .elmx/MODULE.c and the binary to OUT (default
@@ -149,8 +150,8 @@ COMMANDS
       `check`'s timing lines, with the backend's stages (core, mono, optimize, low, trmc, perceus, c) and the C
       compiler (cc) after the phases (perf/README.md).
 
-  elmx run <file>
-      Builds the file as `build` does, to .elmx/MODULE, then runs it: its output, and
+  elmx run <file> [ARGUMENT...]
+      Builds the file as `build` does, to .elmx/MODULE, then runs it with the arguments: its output, and
       its exit status as elmx's. A program that stops writes `elmx: trap KIND` on stderr
       (for todo, followed by its message as written) and exits with its status: todo (12,
       `Debug.todo`), incomplete-match (13), function-equality (14: `==` on functions), stack (20:
@@ -469,6 +470,11 @@ fn build_args<'s>(command: &str, args: &[&'s str]) -> Result<(&'s str, Option<&'
 /// `elmx build` and `elmx run`: builds the program of FILE into OUT (`.elmx/<Module>` by
 /// default); `run` then runs it and exits with its exit code.
 fn build_command(command: &str, args: &[&str], o: &mut Output) -> Result<ExitCode, String> {
+    // What follows the file to run is the program's.
+    let (args, given) = match args {
+        [file, given @ ..] if command == "run" => (&[*file][..], given),
+        _ => (args, &[][..]),
+    };
     let (file, out) = build_args(command, args)?;
     if let Some(out) = out {
         check_output(file, Path::new(out))?;
@@ -537,23 +543,24 @@ fn build_command(command: &str, args: &[&str], o: &mut Output) -> Result<ExitCod
     let compiling = std::time::Instant::now();
     let staged = stage(c, entry, &out)?;
     timings(o, &[("cc", compiling.elapsed())]);
-    let code = if command == "run" {
-        let status = std::process::Command::new(&staged)
-            .status()
-            .map_err(|e| format!("elmx: cannot run {}: {e}", staged.display()));
-        status.map(|s| {
-            use std::os::unix::process::ExitStatusExt;
-            let code = s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0));
-            ExitCode::from(code as u8)
-        })
-    } else {
-        Ok(ExitCode::SUCCESS)
-    };
+    let program = (command == "run").then(|| {
+        let program = std::process::Command::new(&staged).args(given).spawn();
+        program.map_err(|e| format!("elmx: cannot run {}: {e}", staged.display()))
+    });
+    // Before the program ends, as a server may never do.
     let renamed = std::fs::rename(&staged, &out).map_err(|e| {
         let _ = std::fs::remove_file(&staged);
         format!("elmx: {}: {e}", out.display())
     });
-    renamed.and(code)
+    let code = match program {
+        None => ExitCode::SUCCESS,
+        Some(program) => {
+            use std::os::unix::process::ExitStatusExt;
+            let status = program?.wait().map_err(|e| format!("elmx: {e}"))?;
+            ExitCode::from(status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)) as u8)
+        }
+    };
+    renamed.map(|()| code)
 }
 
 /// Refuses an OUT that is the program's own source (any path to it) or lies in a directory

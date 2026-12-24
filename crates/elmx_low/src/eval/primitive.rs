@@ -28,6 +28,7 @@ pub(crate) fn call(p: Prim, heap: &mut Heap, args: &[Value]) -> Result<Value, Tr
     };
     let truth = |k: usize| Ok(int(k)? == i64::from(TRUE));
     match p {
+        Prim::ListSortInt => heap.sort_int(args[0], args[1], int(2)? as usize),
         Prim::ListLength => {
             let (mut block, mut at) = (args[0], int(1)?);
             let mut n = 0;
@@ -238,7 +239,46 @@ pub(crate) fn call(p: Prim, heap: &mut Heap, args: &[Value]) -> Result<Value, Tr
             eprintln!("{}: {}", text(heap, args[0])?, text(heap, args[1])?);
             Ok(bool(true))
         }
+        Prim::ByteAt => {
+            let i = usize::try_from(int(1)?).ok();
+            let s = heap.str(args[0])?;
+            Ok(Value::Int(i.and_then(|i| s.get(i).copied()).map_or(-1, i64::from)))
+        }
+        Prim::BytesSlice => {
+            let s = heap.str(args[0])?;
+            let to = int(2)?.clamp(0, s.len() as i64) as usize;
+            let from = (int(1)?.max(0) as usize).min(to);
+            let piece = s[from..to].to_vec();
+            heap.string(piece)
+        }
+        Prim::BytesFind => {
+            let (sub, s, from) = (heap.str(args[0])?, heap.str(args[1])?, int(2)?.max(0) as usize);
+            let at = (from..=s.len()).find(|&i| s[i..].starts_with(sub));
+            Ok(Value::Int(at.map_or(-1, |i| i as i64)))
+        }
+        Prim::BytesValid => {
+            let s = heap.str(args[0])?;
+            let n = std::str::from_utf8(s).map_or_else(|e| e.valid_up_to(), |_| s.len());
+            Ok(Value::Int(n as i64))
+        }
+        Prim::BytesMend => {
+            let mut s = heap.str(args[0])?.to_vec();
+            let mut at = 0;
+            while let Err(e) = std::str::from_utf8(&s[at..]) {
+                at += e.valid_up_to();
+                s.splice(at..=at, *b"\xEF\xBF\xBD");
+                at += 3;
+            }
+            heap.string(s)
+        }
+        Prim::BytesPush => {
+            let mut s = heap.str(args[0])?.to_vec();
+            s.push(int(1)? as u8);
+            heap.drop(args[0])?;
+            heap.string(s)
+        }
         Prim::Todo => Err(Trap::Todo(heap.str(args[0])?.to_vec())),
+        _ => Err(Trap::Internal(format!("the interpreter has no host for {p:?}"))),
     }
 }
 
@@ -317,6 +357,12 @@ mod tests {
             assert_eq!(args.len(), info.operands().len());
             if matches!(info.prim, Prim::ListGet | Prim::ListSet | Prim::ListPush | Prim::ListAppend) {
                 assert!(info.helper.is_empty());
+                continue;
+            }
+            if info.prim.host() {
+                assert!(!info.pure, "{info:?}");
+                let got = call(info.prim, &mut heap, &args);
+                assert!(matches!(got, Err(Trap::Internal(_))), "the interpreter has no host: {got:?}");
                 continue;
             }
             if info.prim.consumes() {

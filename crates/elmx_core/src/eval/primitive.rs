@@ -32,7 +32,7 @@ impl Primitive {
             "List.cons" => Self::Cons,
             "Debug.toString" => Self::Debug,
             // Overloads have the same arity. call chooses on the actual values.
-            _ => Self::Op(PRIMS.iter().find(|p| p.name == name)?.prim),
+            _ => Self::Op(PRIMS.iter().find(|p| !p.name.is_empty() && p.name == name)?.prim),
         })
     }
 
@@ -97,6 +97,18 @@ impl Primitive {
                 }
                 prefix.push(args[2]);
                 heap.list_onto(prefix, heap.field(xs, 1))
+            }
+            Prim::ListSortInt => {
+                let rank = int(2)?;
+                let field = heap.core.field_ranks.iter()
+                    .find_map(|(&name, &r)| (i64::from(r) == rank).then_some(name));
+                let mut items = heap.items(args[0]);
+                items.sort_by_key(|&item| {
+                    let key = field.map_or(item, |name| heap.access(item, name));
+                    let Value::Int(n) = key else { unreachable!("an integer sort key") };
+                    n
+                });
+                heap.list_onto(items, Value::Imm(UnionId::LIST, NIL))
             }
             Prim::ListAppend => {
                 let items = heap.items(args[0]);
@@ -306,7 +318,40 @@ impl Primitive {
                 eprintln!("{}: {}", text(heap, args[0])?, text(heap, args[1])?);
                 Ok(bool(true))
             }
+            Prim::ByteAt => {
+                let i = usize::try_from(int(1)?).ok();
+                Ok(Value::Int(i.and_then(|i| heap.str(args[0]).get(i).copied()).map_or(-1, i64::from)))
+            }
+            Prim::BytesSlice => {
+                let s = heap.str(args[0]);
+                let to = int(2)?.clamp(0, s.len() as i64) as usize;
+                let from = (int(1)?.max(0) as usize).min(to);
+                let piece = s[from..to].to_vec();
+                heap.string(&piece)
+            }
+            Prim::BytesFind => {
+                let (sub, s, from) = (heap.str(args[0]), heap.str(args[1]), int(2)?.max(0) as usize);
+                let at = (from..=s.len()).find(|&i| s[i..].starts_with(sub));
+                Ok(Value::Int(at.map_or(-1, |i| i as i64)))
+            }
+            Prim::BytesValid => {
+                let s = heap.str(args[0]);
+                let n = std::str::from_utf8(s).map_or_else(|e| e.valid_up_to(), |_| s.len());
+                Ok(Value::Int(n as i64))
+            }
+            Prim::BytesMend => {
+                let mut s = heap.str(args[0]).to_vec();
+                let mut at = 0;
+                while let Err(e) = std::str::from_utf8(&s[at..]) {
+                    at += e.valid_up_to();
+                    s.splice(at..=at, *b"\xEF\xBF\xBD");
+                    at += 3;
+                }
+                heap.string(&s)
+            }
+            Prim::BytesPush => heap.push_bytes(args[0], &[int(1)? as u8]),
             Prim::Todo => Err(Trap::Todo(heap.str(args[0]).to_vec())),
+            _ => Err(Trap::Internal(format!("the interpreter has no host for {p:?}"))),
         }
     }
 }
@@ -350,6 +395,10 @@ mod tests {
     #[test]
     fn every_primitive_has_a_matching_source_arity() {
         for info in PRIMS {
+            if info.name.is_empty() {
+                assert!(Primitive::named(info.name).is_none());
+                continue;
+            }
             let p = Primitive::named(info.name).unwrap();
             assert_eq!(p.arity() as usize, info.params.len(), "{info:?}");
         }

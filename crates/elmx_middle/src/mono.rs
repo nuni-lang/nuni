@@ -286,7 +286,7 @@ impl<'c> Mono<'c> {
         let (types, known) = (&self.out.types, &self.src.known);
         PRIMS
             .iter()
-            .find(|i| i.name == name && i.params[0].admits(arg, types, known))
+            .find(|i| !i.name.is_empty() && i.name == name && i.params[0].admits(arg, types, known))
             .map(|i| i.prim)
     }
 
@@ -1195,6 +1195,10 @@ mod tests {
             let params: Vec<TypeId> = info.params.iter().map(&mut at).collect();
             let result = at(&info.result);
             let ty = t.arrows(&params, result);
+            if info.name.is_empty() {
+                assert_eq!(m.resolve(info.name, ty, site), None);
+                continue;
+            }
             assert_eq!(m.resolve(info.name, ty, site), Some(Expr::Prim(info.prim)), "{info:?}");
         }
     }

@@ -107,6 +107,17 @@ static int elmx_fits(size_t bytes) {
     return bytes <= elmx_live_limit && elmx_live_bytes <= elmx_live_limit - bytes;
 }
 
+/* Has the system back the `bytes` at `at` by small pages: where it uses huge ones by itself, the
+ * first byte of the heap and the first of the stack took 2 MiB each. A system without the choice
+ * refuses, and may. */
+#define ELMX_HUGE ((size_t)1 << 21)
+
+static void elmx_small_pages(char *at, size_t bytes) { madvise(at, bytes, MADV_NOHUGEPAGE); }
+
+/* The pages the first segment hands out from its small ones. A heap that outgrows them goes on
+ * past ELMX_HUGE, with huge ones: a fault for each 4 KiB would take longer. */
+#define ELMX_FEW 8
+
 /* Maps a segment, aligned to its size: twice as much, less what is outside it. */
 static void elmx_map_segment(void) {
     char *at = mmap(NULL, 2 * ELMX_SEGMENT, PROT_READ | PROT_WRITE,
@@ -115,6 +126,7 @@ static void elmx_map_segment(void) {
     size_t before = (size_t)(-(uintptr_t)at & (ELMX_SEGMENT - 1));
     if (before != 0) munmap(at, before);
     munmap(at + before + ELMX_SEGMENT, ELMX_SEGMENT - before);
+    if (elmx_segments == NULL) elmx_small_pages(at + before, ELMX_HUGE);
     elmx_segment *segment = (elmx_segment *)(at + before);
     segment->next = elmx_segments;
     elmx_segments = segment;
@@ -146,6 +158,7 @@ static elmx_page *elmx_new_page(uint32_t words) {
         elmx_pool.kept -= page->full;
     } else {
         if (elmx_segment_used == ELMX_PAGES) elmx_map_segment();
+        if (elmx_segment_used == ELMX_FEW && elmx_segments->next == NULL) elmx_segment_used = ELMX_HUGE / ELMX_PAGE;
         page = &elmx_segments->pages[elmx_segment_used++];
     }
     char *start = elmx_page_start(page);

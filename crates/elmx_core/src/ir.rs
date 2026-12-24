@@ -93,6 +93,8 @@ pub struct Known {
     pub set: Option<UnionId>,
     /// `List.append`, what `++` on lists is (lowered Core only).
     pub list_append: Option<DefId>,
+    /// The rank of elm/core's List.sortBy, shared by its monomorphic instances.
+    pub list_sort_by_rank: Option<u32>,
 }
 
 impl Core {

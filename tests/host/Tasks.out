@@ -1,0 +1,41 @@
+Ok 0
+Ok ()
+Ok [1,2,3]
+Ok []
+Ok [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]
+Ok 20000
+open x
+open y
+close y
+close x
+Err "bad"
+open slow
+open fast
+close fast
+close slow
+Ok "fast"
+Err "first"
+open outer
+get
+open inner
+close inner
+late
+close outer
+Ok Nothing
+open deep
+open raced
+close raced
+close deep
+Ok Nothing
+back got
+Ok Nothing
+[1,2]
+Ok Nothing
+last
+Err 2
+again
+again
+body
+open main
+close main
+exit 1

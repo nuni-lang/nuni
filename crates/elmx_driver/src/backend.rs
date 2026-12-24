@@ -6,9 +6,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use elmx_base::{ByteRange, Diagnostic, FileId, Interner, ModuleId, Phase, codes};
-use elmx_core::{Core, DefId, Type};
-use elmx_ir::{DefIndex, Interface};
+use elmx_base::{ByteRange, Diagnostic, FileId, Interner, ModuleId, Phase, Range, Symbol, codes};
+use elmx_core::{Body, Core, Def, DefId, Expr, Type};
+use elmx_ir::{Class, DefIndex, Interface};
 
 use crate::{ModuleOutcome, Options, Project, ProjectResult, Retain, Verdict, check};
 
@@ -41,7 +41,7 @@ pub fn backend(
     modules: &[elmx_core::Module<'_>],
     interfaces: &[Arc<Interface>],
     names: &Interner,
-    roots: impl FnOnce(&Core) -> Result<Vec<DefId>, Diagnostic>,
+    roots: impl FnOnce(&mut Core) -> Result<Vec<DefId>, Diagnostic>,
 ) -> Stages {
     let mut timings = Vec::new();
     let core = timed(&mut timings, "core", || elmx_core::lower(modules, interfaces, names));
@@ -55,7 +55,7 @@ pub fn backend(
         diagnostics: Vec::new(),
         timings,
     };
-    match roots(&stages.core) {
+    match roots(&mut stages.core) {
         Ok(roots) => stages.roots = roots,
         Err(d) => {
             stages.diagnostics.push(d);
@@ -119,7 +119,7 @@ pub fn monomorphic_roots(core: &Core, id: ModuleId, count: usize) -> Vec<DefId> 
 /// Where a build starts.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Roots {
-    /// The entry module's `main`, which must be a `String` (the entry rule).
+    /// The entry module's `main`, which must be a `Task String ()` or a `String` (the entry rule).
     Main,
     /// Every monomorphic top-level definition of the root package ([`monomorphic_roots`]),
     /// with no entry rule.
@@ -195,9 +195,9 @@ fn program(result: &ProjectResult) -> Vec<elmx_core::Module<'_>> {
 }
 
 /// The entry rule: the module named `entry` among `modules` (or the only one, if `None`)
-/// defines `main`, a `String`.
+/// defines `main`, a `Task String ()` or a `String`.
 fn main<'r>(
-    core: &Core,
+    core: &mut Core,
     mut modules: impl Iterator<Item = &'r ModuleOutcome> + Clone,
     entry: Option<&str>,
     names: &Interner,
@@ -219,12 +219,62 @@ fn main<'r>(
         let message = format!("module `{}` has no `main` to run", module.name);
         return Err(entry_rule(ByteRange::default(), module.file, message));
     };
-    if core.types[core.defs[main].ty] != Type::String {
-        let message = "`main` is not a `String`: elmx runs a program whose `main` is the text \
-                       it prints";
-        return Err(entry_rule(core.defs[main].site.span, module.file, message.into()));
+    if core.types[core.defs[main].ty] == Type::String {
+        return Ok(vec![main]);
     }
-    Ok(vec![main])
+    if let Some(first) = first_step(core, main, names) {
+        return Ok(vec![first]);
+    }
+    let message = "`main` is neither a `Task String ()` nor a `String`: elmx runs the task, whose \
+                   failure is its message, or prints the text";
+    Err(entry_rule(core.defs[main].site.span, module.file, message.into()))
+}
+
+/// A new definition, the first step of `main` (`Host.perform main`), if `main` is a task that
+/// gives `()` and whose failure is a `String` or of any type.
+fn first_step(core: &mut Core, main: DefId, names: &Interner) -> Option<DefId> {
+    let (host, name) = (names.get("Host")?, names.get("perform")?);
+    let perform = core.defs.iter_enumerated().find_map(|(d, def)| {
+        let home = def.site.home;
+        ((home.author, home.project, home.module, def.site.name) == (Symbol::ELM, Symbol::CORE, host, name))
+            .then_some(d)
+    })?;
+    let takes = core.defs[perform].ty;
+    let Type::Fn([wanted, int]) = core.types[takes] else { return None };
+    let Type::Union(union, ref want) = core.types[wanted] else { return None };
+    let want = want.clone();
+    let Def { ref quant, ty, site, .. } = core.defs[main];
+    let Type::Union(of, ref have) = core.types[ty] else { return None };
+    if of != union {
+        return None;
+    }
+    // What `main` is not particular about is as `perform` takes it.
+    let mut at = Vec::new();
+    for &q in quant {
+        let mut uses = have.iter().zip(&want).filter_map(|(&h, &w)| (h == q).then_some(w));
+        let ty = uses.next()?;
+        // A shared variable in Task a a cannot be both String and ().
+        if uses.any(|other| other != ty) {
+            return None;
+        }
+        // Of the two possible arguments only String admits any classes.
+        if let Type::Var { class: Some(class), .. } = core.types[q]
+            && (class == Class::Number || core.types[ty] != Type::String)
+        {
+            return None;
+        }
+        at.push(ty.0);
+    }
+    if have.iter().zip(&want).any(|(h, w)| h != w && !quant.contains(h)) {
+        return None;
+    }
+    let mut body = Body::default();
+    let at = body.list(at);
+    let main = body.push(Expr::Global(main, at), wanted, site.span);
+    let func = body.push(Expr::Global(perform, Range::default()), takes, site.span);
+    let args = body.list([main.0]);
+    body.root = body.push(Expr::App { func, args }, int, site.span);
+    Some(core.defs.push(Def { site, rank: u32::MAX, quant: Vec::new(), ty: int, body }))
 }
 
 fn entry_rule(at: ByteRange, file: FileId, message: String) -> Diagnostic {

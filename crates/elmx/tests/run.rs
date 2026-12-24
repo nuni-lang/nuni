@@ -135,7 +135,7 @@ fn errors_in_the_program_exit_1_with_their_diagnostics() {
 fn usage_and_the_c_compiler_exit_2() {
     let dir = workdir("exit-2");
     program(&dir, HELLO);
-    for args in [&["build"][..], &["run", "a.elm", "b.elm"], &["run", "-o", "x", "Main.elm"]] {
+    for args in [&["build"][..], &["run"], &["run", "-o", "x", "Main.elm"]] {
         let ran = elmx(&dir, args, &[]);
         assert_eq!(ran.code, 2, "{args:?}");
         assert!(ran.stderr.contains("usage:"), "{args:?}: {}", ran.stderr);
@@ -216,4 +216,13 @@ fn an_output_in_a_missing_directory_is_named_as_such() {
     let ran = elmx(&dir, &["build", "Main.elm", "-o", "sub/x/hello"], &[]);
     assert_eq!((ran.code, ran.stderr.as_str()), (2, "elmx: sub/x: no such directory\n"));
     assert_eq!(files(&dir), ["Main.elm"]);
+}
+
+#[test]
+fn run_passes_arguments_and_the_error_of_a_task() {
+    let source = "module Main exposing (main)\n\nimport Console\nimport Env\nimport Task exposing (Task)\n\n\nmain : Task String ()\nmain =\n    Console.print (String.join \"|\" Env.arguments)\n        |> Task.andThen (\\_ -> Task.fail \"no luck\")\n";
+    let dir = workdir("arguments");
+    program(&dir, source);
+    let ran = elmx(&dir, &["run", "Main.elm", "-o", "a b", "é"], &[]);
+    assert_eq!((ran.stdout.as_str(), ran.stderr.as_str(), ran.code), ("-o|a b|é\n", "no luck\n", 1));
 }

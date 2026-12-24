@@ -218,7 +218,7 @@ static inline int64_t elmx_list_lend(elmx_w v, int64_t at) {
 }
 
 static inline int64_t elmx_list_more(elmx_w v, int64_t at) {
-    return at < ELMX_BLOCK(v)->end ? ELMX_CONS : ELMX_NIL;
+    return __builtin_expect(at < ELMX_BLOCK(v)->end, 1) ? ELMX_CONS : ELMX_NIL;
 }
 
 /* `v`, which holds few of the elements it has room for, as a block of their size. */
@@ -404,5 +404,92 @@ static elmx_list elmx_list_append(elmx_list l, elmx_list end, uint8_t width, uin
         at = (elmx_list){from->next, from->next_at};
     }
     elmx_drop(end.block);
+    return l;
+}
+
+/* Stable sort on an Int or an inline Int field. The compiler supplies its word
+ * position here and its field rank for Core, whose records still have names.
+ * The list is consumed. A sorted list can stay shared, even across blocks. */
+static elmx_list elmx_list_sort_int(elmx_list l, int64_t slot, int64_t rank) {
+    (void)rank;
+    if (elmx_list_empty(l)) return l;
+    const uint8_t width = ELMX_H(l.block)->tag, scan = ELMX_H(l.block)->scan;
+    if (slot < scan || slot >= width) elmx_internal("invalid integer sort key");
+    int ascending = 1, descending = 1;
+    int64_t prev = (int64_t)elmx_list_item(l.block, l.at, slot, width);
+    uint64_t varying = 0;
+    for (elmx_list it = elmx_list_rest(l); !elmx_list_empty(it);) {
+        const elmx_block *b = ELMX_BLOCK(it.block);
+        for (size_t i = (size_t)it.at; i < b->end; i++) {
+            int64_t key = (int64_t)b->at[i * width + slot];
+            ascending &= prev <= key;
+            descending &= prev > key;
+            varying |= (uint64_t)prev ^ (uint64_t)key;
+            prev = key;
+        }
+        it = (elmx_list){b->next, b->next_at};
+    }
+    if (ascending) return l;
+
+    l = elmx_list_own(l, 0, width, scan);
+    elmx_block *b = ELMX_BLOCK(l.block);
+    elmx_list_trim(b, l.at);
+    elmx_w *data = b->at + (size_t)l.at * width;
+    size_t n = b->end - (size_t)l.at, bytes = width * sizeof(elmx_w);
+    if (descending) {
+        /* Strictly decreasing, so reversing cannot reorder equal keys. */
+        for (size_t i = 0; i < n / 2; i++) {
+            elmx_w *a = data + i * width, *z = data + (n - i - 1) * width;
+            for (size_t k = 0; k < width; k++) {
+                elmx_w tmp = a[k];
+                a[k] = z[k];
+                z[k] = tmp;
+            }
+        }
+        return l;
+    }
+    if (n <= 32) {
+        /* Insertion sort avoids the bucket table and scratch block on short lists. */
+        for (size_t i = 1; i < n; i++) {
+            elmx_w *x = data + i * width, *to = x;
+            while (to > data && (int64_t)(to - width)[slot] > (int64_t)x[slot]) to -= width;
+            if (to != x) {
+                elmx_w item[UINT8_MAX];
+                memcpy(item, x, bytes);
+                memmove(to + width, to, (size_t)(x - to) * sizeof(elmx_w));
+                memcpy(to, item, bytes);
+            }
+        }
+        return l;
+    }
+
+    /* Move whole elements in encounter order, least significant byte first.
+     * Flipping the sign bit puts negative keys first. The scratch block never
+     * owns the pointers, so only the final permutation is counted. */
+    elmx_w scratch = elmx_list_block(n, 0, width, scan);
+    elmx_w *src = data, *dst = ELMX_BLOCK(scratch)->at;
+    for (unsigned shift = 0; shift < 64; shift += 8) {
+        if ((uint8_t)(varying >> shift) == 0) continue;
+        size_t pos[256] = {0};
+        unsigned flip = shift == 56 ? 128 : 0;
+        for (size_t i = 0; i < n; i++)
+            pos[(uint8_t)(src[i * width + slot] >> shift) ^ flip]++;
+        size_t start = 0;
+        for (size_t i = 0; i < 256; i++) {
+            size_t count = pos[i];
+            pos[i] = start;
+            start += count;
+        }
+        for (size_t i = 0; i < n; i++) {
+            const elmx_w *x = src + i * width;
+            size_t j = pos[(uint8_t)(x[slot] >> shift) ^ flip]++;
+            memcpy(dst + j * width, x, bytes);
+        }
+        elmx_w *tmp = src;
+        src = dst;
+        dst = tmp;
+    }
+    if (src != data) memcpy(data, src, n * bytes);
+    elmx_free(ELMX_H(scratch));
     return l;
 }

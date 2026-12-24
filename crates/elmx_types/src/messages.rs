@@ -244,5 +244,5 @@ pub(crate) fn bad_flags(why: &str) -> String {
 /// `shown` from [`show_type`] (plan E6-D5: within the message bounds; Elm: `Main.hs:39`,
 /// `BadType`).
 pub(crate) fn bad_main_type(shown: &str) -> String {
-    format!("`main` must be an `Html msg` or a `Program flags model msg`, not `{shown}`")
+    format!("`main` must be a `Task String ()` or a `String`, not `{shown}`")
 }

@@ -22,92 +22,57 @@ It follows that an ordinary call can be impure. Such calls run exactly where the
 `let` definitions in source order, an unused one included. The optimizer may not merge, move or
 drop a call that can reach an impure host function. It works that out itself; types don't show it.
 
-## Proposed, open to critique
+## The library for servers
 
-- `main : Task String ()`. A failure prints its `String` to stderr and exits with 1.
+- `main` is a `Task String ()`, or a `String` to print. A failure prints its `String` to stderr and
+  exits with 1.
 - `Int` is 64-bit and wraps; `Bitwise` works on all 64 bits. Division and remainder by zero give 0.
 - One thread runs all Elm code, so counts are not atomic. I/O overlaps through an event loop.
-  Blocking calls go to a small pool that never touches Elm values.
+  Blocking calls (files, names, processes) go to a small pool that never touches Elm values.
 
-### Command-line programs
+The modules are `Task`, `Console`, `Env`, `File`, `Process`, `Stream`, `Tcp`, `Http`, `Bytes`, `Time` and
+`Random`; their sources in `library/core/src` document each function. What is async is a `Task`
+(`File.read`, `Console.readLine`, `Tcp.connect`); what is not is a value or a call (`Env.get`,
+`Time.now ()`, `Random.int 1 6`, `Process.exit 2`). `Time.now` takes `()` because a name without
+arguments is computed once.
 
-```elm
--- Env: copied once, before main starts
-arguments        : List String
-get              : String -> Maybe String
-workingDirectory : String
+A `Task` is itself plain Elm, in the hidden module `Host`: a function of what to do with its value and
+with its error. The runtime (`runtime/src/host.c`) keeps the fibers, timers, descriptors and pool.
 
--- Console
-print      : String -> Task Console.Error ()
-printError : String -> Task Console.Error ()
-readLine   : Task Console.Error (Maybe String)      -- Nothing at the end of input
-
--- Process
-exit  : Int -> a
-sleep : Float -> Task x ()             -- milliseconds
-run   : String -> List String -> Task Process.Error { exitCode : Int, stdout : String, stderr : String }
-
--- File
-read, readBytes, write, writeBytes, append, list, info, makeDirectory, rename, remove
-
--- Time and Random
-Time.now        : () -> Posix           -- () because a name without arguments is computed once
-Time.elapsed    : () -> Float           -- monotonic
-Random.generate : Generator a -> a
-Crypto.Random.bytes : Int -> Bytes      -- cryptographically secure
-```
-
-### Streams
-
-```elm
-read        : Input -> Task Stream.Error (Maybe Bytes)
-write       : Bytes -> Output -> Task Stream.Error ()
-closeInput  : Input -> Task Stream.Error ()    -- closing twice is fine
-closeOutput : Output -> Task Stream.Error ()   -- a failed flush is reported here
-
-Console.stdin  : Input
-Console.stdout : Output
-File.openRead  : String -> Task File.Error Input
-File.openWrite : String -> Task File.Error Output
-```
-
-### Servers
-
-```elm
-Tcp.listen  : { host : String, port_ : Int, limit : Int } -> (Connection -> Task Never ()) -> Task Tcp.Error ()
-Tcp.connect : { host : String, port_ : Int } -> Task Tcp.Error Connection
--- Connection = { input : Input, output : Output }
-
-Task.concurrent : List (Task x a) -> Task x (List a)
-Task.race       : Task x a -> List (Task x a) -> Task x a      -- never an empty race
-Task.finally    : Task Never () -> Task x a -> Task x a
-Task.bracket    : Task x r -> (r -> Task Never ()) -> (r -> Task x a) -> Task x a
-Task.defer      : (() -> Task x a) -> Task x a                 -- calls in it run when it starts
-```
+### Tasks
 
 - A task is a description: running it twice does its work twice.
 - `concurrent` keeps the order of its list. A failure cancels the others and waits for their
   cleanup. `race` takes the first to end, failed or not, cancels the rest and waits likewise.
+  `timeout` gives `Nothing` when time is up.
 - `finally` and `bracket` clean up exactly once, on success, failure or cancellation.
-- `limit` is how many connections are handled at once: when full, the server stops accepting.
-  A connection closes when its handler ends.
-- A long computation must not starve other connections: the scheduler needs a way to switch
-  inside one. Open.
+- What is opened is closed: `File.withInput`, `File.withOutput` and `Tcp.connect` take what to do with
+  the file or connection, and how to turn a failure to open it into the caller's error.
+- A top-level task may refer to itself, so a loop is `loop = step |> Task.andThen (\_ -> loop)`.
+- A long computation starves other connections until it ends. Open.
+- A definition that refers to itself is made anew at each such reference, so an ordinary call in it
+  that is not inside a task (`Debug.log`, `Time.now ()`) runs again each time. Open.
 
-HTTP, timeouts, argument parsing, logging and database drivers are written in Elm on top.
-Shared state between requests is left out until a real server needs it.
+### Servers
+
+- `Tcp.listen` and `Http.serve` take a `limit`, how many connections are handled at once: when full, the
+  server stops accepting. A connection closes when its handler ends.
+- `Http` is written in Elm on `Tcp`: HTTP/1.1, connections kept open, chunked bodies. A request whose
+  length is ambiguous is refused.
+- Shared state between requests, TLS and database drivers are left out until a real server needs them.
 
 ### Handled by the runtime
 
-- The first SIGINT or SIGTERM cancels `main` and runs its cleanups.
-- A closed output pipe ends a program that writes to stdout quietly. A client that disconnects
-  never ends a server.
+- The first SIGINT or SIGTERM cancels `main` and runs its cleanups; a second one ends the program.
+- Standard output is written when the program waits, ends or has much to write, and at once to a
+  terminal. If it cannot be written the program ends, quietly if its reader has gone, so `Console.print`
+  never fails. A client that disconnects never ends a server.
 
 ### Text
 
 A `String` is UTF-8, and `length`, `slice` and `indexes` count its `Char`s (Unicode scalar
-values). Bytes that are not UTF-8 are an error when read as a `String`; a stream has an
-incremental decoder, as a character can span two reads.
+values). `File.read` fails for bytes that are not UTF-8; a stream gives `Bytes`, as a character can
+span two reads.
 
 ## Representation of records and tuples
 

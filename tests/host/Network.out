@@ -1,0 +1,11 @@
+Ok "HTTP/1.1 200 OK\nContent-Type: text/plain; charset=utf-8\nX-A: bc\nContent-Length: 19\nConnection: close\n\n([\"a b\",\"c\"],\"d=e\")"
+Ok "abc0123456789"
+Ok "HTTP/1.1 200 OK"
+Ok "Bad Request"
+Ok "1350"
+Err "the connection was refused"
+Err "there is no such host"
+Err "the address is in use"
+Err "nothing came in time"
+Ok "Nothing"
+cancelled

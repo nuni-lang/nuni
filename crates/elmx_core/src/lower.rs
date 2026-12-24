@@ -90,6 +90,10 @@ pub fn lower(modules: &[Module<'_>], interfaces: &[Arc<Interface>], names: &Inte
 
 /// The program being lowered: its Core so far, and how source names map into it.
 struct Program<'a> {
+    /// The functions behind recursive values ([`made_anew`]), after the modules'
+    /// definitions, which are `sources`.
+    makers: Vec<Def>,
+    sources: u32,
     core: Core,
     interfaces: &'a [Arc<Interface>],
     names: &'a Interner,
@@ -140,6 +144,8 @@ impl<'a> Program<'a> {
         core.first_def = defs.iter().map(|d| d.map(|(first, _)| first)).collect();
 
         let mut p = Program {
+            makers: Vec::new(),
+            sources: next,
             core,
             interfaces,
             names,
@@ -167,6 +173,7 @@ impl<'a> Program<'a> {
             bool: p.unions.get(&TyCon::BOOL).copied(),
             order: order.and_then(|o| p.unions.get(&o).copied()),
             maybe: p.unions.get(&TyCon::MAYBE).copied(),
+            list_sort_by_rank: None,
             list_append: p.core_value(Symbol::LIST, "append").and_then(|g| p.def_of(g).ok()),
         };
         for iface in interfaces {
@@ -286,17 +293,32 @@ impl<'a> Program<'a> {
         let typed = m.typed;
         let hir = &typed.hir;
         let types = self.convert(&typed.types, |t, class, _| t.var(class));
-        let mut recursive = vec![false; hir.defs.len()];
-        for (group, &r) in hir.sccs().zip(&hir.scc_recursive) {
-            for &d in group {
-                recursive[d.0 as usize] = r;
+        // Each definition's recursive group, if it is in one, and what makes a recursive value.
+        let mut group_of = vec![None; hir.defs.len()];
+        let mut makers = vec![None; hir.defs.len()];
+        for (k, (group, &recursive)) in hir.sccs().zip(&hir.scc_recursive).enumerate() {
+            for &d in group.iter().filter(|_| recursive) {
+                let def = &hir.defs[d];
+                group_of[d.0 as usize] = Some(k);
+                if def.params.len == 0 && !matches!(hir.exprs[def.body], ExprKind::Lambda { .. }) {
+                    makers[d.0 as usize] = Some(());
+                }
             }
         }
+        let mut next = self.sources + self.makers.len() as u32;
+        let makers: Vec<Option<DefId>> = makers
+            .into_iter()
+            .map(|m| m.map(|()| {
+                next += 1;
+                DefId(next - 1)
+            }))
+            .collect();
         let home = self.interfaces[hir.module.0 as usize].canonical;
         let mut locals = hir.locals.iter().map(|_| None).collect();
         for (d, def) in hir.defs.iter_enumerated() {
             let scheme = typed.def_scheme[d];
             let ty = types[scheme.ty];
+            let scheme_type = ty;
             let mut lw = Lowering {
                 p: self,
                 m,
@@ -305,28 +327,40 @@ impl<'a> Program<'a> {
                 body: Body::default(),
                 poison: None,
             };
-            let root = if recursive[d.0 as usize]
-                && def.params.len == 0
-                && !matches!(hir.exprs[def.body], ExprKind::Lambda { .. })
-            {
-                lw.push(Expr::Unsupported(Reason::RecursiveValue), ty, def.name_span)
-            } else {
-                lw.function(def.params, def.body, ty, def.name_span)
-            };
-            let body = lw.finish(root, ty);
-            self.core.defs.push(Def {
-                site: Site { name: def.name, home, file: m.file, span: def.name_span },
-                rank: 0,
-                quant: typed.quantifiers(scheme).iter().map(|&q| types[q]).collect(),
-                ty,
-                body,
-            });
+            let root = lw.function(def.params, def.body, ty, def.name_span);
+            let mut body = lw.finish(root, ty);
+            let site = Site { name: def.name, home, file: m.file, span: def.name_span };
+            let quant: Vec<TypeId> = typed.quantifiers(scheme).iter().map(|&q| types[q]).collect();
+            if let Some(group) = group_of[d.0 as usize] {
+                let first = self.defs[hir.module.0 as usize].expect("a module given to lowering").0;
+                let maker = |e: Expr| {
+                    let Expr::Global(g, at) = e else { return None };
+                    let k = g.0.checked_sub(first.0)? as usize;
+                    let maker = (*makers.get(k)?).filter(|_| group_of[k] == Some(group))?;
+                    Some(Expr::Global(maker, at))
+                };
+                made_anew(&mut body, &mut self.core.types, maker);
+            }
+            if let Some(maker) = makers[d.0 as usize] {
+                let types = &mut self.core.types;
+                let ty = maker_type(types, ty);
+                let root = body.root;
+                body.root = make(&mut body, types, root, site.span);
+                self.makers.push(Def { site, rank: 0, quant: quant.clone(), ty, body });
+                body = Body::default();
+                let at = body.list(quant.iter().map(|q| q.0));
+                body.root = made(&mut body, types, Expr::Global(maker, at), scheme_type, site.span);
+            }
+            self.core.defs.push(Def { site, rank: 0, quant, ty: scheme_type, body });
         }
     }
 
     /// Ranks every definition in the order of globals: by name, then module name, then
     /// package, bytewise with a prefix first.
     fn rank_defs(&mut self) {
+        for maker in std::mem::take(&mut self.makers) {
+            self.core.defs.push(maker);
+        }
         let names = self.names;
         let key = |d: &Def| {
             let Site { name, home: h, .. } = d.site;
@@ -337,6 +371,9 @@ impl<'a> Program<'a> {
         for (rank, d) in order.into_iter().enumerate() {
             self.core.defs[d].rank = rank as u32;
         }
+        self.core.known.list_sort_by_rank = self.core_value(Symbol::LIST, "sortBy")
+            .and_then(|g| self.def_of(g).ok())
+            .map(|d| self.core.defs[d].rank);
     }
 
     /// Ranks every record field name of the program by its text ([`Core::field_ranks`]).
@@ -402,6 +439,50 @@ pub(crate) struct Lowering<'p, 'a, 'm> {
     pub(crate) body: Body,
     /// Where the definition first holds an error or a poisoned type.
     poison: Option<ByteRange>,
+}
+
+// A recursive value refers to itself in a function, as a task that repeats does:
+//
+//     lines = readLine |> andThen (\line -> lines)
+//
+// Nothing here can hold itself, so in its own group such a value is made anew at each use, by a
+// function of `()`: only what goes round and round is made more than once. One that needs itself to
+// be made is a recursion without end, and stops as one. The frontend refuses them in a `let`.
+
+/// `() -> t`.
+fn maker_type(types: &mut Types, t: TypeId) -> TypeId {
+    let unit = types.intern(Type::Union(UnionId::UNIT, [].into()));
+    types.arrows(&[unit], t)
+}
+
+/// `\() -> value`.
+fn make(body: &mut Body, types: &mut Types, value: ExprId, span: ByteRange) -> ExprId {
+    let unit = types.intern(Type::Union(UnionId::UNIT, [].into()));
+    let ty = maker_type(types, body.types[value]);
+    let param = body.var(NO_NAME, unit, &[]);
+    let params = body.list([param.0]);
+    body.push(Expr::Lam { params, body: value }, ty, span)
+}
+
+/// `maker ()`, of type `t`.
+fn made(body: &mut Body, types: &mut Types, maker: Expr, t: TypeId, span: ByteRange) -> ExprId {
+    let unit = types.intern(Type::Union(UnionId::UNIT, [].into()));
+    let ty = maker_type(types, t);
+    let func = body.push(maker, ty, span);
+    let arg = body.push(Expr::Con { tag: 0, args: Range::default() }, unit, span);
+    let args = body.list([arg.0]);
+    body.push(Expr::App { func, args }, t, span)
+}
+
+/// Calls the function `maker` gives for a use of a recursive value, at each one.
+fn made_anew(body: &mut Body, types: &mut Types, maker: impl Fn(Expr) -> Option<Expr>) {
+    for k in 0..body.exprs.len() as u32 {
+        let e = ExprId(k);
+        if let Some(maker) = maker(body.exprs[e]) {
+            let call = made(body, types, maker, body.types[e], body.spans[e]);
+            body.exprs[e] = body.exprs[call];
+        }
+    }
 }
 
 impl<'a, 'm> Lowering<'_, 'a, 'm> {
@@ -971,7 +1052,7 @@ impl<'a, 'm> Lowering<'_, 'a, 'm> {
     }
 
     /// `d`'s bindings in a recursive group: its function, or each variable it binds as a
-    /// [`Reason::RecursiveValue`] (`language.md`: no recursive values).
+    /// [`Reason::RecursiveValue`]: the frontend refuses them in a `let`, as Elm does.
     fn recursive_binds(&mut self, d: LetDefId, value: ExprId) -> Vec<(VarId, ExprId)> {
         let hir = &self.m.typed.hir;
         let def = hir.let_defs[d];

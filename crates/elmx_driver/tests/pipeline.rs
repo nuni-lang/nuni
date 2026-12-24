@@ -234,7 +234,7 @@ fn a_long_wrong_main_type_is_shown_within_the_message_bounds() {
     let main: Vec<_> = out.diagnostics.iter().filter(|d| d.phase == Phase::Main).collect();
     assert_eq!(main.len(), 1, "{:?}", out.diagnostics);
     assert_eq!(main[0].code, codes::BAD_MAIN_TYPE);
-    let prefix = "`main` must be an `Html msg` or a `Program flags model msg`, not `";
+    let prefix = "`main` must be a `Task String ()` or a `String`, not `";
     let shown = main[0].message.strip_prefix(prefix).and_then(|m| m.strip_suffix('`'));
     let shown = shown.unwrap_or_else(|| panic!("{}", main[0].message));
     assert!(shown.starts_with("a -> b -> c -> "), "{shown}");

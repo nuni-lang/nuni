@@ -25,7 +25,7 @@ use std::rc::Rc;
 
 use elmx_base::hash::FxHashMap as HashMap;
 use elmx_base::{ByteRange, IndexVec, NO_NAME, Symbol};
-use elmx_core::{Core, DefId, Prim, Type, TypeId};
+use elmx_core::{Core, DefId, Prim, Shapes, Type, TypeId, UnionId};
 
 use crate::term::{Function, Kind, Label, Program, Term, Var, deep};
 
@@ -42,7 +42,7 @@ pub fn specialize(core: &Core, roots: &[DefId]) -> (Core, Vec<DefId>) {
     deep(|| {
         let mut program = lift(Program::new(core));
         expand(&mut program);
-        let (program, roots) = Specializer::run(program, roots);
+        let (program, roots) = Specializer::run(program, roots, core.defs.len());
         (program.core(), roots)
     })
 }
@@ -292,6 +292,9 @@ enum Binding {
 }
 
 struct Specializer {
+    /// A lifted function inherits the rank of its enclosing definition.
+    original_defs: usize,
+    sort_by_rank: Option<u32>,
     /// The program copied: its definitions are read, its variables and types added to.
     from: Program,
     defs: IndexVec<DefId, Option<Function>>,
@@ -306,9 +309,11 @@ struct Specializer {
 }
 
 impl Specializer {
-    fn run(from: Program, roots: &[DefId]) -> (Program, Vec<DefId>) {
+    fn run(mut from: Program, roots: &[DefId], original_defs: usize) -> (Program, Vec<DefId>) {
         let size: usize = from.defs.iter().map(|f| f.body.size()).sum();
         let mut s = Specializer {
+            original_defs,
+            sort_by_rank: from.core.known.list_sort_by_rank.take(),
             from,
             defs: IndexVec::new(),
             copies: HashMap::default(),
@@ -352,6 +357,7 @@ impl Specializer {
         self.labels.clear();
         let source = &self.from.defs[d];
         let (site, rank, params) = (source.site, source.rank, source.params.clone());
+        let span = source.body.span;
         let mut copied = Vec::new();
         for (&p, shape) in params.iter().zip(shapes) {
             let name = self.from.vars[p.0 as usize].0;
@@ -366,10 +372,54 @@ impl Specializer {
             let int = self.int();
             copied.push(self.from.var(site.name, int));
         }
+        if (d.0 as usize) < self.original_defs && self.sort_by_rank == Some(rank)
+            && let Some(body) = self.sort_int(shapes, &copied, span)
+        {
+            return Function { site, rank, params: copied, body };
+        }
         let source = std::mem::replace(&mut self.from.defs[d].body, nothing());
         let body = self.copy(&source);
         self.from.defs[d].body = source;
         Function { site, rank, params: copied, body }
+    }
+
+    /// Only a projection of an Int can be replaced by reading a slot directly.
+    fn sort_int(&mut self, shapes: &[Shape], params: &[Var], span: ByteRange) -> Option<Term> {
+        let [Shape::Fn(Head::Def(key), held, _), Shape::Any(list)] = shapes else { return None };
+        let &[xs] = params else { return None };
+        let key = &self.from.defs[*key];
+        let &[param] = key.params.as_slice() else { return None };
+        let core = &self.from.core;
+        let Type::Union(UnionId::LIST, args) = &core.types[*list] else { return None };
+        let elem = args[0];
+        if !held.is_empty() || self.from.type_of(param) != elem || core.types[key.body.ty] != Type::Int {
+            return None;
+        }
+        let (slot, rank) = match key.body.kind {
+            Kind::Var(v) if v == param && core.types[elem] == Type::Int => (0, -1),
+            Kind::Access { of, field } if of == param => {
+                let Type::Record(names, types) = &core.types[elem] else { return None };
+                let index = names.iter().position(|&name| name == field)?;
+                if core.types[types[index]] != Type::Int {
+                    return None;
+                }
+                let mut layouts = Shapes::new(core);
+                let flat = layouts.flat(elem)?;
+                let part = flat.ctors[0][index][0];
+                let slot = layouts.cell(*list).fields[0][part];
+                (i64::from(slot), i64::from(core.field_ranks[&field]))
+            }
+            _ => return None,
+        };
+        let int = key.body.ty;
+        let args = vec![
+            Term::new(Kind::Var(xs), *list, span),
+            Term::new(Kind::Int(slot), int, span),
+            Term::new(Kind::Int(rank), int, span),
+        ];
+        let ty = self.from.core.types.arrows(&[*list, int, int], *list);
+        let prim = Term::new(Kind::Prim(Prim::ListSortInt), ty, span);
+        Some(Term::new(Kind::App(Box::new(prim), args), *list, span))
     }
 
     /// An argument of `shape` as a copy gets it, its values new parameters added to `params`.

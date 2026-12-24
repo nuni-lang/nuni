@@ -37,6 +37,10 @@ One count per block, not per element. The block owns its elements from `used` to
 - `refill.rs` allows map and filter to reuse their input block when the caller owns it exclusively.
 - `whole.rs` replaces loops that survive fusion and only count or append lists by one operation a block at a time.
 - `List.sortWith` merges sorted runs by position into one new list per pass.
+- When `specialize.rs` can see that `List.sortBy` reads an `Int` directly (the element itself,
+  as in `List.sort`, or one field of a flat record), the runtime sorts stably by the bytes that
+  vary, least significant first. It reuses a uniquely owned block and one scratch block.
+  Other keys and custom comparisons keep the Elm implementation.
 
 ## Known costs
 

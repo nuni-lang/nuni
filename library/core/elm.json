@@ -23,6 +23,19 @@
         ],
         "Debug": [
             "Debug"
+        ],
+        "Server": [
+            "Task",
+            "Console",
+            "Env",
+            "File",
+            "Process",
+            "Stream",
+            "Tcp",
+            "Http",
+            "Bytes",
+            "Time",
+            "Random"
         ]
     },
     "elm-version": "0.19.0 <= v < 0.20.0",

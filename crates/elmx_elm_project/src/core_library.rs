@@ -13,9 +13,12 @@ macro_rules! modules {
 /// Its package's name.
 pub const NAME: &str = "elm/core";
 
+/// What the others are built on, which a program cannot import: how a `Task` is made.
+const HOST: &str = "Host";
+
 const MODULES: &[(&str, &str)] = modules![
-    "Basics", "Bitwise", "Char", "Debug", "Dict", "List", "Maybe", "Result", "Set", "String",
-    "Tuple",
+    "Basics", "Bitwise", "Bytes", "Char", "Console", "Debug", "Dict", "Env", "File", "Host", "Http", "List", "Maybe",
+    "Process", "Random", "Result", "Set", "Stream", "String", "Task", "Tcp", "Time", "Tuple",
 ];
 
 /// The package `elm/core`.
@@ -41,7 +44,7 @@ pub fn package() -> Package {
     Package {
         name: NAME.to_owned(),
         direct_deps: Vec::new(),
-        exposed: MODULES.iter().map(|&(name, _)| name.to_owned()).collect(),
+        exposed: MODULES.iter().map(|&(name, _)| name.to_owned()).filter(|name| name != HOST).collect(),
         kernel_modules,
         modules,
     }

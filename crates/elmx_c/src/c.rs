@@ -30,7 +30,7 @@ use elmx_core::{Layout, LayoutId, StrId};
 use elmx_low::{Atom, BlockId, Cell, ConstKind, End, Func, FuncId, GlobalId, Low, Op, Stmt, Top, VarId, pointers};
 
 /// The runtime, its interface first, in the order the translation unit needs it.
-pub const RUNTIME: [&str; 7] = [
+pub const RUNTIME: [&str; 8] = [
     include_str!("../../../runtime/include/elmx.h"),
     include_str!("../../../runtime/src/trap.c"),
     include_str!("../../../runtime/src/memory.c"),
@@ -38,13 +38,15 @@ pub const RUNTIME: [&str; 7] = [
     include_str!("../../../runtime/src/rc.c"),
     include_str!("../../../runtime/src/list.c"),
     include_str!("../../../runtime/src/runtime.c"),
+    include_str!("../../../runtime/src/host.c"),
 ];
 
 /// How much of a source name a C name carries.
 const NAME_BYTES: usize = 24;
 
 /// The C program of `low`: the runtime, the program, and `elmx_program`, which evaluates the
-/// globals in order and prints the first root, if it is one, as a string. `names` resolves
+/// globals in order, and prints the first root as a string or, if it is the first step of a
+/// `Task`, runs the rest of it. `names` resolves
 /// the source names C names carry.
 pub fn c(low: &Low, names: &Interner) -> String {
     let mut pool = vec![0];
@@ -61,9 +63,91 @@ pub fn c(low: &Low, names: &Interner) -> String {
             }
         }
     }
-    let mut e = Emitter { low, names, out: RUNTIME.concat(), closed, pool, lists: HashSet::default() };
+    let (circles, circle) = circles(low);
+    let mut e = Emitter {
+        low,
+        names,
+        out: RUNTIME.concat(),
+        closed,
+        pool,
+        circles,
+        circle,
+        within: None,
+        lists: HashSet::default(),
+    };
     e.program();
     e.out
+}
+
+/// The groups of functions that tail-call each other in a circle, and the group each function is in.
+///
+/// Such a group is a loop of the program and has to run in constant stack. A C compiler does not
+/// promise that: gcc makes no jump of a call that returns more than two words, or that passes more
+/// on the stack than its caller was given. So each group is one C function, its calls jumps.
+fn circles(low: &Low) -> (Vec<Vec<FuncId>>, IndexVec<FuncId, Option<usize>>) {
+    let calls: IndexVec<FuncId, Vec<FuncId>> = (low.funcs.iter())
+        .map(|f| {
+            let calls = f.blocks.iter_enumerated().flat_map(|(b, _)| {
+                f.stmts(b).iter().enumerate().filter_map(move |(i, &s)| match s {
+                    Stmt::Let { op: Op::Call(g, _), .. } if f.tail_call(b, i) => Some(g),
+                    _ => None,
+                })
+            });
+            calls.filter(|&g| low.funcs[g].ret == f.ret).collect()
+        })
+        .collect();
+    let circles: Vec<Vec<FuncId>> = groups(&calls).into_iter().filter(|c| c.len() > 1).collect();
+    let mut circle: IndexVec<FuncId, Option<usize>> = low.funcs.iter().map(|_| None).collect();
+    for (k, members) in circles.iter().enumerate() {
+        for &g in members {
+            circle[g] = Some(k);
+        }
+    }
+    (circles, circle)
+}
+
+/// The strongly connected parts of the graph `next` (Tarjan), on a stack of its own.
+fn groups(next: &IndexVec<FuncId, Vec<FuncId>>) -> Vec<Vec<FuncId>> {
+    let mut found: IndexVec<FuncId, u32> = next.iter().map(|_| 0).collect();
+    let mut low = found.clone();
+    let (mut count, mut open, mut groups) = (0, Vec::new(), Vec::new());
+    for (root, _) in next.iter_enumerated() {
+        let mut path = vec![(root, 0)];
+        while let Some(&mut (g, ref mut k)) = path.last_mut() {
+            if *k == 0 {
+                if found[g] != 0 {
+                    path.pop();
+                    continue;
+                }
+                count += 1;
+                (found[g], low[g]) = (count, count);
+                open.push(g);
+            } else {
+                // Back from a callee, or at one met before: `u32::MAX` once its group is known.
+                low[g] = low[g].min(low[next[g][*k - 1]]);
+            }
+            match next[g].get(*k) {
+                Some(&h) => {
+                    *k += 1;
+                    if found[h] == 0 {
+                        path.push((h, 0));
+                    }
+                }
+                None => {
+                    if low[g] == found[g] {
+                        let at = open.iter().rposition(|&h| h == g).expect("an open function");
+                        let group = open.split_off(at);
+                        for &h in &group {
+                            low[h] = u32::MAX;
+                        }
+                        groups.push(group);
+                    }
+                    path.pop();
+                }
+            }
+        }
+    }
+    groups
 }
 
 /// Whether closures are made of a function, and whether one is static.
@@ -79,6 +163,11 @@ struct Emitter<'a> {
     names: &'a Interner,
     out: String,
     closed: IndexVec<FuncId, Closed>,
+    /// The groups of functions that are one C function, and each function's ([`circles`]).
+    circles: Vec<Vec<FuncId>>,
+    circle: IndexVec<FuncId, Option<usize>>,
+    /// The member of a group being written, whose labels are told from the others' by its number.
+    within: Option<FuncId>,
     /// Each constant's word in `nu_pool`, and after them the pool's size.
     pool: Vec<usize>,
     /// The variables of the function being written that are a list's block, given with its position
@@ -149,6 +238,11 @@ impl Emitter<'_> {
 
     fn func_name(&self, g: FuncId) -> String {
         self.name('f', g.0 as usize, self.low.funcs[g].site.name)
+    }
+
+    /// A call of function `g`.
+    fn call(&self, g: FuncId, args: &[String]) -> String {
+        format!("{}({})", self.func_name(g), args.join(", "))
     }
 
     fn global_name(&self, k: GlobalId) -> String {
@@ -323,6 +417,9 @@ impl Emitter<'_> {
             let name = self.global_name(k);
             writeln!(self.out, "static {} {name};", ty(low.layouts[global.layout])).unwrap();
         }
+        for k in 0..self.circles.len() {
+            self.circle(k);
+        }
         for (g, _) in low.funcs.iter_enumerated() {
             self.func(g);
             if self.closed[g] != Closed::No {
@@ -330,29 +427,124 @@ impl Emitter<'_> {
             }
         }
         self.out.push_str("\nstatic void elmx_program(void) {\n");
+        let root = low.roots.first().and_then(|r| match *r {
+            Top::Global(k) => Some((k, low.layouts[low.globals[k].layout])),
+            Top::Func(_) => None,
+        });
+        // The text to print, or the first step of a `Task`, an `Int`.
+        let task = matches!(root, Some((_, Layout::Int)));
+        if task {
+            self.out.push_str("    elmx_host_start();\n");
+        }
         for (k, global) in low.globals.iter_enumerated() {
-            let (name, init) = (self.global_name(k), self.func_name(global.init));
-            let value = format!("{init}()");
+            let name = self.global_name(k);
+            let value = self.call(global.init, &[]);
             let value = match low.layouts[global.layout] {
                 Layout::Ptr => format!("elmx_immortal({value})"),
                 Layout::Int | Layout::Float | Layout::Slot => value,
             };
             writeln!(self.out, "    {name} = {value};").unwrap();
         }
-        if let Some(&Top::Global(k)) = low.roots.first() {
+        if task {
+            self.out.push_str("    elmx_host_run();\n");
+        } else if let Some((k, _)) = root {
             writeln!(self.out, "    elmx_print_line({});", self.global_name(k)).unwrap();
         }
         self.out.push_str("}\n");
     }
 
-    fn func(&mut self, g: FuncId) {
+    /// The variables of a group's function that bring member `g` its arguments: a `p` for each
+    /// word, a `q` for each float.
+    fn places(&self, g: FuncId) -> Vec<String> {
         let f = &self.low.funcs[g];
+        let (mut words, mut floats) = (0, 0);
+        let place = |&v: &VarId| {
+            let (kind, n) = match self.layout(f, v) {
+                Layout::Float => ('q', &mut floats),
+                Layout::Int | Layout::Ptr | Layout::Slot => ('p', &mut words),
+            };
+            *n += 1;
+            format!("{kind}{}", *n - 1)
+        };
+        f.params(BlockId::ENTRY).iter().map(place).collect()
+    }
+
+    /// Group `k` as one C function: which member to begin with, and the arguments of any.
+    fn circle(&mut self, k: usize) {
+        let members = self.circles[k].clone();
+        let mut places: Vec<String> = members.iter().flat_map(|&g| self.places(g)).collect();
+        places.sort_by_key(|p| (p.as_bytes()[0], p.len(), p.clone()));
+        places.dedup();
+        let params: Vec<String> = (places.iter())
+            .map(|p| format!(", {} {p}", if p.starts_with('q') { "double" } else { "elmx_w" }))
+            .collect();
+        let returned = self.returned(&self.low.funcs[members[0]]);
+        writeln!(self.out, "\nstatic {returned} nu_o{k}(int which{}) {{", params.concat()).unwrap();
+        self.out.push_str("    switch (which) {");
+        for (i, g) in members.iter().enumerate() {
+            write!(self.out, " case {i}: goto f{};", g.0).unwrap();
+        }
+        self.out.push_str(" default: elmx_internal(\"a group without its function\"); }\n");
+        for &g in &members {
+            let f = &self.low.funcs[g];
+            writeln!(self.out, "f{}: {{", g.0).unwrap();
+            for (&v, place) in f.params(BlockId::ENTRY).iter().zip(self.places(g)) {
+                let layout = self.layout(f, v);
+                let value = if layout == Layout::Float { place } else { from_word(layout, &place) };
+                writeln!(self.out, "    {} {} = {value};", ty(layout), self.var(f, v)).unwrap();
+            }
+            self.within = Some(g);
+            self.body(g);
+            self.within = None;
+        }
+        self.out.push_str("}\n");
+        for (i, &g) in members.iter().enumerate() {
+            let f = &self.low.funcs[g];
+            let own = self.places(g);
+            let args = places.iter().map(|p| match own.iter().position(|o| o == p) {
+                Some(at) => {
+                    let v = f.params(BlockId::ENTRY)[at];
+                    let layout = self.layout(f, v);
+                    let var = self.var(f, v);
+                    if layout == Layout::Float { var } else { to_word(layout, &var) }
+                }
+                None => "0".into(),
+            });
+            let args: String = args.map(|a| format!(", {a}")).collect();
+            let signature = self.signature(g);
+            writeln!(self.out, "\n{signature} {{\n    return nu_o{k}({i}{args});\n}}").unwrap();
+        }
+    }
+
+    /// Whether a tail call of `g` is a jump in the C function being written.
+    fn jumps(&self, g: FuncId) -> bool {
+        self.within.is_some_and(|f| self.circle[f] == self.circle[g])
+    }
+
+    /// The label of block `b` of the function being written.
+    fn label(&self, b: BlockId) -> String {
+        match self.within {
+            Some(g) => format!("f{}b{}", g.0, b.0),
+            None => format!("b{}", b.0),
+        }
+    }
+
+    fn func(&mut self, g: FuncId) {
+        if self.circle[g].is_some() {
+            return;
+        }
         let signature = self.signature(g);
+        writeln!(self.out, "\n{signature} {{").unwrap();
+        self.body(g);
+    }
+
+    /// The variables and blocks of `g`, up to the brace that ends them.
+    fn body(&mut self, g: FuncId) {
+        let f = &self.low.funcs[g];
         self.lists = f.stmts.iter().filter_map(|&s| match s {
             Stmt::Let { var, op } if op.lists() => Some(var),
             _ => None,
         }).collect();
-        writeln!(self.out, "\n{signature} {{").unwrap();
         let mut entry = vec![false; f.vars.len()];
         for &v in f.params(BlockId::ENTRY) {
             entry[v.0 as usize] = true;
@@ -361,12 +553,14 @@ impl Emitter<'_> {
             writeln!(self.out, "    {} {};", ty(self.layout(f, v)), self.var(f, v)).unwrap();
         }
         for (b, _) in f.blocks.iter_enumerated() {
-            writeln!(self.out, "b{}:;", b.0).unwrap();
+            writeln!(self.out, "{}:;", self.label(b)).unwrap();
             let mut tail = None;
             for (i, &s) in f.stmts(b).iter().enumerate() {
                 match s {
-                    Stmt::Let { op: Op::Call(g, args), .. } if f.ret.len() > 1 && f.tail_call(b, i) => {
-                        tail = Some((g, args));
+                    Stmt::Let { op: Op::Call(to, args), .. }
+                        if (f.ret.len() > 1 || self.jumps(to)) && f.tail_call(b, i) =>
+                    {
+                        tail = Some((to, args));
                         break;
                     }
                     Stmt::Let { var, op } => self.stmt(f, var, op),
@@ -392,9 +586,18 @@ impl Emitter<'_> {
                 }
             }
             match tail {
-                Some((g, args)) => {
+                Some((to, args)) if self.jumps(to) => {
+                    self.out.push_str("   ");
+                    for (&a, place) in f.atoms(args).iter().zip(self.places(to)) {
+                        let float = place.starts_with('q');
+                        let value = if float { self.atom(f, a) } else { self.word(f, a) };
+                        write!(self.out, " {place} = {value};").unwrap();
+                    }
+                    writeln!(self.out, " goto f{};", to.0).unwrap();
+                }
+                Some((to, args)) => {
                     let args: Vec<String> = f.atoms(args).iter().map(|&a| self.atom(f, a)).collect();
-                    let call = format!("{}({})", self.func_name(g), args.join(", "));
+                    let call = self.call(to, &args);
                     writeln!(self.out, "    return {call};").unwrap();
                 }
                 None => self.end(f, b),
@@ -465,7 +668,7 @@ impl Emitter<'_> {
             }
             Op::Call(g, args) => {
                 let callee = &self.low.funcs[g];
-                let call = format!("{}({})", self.func_name(g), atoms(args).join(", "));
+                let call = self.call(g, &atoms(args));
                 match callee.ret.len() {
                     1 => format!("{v} = {call};"),
                     _ => {
@@ -668,16 +871,16 @@ impl Emitter<'_> {
                     }
                     line.push_str("} ");
                 }
-                write!(line, "goto b{};", to.0).unwrap();
+                write!(line, "goto {};", self.label(to)).unwrap();
                 line
             }
             End::Switch { on, arms, default } => {
                 let mut line = format!("switch ({}) {{", self.atom(f, on));
                 for &(k, to) in f.arms(arms) {
-                    write!(line, " case {}: goto b{};", self.literal(Atom::Int(k)), to.0).unwrap();
+                    write!(line, " case {}: goto {};", self.literal(Atom::Int(k)), self.label(to)).unwrap();
                 }
                 match default {
-                    Some(to) => write!(line, " default: goto b{}; }}", to.0).unwrap(),
+                    Some(to) => write!(line, " default: goto {}; }}", self.label(to)).unwrap(),
                     None => {
                         line.push_str(" default: elmx_internal(\"a switch without its value\"); }")
                     }
@@ -713,7 +916,7 @@ impl Emitter<'_> {
             let loads: Vec<String> = (1..=captured).map(|i| format!("ELMX_F(self)[{i}]")).collect();
             writeln!(self.out, "    const elmx_w k[] = {{{}}};", loads.join(", ")).unwrap();
         }
-        let call = format!("{}({})", self.func_name(g), args.join(", "));
+        let call = self.call(g, &args);
         writeln!(
             self.out,
             "    elmx_take_captures(self);\n    return {};\n}}",

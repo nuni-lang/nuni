@@ -18,7 +18,11 @@ static void elmx_say(const char *prefix, const char *what, size_t n) {
     elmx_write(2, "\n", 1);
 }
 
+/* Writes what the program printed (host.c). */
+static void elmx_flush(void);
+
 static _Noreturn void elmx_trap(const char *kind, int code) {
+    elmx_flush();
     elmx_say("trap ", kind, strlen(kind));
     _exit(code);
 }

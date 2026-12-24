@@ -34,6 +34,8 @@ pub enum PrimType {
     Listed,
     /// The variable, a function type (`==` on functions).
     Fn,
+    /// `Int -> String -> Int`: what a host operation calls with its answer.
+    Then,
     /// The variable, any type (a list element or the result of `Debug.todo`).
     Any,
 }
@@ -42,6 +44,13 @@ impl PrimType {
     /// Whether it is the type variable.
     pub fn is_var(self) -> bool {
         matches!(self, PrimType::Fn | PrimType::Any)
+    }
+
+    /// Whether `t` is what [`PrimType::Then`] is.
+    fn then(t: TypeId, types: &Types) -> bool {
+        let Type::Fn([code, rest]) = types[t] else { return false };
+        let Type::Fn([text, step]) = types[rest] else { return false };
+        [&types[code], &types[text], &types[step]] == [&Type::Int, &Type::String, &Type::Int]
     }
 
     /// Both fixed and polymorphic lists pass a block and a position.
@@ -58,6 +67,7 @@ impl PrimType {
             | (PrimType::String, Type::String)
             | (PrimType::Fn, Type::Fn(_))
             | (PrimType::Any, _) => true,
+            (PrimType::Then, _) => Self::then(t, types),
             (PrimType::Listed, Type::Union(UnionId::LIST, args)) => args.len() == 1,
             (PrimType::Bool, &Type::Union(u, _)) => known.bool == Some(u),
             (PrimType::Order, &Type::Union(u, _)) => known.order == Some(u),
@@ -94,6 +104,10 @@ impl PrimType {
                 union(types, Some(UnionId::LIST), &[a])
             }
             PrimType::Fn => var.filter(|&v| matches!(types[v], Type::Fn(_))),
+            PrimType::Then => {
+                let (int, string) = (types.intern(Type::Int), types.intern(Type::String));
+                Some(types.arrows(&[int, string], int))
+            }
             PrimType::Any => var,
         }
     }
@@ -106,6 +120,7 @@ impl PrimType {
             PrimType::Float => Some(Layout::Float),
             PrimType::String
             | PrimType::Fn
+            | PrimType::Then
             | PrimType::Maybe(_)
             | PrimType::Listed
             | PrimType::List(_) => Some(Layout::Ptr),
@@ -123,7 +138,7 @@ pub struct PrimInfo {
     /// Optimizers must retain calls with `pure == false` even for dead results.
     pub pure: bool,
     /// The source primitive ([`crate::Core::primitives`]) it is, where its first parameter's
-    /// type is admitted.
+    /// type is admitted. Empty for operations introduced only by the compiler.
     pub name: &'static str,
     /// Its parameters' types.
     pub params: &'static [PrimType],
@@ -153,14 +168,37 @@ impl Prim {
     pub fn consumes(self) -> bool {
         matches!(
             self,
-            Prim::ListSet | Prim::ListPush | Prim::ListAppend | Prim::StrPush | Prim::StrAppend | Prim::StrAppendMany
+            Prim::ListSet | Prim::ListPush | Prim::ListAppend | Prim::ListSortInt | Prim::StrPush | Prim::StrAppend | Prim::StrAppendMany
+                | Prim::BytesPush
+                | Prim::HostLater | Prim::HostPush | Prim::HostHold | Prim::HostFork | Prim::HostJoin
+                | Prim::HostRoom | Prim::HostSettle | Prim::HostSleep | Prim::HostReceive | Prim::HostLine
+                | Prim::HostAccept | Prim::HostSend | Prim::HostJob | Prim::HostConnect
         )
+    }
+
+    /// Whether it is an operation of the host: only a compiled program has one. The rest of the
+    /// language runs without, in the Rust interpreters too.
+    pub fn host(self) -> bool {
+        self.info().name.starts_with("Host.")
     }
 
     /// Its facts.
     pub fn info(self) -> &'static PrimInfo {
         &PRIMS[self as usize]
     }
+}
+
+/// Whether primitive `name` is of module `Host`: a call then does something.
+const fn host(name: &str) -> bool {
+    let (name, host) = (name.as_bytes(), b"Host.");
+    let mut i = 0;
+    while i < host.len() {
+        if i >= name.len() || name[i] != host[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 /// The operations and their table, from one list, so a row cannot fall out of step.
@@ -180,7 +218,7 @@ macro_rules! prims {
         /// Every operation's facts, in [`Prim`]'s order.
         pub const PRIMS: &[PrimInfo] = &[$(PrimInfo {
             prim: Prim::$prim,
-            pure: !matches!(Prim::$prim, Prim::DebugLog | Prim::Todo | Prim::FnEq),
+            pure: !matches!(Prim::$prim, Prim::DebugLog | Prim::Todo | Prim::FnEq) && !host($name),
             name: $name,
             params: &[$(PrimType::$param $((&PrimType::$arg))?),*],
             result: PrimType::$result $((&PrimType::$rarg))?,
@@ -292,6 +330,9 @@ prims! {
     ListPush: "List.push" (Listed, Any) -> Listed, "";
     /// The elements of one, then those of the other.
     ListAppend: "List.join" (Listed, Listed) -> Listed, "";
+    /// Stable sort by a signed integer at a physical slot. Core uses the field rank
+    /// instead, or -1 for the element itself.
+    ListSortInt: "" (Listed, Int, Int) -> Listed, "elmx_list_sort_int";
     /// `String.slice` (eval.string.slice).
     StrSlice: "String.slice" (Int, Int, String) -> String, "elmx_str_slice";
     /// `String.repeat`.
@@ -384,6 +425,82 @@ prims! {
     DebugLog: "Debug.log" (String, String) -> Bool, "elmx_debug_log";
     /// `Debug.todo`: the todo trap with its message.
     Todo: "Debug.todo" (String) -> Any, "elmx_todo";
+    /// The byte at an index, or -1. A `Bytes` is a string that need not be UTF-8.
+    ByteAt: "Bytes.at" (String, Int) -> Int, "elmx_byte_at";
+    /// The bytes from one index up to another.
+    BytesSlice: "Bytes.slice" (String, Int, Int) -> String, "elmx_bytes_slice";
+    /// Where some bytes first are in others, from an index on, or -1.
+    BytesFind: "Bytes.find" (String, String, Int) -> Int, "elmx_bytes_find";
+    /// How many bytes come before the first that is not UTF-8.
+    BytesValid: "Bytes.valid" (String) -> Int, "elmx_bytes_valid";
+    /// UTF-8, with U+FFFD for each byte that is not.
+    BytesMend: "Bytes.mend" (String) -> String, "elmx_bytes_mend";
+    /// Append one byte.
+    BytesPush: "Bytes.push" (String, Int) -> String, "elmx_bytes_push";
+    /// Whether a chain of steps should go through the queue.
+    HostDeep: "Host.deep" (Int) -> Bool, "elmx_host_deep";
+    /// The next step, when it is this fiber's turn again.
+    HostLater: "Host.later" (Then) -> Int, "elmx_host_later";
+    /// What to do if the fiber is cancelled.
+    HostPush: "Host.push" (Then) -> Int, "elmx_host_push";
+    /// Takes back the last of those.
+    HostPop: "Host.pop" (Int) -> Int, "elmx_host_pop";
+    /// Adds to how often the fiber is not to be interrupted.
+    HostMask: "Host.mask" (Int) -> Int, "elmx_host_mask";
+    /// A new group of fibers.
+    HostGroup: "Host.group" (Int) -> Int, "elmx_host_group";
+    /// Puts a function in a group.
+    HostHold: "Host.hold" (Int, Fn) -> Int, "elmx_host_hold";
+    /// Takes it out.
+    HostHeld: "Host.held" (Int) -> Fn, "elmx_host_held";
+    /// A new fiber in a group, given a descriptor to have or a number below 0.
+    HostFork: "Host.fork" (Int, Int, Then) -> Int, "elmx_host_fork";
+    /// Waits for a group's end.
+    HostJoin: "Host.join" (Int, Then) -> Int, "elmx_host_join";
+    /// Waits until a group has fewer than so many others.
+    HostRoom: "Host.room" (Int, Int, Then) -> Int, "elmx_host_room";
+    /// Ends a group early, and says how its waiter goes on.
+    HostSettle: "Host.settle" (Int, Then) -> Int, "elmx_host_settle";
+    /// Waits for so many milliseconds.
+    HostSleep: "Host.sleep" (Float, Then) -> Int, "elmx_host_sleep";
+    /// Some bytes of a descriptor, within so many milliseconds; 0 for no limit.
+    HostReceive: "Host.receive" (Int, Int, Float, Then) -> Int, "elmx_host_receive";
+    /// A line of standard input.
+    HostLine: "Host.line" (Then) -> Int, "elmx_host_line";
+    /// A listening socket's next connection.
+    HostAccept: "Host.accept" (Int, Then) -> Int, "elmx_host_accept";
+    /// Writes all of some bytes to a descriptor.
+    HostSend: "Host.send" (Int, String, Then) -> Int, "elmx_host_send";
+    /// Something a thread of the pool does.
+    HostJob: "Host.job" (Int, String, String, Then) -> Int, "elmx_host_job";
+    /// Connects to an address.
+    HostConnect: "Host.connect" (String, Int, Then) -> Int, "elmx_host_connect";
+    /// Closes a descriptor.
+    HostClose: "Host.close" (Int) -> Int, "elmx_host_close";
+    /// Listens at an address: a descriptor, or an error below 0.
+    HostListen: "Host.listen" (String, Int) -> Int, "elmx_host_listen";
+    /// The port of a listening socket.
+    HostPort: "Host.portOf" (Int) -> Int, "elmx_host_port";
+    /// Writes to standard output (1) or error (2).
+    HostPrint: "Host.print" (Int, String) -> Int, "elmx_host_print";
+    /// Ends the program.
+    HostExit: "Host.exit" (Int) -> Any, "elmx_host_exit";
+    /// The program's arguments.
+    HostArguments: "Host.arguments" (Int) -> List(String), "elmx_host_arguments";
+    /// An environment variable.
+    HostVariable: "Host.variable" (String) -> Maybe(String), "elmx_host_variable";
+    /// The working directory.
+    HostDirectory: "Host.directory" (Int) -> String, "elmx_host_directory";
+    /// Milliseconds since 1970.
+    HostNow: "Host.now" (Int) -> Int, "elmx_host_now";
+    /// Milliseconds since some moment, never going back.
+    HostElapsed: "Host.elapsed" (Int) -> Float, "elmx_host_elapsed";
+    /// Random bytes.
+    HostRandom: "Host.random" (Int) -> String, "elmx_host_random";
+    /// A random Int.
+    HostRandomInt: "Host.randomInt" (Int) -> Int, "elmx_host_random_int";
+    /// The system's words for an error.
+    HostMessage: "Host.message" (Int) -> String, "elmx_host_message";
 }
 
 // The two Rust interpreters share the Elm text grammar. The C runtime checks
@@ -511,6 +628,7 @@ mod tests {
         assert!(Prim::ListSet.consumes());
         assert!(Prim::ListPush.consumes());
         assert!(Prim::ListAppend.consumes());
+        assert!(Prim::ListSortInt.consumes());
     }
 
     #[test]

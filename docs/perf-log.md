@@ -67,6 +67,9 @@ Seconds, best of 5; "Rust" is the ratio to the counterpart.
 | `String.repeat` and `String.join` in one buffer of the final size | `runtime.c`, `String.elm` | 2,192 page faults in Parse against Rust's 373, from doubling and rounding up | Parse 0.032 → 0.028, Scan 0.035 → 0.032, both 15 → 9 MB; Lines 0.020 → 0.016 |
 | `String.lines` finds and counts line ends eight bytes at a time | `runtime.c` | two byte loops, a third of Lines | Lines 0.0156 → 0.0132 |
 | An object's fields read before a call given one of them (`early.rs`) | `early.rs` | `Dict.update` read the rest of a node after going down one side, so the node held that side and every update copied its path | Words 0.0131 → 0.0105; trees whose code reads first (`Dict.insert`, Tree) were in place already |
+| Small pages for the first 512 KiB of the heap and the last 256 KiB of the stack, huge ones past them | `alloc.c`, `runtime.c` | 83 page faults and 6.3 MB for a program that adds ten numbers: the system backed the first byte of each by 2 MiB | 6.3 → 2.3 MB at least, about 4 MB less on most programs; starts in 1.0 ms, not 1.4; times unchanged. Small pages for the whole 2 MiB cost 450 faults, SmallLists 3.3 → 4.1 ms and Queens 21 → 23 |
+| `List.sort` of numbers and characters by radix, runs found first; a hint that a list has more elements | `runtime.c`, `alloc.c` | comparisons were most of Sort | Sort 13.4 → 5.2, SortedWalk 8.8 → 6.4, Points 10.6 → 7.5 ms |
+| Functions that tail-call each other in a circle are one C function, its calls jumps | `c.rs` (`circles`) | in the compiler benchmark, 98 MB of stack from its lexer: gcc makes no jump of a call that returns three words | 84 → 72 ms, 144 → 46 MB |
 
 Geometric mean against Rust: 4.19 at the start, 3.31, 3.41, 2.24, 2.07, 1.93, 1.78, 1.54, 1.48; with fusion 0.90.
 With Lines, Sort, Words and Lookup added: 1.04, 0.85, 0.88 (Sort made larger).
@@ -77,8 +80,12 @@ With Lines, Sort, Words and Lookup added: 1.04, 0.85, 0.88 (Sort made larger).
   fused halfway and Lists got slower (0.228 → 0.346). They are resolved before a body is looked at.
 - **Consuming copies used whenever the caller is done with a value**, whoever else holds it: a shared list
   took 46 % longer, every cell counted. Hence the test for a sole owner.
-- **A string's bytes and length found once, before a loop over its characters**, tried by hand in the C of Scan and
-  Parse: 151 → 172 and 124 → 127 M cycles.
+- **A string's bytes and length found once, before a loop over its characters** (Scan, Parse), by hand in the C: 13 %
+  fewer instructions, yet 146 → 166 and 121 → 125 M cycles; with every label aligned 134 and 107, but aligning them
+  everywhere costs the 18 programs 3 % on average (Lists 29 %). Leaving out the second bounds check as well helps one
+  and hurts the other. How gcc lays the loop out decides it, not the work done.
+- **Other flags**, cycles of 18 programs: `-fno-tree-pre` 1.00, `-march=native` 0.99, `-O3` 0.93 but only as it runs
+  Parse's five equal turns once; 1.00 without it, and Lists and Lookup 30 % slower.
 
 ## Found on the way
 
@@ -88,3 +95,5 @@ With Lines, Sort, Words and Lookup added: 1.04, 0.85, 0.88 (Sort made larger).
   run: the debug compiler rejected valid programs for a rule of the checker that was too narrow, unseen.
 - Empty pages kept for reuse did not count against `ELMX_MEMORY`: 89 MiB held under a limit of 64. They
   are given back before live data would pass it.
+- gcc 16.2 with `-O2` passed 0 where one of four calls passes 65,536 (`tests/host/Files.elm`): its value ranges
+  across functions are wrong there. `-fno-ipa-vrp` turns them off; the 18 programs run as fast without.

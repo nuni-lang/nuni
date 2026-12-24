@@ -943,6 +943,7 @@ static int64_t elmx_debug_log(elmx_w label, elmx_w value) {
 
 /* `Debug.todo message`. */
 static _Noreturn elmx_w elmx_todo(elmx_w message) {
+    elmx_flush();
     elmx_say("trap todo: ", elmx_str_bytes(message), (size_t)elmx_str_len(message));
     _exit(12);
 }
@@ -1032,7 +1033,7 @@ const char *__asan_default_options(void) { return "handle_segv=0"; }
 static void elmx_program(void);
 
 static void *elmx_thread(void *arg) {
-    (void)arg;
+    if (pthread_sigmask(SIG_SETMASK, arg, NULL) != 0) elmx_internal("worker signal mask");
     /* Mapped, not static: AddressSanitizer unmaps a thread's signal stack as it ends. */
     void *signal_stack = mmap(NULL, ELMX_SIGNAL_STACK, PROT_READ | PROT_WRITE,
                               MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -1067,20 +1068,35 @@ static void elmx_print_line(elmx_w s) {
     fflush(stdout);
 }
 
+/* The part of the stack at its top that has small pages: 2 MiB of huge ones start below it. */
+#define ELMX_STACK_TOP ((size_t)1 << 18)
+
 /* A stack of `*bytes` (a multiple of 64 KiB) above a guard region, halving `*bytes` until the
- * system maps it: its lowest byte, the guard's. Out of memory below ELMX_STACK_MIN. */
+ * system maps it: its lowest byte, the guard's. Out of memory below ELMX_STACK_MIN. ELMX_HUGE
+ * more is mapped, and not used, to choose where in a huge page the stack ends. */
 static char *elmx_map_stack(size_t *bytes) {
     for (*bytes &= ~(size_t)0xFFFF; *bytes >= ELMX_STACK_MIN; *bytes /= 2) {
-        char *stack = mmap(NULL, ELMX_GUARD + *bytes, PROT_READ | PROT_WRITE,
-                           MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-        if (stack == MAP_FAILED) continue;
-        if (mprotect(stack, ELMX_GUARD, PROT_NONE) == 0) return stack;
-        munmap(stack, ELMX_GUARD + *bytes);
+        char *at = mmap(NULL, ELMX_GUARD + *bytes + ELMX_HUGE, PROT_READ | PROT_WRITE,
+                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        if (at == MAP_FAILED) continue;
+        uintptr_t least = (uintptr_t)at + ELMX_GUARD + *bytes - ELMX_STACK_TOP;
+        char *top = (char *)((least + ELMX_HUGE - 1) & ~(ELMX_HUGE - 1));
+        char *stack = top + ELMX_STACK_TOP - *bytes - ELMX_GUARD;
+        if (mprotect(stack, ELMX_GUARD, PROT_NONE) == 0) {
+            elmx_small_pages(top, ELMX_STACK_TOP);
+            return stack;
+        }
+        munmap(at, ELMX_GUARD + *bytes + ELMX_HUGE);
     }
     elmx_out_of_memory();
 }
 
-int main(void) {
+static int elmx_argc;
+static char **elmx_argv;
+
+int main(int argc, char **argv) {
+    elmx_argc = argc;
+    elmx_argv = argv;
     elmx_share_memory();
 #ifdef ELMX_STACK_BYTES
     size_t bytes = ELMX_STACK_BYTES;
@@ -1095,7 +1111,14 @@ int main(void) {
     pthread_t thread;
     if (pthread_attr_init(&attr) != 0 || pthread_attr_setstack(&attr, elmx_guard + ELMX_GUARD, bytes) != 0)
         elmx_internal("thread attributes");
-    int refused = pthread_create(&thread, &attr, elmx_thread, NULL);
+    /* Deliver termination to the thread running Elm. Otherwise the loop can wake
+     * and dispatch a ready timer while the joining thread still has a signal pending. */
+    sigset_t stop, original;
+    sigemptyset(&stop);
+    sigaddset(&stop, SIGINT);
+    sigaddset(&stop, SIGTERM);
+    if (pthread_sigmask(SIG_BLOCK, &stop, &original) != 0) elmx_internal("main signal mask");
+    int refused = pthread_create(&thread, &attr, elmx_thread, &original);
     if (refused == EAGAIN) elmx_out_of_memory();
     if (refused != 0 || pthread_join(thread, NULL) != 0) elmx_internal("thread");
     return 0;
