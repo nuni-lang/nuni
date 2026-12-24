@@ -31,12 +31,26 @@ static void elmx_cgroup_file(const char *limit, size_t *memory) {
     fclose(f);
 }
 
-/* The smallest memory.max of the cgroup v2 group `self` (a /proc/<pid>/cgroup file) names
- * and of every group above it, under the hierarchy mounted at `root`; SIZE_MAX for none. */
-static size_t elmx_cgroup_memory(const char *self, const char *root) {
-    size_t memory = SIZE_MAX;
+/* The same of a cgroup's cpu.max, `quota period`: the cores that is, a part of one counted whole. */
+static void elmx_cgroup_quota(const char *limit, size_t *cores) {
+    FILE *f = fopen(limit, "r");
+    if (f == NULL) return;
+    unsigned long long quota, period;
+    if (fscanf(f, "%llu %llu", &quota, &period) == 2 && period > 0 && quota > 0) {
+        size_t n = (size_t)((quota - 1) / period + 1);
+        if (n < *cores) *cores = n;
+    }
+    fclose(f);
+}
+
+/* The smallest limit `ask` finds in the files `name` of the cgroup v2 group `self` (a
+ * /proc/<pid>/cgroup file) names and of every group above it, under the hierarchy mounted at
+ * `root`; SIZE_MAX for none. */
+static size_t elmx_cgroup_least(const char *self, const char *root, const char *name,
+                                void (*ask)(const char *, size_t *)) {
+    size_t least = SIZE_MAX;
     FILE *f = fopen(self, "r");
-    if (f == NULL) return memory;
+    if (f == NULL) return least;
     char line[4096], path[4096 + 64];
     while (fgets(line, sizeof line, f) != NULL) {
         if (strncmp(line, "0::/", 4) != 0) continue;
@@ -46,15 +60,23 @@ static size_t elmx_cgroup_memory(const char *self, const char *root) {
         if (n < 0 || (size_t)n >= sizeof path) break;
         for (size_t end = (size_t)n;;) {
             while (end > top && path[end - 1] == '/') end--;
-            strcpy(path + end, "/memory.max");
-            elmx_cgroup_file(path, &memory);
+            strcpy(path + end, name);
+            ask(path, &least);
             if (end == top) break;
             while (end > top && path[end - 1] != '/') end--;
         }
         break;
     }
     fclose(f);
-    return memory;
+    return least;
+}
+
+static size_t elmx_cgroup_memory(const char *self, const char *root) {
+    return elmx_cgroup_least(self, root, "/memory.max", elmx_cgroup_file);
+}
+
+static size_t elmx_cgroup_cores(const char *self, const char *root) {
+    return elmx_cgroup_least(self, root, "/cpu.max", elmx_cgroup_quota);
 }
 
 /* The smallest of the limits the environment sets on the process (its cgroups', RLIMIT_AS

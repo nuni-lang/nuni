@@ -1,4 +1,5 @@
-/* The allocator: every object comes from elmx_obj and goes back through elmx_free.
+/* The allocator: every object comes from elmx_obj and goes back through elmx_free, on the thread
+ * that made it.
  *
  * An object of at most ELMX_SMALL words is a cell of a page: 64 KiB of cells of one size, with
  * a list of the free ones. Each size has a list of pages with room, and allocates from the
@@ -56,21 +57,38 @@ _Static_assert(sizeof(elmx_segment) <= ELMX_PAGE, "a segment's records fit its f
 /* The page of a size that has none: it never has room. */
 static elmx_page elmx_no_page;
 
-static elmx_page *elmx_sizes[ELMX_SMALL + 1] = {[0 ... ELMX_SMALL] = &elmx_no_page};
+/* The first page with room of each size, none at first (elmx_heap_start). */
+ELMX_OWN elmx_page *elmx_sizes[ELMX_SMALL + 1];
 
-static elmx_segment *elmx_segments;
+ELMX_OWN elmx_segment *elmx_segments;
 /* The pages of the newest segment handed out. */
-static size_t elmx_segment_used = ELMX_PAGES;
+ELMX_OWN size_t elmx_segment_used = ELMX_PAGES;
 
 /* The empty pages, and how many of them keep their memory. */
-static struct {
+ELMX_OWN struct {
     elmx_page *first;
     size_t kept;
 } elmx_pool;
 
-/* The bytes held for live data, and how many objects the C library holds. */
-static size_t elmx_live_bytes;
-static size_t elmx_large_objects;
+/* The bytes held for live data, by this thread and by all, and how many objects the C library
+ * holds. */
+ELMX_OWN size_t elmx_live_bytes;
+static atomic_size_t elmx_all_bytes;
+/* The empty pages all threads keep, and among how many threads they are shared, 0 for one. */
+static atomic_size_t elmx_all_kept;
+static int elmx_heaps;
+ELMX_OWN size_t elmx_large_objects;
+
+static size_t elmx_all_live(void) { return atomic_load_explicit(&elmx_all_bytes, memory_order_relaxed); }
+
+static void elmx_unhold(size_t bytes) {
+    elmx_live_bytes -= bytes;
+    atomic_fetch_sub_explicit(&elmx_all_bytes, bytes, memory_order_relaxed);
+}
+
+static void elmx_heap_start(void) {
+    for (size_t i = 0; i <= ELMX_SMALL; i++) elmx_sizes[i] = &elmx_no_page;
+}
 
 static elmx_page *elmx_page_of(void *cell) {
     uintptr_t at = (uintptr_t)cell;
@@ -83,28 +101,51 @@ static char *elmx_page_start(elmx_page *page) {
     return (char *)segment + (size_t)(page - ((elmx_segment *)segment)->pages) * ELMX_PAGE;
 }
 
-/* How many empty pages may keep their memory, for the live data to stay within its limit. */
-static size_t elmx_pool_room(void) { return (elmx_live_limit - elmx_live_bytes) / ELMX_PAGE; }
+/* How many empty pages of all threads may keep their memory, for the live data to stay within its limit. */
+static size_t elmx_pool_room(void) {
+    size_t all = elmx_all_live();
+    return all < elmx_live_limit ? (elmx_live_limit - all) / ELMX_PAGE : 0;
+}
 
-/* Gives back the memory of every empty page. */
-static __attribute__((noinline)) void elmx_pool_drain(void) {
-    for (elmx_page *page = elmx_pool.first; elmx_pool.kept != 0; page = page->next) {
+static void elmx_keep(size_t pages) {
+    elmx_pool.kept += pages;
+    atomic_fetch_add_explicit(&elmx_all_kept, pages, memory_order_relaxed);
+}
+
+static size_t elmx_kept(void) { return atomic_load_explicit(&elmx_all_kept, memory_order_relaxed); }
+
+/* Gives back the memory of this thread's empty pages but `most`. */
+static __attribute__((noinline)) void elmx_pool_drain(size_t most) {
+    for (elmx_page *page = elmx_pool.first; elmx_pool.kept > most; page = page->next) {
         if (!page->full) continue;
         madvise(elmx_page_start(page), ELMX_PAGE, MADV_DONTNEED);
         page->full = 0;
-        elmx_pool.kept--;
+        elmx_keep((size_t)-1);
     }
 }
 
-/* Counts `bytes` more as held, which fit. */
-static void elmx_hold(size_t bytes) {
-    elmx_live_bytes += bytes;
-    if (elmx_live_bytes < elmx_live_limit ? elmx_pool.kept > elmx_pool_room() : elmx_pool.kept != 0) elmx_pool_drain();
+/* Before this thread sleeps, when no other can give back what it keeps: an eighth of the limit is
+ * for all that do. */
+static void elmx_pool_rest(void) {
+    if (elmx_heaps) elmx_pool_drain(elmx_live_limit / 8 / ELMX_PAGE / (size_t)elmx_heaps);
 }
 
-/* Whether `bytes` more are within the limit. */
+/* Counts `bytes` more as held, if they are within the limit. */
+static int elmx_hold(size_t bytes) {
+    if (bytes > elmx_live_limit) return 0;
+    if (atomic_fetch_add_explicit(&elmx_all_bytes, bytes, memory_order_relaxed) > elmx_live_limit - bytes) {
+        atomic_fetch_sub_explicit(&elmx_all_bytes, bytes, memory_order_relaxed);
+        return 0;
+    }
+    elmx_live_bytes += bytes;
+    if (elmx_pool.kept && elmx_kept() > elmx_pool_room()) elmx_pool_drain(0);
+    return 1;
+}
+
+
+/* Whether `bytes` more would be within the limit now. */
 static int elmx_fits(size_t bytes) {
-    return bytes <= elmx_live_limit && elmx_live_bytes <= elmx_live_limit - bytes;
+    return bytes <= elmx_live_limit && elmx_all_live() <= elmx_live_limit - bytes;
 }
 
 /* Has the system back the `bytes` at `at` by small pages: where it uses huge ones by itself, the
@@ -118,11 +159,11 @@ static void elmx_small_pages(char *at, size_t bytes) { madvise(at, bytes, MADV_N
  * past ELMX_HUGE, with huge ones: a fault for each 4 KiB would take longer. */
 #define ELMX_FEW 8
 
-/* Maps a segment, aligned to its size: twice as much, less what is outside it. */
-static void elmx_map_segment(void) {
+/* Maps a segment, aligned to its size: twice as much, less what is outside it. 0 if it cannot. */
+static int elmx_map_segment(void) {
     char *at = mmap(NULL, 2 * ELMX_SEGMENT, PROT_READ | PROT_WRITE,
                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    if (at == MAP_FAILED) elmx_out_of_memory();
+    if (at == MAP_FAILED) return 0;
     size_t before = (size_t)(-(uintptr_t)at & (ELMX_SEGMENT - 1));
     if (before != 0) munmap(at, before);
     munmap(at + before + ELMX_SEGMENT, ELMX_SEGMENT - before);
@@ -131,6 +172,7 @@ static void elmx_map_segment(void) {
     segment->next = elmx_segments;
     elmx_segments = segment;
     elmx_segment_used = 1;
+    return 1;
 }
 
 /* Puts `page` first in its size's list. */
@@ -150,14 +192,13 @@ static void elmx_unlink(elmx_page *page) {
 
 /* An empty page for cells of `words` words, linked. */
 static elmx_page *elmx_new_page(uint32_t words) {
-    if (!elmx_fits(ELMX_PAGE)) elmx_out_of_memory();
-    elmx_hold(ELMX_PAGE);
+    if (!elmx_hold(ELMX_PAGE)) elmx_out_of_memory();
     elmx_page *page = elmx_pool.first;
     if (page != NULL) {
         elmx_pool.first = page->next;
-        elmx_pool.kept -= page->full;
+        if (page->full) elmx_keep((size_t)-1);
     } else {
-        if (elmx_segment_used == ELMX_PAGES) elmx_map_segment();
+        if (elmx_segment_used == ELMX_PAGES && !elmx_map_segment()) elmx_out_of_memory();
         if (elmx_segment_used == ELMX_FEW && elmx_segments->next == NULL) elmx_segment_used = ELMX_HUGE / ELMX_PAGE;
         page = &elmx_segments->pages[elmx_segment_used++];
     }
@@ -202,7 +243,7 @@ static __attribute__((noinline)) void *elmx_find_cell(uint32_t words) {
 
 /* How many empty pages keep their memory now: called once per page emptied. */
 static size_t elmx_pool_limit(void) {
-    static size_t emptied, before, now;
+    ELMX_OWN size_t emptied, before, now;
     size_t held = elmx_live_bytes / ELMX_PAGE + 1;
     if (held > now) now = held;
     if (++emptied == ELMX_LATELY) {
@@ -223,10 +264,10 @@ static __attribute__((noinline)) void elmx_page_freed(elmx_page *page) {
     }
     if (page->used != 0 || (page->next == NULL && page->prev == NULL)) return;
     elmx_unlink(page);
-    elmx_live_bytes -= ELMX_PAGE;
-    page->full = elmx_pool.kept < elmx_pool_limit() && elmx_pool.kept < elmx_pool_room();
-    elmx_pool.kept += page->full;
-    if (!page->full) madvise(elmx_page_start(page), ELMX_PAGE, MADV_DONTNEED);
+    elmx_unhold(ELMX_PAGE);
+    page->full = elmx_pool.kept < elmx_pool_limit() && elmx_kept() < elmx_pool_room();
+    if (page->full) elmx_keep(1);
+    else madvise(elmx_page_start(page), ELMX_PAGE, MADV_DONTNEED);
     page->next = elmx_pool.first;
     elmx_pool.first = page;
 }
@@ -235,16 +276,23 @@ static __attribute__((noinline)) void elmx_page_freed(elmx_page *page) {
  * before them. */
 static size_t elmx_held(void *p) { return malloc_usable_size(p) + sizeof(size_t); }
 
+/* Counts the rest of what the C library holds for `p`, asked for `bytes`, which are counted. */
+static void elmx_hold_rest(void *p, size_t bytes) {
+    size_t more = elmx_held(p) - bytes;
+    elmx_live_bytes += more;
+    atomic_fetch_add_explicit(&elmx_all_bytes, more, memory_order_relaxed);
+}
+
 static __attribute__((noinline)) void *elmx_alloc_large(size_t bytes) {
-    void *p = elmx_fits(bytes) ? malloc(bytes) : NULL;
+    void *p = elmx_hold(bytes) ? malloc(bytes) : NULL;
     if (p == NULL) elmx_out_of_memory();
-    elmx_hold(elmx_held(p));
+    elmx_hold_rest(p, bytes);
     elmx_large_objects++;
     return p;
 }
 
 static __attribute__((noinline)) void elmx_free_large(void *p) {
-    elmx_live_bytes -= elmx_held(p);
+    elmx_unhold(elmx_held(p));
     elmx_large_objects--;
     free(p);
 }
@@ -253,11 +301,11 @@ static __attribute__((noinline)) void elmx_free_large(void *p) {
  * its prefix. Replace its charge just as for a free and allocation. */
 static elmx_w elmx_resize_buffer(elmx_w buffer, size_t bytes) {
     void *old = (void *)buffer;
-    elmx_live_bytes -= elmx_held(old);
-    if (!elmx_fits(bytes)) elmx_out_of_memory();
+    elmx_unhold(elmx_held(old));
+    if (!elmx_hold(bytes)) elmx_out_of_memory();
     void *next = realloc(old, bytes);
     if (next == NULL) elmx_out_of_memory();
-    elmx_hold(elmx_held(next));
+    elmx_hold_rest(next, bytes);
     return (elmx_w)next;
 }
 
@@ -309,6 +357,17 @@ static size_t elmx_live_objects(void) {
     for (elmx_segment *s = elmx_segments; s != NULL; s = s->next)
         for (size_t i = 1; i < (s == elmx_segments ? elmx_segment_used : ELMX_PAGES); i++) n += s->pages[i].used;
     return n;
+}
+
+/* Gives back this thread's heap, in which nothing is live. */
+static void elmx_heap_end(void) {
+    for (elmx_segment *s = elmx_segments, *next; s != NULL; s = next) {
+        next = s->next;
+        munmap(s, ELMX_SEGMENT);
+    }
+    elmx_segments = NULL;
+    elmx_keep(-elmx_pool.kept);
+    elmx_unhold(elmx_live_bytes);
 }
 
 /* A constructor or record of `fields` fields, the first `scan` pointer-like. */

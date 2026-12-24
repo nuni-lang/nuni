@@ -4,6 +4,13 @@ static void expect(int ok, const char *what) {
     if (!ok) elmx_internal(what);
 }
 
+static void integer_is(int64_t value, const char *expected) {
+    elmx_w s = elmx_from_int(value);
+    expect((size_t)elmx_str_len(s) == strlen(expected) &&
+           !memcmp(elmx_str_bytes(s), expected, strlen(expected)), expected);
+    elmx_drop(s);
+}
+
 static void format_is(double value, const char *expected) {
     elmx_w s = elmx_from_float(value);
     expect((size_t)elmx_str_len(s) == strlen(expected) &&
@@ -238,6 +245,11 @@ static void elmx_program(void) {
     expect(elmx_floor(NAN) == 0 && elmx_ceiling(INFINITY) == INT64_MAX &&
            elmx_truncate(-INFINITY) == INT64_MIN && elmx_round(0x1p63) == INT64_MAX, "saturation");
     expect(isnan(elmx_float_pow(1, NAN)) && isnan(elmx_float_pow(-1, INFINITY)), "Math.pow");
+    integer_is(0, "0");
+    integer_is(-10, "-10");
+    integer_is(1000000000, "1000000000");
+    integer_is(INT64_MIN, "-9223372036854775808");
+    integer_is(INT64_MAX, "9223372036854775807");
     format_is(-0.0, "0");
     format_is(0x1p-1074, "5e-324");
     format_is(0x1p-25, "2.9802322387695312e-8");

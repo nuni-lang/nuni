@@ -726,9 +726,17 @@ static elmx_w elmx_str_upper(elmx_w s) { return elmx_str_case(s, 1); }
 static elmx_w elmx_str_lower(elmx_w s) { return elmx_str_case(s, 0); }
 
 static elmx_w elmx_from_int(int64_t a) {
-    char digits[24];
-    int n = snprintf(digits, sizeof digits, "%lld", (long long)a);
-    return elmx_str_of(digits, n);
+    /* Work backwards in unsigned arithmetic, including the magnitude of INT64_MIN. */
+    uint64_t n = a < 0 ? 0 - (uint64_t)a : (uint64_t)a;
+    char digits[20];
+    char *end = digits + sizeof digits;
+    char *p = end;
+    do {
+        *--p = (char)('0' + n % 10);
+        n /= 10;
+    } while (n);
+    if (a < 0) *--p = '-';
+    return elmx_str_of(p, end - p);
 }
 
 /* A float's text (eval.float.format). */
@@ -934,10 +942,9 @@ static elmx_w elmx_debug_fn(elmx_w f) {
 }
 
 static int64_t elmx_debug_log(elmx_w label, elmx_w value) {
-    elmx_write(2, elmx_str_bytes(label), (size_t)elmx_str_len(label));
-    elmx_write(2, ": ", 2);
-    elmx_write(2, elmx_str_bytes(value), (size_t)elmx_str_len(value));
-    elmx_write(2, "\n", 1);
+    struct iovec line[] = {{(char *)elmx_str_bytes(label), (size_t)elmx_str_len(label)}, {": ", 2},
+                           {(char *)elmx_str_bytes(value), (size_t)elmx_str_len(value)}, {"\n", 1}};
+    elmx_write_line(2, line, 4);
     return ELMX_TRUE;
 }
 
@@ -1004,7 +1011,7 @@ static elmx_w elmx_apply(elmx_w f, int64_t n, const elmx_w *args) {
 
 #define ELMX_SIGNAL_STACK ((size_t)1 << 16)
 
-static char *elmx_guard;
+ELMX_OWN char *elmx_guard;
 
 #ifdef __SANITIZE_ADDRESS__
 #define ELMX_UNINSTRUMENTED __attribute__((no_sanitize_address))
@@ -1032,14 +1039,44 @@ const char *__asan_default_options(void) { return "handle_segv=0"; }
 
 static void elmx_program(void);
 
-static void *elmx_thread(void *arg) {
-    if (pthread_sigmask(SIG_SETMASK, arg, NULL) != 0) elmx_internal("worker signal mask");
+/* Whether other threads read the top-level values (cores.c). */
+static int elmx_frozen;
+
+static char *elmx_map_stack(size_t *bytes);
+
+/* The stack to handle a fault of a thread on, or MAP_FAILED. */
+static void *elmx_map_signal_stack(void) {
     /* Mapped, not static: AddressSanitizer unmaps a thread's signal stack as it ends. */
-    void *signal_stack = mmap(NULL, ELMX_SIGNAL_STACK, PROT_READ | PROT_WRITE,
-                              MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (signal_stack == MAP_FAILED) elmx_out_of_memory();
-    stack_t alt = {.ss_sp = signal_stack, .ss_size = ELMX_SIGNAL_STACK};
+    return mmap(NULL, ELMX_SIGNAL_STACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+}
+
+static void elmx_use_signal_stack(void *at) {
+    if (at == MAP_FAILED) elmx_out_of_memory();
+    stack_t alt = {.ss_sp = at, .ss_size = ELMX_SIGNAL_STACK};
     if (sigaltstack(&alt, NULL) != 0) elmx_internal("sigaltstack");
+}
+
+/* Every object of a thread that has ended is freed, unless a count stuck. */
+static void elmx_check_empty(void) {
+    size_t live = elmx_live_objects();
+    if (live != 0 && elmx_stuck == 0) {
+        char what[64];
+        snprintf(what, sizeof what, "%zu objects live at exit", live);
+        elmx_internal(what);
+    }
+}
+
+typedef struct {
+    sigset_t mask;
+    char *guard;
+} elmx_beginning;
+
+static void *elmx_thread(void *arg) {
+    elmx_beginning *with = arg;
+    if (pthread_sigmask(SIG_SETMASK, &with->mask, NULL) != 0) elmx_internal("worker signal mask");
+    elmx_guard = with->guard;
+    elmx_heap_start();
+    elmx_use_signal_stack(elmx_map_signal_stack());
 #ifdef ELMX_TEST_NULL_WRITE /* A fault outside the guard: never a trap. */
     *(volatile int *)NULL = 0;
 #endif
@@ -1049,14 +1086,13 @@ static void *elmx_thread(void *arg) {
 #endif
     elmx_program();
 #ifdef ELMX_CHECK
-    /* Every test program exits with an empty heap (B-I7), unless a count stuck. */
-    elmx_release_globals();
-    size_t live = elmx_live_objects();
-    if (live != 0 && elmx_stuck == 0) {
-        char what[64];
-        snprintf(what, sizeof what, "%zu objects live at exit", live);
-        elmx_internal(what);
+    /* Every test program exits with an empty heap (B-I7). Values other threads read have lost their
+     * counts (cores.c): LeakSanitizer alone looks after those. */
+    if (!elmx_frozen) {
+        elmx_release_globals();
+        elmx_check_empty();
     }
+    free(elmx_dead.items);
 #endif
     return NULL;
 }
@@ -1067,6 +1103,10 @@ static void elmx_print_line(elmx_w s) {
     fputc('\n', stdout);
     fflush(stdout);
 }
+
+#ifndef ELMX_STACK_BYTES
+#define ELMX_STACK_BYTES elmx_stack_bytes
+#endif
 
 /* The part of the stack at its top that has small pages: 2 MiB of huge ones start below it. */
 #define ELMX_STACK_TOP ((size_t)1 << 18)
@@ -1082,13 +1122,16 @@ static char *elmx_map_stack(size_t *bytes) {
         uintptr_t least = (uintptr_t)at + ELMX_GUARD + *bytes - ELMX_STACK_TOP;
         char *top = (char *)((least + ELMX_HUGE - 1) & ~(ELMX_HUGE - 1));
         char *stack = top + ELMX_STACK_TOP - *bytes - ELMX_GUARD;
+        char *end = top + ELMX_STACK_TOP, *all = at + ELMX_GUARD + *bytes + ELMX_HUGE;
+        if (stack > at) munmap(at, (size_t)(stack - at));
+        if (all > end) munmap(end, (size_t)(all - end));
         if (mprotect(stack, ELMX_GUARD, PROT_NONE) == 0) {
             elmx_small_pages(top, ELMX_STACK_TOP);
             return stack;
         }
-        munmap(at, ELMX_GUARD + *bytes + ELMX_HUGE);
+        munmap(stack, ELMX_GUARD + *bytes);
     }
-    elmx_out_of_memory();
+    return NULL;
 }
 
 static int elmx_argc;
@@ -1098,27 +1141,24 @@ int main(int argc, char **argv) {
     elmx_argc = argc;
     elmx_argv = argv;
     elmx_share_memory();
-#ifdef ELMX_STACK_BYTES
     size_t bytes = ELMX_STACK_BYTES;
-#else
-    size_t bytes = elmx_stack_bytes;
-#endif
-    elmx_guard = elmx_map_stack(&bytes);
+    elmx_beginning with = {.guard = elmx_map_stack(&bytes)};
+    if (with.guard == NULL) elmx_out_of_memory();
     struct sigaction action = {.sa_sigaction = elmx_on_fault, .sa_flags = SA_SIGINFO | SA_ONSTACK};
     sigemptyset(&action.sa_mask);
     if (sigaction(SIGSEGV, &action, NULL) != 0) elmx_internal("sigaction");
     pthread_attr_t attr;
     pthread_t thread;
-    if (pthread_attr_init(&attr) != 0 || pthread_attr_setstack(&attr, elmx_guard + ELMX_GUARD, bytes) != 0)
+    if (pthread_attr_init(&attr) != 0 || pthread_attr_setstack(&attr, with.guard + ELMX_GUARD, bytes) != 0)
         elmx_internal("thread attributes");
     /* Deliver termination to the thread running Elm. Otherwise the loop can wake
      * and dispatch a ready timer while the joining thread still has a signal pending. */
-    sigset_t stop, original;
+    sigset_t stop;
     sigemptyset(&stop);
     sigaddset(&stop, SIGINT);
     sigaddset(&stop, SIGTERM);
-    if (pthread_sigmask(SIG_BLOCK, &stop, &original) != 0) elmx_internal("main signal mask");
-    int refused = pthread_create(&thread, &attr, elmx_thread, &original);
+    if (pthread_sigmask(SIG_BLOCK, &stop, &with.mask) != 0) elmx_internal("main signal mask");
+    int refused = pthread_create(&thread, &attr, elmx_thread, &with);
     if (refused == EAGAIN) elmx_out_of_memory();
     if (refused != 0 || pthread_join(thread, NULL) != 0) elmx_internal("thread");
     return 0;

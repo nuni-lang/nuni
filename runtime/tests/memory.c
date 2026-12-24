@@ -60,19 +60,23 @@ static void the_last_drop_frees_what_only_it_held(void) {
     expect_empty("the last drop frees what only it held");
 }
 
-static void *drop_list(void *list) {
-    elmx_drop((elmx_w)list);
+/* On a thread of its own, which has a heap of its own: it frees what it made. */
+static void *make_and_drop_list(void *unused) {
+    (void)unused;
+    elmx_heap_start();
+    elmx_drop((elmx_w)int_list(10000000).block);
+    expect_empty("a list of 10^7 is freed on a stack of 64 KiB");
+    free(elmx_dead.items);
+    elmx_heap_end();
     return NULL;
 }
 
 static void a_long_list_is_freed_on_a_small_stack(void) {
-    elmx_list list = int_list(10000000);
     pthread_attr_t attr;
     pthread_t thread;
     if (pthread_attr_init(&attr) != 0 || pthread_attr_setstacksize(&attr, (size_t)1 << 16) != 0 ||
-        pthread_create(&thread, &attr, drop_list, (void *)list.block) != 0 || pthread_join(thread, NULL) != 0)
+        pthread_create(&thread, &attr, make_and_drop_list, NULL) != 0 || pthread_join(thread, NULL) != 0)
         elmx_internal("a thread of 64 KiB");
-    expect_empty("a list of 10^7 is freed on a stack of 64 KiB");
 }
 
 /* A function of a `String` and an `Int` captured, then a `String`, an `Int`, a `Float` and a

@@ -2,7 +2,7 @@
  * top-level values. */
 
 /* Objects whose count overflowed: they stop counting and are never freed. */
-static size_t elmx_stuck;
+ELMX_OWN size_t elmx_stuck;
 
 static void elmx_stick(elmx_w v) {
     ELMX_H(v)->rc = 0;
@@ -11,7 +11,7 @@ static void elmx_stick(elmx_w v) {
 
 /* Objects whose last reference is gone, waiting to be freed: a stack the runtime owns, so
  * freeing a long structure takes no C stack. */
-static struct {
+ELMX_OWN struct {
     elmx_w *items;
     size_t len, cap;
 } elmx_dead;

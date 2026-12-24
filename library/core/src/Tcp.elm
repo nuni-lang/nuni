@@ -61,7 +61,8 @@ errorOf code =
 
 
 {-| Accept connections, and handle each at the same time as the others. A connection is closed when its handler
-ends. While `limit` are being handled, no more are accepted.
+ends. While `limit` are being handled, no more are accepted. Each is handled on one core, and different ones on
+different cores.
 
 `host` is an address as numbers, or `localhost`; `0.0.0.0` is every address of the machine. It goes on until it
 is cancelled.
@@ -117,7 +118,7 @@ acceptAll group fd limit handler =
                     else
                         let
                             _ =
-                                Host.fork group connection (\c _ -> handle c handler)
+                                Host.spread group connection (\c _ -> handle c handler)
                         in
                         acceptAll group fd limit handler
                 )

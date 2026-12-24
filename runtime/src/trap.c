@@ -10,12 +10,23 @@ static void elmx_write(int fd, const char *bytes, size_t n) {
     }
 }
 
+/* Writes the `count` parts of one line together, so that threads do not mix theirs. */
+static void elmx_write_line(int fd, struct iovec *part, int count) {
+    while (count > 0) {
+        ssize_t k = writev(fd, part, count);
+        if (k < 0) return;
+        for (; count > 0 && (size_t)k >= part->iov_len; count--) k -= (ssize_t)(part++)->iov_len;
+        if (count == 0) return;
+        if (k == 0 && part->iov_len == 0) continue;
+        part->iov_base = (char *)part->iov_base + k;
+        part->iov_len -= (size_t)k;
+    }
+}
+
 /* `elmx: <prefix><what>`, `what` being `n` bytes, as one line on stderr. */
 static void elmx_say(const char *prefix, const char *what, size_t n) {
-    elmx_write(2, "elmx: ", 6);
-    elmx_write(2, prefix, strlen(prefix));
-    elmx_write(2, what, n);
-    elmx_write(2, "\n", 1);
+    struct iovec line[] = {{"elmx: ", 6}, {(char *)prefix, strlen(prefix)}, {(char *)what, n}, {"\n", 1}};
+    elmx_write_line(2, line, 4);
 }
 
 /* Writes what the program printed (host.c). */

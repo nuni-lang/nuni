@@ -159,6 +159,7 @@ COMMANDS
       128 plus the signal's number. `Int` is 64 bits and wraps; dividing by zero gives 0.
       ELMX_MEMORY (a size such as 512M) limits the program's memory; the default is the
       machine's or its cgroup's.
+      ELMX_CORES is how many cores its servers use; the default is all it may.
 
   elmx --version
       `elmx VERSION (release)`, or `(debug)` for a build with debug assertions.

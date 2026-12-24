@@ -27,7 +27,8 @@ drop a call that can reach an impure host function. It works that out itself; ty
 - `main` is a `Task String ()`, or a `String` to print. A failure prints its `String` to stderr and
   exits with 1.
 - `Int` is 64-bit and wraps; `Bitwise` works on all 64 bits. Division and remainder by zero give 0.
-- One thread runs all Elm code, so counts are not atomic. I/O overlaps through an event loop.
+- A value belongs to one thread, so counts are not atomic. A program has one that runs Elm code, and a
+  server more (see *Servers*). I/O overlaps through each one's event loop.
   Blocking calls (files, names, processes) go to a small pool that never touches Elm values.
 
 The modules are `Task`, `Console`, `Env`, `File`, `Process`, `Stream`, `Tcp`, `Http`, `Bytes`, `Time` and
@@ -49,7 +50,7 @@ with its error. The runtime (`runtime/src/host.c`) keeps the fibers, timers, des
 - What is opened is closed: `File.withInput`, `File.withOutput` and `Tcp.connect` take what to do with
   the file or connection, and how to turn a failure to open it into the caller's error.
 - A top-level task may refer to itself, so a loop is `loop = step |> Task.andThen (\_ -> loop)`.
-- A long computation starves other connections until it ends. Open.
+- A long computation starves the other tasks of its thread until it ends. Open.
 - A definition that refers to itself is made anew at each such reference, so an ordinary call in it
   that is not inside a task (`Debug.log`, `Time.now ()`) runs again each time. Open.
 
@@ -57,9 +58,19 @@ with its error. The runtime (`runtime/src/host.c`) keeps the fibers, timers, des
 
 - `Tcp.listen` and `Http.serve` take a `limit`, how many connections are handled at once: when full, the
   server stops accepting. A connection closes when its handler ends.
+- A server uses every core the process may (its affinity and its cgroup's `cpu.max`; `ELMX_CORES` sets
+  another number). The first thread accepts and gives each connection to the core with the fewest, where it
+  stays. Cores start as connections come.
+- Cores share nothing that changes (`runtime/src/cores.c`). Each has a heap of its own and a copy of the
+  handler with what it captures; top-level values are read by all, and lose their counts for good before
+  the first core starts. A handler may write to a file opened before the server, but not close it, and
+  should not read standard input.
+- Each core gives back most of its empty pages before it sleeps, since no other thread can. A file is closed by
+  the thread that opened it alone. A process that may open few files or map little gets fewer cores.
 - `Http` is written in Elm on `Tcp`: HTTP/1.1, connections kept open, chunked bodies. A request whose
   length is ambiguous is refused.
-- Shared state between requests, TLS and database drivers are left out until a real server needs them.
+- Next, if a server needs shared state: a `Cell`, changed by a pure function, its content counted atomically
+  (nuni's design). TLS and database drivers are left out too.
 
 ### Handled by the runtime
 

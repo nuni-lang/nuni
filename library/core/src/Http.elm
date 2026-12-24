@@ -35,6 +35,7 @@ module Http exposing
 import Basics exposing (..)
 import Bytes exposing (Bytes)
 import Char exposing (Char)
+import Host
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
 import Result exposing (Result(..))
@@ -610,9 +611,28 @@ readLength connection length buffer =
     if Bytes.width buffer >= length then
         Task.succeed ( Bytes.slice 0 length buffer, Bytes.slice length (Bytes.width buffer) buffer )
 
+    else if length - Bytes.width buffer > 65536 then
+        readLarge connection.input (length - Bytes.width buffer)
+            |> Task.andThen (\come -> readLength connection length (Bytes.append buffer come))
+
     else
         more connection buffer
             |> Task.andThen (readLength connection length)
+
+
+{-| Let the host read up to the remaining length in one go when it is already available.
+-}
+readLarge : Stream.Input -> Int -> Task Problem Bytes
+readLarge (Host.Input fd) remaining =
+    Host.ask (Host.receive fd remaining 60000) (\_ -> Gone) (\_ raw -> Host.Bytes raw)
+        |> Task.andThen
+            (\part ->
+                if Bytes.width part == 0 then
+                    Task.fail Gone
+
+                else
+                    Task.succeed part
+            )
 
 
 readChunks : Tcp.Connection -> Bytes -> Bytes -> Task Problem ( Bytes, Bytes )

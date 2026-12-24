@@ -70,6 +70,9 @@ Seconds, best of 5; "Rust" is the ratio to the counterpart.
 | Small pages for the first 512 KiB of the heap and the last 256 KiB of the stack, huge ones past them | `alloc.c`, `runtime.c` | 83 page faults and 6.3 MB for a program that adds ten numbers: the system backed the first byte of each by 2 MiB | 6.3 → 2.3 MB at least, about 4 MB less on most programs; starts in 1.0 ms, not 1.4; times unchanged. Small pages for the whole 2 MiB cost 450 faults, SmallLists 3.3 → 4.1 ms and Queens 21 → 23 |
 | `List.sort` of numbers and characters by radix, runs found first; a hint that a list has more elements | `runtime.c`, `alloc.c` | comparisons were most of Sort | Sort 13.4 → 5.2, SortedWalk 8.8 → 6.4, Points 10.6 → 7.5 ms |
 | Functions that tail-call each other in a circle are one C function, its calls jumps | `c.rs` (`circles`) | in the compiler benchmark, 98 MB of stack from its lexer: gcc makes no jump of a call that returns three words | 84 → 72 ms, 144 → 46 MB |
+| A server's connections on every core, each core with its own heap | `cores.c` | one core of 24 at work | 256 connections: 126,000 → 757,000 requests/s on 12 cores; other programs as before |
+| An integer's digits written directly, not by `snprintf` | `runtime.c` | 40 % of cycles of a JSON answer | JSON 49,000 → 69,000 requests/s on one core |
+| A large body read straight into its string | `host.c`, `Http.elm` | 17 reads for each 1 MB body | 1 MB echo 1,535 → 2,349 requests/s on one core |
 
 Geometric mean against Rust: 4.19 at the start, 3.31, 3.41, 2.24, 2.07, 1.93, 1.78, 1.54, 1.48; with fusion 0.90.
 With Lines, Sort, Words and Lookup added: 1.04, 0.85, 0.88 (Sort made larger).
@@ -86,6 +89,8 @@ With Lines, Sort, Words and Lookup added: 1.04, 0.85, 0.88 (Sort made larger).
   and hurts the other. How gcc lays the loop out decides it, not the work done.
 - **Other flags**, cycles of 18 programs: `-fno-tree-pre` 1.00, `-march=native` 0.99, `-O3` 0.93 but only as it runs
   Parse's five equal turns once; 1.00 without it, and Lists and Lookup 30 % slower.
+
+- **The head and a large body of an answer sent in two writes**: 0.7 to 2 % faster, within noise.
 
 ## Found on the way
 

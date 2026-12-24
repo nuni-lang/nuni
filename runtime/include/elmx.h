@@ -23,6 +23,8 @@
 #include <malloc.h>
 #include <math.h>
 #include <pthread.h>
+#include <sched.h>
+#include <sys/uio.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -32,7 +34,13 @@
 #include <sys/resource.h>
 #include <unistd.h>
 
+#include <stdatomic.h>
+
 typedef uintptr_t elmx_w;
+
+/* What each thread that runs Elm code has of its own: a heap, above all, so that counts are plain
+ * (cores.c). */
+#define ELMX_OWN static _Thread_local
 
 enum { ELMX_CON, ELMX_STRING, ELMX_CLOSURE, ELMX_PAP, ELMX_SLICE, ELMX_LIST };
 

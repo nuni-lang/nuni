@@ -49,15 +49,7 @@ printTo stream line =
         (\ok _ ->
             let
                 _ =
-                    if stream == 1 then
-                        let
-                            _ =
-                                Host.print 1 line
-                        in
-                        Host.print 1 "\n"
-
-                    else
-                        Host.print stream (line ++ "\n")
+                    Host.printLine stream line
             in
             ok ()
         )

@@ -30,7 +30,7 @@ use elmx_core::{Layout, LayoutId, StrId};
 use elmx_low::{Atom, BlockId, Cell, ConstKind, End, Func, FuncId, GlobalId, Low, Op, Stmt, Top, VarId, pointers};
 
 /// The runtime, its interface first, in the order the translation unit needs it.
-pub const RUNTIME: [&str; 8] = [
+pub const RUNTIME: [&str; 9] = [
     include_str!("../../../runtime/include/elmx.h"),
     include_str!("../../../runtime/src/trap.c"),
     include_str!("../../../runtime/src/memory.c"),
@@ -39,6 +39,7 @@ pub const RUNTIME: [&str; 8] = [
     include_str!("../../../runtime/src/list.c"),
     include_str!("../../../runtime/src/runtime.c"),
     include_str!("../../../runtime/src/host.c"),
+    include_str!("../../../runtime/src/cores.c"),
 ];
 
 /// How much of a source name a C name carries.

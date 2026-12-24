@@ -159,6 +159,21 @@ fn a_server_answers_refuses_and_ends() {
         let chunked = head("Transfer-Encoding: chunked");
         assert!(one(&[chunked.as_bytes(), &chunks]) == (200, body.clone()), "a chunked body");
 
+        // A large read must leave the start of the next request on this connection intact.
+        for size in [65535, 65536, 65537, 1048577] {
+            let post = format!("POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: {size}\r\n\r\n");
+            let payload = vec![0xa5; size];
+            let mut packet = post.into_bytes();
+            packet.extend_from_slice(&payload);
+            packet.extend_from_slice(get("/").as_bytes());
+            let replies = answer(port, &[&packet]);
+            let (status, rest) = parts(&replies);
+            assert_eq!(status, 200);
+            let next = rest.strip_prefix(payload.as_slice()).expect("the whole body");
+            assert!(next.starts_with(b"HTTP/1.1 200 "));
+            assert_eq!(parts(next).1, b"Hello, World!");
+        }
+
         // Two requests at once, answered in order.
         let two = format!("GET /sum/100 HTTP/1.1\r\nHost: a\r\n\r\n{}", get("/"));
         let both = String::from_utf8(answer(port, &[two.as_bytes()])).expect("text");
@@ -245,5 +260,118 @@ fn a_signal_does_not_cut_a_cleanup_short() {
         out.read_to_string(&mut rest).expect("the rest");
         child.wait().expect("its end");
         assert!(!first.is_empty() && !rest.is_empty(), "{profile:?}: {first:?}, {rest:?}");
+    }
+}
+
+/// Program `normal`, compiled again with ThreadSanitizer.
+fn with_thread_sanitizer(normal: &Path) -> PathBuf {
+    let races = normal.with_file_name("races");
+    let made = Command::new("cc")
+        .args(["-O1", "-g", "-w", "-pthread", "-fno-strict-aliasing", "-fsanitize=thread", "-o"])
+        .arg(&races)
+        .arg(normal.with_extension("c"))
+        .arg("-lm")
+        .status();
+    assert!(made.expect("cc").success());
+    races
+}
+
+/// Servers on several cores begun and cancelled again and again, with connections in all states.
+#[test]
+fn servers_begin_and_end_without_a_trace() {
+    let source = std::fs::read(repo().join("tests/host/Again.elm")).expect("the program");
+    let built = build(&elmx_suite::load::file(source), Roots::Main);
+    let c = built.stages.as_ref().and_then(|s| s.c.as_ref()).expect("a program");
+    let dir = repo().join("target/elmx-run/host/Again");
+    let normal = binary(c, &dir, Profile::Normal).unwrap_or_else(|e| panic!("{e}"));
+    let sanitized = binary(c, &dir, Profile::Sanitize).unwrap_or_else(|e| panic!("{e}"));
+    for program in [with_thread_sanitizer(&normal), normal, sanitized] {
+        let ran = Command::new("timeout").arg("100").arg(&program).arg(free_port().to_string()).env("ELMX_CORES", "6").output().expect("a run");
+        let said = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr), ran.status.code());
+        assert_eq!((&*said.0, &*said.1, said.2), ("done\n", "", Some(0)), "{program:?}");
+    }
+}
+
+/// A server on five cores whose handlers read top-level values of every shape, a captured
+/// dictionary, functions, a piece of a string and an open file: it answers as on one core, and
+/// neither ThreadSanitizer nor the sanitized profile finds anything.
+#[test]
+fn cores_share_nothing_that_changes() {
+    let source = std::fs::read(repo().join("tests/host/Shared.elm")).expect("the program");
+    let built = build(&elmx_suite::load::file(source), Roots::Main);
+    let c = built.stages.as_ref().and_then(|s| s.c.as_ref()).expect("a program");
+    let dir = repo().join("target/elmx-run/host/Shared");
+    let normal = binary(c, &dir, Profile::Normal).unwrap_or_else(|e| panic!("{e}"));
+    let sanitized = binary(c, &dir, Profile::Sanitize).unwrap_or_else(|e| panic!("{e}"));
+    let races = with_thread_sanitizer(&normal);
+
+    let paths: Vec<String> = (0..60).map(|i| format!("/all/{i}")).chain(["/file".into(), "/print".into()]).collect();
+    // The handlers capture the port's digits, so all of these have the same.
+    let port = free_port();
+    let run = |program: &Path, cores: &str, clients: usize| -> Vec<Vec<u8>> {
+        let mut server = Command::new("timeout")
+            .args(["100".as_ref(), program.as_os_str(), port.to_string().as_ref()])
+            .env("ELMX_CORES", cores)
+            .current_dir(&dir)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("a process");
+        for _ in 0..500 {
+            if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let ask = |path: &String| {
+            let request = format!("GET {path} HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n");
+            answer(port, &[request.as_bytes()])
+        };
+        let all: Vec<Vec<Vec<u8>>> = std::thread::scope(|s| {
+            let clients: Vec<_> = (0..clients).map(|_| s.spawn(|| paths.iter().map(ask).collect())).collect();
+            clients.into_iter().map(|c| c.join().expect("a client")).collect()
+        });
+        let killed = Command::new("kill").args(["-TERM", &server.id().to_string()]).status();
+        assert!(killed.expect("kill").success());
+        server.wait().expect("its end");
+        let mut stderr = String::new();
+        std::io::Read::read_to_string(&mut server.stderr.take().expect("piped"), &mut stderr).expect("text");
+        assert_eq!(stderr, "", "{program:?}");
+        assert!(all.iter().all(|answers| *answers == all[0]), "{program:?}: answers differ");
+        all.into_iter().next().expect("a client")
+    };
+    let want = run(&normal, "1", 1);
+    assert!(want.iter().all(|a| a.starts_with(b"HTTP/1.1 200")));
+    for program in [&normal, &races, &sanitized] {
+        assert!(run(program, "5", 24) == want, "{program:?}");
+    }
+}
+
+/// Eight cores that each have built and dropped a large value keep little of its memory, print whole
+/// lines, and cannot close a file of the thread that has the server.
+#[test]
+fn cores_keep_to_limits_lines_and_files() {
+    let source = std::fs::read(repo().join("tests/host/Cores.elm")).expect("the program");
+    let built = build(&elmx_suite::load::file(source), Roots::Main);
+    let c = built.stages.as_ref().and_then(|s| s.c.as_ref()).expect("a program");
+    let dir = repo().join("target/elmx-run/host/Cores");
+    let normal = binary(c, &dir, Profile::Normal).unwrap_or_else(|e| panic!("{e}"));
+    for files in ["1024", "36"] {
+        let ran = Command::new("sh")
+            .args(["-c", "ulimit -n $1; exec timeout 100 \"$0\" \"$2\""])
+            .arg(&normal)
+            .args([files, &free_port().to_string()])
+            .env("ELMX_CORES", "8")
+            .env("ELMX_MEMORY", "400M")
+            .current_dir(&dir)
+            .output()
+            .expect("a run");
+        assert_eq!((String::from_utf8_lossy(&ran.stderr), ran.status.code()), ("".into(), Some(0)));
+        let text = String::from_utf8(ran.stdout).expect("text");
+        let (lines, end) = text.split_at(text.rfind("open ").expect("the last line"));
+        assert_eq!(lines.lines().count(), 8 * 2000);
+        assert!(lines.lines().all(|l| l == "0123456789"), "lines of cores are mixed");
+        let peak: usize = end.trim().rsplit(' ').next().and_then(|n| n.parse().ok()).expect("a number");
+        assert!(peak < 300_000, "{peak} KB at most");
     }
 }

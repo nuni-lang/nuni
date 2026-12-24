@@ -4,8 +4,9 @@ The server half works: `main : Task String ()`, files, processes, TCP and HTTP, 
 
 - Tests: run them with `--profile gate`, which keeps the checks between passes on. Last complete run: all pass.
 - Real programs: `bench/compiler` (a compiler in Elm, Rust and Go) takes about 1.6x Rust's time and memory, less of both
-  than Go. The HTTP server answers about 116,000 requests/s on one core in 5 MB; it uses one core only.
+  than Go. The HTTP server answers about 126,000
+  requests/s on one core in 5 MB and 750,000 on 12 in 29 MB, and uses every core it may.
 - Small programs, `bench/run.py`: 0.93x Rust's time before the latest changes, which take about 9 % off.
 - `List` is the only sequence type, stored as blocks: see [Lists as blocks](list.md).
-- Now: more than one core, once the owner has chosen how (threads as nuni planned, or processes).
-- Open: TLS, shared state between requests, long computations starving other connections.
+- Next: state shared between requests, a `Cell` as nuni planned; then handing work between cores, if measured to pay.
+- Open: TLS, large request bodies (hyper is faster), long computations starving other connections of their core.

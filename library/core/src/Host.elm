@@ -31,6 +31,13 @@ type Output
     = Output Int
 
 
+{-| The same as `print`, and the end of the line: another core prints nothing between.
+-}
+printLine : Int -> String -> Int
+printLine =
+    Elm.Kernel.Host.printLine
+
+
 {-| The first step of a program whose `main` is `task`.
 -}
 perform : Task String () -> Int
@@ -42,10 +49,7 @@ fail : String -> Int
 fail text =
     let
         _ =
-            print 2 text
-
-        _ =
-            print 2 "\n"
+            printLine 2 text
     in
     exit 1
 
@@ -136,6 +140,14 @@ group =
 fork : Int -> Int -> (Int -> String -> Int) -> Int
 fork =
     Elm.Kernel.Host.fork
+
+
+{-| Starts a fiber as `fork` does, on another core if there is one: it shares nothing with the others. Its first
+step has to be the same for all of the group's fibers.
+-}
+spread : Int -> Int -> (Int -> String -> Int) -> Int
+spread =
+    Elm.Kernel.Host.spread
 
 
 {-| Goes on when all fibers of a group have ended.

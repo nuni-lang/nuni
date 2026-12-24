@@ -170,7 +170,7 @@ impl Prim {
             self,
             Prim::ListSet | Prim::ListPush | Prim::ListAppend | Prim::ListSortInt | Prim::StrPush | Prim::StrAppend | Prim::StrAppendMany
                 | Prim::BytesPush
-                | Prim::HostLater | Prim::HostPush | Prim::HostHold | Prim::HostFork | Prim::HostJoin
+                | Prim::HostLater | Prim::HostPush | Prim::HostHold | Prim::HostFork | Prim::HostSpread | Prim::HostJoin
                 | Prim::HostRoom | Prim::HostSettle | Prim::HostSleep | Prim::HostReceive | Prim::HostLine
                 | Prim::HostAccept | Prim::HostSend | Prim::HostJob | Prim::HostConnect
         )
@@ -455,6 +455,8 @@ prims! {
     HostHeld: "Host.held" (Int) -> Fn, "elmx_host_held";
     /// A new fiber in a group, given a descriptor to have or a number below 0.
     HostFork: "Host.fork" (Int, Int, Then) -> Int, "elmx_host_fork";
+    /// The same, on another thread if the group may have any.
+    HostSpread: "Host.spread" (Int, Int, Then) -> Int, "elmx_host_spread";
     /// Waits for a group's end.
     HostJoin: "Host.join" (Int, Then) -> Int, "elmx_host_join";
     /// Waits until a group has fewer than so many others.
@@ -483,6 +485,8 @@ prims! {
     HostPort: "Host.portOf" (Int) -> Int, "elmx_host_port";
     /// Writes to standard output (1) or error (2).
     HostPrint: "Host.print" (Int, String) -> Int, "elmx_host_print";
+    /// The same, and the end of a line.
+    HostPrintLine: "Host.printLine" (Int, String) -> Int, "elmx_host_print_line";
     /// Ends the program.
     HostExit: "Host.exit" (Int) -> Any, "elmx_host_exit";
     /// The program's arguments.
