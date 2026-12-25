@@ -1,0 +1,346 @@
+module Patterns exposing (check, tainted)
+
+{-| Which values the patterns of a module miss and which branches cannot be reached.
+
+@docs check, tainted
+
+-}
+
+import Dict exposing (Dict)
+import Interface exposing (Variant, World)
+import Patterns.Literal as Literal
+import Patterns.Matrix as Matrix exposing (Answer(..), Cell(..))
+import Patterns.Messages as Messages
+import Report exposing (Report)
+import Resolved exposing (Binding(..), Expression, Line(..), Meaning(..), Module, Pattern, Shape(..))
+import Set exposing (Set)
+import Tree exposing (Span, Tree)
+import Type exposing (Type(..))
+
+
+type Context
+    = Parameter
+    | BindingPattern
+    | Branches
+
+
+type alias Group =
+    { context : Context, span : Span, patterns : List Pattern }
+
+
+type alias Walk =
+    { budget : Int, groups : List Group }
+
+
+{-| Check each group once. A budget exhausted after an earlier error must
+not turn a rejection into a compiler limit.
+-}
+check : World -> Tree -> Module -> List Report -> List Report
+check world tree resolved earlier =
+    let
+        own =
+            List.map (\union -> ( union.id, union.variants )) resolved.unions |> Dict.fromList
+
+        families =
+            Dict.union builtins (Dict.union own world.unions)
+
+        broken =
+            List.filter (\union -> List.any tainted union.fields) resolved.unions |> List.map .id |> Set.fromList
+
+        walk =
+            List.foldl (\definition -> parameters definition.parameters) { budget = 100000, groups = [] } resolved.definitions
+                |> (\start -> List.foldl (.body >> expression) start resolved.definitions)
+
+        settings =
+            { tree = tree, families = families, broken = broken, earlier = List.any (not << Report.isLimit) earlier }
+    in
+    if List.any (\report -> report.code == 4011) earlier then
+        -- A kind error prevents inference for the whole module.
+        []
+
+    else
+        groups settings walk.budget walk.groups []
+
+
+builtins : Dict String (List Variant)
+builtins =
+    Dict.fromList
+        [ ( "()", [ { name = "()", arity = 0 } ] )
+        , ( "(,)", [ { name = "(,)", arity = 2 } ] )
+        , ( "(,,)", [ { name = "(,,)", arity = 3 } ] )
+        , ( "[]", [ { name = "[]", arity = 0 }, { name = "::", arity = 2 } ] )
+        ]
+
+
+type alias Settings =
+    { tree : Tree, families : Dict String (List Variant), broken : Set String, earlier : Bool }
+
+
+groups : Settings -> Int -> List Group -> List Report -> List Report
+groups settings budget remaining reports =
+    case remaining of
+        [] ->
+            reports
+
+        group :: rest ->
+            let
+                ( answer, left ) =
+                    if List.any (poisoned settings) group.patterns then
+                        ( Disagree, budget )
+
+                    else
+                        Matrix.check settings.families budget (List.map simplify group.patterns)
+
+                report code span message =
+                    List.push (Report.error Report.Patterns code (Tree.place settings.tree span) message) reports
+            in
+            case answer of
+                Spent ->
+                    if settings.earlier then
+                        reports
+
+                    else
+                        report 9003 group.span Messages.limit
+
+                Disagree ->
+                    groups settings left rest reports
+
+                Redundant index ->
+                    let
+                        span =
+                            List.get index group.patterns |> Maybe.map .span |> Maybe.withDefault group.span
+                    in
+                    groups settings left rest (report 5001 span (Messages.redundant (index + 1)))
+
+                Missing [] ->
+                    groups settings left rest reports
+
+                Missing values ->
+                    let
+                        found =
+                            case group.context of
+                                Parameter -> report 5003 group.span (Messages.argument values)
+
+                                BindingPattern -> report 5003 group.span (Messages.destructure values)
+
+                                Branches -> report 5002 group.span (Messages.missing values)
+                    in
+                    groups settings left rest found
+
+
+{-| An unresolved part anywhere makes the type unreliable.
+-}
+tainted : Type v -> Bool
+tainted tipe =
+    case tipe of
+        UnresolvedType -> True
+
+        Function argument result -> tainted argument || tainted result
+
+        Constructor _ parts -> List.any tainted parts
+
+        Applied _ parts -> List.any tainted parts
+
+        Tuple parts -> List.any tainted parts
+
+        Record fields rest -> List.any (.tipe >> tainted) fields || tainted rest
+
+        _ -> False
+
+
+poisoned : Settings -> Pattern -> Bool
+poisoned settings pattern =
+    case pattern.shape of
+        UnresolvedPattern _ ->
+            True
+
+        ConstructorPattern { union, scheme } parts ->
+            Set.member union settings.broken
+                || not (Dict.member union settings.families)
+                || not (arity (List.length parts) scheme.tipe)
+                || tainted scheme.tipe
+                || List.any (poisoned settings) parts
+
+        As inner _ _ -> poisoned settings inner
+
+        TuplePattern parts -> List.any (poisoned settings) parts
+
+        ListPattern parts -> List.any (poisoned settings) parts
+
+        ConsPattern head tail -> poisoned settings head || poisoned settings tail
+
+        _ -> False
+
+
+arity : Int -> Type v -> Bool
+arity given tipe =
+    case tipe of
+        Function _ result ->
+            given > 0 && arity (given - 1) result
+
+        _ ->
+            given == 0
+
+
+simplify : Pattern -> Cell
+simplify pattern =
+    case pattern.shape of
+        IntPattern text -> Match "Int" (Literal.integer text) []
+
+        StringPattern text -> Match "String" (Literal.quoted text) []
+
+        CharPattern text -> Match "Char" (Literal.quoted text) []
+
+        UnitPattern -> Match "()" "()" []
+
+        As inner _ _ -> simplify inner
+
+        TuplePattern parts ->
+            let
+                name =
+                    if List.length parts == 2 then "(,)" else "(,,)"
+            in
+            Match name name (List.map simplify parts)
+
+        ListPattern parts ->
+            List.foldr cons (Match "[]" "[]" []) parts
+
+        ConsPattern head tail ->
+            conses tail [ head ]
+
+        ConstructorPattern { union, name } parts ->
+            Match union name (List.map simplify parts)
+
+        UnresolvedPattern _ -> Invalid
+
+        _ -> Wild
+
+
+{-| A long chain of cons patterns needs no call stack of its own.
+-}
+conses : Pattern -> List Pattern -> Cell
+conses pattern reversed =
+    case pattern.shape of
+        ConsPattern head tail ->
+            conses tail (head :: reversed)
+
+        _ ->
+            List.foldl cons (simplify pattern) reversed
+
+
+cons : Pattern -> Cell -> Cell
+cons head tail =
+    Match "[]" "::" [ simplify head, tail ]
+
+
+-- Count expressions and patterns while gathering the groups for the budget.
+
+
+parameters : List Pattern -> Walk -> Walk
+parameters patterns walk =
+    List.foldl (single Parameter) walk patterns
+
+
+single : Context -> Pattern -> Walk -> Walk
+single context pattern walk =
+    case pattern.shape of
+        Bind _ _ -> wildcard walk
+
+        Anything -> wildcard walk
+
+        FieldsPattern _ -> wildcard walk
+
+        _ -> addGroup context pattern.span [ pattern ] walk
+
+
+{-| A lone wildcard always succeeds. Its matrix would cost four cells.
+-}
+wildcard : Walk -> Walk
+wildcard walk =
+    { walk | budget = walk.budget + 64 - 4 }
+
+
+addGroup : Context -> Span -> List Pattern -> Walk -> Walk
+addGroup context span patterns walk =
+    { budget = walk.budget + 64 * List.foldl count 0 patterns
+    , groups = List.push { context = context, span = span, patterns = patterns } walk.groups
+    }
+
+
+count : Pattern -> Int -> Int
+count pattern before =
+    case pattern.shape of
+        As inner _ _ -> count inner (before + 1)
+
+        TuplePattern parts -> List.foldl count (before + 1) parts
+
+        ListPattern parts -> List.foldl count (before + 1) parts
+
+        ConsPattern head tail -> count tail (count head (before + 1))
+
+        ConstructorPattern _ parts -> List.foldl count (before + 1) parts
+
+        UnresolvedPattern parts -> List.foldl count (before + 1) parts
+
+        _ -> before + 1
+
+
+binding : Binding -> Walk -> Walk
+binding one walk =
+    case one of
+        Define definition ->
+            expression definition.body (parameters definition.parameters walk)
+
+        Destructure pattern body ->
+            expression body (single BindingPattern pattern walk)
+
+
+expression : Expression -> Walk -> Walk
+expression { span, meaning } before =
+    let
+        walk =
+            { before | budget = before.budget + 64 }
+    in
+    case meaning of
+        Negate inner -> expression inner walk
+
+        NewList parts -> List.foldl expression walk parts
+
+        NewTuple parts -> List.foldl expression walk parts
+
+        NewRecord fields -> List.foldl (Tuple.second >> expression) walk fields
+
+        Update record fields -> List.foldl (Tuple.second >> expression) (expression record walk) fields
+
+        Access record _ -> expression record walk
+
+        Lambda patterns body -> expression body (parameters patterns walk)
+
+        Call function arguments -> List.foldl expression (expression function walk) arguments
+
+        If branches otherwise ->
+            List.foldl (\( condition, branch ) -> expression condition >> expression branch) walk branches |> expression otherwise
+
+        Case subject branches ->
+            List.foldl (Tuple.second >> expression) (expression subject walk) branches
+                |> addGroup Branches span (List.map Tuple.first branches)
+
+        Let bindings body ->
+            List.foldl (\one state -> List.foldl binding state one) walk bindings |> expression body
+
+        Do lines last ->
+            List.foldl line walk lines |> expression last
+
+        _ -> walk
+
+
+{-| What a step finds is the parameter of a function with the lines after it.
+-}
+line : Line -> Walk -> Walk
+line one walk =
+    case one of
+        Step _ pattern body ->
+            expression body walk |> single Parameter pattern
+
+        Definitions _ bindings ->
+            List.foldl (\group state -> List.foldl binding state group) walk bindings

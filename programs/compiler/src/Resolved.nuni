@@ -1,7 +1,7 @@
 module Resolved exposing
     ( Module, Union, Instance
     , Expression, Meaning(..), Line(..), Pattern, Shape(..), Binding(..), Definition, Signature(..), Annotation
-    , binders, boundBy, ordered
+    , binders, boundBy, ordered, uses
     )
 
 {-| A module in which every name is known for what it stands for.
@@ -22,7 +22,7 @@ it where it is defined, so no two are alike.
 
 # Bindings
 
-@docs binders, boundBy, ordered
+@docs binders, boundBy, ordered, uses
 
 -}
 

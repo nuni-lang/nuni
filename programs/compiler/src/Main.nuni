@@ -3,7 +3,7 @@ module Main exposing (main)
 {-| The front end of nuni, written in nuni: `compiler tokens FILE...` and `compiler cst FILE...` print what
 `nuni dump` does. `compiler types LIBRARY FILE...` prints the types of a program's modules and of the library's, which
 are in the folder `LIBRARY`, as `nuni dump types PROJECT` does, and those of all expressions with `--expressions` before
-the folder. `compiler problems LIBRARY FILE...` prints what is wrong, as `nuni check --message-format short` does.
+the folder. `compiler problems [--message-format human|short|json] LIBRARY FILE...` prints what is wrong, short by default.
 `compiler parse ROUNDS FILE...` and `compiler check ROUNDS LIBRARY FILE...` measure how long it takes.
 -}
 
@@ -14,7 +14,10 @@ import Env
 import File
 import Lexer
 import Parse.Module
+import Process
 import Program exposing (Source)
+import Report
+import Show
 import Task exposing (Task)
 import Time
 
@@ -40,15 +43,30 @@ main =
         "types" :: library :: paths ->
             readProgram library paths |> Task.andThen (Program.check { isNoting = False } >> printTypes Dump.definitions)
 
-        "problems" :: library :: paths ->
-            readProgram library paths |> Task.andThen (Program.check { isNoting = False } >> printFound)
+        "problems" :: "--message-format" :: format :: library :: paths ->
+            checkProblems format library paths
+
+        "problems" :: first :: rest ->
+            if String.startsWith "--message-format=" first then
+                case rest of
+                    library :: paths ->
+                        checkProblems (String.dropLeft (String.length "--message-format=") first) library paths
+
+                    [] ->
+                        Task.fail "expected LIBRARY FILE..."
+
+            else if first == "--message-format" then
+                Task.fail "expected --message-format human, short or json followed by LIBRARY FILE..."
+
+            else
+                checkProblems "short" first rest
 
         "check" :: rounds :: library :: paths ->
             readProgram library paths
                 |> Task.andThen (\sources -> checkRounds (String.toInt rounds |> Maybe.withDefault 1) sources)
 
         _ ->
-            Task.fail "usage: compiler tokens|cst FILE..., types [--expressions] LIBRARY FILE..., problems LIBRARY FILE..., parse ROUNDS FILE... or check ROUNDS LIBRARY FILE..."
+            Task.fail "usage: compiler tokens|cst FILE..., types [--expressions] LIBRARY FILE..., problems [--message-format human|short|json] LIBRARY FILE..., parse ROUNDS FILE... or check ROUNDS LIBRARY FILE..."
 
 
 readProgram : String -> List String -> Task String (List Source)
@@ -108,19 +126,67 @@ printTypes show result =
             Task.fail (describe found)
 
 
-printFound : Result (List Program.Found) (List Program.Checked) -> Task String ()
-printFound result =
+checkProblems : String -> String -> List String -> Task String ()
+checkProblems format library paths =
+    if List.member format [ "short", "human", "json" ] then
+        readProgram library paths
+            |> Task.andThen (Program.check { isNoting = False } >> printFound format (List.length paths))
+
+    else
+        Task.fail "expected --message-format human, short or json"
+
+
+printFound : String -> Int -> Result (List Program.Found) (List Program.Checked) -> Task String ()
+printFound format modules result =
     case result of
         Ok _ ->
-            Task.succeed ()
+            if format == "human" then
+                Console.print (Show.summary modules 0 0)
+
+            else
+                Task.succeed ()
 
         Err found ->
-            Task.fail (describe found)
+            let
+                render show modulesFound =
+                    List.sortBy .path modulesFound
+                        |> List.concatMap (\one -> Report.order one.reports |> List.map (show one.path one.tree))
+            in
+            case format of
+                "human" ->
+                    let
+                        ( unchecked, checked ) =
+                            List.partition isBlocked found
+
+                        reports =
+                            render Show.human checked
+                    in
+                    Task.fail (String.concat reports ++ Show.summary modules (List.length reports) (List.length unchecked))
+
+                "json" ->
+                    Console.print (String.join "\n" (render Show.json found))
+                        |> Task.andThen (\_ -> Process.exit 1)
+
+                _ ->
+                    Task.fail (describe found)
+
+
+isBlocked : Program.Found -> Bool
+isBlocked one =
+    List.all (\report -> report.code == 2006) one.reports
 
 
 describe : List Program.Found -> String
 describe found =
-    List.concatMap (\one -> Dump.problems one.path one.tree one.reports) found |> String.join "\n"
+    let
+        lines one =
+            if isBlocked one then
+                List.map (Show.shortNote one.path one.tree) one.reports
+
+            else
+                Dump.problems one.path one.tree one.reports
+    in
+    List.sortBy .path found |> List.concatMap lines |> String.join "\n"
 
 
 {-| Checks a program a number of times and says how long the fastest round took.

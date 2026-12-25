@@ -9,6 +9,8 @@ module Program exposing (Source, Checked, Found, check, problem)
 import Bytes exposing (Bytes)
 import Infer.Module exposing (Typed)
 import Interface exposing (World)
+import Patterns
+import Patterns.Entry
 import Problem
 import Report exposing (Phase(..), Report)
 import Resolve.Module exposing (Header)
@@ -117,8 +119,11 @@ rounds options world left checked broken waiting =
         if List.isEmpty broken && List.isEmpty waiting then
             Ok checked
 
+        else if List.isEmpty broken then
+            Err (List.map unreachable waiting)
+
         else
-            Err (broken ++ List.map unreachable (List.filter (\_ -> List.isEmpty broken) waiting))
+            Err (broken ++ List.map (blocked left) waiting)
 
     else
         let
@@ -131,6 +136,28 @@ rounds options world left checked broken waiting =
             (checked ++ done)
             (broken ++ failed)
             others
+
+
+{-| Keep the import locations for notes about modules that could not be checked.
+-}
+blocked : Set String -> Parsed -> Found
+blocked left { source, tree, header } =
+    let
+        note { name } ( seen, reports ) =
+            if Set.member name.text left && not (Set.member name.text seen) then
+                let
+                    at =
+                        Tree.place tree { first = name.token, end = name.token + 1 }
+
+                    message =
+                        "`" ++ name.text ++ "` has problems, so this module is not checked"
+                in
+                ( Set.insert name.text seen, List.push (Report.error Imports 2006 at message) reports )
+
+            else
+                ( seen, reports )
+    in
+    { path = source.path, tree = tree, reports = List.foldl note ( Set.empty, [] ) header.imports |> Tuple.second }
 
 
 {-| A module in a cycle of imports, or one that imports such a module.
@@ -148,8 +175,11 @@ one options world { source, tree, header } =
 
         ( typed, wrong ) =
             Infer.Module.module_ world options tree resolved
+
+        earlier =
+            unknown ++ wrong
     in
-    case unknown ++ wrong of
+    case earlier ++ Patterns.check world tree resolved earlier ++ Patterns.Entry.check tree resolved typed earlier of
         [] ->
             Ok { tree = tree, typed = typed }
 

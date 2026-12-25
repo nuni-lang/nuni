@@ -1,0 +1,150 @@
+module PatternTest exposing (patterns, mainValues)
+
+import Bytes
+import Dict
+import Expect
+import Patterns.Matrix as Matrix exposing (Answer(..), Cell(..))
+import Program
+import Report
+import Test exposing (Test, describe, test)
+
+
+problems : String -> List Report.Report
+problems source =
+    let
+        text =
+            "module M exposing (..)\n\n\ntype Choice a\n    = This a\n    | That\n\n\n" ++ source
+    in
+    case
+        Program.check { isNoting = False }
+            [ { path = "M.nuni", text = Bytes.fromString text, isLibrary = True, isCore = True } ]
+    of
+        Ok _ ->
+            []
+
+        Err found ->
+            List.concatMap .reports found |> Report.order
+
+
+messages : String -> List String
+messages text =
+    List.map .message (problems text)
+
+
+patterns : Test
+patterns =
+    describe "coverage"
+        [ test "a record covers every value of its type"
+            (\_ ->
+                messages "f r =\n    case r of\n        { x } -> x\n        _ -> ()\n"
+                    |> Expect.equal [ "the 2nd pattern is redundant: a previous pattern handles every value of this shape" ]
+            )
+        , test "a record inside a constructor"
+            (\_ ->
+                messages "f (This { x }) = x"
+                    |> Expect.equal [ "this pattern does not cover all possibilities, such as `That`" ]
+            )
+        , test "nested tuples preserve constructor argument order"
+            (\_ ->
+                messages "f ( ( That, _ ), This (This x) ) = x"
+                    |> Expect.equal [ "this pattern does not cover all possibilities, such as `( ( This _, _ ), _ )`" ]
+            )
+        , test "closed and open lists"
+            (\_ ->
+                messages "f xs =\n    case xs of\n        [] -> ()\n        [ _ ] -> ()\n"
+                    |> Expect.equal [ "this `case` does not have branches for all possibilities: `_ :: _ :: _`" ]
+            )
+        , test "cons and a list literal overlap"
+            (\_ ->
+                messages "f xs =\n    case xs of\n        _ :: _ -> ()\n        [ _ ] -> ()\n"
+                    |> Expect.equal [ "the 2nd pattern is redundant: a previous pattern handles every value of this shape" ]
+            )
+        , test "nested open lists need parentheses in a constructor"
+            (\_ ->
+                messages "f v =\n    case v of\n        That -> ()\n        This [] -> ()\n"
+                    |> Expect.equal [ "this `case` does not have branches for all possibilities: `This (_ :: _)`" ]
+            )
+        , test "a deep list of wildcards still leaves the empty list"
+            (\_ ->
+                messages ("f [ " ++ String.join ", " (List.repeat 500 "_") ++ " ] = ()")
+                    |> Expect.equal [ "this pattern does not cover all possibilities, such as `[]`" ]
+            )
+        , test "nested constructors do not multiply paths through independent columns"
+            (\_ ->
+                let
+                    deep =
+                        String.repeat 36 "This (" ++ "That" ++ String.repeat 36 ")"
+
+                    triple =
+                        "( " ++ String.join ", " (List.repeat 3 deep) ++ " )"
+                in
+                problems ("f v =\n    case v of\n        " ++ triple ++ " -> ()\n        _ -> ()")
+                    |> List.map .code
+                    |> Expect.equal []
+            )
+        , test "a missing value is shown only once for a wildcard column"
+            (\_ ->
+                messages "f x =\n    case x of\n        ( _, This That ) -> ()\n        ( _, That ) -> ()"
+                    |> Expect.equal [ "this `case` does not have branches for all possibilities: `( _, This (This _) )`" ]
+            )
+        , test "only four examples"
+            (\_ ->
+                messages "type Color = A | B | C | D | E | F\n\n\nf A = ()"
+                    |> Expect.equal [ "this pattern does not cover all possibilities, such as `B`, `C`, `D`, `E`, …" ]
+            )
+        , test "an incomplete column avoids a product of constructors and wildcards"
+            (\_ -> problems (wide 501) |> List.map .code |> Expect.equal [])
+        , test "a complete column with too many wildcard expansions stops at the limit"
+            (\_ -> problems (wide 500) |> List.map .code |> Expect.equal [ 9003 ])
+        , test "a spent budget leaves an earlier error in charge"
+            (\_ ->
+                problems (wide 500 ++ "\n\n\nbad = () ()")
+                    |> List.map .code
+                    |> Expect.equal [ 4001 ]
+            )
+        , test "the budget is charged before expanding wide wildcard rows"
+            (\_ ->
+                case Matrix.check (Dict.singleton "U" [ { name = "C", arity = 100 } ]) 50 [ Match "U" "C" (List.repeat 100 Wild) ] of
+                    ( Spent, 0 ) -> Expect.pass
+
+                    _ -> Expect.fail "expected the budget to be spent"
+            )
+        ]
+
+
+{-| With one extra constructor in the first column, the default matrix
+alone decides whether the 500 wildcard rows are reachable.
+-}
+wide : Int -> String
+wide size =
+    let
+        names prefix count =
+            List.range 1 count |> List.map (\i -> prefix ++ String.fromInt i)
+
+        union name variants =
+            "type " ++ name ++ "\n    = " ++ String.join "\n    | " variants ++ "\n\n\n"
+
+        row pair =
+            "        ( " ++ pair ++ " ) -> ()\n"
+
+        first =
+            List.map (\name -> row (name ++ ", D1")) (names "C" 500)
+
+        second =
+            List.map (\name -> row ("_, " ++ name)) (names "D" 500)
+    in
+    union "U" (names "C" size)
+        ++ union "V" (names "D" 500)
+        ++ "f x =\n    case x of\n"
+        ++ String.concat (first ++ second)
+
+
+mainValues : Test
+mainValues =
+    describe "main"
+        [ test "a string can be run" (\_ -> messages "main = \"hello\"" |> Expect.equal [])
+        , test "an ordinary value cannot be run"
+            (\_ -> messages "main = ()" |> Expect.equal [ "`main` must be a `Task String ()` or a `String`, not `()`" ])
+        , test "recursion takes precedence over the type"
+            (\_ -> messages "main x = next x\n\n\nnext x = main x" |> Expect.equal [ "`main` cannot be defined in terms of itself" ])
+        ]

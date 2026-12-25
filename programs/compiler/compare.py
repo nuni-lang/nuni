@@ -11,7 +11,8 @@ one keeps types that are the same once.
 
 For problems the places are files, by default the conformance and bank programs of the phases after the text's, and
 what counts is what `check` says is wrong with each, of one phase only with --phase NAME. Those with problems in their
-text are left out. A table says how many of each kind are the same, missing and wrong.
+text are left out. A table says how many of each kind are the same, missing and wrong. With --format human|short|json
+the full output is compared too, for programs whose short reports agree in all phases.
 """
 
 import argparse, collections, concurrent.futures, os, pathlib, random, re, shutil, subprocess, sys, tempfile
@@ -128,7 +129,23 @@ def said(text, base, phase):
     return sorted(line for line in lines if re.search(rf": (error|limit) \[{phase or ''}", line))
 
 
-def compare_problems(phase, path, scratch):
+def compare_format(format, place, files, rust, nuni):
+    if format != "short":
+        flag = ["--message-format", format]
+        rust = subprocess.run([RUST, "check", *flag, place], capture_output=True, timeout=60)
+        nuni = subprocess.run([NUNI, "problems", *flag, ROOT / "library", *files], capture_output=True, timeout=10)
+    # Rust also lists each module's verdict on stdout in short mode.
+    for stream in (["stderr"] if format == "short" else ["stdout", "stderr"]):
+        a, b = getattr(rust, stream), getattr(nuni, stream)
+        if a != b:
+            a, b = a.splitlines(keepends=True), b.splitlines(keepends=True)
+            line = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+            return f"{stream} line {line + 1}: Rust {a[line:line + 1]}, nuni {b[line:line + 1]}"
+    if rust.returncode != nuni.returncode:
+        return f"status {rust.returncode} and {nuni.returncode}"
+
+
+def compare_problems(phase, path, scratch, format):
     """`path` is a file, or a folder `src` of a program, which is made a project for the Rust one."""
     place = base = pathlib.Path(path)
     files = [path]
@@ -136,6 +153,8 @@ def compare_problems(phase, path, scratch):
         base = pathlib.Path(tempfile.mkdtemp(dir=scratch))
         (base / "nuni.toml").write_text('[project]\nname = "x"\n')
         shutil.copytree(place, base / "src")
+        # The Rust project loader shortens paths below its working directory.
+        base = base.relative_to(pathlib.Path.cwd()) if base.is_relative_to(pathlib.Path.cwd()) else base
         files = sorted(map(str, (base / "src").rglob("*.nuni")))
         place = base
     rust = subprocess.run([RUST, "check", "--message-format", "short", place], capture_output=True, text=True, timeout=60)
@@ -144,16 +163,21 @@ def compare_problems(phase, path, scratch):
     theirs = said(rust.stderr, base, phase)
     nuni = subprocess.run([NUNI, "problems", ROOT / "library", *files], capture_output=True, text=True, timeout=10)
     ours = said(nuni.stderr, base, phase)
+    crashed = nuni.returncode and not re.search(r": (error|limit) \[", nuni.stderr)
+    if crashed:
+        return path, True, f"nuni ends with {nuni.returncode}: {nuni.stderr[:300]}"
     counts = collections.Counter(theirs), collections.Counter(ours)
     missing, more = counts[0] - counts[1], counts[1] - counts[0]
     for part, lines in ("same", counts[0] & counts[1]), ("missing", missing), ("wrong", more):
         for line, count in lines.items():
             TALLY[re.search(r"\[(\w+ \d+)\]", line).group(1)][part] += count
-    crashed = nuni.returncode and not re.search(r": (error|limit) \[", nuni.stderr)
-    if not (missing or more or crashed):
-        return path, bool(theirs), None
+    if not (missing or more):
+        whole = format and (theirs or not phase) and said(rust.stderr, base, None) == said(nuni.stderr, base, None)
+        if not whole:
+            return path, bool(theirs), None
+        return path, bool(theirs), compare_format(format, place, files, rust, nuni), 1
     told = [f"\n  Rust {line}" for line in missing] + [f"\n  nuni {line}" for line in more]
-    return path, True, "".join(told or [f"\n  nuni ends with {nuni.returncode}: {nuni.stderr[:300]}"])
+    return path, True, "".join(told)
 
 
 def programs(files):
@@ -172,10 +196,11 @@ def main():
     options.add_argument("what", choices=["tokens", "cst", "types", "expressions", "problems"])
     options.add_argument("--damage")
     options.add_argument("--phase", choices=["imports", "names", "types", "patterns", "main"])
+    options.add_argument("--format", choices=["human", "short", "json"])
     options.add_argument("--jobs", type=int, default=4)
     options.add_argument("--show", type=int, default=10)
     options.add_argument("files", nargs="*")
-    o = options.parse_args()
+    o = options.parse_intermixed_args()
     files = o.files or subprocess.run(["git", "ls-files", "*.nuni"], cwd=ROOT, capture_output=True, text=True).stdout.split()
     files = [str(ROOT / f) for f in files]
     typed = o.what in ("types", "expressions")
@@ -187,7 +212,7 @@ def main():
         files = programs(files)
     scratch = tempfile.mkdtemp()
     with concurrent.futures.ThreadPoolExecutor(o.jobs) as pool:
-        results = list(pool.map(lambda f: compare_problems(o.phase, f, scratch) if o.what == "problems" else compare_types(o.what, f) if typed else compare(o.what, f, o.damage, scratch), files))
+        results = list(pool.map(lambda f: compare_problems(o.phase, f, scratch, o.format) if o.what == "problems" else compare_types(o.what, f) if typed else compare(o.what, f, o.damage, scratch), files))
     wrong = [(path, difference) for path, _, difference, *_ in results if difference]
     for path, difference in wrong[: o.show]:
         print(f"{path}: {difference}")
@@ -195,6 +220,8 @@ def main():
         print(f"{kind:14}" + "".join(f"{counts[part]:6} {part}" for part in ("same", "missing", "wrong")))
     if typed:
         print(f"{sum(lines for _, _, _, *same in results for lines in same)} types are the same")
+    if o.what == "problems" and o.format:
+        print(f"{sum(n for _, _, _, *compared in results for n in compared)} programs compared in {o.format} format")
     if not wrong or o.damage is None:
         shutil.rmtree(scratch)
     print(f"{len(results)} files, {sum(bad for _, bad, *_ in results)} with problems, {len(wrong)} differ")
