@@ -5,9 +5,9 @@ declaration) starts at column 1 of a fresh line, and every other token of it is 
 1 (chapter 2). Operator characters are single tokens (`lex.name.field`, chapter 1); a
 punctuation word such as `->`, `..` or `::` is written with its characters touching.
 
-Each section ends with the syntax tree's node kinds for its constructs (`elmx dump cst`). The
+Each section ends with the syntax tree's node kinds for its constructs (`nuni dump cst`). The
 exact shape of every kind (its own tokens and children, in order, and which may repeat or be
-absent) is declared once, in `elmx_syntax::shape::SHAPES`; every tree the parser builds
+absent) is declared once, in `nuni_syntax::shape::SHAPES`; every tree the parser builds
 matches it, and inside a declaration with a syntax error it matches leniently, as recovery
 leaves it.
 
@@ -36,7 +36,7 @@ exposed operator is written in parentheses with no spaces (`(+)`). A file that s
 
 <a id="grammar.module.name"></a>
 **[grammar.module.name]** A module in a source directory must have a header, and its name must
-match its path: `src/A/B.elm` is `module A.B`. A file checked on its own (outside the source
+match its path: `src/A/B.nuni` is `module A.B`. A file checked on its own (outside the source
 directories) may omit the header and is then `Main`.
 
 <a id="grammar.module.doc"></a>

@@ -28,7 +28,7 @@ fetchAll urls =
         |> Stream.forEach save
 ```
 
-The sources (`library/core/src/Stream.elm`, `Sink.elm`) document each function.
+The sources (`library/core/src/Stream.nuni`, `Sink.nuni`) document each function.
 
 ## What holds for all of them
 

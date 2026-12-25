@@ -2,7 +2,7 @@
 
 A source file is a sequence of bytes, which must be valid UTF-8: elm 0.19.1 refuses to read
 any other file, before parsing, so the official compiler cannot judge such files and this
-requirement has no conformance tests (elmx reports one syntax error, at the first malformed
+requirement has no conformance tests (nuni reports one syntax error, at the first malformed
 byte). The file is divided into tokens; every byte belongs to exactly one token, so a source
 file can always be reproduced from its tokens. Whitespace,
 newlines and comments are tokens too (*trivia*); the grammar does not mention them.
@@ -77,7 +77,7 @@ Exponent ::= [eE] [+-]? Digit+
 Ll). An upper name starts with `A`–`Z` or an uppercase or titlecase letter (Lu, Lt). Every
 later character is an ASCII letter, a digit `0`–`9`, `_`, or any letter (Lu, Ll, Lt, Lm, Lo);
 other characters, such as non-ASCII digits and combining marks, end the name. The categories
-are those of the Unicode version elm 0.19.1 was built with, and elmx's tables equal elm
+are those of the Unicode version elm 0.19.1 was built with, and nuni's tables equal elm
 0.19.1's verdicts on every code point.
 
 <a id="lex.name.underscore"></a>

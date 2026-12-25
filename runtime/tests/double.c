@@ -1,30 +1,30 @@
 /* The raw JSON functions need no terminator. Compare to the platform conversion
  * independently of String.toFloat and check the shortest output at boundaries. */
 static void expect(int yes) {
-    if (!yes) elmx_internal("decimal conversion");
+    if (!yes) nuni_internal("decimal conversion");
 }
 
 static void roundtrip(double x, const char *expected) {
     char buffer[32];
     memset(buffer, '?', sizeof buffer);
-    size_t n = elmx_double_write(buffer, x);
+    size_t n = nuni_double_write(buffer, x);
     expect(n < sizeof buffer && buffer[n] == '?');
     if (expected) expect(n == strlen(expected) && !memcmp(expected, buffer, n));
     if (!isfinite(x)) return;
     double y;
-    expect(elmx_double_read(buffer, buffer + n, &y) == buffer + n);
-    expect(elmx_float_word(y) == elmx_float_word(x == 0 ? 0 : x));
+    expect(nuni_double_read(buffer, buffer + n, &y) == buffer + n);
+    expect(nuni_float_word(y) == nuni_float_word(x == 0 ? 0 : x));
     buffer[n] = 0;
-    expect(elmx_float_word(y) == elmx_float_word(strtod(buffer, NULL)));
+    expect(nuni_float_word(y) == nuni_float_word(strtod(buffer, NULL)));
 }
 
-static void elmx_program(void) {
+static void nuni_program(void) {
     const char bounded[] = {'-', '0', '.', '0', 'e', '+', '3', ','};
     double y;
-    expect(elmx_double_read(bounded, bounded + sizeof bounded, &y) == bounded + 7 && y == 0 && signbit(y));
+    expect(nuni_double_read(bounded, bounded + sizeof bounded, &y) == bounded + 7 && y == 0 && signbit(y));
     const char *bad[] = {"", " 3", "00", "-01", "1.", ".5", "+1", "-", "-.", "1e", "2E+", "NaN", "Infinity"};
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++)
-        expect(!elmx_double_read(bad[i], bad[i] + strlen(bad[i]), &y));
+        expect(!nuni_double_read(bad[i], bad[i] + strlen(bad[i]), &y));
     const char *hard[] = {
         "1.00000000000000011102230246251565404236316680908203125",
         "1.00000000000000011102230246251565404236316680908203125000001",
@@ -35,8 +35,8 @@ static void elmx_program(void) {
     };
     for (size_t i = 0; i < sizeof hard / sizeof *hard; i++) {
         const char *end = hard[i] + strlen(hard[i]);
-        expect(elmx_double_read(hard[i], end, &y) == end);
-        expect(elmx_float_word(y) == elmx_float_word(strtod(hard[i], NULL)));
+        expect(nuni_double_read(hard[i], end, &y) == end);
+        expect(nuni_float_word(y) == nuni_float_word(strtod(hard[i], NULL)));
     }
     roundtrip(-0.0, "0");
     roundtrip(NAN, "null");
@@ -61,7 +61,7 @@ static void elmx_program(void) {
     uint64_t state = 123456789;
     for (int i = 0; i < 100000; i++) {
         state = state * UINT64_C(6364136223846793005) + 1;
-        roundtrip(elmx_word_float(state), NULL);
+        roundtrip(nuni_word_float(state), NULL);
     }
-    elmx_write(1, "ok\n", 3);
+    nuni_write(1, "ok\n", 3);
 }

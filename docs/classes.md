@@ -1,6 +1,6 @@
 # Type classes
 
-A class names functions that several types have, each its own way. It is the only thing elmx adds to Elm's language.
+A class names functions that several types have, each its own way. It is the only thing nuni adds to Elm's language.
 
 ## Declaring and using
 
@@ -66,7 +66,7 @@ called there is known.
 They are ordinary classes in `Basics` and `Codec`: a type can have an instance of its own of any, such as a `Vector` with
 `+`. An `instance Eq T` written by hand replaces the automatic one.
 
-`number`, `comparable` and `appendable` are now names of type variables like any other. `elmx check --fix` puts the
+`number`, `comparable` and `appendable` are now names of type variables like any other. `nuni check --fix` puts the
 contexts into old annotations.
 
 ```elm
@@ -154,17 +154,17 @@ classes inside them.
 ### Other formats
 
 `Encode` and `Decode` know nothing of JSON. A format is an instance of `Codec.Writer` and one of `Codec.Reader`, and
-`library/core/src/Json.elm` is an example of both. Nothing is built between a value and its text: the
+`library/core/src/Json.nuni` is an example of both. Nothing is built between a value and its text: the
 code is compiled for the type and the format together.
 
 ## How it is compiled
 
-- Type inference resolves the constraints (`elmx_types/src/infer/predicate.rs`), and the types of each use are kept.
-- `Core` holds an instance as a set of definitions (`elmx_core/src/class.rs`), and monomorphization puts the right one
+- Type inference resolves the constraints (`nuni_types/src/infer/predicate.rs`), and the types of each use are kept.
+- `Core` holds an instance as a set of definitions (`nuni_core/src/class.rs`), and monomorphization puts the right one
   in place of each method.
 - `Eq` and `Ord` without an instance of the program's are the backend's structural comparison.
 - The instances of `Encode` and `Decode` for records, tuples and derived types are written as Core
-  (`elmx_core/src/codec.rs`), one for each set of field names in the program.
+  (`nuni_core/src/codec.rs`), one for each set of field names in the program.
 
 ## Left out
 

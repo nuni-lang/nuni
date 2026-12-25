@@ -1,0 +1,182 @@
+nuni: a language with Elm's syntax and types, compiled to native programs.
+
+COMMANDS
+  nuni new <directory>
+      Makes a project there (`.` for this directory): nuni.toml, src/Main.nuni, a test of it,
+      .gitignore and README.md.
+
+  nuni run [--release] [--message-format FORMAT] [file] [ARGUMENT...]
+      Builds the program as `build` does and becomes it: what follows the file is its
+      arguments, or what follows `--` if there is no file. Its output and its exit status are
+      nuni's. A program that stops writes `nuni: trap KIND` on stderr (for todo, followed by
+      its message as written) and exits with its status: todo (12, `Debug.todo`),
+      incomplete-match (13), function-equality (14: `==` on functions), stack (20: recursion
+      too deep) and out-of-memory (21). `Int` is 64 bits and wraps; dividing by zero gives 0.
+      NUNI_MEMORY (a size such as 512M) limits the program's memory; the default is the
+      machine's or its cgroup's.
+      NUNI_CORES is how many cores its servers and List.parallelMap use; the default is all it may.
+
+  nuni build [--release] [-o OUT] [--message-format FORMAT] [file]
+      Compiles a native program that runs its `main`, a `Task String ()` (if it fails, its
+      `String` goes to stderr and the exit status is 1), or prints it, a `String`, and a
+      newline. With no file it is the module Main of the project around the current directory.
+      A file in src/ beside the nearest nuni.toml is built with that project's
+      modules and dependencies; any other file is a program by itself, with the library.
+      The binary goes to OUT, by default .nuni/MODULE in the project (for a file by itself, in
+      the current directory), and the C program to .nuni/MODULE.c.
+      Without --release a build takes little time: the program is compiled in parts, and those
+      an edit leaves as they were are kept in .nuni/objects. With it the program is compiled
+      whole, to run as fast as it can. The two do the same.
+      The C compiler is $NUNI_CC (default `cc`; one program, without flags). Problems are
+      printed as `check` prints them. NUNI_TIMINGS=1 prints `check`'s timing lines, with the
+      backend's stages and the C compiler (cc) after the phases.
+
+  nuni check [--fix] [--message-format FORMAT] [--through PHASE] [--jobs N] [directory | file]
+      Finds errors in the project whose nuni.toml is in the directory (by default the current
+      one) or the nearest one above it, and in its tests/ and benchmarks/ once the rest has
+      none. A file stands for its project; one in no project is checked alone. Nothing is built.
+      --fix makes the changes that errors offer where there is only one to make, if that
+      leaves fewer errors.
+      FORMAT is human (the default: each problem with its source and an explanation, on
+      stderr), short or json. json writes an object per problem and line on stdout: kind,
+      code, phase, title, file, start and end (byte, line, column), message, often an
+      explanation, and fixes, each with its title and edits (start, end, text). Lines and
+      columns count from 1, columns in characters. short prints `Module: ok`,
+      `Module: rejected (PHASE)`, `limit`, `blocked`, `import cycle` or `not compiled` for
+      each module, and every problem on stderr as
+      `FILE:LINE:COLUMN: KIND [PHASE CODE]: MESSAGE`, KIND one of `error`, `limit`,
+      `internal error` or `note`.
+      A module in an import cycle, or one that imports a module with problems, is not checked
+      further; a note says why (2005, 2006) and counts as no error. A module with a syntax
+      error still reports the errors of its other declarations.
+      Packages that nuni.lock has and that are not on this machine yet are fetched. A module
+      of a package with errors is listed as `dependency PACKAGE Module: VERDICT`.
+      PHASE is the last phase checked: syntax, imports, names, types, patterns (cases that are
+      missing or never reached) or main (the default). --jobs N checks on at most N threads.
+      NUNI_TIMINGS=1 prints each phase's wall and busy time in microseconds on stderr.
+
+  nuni test [--filter TEXT] [--release] [--message-format FORMAT] [file...]
+      Runs every value of type Test that a module in tests/ exposes, or those of the files and
+      directories given, or those with TEXT in their names. What they are written with:
+      `nuni doc Test` and `nuni doc Expect`, which only tests can import. A test that ends the
+      program or takes longer than a minute has failed, and the rest go on. What tests print
+      goes to stderr. --message-format json writes an object per test and line, and the counts.
+
+  nuni bench [--filter TEXT] [--message-format FORMAT] [file...]
+      Measures every value of type Benchmark that a module in benchmarks/ exposes, built as
+      --release does: the median time of a call, half the distance between the quartiles, and
+      the ratio to the first of its group. What they are written with: `nuni doc Benchmark`.
+
+  nuni format [--check] [file... | -]
+      Lays out files in place, in the one style there is. A directory stands for the .nuni
+      files in it, at any depth, but for hidden ones. With no files, those of the project
+      around the current directory. - reads stdin and writes stdout. --check writes nothing
+      and lists the files that would change. A file with a syntax error is left alone.
+
+  nuni add [--dev] <directory | address> [VERSION]
+      Makes the project depend on a package. From a directory it is used as it is there. From
+      a git repository (https://github.com/owner/name, or without https://) it is the newest
+      version, or the one given; versions are the repository's tags, 1.2.0 or v1.2.0. One
+      without versions stays at the commit it is at now. --dev is for a package that only
+      tests/ and benchmarks/ use. PROJECTS says what is written.
+
+  nuni remove <name>
+      Takes the package out of nuni.toml.
+
+  nuni update [name | --lock]
+      Takes the newest version of each package in nuni.toml, or of the one named, that has the
+      same first number, and says where there is one with a higher first number: `add` takes
+      that. --lock takes none, and only makes nuni.lock fit an nuni.toml changed by hand.
+
+  nuni tree
+      The packages of the project and the version of each, under those that need them.
+
+  nuni doc [name]
+      What a module (Http), a value or a type (List.map, or only map) is for, in the project
+      around the current directory, its dependencies and the core library. Without a name, the
+      modules there are.
+
+  nuni explain <code>
+      What a kind of error means, with an example of it and a way out. The code is the number
+      in JSON and short messages, or the title: 3002, or shadowing.
+
+  nuni lsp
+      A language server on standard input and output, for editors: errors as you type, with
+      their fixes, types and documentation, definitions, references, renaming, symbols,
+      completion and formatting. docs/editors.md says how to set up some editors.
+
+  --watch, with check, run, build, test or bench, does it again each time a source changes; a
+  program still running is told to end first.
+
+  nuni --version
+      `nuni VERSION (release)`, or `(debug)` for a build with debug assertions.
+
+PROJECTS
+  A directory with an nuni.toml is a project, its sources in src/, its tests in tests/ and its
+  benchmarks in benchmarks/. A package is a project that says which modules others may import.
+
+      [project]
+      name = "me/shop"              # a package's name is owner/name
+      exposed = ["Shop"]            # what others may import; a program leaves it out
+
+      [dependencies]
+      "you/csv" = { git = "https://github.com/you/csv", version = "1.2.0" }
+      "you/pdf" = { git = "https://github.com/you/pdf", rev = "COMMIT, IN FULL" }
+      "me/money" = { path = "../money", modules = { Decimal = "MoneyDecimal" } }
+
+      [dev-dependencies]
+      "me/fixtures" = { path = "../fixtures" }
+
+  A program has one version of each package: the highest that the project or any of its packages
+  asks for. If the first numbers of two differ, that is an error. What the project itself takes
+  from a directory or at a commit is used by all. If two packages have a module of one name,
+  `modules` gives one another name in this project.
+  nuni.lock says at which commit each package is and what its content was: keep it with the
+  sources. Only add, remove and update write it, and only they look for versions. Packages are
+  fetched with the git of this machine and kept in ~/.cache/nuni/packages. Nothing in a package
+  is run, it cannot have C in it, and one from a repository cannot use Debug.
+
+EXIT CODES
+  0  success
+  1  an error in the program, a failed test, or a file `format --check` would change
+  2  usage or input errors, or the C compiler could not run or failed
+  `run` exits with its program's status.
+
+LIMITS
+  A syntax tree deeper than 512 nodes, a type nested more than 10,000 levels, or type
+  inference doing more work than a budget proportional to the module's size gives a `limit`
+  instead of a verdict. The budget is reached by inputs whose types grow exponentially or
+  quadratically with their size, such as `x_k = ( x_(k-1), x_(k-1) )` from a polymorphic
+  `x_0`. After a type limit, types inference did not reach are shown as `?`, and its later
+  type errors are not reported; a syntax limit skips only its declaration.
+
+FOR WORK ON THE COMPILER
+  nuni dump tokens <file> [--json]
+      Every token of the file, trivia included, in order. Their byte ranges tile the file, so
+      the bytes they cover reproduce it exactly; the text column shows invalid UTF-8 as U+FFFD.
+      text:  one line per token: KIND, then the byte range START..END, then the text
+             as a quoted, escaped string. Example: `LowerName      0..1 "x"`
+      json:  [{"kind": KIND, "start": N, "end": N, "text": STRING}, ...]
+
+  nuni dump cst <file> [--json]
+      The lossless syntax tree. Each node covers a half-open range of token indices
+      FIRST..END (see `dump tokens`) and owns the trivia before its first token.
+      text:  one line per node, indented two spaces per level: KIND FIRST..END
+      json:  {"kind": KIND, "first_token": N, "end_token": N, "children": [...]}
+
+  nuni dump types <file> [--expressions] [--json]
+      The inferred type of every top-level definition, in source order, written as Elm writes
+      types, but with aliases expanded: variables a, b, ... in order of appearance,
+      annotation variables under their written names, and before `=>` the classes a variable
+      must have, as in `(Num a, Ord a) => a -> a`. `?` stands for the type of a part that
+      has an error; a type larger than 100,000 nodes ends in `…`.
+      text:  `name : type`, one per line
+      json:  [{"name": STRING, "type": STRING}, ...]
+      With --expressions, the type of every expression instead, ordered by start, then
+      end (outer first): `LINE:COL-LINE:COL type`, the end exclusive, as Elm's regions;
+      variables named per line.
+      json:  [{"start": {"line": N, "col": N}, "end": {...}, "type": STRING}, ...]
+
+  `dump` treats the file as the one module of an application, named after its header or `Main`
+  if it has none. `--json` may come before or after it. Problems go to stderr, and the exit
+  code is 0 all the same.

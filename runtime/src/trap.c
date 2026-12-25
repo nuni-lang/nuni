@@ -1,7 +1,7 @@
-/* Traps: `elmx: trap <kind>` on stderr and one exit code per kind (language.md, What stops a
+/* Traps: `nuni: trap <kind>` on stderr and one exit code per kind (language.md, What stops a
  * program). */
 
-static void elmx_write(int fd, const char *bytes, size_t n) {
+static void nuni_write(int fd, const char *bytes, size_t n) {
     while (n > 0) {
         ssize_t k = write(fd, bytes, n);
         if (k <= 0) return;
@@ -11,7 +11,7 @@ static void elmx_write(int fd, const char *bytes, size_t n) {
 }
 
 /* Writes the `count` parts of one line together, so that threads do not mix theirs. */
-static void elmx_write_line(int fd, struct iovec *part, int count) {
+static void nuni_write_line(int fd, struct iovec *part, int count) {
     while (count > 0) {
         ssize_t k = writev(fd, part, count);
         if (k < 0) return;
@@ -23,45 +23,45 @@ static void elmx_write_line(int fd, struct iovec *part, int count) {
     }
 }
 
-/* `elmx: <prefix><what>`, `what` being `n` bytes, as one line on stderr. */
-static void elmx_say(const char *prefix, const char *what, size_t n) {
-    struct iovec line[] = {{"elmx: ", 6}, {(char *)prefix, strlen(prefix)}, {(char *)what, n}, {"\n", 1}};
-    elmx_write_line(2, line, 4);
+/* `nuni: <prefix><what>`, `what` being `n` bytes, as one line on stderr. */
+static void nuni_say(const char *prefix, const char *what, size_t n) {
+    struct iovec line[] = {{"nuni: ", 6}, {(char *)prefix, strlen(prefix)}, {(char *)what, n}, {"\n", 1}};
+    nuni_write_line(2, line, 4);
 }
 
 /* Writes what the program printed (host.c). */
-static void elmx_flush(void);
-static void elmx_flush_last(void);
+static void nuni_flush(void);
+static void nuni_flush_last(void);
 
 /* Waits until this thread's part of a list comes first (parallel.c). */
-#ifdef ELMX_TEAM
-static void elmx_turn(void);
+#ifdef NUNI_TEAM
+static void nuni_turn(void);
 #else
-static inline void elmx_turn(void) {}
+static inline void nuni_turn(void) {}
 #endif
 
-static _Noreturn void elmx_trap_now(const char *kind, int code) {
+static _Noreturn void nuni_trap_now(const char *kind, int code) {
     /* Several threads may run out of memory together: one says so, and ends the others. */
     static atomic_flag ending = ATOMIC_FLAG_INIT;
     while (atomic_flag_test_and_set(&ending)) pause();
-    elmx_flush();
-    elmx_say("trap ", kind, strlen(kind));
+    nuni_flush();
+    nuni_say("trap ", kind, strlen(kind));
     _exit(code);
 }
 
-static _Noreturn void elmx_trap(const char *kind, int code) {
-    elmx_turn();
-    elmx_trap_now(kind, code);
+static _Noreturn void nuni_trap(const char *kind, int code) {
+    nuni_turn();
+    nuni_trap_now(kind, code);
 }
 
 /* At once: those before may need memory too. */
-static _Noreturn void elmx_out_of_memory(void) { elmx_trap_now("out-of-memory", 21); }
+static _Noreturn void nuni_out_of_memory(void) { nuni_trap_now("out-of-memory", 21); }
 
 /* The incomplete-match trap, a value of any type to its caller. */
-static _Noreturn elmx_w elmx_fail(void) { elmx_trap("incomplete-match", 13); }
+static _Noreturn nuni_w nuni_fail(void) { nuni_trap("incomplete-match", 13); }
 
 /* Code no Low program reaches: a broken invariant, never a trap. */
-static _Noreturn void elmx_internal(const char *what) {
-    elmx_say("internal error: ", what, strlen(what));
+static _Noreturn void nuni_internal(const char *what) {
+    nuni_say("internal error: ", what, strlen(what));
     abort();
 }

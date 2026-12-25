@@ -1,8 +1,8 @@
 # 9. Formatting
 
-`elmx format` edits Elm files in place. A directory selects its `.elm` files recursively,
+`nuni format` edits Elm files in place. A directory selects its `.nuni` files recursively,
 skipping hidden files and directories. With no paths, use `src/`, `tests/` and
-`benchmarks/` beside the nearest `elmx.toml`. Use `elmx format -` to read standard input and write standard output.
+`benchmarks/` beside the nearest `nuni.toml`. Use `nuni format -` to read standard input and write standard output.
 
 `--check` prints the names that would change, one per line, without editing them. It exits
 1 if any would change. In either mode a syntax error leaves that file alone, reports the

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A compiler for a small language (LANGUAGE.md) in Elm, Rust and Go: bench/compiler/run.py ELMX [RUNS]
+"""A compiler for a small language (LANGUAGE.md) in Elm, Rust and Go: bench/compiler/run.py NUNI [RUNS]
 
 Each compiles the same 28,000 lines from standard input to the same bytecode. For each: the best
 and the median time, in turns, and the peak memory. Go is left out if neither $GO nor `go` is there."""
@@ -11,12 +11,12 @@ out = os.path.join(target, "compiler")
 
 
 def main():
-    elmx, runs = os.path.abspath(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else 15
+    nuni, runs = os.path.abspath(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else 15
     os.makedirs(out, exist_ok=True)
     peak, go = os.path.join(target, "peak"), os.environ.get("GO") or shutil.which("go")
     build = lambda command, where: subprocess.run(command, check=True, cwd=where)
     build(["cc", "-O2", os.path.join(root, "..", "peak.c"), "-o", peak], root)
-    build([elmx, "build", "--release", os.path.join(root, "elm", "src", "Main.elm"), "-o", os.path.join(out, "elm")], out)
+    build([nuni, "build", "--release", os.path.join(root, "elm", "src", "Main.nuni"), "-o", os.path.join(out, "elm")], out)
     build(["rustc", "-O", "--edition=2021", os.path.join(root, "rust", "main.rs"), "-o", os.path.join(out, "rust")], out)
     if go:
         build([go, "build", "-o", os.path.join(out, "go"), "."], os.path.join(root, "go"))

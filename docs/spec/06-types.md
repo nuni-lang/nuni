@@ -29,7 +29,7 @@ is left, a function type itself when `f` takes more arguments. Calling a value t
 function is a type error. The parameter's type is a fresh variable `tᵢ`, the argument checked
 against it (so a failing argument poisons that variable, shared with whatever else met it, as
 in Elm's `constrainCall`). Elm checks `f` against `t₁ -> … -> tₙ -> r` before any argument;
-elmx takes the arguments one at a time (`f` against `tᵢ -> rᵢ`, then `eᵢ` against `tᵢ`), which
+nuni takes the arguments one at a time (`f` against `tᵢ -> rᵢ`, then `eᵢ` against `tᵢ`), which
 can change only which error of a call is reported first, never whether there is one.
 
 <a id="types.operator"></a>

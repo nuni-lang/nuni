@@ -1,4 +1,4 @@
-/* Cells: values that fibers of all cores read and change (library/core/src/Cell.elm).
+/* Cells: values that fibers of all cores read and change (library/core/src/Cell.nuni).
  *
  * A cell and all it holds are objects of several threads, copied there when the cell is made or
  * changed: of a new value only the parts that are new. So a reader takes a reference and is done, and
@@ -7,53 +7,53 @@
  * A change is a pure function, called with the value read, and takes effect if the cell still has that
  * value. If not, it is called again; after a few times the others wait, so that a slow one ends. */
 
-typedef struct elmx_waiting elmx_waiting;
+typedef struct nuni_waiting nuni_waiting;
 
 /* As an object it is a closure that holds its content: `length` is where that has its code, and lets
  * the cell pass for an empty string, which it is to compiled code. */
 typedef struct {
-    elmx_hdr h;
-    elmx_w length;
+    nuni_hdr h;
+    nuni_w length;
     /* A function of no captures but the value, which `guard` is for reading and replacing. */
-    elmx_w content;
+    nuni_w content;
     int64_t id;
     atomic_int guard;
     /* Held while it is changed. */
     pthread_mutex_t writer;
     /* The fibers that wait for a change. */
-    elmx_waiting *waiting;
-} elmx_state;
+    nuni_waiting *waiting;
+} nuni_state;
 
 /* A fiber that waits, in its cell's list and then, once that has changed, in its thread's. */
-struct elmx_waiting {
-    elmx_waiting *next, **at;
-    elmx_fiber *fiber;
-    elmx_hosting *host;
-    elmx_w cell;
+struct nuni_waiting {
+    nuni_waiting *next, **at;
+    nuni_fiber *fiber;
+    nuni_hosting *host;
+    nuni_w cell;
 };
 
 /* For all of those lists. Whether a cell's is empty is asked without it, so their starts are written
  * atomically. */
-static pthread_mutex_t elmx_waits = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t nuni_waits = PTHREAD_MUTEX_INITIALIZER;
 
 /* The cell whose `writer` this thread holds as it calls the function. */
-ELMX_OWN elmx_w elmx_changing;
+NUNI_OWN nuni_w nuni_changing;
 
-static void elmx_state_lock(elmx_state *s) {
+static void nuni_state_lock(nuni_state *s) {
     for (int tries = 0; atomic_exchange_explicit(&s->guard, 1, memory_order_acquire); tries++)
         while (atomic_load_explicit(&s->guard, memory_order_relaxed))
             if (++tries > 64) sched_yield();
 }
 
-static void elmx_state_unlock(elmx_state *s) { atomic_store_explicit(&s->guard, 0, memory_order_release); }
+static void nuni_state_unlock(nuni_state *s) { atomic_store_explicit(&s->guard, 0, memory_order_release); }
 
 /* A cell that holds `content`, borrowed. */
-static elmx_w elmx_host_cell(elmx_w content) {
+static nuni_w nuni_host_cell(nuni_w content) {
     static atomic_llong ids;
-    elmx_w cell = elmx_shared_obj(ELMX_CLOSURE, 0, 1, sizeof(elmx_state) / sizeof(elmx_w) - 1);
-    elmx_state *s = (elmx_state *)cell;
+    nuni_w cell = nuni_shared_obj(NUNI_CLOSURE, 0, 1, sizeof(nuni_state) / sizeof(nuni_w) - 1);
+    nuni_state *s = (nuni_state *)cell;
     s->length = 0;
-    s->content = elmx_copy(content, 1);
+    s->content = nuni_copy(content, 1);
     s->id = atomic_fetch_add(&ids, 1);
     s->guard = 0;
     s->waiting = NULL;
@@ -61,29 +61,29 @@ static elmx_w elmx_host_cell(elmx_w content) {
     return cell;
 }
 
-static int64_t elmx_host_cell_id(elmx_w cell) { return ((elmx_state *)cell)->id; }
+static int64_t nuni_host_cell_id(nuni_w cell) { return ((nuni_state *)cell)->id; }
 
-/* What `cell` holds. With `alone`, nobody else changes it until elmx_host_cell_put or
- * elmx_host_cell_wait. */
-static elmx_w elmx_host_cell_get(elmx_w cell, int64_t alone) {
-    elmx_state *s = (elmx_state *)cell;
-    if (alone == ELMX_TRUE) {
+/* What `cell` holds. With `alone`, nobody else changes it until nuni_host_cell_put or
+ * nuni_host_cell_wait. */
+static nuni_w nuni_host_cell_get(nuni_w cell, int64_t alone) {
+    nuni_state *s = (nuni_state *)cell;
+    if (alone == NUNI_TRUE) {
         pthread_mutex_lock(&s->writer);
-        elmx_changing = cell;
+        nuni_changing = cell;
     }
-    elmx_state_lock(s);
-    elmx_w content = s->content;
-    elmx_dup(content);
-    elmx_state_unlock(s);
+    nuni_state_lock(s);
+    nuni_w content = s->content;
+    nuni_dup(content);
+    nuni_state_unlock(s);
     return content;
 }
 
-static void elmx_waiting_unlink(elmx_waiting *w) {
+static void nuni_waiting_unlink(nuni_waiting *w) {
     __atomic_store_n(w->at, w->next, __ATOMIC_RELAXED);
     if (w->next) w->next->at = w->at;
 }
 
-static void elmx_waiting_link(elmx_waiting *w, elmx_waiting **at) {
+static void nuni_waiting_link(nuni_waiting *w, nuni_waiting **at) {
     w->next = *at;
     w->at = at;
     if (w->next) w->next->at = &w->next;
@@ -91,82 +91,82 @@ static void elmx_waiting_link(elmx_waiting *w, elmx_waiting **at) {
 }
 
 /* Has `new` for `old` in `cell`, all borrowed, if it still holds that. */
-static int64_t elmx_host_cell_put(elmx_w cell, elmx_w old, elmx_w new) {
-    elmx_state *s = (elmx_state *)cell;
-    int alone = elmx_changing == cell;
-    elmx_changing = 0;
-    if (!alone && __atomic_load_n(&s->content, __ATOMIC_RELAXED) != old) return ELMX_FALSE;
+static int64_t nuni_host_cell_put(nuni_w cell, nuni_w old, nuni_w new) {
+    nuni_state *s = (nuni_state *)cell;
+    int alone = nuni_changing == cell;
+    nuni_changing = 0;
+    if (!alone && __atomic_load_n(&s->content, __ATOMIC_RELAXED) != old) return NUNI_FALSE;
     /* `old` is held, so that no other content has its address meanwhile. */
-    elmx_w content = elmx_copy(new, 1);
+    nuni_w content = nuni_copy(new, 1);
     if (!alone) pthread_mutex_lock(&s->writer);
     if (s->content != old) {
         pthread_mutex_unlock(&s->writer);
-        elmx_drop(content);
-        return ELMX_FALSE;
+        nuni_drop(content);
+        return NUNI_FALSE;
     }
-    elmx_state_lock(s);
+    nuni_state_lock(s);
     __atomic_store_n(&s->content, content, __ATOMIC_RELAXED);
-    elmx_state_unlock(s);
+    nuni_state_unlock(s);
     if (__atomic_load_n(&s->waiting, __ATOMIC_RELAXED)) {
-        pthread_mutex_lock(&elmx_waits);
-        for (elmx_waiting *w; (w = s->waiting);) {
-            elmx_waiting_unlink(w);
+        pthread_mutex_lock(&nuni_waits);
+        for (nuni_waiting *w; (w = s->waiting);) {
+            nuni_waiting_unlink(w);
             int first = w->host->changed == NULL;
-            elmx_waiting_link(w, &w->host->changed);
-            if (first) elmx_wake(w->host->event);
+            nuni_waiting_link(w, &w->host->changed);
+            if (first) nuni_wake(w->host->event);
         }
-        pthread_mutex_unlock(&elmx_waits);
+        pthread_mutex_unlock(&nuni_waits);
     }
     pthread_mutex_unlock(&s->writer);
-    elmx_drop(old);
-    return ELMX_TRUE;
+    nuni_drop(old);
+    return NUNI_TRUE;
 }
 
 /* Goes on once `cell` does not hold `old`; all consumed. */
-static int64_t elmx_host_cell_wait(elmx_w cell, elmx_w old, elmx_w then) {
-    elmx_state *s = (elmx_state *)cell;
-    if (elmx_changing != cell) pthread_mutex_lock(&s->writer);
-    elmx_changing = 0;
+static int64_t nuni_host_cell_wait(nuni_w cell, nuni_w old, nuni_w then) {
+    nuni_state *s = (nuni_state *)cell;
+    if (nuni_changing != cell) pthread_mutex_lock(&s->writer);
+    nuni_changing = 0;
     int same = s->content == old;
     if (same) {
-        elmx_waiting *w = elmx_need(malloc(sizeof *w));
-        *w = (elmx_waiting){.fiber = elmx_host.now, .host = &elmx_host, .cell = cell};
-        elmx_wait(ELMX_CHANGES, then);
-        elmx_host.now->code = (int64_t)(intptr_t)w;
-        pthread_mutex_lock(&elmx_waits);
-        elmx_waiting_link(w, &s->waiting);
-        pthread_mutex_unlock(&elmx_waits);
+        nuni_waiting *w = nuni_need(malloc(sizeof *w));
+        *w = (nuni_waiting){.fiber = nuni_host.now, .host = &nuni_host, .cell = cell};
+        nuni_wait(NUNI_CHANGES, then);
+        nuni_host.now->code = (int64_t)(intptr_t)w;
+        pthread_mutex_lock(&nuni_waits);
+        nuni_waiting_link(w, &s->waiting);
+        pthread_mutex_unlock(&nuni_waits);
     }
     pthread_mutex_unlock(&s->writer);
-    elmx_drop(old);
+    nuni_drop(old);
     if (!same) {
-        elmx_drop(cell);
-        elmx_answers(then, 0, elmx_no_text());
+        nuni_drop(cell);
+        nuni_answers(then, 0, nuni_no_text());
     }
     return 0;
 }
 
 /* Fiber `f` waits no longer, being cancelled. */
-static void elmx_cell_leave(elmx_fiber *f) {
-    elmx_waiting *w = (elmx_waiting *)(intptr_t)f->code;
-    pthread_mutex_lock(&elmx_waits);
-    elmx_waiting_unlink(w);
-    pthread_mutex_unlock(&elmx_waits);
-    elmx_drop(w->cell);
+static void nuni_cell_leave(nuni_fiber *f) {
+    nuni_waiting *w = (nuni_waiting *)(intptr_t)f->code;
+    pthread_mutex_lock(&nuni_waits);
+    nuni_waiting_unlink(w);
+    pthread_mutex_unlock(&nuni_waits);
+    nuni_drop(w->cell);
     free(w);
 }
 
 /* Wakes this thread's fibers whose cells have changed. */
-static void elmx_cells_heard(void) {
+static void nuni_cells_heard(void) {
     for (;;) {
-        pthread_mutex_lock(&elmx_waits);
-        elmx_waiting *w = elmx_host.changed;
-        if (w) elmx_waiting_unlink(w);
-        pthread_mutex_unlock(&elmx_waits);
+        pthread_mutex_lock(&nuni_waits);
+        nuni_waiting *w = nuni_host.changed;
+        if (w) nuni_waiting_unlink(w);
+        pthread_mutex_unlock(&nuni_waits);
         if (w == NULL) return;
-        elmx_fiber *f = w->fiber;
-        elmx_drop(w->cell);
+        nuni_fiber *f = w->fiber;
+        nuni_drop(w->cell);
         free(w);
-        elmx_answer(f, 0, elmx_no_text());
+        nuni_answer(f, 0, nuni_no_text());
     }
 }

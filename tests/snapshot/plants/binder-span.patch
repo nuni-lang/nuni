@@ -1,10 +1,10 @@
 plant: binder-span
 sets: conformance
 A binder's place: an annotated `let` definition binds at its definition's name, not its annotation's.
-diff --git a/crates/elmx_canon/src/expr.rs b/crates/elmx_canon/src/expr.rs
+diff --git a/crates/nuni_canon/src/expr.rs b/crates/nuni_canon/src/expr.rs
 index 252f469..0b8a9df 100644
---- a/crates/elmx_canon/src/expr.rs
-+++ b/crates/elmx_canon/src/expr.rs
+--- a/crates/nuni_canon/src/expr.rs
++++ b/crates/nuni_canon/src/expr.rs
 @@ -590,7 +590,7 @@ impl Lower<'_> {
          for (n, &d) in decls.iter().enumerate() {
              let before = binds.len();

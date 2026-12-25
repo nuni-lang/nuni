@@ -1,10 +1,10 @@
 plant: alias-type
 sets: corpus
 An alias-preserving type (Elm's gates compare expansions): the builder drops aliases.
-diff --git a/crates/elmx_ir/src/builder.rs b/crates/elmx_ir/src/builder.rs
+diff --git a/crates/nuni_ir/src/builder.rs b/crates/nuni_ir/src/builder.rs
 index 3930cb7..70dac6c 100644
---- a/crates/elmx_ir/src/builder.rs
-+++ b/crates/elmx_ir/src/builder.rs
+--- a/crates/nuni_ir/src/builder.rs
++++ b/crates/nuni_ir/src/builder.rs
 @@ -239,7 +239,8 @@ impl<'a> TypeBuilder<'a> {
                      TypeNode::App(con, args)
                  } else {

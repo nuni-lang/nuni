@@ -82,7 +82,7 @@ So that the counts come out right:
 - The caller works too, so its results are gone through as well.
 - An object found twice in the results is gone through once, and each reference to an input is counted.
 
-The mark is one more test for each count. Only programs that use `parallelMap` have it (`ELMX_TEAM`), and take 5 to 6 %
+The mark is one more test for each count. Only programs that use `parallelMap` have it (`NUNI_TEAM`), and take 5 to 6 %
 longer on one core. The first version instead put all counts of the inputs aside before the start and back at the
 end, which leaves the compiled code as it is. It was too slow where trees go from one call to the next: the six passes below took 214 ms on 12 cores,
 153 with that work itself shared out, and 116 with marks.
@@ -102,7 +102,7 @@ end, which leaves the compiled code as it is. It was too slow where trees go fro
   taken does nothing. A call costs 2 µs on one core, and 15 to 30 µs on 12 or 24, more than `List.map`. For cheap functions on short lists `List.map`
   stays the right one, and the documentation says so.
 - Threads start at the first use and then sleep between calls. There are as many as a server would use
-  (`ELMX_CORES`, the affinity, the cgroup).
+  (`NUNI_CORES`, the affinity, the cgroup).
 - The list is cut into 8 parts for each core, and cores take the next one in order. One long part at the end is waited for.
 - A `List.parallelMap` inside another runs as `List.map`, on the core it is on. So does one in a server's handler, as
   requests keep the cores busy already.

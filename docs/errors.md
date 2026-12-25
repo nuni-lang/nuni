@@ -1,6 +1,6 @@
 # Errors
 
-What `elmx explain` says of each kind of error, by its code. The first example has the error, the second does not; a test checks both.
+What `nuni explain` says of each kind of error, by its code. The first example has the error, the second does not; a test checks both.
 
 ## 1001 SYNTAX ERROR
 
@@ -18,7 +18,7 @@ total =
 
 ## 1002 TAB
 
-Indentation has a meaning in Elm, and a tab is not as wide everywhere. Use spaces, four to a level as `elmx format` writes them.
+Indentation has a meaning in Elm, and a tab is not as wide everywhere. Use spaces, four to a level as `nuni format` writes them.
 
 ## 1003 NAME MISMATCH
 
@@ -82,7 +82,7 @@ price =
 
 ## 1008 MODULE NAME MISMATCH
 
-A module is found by its name, so the name in its first line has to be its path in the source directory: `src/Page/Home.elm` begins with `module Page.Home exposing (..)`. Rename one or the other.
+A module is found by its name, so the name in its first line has to be its path in the source directory: `src/Page/Home.nuni` begins with `module Page.Home exposing (..)`. Rename one or the other.
 
 ## 1009 UNEXPECTED INDENTATION
 
@@ -150,7 +150,7 @@ name =
 
 ## 1015 PORT PROBLEM
 
-Ports connect an Elm page to JavaScript. An elmx program is no page: it talks to the world with tasks, as `Http`, `File`, `Process` and `Console` give them.
+Ports connect an Elm page to JavaScript. An nuni program is no page: it talks to the world with tasks, as `Http`, `File`, `Process` and `Console` give them.
 
 ## 1019 NOT UTF-8
 
@@ -158,7 +158,7 @@ Source files are in UTF-8. Save this one so; most editors can.
 
 ## 2001 MODULE NOT FOUND
 
-No source directory of the project has a module of this name, and no package it depends on. Look for a typing mistake: the name is the file's path, capitals included. `Test`, `Expect` and `Benchmark` can be imported only by modules in `tests/` and `benchmarks/`. `elmx doc` lists what there is.
+No source directory of the project has a module of this name, and no package it depends on. Look for a typing mistake: the name is the file's path, capitals included. `Test`, `Expect` and `Benchmark` can be imported only by modules in `tests/` and `benchmarks/`. `nuni doc` lists what there is.
 
 ```elm
 import Jsn.Decode
@@ -278,7 +278,7 @@ one =
 
 ## 3010 BAD IMPORT
 
-The module does not expose this name: it can have another, or be private to that module. `elmx doc` with the module's name lists what it exposes. A constructor comes with its type, `Maybe(..)`, not by its own name (3011), and an alias has none to bring (3012). The methods of a class come with it too, `Shape(..)`, and not by their own names (3040), if its module exposes them (3034).
+The module does not expose this name: it can have another, or be private to that module. `nuni doc` with the module's name lists what it exposes. A constructor comes with its type, `Maybe(..)`, not by its own name (3011), and an alias has none to bring (3012). The methods of a class come with it too, `Shape(..)`, and not by their own names (3040), if its module exposes them (3034).
 
 ```elm
 import String exposing (size)
@@ -591,7 +591,7 @@ worst levels =
 
 ## 4008 MISSING CONTEXT
 
-A type variable in an annotation can be any type, so the definition can do with it only what works for all. Say before the type which classes it needs, as in `Ord a => …`, or `(Num a, Ord a) => …` for several. `elmx check --fix` does it. Elm's `comparable`, `number` and `appendable` are `Ord a`, `Num a` and `Append a` here.
+A type variable in an annotation can be any type, so the definition can do with it only what works for all. Say before the type which classes it needs, as in `Ord a => …`, or `(Num a, Ord a) => …` for several. `nuni check --fix` does it. Elm's `comparable`, `number` and `appendable` are `Ord a`, `Num a` and `Append a` here.
 
 ```elm
 larger : a -> a -> a
@@ -778,4 +778,4 @@ The program is nested too deep, or its types grow too large to work with. Progra
 
 ## 9900 INTERNAL ERROR
 
-This is a mistake in elmx, not in your program. Please report it with the source that shows it.
+This is a mistake in nuni, not in your program. Please report it with the source that shows it.

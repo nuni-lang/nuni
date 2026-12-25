@@ -1,10 +1,10 @@
 plant: limit-place
 sets: adversarial
 A Limit's place: inference's limits one byte later.
-diff --git a/crates/elmx_types/src/infer/mod.rs b/crates/elmx_types/src/infer/mod.rs
+diff --git a/crates/nuni_types/src/infer/mod.rs b/crates/nuni_types/src/infer/mod.rs
 index 71c6ba6..b310d42 100644
---- a/crates/elmx_types/src/infer/mod.rs
-+++ b/crates/elmx_types/src/infer/mod.rs
+--- a/crates/nuni_types/src/infer/mod.rs
++++ b/crates/nuni_types/src/infer/mod.rs
 @@ -224,7 +224,7 @@ impl<'a> Infer<'a> {
      pub(super) fn limit(&mut self, code: DiagCode, at: ByteRange, msg: &str) {
          if !self.limited {

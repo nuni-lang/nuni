@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the stream benchmarks with run.py ELMX [RUNS] [NAME ...].
+"""Run the stream benchmarks with run.py NUNI [RUNS] [NAME ...].
 
 A reference shared by multiple Elm programs is built and timed once. Set GO
 to override the local Go installation. All generated files go under target/.
@@ -17,7 +17,7 @@ from gen import data, generate
 
 here = Path(__file__).resolve().parent
 out = data.parent / "streams"
-go = os.environ.get("GO", "/home/brielov/Work/elmx/target/tools/go/bin/go")
+go = os.environ.get("GO", "/home/brielov/Work/nuni/target/tools/go/bin/go")
 
 
 def references(name):
@@ -28,10 +28,10 @@ def references(name):
     return [name.lower() + ext for ext in (".rs", ".go")]
 
 
-def build(source, elmx):
+def build(source, nuni):
     binary = out / source.name
-    if source.suffix == ".elm":
-        cmd = [elmx, "build", "--release", source, "-o", binary]
+    if source.suffix == ".nuni":
+        cmd = [nuni, "build", "--release", source, "-o", binary]
     elif source.suffix == ".go":
         cmd = [go, "build", "-o", binary, source]
     else:
@@ -66,13 +66,13 @@ def measure(program, runs, copy):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("elmx", type=Path)
+    parser.add_argument("nuni", type=Path)
     parser.add_argument("runs", type=int, nargs="?", default=5)
     parser.add_argument("names", nargs="*")
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("runs must be positive")
-    names = args.names or sorted(p.stem for p in here.glob("*.elm"))
+    names = args.names or sorted(p.stem for p in here.glob("*.nuni"))
     if not names:
         parser.error("no Elm benchmarks found in bench/streams")
     out.mkdir(parents=True, exist_ok=True)
@@ -82,12 +82,12 @@ def main():
     if not data.exists() or data.stat().st_size != 210_000_000:
         generate()
     subprocess.run(["cc", "-O2", here.parent / "peak.c", "-o", out / "peak"], check=True)
-    pairs = {name: [name + ".elm", *references(name)] for name in names}
+    pairs = {name: [name + ".nuni", *references(name)] for name in names}
     programs = {}
     for group in pairs.values():
         for file in group:
             if file not in programs:
-                programs[file] = build(here / file, args.elmx.resolve())
+                programs[file] = build(here / file, args.nuni.resolve())
     print(f"{args.runs} runs, {data.stat().st_size:,} input bytes, Copy to /dev/null")
     print(f"{'program':14} {'implementation':17} {'median ms':>10} {'best ms':>10} {'peak MiB':>10}")
     results = {}

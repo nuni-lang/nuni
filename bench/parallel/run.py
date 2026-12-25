@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile 200 Sprig modules. Usage: bench/parallel/run.py ELMX [RUNS]"""
+"""Compile 200 Sprig modules. Usage: bench/parallel/run.py NUNI [RUNS]"""
 import os
 from pathlib import Path
 import shutil
@@ -32,9 +32,9 @@ fun prev{i}(n) =
     return "\n".join(lines)
 
 
-def build(elmx):
+def build(nuni):
     out.mkdir(parents=True, exist_ok=True)
-    go = os.environ.get("GO") or shutil.which("go") or "/home/brielov/Work/elmx/target/tools/go/bin/go"
+    go = os.environ.get("GO") or shutil.which("go") or "/home/brielov/Work/nuni/target/tools/go/bin/go"
     env = dict(os.environ, CARGO_TARGET_DIR=str(out / "cargo"), GOCACHE=str(out / "gocache"))
 
     def run(*args, cwd=out):
@@ -44,14 +44,14 @@ def build(elmx):
     # Stage the two entry points with the same passes as bench/compiler.
     src = out / "elm" / "src"
     src.mkdir(parents=True, exist_ok=True)
-    shutil.copy(compiler / "elm/elmx.toml", src.parent)
-    for path in (compiler / "elm/src").glob("*.elm"):
+    shutil.copy(compiler / "elm/nuni.toml", src.parent)
+    for path in (compiler / "elm/src").glob("*.nuni"):
         if path.stem not in ("Main", "Compiler", "Workload"):
             shutil.copy(path, src)
-    for path in (root / "elm").glob("*.elm"):
+    for path in (root / "elm").glob("*.nuni"):
         shutil.copy(path, src)
     for mode in ("Module", "Phase"):
-        run(elmx, "build", "--release", src / f"By{mode}.elm", "-o", out / mode.lower())
+        run(nuni, "build", "--release", src / f"By{mode}.nuni", "-o", out / mode.lower())
 
     (out / "Cargo.toml").write_text(f'''[workspace]
 [package]
@@ -82,12 +82,12 @@ inherits = "release"
 
 def main():
     if len(sys.argv) not in (2, 3):
-        sys.exit("usage: bench/parallel/run.py ELMX [RUNS]")
-    elmx = Path(sys.argv[1]).resolve()
+        sys.exit("usage: bench/parallel/run.py NUNI [RUNS]")
+    nuni = Path(sys.argv[1]).resolve()
     runs = int(sys.argv[2]) if len(sys.argv) > 2 else 3
     if runs < 1:
         sys.exit("RUNS must be positive")
-    build(elmx)
+    build(nuni)
     source = out / "source"
     source.write_text("\n\n".join(module(i) for i in range(200)))
     expected = None
@@ -95,7 +95,7 @@ def main():
     print("cores  program      best   median     peak")
     for cores in (1, 2, 4, 8, 12, 24):
         n = str(cores)
-        env = dict(os.environ, ELMX_CORES=n, RAYON_NUM_THREADS=n, GOMAXPROCS=n)
+        env = dict(os.environ, NUNI_CORES=n, RAYON_NUM_THREADS=n, GOMAXPROCS=n)
         times = {name: [] for name in names}
         for turn in range(runs + 1):
             for name in names:

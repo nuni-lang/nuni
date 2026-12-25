@@ -1,2 +1,2 @@
-elmx: trap out-of-memory
+nuni: trap out-of-memory
 exit 21

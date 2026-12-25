@@ -1,11 +1,11 @@
 # Performance log
 
-Goal: programs compiled by elmx as fast and small as C, Rust or Zig; never worse than Go.
+Goal: programs compiled by nuni as fast and small as C, Rust or Zig; never worse than Go.
 
 ## Environment and commands
 
 - Ryzen 9 5900X, Linux, gcc 16.2.1 (`-O2`), rustc from `rust-toolchain.toml`. No clang, Go or Zig here.
-- `python3 bench/run.py ELMX 5`: every program in `bench/programs` and its Rust counterpart in
+- `python3 bench/run.py NUNI 5`: every program in `bench/programs` and its Rust counterpart in
   `bench/rust`; best and median of 5 runs, peak memory of one. Whatever differs by less than 5 % is noise.
 - Correctness after each change: the whole suite (five-way differential tests: lowered Core, monomorphic
   Core, Low, binary, sanitized binary), debug builds checking every pass's result.
@@ -35,7 +35,7 @@ Its time includes construction and sorting.
 Linked-cell baseline with `bench/run.py` pinned to CPU 8, best (median) seconds over five runs.
 All outputs matched Rust.
 
-| Workload | elmx | Rust |
+| Workload | nuni | Rust |
 |---|---:|---:|
 | Binary, old single walk | 0.009 (0.010) | 0.437 (0.449) |
 | Binary, two walks | 0.160 (0.171) | 0.462 (0.474) |
@@ -49,22 +49,22 @@ Seconds, best of 5; "Rust" is the ratio to the counterpart.
 | Change | Where | Evidence | Effect |
 |---|---|---|---|
 | Page allocator | `runtime/src/alloc.c` | malloc and free led every profile | Lists 1.753 → 0.949, Tree 1.085 → 0.567, Strings 0.338 → 0.159 |
-| Lambda lifting and specialization of higher-order functions | `specialize.rs` | `elmx_apply` 23 % and captures 8.5 % of Lists | Lists 0.931 → 0.419, Queens 0.097 → 0.043, Points 0.159 → 0.127 |
+| Lambda lifting and specialization of higher-order functions | `specialize.rs` | `nuni_apply` 23 % and captures 8.5 % of Lists | Lists 0.931 → 0.419, Queens 0.097 → 0.043, Points 0.159 → 0.127 |
 | Inlining, known constructors, case of case | `simplify.rs` | enables the next; alone within noise | none alone |
 | Drop specialization and reuse in place | `reuse.rs` | counts and frees of `map`'s cells, 40 % of Points | Points 0.123 → 0.024, Lists 0.449 → 0.214, Binary 0.145 → 0.084, Records 0.555 → 0.432 |
 | Field reads moved to the arms that use them | `simplify.rs` (`sink`) | reads and counts before a `case` that needs none, in Tree | Tree 0.766 → 0.485 |
 | Borrowed parameters, uncounted TRMC destinations, tag tests without reading the header | `perceus.rs`, `trmc.rs`, `lower.rs` | `dup`/`drop` pairs in folds and lookups; a heap cell per TRMC call | Points 0.027 → 0.021, Queens 0.033 → 0.022, Strings 0.126 → 0.114 |
-| Fresh cells taken one by one; as many empty pages kept as lately used; lists freed in a loop | `alloc.c`, `rc.c` | `elmx_extend` 11 %, kernel page clearing 15 % and `elmx_release` 11 % of Lists | Lists 0.264 → 0.184, Parse 0.445 → 0.216, Strings 0.114 → 0.085 |
+| Fresh cells taken one by one; as many empty pages kept as lately used; lists freed in a loop | `alloc.c`, `rc.c` | `nuni_extend` 11 %, kernel page clearing 15 % and `nuni_release` 11 % of Lists | Lists 0.264 → 0.184, Parse 0.445 → 0.216, Strings 0.114 → 0.085 |
 | Records, tuples and one-constructor unions of up to 8 parts held as their parts | `shape.rs`, `lower.rs` | store-forwarding stalls on the record in Records; two objects per element in Points | Records 0.437 → 0.127, Points 0.022 → 0.016 |
 | Spare memory passed to callees that always allocate | `reuse.rs` | free and alloc 28 % of Tree, a pair per level of each insertion | Tree 0.447 → 0.165 |
 | Fusion: a function that walks a list and the one that makes it become one loop | `fuse.rs`; `List.range`, `String.toList` written front to back | Lists spent its time on cells made to be read once | Lists 0.166 → 0.013, Parse 0.190 → 0.053 (137 → 15 MB), Binary 0.075 → 0.010 |
 | Unions of up to 4 parts held as a tag and parts | `shape.rs`, `lower.rs` | a cell per `Just` or `Ok` crossing a call; no benchmark did, so Lookup was added | Lookup 0.039 → 0.031, others within noise |
-| Functions that walk what they borrow have a copy that frees it on the way, used when the caller is its only holder | `perceus.rs` (`consuming`) | `elmx_release` 21 % of Sort and 18 % of Tree, a second walk | Sort 0.034 → 0.025, Tree 0.163 → 0.134, Points 0.016 → 0.014; a list held elsewhere 0.096 → 0.104 |
-| Joins, array buffers, UTF-8 reads (Codex) | `runtime.c`, `String.elm`, `Array.elm`, `List.elm` | its own profiles | Append 0.021 → 0.009, Arrays 0.013 → 0.008, Fib 0.180 → 0.112, Parse 0.053 → 0.030, Strings 0.081 → 0.062 |
+| Functions that walk what they borrow have a copy that frees it on the way, used when the caller is its only holder | `perceus.rs` (`consuming`) | `nuni_release` 21 % of Sort and 18 % of Tree, a second walk | Sort 0.034 → 0.025, Tree 0.163 → 0.134, Points 0.016 → 0.014; a list held elsewhere 0.096 → 0.104 |
+| Joins, array buffers, UTF-8 reads (Codex) | `runtime.c`, `String.nuni`, `Array.nuni`, `List.nuni` | its own profiles | Append 0.021 → 0.009, Arrays 0.013 → 0.008, Fib 0.180 → 0.112, Parse 0.053 → 0.030, Strings 0.081 → 0.062 |
 | Lists as blocks of elements, built front to back and written in place (`list.md`) | `list.c`, `builders.rs`, `refill.rs`, `whole.rs`, `lower.rs` | a cell and a cache miss per element in every walk | Points 0.0136 → 0.0094, SortedWalk 0.018 → 0.009, Strings 59 → 42 MB; Queens 0.017 → 0.019; mean of 17: 0.89 |
-| `List.sortWith` on ranges by position (Codex) | `List.elm` | a list per element | Sort 0.025 → 0.012 |
+| `List.sortWith` on ranges by position (Codex) | `List.nuni` | a list per element | Sort 0.025 → 0.012 |
 | Loops aligned to 32 bytes | `toolchain.rs` | the same code ran at 34 or 44 M cycles by where its loop landed | up to 30 %, Points |
-| `String.repeat` and `String.join` in one buffer of the final size | `runtime.c`, `String.elm` | 2,192 page faults in Parse against Rust's 373, from doubling and rounding up | Parse 0.032 → 0.028, Scan 0.035 → 0.032, both 15 → 9 MB; Lines 0.020 → 0.016 |
+| `String.repeat` and `String.join` in one buffer of the final size | `runtime.c`, `String.nuni` | 2,192 page faults in Parse against Rust's 373, from doubling and rounding up | Parse 0.032 → 0.028, Scan 0.035 → 0.032, both 15 → 9 MB; Lines 0.020 → 0.016 |
 | `String.lines` finds and counts line ends eight bytes at a time | `runtime.c` | two byte loops, a third of Lines | Lines 0.0156 → 0.0132 |
 | An object's fields read before a call given one of them (`early.rs`) | `early.rs` | `Dict.update` read the rest of a node after going down one side, so the node held that side and every update copied its path | Words 0.0131 → 0.0105; trees whose code reads first (`Dict.insert`, Tree) were in place already |
 | Small pages for the first 512 KiB of the heap and the last 256 KiB of the stack, huge ones past them | `alloc.c`, `runtime.c` | 83 page faults and 6.3 MB for a program that adds ten numbers: the system backed the first byte of each by 2 MiB | 6.3 → 2.3 MB at least, about 4 MB less on most programs; starts in 1.0 ms, not 1.4; times unchanged. Small pages for the whole 2 MiB cost 450 faults, SmallLists 3.3 → 4.1 ms and Queens 21 → 23 |
@@ -72,15 +72,15 @@ Seconds, best of 5; "Rust" is the ratio to the counterpart.
 | Functions that tail-call each other in a circle are one C function, its calls jumps | `c.rs` (`circles`) | in the compiler benchmark, 98 MB of stack from its lexer: gcc makes no jump of a call that returns three words | 84 → 72 ms, 144 → 46 MB |
 | A server's connections on every core, each core with its own heap | `cores.c` | one core of 24 at work | 256 connections: 126,000 → 757,000 requests/s on 12 cores; other programs as before |
 | An integer's digits written directly, not by `snprintf` | `runtime.c` | 40 % of cycles of a JSON answer | JSON 49,000 → 69,000 requests/s on one core |
-| A large body read straight into its string | `host.c`, `Http.elm` | 17 reads for each 1 MB body | 1 MB echo 1,535 → 2,349 requests/s on one core |
-| A large body collected in one buffer, and sent with its head by one `writev` | `host.c`, `Http.elm` | 2 MB copied for each 1 MB echo | 64 KB copied; 1 MB echo on 12 cores 2,417 → 3,145 requests/s |
-| Counts of several threads, tested for only when a count is not above 0 | `elmx.h` | a price for `Cell` | none on the 18 programs (0.99); the compiler 67.5 → 71 ms |
+| A large body read straight into its string | `host.c`, `Http.nuni` | 17 reads for each 1 MB body | 1 MB echo 1,535 → 2,349 requests/s on one core |
+| A large body collected in one buffer, and sent with its head by one `writev` | `host.c`, `Http.nuni` | 2 MB copied for each 1 MB echo | 64 KB copied; 1 MB echo on 12 cores 2,417 → 3,145 requests/s |
+| Counts of several threads, tested for only when a count is not above 0 | `nuni.h` | a price for `Cell` | none on the 18 programs (0.99); the compiler 67.5 → 71 ms |
 | A decimal read and written by our own code, not strtod and printf (Codex) | `double.c` | 3,000 ns to write one | reading 73 → 25 ns, writing 3,024 → 55 ns |
 | Eight digits read and up to eight removed at a time | `double.c`, `json.c` | 52 % and 37 % of canada.json | decoding 9.3 → 6.7 ms, encoding 8.0 → 7.4 ms |
 | A partial application that nobody else holds takes arguments in place | `runtime.c` | a copy for each field of a record decoded | small records 489 → 393 ns, with the above |
-| The text written starts with room for 256 bytes; a name with its quotes and colon in one step | `json.c`, `Encode.elm` | six copies of a growing text | small records 1,256 → 311 ns, with the above |
+| The text written starts with room for 256 bytes; a name with its quotes and colon in one step | `json.c`, `Encode.nuni` | six copies of a growing text | small records 1,256 → 311 ns, with the above |
 | The shortest decimal by one scaled interval, not a search (Codex) | `double.c` | 52 % of writing canada.json | 7.75 → 5.90 ms |
-| Room in a text tested in place, punctuation pushed as a character, a float written into its place (Codex) | `runtime.c`, `json.c`, `Encode.elm` | 12 % of writing a request in `elmx_str_reserve` | writing: request 402 → 328 ns, canada.json 5.90 → 5.12 ms |
+| Room in a text tested in place, punctuation pushed as a character, a float written into its place (Codex) | `runtime.c`, `json.c`, `Encode.nuni` | 12 % of writing a request in `nuni_str_reserve` | writing: request 402 → 328 ns, canada.json 5.90 → 5.12 ms |
 
 Geometric mean against Rust: 4.19 at the start, 3.31, 3.41, 2.24, 2.07, 1.93, 1.78, 1.54, 1.48; with fusion 0.90.
 With Lines, Sort, Words and Lookup added: 1.04, 0.85, 0.88 (Sort made larger).
@@ -99,7 +99,7 @@ is 10 % larger, not from this but from `Task.andThen`, whose copies became large
 
 `bench/streams/run.py`, 210 MB of rows, medians of 5 in ms and the peak in MB; Rust and Go do the same work.
 
-| | elmx | Rust | Go |
+| | nuni | Rust | Go |
 | --- | --- | --- | --- |
 | Copy to `/dev/null` | 4.2 / 4.6 | 15.4 / 2.1 | 16.3 / 3.1 |
 | Split lines, parse, filter, sum | 185 / 4.7 | 334 with iterators, 225 by hand / 2.2 | 444 / 12.0 |
@@ -116,7 +116,7 @@ is 10 % larger, not from this but from `Task.andThen`, whose copies became large
 - An echo of 100 bytes, one core: 117,000 requests/s against 127,000 before bodies were streams, 11 % more
   instructions. A stream that opens nothing runs without a scope, which took back half of the loss.
 - A definition has at most 8 copies for functions that hold functions, and a loop 64 (`specialize.rs`): each use of a
-  task was another copy of all it is made of. `tests/host/Bodies.elm` went from 2.26 to 0.83 MB with `--release`; the 18
+  task was another copy of all it is made of. `tests/host/Bodies.nuni` went from 2.26 to 0.83 MB with `--release`; the 18
   programs take 0.99 of the time, and `bench/compiler` is the same program.
 - `List.parallelMap`: each core marks what it makes and ignores the counts of all else, instead of putting the inputs'
   counts aside first: six passes over 200 files on 12 cores 214 → 116 ms. Only programs that use it have the test, which
@@ -143,7 +143,7 @@ is 10 % larger, not from this but from `Task.andThen`, whose copies became large
   Shapes stop at 16 functions (`WIDTH`), and 1.98 MB of C became 0.11 MB.
 - The suite built with `--release` skips the checks between passes. `--profile gate` has them, and is what to
   run: the debug compiler rejected valid programs for a rule of the checker that was too narrow, unseen.
-- Empty pages kept for reuse did not count against `ELMX_MEMORY`: 89 MiB held under a limit of 64. They
+- Empty pages kept for reuse did not count against `NUNI_MEMORY`: 89 MiB held under a limit of 64. They
   are given back before live data would pass it.
-- gcc 16.2 with `-O2` passed 0 where one of four calls passes 65,536 (`tests/host/Files.elm`): its value ranges
+- gcc 16.2 with `-O2` passed 0 where one of four calls passes 65,536 (`tests/host/Files.nuni`): its value ranges
   across functions are wrong there. `-fno-ipa-vrp` turns them off; the 18 programs run as fast without.

@@ -9,20 +9,20 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [workspace.dependencies]
-elmx_base = { path = "crates/elmx_base" }
-elmx_syntax = { path = "crates/elmx_syntax" }
-elmx_format = { path = "crates/elmx_format" }
-elmx_ir = { path = "crates/elmx_ir" }
-elmx_canon = { path = "crates/elmx_canon" }
-elmx_types = { path = "crates/elmx_types" }
-elmx_driver = { path = "crates/elmx_driver" }
-elmx_project = { path = "crates/elmx_project" }
-elmx_recheck = { path = "crates/elmx_recheck" }
-elmx = { path = "crates/elmx" }
-elmx_core = { path = "crates/elmx_core" }
-elmx_low = { path = "crates/elmx_low" }
-elmx_middle = { path = "crates/elmx_middle" }
-elmx_c = { path = "crates/elmx_c" }
+nuni_base = { path = "crates/nuni_base" }
+nuni_syntax = { path = "crates/nuni_syntax" }
+nuni_format = { path = "crates/nuni_format" }
+nuni_ir = { path = "crates/nuni_ir" }
+nuni_canon = { path = "crates/nuni_canon" }
+nuni_types = { path = "crates/nuni_types" }
+nuni_driver = { path = "crates/nuni_driver" }
+nuni_project = { path = "crates/nuni_project" }
+nuni_recheck = { path = "crates/nuni_recheck" }
+nuni = { path = "crates/nuni" }
+nuni_core = { path = "crates/nuni_core" }
+nuni_low = { path = "crates/nuni_low" }
+nuni_middle = { path = "crates/nuni_middle" }
+nuni_c = { path = "crates/nuni_c" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

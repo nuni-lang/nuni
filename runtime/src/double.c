@@ -3,14 +3,14 @@
  * Adams (2018, Ryu). Both use the same lower bound and explicit error bound.
  * Requires IEEE binary64, round to nearest, ties to even, and 128-bit integers. */
 
-typedef __uint128_t elmx_u128;
-typedef struct { elmx_u128 m; int e; } elmx_power;
+typedef __uint128_t nuni_u128;
+typedef struct { nuni_u128 m; int e; } nuni_power;
 
 /* For q = -352, -336, ..., 336: floor(10^q * 2^(127-floor(log2(10^q)))).
  * Every sixteenth power suffices. The log approximations below give the exact
  * floor on their respective domains (-352..340 and -1074..1023). */
 
-static const struct { uint64_t hi, lo; } elmx_dec_cache[] = {
+static const struct { uint64_t hi, lo; } nuni_dec_cache[] = {
     {0xcd42a11346f34f7dULL, 0x0092757bf2623727ULL}, /* -352 */
     {0xe3e27a444d8d98b7ULL, 0xfd1b1b2308169b25ULL}, /* -336 */
     {0xfd00b897478238d0ULL, 0x8920b098955522b4ULL}, /* -320 */
@@ -58,7 +58,7 @@ static const struct { uint64_t hi, lo; } elmx_dec_cache[] = {
 };
 
 
-static elmx_power elmx_power10(int q) {
+static nuni_power nuni_power10(int q) {
     static const uint64_t ten[] = {
         1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000,
         10000000000, 100000000000, 1000000000000, 10000000000000, 100000000000000, 1000000000000000
@@ -66,24 +66,24 @@ static elmx_power elmx_power10(int q) {
     int i = (q + 352) / 16, r = (q + 352) % 16;
     int b = (q * 217706) >> 16;
     int shift = b - (((q - r) * 217706) >> 16);
-    elmx_u128 low = (elmx_u128)elmx_dec_cache[i].lo * ten[r];
-    elmx_u128 high = (elmx_u128)elmx_dec_cache[i].hi * ten[r] + (low >> 64);
+    nuni_u128 low = (nuni_u128)nuni_dec_cache[i].lo * ten[r];
+    nuni_u128 high = (nuni_u128)nuni_dec_cache[i].hi * ten[r] + (low >> 64);
     /* Truncation of the cached power costs < 10^r / 2^shift < 2 units.
      * Truncating the product costs < 1 more. */
-    return (elmx_power){(high << (64 - shift)) | ((uint64_t)low >> shift), b - 127};
+    return (nuni_power){(high << (64 - shift)) | ((uint64_t)low >> shift), b - 127};
 }
 
 /* w * 10^q lies in [v,v+4) * 2^(p.e+64), since w < 2^64. */
-static elmx_u128 elmx_decimal_product(uint64_t w, elmx_power p) {
-    return (elmx_u128)w * (uint64_t)(p.m >> 64) + (((elmx_u128)w * (uint64_t)p.m) >> 64);
+static nuni_u128 nuni_decimal_product(uint64_t w, nuni_power p) {
+    return (nuni_u128)w * (uint64_t)(p.m >> 64) + (((nuni_u128)w * (uint64_t)p.m) >> 64);
 }
 
 /* Exact fallback. Expand a binary number (or a rounding boundary) in decimal.
  * w < 2^55, -1076 <= e <= 972. At worst 55 bits times 5^1075, < 770 digits.
  * The point lies 'point' digits from the start, possibly before it. */
-typedef struct { char digits[800]; int n, point; } elmx_decimal;
+typedef struct { char digits[800]; int n, point; } nuni_decimal;
 
-static void elmx_expand(elmx_decimal *z, uint64_t w, int e) {
+static void nuni_expand(nuni_decimal *z, uint64_t w, int e) {
     uint32_t a[90];
     int used = 0;
     do {
@@ -120,16 +120,16 @@ static void elmx_expand(elmx_decimal *z, uint64_t w, int e) {
 /* For nonzero w, bound the rounded answer by rounding both ends. The scale
  * of one output bit stops at 2^-1074 for subnormals. A carry across a binade
  * boundary naturally increments the exponent (including overflow). */
-static uint64_t elmx_decimal_bound(uint64_t w, elmx_power p, int upper) {
+static uint64_t nuni_decimal_bound(uint64_t w, nuni_power p, int upper) {
     int zeros = __builtin_clzll(w);
-    elmx_u128 v = elmx_decimal_product(w << zeros, p) + (upper ? 4 : 0);
+    nuni_u128 v = nuni_decimal_product(w << zeros, p) + (upper ? 4 : 0);
     int e = p.e + 64 - zeros;
     int top = e + 126 + (int)(v >> 127);
     if (top < -1075) return 0;
     if (top > 1023) return UINT64_C(0x7ff0000000000000);
     int unit = top < -1022 ? -1074 : top - 52;
     int shift = unit - e;
-    elmx_u128 half = (elmx_u128)1 << (shift - 1);
+    nuni_u128 half = (nuni_u128)1 << (shift - 1);
     uint64_t m = shift == 128 ? 0 : (uint64_t)(v >> shift);
     if ((v & half) && ((v & (half - 1)) || (m & 1))) m++;
     return m + ((uint64_t)(unit + 1074) << 52);
@@ -137,12 +137,12 @@ static uint64_t elmx_decimal_bound(uint64_t w, elmx_power p, int upper) {
 
 /* Compare the entire significand to the midpoint immediately above lo. Even
  * exact halfway cases with arbitrarily many trailing digits use bounded space. */
-static uint64_t elmx_decimal_tie(uint64_t lo, const char *p, const char *end, int order) {
+static uint64_t nuni_decimal_tie(uint64_t lo, const char *p, const char *end, int order) {
     int biased = (int)(lo >> 52);
     uint64_t m = lo & ((UINT64_C(1) << 52) - 1);
     if (biased) m |= UINT64_C(1) << 52;
-    elmx_decimal mid;
-    elmx_expand(&mid, 2 * m + 1, biased ? biased - 1076 : -1075);
+    nuni_decimal mid;
+    nuni_expand(&mid, 2 * m + 1, biased ? biased - 1076 : -1075);
     if (order + 1 != mid.point) return lo + (order + 1 > mid.point);
     int i = 0;
     for (; p < end; p++) {
@@ -154,19 +154,19 @@ static uint64_t elmx_decimal_tie(uint64_t lo, const char *p, const char *end, in
     return lo + (lo & 1);
 }
 
-static double elmx_decimal_value(uint64_t w, int q, int tail, const char *first, const char *end, int order) {
+static double nuni_decimal_value(uint64_t w, int q, int tail, const char *first, const char *end, int order) {
     static const double exact[] = {
         1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
         1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22
     };
     if (!tail && w <= (UINT64_C(1) << 53) && q >= -22 && q <= 22)
         return q < 0 ? (double)w / exact[-q] : (double)w * exact[q];
-    elmx_power p = elmx_power10(q);
-    uint64_t lo = elmx_decimal_bound(w, p, 0);
-    uint64_t hi = elmx_decimal_bound(w + tail, p, 1);
+    nuni_power p = nuni_power10(q);
+    uint64_t lo = nuni_decimal_bound(w, p, 0);
+    uint64_t hi = nuni_decimal_bound(w + tail, p, 1);
     /* With discarded digits, w has 19 digits, so the relative gap is at most
      * 10^-18. The product error alone is smaller still. At most one midpoint. */
-    if (lo != hi) lo = elmx_decimal_tie(lo, first, end, order);
+    if (lo != hi) lo = nuni_decimal_tie(lo, first, end, order);
     double x;
     memcpy(&x, &lo, sizeof x);
     return x;
@@ -174,13 +174,13 @@ static double elmx_decimal_value(uint64_t w, int q, int tail, const char *first,
 
 /* w * 10^q for a whole w below 10^19, when one rounding of a bounded product settles it, as it nearly
  * always does; otherwise 0. */
-static inline int elmx_decimal_quick(uint64_t w, int q, double *out) {
+static inline int nuni_decimal_quick(uint64_t w, int q, double *out) {
     if (!w || q < -290 || q > 280) return 0;
-    elmx_power p = elmx_power10(q);
+    nuni_power p = nuni_power10(q);
     int zeros = __builtin_clzll(w);
-    elmx_u128 v = elmx_decimal_product(w << zeros, p);
+    nuni_u128 v = nuni_decimal_product(w << zeros, p);
     int high = (int)(v >> 127), shift = 74 + high;
-    elmx_u128 half = (elmx_u128)1 << (shift - 1), rest = v & (2 * half - 1);
+    nuni_u128 half = (nuni_u128)1 << (shift - 1), rest = v & (2 * half - 1);
     /* The product is in [v, v + 4): both ends have to round alike. */
     int up = rest > half;
     if (up ? rest + 4 >= 2 * half : rest + 4 >= half) return 0;
@@ -192,7 +192,7 @@ static inline int elmx_decimal_quick(uint64_t w, int q, double *out) {
 }
 
 /* The eight digits at `p`. */
-static inline uint64_t elmx_eight_digits(const char *p) {
+static inline uint64_t nuni_eight_digits(const char *p) {
     uint64_t x;
     memcpy(&x, p, 8);
     x -= UINT64_C(0x3030303030303030);
@@ -201,22 +201,22 @@ static inline uint64_t elmx_eight_digits(const char *p) {
             (x >> 16 & UINT64_C(0x000000FF000000FF)) * UINT64_C(0x0000271000000001)) >> 32;
 }
 
-static int elmx_dec_digit(char c) { return (unsigned)(c - '0') < 10; }
+static int nuni_dec_digit(char c) { return (unsigned)(c - '0') < 10; }
 
 /* One decimal at p, without whitespace. String.toFloat also permits a leading
  * plus, leading zeros, and a decimal point with digits on just one side. */
-static const char *elmx_read_decimal(const char *p, const char *end, double *out, int strict) {
+static const char *nuni_read_decimal(const char *p, const char *end, double *out, int strict) {
     if (p == end) return NULL;
     int negative = *p == '-';
     if (negative || (!strict && *p == '+')) p++;
     const char *start = p, *first = NULL;
     uint64_t w = 0;
     int kept = 0, tail = 0;
-    if (strict && (p == end || !elmx_dec_digit(*p) ||
-                   (*p == '0' && end - p > 1 && elmx_dec_digit(p[1])))) return NULL;
+    if (strict && (p == end || !nuni_dec_digit(*p) ||
+                   (*p == '0' && end - p > 1 && nuni_dec_digit(p[1])))) return NULL;
     const char *point = NULL;
     while (p < end) {
-        if (elmx_dec_digit(*p)) {
+        if (nuni_dec_digit(*p)) {
             if (*p != '0' || kept) {
                 if (!kept) first = p;
                 if (kept < 19) {
@@ -226,7 +226,7 @@ static const char *elmx_read_decimal(const char *p, const char *end, double *out
             }
         } else if (*p == '.' && !point) {
             point = p;
-            if (strict && (end - p == 1 || !elmx_dec_digit(p[1]))) return NULL;
+            if (strict && (end - p == 1 || !nuni_dec_digit(p[1]))) return NULL;
         } else break;
         p++;
     }
@@ -238,31 +238,31 @@ static const char *elmx_read_decimal(const char *p, const char *end, double *out
         p++;
         int minus = p < end && *p == '-';
         if (minus || (p < end && *p == '+')) p++;
-        if (p == end || !elmx_dec_digit(*p)) return NULL;
+        if (p == end || !nuni_dec_digit(*p)) return NULL;
         int64_t exponent = 0;
         do {
             int d = *p++ - '0';
             if (exponent <= (INT64_MAX - d) / 10) exponent = 10 * exponent + d;
             else exponent = INT64_MAX;
-        } while (p < end && elmx_dec_digit(*p));
+        } while (p < end && nuni_dec_digit(*p));
         order += minus ? -exponent : exponent;
     }
     double x = 0;
     if (w && order >= -324)
-        x = order > 308 ? INFINITY : elmx_decimal_value(w, (int)order + 1 - kept, tail, first, sig_end, (int)order);
+        x = order > 308 ? INFINITY : nuni_decimal_value(w, (int)order + 1 - kept, tail, first, sig_end, (int)order);
     *out = negative ? -x : x;
     return p;
 }
 
-static const char *elmx_double_read(const char *p, const char *end, double *out) {
-    return elmx_read_decimal(p, end, out, 1);
+static const char *nuni_double_read(const char *p, const char *end, double *out) {
+    return nuni_read_decimal(p, end, out, 1);
 }
 
 /* A float's text (eval.float.format). */
 
 /* The number d1.d2...dk x 10^e of `digits`, in decimal form when -6 <= e < 21, in exponent form
  * otherwise, written to `out`; its length. */
-static int elmx_place(char *out, const char *digits, int k, int e) {
+static int nuni_place(char *out, const char *digits, int k, int e) {
     char *o = out;
     if (e < -6 || e >= 21) {
         *o++ = digits[0];
@@ -290,12 +290,12 @@ static int elmx_place(char *out, const char *digits, int k, int e) {
 
 /* Floor of w * 2^e * 10^q and whether it was an integer. The chosen decimal
  * scale keeps the significant bits well inside the product (shift 6..65). */
-static uint64_t elmx_grid(uint64_t w, int e, int q, elmx_power p, int *exact) {
-    elmx_u128 v = elmx_decimal_product(w, p);
+static uint64_t nuni_grid(uint64_t w, int e, int q, nuni_power p, int *exact) {
+    nuni_u128 v = nuni_decimal_product(w, p);
     int shift = -(e + p.e + 64);
     uint64_t n = (uint64_t)(v >> shift);
     *exact = 0;
-    if ((v + 4) >> shift == n && v != ((elmx_u128)n << shift)) return n;
+    if ((v + 4) >> shift == n && v != ((nuni_u128)n << shift)) return n;
     /* At an integer boundary check divisibility first. Otherwise expand
      * exactly and take the digits up to the scaled point. */
     if (e + q + __builtin_ctzll(w) >= 0) {
@@ -307,8 +307,8 @@ static uint64_t elmx_grid(uint64_t w, int e, int q, elmx_power p, int *exact) {
             return (uint64_t)((v + 4) >> shift);
         }
     }
-    elmx_decimal z;
-    elmx_expand(&z, w, e);
+    nuni_decimal z;
+    nuni_expand(&z, w, e);
     n = 0;
     for (int i = 0; i < z.point + q; i++)
         n = 10 * n + (i < z.n ? (unsigned)(z.digits[i] - '0') : 0);
@@ -316,7 +316,7 @@ static uint64_t elmx_grid(uint64_t w, int e, int q, elmx_power p, int *exact) {
 }
 
 /* Emit digits from right to left, two at a time. */
-static char *elmx_dec_digits(char *end, uint64_t n) {
+static char *nuni_dec_digits(char *end, uint64_t n) {
     static const char pairs[] =
         "00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748"
         "49505152535455565758596061626364656667686970717273747576777879808182838485868788899091929394959697"
@@ -336,32 +336,32 @@ static char *elmx_dec_digits(char *end, uint64_t n) {
 }
 
 /* General interval search for asymmetric spacings and ambiguous boundaries. */
-static __attribute__((noinline)) uint64_t elmx_dec_slow(uint64_t m, int e, int closer, int *scale) {
+static __attribute__((noinline)) uint64_t nuni_dec_slow(uint64_t m, int e, int closer, int *scale) {
     int b = e + 63 - __builtin_clzll(m);
     int q = 16 - ((b * 78913) >> 18);
-    elmx_power p = elmx_power10(q);
+    nuni_power p = nuni_power10(q);
     /* Boundaries halfway to the two neighbors. A power of two above the
      * smallest normal has a closer predecessor. Even mantissas own ties. */
     int a, c, h;
-    uint64_t lo = elmx_grid(4 * m - 2 + closer, e - 2, q, p, &a);
-    uint64_t hi = elmx_grid(4 * m + 2, e - 2, q, p, &c);
-    uint64_t twice = elmx_grid(m, e + 1, q, p, &h);
+    uint64_t lo = nuni_grid(4 * m - 2 + closer, e - 2, q, p, &a);
+    uint64_t hi = nuni_grid(4 * m + 2, e - 2, q, p, &c);
+    uint64_t twice = nuni_grid(m, e + 1, q, p, &h);
     lo += !a || (m & 1);
     hi -= c && (m & 1);
     /* Start with at least 17 significant places. Keep removing digits as
      * long as some multiple of the coarser unit still lies in the interval. */
     uint64_t unit = 1;
     /* A multiple of a coarser unit is one of a finer: eight and four digits may go at once. */
-#define ELMX_COARSER(by, digits) \
+#define NUNI_COARSER(by, digits) \
     if ((lo + ((by) - 1)) / (by) <= hi / (by)) { \
         lo = (lo + ((by) - 1)) / (by); \
         hi /= (by); \
         unit *= (by); \
         q -= (digits); \
     }
-    ELMX_COARSER(100000000, 8)
-    ELMX_COARSER(10000, 4)
-#undef ELMX_COARSER
+    NUNI_COARSER(100000000, 8)
+    NUNI_COARSER(10000, 4)
+#undef NUNI_COARSER
     while ((lo + 9) / 10 <= hi / 10) {
         lo = (lo + 9) / 10;
         hi /= 10;
@@ -387,19 +387,19 @@ static __attribute__((noinline)) uint64_t elmx_dec_slow(uint64_t m, int e, int c
  * is within 3 units of the truncated value and the radius within 2.
  * Send possible ties, and powers of two with a closer predecessor, to
  * the general search. */
-static inline uint64_t elmx_dec_short(uint64_t m, int e, int closer, int *scale) {
-    if (closer) return elmx_dec_slow(m, e, closer, scale);
+static inline uint64_t nuni_dec_short(uint64_t m, int e, int closer, int *scale) {
+    if (closer) return nuni_dec_slow(m, e, closer, scale);
     int q = -((e * 78913) >> 18);
-    elmx_power p = elmx_power10(q);
+    nuni_power p = nuni_power10(q);
     int shift = -(e + p.e + 64) - 59;
     const uint64_t one = UINT64_C(1) << 59;
-    elmx_u128 v = elmx_decimal_product(m, p) >> shift;
+    nuni_u128 v = nuni_decimal_product(m, p) >> shift;
     uint64_t n = (uint64_t)(v >> 59), frac = (uint64_t)v & (one - 1);
     uint64_t radius = (uint64_t)(p.m >> (65 + shift));
     uint64_t rem = (n % 10) * one + frac;
     uint64_t distance = rem < 5 * one ? rem : 10 * one - rem;
     if (distance - radius + 5 <= 10 || frac - one / 2 + 3 <= 6)
-        return elmx_dec_slow(m, e, 0, scale);
+        return nuni_dec_slow(m, e, 0, scale);
     if (distance < radius) {
         n = (n + 5) / 10;
         q--;
@@ -413,15 +413,15 @@ static inline uint64_t elmx_dec_short(uint64_t m, int e, int closer, int *scale)
 }
 
 /* Write one JSON number without a terminator. Nonfinite JSON values become
- * null. Elm's different spellings are handled in elmx_from_float. */
-static size_t elmx_double_write(char *out, double x) {
+ * null. Elm's different spellings are handled in nuni_from_float. */
+static size_t nuni_double_write(char *out, double x) {
     if (!isfinite(x)) { memcpy(out, "null", 4); return 4; }
     if (x == 0) { out[0] = '0'; return 1; }
     char *at = out;
     if (x < 0) { *at++ = '-'; x = -x; }
     char buf[20], *end = buf + sizeof buf;
     if (x <= 0x1p53 && (double)(uint64_t)x == x) {
-        char *digits = elmx_dec_digits(end, (uint64_t)x);
+        char *digits = nuni_dec_digits(end, (uint64_t)x);
         memcpy(at, digits, (size_t)(end - digits));
         return (size_t)(at - out + (end - digits));
     }
@@ -433,8 +433,8 @@ static size_t elmx_double_write(char *out, double x) {
     if (biased) m |= UINT64_C(1) << 52;
     int e = biased ? biased - 1075 : -1074;
     int q;
-    uint64_t n = elmx_dec_short(m, e, closer, &q);
-    char *digits = elmx_dec_digits(end, n);
+    uint64_t n = nuni_dec_short(m, e, closer, &q);
+    char *digits = nuni_dec_digits(end, n);
     int count = (int)(end - digits);
-    return (size_t)(at - out) + (size_t)elmx_place(at, digits, count, count - 1 - q);
+    return (size_t)(at - out) + (size_t)nuni_place(at, digits, count, count - 1 - q);
 }

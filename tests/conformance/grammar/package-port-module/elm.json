@@ -1,6 +1,6 @@
 {
     "type": "package",
-    "name": "elmx-test/port-module",
+    "name": "nuni-test/port-module",
     "summary": "A package with a port module",
     "license": "BSD-3-Clause",
     "version": "1.0.0",

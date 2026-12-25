@@ -8,7 +8,7 @@ replacement and pushing at the end. The underlying blocks are private to the run
 A list is two parts, a block and a position in it: `(block, at)`. Its elements are the block's from `at`
 to its `end`, then those of the list the block continues with, if any. `[]` is an immediate and 0.
 
-A block is a header and elements side by side, each stored as its parts (`elmx_core::shape`), so a
+A block is a header and elements side by side, each stored as its parts (`nuni_core::shape`), so a
 `List Point` holds its floats inline. The header has: count; capacity; `used`, the first element in use;
 `end`; the parts of an element and how many are pointers; `next`, the list it continues with.
 

@@ -1,8 +1,8 @@
-# elmx design
+# nuni design
 
-elmx compiles Elm, with type classes added, to native C with Perceus reference counting, for
-running Elm on the server. It began as an experiment: compile the simple language natively and
-optimize it hard before adding any language feature. Type classes are the only one.
+nuni has Elm's syntax and types, with type classes added, and compiles to native C with Perceus reference
+counting, for programs on servers. Its back end began apart from it, as elmx: compile the simple language
+natively and optimize it hard before adding any language feature. Type classes are the only one.
 
 ## Settled by the owner (2026-12-24)
 
@@ -62,7 +62,7 @@ with its error. The runtime (`runtime/src/host.c`) keeps the fibers, timers, des
 
 - `Tcp.listen` and `Http.serve` take a `limit`, how many connections are handled at once: when full, the
   server stops accepting. A connection closes when its handler ends.
-- A server uses every core the process may (its affinity and its cgroup's `cpu.max`; `ELMX_CORES` sets
+- A server uses every core the process may (its affinity and its cgroup's `cpu.max`; `NUNI_CORES` sets
   another number). The first thread accepts and gives each connection to the core with the fewest, where it
   stays. Cores start as connections come.
 - Cores share nothing that changes (`runtime/src/cores.c`). Each has a heap of its own and a copy of the
@@ -74,7 +74,7 @@ with its error. The runtime (`runtime/src/host.c`) keeps the fibers, timers, des
 - `Http` is written in Elm on `Tcp`: HTTP/1.1, connections kept open, and bodies
   that are [streams](streams.md) both ways. A request whose
   length is ambiguous is refused.
-- Tasks share state in a `Cell` (`library/core/src/Cell.elm`, `runtime/src/cells.c`): `new`, `read`, `update` with a
+- Tasks share state in a `Cell` (`library/core/src/Cell.nuni`, `runtime/src/cells.c`): `new`, `read`, `update` with a
   pure function, and `wait`, which waits until its function allows the change. This is nuni's design, but for two
   things. A cell's value lives outside the cores' heaps, in memory any thread may free, and has negative counts,
   changed atomically; a change copies there only what is new in the value. And nothing stops a cell from being in its
@@ -91,7 +91,7 @@ with its error. The runtime (`runtime/src/host.c`) keeps the fibers, timers, des
   taken for whatever its variable defaults to.
 - TLS and the drivers of databases that are servers are left out.
 - SQLite is part of the runtime (`runtime/vendor/sqlite`, `runtime/src/sqlite.c`), linked only into a program that uses
-  `Sqlite`; it is compiled once and kept in `~/.cache/elmx`. A database has a thread that writes and up to eight that
+  `Sqlite`; it is compiled once and kept in `~/.cache/nuni`. A database has a thread that writes and up to eight that
   read, each with its connection, so no core waits for the disk. Writes that come while the disk is busy share the next
   commit, which is synced before any of them is answered; if it cannot be kept as a whole, or one of them leaves a
   deferred foreign key open, each runs again on its own, so an answer is what it would have been alone. A transaction of
@@ -117,12 +117,12 @@ span two reads: `Stream.lines` and `Stream.text` make strings of them.
 
 ## Tools
 
-All are commands of `elmx`; `elmx help` says what each does.
+All are commands of `nuni`; `nuni help` says what each does.
 
 - A build is for development unless `--release` is given. It has the same passes over the whole program, then makes a C
-  file of each module (`crates/elmx_c/src/parts.rs`), in which names stay the same after an edit elsewhere. Objects are
-  kept by their content in `.elmx/objects`, for a day after their last use, and the runtime, compiled apart, in
-  `~/.cache/elmx`. A release is one C file with the runtime in it, so the C compiler sees all.
+  file of each module (`crates/nuni_c/src/parts.rs`), in which names stay the same after an edit elsewhere. Objects are
+  kept by their content in `.nuni/objects`, for a day after their last use, and the runtime, compiled apart, in
+  `~/.cache/nuni`. A release is one C file with the runtime in it, so the C compiler sees all.
 - The suite runs each program both ways, and with sanitizers.
 - An error says in plain words what is wrong at the place that is wrong, and offers a change where it knows one
   (`Diagnostic::fixes`). `check --fix` applies those that stand alone, checks again and keeps what leaves fewer errors.
@@ -130,7 +130,7 @@ All are commands of `elmx`; `elmx help` says what each does.
 - Tests and benchmarks are written with a package built into the compiler (`library/test`), which only modules in
   `tests/` and `benchmarks/` see. The command writes a module that lists what they expose and runs it. A test that ends the
   program fails, and the program is started again after it.
-- `elmx lsp` (`crates/elmx/src/lsp.rs`) checks the whole project after each edit and keeps nothing between two: that
+- `nuni lsp` (`crates/nuni/src/lsp.rs`) checks the whole project after each edit and keeps nothing between two: that
   takes less time than typing the next letter. It writes nothing into a project.
 - `format` has one style and no settings (`docs/spec/09-formatting.md`), and refuses to write a file that would not read as
   the same program with the same comments.
@@ -138,13 +138,13 @@ All are commands of `elmx`; `elmx help` says what each does.
 
 ## Packages
 
-`elmx help` (PROJECTS) says what `elmx.toml` and `elmx.lock` hold. `crates/elmx_project` reads them.
+`nuni help` (PROJECTS) says what `nuni.toml` and `nuni.lock` hold. `crates/nuni_project` reads them.
 
 - A package is a git repository or a directory; there is no registry. Versions are tags.
 - One version of a package is in a program, so its types are the same everywhere. It is the highest anyone asks for, and
   not the newest there is: nothing is searched for, and a new release changes nothing until somebody asks for it
   (`resolve.rs`). Go chooses the same way.
-- A lock holds the commit and a hash of `elmx.toml` and `src/`. The hash is checked each time: a
+- A lock holds the commit and a hash of `nuni.toml` and `src/`. The hash is checked each time: a
   damaged copy in the cache is fetched again.
 - git runs without hooks, and links in a repository become plain files. A package has no scripts and no C.
 - The language server never uses the network. It shows the errors of packages in directories too.
@@ -152,7 +152,7 @@ All are commands of `elmx`; `elmx help` says what each does.
 ## Representation of records and tuples
 
 Every function is compiled once per concrete type, so a record's fields are known. Today each
-record is a heap object with a count. Measured by hand on `bench/programs/Records.elm`
+record is a heap object with a count. Measured by hand on `bench/programs/Records.nuni`
 (2026-12-24, best of 3): 0.57 s as now, 0.45 s updated in place when unshared, 0.16 s as a C
 struct, 0.13 s for the same loop written in C.
 

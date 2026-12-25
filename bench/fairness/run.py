@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure timer delivery and the idle cost of two possible scheduler checks.
 
-Run from the repo with python3 bench/fairness/run.py target/gate/elmx [runs].
+Run from the repo with python3 bench/fairness/run.py target/gate/nuni [runs].
 The checks are experiments in generated C only. Neither switches fibers.
 """
 import os
@@ -26,7 +26,7 @@ def build(source):
 
 
 def timer():
-    binary = build(root / "bench/fairness/Main.elm")
+    binary = build(root / "bench/fairness/Main.nuni")
     samples = {0: [], 20000000: [], 50000: []}
     answers = set()
     for _ in range(runs):
@@ -60,7 +60,7 @@ flags = """-O2 -falign-loops=32 -std=c11 -pthread -fstack-clash-protection
 def variants(source):
     plain = build(source)
     project = source.parent.parent if source.parent.name == "src" else out
-    code = (project / ".elmx/Main.c").read_text()
+    code = (project / ".nuni/Main.c").read_text()
     binaries = [plain]
     for name, check in checks.items():
         # Entry of each Elm function, including jumps to loop headers.
@@ -69,7 +69,7 @@ def variants(source):
         path = plain.with_suffix("." + name)
         src = plain.with_suffix("." + name + ".c")
         src.write_text(prologue + patched)
-        subprocess.run([os.getenv("ELMX_CC", "cc"), *flags, src, "-o", path, "-lm"], check=True)
+        subprocess.run([os.getenv("NUNI_CC", "cc"), *flags, src, "-o", path, "-lm"], check=True)
         binaries.append(path)
     return binaries
 
@@ -94,11 +94,11 @@ def compare(source, args=(), stdin=None):
 
 timer()
 print("median ms       plain   budget     flag")
-ratios = [compare(source) for source in sorted((root / "bench/programs").glob("*.elm"))]
+ratios = [compare(source) for source in sorted((root / "bench/programs").glob("*.nuni"))]
 print("geomean     ", *(f"{statistics.geometric_mean(r):8.3f}" for r in zip(*ratios)))
 
 # If bench/compiler/run.py has prepared its standard workload, measure it too.
 workload = root / "target/bench/compiler/source"
 if workload.exists():
     with workload.open("rb") as stdin:
-        compare(root / "bench/compiler/elm/src/Main.elm", ["--stdin"], stdin)
+        compare(root / "bench/compiler/elm/src/Main.nuni", ["--stdin"], stdin)

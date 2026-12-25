@@ -1,4 +1,4 @@
-// Two lists by hand. C: linked cells as elmx has today. B: a block and a position in it, chained on conflict.
+// Two lists by hand. C: linked cells as nuni has today. B: a block and a position in it, chained on conflict.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

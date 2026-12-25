@@ -64,11 +64,11 @@ A MISSING PATTERNS or UNSAFE PATTERN error lists values the patterns miss, in El
 syntax and order: a column of literals or of anything misses `_`; a column lacking some
 constructors misses each of those, with anything as arguments, in declaration order (the
 present constructors are not explored, so `case m of Just True -> …` misses `Nothing` only);
-a column with every constructor misses what each constructor's arguments miss. elmx lists at
+a column with every constructor misses what each constructor's arguments miss. nuni lists at
 most four. A list prints as `_ :: _`, and a finite one as Elm prints it, its entries reversed
 and unspaced (`[_,B _]`).
 
-When a module has a Names or Types error, elmx still checks the patterns no error touches: a
+When a module has a Names or Types error, nuni still checks the patterns no error touches: a
 pattern group is skipped when a pattern in it failed to resolve, names a constructor of a union
 whose declaration has an error, or has a type that holds an error, so no pattern error follows
 from another error.

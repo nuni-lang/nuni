@@ -5,12 +5,12 @@ timeout Ok Nothing
 stopped Ok 143
 told Ok "bye\n"
 gone Err "the stream is closed"
-none Err "elmx-no-such-program: there is no such program"
+none Err "nuni-no-such-program: there is no such program"
 many Ok 528
 pipe Ok "a\nb\n"
 pipes Ok "400000\n"
 pipe fails Err "/bin/sh: exit code 4: really not"
-pipe of nothing Err "elmx-no-such-program: there is no such program"
+pipe of nothing Err "nuni-no-such-program: there is no such program"
 its input fails Err "early"
 reads some Ok "1\n2\n"
 some is read Ok (Just "1\n2\n")

@@ -1,27 +1,27 @@
-/* The memory a program may use: the sizes ELMX_MEMORY writes, and the cgroup limits read up
+/* The memory a program may use: the sizes NUNI_MEMORY writes, and the cgroup limits read up
  * the tree. Compiled after the runtime; prints a line per check passed. */
 
 #include <sys/stat.h>
 
 static void expect(int ok, const char *what) {
-    if (!ok) elmx_internal(what);
+    if (!ok) nuni_internal(what);
 }
 
 static void passed(const char *what) {
-    elmx_write(1, what, strlen(what));
-    elmx_write(1, "\n", 1);
+    nuni_write(1, what, strlen(what));
+    nuni_write(1, "\n", 1);
 }
 
 /* Whether `text` is the size `bytes`. */
 static int size_is(const char *text, size_t bytes) {
     size_t read = 0;
-    return elmx_parse_size(text, &read) == NULL && read == bytes;
+    return nuni_parse_size(text, &read) == NULL && read == bytes;
 }
 
 /* Whether `text` is no size, for `why`. */
 static int no_size(const char *text, const char *why) {
     size_t read = 0;
-    const char *got = elmx_parse_size(text, &read);
+    const char *got = nuni_parse_size(text, &read);
     return got != NULL && strcmp(got, why) == 0;
 }
 
@@ -38,7 +38,7 @@ static void sizes_are_bytes_or_powers_of_1024(void) {
     passed("sizes are bytes or powers of 1024, and anything else is no size");
 }
 
-static char dir[] = "/tmp/elmx-limits-XXXXXX";
+static char dir[] = "/tmp/nuni-limits-XXXXXX";
 
 /* `text` written to `name` under the test's directory. */
 static void write_file(const char *name, const char *text) {
@@ -58,7 +58,7 @@ static size_t cgroup_memory(void) {
     char self[256], root[256];
     snprintf(self, sizeof self, "%s/self", dir);
     snprintf(root, sizeof root, "%s/fs", dir);
-    return elmx_cgroup_memory(self, root);
+    return nuni_cgroup_memory(self, root);
 }
 
 static void a_cgroup_limit_is_the_smallest_up_the_tree(void) {
@@ -90,7 +90,7 @@ static void a_cgroup_limit_is_the_smallest_up_the_tree(void) {
     }
 }
 
-static void elmx_program(void) {
+static void nuni_program(void) {
     sizes_are_bytes_or_powers_of_1024();
     a_cgroup_limit_is_the_smallest_up_the_tree();
 }

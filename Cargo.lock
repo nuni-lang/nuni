@@ -3,146 +3,146 @@
 version = 4
 
 [[package]]
-name = "elmx"
+name = "nuni"
 version = "0.1.0"
 dependencies = [
- "elmx_base",
- "elmx_c",
- "elmx_core",
- "elmx_driver",
- "elmx_format",
- "elmx_ir",
- "elmx_project",
- "elmx_syntax",
+ "nuni_base",
+ "nuni_c",
+ "nuni_core",
+ "nuni_driver",
+ "nuni_format",
+ "nuni_ir",
+ "nuni_project",
+ "nuni_syntax",
 ]
 
 [[package]]
-name = "elmx_base"
+name = "nuni_base"
 version = "0.1.0"
 
 [[package]]
-name = "elmx_c"
+name = "nuni_c"
 version = "0.1.0"
 dependencies = [
- "elmx_base",
- "elmx_core",
- "elmx_ir",
- "elmx_low",
+ "nuni_base",
+ "nuni_core",
+ "nuni_ir",
+ "nuni_low",
 ]
 
 [[package]]
-name = "elmx_canon"
+name = "nuni_canon"
 version = "0.1.0"
 dependencies = [
- "elmx_base",
- "elmx_ir",
- "elmx_syntax",
+ "nuni_base",
+ "nuni_ir",
+ "nuni_syntax",
 ]
 
 [[package]]
-name = "elmx_core"
+name = "nuni_core"
 version = "0.1.0"
 dependencies = [
- "elmx_base",
- "elmx_ir",
+ "nuni_base",
+ "nuni_ir",
 ]
 
 [[package]]
-name = "elmx_driver"
+name = "nuni_driver"
 version = "0.1.0"
 dependencies = [
- "elmx_base",
- "elmx_c",
- "elmx_canon",
- "elmx_core",
- "elmx_ir",
- "elmx_low",
- "elmx_middle",
- "elmx_syntax",
- "elmx_types",
+ "nuni_base",
+ "nuni_c",
+ "nuni_canon",
+ "nuni_core",
+ "nuni_ir",
+ "nuni_low",
+ "nuni_middle",
+ "nuni_syntax",
+ "nuni_types",
 ]
 
 [[package]]
-name = "elmx_format"
+name = "nuni_format"
 version = "0.1.0"
 dependencies = [
- "elmx_base",
- "elmx_syntax",
+ "nuni_base",
+ "nuni_syntax",
 ]
 
 [[package]]
-name = "elmx_ir"
+name = "nuni_ir"
 version = "0.1.0"
 dependencies = [
- "elmx_base",
+ "nuni_base",
 ]
 
 [[package]]
-name = "elmx_low"
+name = "nuni_low"
 version = "0.1.0"
 dependencies = [
- "elmx_base",
- "elmx_core",
- "elmx_ir",
+ "nuni_base",
+ "nuni_core",
+ "nuni_ir",
 ]
 
 [[package]]
-name = "elmx_middle"
+name = "nuni_middle"
 version = "0.1.0"
 dependencies = [
- "elmx_base",
- "elmx_core",
- "elmx_ir",
- "elmx_low",
+ "nuni_base",
+ "nuni_core",
+ "nuni_ir",
+ "nuni_low",
 ]
 
 [[package]]
-name = "elmx_project"
+name = "nuni_project"
 version = "0.1.0"
 dependencies = [
- "elmx_base",
- "elmx_driver",
- "elmx_syntax",
+ "nuni_base",
+ "nuni_driver",
+ "nuni_syntax",
 ]
 
 [[package]]
-name = "elmx_recheck"
+name = "nuni_recheck"
 version = "0.1.0"
 dependencies = [
- "elmx_base",
- "elmx_driver",
- "elmx_ir",
+ "nuni_base",
+ "nuni_driver",
+ "nuni_ir",
 ]
 
 [[package]]
-name = "elmx_suite"
+name = "nuni_suite"
 version = "0.1.0"
 dependencies = [
- "elmx",
- "elmx_base",
- "elmx_c",
- "elmx_core",
- "elmx_driver",
- "elmx_format",
- "elmx_ir",
- "elmx_low",
- "elmx_middle",
- "elmx_project",
- "elmx_recheck",
- "elmx_syntax",
+ "nuni",
+ "nuni_base",
+ "nuni_c",
+ "nuni_core",
+ "nuni_driver",
+ "nuni_format",
+ "nuni_ir",
+ "nuni_low",
+ "nuni_middle",
+ "nuni_project",
+ "nuni_recheck",
+ "nuni_syntax",
 ]
 
 [[package]]
-name = "elmx_syntax"
+name = "nuni_syntax"
 version = "0.1.0"
 dependencies = [
- "elmx_base",
+ "nuni_base",
 ]
 
 [[package]]
-name = "elmx_types"
+name = "nuni_types"
 version = "0.1.0"
 dependencies = [
- "elmx_base",
- "elmx_ir",
+ "nuni_base",
+ "nuni_ir",
 ]

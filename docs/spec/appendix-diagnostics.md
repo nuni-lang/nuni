@@ -1,14 +1,14 @@
 # Appendix: diagnostics
 
-Every diagnostic elmx reports has a code (`[PHASE CODE]` in `elmx check`'s output), a phase
+Every diagnostic nuni reports has a code (`[PHASE CODE]` in `nuni check`'s output), a phase
 and a kind. The phase is the one whose rules it breaks; a module's verdict is its earliest
 phase with an error (chapter 00). The Elm title is the heading elm 0.19.1 prints for the same
-problem (`compiler/src/Reporting/Error/`), the one `elmx_parity` maps to a phase when it
-compares verdicts; elmx's message is its own, and positions are compared as a metric only.
+problem (`compiler/src/Reporting/Error/`), the one `nuni_parity` maps to a phase when it
+compares verdicts; nuni's message is its own, and positions are compared as a metric only.
 This list is informative: the rules are the chapters'.
 
 The kind is one of `error` (the program breaks a rule), `limit` (a resource limit fired; no
-verdict of Elm's), `internal error` (a elmx bug) and `note`. A note explains a verdict the
+verdict of Elm's), `internal error` (a nuni bug) and `note`. A note explains a verdict the
 import graph decided (an import cycle, 2005; a blocked module, 2006) and decides nothing: no
 verdict, first error or exit code counts it. A module a dependency's module shadows has none
 (Elm never reads it).
@@ -23,7 +23,7 @@ verdict, first error or exit code counts it. A module a dependency's module shad
 | 1004 | `UNTERMINATED_COMMENT` | ENDLESS COMMENT | A `{-` with no closing `-}`. |
 | 1005 | `UNTERMINATED_LITERAL` | ENDLESS STRING, MISSING SINGLE QUOTE | A string or char with no closing quote. |
 | 1006 | `INVALID_CHARACTER` | UNEXPECTED SYMBOL and similar | Bytes that are no token. |
-| 1007 | `UNSUPPORTED_SYNTAX` | none | A construct elmx does not implement (GLSL). |
+| 1007 | `UNSUPPORTED_SYNTAX` | none | A construct nuni does not implement (GLSL). |
 | 1008 | `MODULE_NAME_MISMATCH` | MODULE NAME MISMATCH | A header whose name is not the file's path. |
 | 1009 | `DECLARATION_INDENTED` | many (`UNEXPECTED SPACES`, …) | A declaration that does not start at column 1. |
 | 1010 | `MODULE_NAME_MISSING` | MODULE NAME MISSING | A source-directory module with no header. |
@@ -134,7 +134,7 @@ verdict, first error or exit code counts it. A module a dependency's module shad
 |---|---|---|---|
 | 8001 | `UNSUPPORTED` | none | A construct the backend does not support yet (records, `Float`, ports, a value defined through itself), or an erroneous expression of a trusted dependency, reached from `main`. |
 | 8002 | `UNRESOLVED` | none | A kernel function reached from `main` at a type the backend has no case for yet (`+` on `Float`, `String.fromFloat`). |
-| 8003 | `ENTRY` | none | The entry rule: the module `elmx build` or `elmx run` is given has no `main`, or its `main` is not a `String` (the text the program prints). |
+| 8003 | `ENTRY` | none | The entry rule: the module `nuni build` or `nuni run` is given has no `main`, or its `main` is not a `String` (the text the program prints). |
 | 8005 | `GROWING_TYPE` | none | A use that needs a copy at a type that grows each time round a cycle of uses: one copy for every size of the type. |
 
 ## Limits and internal errors (kind `limit` or `internal`; no verdict of Elm's)
@@ -147,4 +147,4 @@ verdict, first error or exit code counts it. A module a dependency's module shad
 | 9004 | `FILE_TOO_LARGE` | none | A source file of 4 GiB or more. |
 | 9005 | `INSTANCE_LIMIT` | none | Monomorphization past its work budget: 32 nodes made per node of the lowered program, plus 2^20 (one copy of each definition per type it is used at; polymorphic recursion, which Elm accepts, needs infinitely many). |
 | 9006 | `HEADER_LIMIT` | none | A heap object past its 64-bit header's widths: a union with constructors that take fields and more than 256 constructors (an 8-bit tag), or a constructor or closure holding more than 255 pointer-like values (an 8-bit count). |
-| 9900 | `INTERNAL` | none | A elmx bug. |
+| 9900 | `INTERNAL` | none | A nuni bug. |

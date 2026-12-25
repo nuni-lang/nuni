@@ -1,4 +1,4 @@
-// The counterpart of Lookup.elm: a `BTreeMap`, which is ordered as `Dict` is.
+// The counterpart of Lookup.nuni: a `BTreeMap`, which is ordered as `Dict` is.
 use std::collections::BTreeMap;
 
 enum Problem {

@@ -6,5 +6,5 @@ applying a shared partial application consumes its reference
 top-level values are immortal until released
 a count that overflows sticks
 allocating twice the live limit, freeing as it goes, fits
-elmx: trap out-of-memory
+nuni: trap out-of-memory
 exit 21

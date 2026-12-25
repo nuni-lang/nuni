@@ -1,6 +1,0 @@
-# Part of elmx: every project has it.
-[project]
-name = "elm-explorations/test"
-exposed = [
-    "Benchmark", "Benchmark.Runner", "Test", "Expect", "Test.Runner",
-]

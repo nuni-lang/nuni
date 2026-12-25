@@ -24,10 +24,11 @@ The server half works: `main : Task String ()`, files, processes, TCP and HTTP, 
 - [`List.parallelMap`](parallel.md) is `List.map` on all cores: a compiler over 200 files is 5.3 times as fast on 12 cores
   (Rust with rayon 4.7, Go 3.0). Programs without it run as before.
 - An HTTP server told to stop answers what it has begun and exits with 0.
-- Tools, all in `elmx` (`elmx help`): `new`, `run`, `build`, `check --fix`, `test`, `bench`, `format`, `doc`, `explain`,
+- Tools, all in `nuni` (`nuni help`): `new`, `run`, `build`, `check --fix`, `test`, `bench`, `format`, `doc`, `explain`,
   `lsp` (see [editors](editors.md)) and `--watch`. A build without `--release` compiles in parts and keeps those that did
   not change: `programs/links` builds in 0.35 s after an edit, 4.4 s with `--release`.
-- Packages from directories and git repositories: `elmx.toml`, `elmx.lock`, `add`, `remove`, `update`, `tree`
-  (`elmx help`). `packages/token` is one, which `programs/links` uses.
+- Packages from directories and git repositories: `nuni.toml`, `nuni.lock`, `add`, `remove`, `update`, `tree`
+  (`nuni help`). `packages/token` is one, which `programs/links` uses.
+- nuni and elmx are one since 2026-12-25; files are `.nuni`, projects have a `nuni.toml`.
 - Next: `Task.compute`, a long computation beside a server's requests; an HTTP client, on streams.
 - Open: TLS, PostgreSQL, large request bodies (hyper is faster), long computations starving other connections of their core.
