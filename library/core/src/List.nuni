@@ -5,7 +5,7 @@ module List exposing
   , length, reverse, member, all, any, maximum, minimum, sum, product
   , append, concat, concatMap, intersperse, map2, map3, map4, map5
   , sort, sortBy, sortWith
-  , isEmpty, head, tail, take, drop, partition, unzip
+  , isEmpty, head, last, tail, take, drop, takeWhile, dropWhile, partition, unzip
   )
 
 {-| You can create a `List` in Elm with the `[1,2,3]` syntax, so lists are
@@ -31,7 +31,7 @@ with them!
 @docs sort, sortBy, sortWith
 
 # Deconstruct
-@docs isEmpty, head, tail, take, drop, partition, unzip
+@docs isEmpty, head, last, tail, take, drop, takeWhile, dropWhile, partition, unzip
 
 -}
 
@@ -851,6 +851,16 @@ head list =
       Nothing
 
 
+{-| Extract the last element of a list, quickly.
+
+    last [1,2,3] == Just 3
+    last [] == Nothing
+-}
+last : List a -> Maybe a
+last list =
+  get (length list - 1) list
+
+
 {-| Extract the rest of the list.
 
     tail [1,2,3] == Just [2,3]
@@ -902,6 +912,40 @@ drop n list =
 
       x :: xs ->
         drop (n-1) xs
+
+
+{-| The elements before the first that fails a test.
+
+    takeWhile (\x -> x < 3) [1,2,3,1] == [1,2]
+-}
+takeWhile : (a -> Bool) -> List a -> List a
+takeWhile isGood list =
+  case list of
+    [] ->
+      []
+
+    x :: xs ->
+      if isGood x then
+        cons x (takeWhile isGood xs)
+      else
+        []
+
+
+{-| The elements from the first that fails a test.
+
+    dropWhile (\x -> x < 3) [1,2,3,1] == [3,1]
+-}
+dropWhile : (a -> Bool) -> List a -> List a
+dropWhile isGood list =
+  case list of
+    [] ->
+      list
+
+    x :: xs ->
+      if isGood x then
+        dropWhile isGood xs
+      else
+        list
 
 
 {-| Partition a list based on some test. The first list contains all values

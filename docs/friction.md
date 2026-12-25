@@ -133,8 +133,8 @@ error lists, by Claude. Both worked on their first run after they type-checked.
 
 | What happened | Times | What comes of it |
 |---|---|---|
-| `List` has no `takeWhile` and `dropWhile`: written by hand in `Markdown`, used in `Reference` too | 18 calls | to decide: add them |
-| No `List.last`: `List.reverse >> List.head` | 2 | to decide |
+| `List` has no `takeWhile` and `dropWhile`: written by hand in `Markdown`, used in `Reference` too | 18 calls | done: they are in `List` |
+| No `List.last`: `List.reverse >> List.head` | 2 | done: `List.last` |
 | No `List.find`: `List.filter >> List.head` | 1 | watch |
 | A parameter may not have the name of a top-level function (`search`), so one of them needs a worse name | 1 | watch: it is Elm's rule |
 | `Task.andThen (\_ -> …)` where the first result is of no use | 3 | watch: what `do` would do. Nothing nests deeper than two |

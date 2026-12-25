@@ -6,7 +6,7 @@ A documentation comment can span paragraphs in either column.
 -}
 
 import Dict
-import Markdown exposing (Block(..), Inline(..), dropWhile, takeWhile)
+import Markdown exposing (Block(..), Inline(..))
 
 
 type alias Declaration =
@@ -103,7 +103,7 @@ firstSentence comment =
             String.words comment
 
         before =
-            takeWhile (\word -> not (String.endsWith "." word || String.endsWith "!" word || String.endsWith "?" word)) words
+            List.takeWhile (\word -> not (String.endsWith "." word || String.endsWith "!" word || String.endsWith "?" word)) words
     in
     List.take (List.length before + 1) words |> String.join " "
 
@@ -135,7 +135,7 @@ paragraphs parts =
                     String.startsWith "    " part == example
 
                 text =
-                    takeWhile same parts |> String.join "\n\n"
+                    List.takeWhile same parts |> String.join "\n\n"
 
                 blocks =
                     if example then
@@ -144,7 +144,7 @@ paragraphs parts =
                     else
                         Markdown.parse text
             in
-            blocks ++ paragraphs (dropWhile same parts)
+            blocks ++ paragraphs (List.dropWhile same parts)
 
 
 {-| An opaque type stops at its name and parameters. A type alias
@@ -166,7 +166,7 @@ operator : List Declaration -> String -> String
 operator declarations infixLine =
     let
         target =
-            String.words infixLine |> List.reverse |> List.head |> Maybe.withDefault ""
+            String.words infixLine |> List.last |> Maybe.withDefault ""
 
         implementation decl =
             if decl.name == target then
@@ -206,8 +206,7 @@ classHead : String -> String
 classHead line =
     String.dropLeft (String.length "class ") line
         |> String.split "=>"
-        |> List.reverse
-        |> List.head
+        |> List.last
         |> Maybe.withDefault ""
         |> String.trim
         |> String.dropRight (String.length " where")
@@ -281,7 +280,7 @@ declaration source =
         -- With no annotation the head is all the source tells us.
         name :: _ ->
             if name /= "instance" && List.member "=" words then
-                Just ( name, takeWhile (\word -> word /= "=") words |> String.join " " )
+                Just ( name, List.takeWhile (\word -> word /= "=") words |> String.join " " )
 
             else
                 Nothing
@@ -303,10 +302,10 @@ split lines =
                         not (String.endsWith "-}" (String.trimRight part))
 
                     before =
-                        takeWhile open lines
+                        List.takeWhile open lines
 
                     ( closing, rest ) =
-                        case dropWhile open lines of
+                        case List.dropWhile open lines of
                             last :: after ->
                                 ( last, after )
 
@@ -332,6 +331,6 @@ split lines =
                         part == "" || String.startsWith " " part || String.startsWith "\t" part
 
                     source =
-                        line :: takeWhile continuation more |> String.join "\n" |> String.trimRight
+                        line :: List.takeWhile continuation more |> String.join "\n" |> String.trimRight
                 in
-                Source source :: split (dropWhile continuation more)
+                Source source :: split (List.dropWhile continuation more)

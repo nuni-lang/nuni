@@ -1,4 +1,4 @@
-module Markdown exposing (Block(..), Inline(..), parse, inline, plain, slug, links, anchors, takeWhile, dropWhile)
+module Markdown exposing (Block(..), Inline(..), parse, inline, plain, slug, links, anchors)
 
 {-| The Markdown that nuni's documents are written in: headings, paragraphs, lists, tables,
 quotes, fenced code, rules and named anchors; in a line, code, strong text, emphasis and links.
@@ -50,10 +50,10 @@ blocks lines =
                 Fence language ->
                     let
                         code =
-                            takeWhile (\l -> not (isFence l)) rest
+                            List.takeWhile (\l -> not (isFence l)) rest
 
                         after =
-                            dropWhile (\l -> not (isFence l)) rest |> List.drop 1
+                            List.dropWhile (\l -> not (isFence l)) rest |> List.drop 1
                     in
                     Code language (code |> String.join "\n") :: blocks after
 
@@ -69,12 +69,12 @@ blocks lines =
                 Quoted ->
                     let
                         quoted =
-                            takeWhile isQuoted lines |> List.map unquoted
+                            List.takeWhile isQuoted lines |> List.map unquoted
                     in
-                    Quote ((blocks quoted)) :: blocks (dropWhile isQuoted lines)
+                    Quote ((blocks quoted)) :: blocks (List.dropWhile isQuoted lines)
 
                 Row ->
-                    table (takeWhile isRow lines) :: blocks (dropWhile isRow lines)
+                    table (List.takeWhile isRow lines) :: blocks (List.dropWhile isRow lines)
 
                 Item ordered _ ->
                     let
@@ -86,9 +86,9 @@ blocks lines =
                 Words ->
                     let
                         text =
-                            takeWhile goesOn lines |> List.map String.trim |> String.join "\n"
+                            List.takeWhile goesOn lines |> List.map String.trim |> String.join "\n"
                     in
-                    Paragraph (inline text) :: blocks (dropWhile goesOn lines)
+                    Paragraph (inline text) :: blocks (List.dropWhile goesOn lines)
 
 
 {-| What a line starts.
@@ -316,10 +316,10 @@ spans read chars =
         '`' :: _ ->
             let
                 ticks =
-                    takeWhile (\c -> c == '`') chars
+                    List.takeWhile (\c -> c == '`') chars
 
                 rest =
-                    dropWhile (\c -> c == '`') chars
+                    List.dropWhile (\c -> c == '`') chars
             in
             case upTo ticks rest of
                 Just ( code, after ) ->
@@ -549,35 +549,3 @@ targets inside =
                     []
         )
         inside
-
-
-
--- LISTS
-
-
-takeWhile : (a -> Bool) -> List a -> List a
-takeWhile isGood list =
-    case list of
-        x :: rest ->
-            if isGood x then
-                x :: takeWhile isGood rest
-
-            else
-                []
-
-        [] ->
-            []
-
-
-dropWhile : (a -> Bool) -> List a -> List a
-dropWhile isGood list =
-    case list of
-        x :: rest ->
-            if isGood x then
-                dropWhile isGood rest
-
-            else
-                list
-
-        [] ->
-            []
