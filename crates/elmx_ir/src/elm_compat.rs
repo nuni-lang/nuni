@@ -31,7 +31,7 @@ pub fn payload_ok(table: &TypeTable, interner: &Interner, t: TypeId) -> Result<(
         }
         TypeNode::Unit => Ok(()),
         TypeNode::Tuple(xs) => xs.iter().try_for_each(|&x| payload_ok(table, interner, x)),
-        TypeNode::Var { .. } => Err("JSON cannot carry a type variable"),
+        TypeNode::Var { .. } | TypeNode::VarApp(..) => Err("JSON cannot carry a type variable"),
         TypeNode::Fn(..) => Err("JSON cannot carry a function"),
         TypeNode::Record(r) if r.ext.is_some() || r.written_ext => {
             Err("JSON cannot carry an extensible record")

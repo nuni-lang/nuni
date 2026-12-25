@@ -188,7 +188,7 @@ This module imports one that has errors. It is checked once they are gone.
 
 ## 3001 UNKNOWN NAME
 
-Nothing of this name is in scope here. It can be a typing mistake; a value of another module, which needs an import and, unless it is exposed there, the module's name before it (`String.length`); or a name of a `let` or a `case` branch, used outside it. The same goes for types and constructors (3008, 3026) and type variables (3017).
+Nothing of this name is in scope here. It can be a typing mistake; a value of another module, which needs an import and, unless it is exposed there, the module's name before it (`String.length`); or a name of a `let` or a `case` branch, used outside it. The same goes for types and constructors (3008, 3026), type variables (3017) and classes (3037).
 
 ```elm
 size =
@@ -278,7 +278,7 @@ one =
 
 ## 3010 BAD IMPORT
 
-The module does not expose this name: it can have another, or be private to that module. `elmx doc` with the module's name lists what it exposes. A constructor comes with its type, `Maybe(..)`, not by its own name (3011), and an alias has none to bring (3012).
+The module does not expose this name: it can have another, or be private to that module. `elmx doc` with the module's name lists what it exposes. A constructor comes with its type, `Maybe(..)`, not by its own name (3011), and an alias has none to bring (3012). The methods of a class come with it too, `Shape(..)`, and not by their own names (3040), if its module exposes them (3034).
 
 ```elm
 import String exposing (size)
@@ -456,6 +456,74 @@ same a b c =
 
 `Debug` is for a program while it is being written: it prints what nobody asked for, or stops the program. A package that others fetch cannot use it, so take it out before you give a version its tag. In a project of your own and in packages you use from a directory it is fine.
 
+## 3038 BAD CONTEXT
+
+What stands before `=>` says which classes the type variables have, so each part is a class and a variable of the type after it. A certain type needs no such promise: it has the instance or not.
+
+```elm
+largest : Ord (List a) => List a -> List a -> List a
+largest a b =
+    max a b
+```
+
+```elm
+largest : Ord a => List a -> List a -> List a
+largest a b =
+    max a b
+```
+
+## 3039 BAD CLASS
+
+The type of each method mentions the variable of its class: it is what chooses the instance. A method cannot ask for more classes of that variable; ask for them of the class, `class Eq a => Shape a`. A class cannot be needed by itself, directly or through others (3047).
+
+```elm
+class Shape a where
+    area : a -> Float
+    unit : Float
+```
+
+```elm
+class Shape a where
+    area : a -> Float
+
+unit : Float
+unit =
+    1
+```
+
+## 3042 BAD INSTANCE
+
+An instance defines each method of its class that has no default. It defines nothing else (3041), and no method twice (3043). It is for one type with variables as its arguments, such as `List a` and not `List Int` (3044). There is one for each class and type (3046), in the module of the class or in that of the type (3045), so that it is the same everywhere. If the class needs another one, `class Eq a => Shape a`, the type has an instance of that too (4010).
+
+```elm
+class Shape a where
+    area : a -> Float
+    name : a -> String
+
+type Square
+    = Square Float
+
+instance Shape Square where
+    area (Square side) =
+        side * side
+```
+
+```elm
+class Shape a where
+    area : a -> Float
+    name : a -> String
+
+type Square
+    = Square Float
+
+instance Shape Square where
+    area (Square side) =
+        side * side
+
+    name _ =
+        "square"
+```
+
 ## 4001 TYPE MISMATCH
 
 A value is of one type where another is needed. The message shows both, and marks the place where the two first meet, which is not always where the mistake is: a function that gets a wrong argument may be the wrong function. Elm converts nothing by itself: use `String.fromInt`, `toFloat`, `round` and the like. All branches of an `if` or a `case`, and all elements of a list, have the same type. With annotations on functions the message is nearer to the mistake.
@@ -495,6 +563,142 @@ push x list =
 ## 4003 TYPE TOO GENERAL
 
 The annotation of this local definition says that it works for any type, but it uses something of one certain type from around it.
+
+## 4007 MISSING INSTANCE
+
+What is done here needs a class that the type is not an instance of. All types can be compared with `==` but those with functions in them. Numbers, text, lists, and the tuples and records of such have an order; a type of your own gets one with `deriving (Ord)`, in the order of its constructors. For another class write the instance.
+
+```elm
+type Level
+    = Low
+    | High
+
+worst : List Level -> Maybe Level
+worst levels =
+    List.maximum levels
+```
+
+```elm
+type Level
+    = Low
+    | High
+    deriving (Ord)
+
+worst : List Level -> Maybe Level
+worst levels =
+    List.maximum levels
+```
+
+## 4008 MISSING CONTEXT
+
+A type variable in an annotation can be any type, so the definition can do with it only what works for all. Say before the type which classes it needs, as in `Ord a => …`, or `(Num a, Ord a) => …` for several. `elmx check --fix` does it. Elm's `comparable`, `number` and `appendable` are `Ord a`, `Num a` and `Append a` here.
+
+```elm
+larger : a -> a -> a
+larger x y =
+    if x > y then
+        x
+
+    else
+        y
+```
+
+```elm
+larger : Ord a => a -> a -> a
+larger x y =
+    if x > y then
+        x
+
+    else
+        y
+```
+
+## 4009 AMBIGUOUS TYPE
+
+The type decides which instance is used, and here nothing says what type it is: any with an instance would do. An annotation helps, or a value of a certain type. A number of which nothing is known is an `Int`.
+
+```elm
+class Named a where
+    name : a -> String
+
+instance Named Int where
+    name _ =
+        "whole number"
+
+instance Named a => Named (List a) where
+    name _ =
+        "list"
+
+empty =
+    name []
+```
+
+```elm
+class Named a where
+    name : a -> String
+
+instance Named Int where
+    name _ =
+        "whole number"
+
+instance Named a => Named (List a) where
+    name _ =
+        "list"
+
+none : List Int
+none =
+    []
+
+empty =
+    name none
+```
+
+## 4011 INCOMPLETE TYPE
+
+A type like `Maybe` or `List` needs an argument to be the type of a value. A class can be of such types without their argument, and then all its instances are for such types, as a class of what can hold others, `class Box f`, with `put : a -> f a`.
+
+```elm
+class Named a where
+    name : a -> String
+
+instance Named Maybe where
+    name _ =
+        "maybe"
+```
+
+```elm
+class Named a where
+    name : a -> String
+
+instance Named (Maybe a) where
+    name _ =
+        "maybe"
+```
+
+## 4012 BAD DERIVING
+
+The compiler writes an instance for `deriving` if every part of the constructors has one. `Ord` can be derived; `Eq` too, but every type that can have it has it without asking. For any other class write the instance.
+
+```elm
+class Named a where
+    name : a -> String
+
+type Job
+    = Cook
+    deriving (Named)
+```
+
+```elm
+class Named a where
+    name : a -> String
+
+type Job
+    = Cook
+
+instance Named Job where
+    name Cook =
+        "cook"
+```
 
 ## 5001 REDUNDANT PATTERN
 
@@ -563,6 +767,10 @@ value found =
 ## 6001 BAD MAIN
 
 A program begins with `main` in the module that is built. It is a `Task String ()`, which is run, and whose failure is the message the program ends with; or a `String`, which is printed. It cannot be defined through itself (6003, 8003).
+
+## 8005 GROWING TYPE
+
+The compiler makes a copy of a function for each type it is used at, and here a function uses itself at a type that grows each time, so there would be no end to the copies. Use the same type in the inner use, or a type of your own that has the growing part inside.
 
 ## 9001 LIMIT
 

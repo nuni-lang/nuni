@@ -1,12 +1,12 @@
 # elmx design
 
-elmx compiles plain Elm to native C with Perceus reference counting, for running Elm on the
-server. It is an experiment: compile the simple language natively and optimize it hard before
-adding any language feature.
+elmx compiles Elm, with type classes added, to native C with Perceus reference counting, for
+running Elm on the server. It began as an experiment: compile the simple language natively and
+optimize it hard before adding any language feature. Type classes are the only one.
 
 ## Settled by the owner (2026-12-24)
 
-- **The language is Elm's syntax and types.** No type classes, no `do`.
+- **The language is Elm's syntax and types, with [type classes](classes.md).** No `do`.
 - **Compatibility with upstream Elm is not a goal:** not its core library's exact behaviour, its
   packages or its tools. Where native code has a simpler, faster or more correct answer, take it.
 - **No Elm Architecture and no Elm runtime model.** No `Cmd`, `Sub`, `Program`, ports or
@@ -45,14 +45,18 @@ with its error. The runtime (`runtime/src/host.c`) keeps the fibers, timers, des
 - A task is a description: running it twice does its work twice.
 - `concurrent` keeps the order of its list. A failure cancels the others and waits for their
   cleanup. `race` takes the first to end, failed or not, cancels the rest and waits likewise.
-  `timeout` gives `Nothing` when time is up.
+  In `timeout` the first completion processed by the event loop wins. A timer that wins cancels
+  the task and gives `Nothing` after cleanup. A completed `Cell.wait` wins through any number of
+  directly enclosing timeouts, even against ready timers. Cancellation during additional work
+  inside the timeout (including cleanup) does not undo an earlier change.
 - `finally` and `bracket` clean up exactly once, on success, failure or cancellation.
 - What is opened is closed: `File.withInput`, `File.withOutput` and `Tcp.connect` take what to do with
   the file or connection, and how to turn a failure to open it into the caller's error.
 - A top-level task may refer to itself, so a loop is `loop = step |> Task.andThen (\_ -> loop)`.
 - A long computation starves the other tasks of its thread until it ends. Open.
-- A definition that refers to itself is made anew at each such reference, so an ordinary call in it
-  that is not inside a task (`Debug.log`, `Time.now ()`) runs again each time. Open.
+- Recursive top-level values are computed once per concrete type, like other globals. Within a
+  recursive group, reading a value early initializes it then. Demanding its own unfinished result
+  traps as a stack overflow. Use `Task.defer` to repeat a call each time the task runs.
 
 ### Servers
 
@@ -78,8 +82,10 @@ with its error. The runtime (`runtime/src/host.c`) keeps the fibers, timers, des
 - JSON is read and written as elm/json does it (`library/core/src/Json/`), with `required` and `optional` for the
   fields of a record. A text is read once in C, with SIMD (`runtime/src/json.c`), into a flat index of its values, 8 bytes
   each, which the decoders walk; strings that are long become views of the text. Refused are a name twice in an object,
-  a number no `Float` holds, and for `int` one no `Int` holds: nothing is rounded or lost in silence. Deriving decoders
-  and encoders from types, for any format, waits for type classes.
+  a number no `Float` holds, and for `int` one no `Int` holds: nothing is rounded or lost in silence.
+- `Json.encode` and `Json.decode` work on types, through the classes `Encode` and `Decode` of `Codec`, which any format
+  can implement (see [type classes](classes.md)). They push the text and walk the index as the encoders and decoders
+  do, but nothing stands between: 0.68 times the time to write a list of records, and 0.60 to read it.
 - A call of a kernel function whose types are not all written is refused (`mono.rs`, `fits`): what it gave used to be
   taken for whatever its variable defaults to.
 - TLS and the drivers of databases that are servers are left out.

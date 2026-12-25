@@ -25,7 +25,8 @@ module Char exposing
 @docs toCode, fromCode
 -}
 
-import Basics exposing (Bool, Int, (&&), (||), (>=), (<=))
+import Elm.Kernel.Basics
+import Basics exposing (Eq, Ord, Bool, Int, (&&), (||), (>=), (<=))
 import Elm.Kernel.Char
 
 
@@ -60,6 +61,16 @@ many whitespace characters with different widths.
 [u]: https://en.wikipedia.org/wiki/Unicode
 -}
 type Char = Char -- NOTE: The compiler provides the real implementation.
+
+
+instance Eq Char where
+  eq =
+    Elm.Kernel.Basics.eq
+
+
+instance Ord Char where
+  compare =
+    Elm.Kernel.Basics.compare
 
 
 

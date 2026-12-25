@@ -3,7 +3,8 @@
 
 use std::cmp::Ordering;
 
-use crate::UnionId;
+use crate::class::Base;
+use crate::types::UnionId;
 use crate::eval::heap::{Heap, Value};
 use crate::lower::{CONS, EQ, FALSE, GT, JUST, LT, NIL, NOTHING, TRUE};
 use crate::prim::{PRIMS, Prim};
@@ -38,6 +39,15 @@ impl Primitive {
 
     pub(crate) fn of(p: Prim) -> Self {
         Self::Op(p)
+    }
+
+    /// The comparison `self`, one of values, is made of.
+    pub(crate) fn base(self) -> Base {
+        match self {
+            Self::Lt | Self::Le | Self::Gt | Self::Ge => Base::Order,
+            Self::Op(p) if p.info().name == Base::Order.primitive() => Base::Order,
+            _ => Base::Equal,
+        }
     }
 
     pub(crate) fn arity(self) -> u32 {

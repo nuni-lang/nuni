@@ -1,6 +1,6 @@
 -- elmx-test: types.let
 -- expect: accept
--- expect-type: x : elm/core:List.List number0
+-- expect-type: x : elm/core:List.List t0
 -- expect-resolved: x = ;
 module Main exposing (..)
 

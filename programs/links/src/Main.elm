@@ -5,12 +5,12 @@ module Main exposing (Service, main, respond, start)
 
 import Bytes
 import Cell exposing (Cell)
+import Codec
 import Console
 import Dict exposing (Dict)
 import Env
 import Http exposing (Request, Response)
-import Json.Decode as Decode exposing (Decoder)
-import Json.Encode as Encode
+import Json
 import Sqlite exposing (Database)
 import Store exposing (Link, NewLink, User)
 import Task exposing (Task)
@@ -92,16 +92,16 @@ route service request =
         ( [ "links" ], "GET" ) ->
             signedIn service request
                 |> Task.andThen (\user -> ask service (Store.list user))
-                |> Task.map (\links -> answer 200 [ ( "links", Encode.list encodeLink links ) ])
+                |> Task.map (\links -> answer 200 { links = links })
 
         ( [ "links" ], "POST" ) ->
             signedIn service request
                 |> Task.andThen
                     (\user ->
-                        body newLink request
+                        body request
                             |> Task.andThen (\new -> ask service (Store.create user new))
                     )
-                |> Task.map (\link -> json 201 (encodeLink link))
+                |> Task.map (\link -> answer 201 link)
 
         ( [ "links", code ], "DELETE" ) ->
             signedIn service request
@@ -148,15 +148,20 @@ notAllowed =
 
 signIn : Service -> Request -> Task Problem Response
 signIn service request =
-    body (Decode.field "name" name) request
-        |> Task.andThen (\who -> ask service (Store.user who))
+    let
+        find : { name : Name } -> Task Problem User
+        find { name } =
+            ask service (Store.user (nameToString name))
+    in
+    body request
+        |> Task.andThen find
         |> Task.andThen
             (\user ->
                 Token.new 16
                     |> Task.andThen
                         (\token ->
                             Cell.update (\sessions -> ( Dict.insert token user sessions, () )) service.sessions
-                                |> Task.map (\_ -> answer 201 [ ( "token", Encode.string token ) ])
+                                |> Task.map (\_ -> answer 201 { token = token })
                         )
             )
 
@@ -190,76 +195,48 @@ ask service query =
     Task.mapError Broken (query service.database)
 
 
-body : Decoder a -> Request -> Task Problem a
-body decoder request =
-    case Decode.decodeBytes decoder request.body of
+body : Decode a => Request -> Task Problem a
+body request =
+    case Json.decode request.body of
         Ok a ->
             Task.succeed a
 
         Err error ->
-            Task.fail (Answer (failure 400 (Decode.errorToString error)))
+            Task.fail (Answer (failure 400 (Json.errorToString error)))
 
 
 
 -- JSON
 
 
-name : Decoder String
-name =
-    Decode.string
-        |> Decode.andThen
+{-| What somebody can be called.
+-}
+type Name
+    = Name String
+
+
+instance Decode Name where
+    decode =
+        Codec.check
             (\text ->
                 if text == "" || Bytes.width (Bytes.fromString text) > 100 then
-                    Decode.fail "expected 1 to 100 bytes"
+                    Err "expected 1 to 100 bytes"
 
                 else
-                    Decode.succeed text
+                    Ok (Name text)
             )
 
 
-newLink : Decoder NewLink
-newLink =
-    Decode.succeed NewLink
-        |> Decode.required "url" url_
-        |> Decode.optional "note" (Decode.map Just Decode.string) Nothing
+nameToString : Name -> String
+nameToString (Name text) =
+    text
 
 
-url_ : Decoder String
-url_ =
-    Decode.string
-        |> Decode.andThen
-            (\text ->
-                if not (String.startsWith "http://" text || String.startsWith "https://" text) then
-                    Decode.fail "expected http:// or https://"
-
-                else if String.any (\c -> Char.toCode c < 32 || Char.toCode c == 127) text then
-                    Decode.fail "a control character in the address"
-
-                else
-                    Decode.succeed text
-            )
-
-
-encodeLink : Link -> Encode.Value
-encodeLink link =
-    Encode.object
-        [ ( "code", Encode.string link.code )
-        , ( "url", Encode.string link.url )
-        , ( "note", Encode.maybe Encode.string link.note )
-        , ( "visits", Encode.int link.visits )
-        ]
-
-
-answer : Int -> List ( String, Encode.Value ) -> Response
-answer status fields =
-    json status (Encode.object fields)
+answer : Encode a => Int -> a -> Response
+answer status value =
+    Http.withStatus status (Http.json (Json.encode value))
 
 
 failure : Int -> String -> Response
 failure status reason =
-    answer status [ ( "error", Encode.string reason ) ]
-
-
-json : Int -> Encode.Value -> Response
-json status value =
-    Http.withStatus status (Http.json (Encode.encode 0 value))
+    answer status { error = reason }

@@ -8,7 +8,7 @@ which step comes then (`Elm.Kernel.Host`), or nothing, and the fiber ends.
 
 import Basics exposing (..)
 import Elm.Kernel.Host
-import Result exposing (Result)
+import Result exposing (Result(..))
 import String exposing (String)
 
 
@@ -425,3 +425,96 @@ handle fd handler =
             close fd
         )
         never
+
+
+{-| How to read a value of JSON, as `Json.Decode.Decoder`. It is given the text, its index (runtime/src/json.c), and
+the node of the value there.
+-}
+type JsonDecoder a
+    = JsonDecoder (String -> String -> Int -> Result Problem a)
+
+
+{-| Why a value cannot be read, as `Codec.Problem`: the way to the place in it, and what is wrong there.
+-}
+type Problem
+    = Problem String String
+
+
+expected : String -> String -> Int -> Result Problem a
+expected what nodes node =
+    let
+        found =
+            case Elm.Kernel.Host.jsonKind nodes node of
+                0 ->
+                    "null"
+
+                1 ->
+                    "a boolean"
+
+                2 ->
+                    "a number"
+
+                3 ->
+                    "a number"
+
+                6 ->
+                    "an array"
+
+                7 ->
+                    "an object"
+
+                _ ->
+                    "a string"
+    in
+    Err (Problem "" ("expected " ++ what ++ ", but this is " ++ found))
+
+
+stringAt : String -> String -> Int -> Result Problem String
+stringAt text nodes node =
+    let
+        kind =
+            Elm.Kernel.Host.jsonKind nodes node
+    in
+    if kind == 4 || kind == 5 then
+        Ok (Elm.Kernel.Host.jsonText text nodes node)
+
+    else
+        expected "a string" nodes node
+
+
+intAt : String -> String -> Int -> Result Problem Int
+intAt text nodes node =
+    if Elm.Kernel.Host.jsonKind nodes node == 2 then
+        if Elm.Kernel.Host.jsonFits text nodes node then
+            Ok (Elm.Kernel.Host.jsonInt text nodes node)
+
+        else
+            Err (Problem "" "this number is too large for an Int")
+
+    else if Elm.Kernel.Host.jsonKind nodes node == 3 then
+        Err (Problem "" "expected a whole number")
+
+    else
+        expected "a whole number" nodes node
+
+
+floatAt : String -> String -> Int -> Result Problem Float
+floatAt text nodes node =
+    let
+        kind =
+            Elm.Kernel.Host.jsonKind nodes node
+    in
+    if kind == 2 || kind == 3 then
+        Ok (Elm.Kernel.Host.jsonFloat text nodes node)
+
+    else
+        expected "a number" nodes node
+
+
+boolAt : String -> String -> Int -> Result Problem Bool
+boolAt text nodes node =
+    if Elm.Kernel.Host.jsonKind nodes node == 1 then
+        Ok (Elm.Kernel.Host.jsonBool nodes node)
+
+    else
+        expected "a boolean" nodes node

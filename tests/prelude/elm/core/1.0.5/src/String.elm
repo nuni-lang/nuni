@@ -48,6 +48,7 @@ Cosmetic operations such as padding with extra characters or trimming whitespace
 @docs map, filter, foldl, foldr, any, all
 -}
 
+import Elm.Kernel.Utils
 import Basics exposing (..)
 import Bitwise
 import Char exposing (Char)
@@ -91,6 +92,21 @@ This is not true in Elm. You must use double quotes for a `String`, and you must
 use single quotes for a [`Char`](Char#Char).
 -}
 type String = String -- NOTE: The compiler provides the real implementation.
+
+
+instance Eq String where
+  eq =
+    Elm.Kernel.Utils.equal
+
+
+instance Ord String where
+  compare =
+    Elm.Kernel.Utils.compare
+
+
+instance Append String where
+  append =
+    Elm.Kernel.Utils.append
 
 
 {-| Determine if a string is empty.

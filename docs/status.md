@@ -13,6 +13,8 @@ The server half works: `main : Task String ()`, files, processes, TCP and HTTP, 
 - JSON (`Json.Decode`, `Json.Encode`): against serde_json even in decoding large files, 1.5 times its time for small
   ones, and 1.1 to 2.3 times to write; 1.7 to 2.9 times as fast as Go. A service that reads and writes a record:
   625,000 requests/s on 12 cores (hyper and serde 340,000, Go 157,000).
+- [Type classes](classes.md): `class`, `instance` and `deriving`; they replace `comparable`, `number` and `appendable`, and
+  the 18 programs run as fast as before. `Json.encode` and `Json.decode` need no encoder or decoder.
 - SQLite (`Sqlite`, `Sqlite.Decode`, `Sqlite.Encode`): 49,000 durable inserts/s from 512 tasks at once, 960 from one;
   670,000 reads of a row/s. `programs/links`, a service on it with sessions and JSON, against the same in Go
   (net/http, go-sqlite3) and Rust (axum, rusqlite) on 12 cores: 231,000 lists/s (45,000, 34,000), 15,000 new links/s

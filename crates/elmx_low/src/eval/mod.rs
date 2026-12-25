@@ -55,6 +55,8 @@ struct At {
 
 /// What a returning call hands its value to.
 enum Frame {
+    /// Cache a forward reference within a recursive group.
+    Global(GlobalId),
     /// The caller, at `at`, binds it to `var`.
     Return { at: At, var: VarId },
     /// An application past its function's arity applies it to the operands from `base`.
@@ -75,6 +77,7 @@ struct Machine<'l> {
     strings: IndexVec<StrId, Value>,
     consts: IndexVec<ConstId, Value>,
     globals: IndexVec<GlobalId, Option<Value>>,
+    started: IndexVec<GlobalId, bool>,
     /// The windows of the running calls.
     slots: Vec<Value>,
     frames: Vec<Frame>,
@@ -99,6 +102,7 @@ impl<'l> Machine<'l> {
             strings,
             consts: IndexVec::new(),
             globals: low.globals.iter().map(|_| None).collect(),
+            started: low.globals.iter().map(|_| false).collect(),
             slots: Vec::new(),
             frames: Vec::new(),
             operands: Vec::new(),
@@ -124,7 +128,10 @@ impl<'l> Machine<'l> {
     /// freed (B-I7).
     fn program(&mut self) -> Result<Vec<u8>, Trap> {
         for (k, global) in self.low.globals.iter_enumerated() {
-            self.globals[k] = Some(self.run(global.init)?);
+            if self.globals[k].is_none() {
+                self.started[k] = true;
+                self.globals[k] = Some(self.run(global.init)?);
+            }
         }
         let output = match self.low.roots.first() {
             Some(&Top::Global(main)) => [self.heap.str(self.global(main)?)?, b"\n"].concat(),
@@ -151,6 +158,10 @@ impl<'l> Machine<'l> {
                 }
                 Step::Return(mut results) => match self.frames.pop() {
                     None => return Ok(results[0]),
+                    Some(Frame::Global(k)) => {
+                        self.globals[k] = Some(results[0]);
+                        Step::Return(results)
+                    }
                     Some(Frame::Return { at, var }) => {
                         self.at = at;
                         self.set(var, results.remove(0));
@@ -380,6 +391,15 @@ impl<'l> Machine<'l> {
                 Value::Obj(k) => Value::Slot(k, slot),
                 v => return Err(confused(v, "an object")),
             },
+            Op::Global(k) if self.globals[k].is_none() => {
+                if self.started[k] {
+                    return Err(Trap::Stack);
+                }
+                self.started[k] = true;
+                self.leave(var, false)?;
+                self.push(Frame::Global(k))?;
+                return Ok(self.enter(low.globals[k].init, &[]));
+            }
             Op::Global(k) => self.global(k)?,
             Op::Fail => return Err(Trap::IncompleteMatch),
         };

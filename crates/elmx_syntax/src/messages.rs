@@ -112,6 +112,28 @@ pub(crate) const UNCLOSED_RECORD_TYPE: Message = Message("expected `}` to close 
 pub(crate) const MISSING_FIELD_NAME: Message = Message("expected a field name");
 pub(crate) const UNCLOSED_PAREN: Message = Message("expected `)`");
 
+// Classes, instances and contexts.
+pub(crate) const MISSING_CLASS_NAME: Message = Message("expected a class name, such as `Eq`");
+pub(crate) const MISSING_CLASS_VARIABLE: Message =
+    Message("expected the class's type variable, such as `a`");
+pub(crate) const EMPTY_CLASS: Message =
+    Message("expected a method after `where`; a class without methods leaves out `where`");
+pub(crate) const EMPTY_INSTANCE: Message = Message(
+    "expected a definition after `where`; an instance that defines nothing leaves out `where`",
+);
+pub(crate) const MISSING_METHOD: Message =
+    Message("expected a method: its type annotation, such as `eq : a -> a -> Bool`");
+pub(crate) const METHOD_WITHOUT_ANNOTATION: Message =
+    Message("a class method starts with its type annotation; a default definition follows it");
+pub(crate) const ANNOTATED_INSTANCE_METHOD: Message =
+    Message("an instance method has no type annotation: its type comes from the class");
+pub(crate) const MISSING_DERIVING_PAREN: Message =
+    Message("expected `(` and the derived classes: `deriving (Ord)`");
+pub(crate) const UNCLOSED_DERIVING: Message = Message("expected `)` to close the derived classes");
+pub(crate) const MISSING_FAT_ARROW: Message = Message("expected `=>` after the constraint");
+pub(crate) const ONE_CONSTRAINT_IN_PARENS: Message =
+    Message("a single constraint is written without parentheses: `Eq a =>`");
+
 // Patterns.
 pub(crate) const MISSING_PATTERN: Message = Message("expected a pattern");
 pub(crate) const MISSING_ALIAS_NAME: Message = Message("expected a name after `as`");

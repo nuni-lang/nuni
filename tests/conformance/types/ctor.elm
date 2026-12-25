@@ -1,6 +1,6 @@
 -- elmx-test: types.ctor
 -- expect: accept
--- expect-type: x : app:Main.T number0
+-- expect-type: x : app:Main.T t0
 -- expect-type: y : app:Main.T elm/core:String.String
 -- expect-type: z : (app:Main.T elm/core:String.String, app:Main.T elm/core:Basics.Float)
 -- expect-resolved: x = app:Main.T ;

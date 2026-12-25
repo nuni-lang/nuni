@@ -1,5 +1,5 @@
 -- expect: accept
--- expect-type: v1 : elm/core:List.List number0
+-- expect-type: v1 : elm/core:List.List t0
 -- expect-type: v5 : elm/core:Basics.Bool
 -- expect-type: v7 : { a : elm/core:Basics.Int, b : elm/core:String.String } -> elm/core:Basics.Bool
 -- expect-resolved: v1 = app:Main.B,elm/core:Basics.add,elm/core:List.cons,elm/core:List.map ; elm/core:Basics.add(_,_) elm/core:List.cons(elm/core:Basics.add(_,_),_)

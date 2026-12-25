@@ -7,9 +7,9 @@ module Dict exposing
   , union, intersect, diff, merge
   )
 
-{-| A dictionary mapping unique keys to values. The keys can be any comparable
-type. This includes `Int`, `Float`, `Time`, `Char`, `String`, and tuples or
-lists of comparable types.
+{-| A dictionary mapping unique keys to values. The keys can be of any type
+with an order (`Ord`): `Int`, `Float`, `Char`, `String`, and tuples, records and
+lists of them.
 
 Insert, remove, and query operations all take *O(log n)* time.
 
@@ -74,6 +74,12 @@ type Dict k v
     | RBEmpty_elm_builtin
 
 
+-- Equal if they have the same keys with the same values, however they were made.
+instance (Eq k, Eq v) => Eq (Dict k v) where
+  eq =
+    equal
+
+
 {-| Create an empty dictionary. -}
 empty : Dict k v
 empty =
@@ -91,7 +97,7 @@ dictionary.
     get "Spike" animals == Nothing
 
 -}
-get : comparable -> Dict comparable v -> Maybe v
+get : Ord k => k -> Dict k v -> Maybe v
 get targetKey dict =
   case dict of
     RBEmpty_elm_builtin ->
@@ -110,7 +116,7 @@ get targetKey dict =
 
 
 {-| Determine if a key is in a dictionary. -}
-member : comparable -> Dict comparable v -> Bool
+member : Ord k => k -> Dict k v -> Bool
 member key dict =
   case get key dict of
     Just _ ->
@@ -152,7 +158,7 @@ isEmpty dict =
 
 {-| Insert a key-value pair into a dictionary. Replaces value when there is
 a collision. -}
-insert : comparable -> v -> Dict comparable v -> Dict comparable v
+insert : Ord k => k -> v -> Dict k v -> Dict k v
 insert key value dict =
   -- Root node is always Black
   case insertHelp key value dict of
@@ -163,7 +169,7 @@ insert key value dict =
       x
 
 
-insertHelp : comparable -> v -> Dict comparable v -> Dict comparable v
+insertHelp : Ord k => k -> v -> Dict k v -> Dict k v
 insertHelp key value dict =
   case dict of
     RBEmpty_elm_builtin ->
@@ -215,7 +221,7 @@ balance color key value left right =
 
 {-| Remove a key-value pair from a dictionary. If the key is not found,
 no changes are made. -}
-remove : comparable -> Dict comparable v -> Dict comparable v
+remove : Ord k => k -> Dict k v -> Dict k v
 remove key dict =
   -- Root node is always Black
   case removeHelp key dict of
@@ -232,7 +238,7 @@ makes sure that the bottom node is red by moving red colors down the tree throug
 and color flips. Any violations this will cause, can easily be fixed by balancing on the way
 up again.
 -}
-removeHelp : comparable -> Dict comparable v -> Dict comparable v
+removeHelp : Ord k => k -> Dict k v -> Dict k v
 removeHelp targetKey dict =
   case dict of
     RBEmpty_elm_builtin ->
@@ -260,7 +266,7 @@ removeHelp targetKey dict =
         removeHelpEQGT targetKey (removeHelpPrepEQGT targetKey dict color key value left right)
 
 
-removeHelpPrepEQGT : comparable -> Dict comparable v -> NColor -> comparable -> v -> Dict comparable v -> Dict comparable v -> Dict comparable v
+removeHelpPrepEQGT : Ord k => k -> Dict k v -> NColor -> k -> v -> Dict k v -> Dict k v -> Dict k v
 removeHelpPrepEQGT targetKey dict color key value left right =
   case left of
     RBNode_elm_builtin Red lK lV lLeft lRight ->
@@ -286,7 +292,7 @@ removeHelpPrepEQGT targetKey dict color key value left right =
 {-| When we find the node we are looking for, we can remove by replacing the key-value
 pair with the key-value pair of the left-most node on the right side (the closest pair).
 -}
-removeHelpEQGT : comparable -> Dict comparable v -> Dict comparable v
+removeHelpEQGT : Ord k => k -> Dict k v -> Dict k v
 removeHelpEQGT targetKey dict =
   case dict of
     RBNode_elm_builtin color key value left right ->
@@ -406,7 +412,7 @@ moveRedRight dict =
 
 
 {-| Update the value of a dictionary for a specific key with a given function. -}
-update : comparable -> (Maybe v -> Maybe v) -> Dict comparable v -> Dict comparable v
+update : Ord k => k -> (Maybe v -> Maybe v) -> Dict k v -> Dict k v
 update targetKey alter dictionary =
   case updateHelp targetKey alter dictionary of
     ( original, True ) ->
@@ -421,7 +427,7 @@ update targetKey alter dictionary =
 
 -- A Nothing result delegates to remove at the root. Even for a missing
 -- key, remove can rotate nodes and affect the order of calls in map.
-updateHelp : comparable -> (Maybe v -> Maybe v) -> Dict comparable v -> (Dict comparable v, Bool)
+updateHelp : Ord k => k -> (Maybe v -> Maybe v) -> Dict k v -> (Dict k v, Bool)
 updateHelp targetKey alter dict =
   case dict of
     RBEmpty_elm_builtin ->
@@ -458,7 +464,7 @@ updateHelp targetKey alter dict =
 
 
 {-| Create a dictionary with one key-value pair. -}
-singleton : comparable -> v -> Dict comparable v
+singleton : Ord k => k -> v -> Dict k v
 singleton key value =
   -- Root node is always Black
   RBNode_elm_builtin Black key value RBEmpty_elm_builtin RBEmpty_elm_builtin
@@ -470,7 +476,7 @@ singleton key value =
 {-| Combine two dictionaries. If there is a collision, preference is given
 to the first dictionary.
 -}
-union : Dict comparable v -> Dict comparable v -> Dict comparable v
+union : Ord k => Dict k v -> Dict k v -> Dict k v
 union t1 t2 =
   foldl insert t2 t1
 
@@ -478,14 +484,14 @@ union t1 t2 =
 {-| Keep a key-value pair when its key appears in the second dictionary.
 Preference is given to values in the first dictionary.
 -}
-intersect : Dict comparable v -> Dict comparable v -> Dict comparable v
+intersect : Ord k => Dict k v -> Dict k v -> Dict k v
 intersect t1 t2 =
   filter (\k _ -> member k t2) t1
 
 
 {-| Keep a key-value pair when its key does not appear in the second dictionary.
 -}
-diff : Dict comparable a -> Dict comparable b -> Dict comparable a
+diff : Ord k => Dict k a -> Dict k b -> Dict k a
 diff t1 t2 =
   foldl (\k v t -> remove k t) t1 t2
 
@@ -501,11 +507,11 @@ You then traverse all the keys from lowest to highest, building up whatever
 you want.
 -}
 merge
-  :  (comparable -> a -> result -> result)
-  -> (comparable -> a -> b -> result -> result)
-  -> (comparable -> b -> result -> result)
-  -> Dict comparable a
-  -> Dict comparable b
+  :  Ord k => (k -> a -> result -> result)
+  -> (k -> a -> b -> result -> result)
+  -> (k -> b -> result -> result)
+  -> Dict k a
+  -> Dict k b
   -> result
   -> result
 merge leftStep bothStep rightStep leftDict rightDict initialResult =
@@ -596,7 +602,7 @@ foldr func acc t =
 
 
 {-| Keep only the key-value pairs that pass the given test. -}
-filter : (comparable -> v -> Bool) -> Dict comparable v -> Dict comparable v
+filter : Ord k => (k -> v -> Bool) -> Dict k v -> Dict k v
 filter isGood dict =
   foldl (\k v d -> if isGood k v then insert k v d else d) empty dict
 
@@ -605,7 +611,7 @@ filter isGood dict =
 contains all key-value pairs which passed the test, and the second contains
 the pairs that did not.
 -}
-partition : (comparable -> v -> Bool) -> Dict comparable v -> (Dict comparable v, Dict comparable v)
+partition : Ord k => (k -> v -> Bool) -> Dict k v -> (Dict k v, Dict k v)
 partition isGood dict =
   let
     add key value (t1, t2) =
@@ -658,14 +664,13 @@ entries project path =
 
 
 {-| Convert an association list into a dictionary. -}
-fromList : List (comparable,v) -> Dict comparable v
+fromList : Ord k => List (k,v) -> Dict k v
 fromList assocs =
   List.foldl (\(key,value) dict -> insert key value dict) empty assocs
 
 
--- Used by the compiler for (==), including when a Dict is a field.
 -- Each stack holds just the path to the next entry in key order.
-equal : Dict k v -> Dict k v -> Bool
+equal : (Eq k, Eq v) => Dict k v -> Dict k v -> Bool
 equal left right =
   equalPaths (descend left []) (descend right [])
 
@@ -680,7 +685,7 @@ descend tree path =
       descend left (tree :: path)
 
 
-equalPaths : List (Dict k v) -> List (Dict k v) -> Bool
+equalPaths : (Eq k, Eq v) => List (Dict k v) -> List (Dict k v) -> Bool
 equalPaths left right =
   case (left, right) of
     ([], []) ->

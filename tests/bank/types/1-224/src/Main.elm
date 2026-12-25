@@ -1,8 +1,8 @@
 -- expect: accept
 -- expect-type: v1 : elm/core:List.List t0
--- expect-type: v13 : elm/core:String.String -> elm/core:List.List number0
+-- expect-type: v13 : elm/core:String.String -> elm/core:List.List t0
 -- expect-type: v4 : elm/core:List.List elm/core:Basics.Int -> app:Main.U -> elm/core:List.List elm/core:Basics.Int
--- expect-type: v9 : t0 -> t1 -> elm/core:List.List number2
+-- expect-type: v9 : t0 -> t1 -> elm/core:List.List t2
 -- expect-resolved: v1 = ;
 -- expect-resolved: v13 = app:Main.v1,elm/core:Basics.eq,elm/core:List.cons,elm/core:String.length ; elm/core:Basics.eq(_,_) elm/core:List.cons(_,_)
 -- expect-resolved: v4 = app:Main.v1,elm/core:Basics.eq,elm/core:Basics.not,elm/core:List.map ; elm/core:Basics.eq(_,_)

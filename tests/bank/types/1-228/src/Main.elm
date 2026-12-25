@@ -1,7 +1,7 @@
 -- expect: accept
 -- expect-type: v1 : elm/core:List.List elm/core:Basics.Int
 -- expect-type: v10 : elm/core:Basics.Bool
--- expect-type: v6 : { t0 | a : number1, b : t2 } -> t3 -> t2
+-- expect-type: v6 : { t0 | a : t1, b : t2 } -> t3 -> t2
 -- expect-type: v8 : elm/core:List.List elm/core:Basics.Int -> elm/core:Maybe.Maybe elm/core:String.String
 -- expect-resolved: v1 = app:Main.C,elm/core:Basics.and,elm/core:Basics.eq,elm/core:Basics.lt,elm/core:Basics.not,elm/core:List.cons,elm/core:String.length ; elm/core:Basics.and(_,elm/core:Basics.eq(_,_)) elm/core:Basics.and(elm/core:Basics.lt(_,_),elm/core:Basics.lt(_,_)) elm/core:List.cons(_,_) elm/core:List.cons(_,_) elm/core:List.cons(_,_)
 -- expect-resolved: v10 = ;

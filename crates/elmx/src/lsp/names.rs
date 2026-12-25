@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use elmx_base::{ByteRange, ModuleId, NO_NAME, Symbol};
 use elmx_driver::{ModuleOutcome, Project, ProjectResult};
-use elmx_ir::{AnnKind, ExprKind, GlobalRef, Hir, ItemKind, ItemRef, LocalId, PatId, PatKind};
-use elmx_syntax::{NodeId, SyntaxTree, ast};
+use elmx_ir::{AnnKind, ExprKind, GlobalRef, Hir, ItemKind, ItemRef, LocalId, Owner, PatId, PatKind};
+use elmx_syntax::{NodeId, SyntaxTree, TokenKind as T, ast};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Target {
@@ -173,7 +173,10 @@ impl Names {
             self.define(local(i), name, at);
         }
         for (i, d) in h.defs.iter_enumerated() {
-            self.define(global(ItemKind::Value, i.0 as usize), d.name, d.name_span);
+            // A method's definition is its method, defined below.
+            if matches!(d.owner, Owner::Module) {
+                self.define(global(ItemKind::Value, i.0 as usize), d.name, d.name_span);
+            }
             for p in h.ids(d.params) {
                 self.pattern(h, p, h.expr_span[d.body]);
             }
@@ -192,6 +195,7 @@ impl Names {
                 ctor += 1;
             }
         }
+        self.classes(m, tree, h);
         for (e, &kind) in h.exprs.iter_enumerated() {
             let at = h.expr_span[e];
             match kind {
@@ -240,6 +244,51 @@ impl Names {
         for (a, kind) in h.anns.iter_enumerated() {
             if let AnnKind::App { head: i, .. } = kind {
                 head(h.ann_span[a], *i);
+            }
+        }
+    }
+
+    /// Classes and their methods, and where they and the types of instances are named.
+    fn classes(&mut self, m: &ModuleOutcome, tree: &SyntaxTree, h: &Hir) {
+        let global = |kind, index: usize| {
+            Target::Global(GlobalRef { module: m.id, item: ItemRef::new(kind, index as u32) })
+        };
+        // The first name from `from` on.
+        let name = |from: u32| {
+            let k = tree.tokens.start.partition_point(|&s| s < from);
+            let mut rest = k as u32..tree.tokens.len() as u32;
+            let upper = [T::UpperName, T::QualUpper];
+            rest.find(|&k| upper.contains(&tree.token_kind(k))).map(|k| token(tree, k))
+        };
+        let mut uses: Vec<(u32, GlobalRef)> = Vec::new();
+        let mut method = 0;
+        for (i, c) in h.classes.iter().enumerate() {
+            self.define(global(ItemKind::Class, i), c.name, c.name_span);
+            uses.extend(c.supers.iter().map(|s| (s.span.start, s.class)));
+            for d in &c.methods {
+                let key = global(ItemKind::Method, method);
+                self.define(key, d.name, d.name_span);
+                if let Some(d) = d.default {
+                    self.sites.insert(h.defs[d].name_span, key);
+                }
+                method += 1;
+            }
+        }
+        for i in &h.instances {
+            uses.push((i.span.start, i.class));
+            uses.extend(i.context.iter().map(|c| (c.span.start, c.class)));
+            for &(method, d) in &i.methods {
+                self.sites.insert(h.defs[d].name_span, Target::Global(method));
+            }
+            if let Some(class) = name(i.span.start) {
+                uses.push((class.end, i.head));
+            }
+        }
+        uses.extend(h.contexts.iter().flat_map(|c| &c.1).map(|c| (c.span.start, c.class)));
+        uses.extend(h.unions.iter().flat_map(|u| &u.deriving).map(|&(c, at)| (at.start, c)));
+        for (from, g) in uses {
+            if let Some(at) = name(from) {
+                self.usage(m, at, g);
             }
         }
     }
@@ -306,6 +355,8 @@ impl Names {
                 (a.name(), a.doc())
             } else if let Some(u) = ast::CustomType::cast(tree, id) {
                 (u.name(), u.doc())
+            } else if let Some(c) = ast::ClassDecl::cast(tree, id) {
+                (c.name(), c.doc())
             } else if let Some(c) = ast::Variant::cast(tree, id) {
                 (c.name(), None)
             } else if let Some(p) = ast::PortDecl::cast(tree, id) {
@@ -318,6 +369,9 @@ impl Names {
             if let Some(k) = name
                 && let Some(key) = self.sites.get(&token(tree, k))
                 && let Some(d) = self.defs.get_mut(key)
+                // Not an instance's method, which is defined in its class.
+                && tree.extent(id).start <= d.at.start
+                && d.at.end <= tree.extent(id).end
             {
                 d.extent = tree.extent(id);
                 d.doc = doc.map(|k| token(tree, k));

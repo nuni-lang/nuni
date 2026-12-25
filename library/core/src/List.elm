@@ -35,14 +35,33 @@ with them!
 
 -}
 
+import Elm.Kernel.Basics
 import Basics exposing (..)
 import Elm.Kernel.List
 import Maybe exposing ( Maybe(..) )
 
 
 
-
 infix right 5 (::) = cons
+
+
+
+-- CLASSES
+
+
+instance Eq a => Eq (List a) where
+  eq =
+    Elm.Kernel.Basics.eq
+
+
+instance Ord a => Ord (List a) where
+  compare =
+    Elm.Kernel.Basics.compare
+
+
+instance Append (List a) where
+  append =
+    Elm.Kernel.Basics.append
 
 
 
@@ -318,7 +337,7 @@ reverse list =
     member 9 [1,2,3,4] == False
     member 4 [1,2,3,4] == True
 -}
-member : a -> List a -> Bool
+member : Eq a => a -> List a -> Bool
 member x xs =
   any (\a -> a == x) xs
 
@@ -360,7 +379,7 @@ any isOkay list =
     maximum [1,4,2] == Just 4
     maximum []      == Nothing
 -}
-maximum : List comparable -> Maybe comparable
+maximum : Ord a => List a -> Maybe a
 maximum list =
   case list of
     x :: xs ->
@@ -375,7 +394,7 @@ maximum list =
     minimum [3,2,1] == Just 1
     minimum []      == Nothing
 -}
-minimum : List comparable -> Maybe comparable
+minimum : Ord a => List a -> Maybe a
 minimum list =
   case list of
     x :: xs ->
@@ -392,7 +411,7 @@ minimum list =
     sum []      == 0
 
 -}
-sum : List number -> number
+sum : Num a => List a -> a
 sum numbers =
   foldl (+) 0 numbers
 
@@ -404,7 +423,7 @@ sum numbers =
     product []      == 1
 
 -}
-product : List number -> number
+product : Num a => List a -> a
 product numbers =
   foldl (*) 1 numbers
 
@@ -563,7 +582,7 @@ map5 f listA listB listC listD listE =
 
     sort [3,1,5] == [1,3,5]
 -}
-sort : List comparable -> List comparable
+sort : Ord a => List a -> List a
 sort xs =
   sortBy identity xs
 
@@ -579,7 +598,7 @@ sort xs =
 
     sortBy String.length ["mouse","cat"] == ["cat","mouse"]
 -}
-sortBy : (a -> comparable) -> List a -> List a
+sortBy : Ord b => (a -> b) -> List a -> List a
 sortBy key xs =
   sortWith (\a b -> compare (key a) (key b)) xs
 

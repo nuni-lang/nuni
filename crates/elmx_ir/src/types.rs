@@ -1,7 +1,7 @@
 //! Types: the hash-consed [`TypeTable`] every phase after canonicalization shares, its
 //! nodes and views, type constructors and classes, and schemes.
 
-use elmx_base::hash::FxHashMap as HashMap;
+use elmx_base::hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use elmx_base::{IndexVec, Symbol};
 
 use crate::*;
@@ -48,60 +48,135 @@ impl TyCon {
     const fn core(module: Symbol, name: Symbol) -> TyCon {
         TyCon { author: Symbol::ELM, project: Symbol::CORE, module, name }
     }
+
+    /// The type's own module: an instance for it lives there or in its class's module.
+    pub fn home(self) -> ModuleName {
+        ModuleName { author: self.author, project: self.project, module: self.module }
+    }
 }
 
-/// A constrained type-variable class.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub enum Class {
-    /// `number`.
-    Number,
-    /// `comparable`.
-    Comparable,
-    /// `appendable`.
-    Appendable,
-    /// `compappend`.
-    CompAppend,
-}
+/// The kind of a type variable or of a type constructor's parameter: `*`, the kind of
+/// values' types, or `* -> … -> *`, a type constructor taking `arity` types (`List` is
+/// `* -> *`). Kinds are inferred, never written (Jones, "A System of Constructor Classes", FPCA
+/// 1993). A variable is applied to types only, never to type constructors, so its kind is
+/// always of this form; a type constructor's own kind is its parameters' kinds then `*`, and may
+/// be higher (`type T f = T (f Int)` is `(* -> *) -> *`).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
+pub struct Kind(u32);
 
-impl Class {
-    /// Elm's class-by-prefix rule (`compiler/src/Data/Name.hs:164-174`).
-    pub fn of_name(name: &str) -> Option<Class> {
-        [
-            ("number", Class::Number),
-            ("comparable", Class::Comparable),
-            ("appendable", Class::Appendable),
-            ("compappend", Class::CompAppend),
-        ]
-        .into_iter()
-        .find(|(p, _)| name.starts_with(p))
-        .map(|(_, c)| c)
+impl Kind {
+    /// `*`.
+    pub const STAR: Kind = Kind(0);
+
+    /// The kind of a type constructor taking `arity` types.
+    pub fn of_arity(arity: u32) -> Kind {
+        Kind(arity)
     }
 
-    /// The class's name, also its printing prefix.
-    pub fn name(self) -> &'static str {
-        match self {
-            Class::Number => "number",
-            Class::Comparable => "comparable",
-            Class::Appendable => "appendable",
-            Class::CompAppend => "compappend",
+    /// How many types a type of this kind takes.
+    pub fn arity(self) -> u32 {
+        self.0
+    }
+
+    /// The kind of a type constructor whose parameters have `params`' kinds, written as a
+    /// message shows it (`(* -> *) -> * -> *`).
+    pub fn constructor(params: &[Kind]) -> String {
+        let mut out = String::new();
+        for &k in params {
+            if k == Kind::STAR {
+                out.push_str("* -> ");
+            } else {
+                out.push_str(&format!("({k}) -> "));
+            }
         }
+        out.push('*');
+        out
+    }
+}
+
+impl std::fmt::Display for Kind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&"* -> ".repeat(self.0 as usize))?;
+        f.write_str("*")
+    }
+}
+
+/// A class of the core library the compiler knows. `Eq` and `Ord` it writes instances of: for
+/// records, tuples and `()` whenever all their parts have one (structural instances), and for a
+/// custom type, which has `Eq` whenever it can and derives `Ord`. `Num` types whole literals
+/// and negation. They are `Basics`' classes. `Codec`'s `Encode` and `Decode` it writes as `Ord`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum CoreClass {
+    /// `Eq`.
+    Eq,
+    /// `Ord`.
+    Ord,
+    /// `Num`: a whole literal's and negation's class.
+    Num,
+    /// `Encode`.
+    Encode,
+    /// `Decode`.
+    Decode,
+}
+
+impl CoreClass {
+    /// Every core class.
+    pub const ALL: [CoreClass; 5] = [
+        CoreClass::Eq,
+        CoreClass::Ord,
+        CoreClass::Num,
+        CoreClass::Encode,
+        CoreClass::Decode,
+    ];
+
+    /// Its name.
+    pub fn name(self) -> Symbol {
+        match self {
+            CoreClass::Eq => Symbol::EQ,
+            CoreClass::Ord => Symbol::ORD,
+            CoreClass::Num => Symbol::NUM,
+            CoreClass::Encode => Symbol::ENCODE,
+            CoreClass::Decode => Symbol::DECODE,
+        }
+    }
+
+    /// Whether records, tuples and `()` have its instances, and custom types derive it.
+    pub fn structural(self) -> bool {
+        self != CoreClass::Num
+    }
+
+    /// The core class named `name` in `module`, if it is one.
+    pub fn of(module: ModuleName, name: Symbol) -> Option<CoreClass> {
+        if (module.author, module.project) != (Symbol::ELM, Symbol::CORE) {
+            return None;
+        }
+        let class = CoreClass::ALL.into_iter().find(|c| c.name() == name)?;
+        let home = match class {
+            CoreClass::Encode | CoreClass::Decode => Symbol::CODEC,
+            CoreClass::Eq | CoreClass::Ord | CoreClass::Num => Symbol::BASICS,
+        };
+        (module.module == home).then_some(class)
     }
 }
 
 /// A node of the hash-consed type table.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum TypeNode {
-    /// A type variable: an identity unique within the table, and its class.
+    /// A type variable: an identity unique within the table.
     Var {
         /// The identity.
         id: u32,
-        /// The class.
-        class: Option<Class>,
         /// The written name, for annotated (rigid) variables.
         name: Option<Symbol>,
+        /// Whether it is a number's, in the types of an error: it is shown as `number`.
+        number: bool,
     },
-    /// A union type applied to arguments.
+    /// A type constructor applied to arguments, possibly fewer than it takes (a partial
+    /// application, `Result e`, of kind `* -> *`).
     App(TyCon, Vec<TypeId>),
+    /// A type variable applied to arguments (`f a`): the variable, and one argument or more.
+    /// Never headed by anything but a variable: [`TypeTable::apply`] builds it.
+    VarApp(TypeId, Box<[TypeId]>),
     /// `a -> b`.
     Fn(TypeId, TypeId),
     /// `()`.
@@ -145,17 +220,19 @@ pub struct AliasType {
 /// slices, so the table's storage can change without touching a reader (M4-D5).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TypeView<'a> {
-    /// A type variable: its identity within the table, class and written name.
+    /// A type variable: its identity within the table and written name.
     Var {
         /// The identity.
         id: u32,
-        /// The class.
-        class: Option<Class>,
         /// The written name, for annotated (rigid) variables.
         name: Option<Symbol>,
+        /// Whether it is a number's, in the types of an error.
+        number: bool,
     },
-    /// A union type applied to arguments.
+    /// A type constructor applied to arguments, possibly fewer than it takes.
     App(TyCon, &'a [TypeId]),
+    /// A type variable applied to arguments.
+    VarApp(TypeId, &'a [TypeId]),
     /// `a -> b`.
     Fn(TypeId, TypeId),
     /// `()`.
@@ -184,12 +261,29 @@ pub enum TypeView<'a> {
     Error,
 }
 
-impl TypeView<'_> {
+impl<'a> TypeView<'a> {
+    /// The types this node points at: arguments, parts, field types and extension, an alias's
+    /// arguments then its expansion.
+    pub fn children(self) -> impl Iterator<Item = TypeId> + 'a {
+        let (list, fields, more) = match self {
+            TypeView::App(_, xs) | TypeView::Tuple(xs) => (xs, &[][..], [None, None]),
+            TypeView::VarApp(f, xs) => (xs, &[][..], [Some(f), None]),
+            TypeView::Fn(a, b) => (&[][..], &[][..], [Some(a), Some(b)]),
+            TypeView::Record { fields, ext, .. } => (&[][..], fields, [ext, None]),
+            TypeView::Alias { args, actual, .. } => (args, &[][..], [Some(actual), None]),
+            TypeView::Var { .. } | TypeView::Unit | TypeView::Error => {
+                (&[][..], &[][..], [None, None])
+            }
+        };
+        list.iter().copied().chain(fields.iter().map(|&(_, f)| f)).chain(more.into_iter().flatten())
+    }
+
     /// The node this view reads, owned (to build a modified copy).
     pub fn to_node(self) -> TypeNode {
         match self {
-            TypeView::Var { id, class, name } => TypeNode::Var { id, class, name },
+            TypeView::Var { id, name, number } => TypeNode::Var { id, name, number },
             TypeView::App(c, args) => TypeNode::App(c, args.to_vec()),
+            TypeView::VarApp(f, args) => TypeNode::VarApp(f, args.into()),
             TypeView::Fn(a, b) => TypeNode::Fn(a, b),
             TypeView::Unit => TypeNode::Unit,
             TypeView::Tuple(xs) => TypeNode::Tuple(xs.into()),
@@ -256,7 +350,7 @@ impl TypeTable {
         for i in 0..t.len() {
             let gr = |x: TypeId| g.get(x.0 as usize).is_some_and(|b| b.0);
             let bits = match t.view(TypeId(i as u32)) {
-                TypeView::Var { .. } | TypeView::Error => (false, false),
+                TypeView::Var { .. } | TypeView::VarApp(..) | TypeView::Error => (false, false),
                 TypeView::Unit => (true, false),
                 TypeView::Fn(a, b) => (gr(a) && gr(b), false),
                 TypeView::App(_, xs) | TypeView::Tuple(xs) => (xs.iter().all(|&x| gr(x)), false),
@@ -308,9 +402,46 @@ impl TypeTable {
     /// Adds a type variable without hashing it. A variable is identified by its `id`, so
     /// equal-types-equal-IDs holds as long as each variable is added once; inference's freeze
     /// memo guarantees that. Only structural nodes need [`TypeTable::intern`].
-    pub fn push_var(&mut self, id: u32, class: Option<Class>, name: Option<Symbol>) -> TypeId {
+    pub fn push_var(&mut self, id: u32, name: Option<Symbol>, number: bool) -> TypeId {
         assert!(!self.frozen, "pushing into a frozen type table");
-        self.nodes.push(TypeNode::Var { id, class, name })
+        self.nodes.push(TypeNode::Var { id, name, number })
+    }
+
+    /// `head` applied to `args`, normalized: a constructor's application extended
+    /// (`Result e` applied to `a` is `Result e a`), a variable's too, a variable applied, the
+    /// poison type absorbing them. What substituting a type for an applied variable gives.
+    /// Anything else (a function, a tuple, a record, `()`, an alias) takes no arguments: the
+    /// poison type (kind checking rules it out).
+    pub fn apply(&mut self, head: TypeId, args: &[TypeId]) -> TypeId {
+        if args.is_empty() {
+            return head;
+        }
+        let node = match self.view(head) {
+            TypeView::App(c, pre) => TypeNode::App(c, [pre, args].concat()),
+            TypeView::VarApp(f, pre) => TypeNode::VarApp(f, [pre, args].concat().into()),
+            TypeView::Var { .. } => TypeNode::VarApp(head, args.into()),
+            _ => TypeNode::Error,
+        };
+        self.intern(node)
+    }
+
+    /// The variables `t` mentions, each once, in order of first appearance.
+    pub fn vars(&self, t: TypeId) -> Vec<TypeId> {
+        let (mut out, mut seen, mut stack) = (Vec::new(), HashSet::default(), vec![t]);
+        while let Some(x) = stack.pop() {
+            if !seen.insert(x) {
+                continue;
+            }
+            match self.view(x) {
+                TypeView::Var { .. } => out.push(x),
+                v => {
+                    let first = stack.len();
+                    stack.extend(v.children());
+                    stack[first..].reverse();
+                }
+            }
+        }
+        out
     }
 
     /// Follows aliases from `t` to the type they stand for.
@@ -324,8 +455,9 @@ impl TypeTable {
     /// The node of `id`, read through a view (consumers never see the storage).
     pub fn view(&self, id: TypeId) -> TypeView<'_> {
         match &self.nodes[id] {
-            &TypeNode::Var { id, class, name } => TypeView::Var { id, class, name },
+            &TypeNode::Var { id, name, number } => TypeView::Var { id, name, number },
             TypeNode::App(c, args) => TypeView::App(*c, args),
+            TypeNode::VarApp(f, args) => TypeView::VarApp(*f, args),
             &TypeNode::Fn(a, b) => TypeView::Fn(a, b),
             TypeNode::Unit => TypeView::Unit,
             TypeNode::Tuple(xs) => TypeView::Tuple(xs),
@@ -358,6 +490,7 @@ pub fn alias_classes(table: &TypeTable) -> IndexVec<TypeId, u32> {
     enum Key {
         Var(u32),
         App(TyCon, Vec<u32>),
+        VarApp(u32, Vec<u32>),
         Fn(u32, u32),
         Unit,
         Tuple(Vec<u32>),
@@ -380,6 +513,9 @@ pub fn alias_classes(table: &TypeTable) -> IndexVec<TypeId, u32> {
             }
             TypeView::Var { .. } => Key::Var(id.0),
             TypeView::App(c, args) => Key::App(c, args.iter().map(|&a| of(a, &class)).collect()),
+            TypeView::VarApp(f, args) => {
+                Key::VarApp(of(f, &class), args.iter().map(|&a| of(a, &class)).collect())
+            }
             TypeView::Fn(a, b) => Key::Fn(of(a, &class), of(b, &class)),
             TypeView::Unit => Key::Unit,
             TypeView::Tuple(xs) => Key::Tuple(xs.iter().map(|&a| of(a, &class)).collect()),
@@ -395,15 +531,29 @@ pub fn alias_classes(table: &TypeTable) -> IndexVec<TypeId, u32> {
     class
 }
 
-/// A type scheme: its quantified variables, a range of its owner's quantifier pool
-/// ([`TypedIr::quants`], [`Interface::quants`]), and the type. Skolems of an annotated
-/// definition are frozen to its quantifiers, so a body's type compares with `ty` directly.
+/// A type scheme `forall quant. context => ty`: its quantified variables, a range of its
+/// owner's quantifier pool ([`TypedIr::quants`], [`Interface::quants`]), its context, a range
+/// of its owner's predicate pool ([`TypedIr::preds`], [`Interface::preds`]), and the type,
+/// which a definition's body has (an annotated one's skolems are frozen to its quantifiers). A
+/// use instantiates the quantifiers and must satisfy the context at their instantiation (Jones,
+/// *Qualified Types*, 1994).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Scheme {
     /// Quantified variables (`Var` nodes of the owner's table), in instantiation order.
     pub quant: Range<TypeId>,
+    /// The predicates on the quantifiers.
+    pub context: Range<Pred>,
     /// The type.
     pub ty: TypeId,
+}
+
+/// A predicate of a scheme's context: a class on one of its quantifiers, by position.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Pred {
+    /// The class.
+    pub class: GlobalRef,
+    /// The quantifier's position in the scheme's (or the local's) quantifiers.
+    pub var: u32,
 }
 
 /// The quantifiers of `s` in `pool`.
@@ -431,8 +581,8 @@ mod tests {
         };
         let (list_int, list_age, list_float) =
             (list(&mut t, int), list(&mut t, age), list(&mut t, float));
-        let a = t.push_var(1, None, None);
-        let b = t.push_var(2, None, None);
+        let a = t.push_var(1, None, false);
+        let b = t.push_var(2, None, false);
         let c = alias_classes(&t);
         assert_ne!(list_int, list_age, "different nodes");
         assert_eq!(c[list_int], c[list_age], "equal modulo the alias");

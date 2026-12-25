@@ -255,8 +255,18 @@ impl Session {
                 .iter()
                 .map(|t| t.and_then(|t| self.interfaces.get(t.0 as usize)).map(Arc::as_ref))
                 .collect();
+            // Its dependencies, through the check's imports from its own.
+            let position = |id: ModuleId| self.ids.iter().position(|&i| i == Some(id));
+            let roots = m.imports.iter().filter_map(|&d| position(d));
+            let imports_of = |p: usize| self.imports[p].iter().map(|&q| q as usize).collect();
+            let deps: Vec<&Interface> = crate::analyze::dependencies(roots, imports_of)
+                .into_iter()
+                .filter_map(|p| self.ids[p])
+                .map(|d| self.interfaces[d.0 as usize].as_ref())
+                .collect();
             let options = Options { retain: Retain::TypedIr, ..Options::default() };
-            let (v, out) = m.analyze(id, a, &interner, &rank, &interfaces, &options);
+            let others = crate::analyze::Others { imports: &interfaces, deps: &deps };
+            let (v, out) = m.analyze(id, a, &interner, &rank, &others, &options);
             verdict = verdict.or(v);
             diagnostics.extend(out.diagnostics);
             typed = out.typed;

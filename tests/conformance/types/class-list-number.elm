@@ -4,7 +4,7 @@
 module Main exposing (..)
 
 
-n : number -> number
+n : Num a => a -> a
 n x =
     x
 

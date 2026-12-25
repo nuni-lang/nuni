@@ -9,8 +9,7 @@ gives.
 ## Expressions
 
 <a id="types.literal"></a>
-**[types.literal]** An integer literal has type `number` (it may be used as an `Int` or a
-`Float`), a float literal `Float`, a string literal `String`, a character literal `Char`, and
+**[types.literal]** An integer literal has a type `a` with `Num a` (types.class), a float literal `Float`, a string literal `String`, a character literal `Char`, and
 `()` has type `()`.
 
 <a id="types.var"></a>
@@ -54,13 +53,11 @@ the empty list `[]` has type `List a` for a fresh `a`.
 **[types.tuple]** A tuple `(e₁, e₂)` or `(e₁, e₂, e₃)` has the tuple of its members' types.
 
 <a id="types.negate"></a>
-**[types.negate]** `-e` has the type of `e`, which is a `number` (`Int` or `Float`).
+**[types.negate]** `-e` has the type of `e`, which must have an instance of `Num`.
 
 <a id="types.ctor"></a>
 **[types.ctor]** A union constructor `C : t₁ -> … -> tₙ -> T a₁ … aₘ` used as a value has that
-type with each parameter `aᵢ` replaced by a fresh variable, separately at every use; a parameter
-named like a class (`type Box number = Box number`) stands only for what its class admits
-(see types.class).
+type with each parameter `aᵢ` replaced by a fresh variable, separately at every use.
 
 <a id="types.kernel"></a>
 **[types.kernel]** A kernel value `Elm.Kernel.M.v` (in a kernel package) is unconstrained: every
@@ -182,8 +179,7 @@ first); filling it with anything else is a type error (elm 0.19.1 crashes there)
 **[types.record.alias]** An alias's name stands for its body, with its parameters replaced by
 the arguments. An alias of a closed record also names a constructor: for
 `type alias P a = { x : a, y : Int }`, `P : a -> Int -> P a`, its arguments the fields in the
-order the alias declares them, its parameters fresh at every use (classed by name, as in
-types.ctor).
+order the alias declares them, its parameters fresh at every use.
 
 ## Imports
 
@@ -214,19 +210,161 @@ state type `s` and one self-message type `self` throughout (`Constrain/Module.hs
 | `cmdMap` | `(a -> b) -> MyCmd a -> MyCmd b` |
 | `subMap` | `(a -> b) -> MySub a -> MySub b` |
 
-## Constrained type variables
+## Classes
 
 <a id="types.class"></a>
-**[types.class]** A type variable named `number…`, `comparable…`, `appendable…` or
-`compappend…` stands only for the types its class admits:
+**[types.class]** `class C a where` gives each of its methods the type its annotation says, with
+`C a` in its context; every use of a method, or of a definition with a context, needs the
+context's constraints at the types it is used at. A constraint on a type constructor holds if
+the class has an instance for it and the constraints of the instance's context hold; one on a
+variable, if the annotation's context gives it, directly or as a superclass. Otherwise it is an
+error. No type variable has a constraint by its name.
 
-| Class | Admits |
-|---|---|
-| `number` | `Int`, `Float` |
-| `comparable` | `Int`, `Float`, `Char`, `String`, `List c` and tuples of `c`, for `c` comparable |
-| `appendable` | `String`, `List a` for any `a` |
-| `compappend` | `String`, `List c` for `c` comparable |
+<a id="types.predicate"></a>
+**[types.predicate]** A use of a definition, a `let`-bound local or a method whose scheme has a
+context needs each of its predicates at the use's instantiation: `label : Describe a => a ->
+String` used at `Color` needs `Describe Color`. A method's scheme is its annotation's with its
+class on the class's variable first in its context (`describe : Describe a => a -> String`).
 
-Two classes meet in the more specific one where one exists (`number` with `comparable` is
-`number`; `comparable` with `appendable` is `compappend`); otherwise the types are incompatible
-(`Type/Unify.hs` `unifyFlexSuper`, `unifyFlexSuperStructure`).
+<a id="types.context"></a>
+**[types.context]** A definition without an annotation gets the predicates left on the variables
+it is generalized over as its context (`twice2 x = twice x` is `Describe a => a -> String`). A
+predicate on a variable an enclosing definition fixes passes to that definition.
+
+<a id="types.context.annotation"></a>
+**[types.context.annotation]** An annotation states its full context: a predicate needed on one
+of its variables must follow from the context it writes, a class written there or one of its
+superclasses, directly or not (`Fancy a` gives `Describe a` when `class Describe a => Fancy a`);
+anything else is a type error where it is needed. An annotated definition's context is its
+annotation's.
+
+<a id="types.restriction"></a>
+**[types.restriction]** A definition by a pattern (`( a, b ) = …`) generalizes no variable a
+predicate is on: such a predicate passes to the enclosing definition, which fixes it. Every other
+definition is generalized over them, with or without parameters (`d = describe` is `Describe a =>
+a -> String`).
+
+<a id="types.ambiguity"></a>
+**[types.ambiguity]** A predicate on a variable nothing fixes, one none of its group's types has,
+is a type error asking for an annotation (`describe []` needs `Describe a` for no `a`). There is
+one exception, defaulting: the variable becomes `Int` if one of its predicates is `Num` and `Int`
+has an instance of every class on it (`describe 7` with `instance Describe Int` is `describe` at
+`Int`), and `()` if every predicate is of `Eq`, `Ord` or `Encode` (`[] == []`).
+
+<a id="types.method"></a>
+**[types.method]** A default method's definition is checked against its method's scheme, its
+class on the class's variable given. An instance's definition of a method is checked against the
+method's scheme at the instance's head, its context given (the head's variables rigid, as an
+annotation's): the class's variable replaced by the head, a partial application for a class
+over type constructors (`cmap : (a -> b) -> Result e a -> Result e b` in `instance Container
+(Result e)`).
+
+<a id="types.instance"></a>
+**[types.instance]** A predicate on a type constructor applied to types, `C (T t₁ … tₙ)`, holds
+when the program has an instance `C (T a₁ … aₙ)`, and then needs the instance's context with
+each `aᵢ` replaced by `tᵢ` (`Describe (List Color)` through `instance Describe a => Describe
+(List a)` needs `Describe Color`). For a class over type constructors n is fewer than `T`'s
+parameters: `Container (Result String)` holds through `instance Container (Result e)`.
+Instances are global: a module sees those of every module it
+depends on, directly or not. A predicate on a type constructor without an instance, on a
+function type, or on a record, a tuple or `()` of a class without structural instances
+(types.structural) is a type error where it is needed, naming the class and the type. So is a
+predicate on a type variable applied to types, `C (f a)`, once nothing can make `f` a type
+constructor: no instance covers it and a context constrains type variables only, so only an
+annotation that fixes the type satisfies it (`g x = show (map (\y -> y + 1) x)` needs one).
+
+<a id="types.instance.superclass"></a>
+**[types.instance.superclass]** An instance `C (T a…)` needs, for each superclass `S` of `C`, an
+instance `S (T a…)` whose context follows from its own (types.context.annotation): with `class
+Describe a => Fancy a`, `instance Fancy Color` needs `instance Describe Color`. Otherwise it is a
+type error at the instance's head.
+
+<a id="types.structural"></a>
+**[types.structural]** The core classes `Eq` and `Ord` (`Basics`') and `Encode` and `Decode`
+(`Codec`'s) have built-in instances for every record, tuple and `()`: `C` on a tuple needs `C` on
+each part, on a record `C` on each field's type, on `()` nothing (`Ord { age : Int, name : String
+}` holds). No other class has instances for them, a class of the program included. A custom type
+without an instance of `Eq` written or derived has one if its constructors' arguments have.
+
+<a id="types.structural.row"></a>
+**[types.structural.row]** On an extensible record, `C { r | x : t }` needs `C t` and `C r`, a
+predicate on the row variable `r`: all of the fields `r` stands for (Gaster and Jones, "A
+Polymorphic Type System for Extensible Records and Variants", 1996). It is generalized and
+written as any predicate on a variable (`same : Eq r => { r | x : Int } -> { r | x : Int } ->
+Bool`), and holds where `r` is instantiated when each field it stands for has `C` (a closed row,
+`{}`, has every core class).
+
+<a id="types.deriving"></a>
+**[types.deriving]** A custom type's deriving clause gives it an instance of each class it
+names, which must be one of `Eq`, `Ord`, `Encode` and `Decode` (`BAD_DERIVING` at the class otherwise): `type
+Tree a = Leaf | Node (Tree a) a (Tree a) deriving (Ord)` gives `Ord a => Ord (Tree a)`. A
+derived instance meets types.instance.superclass as a written one does.
+
+<a id="types.deriving.context"></a>
+**[types.deriving.context]** A derived instance's context is inferred: the class on each
+constructor field's type, reduced by the instances the module sees (types.instance,
+types.structural), leaves predicates on the type's parameters, which are the context. The
+module's derived instances are solved together, each context the least that suffices (`type Swap
+a b = Done a | More (Swap b a) deriving (Ord)` is `(Ord a, Ord b) => Ord (Swap a b)`). A field the
+class does not hold on is an error at the class in the clause (`NO_INSTANCE`: a function field,
+a type without the instance), and so is a predicate left on anything but a parameter
+(`BAD_DERIVING`: `Ord (f Int)` for `type Wrap f = Wrap (f Int)`); such a type writes the
+instance.
+
+<a id="types.termination"></a>
+**[types.termination]** A program needs one copy of each definition per type it is used at
+(`docs/classes.md`), so a cycle of uses that gives a definition a larger type
+each time round, which only an instance can make (types.instance: `size` in `instance Size a =>
+Size (List a)` using `size [ xs ]`, at `List (List a)`), is an error where it is built, reported
+for what `main` reaches (`GROWING_TYPE`). The check follows types as they flow from `main`
+through every use: a method on a variable's type stands for the instances of the types that
+reach that variable, so an instance nothing resolves to adds nothing, and `Describe (Dict k v)`
+describing `List ( k, v )` is no cycle. A use at the same type, or at a part of its type, never
+grows.
+
+
+<a id="types.var-app"></a>
+**[types.var-app]** A type variable applied to arguments, `f t₁ … tₙ`, stands for a type
+constructor's application. Against `T u₁ … uₘ` with m ≥ n, `f` stands for the partial
+application `T u₁ … uₘ₋ₙ` and each `tᵢ` for `uₘ₋ₙ₊ᵢ`; against a variable's application
+`g u₁ … uₘ` likewise; a function, a tuple, a record or `()` is never one, and neither is a type
+applied to fewer arguments than n (`double : Container f => f Int -> f Int` used at `Box Int`
+has `f` stand for `Box`, at `Result String Int` for `Result String`; at `Int` it is a type
+mismatch). Once `f` stands for a type, `f t₁ … tₙ` is that type applied to `t₁ … tₙ`.
+
+<a id="types.kind"></a>
+**[types.kind]** A type declaration's parameters get their kinds from their uses in its
+constructors' arguments (a union) or its body (an alias), all of the module's type declarations
+together; a parameter nothing constrains is `*`, and a primitive type's parameters are `*`. An
+imported type's parameters have the kinds its module gave them. A type variable is applied to
+types only, so its kind is `*` or `* -> … -> *`; a type's parameter may have such a kind, which
+makes the type's own kind higher (`type T f = T (f Int)` takes `f : * -> *`, and `T` has kind
+`(* -> *) -> *`).
+
+<a id="types.kind.annotation"></a>
+**[types.kind.annotation]** Every type an annotation writes (a value's or a method's annotation,
+a constructor's argument, an alias's body) has the kind its place needs: `*` for an annotation's
+whole type, a function's parts, a tuple's parts, a record's fields and its extension, and a type
+variable's arguments; a type's argument has the kind of that type's parameter. A union or a
+primitive type written as another type's argument may be applied to fewer arguments than it
+takes (`T Maybe`, `T (Result String)`, a partial application), and then has the kind of the rest
+of its parameters, which must all be `*`; anywhere else it has all of them (names.type), and an
+alias always has all of them. A variable's kind comes from its uses and from the classes its
+context puts on it (types.kind.class); an annotation inside a definition sees the enclosing
+annotation's variables at their kinds, and a variable nothing constrains is `*`. A type of
+another kind (`f a` and `f` alone, or `Int a`) is a kind mismatch at it. One in a declaration
+(a type, a class or an instance) stops the module at Types; an annotation with one has no type,
+so nothing else is reported against it.
+
+<a id="types.kind.class"></a>
+**[types.kind.class]** A class's variable has the kind its methods' annotations and its
+superclasses give it, all of the module's classes together (`class Container f where cmap :
+(a -> b) -> f a -> f b` is a class over `* -> *`; methods that give the variable two kinds are a
+kind mismatch). A class in a context (an annotation's, a class's or an instance's) is on a
+variable of the class's kind.
+
+<a id="types.kind.instance"></a>
+**[types.kind.instance]** An instance's head `C (T a₁ … aₖ)` has `C`'s kind: `T`'s parameters
+after the first k are `*`, as many as `C`'s kind has arrows (`Container Box` and `Container
+(Result e)` for a class over `* -> *`; `Container (Result e a)`, of kind `*`, is a kind
+mismatch at the head).

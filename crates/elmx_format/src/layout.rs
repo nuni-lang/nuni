@@ -101,7 +101,12 @@ impl Frame {
                 deeper
             }
             (S::Annotation | S::PortDecl | S::TField, Token(T::Colon), _) if multi => deeper,
-            (S::CustomType, _, Token(T::Equals | T::Bar)) if multi => deeper,
+            (S::CustomType, _, Token(T::Equals | T::Bar) | Node(S::Deriving)) if multi => deeper,
+            (S::ClassDecl | S::InstanceDecl, _, Node(S::Annotation | S::ValueDecl)) => {
+                let method = matches!(left, Node(S::Annotation | S::ValueDecl));
+                Gap::line(nested, if method { 2 } else { 1 })
+            }
+            (S::Annotation, Node(S::Context), _) if multi => deeper,
             (S::EffectManager, _, Token(T::LBrace)) if multi => line,
             (S::CustomType, _, Node(S::Variant)) if multi => Gap::space(nested),
             (
@@ -236,6 +241,7 @@ pub(super) fn walk(tree: &SyntaxTree, mut emit: impl FnMut(u32, Gap)) {
                 // descendant inherits its lower bound for continuation lines.
                 let continuation = match (frames.last().map(|p| p.kind), node.kind) {
                     (Some(S::File), _)
+                    | (Some(S::ClassDecl | S::InstanceDecl), S::Annotation | S::ValueDecl)
                     | (Some(S::ELet), S::ValueDecl | S::LetDestructure)
                     | (Some(S::ECase), S::CaseBranch) => start.indent + 4,
                     _ => frames.last().map_or(0, |p| p.continuation),

@@ -8,12 +8,17 @@
 //! `let`-bound variable has quantifiers, and each use names its instantiation, so no type
 //! holds a quantifier. Spines (list literals, `if` chains, `let` sequences, operator chains)
 //! nest arbitrarily deep, so every walk over a body is iterative ([`Body::walk`]).
+//!
+//! Lowered Core keeps the program's classes as data ([`crate::class`]): a method's use is an
+//! [`Expr::Method`] at an instantiation, resolved to an instance's definition only once that
+//! instantiation is closed. Monomorphic Core has no method uses.
 
 use elmx_base::Texts;
 use elmx_base::hash::FxHashMap as HashMap;
 use elmx_base::{ByteRange, FileId, IndexVec, ModuleId, Packed, Range, Symbol, newtype_index};
 use elmx_ir::{DefIndex, ModuleName};
 
+use crate::class::{Class, ClassId, Head, Instance, Method, MethodId};
 use crate::prim::Prim;
 use crate::types::{Type, TypeId, Types, Union, UnionId};
 
@@ -76,6 +81,15 @@ pub struct Core {
     /// Per module given to lowering, its first definition's ID ([`Core::def`]); empty after
     /// monomorphization.
     pub(crate) first_def: Vec<Option<DefId>>,
+    /// Every method of the program (lowered Core only).
+    pub methods: IndexVec<MethodId, Method>,
+    /// Every class of the program (lowered Core only).
+    pub classes: IndexVec<ClassId, Class>,
+    /// Every instance of the program, by class and head (lowered Core only).
+    pub instances: HashMap<(ClassId, Head), Instance>,
+    /// Those the compiler writes for records ([`crate::codec`]), by class and field names, in
+    /// the order of a record's type (lowered Core only).
+    pub record_instances: HashMap<(ClassId, Box<[Symbol]>), Instance>,
 }
 
 /// The parts of the core library the backend builds on, if the program has them.
@@ -93,6 +107,14 @@ pub struct Known {
     pub set: Option<UnionId>,
     /// `List.append`, what `++` on lists is (lowered Core only).
     pub list_append: Option<DefId>,
+    /// The class of `==`: `Basics.Eq`.
+    pub eq: Option<ClassId>,
+    /// The class of `compare`: `Basics.Ord`.
+    pub ord: Option<ClassId>,
+    /// `Num`'s method a whole literal is a use of, at a type that is not a machine number.
+    pub from_int: Option<MethodId>,
+    /// `Num`'s method `-x` is.
+    pub negate: Option<MethodId>,
     /// The rank of elm/core's List.sortBy, shared by its monomorphic instances.
     pub list_sort_by_rank: Option<u32>,
 }
@@ -102,7 +124,7 @@ impl Core {
     /// each arity the program uses ([`Union::tuple`]).
     pub(crate) fn with_builtins() -> Core {
         let mut core = Core::default();
-        let a = core.types.var(None);
+        let a = core.types.var();
         let list_a = core.types.intern(Type::Union(UnionId::LIST, [a].into()));
         let list = Union {
             name: Some(Symbol::LIST),
@@ -167,6 +189,9 @@ pub struct Def {
     pub rank: u32,
     /// Its quantified variables.
     pub quant: Vec<TypeId>,
+    /// Whether its scheme has a context: its value depends on the types its quantifiers stand
+    /// for, which resolve the methods it uses (lowered Core only).
+    pub constrained: bool,
     /// Its type.
     pub ty: TypeId,
     /// Its value.
@@ -190,6 +215,9 @@ pub enum Expr {
     Local(VarId, Range<TypeId>),
     /// A top-level definition at an instantiation, as [`Expr::Local`].
     Global(DefId, Range<TypeId>),
+    /// A method at an instantiation of its quantifiers, its class's variable first: the
+    /// definition [`Core::resolve`] finds for it (lowered Core only).
+    Method(MethodId, Range<TypeId>),
     /// A primitive, of whatever type its use gives it (lowered Core only).
     Primitive(PrimitiveRef),
     /// An operation, what monomorphization resolves a primitive at a type to.
@@ -340,6 +368,9 @@ pub struct Binder {
     pub ty: TypeId,
     /// Its quantified variables, in the body's `extra`.
     pub quant: Range<TypeId>,
+    /// Whether its scheme has a context, as [`Def::constrained`], or it is a member of a
+    /// recursive group with one that has: a group is copied per instantiation as a whole.
+    pub constrained: bool,
 }
 
 /// A definition's code: flat arrays indexed by [`ExprId`] and [`VarId`].
@@ -371,7 +402,7 @@ impl Body {
     /// Adds a variable.
     pub fn var(&mut self, name: Symbol, ty: TypeId, quant: &[TypeId]) -> VarId {
         let quant = self.list(quant.iter().map(|t| t.0));
-        self.vars.push(Binder { name, ty, quant })
+        self.vars.push(Binder { name, ty, quant, constrained: false })
     }
 
     /// Stores `items` in `extra`, returning their range.
@@ -392,6 +423,12 @@ impl Body {
         r: Range<T>,
     ) -> impl DoubleEndedIterator<Item = T> + ExactSizeIterator + '_ {
         self.extra[r.as_usize()].iter().map(|&x| T::unpack(x))
+    }
+
+    /// The instantiation of a use at `inst` of a binder quantified over `quant`: a use with
+    /// none is at the binder's own type.
+    pub fn instantiation(&self, quant: &[TypeId], inst: Range<TypeId>) -> Vec<TypeId> {
+        if inst.len == 0 { quant.to_vec() } else { self.ids(inst).collect() }
     }
 
     /// Element `i` of a range of `extra`.
@@ -473,6 +510,7 @@ impl Body {
             | Expr::Str(_)
             | Expr::Local(..)
             | Expr::Global(..)
+            | Expr::Method(..)
             | Expr::Primitive(_)
             | Expr::Prim(_)
             | Expr::Field { .. }

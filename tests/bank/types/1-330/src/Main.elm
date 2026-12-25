@@ -1,5 +1,5 @@
 -- expect: accept
--- expect-type: v3 : t0 -> t1 -> number2
+-- expect-type: v3 : t0 -> t1 -> t2
 -- expect-type: v4 : elm/core:String.String
 -- expect-type: v5 : elm/core:Basics.Int
 -- expect-resolved: v3 = ;

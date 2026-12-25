@@ -167,8 +167,8 @@ FOR WORK ON THE COMPILER
   elmx dump types <file> [--expressions] [--json]
       The inferred type of every top-level definition, in source order, written as Elm writes
       types, but with aliases expanded: variables a, b, ... in order of appearance,
-      constrained ones number, comparable, appendable, compappend (then number1, ...),
-      annotation variables under their written names. `?` stands for the type of a part that
+      annotation variables under their written names, and before `=>` the classes a variable
+      must have, as in `(Num a, Ord a) => a -> a`. `?` stands for the type of a part that
       has an error; a type larger than 100,000 nodes ends in `…`.
       text:  `name : type`, one per line
       json:  [{"name": STRING, "type": STRING}, ...]

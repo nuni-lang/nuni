@@ -32,7 +32,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use elmx_base::{DiagKind, Diagnostic, FileId, Interner, LineIndex, ModuleId, Phase};
-use elmx_ir::{Interface, TypeTable, TypedIr};
+use elmx_ir::{Interface, TypedIr};
 use elmx_syntax::{SourceText, SyntaxTree};
 
 use analyze::Analyzed;
@@ -269,6 +269,22 @@ pub struct ProjectResult {
     pub timings: Vec<PhaseTime>,
 }
 
+impl ProjectResult {
+    /// What [`elmx_ir::display_scheme`] prints of `context`, whose variables `quant` gives.
+    pub fn context_names(
+        &self,
+        context: &[elmx_ir::Pred],
+        quant: impl Fn(usize) -> elmx_ir::TypeId,
+    ) -> Vec<(elmx_base::Symbol, elmx_ir::TypeId)> {
+        let named = context.iter().filter_map(|p| {
+            let home = self.interfaces.get(p.class.module.0 as usize)?;
+            let class = home.classes.get(p.class.item.index() as usize)?;
+            Some((class.name, quant(p.var as usize)))
+        });
+        named.collect()
+    }
+}
+
 /// One phase of a [`check`]: `parse` (phase 1, with discovery), `resolve` (phase 2),
 /// `analyze` (phase 3) or `finish` (the results).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -394,18 +410,7 @@ pub(crate) fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
 
 /// An empty interface, for a module that was not analyzed (or whose analysis panicked).
 fn empty_interface(module: ModuleId, canonical: elmx_ir::ModuleName) -> Arc<Interface> {
-    Arc::new(Interface {
-        module,
-        canonical,
-        values: Vec::new(),
-        ctors: Vec::new(),
-        unions: Vec::new(),
-        aliases: Vec::new(),
-        binops: Vec::new(),
-        by_name: Vec::new(),
-        types: Arc::new(TypeTable::default()),
-        quants: Vec::new(),
-    })
+    Arc::new(Interface::empty(module, canonical))
 }
 
 /// Checks a project. Never fails: every problem is a diagnostic or a verdict.

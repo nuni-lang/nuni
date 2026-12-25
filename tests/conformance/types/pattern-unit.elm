@@ -1,6 +1,6 @@
 -- elmx-test: types.pattern.unit
 -- expect: accept
--- expect-type: f : () -> number0
+-- expect-type: f : () -> t0
 -- expect-resolved: f = ;
 module Main exposing (..)
 

@@ -2,7 +2,7 @@
 //! are linked before their members unify (a pair met again inside is then one root), and a
 //! variable is bound only after the occurs check, which lowers the levels of what it binds to
 //! (Rémy 1992). Elm's `compiler/src/Type/Unify.hs:185` (`actuallyUnify`) is the model: its
-//! classes (`:288`, `:375`), its rigid variables (`:251`) and its records as rows (`:618`,
+//! rigid variables (`:251`) and its records as rows (`:618`,
 //! here `row`).
 //!
 //! Shared ground nodes are never written: unified with a private side, that side adopts their
@@ -58,7 +58,7 @@ impl Infer<'_> {
             return Ok(());
         }
         let (ga, gb) = (self.ground[a], self.ground[b]);
-        let (ca, cb) = (self.content[a], self.content[b]);
+        let (ca, cb) = (self.resolved(a), self.resolved(b));
         if ga && gb {
             // Never linked to each other: equal or not, structurally.
             if self.ground_eq(a, b, depth)? {
@@ -104,32 +104,17 @@ impl Infer<'_> {
                 self.parent[b] = a;
                 Ok(())
             }
-            (Flex(x), Flex(y)) => {
-                let class = Self::meet(x, y).map_err(|()| Fail::Mismatch)?;
+            (Flex, Flex) => {
+                if self.numeric.contains(&a) {
+                    self.numeric.insert(b);
+                }
                 let lvl = self.level[a].min(self.level[b]);
                 self.parent[a] = b;
                 self.level[b] = lvl;
-                self.content[b] = Flex(class);
                 Ok(())
             }
-            (Flex(x), Rigid(_, r)) => {
-                if Self::rigid_satisfies(r, x) {
-                    self.bind(a, b)
-                } else {
-                    Err(Fail::Mismatch)
-                }
-            }
-            (Rigid(_, r), Flex(x)) => {
-                if Self::rigid_satisfies(r, x) {
-                    self.bind(b, a)
-                } else {
-                    Err(Fail::Mismatch)
-                }
-            }
-            (Flex(None), _) => self.bind(a, b),
-            (_, Flex(None)) => self.bind(b, a),
-            (Flex(Some(class)), other) => self.class_structure(a, b, class, other, depth),
-            (other, Flex(Some(class))) => self.class_structure(b, a, class, other, depth),
+            (Flex, _) => self.bind(a, b),
+            (_, Flex) => self.bind(b, a),
             // Against a ground type the private side is linked only once its parts unify (as
             // Elm merges after them): a failure leaves it its own root, for `expect` to poison,
             // instead of hidden under the shared node.
@@ -150,6 +135,12 @@ impl Infer<'_> {
             }
             (Tuple(xs), Tuple(ys)) if xs.len() == ys.len() => {
                 self.unify_members(a, b, xs, ys, ga || gb, depth)
+            }
+            (VarApp(f, xs), VarApp(_, ys) | App(_, ys)) if xs.len() <= ys.len() => {
+                self.unify_applied(a, b, f, xs, cb, gb, depth)
+            }
+            (VarApp(_, xs) | App(_, xs), VarApp(g, ys)) if ys.len() <= xs.len() => {
+                self.unify_applied(b, a, g, ys, ca, ga, depth)
             }
             (Unit, Unit) | (EmptyRecord, EmptyRecord) => {
                 self.link(a, b);
@@ -185,6 +176,53 @@ impl Infer<'_> {
         Ok(())
     }
 
+    /// `f xs` (root `a`) against root `b`, `other` (ground if `gb`): a constructor or a
+    /// variable applied to `ys`, at least as many. `f` stands for `other`'s head applied to the
+    /// leading arguments of `ys` (a partial application), and the rest pair up with `xs`
+    /// (Jones 1993). A constructor stands so only up to its first parameter that takes a type
+    /// constructor: a variable is applied to types only.
+    #[allow(clippy::too_many_arguments)]
+    fn unify_applied(
+        &mut self,
+        a: Var,
+        b: Var,
+        f: Var,
+        xs: VarRange,
+        other: Content,
+        gb: bool,
+        depth: u32,
+    ) -> Result<(), Fail> {
+        let (Content::App(_, ys) | Content::VarApp(_, ys)) = other else {
+            unreachable!("an application")
+        };
+        let k = ys.len() - xs.len();
+        let leading = self.members(ys.sub(0, k));
+        let prefix = match other {
+            Content::App(c, _) => {
+                let takes_types =
+                    |ks: &Vec<Kind>| ks[k as usize..].iter().all(|&p| p == Kind::STAR);
+                if !self.higher.get(&self.cons[c as usize]).is_none_or(takes_types) {
+                    return Err(Fail::Mismatch);
+                }
+                self.app_id(c, &leading)
+            }
+            Content::VarApp(g, _) => self.var_app(g, &leading),
+            _ => unreachable!("an application"),
+        };
+        if !gb {
+            self.link(a, b);
+        }
+        self.unify(f, prefix, depth + 1)?;
+        for i in 0..xs.len() {
+            let (p, q) = (self.pool[xs.at(i)], self.pool[ys.at(k + i)]);
+            self.unify(p, q, depth + 1)?;
+        }
+        if gb {
+            self.link(a, b);
+        }
+        Ok(())
+    }
+
     /// Links two roots being unified. Against a ground one, the private side copies its
     /// structure and stays a root ([`Self::adopt`]). Otherwise the root takes the lower of the
     /// two levels: whatever reached either side reaches it (a root left at the higher level
@@ -214,6 +252,22 @@ impl Infer<'_> {
     /// Binds the variable `v` to the type `to`, after the occurs check, which lowers the levels
     /// in `to` to `v`'s.
     pub(super) fn bind(&mut self, v: Var, to: Var) -> Result<(), Fail> {
+        if self.numeric.contains(&v) {
+            match self.resolved(to) {
+                Content::App(c, _) => {
+                    let num = self.core_ref[&CoreClass::Num];
+                    if !self.instances.contains_key(&(num, self.cons[c as usize])) {
+                        return Err(Fail::Mismatch);
+                    }
+                }
+                Content::Fn(..)
+                | Content::Tuple(_)
+                | Content::Record(..)
+                | Content::EmptyRecord
+                | Content::Unit => return Err(Fail::Mismatch),
+                Content::Flex | Content::Rigid(_) | Content::VarApp(..) | Content::Error => {}
+            }
+        }
         if self.ground[to] {
             // `v` takes the shared node's structure as its own (no variable can occur in it):
             // its class keeps a private root, which a later failure can poison (I6).
@@ -303,84 +357,6 @@ impl Infer<'_> {
             i += 1;
         }
         Ok(())
-    }
-
-    /// A flexible variable `v` of `class` meets the structure `s` (`Unify.hs:375`,
-    /// `unifyFlexSuperStructure`): a nullary type the class admits; `List x` for `appendable`
-    /// (any `x`) and for `comparable` and `compappend` (`x` comparable); a tuple for
-    /// `comparable` (each member comparable); anything else is a mismatch.
-    pub(super) fn class_structure(
-        &mut self,
-        v: Var,
-        s: Var,
-        class: Class,
-        other: Content,
-        depth: u32,
-    ) -> Result<(), Fail> {
-        use Class::*;
-        let comparable_members: Vec<Var> = match other {
-            Content::App(c, args) if args.is_empty() => {
-                let con = self.cons[c as usize];
-                let admits = match class {
-                    Number => con == TyCon::INT || con == TyCon::FLOAT,
-                    Comparable => {
-                        [TyCon::INT, TyCon::FLOAT, TyCon::CHAR, TyCon::STRING].contains(&con)
-                    }
-                    Appendable | CompAppend => con == TyCon::STRING,
-                };
-                if !admits {
-                    return Err(Fail::Mismatch);
-                }
-                Vec::new()
-            }
-            Content::App(c, args) if args.len() == 1 && self.cons[c as usize] == TyCon::LIST => {
-                match class {
-                    Number => return Err(Fail::Mismatch),
-                    Appendable => Vec::new(),
-                    Comparable | CompAppend => self.members(args),
-                }
-            }
-            Content::Tuple(members) if class == Comparable => self.members(members),
-            _ => return Err(Fail::Mismatch),
-        };
-        self.bind(v, s)?;
-        for m in comparable_members {
-            let c = self.flex(Some(Comparable));
-            self.unify(m, c, depth + 1)?;
-        }
-        Ok(())
-    }
-
-    /// The meet of two classes, or `Err` when no type satisfies both (`Unify.hs:306`, the
-    /// `FlexSuper` cases of `unifyFlexSuper`).
-    pub(super) fn meet(a: Option<Class>, b: Option<Class>) -> Result<Option<Class>, ()> {
-        use Class::*;
-        Ok(match (a, b) {
-            (None, x) | (x, None) => x,
-            (Some(x), Some(y)) if x == y => Some(x),
-            (Some(Number), Some(Comparable)) | (Some(Comparable), Some(Number)) => Some(Number),
-            (Some(Comparable), Some(Appendable)) | (Some(Appendable), Some(Comparable)) => {
-                Some(CompAppend)
-            }
-            (Some(CompAppend), Some(Comparable | Appendable))
-            | (Some(Comparable | Appendable), Some(CompAppend)) => Some(CompAppend),
-            _ => return Err(()),
-        })
-    }
-
-    /// Whether a rigid variable of class `rigid` satisfies the flexible class `flex`: the same
-    /// class, or a rigid class every type of which is in `flex` (`number` in `comparable`,
-    /// `compappend` in both). Elm's `combineRigidSupers` (`Unify.hs:343`), called rigid first
-    /// from `unifyRigid` (`:260`) and `unifyFlexSuper` (`:298`).
-    pub(super) fn rigid_satisfies(rigid: Option<Class>, flex: Option<Class>) -> bool {
-        use Class::*;
-        match (flex, rigid) {
-            (None, _) => true,
-            (Some(f), Some(r)) if f == r => true,
-            (Some(Comparable), Some(Number | CompAppend)) => true,
-            (Some(Appendable), Some(CompAppend)) => true,
-            _ => false,
-        }
     }
 
     /// Whether two ground types are equal (memoized for the module: they never change). A cut
@@ -479,7 +455,11 @@ impl Infer<'_> {
         let structure = |c: Content| {
             matches!(
                 c,
-                Content::Fn(..) | Content::App(..) | Content::Tuple(..) | Content::Record(..)
+                Content::Fn(..)
+                    | Content::App(..)
+                    | Content::VarApp(..)
+                    | Content::Tuple(..)
+                    | Content::Record(..)
             )
         };
         if structure(ca) && structure(cb) {
@@ -540,7 +520,11 @@ mod tests {
     fn a_cut_ground_comparison_remembers_nothing() {
         let (hir, interner, ifaces) = (Hir::default(), Interner::new(), HashMap::default());
         let tycon = |_: &Hir, _: elmx_ir::GlobalRef| TyCon::INT;
-        let mut inf = Infer::new(&hir, FileId(0), &interner, &[], &ifaces, &[], &tycon);
+        let kinds = Kinds::default();
+        let canonical =
+            ModuleName { author: Symbol::CORE, project: Symbol::CORE, module: Symbol::CORE };
+        let home = Home { file: FileId(0), canonical, tycon: &tycon };
+        let mut inf = Infer::new(&hir, &kinds, home, &interner, &[], &ifaces, &[]);
         let (a, b) = (nested_list(&mut inf), nested_list(&mut inf));
         // Started two levels above the depth, the comparison cuts at its third pair: the two
         // pairs above it were assumed equal while compared, and must not stay so.

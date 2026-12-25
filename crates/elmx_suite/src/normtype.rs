@@ -6,60 +6,24 @@
 //!
 //! ```text
 //! T      ::= F ("->" T)?
-//! F      ::= Con A+ | A
+//! F      ::= Con A+ | Var A+ | A
 //! A      ::= Con | Var | "()" | "(" T "," T ("," T)? ")" | "{" (Var "|")? Fields? "}" | "(" T ")"
 //! Fields ::= Name ":" T ("," Name ":" T)*
 //! Con    ::= Pkg ":" ModName "." Upper        (* one token, e.g. elm/core:Basics.Int *)
-//! Var    ::= ("number"|"comparable"|"appendable"|"compappend"|"t") Digit+
+//! Var    ::= "t" Digit+
 //! ```
 //!
 //! Normalization:
 //! - aliases are expanded before a type reaches this module (the decoders do it);
 //! - variables are renumbered from 0 in left-to-right preorder of first occurrence, one
-//!   counter for all classes, keeping each variable's class;
+//!   counter;
 //! - record fields are sorted by name.
-//!
-//! A variable's class comes from its *name prefix*, exactly as in Elm 0.19.1
-//! (`compiler/src/Data/Name.hs:164-174`): names starting with `number`, `comparable`,
-//! `appendable` or `compappend` have that class. [`class_of_name`] is that rule, and every
-//! producer of [`RawType`]s must use it.
 //!
 //! Whitespace between tokens is insignificant: [`parse`] accepts any spacing, so hand-written
 //! conformance headers need not match the printer byte for byte.
 
 use std::collections::HashMap;
 use std::fmt::{self, Write as _};
-
-/// The constrained type-variable classes.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub enum Class {
-    /// `number`: `Int` or `Float`.
-    Number,
-    /// `comparable`: numbers, `Char`, `String`, and lists and tuples of comparables.
-    Comparable,
-    /// `appendable`: `String` and lists.
-    Appendable,
-    /// `compappend`: both comparable and appendable.
-    CompAppend,
-}
-
-impl Class {
-    fn prefix(self) -> &'static str {
-        match self {
-            Class::Number => "number",
-            Class::Comparable => "comparable",
-            Class::Appendable => "appendable",
-            Class::CompAppend => "compappend",
-        }
-    }
-}
-
-/// Elm's class-by-prefix rule (`Data/Name.hs:164-174`).
-pub fn class_of_name(name: &str) -> Option<Class> {
-    [Class::Number, Class::Comparable, Class::Appendable, Class::CompAppend]
-        .into_iter()
-        .find(|c| name.starts_with(c.prefix()))
-}
 
 /// A type with arbitrary variable names, as produced by a decoder or by elmx, before
 /// normalization. Constructor names are already canonical (`pkg:Mod.Name`).
@@ -69,6 +33,8 @@ pub enum RawType {
     Var(String),
     /// A type constructor applied to arguments.
     Con(String, Vec<RawType>),
+    /// A type variable applied to arguments (one or more).
+    VarApp(String, Vec<RawType>),
     /// A function type.
     Fn(Box<RawType>, Box<RawType>),
     /// The unit type `()`.
@@ -79,11 +45,9 @@ pub enum RawType {
     Record(Option<String>, Vec<(String, RawType)>),
 }
 
-/// A normalized type variable: its class and its number.
+/// A normalized type variable: its number.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct NVar {
-    /// The class, if constrained.
-    pub class: Option<Class>,
     /// The number, assigned in first-occurrence order.
     pub n: u32,
 }
@@ -95,6 +59,8 @@ pub enum NType {
     Var(NVar),
     /// A type constructor applied to arguments.
     Con(String, Vec<NType>),
+    /// A type variable applied to arguments.
+    VarApp(NVar, Vec<NType>),
     /// A function type.
     Fn(Box<NType>, Box<NType>),
     /// The unit type.
@@ -114,12 +80,16 @@ pub fn normalize(t: &RawType) -> NType {
 fn normalize_in(t: &RawType, names: &mut HashMap<String, NVar>) -> NType {
     let var = |name: &str, names: &mut HashMap<String, NVar>| -> NVar {
         let next = names.len() as u32;
-        *names.entry(name.to_owned()).or_insert(NVar { class: class_of_name(name), n: next })
+        *names.entry(name.to_owned()).or_insert(NVar { n: next })
     };
     match t {
         RawType::Var(v) => NType::Var(var(v, names)),
         RawType::Con(c, args) => {
             NType::Con(c.clone(), args.iter().map(|a| normalize_in(a, names)).collect())
+        }
+        RawType::VarApp(v, args) => {
+            let v = var(v, names);
+            NType::VarApp(v, args.iter().map(|a| normalize_in(a, names)).collect())
         }
         RawType::Fn(a, b) => {
             let a = normalize_in(a, names);
@@ -142,7 +112,7 @@ fn normalize_in(t: &RawType, names: &mut HashMap<String, NVar>) -> NType {
 
 impl fmt::Display for NVar {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}{}", self.class.map_or("t", Class::prefix), self.n)
+        write!(f, "t{}", self.n)
     }
 }
 
@@ -170,12 +140,17 @@ fn print_t(t: &NType, out: &mut String) {
             out.push_str(" -> ");
             print_t(b, out);
         }
-        NType::Con(c, args) if !args.is_empty() => {
-            out.push_str(c);
+        NType::Con(_, args) | NType::VarApp(_, args) if !args.is_empty() => {
+            match t {
+                NType::VarApp(v, _) => {
+                    let _ = write!(out, "{v}");
+                }
+                _ => print_atom(t, out),
+            }
             for a in args {
                 out.push(' ');
-                let wrap =
-                    matches!(a, NType::Fn(..)) || matches!(a, NType::Con(_, xs) if !xs.is_empty());
+                let wrap = matches!(a, NType::Fn(..) | NType::VarApp(..))
+                    || matches!(a, NType::Con(_, xs) if !xs.is_empty());
                 if wrap {
                     out.push('(');
                     print_t(a, out);
@@ -222,7 +197,7 @@ fn print_atom(t: &NType, out: &mut String) {
             }
             out.push('}');
         }
-        NType::Fn(..) => unreachable!("functions are printed by print_t"),
+        NType::Fn(..) | NType::VarApp(..) => unreachable!("printed by print_t"),
     }
 }
 
@@ -397,11 +372,30 @@ impl Parser {
             }
             return Ok(RawType::Con(c, args));
         }
+        if let Some(Tok::Lower(v)) = self.peek().cloned()
+            && is_var(&v)
+            && self.atom_at(self.pos + 1)
+        {
+            self.pos += 1;
+            let mut args = Vec::new();
+            while self.starts_atom() {
+                args.push(self.a()?);
+            }
+            return Ok(RawType::VarApp(v, args));
+        }
         self.a()
     }
 
     fn starts_atom(&self) -> bool {
-        matches!(self.peek(), Some(Tok::Con(_) | Tok::Lower(_) | Tok::LParen | Tok::LBrace))
+        self.atom_at(self.pos)
+    }
+
+    /// Whether token `k` starts an atom.
+    fn atom_at(&self, k: usize) -> bool {
+        matches!(
+            self.toks.get(k).map(|(_, t)| t),
+            Some(Tok::Con(_) | Tok::Lower(_) | Tok::LParen | Tok::LBrace)
+        )
     }
 
     fn var(&mut self) -> Result<String, ParseError> {
@@ -475,8 +469,7 @@ impl Parser {
 
 /// Whether `s` matches the `Var` production.
 fn is_var(s: &str) -> bool {
-    let class = class_of_name(s).map_or("t", Class::prefix);
-    s.strip_prefix(class).is_some_and(|d| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit()))
+    s.strip_prefix('t').is_some_and(|d| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit()))
 }
 
 /// Parses a normalized type, with any spacing, and renormalizes it.
@@ -506,10 +499,13 @@ mod tests {
         }
 
         fn to_raw(&self) -> RawType {
-            let var = |v: &NVar| format!("{}{}", v.class.map_or("t", Class::prefix), v.n);
+            let var = |v: &NVar| v.to_string();
             match self {
                 NType::Var(v) => RawType::Var(var(v)),
                 NType::Con(c, a) => RawType::Con(c.clone(), a.iter().map(NType::to_raw).collect()),
+                NType::VarApp(v, a) => {
+                    RawType::VarApp(var(v), a.iter().map(NType::to_raw).collect())
+                }
                 NType::Fn(a, b) => RawType::Fn(Box::new(a.to_raw()), Box::new(b.to_raw())),
                 NType::Unit => RawType::Unit,
                 NType::Tuple(ts) => RawType::Tuple(ts.iter().map(NType::to_raw).collect()),
@@ -535,19 +531,9 @@ mod tests {
 
     #[test]
     fn renumbers_in_first_occurrence_preorder_with_one_counter() {
-        // (b -> number) -> b -> comparable
-        let t = fun(fun(var("b"), var("number")), fun(var("b"), var("comparable")));
-        assert_eq!(normalize(&t).to_string(), "(t0 -> number1) -> t0 -> comparable2");
-    }
-
-    #[test]
-    fn class_follows_name_prefix() {
-        assert_eq!(class_of_name("number"), Some(Class::Number));
-        assert_eq!(class_of_name("numberX"), Some(Class::Number));
-        assert_eq!(class_of_name("comparable1"), Some(Class::Comparable));
-        assert_eq!(class_of_name("compappend"), Some(Class::CompAppend));
-        assert_eq!(class_of_name("num"), None);
-        assert_eq!(class_of_name("a"), None);
+        // (b -> number) -> b -> c: `number` is a variable like any other.
+        let t = fun(fun(var("b"), var("number")), fun(var("b"), var("c")));
+        assert_eq!(normalize(&t).to_string(), "(t0 -> t1) -> t0 -> t2");
     }
 
     #[test]
@@ -575,8 +561,8 @@ mod tests {
 
     #[test]
     fn parse_ignores_whitespace() {
-        let canonical = "(t0 -> number1) -> { t2 | x : (t0, ()) }";
-        let spaced = "  ( t0->number1 )->{t2|x:(t0,( ))}  ";
+        let canonical = "(t0 -> t1) -> { t2 | x : (t0, ()) }";
+        let spaced = "  ( t0->t1 )->{t2|x:(t0,( ))}  ";
         assert_eq!(parse(canonical).unwrap(), parse(spaced).unwrap());
         assert_eq!(parse(spaced).unwrap().to_string(), canonical);
         // Packages with uppercase authors, with no space after a field colon.
@@ -585,6 +571,13 @@ mod tests {
             parse(tight).unwrap().to_string(),
             "{ x : NoRedInk/elm-json-decode-pipeline:Json.Decode.Pipeline.T }"
         );
+    }
+
+    #[test]
+    fn an_applied_variable_round_trips() {
+        for t in ["t0 t1", "t0 (t1 t2) -> t1 t2", "elm/core:List.List (t0 t1)"] {
+            assert_eq!(parse(t).unwrap().to_string(), t);
+        }
     }
 
     #[test]
@@ -597,7 +590,7 @@ mod tests {
             "x0",
             "(t0, t1, t2, t3)",
             "{ x }",
-            "t0 t1",
+            "t0 )",
             "elm/core:Basics.Int -> ",
             "app:Main",
             "elm/core:Basics.int",
@@ -616,7 +609,7 @@ mod tests {
         "app:Main.Tree",
         "elm/json:Json.Decode.Decoder",
     ];
-    const VARS: &[&str] = &["a", "b", "number", "comparable", "appendable1", "compappend"];
+    const VARS: &[&str] = &["a", "b", "number", "comparable", "number1", "c"];
     const FIELDS: &[&str] = &["x", "y", "name", "age"];
 
     fn gen_type(r: &mut Rng, depth: u32) -> RawType {
@@ -664,7 +657,7 @@ mod tests {
         }
     }
 
-    /// Every way to change `t` at one point: changed constructor, changed class, a variable
+    /// Every way to change `t` at one point: changed constructor, a variable
     /// occurrence split off, two variable occurrences swapped, changed arity, a field renamed
     /// or removed. Some are alpha-equivalent to `t` (renaming a variable that occurs once);
     /// [`alpha_equivalent`] tells which.
@@ -691,6 +684,10 @@ mod tests {
             match t {
                 NType::Var(v) => out.push(*v),
                 NType::Con(_, a) | NType::Tuple(a) => a.iter().for_each(|x| go(x, out)),
+                NType::VarApp(v, a) => {
+                    out.push(*v);
+                    a.iter().for_each(|x| go(x, out));
+                }
                 NType::Fn(a, b) => {
                     go(a, out);
                     go(b, out);
@@ -713,6 +710,10 @@ mod tests {
             NType::Var(_) => NType::Var(vs.next().expect("enough variables")),
             NType::Con(c, a) => NType::Con(c.clone(), a.iter().map(|x| with_vars(x, vs)).collect()),
             NType::Tuple(a) => NType::Tuple(a.iter().map(|x| with_vars(x, vs)).collect()),
+            NType::VarApp(_, a) => {
+                let v = vs.next().expect("enough variables");
+                NType::VarApp(v, a.iter().map(|x| with_vars(x, vs)).collect())
+            }
             NType::Fn(a, b) => {
                 let a = with_vars(a, vs);
                 NType::Fn(Box::new(a), Box::new(with_vars(b, vs)))
@@ -726,16 +727,18 @@ mod tests {
     }
 
     /// Alpha-equivalence decided without `normalize`: the same skeleton once variables are
-    /// erased, and a class-preserving bijection between the two variable sequences. Records
+    /// erased, and a bijection between the two variable sequences. Records
     /// compare with fields in their stored order, so both sides must be sorted (normalized
     /// types and their mutants always are, except the field-rename mutant, which changes a
     /// name and therefore the skeleton).
     fn alpha_equivalent(a: &NType, b: &NType) -> bool {
-        let erase = |t: &NType| with_vars(t, &mut std::iter::repeat(NVar { class: None, n: 0 }));
+        let erase = |t: &NType| with_vars(t, &mut std::iter::repeat(NVar { n: 0 }));
         let mut fields_sorted = true;
         fn sorted(t: &NType, ok: &mut bool) {
             match t {
-                NType::Con(_, a) | NType::Tuple(a) => a.iter().for_each(|x| sorted(x, ok)),
+                NType::Con(_, a) | NType::Tuple(a) | NType::VarApp(_, a) => {
+                    a.iter().for_each(|x| sorted(x, ok))
+                }
                 NType::Fn(x, y) => {
                     sorted(x, ok);
                     sorted(y, ok);
@@ -755,29 +758,16 @@ mod tests {
         let (va, vb) = (vars(a), vars(b));
         let mut ab = HashMap::new();
         let mut ba = HashMap::new();
-        va.iter().zip(&vb).all(|(x, y)| {
-            x.class == y.class
-                && *ab.entry(*x).or_insert(*y) == *y
-                && *ba.entry(*y).or_insert(*x) == *x
-        })
+        va.iter()
+            .zip(&vb)
+            .all(|(x, y)| *ab.entry(*x).or_insert(*y) == *y && *ba.entry(*y).or_insert(*x) == *x)
     }
 
     fn mutate(t: &NType, emit: &mut dyn FnMut(NType), rebuild: &dyn Fn(NType) -> NType) {
         match t {
             NType::Var(v) => {
-                // Change the class, to every other class (or none).
-                let classes = [
-                    None,
-                    Some(Class::Number),
-                    Some(Class::Comparable),
-                    Some(Class::Appendable),
-                    Some(Class::CompAppend),
-                ];
-                for class in classes.into_iter().filter(|c| *c != v.class) {
-                    emit(rebuild(NType::Var(NVar { class, n: v.n })));
-                }
                 // Split this occurrence off into a fresh variable.
-                emit(rebuild(NType::Var(NVar { class: v.class, n: v.n + 1000 })));
+                emit(rebuild(NType::Var(NVar { n: v.n + 1000 })));
             }
             NType::Con(c, args) => {
                 emit(rebuild(NType::Con(format!("{c}X"), args.clone())));
@@ -802,6 +792,16 @@ mod tests {
                 mutate(b, emit, &|m| rebuild(NType::Fn(Box::new(a2.clone()), Box::new(m))));
             }
             NType::Unit => emit(rebuild(NType::Tuple(vec![NType::Unit, NType::Unit]))),
+            NType::VarApp(v, args) => {
+                for (i, x) in args.iter().enumerate() {
+                    let (v, args) = (*v, args.clone());
+                    mutate(x, emit, &move |m| {
+                        let mut args = args.clone();
+                        args[i] = m;
+                        rebuild(NType::VarApp(v, args))
+                    });
+                }
+            }
             NType::Tuple(ts) => {
                 for (i, x) in ts.iter().enumerate() {
                     let ts = ts.clone();
@@ -835,24 +835,17 @@ mod tests {
     }
 
     /// Builds an `NType` straight from a generated `RawType`, without `normalize`: each
-    /// generator variable name gets a fixed number and class, and record fields are sorted.
+    /// generator variable name gets a fixed number, and record fields are sorted.
     /// The oracle below must not depend on the code under test.
     fn direct(t: &RawType) -> NType {
         let var = |v: &str| {
             let n = VARS.iter().position(|x| *x == v).expect("generator variable") as u32;
-            let class = [
-                None,
-                None,
-                Some(Class::Number),
-                Some(Class::Comparable),
-                Some(Class::Appendable),
-                Some(Class::CompAppend),
-            ][n as usize];
-            NVar { class, n }
+            NVar { n }
         };
         match t {
             RawType::Var(v) => NType::Var(var(v)),
             RawType::Con(c, a) => NType::Con(c.clone(), a.iter().map(direct).collect()),
+            RawType::VarApp(v, a) => NType::VarApp(var(v), a.iter().map(direct).collect()),
             RawType::Fn(a, b) => NType::Fn(Box::new(direct(a)), Box::new(direct(b))),
             RawType::Unit => NType::Unit,
             RawType::Tuple(a) => NType::Tuple(a.iter().map(direct).collect()),
@@ -866,15 +859,12 @@ mod tests {
     }
 
     #[test]
-    fn comparator_respects_variable_sharing_and_classes() {
+    fn comparator_respects_variable_sharing() {
         let cases = [
             ("t0 -> t0", "t0 -> t1", false),
             ("t0 -> t1 -> t0", "t0 -> t1 -> t1", false),
             ("t5 -> t3", "t0 -> t1", true),
             ("t7 -> t7", "t0 -> t0", true),
-            ("number0", "t0", false),
-            ("comparable3 -> comparable3", "comparable0 -> comparable0", true),
-            ("comparable0 -> appendable1", "comparable0 -> comparable1", false),
         ];
         for (a, b, expect) in cases {
             assert_eq!(same(a, b).unwrap(), expect, "{a} vs {b}");

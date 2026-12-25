@@ -138,6 +138,8 @@ const ARROW: &[TokenKind] = &[TokenKind::Minus, TokenKind::Gt];
 const DOT_DOT: &[TokenKind] = &[TokenKind::Dot, TokenKind::Dot];
 /// `::`.
 const CONS: &[TokenKind] = &[TokenKind::Colon, TokenKind::Colon];
+/// `=>`, after a context.
+const FAT_ARROW: &[TokenKind] = &[TokenKind::Equals, TokenKind::Gt];
 
 impl<'t> Parser<'t> {
     fn n_sig(&self) -> usize {
@@ -177,6 +179,12 @@ impl<'t> Parser<'t> {
     fn continues_at(&self, k: usize) -> bool {
         let first = self.first_ok == Some(self.pos + k);
         self.col_at(k).is_some_and(|c| (first || c > self.indent) && c > 1)
+    }
+
+    /// Whether the current token is an upper name, qualified or not, that continues the
+    /// current construct.
+    fn at_upper(&self) -> bool {
+        matches!(self.peek(), Some(TokenKind::UpperName | TokenKind::QualUpper)) && self.continues()
     }
 
     /// Whether the current token is aligned with the block (Elm's `checkAligned`).
@@ -342,19 +350,25 @@ impl<'t> Parser<'t> {
         if n == 1 { paren } else { tuple }
     }
 
-    /// Items `one` aligned on the first one's column (`withIndent`, as `case` branches and
-    /// `let` definitions are): the first token of each sits at the indent, its alignment
-    /// checked, so it is exempt from the indent check ([`Parser::first_ok`]). An aligned token
-    /// starts another item only if a pattern (or name) starts there (`chompCaseEnd`,
-    /// `chompLetDefs`); otherwise, an aligned `)` say, the block ends.
-    fn aligned_block(&mut self, one: fn(&mut Self)) {
+    /// The items `one` of a block (`layout.block`: a `case`, a `let`, a `where` body),
+    /// `empty` reported when none continues the construct. The first item's column becomes
+    /// the indent; the first token of each item sits there, its alignment checked, so it is
+    /// exempt from the indent check ([`Parser::first_ok`]). An aligned token starts another
+    /// item only if `starts` holds there; otherwise, an aligned `)` or `in` say, the block
+    /// ends.
+    fn aligned_block(&mut self, one: fn(&mut Self), starts: fn(&Self) -> bool, empty: Message) {
+        if !self.continues() {
+            self.error(codes::PARSE_ERROR, empty);
+            self.missing();
+            return;
+        }
         let outer = self.indent;
         self.indent = self.col_at(0).expect("a token");
         loop {
             let before = self.pos;
             self.first_ok = Some(self.pos);
             one(self);
-            if self.pos == before || !self.aligned() || !self.starts_pattern_term() {
+            if self.pos == before || !self.aligned() || !starts(self) {
                 break;
             }
         }
@@ -365,9 +379,7 @@ impl<'t> Parser<'t> {
     /// `Upper term*` or a term (types' `app`, patterns' `exprPart`): a head name with its
     /// arguments is a `kind` node.
     fn applied(&mut self, starts: fn(&Self) -> bool, term: fn(&mut Self), kind: SyntaxKind) {
-        if matches!(self.peek(), Some(TokenKind::UpperName | TokenKind::QualUpper))
-            && self.continues()
-        {
+        if self.at_upper() {
             let m = self.mark();
             self.bump();
             self.repeat(starts, term);
@@ -505,11 +517,17 @@ impl<'t> Parser<'t> {
         self.span_of(self.pos + k).unwrap_or_else(|| self.span_of_current())
     }
 
+    /// Reports an error at the current token: the item's first one is its diagnostic.
     fn error(&mut self, code: DiagCode, msg: Message) {
+        self.error_at(code, self.pos, msg);
+    }
+
+    /// Reports an error at significant token `at` (the current one, or one already consumed).
+    fn error_at(&mut self, code: DiagCode, at: usize, msg: Message) {
         self.errors += 1;
         if !self.decl_errored {
             self.decl_errored = true;
-            let span = self.span_of_current();
+            let span = self.span_of(at).unwrap_or_else(|| self.span_of_current());
             self.diags.push(Diagnostic::error(Phase::Syntax, code, span, msg.text()));
         }
     }

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use elmx_base::{ByteRange, Diagnostic, FileId, Interner, ModuleId, Phase, Range, Symbol, codes};
 use elmx_core::{Body, Core, Def, DefId, Expr, Type};
-use elmx_ir::{Class, DefIndex, Interface};
+use elmx_ir::{DefIndex, Interface};
 
 use crate::{ModuleOutcome, Options, Project, ProjectResult, Retain, Verdict, check};
 
@@ -248,9 +248,9 @@ fn first_step(core: &mut Core, main: DefId, names: &Interner) -> Option<DefId> {
     let Type::Fn([wanted, int]) = core.types[takes] else { return None };
     let Type::Union(union, ref want) = core.types[wanted] else { return None };
     let want = want.clone();
-    let Def { ref quant, ty, site, .. } = core.defs[main];
+    let Def { ref quant, ty, site, constrained, .. } = core.defs[main];
     let Type::Union(of, ref have) = core.types[ty] else { return None };
-    if of != union {
+    if of != union || constrained {
         return None;
     }
     // What `main` is not particular about is as `perform` takes it.
@@ -260,12 +260,6 @@ fn first_step(core: &mut Core, main: DefId, names: &Interner) -> Option<DefId> {
         let ty = uses.next()?;
         // A shared variable in Task a a cannot be both String and ().
         if uses.any(|other| other != ty) {
-            return None;
-        }
-        // Of the two possible arguments only String admits any classes.
-        if let Type::Var { class: Some(class), .. } = core.types[q]
-            && (class == Class::Number || core.types[ty] != Type::String)
-        {
             return None;
         }
         at.push(ty.0);
@@ -279,7 +273,7 @@ fn first_step(core: &mut Core, main: DefId, names: &Interner) -> Option<DefId> {
     let func = body.push(Expr::Global(perform, Range::default()), takes, site.span);
     let args = body.list([main.0]);
     body.root = body.push(Expr::App { func, args }, int, site.span);
-    Some(core.defs.push(Def { site, rank: u32::MAX, quant: Vec::new(), ty: int, body }))
+    Some(core.defs.push(Def { site, rank: u32::MAX, quant: Vec::new(), constrained: false, ty: int, body }))
 }
 
 fn entry_rule(at: ByteRange, file: FileId, message: String) -> Diagnostic {

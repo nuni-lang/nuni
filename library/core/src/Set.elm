@@ -7,9 +7,9 @@ module Set exposing
   , map, foldl, foldr, filter, partition
   )
 
-{-| A set of unique values. The values can be any comparable type. This
-includes `Int`, `Float`, `Time`, `Char`, `String`, and tuples or lists
-of comparable types.
+{-| A set of unique values. The values can be of any type with an
+order (`Ord`): `Int`, `Float`, `Char`, `String`, and tuples, records and lists
+of them.
 
 Insert, remove, and query operations all take *O(log n)* time.
 
@@ -33,7 +33,7 @@ Insert, remove, and query operations all take *O(log n)* time.
 
 -}
 
-import Basics exposing (Bool, Int)
+import Basics exposing (Bool, Int, Ord)
 import Dict
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
@@ -55,21 +55,21 @@ empty =
 
 {-| Create a set with one value.
 -}
-singleton : comparable -> Set comparable
+singleton : Ord a => a -> Set a
 singleton key =
   Set_elm_builtin (Dict.singleton key ())
 
 
 {-| Insert a value into a set.
 -}
-insert : comparable -> Set comparable -> Set comparable
+insert : Ord a => a -> Set a -> Set a
 insert key (Set_elm_builtin dict) =
   Set_elm_builtin (Dict.insert key () dict)
 
 
 {-| Remove a value from a set. If the value is not found, no changes are made.
 -}
-remove : comparable -> Set comparable -> Set comparable
+remove : Ord a => a -> Set a -> Set a
 remove key (Set_elm_builtin dict) =
   Set_elm_builtin (Dict.remove key dict)
 
@@ -83,7 +83,7 @@ isEmpty (Set_elm_builtin dict) =
 
 {-| Determine if a value is in a set.
 -}
-member : comparable -> Set comparable -> Bool
+member : Ord a => a -> Set a -> Bool
 member key (Set_elm_builtin dict) =
   Dict.member key dict
 
@@ -97,14 +97,14 @@ size (Set_elm_builtin dict) =
 
 {-| Get the union of two sets. Keep all values.
 -}
-union : Set comparable -> Set comparable -> Set comparable
+union : Ord a => Set a -> Set a -> Set a
 union (Set_elm_builtin dict1) (Set_elm_builtin dict2) =
   Set_elm_builtin (Dict.union dict1 dict2)
 
 
 {-| Get the intersection of two sets. Keeps values that appear in both sets.
 -}
-intersect : Set comparable -> Set comparable -> Set comparable
+intersect : Ord a => Set a -> Set a -> Set a
 intersect (Set_elm_builtin dict1) (Set_elm_builtin dict2) =
   Set_elm_builtin (Dict.intersect dict1 dict2)
 
@@ -112,7 +112,7 @@ intersect (Set_elm_builtin dict1) (Set_elm_builtin dict2) =
 {-| Get the difference between the first set and the second. Keeps values
 that do not appear in the second set.
 -}
-diff : Set comparable -> Set comparable -> Set comparable
+diff : Ord a => Set a -> Set a -> Set a
 diff (Set_elm_builtin dict1) (Set_elm_builtin dict2) =
   Set_elm_builtin (Dict.diff dict1 dict2)
 
@@ -126,7 +126,7 @@ toList (Set_elm_builtin dict) =
 
 {-| Convert a list into a set, removing any duplicates.
 -}
-fromList : List comparable -> Set comparable
+fromList : Ord a => List a -> Set a
 fromList list =
   List.foldl insert empty list
 
@@ -147,7 +147,7 @@ foldr func initialState (Set_elm_builtin dict) =
 
 {-| Map a function onto a set, creating a new set with no duplicates.
 -}
-map : (comparable -> comparable2) -> Set comparable -> Set comparable2
+map : (Ord a, Ord b) => (a -> b) -> Set a -> Set b
 map func set =
   fromList (foldl (\x xs -> func x :: xs) [] set)
 
@@ -166,7 +166,7 @@ map func set =
 
     -- positives == Set.fromList [1,2]
 -}
-filter : (comparable -> Bool) -> Set comparable -> Set comparable
+filter : Ord a => (a -> Bool) -> Set a -> Set a
 filter isGood (Set_elm_builtin dict) =
   Set_elm_builtin (Dict.filter (\key _ -> isGood key) dict)
 
@@ -174,7 +174,7 @@ filter isGood (Set_elm_builtin dict) =
 {-| Create two new sets. The first contains all the elements that passed the
 given test, and the second contains all the elements that did not.
 -}
-partition : (comparable -> Bool) -> Set comparable -> (Set comparable, Set comparable)
+partition : Ord a => (a -> Bool) -> Set a -> (Set a, Set a)
 partition isGood (Set_elm_builtin dict) =
   let
     (dict1, dict2) =

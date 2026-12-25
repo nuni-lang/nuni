@@ -2,7 +2,7 @@
 -- expect: accept
 -- expect-type: c : elm/core:Char.Char
 -- expect-type: f : elm/core:Basics.Float
--- expect-type: i : number0
+-- expect-type: i : t0
 -- expect-type: n : elm/core:Basics.Float
 -- expect-type: s : elm/core:String.String
 -- expect-type: u : ()

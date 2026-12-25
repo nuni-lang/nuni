@@ -14,7 +14,7 @@
 //! `String.hs`, `Space.hs`), read as a spec:
 //! - names: a lower name starts with `a`–`z` or a lowercase letter, an upper name with
 //!   `A`–`Z` or an uppercase or titlecase letter, and both continue with ASCII letters, digits,
-//!   `_` or any letter (the GHC `Data.Char` tables in [`crate::unicode`]); only 14 words are
+//!   `_` or any letter (the GHC `Data.Char` tables in [`crate::unicode`]); only 17 words are
 //!   reserved, and only unqualified names are checked against them;
 //! - operators are maximal runs of `+-/*=.<>:&|^?%!`; a run starting with `--` is a comment;
 //! - numbers, strings, chars and escapes are checked as Elm checks them; every lexical error is
@@ -153,11 +153,17 @@ pub enum TokenKind {
     KwPort,
     /// `where`.
     KwWhere,
+    /// `class`.
+    KwClass,
+    /// `instance`.
+    KwInstance,
+    /// `deriving`.
+    KwDeriving,
 }
 
 impl TokenKind {
-    /// The number of kinds: [`TokenKind::KwWhere`] is the last.
-    pub const COUNT: usize = TokenKind::KwWhere as usize + 1;
+    /// The number of kinds: [`TokenKind::KwDeriving`] is the last.
+    pub const COUNT: usize = TokenKind::KwDeriving as usize + 1;
 
     /// Whether the parser skips this token (whitespace, newlines, comments, tabs).
     #[inline]
@@ -368,14 +374,14 @@ fn op_char(b: u8) -> bool {
 /// `--` right after one starts a comment (`x =-- note`), where after any other run it extends
 /// the operator (`+--`). `::` is one of them in patterns; `.` is not (Elm reads a field or a
 /// name right after it, never whitespace).
-const SPACED_WORDS: [&[u8]; 6] = [b"=", b"->", b":", b"|", b"::", b".."];
+const SPACED_WORDS: [&[u8]; 7] = [b"=", b"->", b":", b"|", b"::", b"..", b"=>"];
 
 /// The operator runs that are only punctuation, which no operator site reads as a name: their
 /// first token carries none. `.` is one (field access, qualified names); `::` is not, being an
 /// operator in expressions.
-const PUNCTUATION_RUNS: [&[u8]; 6] = [b"=", b":", b"|", b"->", b".", b".."];
+const PUNCTUATION_RUNS: [&[u8]; 7] = [b"=", b":", b"|", b"->", b".", b"..", b"=>"];
 
-/// Elm's 14 reserved words (`Parse/Variable.hs` `reservedWords`). `alias`, `infix`, `effect`,
+/// The 17 reserved words: Elm's 14 (`Parse/Variable.hs` `reservedWords`) and those of classes. `alias`, `infix`, `effect`,
 /// `left`, `right` and `non` are ordinary lower names, recognized by the parser in position.
 fn keyword(s: &[u8]) -> Option<TokenKind> {
     use TokenKind::*;
@@ -394,6 +400,9 @@ fn keyword(s: &[u8]) -> Option<TokenKind> {
         b"type" => KwType,
         b"port" => KwPort,
         b"where" => KwWhere,
+        b"class" => KwClass,
+        b"instance" => KwInstance,
+        b"deriving" => KwDeriving,
         _ => return None,
     })
 }

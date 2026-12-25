@@ -1,6 +1,6 @@
 -- elmx-test: imports.default
 -- expect: accept
--- expect-type: x : number0
+-- expect-type: x : t0
 -- expect-resolved: x = ;
 module Main exposing (..)
 

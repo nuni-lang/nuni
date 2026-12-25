@@ -668,6 +668,7 @@ mod tests {
                 params: Vec::new(),
                 ctors,
                 visibility: Visibility::Open,
+                deriving: Vec::new(),
             });
             Builder { hir }
         }

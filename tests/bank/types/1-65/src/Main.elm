@@ -1,6 +1,6 @@
 -- expect: accept
 -- expect-type: v3 : elm/core:List.List elm/core:Basics.Int -> elm/core:Basics.Bool -> elm/core:Basics.Bool
--- expect-type: v6 : t0 -> t1 -> number2
+-- expect-type: v6 : t0 -> t1 -> t2
 -- expect-type: v8 : t0 -> elm/core:String.String
 -- expect-type: v9 : app:Main.U
 -- expect-resolved: v3 = ;

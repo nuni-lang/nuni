@@ -56,9 +56,7 @@ impl Parser<'_> {
     /// A module name: `A` or `A.B.C` (`Var.moduleName`).
     fn module_name(&mut self) {
         let m = self.mark();
-        if matches!(self.peek(), Some(TokenKind::UpperName | TokenKind::QualUpper))
-            && self.continues()
-        {
+        if self.at_upper() {
             self.bump();
             self.finish(SyntaxKind::ModuleName, m);
         } else {
@@ -226,6 +224,8 @@ impl Parser<'_> {
         match self.peek() {
             Some(TokenKind::KwType) => self.type_decl(m),
             Some(TokenKind::KwPort) => self.port_decl(m),
+            Some(TokenKind::KwClass) => self.class_decl(m),
+            Some(TokenKind::KwInstance) => self.instance_decl(m),
             Some(TokenKind::LowerName) => self.value_decl(m),
             _ => {
                 let msg = match self.peek() {
@@ -261,8 +261,8 @@ impl Parser<'_> {
         self.definition(m);
     }
 
-    /// `name : type`, if one starts here (the current token is a lower name). The indentation
-    /// check runs before the `:` (`Space.chompAndCheckIndent`), so a `:` at column 1 is no
+    /// `name : [ctx =>] type`, if one starts here (the current token is a lower name). The
+    /// indentation check runs before the `:` (`Space.chompAndCheckIndent`), so a `:` at column 1 is no
     /// annotation (and fails as a definition). Returns whether there was one.
     pub(super) fn annotation(&mut self) -> bool {
         if self.peek_at(1) != Some(TokenKind::Colon) || !self.continues_at(1) {
@@ -270,9 +270,16 @@ impl Parser<'_> {
         }
         let a = self.mark();
         self.bump_n(2); // name :
+        self.context();
         self.tipe();
         self.finish(SyntaxKind::Annotation, a);
         true
+    }
+
+    /// Whether the current token is the name `name` on a line aligned with the block: an
+    /// annotation's definition, in a block.
+    pub(super) fn at_definition_of(&self, name: u32) -> bool {
+        self.aligned() && self.peek() == Some(TokenKind::LowerName) && self.sym_at(0) == name
     }
 
     /// The rest of a definition after its annotation: the name, the parameters, `=` and the
@@ -287,7 +294,8 @@ impl Parser<'_> {
         self.finish(SyntaxKind::ValueDecl, m);
     }
 
-    /// `type alias Name a … = type` or `type Name a … = Ctor … | …` (`typeDecl`).
+    /// `type alias Name a … = type` or `type Name a … = Ctor … | … [deriving (…)]`
+    /// (`grammar.decl.type`).
     fn type_decl(&mut self, m: Mark) {
         self.bump(); // type
         let alias = self.at_ctx(Ctx::Alias) && self.continues();
@@ -308,7 +316,30 @@ impl Parser<'_> {
         while self.eat(TokenKind::Bar) {
             self.variant();
         }
+        if self.peek() == Some(TokenKind::KwDeriving) && self.continues() {
+            self.deriving();
+        }
         self.finish(SyntaxKind::CustomType, m);
+    }
+
+    /// `deriving (Class, …)`, ending a custom type (`grammar.decl.deriving`).
+    fn deriving(&mut self) {
+        let m = self.mark();
+        self.bump(); // deriving
+        if self.expect(TokenKind::LParen, messages::MISSING_DERIVING_PAREN) {
+            self.comma_list(Self::derived_class);
+            self.expect(TokenKind::RParen, messages::UNCLOSED_DERIVING);
+        }
+        self.finish(SyntaxKind::Deriving, m);
+    }
+
+    /// A class name in a deriving clause.
+    fn derived_class(&mut self) {
+        if self.at_upper() {
+            self.bump();
+        } else {
+            self.error(codes::PARSE_ERROR, messages::MISSING_CLASS_NAME);
+        }
     }
 
     /// `Ctor t …` (`Parse/Type.hs` `variant`).
@@ -318,6 +349,76 @@ impl Parser<'_> {
             self.repeat(Self::starts_type_term, Self::type_term);
         }
         self.finish(SyntaxKind::Variant, m);
+    }
+
+    /// `class [ctx =>] Name var [where methods]` (`grammar.decl.class`).
+    fn class_decl(&mut self, m: Mark) {
+        self.bump(); // class
+        self.context();
+        if !self.eat(TokenKind::UpperName) {
+            self.error(codes::PARSE_ERROR, messages::MISSING_CLASS_NAME);
+        }
+        if !self.eat(TokenKind::LowerName) {
+            self.error(codes::PARSE_ERROR, messages::MISSING_CLASS_VARIABLE);
+        }
+        self.where_body(Self::class_method, messages::EMPTY_CLASS);
+        self.finish(SyntaxKind::ClassDecl, m);
+    }
+
+    /// A class method: its annotation, then, on an aligned line, its default definition if it
+    /// has one (a `ValueDecl` holding the annotation).
+    fn class_method(&mut self) {
+        let m = self.mark();
+        let name = self.sym_at(0);
+        if !self.starts_definition() {
+            self.absent(messages::MISSING_METHOD);
+        } else if !self.annotation() {
+            self.error(codes::PARSE_ERROR, messages::METHOD_WITHOUT_ANNOTATION);
+            self.definition(m);
+        } else if self.at_definition_of(name) {
+            self.definition(m);
+        }
+    }
+
+    /// `instance [ctx =>] Class type [where definitions]` (`grammar.decl.instance`).
+    fn instance_decl(&mut self, m: Mark) {
+        self.bump(); // instance
+        self.context();
+        self.constraint();
+        self.where_body(Self::instance_method, messages::EMPTY_INSTANCE);
+        self.finish(SyntaxKind::InstanceDecl, m);
+    }
+
+    /// An instance method: a definition, without an annotation (the class gives its type).
+    fn instance_method(&mut self) {
+        let m = self.mark();
+        if !self.starts_definition() {
+            self.absent(messages::MISSING_DEFINITION);
+            return;
+        }
+        let (at, name) = (self.pos, self.sym_at(0));
+        if self.annotation() {
+            self.error_at(codes::PARSE_ERROR, at, messages::ANNOTATED_INSTANCE_METHOD);
+            if !self.at_definition_of(name) {
+                self.finish(SyntaxKind::ValueDecl, m);
+                return;
+            }
+        }
+        self.definition(m);
+    }
+
+    /// `where` and a block of `one` (`layout.block`), if `where` is next: a class's or an
+    /// instance's body, which leaves out `where` when it is empty (`empty`, reported after a
+    /// `where` that nothing follows).
+    fn where_body(&mut self, one: fn(&mut Self), empty: messages::Message) {
+        if self.eat(TokenKind::KwWhere) {
+            self.aligned_block(one, Self::starts_definition, empty);
+        }
+    }
+
+    /// Whether a definition (or an annotation) starts here: a lower name.
+    fn starts_definition(&self) -> bool {
+        self.peek() == Some(TokenKind::LowerName)
     }
 
     /// `port name : type` (`portDecl`).

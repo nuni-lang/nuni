@@ -1,6 +1,6 @@
 -- expect: accept
--- expect-type: hidden : number0
--- expect-type: shown : number0
+-- expect-type: hidden : t0
+-- expect-type: shown : t0
 -- expect-resolved: hidden = ;
 -- expect-resolved: shown = ;
 module A exposing (shown)

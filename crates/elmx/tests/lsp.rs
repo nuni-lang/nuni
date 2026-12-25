@@ -496,3 +496,59 @@ fn a_package_beside_the_project() {
     assert_eq!(seen, [true, true]);
     e.finish();
 }
+
+#[test]
+fn classes_and_instances() {
+    let mut e = Editor::new("classes", false);
+    let u = uri(&e.dir.join("Shapes.elm"));
+    let text = "module Shapes exposing (..)
+{-| Shapes. -}
+
+{-| Has an area. -}
+class Shape a where
+    area : a -> Float
+
+
+type Square
+    = Square Float
+    deriving (Ord)
+
+
+instance Shape Square where
+    area (Square side) =
+        side * side
+
+
+total : Shape a => List a -> Float
+total shapes =
+    List.sum (List.map area shapes)
+";
+    e.open(&u, text);
+    assert!(at(&e.diagnostics(&u), "diagnostics").as_array().unwrap().is_empty());
+    // Where each is used, and where that leads.
+    for (line, col, row, start) in [
+        (13, 10, 4, 6),
+        (13, 17, 8, 5),
+        (14, 5, 5, 4),
+        (18, 9, 4, 6),
+        (20, 24, 5, 4),
+    ] {
+        let r = e.query(&u, "definition", line, col, "");
+        assert_eq!(string(&r, "result.uri"), u, "{line}:{col}");
+        pos(at(&r, "result.range.start"), row, start);
+    }
+    let ord = e.query(&u, "definition", 10, 15, "");
+    assert!(string(&ord, "result.uri").ends_with("Basics.elm"), "{ord:?}");
+    let class = e.query(&u, "hover", 13, 10, "");
+    let value = string(&class, "result.contents.value");
+    assert!(value.contains("class Shape a") && value.contains("Has an area."), "{value}");
+    let total = e.query(&u, "hover", 19, 1, "");
+    let value = string(&total, "result.contents.value");
+    assert!(value.contains("Shape a => List a -> Float"), "{value}");
+    for (line, col, new, places) in [(20, 24, "size", 3), (4, 7, "Form", 3), (8, 6, "Box", 2)] {
+        let r = e.query(&u, "rename", line, col, &format!(r#","newName":"{new}""#));
+        let edits = at(&r, "result.changes").get(&u).unwrap_or_else(|| panic!("{new}: {r:?}"));
+        assert_eq!(edits.as_array().unwrap().len(), places, "{new}");
+    }
+    e.finish();
+}

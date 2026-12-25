@@ -5,6 +5,7 @@
 
 use elmx_base::{DiagKind, Diagnostic, Phase, codes};
 use elmx_driver::{Session, SessionOutput};
+use elmx_ir::{GlobalRef, ItemKind, ItemRef, Visibility};
 
 /// `src` analyzed through Main as module `module` (its header's name) of an application with
 /// no dependencies: the output without its syntax diagnostics, and those.
@@ -515,48 +516,10 @@ fn the_interface_table_holds_only_the_schemes_types() {
 }
 
 #[test]
-fn number_meets_comparable_as_number() {
-    let (t, d) = infer("f : comparable -> comparable\nf x =\n    x\n\ng =\n    f 1\n");
-    assert_eq!(t, ["f : comparable -> comparable", "g : number"]);
+fn elms_hidden_classes_are_names_like_any_other() {
+    let (t, d) = infer("f : number -> comparable -> number\nf x _ =\n    x\n\ng =\n    f \"s\" 1\n");
+    assert_eq!(t, ["f : number -> comparable -> number", "g : String"]);
     assert!(d.is_empty(), "{d:?}");
-}
-
-#[test]
-fn appendable_admits_string() {
-    let (t, d) = infer("f : appendable -> appendable\nf x =\n    x\n\ng =\n    f \"s\"\n");
-    assert_eq!(t[1], "g : String");
-    assert!(d.is_empty(), "{d:?}");
-}
-
-#[test]
-fn comparable_meets_appendable_as_compappend() {
-    let src = "f : comparable -> comparable\nf x =\n    x\n\nh : appendable -> appendable\nh x =\n    x\n\nk x =\n    f (h x)\n";
-    let (t, d) = infer(src);
-    assert_eq!(t[2], "k : compappend -> compappend");
-    assert!(d.is_empty(), "{d:?}");
-}
-
-#[test]
-fn number_and_appendable_do_not_meet() {
-    let src = "f : number -> number\nf x =\n    x\n\nh : appendable -> appendable\nh x =\n    x\n\nk x =\n    f (h x)\n";
-    let (_, d) = infer(src);
-    assert_eq!(type_errors(&d), 1, "{d:?}");
-    assert!(d.iter().any(|d| d.code == codes::TYPE_MISMATCH));
-}
-
-#[test]
-fn a_rigid_compappend_satisfies_comparable() {
-    let src = "g : comparable -> comparable\ng x =\n    x\n\nf : compappend -> compappend\nf x =\n    g x\n";
-    let (t, d) = infer(src);
-    assert_eq!(t[1], "f : compappend -> compappend");
-    assert!(d.is_empty(), "{d:?}");
-}
-
-#[test]
-fn a_rigid_number_does_not_satisfy_appendable() {
-    let src =
-        "h : appendable -> appendable\nh x =\n    x\n\nf : number -> number\nf x =\n    h x\n";
-    assert_eq!(type_errors(&infer(src).1), 1);
 }
 
 #[test]
@@ -689,7 +652,7 @@ fn a_let_generalizes_only_what_is_its_own() {
     let (t, d) =
         infer("h z =\n    let\n        id a =\n            a\n    in\n    ( id z, id 1 )\n");
     assert!(d.is_empty(), "{d:?}");
-    assert_eq!(t, ["h : a -> ( a, number )"]);
+    assert_eq!(t, ["h : a -> ( a, Int )"]);
 }
 
 #[test]
@@ -702,7 +665,7 @@ fn an_annotation_permits_polymorphic_recursion_through_another_definition() {
     assert!(d.is_empty(), "{d:?}");
     // Without the annotation, the recursive use fixes the parameter's type.
     let (t, d) = infer("g x =\n    (\\_ -> x) (g 1)\n");
-    assert_eq!(t, ["g : number -> number"]);
+    assert_eq!(t, ["g : Int -> Int"]);
     assert!(d.is_empty(), "{d:?}");
 }
 
@@ -718,4 +681,71 @@ fn a_very_deep_type_hits_the_depth_limit() {
             d.first()
         );
     });
+}
+
+#[test]
+fn an_interface_carries_classes_and_their_methods() {
+    // No core library: no `Bool` or `String`.
+    let src = "module M exposing (Eq, Show(..))\n\n\nclass Eq a where\n    eq : a -> a -> ()\n\n\nclass Eq a => Show a where\n    show : a -> ()\n\n    showWith : b -> List a -> ()\n    showWith _ xs =\n        ()\n\n\ntype P a\n    = P a\n\n\ninstance Eq a => Eq (P a) where\n    eq _ _ =\n        ()\n";
+    let (out, syntax) = analyze_src(src, "M");
+    assert!(syntax.is_empty(), "{syntax:?}");
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    let (interner, iface) = (&out.interner, &out.interface);
+    let text = |s| interner.resolve(s);
+    let classes: Vec<(&str, &str, Visibility)> =
+        iface.classes.iter().map(|c| (text(c.name), text(c.var), c.visibility)).collect();
+    assert_eq!(classes, [("Eq", "a", Visibility::Closed), ("Show", "a", Visibility::Open)]);
+    let eq = GlobalRef { module: iface.module, item: ItemRef::new(ItemKind::Class, 0) };
+    assert_eq!(iface.classes[1].supers, [eq]);
+    // Each method's scheme: the class's variable first, then the others.
+    let methods: Vec<(&str, u32, Vec<&str>)> = iface
+        .methods
+        .iter()
+        .map(|m| {
+            let quants = iface.quantifiers(m.scheme).iter().map(|&q| match iface.types.view(q) {
+                elmx_ir::TypeView::Var { name: Some(n), .. } => text(n),
+                v => panic!("a quantifier is a named variable, not {v:?}"),
+            });
+            (text(m.name), m.class, quants.collect())
+        })
+        .collect();
+    assert_eq!(
+        methods,
+        [("eq", 0, vec!["a"]), ("show", 1, vec!["a"]), ("showWith", 1, vec!["a", "b"])]
+    );
+    assert_eq!(iface.classes[1].methods, [1, 2]);
+    // A closed class is importable without its methods; an open one with them.
+    let mut names: Vec<(&str, ItemKind)> =
+        iface.by_name.iter().map(|&(s, r)| (text(s), r.kind())).collect();
+    names.sort_unstable_by_key(|n| n.0);
+    assert_eq!(
+        names,
+        [
+            ("Eq", ItemKind::Class),
+            ("Show", ItemKind::Class),
+            ("show", ItemKind::Method),
+            ("showWith", ItemKind::Method)
+        ]
+    );
+    // A default and an instance's method are definitions of the module, never named by it.
+    let value = |name| iface.values.iter().position(|v| text(v.name) == name).unwrap() as u32;
+    assert_eq!(iface.methods[2].default, Some(value("showWith")));
+    assert!(iface.values.iter().all(|v| !v.exposed));
+    let [instance] = &iface.instances[..] else { panic!("one instance") };
+    assert_eq!((instance.class, text(instance.head.name), instance.arity), (eq, "P", 1));
+    assert_eq!(instance.context, [(eq, 0)]);
+    let method = GlobalRef { module: iface.module, item: ItemRef::new(ItemKind::Method, 0) };
+    assert_eq!(instance.methods, [(method, value("eq"))]);
+}
+
+#[test]
+fn a_method_defined_without_its_annotation_keeps_its_name() {
+    // regress: a class method the parser read without an annotation was named by nothing, and
+    // printing its name panicked (the invariants' conformance run).
+    let src = "module Main exposing (..)\n\n\nclass Ord a where\n    lt x y =\n        ()\n";
+    let (out, syntax) = analyze_src(src, "Main");
+    assert!(!syntax.is_empty(), "a definition without an annotation is a syntax error");
+    let names: Vec<&str> =
+        out.interface.methods.iter().map(|m| out.interner.resolve(m.name)).collect();
+    assert_eq!(names, ["lt"]);
 }

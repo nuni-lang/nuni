@@ -16,7 +16,7 @@
 use elmx_base::hash::FxHashSet as HashSet;
 use elmx_base::{ByteRange, Idx, Symbol, codes, graph};
 use elmx_ir::{
-    AnnId, AnnKind, Assoc, DefIndex, ExprId, ExprKind, GlobalRef, ItemKind, LetDef, Literal,
+    AnnId, AnnKind, Assoc, DefIndex, ExprId, ExprKind, GlobalRef, ItemKind, ItemRef, LetDef, Literal,
     LocalId, PatId, PatKind, PatLit, Range, TypeView,
 };
 use elmx_syntax::ast::{self, Expr, Pattern};
@@ -381,17 +381,7 @@ impl Lower<'_> {
                 return self.push_expr(ExprKind::Local(local), at);
             }
             if let Some(&item) = self.top.get(&name) {
-                let i = item.index() as usize;
-                if i < self.hir.defs.len() {
-                    let def = DefIndex::from_usize(i);
-                    if let Some(cur) = self.current {
-                        self.deps[cur].0.push(def);
-                        if self.lambda_depth == 0 {
-                            self.deps[cur].1.push(def);
-                        }
-                    }
-                }
-                let r = GlobalRef { module: self.c.module, item };
+                let r = self.own_value(item);
                 return self.push_expr(ExprKind::Global(r), at);
             }
         }
@@ -706,6 +696,23 @@ impl Lower<'_> {
                 None
             }
         }
+    }
+
+    /// A use of the module's own top-level value `item`, recorded as a dependency of the
+    /// definition being lowered (outside any lambda, also as one its value needs first). A
+    /// port needs nothing first, and a method is no dependency: its instances are reached through it at its type.
+    fn own_value(&mut self, item: ItemRef) -> GlobalRef {
+        let def = DefIndex(item.index());
+        if item.kind() == ItemKind::Value
+            && def.index() < self.hir.defs.len()
+            && let Some(cur) = self.current
+        {
+            self.deps[cur].0.push(def);
+            if self.lambda_depth == 0 {
+                self.deps[cur].1.push(def);
+            }
+        }
+        GlobalRef { module: self.c.module, item }
     }
 
     /// An operator chain, grouped by precedence and associativity (`runBinopStepper`), as

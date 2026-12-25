@@ -51,8 +51,10 @@ impl Infer<'_> {
         let records = std::mem::take(&mut self.record_memo);
         let mut table = TypeTable::default();
         let mut memo: HashMap<Var, TypeId> = HashMap::default();
+        self.showing = true;
         let found = self.freeze(actual, &mut table, &mut memo, 0);
         let wanted = self.freeze(expected, &mut table, &mut memo, 0);
+        self.showing = false;
         self.record_memo = records;
         (self.work, self.freeze_cut) = (work, cut);
 
@@ -130,9 +132,9 @@ impl Infer<'_> {
                 let i = g.item.index() as usize;
                 let iface = self.ifaces.get(&g.module);
                 let infix = of > 0 && hir.expr_span[hir.at(args, 0)].start < hir.expr_span[func].start;
-                let op = iface.and_then(|m| m.binops.iter().find(|b| b.func as usize == i));
+                let op = iface.and_then(|m| m.binops.iter().find(|b| b.func == g.item));
                 match (g.item.kind(), op, iface) {
-                    (ItemKind::Value, Some(op), _) if infix => {
+                    (_, Some(op), _) if infix => {
                         Callee::Operator(self.interner.resolve(op.name).to_owned())
                     }
                     (ItemKind::Value, ..) if own => {

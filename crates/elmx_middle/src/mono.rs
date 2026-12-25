@@ -16,11 +16,12 @@
 //! the order of their names ([`Core::by_name`]), never their symbols' (I12). A primitive with no case at its type
 //! is a `Backend` diagnostic, as is an unsupported node ([`elmx_core::reach`]).
 //!
-//! Copies multiply a program: each instance is a whole body, and polymorphic recursion, which
-//! the frontend rejects but a program not from it may hold, has no finite set of instances.
-//! Every node made is charged to a budget linear in the lowered program's size
-//! ([`WORK_PER_NODE`]), past which the program is a `Limit`, as inference's work budget. Bodies
-//! nest arbitrarily deep, so each is copied from an explicit stack of tasks.
+//! Copies multiply a program: each instance is a whole body, and types that grow round a cycle
+//! of uses have no finite set of instances, which [`termination`] reports before any copy is
+//! made. A finite program can still be too large: every node made is charged to a budget
+//! linear in the lowered program's size ([`WORK_PER_NODE`]), past which the program is a
+//! `Limit`, as inference's work budget. Bodies nest arbitrarily deep, so each is copied from an
+//! explicit stack of tasks.
 
 use std::cmp::Ordering;
 use std::collections::VecDeque;
@@ -30,8 +31,8 @@ use elmx_base::{ByteRange, Range};
 use elmx_base::{Diagnostic, IndexVec, Interner, Phase, Span, Symbol, codes};
 
 use elmx_core::{
-    Arm, Body, Core, Def, DefId, EQ, Expr, ExprId, FALSE, GT, LT, PRIMS, Prim, Site, TRUE, Test,
-    Type, TypeId, UnionId, VarId, float, reach,
+    Arm, Base, Body, Core, Def, DefId, EQ, Expr, ExprId, FALSE, GT, Head, LT, PRIMS, Prim, Site, TRUE, Test,
+    Type, TypeId, UnionId, VarId, float, reach, termination,
 };
 
 /// The nodes monomorphization may make per node of the lowered program, and besides
@@ -51,6 +52,10 @@ pub fn monomorphize(
     let reached = reach(core, roots);
     if !reached.diagnostics.is_empty() {
         return Err(reached.diagnostics);
+    }
+    let growing = termination(core, roots, names);
+    if !growing.is_empty() {
+        return Err(growing);
     }
     let mut m = Mono::new(core, names);
     let roots = roots
@@ -98,28 +103,11 @@ enum Work {
     Debug(TypeId, bool),
 }
 
-/// A structural comparison: `==`, or the order (`compare`).
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum Base {
-    Equal,
-    Order,
-}
-
-impl Base {
-    /// Its primitive, as messages name it.
-    fn primitive(self) -> &'static str {
-        match self {
-            Base::Equal => "Basics.eq",
-            Base::Order => "Basics.compare",
-        }
-    }
-
-    /// Its result's tag for two equal values: `True` or `EQ`.
-    fn same(self) -> u32 {
-        match self {
-            Base::Equal => TRUE,
-            Base::Order => EQ,
-        }
+/// `base`'s result's tag for two equal values: `True` or `EQ`.
+fn same(base: Base) -> u32 {
+    match base {
+        Base::Equal => TRUE,
+        Base::Order => EQ,
     }
 }
 
@@ -231,7 +219,8 @@ impl<'c> Mono<'c> {
             }
             &Work::Cons(t) => (site, u32::MAX, t),
         };
-        let def = Def { site, rank, quant: Vec::new(), ty, body: Body::default() };
+        let def =
+            Def { site, rank, quant: Vec::new(), constrained: false, ty, body: Body::default() };
         let d = self.out.defs.push(def);
         self.made.insert(work.clone(), d);
         self.queue.push_back((d, work));
@@ -348,26 +337,21 @@ impl<'c> Mono<'c> {
         Some(self.call(work, site))
     }
 
-    /// Comparison `base` at `t`: `==` at any type (a trap on functions), `compare` at the
-    /// comparable ones; structural on unions and records.
+    /// Comparison `base` at `t`: a primitive, the instance written for the type, or a comparison
+    /// of its structure.
     fn comparison(&mut self, base: Base, t: TypeId, site: Site) -> Option<Expr> {
         self.result(base)?;
         if let Some(p) = self.prim(base.primitive(), t) {
             return Some(Expr::Prim(p));
         }
-        match (base, &self.out.types[t]) {
-            (Base::Equal, Type::Union(u, args)) if Some(*u) == self.src.known.dict => {
-                let work = self.helper("Dict", "equal", args)?;
-                Some(self.call(work, site))
-            }
-            (Base::Equal, Type::Union(..) | Type::Record(..)) => {
-                Some(self.call(Work::Structural(base, t), site))
-            }
-            (Base::Order, &Type::Union(u, _))
-                if u == UnionId::LIST || self.out.unions[u].is_tuple() =>
-            {
-                Some(self.call(Work::Structural(base, t), site))
-            }
+        if let Some((head, args)) = Head::of(&self.out.types[t])
+            && let Some(d) = self.src.written(base, head)
+        {
+            let work = Work::Instance(d, args.into());
+            return Some(self.call(work, self.src.defs[d].site));
+        }
+        match &self.out.types[t] {
+            Type::Union(..) | Type::Record(..) => Some(self.call(Work::Structural(base, t), site)),
             _ => None,
         }
     }
@@ -632,14 +616,14 @@ impl Gen<'_, '_> {
     /// result that is not [`Base::same`] is the answer.
     fn fields(&mut self, base: Base, x: VarId, y: VarId, parts: &[(Part, TypeId)]) -> ExprId {
         let r = self.result(base);
-        let Some((&last, init)) = parts.split_last() else { return self.tag(base.same(), r) };
+        let Some((&last, init)) = parts.split_last() else { return self.tag(same(base), r) };
         let mut acc = self.field(base, x, y, last);
         for &part in init.iter().rev() {
             let value = self.field(base, x, y, part);
             let c = self.var(r);
             let differ = self.local(c);
             let arms = vec![
-                Arm { test: Test::Tag(base.same()), body: acc },
+                Arm { test: Test::Tag(same(base)), body: acc },
                 Arm { test: Test::Default, body: differ },
             ];
             let body = self.switch(c, arms, r);
@@ -871,14 +855,13 @@ impl<'m, 'c> Copier<'m, 'c> {
     /// The closed instantiation of a use at `inst` of a binder quantified over `quant` (a
     /// use with none is at the binder's own type).
     fn instantiation(&mut self, quant: &[TypeId], inst: Range<TypeId>) -> Box<[TypeId]> {
-        let args: Vec<TypeId> =
-            if inst.len == 0 { quant.to_vec() } else { self.src.body.ids(inst).collect() };
+        let args = self.src.body.instantiation(quant, inst);
         args.into_iter().map(|t| self.close(t)).collect()
     }
 
     /// Recognize only a direct primitive or an alias with that primitive
     /// as its entire definition. Looking through other code could skip effects.
-    fn primitive_call(&self, e: ExprId, p: Prim) -> Option<Range<ExprId>> {
+    fn primitive_call(&mut self, e: ExprId, p: Prim) -> Option<Range<ExprId>> {
         let b = &self.src.body;
         let Expr::App { func, args } = b.exprs[e] else { return None };
         if args.len as usize != p.info().params.len() {
@@ -888,6 +871,11 @@ impl<'m, 'c> Copier<'m, 'c> {
             Expr::Global(d, _) => {
                 let def = &self.m.src.defs[d].body;
                 def.exprs[def.root]
+            }
+            Expr::Method(m, inst) => {
+                let inst = self.instantiation(&self.m.src.methods[m].quant, inst);
+                let (d, _) = self.m.src.resolve(&self.m.out.types, m, &inst)?;
+                Expr::Primitive(self.m.src.alias(d)?)
             }
             head => head,
         };
@@ -943,14 +931,21 @@ impl<'m, 'c> Copier<'m, 'c> {
                 return;
             }
         }
-        match b.exprs[e] {
-            // An integer literal of a `number` instantiated at `Float` is a float.
-            Expr::Int(n) => {
-                let ty = self.close(b.types[e]);
-                let float = self.m.out.types[ty] == Type::Float;
-                self.leaf(e, if float { Expr::Float(float::of_int(n)) } else { Expr::Int(n) });
+        // A whole literal at a type known now to be the machine's.
+        if let Expr::App { func, args } = b.exprs[e]
+            && let Expr::Method(m, _) = b.exprs[func]
+            && Some(m) == core.known.from_int
+            && let Expr::Int(n) = b.exprs[b.at(args, 0)]
+        {
+            let ty = self.close(b.types[e]);
+            match self.m.out.types[ty] {
+                Type::Int => return self.leaf(e, Expr::Int(n)),
+                Type::Float => return self.leaf(e, Expr::Float(float::of_int(n))),
+                _ => {}
             }
-            x @ (Expr::Float(_) | Expr::Char(_) | Expr::Str(_) | Expr::Prim(_) | Expr::Fail) => {
+        }
+        match b.exprs[e] {
+            x @ (Expr::Int(_) | Expr::Float(_) | Expr::Char(_) | Expr::Str(_) | Expr::Prim(_) | Expr::Fail) => {
                 self.leaf(e, x);
             }
             Expr::Local(v, inst) => {
@@ -962,6 +957,31 @@ impl<'m, 'c> Copier<'m, 'c> {
                 let inst = self.instantiation(&def.quant, inst);
                 let d = self.m.demand(Work::Instance(g, inst), def.site);
                 self.leaf(e, Expr::Global(d, Range::default()));
+            }
+            Expr::Method(m, inst) => {
+                let inst = self.instantiation(&core.methods[m].quant, inst);
+                let site = Site { span: b.spans[e], ..self.src.site };
+                let found = core.resolve(&self.m.out.types, m, &inst);
+                let primitive = match &found {
+                    Some((d, _)) => core.alias(*d).map(|k| &*core.primitives[k]),
+                    None => core.structural(m).map(Base::primitive),
+                };
+                let resolved = match (primitive, found) {
+                    (Some(name), _) => {
+                        let ty = self.close(b.types[e]);
+                        self.m.resolve(name, ty, site)
+                    }
+                    (None, Some((d, inst))) => {
+                        Some(self.m.call(Work::Instance(d, inst.into()), core.defs[d].site))
+                    }
+                    (None, None) => None,
+                };
+                let resolved = resolved.unwrap_or_else(|| {
+                    let ty = self.close(b.types[e]);
+                    self.m.unresolved(self.m.names.resolve(core.methods[m].name), ty, site);
+                    Expr::Fail
+                });
+                self.leaf(e, resolved);
             }
             Expr::Primitive(k) => {
                 let ty = self.close(b.types[e]);
@@ -1125,12 +1145,19 @@ impl<'m, 'c> Copier<'m, 'c> {
         k
     }
 
-    /// Schedules group `g`'s next copy (one at its quantifiers' defaults if nothing uses it),
+    /// Schedules group `g`'s next copy (if nothing uses it, one at its quantifiers' defaults,
+    /// or none if it has a context),
     /// or its finish when every copy is scheduled. A copy's values may use the group at new
     /// instantiations, so this runs again after each.
     fn next(&mut self, g: usize) {
         if self.groups[g].next == self.groups[g].copies.len() {
             if !self.groups[g].copies.is_empty() {
+                self.tasks.push(Task::Finish(g));
+                return;
+            }
+            let b = &self.src.body;
+            if self.groups[g].members.iter().any(|&(v, _)| b.vars[v].constrained) {
+                // A group with a context that nothing uses has no copy: no type resolves it.
                 self.tasks.push(Task::Finish(g));
                 return;
             }
@@ -1158,6 +1185,10 @@ impl<'m, 'c> Copier<'m, 'c> {
         let values =
             self.done.split_off(self.done.len() - group.copies.len() * group.members.len());
         let body = self.done.pop().expect("the body's copy");
+        if group.copies.is_empty() {
+            self.done.push(body);
+            return;
+        }
         let (ty, span) = (self.close(b.types[group.binding]), b.spans[group.binding]);
         let vars: Vec<VarId> = group.copies.iter().flat_map(|c| c.vars.iter().copied()).collect();
         let copy = match b.exprs[group.binding] {

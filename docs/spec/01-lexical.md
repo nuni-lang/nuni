@@ -48,11 +48,10 @@ newline). Comments, like the rest of the file, must be valid UTF-8.
 
 <a id="lex.literal.number-class"></a>
 **[lex.literal.number-class]** An integer literal (decimal digits, or `0x` followed by
-hexadecimal digits) has the constrained type `number`: it can be used as an `Int` or as a
-`Float`. A literal with a fraction or an exponent is a `Float`.
+hexadecimal digits) has any type with an instance of `Num`, such as `Int` or `Float` (types.literal). A literal with a fraction or an exponent is a `Float`.
 
 $$
-\frac{n \text{ is an integer literal}}{\Gamma \vdash n : \mathit{number}}
+\frac{n \text{ is an integer literal}}{\Gamma \vdash n : \mathtt{Num}\ a \Rightarrow a}
 \qquad
 \frac{f \text{ is a float literal}}{\Gamma \vdash f : \mathtt{Float}}
 $$

@@ -1,16 +1,18 @@
-//! Types (`Parse/Type.hs`).
+//! Types, and the contexts in front of them.
 //!
 //! ```text
-//! type ::= app ("->" app)*                      -- one flat `TArrow` node when there is an arrow
-//! app  ::= Upper term* | term                   -- `TCon` with its arguments
-//! term ::= Upper | lower | "()" | "(" type ("," type)* ")" | "{" record "}"
+//! type       ::= app ("->" app)*                  -- one flat `TArrow` node when there is an arrow
+//! app        ::= Upper term* | lower term* | term -- `TCon` or `TApp` with its arguments
+//! term       ::= Upper | lower | "()" | "(" type ("," type)* ")" | "{" record "}"
+//! context    ::= ( constraint | "(" constraint ("," constraint)+ ")" ) "=>"
+//! constraint ::= Upper term                       -- a class applied to one type
 //! ```
 //! `()` must have nothing between its parentheses: Elm reads `( )` as the start of a
 //! parenthesized type.
 
 use elmx_base::codes;
 
-use super::{ARROW, Parser};
+use super::{ARROW, FAT_ARROW, Parser};
 use crate::cst::SyntaxKind;
 use crate::lex::TokenKind;
 use crate::messages;
@@ -38,9 +40,84 @@ impl Parser<'_> {
         });
     }
 
-    /// `Upper term*` or a term (`Parse/Type.hs` `app`).
+    /// `Upper term*`, `lower term*` or a term: a variable with arguments is a `TApp`.
     fn type_app(&mut self) {
-        self.applied(Self::starts_type_term, Self::type_term, SyntaxKind::TCon);
+        if self.peek() != Some(TokenKind::LowerName) || !self.continues() {
+            self.applied(Self::starts_type_term, Self::type_term, SyntaxKind::TCon);
+            return;
+        }
+        let m = self.mark();
+        self.bump();
+        let head = self.pos;
+        self.repeat(Self::starts_type_term, Self::type_term);
+        self.finish(if self.pos == head { SyntaxKind::TVar } else { SyntaxKind::TApp }, m);
+    }
+
+    /// `ctx =>` in front of a type or a class or instance head, if one starts here
+    /// ([`Parser::starts_context`]): one constraint, or several in parentheses.
+    pub(super) fn context(&mut self) {
+        if !self.starts_context() {
+            return;
+        }
+        let m = self.mark();
+        if self.peek() == Some(TokenKind::LParen) {
+            let open = self.pos;
+            self.bump();
+            if self.comma_list(Self::constraint) == 1 {
+                self.error_at(codes::PARSE_ERROR, open, messages::ONE_CONSTRAINT_IN_PARENS);
+            }
+            self.expect(TokenKind::RParen, messages::UNCLOSED_PAREN);
+        } else {
+            self.constraint();
+        }
+        self.expect_word(FAT_ARROW, messages::MISSING_FAT_ARROW);
+        self.finish(SyntaxKind::Context, m);
+    }
+
+    /// Whether a context starts here: `=>` stands at bracket depth 0 before what can only be
+    /// a type ends (an arrow, a keyword, any other punctuation, or a token that does not
+    /// continue the construct). One look ahead per annotation and class or instance head.
+    fn starts_context(&self) -> bool {
+        let (mut k, mut depth) = (0, 0u32);
+        loop {
+            if !self.continues_at(k) {
+                return false;
+            }
+            match self.peek_at(k) {
+                Some(TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace) => depth += 1,
+                Some(TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace) if depth > 0 => {
+                    depth -= 1;
+                }
+                Some(TokenKind::Equals) => return depth == 0 && self.at_word(k, FAT_ARROW),
+                Some(TokenKind::Minus) if depth == 0 && self.at_word(k, ARROW) => return false,
+                Some(
+                    TokenKind::UpperName
+                    | TokenKind::QualUpper
+                    | TokenKind::LowerName
+                    | TokenKind::Comma
+                    | TokenKind::Colon
+                    | TokenKind::Bar
+                    | TokenKind::Minus
+                    | TokenKind::Gt,
+                ) => {}
+                _ => return false,
+            }
+            k += 1;
+        }
+    }
+
+    /// `Class type`, a `Constraint`: a class applied to one type term (in a context, and as an
+    /// instance's head).
+    pub(super) fn constraint(&mut self) {
+        let m = self.mark();
+        if self.at_upper() {
+            self.bump();
+            self.type_term();
+        } else {
+            self.error(codes::PARSE_ERROR, messages::MISSING_CLASS_NAME);
+            self.missing();
+        }
+        self.finish(SyntaxKind::Constraint, m);
     }
 
     /// One type term (`Parse/Type.hs` `term`).

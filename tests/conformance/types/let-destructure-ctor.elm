@@ -1,6 +1,6 @@
 -- elmx-test: types.let.destructure
 -- expect: accept
--- expect-type: h : t0 -> (elm/core:List.List number1, elm/core:List.List elm/core:String.String)
+-- expect-type: h : t0 -> (elm/core:List.List t1, elm/core:List.List elm/core:String.String)
 -- expect-type: mk : app:Main.Box t0
 -- expect-resolved: h = app:Main.mk,elm/core:List.cons ; elm/core:List.cons(_,_) elm/core:List.cons(_,_)
 -- expect-resolved: mk = app:Main.Box ;

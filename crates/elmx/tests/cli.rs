@@ -38,16 +38,16 @@ fn dump_types_of_the_literals_fixture() {
     let f = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/literals/src/Main.elm");
     let (out, _, code) = elmx(&["dump", "types", f]);
     assert_eq!(code, 0);
-    assert_eq!(out, "x : number\nf : a -> a\n");
+    assert_eq!(out, "x : Num a => a\nf : a -> a\n");
 }
 
 #[test]
 fn x_equals_one_dumps_as_number() {
     let f = write("x1.elm", "x = 1\n");
-    assert_eq!(elmx(&["dump", "types", &f]).0, "x : number\n");
+    assert_eq!(elmx(&["dump", "types", &f]).0, "x : Num a => a\n");
     assert_eq!(
         elmx(&["dump", "types", &f, "--json"]).0,
-        "[{\"name\":\"x\",\"type\":\"number\"}]\n"
+        "[{\"name\":\"x\",\"type\":\"Num a => a\"}]\n"
     );
     assert_eq!(elmx(&["dump", "types", "--json", &f]).0, elmx(&["dump", "types", &f, "--json"]).0);
 }
@@ -295,6 +295,27 @@ fn a_mismatch_names_the_types_that_differ() {
     );
 }
 
+/// The messages of `check` on a project whose `Main` is `src`, each from its `line:column`.
+fn check_messages(name: &str, src: &str) -> Vec<String> {
+    let dir = app_dir(name);
+    std::fs::write(std::path::Path::new(&dir).join("src/Main.elm"), src).unwrap();
+    let (_, err, code) = elmx(&["check", &dir]);
+    assert_eq!(code, 1, "{err}");
+    err.lines().filter_map(|l| l.split_once("Main.elm:").map(|(_, m)| m.to_owned())).collect()
+}
+
+#[test]
+fn a_superclass_cycle_is_named_at_its_first_class() {
+    let messages = check_messages(
+        "superclass-cycle-app",
+        "module Main exposing (..)\n\n\nclass D a => C a where\n    c : a -> Int\n\n\nclass C a => D a where\n    d : a -> Int\n",
+    );
+    assert_eq!(
+        messages,
+        ["4:14: error [names 3047]: the class `C` is its own superclass, through `D`"]
+    );
+}
+
 #[test]
 fn check_through_a_phase() {
     // regress: 6988ec8
@@ -452,14 +473,14 @@ fn an_unknown_name_offers_those_like_it() {
 fn check_finds_the_project_around_it() {
     let store = concat!(env!("CARGO_MANIFEST_DIR"), "/../../programs/links/src/Store.elm");
     let (out, err, code) = elmx_as_is(&["check", store]);
-    assert_eq!((out.as_str(), err.as_str(), code), ("No errors in 3 modules.\n", "", 0));
+    assert_eq!((out.as_str(), err.as_str(), code), ("No errors in 4 modules.\n", "", 0));
 }
 
 #[test]
 fn the_links_service_is_right() {
     let links = concat!(env!("CARGO_MANIFEST_DIR"), "/../../programs/links");
     let (out, err, code) = elmx(&["check", links]);
-    assert_eq!((out.as_str(), err.as_str(), code), ("Main: ok\nMainTest: ok\nStore: ok\n", "", 0));
+    assert_eq!((out.as_str(), err.as_str(), code), ("Main: ok\nMainTest: ok\nStore: ok\nUrl: ok\n", "", 0));
 }
 
 #[test]

@@ -7,6 +7,11 @@
 //! (`Constrain/Module.hs:71`, `letPort`; `:91`, `letCmd`; `:100`, `letSub`); after every
 //! group, the manager's functions are checked against Elm's shapes (`:109`,
 //! `constrainEffects`; `:172`, `checkMap`).
+//!
+//! The predicates the unannotated members' bodies need are reduced when those members are
+//! generalized, and each annotated body's at its end (`predicate`).
+
+use predicate::Signed;
 
 use super::*;
 
@@ -31,18 +36,18 @@ impl Infer<'_> {
                     // (Borrowed for the annotation; its new names are removed again after.)
                     let mut rigids = std::mem::take(&mut self.rtv);
                     let enclosing: Vec<Symbol> = rigids.keys().copied().collect();
-                    let t = self.header_annotation(ann, &mut rigids);
+                    let (t, context) = self.whole_annotation(ann, &mut rigids, None);
                     self.generalize_binder(t, outer, hir.locals[l].1);
                     if rigids.len() != enclosing.len() {
                         rigids.retain(|name, _| enclosing.contains(name));
                     }
                     self.rtv = rigids;
                     self.local_var[l] = t;
-                    self.local_generalized(l);
+                    self.local_generalized(l, &context);
                     t
                 }
                 (None, Some(l), None) => {
-                    let v = self.flex(None);
+                    let v = self.flex();
                     self.local_var[l] = v;
                     v
                 }
@@ -58,6 +63,7 @@ impl Infer<'_> {
         let annotated = |def: &LetDef| def.annotation.is_some() && def.local.is_some();
         // Elm's order (`recDefsHelp`): unannotated definitions and destructurings are solved
         // and generalized first; the annotated bodies, checked last, see them polymorphically.
+        let (mark, errors) = (self.pending.len(), self.diags.len());
         for (def, &v) in defs.iter().zip(&vars) {
             if def.pattern.is_some() {
                 let bv = self.expr(def.body);
@@ -68,6 +74,11 @@ impl Infer<'_> {
             }
         }
         self.cur_level = outer;
+        let atoms = self.reduce(mark);
+        if defs.iter().any(|d| d.pattern.is_some()) {
+            self.restrict(&atoms);
+        }
+        let on: Vec<(GlobalRef, Var)> = atoms.iter().map(|a| (a.class, a.var)).collect();
         let mut bound = Vec::new();
         for (def, &v) in defs.iter().zip(&vars) {
             if annotated(def) {
@@ -92,18 +103,25 @@ impl Infer<'_> {
                 }
             }
             for &l in &bound {
-                self.local_generalized(l);
+                self.local_generalized(l, &on);
             }
         }
+        self.pass_out(atoms, self.diags.len() > errors);
         self.cur_level = outer.inner();
         for (def, &v) in defs.iter().zip(&vars) {
             if !annotated(def) {
                 continue;
             }
             let at = at_of(def);
+            let l = def.local.expect("annotated");
+            let vars = self.gen_vars(self.local_gen[l]);
+            let context = self.local_context[l].clone();
             let skolems = self.check_annotated(
-                Binder::Local(def.local.expect("annotated")),
+                Binder::Local(l),
+                def.annotation,
                 v,
+                &vars,
+                &context,
                 def.params,
                 def.body,
             );
@@ -142,7 +160,7 @@ impl Infer<'_> {
                     };
                     match union {
                         Some(u) => {
-                            let msg = self.flex(None);
+                            let msg = self.flex();
                             let mine = self.effect_union(u, msg);
                             let theirs = self.app(out, &[msg]);
                             self.node(Content::Fn(mine, theirs))
@@ -184,7 +202,7 @@ impl Infer<'_> {
                 .find(|(_, d)| inf.interner.resolve(d.name) == name)
                 .map(|(i, _)| i)
         };
-        let mut f = || self.flex(None);
+        let mut f = || self.flex();
         let (s0, s1, s2, m1, m2, sm1, sm2) = (f(), f(), f(), f(), f(), f(), f());
         let never = self.app(TyCon::NEVER, &[]);
         let task = |inf: &mut Self, x: Var| inf.app(TyCon::TASK, &[never, x]);
@@ -216,7 +234,7 @@ impl Infer<'_> {
             let d = find(inf, name)?;
             let vars = inf.gen_vars(inf.def_gen[d]);
             let at = hir.defs[d].name_span;
-            let have = inf.instance_at(None, inf.def_var[d], &vars, at);
+            let have = inf.instance_at(None, inf.def_var[d], &vars, &[], at);
             inf.expect(have, want, at, Place::Other);
             Some(at)
         };
@@ -237,7 +255,7 @@ impl Infer<'_> {
         for (u, name) in [(cmd, "cmdMap"), (sub, "subMap")] {
             if let Some(u) = u {
                 self.cur_level = Level::TOP.inner().inner();
-                let (a, b) = (self.flex(None), self.flex(None));
+                let (a, b) = (self.flex(), self.flex());
                 let ab = self.node(Content::Fn(a, b));
                 let ua = self.effect_union(u, a);
                 let ub = self.effect_union(u, b);
@@ -267,29 +285,35 @@ impl Infer<'_> {
     pub(super) fn group(&mut self, group: &[DefIndex]) {
         let outer = self.cur_level;
         self.cur_level = outer.inner();
-        // Annotated members: their schemes come from the annotations, generalized first.
-        let mut rigid_of: HashMap<DefIndex, Var> = HashMap::default();
+        // Annotated members, and methods' definitions: their schemes come from the annotations
+        // (or the class), generalized first.
+        let mut rigid_of: HashMap<DefIndex, Signed> = HashMap::default();
         for &d in group {
-            if let Some(ann) = self.hir.defs[d].annotation {
-                let mut rigids = HashMap::default();
-                let t = self.header_annotation(ann, &mut rigids);
-                rigid_of.insert(d, t);
+            let written = self.hir.defs[d].annotation.map(Signature::Annotation);
+            if let Some(signature) = self.signature.get(&d).copied().or(written) {
+                rigid_of.insert(d, self.signed(signature));
             } else {
-                self.def_var[d] = self.flex(None);
+                self.def_var[d] = self.flex();
             }
         }
         // Annotated definitions are usable polymorphically while the group is checked.
         // In the group's order, so a cut's place does not depend on the map's.
         for &d in group {
-            if let Some(&t) = rigid_of.get(&d) {
-                self.generalize_binder(t, outer, self.hir.defs[d].name_span);
-                self.def_var[d] = t;
-                self.def_generalized(d);
+            if let Some(s) = rigid_of.get(&d) {
+                self.generalize_binder(s.ty, outer, self.hir.defs[d].name_span);
+                self.def_var[d] = s.ty;
+                self.def_generalized(d, &s.context);
+                if let Some(order) = &s.order {
+                    let vars = self.generic_roots(order);
+                    self.def_context[d] = self.positions(&s.context, &vars);
+                    self.def_gen[d] = VarRange::append(&mut self.gen_pool, &vars);
+                }
             }
         }
         // Elm's order (`recDefsHelp`): the unannotated members are solved and generalized
         // first, so the annotated bodies, checked last, see them polymorphically.
         let flexible = |d: DefIndex| !rigid_of.contains_key(&d);
+        let (mark, errors) = (self.pending.len(), self.diags.len());
         for &d in group {
             if flexible(d) {
                 let def = self.hir.defs[d];
@@ -299,19 +323,32 @@ impl Infer<'_> {
             }
         }
         self.cur_level = outer;
+        let atoms = self.reduce(mark);
+        let on: Vec<(GlobalRef, Var)> = atoms.iter().map(|a| (a.class, a.var)).collect();
         for &d in group {
             if flexible(d) {
                 let dv = self.def_var[d];
                 self.generalize_binder(dv, outer, self.hir.defs[d].name_span);
-                self.def_generalized(d);
+                self.def_generalized(d, &on);
             }
         }
+        self.pass_out(atoms, self.diags.len() > errors);
         // Each annotated body against a rigid (non-generic) copy of its annotation.
         self.cur_level = outer.inner();
         for &d in group {
-            if let Some(&ann) = rigid_of.get(&d) {
+            if let Some(s) = rigid_of.get(&d) {
                 let def = self.hir.defs[d];
-                self.check_annotated(Binder::Def(d), ann, def.params, def.body);
+                let vars = self.gen_vars(self.def_gen[d]);
+                let context = self.def_context[d].clone();
+                self.check_annotated(
+                    Binder::Def(d),
+                    def.annotation,
+                    s.ty,
+                    &vars,
+                    &context,
+                    def.params,
+                    def.body,
+                );
             }
         }
         self.cur_level = outer;

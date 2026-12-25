@@ -1,6 +1,6 @@
 -- elmx-test: types.import
 -- expect: accept
--- expect-type: a : (number0, elm/core:String.String)
+-- expect-type: a : (t0, elm/core:String.String)
 -- expect-type: b : app:Lib.Box elm/core:Char.Char
 -- expect-type: c : { x : app:Lib.Box elm/core:Basics.Int, y : elm/core:Basics.Int }
 -- expect-type: d : app:Lib.Box elm/core:Basics.Int

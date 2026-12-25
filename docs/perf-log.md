@@ -85,6 +85,16 @@ Seconds, best of 5; "Rust" is the ratio to the counterpart.
 Geometric mean against Rust: 4.19 at the start, 3.31, 3.41, 2.24, 2.07, 1.93, 1.78, 1.54, 1.48; with fusion 0.90.
 With Lines, Sort, Words and Lookup added: 1.04, 0.85, 0.88 (Sort made larger).
 
+### Type classes (2026-12-25)
+
+The compiler before them against the one with them, 15 interleaved runs each: the 18 programs 0.992 times as long
+(geometric mean), with code of the same size; `bench/compiler` 63.8 ms against 66.0, 48 MB both.
+
+`Json.encode` and `Json.decodeString` against hand-written encoders and decoders, a list of 1,000 records of six fields
+1,000 times, median of 5: writing 120 ms against 176, reading 226 ms against 379, 13.4 MB each. `programs/links` moved
+from the second to the first: 184,600 lists/s against 179,100 with 64 connections, 61 MB both, within noise. Its binary
+is 10 % larger, not from this but from `Task.andThen`, whose copies became larger when long chains were bounded.
+
 ## Rejected
 
 - **Aliases resolved while fusing, going down**: they hid the uses still to be counted, so pipelines were

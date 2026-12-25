@@ -28,10 +28,12 @@ use std::sync::Arc;
 use elmx_base::hash::FxHashMap as HashMap;
 use elmx_base::{ByteRange, FileId, IndexVec, Interner, NO_NAME, Range, Symbol};
 use elmx_ir::{
-    self as ir, Class, ExprKind, GlobalRef, Interface, ItemKind, ItemRef, LetDefId, Literal,
+    self as ir, ExprKind, GlobalRef, Interface, ItemKind, ItemRef, LetDefId, Literal,
     LocalId, PatId, PatKind, TyCon, TypeView, TypedIr,
 };
 
+use crate::codec;
+use crate::class::{self, ClassId, Head as InstanceHead, Instance, Method, MethodId};
 use crate::float;
 use crate::ir::{
     Arm, Body, Core, Def, DefId, Expr, ExprId, Known, PrimitiveRef, Reason, Site, StrId, Test,
@@ -77,6 +79,7 @@ pub fn lower(modules: &[Module<'_>], interfaces: &[Arc<Interface>], names: &Inte
         for m in modules {
             program.module(m);
         }
+        program.codec(modules);
         program.rank_defs();
         program.rank_fields();
         program.core
@@ -90,10 +93,6 @@ pub fn lower(modules: &[Module<'_>], interfaces: &[Arc<Interface>], names: &Inte
 
 /// The program being lowered: its Core so far, and how source names map into it.
 struct Program<'a> {
-    /// The functions behind recursive values ([`made_anew`]), after the modules'
-    /// definitions, which are `sources`.
-    makers: Vec<Def>,
-    sources: u32,
     core: Core,
     interfaces: &'a [Arc<Interface>],
     names: &'a Interner,
@@ -111,6 +110,12 @@ struct Program<'a> {
     or: Option<GlobalRef>,
     /// `List.cons`, a constructor when saturated.
     cons: Option<GlobalRef>,
+    /// Per `ModuleId`, the ID of its interface's first method.
+    first_method: Vec<MethodId>,
+    /// `Codec`'s classes, and the unions that derive them, with their modules.
+    encode: Option<ClassId>,
+    decode: Option<ClassId>,
+    derived: Vec<(ClassId, UnionId, elmx_base::ModuleId)>,
 }
 
 impl<'a> Program<'a> {
@@ -144,8 +149,6 @@ impl<'a> Program<'a> {
         core.first_def = defs.iter().map(|d| d.map(|(first, _)| first)).collect();
 
         let mut p = Program {
-            makers: Vec::new(),
-            sources: next,
             core,
             interfaces,
             names,
@@ -157,6 +160,10 @@ impl<'a> Program<'a> {
             and: None,
             or: None,
             cons: None,
+            first_method: Vec::with_capacity(interfaces.len()),
+            encode: None,
+            decode: None,
+            derived: Vec::new(),
         };
         p.and = p.core_value(Symbol::BASICS, "and");
         p.or = p.core_value(Symbol::BASICS, "or");
@@ -175,11 +182,118 @@ impl<'a> Program<'a> {
             maybe: p.unions.get(&TyCon::MAYBE).copied(),
             list_sort_by_rank: None,
             list_append: p.core_value(Symbol::LIST, "append").and_then(|g| p.def_of(g).ok()),
+            ..Known::default() // The classes', below.
         };
         for iface in interfaces {
             p.union_fields(iface);
         }
+        p.classes();
         p
+    }
+
+    /// Every interface's methods and classes, then their instances: [`Core::methods`],
+    /// [`Core::classes`] and [`Core::instances`]. An instance of a module not given to
+    /// lowering has no definitions, so it is left out: what needs it does not resolve.
+    fn classes(&mut self) {
+        let interfaces = self.interfaces;
+        let mut first_class = Vec::with_capacity(interfaces.len());
+        for iface in interfaces {
+            self.first_method.push(self.core.methods.next_index());
+            first_class.push(self.core.classes.next_index());
+            if iface.classes.is_empty() {
+                continue;
+            }
+            let types = self.convert(&iface.types, |t, _| t.var());
+            // Methods are numbered by class, then position: the order this walk adds them in.
+            for c in &iface.classes {
+                let class = self.core.classes.next_index();
+                let mut defaults = Vec::with_capacity(c.methods.len());
+                for (index, &k) in c.methods.iter().enumerate() {
+                    let m = &iface.methods[k as usize];
+                    self.core.methods.push(Method {
+                        name: m.name,
+                        class,
+                        index: index as u32,
+                        quant: iface.quantifiers(m.scheme).iter().map(|&q| types[q]).collect(),
+                        ty: types[m.scheme.ty],
+                    });
+                    defaults.push(m.default.and_then(|v| self.def_of(Self::value(iface, v)).ok()));
+                }
+                self.core.classes.push(class::Class { name: c.name, defaults });
+            }
+        }
+        for iface in interfaces {
+            for (k, c) in iface.classes.iter().enumerate() {
+                let g = GlobalRef {
+                    module: iface.module,
+                    item: ItemRef::new(ItemKind::Class, k as u32),
+                };
+                let class = ClassId(first_class[g.module.0 as usize].0 + k as u32);
+                let method = |name: &str| {
+                    let name = self.names.get(name)?;
+                    let (id, _) = self.core.methods.iter_enumerated()
+                        .find(|(_, m)| m.class == class && m.name == name)?;
+                    Some(id)
+                };
+                match ir::CoreClass::of(iface.canonical, c.name) {
+                    Some(ir::CoreClass::Eq) => self.core.known.eq = Some(class),
+                    Some(ir::CoreClass::Ord) => self.core.known.ord = Some(class),
+                    Some(ir::CoreClass::Num) => {
+                        (self.core.known.from_int, self.core.known.negate) =
+                            (method("fromInt"), method("neg"));
+                    }
+                    Some(ir::CoreClass::Encode) => self.encode = Some(class),
+                    Some(ir::CoreClass::Decode) => self.decode = Some(class),
+                    None => {}
+                }
+            }
+        }
+        for iface in interfaces {
+            for i in &iface.instances {
+                let Some(head) = self.instance_head(i.head) else { continue };
+                let class =
+                    ClassId(first_class[i.class.module.0 as usize].0 + i.class.item.index());
+                if i.derived
+                    && [self.encode, self.decode].contains(&Some(class))
+                    && let InstanceHead::Union(u) = head
+                {
+                    self.derived.push((class, u, iface.module));
+                    continue;
+                }
+                let mut methods = vec![None; self.core.classes[class].defaults.len()];
+                let defs = i.methods.iter().map(|&(m, value)| {
+                    let index = self.core.methods[self.method(m)].index as usize;
+                    Some((index, self.def_of(Self::value(iface, value)).ok()?))
+                });
+                let Some(defs) = defs.collect::<Option<Vec<_>>>() else { continue };
+                for (index, d) in defs {
+                    methods[index] = Some(d);
+                }
+                self.core.instances.insert((class, head), Instance { methods });
+            }
+        }
+    }
+
+    /// Value `k` of `iface`, as a reference.
+    fn value(iface: &Interface, k: u32) -> GlobalRef {
+        GlobalRef { module: iface.module, item: ItemRef::new(ItemKind::Value, k) }
+    }
+
+    /// Method `g`'s ID.
+    fn method(&self, g: GlobalRef) -> MethodId {
+        MethodId(self.first_method[g.module.0 as usize].0 + g.item.index())
+    }
+
+    /// The head of an instance for type constructor `con`, if the program has it.
+    fn instance_head(&self, con: TyCon) -> Option<InstanceHead> {
+        Some(match con {
+            TyCon::INT => InstanceHead::Int,
+            TyCon::FLOAT => InstanceHead::Float,
+            TyCon::CHAR => InstanceHead::Char,
+            TyCon::STRING => InstanceHead::String,
+            TyCon::LIST => InstanceHead::Union(UnionId::LIST),
+            _ => InstanceHead::Union(*self.unions.get(&con)?),
+        })
     }
 
     /// The tuple of `arity` parts, added when first met.
@@ -187,7 +301,7 @@ impl<'a> Program<'a> {
         if let Some(&u) = self.tuples.get(&arity) {
             return u;
         }
-        let params = (0..arity).map(|_| self.core.types.var(None)).collect();
+        let params = (0..arity).map(|_| self.core.types.var()).collect();
         let u = self.core.unions.push(Union::tuple(params));
         self.tuples.insert(arity, u);
         u
@@ -213,16 +327,16 @@ impl<'a> Program<'a> {
             return;
         }
         let mut by_name: HashMap<Symbol, TypeId> = HashMap::default();
-        let types = self.convert(&iface.types, |t, class, name| match name {
-            Some(n) => *by_name.entry(n).or_insert_with(|| t.var(class)),
-            None => t.var(class),
+        let types = self.convert(&iface.types, |t, name| match name {
+            Some(n) => *by_name.entry(n).or_insert_with(|| t.var()),
+            None => t.var(),
         });
         for (k, u) in iface.unions.iter().enumerate() {
             // A parameter no constructor mentions has no node: it gets a variable of its own.
             let params = u
                 .params
                 .iter()
-                .map(|p| *by_name.entry(*p).or_insert_with(|| self.core.types.var(None)))
+                .map(|p| *by_name.entry(*p).or_insert_with(|| self.core.types.var()))
                 .collect();
             let fields =
                 |k: &u32| iface.ctors[*k as usize].args.iter().map(|&a| types[a]).collect();
@@ -245,13 +359,13 @@ impl<'a> Program<'a> {
     fn convert(
         &mut self,
         table: &ir::TypeTable,
-        mut var: impl FnMut(&mut Types, Option<Class>, Option<Symbol>) -> TypeId,
+        mut var: impl FnMut(&mut Types, Option<Symbol>) -> TypeId,
     ) -> IndexVec<ir::TypeId, TypeId> {
         let mut out: IndexVec<ir::TypeId, TypeId> = IndexVec::with_capacity(table.len());
         for i in 0..table.len() as u32 {
             let node = match table.view(ir::TypeId(i)) {
-                TypeView::Var { class, name, .. } => {
-                    out.push(var(&mut self.core.types, class, name));
+                TypeView::Var { name, .. } => {
+                    out.push(var(&mut self.core.types, name));
                     continue;
                 }
                 TypeView::Alias { actual, .. } => {
@@ -271,6 +385,9 @@ impl<'a> Program<'a> {
                             None => Type::Error,
                         },
                     }
+                }
+                TypeView::VarApp(f, args) => {
+                    Type::VarApp(std::iter::once(f).chain(args.iter().copied()).map(|a| out[a]).collect())
                 }
                 TypeView::Fn(a, b) => Type::Fn([out[a], out[b]]),
                 TypeView::Unit => Type::Union(UnionId::UNIT, [].into()),
@@ -292,33 +409,12 @@ impl<'a> Program<'a> {
     fn module(&mut self, m: &Module<'_>) {
         let typed = m.typed;
         let hir = &typed.hir;
-        let types = self.convert(&typed.types, |t, class, _| t.var(class));
-        // Each definition's recursive group, if it is in one, and what makes a recursive value.
-        let mut group_of = vec![None; hir.defs.len()];
-        let mut makers = vec![None; hir.defs.len()];
-        for (k, (group, &recursive)) in hir.sccs().zip(&hir.scc_recursive).enumerate() {
-            for &d in group.iter().filter(|_| recursive) {
-                let def = &hir.defs[d];
-                group_of[d.0 as usize] = Some(k);
-                if def.params.len == 0 && !matches!(hir.exprs[def.body], ExprKind::Lambda { .. }) {
-                    makers[d.0 as usize] = Some(());
-                }
-            }
-        }
-        let mut next = self.sources + self.makers.len() as u32;
-        let makers: Vec<Option<DefId>> = makers
-            .into_iter()
-            .map(|m| m.map(|()| {
-                next += 1;
-                DefId(next - 1)
-            }))
-            .collect();
+        let types = self.convert(&typed.types, |t, _| t.var());
         let home = self.interfaces[hir.module.0 as usize].canonical;
         let mut locals = hir.locals.iter().map(|_| None).collect();
         for (d, def) in hir.defs.iter_enumerated() {
             let scheme = typed.def_scheme[d];
             let ty = types[scheme.ty];
-            let scheme_type = ty;
             let mut lw = Lowering {
                 p: self,
                 m,
@@ -328,39 +424,59 @@ impl<'a> Program<'a> {
                 poison: None,
             };
             let root = lw.function(def.params, def.body, ty, def.name_span);
-            let mut body = lw.finish(root, ty);
+            let body = lw.finish(root, ty);
             let site = Site { name: def.name, home, file: m.file, span: def.name_span };
             let quant: Vec<TypeId> = typed.quantifiers(scheme).iter().map(|&q| types[q]).collect();
-            if let Some(group) = group_of[d.0 as usize] {
-                let first = self.defs[hir.module.0 as usize].expect("a module given to lowering").0;
-                let maker = |e: Expr| {
-                    let Expr::Global(g, at) = e else { return None };
-                    let k = g.0.checked_sub(first.0)? as usize;
-                    let maker = (*makers.get(k)?).filter(|_| group_of[k] == Some(group))?;
-                    Some(Expr::Global(maker, at))
-                };
-                made_anew(&mut body, &mut self.core.types, maker);
-            }
-            if let Some(maker) = makers[d.0 as usize] {
-                let types = &mut self.core.types;
-                let ty = maker_type(types, ty);
-                let root = body.root;
-                body.root = make(&mut body, types, root, site.span);
-                self.makers.push(Def { site, rank: 0, quant: quant.clone(), ty, body });
-                body = Body::default();
-                let at = body.list(quant.iter().map(|q| q.0));
-                body.root = made(&mut body, types, Expr::Global(maker, at), scheme_type, site.span);
-            }
-            self.core.defs.push(Def { site, rank: 0, quant, ty: scheme_type, body });
+            let constrained = !typed.context(scheme).is_empty();
+            self.core.defs.push(Def { site, rank: 0, quant, constrained, ty, body });
         }
+    }
+
+    /// The instances of `Encode` and `Decode` the compiler writes ([`crate::codec`]), if the
+    /// program uses the classes: something other than `Codec` and `Json` does.
+    fn codec(&mut self, modules: &[Module<'_>]) {
+        let (Some(encode), Some(decode)) = (self.encode, self.decode) else { return };
+        let names = self.names;
+        let formats = ["Codec", "Json"];
+        let of_format = |s: Site| {
+            (s.home.author, s.home.project) == (Symbol::ELM, Symbol::CORE)
+                && formats.contains(&names.resolve(s.home.module))
+        };
+        let core = &self.core;
+        let used = core.defs.iter().filter(|d| !of_format(d.site)).any(|d| {
+            d.body.exprs.iter().any(|x| match *x {
+                Expr::Global(g, _) => of_format(core.defs[g].site),
+                Expr::Method(m, _) => [encode, decode].contains(&core.methods[m].class),
+                _ => false,
+            })
+        });
+        if !used {
+            return;
+        }
+        let functions = codec::FUNCTIONS.iter().map(|&name| {
+            let g = self.core_value(Symbol::CODEC, name)?;
+            Some((name, self.def_of(g).ok()?))
+        });
+        let Some(functions) = functions.collect::<Option<HashMap<_, _>>>() else { return };
+        let site = |module: elmx_base::ModuleId, name: Symbol| {
+            let m = modules.iter().find(|m| m.typed.hir.module == module)?;
+            let home = self.interfaces[module.0 as usize].canonical;
+            Some(Site { name, home, file: m.file, span: ByteRange::new(0, 0) })
+        };
+        let home = self.core.defs[functions["field"]].site;
+        let derived = std::mem::take(&mut self.derived);
+        let derived = derived.into_iter().filter_map(|(c, u, m)| Some((c, u, site(m, home.name)?)));
+        let derived = derived.collect();
+        let tuples = [self.tuple(2), self.tuple(3)];
+        let text = |s: Symbol| names.resolve(s);
+        let parts =
+            codec::Parts { encode, decode, home, functions, tuples, derived, text: &text };
+        codec::add(&mut self.core, &parts);
     }
 
     /// Ranks every definition in the order of globals: by name, then module name, then
     /// package, bytewise with a prefix first.
     fn rank_defs(&mut self) {
-        for maker in std::mem::take(&mut self.makers) {
-            self.core.defs.push(maker);
-        }
         let names = self.names;
         let key = |d: &Def| {
             let Site { name, home: h, .. } = d.site;
@@ -441,50 +557,6 @@ pub(crate) struct Lowering<'p, 'a, 'm> {
     poison: Option<ByteRange>,
 }
 
-// A recursive value refers to itself in a function, as a task that repeats does:
-//
-//     lines = readLine |> andThen (\line -> lines)
-//
-// Nothing here can hold itself, so in its own group such a value is made anew at each use, by a
-// function of `()`: only what goes round and round is made more than once. One that needs itself to
-// be made is a recursion without end, and stops as one. The frontend refuses them in a `let`.
-
-/// `() -> t`.
-fn maker_type(types: &mut Types, t: TypeId) -> TypeId {
-    let unit = types.intern(Type::Union(UnionId::UNIT, [].into()));
-    types.arrows(&[unit], t)
-}
-
-/// `\() -> value`.
-fn make(body: &mut Body, types: &mut Types, value: ExprId, span: ByteRange) -> ExprId {
-    let unit = types.intern(Type::Union(UnionId::UNIT, [].into()));
-    let ty = maker_type(types, body.types[value]);
-    let param = body.var(NO_NAME, unit, &[]);
-    let params = body.list([param.0]);
-    body.push(Expr::Lam { params, body: value }, ty, span)
-}
-
-/// `maker ()`, of type `t`.
-fn made(body: &mut Body, types: &mut Types, maker: Expr, t: TypeId, span: ByteRange) -> ExprId {
-    let unit = types.intern(Type::Union(UnionId::UNIT, [].into()));
-    let ty = maker_type(types, t);
-    let func = body.push(maker, ty, span);
-    let arg = body.push(Expr::Con { tag: 0, args: Range::default() }, unit, span);
-    let args = body.list([arg.0]);
-    body.push(Expr::App { func, args }, t, span)
-}
-
-/// Calls the function `maker` gives for a use of a recursive value, at each one.
-fn made_anew(body: &mut Body, types: &mut Types, maker: impl Fn(Expr) -> Option<Expr>) {
-    for k in 0..body.exprs.len() as u32 {
-        let e = ExprId(k);
-        if let Some(maker) = maker(body.exprs[e]) {
-            let call = made(body, types, maker, body.types[e], body.spans[e]);
-            body.exprs[e] = body.exprs[call];
-        }
-    }
-}
-
 impl<'a, 'm> Lowering<'_, 'a, 'm> {
     /// The body with `root`, or one [`Reason::Error`] node at the first poison.
     fn finish(mut self, root: ExprId, ty: TypeId) -> Body {
@@ -542,6 +614,7 @@ impl<'a, 'm> Lowering<'_, 'a, 'm> {
         let quant: Vec<TypeId> =
             typed.quants[typed.local_quant[l].as_usize()].iter().map(|&q| self.ty(q)).collect();
         let v = self.body.var(typed.hir.locals[l].0, self.ty(typed.local_type[l]), &quant);
+        self.body.vars[v].constrained = typed.local_context[l].len > 0;
         self.locals[l] = Some(v);
         v
     }
@@ -706,11 +779,20 @@ impl<'a, 'm> Lowering<'_, 'a, 'm> {
         let hir = &typed.hir;
         let (ty, span) = (self.ty(typed.expr_type[e]), hir.expr_span[e]);
         let expr = match hir.exprs[e] {
-            // An integer literal is a `number`: one at `Float` is a float.
-            ExprKind::Literal(Literal::Int(l)) if self.core().types[ty] == Type::Float => {
-                Expr::Float(float::of_int(hir.lit_ints[l]))
+            // An integer literal is any number: at a type other than the two of the machine,
+            // its class's `fromInt` of it.
+            ExprKind::Literal(Literal::Int(l)) => {
+                let n = hir.lit_ints[l];
+                match (&self.core().types[ty], self.p.core.known.from_int) {
+                    (Type::Float, _) => Expr::Float(float::of_int(n)),
+                    (Type::Int, _) | (_, None) => Expr::Int(n),
+                    (_, Some(from_int)) => {
+                        let int = self.p.core.types.intern(Type::Int);
+                        let n = self.push(Expr::Int(n), int, span);
+                        self.at_method(from_int, n, int, ty, span)
+                    }
+                }
             }
-            ExprKind::Literal(Literal::Int(l)) => Expr::Int(hir.lit_ints[l]),
             ExprKind::Literal(Literal::Float(l)) => match float::literal(hir.lit_texts.get(l)) {
                 Some(bits) => Expr::Float(bits),
                 None => Expr::Unsupported(Reason::Error),
@@ -733,11 +815,16 @@ impl<'a, 'm> Lowering<'_, 'a, 'm> {
             }
             ExprKind::Negate(x) => {
                 let x = self.expr(x);
-                let negate = self.p.primitive("Basics.negate".to_owned());
-                let fn_ty = self.p.core.types.arrows(&[ty], ty);
-                let func = self.push(Expr::Primitive(negate), fn_ty, span);
-                let args = self.body.list([x.0]);
-                Expr::App { func, args }
+                match (&self.core().types[ty], self.p.core.known.negate) {
+                    (Type::Int | Type::Float, _) | (_, None) => {
+                        let negate = self.p.primitive("Basics.negate".to_owned());
+                        let fn_ty = self.p.core.types.arrows(&[ty], ty);
+                        let func = self.push(Expr::Primitive(negate), fn_ty, span);
+                        let args = self.body.list([x.0]);
+                        Expr::App { func, args }
+                    }
+                    (_, Some(negate)) => self.at_method(negate, x, ty, ty, span),
+                }
             }
             ExprKind::List(xs) => return self.list(xs, ty, span),
             ExprKind::If { branches, otherwise } => {
@@ -923,6 +1010,22 @@ impl<'a, 'm> Lowering<'_, 'a, 'm> {
         self.lets(&binds, update, ty, span)
     }
 
+    /// Method `m` of `Num` at `ty`, applied to `x` of type `from`.
+    fn at_method(
+        &mut self,
+        m: MethodId,
+        x: ExprId,
+        from: TypeId,
+        ty: TypeId,
+        span: ByteRange,
+    ) -> Expr {
+        let inst = self.body.list([ty.0]);
+        let fn_ty = self.p.core.types.arrows(&[from], ty);
+        let func = self.push(Expr::Method(m, inst), fn_ty, span);
+        let args = self.body.list([x.0]);
+        Expr::App { func, args }
+    }
+
     /// The instantiation the frontend recorded for use `e`, if any.
     fn instantiation(&mut self, e: ir::ExprId) -> Range<TypeId> {
         let typed = self.m.typed;
@@ -941,7 +1044,8 @@ impl<'a, 'm> Lowering<'_, 'a, 'm> {
         let expr = match g.item.kind() {
             ItemKind::Ctor => return self.ctor_value(g, ty, span),
             ItemKind::Alias => return self.record_ctor(g, ty, span),
-            ItemKind::Union => unreachable!("a type is not a value"),
+            ItemKind::Union | ItemKind::Class => unreachable!("a type or a class is not a value"),
+            ItemKind::Method => Expr::Method(self.p.method(g), self.instantiation(e)),
             ItemKind::Value => match self.p.def_of(g) {
                 Ok(d) => Expr::Global(d, self.instantiation(e)),
                 Err(reason) => Expr::Unsupported(reason),
@@ -1006,6 +1110,11 @@ impl<'a, 'm> Lowering<'_, 'a, 'm> {
             acc = match step {
                 Step::Let(var, value) => self.push(Expr::Let { var, value, body: acc }, ty, span),
                 Step::Rec(binds) => {
+                    // A group is copied per instantiation as a whole, so a member of one with a
+                    // context is copied as one ([`crate::ir::Binder::constrained`]).
+                    if binds.iter().any(|&(v, _)| self.body.vars[v].constrained) {
+                        binds.iter().for_each(|&(v, _)| self.body.vars[v].constrained = true);
+                    }
                     let binds = self.body.list(binds.iter().flat_map(|&(v, e)| [v.0, e.0]));
                     self.push(Expr::LetRec { binds, body: acc }, ty, span)
                 }

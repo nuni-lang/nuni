@@ -1,10 +1,10 @@
 -- elmx-test: types.class
 -- expect: accept
--- expect-type: f : comparable0 -> comparable0
--- expect-type: g : elm/core:List.List number0
--- expect-type: h : appendable0 -> appendable0
--- expect-type: k : elm/core:List.List (number0, number1)
--- expect-type: t : (number0, elm/core:String.String)
+-- expect-type: f : t0 -> t0
+-- expect-type: g : elm/core:List.List t0
+-- expect-type: h : t0 -> t0
+-- expect-type: k : elm/core:List.List (t0, t1)
+-- expect-type: t : (t0, elm/core:String.String)
 -- expect-resolved: f = ;
 -- expect-resolved: g = app:Main.f ;
 -- expect-resolved: h = ;

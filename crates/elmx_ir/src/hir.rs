@@ -27,40 +27,47 @@ pub enum ItemKind {
     Union,
     /// A type alias.
     Alias,
+    /// A class.
+    Class,
+    /// A class's method: a value of the class's module.
+    Method,
 }
 
-/// A reference to an item of a module's [`Interface`]: the kind in the top 2 bits, the index
+/// A reference to an item of a module's [`Interface`]: the kind in the top 3 bits, the index
 /// into the matching interface vector below them. The index is the same in the home module
 /// and in importers.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ItemRef(u32);
 
 impl ItemRef {
-    /// Builds a reference. Panics if `index` needs more than 30 bits.
+    /// The bits of the kind.
+    const KIND_BITS: u32 = 3;
+    /// The bits of the index.
+    const INDEX_BITS: u32 = 32 - Self::KIND_BITS;
+    /// The kinds, by code: in declaration order, so `KINDS[kind as usize]` is `kind`.
+    const KINDS: [ItemKind; 6] = [
+        ItemKind::Value,
+        ItemKind::Ctor,
+        ItemKind::Union,
+        ItemKind::Alias,
+        ItemKind::Class,
+        ItemKind::Method,
+    ];
+
+    /// Builds a reference. Panics if `index` needs more than [`ItemRef::INDEX_BITS`] bits.
     pub fn new(kind: ItemKind, index: u32) -> Self {
-        assert!(index < 1 << 30, "item index overflow");
-        let k = match kind {
-            ItemKind::Value => 0,
-            ItemKind::Ctor => 1,
-            ItemKind::Union => 2,
-            ItemKind::Alias => 3,
-        };
-        ItemRef((k << 30) | index)
+        assert!(index < 1 << Self::INDEX_BITS, "item index overflow");
+        ItemRef(((kind as u32) << Self::INDEX_BITS) | index)
     }
 
     /// The kind.
     pub fn kind(self) -> ItemKind {
-        match self.0 >> 30 {
-            0 => ItemKind::Value,
-            1 => ItemKind::Ctor,
-            2 => ItemKind::Union,
-            _ => ItemKind::Alias,
-        }
+        Self::KINDS[(self.0 >> Self::INDEX_BITS) as usize]
     }
 
     /// The index into the interface vector for [`ItemRef::kind`].
     pub fn index(self) -> u32 {
-        self.0 & ((1 << 30) - 1)
+        self.0 & ((1 << Self::INDEX_BITS) - 1)
     }
 }
 
@@ -77,7 +84,7 @@ impl GlobalRef {
     /// The built-in `List` type (`elm/core:List.List`), which no module defines: Elm puts it
     /// into every module's unqualified type scope by itself (`Canonicalize/Environment/
     /// Foreign.hs:62-64`). A reserved module ID; its item is union 0.
-    pub const LIST: GlobalRef = GlobalRef { module: ModuleId(u32::MAX), item: ItemRef(2 << 30) };
+    pub const LIST: GlobalRef = GlobalRef { module: ModuleId(u32::MAX), item: ItemRef((ItemKind::Union as u32) << ItemRef::INDEX_BITS) };
 }
 
 /// An expression literal: its kind, which is all inference reads, and its value in the
@@ -248,11 +255,20 @@ const _: () = assert!(size_of::<PatKind>() <= 16);
 pub enum AnnKind {
     /// A type variable, by name.
     Var(Symbol),
-    /// A union or alias applied to arguments: an index into [`Hir::heads`], AnnIds in `extra`.
+    /// A union, primitive type or alias applied to arguments: an index into [`Hir::heads`],
+    /// AnnIds in `extra`. An alias has all its arguments; a union or a primitive type, as an
+    /// argument of another type, may have fewer (`T List`, a partial application).
     App {
         /// The type, in [`Hir::heads`].
         head: u32,
         /// Arguments.
+        args: Range<AnnId>,
+    },
+    /// A type variable applied to arguments (`f a`): its name, AnnIds in `extra`.
+    VarApp {
+        /// The variable.
+        var: Symbol,
+        /// Arguments, one or more.
         args: Range<AnnId>,
     },
     /// `a -> b`.
@@ -290,6 +306,81 @@ pub struct Def {
     pub annotation: Option<AnnId>,
     /// Whether the module exposes it.
     pub exposed: bool,
+    /// What it belongs to.
+    pub owner: Owner,
+}
+
+/// What a top-level definition belongs to: only the module's own are named by the module's
+/// names; a default method or an instance's method is reached through its class.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Owner {
+    /// A definition of the module (or a primitive).
+    Module,
+    /// A method's default definition, in a class.
+    Class,
+    /// A method's definition in an instance.
+    Instance,
+}
+
+/// A constraint of a context: a class on a type variable (`Eq a`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Constraint {
+    /// The class.
+    pub class: GlobalRef,
+    /// The constrained variable.
+    pub var: Symbol,
+    /// Byte range of the constraint.
+    pub span: ByteRange,
+}
+
+/// A class declaration.
+#[derive(Clone, Debug)]
+pub struct ClassDecl {
+    /// The name.
+    pub name: Symbol,
+    /// Byte range of the name.
+    pub name_span: ByteRange,
+    /// The class's type variable.
+    pub var: Symbol,
+    /// The superclasses, each a constraint on [`ClassDecl::var`].
+    pub supers: Vec<Constraint>,
+    /// The methods, in order. Method `k` of the module overall (classes in source order) is
+    /// `ItemRef(Method, k)`.
+    pub methods: Vec<MethodDecl>,
+    /// What importers see: `Class(..)` the class and its methods, `Class` the name alone.
+    pub visibility: Visibility,
+}
+
+/// One method of a class.
+#[derive(Clone, Copy, Debug)]
+pub struct MethodDecl {
+    /// The name.
+    pub name: Symbol,
+    /// Byte range of the name.
+    pub name_span: ByteRange,
+    /// Its annotation, which mentions the class's variable.
+    pub annotation: AnnId,
+    /// Its default definition (owned by [`Owner::Class`]), if any.
+    pub default: Option<DefIndex>,
+}
+
+/// An instance declaration: `instance context => Class (Head vars…) where …`.
+#[derive(Clone, Debug)]
+pub struct InstanceDecl {
+    /// The class.
+    pub class: GlobalRef,
+    /// The head's type constructor: a union, a primitive type or [`GlobalRef::LIST`].
+    pub head: GlobalRef,
+    /// The distinct variables the head applies it to, possibly fewer than its parameters
+    /// (`Functor (Result e)`).
+    pub vars: Vec<Symbol>,
+    /// The constraints on [`InstanceDecl::vars`].
+    pub context: Vec<Constraint>,
+    /// Each method it defines (`ItemRef(Method, _)` of the class) with its definition (owned
+    /// by [`Owner::Instance`]), in source order.
+    pub methods: Vec<(GlobalRef, DefIndex)>,
+    /// Byte range of the head.
+    pub span: ByteRange,
 }
 
 /// A union type declaration.
@@ -306,6 +397,8 @@ pub struct UnionDecl {
     pub ctors: Vec<CtorDecl>,
     /// What importers see.
     pub visibility: Visibility,
+    /// The classes its deriving clause names, each with its byte range.
+    pub deriving: Vec<(GlobalRef, ByteRange)>,
 }
 
 /// One constructor of a union.
@@ -409,6 +502,14 @@ pub struct Hir {
     pub effect_sub: Option<u32>,
     /// `infix` declarations.
     pub binops: Vec<BinopDecl>,
+    /// Classes, in source order.
+    pub classes: Vec<ClassDecl>,
+    /// Instances, in source order.
+    pub instances: Vec<InstanceDecl>,
+    /// The context of each annotation that has one, by its root, sorted.
+    pub contexts: Vec<(AnnId, Vec<Constraint>)>,
+    /// Where the type of each annotation starts, by its root, sorted: a context stands before.
+    pub type_starts: Vec<(AnnId, u32)>,
     /// `let` definitions.
     pub let_defs: IndexVec<LetDefId, LetDef>,
     /// Expressions.
@@ -474,6 +575,32 @@ impl Hir {
     pub fn ctor_slots(&self) -> Vec<(u32, u32)> {
         let slots = self.unions.iter().enumerate();
         slots.flat_map(|(u, d)| (0..d.ctors.len() as u32).map(move |t| (u as u32, t))).collect()
+    }
+
+    /// Each of the module's methods, `ItemRef(Method, k)` at index `k` (classes in source
+    /// order, then their methods).
+    pub fn methods(&self) -> impl Iterator<Item = &MethodDecl> {
+        self.classes.iter().flat_map(|c| &c.methods)
+    }
+
+    /// The class of method `item` (`ItemRef(Method, k)`), an index into [`Hir::classes`].
+    pub fn method_class(&self, item: ItemRef) -> usize {
+        let mut k = item.index() as usize;
+        for (c, d) in self.classes.iter().enumerate() {
+            if k < d.methods.len() {
+                return c;
+            }
+            k -= d.methods.len();
+        }
+        unreachable!("method {} of {} classes", item.index(), self.classes.len())
+    }
+
+    /// The context of the annotation rooted at `ann` (empty if it has none).
+    pub fn context(&self, ann: AnnId) -> &[Constraint] {
+        match self.contexts.binary_search_by_key(&ann, |c| c.0) {
+            Ok(i) => &self.contexts[i].1,
+            Err(_) => &[],
+        }
     }
 
     /// Whether `d` is in a recursive group.

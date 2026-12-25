@@ -19,7 +19,7 @@ use elmx_ir::Interface;
 
 use crate::decide::{self, Analysis, Decision, Reason};
 use crate::pool::{self, Next, Workers};
-use crate::{Analyzed, Module, Options, Pool, Verdict};
+use crate::{Analyzed, Module, Options, Pool, Verdict, analyze};
 
 /// What phase 3 gives one module: its verdict, and what its analysis produced.
 #[derive(Default)]
@@ -124,25 +124,34 @@ pub(crate) fn run(
                 }
             };
             let Some(((i, job), q)) = pool.take(next) else { return };
-            // The imports' published interfaces (every import has finished `Accept`), cloned
-            // under the lock the take still holds; an `Alone` analysis reads none.
-            let ifaces: Vec<Option<Arc<Interface>>> = if job == Analysis::Alone {
-                Vec::new()
+            // The imports' and the dependencies' published interfaces (every import has
+            // finished `Accept`, so every dependency has), cloned under the lock the take still
+            // holds; an `Alone` analysis reads none.
+            let published = |m: usize| q.jobs.results[m].analyzed.interface.clone();
+            let (ifaces, deps): (Vec<Option<Arc<Interface>>>, Vec<Arc<Interface>>) = if job
+                == Analysis::Alone
+            {
+                (Vec::new(), Vec::new())
             } else {
-                modules[i]
-                    .targets
-                    .iter()
-                    .map(|t| {
-                        t.and_then(|m| q.jobs.results[m.0 as usize].analyzed.interface.clone())
-                    })
-                    .collect()
+                let imports_of =
+                    |m: usize| modules[m].imports.iter().map(|d| d.0 as usize).collect();
+                let roots = imports_of(i);
+                (
+                    modules[i].targets.iter().map(|t| published(t.as_ref()?.0 as usize)).collect(),
+                    analyze::dependencies(roots, imports_of)
+                        .into_iter()
+                        .filter_map(published)
+                        .collect(),
+                )
             };
             drop(q);
             let m = &modules[i];
             let interfaces: Vec<Option<&Interface>> = ifaces.iter().map(Option::as_deref).collect();
+            let deps: Vec<&Interface> = deps.iter().map(Arc::as_ref).collect();
             let (verdict, analyzed) = meter.job(|| {
                 let id = ModuleId(i as u32);
-                m.analyze(id, job, interner, &field_rank, &interfaces, options)
+                let others = analyze::Others { imports: &interfaces, deps: &deps };
+                m.analyze(id, job, interner, &field_rank, &others, options)
             });
             let inject = options.inject.bookkeeping(Pool::Analyze, &m.name);
             pool.done(inject, |q| {

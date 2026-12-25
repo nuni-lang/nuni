@@ -51,6 +51,7 @@ impl Lower<'_> {
                     params,
                     ctors: Vec::new(),
                     visibility: Visibility::Private,
+                    deriving: Vec::new(),
                 });
                 ItemRef::new(ItemKind::Union, i)
             } else {
@@ -230,6 +231,7 @@ impl Lower<'_> {
         out.clear();
         match Type::of(t, id) {
             Type::Con(c) => c.args_into(out),
+            Type::App(a) => a.args_into(out),
             Type::Arrow(a) => a.parts_into(out),
             Type::Tuple(p) => p.parts_into(out),
             Type::Paren(p) => out.extend(p.inner()),
@@ -266,6 +268,7 @@ impl Lower<'_> {
                     return;
                 }
                 Type::Var(v) => v.name(),
+                Type::App(a) => a.head(),
                 Type::Record(r) => r.extends(),
                 _ => None,
             };
@@ -278,13 +281,13 @@ impl Lower<'_> {
     }
 
     /// Every type variable a type mentions, with its span ([`Lower::type_names`]).
-    fn type_vars(&self, id: NodeId, out: &mut Vec<(Symbol, ByteRange)>) {
+    pub(super) fn type_vars(&self, id: NodeId, out: &mut Vec<(Symbol, ByteRange)>) {
         self.type_names(id, &mut Vec::new(), out);
     }
 
     /// A type's head: the module's own type, else an imported one (`Env.findType`,
     /// `findTypeQual`), with its arity.
-    fn type_head(&mut self, tok: u32, at: ByteRange) -> Option<(GlobalRef, usize)> {
+    pub(super) fn type_head(&mut self, tok: u32, at: ByteRange) -> Option<(GlobalRef, usize)> {
         let (qual, name) = self.sym_of(tok)?;
         let found = self.find_named(
             |l| &l.top_types,
@@ -324,6 +327,17 @@ impl Lower<'_> {
 
     /// A type annotation (`Type.canonicalize`).
     pub(super) fn ty(&mut self, id: NodeId) -> AnnId {
+        self.ty_at(id, false)
+    }
+
+    /// A type annotation as another type's argument, where a union or a primitive type may
+    /// have fewer arguments than it takes (`T List`; kinds decide what fits).
+    fn ty_arg(&mut self, id: NodeId) -> AnnId {
+        self.ty_at(id, true)
+    }
+
+    /// A type annotation, `argument` if it is another type's argument.
+    fn ty_at(&mut self, id: NodeId, argument: bool) -> AnnId {
         let t = self.c.tree;
         let at = t.extent(id);
         let kind = match Type::of(t, id) {
@@ -336,9 +350,14 @@ impl Lower<'_> {
                 let Some(tok) = c.name() else {
                     return self.push_ann(AnnKind::Error, at);
                 };
-                let args = self.lowered(|v| c.args_into(v), Self::ty);
+                let args = self.lowered(|v| c.args_into(v), Self::ty_arg);
                 match self.type_head(tok, self.token_bytes(tok)) {
-                    Some((g, arity)) if arity == args.len() => {
+                    Some((g, arity))
+                        if arity == args.len()
+                            || (argument
+                                && args.len() < arity
+                                && g.item.kind() != ItemKind::Alias) =>
+                    {
                         let head = self.hir.heads.len() as u32;
                         self.hir.heads.push(g);
                         let args = self.hir.push_extra(args.into_iter().map(|a| a.0));
@@ -364,7 +383,7 @@ impl Lower<'_> {
                 return result;
             }
             Type::Paren(p) => match p.inner() {
-                Some(inner) => return self.ty(inner),
+                Some(inner) => return self.ty_at(inner, argument),
                 None => AnnKind::Error,
             },
             Type::Tuple(tuple) => {
@@ -399,6 +418,17 @@ impl Lower<'_> {
                     pairs.push(fty.0);
                 }
                 AnnKind::Record { fields: self.hir.push_extra(pairs), ext }
+            }
+            Type::App(app) => {
+                let var = app.head().and_then(|k| self.sym_of(k));
+                let args = self.lowered(|v| app.args_into(v), Self::ty_arg);
+                match var {
+                    Some((_, var)) => AnnKind::VarApp {
+                        var,
+                        args: self.hir.push_extra(args.into_iter().map(|a| a.0)),
+                    },
+                    None => AnnKind::Error,
+                }
             }
             Type::Hole(_) => AnnKind::Error,
         };
@@ -576,11 +606,14 @@ impl Lower<'_> {
             Some(e) => self.exposing_entries(e),
         };
         if all {
-            for d in self.hir.defs.iter_mut() {
+            for d in self.hir.defs.iter_mut().filter(|d| d.owner == elmx_ir::Owner::Module) {
                 d.exposed = true;
             }
             for o in self.hir.other_values.iter_mut() {
                 o.exposed = true;
+            }
+            for c in self.hir.classes.iter_mut() {
+                c.visibility = Visibility::Open;
             }
             for u in self.hir.unions.iter_mut() {
                 u.visibility = Visibility::Open;
@@ -605,6 +638,12 @@ impl Lower<'_> {
             }
             let ok = match e {
                 Exposed::Lower(n) => match self.top.get(&n) {
+                    Some(&i) if i.kind() == ItemKind::Method => {
+                        let class = self.hir.classes[self.hir.method_class(i)].name;
+                        let msg = messages::method_by_name(self.text(class), false);
+                        self.names(codes::METHOD_BY_NAME, at, msg);
+                        continue;
+                    }
                     Some(&i) => {
                         let i = i.index() as usize;
                         let ndefs = self.hir.defs.len();
@@ -644,7 +683,14 @@ impl Lower<'_> {
                         self.names(codes::EXPORT_OPEN_ALIAS, at, msg);
                         continue;
                     }
-                    None => false,
+                    None => match self.top_classes.get(&n) {
+                        Some(&i) => {
+                            self.hir.classes[i.index() as usize].visibility =
+                                if open { Visibility::Open } else { Visibility::Closed };
+                            true
+                        }
+                        None => false,
+                    },
                 },
             };
             if !ok && !self.nameless_flagged {

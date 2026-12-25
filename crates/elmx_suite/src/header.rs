@@ -371,7 +371,7 @@ mod tests {
         let h = |rules: &[&str], expect: Expect, types: bool| Header {
             rules: rules.iter().map(|r| r.to_string()).collect(),
             expect: Some(expect),
-            types: if types { vec![("x".into(), "number0".into())] } else { vec![] },
+            types: if types { vec![("x".into(), "t0".into())] } else { vec![] },
             ..Header::default()
         };
         let one = |h: Header, cap| test_phase([&h], cap);

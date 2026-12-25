@@ -1,6 +1,6 @@
 -- expect: accept
 -- expect-type: v1 : elm/core:List.List elm/core:Basics.Int
--- expect-type: v5 : { t0 | a : number1 } -> t2 -> number1
+-- expect-type: v5 : { t0 | a : t1 } -> t2 -> t1
 -- expect-type: v7 : elm/core:Basics.Int -> elm/core:List.List elm/core:Basics.Int
 -- expect-resolved: v1 = elm/core:List.cons,elm/core:Maybe.Just,elm/core:String.length ; elm/core:List.cons(_,elm/core:List.cons(_,_))
 -- expect-resolved: v5 = elm/core:Basics.add ; elm/core:Basics.add(_,_)

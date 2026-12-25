@@ -3,7 +3,8 @@ module Basics exposing
   , (+), (-), (*), (/), (//), (^)
   , toFloat, round, floor, ceiling, truncate
   , (==), (/=)
-  , (<), (>), (<=), (>=), max, min, compare, Order(..)
+  , (<), (>), (<=), (>=), max, min, Order(..)
+  , Eq, Ord(..), Num, Power, Append
   , Bool(..), not, (&&), (||), xor
   , (++)
   , modBy, remainderBy, negate, abs, clamp, sqrt, logBase, e
@@ -17,27 +18,27 @@ module Basics exposing
 {-| Tons of useful functions that get imported by default.
 
 # Math
-@docs Int, Float, (+), (-), (*), (/), (//), (^)
+@docs Int, Float, Num, Power, (+), (-), (*), (/), (//), (^)
 
 # Int to Float / Float to Int
 @docs toFloat, round, floor, ceiling, truncate
 
 # Equality
-@docs (==), (/=)
+@docs Eq, (==), (/=)
 
 # Comparison
 
-These functions only work on `comparable` types. This includes numbers,
-characters, strings, lists of comparable things, and tuples of comparable
-things.
+These functions work on the types that have an instance of `Ord`: numbers,
+characters, strings, lists, tuples and records of such types, and the types that
+derive it.
 
-@docs (<), (>), (<=), (>=), max, min, compare, Order
+@docs Ord, (<), (>), (<=), (>=), max, min, Order
 
 # Booleans
 @docs Bool, not, (&&), (||), xor
 
 # Append Strings and Lists
-@docs (++)
+@docs Append, (++)
 
 # Fancier Math
 @docs modBy, remainderBy, negate, abs, clamp, sqrt, logBase, e
@@ -139,48 +140,74 @@ compatible with any widely-used assembly language.
 type Float = Float -- NOTE: The compiler provides the real implementation.
 
 
-{-| Add two numbers. The `number` type variable means this operation can be
-specialized to `Int -> Int -> Int` or to `Float -> Float -> Float`. So you
-can do things like this:
+{-| The types that are numbers: `Int` and `Float`, and any type with an instance.
 
-    3002 + 4004 == 7006  -- all ints
-    3.14 + 3.14 == 6.28  -- all floats
+    type Money
+        = Money Int
 
-You _cannot_ add an `Int` and a `Float` directly though. Use functions like
-[toFloat](#toFloat) or [round](#round) to convert both values to the same type.
-So if you needed to add a list length to a `Float` for some reason, you
-could say one of these:
+    instance Num Money where
+        fromInt n =
+            Money n
 
-    3.14 + toFloat (List.length [1,2,3]) == 6.14
-    round 3.14 + List.length [1,2,3]     == 6
+        add (Money a) (Money b) =
+            Money (a + b)
 
-**Note:** Languages like Java and JavaScript automatically convert `Int` values
-to `Float` values when you mix and match. This can make it difficult to be sure
-exactly what type of number you are dealing with. When you try to _infer_ these
-conversions (as Scala does) it can be even more confusing. Elm has opted for a
-design that makes all conversions explicit.
+        sub (Money a) (Money b) =
+            Money (a - b)
+
+        mul (Money a) (Money b) =
+            Money (a * b)
+
+A whole number in the source, like `42`, is of any such type: it is `fromInt 42`. A number with a
+fraction, like `4.2`, is a `Float`. `neg` is what `-x` means, `0 - x` unless an instance says
+otherwise.
 -}
-add : number -> number -> number
-add =
-  Elm.Kernel.Basics.add
+class Num a where
+  fromInt : Int -> a
+
+  add : a -> a -> a
+
+  sub : a -> a -> a
+
+  mul : a -> a -> a
+
+  neg : a -> a
+  neg x =
+    sub (fromInt 0) x
 
 
-{-| Subtract numbers like `4 - 3 == 1`.
+instance Num Int where
+  fromInt n =
+    n
 
-See [`(+)`](#+) for docs on the `number` type variable.
--}
-sub : number -> number -> number
-sub =
-  Elm.Kernel.Basics.sub
+  add =
+    Elm.Kernel.Basics.add
+
+  sub =
+    Elm.Kernel.Basics.sub
+
+  mul =
+    Elm.Kernel.Basics.mul
+
+  neg =
+    Elm.Kernel.Basics.negate
 
 
-{-| Multiply numbers like `2 * 3 == 6`.
+instance Num Float where
+  fromInt =
+    Elm.Kernel.Basics.toFloat
 
-See [`(+)`](#+) for docs on the `number` type variable.
--}
-mul : number -> number -> number
-mul =
-  Elm.Kernel.Basics.mul
+  add =
+    Elm.Kernel.Basics.add
+
+  sub =
+    Elm.Kernel.Basics.sub
+
+  mul =
+    Elm.Kernel.Basics.mul
+
+  neg =
+    Elm.Kernel.Basics.negate
 
 
 {-| Floating-point division:
@@ -221,15 +248,23 @@ idiv =
   Elm.Kernel.Basics.idiv
 
 
-{-| Exponentiation
+{-| The numbers that `^` raises to a power of their own type.
 
     3^2 == 9
     3^3 == 27
 -}
-pow : number -> number -> number
-pow =
-  Elm.Kernel.Basics.pow
+class Num a => Power a where
+  pow : a -> a -> a
 
+
+instance Power Int where
+  pow =
+    Elm.Kernel.Basics.pow
+
+
+instance Power Float where
+  pow =
+    Elm.Kernel.Basics.pow
 
 
 -- INT TO FLOAT / FLOAT TO INT
@@ -316,22 +351,36 @@ truncate =
 -- EQUALITY
 
 
-{-| Check if values are &ldquo;the same&rdquo;.
+{-| The types whose values can be compared with `==`. Every type has it but those that hold a
+function: tuples, records and custom types are equal if their parts are. An instance written for a
+custom type is used in place of that.
 
-Compare tuples, records, and unions by their fields. Lists compare by
-element, and dictionaries and sets compare by their contents regardless
-of insertion order. Comparing functions raises a runtime error.
+    type Name
+        = Name String
+
+    instance Eq Name where
+        eq (Name a) (Name b) =
+            String.toLower a == String.toLower b
 -}
-eq : a -> a -> Bool
-eq =
-  Elm.Kernel.Basics.eq
+class Eq a where
+  eq : a -> a -> Bool
+
+
+instance Eq Int where
+  eq =
+    Elm.Kernel.Basics.eq
+
+
+instance Eq Float where
+  eq =
+    Elm.Kernel.Basics.eq
 
 
 {-| Check if values are not &ldquo;the same&rdquo;.
 
 So `(a /= b)` is the same as `(not (a == b))`.
 -}
-neq : a -> a -> Bool
+neq : Eq a => a -> a -> Bool
 neq =
   Elm.Kernel.Basics.neq
 
@@ -341,60 +390,78 @@ neq =
 
 
 {-|-}
-lt : comparable -> comparable -> Bool
+lt : Ord a => a -> a -> Bool
 lt =
   Elm.Kernel.Basics.lt
 
 
 {-|-}
-gt : comparable -> comparable -> Bool
+gt : Ord a => a -> a -> Bool
 gt =
   Elm.Kernel.Basics.gt
 
 
 {-|-}
-le : comparable -> comparable -> Bool
+le : Ord a => a -> a -> Bool
 le =
   Elm.Kernel.Basics.le
 
 
 {-|-}
-ge : comparable -> comparable -> Bool
+ge : Ord a => a -> a -> Bool
 ge =
   Elm.Kernel.Basics.ge
 
 
-{-| Find the smaller of two comparables.
+{-| Find the smaller of two values.
 
     min 42 12345678 == 42
     min "abc" "xyz" == "abc"
 -}
-min : comparable -> comparable -> comparable
+min : Ord a => a -> a -> a
 min x y =
   if lt x y then x else y
 
 
-{-| Find the larger of two comparables.
+{-| Find the larger of two values.
 
     max 42 12345678 == 12345678
     max "abc" "xyz" == "xyz"
 -}
-max : comparable -> comparable -> comparable
+max : Ord a => a -> a -> a
 max x y =
   if gt x y then x else y
 
 
-{-| Compare any two comparable values. Comparable values include `String`,
-`Char`, `Int`, `Float`, or a list or tuple containing comparable values. These
-are also the only values that work as `Dict` keys or `Set` members.
+{-| The types whose values have an order: numbers, characters, strings, and the lists, tuples and
+records of such types. They are the types that work as `Dict` keys and `Set` members.
 
     compare 3 4 == LT
     compare 4 4 == EQ
     compare 5 4 == GT
+
+A custom type can derive it, which orders its constructors as they are written, and then their
+fields:
+
+    type Priority
+        = Low
+        | High
+        deriving (Ord)
+
+The fields of a record are compared in the order of their names.
 -}
-compare : comparable -> comparable -> Order
-compare =
-  Elm.Kernel.Basics.compare
+class Eq a => Ord a where
+  compare : a -> a -> Order
+
+
+instance Ord Int where
+  compare =
+    Elm.Kernel.Basics.compare
+
+
+instance Ord Float where
+  compare =
+    Elm.Kernel.Basics.compare
 
 
 {-| Represents the relative ordering of two things.
@@ -479,15 +546,14 @@ xor =
 -- APPEND
 
 
-{-| Put two appendable things together. This includes strings and lists.
+{-| The types whose values can be put together with `++`: strings and lists, and any type with an
+instance.
 
     "hello" ++ "world" == "helloworld"
     [1,1,2] ++ [3,5,8] == [1,1,2,3,5,8]
 -}
-append : appendable -> appendable -> appendable
-append =
-  Elm.Kernel.Basics.append
-
+class Append a where
+  append : a -> a -> a
 
 
 -- FANCIER MATH
@@ -540,9 +606,9 @@ remainderBy =
     negate -42 == 42
     negate 0 == 0
 -}
-negate : number -> number
-negate =
-  Elm.Kernel.Basics.negate
+negate : Num a => a -> a
+negate n =
+  -n
 
 
 {-| Get the [absolute value][abs] of a number.
@@ -554,7 +620,7 @@ negate =
 
 [abs]: https://en.wikipedia.org/wiki/Absolute_value
 -}
-abs : number -> number
+abs : (Num a, Ord a) => a -> a
 abs n =
   if lt n 0 then -n else n
 
@@ -566,7 +632,7 @@ abs n =
      x      if 100 <= x < 200
     200     if 200 <= x
 -}
-clamp : number -> number -> number -> number
+clamp : Ord a => a -> a -> a -> a
 clamp low high number =
   if lt number low then
     low

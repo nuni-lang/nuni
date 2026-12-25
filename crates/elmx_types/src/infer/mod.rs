@@ -8,13 +8,11 @@
 //! (`compiler/src/Type/Solve.hs:158`, `CLet`; `:276`, `generalize`).
 //!
 //! Type variables live in a union-find over flat arrays (`parent`, `level`, `content`), with
-//! path halving (Tarjan and van Leeuwen 1984). Constrained variables follow Elm's classes,
-//! joined as in `compiler/src/Type/Unify.hs:288` (`unifyFlexSuper`) and `:375`
-//! (`unifyFlexSuperStructure`): `number` admits `Int` and `Float`; `comparable` numbers,
-//! `Char`, `String`, and lists and tuples of comparables; `appendable` `String` and lists;
-//! `compappend` `String` and lists of comparables. Two classes unify to the more specific one
-//! where one exists (`number ⊓ comparable = number`, `comparable ⊓ appendable = compappend`),
-//! and fail otherwise.
+//! path halving (Tarjan and van Leeuwen 1984).
+//!
+//! Type classes are qualified types (Jones, *Qualified Types*, 1994; "Typing Haskell in
+//! Haskell", 1999): a use of a scheme with a context adds its predicates, pending, and each
+//! group reduces those its walk added when it is generalized (`predicate`).
 //!
 //! Top-level groups are inferred in dependency order. Inside a group, unannotated definitions
 //! are monomorphic; an annotated definition's scheme comes from its annotation before its body
@@ -34,34 +32,42 @@
 //! The modules: `var` (the vocabulary: variables, levels, pool ranges, epoch marks) and
 //! `store` (the union-find and its pools); the typing walk, `expr`, `pattern`, `annotation` and
 //! `group`; the solver, `unify` and `row`; `generalize` (and instantiation); `import` (other
-//! modules' types); `freeze` (into the typed IR).
+//! modules' types); `predicate` (class predicates: instances, entailment, contexts); `freeze`
+//! (into the typed IR).
 
-use elmx_base::hash::FxHashMap as HashMap;
+use elmx_base::hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use elmx_base::{
     ByteRange, DiagCode, Diagnostic, FileId, Idx, IndexVec, Interner, MAX_TYPE_DEPTH, ModuleId,
     Phase, Span, Symbol, codes,
 };
 use elmx_ir::{
-    AnnId, AnnKind, Class, DefIndex, ExprId, ExprKind, Hir, Interface, ItemKind, LetDef, LetDefId,
-    Literal, LocalId, PatId, PatKind, PatLit, Range, RecordType, Scheme, TyCon, TypeId, TypeNode,
-    TypeTable, TypeView, TypedIr,
+    AnnId, AnnKind, CoreClass, DefIndex, Derived, ExprId, ExprKind, GlobalRef, Hir, Interface, ItemKind, Kind, LetDef,
+    LetDefId, Literal, LocalId, ModuleName, PatId, PatKind, PatLit, Pred, Range, RecordType, Scheme, TyCon,
+    TypeId, TypeNode, TypeTable, TypeView, TypedIr,
 };
 
+use crate::kinds::Kinds;
 use crate::messages;
 
 use explain::Place;
 
 use crate::marks::{Marked, Marks};
+use predicate::{Pending, Signature};
 use var::{FieldRange, Level, Var, VarRange};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Content {
-    Flex(Option<Class>),
-    Rigid(Symbol, Option<Class>),
+    Flex,
+    Rigid(Symbol),
     Fn(Var, Var),
-    /// A type constructor (an index into `cons`) applied to arguments (a range of `pool`).
+    /// A type constructor (an index into `cons`) applied to arguments (a range of `pool`),
+    /// possibly fewer than it takes (a partial application, a variable's image: `Result e`).
     App(u32, VarRange),
+    /// A type variable (a `Flex` or `Rigid` root when made) applied to arguments (a range of
+    /// `pool`, one or more). Once the variable is bound to an application, the node is that
+    /// application extended ([`Infer::resolved`]).
+    VarApp(Var, VarRange),
     /// A 2- or 3-tuple of the variables in a range of `pool`.
     Tuple(VarRange),
     /// Record fields (a range of `fpool`, sorted by field rank, never empty) and the
@@ -87,6 +93,17 @@ enum Fail {
 
 struct Infer<'a> {
     hir: &'a Hir,
+    /// The kinds of the module's declarations (`crate::kinds`): annotations are checked
+    /// against them before they are converted.
+    kinds: &'a Kinds,
+    /// The parameters' kinds of every type constructor the module sees that takes a type
+    /// constructor (its other constructors take types only): a variable applied to arguments
+    /// stands for such a constructor's partial application only up to its first such
+    /// parameter (`unify`).
+    higher: HashMap<TyCon, Vec<Kind>>,
+    /// The kinds of the rigid variables that are not of kind `*`: an annotation inside
+    /// another may use the outer one's variables.
+    rigid_kind: HashMap<Var, Kind>,
     /// The module's type constructors, each once (`Content::App` names them by index).
     cons: Vec<TyCon>,
     con_ids: HashMap<TyCon, u32>,
@@ -160,6 +177,34 @@ struct Infer<'a> {
     /// The rigid type variables in scope (Elm's RTV): each enclosing annotation's variable
     /// names, mapped to the skolems its body is checked against.
     rtv: HashMap<Symbol, Var>,
+    /// The contexts of the annotated definitions whose bodies are being checked, outermost
+    /// first: classes on their rigid variables.
+    givens: Vec<(GlobalRef, Var)>,
+    /// The predicates the walk added and no group has reduced yet, oldest first.
+    pending: Vec<Pending>,
+    /// Each generalized definition's and local's context, over its generic variables.
+    def_context: IndexVec<DefIndex, Vec<Pred>>,
+    local_context: IndexVec<LocalId, Vec<Pred>>,
+    /// The module's methods (`ItemRef(Method, k)` at `k`): each one's type (generalized), its
+    /// generic variables (the class's first) and its context (the class first).
+    method_var: Vec<Var>,
+    method_gen: Vec<VarRange>,
+    method_context: Vec<Vec<Pred>>,
+    /// What gives a top-level definition its type besides an annotation: a default method's
+    /// class, an instance method's instance.
+    signature: HashMap<DefIndex, Signature>,
+    /// Every instance the module sees, its own and its dependencies', derived ones too, by
+    /// class and head: its context, each a class on one of the head's arguments.
+    instances: HashMap<(GlobalRef, TyCon), Vec<(GlobalRef, u32)>>,
+    /// The core classes among the classes the module sees (`CoreClass`), both ways: records,
+    /// tuples and `()` have instances of the structural ones, and custom types derive them;
+    /// literals and negation are typed by the others.
+    core_class: HashMap<GlobalRef, CoreClass>,
+    core_ref: HashMap<CoreClass, GlobalRef>,
+    /// The instances the module's custom types derive, with their contexts.
+    derived: Vec<Derived>,
+    /// The module's canonical name.
+    canonical: ModuleName,
     /// Instantiation scratch, indexed by type variable: each variable's copy in the current
     /// instantiation, if made (flat arrays, no per-use map).
     copy: Marked<Var, Var>,
@@ -179,6 +224,8 @@ struct Infer<'a> {
     /// Each annotated definition's skolems, paired with the annotation variables they copy:
     /// frozen to the same type, so a body's type compares with its scheme's (recheck).
     skolems: Vec<(Var, Var)>,
+    /// The annotation each of the module's own skolems is a variable of.
+    annotated: HashMap<Var, AnnId>,
     diags: Vec<Diagnostic>,
     /// Work done and allowed (I5): unification steps, occurs checks, type walks and copies,
     /// against a constant per node of the module and of each imported type converted.
@@ -186,6 +233,11 @@ struct Infer<'a> {
     budget: u64,
     /// Whether freezing cut a type at the depth limit (then a `Limit`).
     freeze_cut: bool,
+    /// The flexible variables known to be a number's (class `Num`), by root: one that meets a
+    /// type without an instance is a mismatch there, not where its literal is.
+    numeric: HashSet<Var>,
+    /// Whether what is frozen is an error's: its numbers are marked.
+    showing: bool,
     /// The first pair of types a failing [`Infer::expect`] found unequal, as they were before
     /// unification linked them: copies of their contents, for the message.
     conflict: Option<(Var, Var)>,
@@ -221,6 +273,7 @@ enum Binder {
 }
 
 mod annotation;
+mod derive;
 mod explain;
 mod expr;
 mod freeze;
@@ -228,6 +281,7 @@ mod generalize;
 mod group;
 mod import;
 mod pattern;
+mod predicate;
 mod row;
 mod store;
 mod unify;
@@ -238,15 +292,36 @@ impl<'a> Infer<'a> {
     /// pattern, local and definition still to be made, and the shared nodes every module has.
     fn new(
         hir: &'a Hir,
-        file: FileId,
+        kinds: &'a Kinds,
+        home: Home<'a>,
         interner: &'a Interner,
         field_rank: &'a [u32],
         ifaces: &'a HashMap<ModuleId, &'a Interface>,
         imports: &'a [elmx_ir::Import<'a>],
-        tycon: &'a dyn Fn(&Hir, elmx_ir::GlobalRef) -> TyCon,
     ) -> Self {
+        let Home { file, canonical, tycon } = home;
+        let mut higher: HashMap<TyCon, Vec<Kind>> = HashMap::default();
+        let star = |ks: &[Kind]| ks.iter().all(|&k| k == Kind::STAR);
+        for iface in ifaces.values() {
+            let unions = iface.unions.iter().map(|u| (u.name, &u.kinds));
+            for (name, ks) in unions.filter(|(_, ks)| !star(ks)) {
+                let c = iface.canonical;
+                let con = TyCon { author: c.author, project: c.project, module: c.module, name };
+                higher.insert(con, ks.clone());
+            }
+        }
+        for u in 0..hir.unions.len() {
+            let ks = kinds.union(u);
+            if !star(&ks) {
+                let item = elmx_ir::ItemRef::new(ItemKind::Union, u as u32);
+                higher.insert(tycon(hir, GlobalRef { module: hir.module, item }), ks);
+            }
+        }
         let mut inf = Infer {
             hir,
+            kinds,
+            higher,
+            rigid_kind: HashMap::default(),
             cons: Vec::new(),
             con_ids: HashMap::default(),
             pool: Vec::new(),
@@ -283,6 +358,19 @@ impl<'a> Infer<'a> {
             local_gen: filled(hir.locals.len(), VarRange::EMPTY),
             gen_pool: Vec::new(),
             rtv: HashMap::default(),
+            givens: Vec::new(),
+            pending: Vec::new(),
+            def_context: filled(hir.defs.len(), Vec::new()),
+            local_context: filled(hir.locals.len(), Vec::new()),
+            method_var: Vec::new(),
+            method_gen: Vec::new(),
+            method_context: Vec::new(),
+            signature: HashMap::default(),
+            instances: HashMap::default(),
+            core_class: HashMap::default(),
+            core_ref: HashMap::default(),
+            derived: Vec::new(),
+            canonical,
             copy: Marked::new(),
             def_var: filled(hir.defs.len(), Var::PLACEHOLDER),
             def_done: filled(hir.defs.len(), false),
@@ -291,10 +379,13 @@ impl<'a> Infer<'a> {
             other_gen: Vec::new(),
             inst: Vec::new(),
             skolems: Vec::new(),
+            annotated: HashMap::default(),
             diags: Vec::new(),
             work: 0,
             budget: crate::work_budget(hir.exprs.len() + hir.anns.len() + hir.pats.len()),
             freeze_cut: false,
+            numeric: HashSet::default(),
+            showing: false,
             conflict: None,
             expected: 0,
             failed: Vec::new(),
@@ -323,6 +414,18 @@ impl<'a> Infer<'a> {
     pub(super) fn report(&mut self, code: DiagCode, at: ByteRange, msg: &str) {
         let span = self.span(at);
         self.diags.push(Diagnostic::error(Phase::Types, code, span, msg));
+    }
+
+    /// Reports a problem with what is `said` of it above and below the source.
+    pub(super) fn report_at_length(
+        &mut self,
+        code: DiagCode,
+        at: ByteRange,
+        msg: &str,
+        (above, below): (String, String),
+    ) {
+        let span = self.span(at);
+        self.diags.push(Diagnostic::error(Phase::Types, code, span, msg).explain(above, below));
     }
 
     /// Reports the module's `Limit`: only the first is kept (plan E6-D3).
@@ -363,20 +466,30 @@ impl<'a> Infer<'a> {
     }
 }
 
+/// Where the module being inferred is: its file, its canonical name, and the canonical name of
+/// each type head it names.
+#[derive(Clone, Copy)]
+pub(crate) struct Home<'a> {
+    pub(crate) file: FileId,
+    pub(crate) canonical: ModuleName,
+    pub(crate) tycon: &'a dyn Fn(&Hir, elmx_ir::GlobalRef) -> TyCon,
+}
+
 /// Infers the types of a canonicalized module: its typed IR and its Types diagnostics.
 pub(crate) fn infer(
     hir: Hir,
-    file: FileId,
+    kinds: &Kinds,
+    home: Home<'_>,
     interner: &Interner,
     field_rank: &[u32],
     ifaces: &HashMap<ModuleId, &Interface>,
     imports: &[elmx_ir::Import<'_>],
-    tycon: &dyn Fn(&Hir, elmx_ir::GlobalRef) -> TyCon,
 ) -> (TypedIr, Vec<Diagnostic>) {
     let n_exprs = hir.exprs.len();
     let inferred = |explain: Vec<u32>| {
-        let mut inf = Infer::new(&hir, file, interner, field_rank, ifaces, imports, tycon);
+        let mut inf = Infer::new(&hir, kinds, home, interner, field_rank, ifaces, imports);
         inf.explain = explain;
+        inf.classes();
         inf.other_values();
         for group in hir.sccs() {
             inf.group(group);
@@ -415,21 +528,30 @@ pub(crate) fn infer(
             inf.freeze(v, &mut table, memo, 0)
         })
         .collect();
-    let mut quants = Vec::new();
+    let (mut quants, mut preds) = (Vec::new(), Vec::new());
     let def_scheme = (0..hir.defs.len())
         .map(|i| {
             let d = DefIndex(i as u32);
             let dv = inf.def_var[d];
             let ty = inf.freeze(dv, &mut table, memo, 0);
             let quant = inf.freeze_gen(inf.def_gen[d], &mut table, memo, &mut quants);
-            Scheme { quant, ty }
+            let context = Range::push(&mut preds, inf.def_context[d].iter().copied());
+            Scheme { quant, context, ty }
+        })
+        .collect();
+    let method_scheme = (0..inf.method_var.len())
+        .map(|k| {
+            let ty = inf.freeze(inf.method_var[k], &mut table, memo, 0);
+            let quant = inf.freeze_gen(inf.method_gen[k], &mut table, memo, &mut quants);
+            let context = Range::push(&mut preds, inf.method_context[k].iter().copied());
+            Scheme { quant, context, ty }
         })
         .collect();
     let other_scheme = (0..hir.other_values.len())
         .map(|k| {
             let ty = inf.freeze(inf.other_var[k], &mut table, memo, 0);
             let quant = inf.freeze_gen(inf.other_gen[k], &mut table, memo, &mut quants);
-            Scheme { quant, ty }
+            Scheme { quant, ty, ..Scheme::default() }
         })
         .collect();
     let error = table.intern(TypeNode::Error);
@@ -450,6 +572,8 @@ pub(crate) fn infer(
             inf.freeze_gen(inf.local_gen[l], &mut table, memo, &mut quants)
         })
         .collect();
+    let local_context =
+        inf.local_context.iter().map(|c| Range::push(&mut preds, c.iter().copied())).collect();
     let mut inst_rows: Vec<(ExprId, Vec<Var>)> = std::mem::take(&mut inf.inst);
     inst_rows.sort_by_key(|(e, _)| *e);
     let mut inst = Vec::with_capacity(inst_rows.len());
@@ -469,6 +593,7 @@ pub(crate) fn infer(
         inf.limit(codes::TYPE_DEPTH_LIMIT, ByteRange::default(), messages::RECORDED_TYPE_TOO_DEEP);
     }
     let diags = std::mem::take(&mut inf.diags);
+    let derived = std::mem::take(&mut inf.derived);
     drop(inf);
     let typed = TypedIr {
         hir,
@@ -477,11 +602,15 @@ pub(crate) fn infer(
         pat_type,
         def_scheme,
         other_scheme,
+        method_scheme,
         quants,
+        preds,
         local_type,
         local_quant,
+        local_context,
         inst,
         inst_args,
+        derived,
     };
     (typed, diags)
 }
@@ -491,17 +620,21 @@ pub(crate) fn infer(
 pub(crate) fn untyped(hir: Hir) -> TypedIr {
     let mut types = TypeTable::default();
     let error = types.intern(TypeNode::Error);
-    let none = Scheme { quant: elmx_ir::Range::default(), ty: error };
+    let none = Scheme { ty: error, ..Scheme::default() };
     TypedIr {
         expr_type: filled(hir.exprs.len(), error),
         pat_type: filled(hir.pats.len(), error),
         def_scheme: filled(hir.defs.len(), none),
         other_scheme: vec![none; hir.other_values.len()],
+        method_scheme: vec![none; hir.methods().count()],
         quants: Vec::new(),
+        preds: Vec::new(),
         local_type: filled(hir.locals.len(), error),
         local_quant: filled(hir.locals.len(), elmx_ir::Range::default()),
+        local_context: filled(hir.locals.len(), elmx_base::Range::default()),
         inst: Vec::new(),
         inst_args: Vec::new(),
+        derived: Vec::new(),
         hir,
         types,
     }

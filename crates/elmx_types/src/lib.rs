@@ -12,6 +12,7 @@
 
 mod elm_compat;
 mod infer;
+mod kinds;
 mod marks;
 mod messages;
 mod mismatch;
@@ -23,8 +24,8 @@ use elmx_base::hash::FxHashMap as HashMap;
 use elmx_base::{DiagKind, Diagnostic, FileId, Interner, ModuleId, Phase, Symbol, codes};
 use elmx_ir::builder::{TypeBuilder, tycon};
 use elmx_ir::{
-    Hir, IAlias, IBinop, ICtor, IUnion, IValue, Import, Interface, ItemKind, ItemRef, Scheme,
-    TypeId, TypeNode, TypeTable, TypeView, TypedIr, Visibility,
+    Hir, IAlias, IBinop, IClass, ICtor, IInstance, IMethod, IUnion, IValue, Import, Interface,
+    ItemKind, ItemRef, Scheme, TypeId, TypeNode, TypeTable, TypeView, TypedIr, Visibility,
 };
 
 /// What [`check`] reads besides the HIR.
@@ -39,6 +40,9 @@ pub struct TypesInput<'a> {
     pub canonical: elmx_ir::ModuleName,
     /// Its imports, resolved, as canonicalization saw them.
     pub imports: &'a [Import<'a>],
+    /// The interfaces of every module it depends on, directly or not: the instances it sees
+    /// (`language.md`, *Type classes*: instances are global).
+    pub deps: &'a [&'a Interface],
     /// The last phase to run: through `Names`, inference is skipped and every type is the
     /// poison type (the driver's `Options::through`, plan M3-D1).
     pub through: Phase,
@@ -64,16 +68,24 @@ pub struct ModuleOutput {
 pub fn check(hir: Hir, canon: Vec<Diagnostic>, input: &TypesInput<'_>) -> ModuleOutput {
     let ifaces = interfaces(input);
     let mut diagnostics = canon;
-    let typed = if input.through >= Phase::Types {
+    let kind_input =
+        kinds::Input { hir: &hir, ifaces: &ifaces, interner: input.interner, file: input.file };
+    let (kinds, kind_errors) = kinds::declarations(&kind_input);
+    let typed = if input.through >= Phase::Types && !kind_errors.is_empty() {
+        // Inference trusts every declared type to be well-kinded.
+        diagnostics.extend(kind_errors);
+        infer::untyped(hir)
+    } else if input.through >= Phase::Types {
         let tycon = |hir: &Hir, g| tycon(hir, &ifaces, input.module, input.canonical, g);
+        let home = infer::Home { file: input.file, canonical: input.canonical, tycon: &tycon };
         let (typed, type_diags) = infer::infer(
             hir,
-            input.file,
+            &kinds,
+            home,
             input.interner,
             input.field_rank,
             &ifaces,
             input.imports,
-            &tycon,
         );
         diagnostics.extend(type_diags);
         typed
@@ -100,7 +112,7 @@ pub fn check(hir: Hir, canon: Vec<Diagnostic>, input: &TypesInput<'_>) -> Module
             ));
         }
     }
-    let (interface, cut) = interface(input, &ifaces, &typed);
+    let (interface, cut) = interface(input, &ifaces, &typed, &kinds);
     // The interface's builder cut a declared type at the depth: one `Limit`, unless inference
     // already reported the depth (the same type, seen through an annotation).
     let reported =
@@ -157,6 +169,7 @@ pub(crate) fn tainted(types: &TypeTable) -> Vec<bool> {
             TypeView::Var { .. } | TypeView::Unit => false,
             TypeView::Fn(a, r) => b(&a) || b(&r),
             TypeView::App(_, xs) | TypeView::Tuple(xs) => xs.iter().any(b),
+            TypeView::VarApp(f, xs) => b(&f) || xs.iter().any(b),
             TypeView::Record { fields, ext, .. } => {
                 fields.iter().any(|(_, t)| b(t)) || ext.as_ref().is_some_and(b)
             }
@@ -167,19 +180,20 @@ pub(crate) fn tainted(types: &TypeTable) -> Vec<bool> {
     bad
 }
 
-/// The interfaces of a module's imports, by module.
+/// The interfaces of a module's imports and dependencies, by module.
 fn interfaces<'a>(input: &TypesInput<'a>) -> HashMap<ModuleId, &'a Interface> {
-    input.imports.iter().filter_map(|i| Some((i.module, i.interface?))).collect()
+    let imports = input.imports.iter().filter_map(|i| Some((i.module, i.interface?)));
+    imports.chain(input.deps.iter().map(|&i| (i.module, i))).collect()
 }
 
-/// Copies the types the schemes of `values` reach from the module's table, once each and
-/// with sharing preserved, rewriting the schemes to the new IDs: the start of the interface's
-/// table. Linear in the types reached.
-fn scheme_types(
-    module: &TypeTable,
-    module_quants: &[TypeId],
-    values: &mut [IValue],
-) -> (Vec<TypeNode>, Vec<TypeId>) {
+/// Copies the types `schemes` (the typed IR's) reach from the module's table, once each and
+/// with sharing preserved, rewriting the schemes to the new IDs and their contexts to a pool of
+/// their own: the start of the interface's table, its quantifiers and its predicates. Linear in
+/// the types reached.
+fn scheme_types<'s>(
+    typed: &TypedIr,
+    schemes: impl Iterator<Item = &'s mut Scheme>,
+) -> (Vec<TypeNode>, Vec<TypeId>, Vec<elmx_ir::Pred>) {
     fn copy(
         src: &TypeTable,
         out: &mut Vec<TypeNode>,
@@ -192,6 +206,10 @@ fn scheme_types(
         let node = match src.view(id) {
             TypeView::App(c, args) => {
                 TypeNode::App(c, args.iter().map(|&a| copy(src, out, map, a)).collect())
+            }
+            TypeView::VarApp(f, args) => {
+                let f = copy(src, out, map, f);
+                TypeNode::VarApp(f, args.iter().map(|&a| copy(src, out, map, a)).collect())
             }
             TypeView::Tuple(xs) => {
                 TypeNode::Tuple(xs.iter().map(|&a| copy(src, out, map, a)).collect())
@@ -222,31 +240,30 @@ fn scheme_types(
         map[id.0 as usize] = Some(t);
         t
     }
+    let module = &typed.types;
     let mut out = Vec::new();
     let mut map = vec![None; module.len()];
-    let mut quants = Vec::new();
-    for v in values {
-        let s = v.scheme;
-        let start = quants.len() as u32;
-        for &q in &module_quants[s.quant.as_usize()] {
-            quants.push(copy(module, &mut out, &mut map, q));
-        }
-        v.scheme = Scheme {
-            quant: elmx_ir::Range::new(start, s.quant.len),
-            ty: copy(module, &mut out, &mut map, s.ty),
-        };
+    let (mut quants, mut preds) = (Vec::new(), Vec::new());
+    for scheme in schemes {
+        let s = *scheme;
+        let quant = typed.quantifiers(s).iter().map(|&q| copy(module, &mut out, &mut map, q));
+        let quant = elmx_base::Range::push(&mut quants, quant.collect::<Vec<_>>());
+        let context = elmx_base::Range::push(&mut preds, typed.context(s).iter().copied());
+        *scheme = Scheme { quant, context, ty: copy(module, &mut out, &mut map, s.ty) };
     }
-    (out, quants)
+    (out, quants, preds)
 }
 
 /// The interface: every value (exposed or not, so item indices are the home module's), the
-/// unions, constructors, aliases and exposed operators, with their types in one table holding
+/// unions, constructors, aliases, exposed operators, classes, methods and instances, with
+/// their types in one table holding
 /// only what they reach; `by_name` lists what importers may name. Also returned: the
 /// annotation where the builder first cut at the depth, if any.
 fn interface(
     input: &TypesInput<'_>,
     ifaces: &HashMap<ModuleId, &Interface>,
     typed: &TypedIr,
+    kinds: &kinds::Kinds,
 ) -> (Interface, Option<elmx_ir::AnnId>) {
     let hir = &typed.hir;
     // The values' schemes first, by a plain copy: their nodes come from the module's
@@ -260,12 +277,35 @@ fn interface(
     for (o, &scheme) in hir.other_values.iter().zip(&typed.other_scheme) {
         values.push(IValue { name: o.name, scheme, exposed: o.exposed });
     }
-    let (nodes, quants) = scheme_types(&typed.types, &typed.quants, &mut values);
+    let mut methods = Vec::new();
+    let classes: Vec<IClass> = hir
+        .classes
+        .iter()
+        .enumerate()
+        .map(|(c, d)| {
+            let ids = d.methods.iter().map(|m| {
+                let scheme = typed.method_scheme[methods.len()];
+                let default = m.default.map(|d| d.0);
+                methods.push(IMethod { name: m.name, class: c as u32, scheme, default });
+                methods.len() as u32 - 1
+            });
+            IClass {
+                name: d.name,
+                var: d.var,
+                kind: kinds.class(c),
+                supers: d.supers.iter().map(|s| s.class).collect(),
+                methods: ids.collect(),
+                visibility: d.visibility,
+            }
+        })
+        .collect();
+    let schemes = values.iter_mut().map(|v| &mut v.scheme);
+    let (nodes, quants, preds) =
+        scheme_types(typed, schemes.chain(methods.iter_mut().map(|m| &mut m.scheme)));
     let mut b = TypeBuilder::with_table(
         hir,
         ifaces,
         input.module,
-        input.interner,
         input.canonical,
         TypeTable::from_distinct(nodes),
     );
@@ -282,6 +322,7 @@ fn interface(
         unions.push(IUnion {
             name: d.name,
             params: d.params.clone(),
+            kinds: kinds.union(u),
             ctors: ids,
             visibility: d.visibility,
         });
@@ -289,13 +330,43 @@ fn interface(
     let aliases: Vec<IAlias> = hir
         .aliases
         .iter()
-        .map(|a| IAlias {
+        .enumerate()
+        .map(|(i, a)| IAlias {
             name: a.name,
             params: a.params.clone(),
+            kinds: kinds.alias(i),
             body: b.ann(a.body),
             record_fields: a.record_fields.clone(),
             exposed: a.exposed,
         })
+        .collect();
+    let instances: Vec<IInstance> = hir
+        .instances
+        .iter()
+        .map(|i| IInstance {
+            class: i.class,
+            head: tycon(hir, ifaces, input.module, input.canonical, i.head),
+            arity: i.vars.len() as u32,
+            context: i
+                .context
+                .iter()
+                .map(|c| (c.class, i.vars.iter().position(|&v| v == c.var).unwrap_or(0) as u32))
+                .collect(),
+            methods: i.methods.iter().map(|&(m, d)| (m, d.0)).collect(),
+            derived: false,
+        })
+        .chain(typed.derived.iter().map(|d| {
+            let item = ItemRef::new(ItemKind::Union, d.union);
+            let head = elmx_ir::GlobalRef { module: input.module, item };
+            IInstance {
+                class: d.class,
+                head: tycon(hir, ifaces, input.module, input.canonical, head),
+                arity: hir.unions[d.union as usize].params.len() as u32,
+                context: d.context.clone(),
+                methods: Vec::new(),
+                derived: true,
+            }
+        }))
         .collect();
 
     let mut binops: Vec<IBinop> = hir
@@ -303,13 +374,21 @@ fn interface(
         .iter()
         .filter(|op| op.exposed)
         .filter_map(|op| {
-            let func = hir.defs.iter().position(|d| d.name == op.func)? as u32;
+            let value = hir.defs.iter().zip(0..).find_map(|(d, k)| {
+                (d.owner == elmx_ir::Owner::Module && d.name == op.func)
+                    .then(|| ItemRef::new(ItemKind::Value, k))
+            });
+            let method = || {
+                let k = hir.methods().position(|m| m.name == op.func)?;
+                Some(ItemRef::new(ItemKind::Method, k as u32))
+            };
+            let func = value.or_else(method)?;
             Some(IBinop { name: op.name, func, assoc: op.assoc, prec: op.prec })
         })
         .collect();
     binops.sort_by_key(|op| op.name);
 
-    let by_name = importable(&values, &unions, &ctors, &aliases);
+    let by_name = importable(&values, &unions, &ctors, &aliases, &classes, &methods);
     let cut = b.cut();
     let interface = Interface {
         module: input.module,
@@ -319,21 +398,28 @@ fn interface(
         unions,
         aliases,
         binops,
+        classes,
+        methods,
+        instances,
         by_name,
         types: Arc::new(b.into_table().freeze()),
         quants,
+        preds,
     };
     (interface, cut)
 }
 
-/// What importers may name: the exposed values and aliases, the unions not private and the
-/// constructors of the open ones, sorted by symbol for lookup (Elm restricts by the exports:
-/// `Elm/Interface.hs:86` `restrict`, `:101` `restrictUnions`, `:119` `restrictAliases`).
+/// What importers may name: the exposed values and aliases, the unions and classes not private
+/// and the constructors and methods of the open ones, sorted by symbol for lookup (Elm
+/// restricts by the exports: `Elm/Interface.hs:86` `restrict`, `:101` `restrictUnions`, `:119`
+/// `restrictAliases`).
 fn importable(
     values: &[IValue],
     unions: &[IUnion],
     ctors: &[ICtor],
     aliases: &[IAlias],
+    classes: &[IClass],
+    methods: &[IMethod],
 ) -> Vec<(Symbol, ItemRef)> {
     let mut by_name: Vec<(Symbol, ItemRef)> = Vec::new();
     for (i, v) in values.iter().enumerate() {
@@ -354,6 +440,16 @@ fn importable(
     for (i, a) in aliases.iter().enumerate() {
         if a.exposed {
             by_name.push((a.name, ItemRef::new(ItemKind::Alias, i as u32)));
+        }
+    }
+    for (i, c) in classes.iter().enumerate() {
+        if c.visibility != Visibility::Private {
+            by_name.push((c.name, ItemRef::new(ItemKind::Class, i as u32)));
+        }
+        if c.visibility == Visibility::Open {
+            for &m in &c.methods {
+                by_name.push((methods[m as usize].name, ItemRef::new(ItemKind::Method, m)));
+            }
         }
     }
     by_name.sort_by_key(|&(s, r)| (s, r.kind() as u8, r.index()));

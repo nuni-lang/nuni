@@ -2,7 +2,7 @@
 -- expect-type: v1 : elm/core:String.String
 -- expect-type: v4 : t0 -> t1 -> elm/core:String.String
 -- expect-type: v6 : elm/core:Basics.Bool -> elm/core:Basics.Bool
--- expect-type: v7 : elm/core:List.List number0
+-- expect-type: v7 : elm/core:List.List t0
 -- expect-resolved: v1 = ;
 -- expect-resolved: v4 = app:Main.v1 ;
 -- expect-resolved: v6 = ;

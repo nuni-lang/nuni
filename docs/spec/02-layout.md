@@ -37,3 +37,13 @@ x =
     in
     a + b
 ```
+
+<a id="layout.block"></a>
+**[layout.block]** The branches of `case e of`, the definitions of `let`
+and the methods after a class's or an instance's `where` are the items of a block, and all
+follow one rule. The first item's first token must continue the enclosing
+construct (`layout.indent`); its column becomes the indent. Every later item starts at exactly
+that column, and an item's other tokens are past it. A token at that column that does not start
+an item (a pattern, or a definition), or any token left of it, ends the block and restores the
+enclosing indent; so `in`, which follows a `let`'s block, may be anywhere right of the enclosing
+indent. Where the keyword itself stands plays no part: a `let` may sit right of its definitions.

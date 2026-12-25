@@ -17,7 +17,7 @@ fn core() -> Package {
     let modules = vec![
         module(
             "Basics",
-            "infix left 9 (>>) = composeR\n\n\ntype Int\n    = Int\n\n\ntype Float\n    = Float\n\n\ntype Bool\n    = True\n    | False\n\n\ncomposeR : (a -> b) -> (b -> c) -> a -> c\ncomposeR f g x =\n    g (f x)\n",
+            "infix left 9 (>>) = composeR\n\n\ntype Int\n    = Int\n\n\ntype Float\n    = Float\n\n\ntype Bool\n    = True\n    | False\n\n\nclass Eq a where\n    eq : a -> a -> Bool\n\n\ninstance Eq Int where\n    eq _ _ =\n        True\n\n\nclass Num a where\n    fromInt : Int -> a\n\n\ninstance Num Int where\n    fromInt n =\n        n\n\n\ncomposeR : (a -> b) -> (b -> c) -> a -> c\ncomposeR f g x =\n    g (f x)\n",
         ),
         module("Debug", "stub =\n    0\n"),
         module(
@@ -159,7 +159,7 @@ fn every_corruption_fails() {
         t.def_scheme[elmx_ir::DefIndex(0)].quant.len -= 1;
         fails(&t, &deps, "quantifiers");
         let mut t = base.clone();
-        let q = t.types.push_var(u32::MAX - 1, None, None);
+        let q = t.types.push_var(u32::MAX - 1, None, false);
         let s = &mut t.def_scheme[elmx_ir::DefIndex(1)];
         s.quant = elmx_ir::Range::new(t.quants.len() as u32, 1);
         t.quants.push(q);
@@ -254,19 +254,13 @@ fn every_corruption_fails() {
         t.expr_type[ctor] = t.types.intern(TypeNode::Error);
         assert!(elmx_recheck::poison_free(&t).is_err());
 
-        // A class-named union parameter instantiated outside its class.
-        let (base, deps) = typed(
-            "module Main exposing (..)\n\n\ntype Box number\n    = Box number\n\n\nx =\n    Box 1\n",
-        );
-        let ctor = kind(
-            |k| matches!(k, ExprKind::Global(g) if g.item.kind() == elmx_ir::ItemKind::Ctor),
-            &base,
-        );
-        let row = base.inst.iter().position(|&(e, _)| e == ctor).expect("a constructor row");
+        // A literal at a variable its definition's context does not give `FromInteger`.
+        let (base, deps) = typed("module Main exposing (..)\n\n\nk x =\n    1\n");
         let mut t = base.clone();
-        let s = string_of(&mut t);
-        t.inst_args[t.inst[row].1.start as usize] = s;
-        fails(&t, &deps, "instantiates a Number variable");
+        for s in t.def_scheme.iter_mut() {
+            s.context = Default::default();
+        }
+        fails(&t, &deps, "literal");
 
         // A lambda whose type does not match its body (in `k = \a b -> a`).
         let (base, deps) = typed(SOUND[1]);
@@ -435,6 +429,121 @@ fn every_corruption_fails() {
     });
 }
 
+// ---- class predicates: each use's is satisfied by an instance or an enclosing context ----
+
+/// A class, two instances (one with a context), a constrained annotated definition, a
+/// constrained `let` and their uses at instances.
+const CLASSES: &str = "module Main exposing (..)\n\n\nclass Describe a where\n    describe : a -> Int\n\n\ntype Color\n    = Red\n\n\ninstance Describe Color where\n    describe _ =\n        1\n\n\ninstance Describe a => Describe (List a) where\n    describe xs =\n        2\n\n\nlabel : Describe a => a -> Int\nlabel x =\n    let\n        twice y =\n            describe y\n    in\n    twice [ x ]\n\n\nn =\n    label [ Red ]\n";
+
+#[test]
+fn class_programs_pass_and_their_corruptions_fail() {
+    elmx_base::on_big_stack(|| {
+        let (base, deps) = typed(CLASSES);
+        assert_eq!(elmx_recheck::recheck(&base, &deps), Ok(()));
+        let unsatisfied = "holds by no instance or context";
+
+        // `label` without its context: the `describe` in its body is satisfied by nothing.
+        let mut t = base.clone();
+        let label = t
+            .hir
+            .defs
+            .iter_enumerated()
+            .find(|(_, d)| matches!(t.hir.exprs[d.body], ExprKind::Let { .. }));
+        t.def_scheme[label.expect("`label`").0].context.len = 0;
+        fails(&t, &deps, unsatisfied);
+
+        // The local `twice` without its context.
+        let mut t = base.clone();
+        let twice = t.local_context.iter_enumerated().find(|(_, c)| c.len > 0).map(|(l, _)| l);
+        t.local_context[twice.expect("a constrained local")].len = 0;
+        fails(&t, &deps, unsatisfied);
+
+        // A use of `label` instantiated at a type without an instance.
+        let mut t = base.clone();
+        let func = t.hir.defs.iter().find_map(|d| match t.hir.exprs[d.body] {
+            ExprKind::Call { func, .. } if d.params.len == 0 => Some(func),
+            _ => None,
+        });
+        let func = func.expect("`n` calls `label`");
+        let row = t.inst.iter().position(|&(e, _)| e == func).expect("a row");
+        let string = t.types.intern(TypeNode::App(TyCon::STRING, Vec::new()));
+        t.inst_args[t.inst[row].1.start as usize] = string;
+        fails(&t, &deps, unsatisfied);
+
+        // The program without its `Describe Color` instance.
+        let mut deps = deps.clone();
+        let main = std::sync::Arc::make_mut(&mut deps[base.hir.module.0 as usize]);
+        main.instances.retain(|i| i.arity > 0);
+        fails(&base, &deps, unsatisfied);
+    });
+}
+
+/// A derived instance, a row predicate through an annotated context, and structural
+/// instances on a record and a tuple.
+const STRUCTURAL: &str = "module Main exposing (..)\n\n\ntype Box a\n    = Box a\n    deriving (Eq)\n\n\nsame : Eq r => { r | x : Int } -> { r | x : Int } -> Bool\nsame a b =\n    eq a b\n\n\nn =\n    same { x = 1, y = Box 1 } { x = 2, y = Box 2 }\n\n\nm =\n    eq ( Box 1, () ) ( Box 2, () )\n";
+
+#[test]
+fn structural_programs_pass_and_their_corruptions_fail() {
+    elmx_base::on_big_stack(|| {
+        let (base, deps) = typed(STRUCTURAL);
+        assert_eq!(elmx_recheck::recheck(&base, &deps), Ok(()));
+        let unsatisfied = "holds by no instance or context";
+
+        // `same` without its row predicate: `eq` on its records is satisfied by nothing.
+        let mut t = base.clone();
+        let same = t.def_scheme.iter_enumerated().find(|(_, s)| s.context.len > 0).map(|(d, _)| d);
+        t.def_scheme[same.expect("`same`")].context.len = 0;
+        fails(&t, &deps, unsatisfied);
+
+        // The program without its derived `Eq Box`: neither the row nor the tuple holds.
+        let mut deps = deps.clone();
+        let main = std::sync::Arc::make_mut(&mut deps[base.hir.module.0 as usize]);
+        assert!(main.instances.iter().all(|i| i.derived));
+        main.instances.clear();
+        let errs = elmx_recheck::recheck(&base, &deps).expect_err("two uses lose their instance");
+        assert_eq!(errs.iter().filter(|e| e.message.contains(unsatisfied)).count(), 2, "{errs:?}");
+    });
+}
+
+/// A class over type constructors, an instance at a partial head and a use through a
+/// constrained definition.
+const CONSTRUCTOR_CLASS: &str = "module Main exposing (..)\n\n\nclass Container f where\n    cmap : (a -> b) -> f a -> f b\n\n\ntype Box a\n    = Box a\n\n\ninstance Container Box where\n    cmap g (Box x) =\n        Box (g x)\n\n\ndouble : Container f => f Int -> f Int\ndouble x =\n    cmap (\\y -> y) x\n\n\nn =\n    double (Box 1)\n";
+
+#[test]
+fn constructor_class_programs_pass_and_their_corruptions_fail() {
+    elmx_base::on_big_stack(|| {
+        let (base, deps) = typed(CONSTRUCTOR_CLASS);
+        assert_eq!(elmx_recheck::recheck(&base, &deps), Ok(()));
+        // `n`'s use of `double`, instantiated at `Box`.
+        let func = base.hir.defs.iter().find_map(|d| match base.hir.exprs[d.body] {
+            ExprKind::Call { func, .. } if d.params.len == 0 => Some(func),
+            _ => None,
+        });
+        let row = base.inst.iter().position(|&(e, _)| Some(e) == func).expect("a row");
+        let at = base.inst[row].1.start as usize;
+        let TypeView::App(boxed, []) = base.types.view(base.inst_args[at]) else {
+            panic!("`double` at `Box`, unapplied")
+        };
+
+        // At `Box Int`, a type, not a type constructor: its `f Int` is no `Box Int`.
+        let mut t = base.clone();
+        let int = t.types.intern(TypeNode::App(TyCon::INT, Vec::new()));
+        t.inst_args[at] = t.types.intern(TypeNode::App(boxed, vec![int]));
+        fails(&t, &deps, "disagrees with its scheme");
+
+        // At `String`.
+        let mut t = base.clone();
+        t.inst_args[at] = t.types.intern(TypeNode::App(TyCon::STRING, Vec::new()));
+        fails(&t, &deps, "disagrees with its scheme");
+
+        // The program without its `Container Box` instance.
+        let mut deps = deps.clone();
+        let main = std::sync::Arc::make_mut(&mut deps[base.hir.module.0 as usize]);
+        main.instances.clear();
+        fails(&base, &deps, "holds by no instance or context");
+    });
+}
+
 // ---- no depth: recheck walks any type to its leaves (plan E7, "Recheck without depth") ----
 
 /// How many `List`s wrap the innermost non-list of `t`.
@@ -494,16 +603,14 @@ fn monomorphic(base: &TypedIr, param: TypeId, body: TypeId, use_type: TypeId) ->
     t.pat_type[p] = param;
     t.local_type[x] = param;
     t.expr_type[t.hir.defs[f].body] = body;
-    t.def_scheme[f] = elmx_ir::Scheme {
-        quant: elmx_ir::Range::new(0, 0),
-        ty: t.types.intern(TypeNode::Fn(param, param)),
-    };
+    t.def_scheme[f] =
+        elmx_ir::Scheme { ty: t.types.intern(TypeNode::Fn(param, param)), ..Default::default() };
     for d in [elmx_ir::DefIndex(1), elmx_ir::DefIndex(2)] {
         let use_f = t.hir.defs[d].body;
         t.expr_type[use_f] = use_type;
         let row = t.inst.iter().position(|&(e, _)| e == use_f).expect("a use of `f`");
         t.inst[row].1.len = 0;
-        t.def_scheme[d] = elmx_ir::Scheme { quant: elmx_ir::Range::new(0, 0), ty: use_type };
+        t.def_scheme[d] = elmx_ir::Scheme { ty: use_type, ..Default::default() };
     }
     t
 }
@@ -538,25 +645,5 @@ fn a_use_that_differs_from_its_scheme_past_the_depth_differs() {
             errs.iter().filter(|e| e.message.contains("disagrees with its scheme")).count(),
             2
         );
-    });
-}
-
-#[test]
-fn a_class_that_rejects_a_type_past_the_depth_rejects_it() {
-    // `f : comparable -> comparable` used at `List^10,001 (() -> ())`: a function is not
-    // comparable, 10,002 levels down; only `admits` sees it.
-    elmx_base::on_big_stack(|| {
-        let (base, deps) = identity("f : comparable -> comparable\n");
-        let mut t = base.clone();
-        let unit = t.types.intern(TypeNode::Unit);
-        let arg = past_depth(&mut t, TypeNode::Fn(unit, unit));
-        let use_type = t.types.intern(TypeNode::Fn(arg, arg));
-        let use_f = t.hir.defs[elmx_ir::DefIndex(1)].body;
-        t.expr_type[use_f] = use_type;
-        let row = t.inst.iter().position(|&(e, _)| e == use_f).expect("`v`'s use of `f`");
-        t.inst_args[t.inst[row].1.start as usize] = arg;
-        let v = &mut t.def_scheme[elmx_ir::DefIndex(1)];
-        (v.ty, v.quant.len) = (use_type, 0);
-        fails(&t, &deps, "instantiates a Comparable variable");
     });
 }

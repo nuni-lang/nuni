@@ -1,8 +1,8 @@
 -- expect: accept
--- expect-type: v13 : t0 -> t1 -> number2
+-- expect-type: v13 : t0 -> t1 -> t2
 -- expect-type: v15 : t0 -> elm/core:String.String
 -- expect-type: v16 : app:Main.U
--- expect-type: v3 : t0 -> t1 -> { a : number2, b : elm/core:String.String }
+-- expect-type: v3 : t0 -> t1 -> { a : t2, b : elm/core:String.String }
 -- expect-type: v6 : t0 -> t1 -> elm/core:Basics.Bool
 -- expect-resolved: v13 = ;
 -- expect-resolved: v15 = ;

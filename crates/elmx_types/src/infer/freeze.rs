@@ -55,11 +55,13 @@ impl Infer<'_> {
             self.freeze_cut = true;
             TypeNode::Error
         } else {
-            match self.content[r] {
-                Content::Flex(class) => TypeNode::Var { id: r.as_u32(), class, name: None },
-                Content::Rigid(name, class) => {
-                    TypeNode::Var { id: r.as_u32(), class, name: Some(name) }
-                }
+            match self.resolved(r) {
+                Content::Flex => TypeNode::Var {
+                    id: r.as_u32(),
+                    name: None,
+                    number: self.showing && self.numeric.contains(&r),
+                },
+                Content::Rigid(name) => TypeNode::Var { id: r.as_u32(), name: Some(name), number: false },
                 Content::Fn(a, b) => {
                     let a = self.freeze(a, table, memo, depth + 1);
                     let b = self.freeze(b, table, memo, depth + 1);
@@ -73,6 +75,19 @@ impl Infer<'_> {
                         .map(|x| self.freeze(x, table, memo, depth + 1))
                         .collect();
                     TypeNode::App(con, args)
+                }
+                Content::VarApp(f, args) => {
+                    let f = self.freeze(f, table, memo, depth + 1);
+                    let args = self
+                        .members(args)
+                        .into_iter()
+                        .map(|x| self.freeze(x, table, memo, depth + 1))
+                        .collect();
+                    match table.view(f) {
+                        TypeView::Var { .. } => TypeNode::VarApp(f, args),
+                        // Cut at the depth.
+                        _ => TypeNode::Error,
+                    }
                 }
                 Content::Tuple(members) => TypeNode::Tuple(
                     self.members(members)
@@ -132,7 +147,7 @@ impl Infer<'_> {
         };
         // Variables are unique by identity and frozen once each (the memo): no hashing.
         let t = match node {
-            TypeNode::Var { id, class, name } => table.push_var(id, class, name),
+            TypeNode::Var { id, name, number } => table.push_var(id, name, number),
             other => table.intern(other),
         };
         memo.set(r, t);
@@ -163,15 +178,23 @@ impl Infer<'_> {
     /// it is no `Limit` (`a_mismatch_message_cuts_its_types_silently`,
     /// `elmx_driver/tests/limits.rs`).
     pub(super) fn show_pair(&mut self, actual: Var, expected: Var) -> (String, String) {
+        let mut shown = self.show_types(&[actual, expected]).into_iter();
+        (shown.next().expect("two types"), shown.next().expect("two types"))
+    }
+
+    /// `vars` as types are written, for a message: frozen into one table of their own (so a
+    /// variable they share prints alike), as [`Infer::show_pair`] does.
+    pub(super) fn show_types(&mut self, vars: &[Var]) -> Vec<String> {
         let records = std::mem::take(&mut self.record_memo);
         let cut = self.freeze_cut;
         let mut table = TypeTable::default();
         let mut memo: HashMap<Var, TypeId> = HashMap::default();
-        let a = self.freeze(actual, &mut table, &mut memo, 0);
-        let e = self.freeze(expected, &mut table, &mut memo, 0);
+        let showing = std::mem::replace(&mut self.showing, true);
+        let frozen: Vec<TypeId> =
+            vars.iter().map(|&v| self.freeze(v, &mut table, &mut memo, 0)).collect();
+        self.showing = showing;
         self.record_memo = records;
         self.freeze_cut = cut;
-        let show = |t| messages::show_type(&table, t, self.interner);
-        (show(a), show(e))
+        frozen.into_iter().map(|t| messages::show_type(&table, t, self.interner)).collect()
     }
 }

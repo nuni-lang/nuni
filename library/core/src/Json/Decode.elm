@@ -59,7 +59,7 @@ import Dict exposing (Dict)
 import Elm.Kernel.Bytes
 import Elm.Kernel.Host
 import Elm.Kernel.String
-import Host exposing (Json(..))
+import Host exposing (Json(..), JsonDecoder(..), Problem(..), boolAt, expected, floatAt, intAt, stringAt)
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
 import Result exposing (Result(..))
@@ -67,18 +67,9 @@ import String exposing (String)
 
 
 {-| How to read a value of JSON.
-
-It is given the text, its index (runtime/src/json.c), and the node of the value there.
-
 -}
-type Decoder a
-    = Decoder (String -> String -> Int -> Result Problem a)
-
-
-{-| Where in the value, and what.
--}
-type Problem
-    = Problem String String
+type alias Decoder a =
+    Host.JsonDecoder a
 
 
 {-| The text is not JSON, or it is but not what the decoder reads: then with the way to the place, such as
@@ -96,7 +87,7 @@ It is JSON as RFC 8259 has it, but that an object may not have a name twice, no 
 
 -}
 decodeString : Decoder a -> String -> Result Error a
-decodeString (Decoder run) text =
+decodeString (JsonDecoder run) text =
     let
         nodes =
             parse text
@@ -168,109 +159,37 @@ errorToString error =
                 path ++ ": " ++ reason
 
 
-expected : String -> String -> Int -> Result Problem a
-expected what nodes node =
-    let
-        found =
-            case kindOf nodes node of
-                0 ->
-                    "null"
-
-                1 ->
-                    "a boolean"
-
-                2 ->
-                    "a number"
-
-                3 ->
-                    "a number"
-
-                6 ->
-                    "an array"
-
-                7 ->
-                    "an object"
-
-                _ ->
-                    "a string"
-    in
-    Err (Problem "" ("expected " ++ what ++ ", but this is " ++ found))
-
-
 {-| -}
 string : Decoder String
 string =
-    Decoder
-        (\text nodes node ->
-            let
-                kind =
-                    kindOf nodes node
-            in
-            if kind == 4 || kind == 5 then
-                Ok (textOf text nodes node)
-
-            else
-                expected "a string" nodes node
-        )
+    JsonDecoder stringAt
 
 
 {-| A whole number, written without a point or an exponent. One that is not an `Int` of 64 bits is an error.
 -}
 int : Decoder Int
 int =
-    Decoder
-        (\text nodes node ->
-            if kindOf nodes node == 2 then
-                if fits text nodes node then
-                    Ok (intOf text nodes node)
-
-                else
-                    Err (Problem "" "this number is too large for an Int")
-
-            else if kindOf nodes node == 3 then
-                Err (Problem "" "expected a whole number")
-
-            else
-                expected "a whole number" nodes node
-        )
+    JsonDecoder intAt
 
 
 {-| Any number, as the nearest `Float`.
 -}
 float : Decoder Float
 float =
-    Decoder
-        (\text nodes node ->
-            let
-                kind =
-                    kindOf nodes node
-            in
-            if kind == 2 || kind == 3 then
-                Ok (floatOf text nodes node)
-
-            else
-                expected "a number" nodes node
-        )
+    JsonDecoder floatAt
 
 
 {-| -}
 bool : Decoder Bool
 bool =
-    Decoder
-        (\_ nodes node ->
-            if kindOf nodes node == 1 then
-                Ok (boolOf nodes node)
-
-            else
-                expected "a boolean" nodes node
-        )
+    JsonDecoder boolAt
 
 
 {-| `null`, as some value.
 -}
 null : a -> Decoder a
 null result =
-    Decoder
+    JsonDecoder
         (\_ nodes node ->
             if kindOf nodes node == 0 then
                 Ok result
@@ -283,8 +202,8 @@ null result =
 {-| `Nothing` for `null`.
 -}
 nullable : Decoder a -> Decoder (Maybe a)
-nullable (Decoder run) =
-    Decoder
+nullable (JsonDecoder run) =
+    JsonDecoder
         (\text nodes node ->
             if kindOf nodes node == 0 then
                 Ok Nothing
@@ -298,7 +217,7 @@ nullable (Decoder run) =
 -}
 value : Decoder Json
 value =
-    Decoder (\text nodes node -> Ok (valueOf text nodes node))
+    JsonDecoder (\text nodes node -> Ok (valueOf text nodes node))
 
 
 valueOf : String -> String -> Int -> Json
@@ -351,8 +270,8 @@ entriesFrom text nodes node end done =
 {-| An array of values that are all alike.
 -}
 list : Decoder a -> Decoder (List a)
-list (Decoder run) =
-    Decoder
+list (JsonDecoder run) =
+    JsonDecoder
         (\text nodes node ->
             if kindOf nodes node == 6 then
                 listFrom run text nodes (node + 1) (after nodes node) []
@@ -402,8 +321,8 @@ dict decoder =
 {-| The same, in the order of the text.
 -}
 keyValuePairs : Decoder a -> Decoder (List ( String, a ))
-keyValuePairs (Decoder run) =
-    Decoder
+keyValuePairs (JsonDecoder run) =
+    JsonDecoder
         (\text nodes node ->
             if kindOf nodes node == 7 then
                 pairsFrom run text nodes (node + 1) (after nodes node) []
@@ -430,8 +349,8 @@ pairsFrom run text nodes node end done =
 {-| One element of an array, the first being 0.
 -}
 index : Int -> Decoder a -> Decoder a
-index i (Decoder run) =
-    Decoder
+index i (JsonDecoder run) =
+    JsonDecoder
         (\text nodes node ->
             if kindOf nodes node == 6 then
                 let
@@ -464,8 +383,8 @@ elementAt nodes i node end =
 {-| A field that has to be there, the next argument of a function: see the example above.
 -}
 required : String -> Decoder a -> Decoder (a -> b) -> Decoder b
-required name (Decoder run) (Decoder function) =
-    Decoder
+required name (JsonDecoder run) (JsonDecoder function) =
+    JsonDecoder
         (\text nodes node ->
             case function text nodes node of
                 Ok f ->
@@ -484,8 +403,8 @@ required name (Decoder run) (Decoder function) =
 {-| A field that may be missing or `null`, and what it is then. If it is there it has to be right.
 -}
 optional : String -> Decoder a -> a -> Decoder (a -> b) -> Decoder b
-optional name (Decoder run) default (Decoder function) =
-    Decoder
+optional name (JsonDecoder run) default (JsonDecoder function) =
+    JsonDecoder
         (\text nodes node ->
             case function text nodes node of
                 Ok f ->
@@ -516,8 +435,8 @@ optional name (Decoder run) default (Decoder function) =
 {-| A field of an object.
 -}
 field : String -> Decoder a -> Decoder a
-field name (Decoder run) =
-    Decoder (runField name run)
+field name (JsonDecoder run) =
+    JsonDecoder (runField name run)
 
 
 runField : String -> (String -> String -> Int -> Result Problem a) -> String -> String -> Int -> Result Problem a
@@ -553,8 +472,8 @@ at names decoder =
 use `optional` or `nullable`.
 -}
 maybe : Decoder a -> Decoder (Maybe a)
-maybe (Decoder run) =
-    Decoder
+maybe (JsonDecoder run) =
+    JsonDecoder
         (\text nodes node ->
             case run text nodes node of
                 Ok a ->
@@ -567,18 +486,18 @@ maybe (Decoder run) =
 
 {-| The first of some decoders that does not fail.
 -}
-oneOf : List (Decoder a) -> Decoder a
+oneOf : List (JsonDecoder a) -> Decoder a
 oneOf decoders =
-    Decoder (\text nodes node -> tryAll decoders [] text nodes node)
+    JsonDecoder (\text nodes node -> tryAll decoders [] text nodes node)
 
 
-tryAll : List (Decoder a) -> List String -> String -> String -> Int -> Result Problem a
+tryAll : List (JsonDecoder a) -> List String -> String -> String -> Int -> Result Problem a
 tryAll decoders failed text nodes node =
     case decoders of
         [] ->
             Err (Problem "" ("none of the choices fits: " ++ String.join "; " failed))
 
-        (Decoder run) :: rest ->
+        (JsonDecoder run) :: rest ->
             case run text nodes node of
                 Ok a ->
                     Ok a
@@ -598,10 +517,10 @@ tryAll decoders failed text nodes node =
 -}
 lazy : (() -> Decoder a) -> Decoder a
 lazy make =
-    Decoder
+    JsonDecoder
         (\text nodes node ->
             let
-                (Decoder run) =
+                (JsonDecoder run) =
                     make ()
             in
             run text nodes node
@@ -612,14 +531,14 @@ lazy make =
 -}
 succeed : a -> Decoder a
 succeed a =
-    Decoder (\_ _ _ -> Ok a)
+    JsonDecoder (\_ _ _ -> Ok a)
 
 
 {-| An error of your own.
 -}
 fail : String -> Decoder a
 fail reason =
-    Decoder (\_ _ _ -> Err (Problem "" reason))
+    JsonDecoder (\_ _ _ -> Err (Problem "" reason))
 
 
 {-| Go on as the value says, to check it or to choose by it.
@@ -638,13 +557,13 @@ fail reason =
 
 -}
 andThen : (a -> Decoder b) -> Decoder a -> Decoder b
-andThen next (Decoder run) =
-    Decoder
+andThen next (JsonDecoder run) =
+    JsonDecoder
         (\text nodes node ->
             case run text nodes node of
                 Ok a ->
                     let
-                        (Decoder then_) =
+                        (JsonDecoder then_) =
                             next a
                     in
                     then_ text nodes node
@@ -656,8 +575,8 @@ andThen next (Decoder run) =
 
 {-| -}
 map : (a -> b) -> Decoder a -> Decoder b
-map f (Decoder run) =
-    Decoder
+map f (JsonDecoder run) =
+    JsonDecoder
         (\text nodes node ->
             case run text nodes node of
                 Ok a ->
@@ -679,8 +598,8 @@ map2 f a b =
 
 
 apply : Decoder a -> Decoder (a -> b) -> Decoder b
-apply (Decoder run) (Decoder function) =
-    Decoder
+apply (JsonDecoder run) (JsonDecoder function) =
+    JsonDecoder
         (\text nodes node ->
             case function text nodes node of
                 Ok f ->

@@ -13,6 +13,7 @@ pub(crate) enum Subject {
     Variable,
     Constructor,
     Type,
+    Class,
 }
 
 impl Subject {
@@ -21,6 +22,7 @@ impl Subject {
             Subject::Variable => "variable",
             Subject::Constructor => "constructor",
             Subject::Type => "type",
+            Subject::Class => "class",
         }
     }
 
@@ -30,6 +32,7 @@ impl Subject {
             Subject::Variable => codes::UNBOUND_VARIABLE,
             Subject::Constructor => codes::UNKNOWN_CTOR,
             Subject::Type => codes::UNKNOWN_TYPE,
+            Subject::Class => codes::UNKNOWN_CLASS,
         }
     }
 }
@@ -64,6 +67,17 @@ impl PortProblem {
             PortProblem::Payload(why) => why,
         }
     }
+}
+
+/// Whose context a constraint is in: it decides which variables it may constrain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Constrained {
+    /// An annotation's: a variable of its type.
+    Annotation,
+    /// A class's (its superclasses): the class's variable.
+    Class,
+    /// An instance's: a variable of its head.
+    Instance,
 }
 
 /// `Q.name`, or `name` unqualified.
@@ -121,6 +135,17 @@ pub(crate) fn not_exposed(module: &str, entry: &str, operator: bool) -> String {
     format!("the `{module}` module does not expose {entry}")
 }
 
+/// A method named in an `exposing` list as if it were a value, in an import (`import`) or
+/// the module's own header.
+pub(crate) fn method_by_name(class: &str, import: bool) -> String {
+    let verb = if import { "import" } else { "expose" };
+    format!("this is a method of `{class}`: {verb} it as `{class}(..)`")
+}
+
+pub(crate) fn closed_class(name: &str) -> String {
+    format!("`{name}` is exposed without its methods: import it as `{name}`")
+}
+
 pub(crate) fn ctor_by_name(union: &str) -> String {
     format!("this is a constructor of `{union}`: import it as `{union}(..)`")
 }
@@ -137,6 +162,10 @@ pub(crate) fn duplicate_type(name: &str) -> String {
     format!("there are multiple types named `{name}`")
 }
 
+pub(crate) fn duplicate_class(name: &str) -> String {
+    format!("there are multiple types or classes named `{name}`")
+}
+
 pub(crate) fn duplicate_ctor(name: &str) -> String {
     format!("there are multiple constructors named `{name}`")
 }
@@ -151,6 +180,15 @@ pub(crate) fn duplicate_type_param(decl: TypeDecl, var: &str) -> String {
 
 pub(crate) fn recursive_alias(name: &str) -> String {
     format!("the type alias `{name}` refers to itself")
+}
+
+/// A class that is its own superclass, directly or through the classes `through`.
+pub(crate) fn superclass_cycle(class: &str, through: &[&str]) -> String {
+    if through.is_empty() {
+        return format!("the class `{class}` is its own superclass");
+    }
+    let through: Vec<String> = through.iter().map(|c| format!("`{c}`")).collect();
+    format!("the class `{class}` is its own superclass, through {}", through.join(", "))
 }
 
 pub(crate) fn union_unbound_var(union: &str, var: &str) -> String {
@@ -188,6 +226,65 @@ pub(crate) fn cyclic_value(name: &str) -> String {
 
 pub(crate) const CYCLIC_LET: &str = "these `let` definitions refer to each other without a \
                                      function in between: the value would never be computed";
+
+// Classes and contexts.
+
+/// A constraint on `var`, which its context may not constrain.
+pub(crate) fn context_variable(what: Constrained, var: &str) -> String {
+    match what {
+        Constrained::Annotation => {
+            format!("`{var}` is constrained, but the annotation's type does not mention it")
+        }
+        Constrained::Class => {
+            format!("a superclass constrains the class's own variable, not `{var}`")
+        }
+        Constrained::Instance => format!("`{var}` is not a variable of the instance's head"),
+    }
+}
+
+pub(crate) const CONSTRAINT_NOT_VARIABLE: &str =
+    "a constraint applies its class to a type variable";
+
+pub(crate) fn method_without_class_var(method: &str, var: &str) -> String {
+    format!("the type of the method `{method}` does not mention the class's variable `{var}`")
+}
+
+pub(crate) fn method_constrains_class_var(var: &str) -> String {
+    format!("a method may not constrain the class's variable `{var}`: the class does")
+}
+
+// Instances.
+
+pub(crate) const INSTANCE_HEAD: &str =
+    "an instance is for a type constructor applied to distinct type variables";
+
+pub(crate) const INSTANCE_HEAD_ALIAS: &str =
+    "an instance is for a type constructor, never for a type alias";
+
+pub(crate) fn not_a_method(name: &str, class: &str) -> String {
+    format!("`{name}` is not a method of `{class}`")
+}
+
+pub(crate) fn duplicate_method(name: &str) -> String {
+    format!("this instance defines `{name}` twice")
+}
+
+/// An instance of `class` without the methods `missing`, which have no default.
+pub(crate) fn missing_methods(class: &str, missing: &[&str]) -> String {
+    let (s, them) = if missing.len() == 1 { ("", "it has") } else { ("s", "they have") };
+    format!("this instance of `{class}` lacks the method{s} {}: {them} no default", quoted(missing))
+}
+
+pub(crate) fn orphan_instance(class: &str, class_home: &str, ty: &str, type_home: &str) -> String {
+    format!(
+        "an instance of `{class}` for `{ty}` lives in `{class_home}` or `{type_home}`, the modules \
+         of the class and of the type"
+    )
+}
+
+pub(crate) fn duplicate_instance(class: &str, ty: &str, home: &str) -> String {
+    format!("`{home}` already has an instance of `{class}` for `{ty}`")
+}
 
 // Exports.
 

@@ -120,6 +120,16 @@ views! {
     Variant = Variant;
     /// `port name : type`.
     PortDecl = PortDecl;
+    /// `class [ctx =>] Name a where …`.
+    ClassDecl = ClassDecl;
+    /// `instance [ctx =>] Class type where …`.
+    InstanceDecl = InstanceDecl;
+    /// `deriving (Ord)`.
+    Deriving = Deriving;
+    /// `Eq a =>` or `(Eq a, Show b) =>`.
+    Context = Context;
+    /// `Eq a`: a class applied to a type.
+    Constraint = Constraint;
     /// A variable pattern.
     PVar = PVar;
     /// `_`.
@@ -192,6 +202,8 @@ views! {
     TVar = TVar;
     /// A type constructor with its arguments.
     TCon = TCon;
+    /// A type variable applied to arguments.
+    TApp = TApp;
     /// `a -> b -> c`, flat.
     TArrow = TArrow;
     /// `(t)`.
@@ -364,8 +376,47 @@ items! {
     Annotation {
         /// The annotated name.
         token name = "name";
+        /// The context in front of the type.
+        view context = "context": Context;
         /// The annotated type.
         node tipe = "tipe";
+    }
+    ClassDecl {
+        /// The doc comment.
+        token doc = "doc";
+        /// The superclasses.
+        view context = "context": Context;
+        /// The class's name.
+        token name = "name";
+        /// The class's type variable.
+        token var = "var";
+        /// The methods (`Annotation`, or `ValueDecl` with a default definition), in source
+        /// order.
+        nodes methods_into = "method";
+    }
+    InstanceDecl {
+        /// The doc comment.
+        token doc = "doc";
+        /// The constraints on the head's variables.
+        view context = "context": Context;
+        /// The class and the type the instance is for.
+        view head = "head": Constraint;
+        /// The method definitions (`ValueDecl`), in source order.
+        nodes methods_into = "method";
+    }
+    Deriving {
+        /// The derived classes' names, in source order.
+        tokens classes_into = "class";
+    }
+    Context {
+        /// The constraints (`Constraint`), in source order.
+        nodes constraints_into = "constraint";
+    }
+    Constraint {
+        /// The class's name, qualified or not.
+        token class = "class";
+        /// The constrained type.
+        node arg = "arg";
     }
     ValueDecl {
         /// The doc comment.
@@ -398,6 +449,8 @@ items! {
         tokens vars_into = "var";
         /// The constructors (`Variant`), in source order.
         nodes variants_into = "variant";
+        /// The deriving clause.
+        view deriving = "deriving": Deriving;
     }
     Variant {
         /// The constructor's name.
@@ -571,6 +624,12 @@ items! {
         /// The argument types, in source order.
         nodes args_into = "arg";
     }
+    TApp {
+        /// The applied variable.
+        token head = "head";
+        /// The argument types, in source order.
+        nodes args_into = "arg";
+    }
     TArrow {
         /// Fills `out` with the argument types, then the result type.
         nodes parts_into = "part";
@@ -647,7 +706,7 @@ macro_rules! sums {
         impl<'t> $sum<'t> {
             /// The kinds of the variants but `Hole`, as a bit set.
             #[cfg(test)]
-            pub(crate) const KINDS: u64 = 0 $(| 1 << $view::KIND as u64)*;
+            pub(crate) const KINDS: shape::Kinds = 0 $(| shape::kind_bit($view::KIND))*;
 
             /// The view of `id`. A node of another kind is a broken invariant: the shape table
             /// allows only these here.
@@ -719,6 +778,7 @@ sums! {
         Tuple(TTuple),
         Record(TRecord),
         Arrow(TArrow),
+        App(TApp),
     }
     /// A top-level item of a module: its header, an import, an infix or a declaration; a
     /// top-level `Error` (an unparsable stretch) is the hole.
@@ -730,6 +790,8 @@ sums! {
         Alias(TypeAlias),
         Union(CustomType),
         Port(PortDecl),
+        Class(ClassDecl),
+        Instance(InstanceDecl),
     }
 }
 

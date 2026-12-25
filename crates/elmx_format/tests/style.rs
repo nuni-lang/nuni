@@ -255,3 +255,63 @@ z =
 ",
     );
 }
+
+#[test]
+fn classes_instances_and_contexts() {
+    example(
+        r"class Eq a=>Shape a where
+  area:a->Float
+  {- The unit. -}
+  unit:a->a
+  unit x=x
+instance (Eq a,Shape a) => Shape (List a) where
+ area xs=
+  List.sum (List.map area xs)
+ -- Nothing to do.
+ unit xs = xs
+type Level=Low
+ |High deriving(Ord)
+type One = One deriving(Ord)
+f:(Eq a,Ord a)=>a->a
+f x=x
+g : Ord a =>
+ a
+ -> a
+g x=x",
+        r"class Eq a => Shape a where
+    area : a -> Float
+
+    {- The unit. -}
+    unit : a -> a
+    unit x = x
+
+
+instance (Eq a, Shape a) => Shape (List a) where
+    area xs =
+        List.sum (List.map area xs)
+
+    -- Nothing to do.
+    unit xs = xs
+
+
+type Level
+    = Low
+    | High
+    deriving (Ord)
+
+
+type One = One deriving (Ord)
+
+
+f : (Eq a, Ord a) => a -> a
+f x = x
+
+
+g :
+    Ord a =>
+    a
+    -> a
+g x = x
+",
+    );
+}

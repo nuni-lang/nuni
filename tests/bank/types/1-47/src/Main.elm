@@ -2,10 +2,10 @@
 -- expect-type: v12 : t0 -> t1 -> elm/core:Basics.Bool
 -- expect-type: v13 : elm/core:List.List elm/core:Basics.Int
 -- expect-type: v3 : elm/core:String.String -> app:Main.U -> { a : elm/core:Basics.Int, b : elm/core:String.String }
--- expect-type: v4 : { a : number0, b : elm/core:String.String }
+-- expect-type: v4 : { a : t0, b : elm/core:String.String }
 -- expect-type: v6 : elm/core:Maybe.Maybe elm/core:String.String
 -- expect-type: v7 : elm/core:Basics.Bool
--- expect-type: v9 : t0 -> { a : number1, b : elm/core:String.String }
+-- expect-type: v9 : t0 -> { a : t1, b : elm/core:String.String }
 -- expect-resolved: v12 = app:Main.v7 ;
 -- expect-resolved: v13 = app:Main.C,app:Main.v4,app:Main.v6,elm/core:List.length,elm/core:List.map,elm/core:String.length ;
 -- expect-resolved: v3 = ;

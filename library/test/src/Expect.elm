@@ -120,7 +120,7 @@ failure expectation =
     List.reverse [ 1, 2 ] |> Expect.equal [ 2, 1 ]
 
 -}
-equal : a -> a -> Expectation
+equal : Eq a => a -> a -> Expectation
 equal expected found =
     if found == expected then
         Pass
@@ -131,7 +131,7 @@ equal expected found =
 
 {-| Passes if the value is any but this one.
 -}
-notEqual : a -> a -> Expectation
+notEqual : Eq a => a -> a -> Expectation
 notEqual unexpected found =
     if found /= unexpected then
         Pass
@@ -145,7 +145,7 @@ notEqual unexpected found =
     1 |> Expect.lessThan 2
 
 -}
-lessThan : comparable -> comparable -> Expectation
+lessThan : Ord a => a -> a -> Expectation
 lessThan limit found =
     if found < limit then
         Pass
@@ -156,7 +156,7 @@ lessThan limit found =
 
 {-| Passes if the value is not greater than the one given first.
 -}
-atMost : comparable -> comparable -> Expectation
+atMost : Ord a => a -> a -> Expectation
 atMost limit found =
     if found <= limit then
         Pass
@@ -167,7 +167,7 @@ atMost limit found =
 
 {-| Passes if the value is greater than the one given first.
 -}
-greaterThan : comparable -> comparable -> Expectation
+greaterThan : Ord a => a -> a -> Expectation
 greaterThan limit found =
     if found > limit then
         Pass
@@ -178,7 +178,7 @@ greaterThan limit found =
 
 {-| Passes if the value is not less than the one given first.
 -}
-atLeast : comparable -> comparable -> Expectation
+atLeast : Ord a => a -> a -> Expectation
 atLeast limit found =
     if found >= limit then
         Pass

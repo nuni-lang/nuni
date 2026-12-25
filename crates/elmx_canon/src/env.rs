@@ -33,13 +33,14 @@ pub(crate) enum Ns {
     Values,
     Types,
     Ctors,
+    Classes,
 }
 
 /// Whether `item` of `iface` is named in `ns`: a record alias is a type and a constructor.
 fn in_ns(iface: &Interface, item: ItemRef, ns: Ns) -> bool {
     match (item.kind(), ns) {
-        (ItemKind::Value, Ns::Values) | (ItemKind::Ctor, Ns::Ctors) => true,
-        (ItemKind::Union | ItemKind::Alias, Ns::Types) => true,
+        (ItemKind::Value | ItemKind::Method, Ns::Values) | (ItemKind::Ctor, Ns::Ctors) => true,
+        (ItemKind::Union | ItemKind::Alias, Ns::Types) | (ItemKind::Class, Ns::Classes) => true,
         (ItemKind::Alias, Ns::Ctors) => {
             iface.aliases[item.index() as usize].record_fields.is_some()
         }
@@ -123,7 +124,7 @@ pub(crate) enum BinopLookup {
 /// The operator `iface.binops[i]` of `module`.
 fn binop(module: ModuleId, iface: &Interface, i: usize) -> Binop {
     let b = &iface.binops[i];
-    let func = GlobalRef { module, item: ItemRef::new(ItemKind::Value, b.func) };
+    let func = GlobalRef { module, item: b.func };
     Binop { module, func, assoc: b.assoc, prec: b.prec }
 }
 
@@ -146,6 +147,10 @@ pub(crate) enum ImportProblem {
     CtorByName(Symbol),
     /// `exposing (Alias(..))`.
     OpenAlias,
+    /// `exposing (method)`: a method named as if it were a value, of this class.
+    MethodByName(Symbol),
+    /// `exposing (Class(..))` of a class exposed without its methods, of this name.
+    ClosedClass(Symbol),
 }
 
 /// One import.
@@ -252,7 +257,11 @@ impl<'a> Foreign<'a> {
             named(iface, name).find(|r| kinds.contains(&r.kind()))
         };
         match *e {
-            Exposed::Lower(name) => match find(name, &[ItemKind::Value]) {
+            Exposed::Lower(name) => match find(name, &[ItemKind::Value, ItemKind::Method]) {
+                Some(item) if item.kind() == ItemKind::Method => {
+                    let class = iface.methods[item.index() as usize].class;
+                    Err(ImportProblem::MethodByName(iface.classes[class as usize].name))
+                }
                 Some(item) => {
                     self.entry(Some(Ns::Values), name, at, Act::Add(g(item)));
                     Ok(())
@@ -285,7 +294,23 @@ impl<'a> Foreign<'a> {
                         }
                         Ok(())
                     }
-                    None => match find(name, &[ItemKind::Ctor]) {
+                    None => match find(name, &[ItemKind::Class, ItemKind::Ctor]) {
+                        Some(item) if item.kind() == ItemKind::Class => {
+                            self.entry(Some(Ns::Classes), name, at, Act::Set(g(item)));
+                            if !open {
+                                return Ok(());
+                            }
+                            let c = &iface.classes[item.index() as usize];
+                            if c.visibility != Visibility::Open {
+                                return Err(ImportProblem::ClosedClass(name));
+                            }
+                            for &m in &c.methods {
+                                let method = g(ItemRef::new(ItemKind::Method, m));
+                                let mname = iface.methods[m as usize].name;
+                                self.entry(Some(Ns::Values), mname, at, Act::Add(method));
+                            }
+                            Ok(())
+                        }
                         Some(c) if !open => {
                             let ctor = &iface.ctors[c.index() as usize];
                             Err(ImportProblem::CtorByName(iface.unions[ctor.union as usize].name))
@@ -423,8 +448,7 @@ mod tests {
     //! 270); an explicit value adds (`addExposedValue`).
 
     use super::*;
-    use elmx_ir::{IBinop, IValue, ModuleName, Scheme, TypeId, TypeTable};
-    use std::sync::Arc;
+    use elmx_ir::{IBinop, IValue, ModuleName, Scheme, TypeId};
 
     const OP: Symbol = Symbol::from_raw(9_001);
     const V: Symbol = Symbol::from_raw(9_002);
@@ -433,20 +457,22 @@ mod tests {
     fn iface(module: u32) -> Interface {
         let name = Symbol::from_raw(9_100 + module);
         Interface {
-            module: ModuleId(module),
-            canonical: ModuleName { author: name, project: name, module: name },
             values: vec![IValue {
                 name: V,
-                scheme: Scheme { quant: elmx_ir::Range::default(), ty: TypeId(0) },
+                scheme: Scheme { ty: TypeId(0), ..Scheme::default() },
                 exposed: true,
             }],
-            ctors: Vec::new(),
-            unions: Vec::new(),
-            aliases: Vec::new(),
-            binops: vec![IBinop { name: OP, func: 0, assoc: Assoc::Left, prec: 5 }],
+            binops: vec![IBinop {
+                name: OP,
+                func: ItemRef::new(ItemKind::Value, 0),
+                assoc: Assoc::Left,
+                prec: 5,
+            }],
             by_name: vec![(V, ItemRef::new(ItemKind::Value, 0))],
-            types: Arc::new(TypeTable::default()),
-            quants: Vec::new(),
+            ..Interface::empty(
+                ModuleId(module),
+                ModuleName { author: name, project: name, module: name },
+            )
         }
     }
 

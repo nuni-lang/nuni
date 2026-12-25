@@ -227,7 +227,7 @@ fn a_trusted_dependencys_non_total_case_is_an_incomplete_match_trap() {
 
 #[test]
 fn a_trusted_dependencys_type_error_reached_from_main_is_a_backend_diagnostic() {
-    let dep = "module Dep exposing (value, unused)\n\n\nvalue : String\nvalue =\n    \"a\" ++ 1\n\n\nunused : String\nunused =\n    \"b\" ++ 2\n";
+    let dep = "module Dep exposing (value, unused)\n\n\nvalue : String\nvalue =\n    \"a\" ++ 'c'\n\n\nunused : String\nunused =\n    \"b\" ++ 'd'\n";
     let build = build(&with_dependency(DEP_MAIN, dep), Roots::Main);
     let stages = build.stages.as_ref().expect("the frontend trusts the dependency");
     let Err(Failure::Reported(diagnostics)) = checked(stages) else { panic!("reached C") };
@@ -424,11 +424,11 @@ fn a_primitive_eval_lacks_is_an_internal_trap_not_a_panic() {
 
 /// Polymorphic recursion, which the frontend rejects, made by hand in lowered Core:
 /// `grow : a -> Int` calls `stop ( x, x )`, and that use becomes `grow` at `( a, a )`, so `grow`
-/// at `a` needs it at `( a, a )`, which needs it at `( ( a, a ), ( a, a ) )`, without end.
-/// Monomorphization, its last line of defence, stops at its budget with a `Limit` whose message
-/// prints a bounded part of the doubling type.
+/// at `a` needs it at `( a, a )`, which needs it at `( ( a, a ), ( a, a ) )`, without end. The
+/// flow of types has a cycle that grows, reported at the use before any copy is made
+/// (types.termination).
 #[test]
-fn polymorphic_recursion_meets_the_instance_budget() {
+fn polymorphic_recursion_is_a_type_that_grows() {
     let src = "module Main exposing (main)\n\n\ngrow : a -> Int\ngrow x =\n    stop ( x, x )\n\n\nstop : b -> Int\nstop y =\n    0\n\n\nmain : String\nmain =\n    String.fromInt (grow 1)\n";
     let build = built(src);
     let names = &build.result.interner;
@@ -448,9 +448,59 @@ fn polymorphic_recursion_meets_the_instance_budget() {
         panic!("monomorphization ended");
     };
     let [d] = &diagnostics[..] else { panic!("{diagnostics:?}") };
-    assert_eq!((d.kind, d.phase, d.code), (DiagKind::Limit, Phase::Backend, codes::INSTANCE_LIMIT));
-    assert!(d.message.contains("( ( ( ( ") && d.message.contains('…'), "{}", d.message);
-    assert!(d.message.len() < 500, "the type is bounded: {}", d.message);
+    assert_eq!((d.kind, d.phase, d.code), (DiagKind::Error, Phase::Backend, codes::GROWING_TYPE));
+    let want = "`grow` needs a copy of itself at `( a, a )` for its copy at `a`";
+    assert!(d.message.starts_with(want), "{}", d.message);
+    assert_eq!(&src[d.primary.start as usize..d.primary.end as usize], "stop");
+}
+
+/// The one diagnostic of program `src`, which the frontend accepts and the backend rejects.
+fn backend_rejects(src: &str) -> elmx_base::Diagnostic {
+    let build = built(src);
+    let Err(Failure::Reported(diagnostics)) = checked(build.stages.as_ref().expect("accepted"))
+    else {
+        panic!("reached C")
+    };
+    let [d] = &diagnostics[..] else { panic!("{diagnostics:?}") };
+    d.clone()
+}
+
+/// Polymorphic recursion through an instance, which type-checks (the instance's context
+/// gives `Size (List (List a))` from `Size a`): `size` on `List a` uses `size` on
+/// `List (List a)`, the instance at `List a`, without end (types.termination).
+#[test]
+fn polymorphic_recursion_through_an_instance_is_a_type_that_grows() {
+    let src = "module Main exposing (main)\n\n\nclass Size a where\n    size : a -> Int\n\n\ninstance Size Int where\n    size _ =\n        1\n\n\ninstance Size a => Size (List a) where\n    size xs =\n        case xs of\n            [] ->\n                0\n\n            _ :: rest ->\n                size [ rest ]\n\n\nmain : String\nmain =\n    String.fromInt (size [ 1 ])\n";
+    let d = backend_rejects(src);
+    assert_eq!((d.phase, d.code), (Phase::Backend, codes::GROWING_TYPE));
+    let want = "`size` needs a copy of itself at `List a` for its copy at `a`";
+    assert!(d.message.starts_with(want), "{}", d.message);
+    assert_eq!(&src[d.primary.start as usize..d.primary.end as usize], "size");
+}
+
+/// Growth across two definitions: `Size (Maybe a)`'s `size` calls `deeper` at `a`, which uses
+/// `size` at `Maybe (Maybe a)`, the instance at `Maybe a` (types.termination).
+#[test]
+fn growth_across_two_definitions_is_a_type_that_grows() {
+    let src = "module Main exposing (main)\n\n\nclass Size a where\n    size : a -> Int\n\n\ninstance Size Int where\n    size _ =\n        1\n\n\ninstance Size a => Size (Maybe a) where\n    size m =\n        deeper m\n\n\ndeeper : Size a => Maybe a -> Int\ndeeper m =\n    size (Just m)\n\n\nmain : String\nmain =\n    String.fromInt (size (Just 1))\n";
+    let d = backend_rejects(src);
+    assert_eq!((d.phase, d.code), (Phase::Backend, codes::GROWING_TYPE));
+    let want = "`size` is needed at `Maybe a` for a copy of `deeper` at `a`, and that leads back";
+    assert!(d.message.starts_with(want), "{}", d.message);
+    assert_eq!(&src[d.primary.start as usize..d.primary.end as usize], "size");
+}
+
+/// An instance whose method would grow, which nothing resolves to, needs no copy: the flow of
+/// types follows what the program's types reach (types.termination).
+#[test]
+fn a_growing_instance_nothing_resolves_to_is_no_cycle() {
+    let src = "module Main exposing (main)\n\n\nclass Size a where\n    size : a -> Int\n\n\ninstance Size Int where\n    size _ =\n        1\n\n\ninstance Size a => Size (List a) where\n    size xs =\n        size [ xs ]\n\n\nmain : String\nmain =\n    String.fromInt (size 7)\n";
+    let agreement = differential(
+        built(src).stages.as_ref().expect("accepted"),
+        &build_dir("growing-unused"),
+        &[Profile::Normal],
+    );
+    assert_eq!(agreement, Ok(Agreement::Agree(b"1\n".to_vec())));
 }
 
 /// A match whose decision tree is exponential in its columns: row `k` of `N / 2` tests fields
@@ -642,9 +692,14 @@ fn recursive_functions_are_lifted_and_their_self_tail_calls_loop() {
         assert!(!f.stmts.iter().any(made), "`{name}`");
     }
     let main = funcs(result, low, "main");
-    let calls =
-        main[0].stmts.iter().filter(|s| matches!(s, Stmt::Let { op: Op::Call(..), .. })).count();
-    assert_eq!(calls, 2, "`main` calls `go` and `count` directly");
+    let callee = |s: &Stmt| match s {
+        Stmt::Let { op: Op::Call(f, _), .. } => {
+            Some(result.interner.resolve(low.funcs[*f].site.name))
+        }
+        _ => None,
+    };
+    let calls = main[0].stmts.iter().filter_map(callee).filter(|&n| n == "go" || n == "count");
+    assert_eq!(calls.count(), 2, "`main` calls `go` and `count` directly");
 }
 
 /// A saturated `::`, infix or prefix, is a constructor, made in place; an unsaturated `(::)` is a

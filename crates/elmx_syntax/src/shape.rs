@@ -61,13 +61,25 @@ pub fn elements_rev(tree: &SyntaxTree, id: NodeId) -> impl Iterator<Item = Elem>
     })
 }
 
+/// A set of node kinds, a bit per [`SyntaxKind`](K) ([`kind_bit`]): there are more kinds than
+/// a `u64` holds. Token kinds fit one (`TokenKind as u64`).
+pub(crate) type Kinds = u128;
+
+/// The bit of node kind `kind` in a [`Kinds`].
+pub(crate) const fn kind_bit(kind: K) -> Kinds {
+    1 << kind as u32
+}
+
+const _: () = assert!((K::Eof as u32) < Kinds::BITS, "every node kind has a bit");
+const _: () = assert!(T::COUNT as u32 <= u64::BITS, "every token kind has a bit");
+
 /// What a leaf item accepts.
 #[derive(Clone, Copy, Debug)]
 enum Set {
     /// Own tokens of these kinds (bit `TokenKind as u64`).
     Tokens(u64),
-    /// Children of these kinds (bit `SyntaxKind as u64`).
-    Nodes(u64),
+    /// Children of these kinds.
+    Nodes(Kinds),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -143,11 +155,11 @@ const fn toks(kinds: &[T]) -> u64 {
     set
 }
 
-const fn kinds(kinds: &[K]) -> u64 {
+const fn kinds(kinds: &[K]) -> Kinds {
     let mut set = 0;
     let mut i = 0;
     while i < kinds.len() {
-        set |= 1 << kinds[i] as u64;
+        set |= kind_bit(kinds[i]);
         i += 1;
     }
     set
@@ -163,10 +175,10 @@ const fn ts(set: u64) -> Item {
 }
 /// One node kind.
 const fn n(kind: K) -> Item {
-    Item::new(Body::Leaf(Set::Nodes(1 << kind as u64)))
+    Item::new(Body::Leaf(Set::Nodes(kind_bit(kind))))
 }
 /// A set of node kinds.
-const fn ns(set: u64) -> Item {
+const fn ns(set: Kinds) -> Item {
     Item::new(Body::Leaf(Set::Nodes(set)))
 }
 const fn seq(items: &'static [Item]) -> Item {
@@ -183,16 +195,25 @@ const ANY_TOKEN: u64 = (1 << T::COUNT) - 1;
 /// A name of a declaration or a module.
 const UPPER: u64 = toks(&[T::UpperName, T::QualUpper]);
 
-const DECL: u64 = kinds(&[K::ValueDecl, K::TypeAlias, K::CustomType, K::PortDecl]);
-const EXPOSED: u64 = kinds(&[K::ExposedName, K::ExposedOperator]);
+const DECL: Kinds = kinds(&[
+    K::ValueDecl,
+    K::TypeAlias,
+    K::CustomType,
+    K::PortDecl,
+    K::ClassDecl,
+    K::InstanceDecl,
+]);
+const EXPOSED: Kinds = kinds(&[K::ExposedName, K::ExposedOperator]);
 
 /// What `type_term` builds: a type in an argument position.
-const TYPE_TERM: u64 = kinds(&[K::TCon, K::TVar, K::TUnit, K::TParen, K::TTuple, K::TRecord]);
+const TYPE_TERM: Kinds = kinds(&[K::TCon, K::TVar, K::TUnit, K::TParen, K::TTuple, K::TRecord]);
+/// What `type_app` builds: a part of a function type.
+const TYPE_APP: Kinds = TYPE_TERM | kinds(&[K::TApp]);
 /// What `tipe` builds.
-const TYPE: u64 = TYPE_TERM | kinds(&[K::TArrow]);
+const TYPE: Kinds = TYPE_APP | kinds(&[K::TArrow]);
 
 /// What `pattern_term` builds (a `PCtor` without arguments among them).
-const PATTERN_TERM: u64 = kinds(&[
+const PATTERN_TERM: Kinds = kinds(&[
     K::PAnything,
     K::PVar,
     K::PCtor,
@@ -204,10 +225,10 @@ const PATTERN_TERM: u64 = kinds(&[
     K::PRecord,
 ]);
 /// What `pattern` builds.
-const PATTERN: u64 = PATTERN_TERM | kinds(&[K::PCons, K::PAs]);
+const PATTERN: Kinds = PATTERN_TERM | kinds(&[K::PCons, K::PAs]);
 
 /// What `term` builds before any field access: the record of an `EAccess`.
-const ACCESSIBLE: u64 = kinds(&[
+const ACCESSIBLE: Kinds = kinds(&[
     K::EVar,
     K::ERecord,
     K::ERecordUpdate,
@@ -218,15 +239,15 @@ const ACCESSIBLE: u64 = kinds(&[
     K::EAccess,
 ]);
 /// What `term` builds.
-const TERM: u64 = ACCESSIBLE | kinds(&[K::ELiteral, K::EGlsl, K::EList, K::EAccessor]);
+const TERM: Kinds = ACCESSIBLE | kinds(&[K::ELiteral, K::EGlsl, K::EList, K::EAccessor]);
 /// A callee or an argument: a term, or a negated term.
-const ARG: u64 = TERM | kinds(&[K::ENegate]);
+const ARG: Kinds = TERM | kinds(&[K::ENegate]);
 /// What `application` builds: an operand of an operator chain.
-const OPERAND: u64 = ARG | kinds(&[K::ECall]);
+const OPERAND: Kinds = ARG | kinds(&[K::ECall]);
 /// What `block` builds.
-const BLOCK: u64 = kinds(&[K::ELet, K::EIf, K::ECase, K::ELambda]);
+const BLOCK: Kinds = kinds(&[K::ELet, K::EIf, K::ECase, K::ELambda]);
 /// What `expr` builds.
-const EXPR: u64 = OPERAND | BLOCK | kinds(&[K::EBinOps]);
+const EXPR: Kinds = OPERAND | BLOCK | kinds(&[K::EBinOps]);
 
 /// The shapes, indexed by [`SyntaxKind`](K) (checked by a test).
 pub static SHAPES: [Shape; K::Eof as usize + 1] = [
@@ -324,7 +345,15 @@ pub static SHAPES: [Shape; K::Eof as usize + 1] = [
             t(T::LowerName).named("function"),
         ],
     ),
-    shape(K::Annotation, &[t(T::LowerName).named("name"), t(T::Colon), ns(TYPE).named("tipe")]),
+    shape(
+        K::Annotation,
+        &[
+            t(T::LowerName).named("name"),
+            t(T::Colon),
+            n(K::Context).named("context").opt(),
+            ns(TYPE).named("tipe"),
+        ],
+    ),
     shape(
         K::ValueDecl,
         &[
@@ -361,6 +390,7 @@ pub static SHAPES: [Shape; K::Eof as usize + 1] = [
             t(T::Equals),
             seq(&[n(K::Variant).named("variant"), t(T::Bar)]).star(),
             n(K::Variant).named("variant"),
+            n(K::Deriving).named("deriving").opt(),
         ],
     ),
     shape(K::Variant, &[t(T::UpperName).named("name"), ns(TYPE_TERM).named("arg").star()]),
@@ -374,6 +404,55 @@ pub static SHAPES: [Shape; K::Eof as usize + 1] = [
             ns(TYPE).named("tipe"),
         ],
     ),
+    shape(
+        K::ClassDecl,
+        &[
+            t(T::DocComment).named("doc").opt(),
+            t(T::KwClass),
+            n(K::Context).named("context").opt(),
+            t(T::UpperName).named("name"),
+            t(T::LowerName).named("var"),
+            seq(&[t(T::KwWhere), ns(kinds(&[K::Annotation, K::ValueDecl])).named("method").plus()])
+                .opt(),
+        ],
+    ),
+    shape(
+        K::InstanceDecl,
+        &[
+            t(T::DocComment).named("doc").opt(),
+            t(T::KwInstance),
+            n(K::Context).named("context").opt(),
+            n(K::Constraint).named("head"),
+            seq(&[t(T::KwWhere), n(K::ValueDecl).named("method").plus()]).opt(),
+        ],
+    ),
+    shape(
+        K::Deriving,
+        &[
+            t(T::KwDeriving),
+            t(T::LParen),
+            seq(&[ts(UPPER).named("class"), t(T::Comma)]).star(),
+            ts(UPPER).named("class"),
+            t(T::RParen),
+        ],
+    ),
+    shape(
+        K::Context,
+        &[
+            alt(&[
+                n(K::Constraint).named("constraint"),
+                seq(&[
+                    t(T::LParen),
+                    seq(&[n(K::Constraint).named("constraint"), t(T::Comma)]).plus(),
+                    n(K::Constraint).named("constraint"),
+                    t(T::RParen),
+                ]),
+            ]),
+            t(T::Equals),
+            t(T::Gt),
+        ],
+    ),
+    shape(K::Constraint, &[ts(UPPER).named("class"), ns(TYPE_TERM).named("arg")]),
     shape(K::PVar, &[t(T::LowerName).named("name")]),
     shape(K::PAnything, &[t(T::Underscore)]),
     shape(
@@ -561,11 +640,12 @@ pub static SHAPES: [Shape; K::Eof as usize + 1] = [
     ),
     shape(K::TVar, &[t(T::LowerName).named("name")]),
     shape(K::TCon, &[ts(UPPER).named("name"), ns(TYPE_TERM).named("arg").star()]),
+    shape(K::TApp, &[t(T::LowerName).named("head"), ns(TYPE_TERM).named("arg").plus()]),
     shape(
         K::TArrow,
         &[
-            seq(&[ns(TYPE_TERM).named("part"), t(T::Minus), t(T::Gt)]).plus(),
-            ns(TYPE_TERM).named("part"),
+            seq(&[ns(TYPE_APP).named("part"), t(T::Minus), t(T::Gt)]).plus(),
+            ns(TYPE_APP).named("part"),
         ],
     ),
     shape(K::TParen, &[t(T::LParen), ns(TYPE).named("inner"), t(T::RParen)]),
@@ -627,8 +707,9 @@ struct Automaton {
     by_node: Vec<u64>,
 }
 
-/// The positions of a set.
-fn bits(mut set: u64) -> impl Iterator<Item = usize> {
+/// The members of a set: positions, or token or node kinds.
+fn bits(set: impl Into<u128>) -> impl Iterator<Item = usize> {
+    let mut set = set.into();
     std::iter::from_fn(move || {
         (set != 0).then(|| {
             let p = set.trailing_zeros() as usize;
@@ -661,7 +742,7 @@ impl Automaton {
         }
         for (p, leaf) in a.leaves.iter().enumerate() {
             let (table, set) = match leaf.set {
-                Set::Tokens(s) => (&mut a.by_token, s),
+                Set::Tokens(s) => (&mut a.by_token, Kinds::from(s)),
                 Set::Nodes(s) => (&mut a.by_node, s),
             };
             for k in bits(set) {
@@ -867,7 +948,7 @@ fn bind_lenient(
 pub(crate) struct Pick {
     kind: K,
     names: &'static [&'static str],
-    kinds: Option<u64>,
+    kinds: Option<Kinds>,
 }
 
 impl Pick {
@@ -915,7 +996,7 @@ pub(crate) struct TokenPick {
     /// Whether the item leads, as above.
     first: bool,
     /// The kinds of the optional nodes that may come before it (none for most).
-    after: u64,
+    after: Kinds,
     /// How many required tokens come between those nodes and it (`type` before a union's
     /// name; none for most).
     skip: u32,
@@ -937,7 +1018,7 @@ impl TokenPick {
 /// its first own tokens (a `const fn`): with the kinds of the optional nodes before it, which
 /// must occur nowhere after it, so the last child of those kinds is the last one before it,
 /// and the count of required tokens between them and it.
-const fn leads(items: &[Item], name: &str) -> Option<(u64, u32)> {
+const fn leads(items: &[Item], name: &str) -> Option<(Kinds, u32)> {
     const DOC: u64 = 1 << T::DocComment as u64;
     let (mut i, mut after, mut skip) = (0, 0, 0);
     while i < items.len() {
@@ -1003,7 +1084,7 @@ fn leading_token(tree: &SyntaxTree, id: NodeId, pick: &TokenPick) -> Option<u32>
     let mut start = n.first_token;
     if pick.after != 0 {
         let mut before = Syntax::new(tree, id).children_rev().map(|c| tree.node(c));
-        if let Some(c) = before.find(|c| pick.after & 1 << c.kind as u64 != 0) {
+        if let Some(c) = before.find(|c| pick.after & kind_bit(c.kind) != 0) {
             start = c.end_token;
         }
     }
@@ -1038,7 +1119,7 @@ fn binding(tree: &SyntaxTree, id: NodeId, name: &str) -> Option<u32> {
 
 /// Adds the node kinds of the strict leaves of `items` to `mine` if the leaf is named in
 /// `names`, else to `others` (a `const fn`: the walk the strict automaton makes).
-const fn node_leaves(items: &[Item], names: &[&str], mine: &mut u64, others: &mut u64) {
+const fn node_leaves(items: &[Item], names: &[&str], mine: &mut Kinds, others: &mut Kinds) {
     let mut i = 0;
     while i < items.len() {
         let item = &items[i];
@@ -1112,12 +1193,11 @@ fn nodes_by_kind(
     tree: &SyntaxTree,
     id: NodeId,
     pick: &Pick,
-    kinds: u64,
+    kinds: Kinds,
     f: impl FnMut(NodeId) -> Flow,
 ) {
-    let mut by_kind = Syntax::new(tree, id)
-        .children_rev()
-        .filter(|&c| kinds & 1 << tree.node(c).kind as u64 != 0);
+    let mut by_kind =
+        Syntax::new(tree, id).children_rev().filter(|&c| kinds & kind_bit(tree.node(c).kind) != 0);
     debug_assert!(by_kind.clone().eq(bound(tree, id, pick.names)), "kinds bind alone");
     let _ = by_kind.try_for_each(f);
 }
@@ -1307,7 +1387,7 @@ mod tests {
         assert!(TokenPick::new(K::PLiteral, "literal").first);
         // After an optional doc comment and an optional annotation.
         let name = TokenPick::new(K::ValueDecl, "name");
-        assert!(name.first && name.after == 1 << K::Annotation as u64);
+        assert!(name.first && name.after == kind_bit(K::Annotation));
         // After a fixed run of required tokens: `type`, `type alias`.
         let (union, alias) =
             (TokenPick::new(K::CustomType, "name"), TokenPick::new(K::TypeAlias, "name"));
@@ -1337,10 +1417,10 @@ mod tests {
             let starts = std::iter::once(a.last).chain(a.precede.iter().copied());
             for cand in starts {
                 // Seen elements, by [token or node][a first position or not].
-                let mut seen = [[0u64; 2]; 2];
+                let mut seen = [[0u128; 2]; 2];
                 for p in bits(cand) {
                     let (side, set) = match a.leaves[p].set {
-                        Set::Tokens(set) => (0, set),
+                        Set::Tokens(set) => (0, Kinds::from(set)),
                         Set::Nodes(set) => (1, set),
                     };
                     let first = usize::from(a.first & 1 << p != 0);

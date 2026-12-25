@@ -173,7 +173,18 @@ fn dump_types(result: &ProjectResult, m: &ModuleOutcome, json: bool) -> String {
     }
     for (i, def) in typed.hir.defs.iter_enumerated() {
         let name = result.interner.resolve(def.name);
-        let ty = elmx_ir::display_type(&typed.types, typed.def_scheme[i].ty, &result.interner);
+        let scheme = typed.def_scheme[i];
+        let context =
+            result.context_names(typed.context(scheme), |k| typed.quantifiers(scheme)[k]);
+        let limit = elmx_ir::DISPLAY_NODE_LIMIT;
+        let ty = elmx_ir::display_scheme(
+            &typed.types,
+            scheme.ty,
+            &context,
+            &result.interner,
+            limit,
+            usize::MAX,
+        );
         if json {
             if i.0 > 0 {
                 out.push(',');

@@ -35,10 +35,14 @@ impl Infer<'_> {
         v
     }
 
-    /// A fresh flexible variable, of `class` if any (a declaration's parameter, a quantifier's
-    /// copy at an instance) or unconstrained.
-    pub(super) fn flex(&mut self, class: Option<Class>) -> Var {
-        self.fresh(Content::Flex(class))
+    /// A fresh flexible variable.
+    pub(super) fn flex(&mut self) -> Var {
+        self.fresh(Content::Flex)
+    }
+
+    /// `n` fresh flexible variables (a declaration's parameters at a use).
+    pub(super) fn flexes(&mut self, n: usize) -> Vec<Var> {
+        (0..n).map(|_| self.flex()).collect()
     }
 
     /// A structure node, ground when all its children are.
@@ -78,6 +82,11 @@ impl Infer<'_> {
     /// `c` applied to `args`: a nullary constructor's one shared ground node, else a node.
     pub(super) fn app(&mut self, c: TyCon, args: &[Var]) -> Var {
         let id = self.con_id(c);
+        self.app_id(id, args)
+    }
+
+    /// [`Infer::app`] of the constructor `cons[id]`.
+    pub(super) fn app_id(&mut self, id: u32, args: &[Var]) -> Var {
         if args.is_empty() {
             if let Some(&v) = self.nullary.get(&id) {
                 return v;
@@ -88,6 +97,57 @@ impl Infer<'_> {
         }
         let args = self.range(args);
         self.node(Content::App(id, args))
+    }
+
+    /// `head` applied to `args`: a constructor's or a variable's application extended
+    /// (`Result e` applied to `a` is `Result e a`), a variable's made, the poison type kept.
+    /// So a `VarApp` node is made only over a variable, and never ground. Nothing else takes
+    /// arguments (kinds rule it out): the poison type.
+    pub(super) fn var_app(&mut self, head: Var, args: &[Var]) -> Var {
+        if args.is_empty() {
+            return head;
+        }
+        let h = self.find(head);
+        match self.content[h] {
+            Content::App(c, pre) => {
+                let all = [self.members(pre).as_slice(), args].concat();
+                self.app_id(c, &all)
+            }
+            Content::VarApp(f, pre) => {
+                let all = [self.members(pre).as_slice(), args].concat();
+                self.var_app(f, &all)
+            }
+            Content::Flex | Content::Rigid(..) => {
+                let args = self.range(args);
+                self.node(Content::VarApp(h, args))
+            }
+            _ => self.fresh(Content::Error),
+        }
+    }
+
+    /// The content of root `r`, an application of a variable since bound to a constructor's
+    /// or another variable's application first rewritten in place into the application it
+    /// now is (the node stands for the same type; only its form changes).
+    pub(super) fn resolved(&mut self, r: Var) -> Content {
+        while let Content::VarApp(f, args) = self.content[r] {
+            let h = self.find(f);
+            let pre = match self.content[h] {
+                Content::App(_, pre) | Content::VarApp(_, pre) => pre,
+                Content::Error => {
+                    self.content[r] = Content::Error;
+                    break;
+                }
+                _ => break,
+            };
+            let all = [self.members(pre), self.members(args)].concat();
+            let all = self.range(&all);
+            self.content[r] = match self.content[h] {
+                Content::App(c, _) => Content::App(c, all),
+                Content::VarApp(g, _) => Content::VarApp(g, all),
+                _ => unreachable!("an application"),
+            };
+        }
+        self.content[r]
     }
 
     /// A record of `fields` (in any order; sorted here by rank) over `ext`, or `ext` itself
@@ -170,6 +230,8 @@ impl Infer<'_> {
         match c {
             Content::Fn(a, _) if i == 0 => Some(a),
             Content::Fn(_, b) if i == 1 => Some(b),
+            Content::VarApp(f, _) if i == 0 => Some(f),
+            Content::VarApp(_, xs) if i <= xs.len() => Some(self.pool[xs.at(i - 1)]),
             Content::App(_, xs) | Content::Tuple(xs) if i < xs.len() => Some(self.pool[xs.at(i)]),
             Content::Record(fs, _) if i < fs.len() => Some(self.fpool[fs.at(i)].1),
             Content::Record(fs, ext) if i == fs.len() => Some(ext),
@@ -218,6 +280,14 @@ impl Infer<'_> {
         // poisoned; a shared ground type stays intact (other uses never see this failure).
         debug_assert!(v == r || !self.ground[r], "a private node under a ground one");
         if !self.ground[r] {
+            // An applied variable's failure is its variable's too: nothing else is reported
+            // of it (an ambiguous predicate on it, say).
+            if let Content::VarApp(f, _) = self.content[r] {
+                let h = self.find(f);
+                if !self.ground[h] {
+                    self.content[h] = Content::Error;
+                }
+            }
             self.content[r] = Content::Error;
         }
     }

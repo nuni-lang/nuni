@@ -797,7 +797,7 @@ pub(super) mod tests {
         let init = low.funcs.push(init.f);
         let site = low.funcs[init].site;
         let layout = low.layouts.intern(Ptr);
-        low.globals.push(Global { site, layout, init });
+        low.globals.push(Global { site, layout, init, recursive: false });
         low.roots = vec![Top::Func(FuncId(0)), Top::Global(GlobalId(0))];
         low
     }

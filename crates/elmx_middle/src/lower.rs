@@ -50,9 +50,10 @@ use elmx_low::{
 /// Debug builds check the result (B-I3).
 pub fn lower(core: &Core, roots: &[DefId], names: &Interner) -> Result<Low, Vec<Diagnostic>> {
     let mut l = Lowering::new(core, names);
-    let order = reach(core, roots).order;
+    let reached = reach(core, roots);
+    let order = reached.order;
     for &d in &order {
-        l.declare(d);
+        l.declare(d, reached.recursive[d]);
     }
     l.low.roots = roots.iter().map(|&r| l.root(r)).collect();
     for &d in &order {
@@ -161,9 +162,9 @@ impl<'c> Lowering<'c> {
     }
 
     /// Makes definition `d` a function, a global, or an alias of a function or primitive (a
-    /// definition whose body is one), its code still to be built. A definition comes after
-    /// those it uses, in `reach`'s order, so an alias's target is known.
-    fn declare(&mut self, d: DefId) {
+    /// definition whose body is one), its code still to be built. A forward reference
+    /// inside a recursive group stays a global if its target is not known yet.
+    fn declare(&mut self, d: DefId, recursive: bool) {
         let def = &self.core.defs[d];
         let (body, site) = (&def.body, def.site);
         let known = match body.exprs[body.root] {
@@ -181,7 +182,7 @@ impl<'c> Lowering<'c> {
             _ => {
                 let layout = self.word(def.ty, d, def.site.span);
                 let init = self.skeleton(site, 0, Vec::new(), vec![layout]);
-                Known::Top(Top::Global(self.low.globals.push(Global { site, layout, init })))
+                Known::Top(Top::Global(self.low.globals.push(Global { site, layout, init, recursive })))
             }
         };
         self.defs[d] = Some(known);
@@ -1000,8 +1001,8 @@ impl<'l, 'c> Builder<'l, 'c> {
                 return self.tasks.extend(args);
             }
             Expr::Fail => self.fail(e),
-            Expr::Primitive(_) | Expr::Unsupported(_) => {
-                unreachable!("monomorphic Core has neither (B-I2, elmx_core::reach)")
+            Expr::Method(..) | Expr::Primitive(_) | Expr::Unsupported(_) => {
+                unreachable!("monomorphic Core has none of them (B-I2, elmx_core::reach)")
             }
         };
         self.deliver(e, &value, dest);

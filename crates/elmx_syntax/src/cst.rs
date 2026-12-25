@@ -62,12 +62,26 @@ pub enum SyntaxKind {
     ValueDecl,
     /// `type alias Name a = type`.
     TypeAlias,
-    /// `type Name a = Variant | …`.
+    /// `type Name a = Variant | … [deriving (…)]`.
     CustomType,
     /// `Ctor t …` in a custom type.
     Variant,
     /// `port name : type`.
     PortDecl,
+    /// `class [ctx =>] Name a where …`: its methods are `Annotation`s, or `ValueDecl`s when
+    /// they have a default definition.
+    ClassDecl,
+    /// `instance [ctx =>] Class type where …`: its head is a `Constraint`, its methods
+    /// `ValueDecl`s.
+    InstanceDecl,
+    /// `deriving (Ord)`, ending a custom type: the classes are its own tokens.
+    Deriving,
+    /// `Eq a =>` or `(Eq a, Show b) =>`: the constraints in front of an annotation's type or
+    /// a class's or instance's head.
+    Context,
+    /// `Eq a`, `Functor (Result e)`: a class applied to one type, in a context or as an
+    /// instance's head.
+    Constraint,
 
     /// A variable pattern.
     PVar,
@@ -145,6 +159,8 @@ pub enum SyntaxKind {
     TVar,
     /// A named type with its arguments: `Maybe a`, `Dict.Dict k v`.
     TCon,
+    /// A type variable applied to arguments: `f a`, `m (List b)`.
+    TApp,
     /// `a -> b -> c`, flat.
     TArrow,
     /// `(t)`.

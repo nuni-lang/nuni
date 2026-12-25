@@ -13,8 +13,8 @@ use crate::normtype::{RawType, normalize};
 /// type becomes the marker `elmx:Internal.TooLarge`, which never matches the oracle.
 const RAW_NODE_LIMIT: usize = 1_000_000;
 
-/// Converts a type of elmx's table to a [`RawType`]. Variables are named by identity and
-/// class (`number<id>`, `t<id>`), so normalization renumbers them in Gate B's canonical way.
+/// Converts a type of elmx's table to a [`RawType`]. Variables are named by identity
+/// (`t<id>`), so normalization renumbers them in Gate B's canonical way.
 fn to_raw(table: &TypeTable, ty: TypeId, interner: &Interner) -> RawType {
     let mut budget = RAW_NODE_LIMIT;
     to_raw_in(table, ty, interner, 0, &mut budget)
@@ -33,9 +33,7 @@ fn to_raw_in(
     *budget -= 1;
     let go = |t: TypeId, budget: &mut usize| to_raw_in(table, t, interner, depth + 1, budget);
     match table.view(ty) {
-        TypeView::Var { id, class, .. } => {
-            RawType::Var(format!("{}{id}", class.map_or("t", |c| c.name())))
-        }
+        TypeView::Var { id, .. } => RawType::Var(format!("t{id}")),
         // An alias prints as its expansion, as the oracle's (expanded) types do.
         TypeView::Alias { actual, .. } => go(actual, budget),
         TypeView::App(c, args) => {
@@ -47,6 +45,10 @@ fn to_raw_in(
             );
             RawType::Con(name, args.iter().map(|a| go(*a, budget)).collect())
         }
+        TypeView::VarApp(f, args) => match go(f, budget) {
+            RawType::Var(v) => RawType::VarApp(v, args.iter().map(|a| go(*a, budget)).collect()),
+            other => other,
+        },
         TypeView::Fn(a, b) => {
             let a = go(a, budget);
             RawType::Fn(Box::new(a), Box::new(go(b, budget)))
@@ -114,7 +116,8 @@ pub fn module_digests(
             ItemKind::Value => iface.values.get(i)?.name,
             ItemKind::Ctor => iface.ctors.get(i)?.name,
             ItemKind::Alias => iface.aliases.get(i)?.name,
-            ItemKind::Union => return None,
+            ItemKind::Method => iface.methods.get(i)?.name,
+            ItemKind::Union | ItemKind::Class => return None,
         };
         let module = text(canonical.module);
         let pkg = pkg_of(canonical);
@@ -132,10 +135,7 @@ pub fn module_digests(
         .iter()
         .enumerate()
         .flat_map(|(i, iface)| {
-            iface.binops.iter().map(move |b| GlobalRef {
-                module: ModuleId(i as u32),
-                item: ItemRef::new(ItemKind::Value, b.func),
-            })
+            iface.binops.iter().map(move |b| GlobalRef { module: ModuleId(i as u32), item: b.func })
         })
         .collect();
     const NEGATE: &str = "elm/core:Basics.negate";

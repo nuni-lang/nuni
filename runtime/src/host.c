@@ -241,10 +241,19 @@ static _Noreturn elmx_w elmx_host_exit(int64_t code) { elmx_quit((int)(code & 0x
 
 /* Fibers. */
 
+/* No callback: an immediate, so dropping it is nothing. */
+#define ELMX_NO_STEP ((elmx_w)1)
+
 static void elmx_enqueue(elmx_fiber *f) {
     f->waits = ELMX_READY;
     elmx_host.ready++;
-    if (f->first && elmx_host.first) {
+    /* Deliver a settled result before another ready timer can beat its join.
+     * A timeout's losing timer has no cleanup, so draining it and resuming
+     * the waiter take consecutive turns at the front, even for nested joins.
+     * Each turn unwinds to the loop. Actual cleanups can still wait. */
+    int delivering = f->group && f->group->settled;
+    int discarded = f->cancelled && !f->cleanups && f->then == ELMX_NO_STEP;
+    if ((f->first || delivering || discarded) && elmx_host.first) {
         f->prev = NULL;
         f->next = elmx_host.first;
         elmx_host.first = elmx_host.first->prev = f;
@@ -265,9 +274,6 @@ static void elmx_dequeue(elmx_fiber *f) {
     else elmx_host.last = f->prev;
     f->next = f->prev = NULL;
 }
-
-/* No callback: an immediate, so dropping it is nothing. */
-#define ELMX_NO_STEP ((elmx_w)1)
 
 static int64_t elmx_host_close(int64_t handle);
 static void elmx_timer_remove(elmx_fiber *f);

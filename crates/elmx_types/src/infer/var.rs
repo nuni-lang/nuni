@@ -61,6 +61,12 @@ impl Level {
     pub(super) fn inner(self) -> Level {
         Level(self.0 + 1)
     }
+
+    /// The level enclosing this one ([`Level::TOP`]'s is itself).
+    #[inline]
+    pub(super) fn outer(self) -> Level {
+        Level(self.0.saturating_sub(1))
+    }
 }
 
 /// A range of a pool of `T`s (`len` counts elements, unlike `elmx_ir::Range`, whose `len`
@@ -102,11 +108,6 @@ impl<T> PoolRange<T> {
     #[inline]
     pub(super) fn len(&self) -> u32 {
         self.len
-    }
-
-    #[inline]
-    pub(super) fn is_empty(&self) -> bool {
-        self.len == 0
     }
 
     /// The pool index of element `i`.

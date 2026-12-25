@@ -36,6 +36,8 @@ struct ModuleJob<'a> {
     /// Per import, in order (the default ones first): the module and its interface (`None`
     /// for a kernel module or a failed import).
     imports: &'a [elmx_ir::Import<'a>],
+    /// The interfaces of every module it depends on, directly or not.
+    deps: &'a [&'a Interface],
     /// [`elmx_types::field_rank`] of `interner`: it must cover every symbol.
     field_rank: &'a [u32],
     /// The last phase to run.
@@ -116,6 +118,7 @@ fn analyze_module(job: &ModuleJob<'_>) -> Analyzed {
         interner: job.interner,
         canonical: job.canonical,
         imports: job.imports,
+        deps: job.deps,
         through: job.through,
         field_rank: job.field_rank,
     };
@@ -157,10 +160,17 @@ fn analyze_module(job: &ModuleJob<'_>) -> Analyzed {
     }
 }
 
+/// What a module's analysis reads of other modules, once every import finished `Accept`.
+pub(crate) struct Others<'a> {
+    /// Per import, its interface.
+    pub(crate) imports: &'a [Option<&'a Interface>],
+    /// The interfaces of every module it depends on, directly or not: the instances it sees.
+    pub(crate) deps: &'a [&'a Interface],
+}
+
 impl Module {
-    /// Runs analysis `a` of this module as `id`, with `interfaces` (per import, its interface,
-    /// once every import finished `Accept`), and concludes it ([`decide::conclude`]): the
-    /// verdict a counted analysis gives, and what the analysis leaves. An `Alone` analysis
+    /// Runs analysis `a` of this module as `id`, with `others` (its imports' and dependencies'
+    /// interfaces), and concludes it ([`decide::conclude`]): the verdict a counted analysis gives, and what the analysis leaves. An `Alone` analysis
     /// reads no imports and leaves no interface (made against nothing, no importer may read
     /// it); a recovering one's is kept, since its typed IR names its own values through it.
     /// `options` gives what to retain and the faults injected by module name.
@@ -170,7 +180,7 @@ impl Module {
         a: Analysis,
         interner: &Interner,
         field_rank: &[u32],
-        interfaces: &[Option<&Interface>],
+        others: &Others<'_>,
         options: &Options,
     ) -> (Option<Verdict>, Analyzed) {
         let imports: Vec<elmx_ir::Import<'_>> = self
@@ -178,7 +188,7 @@ impl Module {
             .iter()
             .enumerate()
             .map(|(k, t)| {
-                let interface = if a == Analysis::Alone { None } else { interfaces[k] };
+                let interface = if a == Analysis::Alone { None } else { others.imports[k] };
                 let own = interface.map(|i| i.canonical);
                 let renamed = self.renamed.iter().find(|r| Some(r.0) == own).map(|r| r.1);
                 elmx_ir::Import {
@@ -199,6 +209,7 @@ impl Module {
             debug: self.debug,
             defaults: self.defaults,
             imports: &imports,
+            deps: if a == Analysis::Alone { &[] } else { others.deps },
             field_rank,
             through: self.through,
             retain: options.retain,
@@ -212,4 +223,22 @@ impl Module {
         let interface = if a == Analysis::Alone { None } else { out.interface };
         (verdict, Analyzed { diagnostics, typed: out.typed, interface })
     }
+}
+
+/// The modules `roots` lead to through `imports_of`, each once, in the order met: a module's
+/// dependencies, direct or not, given its imports.
+pub(crate) fn dependencies(
+    roots: impl IntoIterator<Item = usize>,
+    imports_of: impl Fn(usize) -> Vec<usize>,
+) -> Vec<usize> {
+    let mut seen = elmx_base::hash::FxHashSet::default();
+    let mut stack: Vec<usize> = roots.into_iter().collect();
+    let mut out = Vec::new();
+    while let Some(m) = stack.pop() {
+        if seen.insert(m) {
+            out.push(m);
+            stack.extend(imports_of(m));
+        }
+    }
+    out
 }

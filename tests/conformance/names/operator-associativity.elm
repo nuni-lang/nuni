@@ -2,7 +2,7 @@
 -- expect: accept
 -- expect-resolved: x = elm/core:Basics.append ; elm/core:Basics.append(_,elm/core:Basics.append(_,_))
 -- expect-resolved: y = elm/core:Basics.apR ; elm/core:Basics.apR(elm/core:Basics.apR(_,_),_)
--- expect-type: x : appendable0 -> appendable0 -> appendable0 -> appendable0
+-- expect-type: x : t0 -> t0 -> t0 -> t0
 -- expect-type: y : t0 -> (t0 -> t1) -> (t1 -> t2) -> t2
 module Main exposing (..)
 

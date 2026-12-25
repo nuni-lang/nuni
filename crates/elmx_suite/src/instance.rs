@@ -7,10 +7,10 @@
 
 use std::collections::HashMap;
 
-use crate::normtype::{Class, NType, NVar};
+use crate::normtype::{NType, NVar};
 
 /// Whether `specific` is `general` with its variables replaced (consistently; a constrained
-/// variable only by what its class admits, an extension variable by the extra fields).
+/// variable by any type, an extension variable by the extra fields).
 pub fn is_instance(general: &NType, specific: &NType) -> bool {
     Matcher::default().go(general, specific)
 }
@@ -86,50 +86,8 @@ impl Matcher {
         if let Some(t) = self.subst.get(&v) {
             return t == s;
         }
-        if !admits(v.class, s) {
-            return false;
-        }
         self.subst.insert(v, s.clone());
         true
-    }
-}
-
-/// Whether a variable of `class` may stand for `t` (`types.class`; a variable of the specific
-/// side stands for itself, admitted when its class is at least as narrow).
-fn admits(class: Option<Class>, t: &NType) -> bool {
-    let Some(class) = class else { return true };
-    let con = |t: &NType| match t {
-        NType::Con(n, xs) => Some((n.rsplit(':').next().unwrap_or(n).to_owned(), xs.clone())),
-        _ => None,
-    };
-    match (class, t) {
-        (_, NType::Var(w)) => match (class, w.class) {
-            (c, Some(d)) if c == d => true,
-            (Class::Comparable, Some(Class::Number | Class::CompAppend)) => true,
-            (Class::Appendable, Some(Class::CompAppend)) => true,
-            _ => false,
-        },
-        (Class::Number, t) => {
-            matches!(con(t), Some((n, xs)) if xs.is_empty() && (n == "Basics.Int" || n == "Basics.Float"))
-        }
-        (Class::Comparable, NType::Tuple(xs)) => {
-            xs.iter().all(|x| admits(Some(Class::Comparable), x))
-        }
-        (Class::Comparable, t) => match con(t) {
-            Some((n, xs)) if xs.is_empty() => {
-                ["Basics.Int", "Basics.Float", "Char.Char", "String.String"].contains(&n.as_str())
-            }
-            Some((n, xs)) if n == "List.List" => admits(Some(Class::Comparable), &xs[0]),
-            _ => false,
-        },
-        (Class::Appendable, t) => {
-            matches!(con(t), Some((n, xs)) if (n == "String.String" && xs.is_empty()) || n == "List.List")
-        }
-        (Class::CompAppend, t) => match con(t) {
-            Some((n, xs)) if n == "String.String" && xs.is_empty() => true,
-            Some((n, xs)) if n == "List.List" => admits(Some(Class::Comparable), &xs[0]),
-            _ => false,
-        },
     }
 }
 
@@ -149,11 +107,6 @@ mod tests {
         assert!(inst("t0 -> t1", "t0 -> t0"));
         // A type more specific than the annotation is not general enough.
         assert!(!inst("t0 -> t0", "t0 -> t1"));
-        assert!(inst("number0", "elm/core:Basics.Float"));
-        assert!(!inst("number0", "elm/core:String.String"));
-        assert!(inst("comparable0", "elm/core:List.List elm/core:Char.Char"));
-        assert!(inst("comparable0", "number0"));
-        assert!(!inst("number0", "t0"));
     }
 
     #[test]

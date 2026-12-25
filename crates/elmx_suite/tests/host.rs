@@ -11,15 +11,23 @@ use elmx_driver::Roots;
 use elmx_suite::backend::{EVERY, binary, build, checked, development, side_by_side};
 
 /// Each program, and what it reads from standard input.
-const PROGRAMS: [(&str, &[u8]); 14] = [
+const PROGRAMS: [(&str, &[u8]); 22] = [
     ("Json", b""),
+    ("JsonDerived", b""),
+    ("JsonBridges", b""),
+    ("JsonNested", b""),
+    ("JsonInstances", b""),
     ("JsonTexts", include_bytes!("../../../tests/host/JsonTexts.txt")),
     ("Sqlite", b""),
     ("Taken", b""),
+    ("Nested", b""),
+    ("Once", b""),
+    ("Unfinished", b""),
+    ("Repeat", b"one\ntwo\n"),
     ("Results", b""),
     ("Tasks", b""),
+    ("Chains", b""),
     ("Files", b"one\r\ntwo\n\nstop\nrest \xff\nend"),
-    ("Network", b""),
     ("Closed", b""),
     ("Mask", b""),
     ("Rename", b""),
@@ -41,7 +49,16 @@ fn free_port() -> u16 {
 
 #[test]
 fn every_host_program_agrees_with_its_out_file() {
-    let failures = side_by_side(&PROGRAMS, |&(name, input)| {
+    check_programs(&PROGRAMS);
+}
+
+#[test]
+fn network_program_agrees_with_its_out_file() {
+    check_programs(&[("Network", b"")]);
+}
+
+fn check_programs(programs: &[(&str, &[u8])]) {
+    let failures = side_by_side(programs, |&(name, input)| {
         let mut failures = Vec::new();
         let source = std::fs::read(repo().join(format!("tests/host/{name}.elm"))).expect("the program");
         let want = std::fs::read_to_string(repo().join(format!("tests/host/{name}.out"))).expect("its .out");
@@ -62,9 +79,13 @@ fn every_host_program_agrees_with_its_out_file() {
             let mut child = Command::new("timeout")
                 .arg("60")
                 .arg(program)
-                .args(if name == "Files" { vec!["files".into(), "é".into()] } else { vec![free_port().to_string()] })
+                .args(match name {
+                    "Files" => vec!["files".into(), "é".into()],
+                    "Network" => vec![free_port().to_string()],
+                    _ => Vec::new(),
+                })
                 .env("ELMX_TEST", "yes")
-                .env("ELMX_MEMORY", "256M")
+                .env("ELMX_MEMORY", if name == "Chains" { "128M" } else { "256M" })
                 .current_dir(&dir)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -78,6 +99,9 @@ fn every_host_program_agrees_with_its_out_file() {
                 Some(0) => {}
                 Some(code) => got += &format!("exit {code}\n"),
                 None => got += &format!("{}\n", output.status),
+            }
+            if name == "Once" && output.stderr != b"made: \"x\"\n" {
+                failures.push(format!("Once ({profile:?}): {:?}", String::from_utf8_lossy(&output.stderr)));
             }
             if got != want {
                 let stderr = String::from_utf8_lossy(&output.stderr);
@@ -232,8 +256,8 @@ fn checking_and_building_agree_on_polymorphic_task_entries() {
         ("main = Task.fail \"error\"", true),
         ("main : Task x ()\nmain = Task.succeed ()", true),
         ("main : Task comparable ()\nmain = Task.succeed ()", true),
-        ("main : Task number ()\nmain = Task.fail 1", false),
-        ("main : Task x number\nmain = Task.succeed 1", false),
+        ("main : Num n => Task n ()\nmain = Task.fail 1", false),
+        ("main : Num n => Task x n\nmain = Task.succeed 1", false),
         ("main : Task a a\nmain = Task.defer (\\_ -> main)", false),
     ] {
         let source = format!("module Main exposing (main)\nimport Task exposing (Task)\n{body}\n");

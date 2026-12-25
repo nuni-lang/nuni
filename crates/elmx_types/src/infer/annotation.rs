@@ -1,6 +1,6 @@
 //! Annotations as types, as Elm's `compiler/src/Type/Instantiate.hs:30` (`fromSrcType`) builds
-//! them: a written variable is rigid (`Type/Type.hs:309`, `nameToRigid`), classed by its name,
-//! and one an enclosing annotation binds is that annotation's (Elm's RTV,
+//! them: a written variable is rigid (`Type/Type.hs:309`, `nameToRigid`), and
+//! one an enclosing annotation binds is that annotation's (Elm's RTV,
 //! `Type/Constrain/Expression.hs:555`); an alias is expanded with its parameters replaced; an
 //! extensible record over a record merges into it. Built as nodes, a variable-free annotation
 //! is ground and shared.
@@ -12,18 +12,6 @@
 use super::*;
 
 impl Infer<'_> {
-    /// Fresh flexible variables for a declaration's parameters, each classed by its name (a
-    /// parameter named like a class keeps it, `Type/Type.hs:303`, `nameToFlex`).
-    pub(super) fn class_params(&mut self, params: &[Symbol]) -> Vec<Var> {
-        params
-            .iter()
-            .map(|&p| {
-                let class = Class::of_name(self.interner.resolve(p));
-                self.flex(class)
-            })
-            .collect()
-    }
-
     /// An annotation as a type, `depth` levels below the root annotation being converted: +1
     /// per type child and +1 per alias expanded, as inference's own recursion counts (plan
     /// E6-D7; an arrow spine is one level, walked iteratively). Past [`MAX_TYPE_DEPTH`] the
@@ -40,6 +28,15 @@ impl Infer<'_> {
         }
         match self.hir.anns[ann] {
             AnnKind::Var(name) => self.var_type(name, rigids),
+            // A variable applied: its image applied, if an alias's parameter stands for a type
+            // constructor (`type alias F f = f Int` at `F List`).
+            AnnKind::VarApp { var, args } => {
+                let hir = self.hir;
+                let xs: Vec<Var> =
+                    hir.ids(args).map(|x| self.annotation_type(x, rigids, depth + 1)).collect();
+                let head = self.var_type(var, rigids);
+                self.var_app(head, &xs)
+            }
             // A union applied to arguments, or an alias expanded (this module's or, through
             // its interface, an imported one's).
             AnnKind::App { head, args } => {
@@ -102,7 +99,8 @@ impl Infer<'_> {
 
     /// A definition's (or port's) annotation: within it, an alias applied to the same
     /// arguments twice is one node (`f : R a -> R a`: an instance's parameter and result share
-    /// their row). A depth cut while converting it is reported at it.
+    /// their row). A depth cut while converting it is reported at it. Its new variables are
+    /// rigid.
     pub(super) fn header_annotation(
         &mut self,
         ann: AnnId,
@@ -115,6 +113,35 @@ impl Infer<'_> {
         self.alias_scope.clear();
         self.report_cut(self.hir.ann_span[ann]);
         t
+    }
+
+    /// Annotation `ann` and its context, `rigids` the variables in scope (its own are added):
+    /// the poison type, on no context, if it is ill-kinded (its errors reported). `var` is a
+    /// class's variable and its kind, for a method's.
+    pub(super) fn whole_annotation(
+        &mut self,
+        ann: AnnId,
+        rigids: &mut HashMap<Symbol, Var>,
+        var: Option<(Symbol, Kind)>,
+    ) -> (Var, Vec<(GlobalRef, Var)>) {
+        let input = crate::kinds::Input {
+            hir: self.hir,
+            ifaces: self.ifaces,
+            interner: self.interner,
+            file: self.file,
+        };
+        let kind = |v: &Var| self.rigid_kind.get(v).copied().unwrap_or(Kind::STAR);
+        let scope = rigids.iter().map(|(&name, v)| (name, kind(v))).chain(var);
+        let Some(kinds) = self.kinds.annotation(&input, ann, scope, &mut self.diags) else {
+            return (self.fresh(Content::Error), Vec::new());
+        };
+        let ty = self.header_annotation(ann, rigids);
+        for (name, kind) in kinds.into_iter().chain(var).filter(|k| k.1 != Kind::STAR) {
+            if let Some(&v) = rigids.get(&name) {
+                self.rigid_kind.insert(v, kind);
+            }
+        }
+        (ty, self.written_context(ann, rigids))
     }
 
     /// The name a binder's depth cuts are reported at.
@@ -130,8 +157,7 @@ impl Infer<'_> {
         if let Some(&v) = rigids.get(&name) {
             return v;
         }
-        let class = Class::of_name(self.interner.resolve(name));
-        let v = self.fresh(Content::Rigid(name, class));
+        let v = self.fresh(Content::Rigid(name));
         rigids.insert(name, v);
         v
     }
@@ -143,7 +169,7 @@ impl Infer<'_> {
     pub(super) fn extended(&mut self, fields: Vec<(Symbol, Var)>, ext: Var, at: ByteRange) -> Var {
         let e = self.find(ext);
         match self.content_of(e) {
-            Content::Flex(_) | Content::Rigid(..) | Content::Error | Content::EmptyRecord => {
+            Content::Flex | Content::Rigid(..) | Content::Error | Content::EmptyRecord => {
                 self.record(fields, e)
             }
             Content::Record(..) => {
@@ -214,35 +240,64 @@ impl Infer<'_> {
     }
 
     /// Checks the annotated definition `\params -> body` against its annotation's type, `ann`
-    /// ([`Infer::check_function`]), over rigid copies of the annotation's generic variables,
-    /// with their names in scope as rigid (RTV) while it is checked. Returns the skolems.
+    /// ([`Infer::check_function`]), over rigid copies of the annotation's generic variables
+    /// `vars`, with their names in scope as rigid (RTV) and its `context` given while it is
+    /// checked; the predicates its body needs are reduced at the end (`predicate`). Returns the
+    /// skolems.
     /// The walks over `ann` cut only where generalizing it did, which reported at the binder
     /// (and poisoned `ann`): their cuts report there too.
     pub(super) fn check_annotated(
         &mut self,
         binder: Binder,
+        written: Option<AnnId>,
         ann: Var,
+        vars: &[Var],
+        context: &[Pred],
         params: elmx_ir::Range<PatId>,
         body: ExprId,
     ) -> Vec<Var> {
-        let mut vars = Vec::new();
-        self.new_walk();
-        self.generic_vars(ann, &mut vars, 0);
         let skolems: Vec<Var> = vars.iter().map(|&g| self.fresh(self.content_of(g))).collect();
+        // An instance's body sees the variables its head names, not its class's methods'.
+        let scoped = match binder {
+            Binder::Def(d) => match self.signature.get(&d) {
+                Some(&Signature::Instance(i, _)) => self.hir.instances[i as usize].vars.len(),
+                _ => vars.len(),
+            },
+            _ => vars.len(),
+        };
         self.new_instance();
         // The scope is extended in place and restored after (no copy per definition).
         let mut shadowed = Vec::new();
-        for (&g, &s) in vars.iter().zip(&skolems) {
+        for (k, (&g, &s)) in vars.iter().zip(&skolems).enumerate() {
             self.set_copy(g, s);
             self.skolems.push((s, g));
-            if let Content::Rigid(name, _) = self.content_of(g) {
+            if let Some(written) = written {
+                self.annotated.insert(s, written);
+            }
+            if let Some(&kind) = self.rigid_kind.get(&g) {
+                self.rigid_kind.insert(s, kind);
+            }
+            if let Content::Rigid(name) = self.content_of(g)
+                && k < scoped
+            {
                 shadowed.push((name, self.rtv.insert(name, s)));
             }
         }
         let expected = self.instantiate(ann, 0);
         self.report_cut(self.binder_span(binder));
         self.checking.push((binder, expected));
+        let given = self.givens.len();
+        for p in context {
+            self.givens.push((p.class, skolems[p.var as usize]));
+        }
+        let (mark, errors) = (self.pending.len(), self.diags.len());
         self.check_function(params, body, expected);
+        let inner = self.cur_level;
+        self.cur_level = inner.outer();
+        let atoms = self.reduce(mark);
+        self.pass_out(atoms, self.diags.len() > errors);
+        self.cur_level = inner;
+        self.givens.truncate(given);
         self.checking.pop();
         for (name, old) in shadowed.into_iter().rev() {
             match old {

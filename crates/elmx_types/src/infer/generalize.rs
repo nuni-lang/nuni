@@ -69,15 +69,18 @@ impl Infer<'_> {
         }
     }
 
-    /// Marks definition `d` generalized, recording its generic variables now.
-    pub(super) fn def_generalized(&mut self, d: DefIndex) {
+    /// Marks definition `d` generalized, recording its generic variables now, and its
+    /// `context`, the predicates among them on those.
+    pub(super) fn def_generalized(&mut self, d: DefIndex, context: &[(GlobalRef, Var)]) {
         self.def_gen[d] = self.record_gen(self.def_var[d], self.hir.defs[d].name_span);
+        self.def_context[d] = self.context_on(context, self.def_gen[d]);
         self.def_done[d] = true;
     }
 
-    /// Marks local `l` generalized, recording its generic variables now.
-    pub(super) fn local_generalized(&mut self, l: LocalId) {
+    /// Marks local `l` generalized, as [`Infer::def_generalized`].
+    pub(super) fn local_generalized(&mut self, l: LocalId, context: &[(GlobalRef, Var)]) {
         self.local_gen[l] = self.record_gen(self.local_var[l], self.hir.locals[l].1);
+        self.local_context[l] = self.context_on(context, self.local_gen[l]);
         self.local_poly[l] = true;
     }
 
@@ -130,7 +133,7 @@ impl Infer<'_> {
             }
         }
         match self.content[r] {
-            Content::Flex(_) | Content::Rigid(..) => {
+            Content::Flex | Content::Rigid(..) => {
                 if self.level[r] == Level::GENERIC {
                     out.push(r);
                 }
@@ -166,7 +169,7 @@ impl Infer<'_> {
         }
         self.work += 1;
         match self.content[r] {
-            Content::Flex(_) => self.level[r] > outer,
+            Content::Flex => self.level[r] > outer,
             Content::Error => true,
             Content::Rigid(..) => false,
             // Skipping a record's ground fields changes no answer and no `work`: a ground
@@ -189,7 +192,19 @@ impl Infer<'_> {
     /// generalization (its `local_quant`).
     pub(super) fn use_local(&mut self, e: ExprId, l: LocalId) -> Var {
         let vars = self.gen_vars(self.local_gen[l]);
-        self.instance(e, self.local_var[l], &vars)
+        let context = self.local_context[l].clone();
+        self.instance(e, self.local_var[l], &vars, &context)
+    }
+
+    /// A use `e` of the module's method `k`: an instance of its scheme.
+    pub(super) fn method_use(&mut self, e: ExprId, k: u32) -> Var {
+        if self.over_budget(self.hir.expr_span[e]) {
+            return self.fresh(Content::Error);
+        }
+        let k = k as usize;
+        let vars = self.gen_vars(self.method_gen[k]);
+        let context = self.method_context[k].clone();
+        self.instance(e, self.method_var[k], &vars, &context)
     }
 
     /// The rigid type of `b` while its own annotated body is checked: a use there has no
@@ -199,9 +214,9 @@ impl Infer<'_> {
     }
 
     /// A fresh instance of `v` with `vars` (its generic variables) copied, recorded as `e`'s
-    /// row.
-    pub(super) fn instance(&mut self, e: ExprId, v: Var, vars: &[Var]) -> Var {
-        self.instance_at(Some(e), v, vars, self.hir.expr_span[e])
+    /// row, and `context` (over `vars`) needed of the copies.
+    pub(super) fn instance(&mut self, e: ExprId, v: Var, vars: &[Var], context: &[Pred]) -> Var {
+        self.instance_at(Some(e), v, vars, context, self.hir.expr_span[e])
     }
 
     /// [`Infer::instance`], with no row when `e` is `None` (an effect manager's check); a cut
@@ -211,28 +226,35 @@ impl Infer<'_> {
         e: Option<ExprId>,
         v: Var,
         vars: &[Var],
+        context: &[Pred],
         at: ByteRange,
     ) -> Var {
         let fresh: Vec<Var> = vars
             .iter()
             .map(|&g| match self.content[g] {
-                Content::Rigid(_, class) | Content::Flex(class) => self.flex(class),
+                Content::Rigid(_) | Content::Flex => self.flex(),
                 other => self.fresh(other),
             })
             .collect();
-        self.new_instance();
-        for (&g, &f) in vars.iter().zip(&fresh) {
-            self.set_copy(g, f);
-        }
+        self.need_all(context, &fresh, at);
+        let t = self.copy_with(v, vars, &fresh);
         // A use of a binder with no quantifiers has no row (the contract).
         if let Some(e) = e
             && !fresh.is_empty()
         {
             self.inst.push((e, fresh));
         }
-        let t = self.instantiate(v, 0);
         self.report_cut(at);
         t
+    }
+
+    /// A copy of `v` with each of `vars` (its generic variables) replaced by its `images`.
+    pub(super) fn copy_with(&mut self, v: Var, vars: &[Var], images: &[Var]) -> Var {
+        self.new_instance();
+        for (&g, &f) in vars.iter().zip(images) {
+            self.set_copy(g, f);
+        }
+        self.instantiate(v, 0)
     }
 
     /// Copies `v` with its generic variables replaced by their copies in the current
@@ -281,6 +303,17 @@ impl Infer<'_> {
                     .collect();
                 let members = self.range(&xs);
                 self.fresh(Content::Tuple(members))
+            }
+            // The variable's copy may be an application (an instance's head): applied, it is
+            // that application extended.
+            Content::VarApp(f, args) => {
+                let xs: Vec<Var> = self
+                    .members(args)
+                    .into_iter()
+                    .map(|x| self.instantiate(x, depth + 1))
+                    .collect();
+                let f = self.instantiate(f, depth + 1);
+                self.var_app(f, &xs)
             }
             // Ground fields are shared, so their range is reused (no copy per use).
             Content::Record(fields, ext) if self.fields_ground[r] => {

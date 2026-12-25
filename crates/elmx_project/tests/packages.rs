@@ -128,17 +128,17 @@ fn states(found: &Resolved) -> Vec<String> {
 #[test]
 fn the_highest_version_asked_for_is_taken() {
     let p = Place::new("highest");
-    p.publish("json", "1.0.0", "");
-    p.publish("json", "1.2.0", "");
-    p.publish("json", "1.4.0", "");
-    p.publish("left", "1.0.0", &p.at("json", "1.2.0"));
-    p.app(&(p.at("json", "1.0.0") + &p.at("left", "1.0.0")));
+    p.publish("data", "1.0.0", "");
+    p.publish("data", "1.2.0", "");
+    p.publish("data", "1.4.0", "");
+    p.publish("left", "1.0.0", &p.at("data", "1.2.0"));
+    p.app(&(p.at("data", "1.0.0") + &p.at("left", "1.0.0")));
     let found = p.update().unwrap();
     // 1.4.0 is there, but nobody asks for it.
-    assert_eq!(states(&found), ["me/json 1.2.0", "me/left 1.0.0"]);
+    assert_eq!(states(&found), ["me/data 1.2.0", "me/left 1.0.0"]);
     let loaded = p.load(false).unwrap();
     let names: Vec<&str> = loaded.project.packages.iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(names, ["app", "elm/core", "me/json", "me/left"]);
+    assert_eq!(names, ["app", "elm/core", "me/data", "me/left"]);
     assert!(loaded.project.packages[2..].iter().all(|p| p.origin == Origin::Fetched));
     assert_eq!(loaded.project.packages[3].direct_deps, [2, 1]);
     // What an older version needs and the one that is taken does not, is not there.
@@ -183,23 +183,23 @@ fn what_older_versions_ask_for_is_no_problem() {
 #[test]
 fn a_program_has_one_of_each() {
     let p = Place::new("one");
-    p.publish("json", "1.0.0", "");
-    let rev = p.publish("json", "2.0.0", "");
-    p.publish("left", "1.0.0", &p.at("json", "2.0.0"));
-    p.app(&(p.at("json", "1.0.0") + &p.at("left", "1.0.0")));
+    p.publish("data", "1.0.0", "");
+    let rev = p.publish("data", "2.0.0", "");
+    p.publish("left", "1.0.0", &p.at("data", "2.0.0"));
+    p.app(&(p.at("data", "1.0.0") + &p.at("left", "1.0.0")));
     let e = p.update().unwrap_err();
     assert!(e.contains("different major versions"), "{e}");
     assert!(e.contains("app wants 1.0.0") && e.contains("me/left wants 2.0.0"), "{e}");
     // What the project takes at a commit or from a directory is everybody's.
-    let pinned = format!("\"me/json\" = {{ git = \"{}\", rev = \"{rev}\" }}\n", p.url("json"));
+    let pinned = format!("\"me/data\" = {{ git = \"{}\", rev = \"{rev}\" }}\n", p.url("data"));
     p.app(&(pinned + &p.at("left", "1.0.0")));
     let found = p.update().unwrap();
-    assert_eq!(states(&found), [format!("me/json {}", &rev[..12]), "me/left 1.0.0".into()]);
-    p.app(&("\"me/json\" = { path = \"../json\" }\n".to_owned() + &p.at("left", "1.0.0")));
-    assert_eq!(states(&p.update().unwrap()), ["me/json", "me/left 1.0.0"]);
+    assert_eq!(states(&found), [format!("me/data {}", &rev[..12]), "me/left 1.0.0".into()]);
+    p.app(&("\"me/data\" = { path = \"../data\" }\n".to_owned() + &p.at("left", "1.0.0")));
+    assert_eq!(states(&p.update().unwrap()), ["me/data", "me/left 1.0.0"]);
     // The same package of two places.
-    p.package("path", &p.at("json", "1.0.0"));
-    let elsewhere = p.at("json", "1.0.0").replace("/json\", v", "/json/.git\", v");
+    p.package("path", &p.at("data", "1.0.0"));
+    let elsewhere = p.at("data", "1.0.0").replace("/data\", v", "/data/.git\", v");
     p.app(&("\"me/path\" = { path = \"../path\" }\n".to_owned() + &elsewhere));
     let e = p.update().unwrap_err();
     assert!(e.contains("two places"), "{e}");
@@ -208,10 +208,10 @@ fn a_program_has_one_of_each() {
 #[test]
 fn the_lock_says_what_is_used() {
     let p = Place::new("lock");
-    let rev = p.publish("json", "1.0.0", "");
-    let app = p.app(&p.at("json", "1.0.0"));
+    let rev = p.publish("data", "1.0.0", "");
+    let app = p.app(&p.at("data", "1.0.0"));
     let e = p.load(false).unwrap_err();
-    assert!(e.contains("does not have me/json 1.0.0") && e.contains("elmx update --lock"), "{e}");
+    assert!(e.contains("does not have me/data 1.0.0") && e.contains("elmx update --lock"), "{e}");
     p.update().unwrap();
     let written = fs::read_to_string(app.join(lock::FILE)).unwrap();
     assert!(
@@ -219,9 +219,9 @@ fn the_lock_says_what_is_used() {
         "{written}"
     );
     // A tag that moves later changes nothing here.
-    p.write("json/src/Json.elm", "module Json exposing (x)\n\nx = 2\n");
-    p.git("json", &["commit", "-qam", "again"]);
-    p.git("json", &["tag", "-f", "1.0.0"]);
+    p.write("data/src/Data.elm", "module Data exposing (x)\n\nx = 2\n");
+    p.git("data", &["commit", "-qam", "again"]);
+    p.git("data", &["tag", "-f", "1.0.0"]);
     fs::remove_dir_all(p.0.join("store")).unwrap();
     let source =
         |l: Loaded| String::from_utf8(l.project.packages[2].modules[0].bytes.clone()).unwrap();
@@ -237,11 +237,11 @@ fn the_lock_says_what_is_used() {
     // One that nothing needs, and a lower version than is there.
     fs::write(app.join(lock::FILE), &written).unwrap();
     p.app("");
-    assert!(p.load(false).unwrap_err().contains("nothing needs me/json"));
-    p.publish("json", "1.1.0", "");
-    p.app(&p.at("json", "1.1.0"));
+    assert!(p.load(false).unwrap_err().contains("nothing needs me/data"));
+    p.publish("data", "1.1.0", "");
+    p.app(&p.at("data", "1.1.0"));
     p.update().unwrap();
-    p.app(&p.at("json", "1.0.0"));
+    p.app(&p.at("data", "1.0.0"));
     assert!(p.load(false).is_err());
     // Without the network what is here is enough.
     p.update().unwrap();
@@ -254,15 +254,15 @@ fn the_lock_says_what_is_used() {
 #[test]
 fn versions_are_tags() {
     let p = Place::new("tags");
-    let first = p.publish("json", "1.0.0", "");
-    p.git("json", &["tag", "nightly"]);
-    p.git("json", &["tag", "1.0"]);
-    p.write("json/VERSION", "x");
-    p.git("json", &["commit", "-qam", "x"]);
-    p.git("json", &["tag", "-am", "with a text", "v1.10.0"]);
-    let head = p.git("json", &["rev-parse", "HEAD"]);
-    p.git("json", &["tag", "1.9.0", &first]);
-    let found = git::versions(&p.url("json")).unwrap();
+    let first = p.publish("data", "1.0.0", "");
+    p.git("data", &["tag", "nightly"]);
+    p.git("data", &["tag", "1.0"]);
+    p.write("data/VERSION", "x");
+    p.git("data", &["commit", "-qam", "x"]);
+    p.git("data", &["tag", "-am", "with a text", "v1.10.0"]);
+    let head = p.git("data", &["rev-parse", "HEAD"]);
+    p.git("data", &["tag", "1.9.0", &first]);
+    let found = git::versions(&p.url("data")).unwrap();
     let found: Vec<_> =
         found.iter().map(|(v, tag, rev)| (v.to_string(), tag.as_str(), rev.as_str())).collect();
     assert_eq!(
@@ -273,8 +273,8 @@ fn versions_are_tags() {
             ("1.10.0".into(), "v1.10.0", &head)
         ]
     );
-    assert_eq!(git::head(&p.url("json")).unwrap(), head);
-    p.app(&p.at("json", "1.10.0"));
+    assert_eq!(git::head(&p.url("data")).unwrap(), head);
+    p.app(&p.at("data", "1.10.0"));
     p.update().unwrap();
     assert!(p.load(false).is_ok());
     assert!(git::versions(&p.url("nothing")).is_err());

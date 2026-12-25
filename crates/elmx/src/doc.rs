@@ -172,7 +172,11 @@ fn read(name: &str, bytes: Vec<u8>) -> Module {
                         module.comment = tokens.comment();
                         exposed = tokens.exposed();
                     }
-                    S::ValueDecl | S::TypeAlias | S::CustomType | S::PortDecl => {
+                    S::ValueDecl
+                    | S::TypeAlias
+                    | S::CustomType
+                    | S::ClassDecl
+                    | S::PortDecl => {
                         module.items.extend(tokens.item(node.kind, exposed.as_deref()));
                     }
                     _ => {}
@@ -248,6 +252,11 @@ impl Tokens<'_> {
                 });
                 (name, again.unwrap_or(1))
             }
+            // `class [context =>] Name a where`: the name is before the variable.
+            S::ClassDecl => {
+                let at = tokens.iter().position(|&t| is(t, T::KwWhere)).unwrap_or(tokens.len());
+                (self.text(tokens[at - 2], tokens[at - 2]), at)
+            }
             // `type alias Name`, `type Name`, `port name`: the keywords are names to no one else.
             _ => {
                 let name = tokens.iter().skip(1).filter(|t| named(t));
@@ -259,7 +268,12 @@ impl Tokens<'_> {
             None => true,
             Some(names) => names.iter().find(|(n, _)| *n == name)?.1,
         };
-        let end = if kind == S::CustomType && !open { equals } else { end };
+        let end = match kind {
+            S::CustomType if !open => equals,
+            // An instance needs the methods, whether or not others can be called.
+            S::ClassDecl => tokens.len(),
+            _ => end,
+        };
         Some(Item {
             name,
             declaration: self.text(tokens[0], tokens[end - 1]),

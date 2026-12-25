@@ -9,13 +9,13 @@
 //! under the use's instantiation (or with the binder's own type, uninstantiated), a constructor
 //! and a field with its union's declared fields under the union type's arguments, a record
 //! (of a closed type), an access and an update with the record type's fields. The poison
-//! type agrees with anything ([`Types::agree`]). Join points, and the tail positions a jump
+//! type agrees with anything ([`Types::agree`]). A method's use agrees with its method's
+//! scheme under its instantiation, as a definition's. Join points, and the tail positions a jump
 //! may leave from, are those of Maurer, Downen, Ariola and Peyton Jones, "Compiling without
 //! Continuations", PLDI 2017. Bodies nest arbitrarily deep, so each is walked from an
 //! explicit stack of tasks.
 
 use elmx_base::{IndexVec, Symbol};
-use elmx_ir::Class;
 
 use crate::ir::{Body, Core, DefId, Expr, ExprId, Test, VarId};
 use crate::prim::{Prim, PrimType};
@@ -65,7 +65,7 @@ pub fn check(core: &Core) -> Result<(), Vec<IrError>> {
 }
 
 /// Checks that `core` is monomorphic, B-I2: no definition is quantified, no type holds a variable,
-/// no use is instantiated, and no expression is a primitive or unsupported. [`check`] checks
+/// no use is instantiated, and no expression is a method, a primitive or unsupported. [`check`] checks
 /// the rest.
 pub fn check_monomorphic(core: &Core) -> Result<(), Vec<IrError>> {
     let mut errors = Vec::new();
@@ -84,6 +84,7 @@ pub fn check_monomorphic(core: &Core) -> Result<(), Vec<IrError>> {
             let message = match body.exprs[e] {
                 _ if core.types.open(body.types[e]) => "a type with a variable",
                 Expr::Local(_, inst) | Expr::Global(_, inst) if inst.len > 0 => "an instantiation",
+                Expr::Method(..) => "a method",
                 Expr::Primitive(_) => "a primitive",
                 Expr::Unsupported(_) => "unsupported code",
                 _ => continue,
@@ -187,10 +188,7 @@ impl Checker<'_> {
         let tail = |e: ExprId| Task::Visit { e, floor: Some(floor) };
         let other = |e: ExprId| Task::Visit { e, floor: None };
         match body.exprs[e] {
-            Expr::Int(_) => match self.types[ty] {
-                Type::Var { class: Some(Class::Number), .. } => {}
-                _ => self.prim(e, Type::Int),
-            },
+            Expr::Int(_) => self.prim(e, Type::Int),
             Expr::Float(_) => self.prim(e, Type::Float),
             Expr::Char(_) => self.prim(e, Type::Char),
             Expr::Str(_) => self.prim(e, Type::String),
@@ -205,6 +203,11 @@ impl Checker<'_> {
                 let def = &self.core.defs[d];
                 let inst: Vec<TypeId> = body.ids(inst).collect();
                 self.instance(e, def.ty, &def.quant, &inst);
+            }
+            Expr::Method(m, inst) => {
+                let method = &self.core.methods[m];
+                let inst: Vec<TypeId> = body.ids(inst).collect();
+                self.instance(e, method.ty, &method.quant, &inst);
             }
             Expr::Primitive(_) | Expr::Fail | Expr::Unsupported(_) => {}
             Expr::Prim(p) => match self.prim_type(p, ty) {
@@ -846,7 +849,7 @@ mod tests {
             });
         }),
         ("a record whose type is not a closed record", |f| {
-            let open = f.core.types.var(None);
+            let open = f.core.types.var();
             let open = f.core.types.intern(Type::Record([f.name].into(), [f.int, open].into()));
             f.def(open, |b, f| {
                 let one = int_lit(b, f);
@@ -954,12 +957,12 @@ mod tests {
     /// Monomorphic programs broken one B-I2 rule each, with the message expected.
     const POLYMORPHIC: &[Broken] = &[
         ("a polymorphic definition", |f| {
-            let a = f.core.types.var(None);
+            let a = f.core.types.var();
             let d = f.def(a, |b, _| node(b, Expr::Fail, a));
             f.core.defs[d].quant.push(a);
         }),
         ("a polymorphic variable", |f| {
-            let a = f.core.types.var(None);
+            let a = f.core.types.var();
             f.def(f.int, |b, f| {
                 let v = b.var(f.name, a, &[a]);
                 let (fail, one) = (node(b, Expr::Fail, a), int_lit(b, f));
@@ -967,7 +970,7 @@ mod tests {
             });
         }),
         ("a type with a variable", |f| {
-            let a = f.core.types.var(None);
+            let a = f.core.types.var();
             let list_a = f.list(a);
             let list_int = f.list(f.int);
             f.def(list_int, |b, _| node(b, Expr::Con { tag: 0, args: Range::default() }, list_a));
@@ -978,6 +981,17 @@ mod tests {
                 let inst = b.list([f.int.0]);
                 node(b, Expr::Global(g, inst), f.int)
             });
+        }),
+        ("a method", |f| {
+            let method = crate::class::Method {
+                name: f.name,
+                class: crate::ClassId(0),
+                index: 0,
+                quant: Vec::new(),
+                ty: f.int,
+            };
+            let m = f.core.methods.push(method);
+            f.def(f.int, |b, f| node(b, Expr::Method(m, Range::default()), f.int));
         }),
         ("a primitive", |f| {
             let k = f.core.primitives.push("Basics.add".to_owned());

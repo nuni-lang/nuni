@@ -13,6 +13,12 @@
 //!   parameters, aliases that refer to themselves (`Environment/Local.hs`);
 //! - types: unknown or ambiguous types, wrong arity, a record field twice, tuples of more
 //!   than three (`Type.hs`); ports (`Effects.hs`, [`decls`]);
+//! - classes: unknown or ambiguous classes; a constraint on anything but a variable its
+//!   context may constrain; a method whose type misses its class's variable or whose context
+//!   constrains it; a method exposed or imported without its class;
+//! - instances: a head other than a type constructor applied to distinct variables, a method
+//!   not of the class, defined twice or missing without a default, an orphan, a second
+//!   instance of one class and type constructor;
 //! - values: a parameter or lambda binder may not shadow a local or a top-level name
 //!   (`Environment.hs:140`, `addLocalBoth`), nor repeat within one pattern list; unknown or
 //!   ambiguous names;
@@ -23,9 +29,11 @@
 //! component is split again using only *direct* references, those not under a lambda, and
 //! only from zero-parameter definitions; a cycle there would never terminate (CYCLIC VALUE).
 
+mod classes;
 mod decls;
 pub(crate) mod env;
 mod expr;
+mod instances;
 mod literal;
 mod messages;
 
@@ -37,7 +45,8 @@ use elmx_base::{
     ByteRange, Diagnostic, FileId, Idx, IndexVec, Interner, ModuleId, Phase, Span, Symbol, codes,
 };
 use elmx_ir::{
-    AnnId, AnnKind, Def, DefIndex, ExprId, GlobalRef, Hir, ItemKind, ItemRef, LocalId, Range,
+    AnnId, AnnKind, Def, DefIndex, ExprId, ExprKind, GlobalRef, Hir, ItemKind, ItemRef, LocalId,
+    Owner, Range,
 };
 use elmx_syntax::ast::{self, Decl};
 use elmx_syntax::{NodeId, TokenKind};
@@ -76,6 +85,11 @@ pub(crate) struct Lower<'a> {
     top_types: HashMap<Symbol, ItemRef>,
     /// Its own constructors: `ItemRef(Ctor, k)`, or `ItemRef(Alias, i)` for a record alias.
     top_ctors: HashMap<Symbol, ItemRef>,
+    /// Its own classes: `ItemRef(Class, i)`.
+    top_classes: HashMap<Symbol, ItemRef>,
+    /// The definitions reached through a class, default methods and instances' methods, each
+    /// with its `ValueDecl` node, their bodies to lower after the module's own.
+    members: Vec<(DefIndex, NodeId)>,
     /// Binders in scope, innermost last, for truncation at scope exit.
     scope: Vec<Symbol>,
     /// The bindings of each name in scope, innermost last: O(1) lookup and shadowing checks.
@@ -168,7 +182,6 @@ impl<'a> Lower<'a> {
             &self.hir,
             &self.foreign.interfaces,
             self.c.module,
-            self.c.interner,
             self.c.canonical,
         )
     }
@@ -311,6 +324,7 @@ impl<'a> Lower<'a> {
             messages::Subject::Variable => (env::Ns::Values, &self.top),
             messages::Subject::Constructor => (env::Ns::Ctors, &self.top_ctors),
             messages::Subject::Type => (env::Ns::Types, &self.top_types),
+            messages::Subject::Class => (env::Ns::Classes, &self.top_classes),
         };
         let at = d.primary;
         let above = format!("{}:", d.message);
@@ -378,6 +392,7 @@ impl<'a> Lower<'a> {
         let mut header = None;
         let (mut imports, mut values, mut aliases, mut unions, mut ports, mut infixes) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut classes, mut instances) = (Vec::new(), Vec::new());
         let mut items = Vec::new();
         ast::Module::of(t).decls_into(&mut items);
         self.flagged = items
@@ -395,35 +410,41 @@ impl<'a> Lower<'a> {
                 Decl::Union(u) => unions.push(u),
                 Decl::Port(p) => ports.push(p),
                 Decl::Infix(i) => infixes.push(i),
+                Decl::Class(c) => classes.push(c),
+                Decl::Instance(i) => instances.push(i),
                 Decl::Hole(_) => {}
             }
         }
         self.imports(&imports);
         self.foreign.finish();
         self.declare_types(&unions, &aliases);
-        let effects = self.declare_values(&values, &ports, header);
+        self.declare_classes(&classes);
+        self.declare_values(&values);
+        self.declare_methods(&classes);
         self.define_types(&unions, &aliases);
+        self.define_classes(&classes);
+        self.deriving(&unions);
+        self.instances(&instances);
+        // After every definition, the classes' and the instances' among them: their indices
+        // follow the definitions'.
+        let effects = self.declare_others(&ports, header);
         self.infixes(&infixes);
 
         for (idx, &v) in values.iter().enumerate() {
             let idx = DefIndex::from_usize(idx);
             let d = v.syntax().id();
-            if t.node(d).errored() {
-                // Bound, with the poison body and no annotation: its uses add nothing (I6).
-                let at = t.extent(d);
-                self.hir.defs[idx].body = self.push_expr(elmx_ir::ExprKind::Error, at);
+            if self.poisoned_body(idx, d) {
                 continue;
             }
-            self.current = Some(idx);
             // An annotation is the definition's own child (`chompMatchingName` in the parser).
             let annotation = v.annotation().and_then(|a| self.annotation(a));
-            let (params, body) = self.function(d, false);
-            let (name, name_span) = (self.hir.defs[idx].name, self.hir.defs[idx].name_span);
-            self.check_annotation(annotation, params.len as usize, name, name_span);
-            let def = &mut self.hir.defs[idx];
-            def.params = params;
-            def.body = body;
-            def.annotation = annotation;
+            self.body(idx, d, annotation);
+        }
+        for (idx, d) in std::mem::take(&mut self.members) {
+            if !self.poisoned_body(idx, d) {
+                let annotation = self.hir.defs[idx].annotation;
+                self.body(idx, d, annotation);
+            }
         }
         self.current = None;
 
@@ -503,6 +524,12 @@ impl<'a> Lower<'a> {
             env::ImportProblem::OpenAlias => {
                 (codes::IMPORT_OPEN_ALIAS, messages::IMPORT_OPEN_ALIAS.to_owned())
             }
+            env::ImportProblem::MethodByName(class) => {
+                (codes::METHOD_BY_NAME, messages::method_by_name(self.text(class), true))
+            }
+            env::ImportProblem::ClosedClass(name) => {
+                (codes::IMPORT_CLOSED_CLASS, messages::closed_class(self.text(name)))
+            }
         };
         self.names(code, at, msg);
     }
@@ -539,33 +566,23 @@ impl<'a> Lower<'a> {
 
     // ---- values ----
 
-    /// Registers the top-level values: definitions, then ports, then an effect manager's
-    /// `command`/`subscription` (`Local.hs` `collectVars`); a name defined twice is a clash.
-    /// Returns the effect manager's fields.
-    fn declare_values(
+    /// Registers the top-level definitions; a name defined twice is a clash.
+    fn declare_values(&mut self, values: &[ast::ValueDecl<'_>]) {
+        for &d in values {
+            let (name, name_span) = self.name_at(d.name_token(), d.syntax().id());
+            let idx = self.push_def(name, name_span, Owner::Module);
+            self.declare_value(ItemRef::new(ItemKind::Value, idx.0), name, name_span);
+        }
+    }
+
+    /// Registers the ports, then an effect manager's `command`/`subscription` (`Local.hs`
+    /// `collectVars`), after every definition. Returns the effect manager's fields.
+    fn declare_others(
         &mut self,
-        values: &[ast::ValueDecl<'_>],
         ports: &[ast::PortDecl<'_>],
         header: Option<ast::ModuleHeader<'_>>,
     ) -> Vec<EffectField> {
         let mut named: Vec<(Symbol, ByteRange)> = Vec::new();
-        for &d in values {
-            let tok = d.name_token().and_then(|k| self.sym_of(k).map(|s| (k, s.1)));
-            let (name, name_span) = match tok {
-                Some((k, n)) => (n, self.token_bytes(k)),
-                None => (NO_NAME, self.c.tree.extent(d.syntax().id())),
-            };
-            self.hir.defs.push(Def {
-                name,
-                name_span,
-                params: Range::default(),
-                body: ExprId(0),
-                annotation: None,
-                exposed: false,
-            });
-            self.deps.push((Vec::new(), Vec::new()));
-            named.push((name, name_span));
-        }
         for &p in ports {
             let Some((name, name_span)) = self.port_name(p) else { continue };
             self.hir.other_values.push(elmx_ir::OtherValue {
@@ -590,14 +607,29 @@ impl<'a> Lower<'a> {
             });
             named.push((name, name_span));
         }
+        let defs = self.hir.defs.len();
         for (i, &(name, at)) in named.iter().enumerate() {
-            let item = ItemRef::new(ItemKind::Value, i as u32);
-            if self.declare(|l| &mut l.top, item, name, at) {
-                let msg = messages::duplicate_value(self.text(name));
-                self.names(codes::NAME_CLASH, at, msg);
-            }
+            self.declare_value(ItemRef::new(ItemKind::Value, (defs + i) as u32), name, at);
         }
         effects
+    }
+
+    /// The name token `tok` names, with its byte range; without one, the nameless name at
+    /// node `d`.
+    fn name_at(&self, tok: Option<u32>, d: NodeId) -> (Symbol, ByteRange) {
+        match tok.and_then(|k| self.sym_of(k).map(|s| (k, s.1))) {
+            Some((k, n)) => (n, self.token_bytes(k)),
+            None => (NO_NAME, self.c.tree.extent(d)),
+        }
+    }
+
+    /// Declares `item`, a value or a method, among the module's values: a name defined twice
+    /// is a clash (`names.decl.clash`).
+    fn declare_value(&mut self, item: ItemRef, name: Symbol, at: ByteRange) {
+        if self.declare(|l| &mut l.top, item, name, at) {
+            let msg = messages::duplicate_value(self.text(name));
+            self.names(codes::NAME_CLASH, at, msg);
+        }
     }
 
     /// An effect module's `where { key = Type, … }` fields, in written order.
@@ -619,8 +651,61 @@ impl<'a> Lower<'a> {
         fields.into_iter().filter_map(field).collect()
     }
 
+    /// Adds a top-level definition, its body to come.
+    fn push_def(&mut self, name: Symbol, name_span: ByteRange, owner: Owner) -> DefIndex {
+        self.deps.push((Vec::new(), Vec::new()));
+        self.hir.defs.push(Def {
+            name,
+            name_span,
+            params: Range::default(),
+            body: ExprId(0),
+            annotation: None,
+            exposed: false,
+            owner,
+        })
+    }
+
+    /// Whether definition `idx`, at node `d`, is inside an item the parser reported an error
+    /// in: then it is bound with the poison body and no annotation, so its uses add nothing
+    /// (I6).
+    fn poisoned_body(&mut self, idx: DefIndex, d: NodeId) -> bool {
+        let t = self.c.tree;
+        if !t.node(d).errored() {
+            return false;
+        }
+        self.hir.defs[idx].body = self.push_expr(ExprKind::Error, t.extent(d));
+        true
+    }
+
+    /// Lowers definition `idx`'s parameters and body from its `ValueDecl` node `d`, checked
+    /// against its annotation.
+    fn body(&mut self, idx: DefIndex, d: NodeId, annotation: Option<AnnId>) {
+        self.current = Some(idx);
+        let (params, body) = self.function(d, false);
+        let (name, name_span) = (self.hir.defs[idx].name, self.hir.defs[idx].name_span);
+        self.check_annotation(annotation, params.len as usize, name, name_span);
+        let def = &mut self.hir.defs[idx];
+        def.params = params;
+        def.body = body;
+        def.annotation = annotation;
+    }
+
+    /// An annotation's type, and its context recorded (`names.context`).
     fn annotation(&mut self, a: ast::Annotation<'_>) -> Option<AnnId> {
-        Some(self.ty(a.tipe()?))
+        let tipe = a.tipe()?;
+        let ann = self.ty(tipe);
+        self.hir.type_starts.push((ann, self.c.tree.extent(tipe).start));
+        if let Some(context) = a.context() {
+            let mut vars = Vec::new();
+            self.type_vars(tipe, &mut vars);
+            let within = |v| vars.iter().any(|&(x, _)| x == v);
+            let constraints = self.context(context, within, messages::Constrained::Annotation);
+            if !constraints.is_empty() {
+                debug_assert!(self.hir.contexts.last().is_none_or(|c| c.0 < ann), "sorted");
+                self.hir.contexts.push((ann, constraints));
+            }
+        }
+        Some(ann)
     }
 
     fn push_ann(&mut self, kind: AnnKind, at: ByteRange) -> AnnId {
@@ -731,6 +816,13 @@ const DEFAULT_IMPORTS: [ImportSpec; 11] = [
     spec("Platform.Sub", Some("Sub"), &[("Sub", false)]),
 ];
 
+/// elmx's own: without `Platform` and its modules, and with the classes that types derive.
+const OWN_IMPORTS: [ImportSpec; 9] = {
+    let [basics, debug, list, maybe, result, string, char, tuple, ..] = DEFAULT_IMPORTS;
+    let codec = spec("Codec", None, &[("Encode", false), ("Decode", false)]);
+    [basics, debug, list, maybe, result, string, char, tuple, codec]
+};
+
 /// The imports every module of `package` gets implicitly: none in elm/core
 /// (`Parse/Module.hs:80`), Elm's eleven defaults elsewhere. The driver builds the import graph
 /// from them and canonicalization resolves names with them, so the two agree.
@@ -738,8 +830,7 @@ pub fn default_imports(package: &str, platform: bool) -> &'static [ImportSpec] {
     match package {
         "elm/core" => &[],
         _ if platform => &DEFAULT_IMPORTS,
-        // The last three are `Platform` and its two modules.
-        _ => &DEFAULT_IMPORTS[..DEFAULT_IMPORTS.len() - 3],
+        _ => &OWN_IMPORTS,
     }
 }
 
@@ -756,6 +847,8 @@ pub fn canonicalize(c: &ModuleInput<'_>) -> (Hir, Vec<Diagnostic>) {
         top: HashMap::default(),
         top_types: HashMap::default(),
         top_ctors: HashMap::default(),
+        top_classes: HashMap::default(),
+        members: Vec::new(),
         scope: Vec::new(),
         in_scope: HashMap::default(),
         deps: IndexVec::new(),

@@ -10,7 +10,6 @@ use std::ops::Index;
 
 use elmx_base::hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use elmx_base::{IndexVec, Interner, Symbol, newtype_index};
-use elmx_ir::Class;
 
 /// How much of a type a diagnostic prints, in bytes.
 const SHOWN: usize = 120;
@@ -35,12 +34,10 @@ impl UnionId {
 /// A node of the type table.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Type {
-    /// A type variable, unique in the program, with its class (which defaulting reads).
+    /// A type variable, unique in the program.
     Var {
         /// The identity.
         id: u32,
-        /// `number`, `comparable`, `appendable` or `compappend`.
-        class: Option<Class>,
     },
     /// `Int`: 64 bits.
     Int,
@@ -52,8 +49,14 @@ pub enum Type {
     String,
     /// `a -> b`, as `[a, b]`.
     Fn([TypeId; 2]),
-    /// A union applied to arguments, one per parameter.
+    /// A union applied to arguments, one per parameter, or fewer: a partial application,
+    /// which stands only for a variable applied to arguments (a constructor class's
+    /// instantiation, `Result e` for `f`).
     Union(UnionId, Box<[TypeId]>),
+    /// A type variable applied to arguments: the variable, then one argument or more. Until
+    /// monomorphization closes it; substituting a union's partial application for the
+    /// variable makes the union's application ([`Types::intern`]).
+    VarApp(Box<[TypeId]>),
     /// A record: its field names, sorted by symbol, and their types, followed by the
     /// extension variable's when the record is extensible.
     Record(Box<[Symbol]>, Box<[TypeId]>),
@@ -66,7 +69,7 @@ impl Type {
     pub fn children(&self) -> &[TypeId] {
         match self {
             Type::Fn(ab) => ab,
-            Type::Union(_, args) | Type::Record(_, args) => args,
+            Type::Union(_, args) | Type::Record(_, args) | Type::VarApp(args) => args,
             _ => &[],
         }
     }
@@ -76,6 +79,7 @@ impl Type {
         match self {
             Type::Fn(ab) => Type::Fn(ab.each_ref().map(f)),
             Type::Union(u, args) => Type::Union(*u, args.iter().map(f).collect()),
+            Type::VarApp(xs) => Type::VarApp(xs.iter().map(f).collect()),
             Type::Record(names, types) => {
                 Type::Record(names.clone(), types.iter().map(f).collect())
             }
@@ -113,6 +117,8 @@ impl Union {
 struct Show<'a> {
     unions: &'a IndexVec<UnionId, Union>,
     names: &'a Interner,
+    /// Variables written as letters, `a` for the first.
+    lettered: &'a [TypeId],
 }
 
 /// The hash-consed type table: a node's children precede it.
@@ -137,7 +143,7 @@ impl Index<TypeId> for Types {
 impl Types {
     /// The ID of `node`, added if new.
     pub fn intern(&mut self, node: Type) -> TypeId {
-        let node = self.flatten(node);
+        let node = self.normal(node);
         if let Some(&t) = self.dedup.get(&node) {
             return t;
         }
@@ -151,10 +157,21 @@ impl Types {
         t
     }
 
-    /// `node`, with a record extending a record written as one record: the form a
-    /// substitution's records must meet their instances' in. An extension nothing fixed
-    /// defaults to `()` ([`Types::close`]), which adds no field: the record is closed.
-    fn flatten(&self, node: Type) -> Type {
+    /// `node` in the one form a substitution's types must meet their instances' in: a record
+    /// extending a record written as one record, and an applied variable's image applied (a
+    /// union's or variable's application extended, the poison type kept). An extension nothing
+    /// fixed defaults to `()` ([`Types::close`]), which adds no field: the record is closed;
+    /// an applied variable nothing fixed is `()` too, whatever its arguments.
+    fn normal(&self, node: Type) -> Type {
+        if let Type::VarApp(xs) = &node {
+            let (head, args) = (xs[0], &xs[1..]);
+            return match &self[head] {
+                Type::Union(UnionId::UNIT, _) | Type::Error => self[head].clone(),
+                Type::Union(u, pre) => Type::Union(*u, [pre, args].concat().into()),
+                Type::VarApp(pre) => Type::VarApp([pre, args].concat().into()),
+                _ => node,
+            };
+        }
         let Type::Record(names, types) = &node else { return node };
         let (more_names, more_types) = match types.get(names.len()).map(|&e| &self[e]) {
             Some(Type::Record(more_names, more_types)) => (more_names, more_types),
@@ -177,10 +194,10 @@ impl Types {
         )
     }
 
-    /// A fresh variable of `class`.
-    pub fn var(&mut self, class: Option<Class>) -> TypeId {
+    /// A fresh variable.
+    pub fn var(&mut self) -> TypeId {
         let id = self.nodes.len() as u32;
-        self.intern(Type::Var { id, class })
+        self.intern(Type::Var { id })
     }
 
     /// `params[0] -> … -> result`.
@@ -219,23 +236,17 @@ impl Types {
         self.rewrite(t, &mut memo, |_, v| v)
     }
 
-    /// `t` with each variable replaced by its image in `memo`, and every other variable by its
-    /// class's default ([`Types::default_of`]): a type with no variables. `memo` keeps every
+    /// `t` with each variable replaced by its image in `memo`, and every other variable by
+    /// [`Types::default_of`]: a type with no variables. `memo` keeps every
     /// image it computes, so one memo serves every type of one substitution.
     pub fn close(&mut self, t: TypeId, memo: &mut HashMap<TypeId, TypeId>) -> TypeId {
         self.rewrite(t, memo, Types::default_of)
     }
 
     /// The type a variable with nothing to stand for becomes:
-    /// `number` and `comparable` default to `Int`, `appendable` and `compappend` to `String`,
-    /// any other to `()`.
-    fn default_of(&mut self, var: TypeId) -> TypeId {
-        let Type::Var { class, .. } = self[var] else { unreachable!("a variable") };
-        self.intern(match class {
-            Some(Class::Number | Class::Comparable) => Type::Int,
-            Some(Class::Appendable | Class::CompAppend) => Type::String,
-            None => Type::Union(UnionId::UNIT, [].into()),
-        })
+    /// `()`.
+    fn default_of(&mut self, _: TypeId) -> TypeId {
+        self.intern(Type::Union(UnionId::UNIT, [].into()))
     }
 
     /// `t` with each variable `v` replaced by its image in `memo`, or by `unmapped(v)`; the
@@ -273,8 +284,19 @@ impl Types {
     /// are DAGs whose text can be exponential in their size. Each level writes before it
     /// recurses, so the recursion is no deeper than that.
     pub fn show(&self, t: TypeId, unions: &IndexVec<UnionId, Union>, names: &Interner) -> String {
+        self.show_lettered(t, unions, names, &[])
+    }
+
+    /// [`Types::show`], the variables of `lettered` written `a`, `b`, … in its order.
+    pub fn show_lettered(
+        &self,
+        t: TypeId,
+        unions: &IndexVec<UnionId, Union>,
+        names: &Interner,
+        lettered: &[TypeId],
+    ) -> String {
         let mut out = String::new();
-        self.write(t, &mut out, &Show { unions, names }, false);
+        self.write(t, &mut out, &Show { unions, names, lettered }, false);
         out
     }
 
@@ -293,8 +315,18 @@ impl Types {
             }
         };
         match &self[t] {
-            Type::Var { id, class: Some(c) } => put(out, &format!("{}{id}", c.name())),
-            Type::Var { id, class: None } => put(out, &format!("t{id}")),
+            Type::Var { id } => match cx.lettered.iter().position(|&v| v == t) {
+                Some(k) if k < 26 => put(out, &char::from(b'a' + k as u8).to_string()),
+                _ => put(out, &format!("t{id}")),
+            },
+            Type::VarApp(xs) => {
+                put(out, if nested { "(" } else { "" });
+                for (k, &x) in xs.iter().enumerate() {
+                    put(out, if k == 0 { "" } else { " " });
+                    self.write(x, out, cx, true);
+                }
+                put(out, if nested { ")" } else { "" });
+            }
             Type::Int => put(out, "Int"),
             Type::Float => put(out, "Float"),
             Type::Char => put(out, "Char"),
@@ -356,6 +388,7 @@ impl Types {
                 (Type::Error, _) | (_, Type::Error) => continue,
                 (Type::Fn(_), Type::Fn(_)) => true,
                 (Type::Union(u, xs), Type::Union(v, ys)) => u == v && xs.len() == ys.len(),
+                (Type::VarApp(xs), Type::VarApp(ys)) => xs.len() == ys.len(),
                 (Type::Record(fs, xs), Type::Record(gs, ys)) => fs == gs && xs.len() == ys.len(),
                 _ => false,
             };
@@ -379,14 +412,14 @@ mod tests {
         let int = t.intern(Type::Int);
         let f = t.arrows(&[int, int], int);
         assert_eq!(t.arrows(&[int, int], int), f);
-        assert_ne!(t.var(None), t.var(None), "each variable is its own type");
+        assert_ne!(t.var(), t.var(), "each variable is its own type");
     }
 
     #[test]
     fn subst_replaces_variables_and_keeps_sharing() {
         let mut t = Types::default();
         let (a, b, int, string) =
-            (t.var(None), t.var(None), t.intern(Type::Int), t.intern(Type::String));
+            (t.var(), t.var(), t.intern(Type::Int), t.intern(Type::String));
         let pair = t.intern(Type::Union(UnionId(2), [a, b].into()));
         let both = t.intern(Type::Fn([pair, pair]));
         let want_pair = t.intern(Type::Union(UnionId(2), [int, string].into()));
@@ -403,9 +436,9 @@ mod tests {
             (a, b) = (b, a);
         }
         let mut t = Types::default();
-        let (int, string, ext) = (t.intern(Type::Int), t.intern(Type::String), t.var(None));
+        let (int, string, ext) = (t.intern(Type::Int), t.intern(Type::String), t.var());
         let open_b = t.intern(Type::Record([b].into(), [string, ext].into()));
-        let r = t.var(None);
+        let r = t.var();
         let open_a = t.intern(Type::Record([a].into(), [int, r].into()));
         let want = t.intern(Type::Record([a, b].into(), [int, string, ext].into()));
         assert_eq!(t.subst(open_a, &[(r, open_b)]), want);
@@ -414,7 +447,7 @@ mod tests {
     #[test]
     fn an_extension_nothing_fixes_closes_its_record() {
         let mut t = Types::default();
-        let (int, ext) = (t.intern(Type::Int), t.var(None));
+        let (int, ext) = (t.intern(Type::Int), t.var());
         let open = t.intern(Type::Record([Symbol::LIST].into(), [int, ext].into()));
         let closed = t.intern(Type::Record([Symbol::LIST].into(), [int].into()));
         assert_eq!(t.close(open, &mut HashMap::default()), closed);
@@ -425,7 +458,7 @@ mod tests {
     #[test]
     fn a_deep_type_substitutes_without_recursion() {
         let mut t = Types::default();
-        let (a, int) = (t.var(None), t.intern(Type::Int));
+        let (a, int) = (t.var(), t.intern(Type::Int));
         let (mut deep, mut want) = (a, int);
         for _ in 0..1_000_000 {
             deep = t.intern(Type::Union(UnionId::LIST, [deep].into()));

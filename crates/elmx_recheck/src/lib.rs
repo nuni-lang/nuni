@@ -4,7 +4,8 @@
 //! enforces it), so that a bug in inference cannot hide itself here.
 //!
 //! The rules read recorded types only:
-//! - a literal has its literal's type (an integer: `number`, `Int` or `Float`);
+//! - a literal's type has its literal class (`FromInteger`, `FromDecimal`) and a negation's
+//!   `Num`, as a predicate of the expression (without the core library: `Int`, `Float`);
 //! - a call's function type is `argument -> result` for each argument in turn; a lambda's type
 //!   is its parameters' types folded into arrows around its body's;
 //! - a local use equals its binder's type; a use of a definition equals the definition's
@@ -14,7 +15,12 @@
 //!   body's skolems to the scheme's quantifiers), and its quantifiers are exactly the
 //!   variables of its type (a top-level definition has no enclosing environment);
 //! - every record in the table is canonical (flat: its extension a variable or the poison
-//!   type); and a form these rules do not cover must carry the poison type.
+//!   type); and a form these rules do not cover must carry the poison type;
+//! - a use of a scheme with a context (a definition, a method or a `let`-bound local) satisfies
+//!   each predicate at its row: on a type constructor by an instance of the interfaces, whose
+//!   context holds in turn on the arguments; on a type variable by the context of a definition
+//!   enclosing the use, through superclasses (Jones, *Qualified Types*, 1994). The instance
+//!   matcher is this crate's own.
 //!
 //! Equality is modulo aliases ([`elmx_ir::alias_classes`]) and treats the poison type `Error`
 //! as equal to anything, as inference does (I6). Every rule is a conjunction, so each walk is
@@ -30,8 +36,8 @@ use std::sync::Arc;
 use elmx_base::IndexVec;
 use elmx_base::hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use elmx_ir::{
-    Class, DefIndex, ExprId, ExprKind, Interface, ItemKind, LetDefId, Literal, LocalId, PatId,
-    PatKind, PatLit, Range, TyCon, TypeId, TypeTable, TypeView, TypedIr,
+    CoreClass, DefIndex, ExprId, ExprKind, GlobalRef, Interface, ItemKind, LetDefId, Literal, LocalId,
+    PatId, PatKind, PatLit, Pred, Range, Scheme, TyCon, TypeId, TypeTable, TypeView, TypedIr,
 };
 
 /// One inconsistency found in a typed IR.
@@ -43,6 +49,20 @@ pub struct RecheckError {
 
 /// Verifies `typed` against the interfaces of its dependencies, indexed by `ModuleId`.
 pub fn recheck(typed: &TypedIr, deps: &[Arc<Interface>]) -> Result<(), Vec<RecheckError>> {
+    let instances =
+        deps.iter().flat_map(|i| &i.instances).map(|i| ((i.class, i.head), i)).collect();
+    let core = deps
+        .iter()
+        .flat_map(|iface| {
+            iface.classes.iter().enumerate().filter_map(|(k, c)| {
+                let item = elmx_ir::ItemRef::new(ItemKind::Class, k as u32);
+                Some((
+                    CoreClass::of(iface.canonical, c.name)?,
+                    GlobalRef { module: iface.module, item },
+                ))
+            })
+        })
+        .collect();
     let mut c = Check {
         t: typed,
         deps,
@@ -51,6 +71,9 @@ pub fn recheck(typed: &TypedIr, deps: &[Arc<Interface>]) -> Result<(), Vec<Reche
         errors: Vec::new(),
         ground: Default::default(),
         held: Default::default(),
+        tree: Tree::new(&typed.hir),
+        instances,
+        core,
     };
     // Canonical records: an extension is a variable, the poison type or absent.
     for i in 0..typed.types.len() {
@@ -97,6 +120,10 @@ pub fn poison_free(typed: &TypedIr) -> Result<(), RecheckError> {
                 TypeView::Error => return true,
                 TypeView::Fn(a, r) => stack.extend([a, r]),
                 TypeView::App(_, xs) | TypeView::Tuple(xs) => stack.extend_from_slice(xs),
+                TypeView::VarApp(f, xs) => {
+                    stack.push(f);
+                    stack.extend_from_slice(xs);
+                }
                 TypeView::Alias { actual, args, .. } => {
                     stack.push(actual);
                     stack.extend_from_slice(args);
@@ -143,6 +170,12 @@ struct Check<'a> {
     ground: std::cell::RefCell<HashMap<usize, Vec<(bool, bool)>>>,
     /// Scheme comparisons known to hold whatever the substitution: see [`Check::held_key`].
     held: std::cell::RefCell<HashSet<HeldKey>>,
+    /// The HIR's parent links: the definitions enclosing a use.
+    tree: Tree,
+    /// Every instance of the interfaces, by class and head: its arity and its context.
+    instances: HashMap<(GlobalRef, TyCon), &'a elmx_ir::IInstance>,
+    /// The core classes among the interfaces' classes.
+    core: HashMap<CoreClass, GlobalRef>,
 }
 
 /// A scheme comparison remembered across uses.
@@ -201,7 +234,7 @@ impl<'a> Check<'a> {
     fn scheme_eq(&self, src: &TypeTable, s: TypeId, subst: &[(TypeId, TypeId)], m: TypeId) -> bool {
         let tt = &self.t.types;
         // Sorted by quantifier, for binary search (a scheme may have thousands of quantifiers:
-        // a literal record of `number` fields).
+        // a record of thousands of fields of independent types).
         let mut sorted = subst.to_vec();
         sorted.sort_unstable_by_key(|&(q, _)| q);
         let mut seen = HashSet::default();
@@ -278,7 +311,7 @@ impl<'a> Check<'a> {
             for i in 0..src.len() {
                 let gr = |x: TypeId| g[x.0 as usize].0;
                 let bits = match src.view(TypeId(i as u32)) {
-                    TypeView::Var { .. } | TypeView::Error => (false, false),
+                    TypeView::Var { .. } | TypeView::VarApp(..) | TypeView::Error => (false, false),
                     TypeView::Unit => (true, false),
                     TypeView::Fn(a, b) => (gr(a) && gr(b), false),
                     TypeView::App(_, xs) | TypeView::Tuple(xs) => {
@@ -315,6 +348,20 @@ impl<'a> Check<'a> {
                 // A variable no quantifier names: only the module's own table can mean it.
                 None => std::ptr::eq(src, tt) && self.eq(s, m),
             },
+            // A variable applied to `xs`: the module type is the variable's image applied to
+            // them, so its arguments end with theirs and begin with the image's.
+            (TypeView::VarApp(f, xs), TypeView::App(_, ys) | TypeView::VarApp(_, ys))
+                if ys.len() >= xs.len() =>
+            {
+                let k = ys.len() - xs.len();
+                let image = match lookup(subst, f) {
+                    Some(arg) => arg,
+                    None if std::ptr::eq(src, tt) => f,
+                    None => return false,
+                };
+                pending.extend(xs.iter().copied().zip(ys[k..].iter().copied()));
+                self.applies(image, m, k)
+            }
             (
                 sv @ TypeView::Record { fields: f1, ext: e1, .. },
                 mv @ TypeView::Record { fields: f2, ext: e2, .. },
@@ -345,6 +392,23 @@ impl<'a> Check<'a> {
         }
     }
 
+    /// Whether module type `image` applied to the arguments of module type `m` after its first
+    /// `k` is `m`: `m`'s head applied to those `k` (a constructor's partial application, or a
+    /// variable's).
+    fn applies(&self, image: TypeId, m: TypeId, k: usize) -> bool {
+        let tt = &self.t.types;
+        let prefix = |ys: &[TypeId], zs: &[TypeId]| {
+            zs.len() == k && ys[..k].iter().zip(zs).all(|(&y, &z)| self.eq(y, z))
+        };
+        match (tt.view(m), self.view(image)) {
+            (_, TypeView::Error) => true,
+            (TypeView::App(c, ys), TypeView::App(d, zs)) => c == d && prefix(ys, zs),
+            (TypeView::VarApp(g, ys), TypeView::VarApp(h, zs)) => self.eq(g, h) && prefix(ys, zs),
+            (TypeView::VarApp(g, _), TypeView::Var { .. }) => k == 0 && self.eq(g, image),
+            _ => false,
+        }
+    }
+
     /// The type of field `f` of the record type `t` (in the module's table), if `t` is a
     /// record with that field.
     fn field_of(&self, t: TypeId, f: elmx_base::Symbol) -> Option<TypeId> {
@@ -365,8 +429,7 @@ impl<'a> Check<'a> {
         match hir.exprs[e] {
             ExprKind::Literal(lit) => {
                 let ok = match (lit, self.view(t)) {
-                    (Literal::Int(_), TypeView::Var { class: Some(Class::Number), .. }) => true,
-                    (Literal::Int(_), TypeView::App(c, [])) => c == TyCon::INT || c == TyCon::FLOAT,
+                    (Literal::Int(_), _) => self.number(e, t),
                     (Literal::Float(_), TypeView::App(c, [])) => c == TyCon::FLOAT,
                     (Literal::String(_), TypeView::App(c, [])) => c == TyCon::STRING,
                     (Literal::Char(_), TypeView::App(c, [])) => c == TyCon::CHAR,
@@ -396,9 +459,7 @@ impl<'a> Check<'a> {
                         }
                         let subst: Vec<(TypeId, TypeId)> =
                             quants.iter().copied().zip(args.iter().copied()).collect();
-                        if !self.classes_admit(e, &tir.types, &subst) {
-                            return;
-                        }
+                        self.predicates(e, tir.local_context[l].of(&tir.preds), args);
                         self.scheme_eq(&tir.types, b, &subst, t)
                     }
                     None => self.eq(t, b),
@@ -412,7 +473,9 @@ impl<'a> Check<'a> {
                     self.fail(msg);
                 }
             }
-            ExprKind::Global(g) if g.item.kind() == ItemKind::Value => self.global_use(e, g, t),
+            ExprKind::Global(g) if matches!(g.item.kind(), ItemKind::Value | ItemKind::Method) => {
+                self.global_use(e, g, t)
+            }
             ExprKind::Global(g) if g.item.kind() == ItemKind::Ctor => self.ctor_use(e, g, t),
             ExprKind::Global(g) if g.item.kind() == ItemKind::Alias => self.alias_ctor_use(e, g, t),
             ExprKind::Record(r) => {
@@ -467,7 +530,7 @@ impl<'a> Check<'a> {
             ExprKind::Kernel(..) => {}
             ExprKind::Negate(x) => {
                 let xt = self.t.expr_type[x];
-                if !self.eq(t, xt) || !self.number_like(t) {
+                if !self.eq(t, xt) || !self.number(e, t) {
                     let msg = format!(
                         "{e:?}: negation of {} recorded as {}",
                         self.show(xt),
@@ -625,28 +688,38 @@ impl<'a> Check<'a> {
         self.inst.get(&e).map(|&r| &tir.inst_args[r.as_usize()])
     }
 
-    /// A use of a value: its definition's scheme under the use's `inst` row.
+    /// A use of a value or a method: its scheme under the use's `inst` row, its context
+    /// satisfied there.
     fn global_use(&mut self, e: ExprId, g: elmx_ir::GlobalRef, t: TypeId) {
         let home = g.module == self.t.hir.module;
-        let (src, scheme, quants): (&TypeTable, _, &[TypeId]) = if home {
-            // A definition, or (past them) a port or generated effect value.
-            let i = g.item.index() as usize;
-            let s = match self.t.def_scheme.get(DefIndex(i as u32)) {
-                Some(&s) => s,
-                None => match self.t.other_scheme.get(i - self.t.def_scheme.len()) {
-                    Some(&s) => s,
-                    None => return self.fail(format!("{e:?}: no value {i} in the module")),
-                },
+        let i = g.item.index() as usize;
+        let method = g.item.kind() == ItemKind::Method;
+        let (src, scheme, quants, context): (&TypeTable, Scheme, &[TypeId], &[Pred]) = if home {
+            let s = if method {
+                self.t.method_scheme.get(i).copied()
+            } else {
+                // A definition, or (past them) a port or generated effect value.
+                let others = i.checked_sub(self.t.def_scheme.len());
+                let other = others.and_then(|k| self.t.other_scheme.get(k));
+                self.t.def_scheme.get(DefIndex(i as u32)).or(other).copied()
             };
-            (&self.t.types, s, self.t.quantifiers(s))
+            let Some(s) = s else {
+                return self.fail(format!("{e:?}: no item {g:?} in the module"));
+            };
+            (&self.t.types, s, self.t.quantifiers(s), self.t.context(s))
         } else {
             let Some(iface) = self.deps.get(g.module.0 as usize) else {
                 return self.fail(format!("{e:?}: no interface for {:?}", g.module));
             };
-            let Some(v) = iface.values.get(g.item.index() as usize) else {
-                return self.fail(format!("{e:?}: no value {} in {:?}", g.item.index(), g.module));
+            let s = if method {
+                iface.methods.get(i).map(|m| m.scheme)
+            } else {
+                iface.values.get(i).map(|v| v.scheme)
             };
-            (&*iface.types, v.scheme, iface.quantifiers(v.scheme))
+            let Some(s) = s else {
+                return self.fail(format!("{e:?}: no item {g:?} in {:?}", g.module));
+            };
+            (&*iface.types, s, iface.quantifiers(s), iface.context(s))
         };
         let ok = match self.row(e) {
             Some(args) => {
@@ -660,9 +733,7 @@ impl<'a> Check<'a> {
                 }
                 let subst: Vec<(TypeId, TypeId)> =
                     quants.iter().copied().zip(args.iter().copied()).collect();
-                if !self.classes_admit(e, src, &subst) {
-                    return;
-                }
+                self.predicates(e, context, args);
                 self.scheme_eq(src, scheme.ty, &subst, t)
             }
             // No row: a use inside the definition's own group, at its (monomorphic) type.
@@ -683,28 +754,150 @@ impl<'a> Check<'a> {
         }
     }
 
-    /// Whether every substituted argument is a type its quantifier's class admits (a
-    /// `number` quantifier never stands for `String`); fails the use when one is not.
-    fn classes_admit(&mut self, e: ExprId, src: &TypeTable, subst: &[(TypeId, TypeId)]) -> bool {
-        for &(q, arg) in subst {
-            if let TypeView::Var { class: Some(c), .. } = src.view(q)
-                && !admits(&self.t.types, c, arg)
-            {
-                let msg = format!("{e:?}: {} instantiates a {c:?} variable", self.show(arg));
-                self.fail(msg);
-                return false;
-            }
+    /// Whether `t`, a type at `e`, is a number's: it has `Num`, by an instance or a context
+    /// enclosing `e`; without the core library, whether it is `Int`.
+    fn number(&self, e: ExprId, t: TypeId) -> bool {
+        match self.core.get(&CoreClass::Num) {
+            Some(&class) => self.unsatisfied(class, t, &self.enclosing_context(e)).is_none(),
+            None => match self.view(t) {
+                TypeView::Error => true,
+                TypeView::App(k, []) => k == TyCon::INT,
+                _ => false,
+            },
         }
-        true
     }
 
-    /// Whether `t` is a `number` type: a variable of class `number`, `Int` or `Float`.
-    fn number_like(&self, t: TypeId) -> bool {
-        match self.view(t) {
-            TypeView::Var { class: Some(Class::Number), .. } | TypeView::Error => true,
-            TypeView::App(c, []) => c == TyCon::INT || c == TyCon::FLOAT,
-            _ => false,
+    /// Each predicate of `context` at the use `e`'s row `args` holds: by an instance, or by a
+    /// context enclosing the use.
+    fn predicates(&mut self, e: ExprId, context: &[Pred], args: &[TypeId]) {
+        if context.is_empty() {
+            return;
         }
+        let given = self.enclosing_context(e);
+        for p in context {
+            let Some(&t) = args.get(p.var as usize) else {
+                return self.fail(format!("{e:?}: a predicate on quantifier {} of none", p.var));
+            };
+            if let Some((class, t)) = self.unsatisfied(p.class, t, &given) {
+                let msg = format!("{e:?}: {class:?} on {} holds by no instance or context", {
+                    self.show(t)
+                });
+                self.fail(msg);
+            }
+        }
+    }
+
+    /// The predicates the definitions enclosing `e` give: the top-level definition's context
+    /// and that of each `let` definition whose body holds `e`, on their quantifiers.
+    fn enclosing_context(&self, e: ExprId) -> Vec<(GlobalRef, TypeId)> {
+        let tir = self.t;
+        let mut given = Vec::new();
+        let on = |quants: &[TypeId], context: &[Pred], given: &mut Vec<_>| {
+            for p in context {
+                if let Some(&q) = quants.get(p.var as usize) {
+                    given.push((p.class, q));
+                }
+            }
+        };
+        let mut child = e;
+        loop {
+            match self.tree.up[child.0 as usize] {
+                None => break,
+                Some(Up::Def(d)) => {
+                    let s = tir.def_scheme[d];
+                    on(tir.quantifiers(s), tir.context(s), &mut given);
+                    break;
+                }
+                Some(Up::LetDef(d)) => {
+                    if let Some(l) = tir.hir.let_defs[d].local {
+                        let quants = tir.local_quant[l].of(&tir.quants);
+                        on(quants, tir.local_context[l].of(&tir.preds), &mut given);
+                    }
+                    let Some((up, _)) = self.tree.let_of.get(&d) else { break };
+                    child = *up;
+                }
+                Some(Up::Expr(p)) => child = p,
+            }
+        }
+        given
+    }
+
+    /// The first predicate of `class` on `t`, reduced by instances (a core class's on a
+    /// record, a tuple or `()` by their parts), that neither an instance nor `given` satisfies,
+    /// if any.
+    fn unsatisfied(
+        &self,
+        class: GlobalRef,
+        t: TypeId,
+        given: &[(GlobalRef, TypeId)],
+    ) -> Option<(GlobalRef, TypeId)> {
+        let mut work = vec![(class, t)];
+        // Each predicate once, as inference reduces them: parts may share types.
+        let mut seen = HashSet::default();
+        while let Some((class, t)) = work.pop() {
+            let t = self.t.types.unalias(t);
+            if !seen.insert((class, t)) {
+                continue;
+            }
+            let structural = self.is_structural(class);
+            let ok = match self.view(t) {
+                TypeView::Error => true,
+                TypeView::Var { .. } => given
+                    .iter()
+                    .any(|&(c, v)| self.eq(v, t) && self.superclasses(c).contains(&class)),
+                TypeView::App(con, args) => match self.instances.get(&(class, con)) {
+                    Some(i) if i.arity as usize == args.len() => {
+                        work.extend(i.context.iter().map(|&(c, k)| (c, args[k as usize])));
+                        true
+                    }
+                    _ => false,
+                },
+                TypeView::Tuple(parts) if structural => {
+                    work.extend(parts.iter().map(|&p| (class, p)));
+                    true
+                }
+                TypeView::Record { fields, ext, .. } if structural => {
+                    work.extend(fields.iter().map(|&(_, f)| (class, f)).chain(ext.map(|e| (class, e))));
+                    true
+                }
+                TypeView::Unit => structural,
+                _ => false,
+            };
+            if !ok {
+                return Some((class, t));
+            }
+        }
+        None
+    }
+
+    /// Whether records, tuples and `()` have instances of `class`.
+    fn is_structural(&self, class: GlobalRef) -> bool {
+        let iface = self.deps.get(class.module.0 as usize);
+        let decl =
+            iface.and_then(|i| Some((i.canonical, i.classes.get(class.item.index() as usize)?)));
+        decl.is_some_and(|(module, c)| {
+            CoreClass::of(module, c.name).is_some_and(CoreClass::structural)
+        })
+    }
+
+    /// `class` and its superclasses, directly or not.
+    fn superclasses(&self, class: GlobalRef) -> Vec<GlobalRef> {
+        let mut out = vec![class];
+        let mut k = 0;
+        while k < out.len() {
+            let c = out[k];
+            k += 1;
+            let decl = self
+                .deps
+                .get(c.module.0 as usize)
+                .and_then(|i| i.classes.get(c.item.index() as usize));
+            for &s in decl.map_or(&[][..], |d| &d.supers) {
+                if !out.contains(&s) {
+                    out.push(s);
+                }
+            }
+        }
+        out
     }
 
     /// A use of a union constructor: its interface's argument types (over the union's
@@ -734,9 +927,6 @@ impl<'a> Check<'a> {
         // The parameters' variables in the interface's table, by name.
         let src = &*iface.types;
         let subst = param_subst(src, &ctor.args, &union.params, row);
-        if !self.classes_admit(e, src, &subst) {
-            return;
-        }
         let mut cur = t;
         for &a in &ctor.args {
             match self.view(cur) {
@@ -783,12 +973,12 @@ impl<'a> Check<'a> {
                 Some(format!("aliases a pattern of {}", self.show(pt(inner))))
             }
             PatKind::Var(_) | PatKind::Alias(..) | PatKind::Anything => None,
+            PatKind::Literal(PatLit::Int(_)) => {
+                let ok = matches!(self.view(t), TypeView::App(k, []) if k == TyCon::INT);
+                (!ok).then(|| "is an integer literal".to_owned())
+            }
             PatKind::Literal(lit) => {
-                let want = match lit {
-                    PatLit::Int(_) => TyCon::INT,
-                    PatLit::Str(_) => TyCon::STRING,
-                    PatLit::Char(_) => TyCon::CHAR,
-                };
+                let want = if matches!(lit, PatLit::Str(_)) { TyCon::STRING } else { TyCon::CHAR };
                 let ok = matches!(self.view(t), TypeView::App(k, []) if k == want);
                 (!ok).then(|| format!("is a {lit:?} literal"))
             }
@@ -862,9 +1052,6 @@ impl<'a> Check<'a> {
         let src = &*iface.types;
         let body = src.unalias(alias.body);
         let subst = param_subst(src, &[body], &alias.params, row);
-        if !self.classes_admit(e, src, &subst) {
-            return;
-        }
         let TypeView::Record { fields, .. } = src.view(body) else {
             return self.fail(format!("{e:?}: a record constructor of a non-record alias"));
         };
@@ -913,13 +1100,6 @@ impl<'a> Check<'a> {
         };
         let src = &*iface.types;
         let subst = param_subst(src, &ctor.args, &union.params, &row);
-        for &(q, arg) in &subst {
-            if let TypeView::Var { class: Some(c), .. } = src.view(q)
-                && !admits(&self.t.types, c, arg)
-            {
-                return Some(format!("instantiates a {c:?} variable with {}", self.show(arg)));
-            }
-        }
         let tir = self.t;
         let pats = tir.hir.ids(args);
         if pats.len() != ctor.args.len() {
@@ -1128,54 +1308,6 @@ fn union_con(iface: &Interface, name: elmx_base::Symbol) -> TyCon {
     }
 }
 
-/// Whether class `c` admits the type `t` (spec `types.class`): a variable admits it when its
-/// own class is at least as specific; every list is `appendable`, and a list is `comparable`
-/// or `compappend` when `comparable` admits its element; a tuple is only `comparable`, when
-/// `comparable` admits each part.
-fn admits(table: &TypeTable, c: Class, t: TypeId) -> bool {
-    let mut seen = HashSet::default();
-    let mut pending = vec![(c, t)];
-    while let Some((c, t)) = pending.pop() {
-        let t = table.unalias(t);
-        if !seen.insert((c, t)) {
-            continue;
-        }
-        let admitted = match table.view(t) {
-            TypeView::Error => true,
-            TypeView::Var { class: Some(own), .. } => {
-                own == c
-                    || matches!(
-                        (own, c),
-                        (Class::Number | Class::CompAppend, Class::Comparable)
-                            | (Class::CompAppend, Class::Appendable)
-                    )
-            }
-            TypeView::App(k, []) if k == TyCon::INT || k == TyCon::FLOAT => {
-                matches!(c, Class::Number | Class::Comparable)
-            }
-            TypeView::App(k, []) if k == TyCon::CHAR => c == Class::Comparable,
-            TypeView::App(k, []) if k == TyCon::STRING => c != Class::Number,
-            TypeView::App(k, [x]) if k == TyCon::LIST => match c {
-                Class::Number => false,
-                Class::Appendable => true,
-                Class::Comparable | Class::CompAppend => {
-                    pending.push((Class::Comparable, *x));
-                    true
-                }
-            },
-            TypeView::Tuple(xs) if c == Class::Comparable => {
-                pending.extend(xs.iter().map(|&x| (Class::Comparable, x)));
-                true
-            }
-            _ => false,
-        };
-        if !admitted {
-            return false;
-        }
-    }
-    true
-}
-
 /// Whether `a` and `b` are one constructor at one arity (records: the same field names, both
 /// extended or neither), their children pushed onto `pending` pairwise. Variables and the
 /// poison type are the caller's to decide; here they differ from everything.
@@ -1186,6 +1318,10 @@ fn same_shape(a: TypeView, b: TypeView, pending: &mut Vec<(TypeId, TypeId)>) -> 
             pending.extend(x1.iter().copied().zip(x2.iter().copied()));
         }
         (TypeView::Tuple(x1), TypeView::Tuple(x2)) if x1.len() == x2.len() => {
+            pending.extend(x1.iter().copied().zip(x2.iter().copied()));
+        }
+        (TypeView::VarApp(f1, x1), TypeView::VarApp(f2, x2)) if x1.len() == x2.len() => {
+            pending.push((f1, f2));
             pending.extend(x1.iter().copied().zip(x2.iter().copied()));
         }
         (
@@ -1246,7 +1382,9 @@ impl Tree {
         for (e, k) in hir.exprs.iter_enumerated() {
             let p = Up::Expr(e);
             match *k {
-                ExprKind::Lambda { body, .. } => set(body, p),
+                ExprKind::Lambda { body, .. } => {
+                    set(body, p);
+                                    }
                 ExprKind::Call { func, args } => {
                     set(func, p);
                     for a in hir.ids(args) {
@@ -1278,7 +1416,8 @@ impl Tree {
                     for group in hir.let_groups(defs) {
                         let group: Vec<LetDefId> = hir.ids(group).collect();
                         for &d in &group {
-                            set(hir.let_defs[d].body, Up::LetDef(d));
+                            let def = &hir.let_defs[d];
+                            set(def.body, Up::LetDef(d));
                             let_of.insert(d, (e, group.clone()));
                         }
                     }
@@ -1424,29 +1563,35 @@ impl Tree {
 }
 
 fn pattern_locals(hir: &elmx_ir::Hir, p: PatId, out: &mut Vec<LocalId>) {
-    match hir.pats[p] {
-        PatKind::Var(l) => out.push(l),
-        PatKind::Alias(inner, l) => {
-            pattern_locals(hir, inner, out);
-            out.push(l);
+    for q in sub_patterns(hir, p) {
+        match hir.pats[q] {
+            PatKind::Var(l) | PatKind::Alias(_, l) => out.push(l),
+            PatKind::Record(r) => out.extend(hir.ids(r)),
+            _ => {}
         }
-        PatKind::Tuple(r) | PatKind::List(r) => {
-            for x in hir.ids(r) {
-                pattern_locals(hir, x, out);
-            }
-        }
-        PatKind::Ctor { args, .. } => {
-            for x in hir.ids(args) {
-                pattern_locals(hir, x, out);
-            }
-        }
-        PatKind::Cons(h, t) => {
-            pattern_locals(hir, h, out);
-            pattern_locals(hir, t, out);
-        }
-        PatKind::Record(r) => out.extend(hir.ids(r)),
-        PatKind::Anything | PatKind::Literal(_) | PatKind::Unit | PatKind::Error => {}
     }
+}
+
+/// `p` and every pattern inside it.
+fn sub_patterns(hir: &elmx_ir::Hir, p: PatId) -> Vec<PatId> {
+    let (mut out, mut stack) = (Vec::new(), vec![p]);
+    while let Some(p) = stack.pop() {
+        out.push(p);
+        match hir.pats[p] {
+            PatKind::Alias(inner, _) => stack.push(inner),
+            PatKind::Tuple(r) | PatKind::List(r) | PatKind::Ctor { args: r, .. } => {
+                stack.extend(hir.ids(r))
+            }
+            PatKind::Cons(h, t) => stack.extend([h, t]),
+            PatKind::Var(_)
+            | PatKind::Record(_)
+            | PatKind::Anything
+            | PatKind::Literal(_)
+            | PatKind::Unit
+            | PatKind::Error => {}
+        }
+    }
+    out
 }
 
 /// The variables reachable from `t` (expansions only, as the alias's arguments repeat them),
@@ -1461,6 +1606,10 @@ fn variables(table: &TypeTable, t: TypeId, seen: &mut HashSet<TypeId>, out: &mut
             TypeView::Var { .. } => out.push(t),
             TypeView::Alias { actual, .. } => stack.push(actual),
             TypeView::App(_, xs) | TypeView::Tuple(xs) => stack.extend_from_slice(xs),
+            TypeView::VarApp(f, xs) => {
+                stack.push(f);
+                stack.extend_from_slice(xs);
+            }
             TypeView::Fn(a, b) => stack.extend([a, b]),
             TypeView::Record { fields, ext, .. } => {
                 stack.extend(fields.iter().map(|&(_, t)| t));

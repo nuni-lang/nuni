@@ -275,7 +275,7 @@ fn ann_has_error(hir: &Hir, root: elmx_ir::AnnId) -> bool {
             AnnKind::Error => return true,
             AnnKind::Var(_) | AnnKind::Unit => {}
             AnnKind::Arrow(x, y) => stack.extend([x, y]),
-            AnnKind::App { args: r, .. } | AnnKind::Tuple(r) => {
+            AnnKind::App { args: r, .. } | AnnKind::VarApp { args: r, .. } | AnnKind::Tuple(r) => {
                 stack.extend(hir.ids(r));
             }
             AnnKind::Record { fields, .. } => {

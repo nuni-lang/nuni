@@ -275,7 +275,7 @@ impl<'c> Shapes<'c> {
             Type::Union(u, _) if self.core.unions[*u].ctors.iter().all(Vec::is_empty) => Layout::Int,
             Type::Record(names, _) if names.is_empty() => Layout::Int,
             Type::Union(..) | Type::Record(..) => Layout::Ptr,
-            Type::Var { .. } | Type::Error => {
+            Type::Var { .. } | Type::VarApp(_) | Type::Error => {
                 unreachable!("monomorphic Core holds no type variable (B-I2) and no poison")
             }
         }
@@ -295,7 +295,7 @@ impl<'c> Shapes<'c> {
         let mut found = false;
         while let Some(t) = stack.pop() {
             match &core.types[t] {
-                Type::Record(_, types) => stack.extend(types.iter()),
+                Type::Record(_, types) | Type::VarApp(types) => stack.extend(types.iter()),
                 &Type::Union(v, _) if v == u => {
                     found = true;
                     break;
@@ -370,7 +370,7 @@ mod tests {
         let mut f = Fixture::new();
         let (int, string) = (f.int, f.string);
         let inner = record(&mut f, &[int, string]);
-        let v = f.core.types.var(None);
+        let v = f.core.types.var();
         let pair = union(&mut f, vec![v], vec![vec![v, int]]);
         let pair = of(&mut f, pair, &[inner]);
         let list = f.list(pair);
@@ -412,7 +412,7 @@ mod tests {
         let mut f = Fixture::new();
         let (int, string) = (f.int, f.string);
         let float = f.core.types.intern(Type::Float);
-        let v = f.core.types.var(None);
+        let v = f.core.types.var();
         let maybe = union(&mut f, vec![v], vec![vec![v], vec![]]);
         let some = of(&mut f, maybe, &[int]);
         let nested = of(&mut f, maybe, &[some]);
@@ -434,7 +434,7 @@ mod tests {
     fn a_sum_that_holds_itself_is_an_object() {
         let mut f = Fixture::new();
         let int = f.int;
-        let v = f.core.types.var(None);
+        let v = f.core.types.var();
         let maybe = union(&mut f, vec![v], vec![vec![v], vec![]]);
         // `type Chain = Link Int (Maybe Chain)`: the product ends the cycle.
         let u = union(&mut f, vec![], vec![vec![]]);

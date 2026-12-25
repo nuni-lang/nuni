@@ -41,6 +41,7 @@ impl<'a> Infer<'a> {
         let edges = match table.view(t) {
             TypeView::Fn(..) => 2,
             TypeView::App(_, xs) | TypeView::Tuple(xs) => xs.len() as u64,
+            TypeView::VarApp(_, xs) => xs.len() as u64 + 1,
             TypeView::Record { fields, .. } => fields.len() as u64 + 1,
             _ => 0,
         };
@@ -68,6 +69,12 @@ impl<'a> Infer<'a> {
                     xs.iter().map(|&x| self.import_type(m, x, subst, depth + 1)).collect();
                 let members = self.range(&xs);
                 self.node(Content::Tuple(members))
+            }
+            TypeView::VarApp(f, xs) => {
+                let xs: Vec<Var> =
+                    xs.iter().map(|&x| self.import_type(m, x, subst, depth + 1)).collect();
+                let f = self.import_type(m, f, subst, depth + 1);
+                self.var_app(f, &xs)
             }
             TypeView::Record { fields, ext, .. } => {
                 let tail = match ext {
@@ -120,38 +127,41 @@ impl<'a> Infer<'a> {
         self.imp.grow(n, Var::PLACEHOLDER);
     }
 
-    /// A use of another module's value: a fresh instance of its scheme, the quantifiers'
-    /// copies recorded as the use's row (in scheme order).
+    /// A use of another module's value or method: a fresh instance of its scheme, the
+    /// quantifiers' copies recorded as the use's row (in scheme order), its context pending
+    /// on them.
     pub(super) fn import_value(&mut self, e: ExprId, g: elmx_ir::GlobalRef, at: ByteRange) -> Var {
         let Some(&iface) = self.ifaces.get(&g.module) else { return self.fresh(Content::Error) };
-        let Some(value) = iface.values.get(g.item.index() as usize) else {
-            return self.fresh(Content::Error);
+        let i = g.item.index() as usize;
+        let scheme = match g.item.kind() {
+            ItemKind::Method => iface.methods.get(i).map(|m| m.scheme),
+            _ => iface.values.get(i).map(|v| v.scheme),
         };
+        let Some(scheme) = scheme else { return self.fresh(Content::Error) };
         if self.over_budget(at) {
             return self.fresh(Content::Error);
         }
-        let quants = iface.quantifiers(value.scheme);
-        let fresh: Vec<Var> = quants
-            .iter()
-            .map(|&q| {
-                let class = match iface.types.view(q) {
-                    TypeView::Var { class, .. } => class,
-                    _ => None,
-                };
-                self.flex(class)
-            })
-            .collect();
-        self.begin_import(g.module);
-        for (&q, &f) in quants.iter().zip(&fresh) {
-            self.imp.set(q, f);
-        }
-        let subst = Subst { names: &[], vars: &[] };
-        let t = self.import_type(g.module, value.scheme.ty, &subst, 0);
+        let quants = iface.quantifiers(scheme);
+        let fresh = self.flexes(quants.len());
+        self.need_all(iface.context(scheme), &fresh, at);
+        let t = self.import_scheme(g.module, scheme, &fresh);
         self.report_cut(at);
         if !fresh.is_empty() {
             self.inst.push((e, fresh));
         }
         t
+    }
+
+    /// The type of scheme `scheme` of module `m`'s interface with its quantifiers replaced by
+    /// `images`.
+    pub(super) fn import_scheme(&mut self, m: ModuleId, scheme: Scheme, images: &[Var]) -> Var {
+        let iface = self.ifaces[&m];
+        self.begin_import(m);
+        for (&q, &f) in iface.quantifiers(scheme).iter().zip(images) {
+            self.imp.set(q, f);
+        }
+        let subst = Subst { names: &[], vars: &[] };
+        self.import_type(m, scheme.ty, &subst, 0)
     }
 
     /// Another module's constructor (a union's, or a record alias's) at a fresh instance, as
@@ -186,7 +196,7 @@ impl<'a> Infer<'a> {
                 }
                 _ => return None,
             };
-        let vars = self.class_params(params);
+        let vars = self.flexes(params.len());
         let subst = Subst { names: params, vars: &vars };
         self.begin_import(g.module);
         let args: Vec<Var> =

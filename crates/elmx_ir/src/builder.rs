@@ -12,11 +12,11 @@
 //! its caller reports the one `Limit`.
 
 use crate::{
-    AliasType, AnnId, AnnKind, Class, GlobalRef, Hir, Interface, ItemKind, ModuleName, RecordType,
-    TyCon, TypeId, TypeNode, TypeTable, TypeView,
+    AliasType, AnnId, AnnKind, GlobalRef, Hir, Interface, ItemKind, ModuleName, RecordType, TyCon,
+    TypeId, TypeNode, TypeTable, TypeView,
 };
 use elmx_base::hash::FxHashMap as HashMap;
-use elmx_base::{Idx, Interner, MAX_TYPE_DEPTH, ModuleId, Symbol};
+use elmx_base::{Idx, MAX_TYPE_DEPTH, ModuleId, Symbol};
 
 /// The canonical name of a type head (a union or an alias).
 pub fn tycon(
@@ -57,7 +57,6 @@ pub struct TypeBuilder<'a> {
     hir: &'a Hir,
     interfaces: &'a HashMap<ModuleId, &'a Interface>,
     module: ModuleId,
-    interner: &'a Interner,
     canonical: ModuleName,
     table: TypeTable,
     /// Per `TypeId`, as far as measured: the edges from it to its deepest node.
@@ -78,10 +77,9 @@ impl<'a> TypeBuilder<'a> {
         hir: &'a Hir,
         interfaces: &'a HashMap<ModuleId, &'a Interface>,
         module: ModuleId,
-        interner: &'a Interner,
         canonical: ModuleName,
     ) -> Self {
-        Self::with_table(hir, interfaces, module, interner, canonical, TypeTable::default())
+        Self::with_table(hir, interfaces, module, canonical, TypeTable::default())
     }
 
     /// A builder adding to `table`.
@@ -89,7 +87,6 @@ impl<'a> TypeBuilder<'a> {
         hir: &'a Hir,
         interfaces: &'a HashMap<ModuleId, &'a Interface>,
         module: ModuleId,
-        interner: &'a Interner,
         canonical: ModuleName,
         table: TypeTable,
     ) -> Self {
@@ -97,7 +94,6 @@ impl<'a> TypeBuilder<'a> {
             hir,
             interfaces,
             module,
-            interner,
             canonical,
             table,
             depths: Vec::new(),
@@ -132,8 +128,7 @@ impl<'a> TypeBuilder<'a> {
     }
 
     fn var(&mut self, name: Symbol) -> TypeId {
-        let class = Class::of_name(self.interner.resolve(name));
-        self.table.intern(TypeNode::Var { id: 0, class, name: Some(name) })
+        self.table.intern(TypeNode::Var { id: 0, name: Some(name), number: false })
     }
 
     /// The poison type, for a node at or past the depth.
@@ -153,7 +148,7 @@ impl<'a> TypeBuilder<'a> {
     fn depth(&mut self, t: TypeId) -> u32 {
         while self.depths.len() <= t.index() {
             let x = TypeId::from_usize(self.depths.len());
-            let deepest = children(self.table.view(x)).map(|c| self.depths[c.index()]).max();
+            let deepest = self.table.view(x).children().map(|c| self.depths[c.index()]).max();
             self.depths.push(deepest.map_or(0, |d| d.saturating_add(1)));
         }
         self.depths[t.index()]
@@ -169,6 +164,16 @@ impl<'a> TypeBuilder<'a> {
                 Some(t) => return self.fit(t, at),
                 None => return self.var(v),
             },
+            AnnKind::VarApp { var, args } => {
+                let args: Vec<TypeId> =
+                    hir.ids(args).map(|x| self.ann_in(x, subst, at + 1)).collect();
+                let head = match substituted(subst, var) {
+                    Some(t) => t,
+                    None => self.var(var),
+                };
+                let t = self.table.apply(head, &args);
+                return self.fit(t, at);
+            }
             AnnKind::Unit => TypeNode::Unit,
             AnnKind::Error => TypeNode::Error,
             AnnKind::Arrow(..) => {
@@ -276,6 +281,15 @@ impl<'a> TypeBuilder<'a> {
                 return self.fit(to, at);
             }
             v @ TypeView::Var { .. } => v.to_node(),
+            TypeView::VarApp(f, args) => {
+                let args: Vec<TypeId> =
+                    args.iter().map(|&x| self.copy(src, x, subst, memo, at + 1)).collect();
+                let head = self.copy(src, f, subst, memo, at + 1);
+                let c = self.table.apply(head, &args);
+                let c = self.fit(c, at);
+                memo.insert(t, c);
+                return c;
+            }
             TypeView::App(c, args) => TypeNode::App(
                 c,
                 args.iter().map(|&x| self.copy(src, x, subst, memo, at + 1)).collect(),
@@ -381,18 +395,6 @@ impl<'a> TypeBuilder<'a> {
         };
         self.table.intern(node)
     }
-}
-
-/// The types a node points at.
-fn children<'t>(view: TypeView<'t>) -> impl Iterator<Item = TypeId> + 't {
-    let (list, fields, more) = match view {
-        TypeView::App(_, xs) | TypeView::Tuple(xs) => (xs, &[][..], [None, None]),
-        TypeView::Fn(a, b) => (&[][..], &[][..], [Some(a), Some(b)]),
-        TypeView::Record { fields, ext, .. } => (&[][..], fields, [ext, None]),
-        TypeView::Alias { args, actual, .. } => (args, &[][..], [Some(actual), None]),
-        TypeView::Var { .. } | TypeView::Unit | TypeView::Error => (&[][..], &[][..], [None, None]),
-    };
-    list.iter().copied().chain(fields.iter().map(|&(_, f)| f)).chain(more.into_iter().flatten())
 }
 
 /// The type `name` is replaced by, if `subst` replaces it.

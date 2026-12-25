@@ -451,3 +451,50 @@ fn a_long_node_in_a_broken_module_binds_in_full() {
     assert_eq!(names, (0..20).map(|i| format!("a{i}")).collect::<Vec<_>>());
     assert_eq!(text(&src, &t, ast::EVar::cast(&t, call.callee().unwrap()).unwrap().name()), "f");
 }
+
+#[test]
+fn a_context_exposes_its_constraints() {
+    let src = "f : (Eq a, Functor.Functor (Result e)) => f a b -> a\nf = x\n";
+    let t = tree(src);
+    let ann = ast::Annotation::cast(&t, find(&t, SyntaxKind::Annotation)).unwrap();
+    let mut cs = Vec::new();
+    ann.context().unwrap().constraints_into(&mut cs);
+    let constraints: Vec<_> = cs.iter().map(|&c| ast::Constraint::cast(&t, c).unwrap()).collect();
+    let classes: Vec<_> = constraints.iter().map(|c| text(src, &t, c.class())).collect();
+    assert_eq!(classes, ["Eq", "Functor.Functor"]);
+    assert_eq!(kind_of(&t, constraints[1].arg()), SyntaxKind::TParen);
+    assert_eq!(kind_of(&t, ann.tipe()), SyntaxKind::TArrow);
+    let app = ast::TApp::cast(&t, find(&t, SyntaxKind::TApp)).unwrap();
+    let mut args = Vec::new();
+    app.args_into(&mut args);
+    assert_eq!((text(src, &t, app.head()), kinds(&t, &args)), ("f", vec![SyntaxKind::TVar; 2]));
+}
+
+#[test]
+fn classes_and_instances_expose_every_item() {
+    let src = "{-| d -}\nclass Eq a => Ord a where\n    compare : a -> a -> Order\n    lt : a -> a -> Bool\n    lt x y = x\n\n\ninstance Eq a => Ord (List a) where\n    compare x y = x\n";
+    let t = tree(src);
+    let class = ast::ClassDecl::cast(&t, find(&t, SyntaxKind::ClassDecl)).unwrap();
+    assert_eq!(text(src, &t, class.doc()), "{-| d -}");
+    assert_eq!((text(src, &t, class.name()), text(src, &t, class.var())), ("Ord", "a"));
+    assert!(class.context().is_some());
+    let mut methods = Vec::new();
+    class.methods_into(&mut methods);
+    assert_eq!(kinds(&t, &methods), [SyntaxKind::Annotation, SyntaxKind::ValueDecl]);
+    let instance = ast::InstanceDecl::cast(&t, find(&t, SyntaxKind::InstanceDecl)).unwrap();
+    let head = instance.head().unwrap();
+    assert_eq!((text(src, &t, head.class()), kind_of(&t, head.arg())), ("Ord", SyntaxKind::TParen));
+    assert!(instance.context().is_some() && instance.doc().is_none());
+    instance.methods_into(&mut methods);
+    assert_eq!(kinds(&t, &methods), [SyntaxKind::ValueDecl]);
+}
+
+#[test]
+fn a_deriving_clause_exposes_its_classes() {
+    let src = "type T = A deriving (Eq, Basics.Show)\n";
+    let t = tree(src);
+    let union = ast::CustomType::cast(&t, find(&t, SyntaxKind::CustomType)).unwrap();
+    let mut classes = Vec::new();
+    union.deriving().unwrap().classes_into(&mut classes);
+    assert_eq!(texts(src, &t, &classes), ["Eq", "Basics.Show"]);
+}

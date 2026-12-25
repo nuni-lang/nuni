@@ -127,6 +127,8 @@ pub struct Global {
     pub layout: LayoutId,
     /// The function computing it, with no parameters.
     pub init: FuncId,
+    /// Its initializer may be reached by a read inside its own recursive group.
+    pub recursive: bool,
 }
 
 /// A function: its blocks, the entry first.

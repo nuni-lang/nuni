@@ -372,13 +372,11 @@ impl Parser<'_> {
             self.finish(SyntaxKind::ECase, m);
             return;
         }
-        if !self.continues() {
-            self.error(codes::PARSE_ERROR, messages::MISSING_CASE_PATTERN);
-            self.missing();
-            self.finish(SyntaxKind::ECase, m);
-            return;
-        }
-        self.aligned_block(Self::case_branch);
+        self.aligned_block(
+            Self::case_branch,
+            Self::starts_pattern_term,
+            messages::MISSING_CASE_PATTERN,
+        );
         self.finish(SyntaxKind::ECase, m);
     }
 
@@ -399,12 +397,7 @@ impl Parser<'_> {
         // `withBacksetIndent 3`: the `let` keyword's own column.
         self.indent = self.col_at(0).expect("a token");
         self.bump(); // let
-        if !self.continues() {
-            self.error(codes::PARSE_ERROR, messages::EMPTY_LET);
-            self.missing();
-        } else {
-            self.aligned_block(Self::let_def);
-        }
+        self.aligned_block(Self::let_def, Self::starts_pattern_term, messages::EMPTY_LET);
         self.first_ok = None;
         self.indent = outer;
         if self.expect(TokenKind::KwIn, messages::MISSING_IN) {
@@ -420,11 +413,7 @@ impl Parser<'_> {
         if self.peek() == Some(TokenKind::LowerName) {
             let name = self.sym_at(0);
             // The definition repeats the annotated name on an aligned line.
-            if self.annotation()
-                && !(self.aligned()
-                    && self.peek() == Some(TokenKind::LowerName)
-                    && self.sym_at(0) == name)
-            {
+            if self.annotation() && !self.at_definition_of(name) {
                 self.error(codes::ANNOTATION_NAME_MISMATCH, messages::ANNOTATION_NAME_MISMATCH);
                 self.finish(SyntaxKind::ValueDecl, m);
                 return;

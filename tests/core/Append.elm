@@ -14,7 +14,7 @@ chain a b c =
     (a ++ b) ++ (c ++ "-" ++ a) ++ b ++ c
 
 
-join : appendable -> appendable -> appendable -> appendable
+join : Append appendable => appendable -> appendable -> appendable -> appendable
 join a b c =
     a ++ b ++ c
 

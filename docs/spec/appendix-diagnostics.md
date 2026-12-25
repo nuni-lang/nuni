@@ -83,6 +83,18 @@ verdict, first error or exit code counts it. A module a dependency's module shad
 | 3030 | `ANNOTATION_TOO_SHORT` | BAD TYPE ANNOTATION | An annotation with fewer arrows than parameters. |
 | 3031 | `INFIX_CONFLICT` | INFIX PROBLEM | Operators of one precedence that cannot be grouped. |
 | 3032 | `DEBUG_IN_PACKAGE` | | `Debug` in a package from a repository. |
+| 3034 | `IMPORT_CLOSED_CLASS` | none | Import exposing `Class(..)` for a class whose methods its module keeps to itself. |
+| 3037 | `UNKNOWN_CLASS` | none | A class name that is not defined. |
+| 3038 | `CONTEXT_VARIABLE` | none | A constraint on a type that is not a variable its context may constrain. |
+| 3039 | `CLASS_VARIABLE` | none | A method whose type does not mention its class's variable, or whose context constrains it. |
+| 3040 | `METHOD_BY_NAME` | none | A method named alone in an `exposing` list. |
+| 3041 | `NOT_A_METHOD` | none | An instance defining a name that is not a method of its class. |
+| 3042 | `MISSING_METHOD` | none | An instance without a method that has no default. |
+| 3043 | `DUPLICATE_METHOD` | none | An instance defining a method twice. |
+| 3044 | `INSTANCE_HEAD` | none | An instance head other than a type constructor applied to distinct type variables. |
+| 3045 | `ORPHAN_INSTANCE` | none | An instance in neither its class's module nor its type's. |
+| 3046 | `DUPLICATE_INSTANCE` | none | A second instance of one class for one type constructor. |
+| 3047 | `SUPERCLASS_CYCLE` | none | A class that is its own superclass, directly or not. |
 
 ## Types
 
@@ -93,6 +105,12 @@ verdict, first error or exit code counts it. A module a dependency's module shad
 | 4003 | `ESCAPED_TYPE_VARIABLE` | none (Elm crashes) | A `let` annotation more general than its definition. |
 | 4004 | `BAD_EXTENSION` | none (Elm crashes) | A record extension filled with a non-record. |
 | 4005 | `EFFECT_MAP_NOT_POLYMORPHIC` | none (Elm crashes) | A `cmdMap` or `subMap` not general in `a` and `b`. |
+| 4007 | `NO_INSTANCE` | none | A class predicate on a type no instance covers: a type constructor without one, a function, a record, a tuple or `()`. |
+| 4008 | `MISSING_CONTEXT` | none | A class predicate on an annotation's variable that its context does not entail. |
+| 4009 | `AMBIGUOUS_TYPE` | none | A class predicate on a type variable nothing fixes. |
+| 4010 | `SUPERCLASS_INSTANCE` | none | An instance without an instance of a superclass at its head, or whose context does not entail that instance's. |
+| 4011 | `KIND_MISMATCH` | none | A type of one kind where another is needed: a type applied to arguments it does not take or missing some, a class on a variable or an instance head of another kind. |
+| 4012 | `BAD_DERIVING` | none | A deriving clause naming a class that cannot be derived, or whose instance would need a predicate on something other than one of the type's parameters. |
 
 ## Patterns
 
@@ -117,6 +135,7 @@ verdict, first error or exit code counts it. A module a dependency's module shad
 | 8001 | `UNSUPPORTED` | none | A construct the backend does not support yet (records, `Float`, ports, a value defined through itself), or an erroneous expression of a trusted dependency, reached from `main`. |
 | 8002 | `UNRESOLVED` | none | A kernel function reached from `main` at a type the backend has no case for yet (`+` on `Float`, `String.fromFloat`). |
 | 8003 | `ENTRY` | none | The entry rule: the module `elmx build` or `elmx run` is given has no `main`, or its `main` is not a `String` (the text the program prints). |
+| 8005 | `GROWING_TYPE` | none | A use that needs a copy at a type that grows each time round a cycle of uses: one copy for every size of the type. |
 
 ## Limits and internal errors (kind `limit` or `internal`; no verdict of Elm's)
 

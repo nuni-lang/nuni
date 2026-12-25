@@ -1,6 +1,6 @@
 -- elmx-test: types.let.destructure
 -- expect: accept
--- expect-type: x : (number0, elm/core:String.String)
+-- expect-type: x : (t0, elm/core:String.String)
 -- expect-resolved: x = ;
 module Main exposing (..)
 

@@ -292,6 +292,7 @@ fn title(d: &Diagnostic) -> &'static str {
         codes::UNBOUND_VARIABLE
         | codes::UNKNOWN_TYPE
         | codes::UNKNOWN_CTOR
+        | codes::UNKNOWN_CLASS
         | codes::UNBOUND_TYPE_VARIABLE => "UNKNOWN NAME",
         codes::UNKNOWN_OPERATOR => "UNKNOWN OPERATOR",
         codes::SHADOWING => "SHADOWING",
@@ -307,6 +308,8 @@ fn title(d: &Diagnostic) -> &'static str {
         }
         codes::IMPORT_EXPOSING_NOT_FOUND
         | codes::IMPORT_CTOR_BY_NAME
+        | codes::IMPORT_CLOSED_CLASS
+        | codes::METHOD_BY_NAME
         | codes::IMPORT_OPEN_ALIAS => "BAD IMPORT",
         codes::AMBIGUOUS_NAME => "AMBIGUOUS NAME",
         codes::TYPE_ARITY | codes::PATTERN_ARITY => "WRONG NUMBER OF ARGUMENTS",
@@ -317,6 +320,21 @@ fn title(d: &Diagnostic) -> &'static str {
         codes::ANNOTATION_TOO_SHORT => "BAD ANNOTATION",
         codes::INFIX_CONFLICT => "PARENTHESES MISSING",
         codes::DEBUG_IN_PACKAGE => "DEBUG IN A PACKAGE",
+        codes::CONTEXT_VARIABLE => "BAD CONTEXT",
+        codes::CLASS_VARIABLE | codes::SUPERCLASS_CYCLE => "BAD CLASS",
+        codes::NOT_A_METHOD
+        | codes::MISSING_METHOD
+        | codes::DUPLICATE_METHOD
+        | codes::INSTANCE_HEAD
+        | codes::ORPHAN_INSTANCE
+        | codes::DUPLICATE_INSTANCE
+        | codes::SUPERCLASS_INSTANCE => "BAD INSTANCE",
+        codes::NO_INSTANCE => "MISSING INSTANCE",
+        codes::MISSING_CONTEXT => "MISSING CONTEXT",
+        codes::AMBIGUOUS_TYPE => "AMBIGUOUS TYPE",
+        codes::KIND_MISMATCH => "INCOMPLETE TYPE",
+        codes::BAD_DERIVING => "BAD DERIVING",
+        codes::GROWING_TYPE => "GROWING TYPE",
         codes::INFINITE_TYPE => "INFINITE TYPE",
         codes::REDUNDANT_PATTERN => "REDUNDANT PATTERN",
         codes::MISSING_PATTERNS => "MISSING BRANCHES",

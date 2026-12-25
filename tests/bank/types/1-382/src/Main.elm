@@ -1,5 +1,5 @@
 -- expect: accept
--- expect-type: v2 : t0 -> number1
+-- expect-type: v2 : t0 -> t1
 -- expect-type: v5 : { a : elm/core:Basics.Int, b : elm/core:String.String } -> elm/core:Basics.Int -> elm/core:Basics.Int
 -- expect-type: v9 : elm/core:Maybe.Maybe elm/core:String.String -> elm/core:String.String -> elm/core:Basics.Bool
 -- expect-resolved: v2 = ;

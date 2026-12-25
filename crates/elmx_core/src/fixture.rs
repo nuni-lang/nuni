@@ -62,6 +62,7 @@ impl Fixture {
             },
             rank: self.core.defs.len() as u32,
             quant: Vec::new(),
+            constrained: false,
             ty,
             body,
         })

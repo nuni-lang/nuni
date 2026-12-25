@@ -285,7 +285,7 @@ impl Program {
             };
             let mut body = writer.body;
             body.root = root;
-            let def = Def { site: f.site, rank: f.rank, quant: Vec::new(), ty, body };
+            let def = Def { site: f.site, rank: f.rank, quant: Vec::new(), constrained: false, ty, body };
             self.core.defs.push(def);
         }
         self.core
@@ -352,7 +352,7 @@ impl Reader<'_> {
             }
             Expr::Jump { to, args } => Kind::Jump(self.labels[&to], self.all(args)),
             Expr::Fail => Kind::Fail,
-            Expr::Primitive(_) | Expr::Unsupported(_) => {
+            Expr::Method(..) | Expr::Primitive(_) | Expr::Unsupported(_) => {
                 unreachable!("a monomorphic program has none")
             }
         };

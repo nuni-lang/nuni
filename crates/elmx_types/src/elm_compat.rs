@@ -5,7 +5,7 @@
 
 use elmx_base::{Diagnostic, FileId, Interner, Phase, Symbol, codes};
 use elmx_ir::elm_compat::{named, payload_ok};
-use elmx_ir::{Class, DefIndex, TypeView, TypedIr};
+use elmx_ir::{DefIndex, TypeView, TypedIr};
 
 use crate::messages;
 
@@ -45,15 +45,16 @@ fn check(
         && named(interner, c, ["elm", "core", "Host", "Task"])
     {
         // Match the backend's instantiation of Task String (). The same variable
-        // cannot occupy both slots, and no constrained variable admits ().
+        // cannot occupy both slots, and a type with a context is not run at one.
         let error_ty = table.view(table.unalias(*x));
         let result_ty = table.view(table.unalias(*a));
         let shared = matches!((error_ty, result_ty),
             (TypeView::Var { id: l, .. }, TypeView::Var { id: r, .. }) if l == r);
         if !shared
             && (string(*x)
-                || matches!(error_ty, TypeView::Var { class, .. } if class != Some(Class::Number)))
-            && matches!(result_ty, TypeView::Unit | TypeView::Var { class: None, .. })
+                || matches!(error_ty, TypeView::Var { .. }))
+            && matches!(result_ty, TypeView::Unit | TypeView::Var { .. })
+            && typed.def_scheme[d].context.len == 0
         {
             return None;
         }

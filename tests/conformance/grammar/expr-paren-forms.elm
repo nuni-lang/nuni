@@ -1,10 +1,10 @@
 -- elmx-test: grammar.expr.paren
 -- expect: accept
 -- expect-type: acc : { t0 | x : t1 } -> t1
--- expect-type: add : number0 -> number0 -> number0
--- expect-type: n : number0
--- expect-type: sub : number0 -> number0 -> number0
--- expect-type: t : (number0, elm/core:String.String)
+-- expect-type: add : t0 -> t0 -> t0
+-- expect-type: n : t0
+-- expect-type: sub : t0 -> t0 -> t0
+-- expect-type: t : (t0, elm/core:String.String)
 -- expect-type: u : ()
 -- expect-resolved: acc = ;
 -- expect-resolved: add = elm/core:Basics.add ;

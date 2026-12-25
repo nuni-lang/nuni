@@ -18,10 +18,11 @@ use std::cmp::Ordering;
 
 use elmx_base::{Range, Symbol};
 
-use crate::UnionId;
+use crate::class::Base;
+use crate::types::{TypeId, UnionId};
 use crate::eval::primitive::Primitive;
 use crate::ir::{Core, DefId, ExprId};
-use crate::lower::CONS;
+use crate::lower::{CONS, EQ, FALSE, GT, LT, TRUE};
 use crate::trap::Trap;
 
 /// A value.
@@ -70,10 +71,12 @@ fn scalar_order(a: Value, b: Value) -> Option<Ordering> {
 /// What a closure runs.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Code {
-    /// A lambda of a definition's body.
-    Lam { def: DefId, lam: ExprId },
+    /// A lambda of a definition's body, made under type substitution `tenv` (the machine's).
+    Lam { def: DefId, lam: ExprId, tenv: u32 },
     /// A primitive.
     Primitive(Primitive),
+    /// A comparison of values of a type a part of which has an instance written for it.
+    Compare { by: Primitive, of: TypeId },
 }
 
 /// A heap object.
@@ -467,23 +470,53 @@ impl<'c> Heap<'c> {
         Ok(true)
     }
 
+    /// Part `k` of a constructor's or a record's value.
+    pub(crate) fn part(&self, v: Value, k: usize) -> Value {
+        match self.obj(v) {
+            Obj::Con { fields, .. } | Obj::Record { fields, .. } => self.values(fields)[k],
+            _ => unreachable!("only constructors and records have parts"),
+        }
+    }
+
+    /// `base`'s result for two values whose constructors are in the order `order`.
+    pub(crate) fn ordered(&self, base: Base, order: Ordering) -> Value {
+        let known = self.core.known;
+        match base {
+            Base::Equal => {
+                let tag = if order.is_eq() { TRUE } else { FALSE };
+                Value::Imm(known.bool.expect("Bool"), tag)
+            }
+            Base::Order => {
+                let tag = match order {
+                    Ordering::Less => LT,
+                    Ordering::Equal => EQ,
+                    Ordering::Greater => GT,
+                };
+                Value::Imm(known.order.expect("Order"), tag)
+            }
+        }
+    }
+
     /// The order on comparable values: numbers and characters by value, strings bytewise
     /// (so by scalar value), lists and tuples lexicographically.
     pub(crate) fn compare(&self, a: Value, b: Value) -> Ordering {
         let mut pairs = vec![(a, b)];
         while let Some((a, b)) = pairs.pop() {
             let order = match (a, b) {
-                // `[]` sorts first; a tuple of no fields (unit) equals itself.
-                (Value::Imm(..), Value::Obj(_)) => Ordering::Less,
-                (Value::Obj(_), Value::Imm(..)) => Ordering::Greater,
+                // Constructors in the order of their declaration: `[]` before any other list.
+                (Value::Imm(..), Value::Obj(_)) | (Value::Obj(_), Value::Imm(..)) => {
+                    self.tag(a).cmp(&self.tag(b))
+                }
                 (Value::Obj(_), Value::Obj(_)) => match (self.obj(a), self.obj(b)) {
                     (Obj::Str(_), Obj::Str(_)) => self.str(a).cmp(self.str(b)),
-                    (Obj::Con { fields: f, .. }, Obj::Con { fields: g, .. }) => {
+                    (Obj::Con { tag: s, .. }, Obj::Con { tag: t, .. }) if s != t => s.cmp(&t),
+                    (Obj::Con { fields: f, .. }, Obj::Con { fields: g, .. })
+                    | (Obj::Record { fields: f, .. }, Obj::Record { fields: g, .. }) => {
                         let (f, g) = (self.values(f), self.values(g));
                         pairs.extend(f.iter().copied().zip(g.iter().copied()).rev());
                         Ordering::Equal
                     }
-                    _ => unreachable!("only strings, lists and tuples are comparable objects"),
+                    _ => unreachable!("functions are not ordered"),
                 },
                 _ => scalar_order(a, b).unwrap_or_else(|| {
                     unreachable!("{a:?} and {b:?} are not of one comparable type")

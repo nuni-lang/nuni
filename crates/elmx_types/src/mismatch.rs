@@ -4,7 +4,7 @@
 
 use elmx_base::Interner;
 use elmx_base::similar::{did_you_mean, similar};
-use elmx_ir::{Class, TyCon, TypeId, TypeTable, TypeView};
+use elmx_ir::{TyCon, TypeId, TypeTable, TypeView};
 
 use crate::messages::{ordinal, show_type};
 
@@ -123,7 +123,7 @@ pub(crate) fn explain(types: &Types<'_>, site: &Site, found: TypeId, wanted: Typ
                 _ => {
                     let above = format!("The {side} side of `{op}` has the wrong type:");
                     let but = match types.view(wanted) {
-                        TypeView::Var { class: Some(Class::Number), .. } => {
+                        TypeView::Var { number: true, .. } => {
                             format!("But `{op}` is for numbers:")
                         }
                         _ if *index == 0 => format!("But `{op}` needs:"),
@@ -371,8 +371,13 @@ impl<'a> Types<'a> {
             return None;
         }
         match (self.view(found), self.view(wanted)) {
-            (TypeView::Var { class: None, name: None, .. } | TypeView::Error, _)
-            | (_, TypeView::Var { class: None, name: None, .. } | TypeView::Error) => None,
+            (TypeView::Var { number: true, .. }, v) | (v, TypeView::Var { number: true, .. })
+                if !Self::may_be_number(&v) =>
+            {
+                parts()
+            }
+            (TypeView::Var { name: None, .. } | TypeView::Error, _)
+            | (_, TypeView::Var { name: None, .. } | TypeView::Error) => None,
             (TypeView::App(c, xs), TypeView::App(d, ys)) if c == d => all(xs, ys),
             (TypeView::Tuple(xs), TypeView::Tuple(ys)) if xs.len() == ys.len() => all(xs, ys),
             (TypeView::Unit, TypeView::Unit) => None,
@@ -403,25 +408,17 @@ impl<'a> Types<'a> {
                 both.sort_unstable_by_key(|b| b.0);
                 both.into_iter().find_map(|(f, x, y)| self.difference(x, y, Some(f), depth + 1))
             }
-            // `number` is an `Int` or a `Float`, and so on: no difference to speak of.
-            (TypeView::Var { name: None, class: Some(k), .. }, TypeView::App(c, _))
-            | (TypeView::App(c, _), TypeView::Var { name: None, class: Some(k), .. })
-                if self.admits(k, c) =>
-            {
-                None
-            }
             (TypeView::Var { id: a, .. }, TypeView::Var { id: b, .. }) if a == b => None,
             _ => parts(),
         }
     }
 
-    fn admits(&self, class: Class, con: TyCon) -> bool {
-        let number = con == TyCon::INT || con == TyCon::FLOAT;
-        let text = con == TyCon::STRING || con == TyCon::LIST;
-        match class {
-            Class::Number => number,
-            Class::Comparable => number || text || con == TyCon::CHAR,
-            Class::Appendable | Class::CompAppend => text,
+    /// Whether a type may be `Int` or `Float`.
+    fn may_be_number(v: &TypeView<'_>) -> bool {
+        match v {
+            TypeView::App(c, _) => *c == TyCon::INT || *c == TyCon::FLOAT,
+            TypeView::Var { name, .. } => name.is_none(),
+            _ => matches!(v, TypeView::Error),
         }
     }
 
@@ -469,12 +466,9 @@ impl<'a> Types<'a> {
         let number = |t| {
             is(t, TyCon::INT)
                 || is(t, TyCon::FLOAT)
-                || matches!(self.view(t), TypeView::Var { class: Some(Class::Number), .. })
+                || matches!(self.view(t), TypeView::Var { number: true, .. })
         };
-        let text = |t| {
-            is(t, TyCon::STRING)
-                || matches!(self.view(t), TypeView::Var { class: Some(Class::Appendable), .. })
-        };
+        let text = |t| is(t, TyCon::STRING);
         // `Maybe x`, `Task e x` or `Result e x` holding a `t`.
         let holds = |outer, t| match self.view(outer) {
             TypeView::App(_, args) => args.last().is_some_and(|&x| x == t || self.may_be(x, t)),
@@ -548,11 +542,9 @@ impl<'a> Types<'a> {
     /// Whether a `t` could be an `x` that is not known in full.
     fn may_be(&self, x: TypeId, t: TypeId) -> bool {
         match (self.view(x), self.view(t)) {
-            (TypeView::Var { class: None, name: None, .. }, _) => true,
-            (TypeView::Var { class: Some(k), name: None, .. }, TypeView::App(c, _))
-            | (TypeView::App(c, _), TypeView::Var { class: Some(k), name: None, .. }) => {
-                self.admits(k, c)
-            }
+            (TypeView::Var { number: true, .. }, v) => Self::may_be_number(&v),
+            (_, TypeView::Var { number: true, .. }) => Self::may_be_number(&self.view(x)),
+            (TypeView::Var { name: None, .. }, _) => true,
             (TypeView::App(c, xs), TypeView::App(d, ys)) => {
                 c == d && xs.len() == ys.len() && xs.iter().zip(ys).all(|(&x, &y)| self.may_be(x, y))
             }

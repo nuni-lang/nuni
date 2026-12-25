@@ -112,3 +112,68 @@ a `let`, any cycle that includes a value or a destructuring is, even through a l
 <a id="names.annotation"></a>
 **[names.annotation]** An annotation has at least as many arrows as its definition has
 parameters, after its aliases are expanded.
+
+## Classes and instances
+
+<a id="names.class"></a>
+**[names.class]** A class declares one type variable. Its context, its superclasses, constrains
+only that variable (`class Eq a => Ord a`). No class is its own superclass, directly or through
+other classes (`class C a => C a`; `C` and `D` each the other's): a cycle is an error at its
+first class (`SUPERCLASS_CYCLE`). Each method is an annotation whose type mentions the
+variable and whose context constrains only the method's other variables (`CLASS_VARIABLE`); a
+method with a default definition is checked as a definition with that annotation. Classes are
+a namespace of their own: a class name means nothing as a type and a type name nothing as a
+class, but no module declares a type and a class of one name (names.decl.clash).
+
+<a id="names.context"></a>
+**[names.context]** Each constraint of a context names a class, looked up as a type is
+(names.type) but among classes (`UNKNOWN_CLASS`), applied to a type variable, maybe in
+parentheses: `Eq Int =>` and `Eq (List a) =>` are errors (`CONTEXT_VARIABLE`). In an annotation
+the variable occurs in the annotation's type; in a class's context it is the class's variable;
+in an instance's, one of its head's variables.
+
+<a id="names.deriving"></a>
+**[names.deriving]** A deriving clause names classes, each looked up as a context's
+(names.context).
+
+<a id="names.instance.duplicate"></a>
+**[names.instance.duplicate]** A program has at most one instance per class and type
+constructor, whatever the head's variables (`DUPLICATE_INSTANCE`, at the second's head). By
+names.instance.orphan two could only live in the class's module and the type's home, and one of
+the two imports the other (an instance names its class and its type, and imports never form a
+cycle), so the importing module reports it.
+
+<a id="names.instance.global"></a>
+**[names.instance.global]** Instances are global: no import or `exposing` list names one. A
+module sees the instances of every module it depends on, directly or through others; by
+names.instance.orphan, the one instance of a class for a type, if there is one, is among them
+whenever the module can meet both the class and the type.
+
+<a id="names.instance.head"></a>
+**[names.instance.head]** An instance's head is its class, looked up as a context's
+(names.context), applied to a type constructor (a union, a primitive type or `List`) applied to
+distinct type variables, maybe fewer than its parameters (`Functor (Result e)`). It is never for
+an alias, a record, a tuple, `()`, a function or a type variable, nor for a constructor applied
+to anything but distinct variables (`INSTANCE_HEAD`); more arguments than parameters is
+`TYPE_ARITY`. Its context constrains only the head's variables (names.context).
+
+<a id="names.instance.methods"></a>
+**[names.instance.methods]** An instance's definitions are its class's methods, each named as
+the class names it, whether or not the module has the method in scope, and each defined at
+most once (`NOT_A_METHOD`, `DUPLICATE_METHOD`). A method it leaves out takes the class's
+default; leaving out one without a default is an error at the head (`MISSING_METHOD`). A
+definition has no annotation (grammar.decl.instance): its type is its method's at the head.
+
+<a id="names.instance.orphan"></a>
+**[names.instance.orphan]** An instance lives in its class's module or in its type's home
+(`ORPHAN_INSTANCE`): the module declaring the type, and the core library's module `List` for
+`List`.
+
+<a id="names.method"></a>
+**[names.method]** A method is a value of its class's module: its name resolves as any value's
+(names.var), and a method named like another value of its module is a clash
+(names.decl.clash). `Class(..)` in an `exposing` list exposes the class and its methods;
+`Class` exposes the class alone, for contexts, instance heads and deriving clauses. A method is
+never exposed or imported alone: an `exposing` entry naming one is an error, in a header or an
+import (`METHOD_BY_NAME`), and `import M exposing (C(..))` of a class `M` exposes without its
+methods is one too (`IMPORT_CLOSED_CLASS`).

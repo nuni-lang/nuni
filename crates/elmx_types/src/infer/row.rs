@@ -113,7 +113,7 @@ impl Infer<'_> {
                 if fgb && !fga { Some((raw_b, true)) } else { Some((raw_a, fga)) }
             }
             (true, true) => {
-                let ext = self.flex(None);
+                let ext = self.flex();
                 let only_a = rest(self, true, ext);
                 let only_b = rest(self, false, ext);
                 self.unify(ta, only_b, depth + 1)?;

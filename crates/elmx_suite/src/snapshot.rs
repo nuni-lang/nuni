@@ -31,11 +31,11 @@ use elmx_base::{DiagKind, Interner};
 use elmx_driver::{
     Line, Listing, ModuleOutcome, Options, Project, ProjectResult, Retain, Verdict, check,
 };
-use elmx_ir::{ExprKind, TyCon, TypeId, TypeTable, TypeView};
+use elmx_ir::{ExprKind, ItemKind, TyCon, TypeId, TypeTable, TypeView};
 
 /// The format's version. A commit that changes what is recorded or how changes this, and
 /// changes no frontend behaviour (D21).
-pub const FORMAT: &str = "elmx-snapshot 5";
+pub const FORMAT: &str = "elmx-snapshot 6";
 
 /// The module name of the entries about the whole project.
 pub const PROJECT: &str = "<project>";
@@ -262,7 +262,12 @@ fn interface_entries(
             Assoc::Non => "non",
             Assoc::Right => "right",
         };
-        let func = iface.values.get(b.func as usize).map_or("?", |v| text(v.name));
+        let k = b.func.index() as usize;
+        let func = match b.func.kind() {
+            ItemKind::Method => iface.methods.get(k).map(|m| m.name),
+            _ => iface.values.get(k).map(|v| v.name),
+        };
+        let func = func.map_or("?", text);
         out.push((format!("iface binop {}", text(b.name)), format!("{assoc} {} {func}", b.prec)));
     }
     out
@@ -479,13 +484,14 @@ impl<'a> Types<'a> {
         };
         let mut h = Digest::default();
         match self.table.view(t) {
-            TypeView::Var { id, class, name } => {
+            TypeView::Var { id, name, .. } => {
                 let next = vars.len() as u64;
                 let n = *vars.entry(id).or_insert(next);
-                let h = h.str("var").u64(n).str(class.map_or("", |c| c.name()));
+                let h = h.str("var").u64(n);
                 return (h.str(name.map_or("", text)).finish(), false);
             }
             TypeView::App(c, _) => h = con(h.str("app"), c),
+            TypeView::VarApp(..) => h = h.str("varapp"),
             TypeView::Alias { con: c, .. } => h = con(h.str("alias"), c),
             TypeView::Fn(..) => h = h.str("fn"),
             TypeView::Unit => h = h.str("unit"),
@@ -532,6 +538,7 @@ impl<'a> Types<'a> {
         match self.table.view(t) {
             TypeView::Var { .. } | TypeView::Unit | TypeView::Error => Vec::new(),
             TypeView::App(_, args) | TypeView::Tuple(args) => args.to_vec(),
+            TypeView::VarApp(f, args) => std::iter::once(f).chain(args.iter().copied()).collect(),
             TypeView::Fn(a, b) => vec![a, b],
             TypeView::Record { ext, .. } => {
                 self.sorted_fields(t).into_iter().map(|(_, ty)| ty).chain(ext).collect()
@@ -655,8 +662,8 @@ mod tests {
         use elmx_ir::{RecordType, TypeNode};
         let arrow = |ids: [u32; 2], same: bool| {
             digest_of(|t, _| {
-                let a = t.push_var(ids[0], None, None);
-                let b = t.push_var(ids[1], None, None);
+                let a = t.push_var(ids[0], None, false);
+                let b = t.push_var(ids[1], None, false);
                 t.intern(TypeNode::Fn(a, if same { a } else { b }))
             })
         };
@@ -665,9 +672,9 @@ mod tests {
         // A shared inner node with a variable: `a -> (b -> a)` against `a -> (b -> c)`.
         let nested = |close: bool| {
             digest_of(|t, _| {
-                let a = t.push_var(0, None, None);
-                let b = t.push_var(1, None, None);
-                let c = t.push_var(2, None, None);
+                let a = t.push_var(0, None, false);
+                let b = t.push_var(1, None, false);
+                let c = t.push_var(2, None, false);
                 let inner = t.intern(TypeNode::Fn(b, if close { a } else { c }));
                 t.intern(TypeNode::Fn(a, inner))
             })
@@ -678,7 +685,7 @@ mod tests {
             digest_of(|t, i| {
                 let (s1, s2) = (i.intern(first), i.intern(second));
                 let unit = t.intern(TypeNode::Unit);
-                let int = t.push_var(0, None, None);
+                let int = t.push_var(0, None, false);
                 let (x, y) = if first == "x" { (s1, s2) } else { (s2, s1) };
                 let mut fields = vec![(x, unit), (y, int)];
                 fields.sort();
@@ -697,9 +704,9 @@ mod tests {
         use elmx_ir::TypeNode;
         let wide = |n: u32| {
             digest_of(|t, _| {
-                let mut ty = t.push_var(0, None, None);
+                let mut ty = t.push_var(0, None, false);
                 for i in 1..n {
-                    let v = t.push_var(i, None, None);
+                    let v = t.push_var(i, None, false);
                     ty = t.intern(TypeNode::Fn(v, ty));
                 }
                 ty
@@ -719,7 +726,7 @@ mod tests {
         for _ in 0..DIGEST_NODES * 2 {
             spine = table.intern(TypeNode::Fn(spine, spine));
         }
-        let v = table.push_var(0, None, None);
+        let v = table.push_var(0, None, false);
         let top = table.intern(TypeNode::Fn(v, spine));
         let alone = Types::new(&table, &interner).digest(top);
         let mut types = Types::new(&table, &interner);

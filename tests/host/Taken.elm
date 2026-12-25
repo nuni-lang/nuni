@@ -50,7 +50,9 @@ main =
                     |> Task.andThen
                         (\( got, _ ) ->
                             Task.concurrent
-                                [ Task.timeout 20 (Cell.wait pop queue) |> Task.andThen (\item -> Cell.update (\_ -> ( item, () )) got)
+                                [ Task.timeout 20 (Task.timeout 1000 (Cell.wait pop queue))
+                                    |> Task.map (Maybe.andThen identity)
+                                    |> Task.andThen (\item -> Cell.update (\_ -> ( item, () )) got)
                                 , producer queue
                                 ]
                                 |> Task.andThen (\_ -> Task.map2 Tuple.pair (Cell.read queue) (Cell.read got))

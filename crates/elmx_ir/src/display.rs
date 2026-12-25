@@ -12,7 +12,7 @@ pub const DISPLAY_NODE_LIMIT: usize = 100_000;
 
 /// Prints a type in Elm's style: arrows right-associative, a function argument parenthesized,
 /// annotation variables under their written names, other variables named `a`, `b`, … in order
-/// of first appearance, and constrained ones `number`, `number1`, … (as `elm repl` does).
+/// of first appearance; those of an error's numbers `number`, `number1`, ….
 pub fn display_type(table: &TypeTable, ty: TypeId, interner: &elmx_base::Interner) -> String {
     display_type_within(table, ty, interner, DISPLAY_NODE_LIMIT, usize::MAX)
 }
@@ -27,6 +27,19 @@ pub fn display_type_within(
     limit: usize,
     max_bytes: usize,
 ) -> String {
+    display_scheme(table, ty, &[], interner, limit, max_bytes)
+}
+
+/// [`display_type_within`] with a context in front, each class by its name with the variable
+/// it is on: `(Num a, Ord a) => a -> a`.
+pub fn display_scheme(
+    table: &TypeTable,
+    ty: TypeId,
+    context: &[(Symbol, TypeId)],
+    interner: &elmx_base::Interner,
+    limit: usize,
+    max_bytes: usize,
+) -> String {
     struct Names<'a> {
         interner: &'a elmx_base::Interner,
         given: HashMap<u32, String>,
@@ -34,7 +47,7 @@ pub fn display_type_within(
         max_bytes: usize,
         nodes: usize,
         plain: usize,
-        classed: HashMap<Class, usize>,
+        numbers: usize,
     }
     impl Names<'_> {
         /// Whether the node or byte limit is reached: a list of parts stops there (after the
@@ -55,25 +68,23 @@ pub fn display_type_within(
             }
         }
 
-        fn of(&mut self, id: u32, class: Option<Class>, name: Option<Symbol>) -> String {
+        fn of(&mut self, id: u32, name: Option<Symbol>, number: bool) -> String {
             if let Some(n) = self.given.get(&id) {
                 return n.clone();
             }
-            let n = match (name, class) {
-                (Some(s), _) => {
+            let n = match name {
+                Some(s) => {
                     // Copied at most `max_bytes` of (a written name can be any length).
                     let name = self.interner.resolve(s);
                     let cut = name.floor_char_boundary(self.max_bytes);
                     name[..cut].to_owned()
                 }
-                (None, Some(c)) => {
-                    let k = self.classed.entry(c).or_insert(0);
-                    let n =
-                        if *k == 0 { c.name().to_owned() } else { format!("{}{}", c.name(), k) };
-                    *k += 1;
-                    n
+                None if number => {
+                    let k = self.numbers;
+                    self.numbers += 1;
+                    if k == 0 { "number".to_owned() } else { format!("number{k}") }
                 }
-                (None, None) => {
+                None => {
                     let k = self.plain;
                     self.plain += 1;
                     let letter = (b'a' + (k % 26) as u8) as char;
@@ -84,16 +95,16 @@ pub fn display_type_within(
             n
         }
     }
-    /// `Name arg …`, an argument parenthesized unless it is atomic.
+    /// `head arg …`, an argument parenthesized unless it is atomic.
     fn applied(
         t: &TypeTable,
-        c: &TyCon,
+        head: &str,
         args: &[TypeId],
         names: &mut Names<'_>,
         out: &mut String,
         depth: u32,
     ) {
-        names.put(out, names.interner.resolve(c.name));
+        names.put(out, head);
         for a in args {
             out.push(' ');
             let atomic = match t.view(*a) {
@@ -125,12 +136,22 @@ pub fn display_type_within(
             return;
         }
         match t.view(ty) {
-            TypeView::Var { id, class, name } => {
-                let n = names.of(id, class, name);
+            TypeView::Var { id, name, number } => {
+                let n = names.of(id, name, number);
                 names.put(out, &n);
             }
-            TypeView::App(c, args) => applied(t, &c, args, names, out, depth),
-            TypeView::Alias { con, args, .. } => applied(t, &con, args, names, out, depth),
+            TypeView::App(TyCon { name, .. }, args)
+            | TypeView::Alias { con: TyCon { name, .. }, args, .. } => {
+                let interner = names.interner;
+                applied(t, interner.resolve(name), args, names, out, depth)
+            }
+            TypeView::VarApp(f, args) => {
+                let head = match t.view(f) {
+                    TypeView::Var { id, name, number } => names.of(id, name, number),
+                    _ => "?".to_owned(),
+                };
+                applied(t, &head, args, names, out, depth)
+            }
             TypeView::Fn(a, b) => {
                 let wrap = matches!(t.view(a), TypeView::Fn(..));
                 if wrap {
@@ -186,18 +207,24 @@ pub fn display_type_within(
             TypeView::Error => out.push('?'),
         }
     }
-    let mut names = Names {
-        interner,
-        given: HashMap::default(),
-        limit,
-        max_bytes,
-        nodes: 0,
-        plain: 0,
-        classed: HashMap::default(),
-    };
+    let mut names =
+        Names { interner, given: HashMap::default(), limit, max_bytes, nodes: 0, plain: 0, numbers: 0 };
     let mut out = String::new();
     go(table, ty, &mut names, &mut out, 0);
-    out
+    if context.is_empty() {
+        return out;
+    }
+    let mut given = String::new();
+    for (k, &(class, var)) in context.iter().enumerate() {
+        if k > 0 {
+            given.push_str(", ");
+        }
+        applied(table, interner.resolve(class), &[var], &mut names, &mut given, 0);
+    }
+    match context.len() {
+        1 => format!("{given} => {out}"),
+        _ => format!("({given}) => {out}"),
+    }
 }
 
 #[cfg(test)]

@@ -1,8 +1,8 @@
 -- expect: accept
 -- expect-type: v2 : t0 -> elm/core:Maybe.Maybe t1
--- expect-type: v3 : { a : number0, b : elm/core:String.String }
+-- expect-type: v3 : { a : t0, b : elm/core:String.String }
 -- expect-type: v5 : t0 -> elm/core:Basics.Bool
--- expect-type: v8 : t0 -> t1 -> { a : number2, b : elm/core:String.String }
+-- expect-type: v8 : t0 -> t1 -> { a : t2, b : elm/core:String.String }
 -- expect-resolved: v2 = elm/core:Maybe.Nothing ;
 -- expect-resolved: v3 = elm/core:Basics.append ; elm/core:Basics.append(_,_)
 -- expect-resolved: v5 = app:Main.v3,elm/core:Basics.lt ; elm/core:Basics.lt(_,_)

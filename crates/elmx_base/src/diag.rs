@@ -193,6 +193,31 @@ pub mod codes {
     pub const INFIX_CONFLICT: DiagCode = DiagCode(3031);
     /// A fetched package that uses `Debug`.
     pub const DEBUG_IN_PACKAGE: DiagCode = DiagCode(3032);
+    /// Import exposing `Class(..)` for a class whose methods its module keeps to itself.
+    pub const IMPORT_CLOSED_CLASS: DiagCode = DiagCode(3034);
+    /// A class name that is not defined.
+    pub const UNKNOWN_CLASS: DiagCode = DiagCode(3037);
+    /// A constraint on a type that is not a variable its context may constrain.
+    pub const CONTEXT_VARIABLE: DiagCode = DiagCode(3038);
+    /// A method whose type does not mention its class's variable, or whose context
+    /// constrains it.
+    pub const CLASS_VARIABLE: DiagCode = DiagCode(3039);
+    /// A method named alone in an `exposing` list.
+    pub const METHOD_BY_NAME: DiagCode = DiagCode(3040);
+    /// An instance defining a name that is not a method of its class.
+    pub const NOT_A_METHOD: DiagCode = DiagCode(3041);
+    /// An instance without a method that has no default.
+    pub const MISSING_METHOD: DiagCode = DiagCode(3042);
+    /// An instance defining a method twice.
+    pub const DUPLICATE_METHOD: DiagCode = DiagCode(3043);
+    /// An instance head other than a type constructor applied to distinct type variables.
+    pub const INSTANCE_HEAD: DiagCode = DiagCode(3044);
+    /// An instance in neither its class's module nor its type's.
+    pub const ORPHAN_INSTANCE: DiagCode = DiagCode(3045);
+    /// A second instance of one class for one type constructor.
+    pub const DUPLICATE_INSTANCE: DiagCode = DiagCode(3046);
+    /// A class that is its own superclass, directly or not.
+    pub const SUPERCLASS_CYCLE: DiagCode = DiagCode(3047);
 
     // 4xxx — types.
     /// Two types that do not unify.
@@ -208,6 +233,22 @@ pub mod codes {
     /// An effect manager's `cmdMap` or `subMap` that does not work for any `a` and `b` (Elm
     /// crashes, `Type/Solve.hs` `isGeneric`).
     pub const EFFECT_MAP_NOT_POLYMORPHIC: DiagCode = DiagCode(4005);
+    /// A class predicate on a type no instance covers: a type constructor without one, a
+    /// function, a record, a tuple or `()`.
+    pub const NO_INSTANCE: DiagCode = DiagCode(4007);
+    /// A class predicate on an annotation's variable that its context does not entail.
+    pub const MISSING_CONTEXT: DiagCode = DiagCode(4008);
+    /// A class predicate on a type variable nothing fixes.
+    pub const AMBIGUOUS_TYPE: DiagCode = DiagCode(4009);
+    /// An instance without an instance of a superclass at its head, or whose context does not
+    /// entail that instance's.
+    pub const SUPERCLASS_INSTANCE: DiagCode = DiagCode(4010);
+    /// A type of one kind where another is needed: a type applied to arguments it does not
+    /// take or missing some, a class on a variable or an instance head of another kind.
+    pub const KIND_MISMATCH: DiagCode = DiagCode(4011);
+    /// A deriving clause naming a class that cannot be derived, or whose instance would need a
+    /// predicate on something other than one of the type's parameters.
+    pub const BAD_DERIVING: DiagCode = DiagCode(4012);
 
     // 5xxx — patterns.
     /// A `case` branch no value reaches.
@@ -234,6 +275,9 @@ pub mod codes {
     pub const UNRESOLVED: DiagCode = DiagCode(8002);
     /// The entry rule: the module built defines `main`, a `String`.
     pub const ENTRY: DiagCode = DiagCode(8003);
+    /// A use that needs a copy at a type that grows each time round a cycle of uses: one copy
+    /// for every size of the type.
+    pub const GROWING_TYPE: DiagCode = DiagCode(8005);
 
     // 9xxx — limits and internal errors.
     /// Syntactic nesting deeper than the limit.

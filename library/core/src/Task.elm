@@ -64,18 +64,25 @@ fail x =
     Host.Task (\_ err -> err x)
 
 
+-- A prebuilt chain grows the stack on the way in as well as on the way
+-- back through its callbacks. Bound both with the fiber's step budget.
+start : ((a -> Int) -> (x -> Int) -> Int) -> (a -> Int) -> (x -> Int) -> Int
+start run ok err =
+    step (\_ -> run ok err)
+
+
 {-| Change what a task gives.
 -}
 map : (a -> b) -> Task x a -> Task x b
 map f (Host.Task run) =
-    Host.Task (\ok err -> run (\a -> ok (f a)) err)
+    Host.Task (\ok err -> start run (\a -> step (\_ -> ok (f a))) err)
 
 
 {-| Combine what two tasks give. The second starts when the first has ended.
 -}
 map2 : (a -> b -> c) -> Task x a -> Task x b -> Task x c
 map2 f (Host.Task first) (Host.Task second) =
-    Host.Task (\ok err -> first (\a -> second (\b -> ok (f a b)) err) err)
+    Host.Task (\ok err -> start first (\a -> second (\b -> step (\_ -> ok (f a b))) err) err)
 
 
 {-| Combine what three tasks give, one after the other.
@@ -95,7 +102,7 @@ andThen : (a -> Task x b) -> Task x a -> Task x b
 andThen f (Host.Task run) =
     Host.Task
         (\ok err ->
-            run
+            start run
                 (\a ->
                     step
                         (\_ ->
@@ -133,7 +140,7 @@ onError : (x -> Task y a) -> Task x a -> Task y a
 onError f (Host.Task run) =
     Host.Task
         (\ok err ->
-            run ok
+            start run ok
                 (\x ->
                     step
                         (\_ ->
@@ -155,7 +162,7 @@ onError f (Host.Task run) =
 -}
 mapError : (x -> y) -> Task x a -> Task y a
 mapError f (Host.Task run) =
-    Host.Task (\ok err -> run ok (\x -> err (f x)))
+    Host.Task (\ok err -> start run ok (\x -> step (\_ -> err (f x))))
 
 
 {-| A task that never fails, and gives how another one ended.
@@ -274,11 +281,34 @@ raceAll group ok err tasks =
             raceAll group ok err rest
 
 
-{-| Give a task so many milliseconds: `Nothing` if it has not ended by then, and it is cancelled.
+{-| Give a task so many milliseconds. If the timer wins, cancel the task and give `Nothing`.
+The first to finish on the event loop wins. Directly nested timeouts pass a finished result
+out together, so a timeout around a timeout cannot discard a completed `Cell.wait`.
+Further work inside the timeout, such as an `andThen`, can still be cancelled.
 -}
 timeout : Float -> Task x a -> Task x (Maybe a)
-timeout ms task =
-    race (map Just task) [ map (\_ -> Nothing) (sleep ms) ]
+timeout ms (Host.Task run) =
+    Host.Task
+        (\ok err ->
+            let
+                group =
+                    Host.group 0
+
+                -- Settle in the step that gets the answer. Even a map can yield.
+                _ =
+                    Host.fork group
+                        -1
+                        (\_ _ ->
+                            run
+                                (\a -> Host.settle group (\_ _ -> ok (Just a)))
+                                (\x -> Host.settle group (\_ _ -> err x))
+                        )
+
+                _ =
+                    Host.fork group -1 (\_ _ -> Host.sleep ms (\_ _ -> Host.settle group (\_ _ -> ok Nothing)))
+            in
+            Host.join group (\_ _ -> 0)
+        )
 
 
 {-| Wait for so many milliseconds.

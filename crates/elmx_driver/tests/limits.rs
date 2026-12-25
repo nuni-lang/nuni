@@ -290,15 +290,7 @@ fn has_error_type(r: &ProjectResult, def: &str) -> bool {
         }
         match t.view(x) {
             TypeView::Error => return true,
-            TypeView::App(_, xs) | TypeView::Tuple(xs) => stack.extend(xs),
-            TypeView::Fn(a, b) => stack.extend([a, b]),
-            TypeView::Record { fields, ext, .. } => {
-                stack.extend(fields.iter().map(|&(_, f)| f).chain(ext));
-            }
-            TypeView::Alias { args, actual, .. } => {
-                stack.extend(args.iter().copied().chain([actual]))
-            }
-            TypeView::Var { .. } | TypeView::Unit => {}
+            v => stack.extend(v.children()),
         }
     }
     false

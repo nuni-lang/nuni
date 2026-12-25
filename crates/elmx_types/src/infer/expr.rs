@@ -46,8 +46,8 @@ impl Infer<'_> {
                 } else {
                     let a = hir.at(args, top.next - 1);
                     let (call, f) = (top.call, top.f);
-                    let p = self.flex(None);
-                    let r = self.flex(None);
+                    let p = self.flex();
+                    let r = self.flex();
                     let want = self.fresh(Content::Fn(p, r));
                     // A function that is not one at the function, an argument that does not
                     // fit at the argument (Elm's `constrainCall` and `CallArg` regions).
@@ -75,7 +75,7 @@ impl Infer<'_> {
     pub(super) fn expr_here(&mut self, e: ExprId) -> Var {
         let at = self.hir.expr_span[e];
         let v = match self.hir.exprs[e] {
-            ExprKind::Literal(Literal::Int(_)) => self.flex(Some(Class::Number)),
+            ExprKind::Literal(Literal::Int(_)) => self.number(at),
             ExprKind::Literal(Literal::Float(_)) => self.app(TyCon::FLOAT, &[]),
             ExprKind::Literal(Literal::String(_)) => self.app(TyCon::STRING, &[]),
             ExprKind::Literal(Literal::Char(_)) => self.app(TyCon::CHAR, &[]),
@@ -90,12 +90,15 @@ impl Infer<'_> {
                 self.ctor_use(e, g)
             }
             ExprKind::Global(g) if g.module != self.hir.module => self.import_value(e, g, at),
+            ExprKind::Global(g) if g.item.kind() == ItemKind::Method => {
+                self.method_use(e, g.item.index())
+            }
             ExprKind::Global(g) if g.item.index() as usize >= self.hir.defs.len() => {
                 let k = g.item.index() as usize - self.hir.defs.len();
                 match self.other_var.get(k) {
                     Some(&v) => {
                         let vars = self.gen_vars(self.other_gen[k]);
-                        self.instance(e, v, &vars)
+                        self.instance(e, v, &vars, &[])
                     }
                     None => self.fresh(Content::Error),
                 }
@@ -110,7 +113,8 @@ impl Infer<'_> {
                     t
                 } else if self.def_done[def] {
                     let vars = self.gen_vars(self.def_gen[def]);
-                    self.instance(e, dv, &vars)
+                    let context = self.def_context[def].clone();
+                    self.instance(e, dv, &vars, &context)
                 } else {
                     dv
                 }
@@ -118,15 +122,15 @@ impl Infer<'_> {
             ExprKind::Lambda { params, body } => self.function_type(params, body),
             ExprKind::Call { .. } => unreachable!("calls are walked by `expr`"),
             // A kernel value is unconstrained (`Constrain/Expression.hs:49`, `CTrue`).
-            ExprKind::Kernel(..) => self.flex(None),
+            ExprKind::Kernel(..) => self.flex(),
             ExprKind::Negate(x) => {
-                let n = self.flex(Some(Class::Number));
+                let n = self.number(at);
                 let xv = self.expr(x);
                 self.expect(xv, n, self.hir.expr_span[x], Place::Negated);
                 n
             }
             ExprKind::List(r) => {
-                let elem = self.flex(None);
+                let elem = self.flex();
                 let hir = self.hir;
                 for (i, x) in hir.ids(r).enumerate() {
                     let xv = self.expr(x);
@@ -142,7 +146,7 @@ impl Infer<'_> {
             }
             ExprKind::If { branches, otherwise } => {
                 // Conditions are `Bool`; the branches and the final `else` share one type.
-                let result = self.flex(None);
+                let result = self.flex();
                 let hir = self.hir;
                 let of = hir.pairs(branches).count() + 1;
                 for (index, (c, b)) in hir.pairs(branches).enumerate() {
@@ -160,7 +164,7 @@ impl Infer<'_> {
             ExprKind::Case { scrutinee, branches } => {
                 // Each branch's pattern matches the scrutinee; the branches share one type.
                 let sv = self.expr(scrutinee);
-                let result = self.flex(None);
+                let result = self.flex();
                 let hir = self.hir;
                 for (i, (p, b)) in hir.pairs(branches).enumerate() {
                     let pv = self.pattern(p);
@@ -195,8 +199,8 @@ impl Infer<'_> {
             // `e.f`: `e` is `{ f : a | r }`, and the access is `a` (`constrain`, `Access`,
             // `Constrain/Expression.hs:123`).
             ExprKind::Access { record, field } => {
-                let fv = self.flex(None);
-                let ext = self.flex(None);
+                let fv = self.flex();
+                let ext = self.flex();
                 let want = self.record(vec![(field, fv)], ext);
                 let rv = self.expr(record);
                 self.expect(rv, want, at, Place::Access(field));
@@ -204,8 +208,8 @@ impl Infer<'_> {
             }
             // `.f : { f : a | r } -> a`.
             ExprKind::Accessor(field) => {
-                let fv = self.flex(None);
-                let ext = self.flex(None);
+                let fv = self.flex();
+                let ext = self.flex();
                 let r = self.record(vec![(field, fv)], ext);
                 self.fresh(Content::Fn(r, fv))
             }
@@ -216,11 +220,11 @@ impl Infer<'_> {
                 let mut pairs: Vec<(Symbol, ExprId)> = hir.pairs(fields).collect();
                 // In name order, as Elm's `Map` of updates is constrained.
                 pairs.sort_by_key(|&(f, _)| self.rank(f));
-                let ext = self.flex(None);
-                let vars: Vec<Var> = pairs.iter().map(|_| self.flex(None)).collect();
+                let ext = self.flex();
+                let vars: Vec<Var> = pairs.iter().map(|_| self.flex()).collect();
                 let fields_type = self
                     .record(pairs.iter().map(|&(f, _)| f).zip(vars.iter().copied()).collect(), ext);
-                let rec = self.flex(None);
+                let rec = self.flex();
                 self.expect(rec, fields_type, at, Place::Other);
                 let rv = self.expr(record);
                 self.expect(rv, rec, hir.expr_span[record], Place::Updated(e));
@@ -256,7 +260,7 @@ impl Infer<'_> {
         let hir = self.hir;
         let decl = hir.aliases.get(k as usize)?;
         let order = decl.record_fields.as_ref()?;
-        let params = self.class_params(&decl.params);
+        let params = self.flexes(decl.params.len());
         let mut names: HashMap<Symbol, Var> =
             decl.params.iter().copied().zip(params.iter().copied()).collect();
         let record = self.annotation_type(decl.body, &mut names, 0);
@@ -305,7 +309,7 @@ impl Infer<'_> {
         let (u, k) = (u as usize, k as usize);
         let hir = self.hir;
         let union = &hir.unions[u];
-        let params = self.class_params(&union.params);
+        let params = self.flexes(union.params.len());
         let mut names: HashMap<Symbol, Var> =
             union.params.iter().copied().zip(params.iter().copied()).collect();
         let args: Vec<AnnId> = hir.ids(union.ctors[k].args).collect();

@@ -8,6 +8,7 @@ import Sqlite.Decode as Decode exposing (Decoder)
 import Sqlite.Encode as Encode
 import Task exposing (Task)
 import Token
+import Url exposing (Url)
 
 
 type alias User =
@@ -19,7 +20,7 @@ type alias Link =
 
 
 type alias NewLink =
-    { url : String, note : Maybe String }
+    { url : Url, note : Maybe String }
 
 
 open : String -> (Database -> Task String a) -> Task String a
@@ -91,18 +92,21 @@ list owner =
 
 
 create : User -> NewLink -> Database -> Task Sqlite.Error Link
-create owner { url, note } database =
+create owner new database =
     let
+        url =
+            Url.toString new.url
+
         insert code =
             Sqlite.execute
                 "insert into links (user, code, url, note) values (:user, :code, :url, :note)"
                 [ ( "user", Encode.int owner )
                 , ( "code", Encode.string code )
                 , ( "url", Encode.string url )
-                , ( "note", Encode.maybe Encode.string note )
+                , ( "note", Encode.maybe Encode.string new.note )
                 ]
                 database
-                |> Task.map (\_ -> { code = code, url = url, note = note, visits = 0 })
+                |> Task.map (\_ -> { code = code, url = url, note = new.note, visits = 0 })
 
         try left =
             Token.new 4

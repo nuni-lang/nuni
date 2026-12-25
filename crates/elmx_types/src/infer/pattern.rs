@@ -12,12 +12,12 @@ impl Infer<'_> {
         let hir = self.hir;
         let v = match hir.pats[p] {
             PatKind::Var(l) => {
-                let v = self.flex(None);
+                let v = self.flex();
                 self.local_var[l] = v;
                 v
             }
-            PatKind::Anything => self.flex(None),
-            // An `Int` pattern is an `Int`, not a `number` (`PInt` is `T.int`, `:109`).
+            PatKind::Anything => self.flex(),
+            // An `Int` pattern is an `Int`, not any number (`PInt` is `T.int`, `:109`).
             PatKind::Literal(PatLit::Int(_)) => self.app(TyCon::INT, &[]),
             PatKind::Literal(PatLit::Str(_)) => self.app(TyCon::STRING, &[]),
             PatKind::Literal(PatLit::Char(_)) => self.app(TyCon::CHAR, &[]),
@@ -28,7 +28,7 @@ impl Infer<'_> {
                 self.fresh(Content::Tuple(members))
             }
             PatKind::List(r) => {
-                let elem = self.flex(None);
+                let elem = self.flex();
                 for x in hir.ids(r) {
                     let xv = self.pattern(x);
                     self.expect(xv, elem, hir.pat_span[x], Place::InnerPattern);
@@ -42,7 +42,7 @@ impl Infer<'_> {
                 let mut conses: Vec<(PatId, Var)> = Vec::new();
                 let mut q = p;
                 while let PatKind::Cons(head, tail) = hir.pats[q] {
-                    let elem = self.flex(None);
+                    let elem = self.flex();
                     let list = self.app(TyCon::LIST, &[elem]);
                     let hv = self.pattern(head);
                     self.expect(hv, elem, hir.pat_span[head], Place::InnerPattern);
@@ -92,12 +92,12 @@ impl Infer<'_> {
                 let fields: Vec<(Symbol, Var)> = hir
                     .ids(r)
                     .map(|l| {
-                        let v = self.flex(None);
+                        let v = self.flex();
                         self.local_var[l] = v;
                         (hir.locals[l].0, v)
                     })
                     .collect();
-                let ext = self.flex(None);
+                let ext = self.flex();
                 self.record(fields, ext)
             }
             PatKind::Error => self.fresh(Content::Error),

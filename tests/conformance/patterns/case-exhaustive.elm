@@ -1,7 +1,7 @@
 -- elmx-test: patterns.case
 -- expect: accept
--- expect-type: f : elm/core:Maybe.Maybe (elm/core:Maybe.Maybe elm/core:Basics.Bool) -> number0
--- expect-type: g : (elm/core:Basics.Bool, elm/core:Basics.Bool) -> number0
+-- expect-type: f : elm/core:Maybe.Maybe (elm/core:Maybe.Maybe elm/core:Basics.Bool) -> t0
+-- expect-type: g : (elm/core:Basics.Bool, elm/core:Basics.Bool) -> t0
 -- expect-resolved: f = ;
 -- expect-resolved: g = ;
 module Main exposing (..)

@@ -133,6 +133,12 @@ impl<'a> Index<'a> {
         ir::display_type_within(table, ty, &self.result.interner, 2048, 8192)
     }
 
+    /// A type with its context, over the variables `quant`.
+    fn scheme(&self, table: &TypeTable, ty: TypeId, quant: &[TypeId], context: &[ir::Pred]) -> String {
+        let context = self.result.context_names(context, |k| quant[k]);
+        ir::display_scheme(table, ty, &context, &self.result.interner, 2048, 8192)
+    }
+
     fn detail(&self, target: Target) -> Option<String> {
         let id = target.module();
         let m = self.module(id);
@@ -148,7 +154,9 @@ impl<'a> Index<'a> {
             Target::Module(_) => return Some(format!("module {}", m.name)),
             Target::Local(_, i) => {
                 let t = m.typed.as_ref()?;
-                return Some(self.display(&t.types, *t.local_type.get(i)?));
+                let quant = &t.quants[t.local_quant.get(i)?.as_usize()];
+                let context = t.local_context.get(i)?.of(&t.preds);
+                return Some(self.scheme(&t.types, *t.local_type.get(i)?, quant, context));
             }
             Target::Global(g) => g,
         };
@@ -161,7 +169,7 @@ impl<'a> Index<'a> {
                 } else {
                     t.other_scheme.get(i - t.def_scheme.len())?
                 };
-                self.display(&t.types, scheme.ty)
+                self.scheme(&t.types, scheme.ty, t.quantifiers(*scheme), t.context(*scheme))
             }
             ItemKind::Union => {
                 let u = iface.unions.get(i)?;
@@ -182,6 +190,14 @@ impl<'a> Index<'a> {
                 }
                 args.push(applied(u.name, &u.params));
                 args.join(" -> ")
+            }
+            ItemKind::Class => {
+                let c = iface.classes.get(i)?;
+                format!("class {}", applied(c.name, &[c.var]))
+            }
+            ItemKind::Method => {
+                let s = iface.methods.get(i)?.scheme;
+                self.scheme(&iface.types, s.ty, iface.quantifiers(s), iface.context(s))
             }
         })
     }
@@ -254,6 +270,8 @@ impl<'a> Index<'a> {
                 ItemKind::Ctor => 9,
                 ItemKind::Alias => 23,
                 ItemKind::Union => 10,
+                ItemKind::Class => 11,
+                ItemKind::Method => 6,
             };
             let range = self.encoding.place(m, d.extent);
             let selection = self.encoding.place(m, d.at);
@@ -298,7 +316,9 @@ impl<'a> Index<'a> {
         }
         let kind = match key {
             Target::Module(_) => return Err(refusal),
-            Target::Global(g) if g.item.kind() != ItemKind::Value => TokenKind::UpperName,
+            Target::Global(g) if !matches!(g.item.kind(), ItemKind::Value | ItemKind::Method) => {
+                TokenKind::UpperName
+            }
             _ => TokenKind::LowerName,
         };
         let src = SourceText::new(new.as_bytes().to_vec()).map_err(|_| refusal)?;
@@ -423,6 +443,8 @@ impl Index<'_> {
                     ItemKind::Ctor => 4,
                     ItemKind::Union => 13,
                     ItemKind::Alias => 22,
+                    ItemKind::Class => 8,
+                    ItemKind::Method => 2,
                 },
                 Target::Module(_) => 9,
             };

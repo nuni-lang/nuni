@@ -519,12 +519,50 @@ impl<'a> Emitter<'a> {
 
     /// The declaration of top-level value `k`.
     pub(crate) fn global(&self, k: GlobalId) -> String {
-        format!("{} {}", ty(self.low.layouts[self.low.globals[k].layout]), self.global_name(k))
+        let g = &self.low.globals[k];
+        let params = if g.recursive { "(void)" } else { "" };
+        format!("{} {}{params}", ty(self.low.layouts[g.layout]), self.global_name(k))
+    }
+
+    fn read_global(&self, k: GlobalId) -> String {
+        let mut name = self.global_name(k);
+        if self.low.globals[k].recursive {
+            name.push_str("()");
+        }
+        name
+    }
+
+    fn initializer(&self, k: GlobalId) -> String {
+        let g = &self.low.globals[k];
+        let call = self.call(g.init, &[]);
+        match self.low.layouts[g.layout] {
+            Layout::Ptr => format!("elmx_immortal({call})"),
+            Layout::Int | Layout::Float | Layout::Slot => call,
+        }
     }
 
     /// `elmx_program`.
     pub(crate) fn start(&mut self) {
         let low = self.low;
+        // Only recursive values need a getter. All initialization finishes on
+        // the first thread before server cores can read these static locals.
+        for (k, g) in low.globals.iter_enumerated().filter(|(_, g)| g.recursive) {
+            let signature = self.global(k);
+            let value = self.initializer(k);
+            let typ = ty(low.layouts[g.layout]);
+            writeln!(self.out, "
+{}{signature} {{
+    static int started, ready;
+    static {typ} result;
+    if (!ready) {{
+        if (started) elmx_trap(\"stack\", 20);
+        started = 1;
+        result = {value};
+        ready = 1;
+    }}
+    return result;
+}}", self.linkage).unwrap();
+        }
         writeln!(self.out, "\n{}void elmx_program(void) {{", self.linkage).unwrap();
         let root = low.roots.first().and_then(|r| match *r {
             Top::Global(k) => Some((k, low.layouts[low.globals[k].layout])),
@@ -537,17 +575,17 @@ impl<'a> Emitter<'a> {
         }
         for (k, global) in low.globals.iter_enumerated() {
             let name = self.global_name(k);
-            let value = self.call(global.init, &[]);
-            let value = match low.layouts[global.layout] {
-                Layout::Ptr => format!("elmx_immortal({value})"),
-                Layout::Int | Layout::Float | Layout::Slot => value,
-            };
-            writeln!(self.out, "    {name} = {value};").unwrap();
+            if global.recursive {
+                writeln!(self.out, "    {name}();").unwrap();
+            } else {
+                let value = self.initializer(k);
+                writeln!(self.out, "    {name} = {value};").unwrap();
+            }
         }
         if task {
             self.out.push_str("    elmx_host_run();\n");
         } else if let Some((k, _)) = root {
-            writeln!(self.out, "    elmx_print_line({});", self.global_name(k)).unwrap();
+            writeln!(self.out, "    elmx_print_line({});", self.read_global(k)).unwrap();
         }
         self.out.push_str("}\n");
     }
@@ -939,7 +977,7 @@ impl<'a> Emitter<'a> {
             Op::Root => format!("elmx_w r{0}_; {v} = &r{0}_;", var.0),
             Op::Filled(root) => format!("{v} = *{};", self.atom(f, root)),
             Op::Slot(of, slot) => format!("{v} = &ELMX_F({})[{slot}];", self.var(f, of)),
-            Op::Global(k) => format!("{v} = {};", self.global_name(k)),
+            Op::Global(k) => format!("{v} = {};", self.read_global(k)),
             Op::Fail => format!("{v} = {};", from_word(layout, "elmx_fail()")),
         };
         writeln!(self.out, "    {line}").unwrap();

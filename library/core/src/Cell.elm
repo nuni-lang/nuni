@@ -108,9 +108,9 @@ called again after each change.
                         Nothing
             )
 
-A task that is cancelled while it waits has taken nothing. One cancelled later, with more to do, takes what it
-has with it: `Task.timeout 100 (take queue)` gives the item or leaves it, but in a timeout around that one, or
-with an `andThen` inside, the item can be taken and then lost as the time ends.
+A task cancelled while it waits has taken nothing. `Task.timeout 100 (take queue)` gives the item or
+leaves it, even inside more timeouts. If there is more work inside the timeout, such as an `andThen`
+after the take, cancellation during that work does not put the item back.
 
 -}
 wait : (a -> Maybe ( a, b )) -> Cell a -> Task x b

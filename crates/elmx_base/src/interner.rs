@@ -99,9 +99,12 @@ well_known! {
     TRUE = "True",
     FALSE = "False",
     NUMBER = "number",
-    COMPARABLE = "comparable",
-    APPENDABLE = "appendable",
-    COMPAPPEND = "compappend",
+    EQ = "Eq",
+    ORD = "Ord",
+    NUM = "Num",
+    CODEC = "Codec",
+    ENCODE = "Encode",
+    DECODE = "Decode",
     MAIN = "main",
     PLATFORM = "Platform",
     PLATFORM_CMD = "Platform.Cmd",
@@ -349,7 +352,7 @@ mod tests {
     fn well_known_names_have_fixed_ids() {
         for i in [Interner::new(), Interner::with_seed(7), Interner::with_seed(8)] {
             assert_eq!(i.resolve(Symbol::BASICS), "Basics");
-            assert_eq!(i.resolve(Symbol::COMPAPPEND), "compappend");
+            assert_eq!(i.resolve(Symbol::NUM), "Num");
             assert_eq!(i.get("main"), Some(Symbol::MAIN));
         }
     }
@@ -382,9 +385,9 @@ mod tests {
 
     #[test]
     fn merge_assigns_ids_in_file_then_first_occurrence_order() {
-        // Hand-computed: 26 well-known names take 0..=25, then file A's names in local
+        // Hand-computed: 29 well-known names take 0..=28, then file A's names in local
         // order, then file B's new names. "view" is shared.
-        assert_eq!(WELL_KNOWN.len(), 26);
+        assert_eq!(WELL_KNOWN.len(), 29);
         let mut i = Interner::new();
         let (a, b) = (file_a(), file_b());
         let ra = i.merge(&a);
@@ -392,9 +395,9 @@ mod tests {
         let ids = |r: &Remap, l: &LocalInterner<'_>| -> Vec<u32> {
             (0..l.len() as u32).map(|k| r.get(LocalSym(k)).as_u32()).collect()
         };
-        assert_eq!(ids(&ra, &a), [26, 27, 28, 29]); // x, update, Model, view
-        assert_eq!(ids(&rb, &b), [29, 30, 31]); // view, Html.Attributes, y
-        assert_eq!(i.len(), 32);
+        assert_eq!(ids(&ra, &a), [29, 30, 31, 32]); // x, update, Model, view
+        assert_eq!(ids(&rb, &b), [32, 33, 34]); // view, Html.Attributes, y
+        assert_eq!(i.len(), 35);
     }
 
     #[test]
