@@ -120,6 +120,9 @@ impl Primitive {
                 });
                 heap.list_onto(items, Value::Imm(UnionId::LIST, NIL))
             }
+            // It has one core.
+            Prim::ListParts => Ok(Value::Int(0)),
+            Prim::ListPart => unreachable!("no part was made"),
             Prim::ListAppend => {
                 let items = heap.items(args[0]);
                 heap.list_onto(items, args[1])

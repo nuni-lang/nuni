@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
-use elmx_c::{HEADER, Parts, split_runtime};
+use elmx_c::{HEADER, Parts, Uses, split_runtime};
 
 use super::{CompileError, Profile, cache, link, run_cc, sqlite};
 
@@ -24,8 +24,8 @@ pub fn compile_parts(
     jobs: usize,
 ) -> Result<(), CompileError> {
     std::fs::create_dir_all(objects).map_err(CompileError::Io)?;
-    let sqlite = parts.sqlite.then(|| sqlite::built(profile, objects)).transpose()?;
-    let runtime = runtime(sqlite.as_deref(), profile, objects)?;
+    let sqlite = parts.uses.sqlite.then(|| sqlite::built(profile, objects)).transpose()?;
+    let runtime = runtime(parts.uses, sqlite.as_deref(), profile, objects)?;
     // The largest first, so that none is left for the end.
     let mut order: Vec<usize> = (0..parts.units.len()).collect();
     order.sort_by_key(|&i| std::cmp::Reverse(parts.units[i].len()));
@@ -57,11 +57,12 @@ pub fn compile_parts(
 
 /// The directory of the runtime's object and header, built first if this is its first use.
 fn runtime(
+    uses: Uses,
     sqlite: Option<&Path>,
     profile: Profile,
     beside: &Path,
 ) -> Result<PathBuf, CompileError> {
-    let runtime = split_runtime(sqlite.is_some());
+    let runtime = split_runtime(uses);
     let name = cache::name("runtime", profile, (&runtime.source, &runtime.header))?;
     cache::kept(&name, "runtime.o", beside, |dir| {
         cache::notice("the runtime");

@@ -170,7 +170,7 @@ static __attribute__((noinline)) elmx_w elmx_list_widen(elmx_w v, uint8_t width,
     elmx_block *b = ELMX_BLOCK(v);
     size_t cap = 2 * (size_t)b->cap;
     if (cap > UINT32_MAX) elmx_out_of_memory();
-    if (b->h.large) {
+    if (ELMX_LARGE(&b->h)) {
         v = elmx_resize_buffer(v, sizeof(elmx_block) + cap * width * sizeof(elmx_w));
         ELMX_BLOCK(v)->cap = (uint32_t)cap;
         return v;
@@ -329,7 +329,7 @@ static __attribute__((noinline)) elmx_list elmx_list_grow(elmx_list l, size_t n,
     size_t front = (size_t)l.at < len ? (size_t)l.at : 0, cap = front + len + (len > n ? len : n);
     if (cap < ELMX_FIRST_ROOM) cap = ELMX_FIRST_ROOM;
     if (cap > UINT32_MAX) elmx_out_of_memory();
-    if (b->h.large && front == (size_t)l.at && cap > b->cap) {
+    if (ELMX_LARGE(&b->h) && front == (size_t)l.at && cap > b->cap) {
         elmx_w v = elmx_resize_buffer(l.block, sizeof(elmx_block) + cap * width * sizeof(elmx_w));
         ELMX_BLOCK(v)->cap = (uint32_t)cap;
         return (elmx_list){v, l.at};

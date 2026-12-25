@@ -31,8 +31,9 @@ typedef struct elmx_cell {
     struct elmx_cell *next;
 } elmx_cell;
 
+/* A line of the cache each: neighbours may be of different threads. */
 typedef struct elmx_page {
-    elmx_cell *free;
+    _Alignas(64) elmx_cell *free;
     /* Its cells never used yet: from here to its end. */
     char *fresh, *end;
     /* Its neighbours in its size's list; in the pool, `next` is the next empty page. */
@@ -130,6 +131,10 @@ static void elmx_pool_rest(void) {
     if (elmx_heaps) elmx_pool_drain(elmx_live_limit / 8 / ELMX_PAGE / (size_t)elmx_heaps);
 }
 
+#ifdef ELMX_TEAM
+static void elmx_lent_drain(void);
+#endif
+
 /* Counts `bytes` more as held, if they are within the limit. */
 static int elmx_hold(size_t bytes) {
     if (bytes > elmx_live_limit) return 0;
@@ -139,9 +144,11 @@ static int elmx_hold(size_t bytes) {
     }
     elmx_live_bytes += bytes;
     if (elmx_pool.kept && elmx_kept() > elmx_pool_room()) elmx_pool_drain(0);
+#ifdef ELMX_TEAM
+    if (elmx_local && elmx_kept() > elmx_pool_room()) elmx_lent_drain();
+#endif
     return 1;
 }
-
 
 /* Whether `bytes` more would be within the limit now. */
 static int elmx_fits(size_t bytes) {
@@ -190,8 +197,68 @@ static void elmx_unlink(elmx_page *page) {
     else elmx_sizes[page->words] = page->next == NULL ? &elmx_no_page : page->next;
 }
 
-/* An empty page for cells of `words` words, linked. */
+#ifdef ELMX_TEAM
+/* What a thread lends to those that help it (parallel.c), itself too: its pages with room, by the words of
+ * their cells, and its empty ones. */
+static struct {
+    pthread_mutex_t lock;
+    elmx_page *sizes[ELMX_SMALL + 1];
+    elmx_page *empty;
+    size_t kept;
+    /* The bytes of the pages taken: the taker now counts them. */
+    size_t taken;
+} elmx_lent = {.lock = PTHREAD_MUTEX_INITIALIZER};
+
+/* Gives back the memory of the empty pages lent. */
+static __attribute__((noinline)) void elmx_lent_drain(void) {
+    pthread_mutex_lock(&elmx_lent.lock);
+    for (elmx_page *page = elmx_lent.empty; elmx_lent.kept > 0; page = page->next) {
+        if (!page->full) continue;
+        madvise(elmx_page_start(page), ELMX_PAGE, MADV_DONTNEED);
+        page->full = 0;
+        elmx_lent.kept--;
+        atomic_fetch_sub_explicit(&elmx_all_kept, 1, memory_order_relaxed);
+    }
+    pthread_mutex_unlock(&elmx_lent.lock);
+}
+
+/* How many empty pages one takes together. */
+#define ELMX_BATCH 16
+
+/* A page lent for cells of `words` words, linked, or NULL. This thread's pool is then not empty, if any were
+ * lent. */
+static elmx_page *elmx_borrow(uint32_t words) {
+    pthread_mutex_lock(&elmx_lent.lock);
+    elmx_page *page = elmx_lent.sizes[words];
+    if (page != NULL) {
+        elmx_lent.sizes[words] = page->next;
+        if (page->next != NULL) page->next->prev = NULL;
+        elmx_lent.taken += ELMX_PAGE;
+        elmx_live_bytes += ELMX_PAGE;
+        elmx_link(page);
+    } else if (elmx_pool.first == NULL) {
+        for (int i = 0; i < ELMX_BATCH && elmx_lent.empty != NULL; i++) {
+            elmx_page *empty = elmx_lent.empty;
+            elmx_lent.empty = empty->next;
+            elmx_lent.kept -= empty->full;
+            elmx_pool.kept += empty->full;
+            empty->next = elmx_pool.first;
+            elmx_pool.first = empty;
+        }
+    }
+    pthread_mutex_unlock(&elmx_lent.lock);
+    return page;
+}
+#endif
+
+/* An empty page for cells of `words` words, linked, or one that was lent. */
 static elmx_page *elmx_new_page(uint32_t words) {
+#ifdef ELMX_TEAM
+    if (elmx_local) {
+        elmx_page *lent = elmx_borrow(words);
+        if (lent != NULL) return lent;
+    }
+#endif
     if (!elmx_hold(ELMX_PAGE)) elmx_out_of_memory();
     elmx_page *page = elmx_pool.first;
     if (page != NULL) {
@@ -305,7 +372,7 @@ static elmx_w elmx_shared_obj(uint8_t kind, uint8_t tag, uint8_t scan, size_t fi
 }
 
 static __attribute__((noinline)) void elmx_free_large(void *p) {
-    if (((elmx_hdr *)p)->large == 2) {
+    if (ELMX_LARGE((elmx_hdr *)p) == 2) {
         atomic_fetch_sub_explicit(&elmx_all_bytes, elmx_held(p), memory_order_relaxed);
         atomic_fetch_sub_explicit(&elmx_shared_objects, 1, memory_order_relaxed);
         free(p);
@@ -353,12 +420,12 @@ static inline elmx_w elmx_obj(uint8_t kind, uint8_t tag, uint8_t scan, size_t fi
         h = elmx_alloc_large(words * sizeof(elmx_w));
     }
     /* Its maker's reference. */
-    *h = (elmx_hdr){.rc = 1, .tag = tag, .scan = scan, .kind = kind, .large = !small};
+    *h = (elmx_hdr){.rc = 1, .tag = tag, .scan = scan, .kind = kind, .large = (uint8_t)(!small | elmx_local)};
     return (elmx_w)h;
 }
 
 static inline void elmx_free(elmx_hdr *h) {
-    if (__builtin_expect(h->large, 0)) {
+    if (__builtin_expect(ELMX_LARGE(h), 0)) {
         elmx_free_large(h);
         return;
     }

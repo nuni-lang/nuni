@@ -118,6 +118,9 @@ is 10 % larger, not from this but from `Task.andThen`, whose copies became large
 - A definition has at most 8 copies for functions that hold functions, and a loop 64 (`specialize.rs`): each use of a
   task was another copy of all it is made of. `tests/host/Bodies.elm` went from 2.26 to 0.83 MB with `--release`; the 18
   programs take 0.99 of the time, and `bench/compiler` is the same program.
+- `List.parallelMap`: each core marks what it makes and ignores the counts of all else, instead of putting the inputs'
+  counts aside first: six passes over 200 files on 12 cores 214 → 116 ms. Only programs that use it have the test, which
+  costs them 5 to 6 % on one core; the 18 programs take 1.00 of the time. See [parallel](parallel.md).
 
 ## Rejected
 

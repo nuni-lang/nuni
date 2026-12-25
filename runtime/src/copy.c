@@ -138,7 +138,7 @@ static elmx_w elmx_copy_one(elmx_copying *c, elmx_w from, int *fresh) {
         ELMX_F(to)[0] = n;
         memcpy(ELMX_F(to) + 1, elmx_str_bytes(from), n);
     } else {
-        size_t words = h->large ? malloc_usable_size(h) / sizeof(elmx_w) : elmx_page_of(h)->words;
+        size_t words = ELMX_LARGE(h) ? malloc_usable_size(h) / sizeof(elmx_w) : elmx_page_of(h)->words;
         to = elmx_copy_obj(c, h->kind, h->tag, h->scan, words - 1);
         memcpy(ELMX_F(to), ELMX_F(from), (words - 1) * sizeof(elmx_w));
         *fresh = 1;

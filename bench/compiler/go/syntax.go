@@ -240,8 +240,7 @@ func (p *parser) atom() *expr {
 	return node
 }
 
-func resolve(functions []function) {
-	globals := make(map[string]bool)
+func resolve(functions []function, globals map[string]bool) {
 	for _, fn := range functions {
 		if globals[fn.name] {
 			panic(diagnostic{fn.pos, "duplicate function " + fn.name})

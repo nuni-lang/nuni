@@ -26,7 +26,7 @@ use elmx_base::NO_NAME;
 use elmx_base::hash::FxHashSet as HashSet;
 use elmx_base::{Idx, IndexVec, Interner, Symbol};
 use elmx_core::layout::{MAX_CTORS, MAX_POINTERS};
-use elmx_core::{Layout, LayoutId, StrId};
+use elmx_core::{Layout, LayoutId, Prim, StrId};
 use elmx_low::{Atom, BlockId, Cell, Const, ConstKind, End, Func, FuncId, GlobalId, Low, Op, Stmt, Top, VarId, pointers};
 
 /// The runtime, its interface first, in the order the translation unit needs it.
@@ -58,18 +58,45 @@ const SQLITE: &str = include_str!("../../../runtime/src/sqlite.c");
 /// How much of a source name a C name carries.
 const NAME_BYTES: usize = 24;
 
-/// Whether `low` uses SQLite, which then has to be linked.
-pub(crate) fn uses_sqlite(low: &Low) -> bool {
-    low.funcs.iter().any(|f| {
-        f.stmts.iter().any(|s| matches!(s, Stmt::Let { op: Op::Prim(p, _), .. } if p.sqlite()))
-    })
+/// What a program that maps lists on all cores starts with: its counts have a test more.
+const TEAM_MARK: &str = "#define ELMX_TEAM\n";
+
+/// The runtime's part for that.
+const TEAM: &str = include_str!("../../../runtime/src/parallel.c");
+
+/// The parts of the runtime only some programs have.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct Uses {
+    /// SQLite, which then has to be linked.
+    pub sqlite: bool,
+    /// `List.parallelMap`.
+    pub team: bool,
 }
 
-/// The runtime as one text, SQLite's part and mark included if it is used.
-pub(crate) fn runtime(sqlite: bool) -> String {
-    match sqlite {
-        true => [SQLITE_MARK, &RUNTIME.concat(), SQLITE].concat(),
-        false => RUNTIME.concat(),
+impl Uses {
+    /// Those of `low`.
+    pub(crate) fn of(low: &Low) -> Uses {
+        let mut uses = Uses::default();
+        for s in low.funcs.iter().flat_map(|f| f.stmts.iter()) {
+            if let Stmt::Let { op: Op::Prim(p, _), .. } = s {
+                uses.sqlite |= p.sqlite();
+                uses.team |= *p == Prim::ListParts;
+            }
+        }
+        uses
+    }
+
+    /// The runtime with them as one text, their marks first.
+    pub(crate) fn runtime(self) -> String {
+        let mut text = String::new();
+        for (used, mark) in [(self.sqlite, SQLITE_MARK), (self.team, TEAM_MARK)] {
+            text += if used { mark } else { "" };
+        }
+        text += &RUNTIME.concat();
+        for (used, part) in [(self.team, TEAM), (self.sqlite, SQLITE)] {
+            text += if used { part } else { "" };
+        }
+        text
     }
 }
 
@@ -79,7 +106,7 @@ pub(crate) fn runtime(sqlite: bool) -> String {
 /// the source names C names carry.
 pub fn c(low: &Low, names: &Interner) -> String {
     let mut e = Emitter::new(low, names, "static ");
-    e.out = runtime(uses_sqlite(low));
+    e.out = Uses::of(low).runtime();
     e.program();
     e.out
 }
@@ -560,7 +587,9 @@ impl<'a> Emitter<'a> {
     if (!ready) {{
         if (started) elmx_trap(\"stack\", 20);
         started = 1;
+        elmx_circular++;
         result = {value};
+        elmx_circular--;
         ready = 1;
     }}
     return result;

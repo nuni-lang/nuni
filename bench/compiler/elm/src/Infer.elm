@@ -1,4 +1,4 @@
-module Infer exposing (check)
+module Infer exposing (Scheme, Type(..), check, checkWith)
 
 import Dict exposing (Dict)
 import Set exposing (Set)
@@ -36,7 +36,12 @@ type alias Inferred =
 
 check : List (Decl Ref) -> Result String (List (Decl Ref))
 check decls =
-    checkAll Dict.empty decls |> Result.map (\_ -> decls)
+    checkWith Dict.empty decls
+
+
+checkWith : Dict String Scheme -> List (Decl Ref) -> Result String (List (Decl Ref))
+checkWith imports decls =
+    checkAll imports decls |> Result.map (\_ -> decls)
 
 
 -- Completed global schemes are closed. Each function can use its own

@@ -21,11 +21,13 @@ The server half works: `main : Task String ()`, files, processes, TCP and HTTP, 
   670,000 reads of a row/s. `programs/links`, a service on it with sessions and JSON, against the same in Go
   (net/http, go-sqlite3) and Rust (axum, rusqlite) on 12 cores: 231,000 lists/s (45,000, 34,000), 15,000 new links/s
   (890, 940). The others commit each write alone. On one core Rust lists faster (35,800 to 31,300/s).
+- [`List.parallelMap`](parallel.md) is `List.map` on all cores: a compiler over 200 files is 5.3 times as fast on 12 cores
+  (Rust with rayon 4.7, Go 3.0). Programs without it run as before.
 - An HTTP server told to stop answers what it has begun and exits with 0.
 - Tools, all in `elmx` (`elmx help`): `new`, `run`, `build`, `check --fix`, `test`, `bench`, `format`, `doc`, `explain`,
   `lsp` (see [editors](editors.md)) and `--watch`. A build without `--release` compiles in parts and keeps those that did
   not change: `programs/links` builds in 0.35 s after an edit, 4.4 s with `--release`.
 - Packages from directories and git repositories: `elmx.toml`, `elmx.lock`, `add`, `remove`, `update`, `tree`
   (`elmx help`). `packages/token` is one, which `programs/links` uses.
-- Next: an HTTP client, on streams. Handing work between cores only if measured to pay.
+- Next: `Task.compute`, a long computation beside a server's requests; an HTTP client, on streams.
 - Open: TLS, PostgreSQL, large request bodies (hyper is faster), long computations starving other connections of their core.

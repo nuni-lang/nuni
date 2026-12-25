@@ -318,8 +318,7 @@ impl<'a> Parser<'_, 'a> {
     }
 }
 
-pub fn resolve<'a>(functions: &mut [Function<'a>]) -> Result<()> {
-    let mut globals = HashSet::new();
+pub fn resolve<'a>(functions: &mut [Function<'a>], mut globals: HashSet<&'a str>) -> Result<()> {
     for function in functions {
         if !globals.insert(function.name) {
             return Err(function.pos.error(&format!("duplicate function {}", function.name)));

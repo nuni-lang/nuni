@@ -33,13 +33,29 @@ static void elmx_say(const char *prefix, const char *what, size_t n) {
 static void elmx_flush(void);
 static void elmx_flush_last(void);
 
-static _Noreturn void elmx_trap(const char *kind, int code) {
+/* Waits until this thread's part of a list comes first (parallel.c). */
+#ifdef ELMX_TEAM
+static void elmx_turn(void);
+#else
+static inline void elmx_turn(void) {}
+#endif
+
+static _Noreturn void elmx_trap_now(const char *kind, int code) {
+    /* Several threads may run out of memory together: one says so, and ends the others. */
+    static atomic_flag ending = ATOMIC_FLAG_INIT;
+    while (atomic_flag_test_and_set(&ending)) pause();
     elmx_flush();
     elmx_say("trap ", kind, strlen(kind));
     _exit(code);
 }
 
-static _Noreturn void elmx_out_of_memory(void) { elmx_trap("out-of-memory", 21); }
+static _Noreturn void elmx_trap(const char *kind, int code) {
+    elmx_turn();
+    elmx_trap_now(kind, code);
+}
+
+/* At once: those before may need memory too. */
+static _Noreturn void elmx_out_of_memory(void) { elmx_trap_now("out-of-memory", 21); }
 
 /* The incomplete-match trap, a value of any type to its caller. */
 static _Noreturn elmx_w elmx_fail(void) { elmx_trap("incomplete-match", 13); }

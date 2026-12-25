@@ -53,7 +53,7 @@ with its error. The runtime (`runtime/src/host.c`) keeps the fibers, timers, des
 - What is opened is closed: `Tcp.connect`, `Process.start` and `Sink.open` take what to do with
   the connection, program or sink, and a stream closes what it opened ([streams](streams.md)).
 - A top-level task may refer to itself, so a loop is `loop = step |> Task.andThen (\_ -> loop)`.
-- A long computation starves the other tasks of its thread until it ends. Open.
+- A long computation starves the other tasks of its thread until it ends. Open: `Task.compute` in [parallel](parallel.md).
 - Recursive top-level values are computed once per concrete type, like other globals. Within a
   recursive group, reading a value early initializes it then. Demanding its own unfinished result
   traps as a stack overflow. Use `Task.defer` to repeat a call each time the task runs.

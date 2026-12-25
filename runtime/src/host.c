@@ -209,6 +209,7 @@ static void elmx_out_add(const char *b, size_t n) {
 
 /* Prints `s` and then `end`, with nothing of another thread between. */
 static void elmx_print(int64_t fd, elmx_w s, const char *end) {
+    elmx_turn();
     const char *b = elmx_str_bytes(s);
     size_t n = (size_t)elmx_str_len(s);
     if (fd != 1) {
@@ -239,6 +240,7 @@ static int64_t elmx_host_print_line(int64_t fd, elmx_w s) {
 }
 
 static _Noreturn void elmx_quit(int code) {
+    elmx_turn();
     elmx_flush();
     _exit(code);
 }
@@ -722,7 +724,7 @@ static void elmx_try_read(elmx_fiber *f) {
                         elmx_drop(f->text);
                         /* A small request must not pin a whole chunk. Shrink in place
                          * where possible, keeping the allocator's charge accurate. */
-                        if (!copied && ELMX_H(buffer)->large && (size_t)n < max / 2)
+                        if (!copied && ELMX_LARGE(ELMX_H(buffer)) && (size_t)n < max / 2)
                             buffer = elmx_resize_buffer(buffer, 16 + (((size_t)n + 7) & ~(size_t)7));
                     }
                     ELMX_F(buffer)[0] = len + (size_t)n;
@@ -1828,6 +1830,7 @@ static elmx_w elmx_host_directory(int64_t unused) {
 
 static int64_t elmx_host_now(int64_t unused) {
     (void)unused;
+    elmx_turn();
     struct timespec t;
     clock_gettime(CLOCK_REALTIME, &t);
     return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
@@ -1841,12 +1844,14 @@ static int64_t elmx_host_use(elmx_w value) {
 
 static double elmx_host_elapsed(int64_t unused) {
     (void)unused;
+    elmx_turn();
     return elmx_clock();
 }
 
 /* `n` random bytes fit for secrets. */
 static elmx_w elmx_host_random(int64_t n) {
     char *b;
+    elmx_turn();
     if (n < 0) n = 0;
     elmx_w s = elmx_str_new(n, &b);
     for (int64_t at = 0; at < n;) {
@@ -1860,6 +1865,7 @@ static elmx_w elmx_host_random(int64_t n) {
 /* A random Int, from a buffer the system fills. */
 static int64_t elmx_host_random_int(int64_t unused) {
     (void)unused;
+    elmx_turn();
     ELMX_OWN int64_t some[32];
     ELMX_OWN size_t left;
     if (left == 0) {

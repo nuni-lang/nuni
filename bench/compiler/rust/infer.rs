@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 #[derive(Clone)]
-enum Type {
+pub enum Type {
     Int,
     Bool,
     Str,
@@ -21,8 +21,7 @@ struct Infer {
     locals: Vec<Type>,
 }
 
-pub fn check(functions: &[Function<'_>]) -> Result<()> {
-    let mut globals = HashMap::new();
+pub fn check<'a>(functions: &[Function<'a>], mut globals: HashMap<&'a str, Type>) -> Result<()> {
     for function in functions {
         let mut infer = Infer::default();
         let argument = infer.fresh();

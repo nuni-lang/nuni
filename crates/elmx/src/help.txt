@@ -14,7 +14,7 @@ COMMANDS
       too deep) and out-of-memory (21). `Int` is 64 bits and wraps; dividing by zero gives 0.
       ELMX_MEMORY (a size such as 512M) limits the program's memory; the default is the
       machine's or its cgroup's.
-      ELMX_CORES is how many cores its servers use; the default is all it may.
+      ELMX_CORES is how many cores its servers and List.parallelMap use; the default is all it may.
 
   elmx build [--release] [-o OUT] [--message-format FORMAT] [file]
       Compiles a native program that runs its `main`, a `Task String ()` (if it fails, its

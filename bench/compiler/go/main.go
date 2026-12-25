@@ -45,8 +45,8 @@ func compile(input string) (code string, err error) {
 		}
 	}()
 	program := parse(lex(input))
-	resolve(program)
-	check(program)
+	resolve(program, make(map[string]bool))
+	check(program, make(map[string]*typ))
 	for _, fn := range program {
 		fold(fn.body)
 	}

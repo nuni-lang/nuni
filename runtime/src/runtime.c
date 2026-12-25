@@ -194,7 +194,7 @@ static __attribute__((noinline)) elmx_w elmx_str_grow(elmx_w s, size_t need) {
     }
     if (need > ((size_t)1 << 62)) elmx_out_of_memory();
     unsigned shift = need <= 8 ? 3 : 64 - __builtin_clzll(need - 1);
-    if (ELMX_H(s)->large && ELMX_H(s)->kind == ELMX_STRING) {
+    if (ELMX_LARGE(ELMX_H(s)) && ELMX_H(s)->kind == ELMX_STRING) {
         elmx_w next = elmx_resize_buffer(s, 2 * sizeof(elmx_w) + ((size_t)1 << shift));
         ELMX_H(next)->tag = (uint8_t)shift;
         return next;
@@ -923,6 +923,7 @@ static elmx_w elmx_debug_fn(elmx_w f) {
 }
 
 static int64_t elmx_debug_log(elmx_w label, elmx_w value) {
+    elmx_turn();
     struct iovec line[] = {{(char *)elmx_str_bytes(label), (size_t)elmx_str_len(label)}, {": ", 2},
                            {(char *)elmx_str_bytes(value), (size_t)elmx_str_len(value)}, {"\n", 1}};
     elmx_write_line(2, line, 4);
@@ -931,6 +932,7 @@ static int64_t elmx_debug_log(elmx_w label, elmx_w value) {
 
 /* `Debug.todo message`. */
 static _Noreturn elmx_w elmx_todo(elmx_w message) {
+    elmx_turn();
     elmx_flush();
     elmx_say("trap todo: ", elmx_str_bytes(message), (size_t)elmx_str_len(message));
     _exit(12);
@@ -1029,6 +1031,9 @@ static void elmx_program(void);
 
 /* Whether other threads read the top-level values (cores.c). */
 static int elmx_frozen;
+
+/* How many top-level values that refer to themselves are being computed. */
+static int elmx_circular;
 
 static char *elmx_map_stack(size_t *bytes);
 

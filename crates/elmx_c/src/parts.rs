@@ -14,7 +14,7 @@ use elmx_base::hash::{FxHashMap as HashMap, hash_bytes};
 use elmx_base::{Interner, NO_NAME, Symbol};
 use elmx_low::{Func, FuncId, Low};
 
-use crate::c::{Closed, Emitter, runtime, uses_sqlite};
+use crate::c::{Closed, Emitter, Uses};
 
 /// The header parts include, by the name they include it by.
 pub const HEADER: &str = "elmx_runtime.h";
@@ -28,15 +28,15 @@ pub struct Runtime {
     pub header: String,
     /// All of it, as a translation unit.
     pub source: String,
-    /// Whether it has SQLite's part.
-    pub sqlite: bool,
+    /// The parts it has that not all have.
+    pub uses: Uses,
 }
 
 /// A program in parts.
 #[derive(Debug)]
 pub struct Parts {
-    /// Whether it uses SQLite.
-    pub sqlite: bool,
+    /// The parts of the runtime it needs that not all do.
+    pub uses: Uses,
     /// The translation units.
     pub units: Vec<String>,
 }
@@ -143,7 +143,7 @@ pub fn parts(low: &Low, names: &Interner) -> Parts {
     e.header_widths();
     e.start();
     units.push(unit([strings, data, values, e.out].concat(), true));
-    Parts { sqlite: uses_sqlite(low), units }
+    Parts { uses: Uses::of(low), units }
 }
 
 /// The text of `name`, none for what the compiler made.
@@ -195,13 +195,13 @@ fn idents(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// The runtime for programs in parts, with SQLite's part if `sqlite`.
+/// The runtime for programs in parts, with what `uses` says.
 ///
 /// Its sources are written as part of one translation unit, where every name is `static`. Here
 /// other units use its functions and data, so those are not, and the header declares them. A
 /// function is a line that begins with `static` and all up to a brace in the first column.
-pub fn split_runtime(sqlite: bool) -> Runtime {
-    let text = runtime(sqlite);
+pub fn split_runtime(uses: Uses) -> Runtime {
+    let text = uses.runtime();
     let (mut header, mut source) = (String::new(), String::new());
     let mut lines = text.lines().peekable();
     while let Some(line) = lines.next() {
@@ -254,7 +254,7 @@ pub fn split_runtime(sqlite: bool) -> Runtime {
             writeln!(header, "extern {};", item[..end.expect("its end")].trim_end()).unwrap();
         }
     }
-    Runtime { header, source, sqlite }
+    Runtime { header, source, uses }
 }
 
 #[cfg(test)]
@@ -269,8 +269,8 @@ mod tests {
 
     #[test]
     fn the_runtime_shares_its_functions_and_data() {
-        for sqlite in [false, true] {
-            let runtime = split_runtime(sqlite);
+        for all in [false, true] {
+            let runtime = split_runtime(Uses { sqlite: all, team: all });
             assert!(runtime.header.contains("\nextern int elmx_frozen;\n"));
             assert!(runtime.header.contains("\nvoid elmx_program(void);\n"));
             assert!(!runtime.header.contains("int main("));

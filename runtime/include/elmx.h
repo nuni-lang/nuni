@@ -52,9 +52,12 @@ typedef struct {
     uint8_t tag;
     uint8_t scan;
     uint8_t kind;
-    /* Whether the C library holds it, not a page (alloc.c): 2 for one of several threads. */
+    /* Whether the C library holds it, not a page (alloc.c): 2 for one of several threads. And marks
+     * of parallel.c. */
     uint8_t large;
 } elmx_hdr;
+
+#define ELMX_LARGE(h) ((h)->large & 3)
 
 /* The widths of `tag` and `scan`, which the compiler's layout limits must match. */
 #define ELMX_MAX_CTORS 256
@@ -164,12 +167,25 @@ static _Noreturn __attribute__((cold)) void elmx_out_of_memory(void);
 static __attribute__((cold)) void elmx_stick(elmx_w v);
 static __attribute__((cold, noinline)) void elmx_drop_shared(elmx_w v);
 
+#ifdef ELMX_TEAM
+/* While threads make a list together (parallel.c) this is ELMX_LOCAL, which then marks the objects this thread
+ * makes. */
+#define ELMX_LOCAL 4
+ELMX_OWN uint8_t elmx_local;
+#else
+#define elmx_local 0
+#endif
+
 /* A test nearly always true: gcc takes __builtin_expect's for 9 of 10, and saves registers for the tenth. */
 #define ELMX_MOSTLY(x) __builtin_expect_with_probability(!!(x), 1, 0.9999)
 
 /* The count of object `v`. Other threads may be changing one below 0, but never to one above: so an
  * ordinary read tells which it is, and leaves gcc free to count in memory. */
 static inline int32_t elmx_rc(elmx_w v) {
+#ifdef ELMX_TEAM
+    /* What is not this thread's own is not to be counted now (parallel.c). */
+    if (__builtin_expect((ELMX_H(v)->large ^ ELMX_LOCAL) & elmx_local, 0)) return 0;
+#endif
 #ifdef __SANITIZE_THREAD__
     return __atomic_load_n(&ELMX_H(v)->rc, __ATOMIC_RELAXED);
 #else

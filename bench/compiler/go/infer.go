@@ -27,8 +27,7 @@ type inference struct {
 	signature     *typ
 }
 
-func check(functions []function) {
-	globals := make(map[string]*typ)
+func check(functions []function, globals map[string]*typ) {
 	for _, fn := range functions {
 		in := inference{globals: globals}
 		argument, result := in.fresh(), in.fresh()

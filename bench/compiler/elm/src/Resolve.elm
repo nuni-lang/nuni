@@ -1,4 +1,4 @@
-module Resolve exposing (resolve)
+module Resolve exposing (resolve, resolveWith)
 
 import Set exposing (Set)
 import Syntax exposing (Decl, Expr(..), Ref(..), error)
@@ -6,7 +6,12 @@ import Syntax exposing (Decl, Expr(..), Ref(..), error)
 
 resolve : List (Decl String) -> Result String (List (Decl Ref))
 resolve decls =
-    definitions Set.empty [] decls
+    resolveWith Set.empty decls
+
+
+resolveWith : Set String -> List (Decl String) -> Result String (List (Decl Ref))
+resolveWith imports decls =
+    definitions imports [] decls
 
 
 definitions : Set String -> List (Decl Ref) -> List (Decl String) -> Result String (List (Decl Ref))

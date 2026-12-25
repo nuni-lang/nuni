@@ -7,11 +7,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use elmx::toolchain::Profile;
-use elmx_driver::Roots;
+use elmx_driver::{Roots, Stages};
 use elmx_suite::backend::{EVERY, binary, build, checked, development, side_by_side};
 
 /// Each program, and what it reads from standard input.
-const PROGRAMS: [(&str, &[u8]); 27] = [
+const PROGRAMS: [(&str, &[u8]); 31] = [
+    ("ParallelValues", b""),
+    ("ParallelSharing", b""),
+    ("ParallelWork", b""),
+    ("ParallelPages", b""),
     ("Json", b""),
     ("JsonDerived", b""),
     ("JsonBridges", b""),
@@ -57,6 +61,59 @@ fn every_host_program_agrees_with_its_out_file() {
     check_programs(&PROGRAMS);
 }
 
+/// Here the .out records stderr and the exit status. Nothing should reach stdout.
+#[test]
+fn parallel_effects_follow_list_order() {
+    for name in ["ParallelLog", "ParallelTodo", "ParallelExit", "ParallelForever"] {
+        let (stages, want, dir) = host_program(name);
+        let c = stages.c.as_ref().expect("checked");
+        let program = binary(c, &dir, Profile::Normal).unwrap_or_else(|e| panic!("{name}: {e}"));
+        for cores in ["1", "2", "12"] {
+            for run in 1..=20 {
+                let output = Command::new("timeout")
+                    .arg("5")
+                    .arg(&program)
+                    .env("ELMX_CORES", cores)
+                    .output()
+                    .expect("a process");
+                let mut got = String::from_utf8(output.stderr).expect("stderr");
+                if !output.status.success() {
+                    got += &format!("exit {}\n", output.status.code().expect("exit code"));
+                }
+                assert!(
+                    output.stdout.is_empty(),
+                    "{name}, {cores} cores, run {run}: unexpected stdout"
+                );
+                assert_eq!(got, want, "{name}, {cores} cores, run {run}");
+            }
+        }
+    }
+}
+
+/// The time would be far more if each element were looked for from the list's beginning.
+#[test]
+fn parallel_lists_keep_to_memory_and_time() {
+    let (stages, want, dir) = host_program("ParallelLimits");
+    let c = stages.c.as_ref().expect("checked");
+    let program = binary(c, &dir, Profile::Normal).unwrap_or_else(|e| panic!("{e}"));
+    let output = Command::new("timeout")
+        .arg("5")
+        .arg(&program)
+        .env("ELMX_CORES", "4")
+        .env("ELMX_MEMORY", "256M")
+        .output()
+        .expect("a process");
+    assert_eq!((&*String::from_utf8_lossy(&output.stdout), output.status.code()), (&*want, Some(0)));
+}
+
+/// Not ParallelWork: its recursion is deeper than ThreadSanitizer's own record of calls.
+#[test]
+fn parallel_lists_have_no_races() {
+    for name in ["ParallelValues", "ParallelSharing", "ParallelPages"] {
+        agrees_on_six_cores(name);
+    }
+}
+
 #[test]
 fn network_program_agrees_with_its_out_file() {
     check_programs(&[("Network", b"")]);
@@ -72,16 +129,22 @@ fn bodies_program_agrees_with_its_out_file() {
     check_programs(&[("Bodies", b"")]);
 }
 
+fn host_program(name: &str) -> (Stages, String, PathBuf) {
+    let source = std::fs::read(repo().join(format!("tests/host/{name}.elm"))).expect("the program");
+    let want = std::fs::read_to_string(repo().join(format!("tests/host/{name}.out")))
+        .expect("its .out");
+    let built = build(&elmx_suite::load::file(source), Roots::Main);
+    let stages = built.stages.unwrap_or_else(|| panic!("{name} is rejected"));
+    checked(&stages).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    let dir = repo().join("target/elmx-run/host").join(name);
+    (stages, want, dir)
+}
+
 fn check_programs(programs: &[(&str, &[u8])]) {
     let failures = side_by_side(programs, |&(name, input)| {
         let mut failures = Vec::new();
-        let source = std::fs::read(repo().join(format!("tests/host/{name}.elm"))).expect("the program");
-        let want = std::fs::read_to_string(repo().join(format!("tests/host/{name}.out"))).expect("its .out");
-        let built = build(&elmx_suite::load::file(source), Roots::Main);
-        let stages = built.stages.as_ref().unwrap_or_else(|| panic!("{name} is rejected"));
-        checked(stages).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let (stages, want, dir) = host_program(name);
         let c = stages.c.as_ref().expect("checked");
-        let dir = repo().join("target/elmx-run/host").join(name);
         for profile in EVERY {
             let program = match profile {
                 Profile::Development => development(stages.parts.as_ref().expect("checked"), &dir),

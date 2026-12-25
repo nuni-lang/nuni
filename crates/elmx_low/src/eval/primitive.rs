@@ -28,6 +28,10 @@ pub(crate) fn call(p: Prim, heap: &mut Heap, args: &[Value]) -> Result<Value, Tr
     };
     let truth = |k: usize| Ok(int(k)? == i64::from(TRUE));
     match p {
+        // It has one core.
+        Prim::ListParts => Ok(Value::Int(0)),
+        // No part was made.
+        Prim::ListPart => Err(Trap::Internal("a part of a list".into())),
         Prim::ListSortInt => heap.sort_int(args[0], args[1], int(2)? as usize),
         Prim::ListLength => {
             let (mut block, mut at) = (args[0], int(1)?);
@@ -357,6 +361,10 @@ mod tests {
             assert_eq!(args.len(), info.operands().len());
             if matches!(info.prim, Prim::ListGet | Prim::ListSet | Prim::ListPush | Prim::ListAppend) {
                 assert!(info.helper.is_empty());
+                continue;
+            }
+            // There are no parts to take one of: ListParts makes none here.
+            if info.prim == Prim::ListPart {
                 continue;
             }
             if info.prim.host() {

@@ -1,6 +1,6 @@
 module List exposing
   ( singleton, repeat, range, (::)
-  , map, indexedMap, foldl, foldr, filter, filterMap
+  , map, parallelMap, indexedMap, foldl, foldr, filter, filterMap
   , get, set, push
   , length, reverse, member, all, any, maximum, minimum, sum, product
   , append, concat, concatMap, intersperse, map2, map3, map4, map5
@@ -16,7 +16,7 @@ with them!
 @docs singleton, repeat, range, (::)
 
 # Transform
-@docs map, indexedMap, foldl, foldr, filter, filterMap
+@docs map, parallelMap, indexedMap, foldl, foldr, filter, filterMap
 
 # Indexing
 @docs get, set, push
@@ -144,6 +144,60 @@ map f xs =
 
     x :: rest ->
       cons (f x) (map f rest)
+
+
+{-| The same list as `map` gives, made on all cores.
+
+    parallelMap checkModule modules
+
+It pays when the function works for long on each element, as parsing a file does. For little work `map` is faster:
+to share a list out and put the results together takes longer than a few thousand additions.
+
+One inside another runs as `map` does, and so does one in a request of a server, whose requests share the cores already.
+-}
+parallelMap : (a -> b) -> List a -> List b
+parallelMap f xs =
+  let
+    count =
+      Elm.Kernel.List.parts (size xs) (part f xs)
+  in
+  if count == 0 then
+    map f xs
+  else
+    gather 1 count (Elm.Kernel.List.part 0 ())
+
+
+{-| What one core makes at a time: `count` elements, the first being number `start`. The runtime calls it, and knows
+nothing of the type of the elements: so it gives them in a function.
+-}
+part : (a -> b) -> List a -> Int -> Int -> (() -> List b)
+part f xs start count =
+  let
+    made =
+      mapSome f count (drop start xs)
+  in
+  \_ -> made
+
+
+mapSome : (a -> b) -> Int -> List a -> List b
+mapSome f count xs =
+  if count <= 0 then
+    []
+  else
+    case xs of
+      [] ->
+        []
+
+      x :: rest ->
+        cons (f x) (mapSome f (count - 1) rest)
+
+
+gather : Int -> Int -> List a -> List a
+gather i count made =
+  if i >= count then
+    made
+  else
+    gather (i + 1) count (append made (Elm.Kernel.List.part i ()))
 
 
 {-| Same as `map` but the function is also applied to the index of each

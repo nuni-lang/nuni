@@ -31,8 +31,8 @@ fun prev{i}(n) =
 
 fn compile(input: &str) -> Result<String> {
     let mut program = syntax::parse(&syntax::lex(input)?)?;
-    syntax::resolve(&mut program)?;
-    infer::check(&program)?;
+    syntax::resolve(&mut program, Default::default())?;
+    infer::check(&program, Default::default())?;
     for function in &mut program {
         emit::fold(&mut function.body);
     }

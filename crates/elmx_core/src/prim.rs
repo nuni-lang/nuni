@@ -227,7 +227,7 @@ macro_rules! prims {
         /// Every operation's facts, in [`Prim`]'s order.
         pub const PRIMS: &[PrimInfo] = &[$(PrimInfo {
             prim: Prim::$prim,
-            pure: !matches!(Prim::$prim, Prim::DebugLog | Prim::Todo | Prim::FnEq) && !host($name),
+            pure: !matches!(Prim::$prim, Prim::DebugLog | Prim::Todo | Prim::FnEq | Prim::ListParts | Prim::ListPart) && !host($name),
             name: $name,
             params: &[$(PrimType::$param $((&PrimType::$arg))?),*],
             result: PrimType::$result $((&PrimType::$rarg))?,
@@ -342,6 +342,11 @@ prims! {
     /// Stable sort by a signed integer at a physical slot. Core uses the field rank
     /// instead, or -1 for the element itself.
     ListSortInt: "" (Listed, Int, Int) -> Listed, "elmx_list_sort_int";
+    /// Has all cores call a function for the parts of a list of that length. How many parts, or 0
+    /// if it is not worth it, or this thread may not: then nothing is called.
+    ListParts: "List.parts" (Int, Fn) -> Int, "elmx_list_parts";
+    /// Takes what it gave for a part.
+    ListPart: "List.part" (Int) -> Fn, "elmx_list_part";
     /// `String.slice` (eval.string.slice).
     StrSlice: "String.slice" (Int, Int, String) -> String, "elmx_str_slice";
     /// `String.repeat`.
