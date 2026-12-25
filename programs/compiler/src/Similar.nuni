@@ -1,0 +1,115 @@
+module Similar exposing (similar, didYouMean)
+
+{-| Suggestions for a name that is not in scope.
+
+@docs similar, didYouMean
+
+-}
+
+import Bytes
+import Set
+
+
+{-| The three closest names, allowing a slip in up to a third of the letters.
+-}
+similar : String -> List String -> List String
+similar name known =
+    let
+        letters =
+            String.left 64 name |> String.toList
+
+        count =
+            List.length letters
+
+        most =
+            max 1 (count // 3)
+
+        bytes =
+            Bytes.width (Bytes.fromString name)
+
+        close other =
+            if other == name || abs (Bytes.width (Bytes.fromString other) - bytes) > 4 * most then
+                Nothing
+
+            else
+                let
+                    edits =
+                        distance letters (String.left 64 other |> String.toList)
+                in
+                if edits <= most && edits < count then
+                    Just ( edits, other )
+
+                else
+                    Nothing
+    in
+    case List.filterMap close known |> Set.fromList |> Set.toList of
+        [] ->
+            []
+
+        ( best, first ) :: rest ->
+            first :: (List.take 2 rest |> List.filter (\( edits, _ ) -> edits <= best + 1) |> List.map Tuple.second)
+
+
+{-| Edit distance with adjacent swaps. Case matters only if nothing else differs.
+Only the two preceding rows are needed for a swap.
+-}
+distance : List Char -> List Char -> Int
+distance left right =
+    let
+        get index row =
+            List.get index row |> Maybe.withDefault 0
+
+        step ( index, letter ) ( before, last, previous ) =
+            let
+                cell ( column, other ) row =
+                    let
+                        change =
+                            if letter == other then
+                                0
+
+                            else
+                                1
+
+                        cost =
+                            min (get column last + change) (1 + min (get column row) (get (column + 1) last))
+                    in
+                    if index > 0 && column > 0 && other == previous && List.get (column - 1) lower == Just letter then
+                        List.push (min cost (1 + get (column - 1) before)) row
+
+                    else
+                        List.push cost row
+            in
+            ( last, List.foldl cell [ index + 1 ] columns, letter )
+
+        lower =
+            List.map Char.toLower right
+
+        columns =
+            List.indexedMap Tuple.pair lower
+
+        ( _, final, _ ) =
+            List.map Char.toLower left
+                |> List.indexedMap Tuple.pair
+                |> List.foldl step ( [], List.range 0 (List.length right), '\u{0000}' )
+    in
+    max (if left == right then 0 else 1) (get (List.length right) final)
+
+
+{-| A question listing the suggestions, if there are any.
+-}
+didYouMean : List String -> Maybe String
+didYouMean names =
+    let
+        quote name =
+            "`" ++ name ++ "`"
+    in
+    case List.last names of
+        Nothing ->
+            Nothing
+
+        Just last ->
+            let
+                before =
+                    List.take (List.length names - 1) names |> List.map quote |> String.join ", "
+            in
+            Just ("Did you mean " ++ (if before == "" then "" else before ++ " or ") ++ quote last ++ "?")

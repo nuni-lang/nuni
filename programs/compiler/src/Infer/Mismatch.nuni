@@ -1,0 +1,913 @@
+module Infer.Mismatch exposing (Site(..), Callee(..), Text, explain, ordinal)
+
+{-| Two types that differ, at length: which part of the program has them, both in full, and what usually solves it.
+
+@docs Site, Callee, Text, explain, ordinal
+
+-}
+
+import Infer.Show as Show exposing (Variable(..))
+import Infer.State exposing (Slot)
+import Similar exposing (didYouMean, similar)
+import Type exposing (Type(..))
+
+
+{-| Where two types meet, with what there is to say of it. Numbers of items and the like are from 0.
+
+  - `Argument` is one of so many for what is called, and `Called` takes only so many of so many.
+  - `Branch` is what a branch is called, and what it is a branch of.
+  - `Alone` is a line of a `do` that does not name what it finds.
+
+-}
+type Site
+    = Argument Callee Int Int
+    | Called Callee Int Int
+    | Item Int
+    | Condition
+    | Branch String String
+    | Result String
+    | Negated
+    | Access String
+    | Updated (List String)
+    | NewValue String
+    | CasePattern
+    | InnerPattern
+    | Parameter String
+    | Taken
+    | Block
+    | Step Bool
+    | Found
+    | Alone
+    | Other
+
+
+{-| What is called: something with a name, an operator between its arguments, or something else.
+-}
+type Callee
+    = Name String
+    | Operator String
+    | Unnamed
+
+
+{-| What to say, above the source and below it. `message` is said instead of the usual line, unless it is `""`, and
+`instead` are names that may have been meant.
+-}
+type alias Text =
+    { message : String
+    , above : String
+    , below : String
+    , instead : List String
+    }
+
+
+{-| The first difference between two types: a record without fields that it should have, with those it has, one with
+fields that it should not have, with those it may have, or two parts, in this field if in one.
+-}
+type Difference
+    = Missing (List String) (List String)
+    | Extra (List String) (List String)
+    | Parts (Type Int) (Type Int) String
+
+
+{-| Says that one type is where another is needed.
+-}
+explain : List Slot -> Site -> Type Int -> Type Int -> Text
+explain slots site found wanted =
+    let
+        both above is but =
+            two slots above is but found wanted
+
+        only above =
+            { message = "", above = above, below = "It is:\n\n" ++ block slots found, instead = [] }
+
+        -- Which of them is wrong is not known: no advice on how to turn one into the other.
+        differs what others rule =
+            { message = ""
+            , above = what ++ " has another type than those before it:"
+            , below =
+                [ "It is:", block slots found, "But " ++ others ++ " before it are:", block slots wanted, rule ]
+                    |> String.join "\n\n"
+            , instead = []
+            }
+    in
+    case site of
+        Argument (Operator operator) index _ ->
+            operand slots operator index found wanted
+
+        Argument callee index count ->
+            let
+                which =
+                    if count == 1 then
+                        "argument"
+
+                    else
+                        ordinal (index + 1) ++ " argument"
+
+                name =
+                    nameOf "this function" callee
+            in
+            both ("The " ++ which ++ " of " ++ name ++ " has the wrong type:") "It is:" ("But " ++ name ++ " needs:")
+
+        Called callee 0 _ ->
+            let
+                said =
+                    only (nameOf "This" callee ++ " is not a function, but it is given arguments:")
+            in
+            { said
+                | below =
+                    said.below
+                        ++ "\n\nHint: a comma, an operator or parentheses may be missing before what follows it."
+            }
+
+        Called callee taken count ->
+            let
+                message =
+                    nameOf "This function" callee
+                        ++ " takes "
+                        ++ String.fromInt taken
+                        ++ " argument"
+                        ++ (if taken == 1 then "" else "s")
+                        ++ ", but it is given "
+                        ++ String.fromInt count
+            in
+            { message = message
+            , above = message ++ ":"
+            , below = "Hint: a comma, an operator or parentheses may be missing."
+            , instead = []
+            }
+
+        Item index ->
+            differs ("The " ++ ordinal (index + 1) ++ " item of this list")
+                "the items"
+                "The items of a list all have one type."
+
+        Condition ->
+            only "This condition must be a `Bool`:"
+
+        Branch name whole ->
+            differs name "the branches" ("The branches of " ++ whole ++ " all have one type.")
+
+        Result "" ->
+            explain slots Other found wanted
+
+        Result name ->
+            both ("This does not match the annotation of `" ++ name ++ "`:") "It is:" "But the annotation says it is:"
+
+        Negated ->
+            only "Only a number can be negated:"
+
+        Access name ->
+            case found of
+                Record fields _ ->
+                    lacks ("This record has no field `" ++ name ++ "`:") [ name ] (List.map .name fields)
+
+                _ ->
+                    only ("This is not a record, so it has no field `" ++ name ++ "`:")
+
+        Updated names ->
+            case found of
+                Record fields _ ->
+                    let
+                        has =
+                            List.map .name fields
+
+                        missing =
+                            without has names
+                    in
+                    lacks ("The record that is updated has no " ++ listed "field" missing ++ ":") missing has
+
+                _ ->
+                    only "Only a record can be updated:"
+
+        NewValue name ->
+            both ("The new value of `" ++ name ++ "` has the wrong type:") "It is:" "But the field is:"
+
+        CasePattern ->
+            both "This pattern does not fit the value of the `case`:" "The pattern is for:" "But the value is:"
+
+        InnerPattern ->
+            both "This part of the pattern has the wrong type:" "It is for:" "But here it finds:"
+
+        Parameter name ->
+            both ("This parameter does not match the annotation of `" ++ name ++ "`:")
+                "The pattern is for:"
+                "But the annotation says it is:"
+
+        Taken ->
+            both "This value does not fit the pattern before the `=`:" "It is:" "But the pattern is for:"
+
+        Block ->
+            { message =
+                "a `do` gives something with steps, such as a `Task`, but here `"
+                    ++ Show.tipe slots wanted
+                    ++ "` is needed"
+            , above = "A `do` gives something with steps, such as a `Task` or a `Result`:"
+            , below = "But here it must be:\n\n" ++ block slots wanted
+            , instead = []
+            }
+
+        Step isLast ->
+            let
+                what =
+                    if isLast then
+                        "The last line of this `do`"
+
+                    else
+                        "This step"
+            in
+            both (what ++ " is of another type than the `do` it is in:") "It is:" "But in this `do` it must be:"
+                |> withHint (asStep slots found wanted)
+
+        Found ->
+            both "This pattern does not fit what the step finds:" "The pattern is for:" "But the step finds:"
+
+        Alone ->
+            { message = "nothing here uses what this step finds: write `_ <-` before it"
+            , above = "Nothing here uses what this step finds:"
+            , below =
+                "It finds:\n\n"
+                    ++ block slots wanted
+                    ++ "\n\nHint: Name it, as in `name <- …`, or say that it is of no use with `_ <- …`."
+            , instead = []
+            }
+
+        Other ->
+            both "These two types should be one:" "Here it is:" "But elsewhere it is:"
+
+
+{-| What is on one side of an operator. For `x |> f` and `f <| x` that is what `f` is given.
+-}
+operand : List Slot -> String -> Int -> Type Int -> Type Int -> Text
+operand slots operator index found wanted =
+    let
+        side =
+            if index == 0 then
+                "left"
+
+            else
+                "right"
+
+        isPiped =
+            (operator == "|>" && index == 1) || (operator == "<|" && index == 0)
+    in
+    if isPiped then
+        case ( found, wanted ) of
+            ( Function takes _, Function given _ ) ->
+                two slots "This function does not take what it is given:" "It is given:" "But it takes:" given takes
+
+            _ ->
+                { message = ""
+                , above = "The " ++ side ++ " side of `" ++ operator ++ "` must be a function:"
+                , below = "It is:\n\n" ++ block slots found
+                , instead = []
+                }
+
+    else
+        let
+            but =
+                if isNumberVariable slots wanted then
+                    "But `" ++ operator ++ "` is for numbers:"
+
+                else if index == 0 then
+                    "But `" ++ operator ++ "` needs:"
+
+                else
+                    "But next to the left side it must be:"
+        in
+        two slots ("The " ++ side ++ " side of `" ++ operator ++ "` has the wrong type:") "It is:" but found wanted
+            |> withHint
+                (if operator == "+" && (found == string || wanted == string) then
+                    Just "`++` joins strings, `+` adds numbers."
+
+                 else
+                    Nothing
+                )
+
+
+{-| Another hint than the usual one, if there is one.
+-}
+withHint : Maybe String -> Text -> Text
+withHint better said =
+    case better of
+        Just text ->
+            { said | below = (String.split "\n\nHint:" said.below |> List.head |> Maybe.withDefault "") ++ "\n\nHint: " ++ text }
+
+        Nothing ->
+            said
+
+
+nameOf : String -> Callee -> String
+nameOf otherwise callee =
+    case callee of
+        Name name ->
+            quoted name
+
+        Operator name ->
+            quoted name
+
+        Unnamed ->
+            otherwise
+
+
+{-| How to make a step one of a block whose steps have another type.
+-}
+asStep : List Slot -> Type Int -> Type Int -> Maybe String
+asStep slots found wanted =
+    case ( found, wanted ) of
+        ( Constructor from had, Constructor to needed ) ->
+            let
+                failure parts =
+                    List.head parts |> Maybe.map (Show.tipe slots)
+            in
+            case ( Type.unqualified from, Type.unqualified to ) of
+                ( "Result", "Task" ) ->
+                    Just "`Task.fromResult` makes a `Result` a step of a task."
+
+                ( "Task", "Task" ) ->
+                    if failure had /= failure needed then
+                        Just "All steps fail with one type: `Task.mapError` changes a step's."
+
+                    else
+                        Nothing
+
+                ( "Result", "Result" ) ->
+                    if failure had /= failure needed then
+                        Just "All steps fail with one type: `Result.mapError` changes a step's."
+
+                    else
+                        Nothing
+
+                _ ->
+                    Nothing
+
+        _ ->
+            Nothing
+
+
+{-| Both types, with what is known of their difference.
+-}
+two : List Slot -> String -> String -> String -> Type Int -> Type Int -> Text
+two slots above is but found wanted =
+    let
+        below =
+            String.join "\n\n" [ is, block slots found, but, block slots wanted ]
+
+        first =
+            difference slots "" found wanted
+    in
+    { message =
+        case first of
+            Just (Missing names _) ->
+                missingFields names
+
+            _ ->
+                ""
+    , above = above
+    , below =
+        case first |> Maybe.andThen (hint slots found) of
+            Just text ->
+                below ++ "\n\nHint: " ++ text
+
+            Nothing ->
+                below
+    , instead = []
+    }
+
+
+{-| A type on lines of its own, the fields of a long record each on one.
+-}
+block : List Slot -> Type Int -> String
+block slots tipe =
+    let
+        shown =
+            Show.tipe slots tipe
+    in
+    if String.length shown > 76 && String.startsWith "{ " shown then
+        String.foldl addLetter { text = "    ", depth = 0 } shown |> .text
+
+    else
+        "    " ++ shown
+
+
+addLetter : Char -> { text : String, depth : Int } -> { text : String, depth : Int }
+addLetter letter { text, depth } =
+    let
+        inside =
+            if letter == '{' || letter == '(' then
+                depth + 1
+
+            else if letter == '}' || letter == ')' then
+                depth - 1
+
+            else
+                depth
+
+        before =
+            if (letter == ',' && inside == 1) || (letter == '}' && inside == 0 && String.length text > 5) then
+                String.trimRight text ++ "\n    "
+
+            else
+                text
+    in
+    { text = before ++ String.fromChar letter, depth = inside }
+
+
+{-| A record that has only some fields, not those it should.
+-}
+lacks : String -> List String -> List String -> Text
+lacks above missing has =
+    let
+        instead =
+            meant missing has
+
+        more =
+            List.length has - 12
+
+        fields =
+            if List.isEmpty has then
+                "It has no fields."
+
+            else
+                "It has the "
+                    ++ listed "field" (List.take 12 has)
+                    ++ (if more > 0 then ", and " ++ String.fromInt more ++ " more." else ".")
+    in
+    { message =
+        if String.endsWith ":" above then
+            String.dropRight 1 above
+
+        else
+            above
+    , above = above
+    , below =
+        case didYouMean instead of
+            Just question ->
+                fields ++ "\n\nHint: " ++ question
+
+            Nothing ->
+                fields
+    , instead = instead
+    }
+
+
+{-| Names that one name may be a slip of.
+-}
+meant : List String -> List String -> List String
+meant names known =
+    case names of
+        [ one ] ->
+            similar one known
+
+        _ ->
+            []
+
+
+without : List String -> List String -> List String
+without some names =
+    List.filter (\name -> not (List.member name some)) names
+
+
+{-| The first difference between two types, from the outside in and from left to right.
+-}
+difference : List Slot -> String -> Type Int -> Type Int -> Maybe Difference
+difference slots field found wanted =
+    let
+        parts =
+            Just (Parts found wanted field)
+
+        all some others =
+            firstOf (\( one, other ) -> difference slots field one other) (List.map2 Tuple.pair some others)
+    in
+    if found == wanted then
+        Nothing
+
+    else if (isNumberVariable slots found && not (mayBeNumber slots wanted)) || (isNumberVariable slots wanted && not (mayBeNumber slots found)) then
+        parts
+
+    else if isUnknown slots found || isUnknown slots wanted then
+        Nothing
+
+    else
+        case ( found, wanted ) of
+            ( Constructor name some, Constructor other others ) ->
+                if name == other then
+                    all some others
+
+                else
+                    parts
+
+            ( Tuple some, Tuple others ) ->
+                if List.length some == List.length others then
+                    all some others
+
+                else
+                    parts
+
+            ( Function argument result, Function otherArgument otherResult ) ->
+                all [ argument, result ] [ otherArgument, otherResult ]
+
+            ( Record _ _, _ ) ->
+                if isRecord wanted then
+                    fieldsDiffer slots found wanted
+
+                else
+                    parts
+
+            ( NoFields, _ ) ->
+                if isRecord wanted then
+                    fieldsDiffer slots found wanted
+
+                else
+                    parts
+
+            _ ->
+                parts
+
+
+isRecord : Type Int -> Bool
+isRecord tipe =
+    case tipe of
+        Record _ _ ->
+            True
+
+        NoFields ->
+            True
+
+        _ ->
+            False
+
+
+fieldsDiffer : List Slot -> Type Int -> Type Int -> Maybe Difference
+fieldsDiffer slots found wanted =
+    let
+        ( has, isOpen ) =
+            fieldsOf found
+
+        ( needs, allowsMore ) =
+            fieldsOf wanted
+
+        missing =
+            without (List.map .name has) (List.map .name needs)
+
+        extra =
+            without (List.map .name needs) (List.map .name has)
+    in
+    if not (List.isEmpty missing) && not isOpen then
+        Just (Missing missing (List.map .name has))
+
+    else if not (List.isEmpty extra) && not allowsMore then
+        Just (Extra extra (List.map .name needs))
+
+    else
+        firstOf
+            (\field ->
+                List.filter (\need -> need.name == field.name) needs
+                    |> List.head
+                    |> Maybe.andThen (\need -> difference slots field.name field.tipe need.tipe)
+            )
+            has
+
+
+{-| The fields of a record, and whether it may have others.
+-}
+fieldsOf : Type Int -> ( List (Type.Field Int), Bool )
+fieldsOf tipe =
+    case tipe of
+        Record fields rest ->
+            ( fields, rest /= NoFields )
+
+        _ ->
+            ( [], False )
+
+
+firstOf : (a -> Maybe b) -> List a -> Maybe b
+firstOf choose list =
+    case list of
+        first :: rest ->
+            case choose first of
+                Nothing ->
+                    firstOf choose rest
+
+                found ->
+                    found
+
+        [] ->
+            Nothing
+
+
+isNumberVariable : List Slot -> Type Int -> Bool
+isNumberVariable slots tipe =
+    case tipe of
+        Variable variable ->
+            Show.variable slots variable == Number
+
+        _ ->
+            False
+
+
+isUnknown : List Slot -> Type Int -> Bool
+isUnknown slots tipe =
+    case tipe of
+        Variable variable ->
+            case Show.variable slots variable of
+                Named _ ->
+                    False
+
+                _ ->
+                    True
+
+        UnresolvedType ->
+            True
+
+        _ ->
+            False
+
+
+mayBeNumber : List Slot -> Type Int -> Bool
+mayBeNumber slots tipe =
+    tipe == int || tipe == float || isUnknown slots tipe
+
+
+int : Type Int
+int =
+    Constructor "Basics.Int" []
+
+
+float : Type Int
+float =
+    Constructor "Basics.Float" []
+
+
+string : Type Int
+string =
+    Constructor "String.String" []
+
+
+{-| What usually solves a difference found in a type.
+-}
+hint : List Slot -> Type Int -> Difference -> Maybe String
+hint slots whole found =
+    case found of
+        Missing names has ->
+            let
+                slip =
+                    case meant names has of
+                        first :: _ ->
+                            " Is `" ++ first ++ "` a slip for it?"
+
+                        [] ->
+                            ""
+            in
+            Just (missingFields names ++ "." ++ slip)
+
+        Extra names allowed ->
+            let
+                slip =
+                    case didYouMean (meant names allowed) of
+                        Just question ->
+                            " " ++ question
+
+                        Nothing ->
+                            ""
+            in
+            Just ("there should be no " ++ listed "field" names ++ "." ++ slip)
+
+        Parts one other field ->
+            let
+                advised =
+                    advice slots one other
+
+                place =
+                    if field == "" then
+                        ""
+
+                    else
+                        "in the field `" ++ field ++ "`, "
+
+                differ =
+                    place ++ quoted (Show.tipe slots one) ++ " should be " ++ quoted (Show.tipe slots other) ++ "."
+            in
+            if one == whole then
+                advised
+
+            else
+                case advised of
+                    Just text ->
+                        Just (differ ++ " " ++ capital text)
+
+                    Nothing ->
+                        Just differ
+
+
+{-| What turns one type into another.
+-}
+advice : List Slot -> Type Int -> Type Int -> Maybe String
+advice slots found wanted =
+    let
+        isNumber tipe =
+            tipe == int || tipe == float || isNumberVariable slots tipe
+
+        -- `Maybe x`, `Task e x` or `Result e x` with what is needed in it.
+        holds outer inner =
+            case outer of
+                Constructor _ parts ->
+                    case List.last parts of
+                        Just last ->
+                            last == inner || mayBe slots last inner
+
+                        Nothing ->
+                            False
+
+                _ ->
+                    False
+
+        is name tipe =
+            case tipe of
+                Constructor constructor _ ->
+                    Type.unqualified constructor == name
+
+                _ ->
+                    False
+    in
+    if found == int && wanted == float then
+        Just "`toFloat` turns an `Int` into a `Float`."
+
+    else if found == float && wanted == int then
+        Just "`round`, `floor`, `ceiling` and `truncate` turn a `Float` into an `Int`."
+
+    else if found == float && wanted == string then
+        Just "`String.fromFloat` turns a `Float` into a `String`."
+
+    else if isNumber found && wanted == string then
+        Just "`String.fromInt` turns an `Int` into a `String`."
+
+    else if found == string && isNumber wanted then
+        Just "`String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none."
+
+    else if found == Constructor "Char.Char" [] && wanted == string then
+        Just "`String.fromChar` turns a `Char` into a `String`, and a string is in double quotes."
+
+    else if is "Maybe" found && holds found wanted then
+        Just "there may be `Nothing`: use a `case`, or `Maybe.withDefault` for a value in its place."
+
+    else if is "Maybe" wanted && holds wanted found then
+        Just "`Just` makes a `Maybe` of a value."
+
+    else if is "Result" found && holds found wanted then
+        Just "there may be an `Err`: use a `case`, or `Result.withDefault`."
+
+    else if is "Result" wanted && holds wanted found then
+        Just "`Ok` makes a `Result` of a value."
+
+    else if is "Task" found && not (is "Task" wanted) then
+        Just "a `Task` gives its value when it runs: go on from it with `Task.andThen` or `Task.map`."
+
+    else if is "Task" wanted && holds wanted found then
+        Just "`Task.succeed` makes a `Task` of a value."
+
+    else if is "List" wanted && holds wanted found then
+        Just "brackets make a list of one value: `[ x ]`."
+
+    else
+        case ( waitingFor found, waitingFor wanted ) of
+            ( 0, _ ) ->
+                aboutVariable slots found wanted
+
+            ( count, 0 ) ->
+                Just
+                    ("this is a function that still waits for "
+                        ++ String.fromInt count
+                        ++ " argument"
+                        ++ (if count == 1 then "" else "s")
+                        ++ "."
+                    )
+
+            _ ->
+                Nothing
+
+
+{-| How many arguments a function takes.
+-}
+waitingFor : Type Int -> Int
+waitingFor tipe =
+    case tipe of
+        Function _ result ->
+            1 + waitingFor result
+
+        _ ->
+            0
+
+
+aboutVariable : List Slot -> Type Int -> Type Int -> Maybe String
+aboutVariable slots found wanted =
+    let
+        named tipe =
+            case tipe of
+                Variable variable ->
+                    case Show.variable slots variable of
+                        Named known ->
+                            Just known
+
+                        _ ->
+                            Nothing
+
+                _ ->
+                    Nothing
+
+        name =
+            case named wanted of
+                Nothing ->
+                    named found
+
+                some ->
+                    some
+    in
+    Maybe.map
+        (\variable ->
+            "the annotation says `"
+                ++ variable
+                ++ "`, which stands for any type the caller chooses, so it cannot be a certain one here."
+        )
+        name
+
+
+{-| Whether a type could be one that is not known in full.
+-}
+mayBe : List Slot -> Type Int -> Type Int -> Bool
+mayBe slots unknown tipe =
+    if isNumberVariable slots unknown then
+        mayBeNumber slots tipe
+
+    else if isNumberVariable slots tipe then
+        mayBeNumber slots unknown
+
+    else
+        case ( unknown, tipe ) of
+            ( Constructor name parts, Constructor other others ) ->
+                name == other && List.length parts == List.length others && List.all identity (List.map2 (mayBe slots) parts others)
+
+            ( Variable _, _ ) ->
+                isUnknown slots unknown || unknown == tipe
+
+            _ ->
+                unknown == tipe
+
+
+missingFields : List String -> String
+missingFields names =
+    "the "
+        ++ listed "field" names
+        ++ (if List.length names == 1 then " is missing" else " are missing")
+
+
+{-| ``field `a` `` or ``fields `a`, `b` and `c` ``.
+-}
+listed : String -> List String -> String
+listed what names =
+    case List.last names of
+        Nothing ->
+            "such " ++ what
+
+        Just last ->
+            case List.take (List.length names - 1) names of
+                [] ->
+                    what ++ " " ++ quoted last
+
+                before ->
+                    what ++ "s " ++ String.join ", " (List.map quoted before) ++ " and " ++ quoted last
+
+
+quoted : String -> String
+quoted name =
+    "`" ++ name ++ "`"
+
+
+capital : String -> String
+capital text =
+    String.toUpper (String.left 1 text) ++ String.dropLeft 1 text
+
+
+{-| `1st`, `2nd` and so on.
+-}
+ordinal : Int -> String
+ordinal number =
+    let
+        ending =
+            if modBy 100 number >= 11 && modBy 100 number <= 13 then
+                "th"
+
+            else
+                case modBy 10 number of
+                    1 ->
+                        "st"
+
+                    2 ->
+                        "nd"
+
+                    3 ->
+                        "rd"
+
+                    _ ->
+                        "th"
+    in
+    String.fromInt number ++ ending

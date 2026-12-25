@@ -1,7 +1,7 @@
 module Type exposing
     ( Type(..), Field, Scheme, Constraint, mono
     , function, arguments, applied, extended, substitute, variables, quantify
-    , toString, schemeToString
+    , toString, schemeToString, letter, unqualified, isAtom
     )
 
 {-| Types as they are written and as modules give them to each other. The types that inference works on, which change
@@ -17,7 +17,7 @@ while it runs, are `Infer.State`'s.
 
 # Showing
 
-@docs toString, schemeToString
+@docs toString, schemeToString, letter, unqualified, isAtom
 
 -}
 
@@ -311,6 +311,8 @@ nameAll names seen =
     List.foldl name ( names, 0 ) seen |> Tuple.first
 
 
+{-| The name of a variable that has none, by how many there are before it.
+-}
 letter : Int -> String
 letter count =
     let
@@ -389,6 +391,8 @@ writePart name part before =
         write name part (before ++ " (") ++ ")"
 
 
+{-| Whether an argument of a constructor needs no parentheses.
+-}
 isAtom : Type v -> Bool
 isAtom tipe =
     case tipe of
@@ -399,6 +403,9 @@ isAtom tipe =
             List.isEmpty parts
 
         Applied _ _ ->
+            False
+
+        UnresolvedType ->
             False
 
         _ ->

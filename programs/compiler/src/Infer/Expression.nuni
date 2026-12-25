@@ -8,10 +8,12 @@ module Infer.Expression exposing (group)
 
 import Dict
 import Infer.Class as Class
+import Infer.Fit as Fit exposing (Place(..), fit)
+import Infer.Messages as Messages
 import Infer.Scheme as Scheme
 import Infer.State exposing (..)
 import Infer.Unify as Unify
-import Resolved exposing (Binding(..), Definition, Expression, Meaning(..), Pattern, Shape(..), Signature(..))
+import Resolved exposing (Binding(..), Definition, Expression, Line(..), Meaning(..), Pattern, Shape(..), Signature(..))
 import Tree exposing (Span)
 import Type exposing (Scheme, Type(..))
 
@@ -31,25 +33,33 @@ group env bindings =
     let
         inner =
             deeper env
+
+        solve before tipes =
+            gathering (both (define inner) bindings tipes)
+                |> andThen (\( _, needs ) -> Class.reduce env needs)
+                |> andThen
+                    (\atoms ->
+                        (if List.any takesApart bindings then
+                            Class.restrict env atoms
+
+                         else
+                            succeed ()
+                        )
+                            |> then_ (every (settle env atoms) bindings)
+                            |> then_ (isWorse before)
+                            |> andThen (\isQuiet -> Class.passOut env isQuiet atoms)
+                    )
     in
     each (declare inner) bindings
-        |> andThen
-            (\tipes ->
-                gathering (both (define inner) bindings tipes)
-                    |> andThen (\( _, needs ) -> Class.reduce env needs)
-                    |> andThen
-                        (\atoms ->
-                            (if List.any takesApart bindings then
-                                Class.restrict env atoms
-
-                             else
-                                succeed ()
-                            )
-                                |> then_ (every (settle env atoms) bindings)
-                                |> then_ (Class.passOut env atoms)
-                        )
-            )
+        |> andThen (\tipes -> count |> andThen (\before -> solve before tipes))
         |> then_ (every (check inner) bindings)
+
+
+{-| Whether there are other problems than there were before.
+-}
+isWorse : Int -> Infer Bool
+isWorse before =
+    count |> map (\now -> now /= before)
 
 
 takesApart : Binding -> Bool
@@ -60,6 +70,13 @@ takesApart binding =
 
         Define _ ->
             False
+
+
+{-| The token of a name.
+-}
+at : Int -> Span
+at token =
+    { first = token, end = token + 1 }
 
 
 {-| Gives what a binding binds a type, before anything is looked at.
@@ -96,14 +113,14 @@ define env binding tipe =
             case definition.signature of
                 Unsigned ->
                     function env definition.parameters definition.body
-                        |> andThen (\found -> Unify.same definition.binder found tipe)
+                        |> andThen (\found -> fit env (at definition.binder) Other found tipe)
 
                 _ ->
                     succeed ()
 
         Destructure _ body ->
             expression env body
-                |> andThen (\found -> Unify.same body.span.first found tipe)
+                |> andThen (\found -> fit env body.span Taken found tipe)
 
 
 {-| Gives what is bound without an annotation its scheme.
@@ -126,7 +143,7 @@ settle env atoms binding =
 generalize : Env -> List Need -> Int -> Infer ()
 generalize env atoms binder =
     schemeOf binder
-        |> andThen (Scheme.instantiate env binder)
+        |> andThen (Scheme.instantiate env (at binder))
         |> andThen (Scheme.generalize env atoms)
         |> andThen (bind binder)
 
@@ -141,28 +158,32 @@ check env binding =
                 Unsigned ->
                     succeed ()
 
-                Signed _ ->
+                Signed { node } ->
                     schemeOf definition.binder
-                        |> andThen (\scheme -> checkAgainst env definition (List.length scheme.names) scheme)
+                        |> andThen (\scheme -> checkAgainst env definition [ node ] (List.length scheme.names) scheme)
 
                 Required named scheme ->
-                    checkAgainst env definition named scheme
+                    checkAgainst env definition [] named scheme
 
         Destructure _ _ ->
             succeed ()
 
 
-{-| Checks a definition against a scheme. In it the scheme's variables are types of their own that are in the classes of
-the context, the first of them can be named, and its own name has just the one type.
+{-| Checks a definition against a scheme, which is from the annotation at a node if there is one. In it the scheme's
+variables are types of their own that are in the classes of the context, the first of them can be named, and its own
+name has just the one type.
 -}
-checkAgainst : Env -> Definition -> Int -> Scheme -> Infer ()
-checkAgainst env definition named scheme =
-    each (\name -> new (Rigid name)) scheme.names
+checkAgainst : Env -> Definition -> List Int -> Int -> Scheme -> Infer ()
+checkAgainst env definition nodes named scheme =
+    each (\name -> new (Rigid env.level name)) scheme.names
         |> andThen
             (\variables ->
                 let
                     given { className, variable } =
-                        { className = className, tipe = List.get variable variables |> Maybe.withDefault 0, token = definition.binder }
+                        { className = className
+                        , tipe = List.get variable variables |> Maybe.withDefault 0
+                        , span = at definition.binder
+                        }
 
                     inner =
                         { env
@@ -170,21 +191,54 @@ checkAgainst env definition named scheme =
                                 List.map2 Tuple.pair (List.take named scheme.names) variables
                                     |> List.foldl (\( name, variable ) -> Dict.insert name variable) env.variables
                             , givens = env.givens ++ List.map given scheme.context
+                            , annotations = List.map (Tuple.pair variables) nodes ++ env.annotations
+                            , checked = definition.name
                         }
 
                     outer =
                         { env | level = env.level - 1 }
+
+                    checked before =
+                        Scheme.build variables scheme.tipe
+                            |> andThen
+                                (\tipe ->
+                                    bindMono definition.binder tipe
+                                        |> then_ (gathering (checkFunction inner definition.parameters definition.body tipe))
+                                )
+                            |> andThen (\( _, needs ) -> Class.reduce { inner | level = outer.level } needs)
+                            |> andThen (\atoms -> isWorse before |> andThen (\isQuiet -> Class.passOut outer isQuiet atoms))
                 in
-                Scheme.build variables scheme.tipe
-                    |> andThen
-                        (\tipe ->
-                            bindMono definition.binder tipe
-                                |> then_ (gathering (checkFunction inner definition.parameters definition.body tipe))
-                        )
-                    |> andThen (\( _, needs ) -> Class.reduce { inner | level = outer.level } needs)
-                    |> andThen (Class.passOut outer)
+                count
+                    |> andThen checked
                     |> then_ (bind definition.binder scheme)
+                    |> then_
+                        (if outer.level > 0 then
+                            staysFree outer (List.head nodes |> Maybe.map (Tree.span env.tree) |> Maybe.withDefault (at definition.binder)) variables
+
+                         else
+                            succeed ()
+                        )
             )
+
+
+{-| Reports an annotation at some tokens that has a variable that is not free, but a type of the definition around it.
+-}
+staysFree : Env -> Span -> List Int -> Infer ()
+staysFree env span variables state =
+    let
+        isBound variable =
+            case slot state.slots (root state.slots variable) of
+                Rigid depth _ ->
+                    depth <= env.level
+
+                _ ->
+                    False
+    in
+    if List.any isBound variables then
+        report env (at span.first) 4003 Messages.escaped state
+
+    else
+        Done () state
 
 
 {-| The type of patterns and what they are for, as a function.
@@ -218,13 +272,26 @@ checkFunction env parameters body tipe =
         first :: rest ->
             pattern env first
                 |> andThen
-                    (\found ->
-                        Unify.split env body.span.first tipe
-                            |> andThen
-                                (\( argument, result ) ->
-                                    Unify.same body.span.first found argument
-                                        |> then_ (checkFunction env rest body result)
+                    (\found state ->
+                        let
+                            checked argument result =
+                                fit env first.span Parameter found argument
+                                    |> then_ (checkFunction env rest body result)
+                        in
+                        case slot state.slots (root state.slots tipe) of
+                            FunctionOf argument result ->
+                                checked argument result state
+
+                            Whole _ (Function argument result) ->
+                                (whole argument |> andThen (\from -> whole result |> andThen (checked from))) state
+
+                            _ ->
+                                -- More parameters than the annotation has, which is reported where names are looked up.
+                                (function env rest body
+                                    |> andThen (\result -> new (FunctionOf found result))
+                                    |> andThen (\made -> fit env body.span Result made tipe)
                                 )
+                                    state
                     )
 
         [] ->
@@ -270,7 +337,7 @@ pattern env { span, shape } =
             flexible env
                 |> andThen
                     (\element ->
-                        every (\part -> pattern env part |> andThen (Unify.same 0 element)) parts
+                        every (\part -> pattern env part |> andThen (\found -> fit env part.span InnerPattern found element)) parts
                             |> then_ (new (listOf element))
                     )
 
@@ -280,7 +347,7 @@ pattern env { span, shape } =
                 |> andThen
                     (\tipe ->
                         pattern env tail
-                            |> andThen (\rest -> Unify.same 0 rest tipe)
+                            |> andThen (\rest -> fit env tail.span InnerPattern rest tipe)
                             |> map (\_ -> tipe)
                     )
 
@@ -292,29 +359,38 @@ pattern env { span, shape } =
                     )
 
         ConstructorPattern { scheme } parts ->
-            Scheme.instantiate env span.first scheme
+            Scheme.instantiate env span scheme
                 |> andThen (constructor env parts)
 
         UnresolvedPattern parts ->
-            every (pattern env) parts |> then_ (flexible env)
+            every (pattern env >> andThen Unify.poison) parts |> then_ (new Broken)
 
 
-{-| The type that is left of a constructor's when it has its arguments.
+{-| What a constructor makes with these arguments. If there are too many or too few that is reported where names are
+looked up.
 -}
 constructor : Env -> List Pattern -> Int -> Infer Int
-constructor env parts tipe =
-    case parts of
-        first :: rest ->
-            Unify.split env 0 tipe
-                |> andThen
-                    (\( argument, result ) ->
-                        pattern env first
-                            |> andThen (\found -> Unify.same 0 found argument)
-                            |> then_ (constructor env rest result)
-                    )
+constructor env parts tipe state =
+    let
+        next argument result =
+            case parts of
+                first :: rest ->
+                    pattern env first
+                        |> andThen (\found -> fit env first.span InnerPattern found argument)
+                        |> then_ (constructor env rest result)
 
-        [] ->
-            succeed tipe
+                [] ->
+                    constructor env [] result
+    in
+    case slot state.slots (root state.slots tipe) of
+        FunctionOf argument result ->
+            next argument result state
+
+        Whole _ (Function argument result) ->
+            (whole argument |> andThen (\from -> whole result |> andThen (next from))) state
+
+        _ ->
+            (every (pattern env >> andThen Unify.poison) parts |> map (\_ -> tipe)) state
 
 
 listOf : Int -> Slot
@@ -357,16 +433,16 @@ typeOf : Env -> Span -> Meaning -> Infer Int
 typeOf env span meaning =
     case meaning of
         Local binder ->
-            schemeOf binder |> andThen (Scheme.instantiate env span.first)
+            schemeOf binder |> andThen (Scheme.instantiate env span)
 
         Global scheme ->
-            Scheme.instantiate env span.first scheme
+            Scheme.instantiate env span scheme
 
         Call called arguments ->
-            expression env called |> andThen (call env span.first arguments)
+            expression env called |> andThen (call env called arguments (Argument called arguments) 0)
 
         IntLiteral ->
-            number env span.first
+            number env span
 
         StringLiteral ->
             whole string
@@ -384,26 +460,29 @@ typeOf env span meaning =
             flexible env
 
         Unresolved ->
-            flexible env
+            new Broken
 
         Access record name ->
             expression env record
-                |> andThen (field env span.first name)
+                |> andThen
+                    (\found ->
+                        withField env name
+                            |> andThen (\( whole_, tipe ) -> fit env span (Accessed name) found whole_ |> map (\_ -> tipe))
+                    )
 
         Accessor name ->
-            flexible env
-                |> andThen
-                    (\record ->
-                        field env span.first name record
-                            |> andThen (\tipe -> new (FunctionOf record tipe))
-                    )
+            withField env name |> andThen (\( whole_, tipe ) -> new (FunctionOf whole_ tipe))
 
         If branches otherwise ->
             flexible env
                 |> andThen
                     (\result ->
-                        every (if_ env (\branch -> expect env branch result)) branches
-                            |> then_ (expect env otherwise result)
+                        let
+                            see branch =
+                                expect env (IfBranch branches) branch result
+                        in
+                        every (if_ env see) branches
+                            |> then_ (see otherwise)
                             |> map (\_ -> result)
                     )
 
@@ -414,7 +493,7 @@ typeOf env span meaning =
                         flexible env
                             |> andThen
                                 (\result ->
-                                    every (branch_ env tipe (\branch -> expect env branch result)) branches
+                                    every (branch_ env tipe (\branch -> expect env (CaseBranch branches) branch result)) branches
                                         |> map (\_ -> result)
                                 )
                     )
@@ -423,6 +502,10 @@ typeOf env span meaning =
             every (group env) groups
                 |> then_ (expression env body)
 
+        Do lines last ->
+            flexible env
+                |> andThen (\tipe -> do_ env (at span.first) lines last tipe False |> map (\_ -> tipe))
+
         Lambda parameters body ->
             function env parameters body
 
@@ -430,7 +513,7 @@ typeOf env span meaning =
             flexible env
                 |> andThen
                     (\element ->
-                        every (\part -> expect env part element) parts
+                        every (\part -> expect env (Item parts) part element) parts
                             |> then_ (new (listOf element))
                     )
 
@@ -447,64 +530,68 @@ typeOf env span meaning =
                         |> andThen (\members -> whole NoFields |> andThen (\rest -> new (RecordOf members rest)))
 
         Update record fields ->
-            update env span.first record (List.sortBy Tuple.first fields)
+            update env record (List.sortBy Tuple.first fields)
 
         Negate inner ->
-            number env span.first
-                |> andThen (\tipe -> expect env inner tipe |> map (\_ -> tipe))
+            number env span
+                |> andThen (\tipe -> expect env Negated inner tipe |> map (\_ -> tipe))
 
 
 {-| Checks that an expression has a type.
 -}
-expect : Env -> Expression -> Int -> Infer ()
-expect env value tipe =
+expect : Env -> Place -> Expression -> Int -> Infer ()
+expect env place value tipe =
     expression env value
-        |> andThen (\found -> Unify.same value.span.first found tipe)
+        |> andThen (\found -> fit env value.span place found tipe)
 
 
 {-| The type of a whole number, which is any in `Num`.
 -}
-number : Env -> Int -> Infer Int
-number env token =
+number : Env -> Span -> Infer Int
+number env span =
     flexible env
-        |> andThen (\tipe -> need { className = "Basics.Num", tipe = tipe, token = token } |> map (\_ -> tipe))
+        |> andThen (\tipe -> need { className = "Basics.Num", tipe = tipe, span = span } |> map (\_ -> tipe))
 
 
-{-| What is left of a function's type when it has some arguments.
+{-| What is left of a function's type when it has some of its arguments. The place is that of each argument, and so many
+came before.
 -}
-call : Env -> Int -> List Expression -> Int -> Infer Int
-call env token arguments called =
-    case arguments of
-        first :: rest ->
-            Unify.split env token called
+call : Env -> Expression -> List Expression -> Place -> Int -> Int -> Infer Int
+call env called arguments place taken tipe =
+    case List.get taken arguments of
+        Just argument ->
+            expression env argument
                 |> andThen
-                    (\( argument, result ) ->
-                        expect env first argument
-                            |> then_ (call env token rest result)
+                    (\found ->
+                        Fit.split env called.span (Called called arguments taken) tipe
+                            |> andThen
+                                (\( wanted, result ) ->
+                                    fit env argument.span place found wanted
+                                        |> then_ (call env called arguments place (taken + 1) result)
+                                )
                     )
 
-        [] ->
-            succeed called
+        Nothing ->
+            succeed tipe
 
 
-{-| The type of a field of a record.
+{-| A record that has a field, and the field's type.
 -}
-field : Env -> Int -> String -> Int -> Infer Int
-field env token name record =
+withField : Env -> String -> Infer ( Int, Int )
+withField env name =
     flexible env
         |> andThen
             (\tipe ->
                 flexible env
                     |> andThen (\rest -> new (RecordOf [ Member name tipe ] rest))
-                    |> andThen (Unify.same token record)
-                    |> map (\_ -> tipe)
+                    |> map (\record -> ( record, tipe ))
             )
 
 
 {-| The type of a record with other values in some fields, which is the record's own.
 -}
-update : Env -> Int -> Expression -> List ( String, Expression ) -> Infer Int
-update env token record fields =
+update : Env -> Expression -> List ( String, Expression ) -> Infer Int
+update env record fields =
     expression env record
         |> andThen
             (\tipe ->
@@ -513,9 +600,12 @@ update env token record fields =
                         (\members ->
                             flexible env
                                 |> andThen (\rest -> new (RecordOf members rest))
-                                |> andThen (Unify.same token tipe)
-                                |> then_ (both (\( _, value ) member -> expect env value member.tipe) fields members)
-                                |> map (\_ -> tipe)
+                                |> andThen
+                                    (\wanted ->
+                                        fit env record.span (Updated fields) tipe wanted
+                                            |> then_ (both (\( name, value ) member -> expect env (NewValue name) value member.tipe) fields members)
+                                            |> map (\_ -> wanted)
+                                    )
                         )
             )
 
@@ -523,14 +613,14 @@ update env token record fields =
 if_ : Env -> (Expression -> Infer ()) -> ( Expression, Expression ) -> Infer ()
 if_ env see ( condition, branch ) =
     whole bool
-        |> andThen (expect env condition)
+        |> andThen (expect env Condition condition)
         |> then_ (see branch)
 
 
 branch_ : Env -> Int -> (Expression -> Infer ()) -> ( Pattern, Expression ) -> Infer ()
 branch_ env subject see ( shape, branch ) =
     pattern env shape
-        |> andThen (\tipe -> Unify.same branch.span.first tipe subject)
+        |> andThen (\tipe -> fit env shape.span CasePattern tipe subject)
         |> then_ (see branch)
 
 
@@ -553,8 +643,117 @@ checkExpression env value tipe =
                     every (group env) groups
                         |> then_ (checkExpression env body tipe)
 
+                Do lines last ->
+                    do_ env (at value.span.first) lines last tipe True
+
                 _ ->
                     typeOf env value.span value.meaning
-                        |> andThen (\found -> Unify.same value.span.first found tipe)
+                        |> andThen (\found -> fit env value.span Result found tipe)
     in
     inBranches |> then_ (note env value.span tipe) |> map (\_ -> ())
+
+
+
+-- DO
+
+
+{-| Checks the lines of a `do` against its type: each step gives something of that, and what it finds is what the lines
+after it have names for. `start` is where the word `do` is. As the calls of `andThen` that they are, the last line would come first, and a step would be
+the argument of a function that is not in the program. The type may be one that is known before.
+-}
+do_ : Env -> Span -> List Line -> Expression -> Int -> Bool -> Infer ()
+do_ env start lines last tipe isKnown =
+    case lines of
+        (Definitions _ groups) :: rest ->
+            every (group env) groups |> then_ (doRest env start rest last tipe isKnown)
+
+        (Step span names step) :: rest ->
+            let
+                checked chain isWrong =
+                    expect env StepLine step chain.step
+                        |> then_ (pattern env names)
+                        |> andThen (\found -> fit env names.span (placeOf names step) found chain.found)
+                        |> then_ (note env span chain.next)
+                        |> then_
+                            (if isWrong then
+                                -- No line can be right, so those below are checked on their own.
+                                doRest env start rest last chain.gives False
+
+                             else
+                                doRest env start rest last tipe isKnown
+                            )
+            in
+            andThenAt env start
+                |> andThen
+                    (\chain ->
+                        count
+                            |> andThen (\before -> fit env span Block chain.gives tipe |> then_ (isWorse before))
+                            |> andThen (checked chain)
+                    )
+
+        [] ->
+            if isKnown then
+                checkExpression env last tipe
+
+            else
+                expect env LastLine last tipe
+
+
+{-| The lines after one.
+-}
+doRest : Env -> Span -> List Line -> Expression -> Int -> Bool -> Infer ()
+doRest env start lines last tipe isKnown =
+    let
+        noted =
+            case lines of
+                (Definitions span _) :: _ ->
+                    note env span tipe
+
+                (Step span _ _) :: _ ->
+                    note env span tipe
+
+                [] ->
+                    succeed tipe
+    in
+    noted |> then_ (do_ env start lines last tipe isKnown)
+
+
+placeOf : Pattern -> Expression -> Place
+placeOf names step =
+    if names.shape == UnitPattern && names.span == step.span then
+        Alone
+
+    else
+        Found
+
+
+{-| The types in `andThen` for a line: of the function that is the lines after it, of what the step finds, of the step
+and of what the `do` gives.
+-}
+andThenAt : Env -> Span -> Infer { next : Int, found : Int, step : Int, gives : Int }
+andThenAt env span =
+    Scheme.instantiate env span andThenScheme
+        |> andThen (note env span)
+        |> andThen (Fit.split env span Other)
+        |> andThen
+            (\( next, rest ) ->
+                Fit.split env span Other next
+                    |> andThen
+                        (\( found, _ ) ->
+                            Fit.split env span Other rest
+                                |> map (\( step, gives ) -> { next = next, found = found, step = step, gives = gives })
+                        )
+            )
+
+
+{-| The method of `Chain`, which `do` means whatever is in scope: `(a -> m b) -> m a -> m b`.
+-}
+andThenScheme : Scheme
+andThenScheme =
+    { names = [ "m", "a", "b" ]
+    , context = [ { className = "Basics.Chain", variable = 0 } ]
+    , tipe =
+        Function
+            (Function (Variable 1) (Applied 0 [ Variable 2 ]))
+            (Function (Applied 0 [ Variable 1 ]) (Applied 0 [ Variable 2 ]))
+    }

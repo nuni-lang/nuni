@@ -551,8 +551,8 @@ defaultsOf scope node =
 
         withClass definition =
             case definition.signature of
-                Signed { context, tipe } ->
-                    { definition | signature = Signed { context = own :: context, tipe = tipe } }
+                Signed annotation ->
+                    { definition | signature = Signed { annotation | context = own :: annotation.context } }
 
                 _ ->
                     definition

@@ -1,18 +1,19 @@
 module Infer.State exposing
-    ( Infer, Step(..), State, Slot(..), Member, Need, Problem, What(..), start
-    , succeed, fail, map, andThen, then_, each, every, both
+    ( Infer, Step(..), State, Slot(..), Member, Need, Failure(..), start
+    , succeed, map, andThen, then_, each, every, both
     , Env, deeper, new, flexible, anyDepth, whole, free, root, slot, put
     , schemeOf, bind, bindMono, need, gathering, note
+    , tell, report, count
     )
 
 {-| Inference as steps that each take what is known so far and give what is known after them.
 
-@docs Infer, Step, State, Slot, Member, Need, Problem, What, start
+@docs Infer, Step, State, Slot, Member, Need, Failure, start
 
 
 # Steps
 
-@docs succeed, fail, map, andThen, then_, each, every, both
+@docs succeed, map, andThen, then_, each, every, both
 
 
 # Types while they are found out
@@ -24,15 +25,22 @@ module Infer.State exposing
 
 @docs schemeOf, bind, bindMono, need, gathering, note
 
+
+# Problems
+
+@docs tell, report, count
+
 -}
 
 import Dict exposing (Dict)
 import Interface exposing (Instances)
-import Tree exposing (Span)
+import Report exposing (Phase(..), Report)
+import Tree exposing (Span, Tree)
 import Type exposing (Scheme, Type(..))
 
 
-{-| A step of inference that finds an `a`, or that something is wrong.
+{-| A step of inference that finds an `a`. Only making two types one can fail, which whoever asks for it reports, so
+that all else goes on.
 -}
 type alias Infer a =
     State -> Step a
@@ -42,36 +50,54 @@ type alias Infer a =
 -}
 type Step a
     = Done a State
-    | Failed Problem
+    | Failed Failure State
+
+
+{-| Why two types can not be one: these two parts of them differ, as they were before, or one is in the other.
+-}
+type Failure
+    = Mismatch Int Int
+    | Infinite
 
 
 {-| What is known so far. A type is a place in `slots`. `schemes` has the types of the module's values, each at the
 token that names it. `needs` are the classes that types must be in, in the order in which they came up. `seen` has the
 type of every expression if someone wants to know.
+
+`reports` are the problems so far. `failed` tells which types did not fit, each by how many types there were then, and
+`explained` those whose report has to say all of both types: this takes a copy of all that is known, so it is for a
+second time through the module, when it is clear which they are.
+
 -}
 type alias State =
     { slots : List Slot
     , schemes : List Scheme
     , needs : List Need
     , seen : List ( Span, Int )
+    , reports : List Report
+    , failed : List Int
+    , explained : List Int
     }
 
 
 {-| What is known of a type.
 
-  - `Flexible` is nothing yet. The number is how deep in definitions it was made: what is deeper than a definition when
-    that is done is free to be any type each time the definition is used.
+  - `Flexible` is nothing yet, or that it is a number's. The depth is how deep in definitions it was made: what is
+    deeper than a definition when that is done is free to be any type each time the definition is used.
   - `Linked` is the same type as another.
-  - `Rigid` is a variable of an annotation, which is a type of its own.
-  - `Whole` is a type without anything to find out.
+  - `Rigid` is a variable of an annotation, which is a type of its own. Its depth is that of all that it is part of.
+  - `Whole` is a type without anything to find out. It may be one that is written somewhere, which stays as it is
+    whatever happens to those that should be the same.
+  - `Broken` has a problem that is reported, so it fits everything.
   - The others are types made of others.
 
 -}
 type Slot
-    = Flexible Int
+    = Flexible Bool Int
     | Linked Int
-    | Rigid String
-    | Whole (Type Int)
+    | Rigid Int String
+    | Whole Bool (Type Int)
+    | Broken
     | FunctionOf Int Int
     | ConstructorOf String (List Int)
     | AppliedOf Int (List Int)
@@ -87,37 +113,27 @@ type alias Member =
     }
 
 
-{-| A class that a type must be in, for what stands at a token.
+{-| A class that a type must be in, for what stands at a place.
 -}
 type alias Need =
     { className : String
     , tipe : Int
-    , token : Int
+    , span : Span
     }
 
 
-{-| Something wrong at a token.
+{-| Nothing is known. The module has this many tokens, and these are to be explained.
 -}
-type alias Problem =
-    { token : Int
-    , what : What
+start : Int -> List Int -> State
+start tokens explained =
+    { slots = []
+    , schemes = List.repeat tokens (Type.mono Unit)
+    , needs = []
+    , seen = []
+    , reports = []
+    , failed = []
+    , explained = explained
     }
-
-
-{-| What can be wrong with types.
--}
-type What
-    = Mismatch
-    | Infinite
-    | NotInClass String
-    | Ambiguous String
-
-
-{-| Nothing is known. The module has this many tokens.
--}
-start : Int -> State
-start count =
-    { slots = [], schemes = List.repeat count (Type.mono Unit), needs = [], seen = [] }
 
 
 
@@ -131,13 +147,6 @@ succeed a state =
     Done a state
 
 
-{-| Stops.
--}
-fail : Problem -> Infer a
-fail problem _ =
-    Failed problem
-
-
 {-| Changes what a step finds.
 -}
 map : (a -> b) -> Infer a -> Infer b
@@ -146,8 +155,8 @@ map change step state =
         Done a after ->
             Done (change a) after
 
-        Failed problem ->
-            Failed problem
+        Failed failure after ->
+            Failed failure after
 
 
 {-| A step and then one that depends on what it found.
@@ -158,8 +167,8 @@ andThen next step state =
         Done a after ->
             next a after
 
-        Failed problem ->
-            Failed problem
+        Failed failure after ->
+            Failed failure after
 
 
 {-| A step after one that finds nothing of interest.
@@ -170,8 +179,8 @@ then_ next step state =
         Done _ after ->
             next after
 
-        Failed problem ->
-            Failed problem
+        Failed failure after ->
+            Failed failure after
 
 
 {-| A step for every element, in order.
@@ -189,8 +198,8 @@ eachHelp step list found state =
                 Done b after ->
                     eachHelp step rest (List.push b found) after
 
-                Failed problem ->
-                    Failed problem
+                Failed failure after ->
+                    Failed failure after
 
         [] ->
             Done found state
@@ -206,8 +215,8 @@ every step list state =
                 Done _ after ->
                     every step rest after
 
-                Failed problem ->
-                    Failed problem
+                Failed failure after ->
+                    Failed failure after
 
         [] ->
             Done () state
@@ -223,8 +232,8 @@ both step left right state =
                 Done _ after ->
                     both step restLeft restRight after
 
-                Failed problem ->
-                    Failed problem
+                Failed failure after ->
+                    Failed failure after
 
         _ ->
             Done () state
@@ -235,12 +244,16 @@ both step left right state =
 
 
 {-| What does not change while a definition is looked at: how deep it is, what the type variables stand for that it can
-name, what classes these are in, and the instances there are.
+name, what classes these are in, and the instances there are. `annotations` has the node of each annotation around it
+with its variables, and `checked` is what the innermost of them is of.
 -}
 type alias Env =
     { level : Int
     , variables : Dict String Int
     , givens : List Need
+    , annotations : List ( List Int, Int )
+    , checked : String
+    , tree : Tree
     , instances : Instances
     , superclasses : Dict String (List String)
     , isNoting : Bool
@@ -265,7 +278,7 @@ new made state =
 -}
 flexible : Env -> Infer Int
 flexible env =
-    new (Flexible env.level)
+    new (Flexible False env.level)
 
 
 {-| How deep a variable is that its definition can use for any type. What is deeper than a definition stays so.
@@ -279,7 +292,7 @@ anyDepth =
 -}
 whole : Type Int -> Infer Int
 whole tipe =
-    new (Whole tipe)
+    new (Whole True tipe)
 
 
 {-| How a scheme says that a variable is a type here and not one of its own, and back: numbers from 0 are its own.
@@ -305,7 +318,7 @@ root slots tipe =
 -}
 slot : List Slot -> Int -> Slot
 slot slots tipe =
-    List.get tipe slots |> Maybe.withDefault (Whole Unit)
+    List.get tipe slots |> Maybe.withDefault Broken
 
 
 {-| Makes something known of a type.
@@ -340,11 +353,28 @@ bindMono binder tipe =
     bind binder (Type.mono (Variable (free tipe)))
 
 
-{-| Asks that a type is in a class.
+{-| Asks that a type is in a class. If that is `Num`, the type can only become a number's.
 -}
 need : Need -> Infer ()
 need wanted state =
-    Done () { state | needs = List.push wanted state.needs }
+    let
+        after =
+            { state | needs = List.push wanted state.needs }
+    in
+    if wanted.className == "Basics.Num" then
+        let
+            place =
+                root after.slots wanted.tipe
+        in
+        case slot after.slots place of
+            Flexible False depth ->
+                put place (Flexible True depth) after
+
+            _ ->
+                Done () after
+
+    else
+        Done () after
 
 
 {-| What a step finds, with the needs that came up in it, which are then for the caller to see to.
@@ -355,8 +385,8 @@ gathering step state =
         Done a after ->
             Done ( a, after.needs ) { after | needs = state.needs }
 
-        Failed problem ->
-            Failed problem
+        Failed failure after ->
+            Failed failure after
 
 
 {-| Remembers the type of an expression.
@@ -368,3 +398,28 @@ note env span tipe state =
 
     else
         Done tipe state
+
+
+
+-- PROBLEMS
+
+
+{-| Reports a problem.
+-}
+tell : Report -> Infer ()
+tell problem state =
+    Done () { state | reports = List.push problem state.reports }
+
+
+{-| Reports a problem at a place, with its code and its message.
+-}
+report : Env -> Span -> Int -> String -> Infer ()
+report env span code message =
+    tell (Report.error Types code (Tree.place env.tree span) message)
+
+
+{-| How many problems there are.
+-}
+count : Infer Int
+count state =
+    Done (List.length state.reports) state

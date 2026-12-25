@@ -1,6 +1,6 @@
 module Resolved exposing
     ( Module, Union, Instance
-    , Expression, Meaning(..), Pattern, Shape(..), Binding(..), Definition, Signature(..), Annotation
+    , Expression, Meaning(..), Line(..), Pattern, Shape(..), Binding(..), Definition, Signature(..), Annotation
     , binders, boundBy, ordered
     )
 
@@ -17,7 +17,7 @@ it where it is defined, so no two are alike.
 
 # Values
 
-@docs Expression, Meaning, Pattern, Shape, Binding, Definition, Signature, Annotation
+@docs Expression, Meaning, Line, Pattern, Shape, Binding, Definition, Signature, Annotation
 
 
 # Bindings
@@ -102,7 +102,16 @@ type Meaning
     | If (List ( Expression, Expression )) Expression
     | Case Expression (List ( Pattern, Expression ))
     | Let (List (List Binding)) Expression
+    | Do (List Line) Expression
     | Unresolved
+
+
+{-| A line of a `do` but for the last, and where it and all the lines after it stand: a step with the pattern for what it
+finds, or definitions. A step without a pattern has `()` for it, at its own place.
+-}
+type Line
+    = Step Span Pattern Expression
+    | Definitions Span (List (List Binding))
 
 
 {-| A pattern and where it stands.
@@ -159,10 +168,12 @@ type Signature
     | Required Int Scheme
 
 
-{-| A type as it is written, with its context. A name in it may be a variable of a definition around it.
+{-| A type as it is written, with its context, and the node it is at. A name in it may be a variable of a definition
+around it.
 -}
 type alias Annotation =
-    { context : List (Constraint String)
+    { node : Int
+    , context : List (Constraint String)
     , tipe : Type String
     }
 
@@ -284,7 +295,25 @@ uses expression found =
             List.foldl (Tuple.second >> uses) (uses subject found) branches
 
         Let groups body ->
-            List.foldl (\group before -> List.foldl (bodyOf >> uses) before group) found groups |> uses body
+            usesOfGroups groups found |> uses body
+
+        Do lines last ->
+            List.foldl usesOfLine found lines |> uses last
 
         _ ->
             found
+
+
+usesOfGroups : List (List Binding) -> List Int -> List Int
+usesOfGroups groups found =
+    List.foldl (\group before -> List.foldl (bodyOf >> uses) before group) found groups
+
+
+usesOfLine : Line -> List Int -> List Int
+usesOfLine line found =
+    case line of
+        Step _ _ step ->
+            uses step found
+
+        Definitions _ groups ->
+            usesOfGroups groups found

@@ -111,7 +111,7 @@ annotation scope node =
         under =
             Tree.children scope.tree node
     in
-    Result.map2 (\constraints written -> { context = constraints, tipe = written })
+    Result.map2 (\constraints written -> { node = node, context = constraints, tipe = written })
         (context scope under)
         (List.last under |> Maybe.map (tipe scope) |> Maybe.withDefault (Ok Unit))
 

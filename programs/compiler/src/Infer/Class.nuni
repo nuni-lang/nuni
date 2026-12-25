@@ -7,24 +7,38 @@ module Infer.Class exposing (reduce, passOut, restrict, derive)
 -}
 
 import Dict exposing (Dict)
+import Infer.Messages as Messages
+import Infer.Show as Show
 import Infer.State exposing (..)
 import Infer.Unify as Unify
 import Interface exposing (Instances)
+import Report exposing (Edit, Fix, Phase(..), Report)
 import Resolved exposing (Union)
 import Set exposing (Set)
+import Syntax exposing (NodeKind(..))
+import Tree
 import Type exposing (Constraint, Type(..))
 
 
 {-| Reduces needs to those on variables. What a type is made of must be in the classes that its instance asks for, and a
-variable of an annotation in those that its context has.
+variable of an annotation in those that its context has. What can not be is reported, once for each type.
 -}
 reduce : Env -> List Need -> Infer (List Need)
 reduce env needs =
-    reduceFrom env 0 needs Set.empty []
+    reduceFrom env 0 needs { seen = Set.empty, failed = [], atoms = [] } |> map .atoms
 
 
-reduceFrom : Env -> Int -> List Need -> Set ( Int, String ) -> List Need -> Infer (List Need)
-reduceFrom env at work done atoms =
+{-| What is done of some needs: those seen, by their type and class, the types with a problem, and the needs left.
+-}
+type alias Reduced =
+    { seen : Set ( Int, String )
+    , failed : List ( Int, String )
+    , atoms : List Need
+    }
+
+
+reduceFrom : Env -> Int -> List Need -> Reduced -> Infer Reduced
+reduceFrom env at work done =
     case List.get at work of
         Just wanted ->
             Unify.resolved wanted.tipe
@@ -33,82 +47,186 @@ reduceFrom env at work done atoms =
                         let
                             place =
                                 root state.slots wanted.tipe
-
-                            next more found =
-                                reduceFrom env (at + 1) (work ++ more) (Set.insert ( place, wanted.className ) done) found
-
-                            on tipes =
-                                List.map (\tipe -> { wanted | tipe = tipe }) tipes
-
-                            wrong =
-                                fail { token = wanted.token, what = NotInClass wanted.className }
                         in
-                        (case known of
-                            Whole tipe ->
+                        case known of
+                            Broken ->
+                                reduceFrom env (at + 1) work done state
+
+                            Whole isWritten tipe ->
                                 if constraints env.instances wanted.className tipe == Just [] then
-                                    reduceFrom env (at + 1) work done atoms
+                                    reduceFrom env (at + 1) work done state
 
                                 else
-                                    wrong
+                                    (Unify.open known |> andThen (\made -> reduceOne env at work done wanted (identity_ place isWritten made) made)) state
 
                             _ ->
-                                if Set.member ( place, wanted.className ) done then
-                                    reduceFrom env (at + 1) work done atoms
-
-                                else
-                                    case known of
-                                        Flexible _ ->
-                                            next [] (List.push { wanted | tipe = place } atoms)
-
-                                        Rigid _ ->
-                                            if isGiven env state.slots wanted.className place then
-                                                next [] atoms
-
-                                            else
-                                                wrong
-
-                                        ConstructorOf name parts ->
-                                            case Dict.get ( wanted.className, name ) env.instances of
-                                                Just context ->
-                                                    next (List.filterMap (onPart wanted parts) context) atoms
-
-                                                Nothing ->
-                                                    wrong
-
-                                        AppliedOf head _ ->
-                                            case slot state.slots (root state.slots head) of
-                                                Flexible depth ->
-                                                    if env.level > 0 && depth <= env.level then
-                                                        need { wanted | tipe = place } |> then_ (next [] atoms)
-
-                                                    else
-                                                        wrong
-
-                                                _ ->
-                                                    wrong
-
-                                        TupleOf parts ->
-                                            if isStructural wanted.className then
-                                                next (on parts) atoms
-
-                                            else
-                                                wrong
-
-                                        RecordOf members rest ->
-                                            if isStructural wanted.className then
-                                                next (on (List.map .tipe members ++ [ rest ])) atoms
-
-                                            else
-                                                wrong
-
-                                        _ ->
-                                            wrong
-                        )
-                            state
+                                reduceOne env at work done wanted ( place, "" ) known state
                     )
 
         Nothing ->
-            succeed atoms
+            succeed done
+
+
+{-| What tells types apart: their place, or their name if it is one that is written and has no parts.
+-}
+identity_ : Int -> Bool -> Slot -> ( Int, String )
+identity_ place isWritten known =
+    case ( isWritten, known ) of
+        ( True, ConstructorOf name [] ) ->
+            ( -1, name )
+
+        ( True, Whole _ _ ) ->
+            ( -1, "()" )
+
+        _ ->
+            ( place, "" )
+
+
+reduceOne : Env -> Int -> List Need -> Reduced -> Need -> ( Int, String ) -> Slot -> Infer Reduced
+reduceOne env at work done wanted id known state =
+    let
+        ( place, name ) =
+            id
+
+        key =
+            ( place, name ++ wanted.className )
+
+        after more =
+            reduceFrom env (at + 1) (work ++ more) { done | seen = Set.insert key done.seen }
+
+        parts tipes =
+            if isStructural wanted.className then
+                after (List.map (\tipe -> { wanted | tipe = tipe }) tipes)
+
+            else
+                wrong
+
+        wrong =
+            if List.member id done.failed then
+                after []
+
+            else
+                unsatisfied env wanted known
+                    |> then_ (reduceFrom env (at + 1) work { done | seen = Set.insert key done.seen, failed = List.push id done.failed })
+    in
+    if Set.member key done.seen then
+        reduceFrom env (at + 1) work done state
+
+    else
+        case known of
+            Flexible _ _ ->
+                reduceFrom env (at + 1) work { done | seen = Set.insert key done.seen, atoms = List.push { wanted | tipe = place } done.atoms } state
+
+            Rigid _ variable ->
+                if isGiven env state.slots wanted.className place then
+                    after [] state
+
+                else
+                    (missing env wanted place variable |> then_ (after [])) state
+
+            ConstructorOf constructor given ->
+                case Dict.get ( wanted.className, constructor ) env.instances of
+                    Just context ->
+                        after (List.filterMap (onPart wanted given) context) state
+
+                    Nothing ->
+                        wrong state
+
+            AppliedOf head _ ->
+                case slot state.slots (root state.slots head) of
+                    Flexible _ depth ->
+                        if env.level > 0 && depth <= env.level then
+                            (need { wanted | tipe = place } |> then_ (after [])) state
+
+                        else
+                            wrong state
+
+                    _ ->
+                        wrong state
+
+            TupleOf given ->
+                parts given state
+
+            RecordOf members rest ->
+                parts (List.map .tipe members ++ [ rest ]) state
+
+            Whole _ UnresolvedType ->
+                after [] state
+
+            Whole _ _ ->
+                parts [] state
+
+            _ ->
+                wrong state
+
+
+{-| Reports a type that is not in a class, unless that is said of the same place: the lines of a `do` all need one type
+to be in one.
+-}
+unsatisfied : Env -> Need -> Slot -> Infer ()
+unsatisfied env { className, tipe, span } known state =
+    let
+        said =
+            Messages.noInstance className known (Show.slot state.slots tipe)
+
+        problem =
+            atLength env span 4007 said
+    in
+    if List.any (\{ start, message } -> start == problem.start && message == problem.message) state.reports then
+        Done () state
+
+    else
+        tell problem state
+
+
+atLength : Env -> Tree.Span -> Int -> Messages.Text -> Report
+atLength env span code { message, above, below } =
+    Report.error Types code (Tree.place env.tree span) message |> Report.explain above below
+
+
+{-| Reports that an annotation does not ask for a class.
+-}
+missing : Env -> Need -> Int -> String -> Infer ()
+missing env { className, span } place variable =
+    let
+        problem =
+            atLength env span 4008 (Messages.missingContext className variable)
+
+        fixes =
+            List.filter (\( variables, _ ) -> List.member place variables) env.annotations
+                |> List.map (\( _, node ) -> addConstraint env.tree node (Messages.className className ++ " " ++ variable))
+    in
+    tell { problem | fixes = fixes }
+
+
+{-| Adds a constraint to the annotation at a node.
+-}
+addConstraint : Tree.Tree -> Int -> String -> Fix
+addConstraint tree node constraint =
+    let
+        placeOf child =
+            Tree.place tree (Tree.span tree child)
+
+        insert at text =
+            Edit at at text
+    in
+    { title = Messages.addConstraint constraint
+    , edits =
+        case Tree.children tree node of
+            [ context, _ ] ->
+                case List.map placeOf (Tree.children tree context) of
+                    [ only ] ->
+                        [ insert only.start "(", insert only.end (", " ++ constraint ++ ")") ]
+
+                    written ->
+                        List.last written |> Maybe.map (\last -> [ insert last.end (", " ++ constraint) ]) |> Maybe.withDefault []
+
+            [ tipe ] ->
+                [ insert (placeOf tipe).start (constraint ++ " => ") ]
+
+            _ ->
+                []
+    }
 
 
 onPart : Need -> List Int -> Constraint Int -> Maybe Need
@@ -146,8 +264,8 @@ restrict env atoms =
                     root state.slots tipe
             in
             case slot state.slots place of
-                Flexible depth ->
-                    put place (Flexible (min depth env.level)) state
+                Flexible isNumber depth ->
+                    put place (Flexible isNumber (min depth env.level)) state
 
                 _ ->
                     Done () state
@@ -156,10 +274,11 @@ restrict env atoms =
 
 
 {-| Sees to the needs that are not in a scheme's context: those on what the definitions around know are for these, and
-the others get a type that has all that is asked of it.
+the others get a type that has all that is asked of it. If there is none that is reported, unless there is another
+problem, which may be the cause.
 -}
-passOut : Env -> List Need -> Infer ()
-passOut env atoms =
+passOut : Env -> Bool -> List Need -> Infer ()
+passOut env isQuiet atoms =
     every
         (\atom state ->
             let
@@ -167,7 +286,7 @@ passOut env atoms =
                     root state.slots atom.tipe
             in
             case slot state.slots place of
-                Flexible depth ->
+                Flexible _ depth ->
                     if depth == anyDepth then
                         Done () state
 
@@ -181,10 +300,17 @@ passOut env atoms =
                         in
                         case usual env asked of
                             Just tipe ->
-                                put place (Whole tipe) state
+                                put place (Whole False tipe) state
 
                             Nothing ->
-                                Failed { token = atom.token, what = Ambiguous atom.className }
+                                (if isQuiet then
+                                    put place Broken
+
+                                 else
+                                    tell (atLength env atom.span 4009 (Messages.ambiguous atom.className (Show.slot state.slots place)))
+                                        |> then_ (put place Broken)
+                                )
+                                    state
 
                 _ ->
                     Done () state

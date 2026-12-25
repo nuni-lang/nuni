@@ -10,7 +10,7 @@ import Dict
 import Interface exposing (Associativity(..), Operator, Reference(..))
 import Resolve.Scope as Scope exposing (Problem, Scope, What(..))
 import Resolve.Type
-import Resolved exposing (Binding(..), Definition, Expression, Meaning(..), Pattern, Shape(..), Signature(..))
+import Resolved exposing (Binding(..), Definition, Expression, Line(..), Meaning(..), Pattern, Shape(..), Signature(..))
 import Syntax exposing (NodeKind(..))
 import Token
 import Tree exposing (Name, Span)
@@ -210,7 +210,12 @@ expression scope node =
             let_ scope under |> Result.map here
 
         EDo ->
-            lines (Tree.span tree node) scope (Tree.span tree node).first under
+            case under of
+                [ only_ ] ->
+                    expression scope only_
+
+                _ ->
+                    lines (Tree.span tree node).end scope (Tree.span tree node).first [] under |> Result.map here
 
         EIf ->
             with (ifs [] >> here)
@@ -347,21 +352,23 @@ let_ scope under =
         count =
             List.length under - 1
     in
-    letBefore scope (List.take count under) (\inner -> expression inner (List.get count under |> Maybe.withDefault 0))
+    do
+        ( inner, groups ) <- letGroups scope (List.take count under)
+        body <- expression inner (List.get count under |> Maybe.withDefault 0)
+        Ok (Let groups body)
 
 
-{-| Definitions around what is made of the scope that has them.
+{-| Definitions in the order in which they need each other, and the scope that has them.
 -}
-letBefore : Scope -> List Int -> (Scope -> Result Problem Expression) -> Result Problem Meaning
-letBefore scope declarations body =
+letGroups : Scope -> List Int -> Result Problem ( Scope, List (List Binding) )
+letGroups scope declarations =
     do
         names <- Try.each (declared scope) declarations
         let
             inner =
                 Scope.bindAll (List.concat names) scope
         bindings <- Try.each (binding inner) declarations
-        after <- body inner
-        Ok (Let (Resolved.ordered bindings) after)
+        Ok ( inner, Resolved.ordered bindings )
 
 
 declared : Scope -> Int -> Result Problem (List ( String, Int ))
@@ -392,46 +399,42 @@ binding scope node =
 -- DO
 
 
-{-| The lines of a `do` that starts and ends with a span, from the one that starts at a token on: a step and the lines
-after it are a call of `andThen`, and definitions are a `let` around the lines after them.
+{-| The lines of a `do` that ends at a token, after those before the one that starts at a token. The names of each are
+known in those after it.
 -}
-lines : Span -> Scope -> Int -> List Int -> Result Problem Expression
-lines block scope from under =
+lines : Int -> Scope -> Int -> List Line -> List Int -> Result Problem Meaning
+lines end scope from before under =
     let
-        here meaning =
-            { span = { first = from, end = block.end }, meaning = meaning }
+        here =
+            { first = from, end = end }
 
-        after rest inner =
-            lines block inner (startOf scope rest) rest
-
-        chained parameter step rest =
-            here
-                (Call
-                    { span = { first = block.first, end = block.first + 1 }, meaning = Global andThen }
-                    [ here (Lambda [ parameter ] rest), step ]
-                )
+        next inner rest line =
+            lines end inner (startOf scope rest) (List.push line before) rest
     in
     case under of
         [ last ] ->
-            expression scope last
+            expression scope last |> Result.map (Do before)
 
         line :: rest ->
             case ( Tree.kind scope.tree line, Tree.children scope.tree line ) of
                 ( DoLet, declarations ) ->
-                    letBefore scope declarations (after rest) |> Result.map here
+                    do
+                        ( inner, groups ) <- letGroups scope declarations
+                        next inner rest (Definitions here groups)
 
                 ( DoBind, [ found, step ] ) ->
                     do
-                        parameter <- pattern scope found
-                        Result.map2 (chained parameter)
-                            (expression scope step)
-                            (after rest (Scope.bindAll (Resolved.binders parameter) scope))
+                        names <- pattern scope found
+                        value_ <- expression scope step
+                        next (Scope.bindAll (Resolved.binders names) scope) rest (Step here names value_)
 
                 _ ->
-                    Result.map2 (chained { span = Tree.span scope.tree line, shape = UnitPattern }) (expression scope line) (after rest scope)
+                    do
+                        step <- expression scope line
+                        next scope rest (Step here { span = step.span, shape = UnitPattern } step)
 
         [] ->
-            Err { token = block.first, what = Unknown "" }
+            Err { token = from, what = Unknown "" }
 
 
 startOf : Scope -> List Int -> Int
@@ -442,19 +445,6 @@ startOf scope under =
 
         [] ->
             0
-
-
-{-| The method of `Chain`, which `do` means whatever is in scope: `(a -> m b) -> m a -> m b`.
--}
-andThen : Scheme
-andThen =
-    { names = [ "m", "a", "b" ]
-    , context = [ { className = "Basics.Chain", variable = 0 } ]
-    , tipe =
-        Function
-            (Function (Variable 1) (Applied 0 [ Variable 2 ]))
-            (Function (Applied 0 [ Variable 1 ]) (Applied 0 [ Variable 2 ]))
-    }
 
 
 

@@ -8,6 +8,7 @@ module Infer.Scheme exposing (instantiate, build, generalize, frozen, rename)
 
 import Infer.State exposing (..)
 import Infer.Unify as Unify
+import Tree exposing (Span)
 import Type exposing (Scheme, Type(..))
 
 
@@ -15,10 +16,10 @@ import Type exposing (Scheme, Type(..))
 -- FROM SCHEMES
 
 
-{-| A type of a scheme, for a use of it at a token.
+{-| A type of a scheme, for a use of it at a place.
 -}
-instantiate : Env -> Int -> Scheme -> Infer Int
-instantiate env token scheme =
+instantiate : Env -> Span -> Scheme -> Infer Int
+instantiate env span scheme =
     case scheme.names of
         [] ->
             build [] scheme.tipe
@@ -27,7 +28,7 @@ instantiate env token scheme =
             each (\_ -> flexible env) names
                 |> andThen
                     (\images ->
-                        every (\{ className, variable } -> need { className = className, tipe = place images variable, token = token }) scheme.context
+                        every (\{ className, variable } -> need { className = className, tipe = place images variable, span = span }) scheme.context
                             |> then_ (build images scheme.tipe)
                     )
 
@@ -79,7 +80,7 @@ part images tipe =
                             FunctionOf from to
 
                         _ ->
-                            Whole Unit
+                            Broken
                 )
 
         Constructor name given ->
@@ -107,7 +108,7 @@ part images tipe =
             succeed Closed
 
         UnresolvedType ->
-            new (Flexible anyDepth) |> map Open
+            succeed Closed
 
 
 {-| A type from the types in it, if one of them has variables.
@@ -163,7 +164,7 @@ generalize env needs tipe state =
             List.foldl (addConstraint state.slots variables) [] needs
 
         after =
-            { state | slots = List.foldl (\variable -> List.set variable (Flexible anyDepth)) state.slots variables }
+            { state | slots = List.foldl (\variable -> List.set variable (Flexible False anyDepth)) state.slots variables }
     in
     Done
         { names = List.map (\_ -> "") variables
@@ -213,7 +214,7 @@ loose depth slots tipe found =
             List.foldl (loose depth slots) before tipes
     in
     case slot slots there of
-        Flexible own ->
+        Flexible _ own ->
             if own > depth && not (List.member there found) then
                 List.push there found
 
@@ -248,8 +249,11 @@ frozen slots variables tipe =
             root slots tipe
     in
     case slot slots there of
-        Whole known ->
+        Whole _ known ->
             known
+
+        Broken ->
+            UnresolvedType
 
         FunctionOf argument result ->
             Function (frozen slots variables argument) (frozen slots variables result)
@@ -290,7 +294,7 @@ rename slots tipe =
 
         nameOf variable =
             case slot slots (free variable) of
-                Rigid name ->
+                Rigid _ name ->
                     name
 
                 _ ->

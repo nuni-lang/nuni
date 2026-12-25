@@ -64,13 +64,13 @@ impl Infer<'_> {
             if self.ground_eq(a, b, depth)? {
                 return Ok(());
             }
-            self.note_conflict(ca, cb);
+            self.note_conflict((a, ca), (b, cb));
             return Err(Fail::Mismatch);
         }
         let res = self.unify_roots(a, b, ca, cb, ga, gb, depth);
         if let Err(fail) = &res {
             if matches!(fail, Fail::Mismatch) {
-                self.note_conflict(ca, cb);
+                self.note_conflict((a, ca), (b, cb));
             }
             // A cut walk could leave a cycle standing: the failure is the depth's.
             if !(ga || gb) && self.after_failed_link(a, b, ca, cb) {
@@ -435,9 +435,15 @@ impl Infer<'_> {
     /// compared, so the roots themselves may now be one).
     #[cold]
     #[inline(never)]
-    fn note_conflict(&mut self, ca: Content, cb: Content) {
+    fn note_conflict(&mut self, found: (Var, Content), wanted: (Var, Content)) {
         if self.conflict.is_none() {
-            let (a, b) = (self.fresh(ca), self.fresh(cb));
+            let [a, b] = [found, wanted].map(|(of, content)| {
+                let copy = self.fresh(content);
+                if content == Content::Flex && self.numeric.contains(&of) {
+                    self.numeric.insert(copy);
+                }
+                copy
+            });
             self.conflict = Some((a, b));
         }
     }

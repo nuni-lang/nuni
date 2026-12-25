@@ -1,0 +1,227 @@
+module Infer.Show exposing (Variable(..), variable, tipe, slot)
+
+{-| Types as messages print them.
+
+@docs Variable, variable, tipe, slot
+
+-}
+
+import Bytes
+import Dict exposing (Dict)
+import Infer.Scheme as Scheme
+import Infer.State as State exposing (Slot(..))
+import Type exposing (Type(..))
+
+
+{-| What is known of a type that is not found out: nothing, that it is a number's, or its name in an annotation.
+-}
+type Variable
+    = Unknown
+    | Number
+    | Named String
+
+
+{-| What is known of a variable in a type that `Infer.Scheme.frozen` gives.
+-}
+variable : List Slot -> Int -> Variable
+variable slots number =
+    case State.slot slots (State.free number) of
+        Flexible True _ ->
+            Number
+
+        Rigid _ name ->
+            Named name
+
+        _ ->
+            Unknown
+
+
+{-| The most parts of a type that are printed, and about the most bytes.
+-}
+limits : { parts : Int, bytes : Int }
+limits =
+    { parts = 60, bytes = 400 }
+
+
+{-| What is printed so far, with the names of the variables in it that have none of their own.
+-}
+type alias Printed =
+    { text : String
+    , bytes : Int
+    , parts : Int
+    , names : Dict Int String
+    , unknown : Int
+    , numbers : Int
+    }
+
+
+{-| A type that is still being found out, as it is written.
+-}
+slot : List Slot -> Int -> String
+slot slots number =
+    tipe slots (Scheme.frozen slots [] number)
+
+
+{-| A type as it is written. A long one ends in `…`.
+-}
+tipe : List Slot -> Type Int -> String
+tipe slots shown =
+    (print slots shown { text = "", bytes = 0, parts = 0, names = Dict.empty, unknown = 0, numbers = 0 }).text
+
+
+isFull : Printed -> Bool
+isFull printed =
+    printed.parts > limits.parts || printed.bytes >= limits.bytes
+
+
+add : String -> Printed -> Printed
+add text printed =
+    { printed | text = printed.text ++ text, bytes = printed.bytes + width text }
+
+
+width : String -> Int
+width text =
+    Bytes.width (Bytes.fromString text)
+
+
+{-| A name, as much of it as there is room for.
+-}
+addName : String -> Printed -> Printed
+addName name printed =
+    let
+        room =
+            max 0 (limits.bytes - printed.bytes)
+    in
+    if width name <= room then
+        add name printed
+
+    else
+        add (cut room (String.left room name) ++ "…") printed
+
+
+cut : Int -> String -> String
+cut room name =
+    if width name <= room then
+        name
+
+    else
+        cut room (String.dropRight 1 name)
+
+
+addVariable : List Slot -> Int -> Printed -> Printed
+addVariable slots number printed =
+    case ( variable slots number, Dict.get number printed.names ) of
+        ( Named name, _ ) ->
+            addName name printed
+
+        ( _, Just name ) ->
+            add name printed
+
+        ( Number, Nothing ) ->
+            let
+                name =
+                    if printed.numbers == 0 then
+                        "number"
+
+                    else
+                        "number" ++ String.fromInt printed.numbers
+            in
+            add name { printed | names = Dict.insert number name printed.names, numbers = printed.numbers + 1 }
+
+        ( Unknown, Nothing ) ->
+            let
+                name =
+                    Type.letter printed.unknown
+            in
+            add name { printed | names = Dict.insert number name printed.names, unknown = printed.unknown + 1 }
+
+
+print : List Slot -> Type Int -> Printed -> Printed
+print slots shown before =
+    let
+        printed =
+            { before | parts = before.parts + 1 }
+    in
+    if isFull printed then
+        if String.endsWith "…" printed.text then
+            printed
+
+        else
+            add "…" printed
+
+    else
+        case shown of
+            Variable number ->
+                addVariable slots number printed
+
+            Function argument result ->
+                (case argument of
+                    Function _ _ ->
+                        add "(" printed |> print slots argument |> add ")"
+
+                    _ ->
+                        print slots argument printed
+                )
+                    |> add " -> "
+                    |> print slots result
+
+            Constructor name parts ->
+                List.foldl (printPart slots) (addName (Type.unqualified name) printed) parts
+
+            Applied number parts ->
+                List.foldl (printPart slots) (addVariable slots number printed) parts
+
+            Tuple parts ->
+                add "( " printed |> printAll (print slots) parts |> add " )"
+
+            Record fields rest ->
+                (case rest of
+                    NoFields ->
+                        add "{ " printed
+
+                    _ ->
+                        add "{ " printed |> print slots rest |> add " | "
+                )
+                    |> printAll (\field -> addName field.name >> add " : " >> print slots field.tipe) fields
+                    |> add " }"
+
+            NoFields ->
+                add "{}" printed
+
+            Unit ->
+                add "()" printed
+
+            UnresolvedType ->
+                add "?" printed
+
+
+printPart : List Slot -> Type Int -> Printed -> Printed
+printPart slots part printed =
+    if Type.isAtom part then
+        add " " printed |> print slots part
+
+    else
+        add " (" printed |> print slots part |> add ")"
+
+
+{-| Parts with commas between them, up to where there is no room for more.
+-}
+printAll : (a -> Printed -> Printed) -> List a -> Printed -> Printed
+printAll printOne all printed =
+    case all of
+        [ last ] ->
+            printOne last printed
+
+        first :: rest ->
+            let
+                after =
+                    printOne first printed
+            in
+            if isFull after then
+                after
+
+            else
+                add ", " after |> printAll printOne rest
+
+        [] ->
+            printed
