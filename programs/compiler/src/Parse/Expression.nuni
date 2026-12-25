@@ -132,11 +132,14 @@ startsNegatedArgument parser =
 chain : Parser -> Parser
 chain parser =
     let
+        from =
+            mark parser
+
         first =
             call parser
     in
     if atOperator first then
-        first |> moreOperands |> finish EBinOps (mark parser)
+        first |> moreOperands |> finish EBinOps from
 
     else
         first
@@ -180,6 +183,9 @@ moreOperands parser =
 call : Parser -> Parser
 call parser =
     let
+        from =
+            mark parser
+
         function =
             negatable parser
 
@@ -190,7 +196,7 @@ call parser =
         after
 
     else
-        finish ECall (mark parser) after
+        finish ECall from after
 
 
 arguments : Parser -> Parser
@@ -468,14 +474,20 @@ letDefinition : Parser -> Parser
 letDefinition parser =
     if kind parser == LowerName then
         let
+            from =
+                mark parser
+
+            name =
+                text 0 parser
+
             annotated =
                 annotation parser
         in
-        if annotated.at == parser.at || isDefinitionOf (text 0 parser) annotated then
-            definition (mark parser) annotated
+        if annotated.at == parser.at || isDefinitionOf name annotated then
+            definition from annotated
 
         else
-            annotated |> error AnnotationNameMismatch |> finish ValueDecl (mark parser)
+            annotated |> error AnnotationNameMismatch |> finish ValueDecl from
 
     else if Pattern.starts parser then
         parser

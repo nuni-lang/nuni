@@ -1,7 +1,7 @@
 module Main exposing (main)
 
 {-| The front end of nuni, written in nuni: `compiler tokens FILE...` and `compiler cst FILE...` print what
-`nuni dump` does. `compiler parse FILE...` only counts what it finds.
+`nuni dump` does. `compiler parse ROUNDS FILE...` measures how long it takes.
 -}
 
 import Bytes exposing (Bytes)
@@ -12,6 +12,7 @@ import File
 import Lexer
 import Parse.Module
 import Task exposing (Task)
+import Time
 
 
 main : Task String ()
@@ -23,46 +24,91 @@ main =
         "cst" :: paths ->
             each tree paths
 
-        "parse" :: paths ->
+        "parse" :: rounds :: paths ->
             paths
                 |> List.map (\path -> File.readBytes path |> Task.mapError File.errorToString)
                 |> Task.sequence
-                |> Task.andThen parseAll
+                |> Task.andThen (\sources -> Console.print (parseAll (String.toInt rounds |> Maybe.withDefault 1) sources))
 
         _ ->
-            Task.fail "usage: compiler tokens|cst|parse FILE..."
+            Task.fail "usage: compiler tokens|cst FILE... or compiler parse ROUNDS FILE..."
 
 
-{-| Parses modules on all cores and says how much was in them, to measure the time it takes.
+type alias Counts =
+    { tokens : Int
+    , nodes : Int
+    , problems : Int
+    , milliseconds : Float
+    }
+
+
+{-| Parses modules on all cores a number of times and says how much was in them and what the fastest round took.
 -}
-parseAll : List Bytes -> Task x ()
-parseAll sources =
+parseAll : Int -> List Bytes -> String
+parseAll rounds sources =
     let
         counts =
-            List.parallelMap
-                (\source ->
-                    let
-                        lexed =
-                            Lexer.lex source
-
-                        parsed =
-                            Parse.Module.parse { isKernel = False, isPackage = False } lexed
-                    in
-                    ( List.length lexed.tokens, List.length parsed.nodes, List.length parsed.problems )
-                )
-                sources
-
-        total part =
-            List.map part counts |> List.sum |> String.fromInt
+            fastest rounds (parseRound sources) sources
     in
-    Console.print
-        (total (\( tokenCount, _, _ ) -> tokenCount)
-            ++ " tokens, "
-            ++ total (\( _, nodeCount, _ ) -> nodeCount)
-            ++ " nodes, "
-            ++ total (\( _, _, problemCount ) -> problemCount)
-            ++ " problems"
-        )
+    String.fromInt counts.tokens
+        ++ " tokens, "
+        ++ String.fromInt counts.nodes
+        ++ " nodes, "
+        ++ String.fromInt counts.problems
+        ++ " problems, best "
+        ++ String.fromFloat counts.milliseconds
+        ++ " ms"
+
+
+fastest : Int -> Counts -> List Bytes -> Counts
+fastest rounds best sources =
+    if rounds <= 1 then
+        best
+
+    else
+        let
+            next =
+                parseRound sources
+        in
+        fastest (rounds - 1) { next | milliseconds = min next.milliseconds best.milliseconds } sources
+
+
+parseRound : List Bytes -> Counts
+parseRound sources =
+    let
+        begun =
+            Time.elapsed ()
+
+        counts =
+            List.parallelMap count sources
+                |> List.foldl add { tokens = 0, nodes = 0, problems = 0, milliseconds = 0 }
+    in
+    { counts | milliseconds = Time.elapsed () - begun }
+
+
+count : Bytes -> Counts
+count source =
+    let
+        lexed =
+            Lexer.lex source
+
+        parsed =
+            Parse.Module.parse { isKernel = False, isPackage = False } lexed
+    in
+    { tokens = List.length lexed.tokens
+    , nodes = List.length parsed.nodes
+    , problems = List.length parsed.problems
+    , milliseconds = 0
+    }
+
+
+add : Counts -> Counts -> Counts
+add one total =
+    { total
+        | tokens = total.tokens + one.tokens
+        , nodes = total.nodes + one.nodes
+        , problems = total.problems + one.problems
+    }
 
 
 each : (String -> Bytes -> Task String ()) -> List String -> Task String ()

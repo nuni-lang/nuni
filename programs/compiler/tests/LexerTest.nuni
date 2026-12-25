@@ -1,0 +1,62 @@
+module LexerTest exposing (problems, significant, tokens)
+
+import Bytes
+import Dump
+import Expect
+import Lexer exposing (Lexed)
+import Test exposing (Test, describe, test)
+
+
+lexed : String -> Lexed
+lexed text =
+    Lexer.lex (Bytes.fromString text)
+
+
+problemsOf : String -> List String
+problemsOf text =
+    let
+        all =
+            lexed text
+    in
+    Dump.problems "A" all all.problems
+
+
+tokens : Test
+tokens =
+    describe "tokens"
+        [ test "every byte belongs to a token"
+            (\_ ->
+                let
+                    source =
+                        "x =\n    [ 0xFF, 1.5e3 ] -- é\n\t\"a\\n\" {- {- -} -}\n"
+
+                    all =
+                        lexed source
+
+                    joined =
+                        all.tokens
+                            |> List.map (\token -> Bytes.toStringLossy (Bytes.slice token.start token.end all.source))
+                            |> String.concat
+                in
+                Expect.equal source joined
+            )
+        , test "positions count characters, not bytes"
+            (\_ -> Lexer.positionOf (lexed "\"éé\" x\ny") 7 |> Expect.equal ( 1, 6 ))
+        ]
+
+
+significant : Test
+significant =
+    test "the parser sees neither spaces nor comments"
+        (\_ ->
+            List.length (lexed "x = 1 -- one\n").significant
+                |> Expect.equal (List.length (lexed "x=1").significant)
+        )
+
+
+problems : Test
+problems =
+    describe "problems"
+        [ test "a string without an end" (\_ -> List.length (problemsOf "x = \"abc\n") |> Expect.equal 1)
+        , test "none in a module that is right" (\_ -> problemsOf "x = 'a'\n" |> Expect.equal [])
+        ]

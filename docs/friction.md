@@ -146,3 +146,18 @@ error lists, by Claude. Both worked on their first run after they type-checked.
 
 What did not hurt: errors as `File.Error`, which one `Task.mapError` or `onError` handles; no fakes needed, as the logic of
 `site` is in a module without tasks and its 11 tests call it directly; `List.parallelMap` took one word.
+
+## The front end in nuni, 2026-12-25
+`programs/compiler`: the lexer, the parser and the dumps, 3,150 lines without tables, by Claude. The same output as the Rust
+one, problems included, for all 3,081 files of the repository, and for the same files damaged at random.
+
+| What happened | Times | What comes of it |
+|---|---|---|
+| `{ r \| items = List.push x r.items }` copied the list on every push: `r` still held it. Nothing in the program says so | everywhere | done: fields are read before what changes them |
+| Looking at the old state after the new one was made keeps the old one alive, and the next change copies. `mark parser` had to be taken before the rule ran | 4 | done for functions that only look; elsewhere still to know |
+| State passed by hand as the last argument, `\|> rule` after `\|> rule` | all rules | none: it reads well, as a rule is `Parser -> Parser` |
+| `andThen`, `Result` or `Maybe` chains in the lexer and the parser | 0 | `do` and error unions have nothing to do here: a parser that recovers never fails |
+| Record updates that give one of 24 fields wrote all of them | all rules | done: what stays is not written |
+| `case` on many operators and keywords as strings makes a string for each name | 1 | watch: a `case` on a slice of `Bytes` |
+
+What did not hurt: `List.parallelMap` over the files was one word; most rules were right the first time they type-checked.

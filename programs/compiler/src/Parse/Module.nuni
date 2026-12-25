@@ -389,11 +389,14 @@ declarationFrom from parser =
 value : Mark -> Parser -> Parser
 value from parser =
     let
+        name =
+            text 0 parser
+
         annotated =
             Expression.annotation parser
     in
     if annotated.at == parser.at then
-        Expression.definition from parser
+        Expression.definition from annotated
 
     else
         let
@@ -404,7 +407,7 @@ value from parser =
                 else
                     annotated
         in
-        if kind next == LowerName && text 0 next == text 0 parser then
+        if kind next == LowerName && text 0 next == name then
             Expression.definition from next
 
         else
@@ -484,14 +487,20 @@ method parser =
 
     else
         let
+            from =
+                mark parser
+
+            name =
+                text 0 parser
+
             annotated =
                 Expression.annotation parser
         in
         if annotated.at == parser.at then
-            parser |> error MethodWithoutAnnotation |> Expression.definition (mark parser)
+            annotated |> error MethodWithoutAnnotation |> Expression.definition from
 
-        else if Expression.isDefinitionOf (text 0 parser) annotated then
-            Expression.definition (mark parser) annotated
+        else if Expression.isDefinitionOf name annotated then
+            Expression.definition from annotated
 
         else
             annotated
@@ -516,17 +525,23 @@ implementation parser =
 
     else
         let
+            from =
+                mark parser
+
+            name =
+                text 0 parser
+
             annotated =
                 Expression.annotation parser
         in
         if annotated.at == parser.at then
-            Expression.definition (mark parser) parser
+            Expression.definition from annotated
 
-        else if Expression.isDefinitionOf (text 0 parser) annotated then
-            annotated |> errorAt parser.at AnnotatedInstanceMethod |> Expression.definition (mark parser)
+        else if Expression.isDefinitionOf name annotated then
+            annotated |> errorAt parser.at AnnotatedInstanceMethod |> Expression.definition from
 
         else
-            annotated |> errorAt parser.at AnnotatedInstanceMethod |> finish ValueDecl (mark parser)
+            annotated |> errorAt parser.at AnnotatedInstanceMethod |> finish ValueDecl from
 
 
 whereBlock : (Parser -> Parser) -> Problem -> Parser -> Parser

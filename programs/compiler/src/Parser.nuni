@@ -703,11 +703,14 @@ applied starts term nodeKind parser =
 joined : Word -> (Parser -> Parser) -> NodeKind -> Parser -> Parser
 joined word rule nodeKind parser =
     let
+        from =
+            mark parser
+
         first =
             rule parser
     in
     if atWord 0 word first && continues first then
-        first |> moreJoined word rule |> finish nodeKind (mark parser)
+        first |> moreJoined word rule |> finish nodeKind from
 
     else
         first

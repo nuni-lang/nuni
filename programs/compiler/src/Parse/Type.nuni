@@ -52,14 +52,17 @@ application : Parser -> Parser
 application parser =
     if kind parser == LowerName && continues parser then
         let
+            from =
+                mark parser
+
             arguments =
                 parser |> bump |> many starts term
         in
         if arguments.at == parser.at + 1 then
-            finish TVar (mark parser) arguments
+            finish TVar from arguments
 
         else
-            finish TApp (mark parser) arguments
+            finish TApp from arguments
 
     else
         applied starts term TCon parser
