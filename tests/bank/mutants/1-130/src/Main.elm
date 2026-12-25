@@ -1,5 +1,5 @@
 -- expect: reject types
--- expect-region: 47:21-47:22
+-- expect-region: 47:26-47:31
 module Main exposing (..)
 
 

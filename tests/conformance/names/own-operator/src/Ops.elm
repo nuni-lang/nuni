@@ -1,4 +1,4 @@
--- nuni-test: names.operator
+-- elmx-test: names.operator
 -- expect: reject names
 -- expect-region: 14:7-14:10
 -- regress: fa444c7

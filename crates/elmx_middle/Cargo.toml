@@ -1,0 +1,16 @@
+[package]
+name = "elmx_middle"
+description = "Core to Low: monomorphization and representation."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+elmx_base.workspace = true
+elmx_ir.workspace = true
+elmx_core.workspace = true
+elmx_low.workspace = true
+
+[lints]
+workspace = true

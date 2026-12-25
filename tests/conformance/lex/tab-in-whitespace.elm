@@ -1,4 +1,4 @@
--- nuni-test: lex.whitespace.tab-forbidden
+-- elmx-test: lex.whitespace.tab-forbidden
 -- expect: reject syntax
 module Main exposing (..)
 

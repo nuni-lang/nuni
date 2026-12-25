@@ -1,4 +1,4 @@
--- nuni-test: names.import.exposing
+-- elmx-test: names.import.exposing
 -- expect: reject names
 module Main exposing (..)
 

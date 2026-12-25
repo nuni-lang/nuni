@@ -1,7 +1,7 @@
--- nuni-test: types.record.update
+-- elmx-test: types.record.update
 -- expect: accept
--- expect-type: f : { t0 | x : number1 } -> { t0 | x : number1 }
--- expect-type: y : { x : number0, z : elm/core:String.String }
+-- expect-type: f : { t0 | x : t1 } -> { t0 | x : t1 }
+-- expect-type: y : { x : t0, z : elm/core:String.String }
 -- expect-resolved: f = ;
 -- expect-resolved: y = app:Main.f ;
 module Main exposing (..)

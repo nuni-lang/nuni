@@ -1,4 +1,4 @@
--- nuni-test: types.record.alias
+-- elmx-test: types.record.alias
 -- expect: reject types
 -- expect-region: 9:9-9:12
 module Main exposing (..)

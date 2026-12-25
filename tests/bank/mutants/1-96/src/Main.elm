@@ -1,5 +1,5 @@
 -- expect: accept
--- expect-type: v1_ : elm/core:List.List number0
+-- expect-type: v1_ : elm/core:List.List t0
 -- expect-type: v4 : app:Main.U
 -- expect-type: v6 : t0 -> elm/core:String.String
 -- expect-resolved: v1_ = elm/core:List.cons,elm/core:Maybe.Just ; elm/core:List.cons(_,_)

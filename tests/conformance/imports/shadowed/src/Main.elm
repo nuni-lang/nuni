@@ -1,4 +1,4 @@
--- nuni-test: imports.ambiguous
+-- elmx-test: imports.ambiguous
 -- expect: reject imports
 -- expect-region: 3:8-3:19
 -- regress: ce73ad6

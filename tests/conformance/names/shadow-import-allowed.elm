@@ -1,4 +1,4 @@
--- nuni-test: names.shadowing
+-- elmx-test: names.shadowing
 -- expect: accept
 -- expect-type: f : t0 -> t0
 -- expect-resolved: f = ;

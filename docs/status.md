@@ -1,7 +1,33 @@
-# Status — 2026-12-05
-Milestone: E4 syntax (elegance phase)      Phase: done (milestone-E4)
-Done: E3 tagged; backend research recorded (language-ideas, Backend: decisions); E4 CP1 (836ec79, 3da7223: scalar scans only), snapshot 0 differences, A/B within the 5% rule, bench parse +4.4% (lexing +5.6%; SWAR tried and rejected, perf-log); CP2 messages (6acf178); CP3 shape table (f8909b4 + review round 1; snapshot 0 differences, 4 plants caught); CP4 accessors and the walk (c95d2a3, b3b62a9 + review round 1 2b18936; snapshot 0 differences, mutant manifest matched, W1 within noise after the by-kind path, full suite 423 passed); CP5 the lexer line by line (d7c3a51 + review round 1 5c08111; snapshot 0 differences, differential identical, fuzz clean, full suite 423 passed); CP6 the parser line by line (b1422b5 + review round 1 dde1cab; snapshot 0 differences, mutant manifest matched, differential identical, full suite 423 passed); cleanup (29afd64..d7086a4: 11 changes, review CLEAN, full gate green; bind's KEPT replay kept, +4.8% without)
-Now: stopped after E4 close (owner). Close gate: lex fuzz 1 h, parse fuzz 2 h, analyze 10 min, mutation fuzzing 1,050 mutants, all clean
-Waiting on user: nothing
-Open items: review-log M6 acceptance R3, R6, R7, D3 (after the phase); E3 CP2 debug overflow (E8); E5/E6 notes (E6: inference's imported-alias depth)
-Next: E5 (docs/architecture.md, plan E5), when the owner resumes
+# Status
+
+The server half works: `main : Task String ()`, files, processes, TCP and HTTP, written in Elm on `runtime/src/host.c`.
+
+- Tests: run them with `--profile gate`, which keeps the checks between passes on. Last complete run: all pass.
+- Real programs: `bench/compiler` (a compiler in Elm, Rust and Go) takes about 1.6x Rust's time and memory, less of both
+  than Go. The HTTP server answers about 126,000
+  requests/s on one core in 5 MB and 750,000 on 12 in 29 MB, and uses every core it may.
+- Small programs, `bench/run.py`: 0.93x Rust's time before the latest changes, which take about 9 % off.
+- [Streams](streams.md) (`Stream`, `Sink`) for files, connections, standard input and output, programs, rows of a query
+  and HTTP bodies both ways. 210 MB of rows split, parsed and summed: 185 ms (Go 444, Rust 225 to 334), in 5 MB.
+- `List` is the only sequence type, stored as blocks: see [Lists as blocks](list.md).
+- `Cell` shares state between requests: a counter 700,000 requests/s on 12 cores (Go 330,000, hyper 300,000), a
+  dictionary of 10,000 with 5 % changes 790,000 (340,000, 306,000).
+- JSON (`Json.Decode`, `Json.Encode`): against serde_json even in decoding large files, 1.5 times its time for small
+  ones, and 1.1 to 2.3 times to write; 1.7 to 2.9 times as fast as Go. A service that reads and writes a record:
+  625,000 requests/s on 12 cores (hyper and serde 340,000, Go 157,000).
+- [Type classes](classes.md): `class`, `instance` and `deriving`; they replace `comparable`, `number` and `appendable`, and
+  the 18 programs run as fast as before. `Json.encode` and `Json.decode` need no encoder or decoder.
+- SQLite (`Sqlite`, `Sqlite.Decode`, `Sqlite.Encode`): 49,000 durable inserts/s from 512 tasks at once, 960 from one;
+  670,000 reads of a row/s. `programs/links`, a service on it with sessions and JSON, against the same in Go
+  (net/http, go-sqlite3) and Rust (axum, rusqlite) on 12 cores: 231,000 lists/s (45,000, 34,000), 15,000 new links/s
+  (890, 940). The others commit each write alone. On one core Rust lists faster (35,800 to 31,300/s).
+- [`List.parallelMap`](parallel.md) is `List.map` on all cores: a compiler over 200 files is 5.3 times as fast on 12 cores
+  (Rust with rayon 4.7, Go 3.0). Programs without it run as before.
+- An HTTP server told to stop answers what it has begun and exits with 0.
+- Tools, all in `elmx` (`elmx help`): `new`, `run`, `build`, `check --fix`, `test`, `bench`, `format`, `doc`, `explain`,
+  `lsp` (see [editors](editors.md)) and `--watch`. A build without `--release` compiles in parts and keeps those that did
+  not change: `programs/links` builds in 0.35 s after an edit, 4.4 s with `--release`.
+- Packages from directories and git repositories: `elmx.toml`, `elmx.lock`, `add`, `remove`, `update`, `tree`
+  (`elmx help`). `packages/token` is one, which `programs/links` uses.
+- Next: `Task.compute`, a long computation beside a server's requests; an HTTP client, on streams.
+- Open: TLS, PostgreSQL, large request bodies (hyper is faster), long computations starving other connections of their core.

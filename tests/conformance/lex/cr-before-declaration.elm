@@ -1,6 +1,6 @@
--- nuni-test: lex.whitespace.cr-column
+-- elmx-test: lex.whitespace.cr-column
 -- expect: accept
--- expect-type: x : number0
+-- expect-type: x : t0
 -- expect-resolved: x = ;
 module Main exposing (..)
 

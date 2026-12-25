@@ -1,4 +1,4 @@
--- nuni-test: types.error
+-- elmx-test: types.error
 -- expect: reject types
 module Main exposing (..)
 

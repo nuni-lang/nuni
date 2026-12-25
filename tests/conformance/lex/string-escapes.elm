@@ -1,4 +1,4 @@
--- nuni-test: lex.string.escape, lex.string.form
+-- elmx-test: lex.string.escape, lex.string.form
 -- expect: accept
 -- expect-type: s : elm/core:String.String
 -- expect-type: m : elm/core:String.String

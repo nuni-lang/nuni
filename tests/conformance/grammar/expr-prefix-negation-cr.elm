@@ -1,4 +1,4 @@
--- nuni-test: grammar.expr.negation
+-- elmx-test: grammar.expr.negation
 -- expect: reject syntax
 module Main exposing (..)
 

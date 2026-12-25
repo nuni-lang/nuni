@@ -1,0 +1,19 @@
+[{"note":null,"size":[1,2.5],"status":"Draft","tags":[],"title":"a \"b\""},{"note":"n","size":[-1,1e+30],"status":{"Published":{"at":5,"by":"Ann"}},"tags":["x","y"],"title":"é"},{"note":"","size":[0,0],"status":{"Moved":[3,["p"]]},"tags":[],"title":""},{"note":null,"size":[0,0],"status":{"Gone":"g"},"tags":[],"title":""}]
+True
+Ok (Node (Node Leaf 1 Leaf) 2 Leaf)
+{"a":[1,null],"b":[]}
+[[[1,"x"]],[1,2],null]
+Ok [("x","x3"),("y","y0")]
+[0]: expected a field "size"
+[0].tags[0]: expected a string, but this is a number
+[0].status: expected one of "Draft", "Published", "Moved", "Gone"
+[0].status.Draft: expected no value
+[0].status: expected an object with the field "Gone"
+[0].status.Moved: expected 2 elements
+[0].status.Moved[1][1]: expected a string, but this is a number
+[0].status.Published.at: expected a whole number
+[{ note = Nothing, size = (1,2), status = Draft, tags = [], title = "t" }]
+[0]: expected an object, but this is a number
+[0].size: expected 2 elements
+{}
+Ok True

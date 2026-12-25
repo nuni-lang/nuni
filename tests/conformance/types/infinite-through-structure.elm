@@ -1,4 +1,4 @@
--- nuni-test: types.infinite
+-- elmx-test: types.infinite
 -- expect: reject types
 -- expect-region: 21:17-21:19
 module Main exposing (..)

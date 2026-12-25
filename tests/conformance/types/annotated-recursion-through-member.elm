@@ -1,4 +1,4 @@
--- nuni-test: types.let.annotation, types.def
+-- elmx-test: types.let.annotation, types.def
 -- expect: accept
 -- regress: M4-ACC-F1
 -- expect-type: f : t0 -> elm/core:Basics.Int

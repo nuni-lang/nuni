@@ -1,6 +1,6 @@
 # 8. Evaluation (informative)
 
-nuni has no backend yet, so this chapter states no rules: it describes how elm 0.19.1's
+elmx has no backend yet, so this chapter states no rules: it describes how elm 0.19.1's
 compiled JavaScript evaluates a program that passed every check of chapters 1 to 7, so that
 the checks' guarantees are clear. A future backend will be specified here.
 
@@ -32,5 +32,5 @@ Some operations can still fail or surprise at run time:
   bitwise operations work on 32 bits, `x // 0` is `0` and `remainderBy 0 x` is `NaN`.
 - Recursion that is not a tail self-call can exhaust the stack.
 
-These are properties of elm 0.19.1's runtime, recorded here so that a nuni backend decides
+These are properties of elm 0.19.1's runtime, recorded here so that a elmx backend decides
 each one deliberately.

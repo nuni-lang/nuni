@@ -1,4 +1,4 @@
--- nuni-test: layout.top-level
+-- elmx-test: layout.top-level
 -- expect: reject syntax
 module Main exposing (..)
 

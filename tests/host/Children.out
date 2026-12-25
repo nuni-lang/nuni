@@ -1,0 +1,18 @@
+echo Ok ([0,400000,7],(17,17))
+talk Ok ([Just "<one>\n",Just "<two>\n",Just "<three>\n"],0)
+left running Ok ()
+timeout Ok Nothing
+stopped Ok 143
+told Ok "bye\n"
+gone Err "the stream is closed"
+none Err "elmx-no-such-program: there is no such program"
+many Ok 528
+pipe Ok "a\nb\n"
+pipes Ok "400000\n"
+pipe fails Err "/bin/sh: exit code 4: really not"
+pipe of nothing Err "elmx-no-such-program: there is no such program"
+its input fails Err "early"
+reads some Ok "1\n2\n"
+some is read Ok (Just "1\n2\n")
+from a file Ok "400000\n"
+to a file Ok 300000

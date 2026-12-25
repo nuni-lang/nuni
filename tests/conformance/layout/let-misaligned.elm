@@ -1,4 +1,4 @@
--- nuni-test: layout.let
+-- elmx-test: layout.let
 -- expect: reject syntax
 module Main exposing (..)
 

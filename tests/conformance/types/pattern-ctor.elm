@@ -1,4 +1,4 @@
--- nuni-test: types.pattern.ctor
+-- elmx-test: types.pattern.ctor
 -- expect: accept
 -- expect-type: f : app:Main.T elm/core:Char.Char -> elm/core:Char.Char
 -- expect-resolved: f = ;

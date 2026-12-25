@@ -1,16 +1,16 @@
 plant: message
 sets: conformance
 A diagnostic's wording: the duplicate-type message.
-diff --git a/crates/nuni_canon/src/decls.rs b/crates/nuni_canon/src/decls.rs
-index 68838cd..cc304d9 100644
---- a/crates/nuni_canon/src/decls.rs
-+++ b/crates/nuni_canon/src/decls.rs
-@@ -75,7 +75,7 @@ impl Lower<'_> {
-             }
-             let poisoned = &self.poisoned;
-             if claim(&mut self.top_types, name, item, |i| poisoned.contains(&i)) {
--                let msg = format!("there are multiple types named `{}`", self.text(name));
-+                let msg = format!("there are several types named `{}`", self.text(name));
-                 self.names(codes::DUPLICATE_TYPE, name_span, msg);
-             }
-         }
+diff --git a/crates/elmx_canon/src/messages.rs b/crates/elmx_canon/src/messages.rs
+index daf8f26..104b834 100644
+--- a/crates/elmx_canon/src/messages.rs
++++ b/crates/elmx_canon/src/messages.rs
+@@ -123,7 +123,7 @@ pub(crate) fn duplicate_value(name: &str) -> String {
+ }
+ 
+ pub(crate) fn duplicate_type(name: &str) -> String {
+-    format!("there are multiple types named `{name}`")
++    format!("there are several types named `{name}`")
+ }
+ 
+ pub(crate) fn duplicate_ctor(name: &str) -> String {

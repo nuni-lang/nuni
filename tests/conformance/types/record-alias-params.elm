@@ -1,4 +1,4 @@
--- nuni-test: types.record.alias
+-- elmx-test: types.record.alias
 -- expect: accept
 -- expect-type: b : { count : elm/core:Basics.Int, value : elm/core:String.String }
 -- expect-type: c : { count : elm/core:Basics.Int, value : elm/core:Char.Char }

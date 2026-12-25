@@ -1,4 +1,4 @@
--- nuni-test: imports.ambiguous
+-- elmx-test: imports.ambiguous
 -- expect: reject imports
 -- expect-region: 5:8-5:12
 module Main exposing (..)

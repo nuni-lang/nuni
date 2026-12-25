@@ -1,4 +1,4 @@
--- nuni-test: lex.char.single, lex.string.escape
+-- elmx-test: lex.char.single, lex.string.escape
 -- expect: accept
 -- expect-type: a : elm/core:Char.Char
 -- expect-type: b : elm/core:Char.Char

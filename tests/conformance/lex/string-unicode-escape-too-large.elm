@@ -1,4 +1,4 @@
--- nuni-test: lex.string.escape
+-- elmx-test: lex.string.escape
 -- expect: reject syntax
 module Main exposing (..)
 

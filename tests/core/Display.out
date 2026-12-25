@@ -1,0 +1,13 @@
+Just 3
+[(LT,EQ,GT),(EQ,LT,LT)]
+{ a = "hi", b = (), z = Just [True,False] }
+Node 2 (Node 1 Empty Empty) Empty
+Dict.fromList [(1,Nothing),(3,Just 'a')]
+Set.fromList [1,2,3]
+([],{},Nothing)
+[Just 3,Nothing]
+(Dict.fromList [],Set.fromList [])
+(Just (Dict.fromList []),Just (Set.fromList [1]),Just [3,3])
+{ x = Just 3 }
+Err (Just "no")
+20001

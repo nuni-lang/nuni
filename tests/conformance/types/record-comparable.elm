@@ -1,10 +1,9 @@
--- nuni-test: types.class
--- expect: reject types
--- expect-region: 10:7-10:16
+-- elmx-test: types.class
+-- expect: accept
 module Main exposing (..)
 
 
-f : comparable -> comparable
+f : Ord a => a -> a
 f c =
     c
 

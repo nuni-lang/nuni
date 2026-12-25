@@ -1,6 +1,6 @@
 -- expect: accept
 -- expect-type: v11 : elm/core:Maybe.Maybe elm/core:String.String -> { a : elm/core:Basics.Int, b : elm/core:String.String } -> elm/core:Basics.Int
--- expect-type: v3 : t0 -> t1 -> number2
+-- expect-type: v3 : t0 -> t1 -> t2
 -- expect-type: v5 : t0 -> elm/core:String.String
 -- expect-type: v6 : elm/core:String.String
 -- expect-type: v8 : t0 -> elm/core:Maybe.Maybe t1

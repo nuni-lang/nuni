@@ -4,7 +4,7 @@
 -- expect-type: v13 : { a : elm/core:Basics.Int, b : elm/core:String.String } -> app:Main.U
 -- expect-type: v19 : app:Main.U
 -- expect-type: v20 : elm/core:List.List elm/core:Basics.Int
--- expect-type: v24 : t0 -> t1 -> { a : number2, b : elm/core:String.String }
+-- expect-type: v24 : t0 -> t1 -> { a : t2, b : elm/core:String.String }
 -- expect-type: v3 : elm/core:String.String
 -- expect-resolved: v1 = elm/core:Basics.and,elm/core:Basics.eq,elm/core:Basics.lt,elm/core:Basics.not,elm/core:Maybe.Nothing ; elm/core:Basics.and(elm/core:Basics.eq(_,_),_) elm/core:Basics.lt(_,_)
 -- expect-resolved: v11 = elm/core:Basics.add,elm/core:List.cons ; elm/core:List.cons(elm/core:Basics.add(_,_),_)

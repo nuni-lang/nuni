@@ -1,0 +1,6 @@
+["ba","81elmbirch松ab","92ab","103birch松ab"]
+["70oakbirch松.","81elmbirch松.","92.","103birch松."]
+["x1!elmbirch松?","x2!?","x3!birch松?"]
+[["oak","birch","松"],["elm","birch","松"],[],["birch","松"]]
+([["birch","松"],[],["elm","birch","松"],["oak","birch","松"]],[Nothing,Just ["birch","松"],Just [],Just ["elm","birch","松"],Just ["oak","birch","松"]])
+(["oak","birch","松"],["birch","松"])

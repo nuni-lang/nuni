@@ -1,6 +1,6 @@
--- nuni-test: types.pattern.list
+-- elmx-test: types.pattern.list
 -- expect: accept
--- expect-type: f : elm/core:List.List number0 -> number0
+-- expect-type: f : elm/core:List.List t0 -> t0
 -- expect-resolved: f = ;
 module Main exposing (..)
 

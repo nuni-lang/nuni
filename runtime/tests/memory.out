@@ -1,0 +1,10 @@
+static objects and immediates are not counted
+the last drop frees what only it held
+a list of 10^7 is freed on a stack of 64 KiB
+a partial application's drop frees its pointer-like arguments only
+applying a shared partial application consumes its reference
+top-level values are immortal until released
+a count that overflows sticks
+allocating twice the live limit, freeing as it goes, fits
+elmx: trap out-of-memory
+exit 21

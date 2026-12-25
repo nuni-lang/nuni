@@ -1,6 +1,6 @@
 -- expect: accept
 -- expect-type: v1 : elm/core:Maybe.Maybe elm/core:String.String
--- expect-type: v10 : { a : number0, b : elm/core:String.String }
+-- expect-type: v10 : { a : t0, b : elm/core:String.String }
 -- expect-type: v11 : app:Main.U
 -- expect-resolved: v1 = app:Main.A,app:Main.B,app:Main.C,elm/core:Basics.append,elm/core:Maybe.Just,elm/core:Maybe.Nothing,elm/core:String.fromInt ; elm/core:Basics.append(_,_)
 -- expect-resolved: v10 = elm/core:Basics.append ; elm/core:Basics.append(_,_)

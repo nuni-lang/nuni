@@ -1,4 +1,4 @@
--- nuni-test: lex.comment.doc
+-- elmx-test: lex.comment.doc
 -- expect: reject syntax
 module Main exposing (..)
 

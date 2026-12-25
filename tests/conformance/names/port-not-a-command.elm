@@ -1,4 +1,4 @@
--- nuni-test: names.port
+-- elmx-test: names.port
 -- expect: reject names
 -- expect-region: 4:6-4:9
 port module Main exposing (..)

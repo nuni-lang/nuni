@@ -1,6 +1,6 @@
--- nuni-test: types.pattern.ctor
+-- elmx-test: types.pattern.ctor
 -- expect: reject types
--- expect-region: 14:13-14:16
+-- expect-region: 14:9-14:16
 module Main exposing (..)
 
 

@@ -1,4 +1,4 @@
--- nuni-test: lex.name.field
+-- elmx-test: lex.name.field
 -- expect: reject syntax
 module Main exposing (..)
 

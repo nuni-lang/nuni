@@ -1,6 +1,6 @@
 -- expect: accept
 -- expect-type: v12 : t0 -> t1 -> elm/core:Basics.Bool
--- expect-type: v2 : t0 -> number1
+-- expect-type: v2 : t0 -> t1
 -- expect-type: v3 : elm/core:Basics.Bool
 -- expect-type: v6 : elm/core:Basics.Int -> elm/core:Basics.Bool -> app:Main.U
 -- expect-resolved: v12 = app:Main.v3,elm/core:Basics.and,elm/core:Basics.append,elm/core:Basics.not,elm/core:Maybe.Just ; elm/core:Basics.and(_,_) elm/core:Basics.append(_,_)

@@ -1,4 +1,4 @@
--- nuni-test: names.import.ambiguous
+-- elmx-test: names.import.ambiguous
 -- expect: accept
 -- expect-type: f : app:B.T -> ()
 -- expect-resolved: f = ;

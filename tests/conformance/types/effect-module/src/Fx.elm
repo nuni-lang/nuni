@@ -1,4 +1,4 @@
--- nuni-test: types.effects
+-- elmx-test: types.effects
 -- expect: accept
 -- expect-type: cmdMap : (t0 -> t1) -> elm/effect-module-test:Fx.MyCmd t0 -> elm/effect-module-test:Fx.MyCmd t1
 -- expect-type: command : elm/effect-module-test:Fx.MyCmd t0 -> elm/core:Platform.Cmd.Cmd t0

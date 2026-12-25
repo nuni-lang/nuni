@@ -1,4 +1,4 @@
--- nuni-test: types.effects
+-- elmx-test: types.effects
 -- expect: reject types
 -- expect-region: 20:1-20:10
 effect module Fx where { command = MyCmd } exposing (..)

@@ -2,7 +2,7 @@
 -- expect-type: v11 : elm/core:List.List elm/core:Basics.Int -> elm/core:Basics.Int
 -- expect-type: v2 : elm/core:Basics.Int -> app:Main.U
 -- expect-type: v5 : t0 -> t1 -> elm/core:Basics.Int
--- expect-type: v8 : t0 -> t1 -> elm/core:List.List number2
+-- expect-type: v8 : t0 -> t1 -> elm/core:List.List t2
 -- expect-resolved: v11 = app:Main.C,app:Main.v5,elm/core:Basics.and,elm/core:Basics.lt,elm/core:Basics.not ; elm/core:Basics.and(_,_) elm/core:Basics.lt(_,_)
 -- expect-resolved: v2 = app:Main.A,app:Main.B,elm/core:Basics.and,elm/core:Basics.eq,elm/core:Basics.not,elm/core:List.length ; elm/core:Basics.and(_,elm/core:Basics.eq(_,_)) elm/core:Basics.eq(_,_) elm/core:Basics.eq(_,_)
 -- expect-resolved: v5 = elm/core:Basics.add,elm/core:List.length ; elm/core:Basics.add(_,_)

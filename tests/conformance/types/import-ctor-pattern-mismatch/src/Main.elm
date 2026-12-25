@@ -1,4 +1,4 @@
--- nuni-test: types.import
+-- elmx-test: types.import
 -- expect: reject types
 -- expect-region: 8:9-8:16
 module Main exposing (..)

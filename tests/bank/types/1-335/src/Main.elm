@@ -1,7 +1,7 @@
 -- expect: accept
 -- expect-type: v13 : t0 -> t1 -> { a : elm/core:Basics.Int, b : elm/core:String.String }
 -- expect-type: v18 : t0 -> t1 -> elm/core:Basics.Bool
--- expect-type: v19 : number0
+-- expect-type: v19 : t0
 -- expect-type: v2 : elm/core:List.List t0 -> { a : elm/core:Basics.Int, b : elm/core:String.String }
 -- expect-type: v22 : elm/core:String.String -> elm/core:String.String -> elm/core:String.String
 -- expect-type: v3 : elm/core:Maybe.Maybe elm/core:String.String

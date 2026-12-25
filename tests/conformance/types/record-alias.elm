@@ -1,4 +1,4 @@
--- nuni-test: types.record.alias
+-- elmx-test: types.record.alias
 -- expect: accept
 -- expect-type: greet : { t0 | name : elm/core:String.String } -> elm/core:String.String
 -- expect-type: p : { x : elm/core:Basics.Int, y : elm/core:Basics.Int }

@@ -1,6 +1,6 @@
 -- expect: accept
 -- expect-type: v1 : elm/core:Basics.Bool
--- expect-type: v15 : { a : number0, b : elm/core:String.String }
+-- expect-type: v15 : { a : t0, b : elm/core:String.String }
 -- expect-type: v19 : elm/core:String.String -> app:Main.U -> elm/core:List.List elm/core:Basics.Int
 -- expect-type: v9 : elm/core:String.String -> { a : elm/core:Basics.Int, b : elm/core:String.String } -> elm/core:String.String
 -- expect-resolved: v1 = app:Main.A,elm/core:Basics.add,elm/core:Basics.and,elm/core:Basics.eq,elm/core:Basics.lt,elm/core:Basics.not,elm/core:List.length,elm/core:List.map,elm/core:String.length ; elm/core:Basics.and(_,_) elm/core:Basics.and(elm/core:Basics.eq(_,_),elm/core:Basics.and(_,_)) elm/core:Basics.eq(_,_) elm/core:Basics.eq(_,_) elm/core:Basics.eq(_,elm/core:Basics.add(_,_)) elm/core:Basics.lt(_,_) elm/core:Basics.lt(elm/core:Basics.add(_,_),_)

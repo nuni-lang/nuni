@@ -1,6 +1,6 @@
--- nuni-test: lex.whitespace.tab-forbidden
+-- elmx-test: lex.whitespace.tab-forbidden
 -- expect: accept
--- expect-type: x : number0
+-- expect-type: x : t0
 -- expect-resolved: x = ;
 module Main exposing (..)
 

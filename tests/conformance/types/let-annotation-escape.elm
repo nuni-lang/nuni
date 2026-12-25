@@ -1,4 +1,4 @@
--- nuni-test: types.let.annotation
+-- elmx-test: types.let.annotation
 -- expect: reject types
 -- ledger: let-annotation-escape-crash
 module Main exposing (..)

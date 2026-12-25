@@ -1,4 +1,4 @@
--- nuni-test: types.let
+-- elmx-test: types.let
 -- ledger: ill-typed-recursive-group
 -- expect: reject types
 module Main exposing (..)

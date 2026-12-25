@@ -1,4 +1,4 @@
--- nuni-test: types.record.pattern
+-- elmx-test: types.record.pattern
 -- expect: reject types
 -- expect-region: 9:7-9:16
 module Main exposing (..)

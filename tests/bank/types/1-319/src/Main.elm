@@ -1,10 +1,10 @@
 -- expect: accept
 -- expect-type: v11 : t0 -> t1 -> elm/core:String.String
--- expect-type: v14 : t0 -> t1 -> number2
+-- expect-type: v14 : t0 -> t1 -> t2
 -- expect-type: v16 : { t0 | b : t1 } -> t1
 -- expect-type: v19 : elm/core:Maybe.Maybe elm/core:String.String -> elm/core:List.List elm/core:Basics.Int -> elm/core:Maybe.Maybe elm/core:String.String
 -- expect-type: v2 : elm/core:Basics.Int -> elm/core:List.List elm/core:Basics.Int
--- expect-type: v5 : t0 -> t1 -> elm/core:List.List number2
+-- expect-type: v5 : t0 -> t1 -> elm/core:List.List t2
 -- expect-type: v8 : elm/core:Basics.Bool -> elm/core:List.List elm/core:Basics.Int
 -- expect-resolved: v11 = ;
 -- expect-resolved: v14 = elm/core:Basics.add ; elm/core:Basics.add(_,elm/core:Basics.add(_,_))

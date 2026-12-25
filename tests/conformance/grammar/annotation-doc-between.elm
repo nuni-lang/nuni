@@ -1,4 +1,4 @@
--- nuni-test: grammar.decl.annotation, grammar.decl.doc
+-- elmx-test: grammar.decl.annotation, grammar.decl.doc
 -- expect: reject syntax
 module Main exposing (..)
 

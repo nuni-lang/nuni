@@ -1,4 +1,4 @@
--- nuni-test: lex.string.form
+-- elmx-test: lex.string.form
 -- expect: reject syntax
 module Main exposing (..)
 

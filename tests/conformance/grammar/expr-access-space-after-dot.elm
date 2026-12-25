@@ -1,4 +1,4 @@
--- nuni-test: grammar.expr.access
+-- elmx-test: grammar.expr.access
 -- expect: reject syntax
 module Main exposing (..)
 

@@ -1,6 +1,6 @@
--- nuni-test: types.record.unify
+-- elmx-test: types.record.unify
 -- expect: accept
--- expect-type: r : { a : number0, b : elm/core:String.String }
+-- expect-type: r : { a : t0, b : elm/core:String.String }
 -- expect-type: same : t0 -> t0 -> t0
 -- expect-resolved: r = app:Main.same ;
 -- expect-resolved: same = ;

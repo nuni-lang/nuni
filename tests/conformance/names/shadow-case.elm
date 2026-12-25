@@ -1,4 +1,4 @@
--- nuni-test: names.shadowing
+-- elmx-test: names.shadowing
 -- expect: reject names
 -- expect-region: 6:9-6:10
 module Main exposing (..)

@@ -1,6 +1,6 @@
--- nuni-test: lex.literal.number-class
+-- elmx-test: lex.literal.number-class
 -- expect: accept
--- expect-type: x : number0
+-- expect-type: x : t0
 -- expect-type: y : elm/core:Basics.Float
 -- expect-type: z : elm/core:Basics.Int
 -- expect-resolved: x = ;

@@ -1,4 +1,4 @@
--- nuni-test: types.record.annotation
+-- elmx-test: types.record.annotation
 -- expect: reject types
 -- ledger: non-record-extension-crash
 module Main exposing (..)

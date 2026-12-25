@@ -1,4 +1,4 @@
--- nuni-test: types.tuple
+-- elmx-test: types.tuple
 -- expect: reject types
 -- expect-region: 6:5-6:15
 module Main exposing (..)

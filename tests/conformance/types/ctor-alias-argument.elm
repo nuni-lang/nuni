@@ -1,4 +1,4 @@
--- nuni-test: types.ctor
+-- elmx-test: types.ctor
 -- expect: reject types
 -- regress: M4-CP2-R1-B2
 -- expect-region: 13:7-13:10

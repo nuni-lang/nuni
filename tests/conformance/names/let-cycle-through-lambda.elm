@@ -1,4 +1,4 @@
--- nuni-test: names.cycle
+-- elmx-test: names.cycle
 -- expect: reject names
 -- expect-region: 8:9-8:10
 module Main exposing (..)

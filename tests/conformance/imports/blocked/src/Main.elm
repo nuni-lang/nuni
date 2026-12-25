@@ -1,4 +1,4 @@
--- nuni-test: imports.blocked
+-- elmx-test: imports.blocked
 -- expect: blocked
 module Main exposing (..)
 

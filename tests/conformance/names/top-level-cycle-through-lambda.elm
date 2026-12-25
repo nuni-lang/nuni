@@ -1,4 +1,4 @@
--- nuni-test: names.cycle
+-- elmx-test: names.cycle
 -- expect: accept
 module Main exposing (..)
 

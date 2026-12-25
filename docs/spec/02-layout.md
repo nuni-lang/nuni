@@ -4,10 +4,9 @@ Elm has no layout keywords: indentation alone delimits declarations, `case` bran
 `let` definitions. The rules compare columns (chapter 1, `lex.whitespace.cr-column`) with an
 *indent*, a column the parser carries (elm 0.19.1 `Parse/Space.hs`, `Parse/Primitives.hs`).
 
-<a id="layout.column.wrap"></a>
-**[layout.column.wrap]** Columns are counted modulo 65,536 (Elm stores them in 16 bits). A token
-whose column is 65,537 is at column 1 for every layout rule: on a very long line it can start a
-new declaration.
+<a id="layout.column.long"></a>
+**[layout.column.long]** Columns do not wrap: a line may be as long as its file. (Elm 0.19.1 counts
+them modulo 65,536.)
 
 <a id="layout.top-level"></a>
 **[layout.top-level]** Every top-level item (the header, an import, a declaration) starts at
@@ -38,3 +37,13 @@ x =
     in
     a + b
 ```
+
+<a id="layout.block"></a>
+**[layout.block]** The branches of `case e of`, the definitions of `let`
+and the methods after a class's or an instance's `where` are the items of a block, and all
+follow one rule. The first item's first token must continue the enclosing
+construct (`layout.indent`); its column becomes the indent. Every later item starts at exactly
+that column, and an item's other tokens are past it. A token at that column that does not start
+an item (a pattern, or a definition), or any token left of it, ends the block and restores the
+enclosing indent; so `in`, which follows a `let`'s block, may be anywhere right of the enclosing
+indent. Where the keyword itself stands plays no part: a `let` may sit right of its definitions.

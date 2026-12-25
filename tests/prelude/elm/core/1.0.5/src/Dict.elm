@@ -74,6 +74,12 @@ type Dict k v
     | RBEmpty_elm_builtin
 
 
+-- Equal if they have the same keys with the same values, however they were made.
+instance (Eq k, Eq v) => Eq (Dict k v) where
+  eq a b =
+    toList a == toList b
+
+
 {-| Create an empty dictionary. -}
 empty : Dict k v
 empty =
@@ -91,7 +97,7 @@ dictionary.
     get "Spike" animals == Nothing
 
 -}
-get : comparable -> Dict comparable v -> Maybe v
+get : Ord comparable => comparable -> Dict comparable v -> Maybe v
 get targetKey dict =
   case dict of
     RBEmpty_elm_builtin ->
@@ -110,7 +116,7 @@ get targetKey dict =
 
 
 {-| Determine if a key is in a dictionary. -}
-member : comparable -> Dict comparable v -> Bool
+member : Ord comparable => comparable -> Dict comparable v -> Bool
 member key dict =
   case get key dict of
     Just _ ->
@@ -152,7 +158,7 @@ isEmpty dict =
 
 {-| Insert a key-value pair into a dictionary. Replaces value when there is
 a collision. -}
-insert : comparable -> v -> Dict comparable v -> Dict comparable v
+insert : Ord comparable => comparable -> v -> Dict comparable v -> Dict comparable v
 insert key value dict =
   -- Root node is always Black
   case insertHelp key value dict of
@@ -163,7 +169,7 @@ insert key value dict =
       x
 
 
-insertHelp : comparable -> v -> Dict comparable v -> Dict comparable v
+insertHelp : Ord comparable => comparable -> v -> Dict comparable v -> Dict comparable v
 insertHelp key value dict =
   case dict of
     RBEmpty_elm_builtin ->
@@ -215,7 +221,7 @@ balance color key value left right =
 
 {-| Remove a key-value pair from a dictionary. If the key is not found,
 no changes are made. -}
-remove : comparable -> Dict comparable v -> Dict comparable v
+remove : Ord comparable => comparable -> Dict comparable v -> Dict comparable v
 remove key dict =
   -- Root node is always Black
   case removeHelp key dict of
@@ -232,7 +238,7 @@ makes sure that the bottom node is red by moving red colors down the tree throug
 and color flips. Any violations this will cause, can easily be fixed by balancing on the way
 up again.
 -}
-removeHelp : comparable -> Dict comparable v -> Dict comparable v
+removeHelp : Ord comparable => comparable -> Dict comparable v -> Dict comparable v
 removeHelp targetKey dict =
   case dict of
     RBEmpty_elm_builtin ->
@@ -260,7 +266,7 @@ removeHelp targetKey dict =
         removeHelpEQGT targetKey (removeHelpPrepEQGT targetKey dict color key value left right)
 
 
-removeHelpPrepEQGT : comparable -> Dict comparable v -> NColor -> comparable -> v -> Dict comparable v -> Dict comparable v -> Dict comparable v
+removeHelpPrepEQGT : Ord comparable => comparable -> Dict comparable v -> NColor -> comparable -> v -> Dict comparable v -> Dict comparable v -> Dict comparable v
 removeHelpPrepEQGT targetKey dict color key value left right =
   case left of
     RBNode_elm_builtin Red lK lV lLeft lRight ->
@@ -286,7 +292,7 @@ removeHelpPrepEQGT targetKey dict color key value left right =
 {-| When we find the node we are looking for, we can remove by replacing the key-value
 pair with the key-value pair of the left-most node on the right side (the closest pair).
 -}
-removeHelpEQGT : comparable -> Dict comparable v -> Dict comparable v
+removeHelpEQGT : Ord comparable => comparable -> Dict comparable v -> Dict comparable v
 removeHelpEQGT targetKey dict =
   case dict of
     RBNode_elm_builtin color key value left right ->
@@ -406,7 +412,7 @@ moveRedRight dict =
 
 
 {-| Update the value of a dictionary for a specific key with a given function. -}
-update : comparable -> (Maybe v -> Maybe v) -> Dict comparable v -> Dict comparable v
+update : Ord comparable => comparable -> (Maybe v -> Maybe v) -> Dict comparable v -> Dict comparable v
 update targetKey alter dictionary =
   case alter (get targetKey dictionary) of
     Just value ->
@@ -417,7 +423,7 @@ update targetKey alter dictionary =
 
 
 {-| Create a dictionary with one key-value pair. -}
-singleton : comparable -> v -> Dict comparable v
+singleton : Ord comparable => comparable -> v -> Dict comparable v
 singleton key value =
   -- Root node is always Black
   RBNode_elm_builtin Black key value RBEmpty_elm_builtin RBEmpty_elm_builtin
@@ -429,7 +435,7 @@ singleton key value =
 {-| Combine two dictionaries. If there is a collision, preference is given
 to the first dictionary.
 -}
-union : Dict comparable v -> Dict comparable v -> Dict comparable v
+union : Ord comparable => Dict comparable v -> Dict comparable v -> Dict comparable v
 union t1 t2 =
   foldl insert t2 t1
 
@@ -437,14 +443,14 @@ union t1 t2 =
 {-| Keep a key-value pair when its key appears in the second dictionary.
 Preference is given to values in the first dictionary.
 -}
-intersect : Dict comparable v -> Dict comparable v -> Dict comparable v
+intersect : Ord comparable => Dict comparable v -> Dict comparable v -> Dict comparable v
 intersect t1 t2 =
   filter (\k _ -> member k t2) t1
 
 
 {-| Keep a key-value pair when its key does not appear in the second dictionary.
 -}
-diff : Dict comparable a -> Dict comparable b -> Dict comparable a
+diff : Ord comparable => Dict comparable a -> Dict comparable b -> Dict comparable a
 diff t1 t2 =
   foldl (\k v t -> remove k t) t1 t2
 
@@ -460,7 +466,7 @@ You then traverse all the keys from lowest to highest, building up whatever
 you want.
 -}
 merge
-  :  (comparable -> a -> result -> result)
+  :  Ord comparable => (comparable -> a -> result -> result)
   -> (comparable -> a -> b -> result -> result)
   -> (comparable -> b -> result -> result)
   -> Dict comparable a
@@ -555,7 +561,7 @@ foldr func acc t =
 
 
 {-| Keep only the key-value pairs that pass the given test. -}
-filter : (comparable -> v -> Bool) -> Dict comparable v -> Dict comparable v
+filter : Ord comparable => (comparable -> v -> Bool) -> Dict comparable v -> Dict comparable v
 filter isGood dict =
   foldl (\k v d -> if isGood k v then insert k v d else d) empty dict
 
@@ -564,7 +570,7 @@ filter isGood dict =
 contains all key-value pairs which passed the test, and the second contains
 the pairs that did not.
 -}
-partition : (comparable -> v -> Bool) -> Dict comparable v -> (Dict comparable v, Dict comparable v)
+partition : Ord comparable => (comparable -> v -> Bool) -> Dict comparable v -> (Dict comparable v, Dict comparable v)
 partition isGood dict =
   let
     add key value (t1, t2) =
@@ -605,6 +611,6 @@ toList dict =
 
 
 {-| Convert an association list into a dictionary. -}
-fromList : List (comparable,v) -> Dict comparable v
+fromList : Ord comparable => List (comparable,v) -> Dict comparable v
 fromList assocs =
   List.foldl (\(key,value) dict -> insert key value dict) empty assocs

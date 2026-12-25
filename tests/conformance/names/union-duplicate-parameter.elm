@@ -1,4 +1,4 @@
--- nuni-test: names.decl.union
+-- elmx-test: names.decl.union
 -- expect: reject names
 module Main exposing (..)
 

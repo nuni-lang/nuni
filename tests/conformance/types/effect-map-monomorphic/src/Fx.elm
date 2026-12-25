@@ -1,4 +1,4 @@
--- nuni-test: types.effects
+-- elmx-test: types.effects
 -- expect: reject types
 -- ledger: effect-map-monomorphic-crash
 -- regress: M4-CP5-R1-B2

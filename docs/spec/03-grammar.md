@@ -5,9 +5,9 @@ declaration) starts at column 1 of a fresh line, and every other token of it is 
 1 (chapter 2). Operator characters are single tokens (`lex.name.field`, chapter 1); a
 punctuation word such as `->`, `..` or `::` is written with its characters touching.
 
-Each section ends with the syntax tree's node kinds for its constructs (`nuni dump cst`). The
+Each section ends with the syntax tree's node kinds for its constructs (`elmx dump cst`). The
 exact shape of every kind (its own tokens and children, in order, and which may repeat or be
-absent) is declared once, in `nuni_syntax::shape::SHAPES`; every tree the parser builds
+absent) is declared once, in `elmx_syntax::shape::SHAPES`; every tree the parser builds
 matches it, and inside a declaration with a syntax error it matches leniently, as recovery
 leaves it.
 
@@ -65,11 +65,17 @@ Node kinds: `File`, `ModuleHeader`, `ModuleName`, `EffectManager`, `ManagerField
 ## 3.2 Declarations
 
 ```ebnf
-Decl       ::= DocComment? ( Value | TypeAlias | Custom | Port )
-Value      ::= ( lower ":" Type )? lower PatternTerm* "=" Expr
+Decl       ::= DocComment? ( Value | TypeAlias | Custom | Class | Instance | Port )
+Value      ::= ( lower ":" Qualified )? lower PatternTerm* "=" Expr
 TypeAlias  ::= "type" "alias" Upper lower* "=" Type
-Custom     ::= "type" Upper lower* "=" Variant ( "|" Variant )*
+Custom     ::= "type" Upper lower* "=" Variant ( "|" Variant )* Deriving?
 Variant    ::= Upper TypeTerm*
+Deriving   ::= "deriving" "(" Upper ( "," Upper )* ")"
+Class      ::= "class" ( Context "=>" )? Upper lower ( "where" ( Value | lower ":" Qualified )+ )?
+Instance   ::= "instance" ( Context "=>" )? Constraint ( "where" Value+ )?
+Qualified  ::= ( Context "=>" )? Type
+Context    ::= Constraint | "(" Constraint ( "," Constraint )+ ")"
+Constraint ::= Upper TypeTerm
 Port       ::= "port" lower ":" Type
 Infix      ::= "infix" ( "left" | "right" | "non" ) Digit "(" Operator ")" "=" lower
 ```
@@ -88,6 +94,23 @@ documentation comment. A different name, or no definition, is a syntax error.
 **[grammar.decl.type]** `type alias Name a … = type` names a type; `type Name a … = Ctor … |
 …` declares a custom type with its constructors.
 
+<a id="grammar.decl.deriving"></a>
+**[grammar.decl.deriving]** A `deriving` clause after the last constructor lists the classes the
+compiler writes instances of, always in parentheses. It may be on a line of its own.
+
+<a id="grammar.decl.class"></a>
+**[grammar.decl.class]** The members of a class are a block after `where` (layout.block): each
+method is an annotation, which its default definition may follow. A class without methods leaves
+out `where`.
+
+<a id="grammar.decl.instance"></a>
+**[grammar.decl.instance]** `instance` declares an instance: an optional context, its head (a
+class applied to one type, written like a constraint: `Eq Int`, `Eq (Result e a)`,
+`Functor (Result e)`), then `where` and its methods' definitions as a block. A method has no
+annotation: its type comes from the class, so an annotation is a syntax error. An instance that
+defines no method leaves out `where`, and a `where` that no definition follows is a syntax
+error.
+
 <a id="grammar.decl.infix"></a>
 **[grammar.decl.infix]** An infix declaration gives an operator its function, associativity
 and precedence (a single digit). Infix declarations are allowed only in the `elm` and
@@ -95,13 +118,13 @@ and precedence (a single digit). Infix declarations are allowed only in the `elm
 `infix …` is read as a value declaration (and fails as one).
 
 Node kinds: `ValueDecl` (with its `Annotation` inside), `TypeAlias`, `CustomType` with
-`Variant` children, `PortDecl`, `InfixDecl`; `Error` and `Missing` mark recovery.
+`Variant` children and a `Deriving`, `ClassDecl`, `InstanceDecl`, `PortDecl`, `InfixDecl`; `Error` and `Missing` mark recovery.
 
 ## 3.3 Types
 
 ```ebnf
 Type     ::= TypeApp ( "->" TypeApp )*
-TypeApp  ::= Upper TypeTerm* | TypeTerm
+TypeApp  ::= ( Upper | lower ) TypeTerm* | TypeTerm
 TypeTerm ::= Upper | lower | "()" | "(" Type ( "," Type )* ")" | "{" Record? "}"
 Record   ::= ( lower "|" )? lower ":" Type ( "," lower ":" Type )*
 ```
@@ -109,6 +132,19 @@ Record   ::= ( lower "|" )? lower ":" Type ( "," lower ":" Type )*
 <a id="grammar.type.unit"></a>
 **[grammar.type.unit]** The unit type is `()`, with nothing between the parentheses; `( )` is a
 syntax error in a type.
+
+<a id="grammar.type.application"></a>
+**[grammar.type.application]** A type variable followed by type terms is the variable applied to
+them (`f a`, `m (List b)`), wherever a named type may take arguments; as an argument a variable
+stands alone, so `T f a` applies `T` to `f` and to `a`.
+
+<a id="grammar.type.context"></a>
+**[grammar.type.context]** A context is a list of constraints and `=>`, in front of an
+annotation's type (`member : Eq a => a -> List a -> Bool`) and of a class's or an instance's
+head (3.2). A constraint is a class name applied to one type term (`Eq a`, `Functor (Result e)`).
+One constraint stands alone; several are in parentheses, separated by commas
+(`(Eq a, Describe b) =>`), and a single constraint in parentheses is a syntax error. A context is
+recognized by its `=>`, which is never an operator.
 
 Node kinds: `TVar`, `TCon` (with its arguments), `TArrow` (flat), `TParen`, `TUnit`,
 `TTuple`, `TRecord` with `TField` children.

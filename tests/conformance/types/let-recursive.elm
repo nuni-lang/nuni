@@ -1,6 +1,6 @@
--- nuni-test: types.let
+-- elmx-test: types.let
 -- expect: accept
--- expect-type: x : (elm/core:Basics.Bool -> number0, t1 -> t2)
+-- expect-type: x : (elm/core:Basics.Bool -> t0, t1 -> t2)
 -- expect-resolved: x = ;
 module Main exposing (..)
 

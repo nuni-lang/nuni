@@ -3,7 +3,7 @@
 -- expect-type: v14 : elm/core:Basics.Bool -> { a : elm/core:Basics.Int, b : elm/core:String.String }
 -- expect-type: v3 : elm/core:Maybe.Maybe elm/core:String.String -> t0 -> elm/core:Maybe.Maybe elm/core:String.String
 -- expect-type: v7 : elm/core:Basics.Bool
--- expect-type: v8 : elm/core:List.List number0
+-- expect-type: v8 : elm/core:List.List t0
 -- expect-resolved: v12 = app:Main.v7 ;
 -- expect-resolved: v14 = elm/core:Basics.add,elm/core:String.fromInt ; elm/core:Basics.add(_,_)
 -- expect-resolved: v3 = app:Main.A,elm/core:Basics.not,elm/core:Maybe.Just,elm/core:Maybe.Nothing,elm/core:String.length ;

@@ -1,4 +1,4 @@
--- nuni-test: patterns.shape
+-- elmx-test: patterns.shape
 -- expect: reject patterns
 -- expect-region: 9:9-9:17
 module Main exposing (..)

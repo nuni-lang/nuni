@@ -1,4 +1,4 @@
--- nuni-test: types.record.unify
+-- elmx-test: types.record.unify
 -- expect: reject types
 -- expect-region: 15:7-15:41
 module Main exposing (..)

@@ -1,4 +1,4 @@
--- nuni-test: grammar.decl.infix
+-- elmx-test: grammar.decl.infix
 -- expect: accept
 -- expect-type: plus : elm/core:Basics.Int -> elm/core:Basics.Int -> elm/core:Basics.Int
 -- expect-resolved: plus = ;

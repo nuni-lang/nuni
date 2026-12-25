@@ -1,4 +1,4 @@
--- nuni-test: types.kernel
+-- elmx-test: types.kernel
 -- expect: accept
 -- expect-type: a : elm/core:Basics.Int
 -- expect-type: b : elm/core:String.String

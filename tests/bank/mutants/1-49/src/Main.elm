@@ -1,4 +1,4 @@
--- expect: reject syntax
+-- expect: reject types
 module Main exposing (..)
 
 import A exposing (a1, a2, T(..))

@@ -1,0 +1,8 @@
+Fields [("alpha",Fields [("a",Items []),("b",Items [Real 1.5])]),("keys",Items [Items [Whole 1,Text "one"],Items [Whole 2,Text "two"]]),("mid",Items [Text "é",Truth True,Null]),("none",Fields []),("zeta",Fields [("Add",Items [Fields [("Leaf",Whole 1)],Fields [("Named",Fields [("name",Text "n"),("of_",Fields [("Add",Items [Text "Zero",Fields [("Leaf",Whole 2)]])])])]])])]
+Ok { alpha = Dict.fromList [("a",[]),("b",[1.5])], keys = Dict.fromList [(1,"one"),(2,"two")], mid = ('é',True,()), none = {}, zeta = Add (Leaf 1) (Named { name = "n", of_ = Just (Add Zero (Leaf 2)) }) }
+Err "expected an object with the field \"Leaf\""
+Err "Zero: expected no value"
+Err "Add[1].Leaf: not this: Real 1"
+Ok (Named { name = "x", of_ = Nothing })
+Err "alpha[\"a b\"][1]: not this: Null"
+Err "not this: Items []"

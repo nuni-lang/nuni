@@ -1,4 +1,4 @@
--- nuni-test: types.record.update
+-- elmx-test: types.record.update
 -- expect: reject types
 -- expect-region: 9:15-9:16
 module Main exposing (..)

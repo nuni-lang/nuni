@@ -1,7 +1,7 @@
 -- expect: accept
 -- expect-type: v2 : { a : elm/core:Basics.Int, b : elm/core:String.String } -> elm/core:Basics.Int
 -- expect-type: v4 : t0 -> elm/core:Maybe.Maybe t1
--- expect-type: v9 : t0 -> t1 -> elm/core:List.List number2
+-- expect-type: v9 : t0 -> t1 -> elm/core:List.List t2
 -- expect-resolved: v2 = ;
 -- expect-resolved: v4 = elm/core:Basics.and,elm/core:Basics.eq,elm/core:Basics.not,elm/core:List.length,elm/core:Maybe.Nothing ; elm/core:Basics.and(_,elm/core:Basics.eq(_,_))
 -- expect-resolved: v9 = elm/core:List.map ;

@@ -1,4 +1,4 @@
--- nuni-test: lex.name.qualified
+-- elmx-test: lex.name.qualified
 -- expect: reject syntax
 module Main exposing (..)
 

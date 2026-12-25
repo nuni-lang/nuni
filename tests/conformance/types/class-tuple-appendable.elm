@@ -1,10 +1,10 @@
--- nuni-test: types.class
+-- elmx-test: types.class
 -- expect: reject types
--- expect-region: 10:7-10:15
+-- expect-region: 10:5-10:6
 module Main exposing (..)
 
 
-h : appendable -> appendable
+h : Append a => a -> a
 h x =
     x
 

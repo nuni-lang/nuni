@@ -1,4 +1,4 @@
--- nuni-test: layout.let, grammar.decl.annotation
+-- elmx-test: layout.let, grammar.decl.annotation
 -- expect: reject syntax
 module Main exposing (..)
 

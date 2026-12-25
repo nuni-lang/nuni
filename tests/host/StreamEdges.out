@@ -1,0 +1,9 @@
+split end Ok ["abc"]
+bare CR Ok ["a","b","c"]
+one bad byte Ok ["�"]
+invalid prefix Ok (Just (Just "�a"))
+no room Ok (Just [1])
+merge failure Err "broken"
+zip Ok (Just [])
+one task Ok (Just 1)
+first Ok (Just 1)

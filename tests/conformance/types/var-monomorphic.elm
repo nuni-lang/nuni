@@ -1,4 +1,4 @@
--- nuni-test: types.var, types.lambda
+-- elmx-test: types.var, types.lambda
 -- expect: reject types
 -- expect-region: 5:14-5:17
 module Main exposing (..)

@@ -1,6 +1,6 @@
--- nuni-test: imports.resolve
+-- elmx-test: imports.resolve
 -- expect: accept
--- expect-type: x : number0
+-- expect-type: x : t0
 -- expect-resolved: x = ;
 module Main exposing (..)
 

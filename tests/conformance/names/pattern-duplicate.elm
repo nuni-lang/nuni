@@ -1,4 +1,4 @@
--- nuni-test: names.shadowing
+-- elmx-test: names.shadowing
 -- expect: reject names
 module Main exposing (..)
 

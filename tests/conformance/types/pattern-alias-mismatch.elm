@@ -1,4 +1,4 @@
--- nuni-test: types.pattern.alias
+-- elmx-test: types.pattern.alias
 -- expect: reject types
 module Main exposing (..)
 

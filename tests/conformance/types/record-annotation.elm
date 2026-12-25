@@ -1,4 +1,4 @@
--- nuni-test: types.record.annotation
+-- elmx-test: types.record.annotation
 -- expect: accept
 -- expect-type: f : { x : elm/core:Basics.Int } -> elm/core:Basics.Int
 -- expect-type: g : { t0 | x : elm/core:Basics.Int } -> elm/core:Basics.Int

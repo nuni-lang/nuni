@@ -1,4 +1,4 @@
--- nuni-test: types.record.annotation
+-- elmx-test: types.record.annotation
 -- expect: accept
 -- ledger: extension-field-written-twice
 module Main exposing (..)

@@ -1,4 +1,4 @@
--- nuni-test: main.flags
+-- elmx-test: main.flags
 -- expect: reject main
 -- expect-region: 4:1-4:5
 module Main exposing (..)

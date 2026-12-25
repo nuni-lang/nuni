@@ -1,4 +1,4 @@
--- nuni-test: grammar.decl.infix
+-- elmx-test: grammar.decl.infix
 -- expect: reject syntax
 module Main exposing (..)
 

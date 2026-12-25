@@ -1,4 +1,4 @@
--- nuni-test: main.type, main.flags
+-- elmx-test: main.type, main.flags
 -- expect: accept
 -- expect-type: main : elm/core:Platform.Program () () ()
 -- expect-resolved: main = elm/core:Platform.Cmd.none,elm/core:Platform.Sub.none,elm/core:Platform.worker ;

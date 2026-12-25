@@ -1,6 +1,6 @@
--- nuni-test: patterns.literal
+-- elmx-test: patterns.literal
 -- expect: accept
--- expect-type: f : elm/core:Char.Char -> number0
+-- expect-type: f : elm/core:Char.Char -> t0
 -- expect-resolved: f = ;
 module Main exposing (..)
 

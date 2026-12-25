@@ -1,4 +1,4 @@
--- nuni-test: types.let.annotation
+-- elmx-test: types.let.annotation
 -- expect: accept
 -- expect-type: f : elm/core:Basics.Int -> elm/core:Basics.Int
 -- expect-resolved: f = ;

@@ -1,0 +1,55 @@
+json: HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 9||ordered 5HTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 9|Connection: close||Not Found
+json in parts: HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 9||ordered 5HTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 9|Connection: close||Not Found
+json wrong: HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 40||expected an object, but this is an arrayHTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 9|Connection: close||Not Found
+declared too long: HTTP/1.1 413 Content Too Large|Content-Type: text/plain; charset=utf-8|Content-Length: 17||Content Too LargeHTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 9|Connection: close||Not Found
+turns out too long: HTTP/1.1 413 Content Too Large|Content-Type: text/plain; charset=utf-8|Content-Length: 17||Content Too LargeHTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 9|Connection: close||Not Found
+not text: HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 21||the body is not UTF-8HTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 9|Connection: close||Not Found
+chunks: HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 1||5HTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 9|Connection: close||Not Found
+chunks cut: HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 1||5HTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 9|Connection: close||Not Found
+handler: the body is not as HTTP has it
+no chunk: HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 11|Connection: close||Bad Request
+handler: the body is not as HTTP has it
+chunk too long: HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 11|Connection: close||Bad Request
+unread: HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 7||no needHTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 9|Connection: close||Not Found
+unread chunks: HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 7||no needHTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 9|Connection: close||Not Found
+part: HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 6||enoughHTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 9|Connection: close||Not Found
+cancel: HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 7|Connection: close||stopped
+part chunk: HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 6||enoughHTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 9|Connection: close||Not Found
+twice: HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 3||ok/HTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 9|Connection: close||Not Found
+both: HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 3||/okHTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 9|Connection: close||Not Found
+both waiting: HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 3||/okHTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 9|Connection: close||Not Found
+framing: HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 2|Connection: close||ok
+unread and long: HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 7|Connection: close||no need
+continue: HTTP/1.1 100 Continue||HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 2||okHTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 9|Connection: close||Not Found
+no continue: HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 7|Connection: close||no need
+pass: HTTP/1.1 200 OK|Content-Type: text/plain|Transfer-Encoding: chunked||3|abc|3|def|0||HTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 9|Connection: close||Not Found
+pass when asked: HTTP/1.1 100 Continue||HTTP/1.1 200 OK|Content-Type: text/plain|Transfer-Encoding: chunked||3|abc|3|def|0||HTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 9|Connection: close||Not Found
+chunks when asked: HTTP/1.1 100 Continue||HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 1||3HTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 9|Connection: close||Not Found
+numbers: HTTP/1.1 200 OK|Content-Type: text/plain|Transfer-Encoding: chunked|Connection: close||2|1;|2|2;|2|3;|2|4;|2|5;|2|6;|2|7;|2|8;|2|9;|3|10;|3|11;|3|12;|0||
+none: HTTP/1.1 200 OK|Content-Type: text/plain|Content-Length: 0|Connection: close||
+head: HTTP/1.1 200 OK|Content-Type: text/plain||HTTP/1.1 404 Not Found|Content-Type: text/plain; charset=utf-8|Content-Length: 9|Connection: close||Not Found
+old client: HTTP/1.1 200 OK|Content-Type: text/plain|Connection: close||1;2;3;
+fails: HTTP/1.1 200 OK|Content-Type: text/plain|Transfer-Encoding: chunked|Connection: close||2|1;|2|2;|
+events: HTTP/1.1 200 OK|Content-Type: text/event-stream|Cache-Control: no-cache|Content-Length: 39|Connection: close||data: one
+data: two
+
+event: xy
+data: 
+
+
+file: HTTP/1.1 200 OK|Content-Type: text/plain|Content-Length: 10|Connection: close||some text
+
+short: HTTP/1.1 200 OK|Content-Type: text/plain|Content-Length: 100|Connection: close||1;2;
+long: HTTP/1.1 200 OK|Content-Type: text/plain|Content-Length: 3|Connection: close||1;2
+opened
+closed
+endless: gone
+opened
+closed
+posted: gone
+opened
+closed
+quietLength: gone
+opened
+closed
+quiet: gone

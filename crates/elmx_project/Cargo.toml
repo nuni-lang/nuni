@@ -1,0 +1,15 @@
+[package]
+name = "elmx_project"
+description = "Projects on disk: elmx.toml, its lock, the packages it depends on, and their modules."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+elmx_base.workspace = true
+elmx_driver.workspace = true
+elmx_syntax.workspace = true
+
+[lints]
+workspace = true

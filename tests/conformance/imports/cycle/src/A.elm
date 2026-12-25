@@ -1,4 +1,4 @@
--- nuni-test: imports.cycle
+-- elmx-test: imports.cycle
 -- expect: project-error
 module A exposing (..)
 

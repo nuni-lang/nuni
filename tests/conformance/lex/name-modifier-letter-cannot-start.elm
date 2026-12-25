@@ -1,4 +1,4 @@
--- nuni-test: lex.name.start
+-- elmx-test: lex.name.start
 -- expect: reject syntax
 module Main exposing (..)
 

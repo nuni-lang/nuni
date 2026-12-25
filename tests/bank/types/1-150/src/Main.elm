@@ -2,7 +2,7 @@
 -- expect-type: v11 : t0 -> elm/core:Maybe.Maybe elm/core:String.String
 -- expect-type: v12 : elm/core:Basics.Int
 -- expect-type: v3 : t0 -> t1 -> elm/core:Maybe.Maybe t2
--- expect-type: v4 : number0
+-- expect-type: v4 : t0
 -- expect-type: v5 : elm/core:Basics.Int
 -- expect-type: v6 : elm/core:Basics.Int
 -- expect-type: v9 : elm/core:String.String -> elm/core:Basics.Bool -> elm/core:String.String

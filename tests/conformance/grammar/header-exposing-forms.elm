@@ -1,4 +1,4 @@
--- nuni-test: grammar.module.header, grammar.decl.type
+-- elmx-test: grammar.module.header, grammar.decl.type
 -- expect: accept
 -- expect-type: area : app:Main.Shape -> elm/core:Basics.Float
 -- expect-resolved: area = ;

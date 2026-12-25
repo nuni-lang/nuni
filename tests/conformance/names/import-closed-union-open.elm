@@ -1,4 +1,4 @@
--- nuni-test: names.import.exposing
+-- elmx-test: names.import.exposing
 -- expect: accept
 -- expect-type: x : elm/core:Dict.Dict elm/core:Basics.Int elm/core:Basics.Int -> ()
 -- expect-resolved: x = ;

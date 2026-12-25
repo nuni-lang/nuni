@@ -1,4 +1,4 @@
--- nuni-test: patterns.argument
+-- elmx-test: patterns.argument
 -- expect: accept
 -- expect-type: f : (elm/core:Basics.Int, t0) -> { t1 | z : elm/core:Basics.Int } -> app:Main.Wrap -> () -> elm/core:Basics.Int
 -- expect-resolved: f = elm/core:Basics.add ; elm/core:Basics.add(elm/core:Basics.add(_,_),_)

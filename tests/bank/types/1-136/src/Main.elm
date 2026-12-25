@@ -1,9 +1,9 @@
 -- expect: accept
 -- expect-type: v11 : elm/core:String.String -> elm/core:Basics.Bool -> elm/core:String.String
--- expect-type: v13 : { t0 | a : number1 } -> number2
+-- expect-type: v13 : { t0 | a : t1 } -> t2
 -- expect-type: v2 : elm/core:Basics.Int -> elm/core:String.String
 -- expect-type: v5 : t0 -> t1 -> elm/core:Maybe.Maybe t2
--- expect-type: v6 : number0
+-- expect-type: v6 : t0
 -- expect-type: v7 : elm/core:Basics.Int
 -- expect-type: v8 : elm/core:Basics.Int
 -- expect-resolved: v11 = elm/core:String.fromInt,elm/core:String.length ;

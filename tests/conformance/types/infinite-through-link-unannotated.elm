@@ -1,4 +1,4 @@
--- nuni-test: types.infinite
+-- elmx-test: types.infinite
 -- expect: reject types
 -- regress: M4-CP8-R1-F1
 module Main exposing (..)

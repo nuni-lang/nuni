@@ -1,4 +1,4 @@
--- nuni-test: lex.comment.nested
+-- elmx-test: lex.comment.nested
 -- expect: reject syntax
 module Main exposing (..)
 

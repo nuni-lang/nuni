@@ -1,4 +1,4 @@
--- nuni-test: types.let.annotation
+-- elmx-test: types.let.annotation
 -- expect: reject types
 -- expect-region: 8:13-8:14
 module Main exposing (..)

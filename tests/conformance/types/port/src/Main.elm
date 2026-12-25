@@ -1,4 +1,4 @@
--- nuni-test: types.port
+-- elmx-test: types.port
 -- expect: accept
 -- expect-type: inc : (elm/core:Basics.Int -> t0) -> elm/core:Platform.Sub.Sub t0
 -- expect-type: listen : elm/core:Platform.Sub.Sub elm/core:Basics.Int

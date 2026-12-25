@@ -1,4 +1,4 @@
--- nuni-test: imports.blocked, imports.not-found
+-- elmx-test: imports.blocked, imports.not-found
 -- expect: reject imports
 -- expect-region: 5:8-5:15
 module Main exposing (..)

@@ -2,7 +2,7 @@
 -- expect-type: v11 : elm/core:String.String
 -- expect-type: v12 : elm/core:List.List elm/core:Basics.Int
 -- expect-type: v2 : elm/core:List.List elm/core:Basics.Int -> app:Main.U
--- expect-type: v5 : t0 -> { t1 | a : number2 } -> elm/core:List.List number2
+-- expect-type: v5 : t0 -> { t1 | a : t2 } -> elm/core:List.List t2
 -- expect-type: v8 : t0 -> t1 -> elm/core:String.String
 -- expect-type: v9 : elm/core:Basics.Bool
 -- expect-resolved: v11 = app:Main.v9 ;

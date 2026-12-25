@@ -1,10 +1,10 @@
 plant: inner-type
 sets: bank corpus
 An inner expression type no gate of Elm's sees: string literals' recorded type.
-diff --git a/crates/nuni_types/src/infer/mod.rs b/crates/nuni_types/src/infer/mod.rs
+diff --git a/crates/elmx_types/src/infer/mod.rs b/crates/elmx_types/src/infer/mod.rs
 index d053cf4..e1bb81e 100644
---- a/crates/nuni_types/src/infer/mod.rs
-+++ b/crates/nuni_types/src/infer/mod.rs
+--- a/crates/elmx_types/src/infer/mod.rs
++++ b/crates/elmx_types/src/infer/mod.rs
 @@ -338,7 +338,11 @@ pub fn infer(
      let expr_type = (0..n_exprs)
          .map(|i| {
@@ -12,7 +12,7 @@ index d053cf4..e1bb81e 100644
 -            inf.freeze(v, &mut table, memo, 0)
 +            let t = inf.freeze(v, &mut table, memo, 0);
 +            match hir.exprs[ExprId(i as u32)] {
-+                ExprKind::Literal(Literal::String) => table.intern(TypeNode::Unit),
++                ExprKind::Literal(Literal::String(_)) => table.intern(TypeNode::Unit),
 +                _ => t,
 +            }
          })

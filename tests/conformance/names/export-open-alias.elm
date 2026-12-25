@@ -1,4 +1,4 @@
--- nuni-test: names.export
+-- elmx-test: names.export
 -- expect: reject names
 module Main exposing (R(..))
 

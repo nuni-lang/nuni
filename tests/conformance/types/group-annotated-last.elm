@@ -1,4 +1,4 @@
--- nuni-test: types.let.annotation, types.def
+-- elmx-test: types.let.annotation, types.def
 -- expect: accept
 -- expect-type: g : t0 -> t0
 -- expect-type: h : t0 -> t0

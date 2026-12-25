@@ -1,14 +1,14 @@
 plant: verdict
 sets: conformance
 A verdict: a repeated constructor is no longer an error.
-diff --git a/crates/nuni_canon/src/decls.rs b/crates/nuni_canon/src/decls.rs
-index 68838cd..e0b41ca 100644
---- a/crates/nuni_canon/src/decls.rs
-+++ b/crates/nuni_canon/src/decls.rs
-@@ -221,7 +221,7 @@ impl Lower<'_> {
-         let poisoned = &self.poisoned;
-         if claim(&mut self.top_ctors, name, item, |i| poisoned.contains(&i)) {
-             let msg = format!("there are multiple constructors named `{}`", self.text(name));
+diff --git a/crates/elmx_canon/src/decls.rs b/crates/elmx_canon/src/decls.rs
+index 79e5abd..136a797 100644
+--- a/crates/elmx_canon/src/decls.rs
++++ b/crates/elmx_canon/src/decls.rs
+@@ -188,7 +188,7 @@ impl Lower<'_> {
+     fn add_ctor(&mut self, name: Symbol, at: ByteRange, item: ItemRef) {
+         if self.declare(|l| &mut l.top_ctors, item, name, at) {
+             let msg = messages::duplicate_ctor(self.text(name));
 -            self.names(codes::DUPLICATE_CTOR, at, msg);
 +            let _ = (codes::DUPLICATE_CTOR, at, msg);
          }

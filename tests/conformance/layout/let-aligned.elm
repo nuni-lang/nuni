@@ -1,4 +1,4 @@
--- nuni-test: layout.let, layout.indent
+-- elmx-test: layout.let, layout.indent
 -- expect: accept
 -- expect-type: x : elm/core:Basics.Int
 -- expect-resolved: x = elm/core:Basics.add ; elm/core:Basics.add(elm/core:Basics.add(_,_),_)

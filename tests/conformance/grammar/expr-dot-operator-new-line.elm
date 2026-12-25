@@ -1,4 +1,4 @@
--- nuni-test: grammar.expr.operator
+-- elmx-test: grammar.expr.operator
 -- expect: reject syntax
 module Main exposing (..)
 

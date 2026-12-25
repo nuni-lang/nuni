@@ -1,4 +1,4 @@
--- nuni-test: names.decl.alias
+-- elmx-test: names.decl.alias
 -- expect: reject names
 module Main exposing (..)
 

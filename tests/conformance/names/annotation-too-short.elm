@@ -1,4 +1,4 @@
--- nuni-test: names.annotation
+-- elmx-test: names.annotation
 -- expect: reject names
 module Main exposing (..)
 

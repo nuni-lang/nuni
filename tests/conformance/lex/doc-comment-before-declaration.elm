@@ -1,6 +1,6 @@
--- nuni-test: lex.comment.doc
+-- elmx-test: lex.comment.doc
 -- expect: accept
--- expect-type: x : number0
+-- expect-type: x : t0
 -- expect-resolved: x = ;
 module Main exposing (..)
 
