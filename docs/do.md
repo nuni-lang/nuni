@@ -102,10 +102,11 @@ instead of 2.4.
 
 ## What it gave
 
-- `programs/links`: 13 lines fewer of 248, and nothing nested in a function inside another one.
+- `programs/links`, its `Main.nuni`: 235 lines instead of 248, 7 functions without a name instead of 20, and none of its 11
+  `andThen`s left.
 - `Infer/` of the front end in nuni, written again with it: of the 86 lines that began at column 33 or later 19 are
-  left, and the text is 2 % shorter in 3 % more lines, but a step of a type of its own is a function that has to be made, where a call of an alias
-  is only a call: 11 % more instructions and 7 % more time for the whole front end. The compiler could do without that
+  left, and the text is 2 % shorter in 3 % more lines. But a step of a type of its own is a function that has to be
+  made, where a call of an alias is only a call: 11 % more instructions and 7 % more time for the whole front end. The compiler could do without that
   function: a definition that gives a function in a type of one constructor would take that function's parameters too.
   Until then `Infer/` stays as it was; the other version is the branch `infer-do`.
 - The names of the front end use it with `Result` in six places.
