@@ -676,7 +676,7 @@ pub(super) mod tests {
 
     /// Slot `slot` of the constructor the tests make: a pointer-like field, then an integer.
     pub(crate) fn place(slot: u32) -> Place {
-        Place { slot, shape: Shape { tag: 1, fields: 2, pointers: 1 } }
+        Place { slot, shape: Shape { tag: 1, fields: 2, pointers: 1 }, sure: false }
     }
 
     /// A function, built block by block.

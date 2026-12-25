@@ -25,7 +25,8 @@
 //!
 //! A parameter is borrowed ([`Func::borrowed`]) if the function only looks at it and what is
 //! under it: a fold or a lookup then counts nothing on its way. It is owned if it is consumed,
-//! or if an object under it is followed by one made of its size, which could take its place. A
+//! or if an object under it is followed by one made of its size, which could take its place, or if
+//! a list or a string under it is changed, which can be done in place only if no one else holds it. A
 //! function closures are made of owns all, as an unknown caller gives all. A loop stays one: a
 //! self tail call can drop nothing after it, so a parameter it passes something of its own to is
 //! owned, and so for a tail call within a group of functions calling each other.
@@ -306,8 +307,10 @@ struct Uses {
     from: Vec<Option<VarId>>,
     /// Whether something consumes each variable.
     consumed: Vec<bool>,
-    /// Whether an object is made after a field of the variable is read, as large as it is.
-    /// Holds too of what such a variable is under.
+    /// Whether an object is made after a field of the variable is read, as large as it is, or
+    /// one of its fields is a list or a string changed in place: if someone else held the object,
+    /// they would hold the field too, and it would be copied. Holds too of what such a variable is
+    /// under.
     reused: Vec<bool>,
     /// Whether each variable is a top-level value.
     global: Vec<bool>,
@@ -340,6 +343,8 @@ impl Uses {
         }
         // The sizes of the objects each block makes, and those the arms after it do.
         let mut made: Vec<Vec<u32>> = vec![Vec::new(); f.blocks.len()];
+        // What is changed in place if no one else holds it.
+        let mut changed: Vec<Atom> = Vec::new();
         let order = f.forward().expect("B-I3: control loops only through the entry");
         for &b in order.iter().rev() {
             let mut sizes = match f.blocks[b].end {
@@ -381,16 +386,16 @@ impl Uses {
                             sizes.push(added(cell));
                             f.atoms(args).iter().for_each(|&a| uses.consume(a));
                         }
-                        Op::Closure(_, args)
-                        | Op::Cons(_, args)
-                        | Op::Built(args)
-                        | Op::Set(_, args)
-                        | Op::Push(_, args)
-                | Op::Append(_, args) => {
+                        Op::Closure(_, args) | Op::Cons(_, args) | Op::Built(args) => {
                             f.atoms(args).iter().for_each(|&a| uses.consume(a))
                         }
+                        Op::Set(_, args) | Op::Push(_, args) | Op::Append(_, args) => {
+                            f.atoms(args).iter().for_each(|&a| uses.consume(a));
+                            changed.extend(f.atoms(args));
+                        }
                         Op::Prim(p, args) if p.consumes() => {
-                            f.atoms(args).iter().for_each(|&a| uses.consume(a))
+                            f.atoms(args).iter().for_each(|&a| uses.consume(a));
+                            changed.extend(f.atoms(args));
                         }
                         Op::Apply(func, args) => {
                             uses.consume(func);
@@ -411,6 +416,13 @@ impl Uses {
                 }
             }
             made[b.index()] = sizes;
+        }
+        for a in changed {
+            if let Atom::Var(v) = a
+                && let Some(of) = uses.from[v.index()]
+            {
+                uses.reused[of.index()] = true;
+            }
         }
         for v in 0..n {
             if uses.reused[v] {

@@ -121,6 +121,12 @@ is 10 % larger, not from this but from `Task.andThen`, whose copies became large
 - `List.parallelMap`: each core marks what it makes and ignores the counts of all else, instead of putting the inputs'
   counts aside first: six passes over 200 files on 12 cores 214 → 116 ms. Only programs that use it have the test, which
   costs them 5 to 6 % on one core; the 18 programs take 1.00 of the time. See [parallel](parallel.md).
+- A list in a record that is updated, `{ r | items = List.push x r.items }`, grows in place: fields are read before what
+  changes them (`early.rs`), over calls that only look too, and an object with a field changed in place is owned
+  (`perceus.rs`). 200,000 pushes into two lists of a record of nine fields: 20 s → 0.01 s. An update that leaves 8 words
+  or more as they are does not write them (`c.rs`); for any number of words, Tree took 8 % longer. The lexer and the parser
+  in nuni (`programs/compiler`, `parse 8` over 3.25 MB, 910,313 tokens): 833 → 53 ms on one core and 338 → 7.5 ms on 12.
+  The Rust ones take 32.5 and 3.4 ms (`parse_speed`). The 18 programs take 1.00 of the time.
 
 ## Rejected
 

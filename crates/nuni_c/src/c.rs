@@ -227,6 +227,10 @@ pub(crate) struct Emitter<'a> {
     within: Option<FuncId>,
     /// Each constant's word in `nu_pool`, and after them the pool's size.
     pool: Vec<usize>,
+    /// Of the function being written, the object and the slot each variable is read from, and the
+    /// object each token is the memory of.
+    read: Vec<Option<(VarId, u32)>>,
+    taken: Vec<Option<VarId>>,
     /// The variables of the function being written that are a list's block, given with its position
     /// by one operation.
     lists: HashSet<VarId>,
@@ -306,6 +310,8 @@ impl<'a> Emitter<'a> {
             circles,
             circle,
             within: None,
+            read: Vec::new(),
+            taken: Vec::new(),
             lists: HashSet::default(),
         }
     }
@@ -719,6 +725,17 @@ impl<'a> Emitter<'a> {
             Stmt::Let { var, op } if op.lists() => Some(var),
             _ => None,
         }).collect();
+        self.read = vec![None; f.vars.len()];
+        self.taken = vec![None; f.vars.len()];
+        for s in &f.stmts {
+            match *s {
+                Stmt::Let { var, op: Op::Field(Atom::Var(of), place) } => {
+                    self.read[var.0 as usize] = Some((of, place.slot));
+                }
+                Stmt::Let { var, op: Op::Take(of, _) } => self.taken[var.0 as usize] = Some(of),
+                _ => {}
+            }
+        }
         let mut entry = vec![false; f.vars.len()];
         for &v in f.params(BlockId::ENTRY) {
             entry[v.0 as usize] = true;
@@ -1001,12 +1018,34 @@ impl<'a> Emitter<'a> {
             }
             Op::Reuse { token, tag, fields, header } => {
                 let scan = pointers(f.atoms(fields).iter().map(|&a| self.low.atom_layout(f, a)));
+                let object = self.taken[token.0 as usize];
                 let token = self.var(f, token);
                 let set = if header { format!(" nuni_reuse({v}, {tag}, {scan});") } else { String::new() };
                 let mut line = format!(
                     "if ({token}) {{ {v} = {token};{set} }} else {v} = nuni_con({tag}, {scan}, {});",
                     fields.len
                 );
+                // What the object had there already is written only into new memory, if that is a
+                // cache line or more: for less, the stores cost less than telling the two apart.
+                let had: Vec<bool> = (f.atoms(fields).iter().enumerate())
+                    .map(|(i, &a)| object.is_some() && matches!(a, Atom::Var(k) if self.read[k.0 as usize] == object.map(|o| (o, i as u32))))
+                    .collect();
+                if had.iter().filter(|&&h| h).count() >= 8 {
+                    let write = |all: bool| -> String {
+                        (words(fields).iter().enumerate())
+                            .filter(|&(i, _)| all || !had[i])
+                            .map(|(i, a)| format!(" NUNI_F({v})[{i}] = {a};"))
+                            .collect()
+                    };
+                    return writeln!(
+                        self.out,
+                        "    if ({token}) {{ {v} = {token};{set}{} }} else {{ {v} = nuni_con({tag}, {scan}, {});{} }}",
+                        write(false),
+                        fields.len,
+                        write(true)
+                    )
+                    .unwrap();
+                }
                 for (i, a) in words(fields).iter().enumerate() {
                     write!(line, " NUNI_F({v})[{i}] = {a};").unwrap();
                 }

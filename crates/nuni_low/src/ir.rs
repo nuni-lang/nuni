@@ -485,6 +485,9 @@ pub struct Place {
     pub slot: u32,
     /// What it is a field of.
     pub shape: Shape,
+    /// Whether the field is there wherever the variable read is: the object's type has that
+    /// constructor alone, and the variable is not a part of a sum that may be of another one.
+    pub sure: bool,
 }
 
 /// What an object known to be of one constructor is like.

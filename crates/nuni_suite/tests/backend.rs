@@ -407,6 +407,85 @@ main =
     assert_eq!(outcome.output, b"160000400000 800000 200000010000055\n");
 }
 
+/// A list in a record too large to be passed in registers is added to in place while no one else
+/// holds the record: with the record's
+/// other fields read after the push, with the pushes in the arms of an `if`, and in a rule given the
+/// record changed, from which one field of the record before is put back afterwards. Copied each
+/// time, these lists would be 80 GB in all.
+#[test]
+fn a_list_in_a_record_grows_in_place() {
+    let src = r#"module Main exposing (main)
+
+
+type alias State =
+    { all : List Int, odd : List Int, depth : Int, name : String, a : Int, b : Int, c : Int, d : Int, e : Int }
+
+
+add : Int -> State -> State
+add n state =
+    let
+        odd =
+            if modBy 2 n == 0 then
+                state.odd
+
+            else
+                List.push (n + state.depth) state.odd
+    in
+    { state | odd = odd, all = List.push n state.all }
+
+
+inner : (State -> State) -> State -> State
+inner rule state =
+    let
+        after =
+            rule { state | depth = state.depth + 1 }
+    in
+    if after.depth > 100 then
+        after
+
+    else
+        { after | depth = state.depth }
+
+
+addAll : Int -> State -> State
+addAll n state =
+    if n <= 0 then
+        state
+
+    else
+        case List.get (modBy 2 n) rules of
+            Just rule ->
+                addAll (n - 1) (inner (rule n) state)
+
+            Nothing ->
+                state
+
+
+{-| Functions in a list, so that none is inlined.
+-}
+rules : List (Int -> State -> State)
+rules =
+    [ add, \n state -> add n (inner (\same -> same) state) ]
+
+
+main : String
+main =
+    let
+        end =
+            addAll 200000 { all = [], odd = [], depth = 1, name = "end", a = 1, b = 2, c = 3, d = 4, e = 5 }
+    in
+    String.join " " (end.name :: List.map String.fromInt [ List.sum end.all, List.sum end.odd, end.depth, end.a + end.b + end.c + end.d + end.e ])
+"#;
+    let build = built(src);
+    let c = build.stages.as_ref().expect("accepted").c.as_ref().expect("C");
+    let begun = std::time::Instant::now();
+    let outcome = compiled(c, &build_dir("record-lists"), Profile::Normal).expect("runs in time");
+    // By hand: 1..200000; the 100,000 odd ones among them, and 2 for each.
+    assert_eq!(outcome.output, b"end 20000100000 10000200000 1 15\n");
+    let seconds = begun.elapsed().as_secs_f64();
+    assert!(seconds < 5.0, "{seconds:.1} s: the lists are copied");
+}
+
 /// A primitive the core library declares but eval does not know, made by renaming one in
 /// lowered Core.
 #[test]

@@ -1,0 +1,156 @@
+module Main exposing (main)
+
+{-| A large record in a small sum is held in the same place as nothing, or as what another constructor holds: its
+fields are not to be read before the constructor is known, though something is given the sum first.
+-}
+
+
+type Chain
+    = Link Int (Maybe Chain)
+
+
+type alias P =
+    { xs : List Int, b : String, c : Int, d : Int, e : Int, f : Int, g : Int, h : Int, i : Int, s : String }
+
+
+type alias Q =
+    { q1 : Int, q2 : Int, q3 : Int, q4 : Int, q5 : Int, q6 : Int, q7 : Int, q8 : Int, q9 : Int }
+
+
+type Either
+    = L P
+    | R Q
+
+
+p : Int -> P
+p n =
+    { xs = [ n ], b = "b", c = 3, d = 4, e = 5, f = 6, g = 7, h = 8, i = 9, s = String.fromInt n }
+
+
+either : Int -> Either
+either n =
+    if modBy 2 n == 0 then
+        L (p n)
+
+    else
+        R { q1 = n, q2 = 2, q3 = 3, q4 = 4, q5 = 5, q6 = 6, q7 = 7, q8 = 8, q9 = 9 }
+
+
+size : Maybe Chain -> Int
+size m =
+    case m of
+        Just (Link _ rest) ->
+            1 + size rest
+
+        Nothing ->
+            0
+
+
+afterACall : Maybe Chain -> String
+afterACall m =
+    let
+        n =
+            size m
+    in
+    case m of
+        Just (Link k _) ->
+            String.fromInt (n * 10 + k)
+
+        Nothing ->
+            "empty"
+
+
+count : Int -> Result String P -> Int
+count n r =
+    if n <= 0 then
+        case r of
+            Ok a ->
+                a.c
+
+            Err e ->
+                String.length e
+
+    else
+        1 + count (n - 1) r
+
+
+orAString : Int -> Result String P -> String
+orAString k r =
+    let
+        n =
+            count k r
+    in
+    case r of
+        Ok a ->
+            String.fromInt (n + a.d) ++ a.s
+
+        Err e ->
+            String.fromInt n ++ e
+
+
+grow : Int -> Maybe P -> String
+grow n m =
+    let
+        ys =
+            case m of
+                Just r ->
+                    List.push n r.xs
+
+                Nothing ->
+                    [ n ]
+
+        name =
+            case m of
+                Just r ->
+                    r.s
+
+                Nothing ->
+                    "none"
+    in
+    String.join "," (List.map String.fromInt ys) ++ name
+
+
+depth : Int -> Either -> Int
+depth n e =
+    if n <= 0 then
+        case e of
+            L a ->
+                a.c
+
+            R a ->
+                a.q2
+
+    else
+        1 + depth (n - 1) e
+
+
+orAnother : Int -> Either -> String
+orAnother k e =
+    let
+        n =
+            depth k e
+    in
+    case e of
+        L a ->
+            String.fromInt n ++ a.b ++ a.s
+
+        R a ->
+            String.fromInt (n + 100 * a.q1 + a.q2 + a.q3)
+
+
+main : String
+main =
+    let
+        numbers =
+            List.range 1 4
+
+        even n =
+            modBy 2 n == 0
+    in
+    [ List.map afterACall [ Just (Link 1 (Just (Link 2 Nothing))), Nothing ]
+    , List.map (\n -> orAString n (if even n then Ok (p n) else Err "no")) numbers
+    , List.map (\n -> grow n (if even n then Just (p n) else Nothing)) numbers
+    , List.map (\n -> orAnother n (either n)) numbers
+    ]
+        |> List.map (String.join " ")
+        |> String.join "\n"

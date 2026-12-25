@@ -130,8 +130,12 @@ impl<'c> Lowering<'c> {
     fn places(&mut self, t: TypeId, tag: u32, k: usize) -> Vec<(Place, LayoutId)> {
         let object = self.shapes.object(t, tag);
         let shape = Shape { tag, fields: object.layouts.len() as u32, pointers: object.pointers };
+        let sure = match self.core.types[t] {
+            Type::Union(u, _) => self.core.unions[u].ctors.len() == 1,
+            _ => true,
+        };
         let place = |&slot: &u32| {
-            (Place { slot, shape }, self.low.layouts.intern(object.layouts[slot as usize]))
+            (Place { slot, shape, sure }, self.low.layouts.intern(object.layouts[slot as usize]))
         };
         object.fields[k].iter().map(place).collect()
     }
@@ -140,7 +144,7 @@ impl<'c> Lowering<'c> {
     /// object.
     fn packed(&mut self, t: TypeId, tag: u32) -> Vec<(usize, Place, LayoutId)> {
         if self.shapes.is_list(t) {
-            let place = |slot| Place { slot, shape: Shape { tag: 0, fields: 2, pointers: 1 } };
+            let place = |slot| Place { slot, shape: Shape { tag: 0, fields: 2, pointers: 1 }, sure: false };
             return vec![(0, place(0), self.ptr), (1, place(1), self.low.layouts.intern(Layout::Int))];
         }
         let flat = self.shapes.flat(t).expect("a flat type");
@@ -670,6 +674,10 @@ struct Builder<'l, 'c> {
     stack: Vec<Atom>,
     /// The block of each Core join point.
     joins: HashMap<ExprId, BlockId>,
+    /// The variables that are a field of one constructor of a flat sum of several: `r` in `Just r`
+    /// is the same variable as in the `Maybe` it is from, and holds 0 or a field of another
+    /// constructor where that is not `Just`.
+    maybe: HashSet<VarId>,
 }
 
 impl<'l, 'c> Builder<'l, 'c> {
@@ -692,6 +700,7 @@ impl<'l, 'c> Builder<'l, 'c> {
             tasks: Vec::new(),
             stack: Vec::new(),
             joins: HashMap::default(),
+            maybe: HashSet::default(),
         }
     }
 
@@ -1163,7 +1172,11 @@ impl<'l, 'c> Builder<'l, 'c> {
         let t = self.body.vars[of].ty;
         if let Some(flat) = self.l.shapes.flat(t) {
             let parts = self.value(of);
-            return flat.ctors[tag as usize][k].iter().map(|&i| parts[i]).collect();
+            let field: Vec<Atom> = flat.ctors[tag as usize][k].iter().map(|&i| parts[i]).collect();
+            if matches!(self.l.core.types[t], Type::Union(u, _) if self.l.core.unions[u].ctors.len() > 1) {
+                self.maybe.extend(field.iter().filter_map(|a| if let Atom::Var(v) = a { Some(*v) } else { None }));
+            }
+            return field;
         }
         if self.l.shapes.is_list(t) {
             let [block, at] = self.value(of)[..] else { unreachable!("a list's parts") };
@@ -1182,7 +1195,11 @@ impl<'l, 'c> Builder<'l, 'c> {
         }
         let object = self.atom(of);
         let places = self.l.places(t, tag, k);
-        places.into_iter().map(|(place, l)| self.emit(Op::Field(object, place), l)).collect()
+        let maybe = matches!(object, Atom::Var(v) if self.maybe.contains(&v));
+        let read = |(place, l): (Place, _)| {
+            self.emit(Op::Field(object, Place { sure: place.sure && !maybe, ..place }), l)
+        };
+        places.into_iter().map(read).collect()
     }
 
     /// Call `e` of `func` on `atoms`, the parts of its arguments (the function first if it is not
