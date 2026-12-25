@@ -1,0 +1,106 @@
+module Main exposing (main)
+
+{-| The front end of nuni, written in nuni: `compiler tokens FILE...` and `compiler cst FILE...` print what
+`nuni dump` does. `compiler parse FILE...` only counts what it finds.
+-}
+
+import Bytes exposing (Bytes)
+import Console
+import Dump
+import Env
+import File
+import Lexer
+import Parse.Module
+import Task exposing (Task)
+
+
+main : Task String ()
+main =
+    case Env.arguments of
+        "tokens" :: paths ->
+            each tokens paths
+
+        "cst" :: paths ->
+            each tree paths
+
+        "parse" :: paths ->
+            paths
+                |> List.map (\path -> File.readBytes path |> Task.mapError File.errorToString)
+                |> Task.sequence
+                |> Task.andThen parseAll
+
+        _ ->
+            Task.fail "usage: compiler tokens|cst|parse FILE..."
+
+
+{-| Parses modules on all cores and says how much was in them, to measure the time it takes.
+-}
+parseAll : List Bytes -> Task x ()
+parseAll sources =
+    let
+        counts =
+            List.parallelMap
+                (\source ->
+                    let
+                        lexed =
+                            Lexer.lex source
+
+                        parsed =
+                            Parse.Module.parse { isKernel = False, isPackage = False } lexed
+                    in
+                    ( List.length lexed.tokens, List.length parsed.nodes, List.length parsed.problems )
+                )
+                sources
+
+        total part =
+            List.map part counts |> List.sum |> String.fromInt
+    in
+    Console.print
+        (total (\( tokenCount, _, _ ) -> tokenCount)
+            ++ " tokens, "
+            ++ total (\( _, nodeCount, _ ) -> nodeCount)
+            ++ " nodes, "
+            ++ total (\( _, _, problemCount ) -> problemCount)
+            ++ " problems"
+        )
+
+
+each : (String -> Bytes -> Task String ()) -> List String -> Task String ()
+each show paths =
+    paths
+        |> List.map (\path -> File.readBytes path |> Task.mapError File.errorToString |> Task.andThen (show path))
+        |> Task.sequence
+        |> Task.map (\_ -> ())
+
+
+tokens : String -> Bytes -> Task x ()
+tokens path source =
+    let
+        lexed =
+            Lexer.lex source
+    in
+    Console.write (Dump.tokens lexed)
+        |> Task.andThen (\_ -> printProblems (Dump.problems path lexed lexed.problems))
+
+
+tree : String -> Bytes -> Task x ()
+tree path source =
+    let
+        lexed =
+            Lexer.lex source
+
+        parsed =
+            Parse.Module.parse { isKernel = False, isPackage = False } lexed
+    in
+    Console.write (Dump.nodes parsed.nodes)
+        |> Task.andThen (\_ -> printProblems (Dump.problems path lexed parsed.problems))
+
+
+printProblems : List String -> Task x ()
+printProblems problems =
+    case problems of
+        [] ->
+            Task.succeed ()
+
+        _ ->
+            Console.printError (String.join "\n" problems)

@@ -1,0 +1,520 @@
+module Parse.Expression exposing (annotation, definition, expression, isDefinitionOf)
+
+{-| Expressions, and the definitions they are in.
+
+    expression ::= block | operand (operator (operand | block))*
+    block      ::= let | if | case | lambda
+    operand    ::= negatable argument*
+
+A chain of operators is one flat node, as their precedence is not known here.
+
+@docs expression, annotation, definition, isDefinitionOf
+
+-}
+
+import Bytes exposing (Bytes)
+import Parse.Pattern as Pattern
+import Parse.Type as Type
+import Parser exposing (..)
+import Problem exposing (Problem(..))
+import Syntax exposing (NodeKind(..))
+import Token exposing (Kind(..))
+
+
+{-| A whole expression.
+-}
+expression : Parser -> Parser
+expression =
+    nested
+        (\parser ->
+            if startsBlock parser then
+                block parser
+
+            else if startsNegatable parser then
+                chain parser
+
+            else
+                absent MissingExpression parser
+        )
+
+
+
+-- WHAT CAN START HERE
+
+
+startsBlock : Parser -> Bool
+startsBlock parser =
+    continues parser && isBlock (kind parser)
+
+
+isBlock : Kind -> Bool
+isBlock next =
+    next == KwLet || next == KwIf || next == KwCase || next == Backslash
+
+
+{-| Whether a term is some places ahead. A `.` starts one if a small name follows it at once.
+-}
+isTermAt : Int -> Parser -> Bool
+isTermAt ahead parser =
+    case kindAt ahead parser of
+        LowerName ->
+            True
+
+        QualLower ->
+            True
+
+        UpperName ->
+            True
+
+        QualUpper ->
+            True
+
+        Int ->
+            True
+
+        Float ->
+            True
+
+        String ->
+            True
+
+        MultiString ->
+            True
+
+        Char ->
+            True
+
+        Glsl ->
+            True
+
+        LParen ->
+            True
+
+        LBracket ->
+            True
+
+        LBrace ->
+            True
+
+        Dot ->
+            follows (ahead + 1) parser && kindAt (ahead + 1) parser == LowerName
+
+        _ ->
+            False
+
+
+startsTerm : Parser -> Bool
+startsTerm parser =
+    continues parser && isTermAt 0 parser
+
+
+startsNegatable : Parser -> Bool
+startsNegatable parser =
+    continues parser && (isTermAt 0 parser || (kind parser == Minus && follows 1 parser && isTermAt 1 parser))
+
+
+{-| Whether `-b` in `a -b` comes next: the operator is `-` alone, and touches what follows it and not what is before.
+-}
+startsNegatedArgument : Parser -> Bool
+startsNegatedArgument parser =
+    (kind parser == Minus)
+        && continues parser
+        && not (touches 0 parser)
+        && touches 1 parser
+        && (operatorLength 0 parser == 1)
+        && startsOperator parser
+
+
+
+-- OPERATORS AND CALLS
+
+
+chain : Parser -> Parser
+chain parser =
+    let
+        first =
+            call parser
+    in
+    if atOperator first then
+        first |> moreOperands |> finish EBinOps (mark parser)
+
+    else
+        first
+
+
+atOperator : Parser -> Bool
+atOperator parser =
+    startsOperator parser && Token.isOperator (kind parser) && continues parser
+
+
+moreOperands : Parser -> Parser
+moreOperands parser =
+    if atOperator parser then
+        let
+            operand =
+                parser |> skip (operatorLength 0 parser) |> finish Operator (mark parser)
+        in
+        if startsBlock operand then
+            block operand
+
+        else if startsNegatable operand then
+            let
+                next =
+                    call operand
+            in
+            if next.at == operand.at then
+                next
+
+            else
+                moreOperands next
+
+        else
+            absent MissingOperand operand
+
+    else
+        parser
+
+
+{-| An operand and its arguments.
+-}
+call : Parser -> Parser
+call parser =
+    let
+        function =
+            negatable parser
+
+        after =
+            arguments function
+    in
+    if after.at == function.at then
+        after
+
+    else
+        finish ECall (mark parser) after
+
+
+arguments : Parser -> Parser
+arguments parser =
+    if startsNegatedArgument parser then
+        arguments (negatedArgument parser)
+
+    else if startsTerm parser || (kind parser == Dot && continues parser) then
+        let
+            next =
+                term parser
+        in
+        if next.at == parser.at then
+            next
+
+        else
+            arguments next
+
+    else
+        parser
+
+
+negatedArgument : Parser -> Parser
+negatedArgument parser =
+    let
+        operand =
+            bump parser
+    in
+    (if startsTerm operand then
+        term operand
+
+     else
+        absent MissingNegatedTerm operand
+    )
+        |> finish ENegate (mark parser)
+
+
+{-| A term, or `-` and the term it touches.
+-}
+negatable : Parser -> Parser
+negatable parser =
+    if kind parser == Minus then
+        parser |> bump |> term |> finish ENegate (mark parser)
+
+    else
+        term parser
+
+
+
+-- TERMS
+
+
+term : Parser -> Parser
+term parser =
+    let
+        single nodeKind =
+            parser |> bump |> finish nodeKind (mark parser)
+    in
+    case kind parser of
+        LowerName ->
+            single EVar |> fields (mark parser)
+
+        QualLower ->
+            single EVar |> fields (mark parser)
+
+        UpperName ->
+            single EVar |> fields (mark parser)
+
+        QualUpper ->
+            single EVar |> fields (mark parser)
+
+        Int ->
+            single ELiteral
+
+        Float ->
+            single ELiteral
+
+        String ->
+            single ELiteral
+
+        MultiString ->
+            single ELiteral
+
+        Char ->
+            single ELiteral
+
+        Glsl ->
+            parser |> error GlslUnsupported |> bump |> finish EGlsl (mark parser)
+
+        LBracket ->
+            parser |> list expression UnclosedList |> finish EList (mark parser)
+
+        LBrace ->
+            parser |> recordFields record |> fields (mark parser)
+
+        LParen ->
+            parser |> bump |> parentheses (mark parser) |> fields (mark parser)
+
+        Dot ->
+            parser |> bump |> fieldName |> finish EAccessor (mark parser)
+
+        _ ->
+            absent MissingExpression parser
+
+
+record : Fields
+record =
+    { separator = Equals
+    , noSeparator = MissingFieldEquals
+    , value = expression
+    , field = EField
+    , unclosed = UnclosedRecord
+    , plain = ERecord
+    , withBase = ERecordUpdate
+    }
+
+
+{-| The fields after a term, as in `a.b.c`. Each is a node around the last, so each is a level.
+-}
+fields : Mark -> Parser -> Parser
+fields from parser =
+    fieldsFrom from 0 parser
+
+
+fieldsFrom : Mark -> Int -> Parser -> Parser
+fieldsFrom from levels parser =
+    if kind parser == Dot && follows 0 parser then
+        let
+            inner =
+                enter parser
+        in
+        if inner.depth > maxDepth then
+            leave (levels + 1) inner
+
+        else
+            inner |> bump |> fieldName |> finish EAccess from |> fieldsFrom from (levels + 1)
+
+    else
+        leave levels parser
+
+
+fieldName : Parser -> Parser
+fieldName parser =
+    if kind parser == LowerName && follows 0 parser then
+        bump parser
+
+    else
+        error MissingAccessorField parser
+
+
+{-| What follows a `(`: nothing, an operator, an expression, or those of a tuple.
+-}
+parentheses : Mark -> Parser -> Parser
+parentheses from parser =
+    if not (continues parser) then
+        parser |> absent MissingParenthesized |> finish EParen from
+
+    else if touches 0 parser && kind parser == RParen then
+        parser |> bump |> finish EUnit from
+
+    else if touches 0 parser && Token.isOperator (kind parser) then
+        let
+            length =
+                closedOperator 0 parser
+
+            isNegation =
+                kind parser == Minus && operatorLength 0 parser == 1
+        in
+        if length > 0 then
+            parser |> skip (length + 1) |> finish EOperatorRef from
+
+        else if isNegation || kind parser == Dot then
+            parenthesized expression EParen ETuple from parser
+
+        else
+            parser |> error UnclosedOperatorRef |> toParenthesis |> eat RParen |> finish EOperatorRef from
+
+    else
+        parenthesized expression EParen ETuple from parser
+
+
+toParenthesis : Parser -> Parser
+toParenthesis parser =
+    if continues parser && kind parser /= RParen then
+        toParenthesis (bump parser)
+
+    else
+        parser
+
+
+
+-- BLOCKS
+
+
+block : Parser -> Parser
+block parser =
+    case kind parser of
+        KwLet ->
+            parser |> letIn |> finish ELet (mark parser)
+
+        KwIf ->
+            parser |> ifThenElse |> finish EIf (mark parser)
+
+        KwCase ->
+            parser
+                |> bump
+                |> expression
+                |> expectThen KwOf MissingOf (alignedBlock branch Pattern.starts MissingCasePattern)
+                |> finish ECase (mark parser)
+
+        _ ->
+            parser |> lambda |> finish ELambda (mark parser)
+
+
+lambda : Parser -> Parser
+lambda parser =
+    let
+        inside =
+            bump parser
+    in
+    (if continues inside && Pattern.starts inside then
+        inside
+
+     else
+        error MissingLambdaPattern inside
+    )
+        |> many Pattern.starts Pattern.parameter
+        |> expectWord arrow MissingLambdaArrow expression
+
+
+{-| One flat node, however many times `else if` comes.
+-}
+ifThenElse : Parser -> Parser
+ifThenElse parser =
+    parser
+        |> bump
+        |> expression
+        |> expectThen KwThen
+            MissingThen
+            (\yes -> yes |> expression |> expectThen KwElse MissingElse otherwise)
+
+
+otherwise : Parser -> Parser
+otherwise parser =
+    if kind parser == KwIf && continues parser then
+        ifThenElse parser
+
+    else
+        expression parser
+
+
+branch : Parser -> Parser
+branch parser =
+    parser
+        |> Pattern.pattern
+        |> expectWord arrow MissingBranchArrow expression
+        |> finish CaseBranch (mark parser)
+
+
+{-| A `let`. Its definitions are indented against the `let` itself, which may stand further right than what it is in.
+-}
+letIn : Parser -> Parser
+letIn parser =
+    let
+        inside =
+            { parser | indent = columnAt 0 parser }
+                |> bump
+                |> alignedBlock letDefinition Pattern.starts EmptyLet
+    in
+    { inside | indent = parser.indent, exempt = -1 }
+        |> expectThen KwIn MissingIn expression
+
+
+letDefinition : Parser -> Parser
+letDefinition parser =
+    if kind parser == LowerName then
+        let
+            annotated =
+                annotation parser
+        in
+        if annotated.at == parser.at || isDefinitionOf (text 0 parser) annotated then
+            definition (mark parser) annotated
+
+        else
+            annotated |> error AnnotationNameMismatch |> finish ValueDecl (mark parser)
+
+    else if Pattern.starts parser then
+        parser
+            |> Pattern.parameter
+            |> expectThen Equals MissingDestructureEquals expression
+            |> finish LetDestructure (mark parser)
+
+    else
+        absent MissingDefinition parser
+
+
+
+-- DEFINITIONS
+
+
+{-| `name : type`, if it comes next. Otherwise nothing is read.
+-}
+annotation : Parser -> Parser
+annotation parser =
+    if kindAt 1 parser == Colon && continuesAt 1 parser then
+        parser |> skip 2 |> Type.context |> Type.tipe |> finish Annotation (mark parser)
+
+    else
+        parser
+
+
+{-| Whether the definition that belongs to an annotation of a name comes next, in the same column.
+-}
+isDefinitionOf : Bytes -> Parser -> Bool
+isDefinitionOf name parser =
+    isAligned parser && kind parser == LowerName && text 0 parser == name
+
+
+{-| `name pattern ... = expression`, from the mark of what it is a part of.
+-}
+definition : Mark -> Parser -> Parser
+definition from parser =
+    parser
+        |> bump
+        |> many Pattern.starts Pattern.parameter
+        |> expectThen Equals MissingDefinitionEquals expression
+        |> finish ValueDecl from

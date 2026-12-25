@@ -1,0 +1,212 @@
+module Parse.Type exposing (constraint, context, starts, term, tipe)
+
+{-| Types, and the contexts in front of them.
+
+    type       ::= app ("->" app)*
+    app        ::= Upper term* | lower term* | term
+    context    ::= (constraint | "(" constraint ("," constraint)+ ")") "=>"
+    constraint ::= Upper term
+
+@docs tipe, term, starts, context, constraint
+
+-}
+
+import Parser exposing (..)
+import Problem exposing (Problem(..))
+import Syntax exposing (NodeKind(..))
+import Token exposing (Kind(..))
+
+
+{-| Whether a type of one term can start here.
+-}
+starts : Parser -> Bool
+starts parser =
+    case kind parser of
+        UpperName ->
+            True
+
+        QualUpper ->
+            True
+
+        LowerName ->
+            True
+
+        LParen ->
+            True
+
+        LBrace ->
+            True
+
+        _ ->
+            False
+
+
+{-| A whole type.
+-}
+tipe : Parser -> Parser
+tipe =
+    nested (joined arrow application TArrow)
+
+
+application : Parser -> Parser
+application parser =
+    if kind parser == LowerName && continues parser then
+        let
+            arguments =
+                parser |> bump |> many starts term
+        in
+        if arguments.at == parser.at + 1 then
+            finish TVar (mark parser) arguments
+
+        else
+            finish TApp (mark parser) arguments
+
+    else
+        applied starts term TCon parser
+
+
+{-| A type of one term.
+-}
+term : Parser -> Parser
+term parser =
+    if not (continues parser) then
+        absent MissingType parser
+
+    else
+        case kind parser of
+            UpperName ->
+                parser |> bump |> finish TCon (mark parser)
+
+            QualUpper ->
+                parser |> bump |> finish TCon (mark parser)
+
+            LowerName ->
+                parser |> bump |> finish TVar (mark parser)
+
+            LParen ->
+                if kindAt 1 parser == RParen && follows 1 parser then
+                    parser |> skip 2 |> finish TUnit (mark parser)
+
+                else
+                    parser |> bump |> parenthesized tipe TParen TTuple (mark parser)
+
+            LBrace ->
+                recordFields
+                    { separator = Colon
+                    , noSeparator = MissingFieldColon
+                    , value = tipe
+                    , field = TField
+                    , unclosed = UnclosedRecordType
+                    , plain = TRecord
+                    , withBase = TRecord
+                    }
+                    parser
+
+            _ ->
+                absent MissingType parser
+
+
+{-| `Eq a =>` or `(Eq a, Ord b) =>`, if it comes next.
+-}
+context : Parser -> Parser
+context parser =
+    if startsContext 0 0 parser then
+        parser
+            |> constraints
+            |> expectWord fatArrow MissingFatArrow identity
+            |> finish Context (mark parser)
+
+    else
+        parser
+
+
+constraints : Parser -> Parser
+constraints parser =
+    if kind parser == LParen then
+        let
+            first =
+                parser |> bump |> constraint
+        in
+        if kind first == Comma && continues first then
+            first |> bump |> commaList constraint |> expect RParen UnclosedParen
+
+        else
+            first |> errorAt parser.at OneConstraintInParens |> expect RParen UnclosedParen
+
+    else
+        constraint parser
+
+
+{-| Whether `=>` comes, outside of all brackets, before anything that cannot be in a type.
+-}
+startsContext : Int -> Int -> Parser -> Bool
+startsContext ahead depth parser =
+    if not (continuesAt ahead parser) then
+        False
+
+    else
+        let
+            goOn =
+                startsContext (ahead + 1)
+        in
+        case kindAt ahead parser of
+            LParen ->
+                goOn (depth + 1) parser
+
+            LBracket ->
+                goOn (depth + 1) parser
+
+            LBrace ->
+                goOn (depth + 1) parser
+
+            RParen ->
+                depth > 0 && goOn (depth - 1) parser
+
+            RBracket ->
+                depth > 0 && goOn (depth - 1) parser
+
+            RBrace ->
+                depth > 0 && goOn (depth - 1) parser
+
+            Equals ->
+                depth == 0 && atWord ahead fatArrow parser
+
+            Minus ->
+                not (depth == 0 && atWord ahead arrow parser) && goOn depth parser
+
+            UpperName ->
+                goOn depth parser
+
+            QualUpper ->
+                goOn depth parser
+
+            LowerName ->
+                goOn depth parser
+
+            Comma ->
+                goOn depth parser
+
+            Colon ->
+                goOn depth parser
+
+            Bar ->
+                goOn depth parser
+
+            Gt ->
+                goOn depth parser
+
+            _ ->
+                False
+
+
+{-| A class and the one type it is applied to.
+-}
+constraint : Parser -> Parser
+constraint parser =
+    (if atUpper parser then
+        parser |> bump |> term
+
+     else
+        absent MissingClassName parser
+    )
+        |> finish Constraint (mark parser)

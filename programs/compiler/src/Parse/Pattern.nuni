@@ -1,0 +1,144 @@
+module Parse.Pattern exposing (parameter, pattern, starts)
+
+{-| Patterns.
+
+    pattern ::= part ("::" part)* ("as" lower)?
+    part    ::= Upper term* | term
+
+@docs pattern, parameter, starts
+
+-}
+
+import Parser exposing (..)
+import Problem exposing (Problem(..))
+import Syntax exposing (NodeKind(..))
+import Token exposing (Kind(..))
+
+
+{-| Whether a pattern of one term can start here.
+-}
+starts : Parser -> Bool
+starts parser =
+    case kind parser of
+        Underscore ->
+            True
+
+        LowerName ->
+            True
+
+        UpperName ->
+            True
+
+        QualUpper ->
+            True
+
+        Int ->
+            True
+
+        Float ->
+            True
+
+        String ->
+            True
+
+        MultiString ->
+            True
+
+        Char ->
+            True
+
+        LParen ->
+            True
+
+        LBracket ->
+            True
+
+        LBrace ->
+            True
+
+        _ ->
+            False
+
+
+{-| A whole pattern.
+-}
+pattern : Parser -> Parser
+pattern =
+    nested
+        (\parser ->
+            parser
+                |> joined cons (applied starts term PCtor) PCons
+                |> whenEaten KwAs
+                    (\named -> named |> expect LowerName MissingAliasName |> finish PAs (mark parser))
+                    identity
+        )
+
+
+{-| The pattern of a parameter, which is one term.
+-}
+parameter : Parser -> Parser
+parameter =
+    nested term
+
+
+term : Parser -> Parser
+term parser =
+    let
+        single nodeKind =
+            parser |> bump |> finish nodeKind (mark parser)
+    in
+    if not (continues parser) then
+        absent MissingPattern parser
+
+    else
+        case kind parser of
+            Underscore ->
+                single PAnything
+
+            LowerName ->
+                single PVar
+
+            UpperName ->
+                single PCtor
+
+            QualUpper ->
+                single PCtor
+
+            Int ->
+                single PLiteral
+
+            String ->
+                single PLiteral
+
+            MultiString ->
+                single PLiteral
+
+            Char ->
+                single PLiteral
+
+            Float ->
+                parser |> error FloatPattern |> bump |> finish PLiteral (mark parser)
+
+            LParen ->
+                parser
+                    |> bump
+                    |> whenEaten RParen (finish PUnit (mark parser)) (parenthesized pattern PParen PTuple (mark parser))
+
+            LBracket ->
+                parser |> list pattern UnclosedListPattern |> finish PList (mark parser)
+
+            LBrace ->
+                parser |> bump |> whenEaten RBrace identity fields |> finish PRecord (mark parser)
+
+            _ ->
+                absent MissingPattern parser
+
+
+fields : Parser -> Parser
+fields parser =
+    parser |> fieldNames |> expect RBrace UnclosedRecordPattern
+
+
+fieldNames : Parser -> Parser
+fieldNames =
+    whenEaten LowerName (whenEaten Comma (\parser -> fieldNames parser) identity) (error MissingFieldName)

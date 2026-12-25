@@ -1,0 +1,421 @@
+module Token exposing (Kind(..), Significant, Token, isOperator, isTrivia, keyword, kindToString)
+
+{-| What the lexer makes of a file: tokens that together hold every byte of it, in order.
+
+@docs Token, Significant, Kind, isTrivia, isOperator, keyword, kindToString
+
+-}
+
+import Bytes exposing (Bytes)
+
+
+{-| A token: its bytes are those from `start` up to `end`. It stands at a line and a column, both counted from 1.
+-}
+type alias Token =
+    { kind : Kind
+    , start : Int
+    , end : Int
+    , line : Int
+    , column : Int
+    }
+
+
+{-| A token the parser sees, which is any that is no white space or comment.
+
+`index` is its place among all tokens. `touches` is whether it stands where the one before it ended.
+`startsOperator` is whether an operator starts with it, and not `=`, `|`, `->` or other punctuation.
+
+-}
+type alias Significant =
+    { index : Int
+    , kind : Kind
+    , column : Int
+    , touches : Bool
+    , startsOperator : Bool
+    }
+
+
+{-| The kinds of tokens. A character of an operator is a token by itself: whether `=-` is one operator or two pieces of
+punctuation depends on where it stands, which the parser knows. `EndOfFile` is what the parser sees after the last token.
+-}
+type Kind
+    = Whitespace
+    | Newline
+    | LineComment
+    | BlockComment
+    | Tab
+    | DocComment
+    | Invalid
+    | LowerName
+    | UpperName
+    | QualLower
+    | QualUpper
+    | Int
+    | Float
+    | String
+    | MultiString
+    | Char
+    | Glsl
+    | LParen
+    | RParen
+    | LBracket
+    | RBracket
+    | LBrace
+    | RBrace
+    | Comma
+    | Backslash
+    | Underscore
+    | Plus
+    | Minus
+    | Slash
+    | Star
+    | Equals
+    | Dot
+    | Lt
+    | Gt
+    | Colon
+    | Amp
+    | Bar
+    | Caret
+    | Question
+    | Percent
+    | Bang
+    | KwModule
+    | KwExposing
+    | KwImport
+    | KwAs
+    | KwLet
+    | KwIn
+    | KwIf
+    | KwThen
+    | KwElse
+    | KwCase
+    | KwOf
+    | KwType
+    | KwPort
+    | KwWhere
+    | KwClass
+    | KwInstance
+    | KwDeriving
+    | EndOfFile
+
+
+{-| Whether the parser passes over tokens of a kind. A doc comment is no trivia: it belongs to what it documents.
+-}
+isTrivia : Kind -> Bool
+isTrivia kind =
+    case kind of
+        Whitespace ->
+            True
+
+        Newline ->
+            True
+
+        LineComment ->
+            True
+
+        BlockComment ->
+            True
+
+        Tab ->
+            True
+
+        _ ->
+            False
+
+
+{-| The token of a character that operators are made of.
+-}
+isOperator : Kind -> Bool
+isOperator kind =
+    case kind of
+        Plus ->
+            True
+
+        Minus ->
+            True
+
+        Slash ->
+            True
+
+        Star ->
+            True
+
+        Equals ->
+            True
+
+        Dot ->
+            True
+
+        Lt ->
+            True
+
+        Gt ->
+            True
+
+        Colon ->
+            True
+
+        Amp ->
+            True
+
+        Bar ->
+            True
+
+        Caret ->
+            True
+
+        Question ->
+            True
+
+        Percent ->
+            True
+
+        Bang ->
+            True
+
+        _ ->
+            False
+
+
+{-| The kind of a name that starts with a small letter: a keyword's own, or `LowerName`.
+-}
+keyword : Bytes -> Kind
+keyword name =
+    case Bytes.toString name of
+        Just "module" ->
+            KwModule
+
+        Just "exposing" ->
+            KwExposing
+
+        Just "import" ->
+            KwImport
+
+        Just "as" ->
+            KwAs
+
+        Just "let" ->
+            KwLet
+
+        Just "in" ->
+            KwIn
+
+        Just "if" ->
+            KwIf
+
+        Just "then" ->
+            KwThen
+
+        Just "else" ->
+            KwElse
+
+        Just "case" ->
+            KwCase
+
+        Just "of" ->
+            KwOf
+
+        Just "type" ->
+            KwType
+
+        Just "port" ->
+            KwPort
+
+        Just "where" ->
+            KwWhere
+
+        Just "class" ->
+            KwClass
+
+        Just "instance" ->
+            KwInstance
+
+        Just "deriving" ->
+            KwDeriving
+
+        _ ->
+            LowerName
+
+
+{-| The name of a kind.
+-}
+kindToString : Kind -> String
+kindToString kind =
+    case kind of
+        Whitespace ->
+            "Whitespace"
+
+        Newline ->
+            "Newline"
+
+        LineComment ->
+            "LineComment"
+
+        BlockComment ->
+            "BlockComment"
+
+        Tab ->
+            "Tab"
+
+        DocComment ->
+            "DocComment"
+
+        Invalid ->
+            "Invalid"
+
+        LowerName ->
+            "LowerName"
+
+        UpperName ->
+            "UpperName"
+
+        QualLower ->
+            "QualLower"
+
+        QualUpper ->
+            "QualUpper"
+
+        Int ->
+            "Int"
+
+        Float ->
+            "Float"
+
+        String ->
+            "String"
+
+        MultiString ->
+            "MultiString"
+
+        Char ->
+            "Char"
+
+        Glsl ->
+            "Glsl"
+
+        LParen ->
+            "LParen"
+
+        RParen ->
+            "RParen"
+
+        LBracket ->
+            "LBracket"
+
+        RBracket ->
+            "RBracket"
+
+        LBrace ->
+            "LBrace"
+
+        RBrace ->
+            "RBrace"
+
+        Comma ->
+            "Comma"
+
+        Backslash ->
+            "Backslash"
+
+        Underscore ->
+            "Underscore"
+
+        Plus ->
+            "Plus"
+
+        Minus ->
+            "Minus"
+
+        Slash ->
+            "Slash"
+
+        Star ->
+            "Star"
+
+        Equals ->
+            "Equals"
+
+        Dot ->
+            "Dot"
+
+        Lt ->
+            "Lt"
+
+        Gt ->
+            "Gt"
+
+        Colon ->
+            "Colon"
+
+        Amp ->
+            "Amp"
+
+        Bar ->
+            "Bar"
+
+        Caret ->
+            "Caret"
+
+        Question ->
+            "Question"
+
+        Percent ->
+            "Percent"
+
+        Bang ->
+            "Bang"
+
+        KwModule ->
+            "KwModule"
+
+        KwExposing ->
+            "KwExposing"
+
+        KwImport ->
+            "KwImport"
+
+        KwAs ->
+            "KwAs"
+
+        KwLet ->
+            "KwLet"
+
+        KwIn ->
+            "KwIn"
+
+        KwIf ->
+            "KwIf"
+
+        KwThen ->
+            "KwThen"
+
+        KwElse ->
+            "KwElse"
+
+        KwCase ->
+            "KwCase"
+
+        KwOf ->
+            "KwOf"
+
+        KwType ->
+            "KwType"
+
+        KwPort ->
+            "KwPort"
+
+        KwWhere ->
+            "KwWhere"
+
+        KwClass ->
+            "KwClass"
+
+        KwInstance ->
+            "KwInstance"
+
+        KwDeriving ->
+            "KwDeriving"
+
+        EndOfFile ->
+            "EndOfFile"

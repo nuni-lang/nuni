@@ -1,0 +1,148 @@
+module Dump exposing (nodes, problems, tokens)
+
+{-| What `nuni dump` and `nuni check` print, so that the two compilers can be compared.
+
+@docs tokens, nodes, problems
+
+-}
+
+import Bytes exposing (Bytes)
+import Lexer exposing (Lexed)
+import Problem exposing (Problem(..), Report)
+import Syntax exposing (Node)
+import Token exposing (Kind(..), Token)
+
+
+{-| The tokens of a module, one per line: kind, bytes and text.
+-}
+tokens : Lexed -> String
+tokens lexed =
+    lexed.tokens
+        |> List.map
+            (\token ->
+                String.padRight 14 ' ' (Token.kindToString token.kind)
+                    ++ " "
+                    ++ String.fromInt token.start
+                    ++ ".."
+                    ++ String.fromInt token.end
+                    ++ " \""
+                    ++ escape (Bytes.toStringLossy (Bytes.slice token.start token.end lexed.source))
+                    ++ "\"\n"
+            )
+        |> String.concat
+
+
+{-| The tree of a module, a node per line with its tokens, under the node it is in.
+-}
+nodes : List Node -> String
+nodes all =
+    node all 0 (List.length all - 1) ""
+
+
+node : List Node -> Int -> Int -> String -> String
+node all depth index written =
+    case List.get index all of
+        Just { kind, first, end } ->
+            Syntax.children all index
+                |> List.foldl (\child -> node all (depth + 1) child)
+                    (written
+                        ++ String.repeat depth "  "
+                        ++ Syntax.kindToString kind
+                        ++ " "
+                        ++ String.fromInt first
+                        ++ ".."
+                        ++ String.fromInt end
+                        ++ "\n"
+                    )
+
+        Nothing ->
+            written
+
+
+escape : String -> String
+escape text =
+    if String.any needsEscape text then
+        String.foldl (\char written -> written ++ escapeChar char) "" text
+
+    else
+        text
+
+
+needsEscape : Char -> Bool
+needsEscape char =
+    char < ' ' || char == '"' || char == '\\' || char == '\u{007F}'
+
+
+escapeChar : Char -> String
+escapeChar char =
+    case char of
+        '"' ->
+            "\\\""
+
+        '\\' ->
+            "\\\\"
+
+        '\n' ->
+            "\\n"
+
+        '\t' ->
+            "\\t"
+
+        '\r' ->
+            "\\r"
+
+        '\u{0000}' ->
+            "\\0"
+
+        _ ->
+            if needsEscape char then
+                "\\u{" ++ hexadecimal (Char.toCode char) ++ "}"
+
+            else
+                String.fromChar char
+
+
+hexadecimal : Int -> String
+hexadecimal value =
+    if value < 16 then
+        String.slice value (value + 1) "0123456789abcdef"
+
+    else
+        hexadecimal (value // 16) ++ hexadecimal (modBy 16 value)
+
+
+{-| Problems, one per line and in order, with the path of their file.
+-}
+problems : String -> Lexed -> List Report -> List String
+problems path lexed reports =
+    reports
+        |> List.sortWith compareReports
+        |> List.map
+            (\report ->
+                let
+                    ( line, column ) =
+                        Lexer.positionOf lexed report.start
+                in
+                path
+                    ++ ":"
+                    ++ String.fromInt line
+                    ++ ":"
+                    ++ String.fromInt column
+                    ++
+                        (if report.problem == NestedTooDeep then
+                            ": limit"
+
+                         else
+                            ": error"
+                        )
+                    ++ " [syntax "
+                    ++ String.fromInt (Problem.code report.problem)
+                    ++ "]: "
+                    ++ Problem.message report.problem
+            )
+
+
+compareReports : Report -> Report -> Order
+compareReports a b =
+    compare ( a.start, a.end, ( Problem.code a.problem, Problem.message a.problem ) )
+        ( b.start, b.end, ( Problem.code b.problem, Problem.message b.problem ) )

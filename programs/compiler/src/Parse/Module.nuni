@@ -1,0 +1,688 @@
+module Parse.Module exposing (Parsed, parse)
+
+{-| A whole module: its header, imports and declarations.
+
+@docs Parsed, parse
+
+-}
+
+import Bytes
+import Lexer exposing (Lexed)
+import Parse.Expression as Expression
+import Parse.Type as Type
+import Parser exposing (..)
+import Problem exposing (Problem(..), Report)
+import Syntax exposing (Node, NodeKind(..))
+import Token exposing (Kind(..), Token)
+
+
+{-| The nodes of a module, with every problem in it, those of the lexer included.
+-}
+type alias Parsed =
+    { nodes : List Node
+    , problems : List Report
+    }
+
+
+{-| Parses a module. Whatever its text is, there is a tree, and it holds every token.
+-}
+parse : Options -> Lexed -> Parsed
+parse options lexed =
+    let
+        parser =
+            start options lexed |> file lexed
+    in
+    { nodes = parser.nodes
+    , problems = tooDeepItems lexed.tokens parser.nodes (parser.problems ++ lexed.problems)
+    }
+
+
+file : Lexed -> Parser -> Parser
+file lexed parser =
+    let
+        end =
+            parser
+                |> indentedStart
+                |> header
+                |> items (\p -> kind p == KwImport) importDeclaration
+                |> items (\p -> p.options.isKernel && atText "infix" p) infix_
+                |> needsDeclaration
+                |> items (not << atEnd) declaration
+                |> checkEffects
+
+        count =
+            List.length lexed.tokens
+    in
+    end
+        |> add { kind = Eof, first = (mark end).first, end = count, size = 1 }
+        |> add { kind = File, first = 0, end = count, size = List.length end.nodes + 2 }
+
+
+{-| A rule for as many declarations as it is the right one for. Each has its own problems.
+-}
+items : (Parser -> Bool) -> (Parser -> Parser) -> Parser -> Parser
+items starts rule parser =
+    if starts parser then
+        items starts rule (item rule parser)
+
+    else
+        parser
+
+
+item : (Parser -> Parser) -> Parser -> Parser
+item rule parser =
+    let
+        after =
+            rule { parser | reported = False, tooDeep = False }
+    in
+    if atBoundary after then
+        after
+
+    else
+        after |> error StuckInDeclaration |> skipToBoundary
+
+
+indentedStart : Parser -> Parser
+indentedStart parser =
+    if atBoundary parser then
+        parser
+
+    else
+        item (\inside -> inside |> error DeclarationIndented |> skipToBoundary) parser
+
+
+needsDeclaration : Parser -> Parser
+needsDeclaration parser =
+    if atEnd parser && List.isEmpty parser.problems then
+        item (error NoDeclarations) parser
+
+    else
+        parser
+
+
+
+-- THE HEADER
+
+
+header : Parser -> Parser
+header parser =
+    let
+        first =
+            (reportHere NoDeclarations parser).start
+    in
+    case kind parser of
+        KwModule ->
+            item (\inside -> inside |> bump |> headerFrom (Plain first) (mark inside)) parser
+
+        KwPort ->
+            item (\inside -> inside |> bump |> prefixedHeader (Ports first) (mark inside)) parser
+
+        _ ->
+            if atText "effect" parser then
+                item (\inside -> inside |> bump |> prefixedHeader (Manager first) (mark inside)) parser
+
+            else
+                parser
+
+
+{-| `module M exposing (...)` after `port` or `effect`.
+-}
+prefixedHeader : (Int -> Effects) -> Mark -> Parser -> Parser
+prefixedHeader effects from =
+    whenEaten KwModule
+        (headerFrom effects from)
+        (\inside -> inside |> error MissingModuleKeyword |> finish ModuleHeader from)
+
+
+{-| What follows `module`.
+-}
+headerFrom : (Int -> Effects) -> Mark -> Parser -> Parser
+headerFrom effects from parser =
+    { parser | effects = effects (reportAt (parser.at - 1) NoDeclarations parser).end }
+        |> moduleName
+        |> effectManager
+        |> expectThen KwExposing MissingExposing exposing_
+        |> moduleDoc
+        |> finish ModuleHeader from
+
+
+{-| The first doc comment after the header, on a line of its own, is the module's, whatever comes after it.
+-}
+moduleDoc : Parser -> Parser
+moduleDoc parser =
+    if kind parser == DocComment && atBoundary parser then
+        let
+            after =
+                bump parser
+        in
+        if continues after then
+            error ModuleDocNotAlone after
+
+        else
+            after
+
+    else
+        parser
+
+
+moduleName : Parser -> Parser
+moduleName parser =
+    if atUpper parser then
+        parser |> bump |> finish ModuleName (mark parser)
+
+    else
+        absent MissingModuleName parser
+
+
+{-| `where { command = C, subscription = S }`, in the header of an effect module.
+-}
+effectManager : Parser -> Parser
+effectManager parser =
+    case parser.effects of
+        Manager _ _ ->
+            parser
+                |> expectThen KwWhere MissingEffectWhere (expectThen LBrace MissingEffectBrace managerFields)
+                |> finish EffectManager (mark parser)
+
+        _ ->
+            parser
+
+
+managerFields : Parser -> Parser
+managerFields parser =
+    let
+        other =
+            if atText "command" parser then
+                [ "subscription" ]
+
+            else if atText "subscription" parser then
+                [ "command" ]
+
+            else
+                [ "command", "subscription" ]
+    in
+    parser
+        |> managerField [ "command", "subscription" ]
+        |> whenEaten Comma (managerField other) identity
+        |> expect RBrace UnclosedEffectManager
+
+
+managerField : List String -> Parser -> Parser
+managerField names parser =
+    if List.any (\name -> atText name parser) names && continues parser then
+        parser
+            |> bump
+            |> expect Equals MissingEquals
+            |> expect UpperName MissingTypeName
+            |> finish ManagerField (mark parser)
+
+    else
+        absent MissingEffectField parser
+
+
+exposing_ : Parser -> Parser
+exposing_ parser =
+    parser
+        |> expectThen LParen
+            MissingExposingParen
+            (\inside -> inside |> exposedList |> expect RParen UnclosedExposing)
+        |> finish Exposing (mark parser)
+
+
+exposedList : Parser -> Parser
+exposedList parser =
+    if atWord 0 dots parser && continues parser then
+        parser |> skip 2 |> finish ExposeAll (mark parser)
+
+    else
+        exposedItems parser
+
+
+exposedItems : Parser -> Parser
+exposedItems parser =
+    let
+        operator =
+            parenthesizedOperator parser
+
+        andMore after =
+            after |> whenEaten Comma exposedItems identity
+    in
+    if operator > 0 then
+        parser |> skip (operator + 2) |> finish ExposedOperator (mark parser) |> andMore
+
+    else if kind parser == LowerName && continues parser then
+        parser |> bump |> finish ExposedName (mark parser) |> andMore
+
+    else if kind parser == UpperName && continues parser then
+        parser |> bump |> exposedConstructors |> finish ExposedName (mark parser) |> andMore
+
+    else
+        absent MissingExposedName parser
+
+
+exposedConstructors : Parser -> Parser
+exposedConstructors parser =
+    if kind parser == LParen && continues parser && atWord 1 dots parser then
+        parser |> bump |> eatWord dots |> expect RParen UnclosedExposedConstructors
+
+    else
+        parser
+
+
+
+-- IMPORTS AND OPERATORS
+
+
+importDeclaration : Parser -> Parser
+importDeclaration parser =
+    parser
+        |> bump
+        |> moduleName
+        |> importAlias
+        |> whenEaten KwExposing exposing_ identity
+        |> finish Import (mark parser)
+
+
+importAlias : Parser -> Parser
+importAlias parser =
+    whenEaten KwAs
+        (\inside -> inside |> expect UpperName MissingModuleAlias |> finish ImportAlias (mark parser))
+        identity
+        parser
+
+
+{-| `infix left 6 (+) = add`.
+-}
+infix_ : Parser -> Parser
+infix_ parser =
+    parser
+        |> bump
+        |> requires MissingAssociativity 1 (\p -> atText "left" p || atText "right" p || atText "non" p)
+        |> requires MissingPrecedence 1 (\p -> kind p == Int && Bytes.width (text 0 p) == 1)
+        |> infixOperator
+        |> expect Equals MissingEquals
+        |> requires MissingInfixFunction 1 (\p -> kind p == LowerName)
+        |> finish InfixDecl (mark parser)
+
+
+infixOperator : Parser -> Parser
+infixOperator parser =
+    requires MissingInfixOperator (parenthesizedOperator parser + 2) (\p -> parenthesizedOperator p > 0) parser
+
+
+{-| Goes past some tokens if they are right, and reports a problem without a `Missing` if not.
+-}
+requires : Problem -> Int -> (Parser -> Bool) -> Parser -> Parser
+requires problem count isRight parser =
+    if continues parser && isRight parser then
+        skip count parser
+
+    else
+        error problem parser
+
+
+
+-- DECLARATIONS
+
+
+declaration : Parser -> Parser
+declaration parser =
+    let
+        from =
+            mark parser
+    in
+    if kind parser == DocComment then
+        let
+            documented =
+                bump parser
+        in
+        if atEnd documented then
+            documented |> error DocCommentWithoutDeclaration |> finish Error from
+
+        else if continues documented then
+            documented |> error DeclarationOnDocLine |> skipToBoundary |> finish Error from
+
+        else
+            declarationFrom from documented
+
+    else
+        declarationFrom from parser
+
+
+{-| A declaration after its doc comment, from the mark before that.
+-}
+declarationFrom : Mark -> Parser -> Parser
+declarationFrom from parser =
+    let
+        misplaced problem =
+            parser |> error problem |> bump |> bumpToBoundary |> finish Error from
+    in
+    case kind parser of
+        LowerName ->
+            value from parser
+
+        KwType ->
+            typeDeclaration from parser
+
+        KwPort ->
+            port_ from parser
+
+        KwClass ->
+            class_ from parser
+
+        KwInstance ->
+            instance_ from parser
+
+        KwModule ->
+            misplaced MisplacedModuleHeader
+
+        KwImport ->
+            misplaced MisplacedImport
+
+        DocComment ->
+            misplaced StrayDocComment
+
+        _ ->
+            misplaced MissingDeclaration
+
+
+value : Mark -> Parser -> Parser
+value from parser =
+    let
+        annotated =
+            Expression.annotation parser
+    in
+    if annotated.at == parser.at then
+        Expression.definition from parser
+
+    else
+        let
+            next =
+                if continues annotated then
+                    annotated |> error StuckInAnnotation |> skipToBoundary
+
+                else
+                    annotated
+        in
+        if kind next == LowerName && text 0 next == text 0 parser then
+            Expression.definition from next
+
+        else
+            next |> error AnnotationNameMismatch |> finish ValueDecl from
+
+
+typeDeclaration : Mark -> Parser -> Parser
+typeDeclaration from parser =
+    let
+        inside =
+            bump parser
+    in
+    if atText "alias" inside && continues inside then
+        inside |> bump |> typeHead |> Type.tipe |> finish TypeAlias from
+
+    else
+        inside |> typeHead |> variants |> derivings |> finish CustomType from
+
+
+{-| `Name a b =`.
+-}
+typeHead : Parser -> Parser
+typeHead parser =
+    parser
+        |> requires MissingTypeName 1 (\p -> kind p == UpperName)
+        |> many (\p -> kind p == LowerName) bump
+        |> expect Equals MissingTypeEquals
+
+
+variants : Parser -> Parser
+variants parser =
+    parser |> variant |> whenEaten Bar variants identity
+
+
+variant : Parser -> Parser
+variant parser =
+    parser
+        |> expectThen UpperName MissingConstructorName (many Type.starts Type.term)
+        |> finish Variant (mark parser)
+
+
+derivings : Parser -> Parser
+derivings parser =
+    whenEaten KwDeriving
+        (\inside ->
+            inside
+                |> expectThen LParen
+                    MissingDerivingParen
+                    (\classes ->
+                        classes
+                            |> commaList (requires MissingClassName 1 atUpper)
+                            |> expect RParen UnclosedDeriving
+                    )
+                |> finish Deriving (mark parser)
+        )
+        identity
+        parser
+
+
+class_ : Mark -> Parser -> Parser
+class_ from parser =
+    parser
+        |> bump
+        |> Type.context
+        |> requires MissingClassName 1 (\p -> kind p == UpperName)
+        |> requires MissingClassVariable 1 (\p -> kind p == LowerName)
+        |> whereBlock method EmptyClass
+        |> finish ClassDecl from
+
+
+{-| A method: its annotation, and its default definition if it has one.
+-}
+method : Parser -> Parser
+method parser =
+    if kind parser /= LowerName then
+        absent MissingMethod parser
+
+    else
+        let
+            annotated =
+                Expression.annotation parser
+        in
+        if annotated.at == parser.at then
+            parser |> error MethodWithoutAnnotation |> Expression.definition (mark parser)
+
+        else if Expression.isDefinitionOf (text 0 parser) annotated then
+            Expression.definition (mark parser) annotated
+
+        else
+            annotated
+
+
+instance_ : Mark -> Parser -> Parser
+instance_ from parser =
+    parser
+        |> bump
+        |> Type.context
+        |> Type.constraint
+        |> whereBlock implementation EmptyInstance
+        |> finish InstanceDecl from
+
+
+{-| What an instance defines a method as. Its type comes from the class, so an annotation is a mistake.
+-}
+implementation : Parser -> Parser
+implementation parser =
+    if kind parser /= LowerName then
+        absent MissingDefinition parser
+
+    else
+        let
+            annotated =
+                Expression.annotation parser
+        in
+        if annotated.at == parser.at then
+            Expression.definition (mark parser) parser
+
+        else if Expression.isDefinitionOf (text 0 parser) annotated then
+            annotated |> errorAt parser.at AnnotatedInstanceMethod |> Expression.definition (mark parser)
+
+        else
+            annotated |> errorAt parser.at AnnotatedInstanceMethod |> finish ValueDecl (mark parser)
+
+
+whereBlock : (Parser -> Parser) -> Problem -> Parser -> Parser
+whereBlock rule problem =
+    whenEaten KwWhere (alignedBlock rule (\p -> kind p == LowerName) problem) identity
+
+
+port_ : Mark -> Parser -> Parser
+port_ from parser =
+    parser
+        |> bump
+        |> portName
+        |> expectThen Colon MissingPortColon Type.tipe
+        |> finish PortDecl from
+
+
+portName : Parser -> Parser
+portName parser =
+    if kind parser == LowerName && continues parser then
+        bump { parser | lastPort = Just (reportHere PortInPackage parser) }
+
+    else
+        error MissingPortName parser
+
+
+
+-- AFTER ALL DECLARATIONS
+
+
+{-| Which modules may have ports and effects. A module with other problems has none of these.
+-}
+checkEffects : Parser -> Parser
+checkEffects parser =
+    if List.isEmpty parser.problems then
+        { parser | problems = effectProblems parser }
+
+    else
+        parser
+
+
+effectProblems : Parser -> List Report
+effectProblems parser =
+    let
+        { isKernel, isPackage } =
+            parser.options
+    in
+    case ( parser.effects, parser.lastPort ) of
+        ( Plain first end, Just report ) ->
+            if isPackage then
+                [ report ]
+
+            else
+                [ Report first end PortOutsidePortModule ]
+
+        ( Ports first end, lastPort ) ->
+            if isPackage then
+                [ Report first end PortModuleInPackage ]
+
+            else if lastPort == Nothing then
+                [ Report first end PortModuleWithoutPorts ]
+
+            else
+                []
+
+        ( Manager first end, lastPort ) ->
+            if not isKernel then
+                [ Report first end EffectModuleOutsideKernel ]
+
+            else if lastPort /= Nothing then
+                [ Report first end PortInEffectModule ]
+
+            else
+                []
+
+        _ ->
+            []
+
+
+{-| A tree may be no deeper than `maxDepth` nodes. The parser counts levels as it goes, and a few of them give more than one
+node, so the heights are measured here.
+-}
+tooDeepItems : List Token -> List Node -> List Report -> List Report
+tooDeepItems tokens nodes problems =
+    let
+        heights =
+            List.foldl
+                (\node known ->
+                    List.push (1 + highest nodes known (List.length known + 1 - node.size) (List.length known - 1) 0) known
+                )
+                []
+                nodes
+
+        check index found =
+            case ( List.get index heights, List.get index nodes ) of
+                ( Just height, Just node ) ->
+                    if height < maxDepth || List.any (isTooDeepIn tokens node) found then
+                        found
+
+                    else
+                        deepest tokens nodes heights index height :: found
+
+                _ ->
+                    found
+    in
+    List.foldl check problems (Syntax.children nodes (List.length nodes - 1))
+
+
+highest : List Node -> List Int -> Int -> Int -> Int -> Int
+highest nodes heights first last best =
+    if last < first then
+        best
+
+    else
+        case ( List.get last nodes, List.get last heights ) of
+            ( Just node, Just height ) ->
+                highest nodes heights first (last - node.size) (max best height)
+
+            _ ->
+                best
+
+
+isTooDeepIn : List Token -> Node -> Report -> Bool
+isTooDeepIn tokens node report =
+    case ( List.get node.first tokens, List.get (node.end - 1) tokens ) of
+        ( Just first, Just last ) ->
+            report.problem == NestedTooDeep && report.start >= first.start && report.start < last.end
+
+        _ ->
+            False
+
+
+{-| The problem of a tree that is too deep, where it is deepest.
+-}
+deepest : List Token -> List Node -> List Int -> Int -> Int -> Report
+deepest tokens nodes heights index height =
+    let
+        isDeep child =
+            List.get child heights == Just (height - 1)
+    in
+    case List.filter isDeep (Syntax.children nodes index) |> List.last of
+        Just child ->
+            deepest tokens nodes heights child (height - 1)
+
+        Nothing ->
+            case List.get index nodes |> Maybe.andThen (firstToken tokens) of
+                Just token ->
+                    Report token.start token.end NestedTooDeep
+
+                Nothing ->
+                    Report 0 0 NestedTooDeep
+
+
+firstToken : List Token -> Node -> Maybe Token
+firstToken tokens node =
+    tokens
+        |> List.drop node.first
+        |> List.take (node.end - node.first)
+        |> List.dropWhile (\token -> Token.isTrivia token.kind || token.kind == DocComment)
+        |> List.head
