@@ -1,4 +1,4 @@
-module Main exposing (main)
+module Main exposing (Service, main, respond, start)
 
 {-| A service that keeps links and counts who follows them: `links PORT DATABASE`.
 -}
@@ -45,12 +45,16 @@ usage =
 
 serve : Int -> Database -> Task String ()
 serve port_ database =
+    start database
+        |> Task.andThen (\service -> Http.serve { host = "127.0.0.1", port_ = port_, limit = 10000 } (respond service))
+
+
+{-| The service on a database, with nobody signed in.
+-}
+start : Database -> Task x Service
+start database =
     Cell.new Dict.empty
-        |> Task.andThen
-            (\sessions ->
-                Http.serve { host = "127.0.0.1", port_ = port_, limit = 10000 }
-                    (respond { database = database, sessions = sessions })
-            )
+        |> Task.map (\sessions -> { database = database, sessions = sessions })
 
 
 

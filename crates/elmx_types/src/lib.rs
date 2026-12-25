@@ -14,6 +14,7 @@ mod elm_compat;
 mod infer;
 mod marks;
 mod messages;
+mod mismatch;
 mod patterns;
 
 use std::sync::Arc;

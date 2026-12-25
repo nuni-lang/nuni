@@ -578,6 +578,8 @@ prims! {
     HostNow: "Host.now" (Int) -> Int, "elmx_host_now";
     /// Milliseconds since some moment, never going back.
     HostElapsed: "Host.elapsed" (Int) -> Float, "elmx_host_elapsed";
+    /// Nothing, of a value the compiler has to think used: for measuring.
+    HostUse: "Host.use" (Fn) -> Int, "elmx_host_use";
     /// Random bytes.
     HostRandom: "Host.random" (Int) -> String, "elmx_host_random";
     /// A random Int.

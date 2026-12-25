@@ -12,10 +12,11 @@ pub mod index;
 pub mod interner;
 pub mod line_index;
 pub mod rng;
+pub mod similar;
 pub mod span;
 pub mod stack;
 
-pub use diag::{DiagCode, DiagKind, Diagnostic, Phase, codes};
+pub use diag::{DiagCode, DiagKind, Diagnostic, Explained, Fix, Phase, codes};
 pub use index::{Idx, IndexVec};
 pub use flat::{Packed, Range, Texts};
 pub use interner::{Interner, LocalInterner, LocalSym, NO_NAME, Remap, Symbol};

@@ -178,6 +178,18 @@ static void elmx_flush(void) {
     pthread_mutex_unlock(&elmx_out.lock);
 }
 
+/* `elmx_flush` for a thread out of stack. If it was printing it has the lock itself, and what is
+ * printed is left; another thread has it for a moment only. */
+static void elmx_flush_last(void) {
+    for (int tries = 0; tries < 100; tries++) {
+        if (pthread_mutex_trylock(&elmx_out.lock) == 0) {
+            elmx_flush_held();
+            return;
+        }
+        poll(NULL, 0, 1);
+    }
+}
+
 /* Adds to standard output, whose lock the caller has. */
 static void elmx_out_add(const char *b, size_t n) {
     if (n > sizeof elmx_out.bytes - elmx_out.len) elmx_flush_held();
@@ -533,7 +545,7 @@ typedef struct {
 } elmx_slot;
 
 #define ELMX_SLOTS 1024
-static _Atomic(elmx_slot *) elmx_slots[1 << 20];
+static elmx_slot *_Atomic elmx_slots[1 << 20];
 
 static elmx_slot *elmx_slot_of(int fd) {
     _Atomic(elmx_slot *) *at = &elmx_slots[(size_t)fd / ELMX_SLOTS];
@@ -1705,6 +1717,12 @@ static int64_t elmx_host_now(int64_t unused) {
     struct timespec t;
     clock_gettime(CLOCK_REALTIME, &t);
     return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+/* A use of `value` that the C compiler cannot see through. */
+static int64_t elmx_host_use(elmx_w value) {
+    __asm__ volatile("" : : "r"(value) : "memory");
+    return 0;
 }
 
 static double elmx_host_elapsed(int64_t unused) {

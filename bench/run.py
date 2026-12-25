@@ -31,7 +31,7 @@ def main():
     total = 1.0
     for name in names:
         mine, theirs = os.path.join(out, name), os.path.join(out, name + ".rust")
-        subprocess.run([elmx, "build", os.path.join(root, "programs", name + ".elm"), "-o", mine], check=True, cwd=out)
+        subprocess.run([elmx, "build", "--release", os.path.join(root, "programs", name + ".elm"), "-o", mine], check=True, cwd=out)
         source = os.path.join(root, "rust", name + ".rs")
         if not os.path.exists(theirs) or os.path.getmtime(theirs) < os.path.getmtime(source):
             subprocess.run(["rustc", "-O", "--edition=2021", source, "-o", theirs], check=True)

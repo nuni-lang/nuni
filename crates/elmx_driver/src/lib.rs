@@ -38,6 +38,7 @@ use elmx_syntax::{SourceText, SyntaxTree};
 use analyze::Analyzed;
 pub use backend::{Build, BuildOptions, Roots, Stages, backend, build, monomorphic_roots};
 pub use listing::{Line, Listed, Listing, listing};
+pub use module::defaults_of;
 use module::{Module, header_name, parse_one, parse_source, source_text};
 pub use session::{Session, SessionOutput};
 

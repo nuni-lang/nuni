@@ -50,6 +50,8 @@ use elmx_ir::{
 
 use crate::messages;
 
+use explain::Place;
+
 use crate::marks::{Marked, Marks};
 use var::{FieldRange, Level, Var, VarRange};
 
@@ -185,6 +187,11 @@ struct Infer<'a> {
     /// The first pair of types a failing [`Infer::expect`] found unequal, as they were before
     /// unification linked them: copies of their contents, for the message.
     conflict: Option<(Var, Var)>,
+    /// How many [`Infer::expect`]s ran, and which of them failed with a mismatch.
+    expected: u32,
+    failed: Vec<u32>,
+    /// The ones known to fail, in order: each says its mismatch at length.
+    explain: Vec<u32>,
     /// The field ranks the current [`Infer::repeats`] pass has seen.
     field_marks: Marks<u32>,
     /// Scratch: the record nodes of the row [`Infer::segments`] is reading.
@@ -212,6 +219,7 @@ enum Binder {
 }
 
 mod annotation;
+mod explain;
 mod expr;
 mod freeze;
 mod generalize;
@@ -284,6 +292,9 @@ impl<'a> Infer<'a> {
             budget: crate::work_budget(hir.exprs.len() + hir.anns.len() + hir.pats.len()),
             freeze_cut: false,
             conflict: None,
+            expected: 0,
+            failed: Vec::new(),
+            explain: Vec::new(),
             field_marks: Marks::new(),
             seg_nodes: Vec::new(),
             imp: Marked::new(),
@@ -358,12 +369,23 @@ pub(crate) fn infer(
     tycon: &dyn Fn(&Hir, elmx_ir::GlobalRef) -> TyCon,
 ) -> (TypedIr, Vec<Diagnostic>) {
     let n_exprs = hir.exprs.len();
-    let mut inf = Infer::new(&hir, file, interner, field_rank, ifaces, tycon);
-    inf.other_values();
-    for group in hir.sccs() {
-        inf.group(group);
+    let inferred = |explain: Vec<u32>| {
+        let mut inf = Infer::new(&hir, file, interner, field_rank, ifaces, tycon);
+        inf.explain = explain;
+        inf.other_values();
+        for group in hir.sccs() {
+            inf.group(group);
+        }
+        inf.effect_checks();
+        inf
+    };
+    let mut inf = inferred(Vec::new());
+    if !inf.failed.is_empty() {
+        // Again, to say its mismatches at length (`explain`).
+        let mut failed = std::mem::take(&mut inf.failed);
+        failed.truncate(explain::EXPLAINED);
+        inf = inferred(failed);
     }
-    inf.effect_checks();
 
     let mut table = TypeTable::default();
     // Freezing creates no variables, so the memo is sized once, indexed by variable.

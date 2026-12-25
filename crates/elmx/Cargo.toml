@@ -9,10 +9,12 @@ publish.workspace = true
 [dependencies]
 elmx_base.workspace = true
 elmx_syntax.workspace = true
+elmx_format.workspace = true
 elmx_ir.workspace = true
 elmx_driver.workspace = true
 elmx_elm_project.workspace = true
 elmx_core.workspace = true
+elmx_c.workspace = true
 
 [lints]
 workspace = true

@@ -172,6 +172,16 @@ impl P<'_> {
                             let code = hex.and_then(|h| u32::from_str_radix(h, 16).ok());
                             let Some(code) = code else { return self.err("bad \\u escape") };
                             self.i += 4;
+                            let mut code = code;
+                            if (0xd800..=0xdbff).contains(&code)
+                                && let Some(rest) = self.b[self.i..].strip_prefix(br"\u")
+                                && let Some(hex) =
+                                    rest.get(..4).and_then(|h| std::str::from_utf8(h).ok())
+                                && let Ok(low @ 0xdc00..=0xdfff) = u32::from_str_radix(hex, 16)
+                            {
+                                code = 0x10000 + ((code - 0xd800) << 10) + low - 0xdc00;
+                                self.i += 6;
+                            }
                             out.push(char::from_u32(code).unwrap_or('\u{fffd}'));
                         }
                         _ => return self.err("bad escape"),

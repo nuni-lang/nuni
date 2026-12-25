@@ -2,7 +2,12 @@
 //! `$ELMX_CC`, compiling, and reading a run's exit back as an [`Outcome`]. Std-only, beside the
 //! runtime it compiles; the CLI and the suite call it, the driver never does.
 
+mod cache;
+mod parts;
 mod sqlite;
+
+pub use cache::cache as cache_dir;
+pub use parts::compile_parts;
 
 use std::ffi::{OsStr, OsString};
 use std::io::Read;
@@ -19,6 +24,8 @@ pub enum Profile {
     /// Optimized. Objects are read as headers and as words alike, so strict aliasing is off;
     /// no floating-point operations are fused (`language.md`, *Numbers*).
     Normal,
+    /// Compiled in little time, for a program in parts ([`compile_parts`]).
+    Development,
     /// AddressSanitizer and UndefinedBehaviorSanitizer; the top-level values are released at
     /// exit (`ELMX_CHECK`).
     Sanitize,
@@ -42,6 +49,8 @@ impl Profile {
         let own: &[&str] = match self {
             // Without the second, where a hot loop lands decides its speed: 30 % of bench Points.
             Profile::Normal => &["-O2", "-falign-loops=32"],
+            // A call in tail position reuses its caller's frame, as in the other profiles.
+            Profile::Development => &["-O1", "-foptimize-sibling-calls"],
             Profile::Sanitize => &[
                 "-O1",
                 "-g",
@@ -96,13 +105,17 @@ fn cc_on(c: &str, source: &Path, profile: Profile, args: &[&OsStr]) -> Result<()
     run_cc(profile, &all)
 }
 
+/// Links `objects` to binary `out`.
+fn link(profile: Profile, objects: &[OsString], out: &Path) -> Result<(), CompileError> {
+    let mut args = objects.to_vec();
+    args.extend(["-o".into(), out.into(), "-lm".into()]);
+    run_cc(profile, &args)
+}
+
 /// Runs the C compiler under `profile` with `args`.
 fn run_cc(profile: Profile, args: &[OsString]) -> Result<(), CompileError> {
-    let output = Command::new(cc())
-        .args(profile.flags())
-        .args(args)
-        .output()
-        .map_err(CompileError::Io)?;
+    let output =
+        Command::new(cc()).args(profile.flags()).args(args).output().map_err(CompileError::Io)?;
     if output.status.success() {
         Ok(())
     } else {

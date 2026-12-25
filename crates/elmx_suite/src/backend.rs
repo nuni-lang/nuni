@@ -3,8 +3,10 @@
 //! lowered Core's `eval`, monomorphic Core's, optimized Core's, Low's and the binary's, normal and sanitized,
 //! agree.
 
+use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Duration;
 
 use elmx::toolchain::{self, Profile};
@@ -56,6 +58,9 @@ fn first(errors: &[impl std::fmt::Debug]) -> Vec<String> {
     errors.iter().take(3).map(|e| format!("{e:?}")).collect()
 }
 
+/// Every way a program is built.
+pub const EVERY: [Profile; 3] = [Profile::Normal, Profile::Development, Profile::Sanitize];
+
 /// How long a test binary may run.
 const RUN_LIMIT: Duration = Duration::from_secs(60);
 
@@ -66,7 +71,11 @@ pub const TEST_MEMORY: &str = "1G";
 /// C program `c` compiled under `profile` in `dir`, run with [`TEST_MEMORY`], and how it
 /// ended (a signal, an unknown exit or a run past [`RUN_LIMIT`] is an error).
 pub fn compiled(c: &str, dir: &Path, profile: Profile) -> Result<Outcome, String> {
-    let binary = binary(c, dir, profile)?;
+    run_binary(binary(c, dir, profile)?)
+}
+
+/// How `binary` ends, run as [`compiled`] does.
+fn run_binary(binary: PathBuf) -> Result<Outcome, String> {
     toolchain::run(Command::new(binary).env("ELMX_MEMORY", TEST_MEMORY), RUN_LIMIT)
 }
 
@@ -75,10 +84,22 @@ pub fn binary(c: &str, dir: &Path, profile: Profile) -> Result<PathBuf, String> 
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let binary = dir.join(match profile {
         Profile::Normal => "normal",
+        Profile::Development => return Err("a development build is of parts".into()),
         Profile::Sanitize => "sanitized",
     });
     let source = binary.with_extension("c");
     toolchain::compile(c, &source, &binary, profile).map_err(|e| format!("{e:?}"))?;
+    Ok(binary)
+}
+
+/// The program in `parts` as a development build in `dir`: the binary. Programs built in
+/// directories beside each other share objects.
+pub fn development(parts: &elmx_c::Parts, dir: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let binary = dir.join("development");
+    let objects = dir.with_file_name("objects");
+    toolchain::compile_parts(parts, &objects, &binary, Profile::Development, 1)
+        .map_err(|e| format!("{e:?}"))?;
     Ok(binary)
 }
 
@@ -109,8 +130,15 @@ pub fn differential(
         ("low", elmx_low::eval(stages.low.as_ref().ok_or("no Low program")?)),
     ];
     for &profile in profiles {
-        let stage = if profile == Profile::Normal { "binary" } else { "sanitized binary" };
-        let outcome = compiled(c, dir, profile).map_err(|e| format!("{stage}: {e}"))?;
+        let (stage, binary) = match profile {
+            Profile::Normal => ("binary", binary(c, dir, profile)),
+            Profile::Development => {
+                let parts = stages.parts.as_ref().ok_or("no program in parts")?;
+                ("development binary", development(parts, dir))
+            }
+            Profile::Sanitize => ("sanitized binary", binary(c, dir, profile)),
+        };
+        let outcome = binary.and_then(run_binary).map_err(|e| format!("{stage}: {e}"))?;
         runs.push((stage, outcome));
     }
     agreement(&runs)
@@ -186,26 +214,22 @@ pub fn run_programs(dir: &Path) -> Result<Vec<RunProgram>, String> {
 }
 
 /// Runs every program of `dir` (see [`run_programs`]) as the differential does, each built
-/// in its own directory under `builds`, normal and sanitized: how many there are, and a line
+/// in its own directory under `builds`, in [`EVERY`] way: how many there are, and a line
 /// for each whose runs disagree with its `.out` or with each other. A resource trap leaves
 /// the runs inconclusive, which is a failure unless the `.out` expects it.
 pub fn programs_agree(dir: &Path, builds: &Path) -> Result<(usize, Vec<String>), String> {
     let programs = run_programs(dir)?;
-    let mut failures = Vec::new();
-    for RunProgram { name, source, out: want, .. } in &programs {
-        let project = crate::load::file(source.clone().into_bytes());
-        let build = build(&project, Roots::Main);
+    let failures = side_by_side(&programs, |RunProgram { name, source, out: want, .. }| {
+        let build = build(&crate::load::file(source.clone().into_bytes()), Roots::Main);
         let Some(stages) = &build.stages else {
-            failures.push(format!("{name}: rejected"));
-            continue;
+            return Some(format!("{name}: rejected"));
         };
         if let Err(e) = checked(stages) {
-            failures.push(format!("{name}: {e:?}"));
-            continue;
+            return Some(format!("{name}: {e:?}"));
         }
-        match differential(stages, &builds.join(name), &[Profile::Normal, Profile::Sanitize]) {
-            Ok(Agreement::Agree(got)) if got == *want => {}
-            Ok(Agreement::Agree(got)) => failures.push(format!(
+        match differential(stages, &builds.join(name), &EVERY) {
+            Ok(Agreement::Agree(got)) if got == *want => None,
+            Ok(Agreement::Agree(got)) => Some(format!(
                 "{name}:\n  got  {:?}\n  want {:?}",
                 String::from_utf8_lossy(&got),
                 String::from_utf8_lossy(want)
@@ -214,13 +238,36 @@ pub fn programs_agree(dir: &Path, builds: &Path) -> Result<(usize, Vec<String>),
                 let runs = runs
                     .iter()
                     .map(|(run, out)| format!("{run}: {:?}", String::from_utf8_lossy(out)));
-                failures
-                    .push(format!("{name}: inconclusive: {}", runs.collect::<Vec<_>>().join("; ")));
+                Some(format!("{name}: inconclusive: {}", runs.collect::<Vec<_>>().join("; ")))
             }
-            Err(e) => failures.push(format!("{name}: {e}")),
+            Err(e) => Some(format!("{name}: {e}")),
         }
-    }
-    Ok((programs.len(), failures))
+    });
+    Ok((programs.len(), failures.into_iter().flatten().collect()))
+}
+
+/// How many programs are built and run at a time: C compilers take memory.
+const AT_ONCE: usize = 4;
+
+/// `f` of each of `items`, in order, [`AT_ONCE`] at a time.
+pub fn side_by_side<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut done = Vec::new();
+        loop {
+            let i = next.fetch_add(1, Relaxed);
+            match items.get(i) {
+                Some(item) => done.push((i, f(item))),
+                None => return done,
+            }
+        }
+    };
+    let mut done: Vec<(usize, R)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..AT_ONCE).map(|_| scope.spawn(work)).collect();
+        workers.into_iter().flat_map(|w| w.join().unwrap_or_else(|e| resume_unwind(e))).collect()
+    });
+    done.sort_by_key(|d| d.0);
+    done.into_iter().map(|d| d.1).collect()
 }
 
 /// The adversarial programs: a list literal of 10^5 elements, an `if`

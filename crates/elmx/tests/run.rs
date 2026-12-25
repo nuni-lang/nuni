@@ -80,7 +80,7 @@ fn run_prints_main_and_leaves_the_binary_and_its_c_in_dot_elmx() {
     program(&dir, HELLO);
     let ran = elmx(&dir, &["run", "Main.elm"], &[]);
     assert_eq!((ran.stdout.as_str(), ran.stderr.as_str(), ran.code), ("hello\n", "", 0));
-    assert_eq!(files(&dir.join(".elmx")), ["Main", "Main.c"]);
+    assert_eq!(files(&dir.join(".elmx")), ["Main", "Main.c", "objects"]);
     assert_eq!(files(&dir), [".elmx", "Main.elm"], "nothing staged is left");
 }
 
@@ -92,7 +92,7 @@ fn build_writes_the_binary_to_its_output_path() {
     let ran = elmx(&dir, &["build", "-o", "bin/hello", "Main.elm"], &[]);
     assert_eq!((ran.stdout.as_str(), ran.stderr.as_str(), ran.code), ("", "", 0));
     assert_eq!(files(&dir.join("bin")), ["hello"]);
-    assert_eq!(files(&dir.join(".elmx")), ["Main.c"]);
+    assert_eq!(files(&dir.join(".elmx")), ["Main.c", "objects"]);
     let out = Command::new(dir.join("bin/hello")).output().expect("runs");
     assert_eq!(out.stdout, b"hello\n");
 }
@@ -103,7 +103,7 @@ fn build_defaults_to_dot_elmx_and_the_module_name() {
     std::fs::write(dir.join("hello.elm"), HELLO.replace("Main", "Hello")).expect("writes");
     let ran = elmx(&dir, &["build", "hello.elm"], &[]);
     assert_eq!((ran.stderr.as_str(), ran.code), ("", 0));
-    assert_eq!(files(&dir.join(".elmx")), ["Hello", "Hello.c"]);
+    assert_eq!(files(&dir.join(".elmx")), ["Hello", "Hello.c", "objects"]);
 }
 
 #[test]
@@ -124,7 +124,7 @@ fn errors_in_the_program_exit_1_with_their_diagnostics() {
         let dir = workdir(name);
         let exposing = if name == "no-main" { "x" } else { "main" };
         program(&dir, &format!("module Main exposing ({exposing})\n\n\n{body}"));
-        let ran = elmx(&dir, &["run", "Main.elm"], &[]);
+        let ran = elmx(&dir, &["run", "--message-format=short", "Main.elm"], &[]);
         assert_eq!(ran.code, 1, "{name}: {}", ran.stderr);
         assert!(ran.stderr.contains(want), "{name}: {}", ran.stderr);
         assert!(!dir.join(".elmx").exists(), "{name}: no C for a program with errors");
@@ -150,10 +150,10 @@ fn usage_and_the_c_compiler_exit_2() {
     assert!(ran.stderr.contains("failed"), "{}", ran.stderr);
 }
 
-/// A program killed by a signal exits 128 plus its number: a `$ELMX_CC` wrapper builds the
-/// runtime's null-write test, a segmentation fault outside the stack's guard.
+/// `run` becomes the program, so a signal that kills it is seen as such: a `$ELMX_CC` wrapper
+/// builds the runtime's null-write test, a segmentation fault outside the stack's guard.
 #[test]
-fn a_signal_exits_128_plus_its_number() {
+fn a_signal_ends_run_as_it_ends_the_program() {
     let dir = workdir("signal");
     program(&dir, HELLO);
     let wrapper = dir.join("null-cc");
@@ -161,8 +161,14 @@ fn a_signal_exits_128_plus_its_number() {
     let mut permissions = std::fs::metadata(&wrapper).expect("exists").permissions();
     std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
     std::fs::set_permissions(&wrapper, permissions).expect("executable");
-    let ran = elmx(&dir, &["run", "Main.elm"], &[("ELMX_CC", &wrapper.to_string_lossy())]);
-    assert_eq!(ran.code, 128 + 11, "{}", ran.stderr);
+    let status = Command::new(env!("CARGO_BIN_EXE_elmx"))
+        .args(["run", "Main.elm"])
+        .current_dir(&dir)
+        .env("ELM_HOME", elm_home())
+        .env("ELMX_CC", &wrapper)
+        .status()
+        .expect("running elmx");
+    assert_eq!(std::os::unix::process::ExitStatusExt::signal(&status), Some(11));
 }
 
 #[test]
@@ -174,7 +180,8 @@ fn timings_add_the_backend_stages_and_cc_to_checks_lines() {
     let lines: Vec<&str> = ran.stderr.lines().filter(|l| l.starts_with("timing ")).collect();
     let names: Vec<&str> = lines.iter().map(|l| l.split(' ').nth(1).expect("a name")).collect();
     let frontend = ["load", "parse", "resolve", "analyze", "finish"];
-    let backend = ["core", "mono", "optimize", "low", "trmc", "perceus", "reuse", "c", "cc"];
+    let backend =
+        ["core", "mono", "optimize", "low", "trmc", "perceus", "reuse", "c", "parts", "cc"];
     assert_eq!(names, [&frontend[..], &backend[..], &["output", "total"][..]].concat());
     for l in lines {
         let f: Vec<&str> = l.split(' ').collect();
@@ -191,7 +198,7 @@ fn a_binary_that_cannot_be_put_in_place_leaves_nothing_behind() {
     let ran = elmx(&dir, &["build", "Main.elm", "-o", "bin"], &[]);
     assert_eq!(ran.code, 2, "{}", ran.stderr);
     assert_eq!(files(&dir), [".elmx", "Main.elm", "bin"]);
-    assert_eq!(files(&dir.join(".elmx")), ["Main.c"]);
+    assert_eq!(files(&dir.join(".elmx")), ["Main.c", "objects"]);
 }
 
 #[test]
@@ -224,5 +231,35 @@ fn run_passes_arguments_and_the_error_of_a_task() {
     let dir = workdir("arguments");
     program(&dir, source);
     let ran = elmx(&dir, &["run", "Main.elm", "-o", "a b", "é"], &[]);
-    assert_eq!((ran.stdout.as_str(), ran.stderr.as_str(), ran.code), ("-o|a b|é\n", "no luck\n", 1));
+    assert_eq!(
+        (ran.stdout.as_str(), ran.stderr.as_str(), ran.code),
+        ("-o|a b|é\n", "no luck\n", 1)
+    );
+}
+
+#[test]
+fn a_release_build_does_the_same() {
+    let dir = workdir("release");
+    program(&dir, HELLO);
+    let built = elmx(&dir, &["build", "--release", "Main.elm"], &[]);
+    assert_eq!((built.stderr.as_str(), built.code), ("", 0));
+    assert_eq!(files(&dir.join(".elmx")), ["Main", "Main.c"], "it is compiled whole");
+    let ran = elmx(&dir, &["run", "--release", "Main.elm"], &[]);
+    assert_eq!((ran.stdout.as_str(), ran.stderr.as_str(), ran.code), ("hello\n", "", 0));
+}
+
+#[test]
+fn an_edit_compiles_again_what_it_changed_and_no_more() {
+    let dir = workdir("edit");
+    let objects = || files(&dir.join(".elmx/objects"));
+    program(&dir, HELLO);
+    assert_eq!(elmx(&dir, &["run", "Main.elm"], &[]).stdout, "hello\n");
+    let first = objects();
+    program(&dir, &HELLO.replace("hello", "goodbye"));
+    assert_eq!(elmx(&dir, &["run", "Main.elm"], &[]).stdout, "goodbye\n");
+    let second = objects();
+    assert!(second.len() > first.len() && first.iter().all(|o| second.contains(o)));
+    program(&dir, HELLO);
+    assert_eq!(elmx(&dir, &["run", "Main.elm"], &[]).stdout, "hello\n");
+    assert_eq!(objects(), second, "both are kept");
 }

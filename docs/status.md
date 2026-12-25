@@ -18,5 +18,8 @@ The server half works: `main : Task String ()`, files, processes, TCP and HTTP, 
   (net/http, go-sqlite3) and Rust (axum, rusqlite) on 12 cores: 231,000 lists/s (45,000, 34,000), 15,000 new links/s
   (890, 940). The others commit each write alone. On one core Rust lists faster (35,800 to 31,300/s).
 - An HTTP server told to stop answers what it has begun and exits with 0.
-- Next: to be chosen. Handing work between cores only if measured to pay.
+- Tools, all in `elmx` (`elmx help`): `new`, `run`, `build`, `check --fix`, `test`, `bench`, `format`, `doc`, `explain`,
+  `lsp` (see [editors](editors.md)) and `--watch`. A build without `--release` compiles in parts and keeps those that did
+  not change: `programs/links` builds in 0.35 s after an edit, 4.4 s with `--release`.
+- Next: dependencies between projects (a design of our own), then an HTTP client. Handing work between cores only if measured to pay.
 - Open: TLS, PostgreSQL, large request bodies (hyper is faster), long computations starving other connections of their core.

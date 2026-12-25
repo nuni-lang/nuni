@@ -15,7 +15,7 @@ use super::*;
 impl Infer<'_> {
     /// Unifies `actual` with `expected` and reports a failure at `at`, the place the types
     /// meet; both sides then become the poison type, so the failure is reported once.
-    pub(super) fn expect(&mut self, actual: Var, expected: Var, at: ByteRange) {
+    pub(super) fn expect(&mut self, actual: Var, expected: Var, at: ByteRange, place: Place) {
         // Past the budget nothing is unified: both sides become `Error`, so a type left
         // unsolved is shown as unknown (`?`), not as a variable it never was.
         if self.over_budget(at) {
@@ -23,6 +23,9 @@ impl Infer<'_> {
             self.poison(expected);
             return;
         }
+        self.expected += 1;
+        let explained = (self.explain.binary_search(&self.expected).is_ok())
+            .then(|| self.explained(actual, expected, at, place));
         self.conflict = None;
         let Err(fail) = self.unify(actual, expected, 0) else { return };
         match fail {
@@ -30,7 +33,11 @@ impl Infer<'_> {
                 let (found, wanted) = self.conflict.take().unwrap_or((actual, expected));
                 let (found, wanted) = self.show_pair(found, wanted);
                 let msg = messages::type_mismatch(&found, &wanted);
-                self.report(codes::TYPE_MISMATCH, at, &msg)
+                self.failed.push(self.expected);
+                match explained {
+                    Some(d) => self.diags.push(Diagnostic { message: if d.message.is_empty() { msg } else { d.message.clone() }, ..d }),
+                    None => self.report(codes::TYPE_MISMATCH, at, &msg),
+                }
             }
             Fail::Infinite => self.report(codes::INFINITE_TYPE, at, messages::INFINITE_TYPE),
             Fail::TooDeep => self.limit(codes::TYPE_DEPTH_LIMIT, at, elmx_base::TYPE_DEPTH_MESSAGE),

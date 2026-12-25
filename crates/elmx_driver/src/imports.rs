@@ -16,6 +16,7 @@
 //! (its crawl stops at the ambiguity), so it has no edges and is never analyzed.
 
 use elmx_base::hash::FxHashMap as HashMap;
+use elmx_base::similar::{did_you_mean, similar};
 use elmx_base::{Diagnostic, Phase, Span, codes};
 
 use crate::Project;
@@ -158,10 +159,19 @@ impl<'a> Scope<'a> {
                     if kernel {
                         Target::Kernel
                     } else {
-                        problem(
+                        let own = self.by_name.keys().filter(|k| k.0 == p).map(|k| k.1);
+                        let known = own.chain(self.foreign[p].keys().copied());
+                        let near = similar(name, known);
+                        let msg = format!("I cannot find a `{name}` module to import");
+                        let hint = did_you_mean(&near).map(|h| format!("Hint: {h}"));
+                        let d = Diagnostic::error(
+                            Phase::Imports,
                             codes::IMPORT_NOT_FOUND,
-                            format!("I cannot find a `{name}` module to import"),
-                        )
+                            imp.span,
+                            msg.clone(),
+                        );
+                        diagnostics.push(d.explain(format!("{msg}:"), hint.unwrap_or_default()));
+                        Target::Problem
                     }
                 }
             };

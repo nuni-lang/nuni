@@ -430,16 +430,17 @@ after:
     }
     if (*p != (object ? '}' : ']')) ELMX_J_WRONG(object ? "a comma or } is expected" : "a comma or ] is expected");
 
-close: {
-    uint32_t at = open[--depth];
-    nodes[at].size |= (uint32_t)(used - at);
-    p++;
-    if (elmx_json_kind(nodes[at]) == ELMX_J_OBJECT && pairs[depth] > 1 && elmx_json_repeats(text, nodes + at, pairs[depth])) {
-        p--;
-        ELMX_J_WRONG("an object that ends here has a name twice");
+close:
+    {
+        uint32_t at = open[--depth];
+        nodes[at].size |= (uint32_t)(used - at);
+        p++;
+        if (elmx_json_kind(nodes[at]) == ELMX_J_OBJECT && pairs[depth] > 1 && elmx_json_repeats(text, nodes + at, pairs[depth])) {
+            p--;
+            ELMX_J_WRONG("an object that ends here has a name twice");
+        }
+        goto after;
     }
-    goto after;
-}
 
 wrong:
     elmx_drop(index);

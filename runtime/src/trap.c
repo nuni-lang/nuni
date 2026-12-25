@@ -31,6 +31,7 @@ static void elmx_say(const char *prefix, const char *what, size_t n) {
 
 /* Writes what the program printed (host.c). */
 static void elmx_flush(void);
+static void elmx_flush_last(void);
 
 static _Noreturn void elmx_trap(const char *kind, int code) {
     elmx_flush();

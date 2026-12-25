@@ -51,8 +51,9 @@ impl Infer<'_> {
                     let want = self.fresh(Content::Fn(p, r));
                     // A function that is not one at the function, an argument that does not
                     // fit at the argument (Elm's `constrainCall` and `CallArg` regions).
-                    self.expect(f, want, hir.expr_span[func]);
-                    self.expect(val, p, hir.expr_span[a]);
+                    let index = top.next - 1;
+                    self.expect(f, want, hir.expr_span[func], Place::Callee { call, index });
+                    self.expect(val, p, hir.expr_span[a], Place::Argument { call, index });
                     let top = stack.last_mut().expect("the call is still on the stack");
                     debug_assert_eq!(top.call, call);
                     top.f = r;
@@ -121,15 +122,15 @@ impl Infer<'_> {
             ExprKind::Negate(x) => {
                 let n = self.flex(Some(Class::Number));
                 let xv = self.expr(x);
-                self.expect(xv, n, self.hir.expr_span[x]);
+                self.expect(xv, n, self.hir.expr_span[x], Place::Negated);
                 n
             }
             ExprKind::List(r) => {
                 let elem = self.flex(None);
                 let hir = self.hir;
-                for x in hir.ids(r) {
+                for (i, x) in hir.ids(r).enumerate() {
                     let xv = self.expr(x);
-                    self.expect(xv, elem, hir.expr_span[x]);
+                    self.expect(xv, elem, hir.expr_span[x], Place::Item(i));
                 }
                 self.app(TyCon::LIST, &[elem])
             }
@@ -143,15 +144,17 @@ impl Infer<'_> {
                 // Conditions are `Bool`; the branches and the final `else` share one type.
                 let result = self.flex(None);
                 let hir = self.hir;
-                for (c, b) in hir.pairs(branches) {
+                let of = hir.pairs(branches).count() + 1;
+                for (index, (c, b)) in hir.pairs(branches).enumerate() {
                     let cv = self.expr(c);
                     let bool_ = self.app(TyCon::BOOL, &[]);
-                    self.expect(cv, bool_, hir.expr_span[c]);
+                    self.expect(cv, bool_, hir.expr_span[c], Place::Condition);
                     let bv = self.expr(b);
-                    self.expect(bv, result, hir.expr_span[b]);
+                    self.expect(bv, result, hir.expr_span[b], Place::IfBranch { index, of });
                 }
                 let ov = self.expr(otherwise);
-                self.expect(ov, result, hir.expr_span[otherwise]);
+                let last = Place::IfBranch { index: of - 1, of };
+                self.expect(ov, result, hir.expr_span[otherwise], last);
                 result
             }
             ExprKind::Case { scrutinee, branches } => {
@@ -159,11 +162,11 @@ impl Infer<'_> {
                 let sv = self.expr(scrutinee);
                 let result = self.flex(None);
                 let hir = self.hir;
-                for (p, b) in hir.pairs(branches) {
+                for (i, (p, b)) in hir.pairs(branches).enumerate() {
                     let pv = self.pattern(p);
-                    self.expect(pv, sv, hir.pat_span[p]);
+                    self.expect(pv, sv, hir.pat_span[p], Place::CasePattern);
                     let bv = self.expr(b);
-                    self.expect(bv, result, hir.expr_span[b]);
+                    self.expect(bv, result, hir.expr_span[b], Place::CaseBranch(i));
                 }
                 result
             }
@@ -196,7 +199,7 @@ impl Infer<'_> {
                 let ext = self.flex(None);
                 let want = self.record(vec![(field, fv)], ext);
                 let rv = self.expr(record);
-                self.expect(rv, want, self.hir.expr_span[record]);
+                self.expect(rv, want, at, Place::Access(field));
                 fv
             }
             // `.f : { f : a | r } -> a`.
@@ -218,12 +221,12 @@ impl Infer<'_> {
                 let fields_type = self
                     .record(pairs.iter().map(|&(f, _)| f).zip(vars.iter().copied()).collect(), ext);
                 let rec = self.flex(None);
-                self.expect(rec, fields_type, at);
+                self.expect(rec, fields_type, at, Place::Other);
                 let rv = self.expr(record);
-                self.expect(rv, rec, hir.expr_span[record]);
-                for (&(_, x), &v) in pairs.iter().zip(&vars) {
+                self.expect(rv, rec, hir.expr_span[record], Place::Updated(e));
+                for (&(f, x), &v) in pairs.iter().zip(&vars) {
                     let xv = self.expr(x);
-                    self.expect(xv, v, hir.expr_span[x]);
+                    self.expect(xv, v, hir.expr_span[x], Place::NewValue(f));
                 }
                 rec
             }
@@ -358,10 +361,10 @@ impl Infer<'_> {
                 pvs.extend(ps.map(|q| self.pattern(q)));
                 let t = self.expr(body);
                 let t = self.arrows(&pvs, t);
-                self.expect(t, rest, hir.expr_span[body]);
+                self.expect(t, rest, hir.expr_span[body], Place::Result);
                 return;
             };
-            self.expect(pv, arg, hir.pat_span[p]);
+            self.expect(pv, arg, hir.pat_span[p], Place::Parameter);
             rest = result;
         }
         self.check(body, rest);
@@ -377,7 +380,7 @@ impl Infer<'_> {
                 for (c, b) in hir.pairs(branches) {
                     let cv = self.expr(c);
                     let bool_ = self.app(TyCon::BOOL, &[]);
-                    self.expect(cv, bool_, hir.expr_span[c]);
+                    self.expect(cv, bool_, hir.expr_span[c], Place::Condition);
                     self.check(b, want);
                 }
                 self.check(otherwise, want);
@@ -386,7 +389,7 @@ impl Infer<'_> {
                 let sv = self.expr(scrutinee);
                 for (p, b) in hir.pairs(branches) {
                     let pv = self.pattern(p);
-                    self.expect(pv, sv, hir.pat_span[p]);
+                    self.expect(pv, sv, hir.pat_span[p], Place::CasePattern);
                     self.check(b, want);
                 }
             }
@@ -398,7 +401,7 @@ impl Infer<'_> {
             }
             _ => {
                 let t = self.expr(e);
-                self.expect(t, want, hir.expr_span[e]);
+                self.expect(t, want, hir.expr_span[e], Place::Result);
                 return;
             }
         }

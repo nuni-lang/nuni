@@ -29,9 +29,12 @@ pub struct Stages {
     pub low: Option<elmx_low::Low>,
     /// The C program of Low, runtime included.
     pub c: Option<String>,
+    /// The same program in parts, for a development build.
+    pub parts: Option<elmx_c::Parts>,
     /// Why the stages stopped, in phase `Backend`: the roots' rule or a stage's.
     pub diagnostics: Vec<Diagnostic>,
-    /// Each stage run and its time: `core`, `mono`, `optimize`, `low`, `trmc`, `perceus` and `c`.
+    /// Each stage run and its time: `core`, `mono`, `optimize`, `low`, `trmc`, `perceus`,
+    /// `reuse`, `c` and `parts`.
     pub timings: Vec<(&'static str, Duration)>,
 }
 
@@ -52,6 +55,7 @@ pub fn backend(
         optimized: None,
         low: None,
         c: None,
+        parts: None,
         diagnostics: Vec::new(),
         timings,
     };
@@ -89,6 +93,7 @@ pub fn backend(
                 elmx_middle::refill(low);
             });
             stages.c = Some(timed(&mut stages.timings, "c", || elmx_c::c(low, names)));
+            stages.parts = Some(timed(&mut stages.timings, "parts", || elmx_c::parts(low, names)));
         }
         Err(d) => stages.diagnostics = d,
     }

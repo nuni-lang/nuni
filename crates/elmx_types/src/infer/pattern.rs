@@ -31,7 +31,7 @@ impl Infer<'_> {
                 let elem = self.flex(None);
                 for x in hir.ids(r) {
                     let xv = self.pattern(x);
-                    self.expect(xv, elem, hir.pat_span[x]);
+                    self.expect(xv, elem, hir.pat_span[x], Place::InnerPattern);
                 }
                 self.app(TyCon::LIST, &[elem])
             }
@@ -45,14 +45,14 @@ impl Infer<'_> {
                     let elem = self.flex(None);
                     let list = self.app(TyCon::LIST, &[elem]);
                     let hv = self.pattern(head);
-                    self.expect(hv, elem, hir.pat_span[head]);
+                    self.expect(hv, elem, hir.pat_span[head], Place::InnerPattern);
                     conses.push((q, list));
                     q = tail;
                 }
                 let mut tv = self.pattern(q);
                 let mut tail = q;
                 for &(c, list) in conses.iter().rev() {
-                    self.expect(tv, list, hir.pat_span[tail]);
+                    self.expect(tv, list, hir.pat_span[tail], Place::InnerPattern);
                     // The outer conses record their types here; `p`'s is recorded below.
                     if c != p {
                         self.pat_var[c] = list;
@@ -73,7 +73,7 @@ impl Infer<'_> {
                     Some((_, arg_types, result)) => {
                         for (a, &want) in hir.ids(args).zip(&arg_types) {
                             let av = self.pattern(a);
-                            self.expect(av, want, hir.pat_span[a]);
+                            self.expect(av, want, hir.pat_span[a], Place::InnerPattern);
                         }
                         result
                     }

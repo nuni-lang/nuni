@@ -98,7 +98,7 @@ pub(crate) fn missing_values(space: &Space<'_>, missing: &[Vec<Token>]) -> Strin
 
 /// `1st`, `2nd`, `3rd`, `4th`, … `11th`, `21st` (Elm's `Reporting/Doc.hs:227`
 /// `intToOrdinal`).
-fn ordinal(n: usize) -> String {
+pub(crate) fn ordinal(n: usize) -> String {
     let suffix = match (n % 100, n % 10) {
         (11..=13, _) => "th",
         (_, 1) => "st",

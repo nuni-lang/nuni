@@ -3,7 +3,17 @@
 
 use std::process::Command;
 
+/// `elmx` with `args`, its problems on a line each.
 fn elmx(args: &[&str]) -> (String, String, i32) {
+    match args {
+        [command @ ("check" | "build" | "run"), rest @ ..] => {
+            elmx_as_is(&[&[*command, "--message-format", "short"], rest].concat())
+        }
+        _ => elmx_as_is(args),
+    }
+}
+
+fn elmx_as_is(args: &[&str]) -> (String, String, i32) {
     let out = Command::new(env!("CARGO_BIN_EXE_elmx"))
         .args(args)
         .env("ELM_HOME", elm_home())
@@ -103,10 +113,7 @@ fn write(name: &str, text: &str) -> String {
 
 #[test]
 fn dump_types_of_the_literals_fixture() {
-    let f = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/fixtures/literals/src/Main.elm"
-    );
+    let f = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/literals/src/Main.elm");
     let (out, _, code) = elmx(&["dump", "types", f]);
     assert_eq!(code, 0);
     assert_eq!(out, "x : number\nf : a -> a\n");
@@ -160,7 +167,7 @@ fn help_documents_every_dump_format() {
         "--expressions",
         "first_token",
         "\"name\"",
-        "check <dir>",
+        "elmx check",
         "EXIT CODES",
     ] {
         assert!(out.contains(needle), "--help lacks {needle:?}");
@@ -422,7 +429,7 @@ fn check_lists_a_rejected_dependency() {
     )
     .unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_elmx"))
-        .args(["check", &dir])
+        .args(["check", "--message-format=short", &dir])
         .env("ELM_HOME", &home)
         .output()
         .unwrap();
@@ -488,18 +495,78 @@ fn elmx_has_its_own_json_whatever_the_project_depends_on() {
     )
     .unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_elmx"))
-        .args(["check", &dir])
+        .args(["check", "--message-format=short", &dir])
         .env("ELM_HOME", &home)
         .output()
         .unwrap();
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "Main: ok\n", "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "Main: ok\n",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn a_problem_is_shown_with_its_source_and_a_way_out() {
+    let f = write(
+        "Slip.elm",
+        "module Slip exposing (main)\n\n\nmain =\n    greet { name = \"Ann\" }\n\n\ngreet user =\n    \"Hé \" ++ user.nme\n",
+    );
+    let (out, err, code) = elmx_as_is(&["check", &f]);
+    let dashes =
+        "-".repeat(80_usize.saturating_sub("-- TYPE MISMATCH  :5:11".len() + f.len()).max(2));
+    let want = format!(
+        "-- TYPE MISMATCH {dashes} {f}:5:11\n\nThe argument of `greet` has the wrong type:\n\n\
+         5|     greet {{ name = \"Ann\" }}\n             ^^^^^^^^^^^^^^^^\n\nIt is:\n\n    {{ name : String }}\n\n\
+         But `greet` needs:\n\n    {{ a | nme : String }}\n\n\
+         Hint: the field `nme` is missing. Is `name` a slip for it?\n\n1 error in 1 module.\n"
+    );
+    assert_eq!((out.as_str(), err.as_str(), code), ("", want.as_str(), 1));
+
+    let (out, err, code) = elmx_as_is(&["check", "--message-format=json", &f]);
+    assert_eq!((err.as_str(), code, out.lines().count()), ("", 1, 1));
+    let place = "\"start\":{\"byte\":47,\"line\":5,\"column\":11},\"end\":{\"byte\":63,\"line\":5,\"column\":27}";
+    assert!(out.contains(place), "{out}");
+    assert!(out.contains("\"message\":\"the field `nme` is missing\""), "{out}");
+}
+
+#[test]
+fn an_unknown_name_offers_those_like_it() {
+    for (wrong, right) in [
+        ("lenght [ 1 ]", "`List.length` or `String.length`"),
+        ("List.lenght [ 1 ]", "`List.length`"),
+        ("map identity [ 1 ]", "`List.map`"),
+        ("Strng.length \"\"", "`String.length`"),
+        ("mian", "`main`"),
+    ] {
+        let f = write(
+            "Unknown.elm",
+            &format!("module Unknown exposing (main)\n\n\nmain =\n    {wrong}\n"),
+        );
+        let mut command = Command::new(env!("CARGO_BIN_EXE_elmx"));
+        // elmx's own core library.
+        let out = command.args(["check", &f]).output().expect("running elmx");
+        let err = String::from_utf8_lossy(&out.stderr).replace('\n', " ");
+        assert!(err.contains("Did you mean ") && err.contains(right), "{wrong}: {err}");
+    }
+}
+
+#[test]
+fn check_finds_the_project_around_it() {
+    let store = concat!(env!("CARGO_MANIFEST_DIR"), "/../../programs/links/src/Store.elm");
+    let (out, err, code) = elmx_as_is(&["check", store]);
+    assert_eq!((out.as_str(), err.as_str(), code), ("No errors in 4 modules.\n", "", 0));
 }
 
 #[test]
 fn the_links_service_is_right() {
     let links = concat!(env!("CARGO_MANIFEST_DIR"), "/../../programs/links");
     let (out, err, code) = elmx(&["check", links]);
-    assert_eq!((out.as_str(), err.as_str(), code), ("Main: ok\nStore: ok\nToken: ok\n", "", 0));
+    assert_eq!(
+        (out.as_str(), err.as_str(), code),
+        ("Main: ok\nMainTest: ok\nStore: ok\nToken: ok\n", "", 0)
+    );
 }
 
 #[test]
@@ -523,7 +590,7 @@ fn check_hides_a_dependency_only_a_broken_module_reaches() {
     )
     .unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_elmx"))
-        .args(["check", &dir])
+        .args(["check", "--message-format=short", &dir])
         .env("ELM_HOME", &home)
         .output()
         .unwrap();
@@ -579,9 +646,8 @@ fn check_takes_its_option_on_either_side_and_says_what_is_wrong() {
         assert_eq!(elmx(&args).0, "Main: ok\n", "{args:?}");
     }
     for (args, says) in [
-        (vec!["check"], "which directory"),
         (vec!["check", &dir, "--through"], "needs a phase"),
-        (vec!["check", &dir, "extra"], "one directory only"),
+        (vec!["check", &dir, "extra"], "one directory or file only"),
         (vec!["check", &dir, "--fast"], "unknown option"),
         (vec!["check", &dir, "-j", "2"], "unknown option \"-j\""),
         (vec!["check", &dir, "--through=syntax", "--through", "names"], "twice"),
@@ -638,7 +704,7 @@ fn timings_name_every_phase_in_order() {
     )
     .unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_elmx"))
-        .args(["check", &dir])
+        .args(["check", "--message-format=short", &dir])
         .env("ELM_HOME", elm_home())
         .env("ELMX_TIMINGS", "1")
         .output()
@@ -673,7 +739,9 @@ fn a_reader_that_goes_away_ends_output_not_the_exit_code() {
         .unwrap();
     for stream in ["stdout", "stderr"] {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_elmx"));
-        cmd.args(["check", &dir]).env("ELM_HOME", elm_home()).env_remove("ELMX_TIMINGS");
+        cmd.args(["check", "--message-format=short", &dir])
+            .env("ELM_HOME", elm_home())
+            .env_remove("ELMX_TIMINGS");
         if stream == "stdout" {
             cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
         } else {

@@ -108,6 +108,28 @@ A `String` is UTF-8, and `length`, `slice` and `indexes` count its `Char`s (Unic
 values). `File.read` fails for bytes that are not UTF-8; a stream gives `Bytes`, as a character can
 span two reads.
 
+## Tools
+
+All are commands of `elmx`; `elmx help` says what each does.
+
+- A build is for development unless `--release` is given. It has the same passes over the whole program, then makes a C
+  file of each module (`crates/elmx_c/src/parts.rs`), in which names stay the same after an edit elsewhere. Objects are
+  kept by their content in `.elmx/objects`, for a day after their last use, and the runtime, compiled apart, in
+  `~/.cache/elmx`. A release is one C file with the runtime in it, so the C compiler sees all.
+- The suite runs each program both ways, and with sanitizers.
+- An error says in plain words what is wrong at the place that is wrong, and offers a change where it knows one
+  (`Diagnostic::fixes`). `check --fix` applies those that stand alone, checks again and keeps what leaves fewer errors.
+  `docs/errors.md` has a page for each kind; a test checks its examples.
+- Tests and benchmarks are written with a package built into the compiler (`library/test`), which only modules in
+  `tests/` and `benchmarks/` see. The command writes a module that lists what they expose and runs it. A test that ends the
+  program fails, and the program is started again after it.
+- `elmx lsp` (`crates/elmx/src/lsp.rs`) checks the whole project after each edit and keeps nothing between two: that
+  takes less time than typing the next letter. It writes nothing into a project.
+- `format` has one style and no settings (`docs/spec/09-formatting.md`), and refuses to write a file that would not read as
+  the same program with the same comments.
+- `doc` reads the comments in sources; there is no site yet. Dependencies are still those of `elm.json` and are to get a
+  design of their own.
+
 ## Representation of records and tuples
 
 Every function is compiled once per concrete type, so a record's fields are known. Today each

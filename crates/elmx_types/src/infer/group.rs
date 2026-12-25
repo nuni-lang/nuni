@@ -61,10 +61,10 @@ impl Infer<'_> {
         for (def, &v) in defs.iter().zip(&vars) {
             if def.pattern.is_some() {
                 let bv = self.expr(def.body);
-                self.expect(bv, v, hir.expr_span[def.body]);
+                self.expect(bv, v, hir.expr_span[def.body], Place::Taken);
             } else if !annotated(def) {
                 let bv = self.function_type(def.params, def.body);
-                self.expect(bv, v, at_of(def));
+                self.expect(bv, v, at_of(def), Place::Other);
             }
         }
         self.cur_level = outer;
@@ -217,18 +217,18 @@ impl Infer<'_> {
             let vars = inf.gen_vars(inf.def_gen[d]);
             let at = hir.defs[d].name_span;
             let have = inf.instance_at(None, inf.def_var[d], &vars, at);
-            inf.expect(have, want, at);
+            inf.expect(have, want, at, Place::Other);
             Some(at)
         };
         check(self, "init", init);
         let r1 = check(self, "onEffects", on_effects);
         let r2 = check(self, "onSelfMsg", on_self);
         if let Some(at) = r1 {
-            self.expect(s0, s1, at);
+            self.expect(s0, s1, at, Place::Other);
         }
         if let Some(at) = r2 {
-            self.expect(s0, s2, at);
-            self.expect(sm1, sm2, at);
+            self.expect(s0, s2, at, Place::Other);
+            self.expect(sm1, sm2, at, Place::Other);
         }
         // Elm's `checkMap`: `a` and `b` are flexible, one level deeper, and must stay generic
         // after the map is used at `(a -> b) -> M a -> M b` (they may meet each other: a map
@@ -295,7 +295,7 @@ impl Infer<'_> {
                 let def = self.hir.defs[d];
                 let body = self.function_type(def.params, def.body);
                 let dv = self.def_var[d];
-                self.expect(body, dv, def.name_span);
+                self.expect(body, dv, def.name_span, Place::Other);
             }
         }
         self.cur_level = outer;

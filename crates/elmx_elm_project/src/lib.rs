@@ -9,6 +9,9 @@
 
 pub mod core_library;
 pub mod json;
+pub mod test_library;
+
+pub use test_library::add_tests;
 
 use std::path::{Path, PathBuf};
 

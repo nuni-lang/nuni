@@ -1,4 +1,4 @@
-module Store exposing (Link, NewLink, User, create, list, open, remove, user, visit)
+module Store exposing (Link, NewLink, User, create, inMemory, list, open, remove, user, visit)
 
 {-| What the service keeps in its database.
 -}
@@ -24,11 +24,21 @@ type alias NewLink =
 
 open : String -> (Database -> Task String a) -> Task String a
 open path use =
-    Sqlite.withDatabase path Sqlite.errorToString <|
-        \database ->
-            Sqlite.migrate migrations database
-                |> Task.mapError Sqlite.errorToString
-                |> Task.andThen (\_ -> use database)
+    Sqlite.withDatabase path Sqlite.errorToString (prepared use)
+
+
+{-| A new one that is gone at the end, for tests.
+-}
+inMemory : (Database -> Task String a) -> Task String a
+inMemory use =
+    Sqlite.withMemory Sqlite.errorToString (prepared use)
+
+
+prepared : (Database -> Task String a) -> Database -> Task String a
+prepared use database =
+    Sqlite.migrate migrations database
+        |> Task.mapError Sqlite.errorToString
+        |> Task.andThen (\_ -> use database)
 
 
 migrations : List String

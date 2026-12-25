@@ -7,9 +7,11 @@ name = "elmx"
 version = "0.1.0"
 dependencies = [
  "elmx_base",
+ "elmx_c",
  "elmx_core",
  "elmx_driver",
  "elmx_elm_project",
+ "elmx_format",
  "elmx_ir",
  "elmx_syntax",
 ]
@@ -70,6 +72,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "elmx_format"
+version = "0.1.0"
+dependencies = [
+ "elmx_base",
+ "elmx_syntax",
+]
+
+[[package]]
 name = "elmx_ir"
 version = "0.1.0"
 dependencies = [
@@ -114,6 +124,7 @@ dependencies = [
  "elmx_core",
  "elmx_driver",
  "elmx_elm_project",
+ "elmx_format",
  "elmx_ir",
  "elmx_low",
  "elmx_middle",

@@ -1,0 +1,13 @@
+usage: elmx COMMAND
+
+  new <directory>              a project to begin with
+  run [file] [-- argument...]  build the program and run it
+  build [file] [-o OUT]        build the program
+  check [directory | file]     find errors; --fix makes the changes they offer
+  test [file...]               run the tests in tests/
+  bench [file...]              measure the benchmarks in benchmarks/
+  format [file...]             lay out sources in the one style
+  doc [name]                   what a module or a value is for
+  explain <code>               what a kind of error means
+  lsp                          a language server, for editors
+  help                         all of this in full

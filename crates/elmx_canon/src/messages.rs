@@ -92,6 +92,16 @@ pub(crate) fn not_found(subject: Subject, name: &str) -> String {
     format!("I cannot find a `{name}` {}", subject.word())
 }
 
+/// A qualified name whose prefix no import gives.
+pub(crate) fn no_such_prefix(prefix: &str) -> String {
+    format!("Nothing is imported as `{prefix}`.")
+}
+
+/// What to write, if `prefix` is a module that was not imported.
+pub(crate) fn import_missing(prefix: &str) -> String {
+    format!("Is `import {prefix}` missing?")
+}
+
 pub(crate) fn unknown_operator(op: &str) -> String {
     format!("I cannot find a `{op}` operator")
 }

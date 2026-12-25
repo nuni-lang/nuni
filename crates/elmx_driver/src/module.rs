@@ -334,7 +334,7 @@ fn imports_of(
 /// A package's default imports. Elm requires elm/core in every project; a project built
 /// without it (an in-memory test project) gets none rather than eleven failures. elmx's own
 /// elm/core has no `Platform`, so its modules are not imported either.
-fn defaults_of(project: &Project, package: usize) -> &'static [elmx_canon::ImportSpec] {
+pub fn defaults_of(project: &Project, package: usize) -> &'static [elmx_canon::ImportSpec] {
     let pkg = &project.packages[package];
     let core = pkg.direct_deps.iter().map(|&d| &project.packages[d]).find(|p| p.name == "elm/core");
     match core {

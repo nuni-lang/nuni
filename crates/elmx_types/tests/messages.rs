@@ -1,4 +1,5 @@
-//! Every diagnostic text of `elmx_types` is built in `src/messages.rs` (plan E6, E6-D4): this
+//! Every diagnostic text of `elmx_types` is built in `src/messages.rs` (plan E6, E6-D4), and
+//! what explains a type mismatch in `src/mismatch.rs`: this
 //! test reads the crate's other sources and fails on any `format!` and on any string literal
 //! handed to `report`, `limit`, `error` or a `Diagnostic` constructor, or bound to a `msg`.
 //!
@@ -41,7 +42,7 @@ fn diagnostic_text_is_built_only_in_messages() {
     assert!(files.len() > 5, "found only {files:?}");
     let mut found = Vec::new();
     for file in &files {
-        if file.file_name().is_some_and(|n| n == "messages.rs") {
+        if file.file_name().is_some_and(|n| n == "messages.rs" || n == "mismatch.rs") {
             continue;
         }
         let text = std::fs::read_to_string(file).unwrap();
@@ -50,7 +51,7 @@ fn diagnostic_text_is_built_only_in_messages() {
             found.push(format!("{name}:{line}: {what}"));
         }
     }
-    assert!(found.is_empty(), "diagnostic text outside messages.rs:\n{}", found.join("\n"));
+    assert!(found.is_empty(), "diagnostic text outside messages.rs and mismatch.rs:\n{}", found.join("\n"));
 }
 
 #[test]

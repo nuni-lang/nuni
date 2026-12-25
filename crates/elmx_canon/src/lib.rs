@@ -30,6 +30,7 @@ mod literal;
 mod messages;
 
 use elmx_base::graph;
+use elmx_base::similar::{did_you_mean, similar};
 use elmx_base::hash::FxHashMap as HashMap;
 
 use elmx_base::{
@@ -44,6 +45,9 @@ use elmx_syntax::{NodeId, TokenKind};
 use env::{Foreign, Lookup};
 
 pub(crate) use elmx_ir::NO_NAME;
+
+/// After so many problems, an unknown name is reported without names like it.
+const SUGGESTED: usize = 100;
 
 /// What an effect manager's field declares: its commands or its subscriptions.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -281,10 +285,88 @@ impl<'a> Lower<'a> {
             }
             Lookup::Missing => {
                 let msg = messages::not_found(subject, &self.qualified_text(q, name));
-                self.names(subject.missing_code(), at, msg);
+                let d = Diagnostic::error(Phase::Names, subject.missing_code(), self.span(at), msg);
+                let d = self.suggest(d, subject, q, name);
+                self.diags.push(d);
                 None
             }
         }
+    }
+
+    /// Adds the names in scope that may have been meant to `d`, a name not found.
+    fn suggest(
+        &self,
+        d: Diagnostic,
+        subject: messages::Subject,
+        q: Option<Symbol>,
+        name: Symbol,
+    ) -> Diagnostic {
+        // A module of nothing but unknown names is no slip.
+        if self.diags.len() > SUGGESTED {
+            return d;
+        }
+        let (ns, own) = match subject {
+            messages::Subject::Variable => (env::Ns::Values, &self.top),
+            messages::Subject::Constructor => (env::Ns::Ctors, &self.top_ctors),
+            messages::Subject::Type => (env::Ns::Types, &self.top_types),
+        };
+        let at = d.primary;
+        let above = format!("{}:", d.message);
+        let text = |s: Symbol| self.text(s);
+        let (names, first) = match q {
+            None => {
+                let homes = self.foreign.prefixes_of(ns, name);
+                if homes.is_empty() {
+                    let locals = self.in_scope.iter().filter(|(_, b)| !b.is_empty()).map(|b| *b.0);
+                    let locals = locals.filter(|_| ns == env::Ns::Values);
+                    let known = locals.chain(own.keys().copied()).chain(self.foreign.all_exposed(ns));
+                    let mut near: Vec<String> =
+                        similar(text(name), known.map(text)).into_iter().map(String::from).collect();
+                    if near.is_empty() {
+                        // A slip in a name that also lacks its module.
+                        let known = self.foreign.prefixes().filter_map(|p| {
+                            Some((p, self.foreign.all_qualified(ns, p)?))
+                        });
+                        let known: Vec<(Symbol, Vec<Symbol>)> = known.collect();
+                        let names = known.iter().flat_map(|(_, names)| names.iter().map(|&n| text(n)));
+                        for close in similar(text(name), names) {
+                            let has = known.iter().filter(|(_, ns)| ns.iter().any(|&n| text(n) == close));
+                            near.extend(has.map(|&(p, _)| messages::qualified(Some(text(p)), close)));
+                        }
+                        near.truncate(4);
+                    }
+                    (near, None)
+                } else {
+                    let named = |m: &Symbol| self.qualified_text(Some(*m), name);
+                    (homes.iter().take(4).map(named).collect(), None)
+                }
+            }
+            Some(q) => match self.foreign.all_qualified(ns, q) {
+                Some(known) => {
+                    let near = similar(text(name), known.into_iter().map(text));
+                    (near.into_iter().map(|n| messages::qualified(Some(text(q)), n)).collect(), None)
+                }
+                None => {
+                    let near = similar(text(q), self.foreign.prefixes().map(text));
+                    let has = |m: &&str| {
+                        let under = self.foreign.prefixes_of(ns, name);
+                        under.iter().any(|&u| text(u) == *m)
+                    };
+                    let near: Vec<String> = near
+                        .into_iter()
+                        .filter(has)
+                        .map(|m| messages::qualified(Some(m), text(name)))
+                        .collect();
+                    (near, Some(messages::no_such_prefix(text(q))))
+                }
+            },
+        };
+        let hint = did_you_mean(&names).or_else(|| {
+            first.is_some().then(|| messages::import_missing(q.map_or("", text)))
+        });
+        let below: Vec<String> =
+            first.into_iter().chain(hint.map(|h| format!("Hint: {h}"))).collect();
+        d.explain(above, below.join("\n\n")).offer(at, &names)
     }
 
     // ---- top level ----

@@ -14,9 +14,10 @@ elmx_driver.workspace = true
 elmx_elm_project.workspace = true
 elmx_recheck.workspace = true
 elmx_core.workspace = true
+elmx_c.workspace = true
+elmx_format.workspace = true
 elmx_low.workspace = true
 elmx_middle.workspace = true
-elmx_c.workspace = true
 elmx.workspace = true
 
 [lints]

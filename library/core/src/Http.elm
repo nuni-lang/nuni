@@ -132,11 +132,27 @@ withHeader name value response =
 -- REQUESTS
 
 
-{-| The first header of a name, in any case.
+{-| The first header of a name, in any case, of a request or a response.
 -}
-header : String -> Request -> Maybe String
-header name request =
-    find (String.toLower name) request.headers
+header : String -> { message | headers : List ( String, String ) } -> Maybe String
+header name message =
+    named (String.toLower name) message.headers
+
+
+{-| A request's names are in lower case, a response's as its maker wrote them.
+-}
+named : String -> List ( String, String ) -> Maybe String
+named name headers =
+    case headers of
+        [] ->
+            Nothing
+
+        ( key, value ) :: rest ->
+            if key == name || String.length key == String.length name && String.toLower key == name then
+                Just value
+
+            else
+                named name rest
 
 
 find : String -> List ( String, String ) -> Maybe String

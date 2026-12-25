@@ -938,6 +938,7 @@ ELMX_UNINSTRUMENTED static void elmx_on_fault(int sig, siginfo_t *info, void *co
     char *at = info->si_addr;
     if (at >= elmx_guard && at < elmx_guard + ELMX_GUARD) {
         static const char line[] = "elmx: trap stack\n";
+        elmx_flush_last();
         elmx_write(2, line, sizeof line - 1);
         _exit(20);
     }

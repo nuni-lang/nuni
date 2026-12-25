@@ -27,7 +27,7 @@ use elmx_base::hash::FxHashSet as HashSet;
 use elmx_base::{Idx, IndexVec, Interner, Symbol};
 use elmx_core::layout::{MAX_CTORS, MAX_POINTERS};
 use elmx_core::{Layout, LayoutId, StrId};
-use elmx_low::{Atom, BlockId, Cell, ConstKind, End, Func, FuncId, GlobalId, Low, Op, Stmt, Top, VarId, pointers};
+use elmx_low::{Atom, BlockId, Cell, Const, ConstKind, End, Func, FuncId, GlobalId, Low, Op, Stmt, Top, VarId, pointers};
 
 /// The runtime, its interface first, in the order the translation unit needs it.
 pub const RUNTIME: [&str; 13] = [
@@ -55,41 +55,28 @@ const SQLITE: &str = include_str!("../../../runtime/src/sqlite.c");
 /// How much of a source name a C name carries.
 const NAME_BYTES: usize = 24;
 
+/// Whether `low` uses SQLite, which then has to be linked.
+pub(crate) fn uses_sqlite(low: &Low) -> bool {
+    low.funcs.iter().any(|f| {
+        f.stmts.iter().any(|s| matches!(s, Stmt::Let { op: Op::Prim(p, _), .. } if p.sqlite()))
+    })
+}
+
+/// The runtime as one text, SQLite's part and mark included if it is used.
+pub(crate) fn runtime(sqlite: bool) -> String {
+    match sqlite {
+        true => [SQLITE_MARK, &RUNTIME.concat(), SQLITE].concat(),
+        false => RUNTIME.concat(),
+    }
+}
+
 /// The C program of `low`: the runtime, the program, and `elmx_program`, which evaluates the
 /// globals in order, and prints the first root as a string or, if it is the first step of a
 /// `Task`, runs the rest of it. `names` resolves
 /// the source names C names carry.
 pub fn c(low: &Low, names: &Interner) -> String {
-    let mut pool = vec![0];
-    for c in low.consts.iter() {
-        let header = if matches!(c.kind, ConstKind::List(..)) { 4 } else { 1 };
-        pool.push(pool.last().expect("a start") + header + c.fields.len());
-    }
-    let mut closed: IndexVec<FuncId, Closed> = low.funcs.iter().map(|_| Closed::No).collect();
-    for f in low.funcs.iter() {
-        for s in &f.stmts {
-            if let Stmt::Let { op: Op::Closure(g, captures), .. } = *s {
-                let fresh = if captures.len == 0 { Closed::Static } else { Closed::Built };
-                closed[g] = closed[g].max(fresh);
-            }
-        }
-    }
-    let (circles, circle) = circles(low);
-    let sqlite = low.funcs.iter().any(|f| {
-        f.stmts.iter().any(|s| matches!(s, Stmt::Let { op: Op::Prim(p, _), .. } if p.sqlite()))
-    });
-    let out = if sqlite { [SQLITE_MARK, &RUNTIME.concat(), SQLITE].concat() } else { RUNTIME.concat() };
-    let mut e = Emitter {
-        low,
-        names,
-        out,
-        closed,
-        pool,
-        circles,
-        circle,
-        within: None,
-        lists: HashSet::default(),
-    };
+    let mut e = Emitter::new(low, names, "static ");
+    e.out = runtime(uses_sqlite(low));
     e.program();
     e.out
 }
@@ -167,20 +154,45 @@ fn groups(next: &IndexVec<FuncId, Vec<FuncId>>) -> Vec<Vec<FuncId>> {
 
 /// Whether closures are made of a function, and whether one is static.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Closed {
+pub(crate) enum Closed {
     No,
     Built,
     Static,
 }
 
-struct Emitter<'a> {
-    low: &'a Low,
+/// What the names of the program's parts are told apart by.
+#[derive(Default)]
+pub(crate) struct Ids {
+    pub(crate) funcs: IndexVec<FuncId, String>,
+    pub(crate) globals: IndexVec<GlobalId, String>,
+    pub(crate) strings: Vec<String>,
+    /// Each constant as an expression whose address it is.
+    pub(crate) consts: Vec<String>,
+}
+
+impl Ids {
+    /// Their numbers: for one translation unit.
+    fn dense(low: &Low, pool: &[usize]) -> Ids {
+        Ids {
+            funcs: low.funcs.iter_enumerated().map(|(g, _)| g.0.to_string()).collect(),
+            globals: low.globals.iter_enumerated().map(|(k, _)| k.0.to_string()).collect(),
+            strings: (0..low.strings.len()).map(|k| k.to_string()).collect(),
+            consts: pool.iter().map(|at| format!("nu_pool[{at}]")).collect(),
+        }
+    }
+}
+
+pub(crate) struct Emitter<'a> {
+    pub(crate) low: &'a Low,
     names: &'a Interner,
-    out: String,
-    closed: IndexVec<FuncId, Closed>,
+    pub(crate) out: String,
+    pub(crate) ids: Ids,
+    /// `static `, or nothing if other translation units see the names.
+    linkage: &'static str,
+    pub(crate) closed: IndexVec<FuncId, Closed>,
     /// The groups of functions that are one C function, and each function's ([`circles`]).
-    circles: Vec<Vec<FuncId>>,
-    circle: IndexVec<FuncId, Option<usize>>,
+    pub(crate) circles: Vec<Vec<FuncId>>,
+    pub(crate) circle: IndexVec<FuncId, Option<usize>>,
     /// The member of a group being written, whose labels are told from the others' by its number.
     within: Option<FuncId>,
     /// Each constant's word in `nu_pool`, and after them the pool's size.
@@ -235,13 +247,45 @@ fn string_literal(bytes: &[u8]) -> String {
     s
 }
 
-impl Emitter<'_> {
+impl<'a> Emitter<'a> {
+    /// Of `low`, its names dense.
+    pub(crate) fn new(low: &'a Low, names: &'a Interner, linkage: &'static str) -> Self {
+        let mut pool = vec![0];
+        for c in low.consts.iter() {
+            let header = if matches!(c.kind, ConstKind::List(..)) { 4 } else { 1 };
+            pool.push(pool.last().expect("a start") + header + c.fields.len());
+        }
+        let mut closed: IndexVec<FuncId, Closed> = low.funcs.iter().map(|_| Closed::No).collect();
+        for f in low.funcs.iter() {
+            for s in &f.stmts {
+                if let Stmt::Let { op: Op::Closure(g, captures), .. } = *s {
+                    let fresh = if captures.len == 0 { Closed::Static } else { Closed::Built };
+                    closed[g] = closed[g].max(fresh);
+                }
+            }
+        }
+        let (circles, circle) = circles(low);
+        Emitter {
+            low,
+            names,
+            out: String::new(),
+            ids: Ids::dense(low, &pool),
+            linkage,
+            closed,
+            pool,
+            circles,
+            circle,
+            within: None,
+            lists: HashSet::default(),
+        }
+    }
+
     fn layout(&self, f: &Func, v: VarId) -> Layout {
         self.low.layouts[f.vars[v].layout]
     }
 
     /// A C name: `nu_`, `kind`, `id`, and for reading a bounded part of `name`.
-    fn name(&self, kind: char, id: usize, name: Symbol) -> String {
+    fn name(&self, kind: char, id: impl std::fmt::Display, name: Symbol) -> String {
         let mut s = format!("nu_{kind}{id}");
         if name != NO_NAME {
             s.push('_');
@@ -251,8 +295,8 @@ impl Emitter<'_> {
         s
     }
 
-    fn func_name(&self, g: FuncId) -> String {
-        self.name('f', g.0 as usize, self.low.funcs[g].site.name)
+    pub(crate) fn func_name(&self, g: FuncId) -> String {
+        self.name('f', &self.ids.funcs[g], self.low.funcs[g].site.name)
     }
 
     /// A call of function `g`.
@@ -260,12 +304,12 @@ impl Emitter<'_> {
         format!("{}({})", self.func_name(g), args.join(", "))
     }
 
-    fn global_name(&self, k: GlobalId) -> String {
-        self.name('g', k.0 as usize, self.low.globals[k].site.name)
+    pub(crate) fn global_name(&self, k: GlobalId) -> String {
+        self.name('g', &self.ids.globals[k], self.low.globals[k].site.name)
     }
 
     fn var(&self, f: &Func, v: VarId) -> String {
-        self.name('v', v.0 as usize, f.vars[v].name)
+        self.name('v', v.0, f.vars[v].name)
     }
 
     fn atom(&self, f: &Func, a: Atom) -> String {
@@ -299,15 +343,15 @@ impl Emitter<'_> {
             Atom::Int(i64::MIN) => "INT64_MIN".into(),
             Atom::Int(i) => format!("INT64_C({i})"),
             Atom::Imm(k) => format!("(elmx_w)UINT64_C({})", (u64::from(k) << 1) | 1),
-            Atom::Str(s) => format!("(elmx_w)&nu_s{}", s.0),
-            Atom::Const(k) => format!("(elmx_w)&nu_pool[{}]", self.pool[k.index()]),
+            Atom::Str(s) => format!("(elmx_w)&nu_s{}", self.ids.strings[s.0 as usize]),
+            Atom::Const(k) => format!("(elmx_w)&{}", self.ids.consts[k.index()]),
             Atom::Hole => "ELMX_HOLE".into(),
             Atom::NoToken => "0".into(),
         }
     }
 
     /// `T name(params)`, the function's C signature.
-    fn signature(&self, g: FuncId) -> String {
+    pub(crate) fn signature(&self, g: FuncId) -> String {
         let f = &self.low.funcs[g];
         let params: Vec<String> = f
             .params(BlockId::ENTRY)
@@ -315,7 +359,7 @@ impl Emitter<'_> {
             .map(|&v| format!("{} {}", ty(self.layout(f, v)), self.var(f, v)))
             .collect();
         let params = if params.is_empty() { "void".into() } else { params.join(", ") };
-        format!("static {} {}({params})", self.returned(f), self.func_name(g))
+        format!("{}{} {}({params})", self.linkage, self.returned(f), self.func_name(g))
     }
 
     /// The C type `f` returns.
@@ -327,7 +371,7 @@ impl Emitter<'_> {
     }
 
     /// The tag of the struct of `f`'s results.
-    fn results(&self, f: &Func) -> String {
+    pub(crate) fn results(&self, f: &Func) -> String {
         let letter = |&l: &LayoutId| match self.low.layouts[l] {
             Layout::Int => 'i',
             Layout::Float => 'f',
@@ -340,41 +384,24 @@ impl Emitter<'_> {
     fn program(&mut self) {
         let low = self.low;
         self.out.push_str("\n/* The program. */\n\n");
-        writeln!(
-            self.out,
-            "_Static_assert(ELMX_MAX_CTORS == {MAX_CTORS} && ELMX_MAX_POINTERS == {MAX_POINTERS}, \
-             \"the compiler's header widths are the runtime's\");"
-        )
-        .unwrap();
+        self.header_widths();
         let mut declared = HashSet::default();
         for f in low.funcs.iter().filter(|f| f.ret.len() > 1) {
             let name = self.results(f);
             if declared.insert(name.clone()) {
-                write!(self.out, "struct {name} {{").unwrap();
-                for (i, &l) in f.ret.iter().enumerate() {
-                    write!(self.out, " {} r{i};", ty(low.layouts[l])).unwrap();
-                }
-                self.out.push_str(" };\n");
+                let results = self.results_struct(f);
+                self.out.push_str(&results);
             }
         }
         for (g, _) in low.funcs.iter_enumerated() {
             let signature = self.signature(g);
             writeln!(self.out, "{signature};").unwrap();
             if self.closed[g] != Closed::No {
-                writeln!(self.out, "static elmx_w nu_c{}(elmx_w, const elmx_w *);", g.0).unwrap();
+                writeln!(self.out, "static elmx_w nu_c{}(elmx_w, const elmx_w *);", self.ids.funcs[g]).unwrap();
             }
         }
         for k in 0..low.strings.len() {
-            let bytes = low.strings.get(StrId(k as u32));
-            writeln!(
-                self.out,
-                "static struct {{ elmx_w h; elmx_w len; char b[{}]; }} nu_s{k} = \
-                 {{ELMX_STATIC_HDR(ELMX_STRING, 0, 0), {}, {}}};",
-                bytes.len() + 1,
-                bytes.len(),
-                string_literal(bytes)
-            )
-            .unwrap();
+            self.string(k);
         }
         if !low.consts.is_empty() {
             // One array, not an object each: gcc recurses through a chain of objects that
@@ -382,55 +409,19 @@ impl Emitter<'_> {
             let words = self.pool[low.consts.len()];
             writeln!(self.out, "static elmx_w nu_pool[{words}] = {{").unwrap();
             for c in low.consts.iter() {
-                match c.kind {
-                    ConstKind::Con(tag) => {
-                        let layout = |a: &Atom| a.layout(|_| unreachable!("a constant holds no variable"));
-                        let scan = pointers(c.fields.iter().map(layout));
-                        write!(self.out, "    ELMX_STATIC_HDR(ELMX_CON, {tag}, {scan})").unwrap();
-                    }
-                    ConstKind::List(Cell { width, pointers }, next) => {
-                        let (n, next) = (c.fields.len() / width as usize, self.word_literal(next));
-                        write!(self.out, "    ELMX_STATIC_LIST({width}, {pointers}, {n}, {next})").unwrap();
-                    }
-                }
-                for &a in &c.fields {
-                    write!(self.out, ", {}", self.word_literal(a)).unwrap();
-                }
+                self.out.push_str("    ");
+                let words = self.constant(c);
+                self.out.push_str(&words);
                 self.out.push_str(",\n");
             }
             self.out.push_str("};\n");
         }
-        for (g, f) in low.funcs.iter_enumerated() {
-            if self.closed[g] == Closed::No {
-                continue;
-            }
-            let args = &f.params(BlockId::ENTRY)[f.captured as usize..][..f.arity()];
-            let pointer: Vec<&str> = args
-                .iter()
-                .map(|&p| if self.layout(f, p) == Layout::Ptr { "1" } else { "0" })
-                .collect();
-            writeln!(
-                self.out,
-                "static const elmx_info nu_i{} = {{nu_c{}, {}, (const uint8_t[]){{{}}}}};",
-                g.0,
-                g.0,
-                f.arity(),
-                pointer.join(", ")
-            )
-            .unwrap();
-            if self.closed[g] == Closed::Static {
-                writeln!(
-                    self.out,
-                    "static struct {{ elmx_w h; const elmx_info *info; }} nu_k{} = \
-                     {{ELMX_STATIC_HDR(ELMX_CLOSURE, 0, 0), &nu_i{}}};",
-                    g.0, g.0
-                )
-                .unwrap();
-            }
+        for (g, _) in low.funcs.iter_enumerated() {
+            self.closure(g);
         }
-        for (k, global) in low.globals.iter_enumerated() {
-            let name = self.global_name(k);
-            writeln!(self.out, "static {} {name};", ty(low.layouts[global.layout])).unwrap();
+        for (k, _) in low.globals.iter_enumerated() {
+            let value = self.global(k);
+            writeln!(self.out, "static {value};").unwrap();
         }
         for k in 0..self.circles.len() {
             self.circle(k);
@@ -441,7 +432,100 @@ impl Emitter<'_> {
                 self.wrapper(g);
             }
         }
-        self.out.push_str("\nstatic void elmx_program(void) {\n");
+        self.start();
+    }
+
+    /// The widths of an object's header, which the compiler and the runtime share.
+    pub(crate) fn header_widths(&mut self) {
+        writeln!(
+            self.out,
+            "_Static_assert(ELMX_MAX_CTORS == {MAX_CTORS} && ELMX_MAX_POINTERS == {MAX_POINTERS}, \
+             \"the compiler's header widths are the runtime's\");"
+        )
+        .unwrap();
+    }
+
+    /// The type of `f`'s results, of which it has several.
+    pub(crate) fn results_struct(&self, f: &Func) -> String {
+        let mut s = format!("struct {} {{", self.results(f));
+        for (i, &l) in f.ret.iter().enumerate() {
+            write!(s, " {} r{i};", ty(self.low.layouts[l])).unwrap();
+        }
+        s + " };\n"
+    }
+
+    /// String `k`'s object.
+    pub(crate) fn string(&mut self, k: usize) {
+        let bytes = self.low.strings.get(StrId(k as u32));
+        writeln!(
+            self.out,
+            "{}struct {{ elmx_w h; elmx_w len; char b[{}]; }} nu_s{} = \
+             {{ELMX_STATIC_HDR(ELMX_STRING, 0, 0), {}, {}}};",
+            self.linkage,
+            bytes.len() + 1,
+            self.ids.strings[k],
+            bytes.len(),
+            string_literal(bytes)
+        )
+        .unwrap();
+    }
+
+    /// Constant `c`'s words.
+    pub(crate) fn constant(&self, c: &Const) -> String {
+        let mut s = match c.kind {
+            ConstKind::Con(tag) => {
+                let layout = |a: &Atom| a.layout(|_| unreachable!("a constant holds no variable"));
+                let scan = pointers(c.fields.iter().map(layout));
+                format!("ELMX_STATIC_HDR(ELMX_CON, {tag}, {scan})")
+            }
+            ConstKind::List(Cell { width, pointers }, next) => {
+                let (n, next) = (c.fields.len() / width as usize, self.word_literal(next));
+                format!("ELMX_STATIC_LIST({width}, {pointers}, {n}, {next})")
+            }
+        };
+        for &a in &c.fields {
+            write!(s, ", {}", self.word_literal(a)).unwrap();
+        }
+        s
+    }
+
+    /// What the closures of `g` share, and the one that captures nothing, if there are any.
+    pub(crate) fn closure(&mut self, g: FuncId) {
+        if self.closed[g] == Closed::No {
+            return;
+        }
+        let (f, id, linkage) = (&self.low.funcs[g], &self.ids.funcs[g], self.linkage);
+        let args = &f.params(BlockId::ENTRY)[f.captured as usize..][..f.arity()];
+        let pointer: Vec<&str> = args
+            .iter()
+            .map(|&p| if self.layout(f, p) == Layout::Ptr { "1" } else { "0" })
+            .collect();
+        writeln!(
+            self.out,
+            "{linkage}const elmx_info nu_i{id} = {{nu_c{id}, {}, (const uint8_t[]){{{}}}}};",
+            f.arity(),
+            pointer.join(", ")
+        )
+        .unwrap();
+        if self.closed[g] == Closed::Static {
+            writeln!(
+                self.out,
+                "{linkage}elmx_static_closure nu_k{id} = \
+                 {{ELMX_STATIC_HDR(ELMX_CLOSURE, 0, 0), &nu_i{id}}};"
+            )
+            .unwrap();
+        }
+    }
+
+    /// The declaration of top-level value `k`.
+    pub(crate) fn global(&self, k: GlobalId) -> String {
+        format!("{} {}", ty(self.low.layouts[self.low.globals[k].layout]), self.global_name(k))
+    }
+
+    /// `elmx_program`.
+    pub(crate) fn start(&mut self) {
+        let low = self.low;
+        writeln!(self.out, "\n{}void elmx_program(void) {{", self.linkage).unwrap();
         let root = low.roots.first().and_then(|r| match *r {
             Top::Global(k) => Some((k, low.layouts[low.globals[k].layout])),
             Top::Func(_) => None,
@@ -485,7 +569,7 @@ impl Emitter<'_> {
     }
 
     /// Group `k` as one C function: which member to begin with, and the arguments of any.
-    fn circle(&mut self, k: usize) {
+    pub(crate) fn circle(&mut self, k: usize) {
         let members = self.circles[k].clone();
         let mut places: Vec<String> = members.iter().flat_map(|&g| self.places(g)).collect();
         places.sort_by_key(|p| (p.as_bytes()[0], p.len(), p.clone()));
@@ -494,15 +578,16 @@ impl Emitter<'_> {
             .map(|p| format!(", {} {p}", if p.starts_with('q') { "double" } else { "elmx_w" }))
             .collect();
         let returned = self.returned(&self.low.funcs[members[0]]);
-        writeln!(self.out, "\nstatic {returned} nu_o{k}(int which{}) {{", params.concat()).unwrap();
+        let circle = format!("nu_o{}", self.ids.funcs[members[0]]);
+        writeln!(self.out, "\nstatic {returned} {circle}(int which{}) {{", params.concat()).unwrap();
         self.out.push_str("    switch (which) {");
         for (i, g) in members.iter().enumerate() {
-            write!(self.out, " case {i}: goto f{};", g.0).unwrap();
+            write!(self.out, " case {i}: goto f{};", self.ids.funcs[*g]).unwrap();
         }
         self.out.push_str(" default: elmx_internal(\"a group without its function\"); }\n");
         for &g in &members {
             let f = &self.low.funcs[g];
-            writeln!(self.out, "f{}: {{", g.0).unwrap();
+            writeln!(self.out, "f{}: {{", self.ids.funcs[g]).unwrap();
             for (&v, place) in f.params(BlockId::ENTRY).iter().zip(self.places(g)) {
                 let layout = self.layout(f, v);
                 let value = if layout == Layout::Float { place } else { from_word(layout, &place) };
@@ -527,7 +612,7 @@ impl Emitter<'_> {
             });
             let args: String = args.map(|a| format!(", {a}")).collect();
             let signature = self.signature(g);
-            writeln!(self.out, "\n{signature} {{\n    return nu_o{k}({i}{args});\n}}").unwrap();
+            writeln!(self.out, "\n{signature} {{\n    return {circle}({i}{args});\n}}").unwrap();
         }
     }
 
@@ -539,12 +624,12 @@ impl Emitter<'_> {
     /// The label of block `b` of the function being written.
     fn label(&self, b: BlockId) -> String {
         match self.within {
-            Some(g) => format!("f{}b{}", g.0, b.0),
+            Some(g) => format!("f{}b{}", self.ids.funcs[g], b.0),
             None => format!("b{}", b.0),
         }
     }
 
-    fn func(&mut self, g: FuncId) {
+    pub(crate) fn func(&mut self, g: FuncId) {
         if self.circle[g].is_some() {
             return;
         }
@@ -608,7 +693,7 @@ impl Emitter<'_> {
                         let value = if float { self.atom(f, a) } else { self.word(f, a) };
                         write!(self.out, " {place} = {value};").unwrap();
                     }
-                    writeln!(self.out, " goto f{};", to.0).unwrap();
+                    writeln!(self.out, " goto f{};", self.ids.funcs[to]).unwrap();
                 }
                 Some((to, args)) => {
                     let args: Vec<String> = f.atoms(args).iter().map(|&a| self.atom(f, a)).collect();
@@ -797,13 +882,13 @@ impl Emitter<'_> {
                     from_word(layout, &call)
                 )
             }
-            Op::Closure(g, captures) if captures.len == 0 => format!("{v} = (elmx_w)&nu_k{};", g.0),
+            Op::Closure(g, captures) if captures.len == 0 => format!("{v} = (elmx_w)&nu_k{};", self.ids.funcs[g]),
             Op::Closure(g, captures) => {
                 let callee = &self.low.funcs[g];
                 let layouts = callee.params(BlockId::ENTRY).iter().map(|&p| self.layout(callee, p));
                 let scan = pointers(layouts.take(captures.len as usize));
                 let mut line =
-                    format!("{v} = elmx_closure(&nu_i{}, {scan}, {});", g.0, captures.len);
+                    format!("{v} = elmx_closure(&nu_i{}, {scan}, {});", self.ids.funcs[g], captures.len);
                 for (i, a) in words(captures).iter().enumerate() {
                     write!(line, " ELMX_F({v})[{}] = {a};", 1 + i).unwrap();
                 }
@@ -908,7 +993,7 @@ impl Emitter<'_> {
 
     /// The closure entry of function `g`: its captures loaded from the closure, which it
     /// consumes (`elmx_take_captures`), and its arguments from the array.
-    fn wrapper(&mut self, g: FuncId) {
+    pub(crate) fn wrapper(&mut self, g: FuncId) {
         let f = &self.low.funcs[g];
         let params = f.params(BlockId::ENTRY);
         let captured = f.captured as usize;
@@ -926,7 +1011,7 @@ impl Emitter<'_> {
                 from_word(self.layout(f, p), &word)
             })
             .collect();
-        writeln!(self.out, "\nstatic elmx_w nu_c{}(elmx_w self, const elmx_w *a) {{", g.0).unwrap();
+        writeln!(self.out, "\n{}elmx_w nu_c{}(elmx_w self, const elmx_w *a) {{", self.linkage, self.ids.funcs[g]).unwrap();
         if captured > 0 {
             let loads: Vec<String> = (1..=captured).map(|i| format!("ELMX_F(self)[{i}]")).collect();
             writeln!(self.out, "    const elmx_w k[] = {{{}}};", loads.join(", ")).unwrap();

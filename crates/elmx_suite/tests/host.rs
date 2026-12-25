@@ -1,4 +1,4 @@
-//! What a program does with its host (`tests/host/`): each `.elm` file, run under both profiles
+//! What a program does with its host (`tests/host/`): each `.elm` file, built in every way and run
 //! with what [`PROGRAMS`] gives it, writes its `.out`, where a last line `exit N` stands for an exit
 //! code other than 0. The interpreters have no host, so there is nothing to compare them with.
 
@@ -8,10 +8,10 @@ use std::process::{Command, Stdio};
 
 use elmx::toolchain::Profile;
 use elmx_driver::Roots;
-use elmx_suite::backend::{binary, build, checked};
+use elmx_suite::backend::{EVERY, binary, build, checked, development, side_by_side};
 
 /// Each program, and what it reads from standard input.
-const PROGRAMS: [(&str, &[u8]); 13] = [
+const PROGRAMS: [(&str, &[u8]); 14] = [
     ("Json", b""),
     ("JsonTexts", include_bytes!("../../../tests/host/JsonTexts.txt")),
     ("Sqlite", b""),
@@ -26,6 +26,7 @@ const PROGRAMS: [(&str, &[u8]); 13] = [
     ("Cancel", b""),
     // Needs no host, but is too deep for the interpreters.
     ("Circles", b""),
+    ("Deep", b""),
 ];
 
 fn repo() -> PathBuf {
@@ -40,8 +41,8 @@ fn free_port() -> u16 {
 
 #[test]
 fn every_host_program_agrees_with_its_out_file() {
-    let mut failures = Vec::new();
-    for (name, input) in PROGRAMS {
+    let failures = side_by_side(&PROGRAMS, |&(name, input)| {
+        let mut failures = Vec::new();
         let source = std::fs::read(repo().join(format!("tests/host/{name}.elm"))).expect("the program");
         let want = std::fs::read_to_string(repo().join(format!("tests/host/{name}.out"))).expect("its .out");
         let built = build(&elmx_suite::load::file(source), Roots::Main);
@@ -49,8 +50,12 @@ fn every_host_program_agrees_with_its_out_file() {
         checked(stages).unwrap_or_else(|e| panic!("{name}: {e:?}"));
         let c = stages.c.as_ref().expect("checked");
         let dir = repo().join("target/elmx-run/host").join(name);
-        for profile in [Profile::Normal, Profile::Sanitize] {
-            let program = binary(c, &dir, profile).unwrap_or_else(|e| panic!("{name}: {e}"));
+        for profile in EVERY {
+            let program = match profile {
+                Profile::Development => development(stages.parts.as_ref().expect("checked"), &dir),
+                Profile::Normal | Profile::Sanitize => binary(c, &dir, profile),
+            };
+            let program = program.unwrap_or_else(|e| panic!("{name}: {e}"));
             let files = dir.join("files");
             let _ = std::fs::remove_dir_all(&files);
             std::fs::create_dir_all(&files).expect("a directory");
@@ -79,7 +84,9 @@ fn every_host_program_agrees_with_its_out_file() {
                 failures.push(format!("{name} ({profile:?}):\n--- got\n{got}--- want\n{want}--- stderr\n{stderr}"));
             }
         }
-    }
+        failures
+    });
+    let failures = failures.concat();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

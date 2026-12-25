@@ -53,6 +53,11 @@ fn named(iface: &Interface, name: Symbol) -> impl Iterator<Item = ItemRef> + '_ 
     iface.by_name[at..].iter().take_while(move |(s, _)| *s == name).map(|&(_, r)| r)
 }
 
+/// Every name `iface` exports in `ns`.
+fn all(iface: &Interface, ns: Ns) -> impl Iterator<Item = Symbol> + '_ {
+    iface.by_name.iter().filter(move |e| in_ns(iface, e.1, ns)).map(|e| e.0)
+}
+
 /// The meanings gathered for one name, in import order, without allocating unless a second
 /// distinct meaning appears.
 struct Meanings<T> {
@@ -344,6 +349,30 @@ impl<'a> Foreign<'a> {
             }
         }
         m.lookup()
+    }
+
+    /// Every name of `ns` in scope unqualified, to suggest one.
+    pub(crate) fn all_exposed(&self, ns: Ns) -> impl Iterator<Item = Symbol> + '_ {
+        let open = self.imports.iter().filter(|i| i.open).flat_map(move |i| all(i.iface, ns));
+        open.chain(self.explicit.iter().filter(move |e| e.0.0 == Some(ns)).map(|e| e.0.1))
+    }
+
+    /// Every name of `ns` in scope after `prefix`, or `None` if nothing is imported by it.
+    pub(crate) fn all_qualified(&self, ns: Ns, prefix: Symbol) -> Option<Vec<Symbol>> {
+        let mut under = self.imports.iter().filter(|i| i.prefix == Some(prefix)).peekable();
+        under.peek()?;
+        Some(under.flat_map(|i| all(i.iface, ns)).collect())
+    }
+
+    /// The prefixes after which `name` is in scope, in import order.
+    pub(crate) fn prefixes_of(&self, ns: Ns, name: Symbol) -> Vec<Symbol> {
+        let has = |i: &&Import<'_>| named(i.iface, name).any(|r| in_ns(i.iface, r, ns));
+        self.imports.iter().filter(has).filter_map(|i| i.prefix).collect()
+    }
+
+    /// Every prefix of an import.
+    pub(crate) fn prefixes(&self) -> impl Iterator<Item = Symbol> + '_ {
+        self.imports.iter().filter_map(|i| i.prefix)
     }
 
     /// What an operator means (resolved by [`Foreign::finish`]).

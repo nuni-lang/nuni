@@ -1,17 +1,6 @@
 //! The elmx command-line tool.
 //!
-//! ```text
-//! elmx dump tokens <file> [--json]   every token: kind, byte range, text
-//! elmx dump cst <file> [--json]      the syntax tree: kind and token range, indented
-//! elmx dump types <file> [--expressions] [--json]
-//!                                    `name : type` for every top-level definition, or the
-//!                                    type of every expression
-//! elmx check <dir> [--through PHASE] [--jobs N]
-//!                                    check the Elm project in <dir> (its elm.json)
-//! elmx build <file> [-o OUT]         compile the program `main` is: a `Task String ()` or a `String`
-//! elmx run <file> [ARGUMENT...]      compile it, run it, and pass its exit through
-//! elmx --version                     the version, and whether this is a release build
-//! ```
+//! `usage.txt` lists the commands and `help.txt` says all of them.
 //!
 //! `dump` treats the file as the single module of an application, named after its header
 //! (or `Main`), as `build` and `run` do. Exit codes: 0 success, 1 the checked code has errors,
@@ -21,10 +10,12 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use elmx::report::{self, Format, Source};
 use elmx::toolchain::{self, CompileError, Profile};
-use elmx_base::{DiagKind, Diagnostic, LineIndex, Phase};
+use elmx_base::{DiagKind, Diagnostic, LineIndex, Phase, codes};
 use elmx_driver::{
-    BuildOptions, Line, ModuleOutcome, Options, ProjectResult, Retain, Roots, Verdict, check,
+    BuildOptions, Line, ModuleOutcome, Options, Project, ProjectResult, Retain, Roots, Verdict,
+    check,
 };
 use elmx_syntax::dump::json_str;
 
@@ -67,126 +58,18 @@ macro_rules! outln { ($o:expr, $($t:tt)*) => { $o.write(false, format_args!("{}\
 macro_rules! err { ($o:expr, $($t:tt)*) => { $o.write(true, format_args!($($t)*)) } }
 macro_rules! errln { ($o:expr, $($t:tt)*) => { $o.write(true, format_args!("{}\n", format_args!($($t)*))) } }
 
-const USAGE: &str = "usage:
-  elmx dump tokens <file> [--json]
-  elmx dump cst <file> [--json]
-  elmx dump types <file> [--expressions] [--json]
-  elmx check <dir> [--through PHASE] [--jobs N]
-  elmx build <file> [-o OUT]
-  elmx run <file> [ARGUMENT...]
-  elmx --version
-  elmx --help";
+mod doc;
+mod explain;
+mod fix;
+mod format;
+mod lsp;
+mod new;
+mod test;
+mod watch;
 
-const HELP: &str =
-    "elmx: a compiler from Elm to native programs, with reference counting.
+const USAGE: &str = include_str!("usage.txt").trim_ascii_end();
 
-COMMANDS
-  elmx dump tokens <file> [--json]
-      Every token of the file, trivia included, in order. Their byte ranges tile the
-      file, so the bytes they cover reproduce it exactly; the text column shows
-      invalid UTF-8 as U+FFFD.
-      text:  one line per token: KIND, then the byte range START..END, then the text
-             as a quoted, escaped string. Example: `LowerName      0..1 \"x\"`
-      json:  [{\"kind\": KIND, \"start\": N, \"end\": N, \"text\": STRING}, ...]
-
-  elmx dump cst <file> [--json]
-      The lossless syntax tree. Each node covers a half-open range of token indices
-      FIRST..END (see `dump tokens`) and owns the trivia before its first token.
-      text:  one line per node, indented two spaces per level: KIND FIRST..END
-      json:  {\"kind\": KIND, \"first_token\": N, \"end_token\": N, \"children\": [...]}
-
-  elmx dump types <file> [--expressions] [--json]
-      The inferred type of every top-level definition, in source order, written as
-      Elm writes types, but with aliases expanded: variables a, b, ... in order of
-      appearance, constrained ones number, comparable, appendable, compappend (then
-      number1, ...), annotation variables under their written names. `?` stands for
-      the type of a part that has an error; a type larger than 100,000 nodes ends in
-      `…`.
-      text:  `name : type`, one per line
-      json:  [{\"name\": STRING, \"type\": STRING}, ...]
-      With --expressions, the type of every expression instead, ordered by start, then
-      end (outer first): `LINE:COL-LINE:COL type`, the end exclusive, as Elm's regions;
-      variables named per line.
-      json:  [{\"start\": {\"line\": N, \"col\": N}, \"end\": {...}, \"type\": STRING}, ...]
-
-  elmx check <dir> [--through PHASE] [--jobs N]
-      Checks the Elm application or package whose elm.json is in <dir>. elm/core is elmx's
-      own; other dependencies' sources come from $ELM_HOME/0.19.1/packages (ELM_HOME
-      defaults to ~/.elm; `elm make` installs them there). Prints `Module: ok` or
-      `Module: rejected (PHASE)`, `limit`, `blocked`, `import cycle`, ... per module
-      of the project (`not compiled` for a module a direct dependency's module of the
-      same name shadows: Elm never reads it, and importing the name is ambiguous), and
-      every diagnostic on stderr as
-      `FILE:LINE:COLUMN: KIND [PHASE CODE]: MESSAGE`, KIND one of `error`, `limit`,
-      `internal error` or `note`. The import graph rejects a module in an import cycle
-      (`import cycle`) or one importing a module with problems (`blocked`) with no error
-      of its own; a note says why (2005: N counts the modules that import one another in
-      the cycle's tangle; 2006: one per imported module with problems) and counts as no
-      error. A module with a syntax error
-      still reports the errors of its other declarations (one with a syntax error is
-      skipped) when every module it imports is accepted; a dependency module read only
-      through such modules is not listed. A dependency
-      module elmx does not accept is listed as `dependency PACKAGE Module: VERDICT` (a
-      elmx bug: Elm built it), its diagnostics labelled `PACKAGE:Module:LINE:COLUMN`.
-      An elm.json Elm would refuse (bad JSON, a missing source directory, an
-      application without elm/core, missing packages) is an input error.
-      `--through` and `--jobs` may come before or after <dir>. --jobs N checks on at
-      most N threads (N at least 1; the default is the number of physical cores available;
-      a phase with little work uses fewer). ELMX_TIMINGS=1 prints each phase's wall and busy
-      time in microseconds on stderr (perf/README.md).
-      PHASE is the last phase checked: syntax, imports, names, types, patterns
-      (exhaustiveness: missing and redundant patterns) or main (the default: `main` is
-      a `Task String ()` or a `String`; or what Elm has it be, which elmx does not build).
-
-  elmx build <file> [-o OUT]
-      Compiles the file to a native program that runs its `main`, a `Task String ()` (if it
-      fails, its `String` goes to stderr and the exit status is 1), or prints it, a `String`,
-      and a newline. A file in a source directory of the nearest elm.json is
-      built with that project's modules and dependencies; any other file is a program by
-      itself, with elm/core. A primitive `main` reaches that elmx lacks is a `backend`
-      error (8001 or 8002). The C program goes to .elmx/MODULE.c and the binary to OUT (default
-      .elmx/MODULE), in the current directory; the C compiler is $ELMX_CC (default
-      `cc`; one program, without flags). Diagnostics go to stderr as `check` prints them. ELMX_TIMINGS=1 prints
-      `check`'s timing lines, with the backend's stages (core, mono, optimize, low, trmc, perceus, c) and the C
-      compiler (cc) after the phases (perf/README.md).
-
-  elmx run <file> [ARGUMENT...]
-      Builds the file as `build` does, to .elmx/MODULE, then runs it with the arguments: its output, and
-      its exit status as elmx's. A program that stops writes `elmx: trap KIND` on stderr
-      (for todo, followed by its message as written) and exits with its status: todo (12,
-      `Debug.todo`), incomplete-match (13), function-equality (14: `==` on functions), stack (20:
-      recursion too deep) and out-of-memory (21). A program killed by a signal exits
-      128 plus the signal's number. `Int` is 64 bits and wraps; dividing by zero gives 0.
-      ELMX_MEMORY (a size such as 512M) limits the program's memory; the default is the
-      machine's or its cgroup's.
-      ELMX_CORES is how many cores its servers use; the default is all it may.
-
-  elmx --version
-      `elmx VERSION (release)`, or `(debug)` for a build with debug assertions.
-
-`dump` treats the file as a standalone module, named after its header or `Main` if it
-has none (as Elm allows for a file outside the source directories; `check` requires a
-header). `dump types` checks it as the one module of an application depending on the
-elm/core built into elmx, so the default imports resolve.
-`--json` may come before or after <file>. Diagnostics go to stderr: `dump tokens` and
-`dump cst` only parse, so they report syntax diagnostics; `dump types` and `check` report
-all of them.
-
-LIMITS
-  A syntax tree deeper than 512 nodes, a type nested more than 10,000 levels, or type
-  inference doing more work than a budget proportional to the module's size gives a
-  `limit` diagnostic instead of a verdict (elm 0.19.1 has no such limits). The budget is
-  reached by inputs whose types grow exponentially or quadratically with their size,
-  such as `x_k = ( x_(k-1), x_(k-1) )` from a polymorphic `x_0`. After a type limit,
-  types inference did not reach are shown as `?`, and its later type errors are not
-  reported; a syntax limit skips only its declaration.
-
-EXIT CODES
-  0  success (for check: every module accepted, or `not compiled`; dump exits 0 even when the file has
-     errors, which it reports on stderr)
-  1  check found a rejected module; build or run found an error in the program
-  2  usage or input errors, or the C compiler could not run or failed
-  run exits with its program's status: 0, a trap's (12-21), or 128 plus a signal's number";
+const HELP: &str = include_str!("help.txt").trim_ascii_end();
 
 /// `$ELM_HOME/0.19.1/packages` (`ELM_HOME` defaults to `~/.elm`), where Elm installs
 /// package sources.
@@ -197,6 +80,21 @@ fn packages_root() -> Result<std::path::PathBuf, String> {
             .join(".elm"),
     };
     Ok(home.join("0.19.1/packages"))
+}
+
+/// The project in `dir`, with its tests or without, and the path of each of its modules from
+/// here.
+fn load_project(dir: &Path, threads: usize, tests: bool) -> Result<(Project, Vec<String>), String> {
+    let packages = packages_root()?;
+    let packages = elmx_elm_project::Packages { root: &packages, solution: None };
+    let (mut project, mut paths) =
+        elmx_elm_project::load_with_threads(dir, &packages, threads).map_err(|e| e.to_string())?;
+    if tests {
+        elmx_elm_project::add_tests(dir, &mut project, &mut paths).map_err(|e| e.to_string())?;
+    }
+    let near = if dir.as_os_str() == "." { Path::new("") } else { dir };
+    let paths = paths.iter().map(|p| near.join(p).display().to_string()).collect();
+    Ok((project, paths))
 }
 
 /// `dump types --expressions`: every expression's type, ordered by start, then end
@@ -266,27 +164,25 @@ fn dump_types(result: &ProjectResult, m: &ModuleOutcome, json: bool) -> String {
     out
 }
 
-fn render_diagnostic(path: &str, src: &[u8], index: &LineIndex, d: &Diagnostic) -> String {
-    let p = index.elm_position(src, d.primary.start);
-    let kind = match d.kind {
-        DiagKind::Error => "error",
-        DiagKind::Limit => "limit",
-        DiagKind::Internal => "internal error",
-        DiagKind::Note => "note",
-    };
-    format!(
-        "{path}:{}:{}: {kind} [{} {}]: {}\n",
-        p.line,
-        p.col,
-        d.phase.as_str(),
-        d.code.0,
-        d.message
-    )
+/// A module's problems, each on a line.
+fn diagnostics_text(diags: &[Diagnostic], text: &[u8], index: &LineIndex, path: &str) -> String {
+    let source = Source { path, text, index };
+    diags.iter().map(|d| report::render(d, source, Format::Short, false)).collect()
 }
 
-/// Diagnostics, rendered.
-fn diagnostics_text(diags: &[Diagnostic], src: &[u8], index: &LineIndex, path: &str) -> String {
-    diags.iter().map(|d| render_diagnostic(path, src, index, d)).collect()
+/// Writes one of module `m`'s problems where `format` has it.
+fn print_problem(o: &mut Output, d: &Diagnostic, m: &ModuleOutcome, path: &str, format: Format) {
+    let source = Source { path, text: m.source.bytes(), index: &m.line_index };
+    let text = report::render(d, source, format, format == Format::Human && report::colors());
+    match format {
+        Format::Json => out!(o, "{text}"),
+        Format::Human | Format::Short => err!(o, "{text}"),
+    }
+}
+
+/// `1 module`, `2 modules`.
+fn count(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
 /// A verdict as `check` prints it.
@@ -302,7 +198,15 @@ fn verdict_text(v: Verdict) -> String {
 }
 
 fn run(args: &[String], o: &mut Output) -> Result<ExitCode, String> {
-    let a: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut a: Vec<&str> = args.iter().map(String::as_str).collect();
+    let watched = ["check", "run", "build", "test", "bench"];
+    let own = a.iter().position(|&a| a == "--" || a.ends_with(".elm")).unwrap_or(a.len());
+    if a.first().is_some_and(|c| watched.contains(c))
+        && let Some(at) = a[..own].iter().position(|&a| a == "--watch")
+    {
+        a.remove(at);
+        return watch::command(&a, o);
+    }
     match a.as_slice() {
         ["--version"] => {
             // A release build has no debug assertions: `elmx_parity bench` refuses the other.
@@ -347,19 +251,52 @@ fn run(args: &[String], o: &mut Output) -> Result<ExitCode, String> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        ["format", rest @ ..] => format::command(rest, o),
+        ["test", rest @ ..] => test::command(rest, o),
+        ["bench", rest @ ..] => test::bench(rest, o),
+        ["explain", rest @ ..] => explain::command(rest, o),
+        ["lsp", rest @ ..] => lsp::command(rest),
+        ["doc", rest @ ..] => doc::command(rest, o),
+        ["new", rest @ ..] => new::command(rest, o),
         [command @ ("build" | "run"), rest @ ..] => build_command(command, rest, o),
         ["check", rest @ ..] => {
-            let (dir, through, jobs) = check_args(rest)?;
-            let dir = dir.as_str();
+            let (format, rest) = message_format("check", rest)?;
+            let (place, through, jobs, fixes) = check_args(&rest)?;
             let load_start = std::time::Instant::now();
-            let packages = packages_root()?;
             let threads = jobs.unwrap_or_else(default_threads);
-            let (project, paths) = elmx_elm_project::load_with_threads(
-                Path::new(dir),
-                &elmx_elm_project::Packages { root: &packages, solution: None },
-                threads,
-            )
-            .map_err(|e| e.to_string())?;
+            let dir = project_at(Path::new(&place)).map_err(|e| e.to_string())?;
+            let (mut project, mut paths) = match &dir {
+                Some(dir) => load_project(dir, threads, false)?,
+                None => {
+                    let bytes = std::fs::read(&place).map_err(|e| format!("{place}: {e}"))?;
+                    (elmx_elm_project::load_file(bytes), vec![place.clone()])
+                }
+            };
+            let options = Options { through, threads, ..Options::default() };
+            let mut load = load_start.elapsed();
+            let mut result = check(&project, &options);
+            let mut fixed = 0;
+            if fixes {
+                (result, fixed) = fix::apply(&mut project, &paths, result, &options)?;
+            }
+            // The tests after what they are of, which must not need them.
+            if let Some(dir) =
+                dir.filter(|d| d.join("tests").is_dir() || d.join("benchmarks").is_dir())
+                && elmx_driver::listing(&project, &result).exit == 0
+            {
+                let load_start = std::time::Instant::now();
+                (project, paths) = load_project(&dir, threads, true)?;
+                load += load_start.elapsed();
+                result = check(&project, &options);
+                if fixes {
+                    let more;
+                    (result, more) = fix::apply(&mut project, &paths, result, &options)?;
+                    fixed += more;
+                }
+            }
+            if fixed > 0 && format == Format::Human {
+                outln!(o, "Fixed {}.", count(fixed, "error"));
+            }
             // The loader returns one relative path per module of the root package, in order.
             let path_of: std::collections::HashMap<&str, &str> = project.packages[project.root]
                 .modules
@@ -367,23 +304,29 @@ fn run(args: &[String], o: &mut Output) -> Result<ExitCode, String> {
                 .zip(&paths)
                 .map(|(m, p)| (m.name.as_str(), p.as_str()))
                 .collect();
-            let load = load_start.elapsed();
-            let result = check(&project, &Options { through, threads, ..Options::default() });
             let output_start = std::time::Instant::now();
             let listing = elmx_driver::listing(&project, &result);
+            let (mut problems, mut unchecked) = (0, 0);
             for l in &listing.modules {
                 let m = &result.modules[l.module];
                 let root = m.package == project.root;
                 let label = match path_of.get(m.name.as_str()) {
-                    Some(p) if root => Path::new(dir).join(p).display().to_string(),
+                    Some(p) if root => (*p).to_owned(),
+                    // A file on its own is named by its header.
+                    None if root => place.clone(),
                     _ => format!("{}:{}", project.packages[m.package].name, m.name),
                 };
                 if l.diagnostics {
-                    err!(
-                        o,
-                        "{}",
-                        diagnostics_text(&m.diagnostics, m.source.bytes(), &m.line_index, &label)
-                    );
+                    for d in &m.diagnostics {
+                        problems += usize::from(d.kind != DiagKind::Note);
+                        if format != Format::Human || d.code != codes::BLOCKED_BY {
+                            print_problem(o, d, m, &label, format);
+                        }
+                    }
+                }
+                if format != Format::Short {
+                    unchecked += usize::from(l.line == Some(Line::Root(Verdict::Blocked)));
+                    continue;
                 }
                 let package = &project.packages[m.package].name;
                 match l.line {
@@ -405,6 +348,17 @@ fn run(args: &[String], o: &mut Output) -> Result<ExitCode, String> {
                     None => {}
                 }
             }
+            if format == Format::Human {
+                let modules = count(project.packages[project.root].modules.len(), "module");
+                if problems == 0 && listing.exit == 0 {
+                    outln!(o, "No errors in {modules}.");
+                } else if unchecked == 0 {
+                    errln!(o, "{} in {modules}.", count(problems, "error"));
+                } else {
+                    let not = count(unchecked, "module");
+                    errln!(o, "{}; {not} not checked for them.", count(problems, "error"));
+                }
+            }
             if std::env::var_os("ELMX_TIMINGS").is_some_and(|v| v == "1") {
                 print_timings(o, load, &result.timings, &[], output_start.elapsed());
             }
@@ -418,6 +372,62 @@ fn run(args: &[String], o: &mut Output) -> Result<ExitCode, String> {
         [] => Err(USAGE.into()),
         ["dump", ..] => Err(format!("dump: expected tokens, cst or types, then a file\n{USAGE}")),
         [cmd, ..] => Err(format!("unknown command {cmd:?}\n{USAGE}")),
+    }
+}
+
+/// Takes `--message-format FORMAT` out of `args`; for `run`, only before the file.
+fn message_format<'s>(command: &str, args: &[&'s str]) -> Result<(Format, Vec<&'s str>), String> {
+    let (mut format, mut rest) = (None, Vec::new());
+    let mut it = args.iter();
+    while let Some(&a) = it.next() {
+        let value = match a.strip_prefix("--message-format") {
+            Some("") => it.next().copied().unwrap_or(""),
+            Some(v) if v.starts_with('=') => &v[1..],
+            _ => {
+                rest.push(a);
+                if command == "run" {
+                    rest.extend(it);
+                    break;
+                }
+                continue;
+            }
+        };
+        let given = Format::parse(value).ok_or_else(|| {
+            format!("{command}: --message-format is human, short or json (got {value:?})\n{USAGE}")
+        })?;
+        if format.replace(given).is_some() {
+            return Err(format!("{command}: --message-format given twice\n{USAGE}"));
+        }
+    }
+    Ok((format.unwrap_or(Format::Human), rest))
+}
+
+/// The directory of the project `place`, a directory or a file, is in: the nearest elm.json's,
+/// upward. `None` for a file outside any project.
+fn project_at(place: &Path) -> std::io::Result<Option<PathBuf>> {
+    let error =
+        |e: std::io::Error| std::io::Error::new(e.kind(), format!("{}: {e}", place.display()));
+    let is_file = std::fs::metadata(place).map_err(error)?.is_file();
+    let start = if is_file { directory(place) } else { place };
+    if start.join("elm.json").exists() {
+        return Ok(Some(start.to_owned()));
+    }
+    let full = start.canonicalize().map_err(error)?;
+    match full.ancestors().skip(1).find(|d| d.join("elm.json").exists()) {
+        Some(dir) => Ok(Some(near(dir))),
+        None if is_file => Ok(None),
+        // Loading it says what is missing.
+        None => Ok(Some(start.to_owned())),
+    }
+}
+
+/// `dir` as named from here if it is below, as files in messages are.
+fn near(dir: &Path) -> PathBuf {
+    let here = std::env::current_dir().unwrap_or_default();
+    match dir.strip_prefix(&here) {
+        Ok(below) if below.as_os_str().is_empty() => ".".into(),
+        Ok(below) => below.to_owned(),
+        Err(_) => dir.to_owned(),
     }
 }
 
@@ -448,12 +458,18 @@ fn dump_args<'s>(what: &str, args: &[&'s str]) -> Result<(&'s str, bool, bool), 
     Ok((file, json, expressions))
 }
 
-/// `build`'s and `run`'s arguments: one file, and for `build` `-o OUT`, in any order.
-fn build_args<'s>(command: &str, args: &[&'s str]) -> Result<(&'s str, Option<&'s str>), String> {
-    let (mut file, mut out) = (None, None);
+/// `build`'s and `run`'s arguments: a file, `--release`, and for `build` `-o OUT`, in any
+/// order.
+fn build_args<'s>(
+    command: &str,
+    args: &[&'s str],
+) -> Result<(Option<&'s str>, Option<&'s str>, bool), String> {
+    let (mut file, mut out, mut release) = (None, None, false);
     let mut it = args.iter();
     while let Some(&a) = it.next() {
-        if a == "-o" && command == "build" {
+        if a == "--release" && !release {
+            release = true;
+        } else if a == "-o" && command == "build" {
             let o = it.next().ok_or_else(|| format!("build: -o needs a path\n{USAGE}"))?;
             if out.replace(*o).is_some() {
                 return Err(format!("build: -o given twice\n{USAGE}"));
@@ -464,37 +480,57 @@ fn build_args<'s>(command: &str, args: &[&'s str]) -> Result<(&'s str, Option<&'
             return Err(format!("{command}: one file only (also got {a:?})\n{USAGE}"));
         }
     }
-    let file = file.ok_or_else(|| format!("{command}: which file?\n{USAGE}"))?;
-    Ok((file, out))
+    Ok((file, out, release))
 }
 
-/// `elmx build` and `elmx run`: builds the program of FILE into OUT (`.elmx/<Module>` by
-/// default); `run` then runs it and exits with its exit code.
+/// `elmx build` and `elmx run`: builds the program of FILE, or of the module `Main` in the project
+/// around here, into OUT (`.elmx/<Module>` in the project by default); `run` then runs it and exits
+/// with its exit code.
 fn build_command(command: &str, args: &[&str], o: &mut Output) -> Result<ExitCode, String> {
+    let (format, args) = message_format(command, args)?;
+    let args = args.as_slice();
     // What follows the file to run is the program's.
-    let (args, given) = match args {
-        [file, given @ ..] if command == "run" => (&[*file][..], given),
+    let (args, given) = match args.iter().position(|&a| a == "--" || !a.starts_with('-')) {
+        Some(at) if command == "run" && args[at] == "--" => (&args[..at], &args[at + 1..]),
+        Some(file) if command == "run" => args.split_at(file + 1),
         _ => (args, &[][..]),
     };
-    let (file, out) = build_args(command, args)?;
-    if let Some(out) = out {
-        check_output(file, Path::new(out))?;
-    }
+    let (file, out, release) = build_args(command, args)?;
     let load_start = std::time::Instant::now();
-    let owner = elmx_elm_project::project_of(Path::new(file)).map_err(|e| e.to_string())?;
+    let owner = match file {
+        Some(file) => elmx_elm_project::project_of(Path::new(file))
+            .map_err(|e| e.to_string())?
+            .map(|(dir, entry)| (near(&dir), entry)),
+        None => {
+            let dir = project_at(Path::new(".")).map_err(|e| e.to_string())?;
+            let dir = dir.filter(|d| d.join("elm.json").exists());
+            Some((
+                dir.ok_or_else(|| format!("{command}: no project here: which file?\n{USAGE}"))?,
+                "Main".into(),
+            ))
+        }
+    };
+    let kept = owner.as_ref().map_or_else(|| STAGING.into(), |(dir, _)| dir.join(STAGING));
     let (project, paths, entry) = match owner {
         Some((dir, entry)) => {
-            let packages = elmx_elm_project::Packages { root: &packages_root()?, solution: None };
-            let (project, paths) =
-                elmx_elm_project::load_with(&dir, &packages).map_err(|e| e.to_string())?;
-            let paths = paths.iter().map(|p| dir.join(p).display().to_string()).collect();
+            let (project, paths) = load_project(&dir, default_threads(), false)?;
+            if !project.packages[project.root].modules.iter().any(|m| m.name == entry) {
+                return Err(format!(
+                    "{command}: the project in {} has no module {entry}",
+                    dir.display()
+                ));
+            }
             (project, paths, Some(entry))
         }
         None => {
+            let file = file.expect("a file in no project");
             let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
             (elmx_elm_project::load_file(bytes), vec![file.to_owned()], None)
         }
     };
+    if let Some(out) = out {
+        check_output(&paths, Path::new(out))?;
+    }
     let load = load_start.elapsed();
     let options = BuildOptions {
         threads: default_threads(),
@@ -504,25 +540,8 @@ fn build_command(command: &str, args: &[&str], o: &mut Output) -> Result<ExitCod
     };
     let build = elmx_driver::build(&project, &options);
     let output_start = std::time::Instant::now();
-    // The loader gives a path per module of the root package, in order; a file on its own is
-    // named by its header, not by its module's place in the project.
-    let path_of: std::collections::HashMap<&str, &str> = project.packages[project.root]
-        .modules
-        .iter()
-        .zip(&paths)
-        .map(|(m, p)| (m.name.as_str(), p.as_str()))
-        .collect();
-    let label = |m: &ModuleOutcome| match m.package == project.root {
-        true => path_of.get(m.name.as_str()).copied().unwrap_or(file).to_owned(),
-        false => format!("{}:{}", project.packages[m.package].name, m.name),
-    };
-    let backend = build.stages.iter().flat_map(|s| &s.diagnostics);
-    let root = build.result.modules.iter().filter(|m| m.package == project.root);
-    for d in root.flat_map(|m| &m.diagnostics).chain(backend) {
-        let m = build.result.modules.iter().find(|m| m.file == d.primary.file);
-        let m = m.expect("a diagnostic is in a module's file");
-        err!(o, "{}", render_diagnostic(&label(m), m.source.bytes(), &m.line_index, d));
-    }
+    let backend = build.stages.as_ref().map_or(&[][..], |s| &s.diagnostics);
+    problems(o, &project, &paths, &build.result, backend, format);
     let output = output_start.elapsed();
     let timings = |o: &mut Output, cc: &[(&'static str, std::time::Duration)]| {
         if std::env::var_os("ELMX_TIMINGS").is_some_and(|v| v == "1") {
@@ -540,38 +559,76 @@ fn build_command(command: &str, args: &[&str], o: &mut Output) -> Result<ExitCod
         module.expect("a built program has its module").name.clone()
     });
     let entry = &entry;
-    let out = out.map_or_else(|| Path::new(STAGING).join(entry), PathBuf::from);
+    let out = out.map_or_else(|| kept.join(entry), PathBuf::from);
     let compiling = std::time::Instant::now();
-    let staged = stage(c, entry, &out)?;
+    let parts = build.stages.as_ref().and_then(|s| s.parts.as_ref()).filter(|_| !release);
+    let staged = stage(c, parts, entry, &out, &kept)?;
     timings(o, &[("cc", compiling.elapsed())]);
-    let program = (command == "run").then(|| {
-        let program = std::process::Command::new(&staged).args(given).spawn();
-        program.map_err(|e| format!("elmx: cannot run {}: {e}", staged.display()))
-    });
-    // Before the program ends, as a server may never do.
-    let renamed = std::fs::rename(&staged, &out).map_err(|e| {
+    std::fs::rename(&staged, &out).map_err(|e| {
         let _ = std::fs::remove_file(&staged);
         format!("elmx: {}: {e}", out.display())
-    });
-    let code = match program {
-        None => ExitCode::SUCCESS,
-        Some(program) => {
-            use std::os::unix::process::ExitStatusExt;
-            let status = program?.wait().map_err(|e| format!("elmx: {e}"))?;
-            ExitCode::from(status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)) as u8)
-        }
-    };
-    renamed.map(|()| code)
+    })?;
+    if command == "build" {
+        return Ok(ExitCode::SUCCESS);
+    }
+    // From here on this process is the program: signals reach it, and its exit is its own.
+    use std::os::unix::process::CommandExt as _;
+    let program = if out.is_absolute() { out } else { Path::new(".").join(out) };
+    let error = std::process::Command::new(&program).args(given).exec();
+    Err(format!("elmx: cannot run {}: {error}", program.display()))
 }
 
-/// Refuses an OUT that is the program's own source (any path to it) or lies in a directory
-/// that does not exist, before anything is built.
-fn check_output(file: &str, out: &Path) -> Result<(), String> {
+/// Shows what is wrong with `project`, whose root package's modules are in `paths`: what the
+/// frontend found, in `result`, and what the backend did. Returns how many errors.
+fn problems(
+    o: &mut Output,
+    project: &Project,
+    paths: &[String],
+    result: &ProjectResult,
+    backend: &[Diagnostic],
+    format: Format,
+) -> usize {
+    // A path per module, in order; a file on its own is named by its header, not by its module's
+    // place in the project.
+    let modules = &project.packages[project.root].modules;
+    let label = |m: &ModuleOutcome| match m.package == project.root {
+        true => {
+            let at = modules.iter().position(|source| source.name == m.name);
+            paths.get(at.unwrap_or(0)).cloned().unwrap_or_else(|| m.name.clone())
+        }
+        false => format!("{}:{}", project.packages[m.package].name, m.name),
+    };
+    let root = result.modules.iter().filter(|m| m.package == project.root);
+    let mut problems = 0;
+    for d in root.flat_map(|m| &m.diagnostics).chain(backend) {
+        let m = result.modules.iter().find(|m| m.file == d.primary.file);
+        let m = m.expect("a diagnostic is in a module's file");
+        problems += usize::from(d.kind != DiagKind::Note);
+        if format != Format::Human || d.code != codes::BLOCKED_BY {
+            print_problem(o, d, m, &label(m), format);
+        }
+    }
+    if format == Format::Human && problems > 0 {
+        errln!(o, "{}.", count(problems, "error"));
+    }
+    problems
+}
+
+/// Refuses an OUT that is one of the program's own sources (any path to it) or another file that
+/// is no program, or that lies in a directory that does not exist, before anything is built.
+fn check_output(sources: &[String], out: &Path) -> Result<(), String> {
+    use std::io::Read as _;
     use std::os::unix::fs::MetadataExt;
-    if let (Ok(o), Ok(f)) = (std::fs::metadata(out), std::fs::metadata(file))
-        && (o.dev(), o.ino()) == (f.dev(), f.ino())
-    {
-        return Err(format!("elmx: {} is the program's source", out.display()));
+    if let Ok(o) = std::fs::metadata(out) {
+        let same = |f: std::fs::Metadata| (o.dev(), o.ino()) == (f.dev(), f.ino());
+        if sources.iter().any(|f| std::fs::metadata(f).is_ok_and(same)) {
+            return Err(format!("elmx: {} is the program's source", out.display()));
+        }
+        let mut start = [0; 4];
+        let read = std::fs::File::open(out).and_then(|mut f| f.read(&mut start));
+        if o.is_file() && read.is_ok_and(|n| n > 0) && &start != b"\x7fELF" {
+            return Err(format!("elmx: {} is there and is no program", out.display()));
+        }
     }
     let dir = directory(out);
     if !dir.is_dir() {
@@ -588,26 +645,40 @@ fn directory(out: &Path) -> &Path {
 /// Where `build` and `run` keep the C source, and the binary unless `-o` names another place.
 const STAGING: &str = ".elmx";
 
-/// Compiles C program `c` of module `entry` into a binary staged beside `out` under a name
-/// of this process's own, which it returns; its C source goes to `.elmx/<entry>.c`. Each file
+/// Compiles C program `c` of module `entry`, or the same in `parts`, into a binary staged beside
+/// `out` under a name of this process's own, which it returns; its C source goes to `<entry>.c` in
+/// directory `elmx`, with the parts' objects. Each file
 /// is written under a temporary name and renamed into place, so concurrent builds never see
 /// one half written.
-fn stage(c: &str, entry: &str, out: &Path) -> Result<PathBuf, String> {
+fn stage(
+    c: &str,
+    parts: Option<&elmx_c::Parts>,
+    entry: &str,
+    out: &Path,
+    elmx: &Path,
+) -> Result<PathBuf, String> {
     let pid = std::process::id();
-    let elmx = Path::new(STAGING);
-    std::fs::create_dir_all(elmx).map_err(|e| format!("elmx: {STAGING}: {e}"))?;
+    let named = elmx.display();
+    std::fs::create_dir_all(elmx).map_err(|e| format!("elmx: {named}: {e}"))?;
     let dir = directory(out);
     let name = out.file_name().ok_or_else(|| format!("elmx: {} is no file", out.display()))?;
     let staged = dir.join(format!(".{}.{pid}", name.to_string_lossy()));
     let source = elmx.join(format!("{entry}.{pid}.c"));
-    let compiled = toolchain::compile(c, &source, &staged, Profile::Normal);
+    let compiled = match parts {
+        None => toolchain::compile(c, &source, &staged, Profile::Normal),
+        Some(parts) => std::fs::write(&source, c).map_err(CompileError::Io).and_then(|()| {
+            let objects = elmx.join("objects");
+            let jobs = default_threads();
+            toolchain::compile_parts(parts, &objects, &staged, Profile::Development, jobs)
+        }),
+    };
     let kept = std::fs::rename(&source, elmx.join(format!("{entry}.c")));
     if kept.is_err() || compiled.is_err() {
         let _ = std::fs::remove_file(&source);
         let _ = std::fs::remove_file(&staged);
     }
     match compiled {
-        Ok(()) => kept.map(|()| staged).map_err(|e| format!("elmx: {STAGING}/{entry}.c: {e}")),
+        Ok(()) => kept.map(|()| staged).map_err(|e| format!("elmx: {named}/{entry}.c: {e}")),
         Err(CompileError::Io(e)) => {
             Err(format!("elmx: the C compiler {:?} did not run: {e}", toolchain::cc()))
         }
@@ -617,10 +688,10 @@ fn stage(c: &str, entry: &str, out: &Path) -> Result<PathBuf, String> {
     }
 }
 
-/// `check`'s arguments: one directory and an optional `--through PHASE` (or
-/// `--through=PHASE`), in any order.
-fn check_args(args: &[&str]) -> Result<(String, Phase, Option<usize>), String> {
-    let (mut dir, mut through, mut jobs) = (None, None, None);
+/// `check`'s arguments, in any order: a directory or a file, `--through PHASE`, `--jobs N` and
+/// `--fix`.
+fn check_args(args: &[&str]) -> Result<(String, Phase, Option<usize>, bool), String> {
+    let (mut dir, mut through, mut jobs, mut fix) = (None, None, None, false);
     let mut it = args.iter();
     while let Some(&a) = it.next() {
         // `--NAME VALUE` or `--NAME=VALUE`.
@@ -647,16 +718,17 @@ fn check_args(args: &[&str]) -> Result<(String, Phase, Option<usize>), String> {
             jobs = Some(n.parse::<usize>().ok().filter(|&n| n >= 1).ok_or_else(|| {
                 format!("check: --jobs needs a number of threads, at least 1 (got {n:?})\n{USAGE}")
             })?);
+        } else if a == "--fix" && !fix {
+            fix = true;
         } else if a.starts_with('-') {
             return Err(format!("check: unknown option {a:?}\n{USAGE}"));
         } else if dir.is_some() {
-            return Err(format!("check: one directory only (also got {a:?})\n{USAGE}"));
+            return Err(format!("check: one directory or file only (also got {a:?})\n{USAGE}"));
         } else {
             dir = Some(a.to_owned());
         }
     }
-    let dir = dir.ok_or_else(|| format!("check: which directory?\n{USAGE}"))?;
-    Ok((dir, through.unwrap_or(Phase::Main), jobs))
+    Ok((dir.unwrap_or_else(|| ".".to_owned()), through.unwrap_or(Phase::Main), jobs, fix))
 }
 
 /// `check`'s default thread count: the physical cores this process may use. SMT siblings

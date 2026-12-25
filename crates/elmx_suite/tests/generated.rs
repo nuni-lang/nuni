@@ -3,10 +3,9 @@
 
 use std::path::Path;
 
-use elmx::toolchain::Profile;
 use elmx_base::rng::SplitMix64;
 use elmx_driver::Roots;
-use elmx_suite::backend::{Agreement, build_seeded, checked, differential};
+use elmx_suite::backend::{Agreement, EVERY, build_seeded, checked, differential};
 use elmx_suite::load;
 
 struct Gen(SplitMix64);
@@ -223,27 +222,46 @@ listCases base =
                     ),
                     12 => (format!("List.indexedMap (\\i v -> item (i + observe v)) {x}"), size),
                     13 => (
-                        format!("List.filterMap (\\i -> List.get i {x}) [ {k}, 0, List.length {y} - 1, {n} ]"),
+                        format!(
+                            "List.filterMap (\\i -> List.get i {x}) [ {k}, 0, List.length {y} - 1, {n} ]"
+                        ),
                         4,
                     ),
                     14 if 3 * (size + sizes[b]) < 400 => (
                         format!("List.concat (List.set 1 {y} (List.push {x} [ {y}, {x} ]))"),
                         2 * (size + sizes[b]),
                     ),
-                    15 => (format!("again {n} (\\xs -> List.push (item (List.length xs)) xs) {x}"), size + n),
-                    16 => (format!("again {n} (\\xs -> xs ++ [ item (List.length xs), item {k} ]) {x}"), size + 2 * n),
+                    15 => (
+                        format!("again {n} (\\xs -> List.push (item (List.length xs)) xs) {x}"),
+                        size + n,
+                    ),
+                    16 => (
+                        format!(
+                            "again {n} (\\xs -> xs ++ [ item (List.length xs), item {k} ]) {x}"
+                        ),
+                        size + 2 * n,
+                    ),
                     17 => (
-                        format!("again {n} (\\xs -> List.push (item {k}) (item {n} :: List.drop 1 xs)) {x}"),
+                        format!(
+                            "again {n} (\\xs -> List.push (item {k}) (item {n} :: List.drop 1 xs)) {x}"
+                        ),
                         size + 2 * n,
                     ),
                     20 => (format!("ends (item {n}) {x}"), size),
                     21 => (format!("ends (item {n}) (List.reverse {x})"), size),
                     22 => (format!("swaps {x}"), size),
                     18 => (
-                        format!("again {n} (\\xs -> List.set (List.length xs // 2) (item {k}) (List.map (\\v -> item (observe v + 1)) xs)) {x}"),
+                        format!(
+                            "again {n} (\\xs -> List.set (List.length xs // 2) (item {k}) (List.map (\\v -> item (observe v + 1)) xs)) {x}"
+                        ),
                         size,
                     ),
-                    _ => (format!("again {n} (List.filter (\\v -> observe v /= {k}) >> (::) (item {k})) {x}"), size + n),
+                    _ => (
+                        format!(
+                            "again {n} (List.filter (\\v -> observe v /= {k}) >> (::) (item {k})) {x}"
+                        ),
+                        size + n,
+                    ),
                 }
             };
             code.push_str(&format!("        l{step} = {}\n", made.0));
@@ -421,10 +439,25 @@ fn generated_programs_agree() {
             panic!("seed {seed} rejected: {:?}\n{src}", main.diagnostics);
         };
         checked(stages).unwrap_or_else(|e| panic!("seed {seed}: {e:?}\n{src}"));
-        let result = differential(stages, &dir, &[Profile::Normal, Profile::Sanitize]);
+        let result = differential(stages, &dir, &EVERY);
         assert!(
             matches!(&result, Ok(Agreement::Agree(out)) if out.starts_with(b"ok ")),
             "seed {seed}: {result:?}\n{src}"
         );
     }
+}
+
+#[path = "common/format.rs"]
+mod format;
+
+#[test]
+fn generated_programs_format() {
+    elmx_base::on_big_stack(|| {
+        let start = setting("ELMX_SEED", 0);
+        for i in 0..setting("ELMX_CASES", 32) {
+            let seed = start.wrapping_add(i);
+            let src = Gen(SplitMix64::new(seed)).program();
+            assert!(format::check(&format!("seed {seed}"), src.into_bytes()));
+        }
+    });
 }

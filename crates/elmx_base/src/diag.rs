@@ -264,8 +264,30 @@ pub struct Diagnostic {
     pub primary: Span,
     /// Secondary locations with their own short messages.
     pub labels: Vec<(Span, String)>,
-    /// The human-readable explanation.
+    /// The problem in one line.
     pub message: String,
+    /// The problem at length, where a line does not say it all.
+    pub explained: Option<Box<Explained>>,
+    /// Changes that may solve it, the likeliest first.
+    pub fixes: Vec<Fix>,
+}
+
+/// A problem at length: what is wrong, said above the source, and why, below it.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Explained {
+    /// A sentence that ends in a colon.
+    pub above: String,
+    /// Paragraphs, a blank line between two; types are indented.
+    pub below: String,
+}
+
+/// A change to the source.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Fix {
+    /// What it does, as a command (`Change to \`name\``).
+    pub title: String,
+    /// What each place becomes.
+    pub edits: Vec<(Span, String)>,
 }
 
 impl Diagnostic {
@@ -278,7 +300,24 @@ impl Diagnostic {
             primary,
             labels: Vec::new(),
             message: message.into(),
+            explained: None,
+            fixes: Vec::new(),
         }
+    }
+
+    /// Says it at length.
+    pub fn explain(mut self, above: impl Into<String>, below: impl Into<String>) -> Self {
+        self.explained = Some(Box::new(Explained { above: above.into(), below: below.into() }));
+        self
+    }
+
+    /// Offers each of `names` for what is at `at`.
+    pub fn offer(mut self, at: Span, names: &[impl AsRef<str>]) -> Self {
+        self.fixes.extend(names.iter().map(|n| Fix {
+            title: format!("Change to `{}`", n.as_ref()),
+            edits: vec![(at, n.as_ref().to_owned())],
+        }));
+        self
     }
 
     /// A resource limit that fired in `phase`.

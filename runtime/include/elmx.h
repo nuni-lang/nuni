@@ -123,6 +123,12 @@ typedef struct {
     const uint8_t *pointer;
 } elmx_info;
 
+/* A closure that captures nothing, as static data. */
+typedef struct {
+    elmx_w h;
+    const elmx_info *info;
+} elmx_static_closure;
+
 static inline const elmx_info *elmx_info_of(elmx_w closure) {
     return (const elmx_info *)ELMX_F(closure)[0];
 }

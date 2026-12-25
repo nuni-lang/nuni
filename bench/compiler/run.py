@@ -16,7 +16,7 @@ def main():
     peak, go = os.path.join(target, "peak"), os.environ.get("GO") or shutil.which("go")
     build = lambda command, where: subprocess.run(command, check=True, cwd=where)
     build(["cc", "-O2", os.path.join(root, "..", "peak.c"), "-o", peak], root)
-    build([elmx, "build", os.path.join(root, "elm", "src", "Main.elm"), "-o", os.path.join(out, "elm")], out)
+    build([elmx, "build", "--release", os.path.join(root, "elm", "src", "Main.elm"), "-o", os.path.join(out, "elm")], out)
     build(["rustc", "-O", "--edition=2021", os.path.join(root, "rust", "main.rs"), "-o", os.path.join(out, "rust")], out)
     if go:
         build([go, "build", "-o", os.path.join(out, "go"), "."], os.path.join(root, "go"))
