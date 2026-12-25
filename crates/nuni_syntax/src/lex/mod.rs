@@ -849,38 +849,27 @@ impl<'s> Lexer<'s> {
         let doc = src.get(*i + 2) == Some(&b'|');
         *i += 2;
         let mut depth = 1u32;
-        let mut tabs: Option<usize> = None;
         while *i < n && depth > 0 {
-            // Skip to the next byte that matters; a pending run of tabs ends before it.
-            let next = comment_next(src, *i);
-            if next > *i {
-                if let Some(t) = tabs.take() {
-                    self.tab_diag(t, *i);
+            *i = comment_next(src, *i);
+            match (src.get(*i), src.get(*i + 1)) {
+                (Some(b'{'), Some(b'-')) => {
+                    depth += 1;
+                    *i += 2;
                 }
-                *i = next;
-                continue;
-            }
-            if src[*i] == b'{' && src.get(*i + 1) == Some(&b'-') {
-                depth += 1;
-                *i += 2;
-            } else if src[*i] == b'-' && src.get(*i + 1) == Some(&b'}') {
-                depth -= 1;
-                *i += 2;
-            } else {
+                (Some(b'-'), Some(b'}')) => {
+                    depth -= 1;
+                    *i += 2;
+                }
                 // Elm rejects tabs inside block and doc comments (`MultiTab`,
-                // `Parse/Space.hs:221`); report each run of tabs once.
-                if src[*i] == b'\t' && tabs.is_none() {
-                    tabs = Some(*i);
-                } else if src[*i] != b'\t'
-                    && let Some(t) = tabs.take()
-                {
-                    self.tab_diag(t, *i);
+                // `Parse/Space.hs:221`); each run of tabs is reported once.
+                (Some(b'\t'), _) => {
+                    let start = *i;
+                    *i = tabs_end(src, start);
+                    self.tab_diag(start, *i);
                 }
-                *i += 1;
+                (Some(_), _) => *i += 1,
+                (None, _) => {}
             }
-        }
-        if let Some(t) = tabs {
-            self.tab_diag(t, *i);
         }
         let end = *i;
         self.out.cr_ranges.push((start as u32, end as u32));

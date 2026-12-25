@@ -126,8 +126,6 @@ pub(crate) fn unknown_operator(op: &str) -> String {
     format!("I cannot find a `{op}` operator")
 }
 
-pub(crate) const NO_SUCH_OPERATOR: &str = "there is no such operator";
-
 pub(crate) fn ambiguous_operator(op: &str) -> String {
     format!("the `{op}` operator is ambiguous")
 }

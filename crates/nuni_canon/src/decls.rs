@@ -74,6 +74,17 @@ impl Lower<'_> {
         }
     }
 
+    /// Makes the type variables other than `params`, which are reported, in the annotations from
+    /// the `first` on fit everything.
+    fn forget_undeclared(&mut self, first: usize, params: &[Symbol]) {
+        for i in first..self.hir.anns.len() {
+            let ann = &mut self.hir.anns[AnnId(i as u32)];
+            if matches!(*ann, AnnKind::Var(v) if !params.contains(&v)) {
+                *ann = AnnKind::Error;
+            }
+        }
+    }
+
     /// Checks and canonicalizes the module's types: parameters, recursive aliases, alias
     /// bodies and constructor arguments, and registers the constructors (`addCtors`).
     pub(super) fn define_types(
@@ -123,6 +134,7 @@ impl Lower<'_> {
             let mut vars = Vec::new();
             d.variants_into(&mut variants);
             let mut ctors = Vec::new();
+            let first = self.hir.anns.len();
             for v in variants.iter().filter_map(|&v| ast::Variant::cast(t, v)) {
                 let Some(k) = v.name() else { continue };
                 let Some((_, cname)) = self.sym_of(k) else { continue };
@@ -146,6 +158,7 @@ impl Lower<'_> {
                 }
             }
             self.hir.unions[u].ctors = ctors;
+            self.forget_undeclared(first, &params);
         }
 
         for (i, &d) in aliases.iter().enumerate() {
@@ -172,8 +185,10 @@ impl Lower<'_> {
             if recursive[i] {
                 continue;
             }
+            let first = self.hir.anns.len();
             let ann = self.ty(body);
             self.hir.aliases[i].body = ann;
+            self.forget_undeclared(first, &params);
             // A record alias (not extensible) has a constructor, its fields in declaration
             // order (`Local.hs` `canonicalizeAlias`).
             if let Some(record) = ast::TRecord::cast(t, self.unparen(body))
@@ -638,6 +653,7 @@ impl Lower<'_> {
             }
             let ok = match e {
                 Exposed::Lower(n) => match self.top.get(&n) {
+                    Some(&i) if i.kind() == ItemKind::Method && self.poisoned.contains(&i) => true,
                     Some(&i) if i.kind() == ItemKind::Method => {
                         let class = self.hir.classes[self.hir.method_class(i)].name;
                         let msg = messages::method_by_name(self.text(class), false);
@@ -678,6 +694,7 @@ impl Lower<'_> {
                         self.hir.aliases[i.index() as usize].exposed = true;
                         true
                     }
+                    Some(i) if self.poisoned.contains(&i) => true,
                     Some(_) => {
                         let msg = messages::export_open_alias(self.text(n));
                         self.names(codes::EXPORT_OPEN_ALIAS, at, msg);

@@ -46,7 +46,7 @@ use nuni_base::{
 };
 use nuni_ir::{
     AnnId, AnnKind, Def, DefIndex, ExprId, ExprKind, GlobalRef, Hir, ItemKind, ItemRef, LocalId,
-    Owner, Range,
+    Owner, Range, WrittenContext, inside,
 };
 use nuni_syntax::ast::{self, Decl};
 use nuni_syntax::{NodeId, TokenKind};
@@ -110,9 +110,6 @@ pub(crate) struct Lower<'a> {
     let_frames: Vec<expr::LetFrame>,
     /// Each name a `let` binds: (its frame, its binding).
     let_node_of: HashMap<LocalId, (u32, u32)>,
-    /// The byte ranges of top-level items the parser reported an error in, in order and
-    /// disjoint (plan M5, recovery): no diagnostic comes from inside one.
-    flagged: Vec<ByteRange>,
     /// The module's own values, types and constructors declared in such an item. A use of a
     /// type or constructor is then the poison node, with no diagnostic ([`Lower::find_named`]);
     /// values are here only so [`Lower::declare`] lets a clean later namesake take the name (a
@@ -145,7 +142,7 @@ impl<'a> Lower<'a> {
         name: Symbol,
         at: ByteRange,
     ) -> bool {
-        let broken = inside(&self.flagged, at);
+        let broken = inside(&self.hir.flagged, at);
         if broken {
             self.poisoned.insert(item);
             self.nameless_flagged |= name == NO_NAME;
@@ -201,8 +198,8 @@ impl<'a> Lower<'a> {
     }
 
     fn text(&self, s: Symbol) -> &str {
-        // A name the source gave no symbol (an operator such as `..`).
-        if s == NO_NAME { "?" } else { self.c.interner.resolve(s) }
+        // The one name that the lexer gives no symbol and yet stands as an operator.
+        if s == NO_NAME { ".." } else { self.c.interner.resolve(s) }
     }
 
     /// The symbol of an operator from its characters (`fill` lists them, into a reused
@@ -395,7 +392,7 @@ impl<'a> Lower<'a> {
         let (mut classes, mut instances) = (Vec::new(), Vec::new());
         let mut items = Vec::new();
         ast::Module::of(t).decls_into(&mut items);
-        self.flagged = items
+        self.hir.flagged = items
             .iter()
             .map(|d| d.syntax().id())
             .filter(|&c| t.node(c).errored())
@@ -694,7 +691,13 @@ impl<'a> Lower<'a> {
     fn annotation(&mut self, a: ast::Annotation<'_>) -> Option<AnnId> {
         let tipe = a.tipe()?;
         let ann = self.ty(tipe);
-        self.hir.type_starts.push((ann, self.c.tree.extent(tipe).start));
+        let mut written = Vec::new();
+        if let Some(context) = a.context() {
+            context.constraints_into(&mut written);
+        }
+        let constraints = written.iter().map(|&c| self.c.tree.extent(c)).collect();
+        let tipe_start = self.c.tree.extent(tipe).start;
+        self.hir.written_contexts.push((ann, WrittenContext { constraints, tipe: tipe_start }));
         if let Some(context) = a.context() {
             let mut vars = Vec::new();
             self.type_vars(tipe, &mut vars);
@@ -860,20 +863,13 @@ pub fn canonicalize(c: &ModuleInput<'_>) -> (Hir, Vec<Diagnostic>) {
         own_ctor_arity: Vec::new(),
         let_frames: Vec::new(),
         let_node_of: HashMap::default(),
-        flagged: Vec::new(),
         poisoned: Default::default(),
         literal_ids: HashMap::default(),
         es_text: Vec::new(),
         nameless_flagged: false,
     };
     l.module();
-    let Lower { hir, mut diags, flagged, .. } = l;
-    diags.retain(|d| !inside(&flagged, ByteRange::new(d.primary.start, d.primary.end)));
+    let Lower { hir, mut diags, .. } = l;
+    diags.retain(|d| !inside(&hir.flagged, ByteRange::new(d.primary.start, d.primary.end)));
     (hir, diags)
-}
-
-/// Whether `at` lies inside one of the sorted, disjoint `ranges`.
-fn inside(ranges: &[ByteRange], at: ByteRange) -> bool {
-    let i = ranges.partition_point(|r| r.start <= at.start);
-    i > 0 && at.end <= ranges[i - 1].end
 }

@@ -1,4 +1,6 @@
-module M exposing (f)
+-- nuni-test: patterns.do
+-- expect: reject patterns
+module Main exposing (f)
 
 
 f =

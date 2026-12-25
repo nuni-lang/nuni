@@ -381,6 +381,9 @@ impl Lower<'_> {
                 return self.push_expr(ExprKind::Local(local), at);
             }
             if let Some(&item) = self.top.get(&name) {
+                if item.kind() == ItemKind::Method && self.poisoned.contains(&item) {
+                    return self.error_expr(at);
+                }
                 let r = self.own_value(item);
                 return self.push_expr(ExprKind::Global(r), at);
             }
@@ -763,7 +766,8 @@ impl Lower<'_> {
     /// `symbol` is the operator's ([`Lower::op_symbol`]), `at` its extent.
     fn operator(&mut self, symbol: Option<Symbol>, at: ByteRange) -> Option<Op> {
         let Some(op) = symbol else {
-            self.names(codes::UNKNOWN_OPERATOR, at, messages::NO_SUCH_OPERATOR);
+            let msg = messages::unknown_operator(self.text(super::NO_NAME));
+            self.names(codes::UNKNOWN_OPERATOR, at, msg);
             return None;
         };
         // Resolved first: the error arms need `self` back.

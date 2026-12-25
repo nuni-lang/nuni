@@ -122,3 +122,30 @@ fn the_parser_in_nuni_agrees_with_this_one() {
     }
     assert!(differ.is_empty(), "the trees or the problems differ: {differ:#?}");
 }
+
+/// What is said of the conformance programs of one file, line by line, whatever is wrong with them.
+#[test]
+fn the_problems_in_nuni_agree_with_these() {
+    let (nuni, _) = build("selfhost-problems");
+    let root = root();
+    let rust = Path::new(env!("CARGO_BIN_EXE_nuni"));
+    let library = root.join("library");
+    let (mut differ, mut same) = (Vec::new(), 0);
+    let programs = sources(&root.join("tests/conformance"));
+    for file in programs.iter().filter(|f| !f.components().any(|c| c.as_os_str() == "src")) {
+        let (_, ours) = output(&nuni, &["problems", library.to_str().unwrap()], file);
+        let (_, rust) = output(rust, &["check", "--message-format", "short"], file);
+        let said = |text: &str| -> Vec<String> {
+            let mut lines: Vec<String> = text.lines().filter(|l| l.contains(".nuni:")).map(Into::into).collect();
+            lines.sort_unstable();
+            lines
+        };
+        if said(&ours) == said(&rust) {
+            same += said(&rust).len();
+        } else {
+            differ.push(format!("{}\n{rust}{ours}", file.display()));
+        }
+    }
+    assert!(differ.is_empty(), "the problems differ: {}", differ.join("\n"));
+    assert!(same > 300, "only {same} problems compared");
+}

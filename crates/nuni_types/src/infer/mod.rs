@@ -135,6 +135,8 @@ struct Infer<'a> {
     share_expansions: bool,
     /// The non-ground expansions shared within the current annotation.
     alias_scope: HashMap<(u32, Vec<Var>), Var>,
+    /// Where the alias is used whose body is being converted, if one is.
+    alias_use: Option<ByteRange>,
     /// The imported modules' interfaces.
     ifaces: &'a HashMap<ModuleId, &'a Interface>,
     /// The imports, for what modules are called here.
@@ -337,6 +339,7 @@ impl<'a> Infer<'a> {
             alias_memo: HashMap::default(),
             share_expansions: false,
             alias_scope: HashMap::default(),
+            alias_use: None,
             record_memo: HashMap::default(),
             ifaces,
             imports,

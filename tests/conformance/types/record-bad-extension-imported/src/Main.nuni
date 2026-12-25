@@ -1,0 +1,20 @@
+-- nuni-test: types.record.annotation
+-- expect: reject types
+module Main exposing (..)
+
+import B exposing (..)
+
+
+f : E Int -> Int
+f e =
+    0
+
+
+g : P (List a) a -> Int
+g e =
+    0
+
+
+h : E { y : Int } -> P {} Int -> Int
+h e p =
+    e.y + e.x + p.x

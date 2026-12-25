@@ -1,0 +1,11 @@
+-- nuni-test: types.duplicate
+-- expect: reject names
+module Main exposing (..)
+
+
+type Box a
+    = Empty
+
+
+type Box a
+    = Box a

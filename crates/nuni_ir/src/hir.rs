@@ -472,6 +472,21 @@ pub struct BinopDecl {
     pub exposed: bool,
 }
 
+/// The context of an annotation as it is written, whether its classes exist or not.
+#[derive(Clone, Debug, Default)]
+pub struct WrittenContext {
+    /// Its constraints.
+    pub constraints: Vec<ByteRange>,
+    /// Where the type after it starts.
+    pub tipe: u32,
+}
+
+/// Whether `at` lies inside one of the sorted, disjoint `ranges`.
+pub fn inside(ranges: &[ByteRange], at: ByteRange) -> bool {
+    let i = ranges.partition_point(|r| r.start <= at.start);
+    i > 0 && at.end <= ranges[i - 1].end
+}
+
 /// A module's canonical HIR.
 #[derive(Clone, Debug, Default)]
 pub struct Hir {
@@ -508,8 +523,10 @@ pub struct Hir {
     pub instances: Vec<InstanceDecl>,
     /// The context of each annotation that has one, by its root, sorted.
     pub contexts: Vec<(AnnId, Vec<Constraint>)>,
-    /// Where the type of each annotation starts, by its root, sorted: a context stands before.
-    pub type_starts: Vec<(AnnId, u32)>,
+    /// Where a constraint can be added to each annotation, by its root, sorted.
+    pub written_contexts: Vec<(AnnId, WrittenContext)>,
+    /// The declarations with an error in their text, in order: nothing else is reported in them.
+    pub flagged: Vec<ByteRange>,
     /// `let` definitions.
     pub let_defs: IndexVec<LetDefId, LetDef>,
     /// Expressions.

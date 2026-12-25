@@ -49,6 +49,10 @@ impl Infer<'_> {
                 wanted.push((u, eq, None));
             }
         }
+        // Types of one name, which is reported, are one to those that use it: the first has the
+        // instance.
+        let mut seen = HashSet::default();
+        wanted.retain(|&(u, class, _)| seen.insert((class, head(u))));
         for &(u, class, _) in &wanted {
             self.instances.insert((class, head(u)), Vec::new());
         }

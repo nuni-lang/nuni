@@ -10,7 +10,7 @@
 
 use nuni_base::hash::FxHashSet as HashSet;
 use nuni_base::{ByteRange, Symbol, codes};
-use nuni_ir::{DefIndex, GlobalRef, InstanceDecl, ItemKind, ItemRef, ModuleName, Owner};
+use nuni_ir::{inside, DefIndex, GlobalRef, InstanceDecl, ItemKind, ItemRef, ModuleName, Owner};
 use nuni_syntax::NodeId;
 use nuni_syntax::ast::{self, Type};
 
@@ -177,7 +177,11 @@ impl<'a> Lower<'a> {
         let derived = head.module == self.c.module
             && head.item.kind() == ItemKind::Union
             && (self.hir.unions[head.item.index() as usize].deriving.iter()).any(|c| c.0 == class);
-        let own = derived || self.hir.instances.iter().any(|i| i.class == class && i.head == head);
+        // One with an error in its text gives way to the next.
+        let whole = |i: &InstanceDecl| !inside(&self.hir.flagged, i.span);
+        let own = derived
+            || (self.hir.instances.iter())
+                .any(|i| i.class == class && i.head == head && whole(i));
         let other = if here == class_home { type_home } else { class_home };
         let elsewhere = self.foreign.interfaces.values().any(|iface| {
             iface.canonical == other

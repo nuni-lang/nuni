@@ -133,7 +133,10 @@ impl Infer<'_> {
                 self.generalize_binder(s.ty, outer, m.name_span);
                 let vars = self.generic_roots(s.order.as_deref().unwrap_or_default());
                 let context = self.positions(&s.context, &vars);
-                if context.first().is_none_or(|p| (p.class, p.var) != (self.local_class(c as u32), 0)) {
+                let root = self.find(s.ty);
+                let known = !matches!(self.content_of(root), Content::Error);
+                let own = (self.local_class(c as u32), 0);
+                if known && context.first().is_none_or(|p| (p.class, p.var) != own) {
                     self.report(codes::CLASS_VARIABLE, m.name_span, messages::PHANTOM_CLASS_VARIABLE);
                 }
                 self.method_context.push(context);
@@ -521,18 +524,17 @@ impl Infer<'_> {
         let ann = *self.annotated.get(&r)?;
         let new = messages::constraint(self.class_name(class), var);
         let at = |k: u32, text: String| (self.span(ByteRange { start: k, end: k }), text);
-        let edits = match self.hir.context(ann) {
-            [] => {
-                let k = self.hir.type_starts.binary_search_by_key(&ann, |t| t.0).ok()?;
-                vec![at(self.hir.type_starts[k].1, messages::context_of(&new))]
-            }
+        let written = &self.hir.written_contexts;
+        let written = &written[written.binary_search_by_key(&ann, |t| t.0).ok()?].1;
+        let edits = match &written.constraints[..] {
+            [] => vec![at(written.tipe, messages::context_of(&new))],
             [only] => {
                 vec![
-                    at(only.span.start, "(".into()),
-                    at(only.span.end, messages::next_in_context(&new) + ")"),
+                    at(only.start, "(".into()),
+                    at(only.end, messages::next_in_context(&new) + ")"),
                 ]
             }
-            [.., last] => vec![at(last.span.end, messages::next_in_context(&new))],
+            [.., last] => vec![at(last.end, messages::next_in_context(&new))],
         };
         Some(Fix { title: messages::add_constraint(&new), edits })
     }

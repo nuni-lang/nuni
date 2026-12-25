@@ -21,10 +21,10 @@ mod patterns;
 use std::sync::Arc;
 
 use nuni_base::hash::FxHashMap as HashMap;
-use nuni_base::{DiagKind, Diagnostic, FileId, Interner, ModuleId, Phase, Symbol, codes};
+use nuni_base::{ByteRange, DiagKind, Diagnostic, FileId, Interner, ModuleId, Phase, Span, Symbol, codes};
 use nuni_ir::builder::{TypeBuilder, tycon};
 use nuni_ir::{
-    Hir, IAlias, IBinop, IClass, ICtor, IInstance, IMethod, IUnion, IValue, Import, Interface,
+    Hir, IAlias, IBinop, IClass, ICtor, IInstance, IMethod, IUnion, IValue, Import, Interface, inside,
     ItemKind, ItemRef, Scheme, TypeId, TypeNode, TypeTable, TypeView, TypedIr, Visibility,
 };
 
@@ -68,6 +68,7 @@ pub struct ModuleOutput {
 pub fn check(hir: Hir, canon: Vec<Diagnostic>, input: &TypesInput<'_>) -> ModuleOutput {
     let ifaces = interfaces(input);
     let mut diagnostics = canon;
+    let before = diagnostics.len();
     let kind_input =
         kinds::Input { hir: &hir, ifaces: &ifaces, interner: input.interner, file: input.file };
     let (kinds, kind_errors) = kinds::declarations(&kind_input);
@@ -87,7 +88,17 @@ pub fn check(hir: Hir, canon: Vec<Diagnostic>, input: &TypesInput<'_>) -> Module
             &ifaces,
             input.imports,
         );
-        diagnostics.extend(type_diags);
+        // A method that does not even mention its class's variable was reported as that.
+        let said: Vec<Span> = diagnostics
+            .iter()
+            .filter(|d| d.code == codes::CLASS_VARIABLE)
+            .map(|d| d.primary)
+            .collect();
+        diagnostics.extend(
+            type_diags
+                .into_iter()
+                .filter(|d| d.code != codes::CLASS_VARIABLE || !said.contains(&d.primary)),
+        );
         typed
     } else {
         infer::untyped(hir)
@@ -109,9 +120,14 @@ pub fn check(hir: Hir, canon: Vec<Diagnostic>, input: &TypesInput<'_>) -> Module
                 input.file,
                 input.interner,
                 &tainted,
+                earlier_errors || !typed.hir.flagged.is_empty(),
             ));
         }
     }
+    let mut own = diagnostics.split_off(before);
+    let flagged = &typed.hir.flagged;
+    own.retain(|d| !inside(flagged, ByteRange::new(d.primary.start, d.primary.end)));
+    diagnostics.append(&mut own);
     let (interface, cut) = interface(input, &ifaces, &typed, &kinds);
     // The interface's builder cut a declared type at the depth: one `Limit`, unless inference
     // already reported the depth (the same type, seen through an annotation).

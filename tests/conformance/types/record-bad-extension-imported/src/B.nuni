@@ -1,0 +1,9 @@
+module B exposing (..)
+
+
+type alias E r =
+    { r | x : Int }
+
+
+type alias P r a =
+    { r | x : a }

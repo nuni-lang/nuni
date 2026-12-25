@@ -83,7 +83,7 @@ impl<'a> Infer<'a> {
                 };
                 if fields.is_empty() {
                     tail
-                } else if fields_ground {
+                } else if fields_ground && (ext.is_none() || self.alias_use.is_none()) {
                     // Ground fields: one range for every use (an instance unifies by range).
                     let range = match self.conv_fields.get(&(m, t)) {
                         Some(&r) => r,
@@ -106,7 +106,11 @@ impl<'a> Infer<'a> {
                         .iter()
                         .map(|&(f, x)| (f, self.import_type(m, x, subst, depth + 1)))
                         .collect();
-                    self.record(fs, tail)
+                    match self.alias_use {
+                        // What is given to an alias may be no record.
+                        Some(at) => self.extended(fs, tail, at),
+                        None => self.record(fs, tail),
+                    }
                 }
             }
         };
@@ -228,6 +232,7 @@ impl<'a> Infer<'a> {
         args: nuni_ir::Range<AnnId>,
         rigids: &mut HashMap<Symbol, Var>,
         depth: u32,
+        at: ByteRange,
     ) -> Var {
         let Some(&iface) = self.ifaces.get(&g.module) else { return self.fresh(Content::Error) };
         let Some(alias) = iface.aliases.get(g.item.index() as usize) else {
@@ -238,7 +243,10 @@ impl<'a> Infer<'a> {
             hir.ids(args).map(|a| self.annotation_type(a, rigids, depth + 1)).collect();
         let subst = Subst { names: &alias.params, vars: &arg_types };
         self.begin_import(g.module);
-        self.import_type(g.module, alias.body, &subst, 0)
+        let outer = self.alias_use.replace(at);
+        let t = self.import_type(g.module, alias.body, &subst, 0);
+        self.alias_use = outer;
+        t
     }
 }
 

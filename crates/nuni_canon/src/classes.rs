@@ -5,13 +5,13 @@
 
 use nuni_base::{ByteRange, Symbol, codes, graph};
 use nuni_ir::{
-    ClassDecl, Constraint, GlobalRef, ItemKind, ItemRef, MethodDecl, Owner, Visibility,
+    ClassDecl, Constraint, GlobalRef, ItemKind, ItemRef, MethodDecl, Owner, Visibility, inside,
 };
 use nuni_syntax::NodeId;
 use nuni_syntax::ast::{self, Type};
 
 use super::messages::{self, Constrained, Subject};
-use super::{Lower, NO_NAME, env, inside};
+use super::{Lower, NO_NAME, env};
 
 /// One method of a class as written: its annotation, and its `ValueDecl` when it has a default
 /// definition.
@@ -64,7 +64,7 @@ impl<'a> Lower<'a> {
             });
             let clash = self.declare(|l| &mut l.top_classes, item, name, name_span);
             let type_clash = name != NO_NAME
-                && !inside(&self.flagged, name_span)
+                && !inside(&self.hir.flagged, name_span)
                 && self.top_types.get(&name).is_some_and(|t| !self.poisoned.contains(t));
             if clash || type_clash {
                 let msg = messages::duplicate_class(self.text(name));

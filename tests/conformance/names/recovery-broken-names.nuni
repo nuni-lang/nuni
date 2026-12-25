@@ -1,0 +1,35 @@
+-- nuni-test: names.recovery
+-- expect: reject syntax
+module Main exposing (Broken, Shape(..), broken, f, g)
+
+
+type Broken
+    = One Int
+    | Two (
+
+
+type Shape
+    = Circle Broken
+    | Dot
+
+
+broken : Broken -> Int
+broken x =
+    case x of
+        One y -> y +
+
+
+f : Shape -> Broken -> Int
+f shape b =
+    case shape of
+        Circle (One z) ->
+            broken b + unknown
+
+
+g : Int
+g =
+    "a"
+
+
+h =
+    (|)

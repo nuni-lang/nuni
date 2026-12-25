@@ -91,7 +91,8 @@ impl Infer<'_> {
                 } else {
                     self.var_type(Symbol::from_raw(ext), rigids)
                 };
-                self.extended(fs, tail, hir.ann_span[ann])
+                let at = self.alias_use.unwrap_or(hir.ann_span[ann]);
+                self.extended(fs, tail, at)
             }
             AnnKind::Error => self.fresh(Content::Error),
         }
@@ -165,7 +166,8 @@ impl Infer<'_> {
     /// `{ ext | fields }` where `ext` is a type: a variable or the poison type extends the
     /// record, a record (an extensible alias applied to a record) is merged into it, the
     /// written fields winning (`Unify.hs:682`, `gatherFields`), and anything else is the
-    /// bad-extension error.
+    /// bad-extension error, at `at`: the use of the alias that the record is in, as what is
+    /// given to that is what is wrong.
     pub(super) fn extended(&mut self, fields: Vec<(Symbol, Var)>, ext: Var, at: ByteRange) -> Var {
         let e = self.find(ext);
         match self.content_of(e) {
@@ -206,8 +208,9 @@ impl Infer<'_> {
         depth: u32,
     ) -> Var {
         let hir = self.hir;
+        let at = hir.ann_span[ann];
         if g.module != hir.module {
-            return self.import_alias(g, args, rigids, depth);
+            return self.import_alias(g, args, rigids, depth, at);
         }
         let idx = g.item.index();
         let Some(decl) = hir.aliases.get(idx as usize) else { return self.fresh(Content::Error) };
@@ -223,12 +226,14 @@ impl Infer<'_> {
             return v;
         }
         self.work += 1;
-        if self.over_budget(hir.ann_span[ann]) {
+        if self.over_budget(at) {
             return self.fresh(Content::Error);
         }
         let mut names: HashMap<Symbol, Var> =
             decl.params.iter().copied().zip(arg_types.iter().copied()).collect();
+        let outer = self.alias_use.replace(at);
         let t = self.annotation_type(decl.body, &mut names, depth + 1);
+        self.alias_use = outer;
         // A poisoned expansion is not shared (its uses fail independently).
         let root = self.find(t);
         if self.is_ground(root) {

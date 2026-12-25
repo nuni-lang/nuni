@@ -1,0 +1,11 @@
+-- nuni-test: types.duplicate
+-- expect: reject names
+module Main exposing (..)
+
+
+type H
+    = A
+
+
+type H
+    = B (Int -> Int)

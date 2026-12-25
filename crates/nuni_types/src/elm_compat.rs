@@ -17,10 +17,11 @@ pub(crate) fn check_main(
     file: FileId,
     interner: &Interner,
     tainted: &[bool],
+    earlier_errors: bool,
 ) -> Vec<Diagnostic> {
     let hir = &typed.hir;
     let mains = hir.defs.iter_enumerated().filter(|(_, d)| d.name == Symbol::MAIN);
-    mains.filter_map(|(d, _)| check(typed, d, file, interner, tainted)).collect()
+    mains.filter_map(|(d, _)| check(typed, d, file, interner, tainted, earlier_errors)).collect()
 }
 
 /// The diagnostic of definition `d`, named `main`, if it is not a valid one: recursion first,
@@ -31,6 +32,7 @@ fn check(
     file: FileId,
     interner: &Interner,
     tainted: &[bool],
+    earlier_errors: bool,
 ) -> Option<Diagnostic> {
     let hir = &typed.hir;
     let at = hir.defs[d].name_span;
@@ -63,6 +65,10 @@ fn check(
         return error(codes::BAD_MAIN, messages::RECURSIVE_MAIN.into());
     }
     if tainted[ty.0 as usize] || string(ty) {
+        return None;
+    }
+    // Nothing is known of it, which is likely due to what else is wrong.
+    if earlier_errors && matches!(table.view(ty), TypeView::Var { .. }) {
         return None;
     }
     match table.view(table.unalias(ty)) {
