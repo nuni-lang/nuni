@@ -1,6 +1,6 @@
 [package]
-name = "elmx_elm_project"
-description = "Parity scaffolding: reads elm.json and ELM_HOME into a Project."
+name = "elmx_project"
+description = "Projects on disk: elmx.toml, its lock, the packages it depends on, and their modules."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

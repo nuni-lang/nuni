@@ -1,5 +1,5 @@
 //! A small, strict JSON reader (RFC 8259), enough for `elm.json`. Recursive descent with a
-//! depth limit; object keys keep their order. (`elmx_elm_project` has the same reader; it goes
+//! depth limit; object keys keep their order. (`elmx_project` has the same reader; it goes
 //! with the harness.)
 
 /// A JSON value.

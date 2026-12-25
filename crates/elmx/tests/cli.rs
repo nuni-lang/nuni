@@ -16,7 +16,6 @@ fn elmx(args: &[&str]) -> (String, String, i32) {
 fn elmx_as_is(args: &[&str]) -> (String, String, i32) {
     let out = Command::new(env!("CARGO_BIN_EXE_elmx"))
         .args(args)
-        .env("ELM_HOME", elm_home())
         // A trace exported in the caller's shell would change stderr.
         .env_remove("ELMX_TIMINGS")
         .output()
@@ -26,83 +25,6 @@ fn elmx_as_is(args: &[&str]) -> (String, String, i32) {
         String::from_utf8_lossy(&out.stderr).into_owned(),
         out.status.code().unwrap_or(-1),
     )
-}
-
-/// The modules of Elm's default imports (`Elm/Compiler/Imports.hs`).
-const CORE_MODULES: [&str; 11] = [
-    "Basics",
-    "Debug",
-    "List",
-    "Maybe",
-    "Result",
-    "String",
-    "Char",
-    "Tuple",
-    "Platform",
-    "Platform.Cmd",
-    "Platform.Sub",
-];
-
-/// A scratch `ELM_HOME` whose packages hold a stand-in elm/core 1.0.5: one module per default
-/// import, so `dump types` resolves them without the real package installed. Built once:
-/// the tests run on parallel threads.
-fn elm_home() -> &'static str {
-    static HOME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    HOME.get_or_init(build_elm_home)
-}
-
-fn build_elm_home() -> String {
-    let home = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("elm-home");
-    let packages = home.join("0.19.1/packages");
-    stub_package(&packages, "elm/core", "1.0.5", &CORE_MODULES, "");
-    // Every application lists elm/json too.
-    let core = "\"elm/core\": \"1.0.0 <= v < 2.0.0\"";
-    stub_package(&packages, "elm/json", "1.1.3", &["Json.Decode", "Json.Encode"], core);
-    home.to_string_lossy().into_owned()
-}
-
-/// A package whose modules each define one value.
-fn stub_package(
-    packages: &std::path::Path,
-    name: &str,
-    version: &str,
-    modules: &[&str],
-    deps: &str,
-) {
-    let dir = packages.join(name).join(version);
-    let exposed: Vec<String> = modules.iter().map(|m| format!("\"{m}\"")).collect();
-    let json = format!(
-        "{{\"type\": \"package\", \"name\": \"{name}\", \"summary\": \"\", \"license\": \"BSD-3-Clause\", \"version\": \"{version}\", \"exposed-modules\": [{}], \"elm-version\": \"0.19.0 <= v < 0.20.0\", \"dependencies\": {{{deps}}}, \"test-dependencies\": {{}}}}",
-        exposed.join(", ")
-    );
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("elm.json"), json).unwrap();
-    for m in modules {
-        let path = dir.join("src").join(format!("{}.elm", m.replace('.', "/")));
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(
-            path,
-            format!("module {m} exposing (..)\n{}\n\nstub =\n    0\n", stub_decls(m)),
-        )
-        .unwrap();
-    }
-}
-
-/// What a stand-in elm/core module declares so that the default imports resolve: the types
-/// and the operator they expose.
-fn stub_decls(module: &str) -> &'static str {
-    match module {
-        "Basics" => "\n\ntype Int\n    = Int\n\n\ntype Float\n    = Float\n",
-        "List" => "\n\ninfix right 5 (::) = cons\n\n\ncons a b =\n    b\n",
-        "Maybe" => "\n\ntype Maybe a\n    = Just a\n    | Nothing\n",
-        "Result" => "\n\ntype Result e a\n    = Ok a\n    | Err e\n",
-        "String" => "\n\ntype String\n    = String\n",
-        "Char" => "\n\ntype Char\n    = Char\n",
-        "Platform" => "\n\ntype Program flags model msg\n    = Program\n",
-        "Platform.Cmd" => "\n\ntype Cmd msg\n    = Cmd\n",
-        "Platform.Sub" => "\n\ntype Sub msg\n    = Sub\n",
-        _ => "",
-    }
 }
 
 fn write(name: &str, text: &str) -> String {
@@ -203,7 +125,8 @@ fn dump_usage_errors_say_what_was_wrong() {
 
 #[test]
 fn check_names_the_file_of_each_diagnostic() {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/header-only");
+    // As it is named from here.
+    let dir = "../../tests/fixtures/header-only";
     let (stdout, stderr, code) = elmx(&["check", dir]);
     assert_eq!((stdout.as_str(), code), ("Main: rejected (syntax)\n", 1));
     let file = std::path::Path::new(dir).join("src/Main.elm").display().to_string();
@@ -325,10 +248,7 @@ fn dump_cst_shows_every_node_kind() {
 fn app_dir(name: &str) -> String {
     let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    let json = r#"{"type": "application", "source-directories": ["src"], "elm-version": "0.19.1",
-        "dependencies": {"direct": {"elm/core": "1.0.5", "elm/json": "1.1.3"}, "indirect": {}},
-        "test-dependencies": {"direct": {}, "indirect": {}}}"#;
-    std::fs::write(dir.join("elm.json"), json).unwrap();
+    std::fs::write(dir.join("elmx.toml"), "[project]\nname = \"app\"\n").unwrap();
     let main = "module Main exposing (..)\n\nimport Missing\nimport Json.Decode\n\n\nx =\n    1\n";
     std::fs::write(dir.join("src/Main.elm"), main).unwrap();
     dir.to_string_lossy().into_owned()
@@ -408,45 +328,48 @@ fn check_reports_every_error_of_a_file_with_a_syntax_error() {
     assert_eq!(kinds, ["error [syntax 1001]", "error [types 4001]", "error [names 3001]"], "{err}");
 }
 
+/// An application whose `Main` is `main`, and which uses the package in `packages/broken`: its
+/// module imports one that nobody has.
+fn app_with_a_broken_package(name: &str, main: &str) -> String {
+    let dir = app_dir(name);
+    let root = std::path::Path::new(&dir);
+    std::fs::create_dir_all(root.join("packages/broken/src")).unwrap();
+    for (path, text) in [
+        ("src/Main.elm", main),
+        (
+            "elmx.toml",
+            "[project]\nname = \"app\"\n\n[dependencies]\n\"me/broken\" = { path = \"packages/broken\" }\n",
+        ),
+        ("packages/broken/elmx.toml", "[project]\nname = \"me/broken\"\nexposed = [\"Broken\"]\n"),
+        (
+            "packages/broken/src/Broken.elm",
+            "module Broken exposing (..)\n\nimport Nowhere\n\n\nstub =\n    0\n",
+        ),
+    ] {
+        std::fs::write(root.join(path), text).unwrap();
+    }
+    dir
+}
+
 #[test]
 fn check_lists_a_rejected_dependency() {
-    // A home whose elm/json imports a module nobody has: Elm would never have built it, so
-    // elmx reports it as a dependency failure.
-    let home = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("bad-elm-home");
-    let packages = home.join("0.19.1/packages");
-    stub_package(&packages, "elm/core", "1.0.5", &CORE_MODULES, "");
-    let core = "\"elm/core\": \"1.0.0 <= v < 2.0.0\"";
-    stub_package(&packages, "elm/json", "1.1.3", &["Json.Broken", "Json.Encode"], core);
-    std::fs::write(
-        packages.join("elm/json/1.1.3/src/Json/Broken.elm"),
-        "module Json.Broken exposing (..)\n\nimport Nowhere\n\n\nstub =\n    0\n",
-    )
-    .unwrap();
-    let dir = app_dir("dependency-app");
-    std::fs::write(
-        std::path::Path::new(&dir).join("src/Main.elm"),
-        "module Main exposing (..)\n\nimport Json.Broken\n\n\nx =\n    1\n",
-    )
-    .unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_elmx"))
-        .args(["check", "--message-format=short", &dir])
-        .env("ELM_HOME", &home)
-        .output()
-        .unwrap();
-    let (stdout, stderr) =
-        (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let dir = app_with_a_broken_package(
+        "dependency-app",
+        "module Main exposing (..)\n\nimport Broken\n\n\nx =\n    1\n",
+    );
+    let (stdout, stderr, code) = elmx(&["check", &dir]);
     assert_eq!(
-        stdout, "Main: blocked\ndependency elm/json Json.Broken: rejected (imports)\n",
+        stdout, "Main: blocked\ndependency me/broken Broken: rejected (imports)\n",
         "{stderr}"
     );
-    // The blocked module says why, at its import of the failed one.
-    let main = std::path::Path::new(&dir).join("src/Main.elm");
+    // The blocked module says why, at its import of the failed one, which is in a file one can open.
     let note = format!(
-        "{}:3:8: note [imports 2006]: `Json.Broken` has problems, so this module is not checked\n",
-        main.display()
+        "{dir}/src/Main.elm:3:8: note [imports 2006]: `Broken` has problems, so this module is not checked\n"
     );
     assert!(stderr.contains(&note), "{stderr}");
-    assert_eq!(out.status.code(), Some(1));
+    let error = format!("{dir}/packages/broken/src/Broken.elm:3:8: error [imports 2001]");
+    assert!(stderr.contains(&error), "{stderr}");
+    assert_eq!(code, 1);
 }
 
 #[test]
@@ -477,33 +400,6 @@ fn check_notes_an_import_cycle_and_what_it_blocks() {
             cycle("A"),
             path("Main")
         )
-    );
-}
-
-#[test]
-fn elmx_has_its_own_json_whatever_the_project_depends_on() {
-    // `elm init` makes every project depend on elm/json, whose modules need JavaScript.
-    let home = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("json-elm-home");
-    let packages = home.join("0.19.1/packages");
-    stub_package(&packages, "elm/core", "1.0.5", &CORE_MODULES, "");
-    let core = "\"elm/core\": \"1.0.0 <= v < 2.0.0\"";
-    stub_package(&packages, "elm/json", "1.1.3", &["Json.Decode", "Json.Encode"], core);
-    let dir = app_dir("own-json-app");
-    std::fs::write(
-        std::path::Path::new(&dir).join("src/Main.elm"),
-        "module Main exposing (..)\n\nimport Json.Decode\n\n\nx =\n    Json.Decode.decodeString Json.Decode.int \"1\"\n",
-    )
-    .unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_elmx"))
-        .args(["check", "--message-format=short", &dir])
-        .env("ELM_HOME", &home)
-        .output()
-        .unwrap();
-    assert_eq!(
-        String::from_utf8_lossy(&out.stdout),
-        "Main: ok\n",
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
     );
 }
 
@@ -556,58 +452,31 @@ fn an_unknown_name_offers_those_like_it() {
 fn check_finds_the_project_around_it() {
     let store = concat!(env!("CARGO_MANIFEST_DIR"), "/../../programs/links/src/Store.elm");
     let (out, err, code) = elmx_as_is(&["check", store]);
-    assert_eq!((out.as_str(), err.as_str(), code), ("No errors in 4 modules.\n", "", 0));
+    assert_eq!((out.as_str(), err.as_str(), code), ("No errors in 3 modules.\n", "", 0));
 }
 
 #[test]
 fn the_links_service_is_right() {
     let links = concat!(env!("CARGO_MANIFEST_DIR"), "/../../programs/links");
     let (out, err, code) = elmx(&["check", links]);
-    assert_eq!(
-        (out.as_str(), err.as_str(), code),
-        ("Main: ok\nMainTest: ok\nStore: ok\nToken: ok\n", "", 0)
-    );
+    assert_eq!((out.as_str(), err.as_str(), code), ("Main: ok\nMainTest: ok\nStore: ok\n", "", 0));
 }
 
 #[test]
 fn check_hides_a_dependency_only_a_broken_module_reaches() {
-    // As above, but `Main` has a syntax error: Elm never reads elm/json, so elmx (which reads
-    // it to check `Main`'s other declarations) does not list it.
-    let home = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("bad-elm-home-2");
-    let packages = home.join("0.19.1/packages");
-    stub_package(&packages, "elm/core", "1.0.5", &CORE_MODULES, "");
-    let core = "\"elm/core\": \"1.0.0 <= v < 2.0.0\"";
-    stub_package(&packages, "elm/json", "1.1.3", &["Json.Broken", "Json.Encode"], core);
-    std::fs::write(
-        packages.join("elm/json/1.1.3/src/Json/Broken.elm"),
-        "module Json.Broken exposing (..)\n\nimport Nowhere\n\n\nstub =\n    0\n",
-    )
-    .unwrap();
-    let dir = app_dir("hidden-dependency-app");
-    std::fs::write(
-        std::path::Path::new(&dir).join("src/Main.elm"),
-        "module Main exposing (..)\n\nimport Json.Broken\n\n\nx =\n    1 +\n",
-    )
-    .unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_elmx"))
-        .args(["check", "--message-format=short", &dir])
-        .env("ELM_HOME", &home)
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
+    let dir = app_with_a_broken_package(
+        "hidden-dependency-app",
+        "module Main exposing (..)\n\nimport Broken\n\n\nx =\n    1 +\n",
+    );
+    let (stdout, stderr, code) = elmx(&["check", &dir]);
     assert_eq!(stdout, "Main: rejected (syntax)\n", "{stderr}");
-    assert!(!stderr.contains("Json.Broken"), "{stderr}");
-    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(code, 1);
 }
 
 #[test]
-fn check_explains_a_module_a_dependency_shadows() {
+fn check_explains_a_module_the_core_library_shadows() {
     // regress: ce73ad6
-    // Elm never reads `src/Json/Decode.elm` here (a dependency exposes `Json.Decode`): `elm make
-    // src/Main.elm` and `elm make src/Json/Decode.elm` both succeed (checked with elm 0.19.1),
-    // so the project is fine. (A local `List.elm` would make Main's default `import List`
-    // ambiguous, as in Elm.)
+    // The core library's module of this name is the one that is imported, so the project is fine.
     let _ = std::fs::remove_dir_all(
         std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("shadowed-app"),
     );
@@ -705,7 +574,6 @@ fn timings_name_every_phase_in_order() {
     .unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_elmx"))
         .args(["check", "--message-format=short", &dir])
-        .env("ELM_HOME", elm_home())
         .env("ELMX_TIMINGS", "1")
         .output()
         .unwrap();
@@ -739,9 +607,7 @@ fn a_reader_that_goes_away_ends_output_not_the_exit_code() {
         .unwrap();
     for stream in ["stdout", "stderr"] {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_elmx"));
-        cmd.args(["check", "--message-format=short", &dir])
-            .env("ELM_HOME", elm_home())
-            .env_remove("ELMX_TIMINGS");
+        cmd.args(["check", "--message-format=short", &dir]).env_remove("ELMX_TIMINGS");
         if stream == "stdout" {
             cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
         } else {

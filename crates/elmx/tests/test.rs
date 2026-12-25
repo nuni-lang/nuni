@@ -53,10 +53,8 @@ fn project(name: &str, files: &[(&str, &str)]) -> PathBuf {
     let dir =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("test-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    let json = r#"{"type":"application","source-directories":["src"],"elm-version":"0.19.1",
-        "dependencies":{"direct":{"elm/core":"1.0.5"},"indirect":{}},
-        "test-dependencies":{"direct":{},"indirect":{}}}"#;
-    for (path, text) in files.iter().chain(&[("elm.json", json)]) {
+    let manifest = "[project]\nname = \"app\"\n";
+    for (path, text) in files.iter().chain(&[("elmx.toml", manifest)]) {
         let path = dir.join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
@@ -118,8 +116,8 @@ fn some_tests_and_their_results_for_machines() {
     assert!(lines[2].starts_with(r#"{"passed":1,"failed":1,"milliseconds":"#), "{out}");
     assert_eq!(elmx(&dir, &["test", "--filter", "nothing"]).0, 1);
     assert_eq!(elmx(&dir, &["test", "src/Shapes.elm", "--unknown"]).0, 2);
-    let (code, _, err) = elmx(&dir, &["test", "elm.json"]);
-    assert!(code == 2 && err.contains("elm.json is no module of the project"), "{err}");
+    let (code, _, err) = elmx(&dir, &["test", "elmx.toml"]);
+    assert!(code == 2 && err.contains("elmx.toml is no module of the project"), "{err}");
     assert_eq!(elmx(&dir, &["check"]).1, "No errors in 3 modules.\n");
 }
 

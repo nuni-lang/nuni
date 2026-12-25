@@ -120,6 +120,8 @@ struct Infer<'a> {
     alias_scope: HashMap<(u32, Vec<Var>), Var>,
     /// The imported modules' interfaces.
     ifaces: &'a HashMap<ModuleId, &'a Interface>,
+    /// The imports, for what modules are called here.
+    imports: &'a [elmx_ir::Import<'a>],
     /// Imported ground types, converted once per module and shared.
     conv_ground: HashMap<(ModuleId, TypeId), Var>,
     /// Imported records whose fields are all ground: their field range, converted once.
@@ -240,6 +242,7 @@ impl<'a> Infer<'a> {
         interner: &'a Interner,
         field_rank: &'a [u32],
         ifaces: &'a HashMap<ModuleId, &'a Interface>,
+        imports: &'a [elmx_ir::Import<'a>],
         tycon: &'a dyn Fn(&Hir, elmx_ir::GlobalRef) -> TyCon,
     ) -> Self {
         let mut inf = Infer {
@@ -261,6 +264,7 @@ impl<'a> Infer<'a> {
             alias_scope: HashMap::default(),
             record_memo: HashMap::default(),
             ifaces,
+            imports,
             conv_ground: HashMap::default(),
             conv_fields: HashMap::default(),
             tycon,
@@ -366,11 +370,12 @@ pub(crate) fn infer(
     interner: &Interner,
     field_rank: &[u32],
     ifaces: &HashMap<ModuleId, &Interface>,
+    imports: &[elmx_ir::Import<'_>],
     tycon: &dyn Fn(&Hir, elmx_ir::GlobalRef) -> TyCon,
 ) -> (TypedIr, Vec<Diagnostic>) {
     let n_exprs = hir.exprs.len();
     let inferred = |explain: Vec<u32>| {
-        let mut inf = Infer::new(&hir, file, interner, field_rank, ifaces, tycon);
+        let mut inf = Infer::new(&hir, file, interner, field_rank, ifaces, imports, tycon);
         inf.explain = explain;
         inf.other_values();
         for group in hir.sccs() {

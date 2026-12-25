@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use elmx_base::{ByteRange, DiagKind, Diagnostic, LineIndex, codes};
 use elmx_driver::{ModuleOutcome, Retain};
-use elmx_elm_project::json::{self, Value};
+use elmx_project::json::{self, Value};
 use elmx_syntax::dump::json_str as quote;
 use project::Loaded;
 
@@ -252,7 +252,7 @@ impl Server {
                 Ok(loaded) => {
                     let result = loaded.check(Retain::InterfacesOnly);
                     for m in &result.modules {
-                        if m.package != loaded.project.root || m.diagnostics.is_empty() {
+                        if !loaded.own(m) || m.diagnostics.is_empty() {
                             continue;
                         }
                         let Some(file) = loaded.path(m) else { continue };
@@ -263,12 +263,19 @@ impl Server {
                         let shown: Vec<String> =
                             shown.map(|d| self.encoding.diagnostic(m, d)).collect();
                         if !shown.is_empty() {
-                            found.entry(file).or_default().extend(shown);
+                            let there = found.entry(file).or_default();
+                            // Two projects that are open can have it both.
+                            let new = shown.into_iter().filter(|d| !there.contains(d));
+                            let new: Vec<String> = new.collect();
+                            there.extend(new);
                         }
                     }
                 }
+                // Its own project is not the reader's.
+                Err(_) if project::dependency(path) => {}
                 Err(why) => {
-                    let file = dir.map_or_else(|| path.clone(), |d| d.join("elm.json"));
+                    let file =
+                        dir.map_or_else(|| path.clone(), |d| d.join(elmx_project::manifest::FILE));
                     let range = range((0, 0), (0, 0));
                     found.entry(file).or_default().push(format!(
                         r#"{{"range":{range},"severity":1,"source":"elmx","message":{}}}"#,

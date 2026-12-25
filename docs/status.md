@@ -21,5 +21,7 @@ The server half works: `main : Task String ()`, files, processes, TCP and HTTP, 
 - Tools, all in `elmx` (`elmx help`): `new`, `run`, `build`, `check --fix`, `test`, `bench`, `format`, `doc`, `explain`,
   `lsp` (see [editors](editors.md)) and `--watch`. A build without `--release` compiles in parts and keeps those that did
   not change: `programs/links` builds in 0.35 s after an edit, 4.4 s with `--release`.
-- Next: dependencies between projects (a design of our own), then an HTTP client. Handing work between cores only if measured to pay.
+- Packages from directories and git repositories: `elmx.toml`, `elmx.lock`, `add`, `remove`, `update`, `tree`
+  (`elmx help`). `packages/token` is one, which `programs/links` uses.
+- Next: an HTTP client. Handing work between cores only if measured to pay.
 - Open: TLS, PostgreSQL, large request bodies (hyper is faster), long computations starving other connections of their core.

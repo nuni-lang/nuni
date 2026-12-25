@@ -3,17 +3,17 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use elmx_driver::{ModuleOutcome, ModuleSource, Options, Project, ProjectResult, Retain};
-use elmx_elm_project::{self as elm, Packages, core_library, test_library};
+use elmx_driver::{ModuleOutcome, ModuleSource, Options, Origin, Project, ProjectResult, Retain};
+use elmx_project::git::Store;
+use elmx_project::{self as elm, core_library, manifest, test_library};
 
 use super::Document;
-use crate::packages_root;
 
 pub(super) fn root(file: &Path) -> Option<&Path> {
     if library(file).is_some() {
         return None;
     }
-    file.ancestors().skip(1).find(|d| d.join("elm.json").is_file())
+    file.ancestors().skip(1).find(|d| d.join(manifest::FILE).is_file())
 }
 
 /// Where an editor finds the sources of a package that is built into the compiler.
@@ -38,13 +38,13 @@ fn source(name: &str) -> PathBuf {
 }
 
 pub(super) fn dependency(path: &Path) -> bool {
-    library(path).is_some() || packages_root().is_ok_and(|d| path.starts_with(d))
+    library(path).is_some() || crate::store().is_ok_and(|s| path.starts_with(s.root))
 }
 
 pub(super) struct Loaded {
     pub project: Project,
-    files: BTreeMap<String, PathBuf>,
-    dir: Option<PathBuf>,
+    /// By package and module; none for a package that is part of the compiler.
+    files: BTreeMap<(usize, String), PathBuf>,
     threads: usize,
 }
 
@@ -62,14 +62,9 @@ impl Loaded {
                 let files = packages[0]
                     .modules
                     .iter()
-                    .map(|m| (m.name.clone(), dir.join(source(&m.name))))
+                    .map(|m| ((0, m.name.clone()), dir.join(source(&m.name))))
                     .collect();
-                return Ok(Self {
-                    project: Project { packages, root: 0 },
-                    files,
-                    dir: None,
-                    threads,
-                });
+                return Ok(Self { project: Project { packages, root: 0 }, files, threads });
             }
             let bytes = match open.get(path) {
                 Some(doc) => doc.text.as_bytes().to_vec(),
@@ -77,37 +72,37 @@ impl Loaded {
                 None => return Err("Missing source file".into()),
             };
             let project = elm::load_file(bytes);
-            let files = BTreeMap::from([("Main".into(), path.to_owned())]);
-            return Ok(Self { project, files, dir: None, threads });
+            let files = BTreeMap::from([((0, "Main".into()), path.to_owned())]);
+            return Ok(Self { project, files, threads });
         };
-        let packages = packages_root()?;
-        let pkgs = Packages { root: &packages, solution: None };
-        let (mut project, mut paths) =
-            elm::load_with_threads(dir, &pkgs, threads).map_err(|e| e.to_string())?;
-        elm::add_tests(dir, &mut project, &mut paths).map_err(|e| e.to_string())?;
-        let modules = &mut project.packages[project.root].modules;
+        // What is not here yet is for a command to fetch, not for a letter typed.
+        let store = Store { online: false, ..crate::store()? };
+        let elm::Loaded { mut project, files: found } =
+            elm::load(dir, &store, threads, true).map_err(|e| e.to_string())?;
         let mut files = BTreeMap::new();
-        for (m, relative) in modules.iter_mut().zip(paths) {
-            let file = dir.join(relative);
-            if let Some(doc) = open.get(&file) {
-                m.bytes = doc.text.as_bytes().to_vec();
+        for (i, (package, found)) in project.packages.iter_mut().zip(found).enumerate() {
+            for (m, file) in package.modules.iter_mut().zip(found) {
+                if let Some(doc) = open.get(&file) {
+                    m.bytes = doc.text.as_bytes().to_vec();
+                }
+                files.insert((i, m.name.clone()), file);
             }
-            files.insert(m.name.clone(), file);
         }
+        let own = project.root;
         for (file, doc) in open {
             if root(file) != Some(dir) || files.values().any(|p| p == file) {
                 continue;
             }
-            let json = fs::read_to_string(dir.join("elm.json")).map_err(|e| e.to_string())?;
-            let manifest = elm::parse_elm_json(&json).map_err(|e| e.to_string())?;
-            let tests = test_library::DIRS.map(str::to_owned);
-            for sd in manifest.source_dirs.into_iter().chain(tests) {
-                if let Ok(rel) = file.strip_prefix(dir.join(sd))
+            for place in std::iter::once(elm::SOURCES).chain(test_library::DIRS) {
+                if let Ok(rel) = file.strip_prefix(dir.join(place))
                     && elm::is_module_path(rel)
                     && let Some(name) = elm::module_name(rel)
                 {
-                    files.insert(name.clone(), file.clone());
-                    modules.push(ModuleSource {
+                    files.insert((own, name.clone()), file.clone());
+                    if place != elm::SOURCES {
+                        project.packages[own].test_modules.push(name.clone());
+                    }
+                    project.packages[own].modules.push(ModuleSource {
                         name,
                         bytes: doc.text.as_bytes().to_vec(),
                         in_source_dir: true,
@@ -116,7 +111,12 @@ impl Loaded {
                 }
             }
         }
-        Ok(Self { project, files, dir: Some(dir.into()), threads })
+        Ok(Self { project, files, threads })
+    }
+
+    /// Whether the module's errors are the reader's to mend.
+    pub fn own(&self, m: &ModuleOutcome) -> bool {
+        m.package == self.project.root || self.project.packages[m.package].origin == Origin::Path
     }
 
     pub fn check(&self, retain: Retain) -> ProjectResult {
@@ -127,29 +127,22 @@ impl Loaded {
     }
 
     pub fn module(&mut self, path: &Path) -> Option<&mut ModuleSource> {
-        self.project.packages[self.project.root]
+        let root = self.project.root;
+        self.project.packages[root]
             .modules
             .iter_mut()
-            .find(|m| self.files.get(&m.name).is_some_and(|p| p == path))
+            .find(|m| self.files.get(&(root, m.name.clone())).is_some_and(|p| p == path))
     }
 
     pub fn path(&self, m: &ModuleOutcome) -> Option<PathBuf> {
+        if let Some(file) = self.files.get(&(m.package, m.name.clone())) {
+            return Some(file.clone());
+        }
         if m.package == self.project.root {
-            let files = &self.files;
-            return files
-                .get(&m.name)
-                .or_else(|| files.values().next().filter(|_| files.len() == 1))
-                .cloned();
+            // A file on its own is named by its header.
+            return self.files.values().next().filter(|_| self.files.len() == 1).cloned();
         }
-        let package = &self.project.packages[m.package].name;
-        if let Some(dir) = library_dir(package) {
-            return Some(dir.join(source(&m.name)));
-        }
-        let root = packages_root().ok()?;
-        let solution =
-            elm::solve(self.dir.as_ref()?, &Packages { root: &root, solution: None }).ok()?;
-        let (_, v) = solution.iter().find(|(n, _)| n == package)?;
-        Some(root.join(package).join(v.to_string()).join("src").join(source(&m.name)))
+        Some(library_dir(&self.project.packages[m.package].name)?.join(source(&m.name)))
     }
 
     pub fn location(&self, m: &ModuleOutcome) -> Option<PathBuf> {

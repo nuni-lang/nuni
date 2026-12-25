@@ -10,9 +10,9 @@ dependencies = [
  "elmx_c",
  "elmx_core",
  "elmx_driver",
- "elmx_elm_project",
  "elmx_format",
  "elmx_ir",
+ "elmx_project",
  "elmx_syntax",
 ]
 
@@ -63,15 +63,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "elmx_elm_project"
-version = "0.1.0"
-dependencies = [
- "elmx_base",
- "elmx_driver",
- "elmx_syntax",
-]
-
-[[package]]
 name = "elmx_format"
 version = "0.1.0"
 dependencies = [
@@ -106,6 +97,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "elmx_project"
+version = "0.1.0"
+dependencies = [
+ "elmx_base",
+ "elmx_driver",
+ "elmx_syntax",
+]
+
+[[package]]
 name = "elmx_recheck"
 version = "0.1.0"
 dependencies = [
@@ -123,11 +123,11 @@ dependencies = [
  "elmx_c",
  "elmx_core",
  "elmx_driver",
- "elmx_elm_project",
  "elmx_format",
  "elmx_ir",
  "elmx_low",
  "elmx_middle",
+ "elmx_project",
  "elmx_recheck",
  "elmx_syntax",
 ]

@@ -154,4 +154,7 @@ pub struct Import<'a> {
     pub module: ModuleId,
     /// Its interface; `None` for a kernel module (`Elm.Kernel.X`), which brings no names.
     pub interface: Option<&'a Interface>,
+    /// What the importing package calls it, which can differ from its own name; `None` with no
+    /// interface.
+    pub name: Option<Symbol>,
 }

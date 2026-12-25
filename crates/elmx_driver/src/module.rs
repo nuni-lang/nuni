@@ -11,7 +11,7 @@ use elmx_syntax::ast;
 use elmx_syntax::{SourceText, SyntaxTree};
 
 use crate::imports::{Component, Import, Target};
-use crate::{DEPENDENCY_CEILING, ModuleSource, Project, Verdict, decide, parse_options};
+use crate::{DEPENDENCY_CEILING, ModuleSource, Origin, Project, Verdict, decide, parse_options};
 
 /// One module, from its parse to its verdict: phase 1 fills its tree and what the tree says,
 /// phase 2 what the project says about it, and phase 3 reads it. Its file-local name table is
@@ -48,10 +48,14 @@ pub(crate) struct Module {
     /// verdict (they are elmx's to explain: a elmx bug, or an Elm accident Elm accepts and the
     /// ledger records). They stay among its diagnostics.
     pub(crate) trusted: bool,
+    /// Whether it may use `Debug`.
+    pub(crate) debug: bool,
 
     // Phase 2.
     /// Set by the merge, which interns it.
     pub(crate) canonical: Option<elmx_ir::ModuleName>,
+    /// The modules of other packages that have another name in this one's, with that name.
+    pub(crate) renamed: Vec<(elmx_ir::ModuleName, elmx_base::Symbol)>,
     /// Its own after the merge; until then (and for a module whose parse panicked) the empty
     /// source an empty tree is lexed from (I1, I3: a tree and its source agree).
     pub(crate) source: SourceText,
@@ -95,8 +99,10 @@ impl Module {
             shadowed_by: None,
             defaults: defaults_of(project, p),
             kernel: parse_options(&package.name).kernel,
-            trusted: p != project.root,
+            trusted: p != project.root && package.origin == Origin::Library,
+            debug: p == project.root || package.origin != Origin::Fetched,
             canonical: None,
+            renamed: Vec::new(),
             source: SourceText::new(Vec::new()).expect("an empty source"),
             imports: Vec::new(),
             targets: Vec::new(),
@@ -148,13 +154,20 @@ impl Module {
         id: impl Fn(usize) -> Option<ModuleId>,
         cycle: Option<(Component, &[Option<Component>])>,
     ) {
-        let (author, proj) =
-            project.packages[self.package].name.split_once('/').unwrap_or(("author", "project"));
-        self.canonical = Some(elmx_ir::ModuleName {
-            author: interner.intern(author),
-            project: interner.intern(proj),
-            module: interner.intern(&self.name),
-        });
+        let mut named = |package: usize, module: &str| {
+            let name = &project.packages[package].name;
+            let (author, proj) = name.split_once('/').unwrap_or(("author", "project"));
+            elmx_ir::ModuleName {
+                author: interner.intern(author),
+                project: interner.intern(proj),
+                module: interner.intern(module),
+            }
+        };
+        self.canonical = Some(named(self.package, &self.name));
+        let renames = &project.packages[self.package].renames;
+        let renames: Vec<_> =
+            renames.iter().map(|r| (named(r.package, &r.theirs), &r.ours)).collect();
+        self.renamed = renames.into_iter().map(|(m, ours)| (m, interner.intern(ours))).collect();
         for t in targets {
             let id = t.module().and_then(&id);
             if let Some(id) = id
@@ -164,8 +177,7 @@ impl Module {
             }
             self.targets.push(id);
         }
-        self.through =
-            if self.package == project.root { through } else { through.min(DEPENDENCY_CEILING) };
+        self.through = if self.trusted { through.min(DEPENDENCY_CEILING) } else { through };
         // Through Syntax, the import graph decides nothing: no Imports diagnostics, cycles or
         // import errors (and, in the scheduler, no blocking).
         if self.through < Phase::Imports {

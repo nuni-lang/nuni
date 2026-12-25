@@ -274,9 +274,11 @@ impl<'a> Lower<'a> {
             Lookup::Ambiguous(gs) => {
                 let homes: Vec<String> = gs
                     .iter()
-                    .map(|g| match self.foreign.interfaces.get(&g.module) {
-                        Some(i) => self.text(i.canonical.module).to_owned(),
-                        None => "List".to_owned(),
+                    .map(|g| match self.c.imports.iter().find(|i| i.module == g.module) {
+                        Some(elmx_ir::Import { name: Some(name), .. }) => {
+                            self.text(*name).to_owned()
+                        }
+                        _ => "List".to_owned(),
                     })
                     .collect();
                 let msg = messages::ambiguous(subject, &self.qualified_text(q, name), &homes);
@@ -441,7 +443,7 @@ impl<'a> Lower<'a> {
             let get = |s: &str| self.c.interner.get(s);
             let prefix = match spec.alias {
                 Some(a) => get(a),
-                None => Some(iface.canonical.module),
+                None => imp.name,
             };
             let mut exposing = Vec::new();
             for &(name, open) in spec.types {
@@ -462,14 +464,14 @@ impl<'a> Lower<'a> {
             let Some(imp) = given.next() else { return };
             let Some(iface) = imp.interface else { continue };
             let alias = node.alias().and_then(|a| a.name()).and_then(|k| self.sym_of(k));
-            let prefix = Some(alias.map_or(iface.canonical.module, |(_, s)| s));
+            let prefix = alias.map(|(_, s)| s).or(imp.name);
             let (open, entries) = match node.exposing() {
                 None => (false, Vec::new()),
                 Some(e) => self.exposing_entries(e),
             };
             let list: Vec<env::Exposed> = entries.iter().map(|&(e, _)| e).collect();
             let problems = self.foreign.import(imp.module, iface, prefix, open, &list);
-            let module = self.text(iface.canonical.module).to_owned();
+            let module = self.text(imp.name.unwrap_or(iface.canonical.module)).to_owned();
             for (k, p) in problems {
                 self.import_problem(p, entries[k].0, entries[k].1, &module);
             }

@@ -66,8 +66,15 @@ pub fn check(hir: Hir, canon: Vec<Diagnostic>, input: &TypesInput<'_>) -> Module
     let mut diagnostics = canon;
     let typed = if input.through >= Phase::Types {
         let tycon = |hir: &Hir, g| tycon(hir, &ifaces, input.module, input.canonical, g);
-        let (typed, type_diags) =
-            infer::infer(hir, input.file, input.interner, input.field_rank, &ifaces, &tycon);
+        let (typed, type_diags) = infer::infer(
+            hir,
+            input.file,
+            input.interner,
+            input.field_rank,
+            &ifaces,
+            input.imports,
+            &tycon,
+        );
         diagnostics.extend(type_diags);
         typed
     } else {

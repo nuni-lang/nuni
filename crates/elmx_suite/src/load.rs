@@ -15,7 +15,7 @@ use crate::json::{self, Value};
 
 /// A file as the one module of an application on elmx's own elm/core, as `elmx run` builds it.
 pub fn file(source: Vec<u8>) -> Project {
-    elmx_elm_project::load_file(source)
+    elmx_project::load_file(source)
 }
 
 /// An `elm.json`, as far as the loader reads it.
@@ -194,6 +194,7 @@ pub fn load(dir: &Path, prelude: &Path) -> Result<Project, String> {
         exposed: if elm.package { elm.exposed.clone() } else { Vec::new() },
         kernel_modules: kernel_modules(dir),
         modules,
+        ..Package::default()
     };
     with_dependencies(root, &elm, prelude)
 }
@@ -255,6 +256,7 @@ fn with_dependencies(mut root: Package, elm: &ElmJson, prelude: &Path) -> Result
             exposed: pj.exposed.clone(),
             kernel_modules: kernel_modules(&dir),
             modules: read_modules(&dir, &pj.source_dirs)?,
+            ..Package::default()
         });
     }
     Ok(Project { packages, root: 0 })

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::Instant;
 
-use elmx_elm_project::json::{Value, parse};
+use elmx_project::json::{Value, parse};
 use elmx_syntax::dump::json_str as quote;
 
 struct Editor {
@@ -74,8 +74,7 @@ impl Editor {
     fn project(&self) -> (String, String) {
         let dir = self.dir.join("src");
         fs::create_dir(&dir).unwrap();
-        fs::write(self.dir.join("elm.json"), include_str!("../../../programs/links/elm.json"))
-            .unwrap();
+        fs::write(self.dir.join("elmx.toml"), "[project]\nname = \"app\"\n").unwrap();
         fs::write(dir.join("A.elm"), A).unwrap();
         fs::write(dir.join("B.elm"), B).unwrap();
         (uri(&dir.join("A.elm")), uri(&dir.join("B.elm")))
@@ -457,5 +456,43 @@ fn tests_and_what_they_are_written_with() {
     e.open(&expect, &fs::read_to_string(path).unwrap());
     let r = e.query(&expect, "documentSymbol", 0, 0, "");
     assert!(at(&r, "result").as_array().unwrap().len() > 3);
+    e.finish();
+}
+
+#[test]
+fn a_package_beside_the_project() {
+    let mut e = Editor::new("beside", false);
+    let (a, _) = e.project();
+    let csv = e.dir.join("csv/src/Csv.elm");
+    fs::create_dir_all(csv.parent().unwrap()).unwrap();
+    let source = "module Csv exposing (cell)\n\ncell = \"x\"\n";
+    fs::write(&csv, source).unwrap();
+    let manifest = "[project]\nname = \"me/csv\"\nexposed = [\"Csv\"]\n";
+    fs::write(e.dir.join("csv/elmx.toml"), manifest).unwrap();
+    let manifest = "[project]\nname = \"app\"\n\n[dependencies]\n\"me/csv\" = { path = \"csv\", modules = { Csv = \"Table\" } }\n";
+    fs::write(e.dir.join("elmx.toml"), manifest).unwrap();
+    let main = "module A exposing (..)\n\nimport Table\n\nx = Table.cell\n";
+    fs::remove_file(e.dir.join("src/B.elm")).unwrap();
+    e.open(&a, main);
+    assert_eq!(at(&e.diagnostics(&a), "diagnostics"), &Value::Array(vec![]));
+    // By the name it has here, to the file it is in.
+    let csv_uri = uri(&csv.canonicalize().unwrap());
+    let r = e.query(&a, "definition", 4, 11, "");
+    assert_eq!(string(&r, "result.uri"), csv_uri);
+    let r = e.query(&a, "completion", 4, 10, "");
+    assert!(format!("{r:?}").contains("cell"), "{r:?}");
+    // What is typed there is seen here before it is saved.
+    e.open(&csv_uri, &source.replace("\"x\"", "1 + \"x\""));
+    let mut seen = [false, false];
+    for _ in 0..2 {
+        let r = e.read();
+        let count = at(&r, "params.diagnostics").as_array().unwrap().len();
+        match string(&r, "params.uri") {
+            u if u == a => seen[0] = count == 1,
+            u if u == csv_uri => seen[1] = count == 1,
+            u => panic!("{u}"),
+        }
+    }
+    assert_eq!(seen, [true, true]);
     e.finish();
 }

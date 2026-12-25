@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use elmx::report::{self, Format, Source};
 use elmx_base::{FileId, LineIndex};
-use elmx_elm_project::{ElmJson, parse_elm_json};
+use elmx_project::{Manifest, SOURCES, manifest, test_library};
 use elmx_syntax::{ParseOptions, SourceText, SyntaxTree, lex, parse};
 
 use super::{Output, directory};
@@ -30,11 +30,9 @@ pub(super) fn command(args: &[&str], o: &mut Output) -> Result<ExitCode, String>
     let mut files = Vec::new();
     if paths.is_empty() {
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-        let dir = root(&cwd).ok_or("format: no elm.json here, give files or -")?;
-        paths.extend(manifest(dir)?.source_dirs.iter().map(|d| dir.join(d)));
-        if dir.join("tests").is_dir() {
-            paths.push(dir.join("tests"));
-        }
+        let dir = root(&cwd).ok_or("format: no project here: which files, or -?")?;
+        let places = std::iter::once(SOURCES).chain(test_library::DIRS).map(|d| dir.join(d));
+        paths.extend(places.filter(|p| p.is_dir()));
         for path in paths {
             walk(&path, &mut files).map_err(|e| format!("{}: {e}", path.display()))?;
         }
@@ -64,13 +62,7 @@ pub(super) fn command(args: &[&str], o: &mut Output) -> Result<ExitCode, String>
 }
 
 fn root(dir: &Path) -> Option<&Path> {
-    dir.ancestors().find(|d| d.join("elm.json").is_file())
-}
-
-fn manifest(dir: &Path) -> Result<ElmJson, String> {
-    let path = dir.join("elm.json");
-    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    parse_elm_json(&text).map_err(|e| e.to_string())
+    dir.ancestors().find(|d| d.join(manifest::FILE).is_file())
 }
 
 fn walk(dir: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
@@ -105,7 +97,7 @@ fn one(path: &Path, check: bool, o: &mut Output) -> Result<bool, String> {
         fs::read(path).map_err(|e| format!("{label}: {e}"))?
     };
     let dir = directory(path).canonicalize().map_err(|e| format!("{label}: {e}"))?;
-    let package = root(&dir).and_then(|d| manifest(d).ok()).and_then(|m| m.name);
+    let package = root(&dir).and_then(|d| Manifest::read(d).ok()).map(|m| m.name);
     let options = elmx_driver::parse_options(package.as_deref().unwrap_or("app"));
     let text = SourceText::new(input).map_err(|e| format!("{label}: {e}"))?;
     let tree = read(&text, options);
@@ -140,7 +132,7 @@ fn one(path: &Path, check: bool, o: &mut Output) -> Result<bool, String> {
 }
 
 pub(super) fn replacement(path: &Path, input: &str) -> Option<String> {
-    let package = root(directory(path)).and_then(|d| manifest(d).ok()).and_then(|m| m.name);
+    let package = root(directory(path)).and_then(|d| Manifest::read(d).ok()).map(|m| m.name);
     let options = elmx_driver::parse_options(package.as_deref().unwrap_or("app"));
     let text = SourceText::new(input.as_bytes().to_vec()).ok()?;
     let tree = read(&text, options);

@@ -17,7 +17,7 @@ use elmx_core::Trap;
 use elmx_driver::{
     BuildOptions, ModuleSource, Options, ProjectResult, Retain, Roots, build, check,
 };
-use elmx_elm_project::json;
+use elmx_project::json;
 use elmx_ir::TypeView;
 use elmx_syntax::dump::json_str;
 
@@ -82,7 +82,7 @@ fn made(
     }
     let threads = default_threads();
     let (mut project, paths) = load_project(&dir, threads, true)?;
-    let wanted = chosen(command, &place, &files, &paths)?;
+    let wanted = chosen(command, &place, &files, &paths.root)?;
 
     let options = Options { threads, retain: Retain::TypedIr, ..Options::default() };
     let checked = check(&project, &options);
@@ -107,7 +107,9 @@ fn made(
         errln!(o, "{command}: no module in {} exposes a {}", place.display(), kind.what);
         return Ok(ExitCode::FAILURE);
     }
-    project.packages[project.root].modules.push(runner(kind, &found));
+    let root = &mut project.packages[project.root];
+    root.modules.push(runner(kind, &found));
+    root.test_modules.push(RUNNER.into());
     let options = BuildOptions {
         threads,
         entry: Some(RUNNER.into()),

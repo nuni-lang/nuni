@@ -16,7 +16,7 @@ elmx_ir = { path = "crates/elmx_ir" }
 elmx_canon = { path = "crates/elmx_canon" }
 elmx_types = { path = "crates/elmx_types" }
 elmx_driver = { path = "crates/elmx_driver" }
-elmx_elm_project = { path = "crates/elmx_elm_project" }
+elmx_project = { path = "crates/elmx_project" }
 elmx_recheck = { path = "crates/elmx_recheck" }
 elmx = { path = "crates/elmx" }
 elmx_core = { path = "crates/elmx_core" }

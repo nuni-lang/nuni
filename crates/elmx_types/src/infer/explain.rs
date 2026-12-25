@@ -142,7 +142,9 @@ impl Infer<'_> {
                         // As written: with its module, unless only the name fits.
                         let at = hir.expr_span[func];
                         let value = self.interner.resolve(m.values[i].name);
-                        let module = self.interner.resolve(m.canonical.module);
+                        let import = self.imports.iter().find(|i| i.module == g.module);
+                        let module = import.and_then(|i| i.name).unwrap_or(m.canonical.module);
+                        let module = self.interner.resolve(module);
                         Callee::Named(match (at.end - at.start) as usize > value.len() {
                             true => mismatch::qualified(module, value),
                             false => value.to_owned(),

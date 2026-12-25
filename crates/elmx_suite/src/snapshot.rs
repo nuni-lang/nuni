@@ -747,6 +747,7 @@ mod tests {
                 source("Dep", "module Dep exposing (x)\n\nx : Int\nx = \"one\"\n"),
                 source("Shadow", "module Shadow exposing (y)\n\ny = 1\n"),
             ],
+            ..elmx_driver::Package::default()
         });
         let dep = p.packages.len() - 1;
         let root = p.root;

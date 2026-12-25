@@ -1,11 +1,7 @@
 //! What tests and benchmarks are written with (`library/test`), built into the compiler. Only the
-//! modules in a project's `tests/` and `benchmarks/` see it, whatever `test-dependencies` says.
+//! modules in a project's `tests/` and `benchmarks/` see it.
 
-use std::path::Path;
-
-use elmx_driver::{ModuleSource, Package, Project};
-
-use crate::{LoadError, core_library, read_modules};
+use elmx_driver::{ModuleSource, Package};
 
 /// Its package's name.
 pub const NAME: &str = "elm-explorations/test";
@@ -38,33 +34,6 @@ pub fn package(core: Option<usize>) -> Package {
         exposed: exposed.map(str::to_owned).to_vec(),
         kernel_modules: vec!["Elm.Kernel.Host".to_owned()],
         modules: modules.to_vec(),
+        ..Package::default()
     }
-}
-
-/// Adds the modules of [`DIRS`] in `dir`, where there are any, to its project, with what they are
-/// written with, and their paths to `paths`. One that is in a source directory too is the
-/// project's already.
-pub fn add_tests(
-    dir: &Path,
-    project: &mut Project,
-    paths: &mut Vec<String>,
-) -> Result<(), LoadError> {
-    let dirs = DIRS.map(str::to_owned);
-    let dirs: Vec<String> = dirs.into_iter().filter(|d| dir.join(d).is_dir()).collect();
-    let found = read_modules(dir, &dirs)?;
-    let core = project.packages.iter().position(|p| p.name == core_library::NAME);
-    let library = project.packages.len();
-    let root = &mut project.packages[project.root];
-    for ((mut module, path), file) in found.modules.into_iter().zip(found.paths).zip(found.files) {
-        if paths.contains(&path) {
-            continue;
-        }
-        module.bytes =
-            std::fs::read(&file).map_err(|e| LoadError(format!("{}: {e}", file.display())))?;
-        root.modules.push(module);
-        paths.push(path);
-    }
-    root.direct_deps.push(library);
-    project.packages.push(package(core));
-    Ok(())
 }

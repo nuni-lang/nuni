@@ -133,7 +133,7 @@ fn the_bank_keeps_every_stages_invariants() {
         let mut project = load_case(case, &prelude).expect("loads").project;
         // The prelude's elm/core is Elm's, whose kernel is JavaScript; elmx's runs.
         for p in project.packages.iter_mut().filter(|p| p.name == "elm/core") {
-            *p = elmx_elm_project::core_library::package();
+            *p = elmx_project::core_library::package();
         }
         let Some(stages) = build(&project, Roots::Monomorphic).stages else { continue };
         programs += 1;

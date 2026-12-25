@@ -55,6 +55,8 @@ pub(crate) struct Scope<'a> {
     project: &'a Project,
     /// Per slot: its package.
     package: Vec<usize>,
+    /// Per slot: whether it is one of its package's tests.
+    test: Vec<bool>,
     /// Slots by (package, module name); several for a name in two source directories.
     by_name: HashMap<(usize, &'a str), Vec<usize>>,
     /// Per package: its direct dependencies' exposed modules, each with the slots exposing it.
@@ -83,10 +85,9 @@ impl<'a> Scope<'a> {
                 let mut f: HashMap<&str, Vec<usize>> = HashMap::default();
                 for &d in &pkg.direct_deps {
                     for e in &project.packages[d].exposed {
-                        // An `elm.json` may list a module twice; Elm reads the list into a set
-                        // (`Outline.flattenExposed` into `Map.fromKeys`).
+                        // One may be listed twice.
                         if let Some(slots) = by_name.get(&(d, e.as_str())) {
-                            let entry = f.entry(e.as_str()).or_default();
+                            let entry = f.entry(pkg.name_of(d, e)).or_default();
                             if !entry.contains(&slots[0]) {
                                 entry.push(slots[0]);
                             }
@@ -96,7 +97,9 @@ impl<'a> Scope<'a> {
                 f
             })
             .collect();
-        Scope { project, package, by_name, foreign }
+        let tests = |(&p, n): (&usize, &String)| project.packages[p].test_modules.contains(n);
+        let test = package.iter().zip(names).map(tests).collect();
+        Scope { project, package, test, by_name, foreign }
     }
 
     /// The direct dependency of slot `i`'s package that exposes a module of its name, if one
@@ -124,7 +127,18 @@ impl<'a> Scope<'a> {
                 diagnostics.push(Diagnostic::error(Phase::Imports, code, imp.span, msg));
                 Target::Problem
             };
+            let for_tests = |&m: &usize| {
+                if self.package[m] == p {
+                    self.test[m]
+                } else {
+                    pkg.test_deps.contains(&self.package[m])
+                }
+            };
             let t = match (local, dep) {
+                ([m], []) | ([], [m]) if !self.test[i] && for_tests(m) => problem(
+                    codes::IMPORT_NOT_FOUND,
+                    format!("`{name}` is there for tests and benchmarks only"),
+                ),
                 ([m], []) => Target::Module(*m),
                 ([_], [d, ..]) => problem(
                     codes::IMPORT_AMBIGUOUS,

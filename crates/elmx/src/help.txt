@@ -2,7 +2,7 @@ elmx: a compiler from Elm to native programs, with reference counting.
 
 COMMANDS
   elmx new <directory>
-      Makes a project there (`.` for this directory): elm.json, src/Main.elm, a test of it,
+      Makes a project there (`.` for this directory): elmx.toml, src/Main.elm, a test of it,
       .gitignore and README.md.
 
   elmx run [--release] [--message-format FORMAT] [file] [ARGUMENT...]
@@ -20,7 +20,7 @@ COMMANDS
       Compiles a native program that runs its `main`, a `Task String ()` (if it fails, its
       `String` goes to stderr and the exit status is 1), or prints it, a `String`, and a
       newline. With no file it is the module Main of the project around the current directory.
-      A file in a source directory of the nearest elm.json is built with that project's
+      A file in src/ beside the nearest elmx.toml is built with that project's
       modules and dependencies; any other file is a program by itself, with elm/core.
       The binary goes to OUT, by default .elmx/MODULE in the project (for a file by itself, in
       the current directory), and the C program to .elmx/MODULE.c.
@@ -32,7 +32,7 @@ COMMANDS
       backend's stages and the C compiler (cc) after the phases.
 
   elmx check [--fix] [--message-format FORMAT] [--through PHASE] [--jobs N] [directory | file]
-      Finds errors in the project whose elm.json is in the directory (by default the current
+      Finds errors in the project whose elmx.toml is in the directory (by default the current
       one) or the nearest one above it, and in its tests/ and benchmarks/ once the rest has
       none. A file stands for its project; one in no project is checked alone. Nothing is built.
       --fix makes the changes that errors offer where there is only one to make, if that
@@ -49,9 +49,8 @@ COMMANDS
       A module in an import cycle, or one that imports a module with problems, is not checked
       further; a note says why (2005, 2006) and counts as no error. A module with a syntax
       error still reports the errors of its other declarations.
-      elm/core is elmx's own; other dependencies' sources come from
-      $ELM_HOME/0.19.1/packages (ELM_HOME defaults to ~/.elm). A dependency's module elmx does
-      not accept is listed as `dependency PACKAGE Module: VERDICT`.
+      Packages that elmx.lock has and that are not on this machine yet are fetched. A module
+      of a package with errors is listed as `dependency PACKAGE Module: VERDICT`.
       PHASE is the last phase checked: syntax, imports, names, types, patterns (cases that are
       missing or never reached) or main (the default). --jobs N checks on at most N threads.
       ELMX_TIMINGS=1 prints each phase's wall and busy time in microseconds on stderr.
@@ -74,6 +73,24 @@ COMMANDS
       around the current directory. - reads stdin and writes stdout. --check writes nothing
       and lists the files that would change. A file with a syntax error is left alone.
 
+  elmx add [--dev] <directory | address> [VERSION]
+      Makes the project depend on a package. From a directory it is used as it is there. From
+      a git repository (https://github.com/owner/name, or without https://) it is the newest
+      version, or the one given; versions are the repository's tags, 1.2.0 or v1.2.0. One
+      without versions stays at the commit it is at now. --dev is for a package that only
+      tests/ and benchmarks/ use. PROJECTS says what is written.
+
+  elmx remove <name>
+      Takes the package out of elmx.toml.
+
+  elmx update [name | --lock]
+      Takes the newest version of each package in elmx.toml, or of the one named, that has the
+      same first number, and says where there is one with a higher first number: `add` takes
+      that. --lock takes none, and only makes elmx.lock fit an elmx.toml changed by hand.
+
+  elmx tree
+      The packages of the project and the version of each, under those that need them.
+
   elmx doc [name]
       What a module (Http), a value or a type (List.map, or only map) is for, in the project
       around the current directory, its dependencies and the core library. Without a name, the
@@ -93,6 +110,31 @@ COMMANDS
 
   elmx --version
       `elmx VERSION (release)`, or `(debug)` for a build with debug assertions.
+
+PROJECTS
+  A directory with an elmx.toml is a project, its sources in src/, its tests in tests/ and its
+  benchmarks in benchmarks/. A package is a project that says which modules others may import.
+
+      [project]
+      name = "me/shop"              # a package's name is owner/name
+      exposed = ["Shop"]            # what others may import; a program leaves it out
+
+      [dependencies]
+      "you/csv" = { git = "https://github.com/you/csv", version = "1.2.0" }
+      "you/pdf" = { git = "https://github.com/you/pdf", rev = "COMMIT, IN FULL" }
+      "me/money" = { path = "../money", modules = { Decimal = "MoneyDecimal" } }
+
+      [dev-dependencies]
+      "me/fixtures" = { path = "../fixtures" }
+
+  A program has one version of each package: the highest that the project or any of its packages
+  asks for. If the first numbers of two differ, that is an error. What the project itself takes
+  from a directory or at a commit is used by all. If two packages have a module of one name,
+  `modules` gives one another name in this project.
+  elmx.lock says at which commit each package is and what its content was: keep it with the
+  sources. Only add, remove and update write it, and only they look for versions. Packages are
+  fetched with the git of this machine and kept in ~/.cache/elmx/packages. Nothing in a package
+  is run, it cannot have C in it, and one from a repository cannot use Debug.
 
 EXIT CODES
   0  success

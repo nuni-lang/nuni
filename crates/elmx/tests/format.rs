@@ -50,12 +50,14 @@ fn standard_input() {
 fn nearest_project_and_non_hidden_sources() {
     let dir = scratch("project");
     fs::write(
-        dir.join("elm.json"),
-        r#"{"type":"application","source-directories":["one","two","tests"]}"#,
+        dir.join("elmx.toml"),
+        "[project]
+name = \"app\"
+",
     )
     .unwrap();
-    let selected = ["one/A.elm", "two/nested/B.elm", "tests/C.elm"];
-    let skipped = ["two/.cache/X.elm", "two/.hidden.elm", "two/a.txt", "unused/Z.elm"];
+    let selected = ["src/A.elm", "benchmarks/nested/B.elm", "tests/C.elm"];
+    let skipped = ["src/.cache/X.elm", "src/.hidden.elm", "src/a.txt", "unused/Z.elm"];
     for path in selected.into_iter().chain(skipped) {
         let file = dir.join(path);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -63,10 +65,8 @@ fn nearest_project_and_non_hidden_sources() {
     }
     let (code, out, err) = format(&dir, &["--check"], "");
     assert_eq!(code, 1, "{err}");
-    assert_eq!(out, "one/A.elm\ntests/C.elm\ntwo/nested/B.elm\n");
-    fs::write(dir.join("elm.json"), r#"{"type":"application","source-directories":["one","two"]}"#)
-        .unwrap();
-    assert_eq!(format(&dir.join("two/nested"), &[], "").0, 0);
+    assert_eq!(out, "benchmarks/nested/B.elm\nsrc/A.elm\ntests/C.elm\n");
+    assert_eq!(format(&dir.join("benchmarks/nested"), &[], "").0, 0);
     for path in selected {
         assert_eq!(fs::read_to_string(dir.join(path)).unwrap(), "x = 1\n");
     }
@@ -94,7 +94,7 @@ fn a_syntax_error_does_not_stop_the_batch() {
 #[test]
 fn a_kernel_package_uses_src_and_accepts_infix() {
     let dir = scratch("kernel");
-    fs::write(dir.join("elm.json"), r#"{"type":"package","name":"elm/core"}"#).unwrap();
+    fs::write(dir.join("elmx.toml"), "[project]\nname = \"elm/core\"\n").unwrap();
     fs::create_dir_all(dir.join("src")).unwrap();
     let file = dir.join("src/List.elm");
     fs::write(&file, "infix right 5 (::)=cons\ncons x xs=xs").unwrap();

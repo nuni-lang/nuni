@@ -1,6 +1,6 @@
 //! The driver: a pure function from an in-memory [`Project`] to per-module results.
 //!
-//! It touches no filesystem, network or `elm.json` (that is `elmx_elm_project`'s job). The
+//! It touches no filesystem, network or `elmx.toml` (that is `elmx_project`'s job). The
 //! pipeline (architecture: Concurrency model):
 //!
 //! 1. **Phase 1** (parallel): lex and parse every file, interning names into file-local
@@ -58,6 +58,31 @@ pub struct ModuleSource {
     pub in_source_dir: bool,
 }
 
+/// Where a package comes from, which says how far it is trusted.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Origin {
+    /// It is part of the compiler, or was accepted by another: its modules are checked through
+    /// [`DEPENDENCY_CEILING`], and a type error in one is the compiler's and stops nothing.
+    #[default]
+    Library,
+    /// A directory of the same author: checked as the root package is.
+    Path,
+    /// A copy of somebody's repository: checked as the root package is, and it may not use
+    /// `Debug`.
+    Fetched,
+}
+
+/// Another name for a dependency's module.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Rename {
+    /// The dependency, by index.
+    pub package: usize,
+    /// What the dependency calls the module.
+    pub theirs: String,
+    /// What it is imported as.
+    pub ours: String,
+}
+
 /// A package (or the root application) and its modules.
 #[derive(Clone, Debug, Default)]
 pub struct Package {
@@ -65,12 +90,20 @@ pub struct Package {
     pub name: String,
     /// Indices of the packages it depends on directly.
     pub direct_deps: Vec<usize>,
+    /// The modules of its direct dependencies that it imports under names of its own.
+    pub renames: Vec<Rename>,
+    /// Where it comes from; nothing asks the root's.
+    pub origin: Origin,
     /// Modules it exposes to its dependents.
     pub exposed: Vec<String>,
     /// Modules for which a kernel `.js` file exists (`Elm.Kernel.*` imports).
     pub kernel_modules: Vec<String>,
     /// Its modules.
     pub modules: Vec<ModuleSource>,
+    /// Those of `modules` that are tests or benchmarks, by name. Only they import each other.
+    pub test_modules: Vec<String>,
+    /// Those of `direct_deps` that only they import.
+    pub test_deps: Vec<usize>,
 }
 
 /// Everything to check.
@@ -91,7 +124,15 @@ pub enum Retain {
     TypedIr,
 }
 
-/// The last phase analysis runs for modules outside the root package (plan M3-D1, M4-D4):
+impl Package {
+    /// What this package calls module `name` of its dependency `package`.
+    pub fn name_of<'a>(&'a self, package: usize, name: &'a str) -> &'a str {
+        let rename = self.renames.iter().find(|r| r.package == package && r.theirs == name);
+        rename.map_or(name, |r| &r.ours)
+    }
+}
+
+/// The last phase analysis runs for modules of an [`Origin::Library`] (plan M3-D1, M4-D4):
 /// dependencies are type-checked, so a elmx bug in one shows. A dependency module with errors
 /// is trusted (Elm built it): its importers are still checked.
 pub const DEPENDENCY_CEILING: Phase = Phase::Types;
@@ -106,7 +147,7 @@ pub struct Options {
     /// The I12 test mode: a seeded interner (see `elmx_base::Interner::with_seed`).
     pub interner_seed: Option<u64>,
     /// The last phase to run: verdicts use the diagnostics of the phases up to it. Modules
-    /// outside the root package stop at [`DEPENDENCY_CEILING`] if it comes first.
+    /// of a library stop at [`DEPENDENCY_CEILING`] if it comes first.
     pub through: Phase,
     /// Faults injected into the check, for the driver's robustness tests.
     #[doc(hidden)]

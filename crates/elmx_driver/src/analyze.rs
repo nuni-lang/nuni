@@ -29,6 +29,8 @@ struct ModuleJob<'a> {
     canonical: ModuleName,
     /// Whether its package is a kernel package.
     kernel: bool,
+    /// Whether it may use `Debug`.
+    debug: bool,
     /// Its package's default imports.
     defaults: &'static [elmx_canon::ImportSpec],
     /// Per import, in order (the default ones first): the module and its interface (`None`
@@ -64,6 +66,31 @@ pub(crate) struct Analyzed {
     pub(crate) interface: Option<Arc<Interface>>,
 }
 
+/// An error at each use of `Debug`, which a package of somebody else's may not make.
+fn uses_of_debug(job: &ModuleJob<'_>, hir: &elmx_ir::Hir) -> Vec<Diagnostic> {
+    let is_debug = |import: &&elmx_ir::Import<'_>| {
+        import.interface.is_some_and(|i| {
+            let name = |s| job.interner.resolve(s);
+            (name(i.canonical.author), name(i.canonical.module)) == ("elm", "Debug")
+        })
+    };
+    let Some(debug) = job.imports.iter().find(is_debug) else { return Vec::new() };
+    let uses = hir
+        .exprs
+        .iter_enumerated()
+        .filter(|(_, e)| matches!(e, elmx_ir::ExprKind::Global(g) if g.module == debug.module));
+    uses.map(|(e, _)| {
+        let at = hir.expr_span[e];
+        Diagnostic::error(
+            Phase::Names,
+            codes::DEBUG_IN_PACKAGE,
+            Span::new(job.file, at.start, at.end),
+            crate::messages::DEBUG_IN_PACKAGE.to_owned(),
+        )
+    })
+    .collect()
+}
+
 /// Analyzes one module through `job.through`, under `catch_unwind`: a panic is an `Internal`
 /// diagnostic. Before Names nothing runs. It runs on the caller's thread, which must have a
 /// big stack ([`elmx_base::STACK_SIZE`]; the pool's workers have one).
@@ -96,7 +123,10 @@ fn analyze_module(job: &ModuleJob<'_>) -> Analyzed {
         if job.faults.panic {
             panic!("injected by the robustness test");
         }
-        let (hir, diagnostics) = elmx_canon::canonicalize(&input);
+        let (hir, mut diagnostics) = elmx_canon::canonicalize(&input);
+        if !job.debug {
+            diagnostics.extend(uses_of_debug(job, &hir));
+        }
         let mut out = elmx_types::check(hir, diagnostics, &types);
         if job.faults.limit {
             out.diagnostics.push(Diagnostic::limit(
@@ -147,9 +177,15 @@ impl Module {
             .targets
             .iter()
             .enumerate()
-            .map(|(k, t)| elmx_ir::Import {
-                module: t.unwrap_or(ModuleId(u32::MAX)),
-                interface: if a == Analysis::Alone { None } else { interfaces[k] },
+            .map(|(k, t)| {
+                let interface = if a == Analysis::Alone { None } else { interfaces[k] };
+                let own = interface.map(|i| i.canonical);
+                let renamed = self.renamed.iter().find(|r| Some(r.0) == own).map(|r| r.1);
+                elmx_ir::Import {
+                    module: t.unwrap_or(ModuleId(u32::MAX)),
+                    interface,
+                    name: renamed.or(own.map(|m| m.module)),
+                }
             })
             .collect();
         let out = analyze_module(&ModuleJob {
@@ -160,6 +196,7 @@ impl Module {
             interner,
             canonical: self.canonical(),
             kernel: self.kernel,
+            debug: self.debug,
             defaults: self.defaults,
             imports: &imports,
             field_rank,

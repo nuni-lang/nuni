@@ -3,30 +3,11 @@
 use std::path::Path;
 use std::process::ExitCode;
 
+use elmx_project::manifest;
+
 use super::{Output, USAGE};
 
-const FILES: [(&str, &str); 5] = [
-    (
-        "elm.json",
-        r#"{
-    "type": "application",
-    "source-directories": [
-        "src"
-    ],
-    "elm-version": "0.19.1",
-    "dependencies": {
-        "direct": {
-            "elm/core": "1.0.5"
-        },
-        "indirect": {}
-    },
-    "test-dependencies": {
-        "direct": {},
-        "indirect": {}
-    }
-}
-"#,
-    ),
+const FILES: [(&str, &str); 4] = [
     (
         "src/Main.elm",
         r#"module Main exposing (greeting, main)
@@ -87,10 +68,13 @@ pub(super) fn command(args: &[&str], o: &mut Output) -> Result<ExitCode, String>
         return Err(format!("new: unknown option {place:?}\n{USAGE}"));
     }
     let dir = Path::new(place);
-    if let Some((name, _)) = FILES[..3].iter().find(|(name, _)| dir.join(name).exists()) {
+    if let Some((name, _)) =
+        FILES[..2].iter().chain([&(manifest::FILE, "")]).find(|(name, _)| dir.join(name).exists())
+    {
         return Err(format!("new: {} is there already", dir.join(name).display()));
     }
-    for (name, text) in FILES {
+    let manifest = format!("[project]\nname = \"{}\"\n", name(dir));
+    for (name, text) in [(manifest::FILE, manifest.as_str())].into_iter().chain(FILES) {
         let path = dir.join(name);
         let error = |e: std::io::Error| format!("new: {}: {e}", path.display());
         std::fs::create_dir_all(path.parent().expect("in the project")).map_err(error)?;
@@ -102,4 +86,15 @@ pub(super) fn command(args: &[&str], o: &mut Output) -> Result<ExitCode, String>
     let first = if *place == "." { String::new() } else { format!("cd {place} && ") };
     outln!(o, "A new project is in {place}. To run it: {first}elmx run");
     Ok(ExitCode::SUCCESS)
+}
+
+/// A name for the project in `dir`, from the directory's.
+fn name(dir: &Path) -> String {
+    let full = std::path::absolute(dir).unwrap_or_default();
+    let own = full.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let own: String =
+        own.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let own = own.trim_matches(|c: char| !c.is_ascii_lowercase() && !c.is_ascii_digit());
+    let own = own.trim_start_matches(|c: char| !c.is_ascii_lowercase());
+    if own.is_empty() { "program".to_owned() } else { own.to_owned() }
 }

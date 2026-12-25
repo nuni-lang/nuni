@@ -540,7 +540,7 @@ mod tests {
     fn a_cut_ground_comparison_remembers_nothing() {
         let (hir, interner, ifaces) = (Hir::default(), Interner::new(), HashMap::default());
         let tycon = |_: &Hir, _: elmx_ir::GlobalRef| TyCon::INT;
-        let mut inf = Infer::new(&hir, FileId(0), &interner, &[], &ifaces, &tycon);
+        let mut inf = Infer::new(&hir, FileId(0), &interner, &[], &ifaces, &[], &tycon);
         let (a, b) = (nested_list(&mut inf), nested_list(&mut inf));
         // Started two levels above the depth, the comparison cuts at its third pair: the two
         // pairs above it were assumed equal while compared, and must not stay so.

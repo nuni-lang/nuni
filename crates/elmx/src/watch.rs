@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode};
 use std::time::{Duration, Instant, SystemTime};
 
+use elmx_project::{lock, manifest, neighbours};
+
 use super::{Output, project_at};
 
 /// How often the files are looked at.
@@ -39,10 +41,11 @@ pub(super) fn command(args: &[&str], o: &mut Output) -> Result<ExitCode, String>
     }
 }
 
-/// The sources at `root` and in it, each with when it was written and its size.
+/// The sources at `root` and in it, and in the directories it depends on, each with when it was written and its size.
 fn sources(root: &Path) -> BTreeMap<PathBuf, (Option<SystemTime>, u64)> {
     let mut found = BTreeMap::new();
-    let mut left = vec![root.to_owned()];
+    let mut left = neighbours(root);
+    left.push(root.to_owned());
     while let Some(path) = left.pop() {
         let Ok(meta) = std::fs::metadata(&path) else { continue };
         if meta.is_dir() {
@@ -53,7 +56,9 @@ fn sources(root: &Path) -> BTreeMap<PathBuf, (Option<SystemTime>, u64)> {
                     .filter(|e| e.file_type().is_ok_and(|t| !t.is_symlink()))
                     .map(|e| e.path()),
             );
-        } else if path.extension().is_some_and(|e| e == "elm") || path.ends_with("elm.json") {
+        } else if path.extension().is_some_and(|e| e == "elm")
+            || path.file_name().is_some_and(|n| n == manifest::FILE || n == lock::FILE)
+        {
             found.insert(path, (meta.modified().ok(), meta.len()));
         }
     }

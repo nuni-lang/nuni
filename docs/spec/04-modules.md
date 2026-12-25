@@ -1,7 +1,8 @@
 # 4. Modules and imports
 
-A project is a set of modules: the root application's or package's own, found under its source
-directories (`src/A/B.elm` is module `A.B`), and its dependencies', which `elm.json` names. This
+A project is a set of modules: the root application's or package's own, found in `src/`
+(`src/A/B.elm` is module `A.B`), and its dependencies', which `elmx.toml` names (`elmx help`,
+PROJECTS). There, a module of a dependency can be given another name for this project. This
 chapter says which module an import names and when a module is not compiled at all because of
 its imports (elm 0.19.1 `builder/src/Build.hs`, `builder/src/Elm/Details.hs`), and what a
 module's `main` may be. The imports rules are Imports-phase rules; the `main` rules are
@@ -18,9 +19,8 @@ Main-phase rules, checked after a module's patterns.
 named `List` makes every module's default import of `List` ambiguous (`imports.ambiguous`).
 
 <a id="imports.resolve"></a>
-**[imports.resolve]** An import in a module of package `P` names a module of `P` (from any of
-its source directories) or a module that one of `P`'s *direct* dependencies lists in its
-`exposed-modules`. Modules of indirect dependencies, and unexposed modules of direct ones, cannot
+**[imports.resolve]** An import in a module of package `P` names a module of `P` or a module that one of `P`'s *direct* dependencies lists as
+`exposed`, by the name `P` gives it if it does. Modules of indirect dependencies, and unexposed modules of direct ones, cannot
 be imported. Two files of one module name in different source directories make an import of it
 ambiguous, as do two direct dependencies exposing one name; elm 0.19.1 cannot be asked to judge
 the first case on its own, since it rejects two roots of one name before reading any import.

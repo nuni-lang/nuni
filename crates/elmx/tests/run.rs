@@ -1,6 +1,5 @@
 //! `elmx build` and `elmx run` (`docs/milestones/B1-runs.md`, CLI): output, files and exit
-//! codes. Each test works in a directory of its own, over an `ELM_HOME` holding the vendored
-//! prelude (`tests/prelude`).
+//! codes. Each test works in a directory of its own.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -8,21 +7,6 @@ use std::process::Command;
 /// The repository root.
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-/// An `ELM_HOME` whose packages are the vendored prelude. Made once: tests run on threads.
-fn elm_home() -> &'static Path {
-    static HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    HOME.get_or_init(|| {
-        let home = Path::new(env!("CARGO_TARGET_TMPDIR")).join("run-elm-home");
-        let versions = home.join("0.19.1");
-        std::fs::create_dir_all(&versions).expect("an ELM_HOME");
-        let packages = versions.join("packages");
-        if !packages.exists() {
-            std::os::unix::fs::symlink(repo().join("tests/prelude"), &packages).expect("a link");
-        }
-        home
-    })
 }
 
 /// A fresh working directory for test `name`.
@@ -45,7 +29,6 @@ fn elmx(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Ran {
     let out = Command::new(env!("CARGO_BIN_EXE_elmx"))
         .args(args)
         .current_dir(dir)
-        .env("ELM_HOME", elm_home())
         .env_remove("ELMX_CC")
         .envs(env.iter().copied())
         .output()
@@ -164,7 +147,6 @@ fn a_signal_ends_run_as_it_ends_the_program() {
     let status = Command::new(env!("CARGO_BIN_EXE_elmx"))
         .args(["run", "Main.elm"])
         .current_dir(&dir)
-        .env("ELM_HOME", elm_home())
         .env("ELMX_CC", &wrapper)
         .status()
         .expect("running elmx");

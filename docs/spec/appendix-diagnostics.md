@@ -82,6 +82,7 @@ verdict, first error or exit code counts it. A module a dependency's module shad
 | 3029 | `PATTERN_RECORD_CTOR` | BAD PATTERN | A record alias's constructor as a pattern. |
 | 3030 | `ANNOTATION_TOO_SHORT` | BAD TYPE ANNOTATION | An annotation with fewer arrows than parameters. |
 | 3031 | `INFIX_CONFLICT` | INFIX PROBLEM | Operators of one precedence that cannot be grouped. |
+| 3032 | `DEBUG_IN_PACKAGE` | | `Debug` in a package from a repository. |
 
 ## Types
 

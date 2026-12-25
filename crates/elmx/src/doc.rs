@@ -81,21 +81,23 @@ pub(super) fn command(args: &[&str], o: &mut Output) -> Result<ExitCode, String>
 /// Every module that can be imported here, the project's own first.
 fn modules() -> Result<Vec<Module>, String> {
     let dir = project_at(Path::new(".")).map_err(|e| e.to_string())?;
-    let project = match dir.filter(|d| d.join("elm.json").exists()) {
+    let project = match dir.filter(|d| d.join(elmx_project::manifest::FILE).exists()) {
         Some(dir) => load_project(&dir, default_threads(), true)?.0,
         None => {
-            let mut project = elmx_elm_project::load_file(Vec::new());
+            let mut project = elmx_project::load_file(Vec::new());
             project.packages[0].modules.clear();
             project
         }
     };
     let mut all = Vec::new();
-    for (i, package) in project.packages.iter().enumerate() {
+    let root = &project.packages[project.root];
+    for i in std::iter::once(project.root).chain(root.direct_deps.iter().copied()) {
+        let package = &project.packages[i];
         let mut modules: Vec<Module> = package
             .modules
             .iter()
             .filter(|m| i == project.root || package.exposed.contains(&m.name))
-            .map(|m| read(&m.name, m.bytes.clone()))
+            .map(|m| read(root.name_of(i, &m.name), m.bytes.clone()))
             .collect();
         modules.sort_by(|a, b| a.name.cmp(&b.name));
         all.append(&mut modules);

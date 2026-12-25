@@ -1,0 +1,5 @@
+[project]
+name = "links"
+
+[dependencies]
+"elmx/token" = { path = "../../packages/token" }

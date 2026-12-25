@@ -127,8 +127,20 @@ All are commands of `elmx`; `elmx help` says what each does.
   takes less time than typing the next letter. It writes nothing into a project.
 - `format` has one style and no settings (`docs/spec/09-formatting.md`), and refuses to write a file that would not read as
   the same program with the same comments.
-- `doc` reads the comments in sources; there is no site yet. Dependencies are still those of `elm.json` and are to get a
-  design of their own.
+- `doc` reads the comments in sources; there is no site yet.
+
+## Packages
+
+`elmx help` (PROJECTS) says what `elmx.toml` and `elmx.lock` hold. `crates/elmx_project` reads them.
+
+- A package is a git repository or a directory; there is no registry. Versions are tags.
+- One version of a package is in a program, so its types are the same everywhere. It is the highest anyone asks for, and
+  not the newest there is: nothing is searched for, and a new release changes nothing until somebody asks for it
+  (`resolve.rs`). Go chooses the same way.
+- A lock holds the commit and a hash of `elmx.toml` and `src/`. The hash is checked each time: a
+  damaged copy in the cache is fetched again.
+- git runs without hooks, and links in a repository become plain files. A package has no scripts and no C.
+- The language server never uses the network. It shows the errors of packages in directories too.
 
 ## Representation of records and tuples
 

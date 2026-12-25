@@ -26,11 +26,6 @@ const MODULES: &[(&str, &str)] = modules![
     "Sqlite.Decode": "Sqlite/Decode.elm", "Sqlite.Encode": "Sqlite/Encode.elm",
 ];
 
-/// Whether elmx has a module of this name itself. It then stands for that of any package, such as elm/json's.
-pub fn has(module: &str) -> bool {
-    module != HOST && MODULES.iter().any(|&(name, _)| name == module)
-}
-
 /// The package `elm/core`.
 pub fn package() -> Package {
     let mut kernel_modules: Vec<String> = MODULES
@@ -53,9 +48,13 @@ pub fn package() -> Package {
         .collect();
     Package {
         name: NAME.to_owned(),
-        direct_deps: Vec::new(),
-        exposed: MODULES.iter().map(|&(name, _)| name.to_owned()).filter(|name| name != HOST).collect(),
+        exposed: MODULES
+            .iter()
+            .map(|&(name, _)| name.to_owned())
+            .filter(|name| name != HOST)
+            .collect(),
         kernel_modules,
         modules,
+        ..Package::default()
     }
 }

@@ -71,7 +71,11 @@ impl Names {
             names.exposing(m, result, m.id, header.exposing());
         }
         let imported = |name: &str| {
-            m.imports.iter().copied().find(|id| result.modules[id.0 as usize].name == name)
+            m.imports.iter().copied().find(|id| {
+                let imported = &result.modules[id.0 as usize];
+                let package = &project.packages[m.package];
+                package.name_of(imported.package, &imported.name) == name
+            })
         };
         for spec in elmx_driver::defaults_of(project, m.package) {
             if let Some(id) = imported(spec.module) {

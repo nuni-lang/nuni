@@ -1,4 +1,4 @@
-//! A small, strict JSON reader (RFC 8259), enough for `elm.json`. Recursive descent with a
+//! A small, strict JSON reader (RFC 8259), enough for the language server. Recursive descent with a
 //! depth limit; object keys keep their order.
 
 /// A JSON value.

@@ -4,7 +4,7 @@ Put `elmx` on the editor's PATH or use the absolute path to the binary in the ex
 The editor starts `elmx lsp` and talks to it over standard input and output. Enable one
 Elm server at a time to avoid duplicate diagnostics and edits.
 
-The server checks the project of the nearest `elm.json` with the unsaved contents of open
+The server checks the project of the nearest `elmx.toml` with the unsaved contents of open
 files. That includes the modules in `tests/` and `benchmarks/`. Outside a project it checks the file alone. It offers formatting, quick fixes, hover,
 go to definition, document symbols, references, rename and completion. Try typing `List.`
 in an expression, or jump to the definition of `List.map`. The first jump writes a read-only
@@ -24,7 +24,7 @@ args = ["lsp"]
 
 [[language]]
 name = "elm"
-roots = ["elm.json"]
+roots = ["elmx.toml"]
 language-servers = ["elmx"]
 ```
 
@@ -36,7 +36,7 @@ With [Neovim 0.11 or later](https://neovim.io/doc/user/lsp/), add this to `init.
 vim.lsp.config("elmx", {
   cmd = { "elmx", "lsp" },
   filetypes = { "elm" },
-  root_markers = { "elm.json" },
+  root_markers = { "elmx.toml" },
 })
 vim.lsp.enable("elmx")
 ```

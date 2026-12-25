@@ -18,3 +18,7 @@ pub(crate) fn import_cycle(size: u32, next: &str) -> String {
 pub(crate) fn blocked_by(failed: &str) -> String {
     format!("`{failed}` has problems, so this module is not checked")
 }
+
+/// `DEBUG_IN_PACKAGE`, on a use of `Debug` in a package of somebody else's.
+pub(crate) const DEBUG_IN_PACKAGE: &str =
+    "a package cannot use `Debug`: it is for a program while it is being written";

@@ -316,6 +316,7 @@ fn title(d: &Diagnostic) -> &'static str {
         codes::PATTERN_RECORD_CTOR => "BAD PATTERN",
         codes::ANNOTATION_TOO_SHORT => "BAD ANNOTATION",
         codes::INFIX_CONFLICT => "PARENTHESES MISSING",
+        codes::DEBUG_IN_PACKAGE => "DEBUG IN A PACKAGE",
         codes::INFINITE_TYPE => "INFINITE TYPE",
         codes::REDUNDANT_PATTERN => "REDUNDANT PATTERN",
         codes::MISSING_PATTERNS => "MISSING BRANCHES",

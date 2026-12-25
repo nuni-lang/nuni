@@ -452,6 +452,10 @@ same a b c =
     a == b && b == c
 ```
 
+## 3032 DEBUG IN A PACKAGE
+
+`Debug` is for a program while it is being written: it prints what nobody asked for, or stops the program. A package that others fetch cannot use it, so take it out before you give a version its tag. In a project of your own and in packages you use from a directory it is fine.
+
 ## 4001 TYPE MISMATCH
 
 A value is of one type where another is needed. The message shows both, and marks the place where the two first meet, which is not always where the mistake is: a function that gets a wrong argument may be the wrong function. Elm converts nothing by itself: use `String.fromInt`, `toFloat`, `round` and the like. All branches of an `if` or a `case`, and all elements of a list, have the same type. With annotations on functions the message is nearer to the mistake.

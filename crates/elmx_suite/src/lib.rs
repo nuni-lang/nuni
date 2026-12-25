@@ -4,7 +4,7 @@
 //! extraction that headers and the harness compare in, the mutation operators, and the
 //! backend on test projects.
 //!
-//! It never solves dependencies or reads `ELM_HOME`: `elmx_elm_project` gives it only elmx's
+//! It never solves dependencies or reads `ELM_HOME`: `elmx_project` gives it only elmx's
 //! own elm/core.
 
 pub mod adversarial;

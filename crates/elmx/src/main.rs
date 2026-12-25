@@ -6,6 +6,7 @@
 //! (or `Main`), as `build` and `run` do. Exit codes: 0 success, 1 the checked code has errors,
 //! 2 usage, IO or C compiler errors; `run` exits as its program does.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -14,9 +15,11 @@ use elmx::report::{self, Format, Source};
 use elmx::toolchain::{self, CompileError, Profile};
 use elmx_base::{DiagKind, Diagnostic, LineIndex, Phase, codes};
 use elmx_driver::{
-    BuildOptions, Line, ModuleOutcome, Options, Project, ProjectResult, Retain, Roots, Verdict,
-    check,
+    BuildOptions, Line, ModuleOutcome, Options, Origin, Project, ProjectResult, Retain, Roots,
+    Verdict, check,
 };
+use elmx_project::git::Store;
+use elmx_project::manifest;
 use elmx_syntax::dump::json_str;
 
 /// The CLI's two output streams. A reader that goes away (`elmx check DIR | head`, a broken
@@ -64,6 +67,7 @@ mod fix;
 mod format;
 mod lsp;
 mod new;
+mod packages;
 mod test;
 mod watch;
 
@@ -71,30 +75,51 @@ const USAGE: &str = include_str!("usage.txt").trim_ascii_end();
 
 const HELP: &str = include_str!("help.txt").trim_ascii_end();
 
-/// `$ELM_HOME/0.19.1/packages` (`ELM_HOME` defaults to `~/.elm`), where Elm installs
-/// package sources.
-fn packages_root() -> Result<std::path::PathBuf, String> {
-    let home = match std::env::var_os("ELM_HOME") {
-        Some(h) => std::path::PathBuf::from(h),
-        None => std::path::PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?)
-            .join(".elm"),
-    };
-    Ok(home.join("0.19.1/packages"))
+/// Where packages from repositories are kept.
+fn store() -> Result<Store, String> {
+    let cache = toolchain::cache_dir().ok_or("neither HOME nor XDG_CACHE_HOME is set")?;
+    Ok(Store { root: cache.join("packages"), online: true, tell: true })
 }
 
-/// The project in `dir`, with its tests or without, and the path of each of its modules from
-/// here.
-fn load_project(dir: &Path, threads: usize, tests: bool) -> Result<(Project, Vec<String>), String> {
-    let packages = packages_root()?;
-    let packages = elmx_elm_project::Packages { root: &packages, solution: None };
-    let (mut project, mut paths) =
-        elmx_elm_project::load_with_threads(dir, &packages, threads).map_err(|e| e.to_string())?;
-    if tests {
-        elmx_elm_project::add_tests(dir, &mut project, &mut paths).map_err(|e| e.to_string())?;
+/// The files of a project's modules, as they are named from here.
+struct Paths {
+    /// Those of the root package's modules, in order.
+    root: Vec<String>,
+    /// Those of the packages that have files, by package and module.
+    others: HashMap<(usize, String), String>,
+}
+
+impl Paths {
+    /// One file, on its own.
+    fn one(path: &str) -> Paths {
+        Paths { root: vec![path.to_owned()], others: HashMap::new() }
     }
-    let near = if dir.as_os_str() == "." { Path::new("") } else { dir };
-    let paths = paths.iter().map(|p| near.join(p).display().to_string()).collect();
-    Ok((project, paths))
+
+    /// What messages call `m`.
+    fn of(&self, project: &Project, m: &ModuleOutcome) -> String {
+        if m.package == project.root {
+            // A file on its own is named by its header, not by its place in the project.
+            let modules = &project.packages[project.root].modules;
+            let at = modules.iter().position(|source| source.name == m.name);
+            return self.root.get(at.unwrap_or(0)).cloned().unwrap_or_else(|| m.name.clone());
+        }
+        let file = self.others.get(&(m.package, m.name.clone())).cloned();
+        file.unwrap_or_else(|| format!("{}:{}", project.packages[m.package].name, m.name))
+    }
+}
+
+/// The project in `dir`, with its tests or without, and the files of its modules.
+fn load_project(dir: &Path, threads: usize, tests: bool) -> Result<(Project, Paths), String> {
+    let elmx_project::Loaded { project, files } =
+        elmx_project::load(dir, &store()?, threads, tests).map_err(|e| e.to_string())?;
+    let here = |p: &PathBuf| near(p.strip_prefix(".").unwrap_or(p)).display().to_string();
+    let mut others = HashMap::new();
+    for (i, (package, files)) in project.packages.iter().zip(&files).enumerate().skip(1) {
+        others
+            .extend(package.modules.iter().zip(files).map(|(m, f)| ((i, m.name.clone()), here(f))));
+    }
+    let root = files[project.root].iter().map(here).collect();
+    Ok((project, Paths { root, others }))
 }
 
 /// `dump types --expressions`: every expression's type, ordered by start, then end
@@ -222,7 +247,7 @@ fn run(args: &[String], o: &mut Output) -> Result<ExitCode, String> {
             let (file, json, expressions) = dump_args(what, rest)?;
             let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
             if *what == "types" {
-                let project = elmx_elm_project::load_file(bytes);
+                let project = elmx_project::load_file(bytes);
                 let options = Options { retain: Retain::TypedIr, ..Options::default() };
                 let result = check(&project, &options);
                 let m = result.modules.iter().find(|m| m.package == 0).ok_or("no module")?;
@@ -257,6 +282,10 @@ fn run(args: &[String], o: &mut Output) -> Result<ExitCode, String> {
         ["explain", rest @ ..] => explain::command(rest, o),
         ["lsp", rest @ ..] => lsp::command(rest),
         ["doc", rest @ ..] => doc::command(rest, o),
+        ["add", rest @ ..] => packages::add(rest, o),
+        ["remove", rest @ ..] => packages::remove(rest, o),
+        ["update", rest @ ..] => packages::update(rest, o),
+        ["tree", rest @ ..] => packages::tree(rest, o),
         ["new", rest @ ..] => new::command(rest, o),
         [command @ ("build" | "run"), rest @ ..] => build_command(command, rest, o),
         ["check", rest @ ..] => {
@@ -269,7 +298,7 @@ fn run(args: &[String], o: &mut Output) -> Result<ExitCode, String> {
                 Some(dir) => load_project(dir, threads, false)?,
                 None => {
                     let bytes = std::fs::read(&place).map_err(|e| format!("{place}: {e}"))?;
-                    (elmx_elm_project::load_file(bytes), vec![place.clone()])
+                    (elmx_project::load_file(bytes), Paths::one(&place))
                 }
             };
             let options = Options { through, threads, ..Options::default() };
@@ -277,7 +306,7 @@ fn run(args: &[String], o: &mut Output) -> Result<ExitCode, String> {
             let mut result = check(&project, &options);
             let mut fixed = 0;
             if fixes {
-                (result, fixed) = fix::apply(&mut project, &paths, result, &options)?;
+                (result, fixed) = fix::apply(&mut project, &paths.root, result, &options)?;
             }
             // The tests after what they are of, which must not need them.
             if let Some(dir) =
@@ -290,32 +319,19 @@ fn run(args: &[String], o: &mut Output) -> Result<ExitCode, String> {
                 result = check(&project, &options);
                 if fixes {
                     let more;
-                    (result, more) = fix::apply(&mut project, &paths, result, &options)?;
+                    (result, more) = fix::apply(&mut project, &paths.root, result, &options)?;
                     fixed += more;
                 }
             }
             if fixed > 0 && format == Format::Human {
                 outln!(o, "Fixed {}.", count(fixed, "error"));
             }
-            // The loader returns one relative path per module of the root package, in order.
-            let path_of: std::collections::HashMap<&str, &str> = project.packages[project.root]
-                .modules
-                .iter()
-                .zip(&paths)
-                .map(|(m, p)| (m.name.as_str(), p.as_str()))
-                .collect();
             let output_start = std::time::Instant::now();
             let listing = elmx_driver::listing(&project, &result);
             let (mut problems, mut unchecked) = (0, 0);
             for l in &listing.modules {
                 let m = &result.modules[l.module];
-                let root = m.package == project.root;
-                let label = match path_of.get(m.name.as_str()) {
-                    Some(p) if root => (*p).to_owned(),
-                    // A file on its own is named by its header.
-                    None if root => place.clone(),
-                    _ => format!("{}:{}", project.packages[m.package].name, m.name),
-                };
+                let label = paths.of(&project, m);
                 if l.diagnostics {
                     for d in &m.diagnostics {
                         problems += usize::from(d.kind != DiagKind::Note);
@@ -402,18 +418,18 @@ fn message_format<'s>(command: &str, args: &[&'s str]) -> Result<(Format, Vec<&'
     Ok((format.unwrap_or(Format::Human), rest))
 }
 
-/// The directory of the project `place`, a directory or a file, is in: the nearest elm.json's,
+/// The directory of the project `place`, a directory or a file, is in: the nearest elmx.toml's,
 /// upward. `None` for a file outside any project.
 fn project_at(place: &Path) -> std::io::Result<Option<PathBuf>> {
     let error =
         |e: std::io::Error| std::io::Error::new(e.kind(), format!("{}: {e}", place.display()));
     let is_file = std::fs::metadata(place).map_err(error)?.is_file();
     let start = if is_file { directory(place) } else { place };
-    if start.join("elm.json").exists() {
+    if start.join(manifest::FILE).exists() {
         return Ok(Some(start.to_owned()));
     }
     let full = start.canonicalize().map_err(error)?;
-    match full.ancestors().skip(1).find(|d| d.join("elm.json").exists()) {
+    match full.ancestors().skip(1).find(|d| d.join(manifest::FILE).exists()) {
         Some(dir) => Ok(Some(near(dir))),
         None if is_file => Ok(None),
         // Loading it says what is missing.
@@ -498,12 +514,12 @@ fn build_command(command: &str, args: &[&str], o: &mut Output) -> Result<ExitCod
     let (file, out, release) = build_args(command, args)?;
     let load_start = std::time::Instant::now();
     let owner = match file {
-        Some(file) => elmx_elm_project::project_of(Path::new(file))
+        Some(file) => elmx_project::project_of(Path::new(file))
             .map_err(|e| e.to_string())?
             .map(|(dir, entry)| (near(&dir), entry)),
         None => {
             let dir = project_at(Path::new(".")).map_err(|e| e.to_string())?;
-            let dir = dir.filter(|d| d.join("elm.json").exists());
+            let dir = dir.filter(|d| d.join(manifest::FILE).exists());
             Some((
                 dir.ok_or_else(|| format!("{command}: no project here: which file?\n{USAGE}"))?,
                 "Main".into(),
@@ -525,11 +541,11 @@ fn build_command(command: &str, args: &[&str], o: &mut Output) -> Result<ExitCod
         None => {
             let file = file.expect("a file in no project");
             let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
-            (elmx_elm_project::load_file(bytes), vec![file.to_owned()], None)
+            (elmx_project::load_file(bytes), Paths::one(file), None)
         }
     };
     if let Some(out) = out {
-        check_output(&paths, Path::new(out))?;
+        check_output(&paths.root, Path::new(out))?;
     }
     let load = load_start.elapsed();
     let options = BuildOptions {
@@ -583,29 +599,21 @@ fn build_command(command: &str, args: &[&str], o: &mut Output) -> Result<ExitCod
 fn problems(
     o: &mut Output,
     project: &Project,
-    paths: &[String],
+    paths: &Paths,
     result: &ProjectResult,
     backend: &[Diagnostic],
     format: Format,
 ) -> usize {
-    // A path per module, in order; a file on its own is named by its header, not by its module's
-    // place in the project.
-    let modules = &project.packages[project.root].modules;
-    let label = |m: &ModuleOutcome| match m.package == project.root {
-        true => {
-            let at = modules.iter().position(|source| source.name == m.name);
-            paths.get(at.unwrap_or(0)).cloned().unwrap_or_else(|| m.name.clone())
-        }
-        false => format!("{}:{}", project.packages[m.package].name, m.name),
-    };
-    let root = result.modules.iter().filter(|m| m.package == project.root);
+    let own = result.modules.iter().filter(|m| {
+        m.package == project.root || project.packages[m.package].origin != Origin::Library
+    });
     let mut problems = 0;
-    for d in root.flat_map(|m| &m.diagnostics).chain(backend) {
+    for d in own.flat_map(|m| &m.diagnostics).chain(backend) {
         let m = result.modules.iter().find(|m| m.file == d.primary.file);
         let m = m.expect("a diagnostic is in a module's file");
         problems += usize::from(d.kind != DiagKind::Note);
         if format != Format::Human || d.code != codes::BLOCKED_BY {
-            print_problem(o, d, m, &label(m), format);
+            print_problem(o, d, m, &paths.of(project, m), format);
         }
     }
     if format == Format::Human && problems > 0 {

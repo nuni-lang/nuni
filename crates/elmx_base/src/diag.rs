@@ -191,6 +191,8 @@ pub mod codes {
     pub const ANNOTATION_TOO_SHORT: DiagCode = DiagCode(3030);
     /// Operators of equal precedence that cannot be grouped.
     pub const INFIX_CONFLICT: DiagCode = DiagCode(3031);
+    /// A fetched package that uses `Debug`.
+    pub const DEBUG_IN_PACKAGE: DiagCode = DiagCode(3032);
 
     // 4xxx — types.
     /// Two types that do not unify.
