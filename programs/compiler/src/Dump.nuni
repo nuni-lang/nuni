@@ -1,16 +1,21 @@
-module Dump exposing (nodes, problems, tokens)
+module Dump exposing (definitions, expressions, nodes, problem, problems, tokens)
 
 {-| What `nuni dump` and `nuni check` print, so that the two compilers can be compared.
 
-@docs tokens, nodes, problems
+@docs tokens, nodes, problems, definitions, expressions, problem
 
 -}
 
 import Bytes exposing (Bytes)
+import Infer.State
 import Lexer exposing (Lexed)
 import Problem exposing (Problem(..), Report)
+import Program exposing (Checked)
+import Resolve.Scope
 import Syntax exposing (Node)
 import Token exposing (Kind(..), Token)
+import Tree exposing (Tree)
+import Type
 
 
 {-| The tokens of a module, one per line: kind, bytes and text.
@@ -146,3 +151,89 @@ compareReports : Report -> Report -> Order
 compareReports a b =
     compare ( a.start, a.end, ( Problem.code a.problem, Problem.message a.problem ) )
         ( b.start, b.end, ( Problem.code b.problem, Problem.message b.problem ) )
+
+
+
+-- TYPES
+
+
+{-| The type of everything that a module defines, one per line and in order.
+-}
+definitions : Checked -> String
+definitions { typed } =
+    typed.definitions
+        |> List.map (\( name, scheme ) -> name ++ " : " ++ Type.schemeToString scheme ++ "\n")
+        |> String.concat
+
+
+{-| The type of every expression in a module, one per line and an expression before those in it, with where it is.
+-}
+expressions : Checked -> String
+expressions { tree, typed } =
+    typed.expressions
+        |> List.sortBy (\( { first, end }, _ ) -> ( first, -end ))
+        |> List.map
+            (\( { first, end }, scheme ) ->
+                position tree first ++ "-" ++ position tree end ++ " " ++ Type.schemeToString scheme ++ "\n"
+            )
+        |> String.concat
+
+
+{-| The line and the column at which a token starts.
+-}
+position : Tree -> Int -> String
+position tree token =
+    case List.get token tree.tokens of
+        Just { line, column } ->
+            String.fromInt line ++ ":" ++ String.fromInt column
+
+        Nothing ->
+            "end"
+
+
+{-| What is wrong with a program. What the problem is with names and types is said in few words only.
+-}
+problem : Program.Problem -> String
+problem { path, what } =
+    path
+        ++
+            (case what of
+                Program.Text reports ->
+                    ": " ++ String.fromInt (List.length reports) ++ " syntax problems"
+
+                Program.Name at found ->
+                    ", byte "
+                        ++ String.fromInt at
+                        ++
+                            (case found of
+                                Resolve.Scope.Unknown name ->
+                                    ": I do not know `" ++ name ++ "`"
+
+                                Resolve.Scope.OperatorsConflict ->
+                                    ": these operators need parentheses"
+
+                                Resolve.Scope.OnlyForPlatforms ->
+                                    ": ports and effect modules are for platforms"
+                            )
+
+                Program.Types at found ->
+                    ", byte "
+                        ++ String.fromInt at
+                        ++
+                            (case found of
+                                Infer.State.Mismatch ->
+                                    ": the types do not match"
+
+                                Infer.State.Infinite ->
+                                    ": the type would be infinite"
+
+                                Infer.State.NotInClass name ->
+                                    ": the type is not in " ++ name
+
+                                Infer.State.Ambiguous name ->
+                                    ": which type in " ++ name ++ " is not known"
+                            )
+
+                Program.Unreachable names ->
+                    "these modules import each other or some that are not there: " ++ String.join ", " names
+            )

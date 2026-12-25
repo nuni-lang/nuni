@@ -161,3 +161,71 @@ one, problems included, for all 3,081 files of the repository, and for the same 
 | `case` on many operators and keywords as strings makes a string for each name | 1 | watch: a `case` on a slice of `Bytes` |
 
 What did not hurt: `List.parallelMap` over the files was one word; most rules were right the first time they type-checked.
+
+## Names and types in nuni, 2026-12-25
+`programs/compiler`: names resolved and types inferred for programs without mistakes, 5,000 lines more, by Claude. The types of
+all 118,000 expressions are the Rust ones, in the 1,697 programs of the repository without a problem, the projects and the
+library modules those reach.
+
+| What happened | Times | What comes of it |
+|---|---|---|
+| `andThen` with a function that names what was found, one deeper for each name | 62 in 2,069 lines of `Infer/` | to decide: `do`, below |
+| `Done a state -> next a state` held `state` twice while `next` ran, so each `List.set` copied the list | the whole program: 20 % of its time | done in the compiler (`perceus.rs`) |
+| A record's alias also makes a constructor, which cannot be exposed next to a variant of the same name | 9 names | watch: other names, or the module's name before them |
+| No `traverse` or `sequence` for `Result`: `Try.each`, 20 lines | 36 uses | to decide: in `Result` |
+| Two kinds of problems, one per part, made one type by hand (`Program.What`) with `Result.mapError` | 2 | error unions would save the type and 2 lines |
+| `class` and `instance` are keywords: `className`, `instantiate` | 3 names | none |
+| `let` computes all it names, also what only one branch needs: where that calls itself, the time was exponential | 2 | watch: a function instead |
+| A type is a tree: one 2^30 long written out (`tests/run/doubling`), which the Rust one keeps once, does not end | 1 program | none: it is a test for that |
+
+### The same with `do`
+`Infer/Unify.nuni` as it is, and with the `do` of the earlier nuni: `p <- step`, a step without a name, `let`, and a last step.
+
+```elm
+records token a b =
+    flat a
+        |> andThen
+            (\( members, rest ) ->
+                flat b
+                    |> andThen
+                        (\( others, otherRest ) ->
+                            let
+                                onlyHere =
+                                    List.filter (\member -> not (has member.name others)) members
+
+                                onlyThere =
+                                    List.filter (\member -> not (has member.name members)) others
+                            in
+                            put a (Linked b)
+                                |> then_ (every (sameField token others) members)
+                                |> then_ (rests token ( onlyHere, rest ) ( onlyThere, otherRest ))
+                                |> andThen (\end -> put b (RecordOf (List.sortBy .name (others ++ onlyHere)) end))
+                        )
+            )
+```
+
+```elm
+records token a b =
+    do
+        ( members, rest ) <- flat a
+        ( others, otherRest ) <- flat b
+        let
+            onlyHere =
+                List.filter (\member -> not (has member.name others)) members
+
+            onlyThere =
+                List.filter (\member -> not (has member.name members)) others
+        put a (Linked b)
+        every (sameField token others) members
+        end <- rests token ( onlyHere, rest ) ( onlyThere, otherRest )
+        put b (RecordOf (List.sortBy .name (others ++ onlyHere)) end)
+```
+
+20 lines become 14, and the deepest starts at column 16 instead of 36. A chain that passes one result on reads as well without it, as
+`generalize` in `Infer/Expression.nuni` does. `do` needs a class for what has an `andThen`, over types that take a type
+(`Task x`, `Result x`, `Infer`), which can be written today, and `Infer` as a type of its own, as an alias of a function
+cannot have an instance.
+
+What this says: the lexer, the parser and the names had no use for `do` (10 such functions in 1,700 lines); the types, whose
+every step can change what is known, did. Error unions saved next to nothing here: a compiler has few kinds of failure, each
+from one place. Programs that use files, the network and a database at once are where to look for them.

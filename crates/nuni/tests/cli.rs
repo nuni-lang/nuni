@@ -470,6 +470,26 @@ fn an_unknown_name_offers_those_like_it() {
 }
 
 #[test]
+fn dump_types_of_a_project_has_every_module() {
+    let links = concat!(env!("CARGO_MANIFEST_DIR"), "/../../programs/links");
+    let (out, err, code) = nuni(&["dump", "types", links]);
+    assert_eq!((err.as_str(), code), ("", 0));
+    // Its own, one of a package and one of the library.
+    for module in ["Store", "Token", "List"] {
+        assert_eq!(out.lines().filter(|l| *l == format!("module {module}")).count(), 1, "{module}");
+    }
+    assert!(out.contains("\nmain : Task String ()\n"), "{out}");
+    assert_eq!(nuni(&["dump", "types", links, "--json"]).2, 2);
+    // Problems go where a file's do.
+    let dir = app_with_a_broken_package(
+        "dump-app",
+        "module Main exposing (..)\n\nx : Int\nx =\n    \"text\"\n",
+    );
+    let (out, err, code) = nuni(&["dump", "types", &dir]);
+    assert!(out.contains("module Main\n") && err.starts_with("Main:5:5") && code == 0, "{out}{err}");
+}
+
+#[test]
 fn check_finds_the_project_around_it() {
     let store = concat!(env!("CARGO_MANIFEST_DIR"), "/../../programs/links/src/Store.nuni");
     let (out, err, code) = nuni_as_is(&["check", store]);
@@ -485,7 +505,7 @@ fn the_links_service_is_right() {
 
 #[test]
 fn the_programs_are_right() {
-    for (program, modules) in [("grep", 1), ("site", 9), ("compiler", 14)] {
+    for (program, modules) in [("grep", 1), ("site", 9), ("compiler", 32)] {
         let dir = format!("{}/../../programs/{program}", env!("CARGO_MANIFEST_DIR"));
         let (out, err, code) = nuni(&["check", &dir]);
         assert_eq!((out.lines().count(), err.as_str(), code), (modules, "", 0), "{program}: {out}");

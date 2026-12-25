@@ -1,0 +1,554 @@
+module Infer.Expression exposing (group)
+
+{-| The types of definitions and of everything in them.
+
+@docs group
+
+-}
+
+import Dict
+import Infer.Class as Class
+import Infer.Scheme as Scheme
+import Infer.State exposing (..)
+import Infer.Unify as Unify
+import Resolved exposing (Binding(..), Definition, Expression, Meaning(..), Pattern(..), Signature(..))
+import Tree exposing (Span)
+import Type exposing (Scheme, Type(..))
+
+
+
+-- DEFINITIONS
+
+
+{-| The types of definitions that need each other, of which each gets a scheme.
+
+Those with an annotation have theirs at once and are looked at last. The others have one type each while they are looked
+at, and what is not found out of it by then can be any type.
+
+-}
+group : Env -> List Binding -> Infer ()
+group env bindings =
+    let
+        inner =
+            deeper env
+    in
+    each (declare inner) bindings
+        |> andThen
+            (\tipes ->
+                gathering (both (define inner) bindings tipes)
+                    |> andThen (\( _, needs ) -> Class.reduce env needs)
+                    |> andThen
+                        (\atoms ->
+                            (if List.any takesApart bindings then
+                                Class.restrict env atoms
+
+                             else
+                                succeed ()
+                            )
+                                |> then_ (every (settle env atoms) bindings)
+                                |> then_ (Class.passOut env atoms)
+                        )
+            )
+        |> then_ (every (check inner) bindings)
+
+
+takesApart : Binding -> Bool
+takesApart binding =
+    case binding of
+        Destructure _ _ ->
+            True
+
+        Define _ ->
+            False
+
+
+{-| Gives what a binding binds a type, before anything is looked at.
+-}
+declare : Env -> Binding -> Infer Int
+declare env binding =
+    case binding of
+        Define definition ->
+            case definition.signature of
+                Unsigned ->
+                    flexible env
+                        |> andThen (\tipe -> bindMono definition.binder tipe |> map (\_ -> tipe))
+
+                Signed { context, tipe } ->
+                    let
+                        outer =
+                            Dict.map (\_ -> free) env.variables
+                    in
+                    bind definition.binder (Type.quantify outer [] context tipe) |> map (\_ -> 0)
+
+                Required _ scheme ->
+                    bind definition.binder scheme |> map (\_ -> 0)
+
+        Destructure taken _ ->
+            pattern env taken
+
+
+{-| Looks at what is bound without an annotation.
+-}
+define : Env -> Binding -> Int -> Infer ()
+define env binding tipe =
+    case binding of
+        Define definition ->
+            case definition.signature of
+                Unsigned ->
+                    function env definition.parameters definition.body
+                        |> andThen (\found -> Unify.same definition.binder found tipe)
+
+                _ ->
+                    succeed ()
+
+        Destructure _ body ->
+            expression env body
+                |> andThen (\found -> Unify.same body.span.first found tipe)
+
+
+{-| Gives what is bound without an annotation its scheme.
+-}
+settle : Env -> List Need -> Binding -> Infer ()
+settle env atoms binding =
+    case binding of
+        Define definition ->
+            case definition.signature of
+                Unsigned ->
+                    generalize env atoms definition.binder
+
+                _ ->
+                    succeed ()
+
+        Destructure taken _ ->
+            every (Tuple.second >> generalize env atoms) (Resolved.binders taken)
+
+
+generalize : Env -> List Need -> Int -> Infer ()
+generalize env atoms binder =
+    schemeOf binder
+        |> andThen (Scheme.instantiate env binder)
+        |> andThen (Scheme.generalize env atoms)
+        |> andThen (bind binder)
+
+
+{-| Looks at a definition with an annotation.
+-}
+check : Env -> Binding -> Infer ()
+check env binding =
+    case binding of
+        Define definition ->
+            case definition.signature of
+                Unsigned ->
+                    succeed ()
+
+                Signed _ ->
+                    schemeOf definition.binder
+                        |> andThen (\scheme -> checkAgainst env definition (List.length scheme.names) scheme)
+
+                Required named scheme ->
+                    checkAgainst env definition named scheme
+
+        Destructure _ _ ->
+            succeed ()
+
+
+{-| Checks a definition against a scheme. In it the scheme's variables are types of their own that are in the classes of
+the context, the first of them can be named, and its own name has just the one type.
+-}
+checkAgainst : Env -> Definition -> Int -> Scheme -> Infer ()
+checkAgainst env definition named scheme =
+    each (\name -> new (Rigid name)) scheme.names
+        |> andThen
+            (\variables ->
+                let
+                    given { className, variable } =
+                        { className = className, tipe = List.get variable variables |> Maybe.withDefault 0, token = definition.binder }
+
+                    inner =
+                        { env
+                            | variables =
+                                List.map2 Tuple.pair (List.take named scheme.names) variables
+                                    |> List.foldl (\( name, variable ) -> Dict.insert name variable) env.variables
+                            , givens = env.givens ++ List.map given scheme.context
+                        }
+
+                    outer =
+                        { env | level = env.level - 1 }
+                in
+                Scheme.build variables scheme.tipe
+                    |> andThen
+                        (\tipe ->
+                            bindMono definition.binder tipe
+                                |> then_ (gathering (checkFunction inner definition.parameters definition.body tipe))
+                        )
+                    |> andThen (\( _, needs ) -> Class.reduce { inner | level = outer.level } needs)
+                    |> andThen (Class.passOut outer)
+                    |> then_ (bind definition.binder scheme)
+            )
+
+
+{-| The type of patterns and what they are for, as a function.
+-}
+function : Env -> List Pattern -> Expression -> Infer Int
+function env parameters body =
+    each (pattern env) parameters
+        |> andThen
+            (\tipes ->
+                expression env body
+                    |> andThen (\result -> arrows tipes result)
+            )
+
+
+arrows : List Int -> Int -> Infer Int
+arrows parameters result =
+    case List.last parameters of
+        Just last ->
+            new (FunctionOf last result)
+                |> andThen (arrows (List.take (List.length parameters - 1) parameters))
+
+        Nothing ->
+            succeed result
+
+
+{-| Checks patterns and what they are for against the type of a function.
+-}
+checkFunction : Env -> List Pattern -> Expression -> Int -> Infer ()
+checkFunction env parameters body tipe =
+    case parameters of
+        first :: rest ->
+            pattern env first
+                |> andThen
+                    (\found ->
+                        Unify.split env body.span.first tipe
+                            |> andThen
+                                (\( argument, result ) ->
+                                    Unify.same body.span.first found argument
+                                        |> then_ (checkFunction env rest body result)
+                                )
+                    )
+
+        [] ->
+            checkExpression env body tipe
+
+
+
+-- PATTERNS
+
+
+{-| The type of what a pattern fits.
+-}
+pattern : Env -> Pattern -> Infer Int
+pattern env shape =
+    case shape of
+        Anything ->
+            flexible env
+
+        Bind _ binder ->
+            flexible env
+                |> andThen (\tipe -> bindMono binder tipe |> map (\_ -> tipe))
+
+        IntPattern ->
+            whole int
+
+        StringPattern ->
+            whole string
+
+        CharPattern ->
+            whole char
+
+        UnitPattern ->
+            whole Unit
+
+        As inner _ binder ->
+            pattern env inner
+                |> andThen (\tipe -> bindMono binder tipe |> map (\_ -> tipe))
+
+        TuplePattern parts ->
+            each (pattern env) parts |> andThen (TupleOf >> new)
+
+        ListPattern parts ->
+            flexible env
+                |> andThen
+                    (\element ->
+                        every (\part -> pattern env part |> andThen (Unify.same 0 element)) parts
+                            |> then_ (new (listOf element))
+                    )
+
+        ConsPattern head tail ->
+            pattern env head
+                |> andThen (\element -> new (listOf element))
+                |> andThen
+                    (\tipe ->
+                        pattern env tail
+                            |> andThen (\rest -> Unify.same 0 rest tipe)
+                            |> map (\_ -> tipe)
+                    )
+
+        FieldsPattern fields ->
+            each (\( name, binder ) -> pattern env (Bind name binder) |> map (Member name)) fields
+                |> andThen
+                    (\members ->
+                        flexible env |> andThen (\rest -> new (RecordOf (List.sortBy .name members) rest))
+                    )
+
+        ConstructorPattern scheme parts ->
+            Scheme.instantiate env 0 scheme
+                |> andThen (constructor env parts)
+
+
+{-| The type that is left of a constructor's when it has its arguments.
+-}
+constructor : Env -> List Pattern -> Int -> Infer Int
+constructor env parts tipe =
+    case parts of
+        first :: rest ->
+            Unify.split env 0 tipe
+                |> andThen
+                    (\( argument, result ) ->
+                        pattern env first
+                            |> andThen (\found -> Unify.same 0 found argument)
+                            |> then_ (constructor env rest result)
+                    )
+
+        [] ->
+            succeed tipe
+
+
+listOf : Int -> Slot
+listOf element =
+    ConstructorOf "List.List" [ element ]
+
+
+int : Type Int
+int =
+    Constructor "Basics.Int" []
+
+
+string : Type Int
+string =
+    Constructor "String.String" []
+
+
+char : Type Int
+char =
+    Constructor "Char.Char" []
+
+
+bool : Type Int
+bool =
+    Constructor "Basics.Bool" []
+
+
+
+-- EXPRESSIONS
+
+
+{-| The type of an expression.
+-}
+expression : Env -> Expression -> Infer Int
+expression env { span, meaning } =
+    typeOf env span meaning |> andThen (note env span)
+
+
+typeOf : Env -> Span -> Meaning -> Infer Int
+typeOf env span meaning =
+    case meaning of
+        Local binder ->
+            schemeOf binder |> andThen (Scheme.instantiate env span.first)
+
+        Global scheme ->
+            Scheme.instantiate env span.first scheme
+
+        Call called arguments ->
+            expression env called |> andThen (call env span.first arguments)
+
+        IntLiteral ->
+            number env span.first
+
+        StringLiteral ->
+            whole string
+
+        CharLiteral ->
+            whole char
+
+        FloatLiteral ->
+            whole (Constructor "Basics.Float" [])
+
+        UnitLiteral ->
+            whole Unit
+
+        Kernel ->
+            flexible env
+
+        Access record name ->
+            expression env record
+                |> andThen (field env span.first name)
+
+        Accessor name ->
+            flexible env
+                |> andThen
+                    (\record ->
+                        field env span.first name record
+                            |> andThen (\tipe -> new (FunctionOf record tipe))
+                    )
+
+        If branches otherwise ->
+            flexible env
+                |> andThen
+                    (\result ->
+                        every (if_ env (\branch -> expect env branch result)) branches
+                            |> then_ (expect env otherwise result)
+                            |> map (\_ -> result)
+                    )
+
+        Case subject branches ->
+            expression env subject
+                |> andThen
+                    (\tipe ->
+                        flexible env
+                            |> andThen
+                                (\result ->
+                                    every (branch_ env tipe (\branch -> expect env branch result)) branches
+                                        |> map (\_ -> result)
+                                )
+                    )
+
+        Let groups body ->
+            every (group env) groups
+                |> then_ (expression env body)
+
+        Lambda parameters body ->
+            function env parameters body
+
+        NewList parts ->
+            flexible env
+                |> andThen
+                    (\element ->
+                        every (\part -> expect env part element) parts
+                            |> then_ (new (listOf element))
+                    )
+
+        NewTuple parts ->
+            each (expression env) parts |> andThen (TupleOf >> new)
+
+        NewRecord fields ->
+            case List.sortBy Tuple.first fields of
+                [] ->
+                    whole NoFields
+
+                sorted ->
+                    each (\( name, value ) -> expression env value |> map (Member name)) sorted
+                        |> andThen (\members -> whole NoFields |> andThen (\rest -> new (RecordOf members rest)))
+
+        Update record fields ->
+            update env span.first record (List.sortBy Tuple.first fields)
+
+        Negate inner ->
+            number env span.first
+                |> andThen (\tipe -> expect env inner tipe |> map (\_ -> tipe))
+
+
+{-| Checks that an expression has a type.
+-}
+expect : Env -> Expression -> Int -> Infer ()
+expect env value tipe =
+    expression env value
+        |> andThen (\found -> Unify.same value.span.first found tipe)
+
+
+{-| The type of a whole number, which is any in `Num`.
+-}
+number : Env -> Int -> Infer Int
+number env token =
+    flexible env
+        |> andThen (\tipe -> need { className = "Basics.Num", tipe = tipe, token = token } |> map (\_ -> tipe))
+
+
+{-| What is left of a function's type when it has some arguments.
+-}
+call : Env -> Int -> List Expression -> Int -> Infer Int
+call env token arguments called =
+    case arguments of
+        first :: rest ->
+            Unify.split env token called
+                |> andThen
+                    (\( argument, result ) ->
+                        expect env first argument
+                            |> then_ (call env token rest result)
+                    )
+
+        [] ->
+            succeed called
+
+
+{-| The type of a field of a record.
+-}
+field : Env -> Int -> String -> Int -> Infer Int
+field env token name record =
+    flexible env
+        |> andThen
+            (\tipe ->
+                flexible env
+                    |> andThen (\rest -> new (RecordOf [ Member name tipe ] rest))
+                    |> andThen (Unify.same token record)
+                    |> map (\_ -> tipe)
+            )
+
+
+{-| The type of a record with other values in some fields, which is the record's own.
+-}
+update : Env -> Int -> Expression -> List ( String, Expression ) -> Infer Int
+update env token record fields =
+    expression env record
+        |> andThen
+            (\tipe ->
+                each (\( name, _ ) -> flexible env |> map (Member name)) fields
+                    |> andThen
+                        (\members ->
+                            flexible env
+                                |> andThen (\rest -> new (RecordOf members rest))
+                                |> andThen (Unify.same token tipe)
+                                |> then_ (both (\( _, value ) member -> expect env value member.tipe) fields members)
+                                |> map (\_ -> tipe)
+                        )
+            )
+
+
+if_ : Env -> (Expression -> Infer ()) -> ( Expression, Expression ) -> Infer ()
+if_ env see ( condition, branch ) =
+    whole bool
+        |> andThen (expect env condition)
+        |> then_ (see branch)
+
+
+branch_ : Env -> Int -> (Expression -> Infer ()) -> ( Pattern, Expression ) -> Infer ()
+branch_ env subject see ( shape, branch ) =
+    pattern env shape
+        |> andThen (\tipe -> Unify.same branch.span.first tipe subject)
+        |> then_ (see branch)
+
+
+{-| Checks an expression against a type that is known before, which goes to the branches in it.
+-}
+checkExpression : Env -> Expression -> Int -> Infer ()
+checkExpression env value tipe =
+    let
+        inBranches =
+            case value.meaning of
+                If branches otherwise ->
+                    every (if_ env (\branch -> checkExpression env branch tipe)) branches
+                        |> then_ (checkExpression env otherwise tipe)
+
+                Case subject branches ->
+                    expression env subject
+                        |> andThen (\found -> every (branch_ env found (\branch -> checkExpression env branch tipe)) branches)
+
+                Let groups body ->
+                    every (group env) groups
+                        |> then_ (checkExpression env body tipe)
+
+                _ ->
+                    typeOf env value.span value.meaning
+                        |> andThen (\found -> Unify.same value.span.first found tipe)
+    in
+    inBranches |> then_ (note env value.span tipe) |> map (\_ -> ())

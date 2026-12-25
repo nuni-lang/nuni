@@ -1,7 +1,9 @@
 module Main exposing (main)
 
 {-| The front end of nuni, written in nuni: `compiler tokens FILE...` and `compiler cst FILE...` print what
-`nuni dump` does. `compiler parse ROUNDS FILE...` measures how long it takes.
+`nuni dump` does. `compiler types LIBRARY FILE...` prints the types of a program's modules and of the library's, which
+are in the folder `LIBRARY`, as `nuni dump types PROJECT` does, and those of all expressions with `--expressions` before
+the folder. `compiler parse ROUNDS FILE...` and `compiler check ROUNDS LIBRARY FILE...` measure how long it takes.
 -}
 
 import Bytes exposing (Bytes)
@@ -11,6 +13,7 @@ import Env
 import File
 import Lexer
 import Parse.Module
+import Program exposing (Source)
 import Task exposing (Task)
 import Time
 
@@ -30,8 +33,107 @@ main =
                 |> Task.sequence
                 |> Task.andThen (\sources -> Console.print (parseAll (String.toInt rounds |> Maybe.withDefault 1) sources))
 
+        "types" :: "--expressions" :: library :: paths ->
+            readProgram library paths |> Task.andThen (Program.check { isNoting = True } >> printTypes Dump.expressions)
+
+        "types" :: library :: paths ->
+            readProgram library paths |> Task.andThen (Program.check { isNoting = False } >> printTypes Dump.definitions)
+
+        "check" :: rounds :: library :: paths ->
+            readProgram library paths
+                |> Task.andThen (\sources -> checkRounds (String.toInt rounds |> Maybe.withDefault 1) sources)
+
         _ ->
-            Task.fail "usage: compiler tokens|cst FILE... or compiler parse ROUNDS FILE..."
+            Task.fail "usage: compiler tokens|cst FILE..., types [--expressions] LIBRARY FILE..., parse ROUNDS FILE... or check ROUNDS LIBRARY FILE..."
+
+
+readProgram : String -> List String -> Task String (List Source)
+readProgram library paths =
+    Task.map2 (++)
+        (modulesIn (library ++ "/core/src") |> Task.andThen (read { isLibrary = True, isCore = True }))
+        (Task.map2 (++)
+            (modulesIn (library ++ "/test/src") |> Task.andThen (read { isLibrary = True, isCore = False }))
+            (read { isLibrary = False, isCore = False } paths)
+        )
+
+
+read : { isLibrary : Bool, isCore : Bool } -> List String -> Task String (List Source)
+read { isLibrary, isCore } paths =
+    paths
+        |> List.map
+            (\path ->
+                File.readBytes path
+                    |> Task.mapError File.errorToString
+                    |> Task.map (\text -> { path = path, text = text, isLibrary = isLibrary, isCore = isCore })
+            )
+        |> Task.sequence
+
+
+{-| The paths of all modules in a folder and those in it.
+-}
+modulesIn : String -> Task String (List String)
+modulesIn folder =
+    File.list folder
+        |> Task.mapError File.errorToString
+        |> Task.andThen
+            (\names ->
+                names
+                    |> List.map
+                        (\name ->
+                            if String.endsWith ".nuni" name then
+                                Task.succeed [ folder ++ "/" ++ name ]
+
+                            else
+                                modulesIn (folder ++ "/" ++ name)
+                        )
+                    |> Task.sequence
+            )
+        |> Task.map List.concat
+
+
+printTypes : (Program.Checked -> String) -> Result Program.Problem (List Program.Checked) -> Task String ()
+printTypes show result =
+    case result of
+        Ok modules ->
+            modules
+                |> List.parallelMap (\checked -> "module " ++ checked.typed.name ++ "\n" ++ show checked)
+                |> String.join "\n"
+                |> Console.write
+
+        Err problem ->
+            Task.fail (Dump.problem problem)
+
+
+{-| Checks a program a number of times and says how long the fastest round took.
+-}
+checkRounds : Int -> List Source -> Task String ()
+checkRounds rounds sources =
+    let
+        begun =
+            Time.elapsed ()
+    in
+    case List.repeat (max 1 rounds) sources |> List.map checkRound |> List.sortBy Tuple.first of
+        ( best, Ok found ) :: _ ->
+            Console.print (String.fromInt found ++ " definitions, best " ++ String.fromFloat best ++ " ms, all " ++ String.fromFloat (Time.elapsed () - begun) ++ " ms")
+
+        ( _, Err problem ) :: _ ->
+            Task.fail (Dump.problem problem)
+
+        [] ->
+            Task.succeed ()
+
+
+checkRound : List Source -> ( Float, Result Program.Problem Int )
+checkRound sources =
+    let
+        begun =
+            Time.elapsed ()
+
+        found =
+            Program.check { isNoting = False } sources
+                |> Result.map (List.map (.typed >> .definitions >> List.length) >> List.sum)
+    in
+    ( Time.elapsed () - begun, found )
 
 
 type alias Counts =

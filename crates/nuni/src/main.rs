@@ -256,6 +256,29 @@ fn run(args: &[String], o: &mut Output) -> Result<ExitCode, String> {
         }
         ["dump", what @ ("tokens" | "cst" | "types"), rest @ ..] => {
             let (file, json, expressions) = dump_args(what, rest)?;
+            if *what == "types" && Path::new(file).is_dir() {
+                if json {
+                    return Err(format!("dump types: --json takes a file, not a project\n{USAGE}"));
+                }
+                let (project, _) = load_project(Path::new(file), default_threads(), true)?;
+                let options = Options { retain: Retain::TypedIr, ..Options::default() };
+                let result = check(&project, &options);
+                for m in &result.modules {
+                    out!(o, "module {}\n", m.name);
+                    let text = if expressions {
+                        dump_expression_types(&result, m, false)
+                    } else {
+                        dump_types(&result, m, false)
+                    };
+                    out!(o, "{text}\n");
+                    err!(
+                        o,
+                        "{}",
+                        diagnostics_text(&m.diagnostics, m.source.bytes(), &m.line_index, &m.name)
+                    );
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
             let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
             if *what == "types" {
                 let project = nuni_project::load_file(bytes);

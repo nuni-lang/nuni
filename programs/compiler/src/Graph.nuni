@@ -1,0 +1,132 @@
+module Graph exposing (components)
+
+{-| Which of a graph's vertices reach each other.
+
+@docs components
+
+-}
+
+
+{-| The strongly connected components of a graph, by Tarjan's algorithm. Its vertices are the places in the list, and
+at each are the vertices that its edges lead to.
+
+A component comes after those it reaches, and its members are in ascending order.
+
+-}
+components : List (List Int) -> List (List Int)
+components edges =
+    let
+        count =
+            List.length edges
+    in
+    List.foldl visitNew
+        { edges = edges
+        , next = 0
+        , index = List.repeat count -1
+        , low = List.repeat count 0
+        , open = List.repeat count False
+        , stack = []
+        , found = []
+        }
+        (List.range 0 (count - 1))
+        |> .found
+
+
+{-| `index` is when a vertex was first seen, `low` the earliest vertex known to be reached from it. Those on the stack
+are `open`: their component is not finished.
+-}
+type alias Walk =
+    { edges : List (List Int)
+    , next : Int
+    , index : List Int
+    , low : List Int
+    , open : List Bool
+    , stack : List Int
+    , found : List (List Int)
+    }
+
+
+visitNew : Int -> Walk -> Walk
+visitNew vertex walk =
+    if number vertex walk.index < 0 then
+        visit vertex walk
+
+    else
+        walk
+
+
+visit : Int -> Walk -> Walk
+visit vertex walk =
+    { walk
+        | next = walk.next + 1
+        , index = List.set vertex walk.next walk.index
+        , low = List.set vertex walk.next walk.low
+        , open = List.set vertex True walk.open
+        , stack = List.push vertex walk.stack
+    }
+        |> follow vertex 0
+        |> close vertex
+
+
+{-| Follows the edges of a vertex from one on.
+-}
+follow : Int -> Int -> Walk -> Walk
+follow vertex edge walk =
+    case List.get vertex walk.edges |> Maybe.andThen (List.get edge) of
+        Just target ->
+            (if number target walk.index < 0 then
+                visit target walk |> (\after -> lower vertex (number target after.low) after)
+
+             else if List.get target walk.open == Just True then
+                lower vertex (number target walk.index) walk
+
+             else
+                walk
+            )
+                |> follow vertex (edge + 1)
+
+        Nothing ->
+            walk
+
+
+lower : Int -> Int -> Walk -> Walk
+lower vertex low walk =
+    { walk | low = List.set vertex (min low (number vertex walk.low)) walk.low }
+
+
+{-| Takes the component of a vertex off the stack if the vertex is its first.
+-}
+close : Int -> Walk -> Walk
+close vertex walk =
+    if number vertex walk.low == number vertex walk.index then
+        let
+            depth =
+                depthOf vertex (List.length walk.stack - 1) walk.stack
+
+            members =
+                List.drop depth walk.stack
+        in
+        { walk
+            | open = List.foldl (\member -> List.set member False) walk.open members
+            , stack = List.take depth walk.stack
+            , found = List.push (List.sort members) walk.found
+        }
+
+    else
+        walk
+
+
+{-| Where a vertex is on the stack, from a place on down.
+-}
+depthOf : Int -> Int -> List Int -> Int
+depthOf vertex place stack =
+    if place <= 0 || List.get place stack == Just vertex then
+        place
+
+    else
+        depthOf vertex (place - 1) stack
+
+
+number : Int -> List Int -> Int
+number place numbers =
+    List.get place numbers |> Maybe.withDefault 0

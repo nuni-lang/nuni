@@ -1,0 +1,31 @@
+module Try exposing (each, all)
+
+{-| Results of lists.
+
+@docs each, all
+
+-}
+
+
+{-| What a function makes of every element, or the first problem.
+-}
+each : (a -> Result x b) -> List a -> Result x (List b)
+each try list =
+    all (\one made -> try one |> Result.map (\new -> List.push new made)) [] list
+
+
+{-| A fold that ends at the first problem.
+-}
+all : (a -> b -> Result x b) -> b -> List a -> Result x b
+all try before list =
+    case list of
+        first :: rest ->
+            case try first before of
+                Ok after ->
+                    all try after rest
+
+                Err problem ->
+                    Err problem
+
+        [] ->
+            Ok before

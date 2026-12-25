@@ -1,0 +1,218 @@
+module Resolve.Scope exposing (Scope, Imports, Problem, What(..), find, bind, bindAll, Import, Entry, imports)
+
+{-| Which names are known at a place in a module.
+
+@docs Scope, Imports, Problem, What, find, bind, bindAll, Import, Entry, imports
+
+-}
+
+import Dict exposing (Dict)
+import Interface exposing (Interface, Named(..), Reference(..), World)
+import Tree exposing (Name, Tree)
+import Try
+
+
+{-| The names of the module itself and of its imports, and the local ones around the place.
+-}
+type alias Scope =
+    { tree : Tree
+    , home : String
+    , locals : Dict String Int
+    , own : Interface
+    , imports : Imports
+    }
+
+
+{-| Names from imports: those that are listed, those of modules that expose everything, and those that need a name in
+front of them, by it.
+-}
+type alias Imports =
+    { listed : Interface
+    , open : List Interface
+    , qualified : Dict String (List Interface)
+    }
+
+
+{-| Something wrong at a token.
+-}
+type alias Problem =
+    { token : Int
+    , what : What
+    }
+
+
+{-| Why a name stands for nothing, or a part of a module can not be resolved.
+-}
+type What
+    = Unknown String
+    | OperatorsConflict
+    | OnlyForPlatforms
+
+
+{-| What a name stands for among names of one kind. The module's own names come first.
+-}
+find : (Interface -> Dict String a) -> Scope -> Name -> Result Problem a
+find namesOf scope { text, token } =
+    let
+        ( prefix, name ) =
+            Tree.splitName text
+
+        found =
+            if prefix == "" then
+                findIn namesOf name (scope.own :: scope.imports.listed :: scope.imports.open)
+
+            else
+                Dict.get prefix scope.imports.qualified |> Maybe.andThen (findIn namesOf name)
+    in
+    Result.fromMaybe { token = token, what = Unknown text } found
+
+
+findIn : (Interface -> Dict String a) -> String -> List Interface -> Maybe a
+findIn namesOf name interfaces =
+    case interfaces of
+        first :: rest ->
+            case Dict.get name (namesOf first) of
+                Nothing ->
+                    findIn namesOf name rest
+
+                found ->
+                    found
+
+        [] ->
+            Nothing
+
+
+{-| A scope with one more local name.
+-}
+bind : ( String, Int ) -> Scope -> Scope
+bind ( name, binder ) scope =
+    { scope | locals = Dict.insert name binder scope.locals }
+
+
+{-| A scope with more local names.
+-}
+bindAll : List ( String, Int ) -> Scope -> Scope
+bindAll names scope =
+    List.foldl bind scope names
+
+
+
+-- IMPORTS
+
+
+{-| An import: of a module, under a name, with everything it has or with some of it.
+-}
+type alias Import =
+    { name : Name
+    , alias_ : String
+    , isOpen : Bool
+    , entries : List Entry
+    }
+
+
+{-| A name in an `exposing`. `isOpen` is whether `(..)` follows it.
+-}
+type alias Entry =
+    { name : Name
+    , isOpen : Bool
+    }
+
+
+{-| What imports bring into a module. The parts of the runtime have no names that can be known.
+-}
+imports : World -> List Import -> Result Problem Imports
+imports world =
+    Try.all (add world)
+        { listed = { nothing | types = Dict.singleton "List" (Union "List.List" []) }
+        , open = []
+        , qualified = Dict.empty
+        }
+
+
+nothing : Interface
+nothing =
+    Interface.empty
+
+
+add : World -> Import -> Imports -> Result Problem Imports
+add world { name, alias_, isOpen, entries } before =
+    case Dict.get name.text world.interfaces of
+        Just interface ->
+            Try.all (expose interface) before.listed entries
+                |> Result.map
+                    (\listed ->
+                        { listed = listed
+                        , open =
+                            if isOpen then
+                                List.push interface before.open
+
+                            else
+                                before.open
+                        , qualified = Dict.update alias_ (Maybe.withDefault [] >> List.push interface >> Just) before.qualified
+                        }
+                    )
+
+        Nothing ->
+            if String.startsWith "Elm.Kernel." name.text then
+                Ok before
+
+            else
+                Err { token = name.token, what = Unknown name.text }
+
+
+{-| Adds a name that a module gives to the names listed, with what comes with it: the constructors of a type, the
+methods of a class.
+-}
+expose : Interface -> Entry -> Interface -> Result Problem Interface
+expose from { name, isOpen } listed =
+    let
+        with names one =
+            case Dict.get one names of
+                Just found ->
+                    Dict.insert one found
+
+                Nothing ->
+                    identity
+    in
+    case Dict.get name.text from.types of
+        Just named ->
+            Ok
+                { listed
+                    | types = Dict.insert name.text named listed.types
+                    , constructors =
+                        case named of
+                            Union _ constructors ->
+                                if isOpen then
+                                    List.foldl (with from.constructors) listed.constructors constructors
+
+                                else
+                                    listed.constructors
+
+                            Alias _ _ ->
+                                with from.constructors name.text listed.constructors
+                }
+
+        Nothing ->
+            case Dict.get name.text from.classes of
+                Just className ->
+                    Ok
+                        { listed
+                            | classes = Dict.insert name.text className listed.classes
+                            , values =
+                                if isOpen then
+                                    List.foldl (\method -> Dict.insert method.name (Known method.scheme)) listed.values className.methods
+
+                                else
+                                    listed.values
+                        }
+
+                Nothing ->
+                    if Dict.member name.text from.values || Dict.member name.text from.operators then
+                        Ok
+                            { listed
+                                | values = with from.values name.text listed.values
+                                , operators = with from.operators name.text listed.operators
+                            }
+
+                    else
+                        Err { token = name.token, what = Unknown name.text }

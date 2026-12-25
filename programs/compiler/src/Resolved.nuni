@@ -1,0 +1,275 @@
+module Resolved exposing
+    ( Module, Union, Instance
+    , Expression, Meaning(..), Pattern(..), Binding(..), Definition, Signature(..), Annotation
+    , binders, boundBy, ordered
+    )
+
+{-| A module in which every name is known for what it stands for.
+
+A value that a module defines, at the top or in a `let` or as a parameter, goes by the number of the token that names
+it where it is defined, so no two are alike.
+
+
+# Modules
+
+@docs Module, Union, Instance
+
+
+# Values
+
+@docs Expression, Meaning, Pattern, Binding, Definition, Signature, Annotation
+
+
+# Bindings
+
+@docs binders, boundBy, ordered
+
+-}
+
+import Dict exposing (Dict)
+import Graph
+import Interface exposing (Interface)
+import Tree exposing (Span)
+import Type exposing (Constraint, Scheme, Type)
+
+
+{-| A module. `definitions` are all it defines, first its own values, then its classes' defaults and its instances'
+methods, and `groups` are the same with each after those it needs. `own` has the names it defines and `exposed` those
+of them that are for other modules.
+-}
+type alias Module =
+    { name : String
+    , definitions : List Definition
+    , groups : List (List Binding)
+    , unions : List Union
+    , instances : List Instance
+    , superclasses : Dict String (List String)
+    , exposed : Interface
+    }
+
+
+{-| A custom type: the types of everything its constructors hold, with its parameters as variables, and the classes it
+derives. A type the runtime makes has none that can be seen.
+-}
+type alias Union =
+    { id : String
+    , parameters : Int
+    , fields : List (Type Int)
+    , deriving_ : List String
+    , isBuiltIn : Bool
+    }
+
+
+{-| An instance: a type is in a class if its parameters are in some.
+-}
+type alias Instance =
+    { className : String
+    , head : String
+    , context : List (Constraint Int)
+    }
+
+
+{-| An expression and where it stands.
+-}
+type alias Expression =
+    { span : Span
+    , meaning : Meaning
+    }
+
+
+{-| What an expression is. Of a literal only the kind matters to its type. `Kernel` is a function of the runtime, which
+has whatever type is asked of it.
+-}
+type Meaning
+    = IntLiteral
+    | FloatLiteral
+    | StringLiteral
+    | CharLiteral
+    | UnitLiteral
+    | Local Int
+    | Global Scheme
+    | Kernel
+    | Negate Expression
+    | NewList (List Expression)
+    | NewTuple (List Expression)
+    | NewRecord (List ( String, Expression ))
+    | Update Expression (List ( String, Expression ))
+    | Access Expression String
+    | Accessor String
+    | Lambda (List Pattern) Expression
+    | Call Expression (List Expression)
+    | If (List ( Expression, Expression )) Expression
+    | Case Expression (List ( Pattern, Expression ))
+    | Let (List (List Binding)) Expression
+
+
+{-| A pattern. The names it binds have the number they go by.
+-}
+type Pattern
+    = Anything
+    | IntPattern
+    | StringPattern
+    | CharPattern
+    | UnitPattern
+    | Bind String Int
+    | As Pattern String Int
+    | TuplePattern (List Pattern)
+    | ListPattern (List Pattern)
+    | ConsPattern Pattern Pattern
+    | FieldsPattern (List ( String, Int ))
+    | ConstructorPattern Scheme (List Pattern)
+
+
+{-| A definition in a `let` or at the top of a module, or a pattern in a `let` that takes a value apart.
+-}
+type Binding
+    = Define Definition
+    | Destructure Pattern Expression
+
+
+{-| A definition of a function, or of a value if it has no parameters.
+-}
+type alias Definition =
+    { name : String
+    , binder : Int
+    , parameters : List Pattern
+    , body : Expression
+    , signature : Signature
+    }
+
+
+{-| The type a definition must have: none is written, or an annotation, or what an instance's method gets from its
+class. That is a scheme of which only the first variables, those of the instance, can be named in the method.
+-}
+type Signature
+    = Unsigned
+    | Signed Annotation
+    | Required Int Scheme
+
+
+{-| A type as it is written, with its context. A name in it may be a variable of a definition around it.
+-}
+type alias Annotation =
+    { context : List (Constraint String)
+    , tipe : Type String
+    }
+
+
+{-| The names that a pattern binds, in order.
+-}
+binders : Pattern -> List ( String, Int )
+binders pattern =
+    addBinders pattern []
+
+
+addBinders : Pattern -> List ( String, Int ) -> List ( String, Int )
+addBinders pattern found =
+    case pattern of
+        Bind name binder ->
+            List.push ( name, binder ) found
+
+        As inner name binder ->
+            List.push ( name, binder ) (addBinders inner found)
+
+        TuplePattern parts ->
+            List.foldl addBinders found parts
+
+        ListPattern parts ->
+            List.foldl addBinders found parts
+
+        ConsPattern head tail ->
+            addBinders tail (addBinders head found)
+
+        FieldsPattern fields ->
+            found ++ fields
+
+        ConstructorPattern _ parts ->
+            List.foldl addBinders found parts
+
+        _ ->
+            found
+
+
+{-| The names that a binding binds.
+-}
+boundBy : Binding -> List ( String, Int )
+boundBy binding =
+    case binding of
+        Define definition ->
+            [ ( definition.name, definition.binder ) ]
+
+        Destructure pattern _ ->
+            binders pattern
+
+
+{-| Bindings in groups of those that need each other, each group after those it needs.
+-}
+ordered : List Binding -> List (List Binding)
+ordered bindings =
+    let
+        places =
+            List.indexedMap (\place binding -> List.map (\( _, binder ) -> ( binder, place )) (boundBy binding)) bindings
+                |> List.concat
+                |> Dict.fromList
+
+        needs binding =
+            uses (bodyOf binding) [] |> List.filterMap (\binder -> Dict.get binder places)
+    in
+    List.map needs bindings
+        |> Graph.components
+        |> List.map (List.filterMap (\place -> List.get place bindings))
+
+
+bodyOf : Binding -> Expression
+bodyOf binding =
+    case binding of
+        Define definition ->
+            definition.body
+
+        Destructure _ body ->
+            body
+
+
+{-| Every local or top value an expression uses, in order.
+-}
+uses : Expression -> List Int -> List Int
+uses expression found =
+    case expression.meaning of
+        Local binder ->
+            List.push binder found
+
+        Negate inner ->
+            uses inner found
+
+        NewList parts ->
+            List.foldl uses found parts
+
+        NewTuple parts ->
+            List.foldl uses found parts
+
+        NewRecord fields ->
+            List.foldl (Tuple.second >> uses) found fields
+
+        Update record fields ->
+            List.foldl (Tuple.second >> uses) (uses record found) fields
+
+        Access record _ ->
+            uses record found
+
+        Lambda _ body ->
+            uses body found
+
+        Call function arguments ->
+            List.foldl uses (uses function found) arguments
+
+        If branches otherwise ->
+            List.foldl (\( condition, branch ) -> uses condition >> uses branch) found branches |> uses otherwise
+
+        Case subject branches ->
+            List.foldl (Tuple.second >> uses) (uses subject found) branches
+
+        Let groups body ->
+            List.foldl (\group before -> List.foldl (bodyOf >> uses) before group) found groups |> uses body
+
+        _ ->
+            found

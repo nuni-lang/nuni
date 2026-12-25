@@ -164,7 +164,7 @@ FOR WORK ON THE COMPILER
       text:  one line per node, indented two spaces per level: KIND FIRST..END
       json:  {"kind": KIND, "first_token": N, "end_token": N, "children": [...]}
 
-  nuni dump types <file> [--expressions] [--json]
+  nuni dump types <file>|<project> [--expressions] [--json]
       The inferred type of every top-level definition, in source order, written as Elm writes
       types, but with aliases expanded: variables a, b, ... in order of appearance,
       annotation variables under their written names, and before `=>` the classes a variable
@@ -176,6 +176,8 @@ FOR WORK ON THE COMPILER
       end (outer first): `LINE:COL-LINE:COL type`, the end exclusive, as Elm's regions;
       variables named per line.
       json:  [{"start": {"line": N, "col": N}, "end": {...}, "type": STRING}, ...]
+      Of a project (a folder with a nuni.toml), every module's, the packages' included, each
+      after a line `module NAME`. Without --json.
 
   `dump` treats the file as the one module of an application, named after its header or `Main`
   if it has none. `--json` may come before or after it. Problems go to stderr, and the exit

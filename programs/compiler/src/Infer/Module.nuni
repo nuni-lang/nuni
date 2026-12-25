@@ -1,0 +1,81 @@
+module Infer.Module exposing (Typed, module_)
+
+{-| The types of a whole module.
+
+@docs Typed, module_
+
+-}
+
+import Dict exposing (Dict)
+import Infer.Class
+import Infer.Expression
+import Infer.Scheme
+import Infer.State as State exposing (Env, Problem, Step(..))
+import Interface exposing (Instances, Interface, Reference(..), World)
+import Resolved exposing (Module)
+import Tree exposing (Span)
+import Type exposing (Scheme)
+
+
+{-| What a module gives to others, the scheme of everything it defines, in order, and the type of every expression if
+that is asked for.
+-}
+type alias Typed =
+    { name : String
+    , interface : Interface
+    , instances : Instances
+    , superclasses : Dict String (List String)
+    , definitions : List ( String, Scheme )
+    , expressions : List ( Span, Scheme )
+    }
+
+
+{-| Finds the types of a module that has some number of tokens.
+-}
+module_ : World -> { isNoting : Bool, tokens : Int } -> Module -> Result Problem Typed
+module_ world { isNoting, tokens } resolved =
+    let
+        written =
+            List.map (\{ className, head, context } -> ( ( className, head ), context )) resolved.instances |> Dict.fromList
+
+        env =
+            { level = 0
+            , variables = Dict.empty
+            , givens = []
+            , instances = Infer.Class.derive resolved.unions (Dict.union written world.instances)
+            , superclasses = Dict.union resolved.superclasses world.superclasses
+            , isNoting = isNoting
+            }
+    in
+    case State.every (Infer.Expression.group env) resolved.groups (State.start tokens) of
+        Failed problem ->
+            Err problem
+
+        Done _ { slots, schemes, seen } ->
+            let
+                schemeOf binder =
+                    List.get binder schemes |> Maybe.withDefault (Type.mono Type.Unit)
+
+                known _ reference =
+                    case reference of
+                        Here binder ->
+                            Known (schemeOf binder)
+
+                        Known _ ->
+                            reference
+
+                { exposed } =
+                    resolved
+            in
+            Ok
+                { name = resolved.name
+                , interface =
+                    { exposed
+                        | values = Dict.map known exposed.values
+                        , operators = Dict.map (\_ operator -> { operator | function = known "" operator.function }) exposed.operators
+                    }
+                , instances = Dict.filter (\id _ -> not (Dict.member id world.instances)) env.instances
+                , superclasses = resolved.superclasses
+                , definitions = List.map (\{ name, binder } -> ( name, schemeOf binder )) resolved.definitions
+                , expressions = List.map (\( span, tipe ) -> ( span, Infer.Scheme.rename slots tipe )) seen
+                }

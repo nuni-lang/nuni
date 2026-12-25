@@ -16,8 +16,9 @@
 //! The value of a `Field` borrows from its object, which its uses keep alive. If something
 //! consumes it, or its memory or that of what is under it could be reused, and the object is
 //! owned, it is given a reference by a `dup` right after it is read instead: with the object's
-//! drop the two cancel out where no one else holds the object ([`crate::reuse()`]). The value of a
-//! top-level value borrows for good.
+//! drop the two cancel out where no one else holds the object ([`crate::reuse()`]). So is one
+//! looked at once a call has consumed another field of the object, which would otherwise be held
+//! twice during the call. The value of a top-level value borrows for good.
 //!
 //! What [`Op::Item`] and [`Op::Next`] read of a list's block is a field of it here. A block frees
 //! its elements at once, so a list is owned, to be taken apart on the way, only for what a pointer
@@ -460,6 +461,48 @@ impl Uses {
         v
     }
 
+    /// Whether each variable is a field looked at while or after a call consumes another field
+    /// of the same object. Were it to borrow, the object would be kept for it, and with that a
+    /// second reference to what the call was given, which it could not change in place: in
+    /// `Done a state -> next a state`, a `next` that only looks at `a` would copy each list of
+    /// `state` it changes.
+    fn outlives(&self, low: &Low, f: &Func) -> Vec<bool> {
+        let mut outlives = vec![false; f.vars.len()];
+        // The variables a call consumed a field of so far; blocks in an order that has each after
+        // those before it, so a block of another arm may count too, which costs little.
+        let mut given = vec![false; f.vars.len()];
+        let field = |a: Atom| match a {
+            Atom::Var(v) if self.from[v.index()].is_some() => Some((v, self.root(v))),
+            _ => None,
+        };
+        for b in f.forward().expect("B-I3: control loops only through the entry") {
+            for s in f.stmts(b) {
+                let Stmt::Let { op, .. } = *s else { continue };
+                let (looked, args) = match op {
+                    Op::Call(_, args) | Op::Apply(_, args) => {
+                        let borrows = |i| matches!(op, Op::Call(g, _) if low.funcs[g].borrows(i));
+                        for (i, &a) in f.atoms(args).iter().enumerate() {
+                            if !borrows(i)
+                                && let Some((v, root)) = field(a)
+                                && low.layouts[f.vars[v].layout] == Layout::Ptr
+                            {
+                                given[root.index()] = true;
+                            }
+                        }
+                        (None, args)
+                    }
+                    Op::Prim(_, args) => (None, args),
+                    Op::Tag(a, _) => (Some(a), Range::default()),
+                    _ => continue,
+                };
+                for (v, root) in f.atoms(args).iter().copied().chain(looked).filter_map(field) {
+                    outlives[v.index()] |= given[root.index()];
+                }
+            }
+        }
+        outlives
+    }
+
     /// Who owns each variable of `f`, whose borrowed parameters are known.
     fn owners(mut self, low: &Low, f: &Func) -> Vec<Owner> {
         for block in f.blocks.iter() {
@@ -472,9 +515,11 @@ impl Uses {
             }
         }
         // A field consumed, or under which one is, is worth a reference of its own.
+        let outlives = self.outlives(low, f);
         let mut wanted: Vec<bool> = (f.vars.iter().enumerate())
             .map(|(v, var)| {
-                low.layouts[var.layout] == Layout::Ptr && (self.consumed[v] || self.reused[v])
+                low.layouts[var.layout] == Layout::Ptr
+                    && (self.consumed[v] || self.reused[v] || outlives[v])
             })
             .collect();
         for v in 0..f.vars.len() {

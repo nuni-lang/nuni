@@ -1,0 +1,370 @@
+module Infer.State exposing
+    ( Infer, Step(..), State, Slot(..), Member, Need, Problem, What(..), start
+    , succeed, fail, map, andThen, then_, each, every, both
+    , Env, deeper, new, flexible, anyDepth, whole, free, root, slot, put
+    , schemeOf, bind, bindMono, need, gathering, note
+    )
+
+{-| Inference as steps that each take what is known so far and give what is known after them.
+
+@docs Infer, Step, State, Slot, Member, Need, Problem, What, start
+
+
+# Steps
+
+@docs succeed, fail, map, andThen, then_, each, every, both
+
+
+# Types while they are found out
+
+@docs Env, deeper, new, flexible, anyDepth, whole, free, root, slot, put
+
+
+# Names and needs
+
+@docs schemeOf, bind, bindMono, need, gathering, note
+
+-}
+
+import Dict exposing (Dict)
+import Interface exposing (Instances)
+import Tree exposing (Span)
+import Type exposing (Scheme, Type(..))
+
+
+{-| A step of inference that finds an `a`, or that something is wrong.
+-}
+type alias Infer a =
+    State -> Step a
+
+
+{-| How a step ends.
+-}
+type Step a
+    = Done a State
+    | Failed Problem
+
+
+{-| What is known so far. A type is a place in `slots`. `schemes` has the types of the module's values, each at the
+token that names it. `needs` are the classes that types must be in, in the order in which they came up. `seen` has the
+type of every expression if someone wants to know.
+-}
+type alias State =
+    { slots : List Slot
+    , schemes : List Scheme
+    , needs : List Need
+    , seen : List ( Span, Int )
+    }
+
+
+{-| What is known of a type.
+
+  - `Flexible` is nothing yet. The number is how deep in definitions it was made: what is deeper than a definition when
+    that is done is free to be any type each time the definition is used.
+  - `Linked` is the same type as another.
+  - `Rigid` is a variable of an annotation, which is a type of its own.
+  - `Whole` is a type without anything to find out.
+  - The others are types made of others.
+
+-}
+type Slot
+    = Flexible Int
+    | Linked Int
+    | Rigid String
+    | Whole (Type Int)
+    | FunctionOf Int Int
+    | ConstructorOf String (List Int)
+    | AppliedOf Int (List Int)
+    | TupleOf (List Int)
+    | RecordOf (List Member) Int
+
+
+{-| A field of a record.
+-}
+type alias Member =
+    { name : String
+    , tipe : Int
+    }
+
+
+{-| A class that a type must be in, for what stands at a token.
+-}
+type alias Need =
+    { className : String
+    , tipe : Int
+    , token : Int
+    }
+
+
+{-| Something wrong at a token.
+-}
+type alias Problem =
+    { token : Int
+    , what : What
+    }
+
+
+{-| What can be wrong with types.
+-}
+type What
+    = Mismatch
+    | Infinite
+    | NotInClass String
+    | Ambiguous String
+
+
+{-| Nothing is known. The module has this many tokens.
+-}
+start : Int -> State
+start count =
+    { slots = [], schemes = List.repeat count (Type.mono Unit), needs = [], seen = [] }
+
+
+
+-- STEPS
+
+
+{-| Finds something without looking.
+-}
+succeed : a -> Infer a
+succeed a state =
+    Done a state
+
+
+{-| Stops.
+-}
+fail : Problem -> Infer a
+fail problem _ =
+    Failed problem
+
+
+{-| Changes what a step finds.
+-}
+map : (a -> b) -> Infer a -> Infer b
+map change step state =
+    case step state of
+        Done a after ->
+            Done (change a) after
+
+        Failed problem ->
+            Failed problem
+
+
+{-| A step and then one that depends on what it found.
+-}
+andThen : (a -> Infer b) -> Infer a -> Infer b
+andThen next step state =
+    case step state of
+        Done a after ->
+            next a after
+
+        Failed problem ->
+            Failed problem
+
+
+{-| A step after one that finds nothing of interest.
+-}
+then_ : Infer b -> Infer a -> Infer b
+then_ next step state =
+    case step state of
+        Done _ after ->
+            next after
+
+        Failed problem ->
+            Failed problem
+
+
+{-| A step for every element, in order.
+-}
+each : (a -> Infer b) -> List a -> Infer (List b)
+each step list state =
+    eachHelp step list [] state
+
+
+eachHelp : (a -> Infer b) -> List a -> List b -> Infer (List b)
+eachHelp step list found state =
+    case list of
+        first :: rest ->
+            case step first state of
+                Done b after ->
+                    eachHelp step rest (List.push b found) after
+
+                Failed problem ->
+                    Failed problem
+
+        [] ->
+            Done found state
+
+
+{-| A step for every element, in order, of which only what it does counts.
+-}
+every : (a -> Infer b) -> List a -> Infer ()
+every step list state =
+    case list of
+        first :: rest ->
+            case step first state of
+                Done _ after ->
+                    every step rest after
+
+                Failed problem ->
+                    Failed problem
+
+        [] ->
+            Done () state
+
+
+{-| A step for the elements of two lists at the same places.
+-}
+both : (a -> b -> Infer c) -> List a -> List b -> Infer ()
+both step left right state =
+    case ( left, right ) of
+        ( a :: restLeft, b :: restRight ) ->
+            case step a b state of
+                Done _ after ->
+                    both step restLeft restRight after
+
+                Failed problem ->
+                    Failed problem
+
+        _ ->
+            Done () state
+
+
+
+-- TYPES
+
+
+{-| What does not change while a definition is looked at: how deep it is, what the type variables stand for that it can
+name, what classes these are in, and the instances there are.
+-}
+type alias Env =
+    { level : Int
+    , variables : Dict String Int
+    , givens : List Need
+    , instances : Instances
+    , superclasses : Dict String (List String)
+    , isNoting : Bool
+    }
+
+
+{-| Inside a definition.
+-}
+deeper : Env -> Env
+deeper env =
+    { env | level = env.level + 1 }
+
+
+{-| A new type.
+-}
+new : Slot -> Infer Int
+new made state =
+    Done (List.length state.slots) { state | slots = List.push made state.slots }
+
+
+{-| A type to be found out.
+-}
+flexible : Env -> Infer Int
+flexible env =
+    new (Flexible env.level)
+
+
+{-| How deep a variable is that its definition can use for any type. What is deeper than a definition stays so.
+-}
+anyDepth : Int
+anyDepth =
+    1000000000
+
+
+{-| A type that is known.
+-}
+whole : Type Int -> Infer Int
+whole tipe =
+    new (Whole tipe)
+
+
+{-| How a scheme says that a variable is a type here and not one of its own, and back: numbers from 0 are its own.
+-}
+free : Int -> Int
+free tipe =
+    -1 - tipe
+
+
+{-| The place of a type where what is known of it stands.
+-}
+root : List Slot -> Int -> Int
+root slots tipe =
+    case List.get tipe slots of
+        Just (Linked other) ->
+            root slots other
+
+        _ ->
+            tipe
+
+
+{-| What is known of a type at its root.
+-}
+slot : List Slot -> Int -> Slot
+slot slots tipe =
+    List.get tipe slots |> Maybe.withDefault (Whole Unit)
+
+
+{-| Makes something known of a type.
+-}
+put : Int -> Slot -> Infer ()
+put tipe known state =
+    Done () { state | slots = List.set tipe known state.slots }
+
+
+
+-- NAMES AND NEEDS
+
+
+{-| The scheme of a value of the module.
+-}
+schemeOf : Int -> Infer Scheme
+schemeOf binder state =
+    Done (List.get binder state.schemes |> Maybe.withDefault (Type.mono Unit)) state
+
+
+{-| Gives a value of the module a scheme.
+-}
+bind : Int -> Scheme -> Infer ()
+bind binder scheme state =
+    Done () { state | schemes = List.set binder scheme state.schemes }
+
+
+{-| Gives a value of the module one type, which may still be found out.
+-}
+bindMono : Int -> Int -> Infer ()
+bindMono binder tipe =
+    bind binder (Type.mono (Variable (free tipe)))
+
+
+{-| Asks that a type is in a class.
+-}
+need : Need -> Infer ()
+need wanted state =
+    Done () { state | needs = List.push wanted state.needs }
+
+
+{-| What a step finds, with the needs that came up in it, which are then for the caller to see to.
+-}
+gathering : Infer a -> Infer ( a, List Need )
+gathering step state =
+    case step { state | needs = [] } of
+        Done a after ->
+            Done ( a, after.needs ) { after | needs = state.needs }
+
+        Failed problem ->
+            Failed problem
+
+
+{-| Remembers the type of an expression.
+-}
+note : Env -> Span -> Int -> Infer Int
+note env span tipe state =
+    if env.isNoting then
+        Done tipe { state | seen = List.push ( span, tipe ) state.seen }
+
+    else
+        Done tipe state

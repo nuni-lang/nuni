@@ -1,0 +1,743 @@
+module Resolve.Module exposing (Header, header, module_)
+
+{-| A whole module in which every name is known.
+
+@docs Header, header, module_
+
+-}
+
+import Dict exposing (Dict)
+import Graph
+import Interface exposing (Associativity(..), Class, Interface, Method, Named(..), Operator, Reference(..), World)
+import Resolve.Expression
+import Resolve.Scope as Scope exposing (Entry, Problem, Scope, What(..))
+import Resolve.Type
+import Resolved exposing (Binding(..), Definition, Instance, Module, Signature(..))
+import Syntax exposing (NodeKind(..))
+import Tree exposing (Tree)
+import Try
+import Type exposing (Scheme, Type(..))
+
+
+
+-- HEADERS
+
+
+{-| The name of a module and what it imports, which can be known before anything else is.
+-}
+type alias Header =
+    { name : String
+    , imports : List Scope.Import
+    }
+
+
+{-| The header of a module. A module of the core library has only the imports it writes, others have some of the core
+library's without writing them.
+-}
+header : { isCore : Bool } -> Tree -> Header
+header { isCore } tree =
+    let
+        items =
+            itemsOf tree
+
+        written =
+            itemsOfKind Import tree items |> List.map (import_ tree)
+    in
+    { name = nameOfModule tree items
+    , imports =
+        if isCore then
+            written
+
+        else
+            defaults ++ written
+    }
+
+
+nameOfModule : Tree -> List Int -> String
+nameOfModule tree items =
+    case itemsOfKind ModuleHeader tree items |> List.concatMap (Tree.children tree) of
+        named :: _ ->
+            (Tree.name tree named).text
+
+        [] ->
+            "Main"
+
+
+import_ : Tree -> Int -> Scope.Import
+import_ tree node =
+    let
+        under =
+            Tree.children tree node
+
+        named =
+            List.map (Tree.name tree) under
+
+        entries =
+            List.filter (\child -> Tree.kind tree child == Exposing) under
+                |> List.concatMap (Tree.children tree)
+
+        name =
+            List.head named |> Maybe.withDefault { text = "", token = 0 }
+    in
+    { name = name
+    , alias_ =
+        case itemsOfKind ImportAlias tree under of
+            other :: _ ->
+                (Tree.name tree other).text
+
+            [] ->
+                name.text
+    , isOpen = isOpen tree entries
+    , entries = List.filterMap (entry tree) entries
+    }
+
+
+isOpen : Tree -> List Int -> Bool
+isOpen tree entries =
+    List.any (\child -> Tree.kind tree child == ExposeAll) entries
+
+
+entry : Tree -> Int -> Maybe Entry
+entry tree node =
+    case Tree.kind tree node of
+        ExposedName ->
+            Just { name = Tree.name tree node, isOpen = List.length (Tree.own tree node) > 1 }
+
+        ExposedOperator ->
+            Just { name = { text = Tree.operator tree node, token = (Tree.span tree node).first }, isOpen = False }
+
+        _ ->
+            Nothing
+
+
+defaults : List Scope.Import
+defaults =
+    [ { name = unwritten "Basics", alias_ = "Basics", isOpen = True, entries = [] }
+    , standard "Debug" []
+    , standard "List" [ { name = unwritten "::", isOpen = False } ]
+    , standard "Maybe" [ { name = unwritten "Maybe", isOpen = True } ]
+    , standard "Result" [ { name = unwritten "Result", isOpen = True } ]
+    , standard "String" [ { name = unwritten "String", isOpen = False } ]
+    , standard "Char" [ { name = unwritten "Char", isOpen = False } ]
+    , standard "Tuple" []
+    , standard "Codec" [ { name = unwritten "Encode", isOpen = False }, { name = unwritten "Decode", isOpen = False } ]
+    ]
+
+
+standard : String -> List Entry -> Scope.Import
+standard name entries =
+    { name = unwritten name, alias_ = name, isOpen = False, entries = entries }
+
+
+unwritten : String -> Tree.Name
+unwritten text =
+    { text = text, token = 0 }
+
+
+itemsOf : Tree -> List Int
+itemsOf tree =
+    Tree.children tree (List.length tree.nodes - 1)
+
+
+itemsOfKind : NodeKind -> Tree -> List Int -> List Int
+itemsOfKind kind tree items =
+    List.filter (\item -> Tree.kind tree item == kind) items
+
+
+
+-- MODULES
+
+
+{-| Resolves the names in a module. All its imports are in the world.
+-}
+module_ : World -> { isCore : Bool } -> Header -> Tree -> Result Problem Module
+module_ world options { name, imports } tree =
+    let
+        items =
+            itemsOf tree
+
+        ofKind kind =
+            itemsOfKind kind tree items
+
+        empty =
+            Interface.empty
+    in
+    case ofKind PortDecl ++ List.filter (hasManager tree) (ofKind ModuleHeader) of
+        node :: _ ->
+            Err { token = (Tree.span tree node).first, what = OnlyForPlatforms }
+
+        [] ->
+            Scope.imports world imports
+                |> Result.map
+                    (\known ->
+                        { tree = tree
+                        , home = name
+                        , locals = Dict.empty
+                        , own = { empty | types = List.map (unionName name tree) (ofKind CustomType) |> Dict.fromList }
+                        , imports = known
+                        }
+                    )
+                |> Result.andThen (aliases (ofKind TypeAlias))
+                |> Result.andThen (classes (ofKind ClassDecl))
+                |> Result.andThen
+                    (\scope ->
+                        Try.each (union options scope) (ofKind CustomType)
+                            |> Result.andThen
+                                (\unions -> values options items (withConstructors (List.concatMap .constructors unions) scope) (List.map .union unions))
+                    )
+
+
+hasManager : Tree -> Int -> Bool
+hasManager tree node =
+    not (List.isEmpty (itemsOfKind EffectManager tree (Tree.children tree node)))
+
+
+{-| Everything that has values in it, when the types and classes are known.
+-}
+values : { isCore : Bool } -> List Int -> Scope -> List Resolved.Union -> Result Problem Module
+values { isCore } items before unions =
+    let
+        tree =
+            before.tree
+
+        ofKind kind =
+            itemsOfKind kind tree items
+
+        own =
+            before.own
+
+        valueNames =
+            List.map (Tree.name tree) (ofKind ValueDecl)
+
+        named =
+            List.foldl (\{ text, token } -> Dict.insert text (Here token)) own.values valueNames
+
+        scope =
+            { before | own = { own | values = named } }
+    in
+    Result.map3
+        (\definitions defaultMethods instances ->
+            let
+                all =
+                    definitions ++ List.concat defaultMethods ++ List.concatMap .methods instances
+            in
+            { name = scope.home
+            , definitions = all
+            , groups = Resolved.ordered (List.map Define all)
+            , unions = unions
+            , instances = List.map .instance_ instances
+            , superclasses = Dict.empty
+            , exposed = scope.own
+            }
+        )
+        (Try.each (Resolve.Expression.definition scope) (ofKind ValueDecl))
+        (Try.each (defaultsOf scope) (ofKind ClassDecl))
+        (Try.each (instance_ scope) (ofKind InstanceDecl))
+        |> Result.andThen
+            (\resolved ->
+                Result.map3
+                    (\supers operators exposed ->
+                        { resolved
+                            | superclasses = Dict.fromList supers
+                            , exposed = exposedOf exposed { own | values = named, operators = Dict.fromList operators }
+                        }
+                    )
+                    (Try.each (superclasses scope) (ofKind ClassDecl))
+                    (Try.each (operator scope) (ofKind InfixDecl))
+                    (Ok (exposing_ tree (ofKind ModuleHeader)))
+            )
+
+
+
+-- TYPES
+
+
+unionName : String -> Tree -> Int -> ( String, Named )
+unionName home tree node =
+    let
+        name =
+            (Tree.name tree node).text
+    in
+    ( name, Union (home ++ "." ++ name) (itemsOfKind Variant tree (Tree.children tree node) |> List.map (Tree.name tree >> .text)) )
+
+
+{-| Adds the module's aliases to its types, each after those it is made with.
+-}
+aliases : List Int -> Scope -> Result Problem Scope
+aliases nodes scope =
+    let
+        tree =
+            scope.tree
+
+        places =
+            List.indexedMap (\place node -> ( Tuple.first (headOf tree node), place )) nodes |> Dict.fromList
+
+        needs node =
+            typeNames tree node [] |> List.filterMap (\name -> Dict.get name places)
+    in
+    List.map needs nodes
+        |> Graph.components
+        |> List.concat
+        |> List.filterMap (\place -> List.get place nodes)
+        |> List.foldl (\node -> Result.andThen (alias_ node)) (Ok scope)
+
+
+{-| The names of types under a node.
+-}
+typeNames : Tree -> Int -> List String -> List String
+typeNames tree node found =
+    List.foldl (typeNames tree)
+        (if Tree.kind tree node == TCon then
+            List.push (Tree.name tree node).text found
+
+         else
+            found
+        )
+        (Tree.children tree node)
+
+
+alias_ : Int -> Scope -> Result Problem Scope
+alias_ node scope =
+    let
+        tree =
+            scope.tree
+
+        body =
+            Tree.children tree node |> List.head |> Maybe.withDefault 0
+
+        ( name, parameters ) =
+            headOf tree node
+
+        own =
+            scope.own
+    in
+    Resolve.Type.tipe scope body
+        |> Result.map
+            (\tipe ->
+                { scope
+                    | own =
+                        { own
+                            | types = Dict.insert name (Alias parameters tipe) own.types
+                            , constructors =
+                                case recordFields tree body of
+                                    Just fields ->
+                                        Dict.insert name (recordConstructor parameters fields tipe) own.constructors
+
+                                    Nothing ->
+                                        own.constructors
+                        }
+                }
+            )
+
+
+{-| The name and the parameters that a type or a class is declared with. The word `alias` is a name too.
+-}
+headOf : Tree -> Int -> ( String, List String )
+headOf tree node =
+    let
+        names =
+            Tree.names tree node |> List.dropWhile (\name -> not (Tree.isUpper tree name.token)) |> List.map .text
+    in
+    ( List.head names |> Maybe.withDefault "", List.drop 1 names )
+
+
+{-| The names of the fields of a type that is a record, in the order in which they are written, if it extends no other.
+-}
+recordFields : Tree -> Int -> Maybe (List String)
+recordFields tree node =
+    case ( Tree.kind tree node, Tree.children tree node ) of
+        ( TParen, [ inner ] ) ->
+            recordFields tree inner
+
+        ( TRecord, fields ) ->
+            if List.isEmpty (Tree.names tree node) then
+                Just (List.map (Tree.name tree >> .text) fields)
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+recordConstructor : List String -> List String -> Type String -> Interface.Constructor
+recordConstructor parameters fields tipe =
+    let
+        typeOf field =
+            case tipe of
+                Record all _ ->
+                    List.filter (\{ name } -> name == field) all |> List.map .tipe
+
+                _ ->
+                    []
+    in
+    constructor parameters (List.concatMap typeOf fields) tipe
+
+
+constructor : List String -> List (Type String) -> Type String -> Interface.Constructor
+constructor parameters given result =
+    { scheme = Type.quantify Dict.empty parameters [] (Type.function given result)
+    , arity = List.length given
+    }
+
+
+withConstructors : List ( String, Interface.Constructor ) -> Scope -> Scope
+withConstructors new scope =
+    let
+        own =
+            scope.own
+    in
+    { scope | own = { own | constructors = Dict.union (Dict.fromList new) own.constructors } }
+
+
+{-| A custom type and its constructors.
+-}
+union : { isCore : Bool } -> Scope -> Int -> Result Problem { union : Resolved.Union, constructors : List ( String, Interface.Constructor ) }
+union { isCore } scope node =
+    let
+        tree =
+            scope.tree
+
+        under =
+            Tree.children tree node
+
+        ( name, parameters ) =
+            headOf tree node
+
+        id =
+            scope.home ++ "." ++ name
+
+        whole =
+            Constructor id (List.map Variable parameters)
+
+        variant one =
+            Try.each (Resolve.Type.tipe scope) (Tree.children tree one)
+                |> Result.map (\given -> ( (Tree.name tree one).text, given ))
+    in
+    Result.map2
+        (\variants derived ->
+            { union =
+                { id = id
+                , parameters = List.length parameters
+                , fields = List.concatMap Tuple.second variants |> List.map (Type.quantify Dict.empty parameters [] >> .tipe)
+                , deriving_ = List.map .id derived
+                , isBuiltIn = isCore && variants == [ ( name, [] ) ]
+                }
+            , constructors = List.map (\( one, given ) -> ( one, constructor parameters given whole )) variants
+            }
+        )
+        (Try.each variant (itemsOfKind Variant tree under))
+        (itemsOfKind Deriving tree under |> List.concatMap (Tree.names tree) |> Try.each (Scope.find .classes scope))
+
+
+
+-- CLASSES
+
+
+{-| Adds the module's classes to its names, and their methods to its values.
+-}
+classes : List Int -> Scope -> Result Problem Scope
+classes nodes scope =
+    let
+        tree =
+            scope.tree
+
+        own =
+            scope.own
+
+        withNames =
+            { scope
+                | own =
+                    { own
+                        | classes =
+                            List.map (headOf tree >> Tuple.first >> (\name -> ( name, { id = scope.home ++ "." ++ name, methods = [] } ))) nodes
+                                |> Dict.fromList
+                    }
+            }
+
+        className node =
+            let
+                ( name, parameters ) =
+                    headOf tree node
+
+                id =
+                    scope.home ++ "." ++ name
+            in
+            Tree.children tree node
+                |> List.filterMap (annotationOf withNames)
+                |> Try.each (method withNames id (List.head parameters |> Maybe.withDefault ""))
+                |> Result.map (\methods -> ( name, { id = id, methods = methods } ))
+    in
+    Try.each className nodes
+        |> Result.map
+            (\known ->
+                { scope
+                    | own =
+                        { own
+                            | classes = Dict.fromList known
+                            , values =
+                                List.concatMap (Tuple.second >> .methods) known
+                                    |> List.map (\{ name, scheme } -> ( name, Known scheme ))
+                                    |> Dict.fromList
+                        }
+                }
+            )
+
+
+{-| The annotation of a method, which may have a default definition after it.
+-}
+annotationOf : Scope -> Int -> Maybe Int
+annotationOf scope node =
+    if Resolve.Type.isAnnotation scope node then
+        Just node
+
+    else
+        Tree.children scope.tree node |> List.filter (Resolve.Type.isAnnotation scope) |> List.head
+
+
+{-| A method for every type in the class: the class's variable is the first in its type.
+-}
+method : Scope -> String -> String -> Int -> Result Problem Method
+method scope className variable node =
+    Resolve.Type.annotation scope node
+        |> Result.map
+            (\{ context, tipe } ->
+                { name = (Tree.name scope.tree node).text
+                , scheme = Type.quantify Dict.empty [ variable ] ({ className = className, variable = variable } :: context) tipe
+                }
+            )
+
+
+{-| The definitions in a class, for instances that have none of their own.
+-}
+defaultsOf : Scope -> Int -> Result Problem (List Definition)
+defaultsOf scope node =
+    let
+        ( name, parameters ) =
+            headOf scope.tree node
+
+        own =
+            { className = scope.home ++ "." ++ name, variable = List.head parameters |> Maybe.withDefault "" }
+
+        withClass definition =
+            case definition.signature of
+                Signed { context, tipe } ->
+                    { definition | signature = Signed { context = own :: context, tipe = tipe } }
+
+                _ ->
+                    definition
+    in
+    Tree.children scope.tree node
+        |> itemsOfKind ValueDecl scope.tree
+        |> Try.each (Resolve.Expression.definition scope)
+        |> Result.map (List.map withClass)
+
+
+superclasses : Scope -> Int -> Result Problem ( String, List String )
+superclasses scope node =
+    Tree.children scope.tree node
+        |> Resolve.Type.context scope
+        |> Result.map (\context -> ( scope.home ++ "." ++ Tuple.first (headOf scope.tree node), List.map .className context ))
+
+
+{-| An instance, and its methods with the types they must have.
+-}
+instance_ : Scope -> Int -> Result Problem { instance_ : Instance, methods : List Definition }
+instance_ scope node =
+    let
+        tree =
+            scope.tree
+
+        under =
+            Tree.children tree node
+
+        heads =
+            itemsOfKind Constraint tree under
+    in
+    Result.map3
+        (\written tipes className ->
+            case List.concat tipes of
+                (Constructor head parts) :: _ ->
+                    let
+                        whole =
+                            Type.quantify Dict.empty (List.concatMap Type.variables parts) written (Constructor head parts)
+                    in
+                    ( className, { className = className.id, head = head, context = whole.context }, whole )
+
+                _ ->
+                    ( className, { className = className.id, head = "", context = [] }, Type.mono Unit )
+        )
+        (Resolve.Type.context scope under)
+        (Try.each (\one -> Try.each (Resolve.Type.tipe scope) (Tree.children tree one)) heads)
+        (Scope.find .classes scope (List.head heads |> Maybe.map (Tree.name tree) |> Maybe.withDefault (unwritten "")))
+        |> Result.andThen
+            (\( className, found, head ) ->
+                itemsOfKind ValueDecl tree under
+                    |> Try.each (Resolve.Expression.definition scope)
+                    |> Result.map (\methods -> { instance_ = found, methods = List.map (required className head) methods })
+            )
+
+
+{-| A method with the type that its class has for it, where the head of the instance stands for the class's variable.
+-}
+required : Class -> Scheme -> Definition -> Definition
+required className head definition =
+    case List.filter (\one -> one.name == definition.name) className.methods of
+        { scheme } :: _ ->
+            let
+                count =
+                    List.length head.names
+
+                image variable =
+                    if variable == 0 then
+                        head.tipe
+
+                    else
+                        Variable (variable + count - 1)
+            in
+            { definition
+                | signature =
+                    Required count
+                        { names = head.names ++ List.drop 1 scheme.names
+                        , context =
+                            head.context
+                                ++
+                                    (List.filter (\constraint -> constraint.variable /= 0) scheme.context
+                                        |> List.map (\constraint -> { constraint | variable = constraint.variable + count - 1 })
+                                    )
+                        , tipe = Type.substitute image scheme.tipe
+                        }
+            }
+
+        [] ->
+            definition
+
+
+
+-- OPERATORS
+
+
+operator : Scope -> Int -> Result Problem ( String, Operator )
+operator scope node =
+    let
+        tree =
+            scope.tree
+
+        names =
+            Tree.names tree node
+
+        texts =
+            Tree.own tree node |> List.map (Tree.text tree)
+
+        symbol =
+            -- `infix left 6 (+) = add`
+            List.drop 4 texts |> List.takeWhile (\text -> text /= ")") |> String.concat
+
+        function =
+            List.last names |> Maybe.withDefault (unwritten "")
+    in
+    Scope.find .values scope function
+        |> Result.map
+            (\reference ->
+                ( symbol
+                , { function = reference
+                  , associativity =
+                        case List.get 1 texts of
+                            Just "left" ->
+                                Leftward
+
+                            Just "right" ->
+                                Rightward
+
+                            _ ->
+                                Neither
+                  , precedence = List.get 2 texts |> Maybe.andThen String.toInt |> Maybe.withDefault 0
+                  }
+                )
+            )
+
+
+
+-- WHAT OTHERS SEE
+
+
+{-| What a module's header exposes, or nothing if that is everything.
+-}
+exposing_ : Tree -> List Int -> Maybe (List Entry)
+exposing_ tree headers =
+    case headers of
+        [] ->
+            Nothing
+
+        _ ->
+            let
+                entries =
+                    List.concatMap (Tree.children tree) headers |> itemsOfKind Exposing tree |> List.concatMap (Tree.children tree)
+            in
+            if isOpen tree entries then
+                Nothing
+
+            else
+                Just (List.filterMap (entry tree) entries)
+
+
+{-| The names that are exposed. The constructors of a type and the methods of a class are if `(..)` is written after it.
+-}
+exposedOf : Maybe (List Entry) -> Interface -> Interface
+exposedOf exposed own =
+    case exposed of
+        Just entries ->
+            let
+                isListed name =
+                    List.any (\one -> one.name.text == name) entries
+
+                isWhole name =
+                    List.any (\one -> one.isOpen && one.name.text == name) entries
+
+                listedOnly names =
+                    Dict.filter (\name _ -> isListed name) names
+
+                close name named =
+                    case named of
+                        Union id _ ->
+                            if isWhole name then
+                                named
+
+                            else
+                                Union id []
+
+                        Alias _ _ ->
+                            named
+
+                types =
+                    listedOnly own.types |> Dict.map close
+
+                made name named =
+                    case named of
+                        Union _ all ->
+                            all
+
+                        Alias _ _ ->
+                            [ name ]
+
+                visible =
+                    Dict.toList types |> List.concatMap (\( name, named ) -> made name named)
+
+                known =
+                    listedOnly own.classes
+
+                methods =
+                    Dict.toList known
+                        |> List.filter (Tuple.first >> isWhole)
+                        |> List.concatMap (Tuple.second >> .methods)
+                        |> List.map .name
+            in
+            { values = Dict.filter (\name _ -> isListed name || List.member name methods) own.values
+            , types = types
+            , constructors = Dict.filter (\name _ -> List.member name visible) own.constructors
+            , classes = known
+            , operators = listedOnly own.operators
+            }
+
+        Nothing ->
+            own

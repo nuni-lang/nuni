@@ -1,0 +1,120 @@
+module TypeTest exposing (types, wrong)
+
+import Bytes
+import Dump
+import Expect exposing (Expectation)
+import Program exposing (Source, What(..))
+import Test exposing (Test, describe, test)
+
+
+{-| A library of its own: what the tests need of the real one.
+-}
+basics : Source
+basics =
+    { path = "Basics.nuni"
+    , text =
+        Bytes.fromString """module Basics exposing (Int, Bool(..), identity)
+
+
+type Int
+    = Int
+
+
+type Bool
+    = True
+    | False
+
+
+identity : a -> a
+identity x =
+    x
+"""
+    , isLibrary = True
+    , isCore = True
+    }
+
+
+check : String -> Result Program.Problem (List Program.Checked)
+check text =
+    Program.check { isNoting = False }
+        [ basics
+        , { path = "Main.nuni"
+          , text = Bytes.fromString ("module Main exposing (..)\n\nimport Basics exposing (..)\n\n\n" ++ text)
+          , isLibrary = True
+          , isCore = True
+          }
+        ]
+
+
+typesOf : String -> List String
+typesOf text =
+    case check text of
+        Ok modules ->
+            List.last modules
+                |> Maybe.map (Dump.definitions >> String.lines >> List.filter (\line -> line /= ""))
+                |> Maybe.withDefault []
+
+        Err problem ->
+            [ Dump.problem problem ]
+
+
+types : Test
+types =
+    describe "types"
+        [ test "a function without an annotation is as general as it can be"
+            (\_ -> typesOf "const a b =\n    a\n" |> Expect.equal [ "const : a -> b -> a" ])
+        , test "a definition may stand after its use"
+            (\_ ->
+                typesOf "one =\n    two True\n\n\ntwo x =\n    identity x\n"
+                    |> Expect.equal [ "one : Bool", "two : a -> a" ]
+            )
+        , test "functions that call each other have their types together"
+            (\_ ->
+                typesOf "even x =\n    odd x\n\n\nodd x =\n    if even x then\n        False\n\n    else\n        True\n"
+                    |> Expect.equal [ "even : a -> Bool", "odd : a -> Bool" ]
+            )
+        , test "a function takes any record with the fields it uses"
+            (\_ ->
+                typesOf "both r =\n    if r.b then\n        r.a\n\n    else\n        False\n"
+                    |> Expect.equal [ "both : { a | a : Bool, b : Bool } -> Bool" ]
+            )
+        ]
+
+
+isTypeProblem : String -> Expectation
+isTypeProblem text =
+    case check text of
+        Err { what } ->
+            case what of
+                Types _ _ ->
+                    Expect.pass
+
+                _ ->
+                    Expect.fail "another problem"
+
+        Ok _ ->
+            Expect.fail "no problem"
+
+
+wrong : Test
+wrong =
+    describe "wrong types"
+        [ test "a type that does not fit is found" (\_ -> isTypeProblem "x : Int\nx =\n    True\n")
+        , test "a type cannot be in itself" (\_ -> isTypeProblem "f x =\n    x x\n")
+        , test "an annotation may not promise more than there is"
+            (\_ -> isTypeProblem "f : a -> a\nf x =\n    True\n")
+        , test "a name that is not there is found"
+            (\_ ->
+                case check "x =\n    nothing\n" of
+                    Err { what } ->
+                        case what of
+                            Name _ _ ->
+                                Expect.pass
+
+                            _ ->
+                                Expect.fail "another problem"
+
+                    Ok _ ->
+                        Expect.fail "no problem"
+            )
+        ]

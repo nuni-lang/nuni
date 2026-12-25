@@ -486,6 +486,102 @@ main =
     assert!(seconds < 5.0, "{seconds:.1} s: the lists are copied");
 }
 
+/// A state passed on out of an object with something the next function only looks at is held once,
+/// so its lists are changed in place: `Done found after -> next found after`. Copied each time, they
+/// would be 640 GB in all.
+#[test]
+fn a_state_passed_on_beside_what_is_only_looked_at_changes_in_place() {
+    let src = r#"module Main exposing (main)
+
+
+type Step a
+    = Done a State
+    | Failed String
+
+
+type alias State =
+    { slots : List Int, seen : List Int }
+
+
+andThen : (a -> State -> Step b) -> (State -> Step a) -> State -> Step b
+andThen next step state =
+    case step state of
+        Done found after ->
+            next found after
+
+        Failed problem ->
+            Failed problem
+
+
+name : Int -> Int -> State -> Step String
+name turns place state =
+    if turns > 0 then
+        case name (turns - 1) place state of
+            Done found after ->
+                Done found { after | seen = List.push turns after.seen }
+
+            Failed problem ->
+                Failed problem
+
+    else if place < 0 then
+        Failed "no place"
+
+    else
+        Done (String.fromInt place) { state | seen = List.push place state.seen }
+
+
+{-| Only looks at what was found, and changes the state. It calls itself, so that it stays a function.
+-}
+write : Int -> Int -> String -> State -> Step Int
+write turns place found state =
+    if turns > 0 then
+        case write (turns - 1) place found state of
+            Done _ after ->
+                Done place { after | slots = List.set place (String.length found) after.slots }
+
+            Failed problem ->
+                Failed problem
+
+    else if String.isEmpty found then
+        Failed "no name"
+
+    else
+        Done place { state | slots = List.set place (String.length found) state.slots }
+
+
+turn : Int -> State -> Step Int
+turn place state =
+    if place < 0 then
+        Done place state
+
+    else
+        case (name 1 place |> andThen (write 1 place)) state of
+            Done _ after ->
+                turn (place - 1) after
+
+            Failed problem ->
+                Failed problem
+
+
+main : String
+main =
+    case turn 199999 { slots = List.repeat 200000 0, seen = [] } of
+        Done _ end ->
+            String.fromInt (List.sum end.slots) ++ " " ++ String.fromInt (List.length end.seen)
+
+        Failed problem ->
+            problem
+"#;
+    let build = built(src);
+    let c = build.stages.as_ref().expect("accepted").c.as_ref().expect("C");
+    let begun = std::time::Instant::now();
+    let outcome = compiled(c, &build_dir("passed-state"), Profile::Normal).expect("runs in time");
+    // By hand: the digits of 0..199999, and two for each of them.
+    assert_eq!(outcome.output, b"1088890 400000\n");
+    let seconds = begun.elapsed().as_secs_f64();
+    assert!(seconds < 4.0, "{seconds:.1} s: the lists are copied");
+}
+
 /// A primitive the core library declares but eval does not know, made by renaming one in
 /// lowered Core.
 #[test]

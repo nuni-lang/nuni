@@ -1,0 +1,139 @@
+module Resolve.Type exposing (tipe, annotation, context, isAnnotation)
+
+{-| Types as they are written, with every name in them known and every alias put in.
+
+@docs tipe, annotation, context, isAnnotation
+
+-}
+
+import Dict exposing (Dict)
+import Interface exposing (Named(..))
+import Resolve.Scope as Scope exposing (Problem, Scope)
+import Resolved
+import Syntax exposing (NodeKind(..))
+import Tree
+import Try
+import Type exposing (Constraint, Field, Type(..))
+
+
+{-| The type at a node.
+-}
+tipe : Scope -> Int -> Result Problem (Type String)
+tipe scope node =
+    let
+        under =
+            Tree.children scope.tree node
+
+        name =
+            Tree.name scope.tree node
+    in
+    case Tree.kind scope.tree node of
+        TCon ->
+            Result.map2 constructor (Scope.find .types scope name) (Try.each (tipe scope) under)
+
+        TVar ->
+            Ok (Variable name.text)
+
+        TApp ->
+            Try.each (tipe scope) under |> Result.map (Applied name.text)
+
+        TArrow ->
+            Try.each (tipe scope) under |> Result.map arrows
+
+        TTuple ->
+            Try.each (tipe scope) under |> Result.map Tuple
+
+        TRecord ->
+            Try.each (field scope) under
+                |> Result.map
+                    (\fields ->
+                        Type.extended fields
+                            (if name.text == "" then
+                                NoFields
+
+                             else
+                                Variable name.text
+                            )
+                    )
+
+        TUnit ->
+            Ok Unit
+
+        _ ->
+            -- Parentheses, which hold one type.
+            Try.each (tipe scope) under |> Result.map (List.head >> Maybe.withDefault Unit)
+
+
+constructor : Named -> List (Type String) -> Type String
+constructor named parts =
+    case named of
+        Union id _ ->
+            Constructor id parts
+
+        Alias parameters body ->
+            let
+                images =
+                    List.map2 Tuple.pair parameters parts |> Dict.fromList
+            in
+            Type.substitute (\parameter -> Dict.get parameter images |> Maybe.withDefault Unit) body
+
+
+arrows : List (Type v) -> Type v
+arrows parts =
+    case List.last parts of
+        Just result ->
+            Type.function (List.take (List.length parts - 1) parts) result
+
+        Nothing ->
+            Unit
+
+
+field : Scope -> Int -> Result Problem (Field String)
+field scope node =
+    Tree.children scope.tree node
+        |> Try.each (tipe scope)
+        |> Result.map
+            (\under -> { name = (Tree.name scope.tree node).text, tipe = List.head under |> Maybe.withDefault Unit })
+
+
+{-| Whether a node is an annotation, which has its definition's name and may have a context.
+-}
+isAnnotation : Scope -> Int -> Bool
+isAnnotation scope node =
+    Tree.kind scope.tree node == Annotation
+
+
+{-| The type of an annotation, with its context.
+-}
+annotation : Scope -> Int -> Result Problem Resolved.Annotation
+annotation scope node =
+    let
+        under =
+            Tree.children scope.tree node
+    in
+    Result.map2 (\constraints written -> { context = constraints, tipe = written })
+        (context scope under)
+        (List.last under |> Maybe.map (tipe scope) |> Maybe.withDefault (Ok Unit))
+
+
+{-| The constraints of the context among some nodes, if there is one.
+-}
+context : Scope -> List Int -> Result Problem (List (Constraint String))
+context scope nodes =
+    case nodes of
+        first :: _ ->
+            if Tree.kind scope.tree first == Context then
+                Try.each (constraint scope) (Tree.children scope.tree first)
+
+            else
+                Ok []
+
+        [] ->
+            Ok []
+
+
+constraint : Scope -> Int -> Result Problem (Constraint String)
+constraint scope node =
+    Result.map2 (\className variables -> { className = className.id, variable = List.head variables |> Maybe.withDefault "" })
+        (Scope.find .classes scope (Tree.name scope.tree node))
+        (Tree.children scope.tree node |> Try.each (tipe scope) |> Result.map (List.concatMap Type.variables))

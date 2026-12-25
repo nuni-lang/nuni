@@ -1,0 +1,438 @@
+module Infer.Unify exposing (same, split, resolved)
+
+{-| Making two types the same.
+
+@docs same, split, resolved
+
+-}
+
+import Infer.State exposing (..)
+import Type exposing (Field, Type(..))
+
+
+{-| Makes two types the same, for what stands at a token.
+-}
+same : Int -> Int -> Int -> Infer ()
+same token one other state =
+    let
+        a =
+            root state.slots one
+
+        b =
+            root state.slots other
+    in
+    if a == b then
+        Done () state
+
+    else
+        case ( slot state.slots a, slot state.slots b ) of
+            ( Flexible depth, Flexible otherDepth ) ->
+                (put a (Linked b) |> then_ (put b (Flexible (min depth otherDepth)))) state
+
+            ( Flexible depth, known ) ->
+                fill token a depth b known state
+
+            ( known, Flexible depth ) ->
+                fill token b depth a known state
+
+            ( Whole tipe, _ ) ->
+                is token b tipe state
+
+            ( _, Whole tipe ) ->
+                is token a tipe state
+
+            ( FunctionOf argument result, FunctionOf otherArgument otherResult ) ->
+                (put a (Linked b)
+                    |> then_ (same token argument otherArgument)
+                    |> then_ (same token result otherResult)
+                )
+                    state
+
+            ( TupleOf parts, TupleOf others ) ->
+                if List.length parts == List.length others then
+                    (put a (Linked b) |> then_ (both (same token) parts others)) state
+
+                else
+                    Failed { token = token, what = Mismatch }
+
+            ( RecordOf _ _, RecordOf _ _ ) ->
+                records token a b state
+
+            _ ->
+                (resolved a |> andThen (\known -> resolved b |> andThen (constructors token a b known))) state
+
+
+{-| Makes a flexible type a known one. What is in that is then no deeper than the flexible one was.
+-}
+fill : Int -> Int -> Int -> Int -> Slot -> Infer ()
+fill token tipe depth other known state =
+    case known of
+        Whole _ ->
+            put tipe known state
+
+        _ ->
+            (raise token tipe depth other |> then_ (put tipe (Linked other))) state
+
+
+{-| Raises everything flexible in a type to a depth. A type that is in itself has no end.
+-}
+raise : Int -> Int -> Int -> Int -> Infer ()
+raise token avoided depth tipe state =
+    let
+        place =
+            root state.slots tipe
+    in
+    if place == avoided then
+        Failed { token = token, what = Infinite }
+
+    else
+        case slot state.slots place of
+            Flexible own ->
+                if own > depth then
+                    put place (Flexible depth) state
+
+                else
+                    Done () state
+
+            FunctionOf argument result ->
+                (raise token avoided depth argument |> then_ (raise token avoided depth result)) state
+
+            ConstructorOf _ parts ->
+                raiseAll token avoided depth parts state
+
+            AppliedOf head parts ->
+                (raise token avoided depth head |> then_ (raiseAll token avoided depth parts)) state
+
+            TupleOf parts ->
+                raiseAll token avoided depth parts state
+
+            RecordOf members rest ->
+                (raiseAll token avoided depth (List.map .tipe members) |> then_ (raise token avoided depth rest)) state
+
+            _ ->
+                Done () state
+
+
+raiseAll : Int -> Int -> Int -> List Int -> Infer ()
+raiseAll token avoided depth tipes =
+    every (raise token avoided depth) tipes
+
+
+{-| Makes a type one that is known.
+-}
+is : Int -> Int -> Type Int -> Infer ()
+is token tipe known state =
+    let
+        place =
+            root state.slots tipe
+
+        done =
+            put place (Whole known)
+    in
+    case ( slot state.slots place, known ) of
+        ( Flexible _, _ ) ->
+            done state
+
+        ( Whole other, _ ) ->
+            if other == known then
+                Done () state
+
+            else
+                Failed { token = token, what = Mismatch }
+
+        ( FunctionOf argument result, Function knownArgument knownResult ) ->
+            (is token argument knownArgument |> then_ (is token result knownResult) |> then_ done) state
+
+        ( TupleOf parts, Tuple knownParts ) ->
+            if List.length parts == List.length knownParts then
+                (both (is token) parts knownParts |> then_ done) state
+
+            else
+                Failed { token = token, what = Mismatch }
+
+        ( ConstructorOf name parts, Constructor knownName knownParts ) ->
+            if name == knownName && List.length parts == List.length knownParts then
+                (both (is token) parts knownParts |> then_ done) state
+
+            else
+                Failed { token = token, what = Mismatch }
+
+        ( AppliedOf head parts, Constructor name knownParts ) ->
+            let
+                count =
+                    List.length knownParts - List.length parts
+            in
+            if count >= 0 then
+                (is token head (Constructor name (List.take count knownParts))
+                    |> then_ (both (is token) parts (List.drop count knownParts))
+                    |> then_ done
+                )
+                    state
+
+            else
+                Failed { token = token, what = Mismatch }
+
+        ( RecordOf members rest, Record fields _ ) ->
+            (every (isField token fields) members
+                |> then_ (is token rest (without members fields))
+                |> then_ done
+            )
+                state
+
+        _ ->
+            Failed { token = token, what = Mismatch }
+
+
+isField : Int -> List (Field Int) -> Member -> Infer ()
+isField token fields member =
+    case List.filter (\{ name } -> name == member.name) fields of
+        found :: _ ->
+            is token member.tipe found.tipe
+
+        [] ->
+            fail { token = token, what = Mismatch }
+
+
+without : List Member -> List (Field Int) -> Type Int
+without members fields =
+    case List.filter (\field -> not (has field.name members)) fields of
+        [] ->
+            NoFields
+
+        left ->
+            Record left NoFields
+
+
+has : String -> List { a | name : String } -> Bool
+has name named =
+    List.any (\one -> one.name == name) named
+
+
+
+-- TYPES APPLIED TO OTHERS
+
+
+{-| What is known of a type at its root. If it is a variable applied to types, and the variable has become a
+constructor, it is that constructor with all of its types.
+-}
+resolved : Int -> Infer Slot
+resolved tipe state =
+    let
+        place =
+            root state.slots tipe
+    in
+    case slot state.slots place of
+        AppliedOf head parts ->
+            case slot state.slots (root state.slots head) of
+                Whole (Constructor name given) ->
+                    (each whole given |> andThen (\first -> keep place (ConstructorOf name (first ++ parts)))) state
+
+                ConstructorOf name given ->
+                    keep place (ConstructorOf name (given ++ parts)) state
+
+                AppliedOf other given ->
+                    (keep place (AppliedOf other (given ++ parts)) |> then_ (resolved place)) state
+
+                _ ->
+                    Done (AppliedOf head parts) state
+
+        known ->
+            Done known state
+
+
+keep : Int -> Slot -> Infer Slot
+keep place known =
+    put place known |> map (\_ -> known)
+
+
+{-| Makes the same two types that are constructors or variables with types.
+-}
+constructors : Int -> Int -> Int -> Slot -> Slot -> Infer ()
+constructors token a b known other =
+    case ( known, other ) of
+        ( ConstructorOf name parts, ConstructorOf otherName others ) ->
+            if name == otherName && List.length parts == List.length others then
+                put a (Linked b) |> then_ (both (same token) parts others)
+
+            else
+                fail { token = token, what = Mismatch }
+
+        ( AppliedOf head parts, ConstructorOf name others ) ->
+            applied token a b head parts others (\given -> new (ConstructorOf name given))
+
+        ( ConstructorOf name others, AppliedOf head parts ) ->
+            applied token b a head parts others (\given -> new (ConstructorOf name given))
+
+        ( AppliedOf head parts, AppliedOf otherHead others ) ->
+            if List.length parts <= List.length others then
+                applied token a b head parts others (variableWith otherHead)
+
+            else
+                applied token b a otherHead others parts (variableWith head)
+
+        _ ->
+            fail { token = token, what = Mismatch }
+
+
+variableWith : Int -> List Int -> Infer Int
+variableWith head given =
+    if List.isEmpty given then
+        succeed head
+
+    else
+        new (AppliedOf head given)
+
+
+{-| Makes a variable with types the same as something with as many or more. The variable is that with the first of them.
+-}
+applied : Int -> Int -> Int -> Int -> List Int -> List Int -> (List Int -> Infer Int) -> Infer ()
+applied token a b head parts others make =
+    let
+        count =
+            List.length others - List.length parts
+    in
+    if count < 0 then
+        fail { token = token, what = Mismatch }
+
+    else
+        put a (Linked b)
+            |> then_ (make (List.take count others))
+            |> andThen (same token head)
+            |> then_ (both (same token) parts (List.drop count others))
+
+
+
+-- RECORDS
+
+
+{-| Makes two records the same. Fields that only one has go to what the other extends.
+-}
+records : Int -> Int -> Int -> Infer ()
+records token a b =
+    flat a
+        |> andThen
+            (\( members, rest ) ->
+                flat b
+                    |> andThen
+                        (\( others, otherRest ) ->
+                            let
+                                onlyHere =
+                                    List.filter (\member -> not (has member.name others)) members
+
+                                onlyThere =
+                                    List.filter (\member -> not (has member.name members)) others
+                            in
+                            put a (Linked b)
+                                |> then_ (every (sameField token others) members)
+                                |> then_ (rests token ( onlyHere, rest ) ( onlyThere, otherRest ))
+                                |> andThen (\end -> put b (RecordOf (List.sortBy .name (others ++ onlyHere)) end))
+                        )
+            )
+
+
+sameField : Int -> List Member -> Member -> Infer ()
+sameField token others member =
+    case List.filter (\{ name } -> name == member.name) others of
+        found :: _ ->
+            same token member.tipe found.tipe
+
+        [] ->
+            succeed ()
+
+
+{-| Gives what each record extends the fields that only the other has. What both extend then is the same.
+-}
+rests : Int -> ( List Member, Int ) -> ( List Member, Int ) -> Infer Int
+rests token ( onlyHere, rest ) ( onlyThere, otherRest ) =
+    case ( onlyHere, onlyThere ) of
+        ( [], [] ) ->
+            same token rest otherRest |> map (\_ -> otherRest)
+
+        ( [], _ ) ->
+            new (RecordOf onlyThere otherRest) |> andThen (same token rest) |> map (\_ -> otherRest)
+
+        ( _, [] ) ->
+            new (RecordOf onlyHere rest) |> andThen (same token otherRest) |> map (\_ -> rest)
+
+        _ ->
+            depthOf rest
+                |> andThen (\depth -> new (Flexible depth))
+                |> andThen
+                    (\end ->
+                        new (RecordOf onlyThere end)
+                            |> andThen (same token rest)
+                            |> then_ (new (RecordOf onlyHere end))
+                            |> andThen (same token otherRest)
+                            |> map (\_ -> end)
+                    )
+
+
+depthOf : Int -> Infer Int
+depthOf tipe state =
+    case slot state.slots (root state.slots tipe) of
+        Flexible depth ->
+            Done depth state
+
+        _ ->
+            Done 0 state
+
+
+{-| All fields of a record in the order of their names, those of the record it extends too, and what that extends. Of
+two fields with one name the outer one counts.
+-}
+flat : Int -> Infer ( List Member, Int )
+flat tipe state =
+    case slot state.slots (root state.slots tipe) of
+        RecordOf members rest ->
+            (flat rest
+                |> map
+                    (\( others, end ) ->
+                        case others of
+                            [] ->
+                                ( members, end )
+
+                            _ ->
+                                ( members ++ List.filter (\other -> not (has other.name members)) others |> List.sortBy .name, end )
+                    )
+            )
+                state
+
+        Whole (Record fields end) ->
+            (each (\field -> whole field.tipe |> map (Member field.name)) fields
+                |> andThen (\members -> whole end |> map (Tuple.pair members))
+            )
+                state
+
+        _ ->
+            Done ( [], tipe ) state
+
+
+
+-- FUNCTIONS
+
+
+{-| The type that a function takes and the one it gives.
+-}
+split : Env -> Int -> Int -> Infer ( Int, Int )
+split env token tipe state =
+    case slot state.slots (root state.slots tipe) of
+        FunctionOf argument result ->
+            Done ( argument, result ) state
+
+        Whole (Function argument result) ->
+            (whole argument |> andThen (\from -> whole result |> map (Tuple.pair from))) state
+
+        _ ->
+            (flexible env
+                |> andThen
+                    (\argument ->
+                        flexible env
+                            |> andThen
+                                (\result ->
+                                    new (FunctionOf argument result)
+                                        |> andThen (same token tipe)
+                                        |> map (\_ -> ( argument, result ))
+                                )
+                    )
+            )
+                state

@@ -1,0 +1,227 @@
+module Tree exposing (Tree, Span, Name, parse, kind, children, span, own, names, name, operator, text, splitName, isUpper)
+
+{-| Looking at the tree of a module: what is under a node, and which names stand in it.
+
+@docs Tree, Span, Name, parse, kind, children, span, own, names, name, operator, text, splitName, isUpper
+
+-}
+
+import Bytes exposing (Bytes)
+import Lexer
+import Parse.Module
+import Problem exposing (Report)
+import Syntax exposing (Node, NodeKind(..))
+import Token exposing (Kind(..), Token)
+
+
+{-| A module's text with its tokens and its nodes.
+-}
+type alias Tree =
+    { source : Bytes
+    , tokens : List Token
+    , nodes : List Node
+    }
+
+
+{-| The tokens from `first` up to `end`.
+-}
+type alias Span =
+    { first : Int
+    , end : Int
+    }
+
+
+{-| A name and the token it is.
+-}
+type alias Name =
+    { text : String
+    , token : Int
+    }
+
+
+{-| The tree of a module, or what is wrong with its text.
+-}
+parse : { isKernel : Bool, isPackage : Bool } -> Bytes -> Result (List Report) Tree
+parse options source =
+    let
+        lexed =
+            Lexer.lex source
+
+        parsed =
+            Parse.Module.parse options lexed
+    in
+    if List.isEmpty parsed.problems then
+        Ok { source = source, tokens = lexed.tokens, nodes = parsed.nodes }
+
+    else
+        Err parsed.problems
+
+
+{-| The kind of a node.
+-}
+kind : Tree -> Int -> NodeKind
+kind tree node =
+    case List.get node tree.nodes of
+        Just there ->
+            there.kind
+
+        Nothing ->
+            Missing
+
+
+{-| The nodes directly under a node, in order.
+-}
+children : Tree -> Int -> List Int
+children tree node =
+    Syntax.children tree.nodes node
+
+
+{-| The tokens of a node, without white space and comments before it.
+-}
+span : Tree -> Int -> Span
+span tree node =
+    case List.get node tree.nodes of
+        Just { first, end } ->
+            { first = skipTrivia tree first, end = end }
+
+        Nothing ->
+            { first = 0, end = 0 }
+
+
+skipTrivia : Tree -> Int -> Int
+skipTrivia tree token =
+    if Token.isTrivia (tokenKind tree token) then
+        skipTrivia tree (token + 1)
+
+    else
+        token
+
+
+{-| The tokens of a node that are not in a node under it, without white space and comments.
+-}
+own : Tree -> Int -> List Int
+own tree node =
+    let
+        { first, end } =
+            span tree node
+    in
+    ownHelp tree first end (children tree node) []
+
+
+ownHelp : Tree -> Int -> Int -> List Int -> List Int -> List Int
+ownHelp tree token end under found =
+    case under of
+        child :: rest ->
+            case List.get child tree.nodes of
+                Just there ->
+                    ownHelp tree there.end end rest (ownBetween tree token there.first found)
+
+                Nothing ->
+                    found
+
+        [] ->
+            ownBetween tree token end found
+
+
+ownBetween : Tree -> Int -> Int -> List Int -> List Int
+ownBetween tree token end found =
+    if token >= end then
+        found
+
+    else if Token.isTrivia (tokenKind tree token) then
+        ownBetween tree (token + 1) end found
+
+    else
+        ownBetween tree (token + 1) end (List.push token found)
+
+
+{-| The names among a node's own tokens.
+-}
+names : Tree -> Int -> List Name
+names tree node =
+    own tree node |> List.filterMap (nameAt tree)
+
+
+nameAt : Tree -> Int -> Maybe Name
+nameAt tree token =
+    case tokenKind tree token of
+        LowerName ->
+            Just { text = text tree token, token = token }
+
+        UpperName ->
+            Just { text = text tree token, token = token }
+
+        QualLower ->
+            Just { text = text tree token, token = token }
+
+        QualUpper ->
+            Just { text = text tree token, token = token }
+
+        _ ->
+            Nothing
+
+
+{-| The first name among a node's own tokens. A tree without problems has one wherever it is asked for.
+-}
+name : Tree -> Int -> Name
+name tree node =
+    names tree node |> List.head |> Maybe.withDefault { text = "", token = 0 }
+
+
+{-| The operator that a node has, with or without parentheses around it.
+-}
+operator : Tree -> Int -> String
+operator tree node =
+    own tree node
+        |> List.filter (tokenKind tree >> Token.isOperator)
+        |> List.map (text tree)
+        |> String.concat
+
+
+tokenKind : Tree -> Int -> Kind
+tokenKind tree token =
+    case List.get token tree.tokens of
+        Just there ->
+            there.kind
+
+        Nothing ->
+            EndOfFile
+
+
+{-| The text of a token.
+-}
+text : Tree -> Int -> String
+text tree token =
+    case List.get token tree.tokens of
+        Just { start, end } ->
+            Bytes.slice start end tree.source |> Bytes.toStringLossy
+
+        Nothing ->
+            ""
+
+
+{-| What stands before the last dot of a name, if it has one, and what stands after it.
+-}
+splitName : String -> ( String, String )
+splitName full =
+    case List.last (String.indexes "." full) of
+        Just dot ->
+            ( String.left dot full, String.dropLeft (dot + 1) full )
+
+        Nothing ->
+            ( "", full )
+
+
+{-| Whether a token is a name with a capital, as constructors and types have.
+-}
+isUpper : Tree -> Int -> Bool
+isUpper tree token =
+    case tokenKind tree token of
+        UpperName ->
+            True
+
+        QualUpper ->
+            True
+
+        _ ->
+            False

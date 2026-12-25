@@ -1,6 +1,8 @@
 //! `programs/compiler`, the front end written in nuni, against the Rust one: both print the same
-//! tokens, trees and problems. `programs/compiler/compare.py` compares more files, damaged too.
+//! trees and problems, and the same types of the programs without any. `programs/compiler/compare.py`
+//! compares more files, damaged too.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -25,20 +27,83 @@ fn output(program: &Path, args: &[&str], file: &Path) -> (String, String) {
     (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-#[test]
-fn the_parser_in_nuni_agrees_with_this_one() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
-    let rust = Path::new(env!("CARGO_BIN_EXE_nuni"));
-    let scratch = Path::new(env!("CARGO_TARGET_TMPDIR")).join("selfhost");
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
+}
+
+/// The front end in nuni, built in a folder of its own named `name`, and that folder.
+fn build(name: &str) -> (PathBuf, PathBuf) {
+    let scratch = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     std::fs::create_dir_all(&scratch).unwrap();
     let nuni = scratch.join("compiler");
-    let built = Command::new(rust)
+    let built = Command::new(env!("CARGO_BIN_EXE_nuni"))
         .args(["build", "-o"])
         .arg(&nuni)
-        .current_dir(root.join("programs/compiler"))
+        .current_dir(root().join("programs/compiler"))
         .output()
         .unwrap();
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    (nuni, scratch)
+}
+
+/// The lines after each `module NAME`, by that name.
+fn by_module(text: &str) -> HashMap<&str, Vec<&str>> {
+    let mut found: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut module = "";
+    for line in text.lines().filter(|l| !l.is_empty()) {
+        match line.strip_prefix("module ") {
+            Some(name) if !line.contains(" : ") => module = name,
+            _ => found.entry(module).or_default().push(line),
+        }
+    }
+    found
+}
+
+/// Every type of every expression in the projects, and in the library as far as they use it.
+#[test]
+fn the_types_in_nuni_agree_with_these() {
+    let (nuni, _) = build("selfhost-types");
+    let root = root();
+    let mut same = 0;
+    for project in ["compiler", "grep", "site", "links"] {
+        let dir = root.join("programs").join(project);
+        let rust = Command::new(env!("CARGO_BIN_EXE_nuni"))
+            .args(["dump", "types", "--expressions"])
+            .arg(&dir)
+            .output()
+            .unwrap();
+        assert!(rust.status.success(), "{project}: {}", String::from_utf8_lossy(&rust.stderr));
+        let mut files = sources(&dir.join("src"));
+        if dir.join("tests").is_dir() {
+            files.extend(sources(&dir.join("tests")));
+        }
+        if project == "links" {
+            files.extend(sources(&root.join("packages/token/src")));
+        }
+        let ours = Command::new(&nuni)
+            .args(["types", "--expressions"])
+            .arg(root.join("library"))
+            .args(files)
+            .output()
+            .unwrap();
+        assert!(ours.status.success(), "{project}: {}", String::from_utf8_lossy(&ours.stderr));
+        let (rust, ours) = (String::from_utf8(rust.stdout).unwrap(), String::from_utf8(ours.stdout).unwrap());
+        let ours = by_module(&ours);
+        for (module, lines) in by_module(&rust) {
+            let mine = ours.get(module).unwrap_or_else(|| panic!("{project}: no module {module}"));
+            let differ = lines.iter().zip(mine).find(|(a, b)| a != b);
+            assert!(differ.is_none() && lines.len() == mine.len(), "{project}, {module}: {differ:?}");
+            same += lines.len();
+        }
+    }
+    assert!(same > 60_000, "only {same} types compared");
+}
+
+#[test]
+fn the_parser_in_nuni_agrees_with_this_one() {
+    let (nuni, scratch) = build("selfhost");
+    let root = root();
+    let rust = Path::new(env!("CARGO_BIN_EXE_nuni"));
     let mut differ = Vec::new();
     for dir in ["library", "programs", "tests/run", "tests/prelude"] {
         for file in sources(&root.join(dir)) {

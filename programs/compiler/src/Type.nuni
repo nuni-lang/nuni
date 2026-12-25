@@ -1,0 +1,415 @@
+module Type exposing
+    ( Type(..), Field, Scheme, Constraint, mono
+    , function, arguments, applied, extended, substitute, variables, quantify
+    , toString, schemeToString
+    )
+
+{-| Types as they are written and as modules give them to each other. The types that inference works on, which change
+while it runs, are `Infer.State`'s.
+
+@docs Type, Field, Scheme, Constraint, mono
+
+
+# Building
+
+@docs function, arguments, applied, extended, substitute, variables, quantify
+
+
+# Showing
+
+@docs toString, schemeToString
+
+-}
+
+import Dict exposing (Dict)
+
+
+{-| A type whose variables are of type `v`: names in what is written in a module, numbers in a scheme.
+
+Aliases are gone: they are put in where they are used. A constructor goes by its module and its name, as in
+`Dict.Dict`. A record's fields are in the order of their names, and `Record fields rest` has those of `rest` too, which
+is a variable or `NoFields`.
+
+-}
+type Type v
+    = Variable v
+    | Function (Type v) (Type v)
+    | Constructor String (List (Type v))
+    | Applied v (List (Type v))
+    | Tuple (List (Type v))
+    | Record (List (Field v)) (Type v)
+    | NoFields
+    | Unit
+
+
+{-| A field of a record.
+-}
+type alias Field v =
+    { name : String
+    , tipe : Type v
+    }
+
+
+{-| A type for all types its variables can stand for that are in the classes of its context.
+
+Its variables are numbers from 0, places in `names`, where a variable no one named has the name `""`. In the scheme of
+a local definition a number below 0 is no variable of it but one of what it stands in: `Infer.State` says which.
+
+-}
+type alias Scheme =
+    { names : List String
+    , context : List (Constraint Int)
+    , tipe : Type Int
+    }
+
+
+{-| A class that a variable must be in.
+-}
+type alias Constraint v =
+    { className : String
+    , variable : v
+    }
+
+
+{-| A scheme for one type only.
+-}
+mono : Type Int -> Scheme
+mono tipe =
+    { names = [], context = [], tipe = tipe }
+
+
+
+-- BUILDING
+
+
+{-| The type of a function from its parameters' types and its result's.
+-}
+function : List (Type v) -> Type v -> Type v
+function parameters result =
+    List.foldr Function result parameters
+
+
+{-| The first types that a function takes, as many as asked for if it has them, and the type of what is left.
+-}
+arguments : Int -> Type v -> ( List (Type v), Type v )
+arguments count tipe =
+    argumentsHelp count tipe []
+
+
+argumentsHelp : Int -> Type v -> List (Type v) -> ( List (Type v), Type v )
+argumentsHelp count tipe taken =
+    case tipe of
+        Function argument result ->
+            if count > 0 then
+                argumentsHelp (count - 1) result (List.push argument taken)
+
+            else
+                ( taken, tipe )
+
+        _ ->
+            ( taken, tipe )
+
+
+{-| A type applied to more: `Result x` to `a` is `Result x a`. Only a constructor or a variable takes any.
+-}
+applied : Type v -> List (Type v) -> Type v
+applied head more =
+    case head of
+        Constructor name given ->
+            Constructor name (given ++ more)
+
+        Applied variable given ->
+            Applied variable (given ++ more)
+
+        Variable variable ->
+            if List.isEmpty more then
+                head
+
+            else
+                Applied variable more
+
+        _ ->
+            head
+
+
+{-| A record with these fields and those of another type. Of two fields with one name it has the first.
+-}
+extended : List (Field v) -> Type v -> Type v
+extended fields rest =
+    case rest of
+        Record others end ->
+            Record (merge fields others) end
+
+        _ ->
+            if List.isEmpty fields then
+                rest
+
+            else
+                Record (List.sortBy .name fields) rest
+
+
+merge : List (Field v) -> List (Field v) -> List (Field v)
+merge fields others =
+    fields
+        ++ List.filter (\other -> not (List.any (\field -> field.name == other.name) fields)) others
+        |> List.sortBy .name
+
+
+{-| A type with other types for its variables.
+-}
+substitute : (a -> Type b) -> Type a -> Type b
+substitute image tipe =
+    case tipe of
+        Variable variable ->
+            image variable
+
+        Function argument result ->
+            Function (substitute image argument) (substitute image result)
+
+        Constructor name parts ->
+            Constructor name (List.map (substitute image) parts)
+
+        Applied variable parts ->
+            applied (image variable) (List.map (substitute image) parts)
+
+        Tuple parts ->
+            Tuple (List.map (substitute image) parts)
+
+        Record fields rest ->
+            extended (List.map (\field -> { name = field.name, tipe = substitute image field.tipe }) fields) (substitute image rest)
+
+        NoFields ->
+            NoFields
+
+        Unit ->
+            Unit
+
+
+{-| The variables of a type, each once, in the order in which they are first seen when it is printed.
+-}
+variables : Eq v => Type v -> List v
+variables tipe =
+    addVariables tipe [] |> List.foldl addOnce []
+
+
+addVariables : Type v -> List v -> List v
+addVariables tipe found =
+    case tipe of
+        Variable variable ->
+            List.push variable found
+
+        Function argument result ->
+            addVariables argument found |> addVariables result
+
+        Constructor _ parts ->
+            List.foldl addVariables found parts
+
+        Applied variable parts ->
+            List.foldl addVariables (List.push variable found) parts
+
+        Tuple parts ->
+            List.foldl addVariables found parts
+
+        Record fields rest ->
+            List.foldl (\field -> addVariables field.tipe) (addVariables rest found) fields
+
+        NoFields ->
+            found
+
+        Unit ->
+            found
+
+
+addOnce : Eq v => v -> List v -> List v
+addOnce variable found =
+    if List.member variable found then
+        found
+
+    else
+        List.push variable found
+
+
+{-| The scheme of a type as it is written. Its variables are `first` and then the others in it, without those that
+`outer` has a number for: these belong to a definition around it.
+-}
+quantify : Dict String Int -> List String -> List (Constraint String) -> Type String -> Scheme
+quantify outer first context tipe =
+    let
+        names =
+            first ++ List.filter (\name -> not (List.member name first || Dict.member name outer)) (variables tipe)
+
+        places =
+            List.indexedMap (\place name -> ( name, place )) names |> Dict.fromList
+
+        number name =
+            case Dict.get name places of
+                Just place ->
+                    place
+
+                Nothing ->
+                    Dict.get name outer |> Maybe.withDefault 0
+    in
+    { names = names
+    , context =
+        context
+            |> List.filter (\{ variable } -> Dict.member variable places)
+            |> List.map (\{ className, variable } -> { className = className, variable = number variable })
+    , tipe = substitute (number >> Variable) tipe
+    }
+
+
+
+-- SHOWING
+
+
+{-| A scheme as it is written: `(Num a, Ord a) => a -> a`. Variables no one named are `a`, `b` and so on.
+-}
+schemeToString : Scheme -> String
+schemeToString scheme =
+    let
+        named =
+            nameAll scheme.names (variables scheme.tipe)
+
+        name variable =
+            List.get variable named |> Maybe.withDefault "?"
+
+        constraints =
+            List.map (\{ className, variable } -> unqualified className ++ " " ++ name variable) scheme.context
+    in
+    case constraints of
+        [] ->
+            toString name scheme.tipe
+
+        [ only ] ->
+            only ++ " => " ++ toString name scheme.tipe
+
+        _ ->
+            "(" ++ String.join ", " constraints ++ ") => " ++ toString name scheme.tipe
+
+
+{-| Names for the variables that have none, in the order in which they are seen.
+-}
+nameAll : List String -> List Int -> List String
+nameAll names seen =
+    let
+        name variable ( known, count ) =
+            if variable >= 0 && List.get variable known == Just "" then
+                ( List.set variable (letter count) known, count + 1 )
+
+            else
+                ( known, count )
+    in
+    List.foldl name ( names, 0 ) seen |> Tuple.first
+
+
+letter : Int -> String
+letter count =
+    let
+        first =
+            String.slice (modBy 26 count) (modBy 26 count + 1) "abcdefghijklmnopqrstuvwxyz"
+    in
+    if count < 26 then
+        first
+
+    else
+        first ++ String.fromInt (count // 26)
+
+
+{-| A type as it is written, with what its variables are called.
+-}
+toString : (v -> String) -> Type v -> String
+toString name tipe =
+    write name tipe ""
+
+
+write : (v -> String) -> Type v -> String -> String
+write name tipe before =
+    case tipe of
+        Variable variable ->
+            before ++ name variable
+
+        Function argument result ->
+            (case argument of
+                Function _ _ ->
+                    write name argument (before ++ "(") ++ ")"
+
+                _ ->
+                    write name argument before
+            )
+                ++ " -> "
+                |> write name result
+
+        Constructor constructor parts ->
+            List.foldl (writePart name) (before ++ unqualified constructor) parts
+
+        Applied variable parts ->
+            List.foldl (writePart name) (before ++ name variable) parts
+
+        Tuple parts ->
+            writeJoined (write name) parts (before ++ "( ") ++ " )"
+
+        Record fields rest ->
+            (case rest of
+                NoFields ->
+                    before ++ "{ "
+
+                _ ->
+                    write name rest (before ++ "{ ") ++ " | "
+            )
+                |> writeJoined (\field written -> write name field.tipe (written ++ field.name ++ " : ")) fields
+                |> (\written -> written ++ " }")
+
+        NoFields ->
+            before ++ "{}"
+
+        Unit ->
+            before ++ "()"
+
+
+{-| An argument of a constructor, in parentheses if it would not be read as one without them.
+-}
+writePart : (v -> String) -> Type v -> String -> String
+writePart name part before =
+    if isAtom part then
+        write name part (before ++ " ")
+
+    else
+        write name part (before ++ " (") ++ ")"
+
+
+isAtom : Type v -> Bool
+isAtom tipe =
+    case tipe of
+        Function _ _ ->
+            False
+
+        Constructor _ parts ->
+            List.isEmpty parts
+
+        Applied _ _ ->
+            False
+
+        _ ->
+            True
+
+
+writeJoined : (a -> String -> String) -> List a -> String -> String
+writeJoined writeOne all before =
+    case all of
+        [] ->
+            before
+
+        first :: rest ->
+            List.foldl (\one written -> writeOne one (written ++ ", ")) (writeOne first before) rest
+
+
+{-| A name without the module in front of it.
+-}
+unqualified : String -> String
+unqualified name =
+    case List.last (String.indexes "." name) of
+        Just dot ->
+            String.dropLeft (dot + 1) name
+
+        Nothing ->
+            name

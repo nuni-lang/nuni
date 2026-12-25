@@ -1,0 +1,131 @@
+module Interface exposing
+    ( Interface, Reference(..), Named(..), Constructor, Class, Method, Operator, Associativity(..), empty
+    , World, Instances, emptyWorld, add
+    )
+
+{-| What modules know of each other.
+
+@docs Interface, Reference, Named, Constructor, Class, Method, Operator, Associativity, empty
+
+
+# All of them
+
+@docs World, Instances, emptyWorld, add
+
+-}
+
+import Dict exposing (Dict)
+import Type exposing (Constraint, Scheme, Type)
+
+
+{-| The names that a module gives to others, or that are in scope in one, by what kind of name they are.
+-}
+type alias Interface =
+    { values : Dict String Reference
+    , types : Dict String Named
+    , constructors : Dict String Constructor
+    , classes : Dict String Class
+    , operators : Dict String Operator
+    }
+
+
+{-| What a value's name stands for: something of the same module, by the token that names it where it is defined, or
+something whose type is known.
+-}
+type Reference
+    = Here Int
+    | Known Scheme
+
+
+{-| What a type's name stands for. A union goes by its module and its name, and has the names of its constructors if
+they are for others too. An alias has the type it stands for, with its parameters.
+-}
+type Named
+    = Union String (List String)
+    | Alias (List String) (Type String)
+
+
+{-| A constructor: its type as a function and how many arguments it takes. That of a record alias is no pattern.
+-}
+type alias Constructor =
+    { scheme : Scheme
+    , arity : Int
+    }
+
+
+{-| A class, by its module and its name. The class's own variable is the first of its methods' types.
+-}
+type alias Class =
+    { id : String
+    , methods : List Method
+    }
+
+
+{-| A method of a class.
+-}
+type alias Method =
+    { name : String
+    , scheme : Scheme
+    }
+
+
+{-| An operator and the function it calls.
+-}
+type alias Operator =
+    { function : Reference
+    , associativity : Associativity
+    , precedence : Int
+    }
+
+
+{-| Which way operators of one precedence group.
+-}
+type Associativity
+    = Leftward
+    | Rightward
+    | Neither
+
+
+{-| Not one name.
+-}
+empty : Interface
+empty =
+    { values = Dict.empty
+    , types = Dict.empty
+    , constructors = Dict.empty
+    , classes = Dict.empty
+    , operators = Dict.empty
+    }
+
+
+{-| Everything known of the modules that are done: their interfaces by name, the instances in them, and what other
+classes a class needs.
+-}
+type alias World =
+    { interfaces : Dict String Interface
+    , instances : Instances
+    , superclasses : Dict String (List String)
+    }
+
+
+{-| For a class and a type what the type's parameters, by their place, must be in for the type to be in the class.
+-}
+type alias Instances =
+    Dict ( String, String ) (List (Constraint Int))
+
+
+{-| A world without modules.
+-}
+emptyWorld : World
+emptyWorld =
+    { interfaces = Dict.empty, instances = Dict.empty, superclasses = Dict.empty }
+
+
+{-| A world with one more module.
+-}
+add : { a | name : String, interface : Interface, instances : Instances, superclasses : Dict String (List String) } -> World -> World
+add done world =
+    { interfaces = Dict.insert done.name done.interface world.interfaces
+    , instances = Dict.union done.instances world.instances
+    , superclasses = Dict.union done.superclasses world.superclasses
+    }

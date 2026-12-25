@@ -1,0 +1,128 @@
+module Program exposing (Source, Checked, Problem, What(..), check)
+
+{-| All modules of a program, each after those it imports and as many at once as there are cores.
+
+@docs Source, Checked, Problem, What, check
+
+-}
+
+import Bytes exposing (Bytes)
+import Dict exposing (Dict)
+import Infer.Module exposing (Typed)
+import Infer.State
+import Interface exposing (World)
+import Problem
+import Resolve.Module exposing (Header)
+import Resolve.Scope
+import Set exposing (Set)
+import Tree exposing (Tree)
+import Try
+
+
+{-| The text of a module. Those of the library may use the runtime, and those of its core have no imports they do not
+write.
+-}
+type alias Source =
+    { path : String
+    , text : Bytes
+    , isLibrary : Bool
+    , isCore : Bool
+    }
+
+
+type alias Parsed =
+    { source : Source
+    , tree : Tree
+    , header : Header
+    }
+
+
+{-| A module with its types.
+-}
+type alias Checked =
+    { tree : Tree
+    , typed : Typed
+    }
+
+
+{-| Something wrong in a module, with its path.
+-}
+type alias Problem =
+    { path : String
+    , what : What
+    }
+
+
+{-| Which part found it, and at which byte.
+-}
+type What
+    = Text (List Problem.Report)
+    | Name Int Resolve.Scope.What
+    | Types Int Infer.State.What
+    | Unreachable (List String)
+
+
+{-| Finds the types of all modules, or a problem in one of them.
+-}
+check : { isNoting : Bool } -> List Source -> Result Problem (List Checked)
+check options sources =
+    List.parallelMap parse sources
+        |> Try.each identity
+        |> Result.andThen (rounds options Interface.emptyWorld Set.empty [])
+
+
+parse : Source -> Result Problem Parsed
+parse source =
+    case Tree.parse { isKernel = source.isLibrary, isPackage = source.isLibrary } source.text of
+        Ok tree ->
+            Ok { source = source, tree = tree, header = Resolve.Module.header { isCore = source.isCore } tree }
+
+        Err problems ->
+            Err { path = source.path, what = Text problems }
+
+
+{-| Checks the modules whose imports are all done, and then goes on with the others.
+-}
+rounds : { isNoting : Bool } -> World -> Set String -> List Checked -> List Parsed -> Result Problem (List Checked)
+rounds options world done checked waiting =
+    let
+        isReady { header } =
+            List.all (\{ name } -> Set.member name.text done || String.startsWith "Elm.Kernel." name.text) header.imports
+
+        ( ready, others ) =
+            List.partition isReady waiting
+    in
+    if List.isEmpty waiting then
+        Ok checked
+
+    else if List.isEmpty ready then
+        Err { path = "", what = Unreachable (List.map (.header >> .name) waiting) }
+
+    else
+        List.parallelMap (one options world) ready
+            |> Try.each identity
+            |> Result.andThen
+                (\more ->
+                    rounds options
+                        (List.foldl (.typed >> Interface.add) world more)
+                        (List.foldl (.header >> .name >> Set.insert) done ready)
+                        (checked ++ more)
+                        others
+                )
+
+
+one : { isNoting : Bool } -> World -> Parsed -> Result Problem Checked
+one { isNoting } world { source, tree, header } =
+    Resolve.Module.module_ world { isCore = source.isCore } header tree
+        |> Result.mapError (\{ token, what } -> { path = source.path, what = Name (startOf tree token) what })
+        |> Result.andThen
+            (\resolved ->
+                Infer.Module.module_ world { isNoting = isNoting, tokens = List.length tree.tokens } resolved
+                    |> Result.map (\typed -> { tree = tree, typed = typed })
+                    |> Result.mapError (\{ token, what } -> { path = source.path, what = Types (startOf tree token) what })
+            )
+
+
+startOf : Tree -> Int -> Int
+startOf tree token =
+    List.get token tree.tokens |> Maybe.map .start |> Maybe.withDefault 0

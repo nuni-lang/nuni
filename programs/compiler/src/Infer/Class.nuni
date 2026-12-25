@@ -1,0 +1,327 @@
+module Infer.Class exposing (reduce, passOut, restrict, derive)
+
+{-| Which types are in which classes.
+
+@docs reduce, passOut, restrict, derive
+
+-}
+
+import Dict exposing (Dict)
+import Infer.State exposing (..)
+import Infer.Unify as Unify
+import Interface exposing (Instances)
+import Resolved exposing (Union)
+import Set exposing (Set)
+import Type exposing (Constraint, Type(..))
+
+
+{-| Reduces needs to those on variables. What a type is made of must be in the classes that its instance asks for, and a
+variable of an annotation in those that its context has.
+-}
+reduce : Env -> List Need -> Infer (List Need)
+reduce env needs =
+    reduceFrom env 0 needs Set.empty []
+
+
+reduceFrom : Env -> Int -> List Need -> Set ( Int, String ) -> List Need -> Infer (List Need)
+reduceFrom env at work done atoms =
+    case List.get at work of
+        Just wanted ->
+            Unify.resolved wanted.tipe
+                |> andThen
+                    (\known state ->
+                        let
+                            place =
+                                root state.slots wanted.tipe
+
+                            next more found =
+                                reduceFrom env (at + 1) (work ++ more) (Set.insert ( place, wanted.className ) done) found
+
+                            on tipes =
+                                List.map (\tipe -> { wanted | tipe = tipe }) tipes
+
+                            wrong =
+                                fail { token = wanted.token, what = NotInClass wanted.className }
+                        in
+                        (case known of
+                            Whole tipe ->
+                                if constraints env.instances wanted.className tipe == Just [] then
+                                    reduceFrom env (at + 1) work done atoms
+
+                                else
+                                    wrong
+
+                            _ ->
+                                if Set.member ( place, wanted.className ) done then
+                                    reduceFrom env (at + 1) work done atoms
+
+                                else
+                                    case known of
+                                        Flexible _ ->
+                                            next [] (List.push { wanted | tipe = place } atoms)
+
+                                        Rigid _ ->
+                                            if isGiven env state.slots wanted.className place then
+                                                next [] atoms
+
+                                            else
+                                                wrong
+
+                                        ConstructorOf name parts ->
+                                            case Dict.get ( wanted.className, name ) env.instances of
+                                                Just context ->
+                                                    next (List.filterMap (onPart wanted parts) context) atoms
+
+                                                Nothing ->
+                                                    wrong
+
+                                        AppliedOf head _ ->
+                                            case slot state.slots (root state.slots head) of
+                                                Flexible depth ->
+                                                    if env.level > 0 && depth <= env.level then
+                                                        need { wanted | tipe = place } |> then_ (next [] atoms)
+
+                                                    else
+                                                        wrong
+
+                                                _ ->
+                                                    wrong
+
+                                        TupleOf parts ->
+                                            if isStructural wanted.className then
+                                                next (on parts) atoms
+
+                                            else
+                                                wrong
+
+                                        RecordOf members rest ->
+                                            if isStructural wanted.className then
+                                                next (on (List.map .tipe members ++ [ rest ])) atoms
+
+                                            else
+                                                wrong
+
+                                        _ ->
+                                            wrong
+                        )
+                            state
+                    )
+
+        Nothing ->
+            succeed atoms
+
+
+onPart : Need -> List Int -> Constraint Int -> Maybe Need
+onPart wanted parts { className, variable } =
+    List.get variable parts |> Maybe.map (\tipe -> { wanted | className = className, tipe = tipe })
+
+
+{-| Whether records, tuples and `()` are in a class if what is in them is.
+-}
+isStructural : String -> Bool
+isStructural className =
+    List.member className [ "Basics.Eq", "Basics.Ord", "Codec.Encode", "Codec.Decode" ]
+
+
+isGiven : Env -> List Slot -> String -> Int -> Bool
+isGiven env slots className tipe =
+    env.givens
+        |> List.filter (\given -> root slots given.tipe == tipe)
+        |> List.any (\given -> leadsTo env.superclasses className given.className)
+
+
+leadsTo : Dict String (List String) -> String -> String -> Bool
+leadsTo superclasses wanted className =
+    className == wanted || List.any (leadsTo superclasses wanted) (Dict.get className superclasses |> Maybe.withDefault [])
+
+
+{-| Keeps variables with needs to one type in a `let` that takes a value apart: they are no longer deeper than it.
+-}
+restrict : Env -> List Need -> Infer ()
+restrict env atoms =
+    every
+        (\{ tipe } state ->
+            let
+                place =
+                    root state.slots tipe
+            in
+            case slot state.slots place of
+                Flexible depth ->
+                    put place (Flexible (min depth env.level)) state
+
+                _ ->
+                    Done () state
+        )
+        atoms
+
+
+{-| Sees to the needs that are not in a scheme's context: those on what the definitions around know are for these, and
+the others get a type that has all that is asked of it.
+-}
+passOut : Env -> List Need -> Infer ()
+passOut env atoms =
+    every
+        (\atom state ->
+            let
+                place =
+                    root state.slots atom.tipe
+            in
+            case slot state.slots place of
+                Flexible depth ->
+                    if depth == anyDepth then
+                        Done () state
+
+                    else if depth <= env.level && env.level > 0 then
+                        need atom state
+
+                    else
+                        let
+                            asked =
+                                List.filter (\other -> root state.slots other.tipe == place) atoms |> List.map .className
+                        in
+                        case usual env asked of
+                            Just tipe ->
+                                put place (Whole tipe) state
+
+                            Nothing ->
+                                Failed { token = atom.token, what = Ambiguous atom.className }
+
+                _ ->
+                    Done () state
+        )
+        atoms
+
+
+{-| The type for something that is only known to be in some classes.
+-}
+usual : Env -> List String -> Maybe (Type Int)
+usual env classes =
+    if List.member "Basics.Num" classes && List.all (\className -> Dict.member ( className, "Basics.Int" ) env.instances) classes then
+        Just (Constructor "Basics.Int" [])
+
+    else if List.all isStructural classes && not (List.member "Codec.Decode" classes) then
+        Just Unit
+
+    else
+        Nothing
+
+
+
+-- INSTANCES
+
+
+{-| What the variables of a type must be in for the type to be in a class, or nothing if it can not be.
+-}
+constraints : Instances -> String -> Type Int -> Maybe (List (Constraint Int))
+constraints instances className tipe =
+    let
+        ofAll tipes =
+            if isStructural className then
+                together (constraints instances className) tipes
+
+            else
+                Nothing
+    in
+    case tipe of
+        Variable variable ->
+            Just [ { className = className, variable = variable } ]
+
+        Constructor name parts ->
+            case Dict.get ( className, name ) instances of
+                Just context ->
+                    together
+                        (\one -> constraints instances one.className (List.get one.variable parts |> Maybe.withDefault Unit))
+                        context
+
+                Nothing ->
+                    Nothing
+
+        Tuple parts ->
+            ofAll parts
+
+        Record fields rest ->
+            ofAll (List.map .tipe fields ++ [ rest ])
+
+        NoFields ->
+            ofAll []
+
+        Unit ->
+            ofAll []
+
+        Function _ _ ->
+            Nothing
+
+        Applied _ _ ->
+            Nothing
+
+
+together : (a -> Maybe (List b)) -> List a -> Maybe (List b)
+together some list =
+    List.foldl (\one -> Maybe.andThen (\before -> some one |> Maybe.map (\more -> before ++ more))) (Just []) list
+
+
+type alias Derived =
+    { union : Union
+    , className : String
+    , isWritten : Bool
+    }
+
+
+{-| Adds the instances of the module's types: those of the classes they derive, and `Eq` for each that can have it.
+
+A type can hold itself, so all of them are taken to need nothing at first, and what they do need is found again until it
+stays the same.
+
+-}
+derive : List Union -> Instances -> Instances
+derive unions instances =
+    let
+        written union =
+            List.map (\className -> { union = union, className = className, isWritten = True }) union.deriving_
+
+        equality union =
+            if union.isBuiltIn || List.member "Basics.Eq" union.deriving_ || Dict.member ( "Basics.Eq", union.id ) instances then
+                []
+
+            else
+                [ { union = union, className = "Basics.Eq", isWritten = False } ]
+
+        derived =
+            List.concatMap (\union -> written union ++ equality union) unions
+    in
+    settle derived (List.foldl (\{ union, className } -> Dict.insert ( className, union.id ) []) instances derived)
+
+
+settle : List Derived -> Instances -> Instances
+settle derived instances =
+    let
+        after =
+            List.foldl improve instances derived
+    in
+    if List.all (\{ union, className } -> Dict.get ( className, union.id ) after == Dict.get ( className, union.id ) instances) derived then
+        after
+
+    else
+        settle derived after
+
+
+improve : Derived -> Instances -> Instances
+improve { union, className } instances =
+    if Dict.member ( className, union.id ) instances then
+        case together (constraints instances className) union.fields of
+            Just context ->
+                Dict.insert ( className, union.id ) (tidy context) instances
+
+            Nothing ->
+                Dict.remove ( className, union.id ) instances
+
+    else
+        instances
+
+
+tidy : List (Constraint Int) -> List (Constraint Int)
+tidy context =
+    List.map (\{ className, variable } -> ( className, variable )) context
+        |> Set.fromList
+        |> Set.toList
+        |> List.map (\( className, variable ) -> { className = className, variable = variable })

@@ -127,6 +127,13 @@ is 10 % larger, not from this but from `Task.andThen`, whose copies became large
   or more as they are does not write them (`c.rs`); for any number of words, Tree took 8 % longer. The lexer and the parser
   in nuni (`programs/compiler`, `parse 8` over 3.25 MB, 910,313 tokens): 833 → 53 ms on one core and 338 → 7.5 ms on 12.
   The Rust ones take 32.5 and 3.4 ms (`parse_speed`). The 18 programs take 1.00 of the time.
+- A field looked at once a call has taken another field of its object is given a reference of its own (`perceus.rs`):
+  `Done a state -> next a state` kept `Done`, and so a second reference to `state`, while `next` ran, and each `List.set`
+  in it copied the list. 400,000 changes to such a state: 5.9 → 0.03 s. Names and types in nuni (`programs/compiler`,
+  `check 15` over its own 32 modules and the library, 666 KB): 83 → 68 ms on one core and 57 → 43 ms on 12. The Rust
+  phases (`check`, `NUNI_TIMINGS`) take 33 and 20 ms, with checks the other does not have yet, such as of patterns;
+  peak memory 25 and 15 MB. Neither gains much from cores, as modules wait for those they import. 17 of the 18
+  programs are the same machine code, and Words takes 1.00 of the time.
 
 ## Rejected
 

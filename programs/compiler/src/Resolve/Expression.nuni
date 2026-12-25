@@ -1,0 +1,454 @@
+module Resolve.Expression exposing (definition, expression, pattern)
+
+{-| Expressions and patterns in which every name is known.
+
+@docs definition, expression, pattern
+
+-}
+
+import Dict
+import Interface exposing (Associativity(..), Operator, Reference(..))
+import Resolve.Scope as Scope exposing (Problem, Scope, What(..))
+import Resolve.Type
+import Resolved exposing (Binding(..), Definition, Expression, Meaning(..), Pattern(..), Signature(..))
+import Syntax exposing (NodeKind(..))
+import Token
+import Tree exposing (Name, Span)
+import Try
+
+
+{-| The definition at a node, with its annotation if it has one.
+-}
+definition : Scope -> Int -> Result Problem Definition
+definition scope node =
+    let
+        under =
+            Tree.children scope.tree node
+
+        ( annotations, parts ) =
+            List.partition (Resolve.Type.isAnnotation scope) under
+
+        { text, token } =
+            Tree.name scope.tree node
+    in
+    Result.map2
+        (\signature ( parameters, body ) ->
+            { name = text, binder = token, parameters = parameters, body = body, signature = signature }
+        )
+        (case annotations of
+            written :: _ ->
+                Resolve.Type.annotation scope written |> Result.map Signed
+
+            [] ->
+                Ok Unsigned
+        )
+        (function scope parts)
+
+
+{-| Patterns and then an expression that knows their names.
+-}
+function : Scope -> List Int -> Result Problem ( List Pattern, Expression )
+function scope parts =
+    let
+        count =
+            List.length parts - 1
+    in
+    Try.each (pattern scope) (List.take count parts)
+        |> Result.andThen
+            (\patterns ->
+                List.get count parts
+                    |> Maybe.withDefault 0
+                    |> expression (Scope.bindAll (List.concatMap Resolved.binders patterns) scope)
+                    |> Result.map (Tuple.pair patterns)
+            )
+
+
+
+-- PATTERNS
+
+
+{-| The pattern at a node.
+-}
+pattern : Scope -> Int -> Result Problem Pattern
+pattern scope node =
+    let
+        tree =
+            scope.tree
+
+        parts =
+            Tree.children tree node |> Try.each (pattern scope)
+
+        name =
+            Tree.name tree node
+    in
+    case Tree.kind tree node of
+        PVar ->
+            Ok (Bind name.text name.token)
+
+        PAnything ->
+            Ok Anything
+
+        PLiteral ->
+            Ok
+                (case literal scope node of
+                    StringLiteral ->
+                        StringPattern
+
+                    CharLiteral ->
+                        CharPattern
+
+                    _ ->
+                        IntPattern
+                )
+
+        PUnit ->
+            Ok UnitPattern
+
+        PTuple ->
+            Result.map TuplePattern parts
+
+        PList ->
+            Result.map ListPattern parts
+
+        PCons ->
+            Result.map conses parts
+
+        PAs ->
+            Result.map (\inner -> As (only inner) name.text name.token) parts
+
+        PRecord ->
+            Tree.names tree node |> List.map (\{ text, token } -> ( text, token )) |> FieldsPattern |> Ok
+
+        PCtor ->
+            Result.map2 (\constructor -> ConstructorPattern constructor.scheme) (Scope.find .constructors scope name) parts
+
+        _ ->
+            -- Parentheses, which hold one pattern.
+            Result.map only parts
+
+
+only : List Pattern -> Pattern
+only parts =
+    List.head parts |> Maybe.withDefault Anything
+
+
+conses : List Pattern -> Pattern
+conses parts =
+    case List.last parts of
+        Just tail ->
+            List.foldr ConsPattern tail (List.take (List.length parts - 1) parts)
+
+        Nothing ->
+            Anything
+
+
+
+-- EXPRESSIONS
+
+
+{-| The expression at a node.
+-}
+expression : Scope -> Int -> Result Problem Expression
+expression scope node =
+    let
+        tree =
+            scope.tree
+
+        under =
+            Tree.children tree node
+
+        here meaning =
+            { span = Tree.span tree node, meaning = meaning }
+
+        with make =
+            Try.each (expression scope) under |> Result.map make
+    in
+    case Tree.kind tree node of
+        EVar ->
+            variable scope (Tree.name tree node)
+
+        ECall ->
+            with (call >> here)
+
+        EParen ->
+            -- What is in parentheses stands where it stands without them.
+            with (first UnitLiteral)
+
+        EBinOps ->
+            operators scope under
+
+        ELiteral ->
+            Ok (here (literal scope node))
+
+        EAccess ->
+            with (\record -> here (Access (first UnitLiteral record) (Tree.name tree node).text))
+
+        EAccessor ->
+            Ok (here (Accessor (Tree.name tree node).text))
+
+        ECase ->
+            Result.map2 (\subject branches -> here (Case subject branches))
+                (expression scope (List.head under |> Maybe.withDefault 0))
+                (Try.each (branch scope) (List.drop 1 under))
+
+        ELet ->
+            let_ scope under |> Result.map here
+
+        EIf ->
+            with (ifs [] >> here)
+
+        ELambda ->
+            function scope under |> Result.map (\( parameters, body ) -> here (Lambda parameters body))
+
+        EList ->
+            with (NewList >> here)
+
+        ERecord ->
+            Try.each (field scope) under |> Result.map (NewRecord >> here)
+
+        ERecordUpdate ->
+            Result.map2 (\record fields -> here (Update record fields))
+                (variable scope (Tree.name tree node))
+                (Try.each (field scope) under)
+
+        ETuple ->
+            with (NewTuple >> here)
+
+        ENegate ->
+            with (\inner -> here (Negate (first UnitLiteral inner)))
+
+        EOperatorRef ->
+            operator scope node |> Result.map (\found -> here (value found.function))
+
+        EUnit ->
+            Ok (here UnitLiteral)
+
+        _ ->
+            Err { token = (Tree.span tree node).first, what = OnlyForPlatforms }
+
+
+first : Meaning -> List Expression -> Expression
+first otherwise parts =
+    List.head parts |> Maybe.withDefault { span = { first = 0, end = 0 }, meaning = otherwise }
+
+
+call : List Expression -> Meaning
+call parts =
+    Call (first UnitLiteral parts) (List.drop 1 parts)
+
+
+value : Reference -> Meaning
+value reference =
+    case reference of
+        Here binder ->
+            Local binder
+
+        Known scheme ->
+            Global scheme
+
+
+literal : Scope -> Int -> Meaning
+literal scope node =
+    case Tree.own scope.tree node |> List.head |> Maybe.andThen (\token -> List.get token scope.tree.tokens) of
+        Just token ->
+            case token.kind of
+                Token.Int ->
+                    IntLiteral
+
+                Token.Float ->
+                    FloatLiteral
+
+                Token.Char ->
+                    CharLiteral
+
+                _ ->
+                    StringLiteral
+
+        Nothing ->
+            UnitLiteral
+
+
+{-| What a name stands for, a local one first.
+-}
+variable : Scope -> Name -> Result Problem Expression
+variable scope name =
+    let
+        here meaning =
+            { span = { first = name.token, end = name.token + 1 }, meaning = meaning }
+    in
+    if Tree.isUpper scope.tree name.token then
+        Scope.find .constructors scope name |> Result.map (\constructor -> here (Global constructor.scheme))
+
+    else
+        case Dict.get name.text scope.locals of
+            Just binder ->
+                Ok (here (Local binder))
+
+            Nothing ->
+                if String.startsWith "Elm.Kernel." name.text then
+                    Ok (here Kernel)
+
+                else
+                    Scope.find .values scope name |> Result.map (value >> here)
+
+
+field : Scope -> Int -> Result Problem ( String, Expression )
+field scope node =
+    Tree.children scope.tree node
+        |> Try.each (expression scope)
+        |> Result.map (\parts -> ( (Tree.name scope.tree node).text, first UnitLiteral parts ))
+
+
+branch : Scope -> Int -> Result Problem ( Pattern, Expression )
+branch scope node =
+    function scope (Tree.children scope.tree node)
+        |> Result.map (\( patterns, body ) -> ( only patterns, body ))
+
+
+{-| The conditions and branches of an `if`, which come in turns, and then the last branch.
+-}
+ifs : List ( Expression, Expression ) -> List Expression -> Meaning
+ifs branches parts =
+    case parts of
+        condition :: then_ :: rest ->
+            ifs (List.push ( condition, then_ ) branches) rest
+
+        _ ->
+            If branches (first UnitLiteral parts)
+
+
+
+-- LET
+
+
+{-| Definitions and then what they are for. All of them know the names of all.
+-}
+let_ : Scope -> List Int -> Result Problem Meaning
+let_ scope under =
+    let
+        count =
+            List.length under - 1
+
+        declarations =
+            List.take count under
+    in
+    Try.each (declared scope) declarations
+        |> Result.andThen
+            (\names ->
+                let
+                    inner =
+                        Scope.bindAll (List.concat names) scope
+                in
+                Result.map2 (\bindings body -> Let (Resolved.ordered bindings) body)
+                    (Try.each (binding inner) declarations)
+                    (expression inner (List.get count under |> Maybe.withDefault 0))
+            )
+
+
+declared : Scope -> Int -> Result Problem (List ( String, Int ))
+declared scope node =
+    case ( Tree.kind scope.tree node, Tree.children scope.tree node ) of
+        ( LetDestructure, taken :: _ ) ->
+            pattern scope taken |> Result.map Resolved.binders
+
+        _ ->
+            let
+                name =
+                    Tree.name scope.tree node
+            in
+            Ok [ ( name.text, name.token ) ]
+
+
+binding : Scope -> Int -> Result Problem Binding
+binding scope node =
+    case ( Tree.kind scope.tree node, Tree.children scope.tree node ) of
+        ( LetDestructure, [ taken, body ] ) ->
+            Result.map2 Destructure (pattern scope taken) (expression scope body)
+
+        _ ->
+            definition scope node |> Result.map Define
+
+
+
+-- OPERATORS
+
+
+operator : Scope -> Int -> Result Problem Operator
+operator scope node =
+    Scope.find .operators
+        { scope | own = Interface.empty }
+        { text = Tree.operator scope.tree node, token = (Tree.span scope.tree node).first }
+
+
+type alias Infix =
+    { operator : Operator
+    , span : Span
+    }
+
+
+{-| Operands with operators between them, as calls of the operators' functions.
+-}
+operators : Scope -> List Int -> Result Problem Expression
+operators scope under =
+    case under of
+        operand :: rest ->
+            Result.andThen identity
+                (Result.map2 (group []) (expression scope operand) (infixes scope [] rest))
+
+        [] ->
+            Err { token = 0, what = OperatorsConflict }
+
+
+infixes : Scope -> List ( Infix, Expression ) -> List Int -> Result Problem (List ( Infix, Expression ))
+infixes scope found under =
+    case under of
+        sign :: operand :: rest ->
+            Result.map2 (\known right -> List.push ( { operator = known, span = Tree.span scope.tree sign }, right ) found)
+                (operator scope sign)
+                (expression scope operand)
+                |> Result.andThen (\more -> infixes scope more rest)
+
+        _ ->
+            Ok found
+
+
+{-| `waiting` are the operators whose right side may go on, each with its left side and the last one first, and `right`
+is the operand after them.
+-}
+group : List ( Expression, Infix ) -> Expression -> List ( Infix, Expression ) -> Result Problem Expression
+group waiting right rest =
+    case ( waiting, rest ) of
+        ( [], [] ) ->
+            Ok right
+
+        ( [], ( next, operand ) :: more ) ->
+            group [ ( right, next ) ] operand more
+
+        ( ( left, last ) :: before, [] ) ->
+            group before (apply left last right) rest
+
+        ( ( left, last ) :: before, ( next, operand ) :: more ) ->
+            case compare last.operator.precedence next.operator.precedence of
+                GT ->
+                    group before (apply left last right) rest
+
+                LT ->
+                    group (( right, next ) :: waiting) operand more
+
+                EQ ->
+                    case ( last.operator.associativity, next.operator.associativity ) of
+                        ( Leftward, Leftward ) ->
+                            group before (apply left last right) rest
+
+                        ( Rightward, Rightward ) ->
+                            group (( right, next ) :: waiting) operand more
+
+                        _ ->
+                            Err { token = next.span.first, what = OperatorsConflict }
+
+
+apply : Expression -> Infix -> Expression -> Expression
+apply left infix_ right =
+    { span = { first = left.span.first, end = right.span.end }
+    , meaning = Call { span = infix_.span, meaning = value infix_.operator.function } [ left, right ]
+    }
