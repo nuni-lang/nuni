@@ -20,6 +20,7 @@ import Token exposing (Kind(..), Token)
 -}
 type alias Parsed =
     { nodes : List Node
+    , broken : List Span
     , problems : List Report
     }
 
@@ -33,8 +34,30 @@ parse options lexed =
             start options lexed |> file lexed
     in
     { nodes = parser.nodes
+    , broken = parser.broken ++ List.concatMap (itemsAt lexed.tokens parser.nodes) lexed.problems
     , problems = tooDeepItems lexed.tokens parser.nodes (parser.problems ++ lexed.problems)
     }
+
+
+{-| The declaration that a problem with a token is in.
+-}
+itemsAt : List Token -> List Node -> Report -> List Span
+itemsAt tokens nodes problem =
+    let
+        startOf token =
+            List.get token tokens |> Maybe.map .start |> Maybe.withDefault (problem.start + 1)
+
+        isIn node =
+            case List.get node nodes of
+                Just { first, end } ->
+                    startOf first <= problem.start && problem.start < startOf end
+
+                Nothing ->
+                    False
+    in
+    Syntax.children nodes (List.length nodes - 1)
+        |> List.filter isIn
+        |> List.map (\node -> { first = node, end = node + 1 })
 
 
 file : Lexed -> Parser -> Parser
@@ -74,12 +97,19 @@ item rule parser =
     let
         after =
             rule { parser | reported = False, tooDeep = False }
+
+        whole =
+            if atBoundary after then
+                after
+
+            else
+                after |> error StuckInDeclaration |> skipToBoundary
     in
-    if atBoundary after then
-        after
+    if whole.reported then
+        { whole | broken = List.push { first = List.length parser.nodes, end = List.length whole.nodes } whole.broken }
 
     else
-        after |> error StuckInDeclaration |> skipToBoundary
+        whole
 
 
 indentedStart : Parser -> Parser

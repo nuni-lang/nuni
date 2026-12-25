@@ -22,9 +22,18 @@ type alias Collected =
     ( List Instance, List Definition )
 
 
-resolve : World -> Scope -> List Resolved.Union -> List Int -> Check Collected
-resolve world scope unions =
-    Check.all (instance_ world scope unions) ( [], [] )
+{-| What can be read of the instances that are `broken` is not missing, but nothing else is said of them.
+-}
+resolve : World -> Scope -> List Resolved.Union -> List Int -> List Int -> Check Collected
+resolve world scope unions broken nodes =
+    let
+        ( ( known, _ ), _ ) =
+            List.filter (\node -> Tree.kind scope.tree node == InstanceDecl) broken
+                |> Check.all (instance_ world scope unions) ( [], [] )
+                |> Check.finish
+    in
+    Check.all (instance_ world scope unions) ( [], [] ) nodes
+        |> Check.map (\( instances, methods ) -> ( known ++ instances, methods ))
 
 
 instance_ : World -> Scope -> List Resolved.Union -> Int -> Collected -> Check Collected
@@ -70,7 +79,7 @@ instance_ world scope unions node before =
                                         Type.quantify Dict.empty parameters context (Constructor id (List.map Variable parameters))
 
                                     new =
-                                        { className = class_.id, head = id, context = scheme.context }
+                                        { className = class_.id, head = id, names = parameters, context = scheme.context, span = Tree.span tree head }
                                 coherent world scope unions instances new place
                                 Clean ( List.push new instances, methods ++ List.map (required class_ scheme) definitions )
 
@@ -133,7 +142,7 @@ instanceHead scope argument =
                 Nothing ->
                     Clean Nothing
 
-                Just (Alias _ _) ->
+                Just (Alias _ _ _) ->
                     fail Message.instanceAlias
 
                 Just (Union id arity _) ->
@@ -167,7 +176,7 @@ coherent world scope unions instances new place =
             if scope.home == classHome then typeHome else classHome
 
         derived union =
-            union.id == new.head && List.member new.className union.deriving_
+            union.id == new.head && List.any (\given -> given.className == new.className) union.deriving_
 
         duplicate home =
             Check.problem (Message.duplicateInstance className tipe home place) ()

@@ -1,8 +1,8 @@
-module Tree exposing (Tree, Span, Name, parse, kind, children, span, place, own, names, name, operator, text, splitName, isUpper)
+module Tree exposing (Tree, Span, Name, parse, kind, children, span, place, own, names, name, operator, operatorAt, isBroken, isInBroken, text, splitName, isUpper)
 
 {-| Looking at the tree of a module: what is under a node, and which names stand in it.
 
-@docs Tree, Span, Name, parse, kind, children, span, place, own, names, name, operator, text, splitName, isUpper
+@docs Tree, Span, Name, parse, kind, children, span, place, own, names, name, operator, operatorAt, isBroken, isInBroken, text, splitName, isUpper
 
 -}
 
@@ -15,12 +15,13 @@ import Syntax exposing (Node, NodeKind(..))
 import Token exposing (Kind(..), Token)
 
 
-{-| A module's text with its tokens and its nodes.
+{-| A module's text with its tokens and its nodes. `broken` are the nodes of the declarations with problems in their text.
 -}
 type alias Tree =
     { source : Bytes
     , tokens : List Token
     , nodes : List Node
+    , broken : List Span
     }
 
 
@@ -51,7 +52,7 @@ parse options source =
         parsed =
             Parse.Module.parse options lexed
     in
-    ( { source = source, tokens = lexed.tokens, nodes = parsed.nodes }, parsed.problems )
+    ( { source = source, tokens = lexed.tokens, nodes = parsed.nodes, broken = parsed.broken }, parsed.problems )
 
 
 {-| The kind of a node.
@@ -64,6 +65,13 @@ kind tree node =
 
         Nothing ->
             Missing
+
+
+{-| Whether something is wrong with the text of a declaration.
+-}
+isBroken : Tree -> Int -> Bool
+isBroken tree node =
+    List.any (\{ first, end } -> first <= node && node < end) tree.broken
 
 
 {-| The nodes directly under a node, in order.
@@ -92,6 +100,21 @@ place tree { first, end } =
     { start = List.get first tree.tokens |> Maybe.map .start |> Maybe.withDefault 0
     , end = List.get (end - 1) tree.tokens |> Maybe.map .end |> Maybe.withDefault 0
     }
+
+
+{-| Whether a problem is in a declaration that has one in its text already, and so may be due to that.
+-}
+isInBroken : Tree -> { a | start : Int, end : Int } -> Bool
+isInBroken tree problem =
+    let
+        holds item =
+            let
+                { start, end } =
+                    place tree (span tree item)
+            in
+            isBroken tree item && start <= problem.start && problem.end <= end
+    in
+    children tree (List.length tree.nodes - 1) |> List.any holds
 
 
 skipTrivia : Tree -> Int -> Int
@@ -192,6 +215,24 @@ tokenKind tree token =
 
         Nothing ->
             EndOfFile
+
+
+{-| An operator as it is written. The start of a comment right after one is a part of it.
+-}
+operatorAt : Tree -> Span -> String
+operatorAt tree tokens =
+    let
+        { start, end } =
+            place tree tokens
+
+        dash =
+            Just 45
+    in
+    if Bytes.get end tree.source == dash && Bytes.get (end + 1) tree.source == dash then
+        Bytes.slice start (end + 2) tree.source |> Bytes.toStringLossy
+
+    else
+        Bytes.slice start end tree.source |> Bytes.toStringLossy
 
 
 {-| The text of a token.

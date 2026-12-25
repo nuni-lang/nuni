@@ -1,4 +1,4 @@
-module TypeTest exposing (atLength, types, wrong)
+module TypeTest exposing (declared, atLength, types, wrong)
 
 import Bytes
 import Dump
@@ -223,5 +223,46 @@ atLength =
                         , "    Bool"
                         , "The branches of an `if` all have one type."
                         ]
+            )
+        ]
+
+
+{-| What is wrong with a module, each as its line, column and code.
+-}
+codesOf : String -> List String
+codesOf text =
+    let
+        code line =
+            case String.split ":" line of
+                _ :: row :: column :: what :: _ ->
+                    row ++ ":" ++ column ++ String.dropLeft 6 what
+
+                _ ->
+                    line
+    in
+    typesOf text |> List.filter (String.contains ": error [") |> List.map code
+
+
+declared : Test
+declared =
+    describe "wrong declarations"
+        [ test "a type without its arguments"
+            (\_ -> codesOf "f : Maybe -> Bool\nf _ =\n    True\n" |> List.length |> Expect.equal 1)
+        , test "a constructor given to a type that wants a type"
+            (\_ ->
+                codesOf "type Of f =\n    Of (f Bool)\n\n\nx : Of Bool -> Bool\nx _ =\n    True\n" |> List.length |> Expect.equal 1
+            )
+        , test "a constructor given to one that wants it"
+            (\_ -> codesOf "type Of f =\n    Of (f Bool)\n\n\nx : Of Maybe -> Bool\nx _ =\n    True\n" |> Expect.equal [])
+        , test "an alias that extends what is no record"
+            (\_ ->
+                codesOf "type alias With r =\n    { r | x : Bool }\n\n\nf : With Bool -> Bool\nf _ =\n    True\n"
+                    |> Expect.equal [ "10:5 [types 4004]" ]
+            )
+        , test "names of declarations with a problem in their text are unknown, not missing"
+            (\_ ->
+                codesOf "type T\n    = A (\n\n\nf : T -> Bool\nf t =\n    case t of\n        A ->\n            broken\n\n\nbroken =\n    (\n"
+                    |> List.filter (not << String.contains "syntax")
+                    |> Expect.equal []
             )
         ]

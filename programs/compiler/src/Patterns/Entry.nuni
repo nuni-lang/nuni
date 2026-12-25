@@ -7,7 +7,6 @@ module Patterns.Entry exposing (check)
 -}
 
 import Infer.Module exposing (Typed)
-import Patterns
 import Report exposing (Report)
 import Resolved exposing (Binding(..), Definition, Module)
 import Tree exposing (Tree)
@@ -27,13 +26,25 @@ check tree resolved typed earlier =
             else if recursive resolved definition then
                 Just (problem tree definition.binder 6003 recursiveMain)
 
-            else if Patterns.tainted scheme.tipe || isString scheme.tipe || List.any (\report -> report.phase == Report.Types) earlier then
+            else if not (Type.isResolved scheme.tipe) || isString scheme.tipe || isAnything scheme.tipe && not (List.isEmpty earlier) then
                 Nothing
 
             else
                 Just (problem tree definition.binder 6001 (badType { scheme | context = [] }))
     in
     List.map2 one resolved.definitions typed.definitions |> List.filterMap identity
+
+
+{-| Whether nothing is known of a type, which is likely due to what else is wrong.
+-}
+isAnything : Type v -> Bool
+isAnything tipe =
+    case tipe of
+        Variable _ ->
+            True
+
+        _ ->
+            False
 
 
 problem : Tree -> Int -> Int -> String -> Report

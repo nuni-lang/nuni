@@ -6,11 +6,11 @@ module Resolve.Expression exposing (definition, named, defaultMethod, expression
 
 -}
 
-import Bytes
-import Dict
+import Dict exposing (Dict)
 import Interface exposing (Associativity(..), Operator, Reference(..))
 import Resolve.Check as Check exposing (Check(..))
 import Resolve.Cycles as Cycles
+import Resolve.Kinds as Kinds
 import Resolve.Messages as Message
 import Resolve.Scope as Scope exposing (Scope)
 import Resolve.Type
@@ -52,32 +52,50 @@ define isDefault scope { text, token } node =
             List.partition (Resolve.Type.isAnnotation scope) under
     in
     do
-        signature <-
+        ( signature, variables ) <-
             case annotations of
                 written :: _ ->
-                    case ( isDefault, Resolve.Type.annotation scope written ) of
-                        ( True, Found annotation _ ) ->
-                            Clean (Signed annotation)
+                    if isDefault then
+                        Clean (annotated scope written |> Check.finish |> Tuple.first)
 
-                        ( _, checked ) ->
-                            Check.map Signed checked
+                    else
+                        annotated scope written
 
                 [] ->
-                    Clean Unsigned
-        ( parameters, body ) <- function scope parts
+                    Clean ( Unsigned, scope.variables )
+        ( parameters, body ) <- function { scope | variables = variables } parts
         let
             result =
                 { name = text, binder = token, parameters = parameters, body = body, signature = signature }
         case signature of
             Signed annotation ->
                 if tooShort parameters annotation.tipe then
-                    Check.problem (Message.shortAnnotation text (Check.token scope.tree token)) { result | signature = Signed { annotation | tipe = UnresolvedType } }
+                    let
+                        -- What a class has is named where its type is.
+                        named_ =
+                            if isDefault then List.head annotations |> Maybe.map (Tree.name scope.tree >> .token) |> Maybe.withDefault token else token
+                    in
+                    Check.problem (Message.shortAnnotation text (Check.token scope.tree named_)) result
 
                 else
                     Clean result
 
             _ ->
                 Clean result
+
+
+{-| An annotation, and the kinds of the type variables in it and around it.
+-}
+annotated : Scope -> Int -> Check ( Signature, Dict String Int )
+annotated scope node =
+    do
+        annotation <- Resolve.Type.annotation scope node
+        case Kinds.annotation scope node of
+            Ok variables ->
+                Clean ( Signed annotation, variables )
+
+            Err reports ->
+                Found ( Signed { annotation | context = [], tipe = UnresolvedType }, scope.variables ) reports
 
 
 tooShort : List Pattern -> Type String -> Bool
@@ -606,7 +624,7 @@ infixes scope found valid under =
                 let
                     span =
                         Tree.span scope.tree sign
-                known <- Scope.operator scope span (operatorText scope span)
+                known <- Scope.operator scope span (Tree.operatorAt scope.tree span)
                 right <- expression scope operand
                 case known of
                     Just op ->
@@ -651,7 +669,7 @@ group scope span waiting right rest =
                             group scope span (( right, next ) :: waiting) operand more
 
                         _ ->
-                            Check.problem (Message.conflict (operatorText scope last.span) (operatorText scope next.span) (Tree.place scope.tree span)) { span = span, meaning = Unresolved }
+                            Check.problem (Message.conflict (Tree.operatorAt scope.tree last.span) (Tree.operatorAt scope.tree next.span) (Tree.place scope.tree span)) { span = span, meaning = Unresolved }
 
 
 apply : Expression -> Infix -> Expression -> Expression
@@ -659,12 +677,3 @@ apply left infix_ right =
     { span = { first = left.span.first, end = right.span.end }
     , meaning = Call { span = infix_.span, meaning = value infix_.operator.function } [ left, right ]
     }
-
-
-operatorText : Scope -> Span -> String
-operatorText scope span =
-    let
-        { start, end } =
-            Tree.place scope.tree span
-    in
-    Bytes.slice start end scope.tree.source |> Bytes.toStringLossy

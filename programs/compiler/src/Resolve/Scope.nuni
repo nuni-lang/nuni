@@ -1,17 +1,21 @@
-module Resolve.Scope exposing (Scope, Imports, Import, Entry, firstName, variable, constructor, tipe, className, operator, bindAll, imports, methodOf, duplicates)
+module Resolve.Scope exposing (Scope, Imports, Import, Entry, firstName, variable, constructor, tipe, className, unknownName, operator, bindAll, imports, methodOf, duplicates)
 
 {-| The names known at a place in a module.
 -}
 
 import Dict exposing (Dict)
-import Interface exposing (Class, Constructor, Interface, Named(..), Operator, Reference(..), World)
+import Interface exposing (Kinds, Class, Constructor, Interface, Named(..), Operator, Reference(..), World)
 import Report exposing (Place, Report)
 import Resolve.Check as Check exposing (Check(..))
 import Resolve.Messages as Message exposing (Subject(..))
 import Similar
+import Set exposing (Set)
 import Tree exposing (Name, Tree)
 
 
+{-| What is known where something stands. `variables` are the type variables of the annotations around it, with their
+kinds, and `unknown` the names that are declared where the text has problems.
+-}
 type alias Scope =
     { tree : Tree
     , home : String
@@ -19,6 +23,9 @@ type alias Scope =
     , own : Interface
     , imports : Imports
     , isKernel : Bool
+    , kinds : Kinds
+    , variables : Dict String Int
+    , unknown : Set String
     }
 
 
@@ -72,6 +79,38 @@ className =
     find .classes ClassName
 
 
+{-| The name of something unknown, if it is what is looked for.
+-}
+unknownAs : Subject -> String -> Maybe String
+unknownAs subject unknown =
+    let
+        isType =
+            String.startsWith "type " unknown
+
+        name =
+            if isType then String.dropLeft 5 unknown else unknown
+
+        isValue =
+            String.toLower (String.left 1 name) == String.left 1 name
+    in
+    if name /= "" && isType == (subject == TypeName || subject == ClassName) && isValue == (subject == ValueName) then
+        Just name
+
+    else
+        Nothing
+
+
+{-| How something with this name is among those unknown: a type may have the name of a constructor.
+-}
+unknownName : Subject -> String -> String
+unknownName subject name =
+    if subject == TypeName || subject == ClassName then
+        "type " ++ name
+
+    else
+        name
+
+
 find : (Interface -> Dict String a) -> Subject -> Scope -> Name -> Check (Maybe a)
 find names subject scope written =
     let
@@ -86,7 +125,7 @@ find names subject scope written =
                 ( _, [] ) ->
                     let
                         ( absent, suggestions ) =
-                            suggest names (subject == ValueName) scope prefix name
+                            suggest names subject scope prefix name
                     in
                     Check.problem (Message.missing subject written.text absent suggestions (Check.token scope.tree written.token)) Nothing
 
@@ -99,15 +138,19 @@ find names subject scope written =
                 Clean (Just item)
 
             Nothing ->
-                case subject of
-                    ValueName ->
-                        imported scope.imports.values
+                if Set.member (unknownName subject name) scope.unknown then
+                    Clean Nothing
 
-                    ConstructorName ->
-                        imported scope.imports.constructors
+                else
+                    case subject of
+                        ValueName ->
+                            imported scope.imports.values
 
-                    _ ->
-                        imported scope.imports.exposed
+                        ConstructorName ->
+                            imported scope.imports.constructors
+
+                        _ ->
+                            imported scope.imports.exposed
 
     else
         imported (Dict.get prefix scope.imports.qualified |> Maybe.withDefault [])
@@ -170,8 +213,8 @@ operator scope span symbol =
             Check.problem (Message.ambiguousOperator symbol (Tree.place scope.tree span)) Nothing
 
 
-suggest : (Interface -> Dict String a) -> Bool -> Scope -> String -> String -> ( Maybe String, List String )
-suggest names includeLocals scope prefix name =
+suggest : (Interface -> Dict String a) -> Subject -> Scope -> String -> String -> ( Maybe String, List String )
+suggest names subject scope prefix name =
     let
         known =
             List.concatMap (.interface >> names >> Dict.keys)
@@ -197,12 +240,15 @@ suggest names includeLocals scope prefix name =
         if List.isEmpty homes then
             let
                 locals =
-                    if includeLocals then Dict.keys scope.locals else []
+                    if subject == ValueName then Dict.keys scope.locals else []
+
+                unknown =
+                    Set.toList scope.unknown |> List.filterMap (unknownAs subject)
 
                 exposed =
                     List.filter (\source -> source.prefix /= "") scope.imports.exposed
             in
-            case Similar.similar name (locals ++ Dict.keys (names scope.own) ++ known exposed) of
+            case Similar.similar name (locals ++ Dict.keys (names scope.own) ++ unknown ++ known exposed) of
                 [] ->
                     ( Nothing, Similar.similar name (known sources) |> List.concatMap qualified |> List.take 4 )
 
@@ -232,7 +278,7 @@ bindAll bindings scope =
             if Dict.member name locals && Dict.get name locals /= Dict.get name scope.locals then
                 Check.problem (Message.boundTwice name (Check.token scope.tree binder)) after
 
-            else if Dict.member name scope.locals || Dict.member name scope.own.values then
+            else if Dict.member name scope.locals || Dict.member name scope.own.values || Set.member name scope.unknown then
                 Check.problem (Message.shadowing name (Check.token scope.tree binder)) after
 
             else
@@ -334,7 +380,7 @@ expose home from entry listed =
             Check.problem (message entry.place) listed
     in
     case Dict.get name from.types of
-        Just (Alias _ _) ->
+        Just (Alias _ _ _) ->
             if entry.isOpen then
                 fail Message.openAlias
 

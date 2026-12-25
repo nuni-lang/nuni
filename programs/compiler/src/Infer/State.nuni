@@ -2,7 +2,7 @@ module Infer.State exposing
     ( Infer, Step(..), State, Slot(..), Member, Need, Failure(..), start
     , succeed, map, andThen, then_, each, every, both
     , Env, deeper, new, flexible, anyDepth, whole, free, root, slot, put
-    , schemeOf, bind, bindMono, need, gathering, note
+    , schemeOf, bind, bindMono, need, gathering, note, notePattern
     , tell, report, count
     )
 
@@ -23,7 +23,7 @@ module Infer.State exposing
 
 # Names and needs
 
-@docs schemeOf, bind, bindMono, need, gathering, note
+@docs schemeOf, bind, bindMono, need, gathering, note, notePattern
 
 
 # Problems
@@ -62,7 +62,7 @@ type Failure
 
 {-| What is known so far. A type is a place in `slots`. `schemes` has the types of the module's values, each at the
 token that names it. `needs` are the classes that types must be in, in the order in which they came up. `seen` has the
-type of every expression if someone wants to know.
+type of every expression if someone wants to know, and `patterns` that of every pattern of a module with problems.
 
 `reports` are the problems so far. `failed` tells which types did not fit, each by how many types there were then, and
 `explained` those whose report has to say all of both types: this takes a copy of all that is known, so it is for a
@@ -74,6 +74,7 @@ type alias State =
     , schemes : List Scheme
     , needs : List Need
     , seen : List ( Span, Int )
+    , patterns : List ( Span, Int )
     , reports : List Report
     , failed : List Int
     , explained : List Int
@@ -130,6 +131,7 @@ start tokens explained =
     , schemes = List.repeat tokens (Type.mono Unit)
     , needs = []
     , seen = []
+    , patterns = []
     , reports = []
     , failed = []
     , explained = explained
@@ -257,6 +259,7 @@ type alias Env =
     , instances : Instances
     , superclasses : Dict String (List String)
     , isNoting : Bool
+    , isWrong : Bool
     }
 
 
@@ -395,6 +398,17 @@ note : Env -> Span -> Int -> Infer Int
 note env span tipe state =
     if env.isNoting then
         Done tipe { state | seen = List.push ( span, tipe ) state.seen }
+
+    else
+        Done tipe state
+
+
+{-| Remembers the type of a pattern if there are problems, as one with a wrong type is not to be looked at further.
+-}
+notePattern : Env -> Span -> Int -> Infer Int
+notePattern env span tipe state =
+    if env.isWrong then
+        Done tipe { state | patterns = List.push ( span, tipe ) state.patterns }
 
     else
         Done tipe state

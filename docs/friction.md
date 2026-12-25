@@ -229,3 +229,26 @@ It was built after this; what it gave is in [do](do.md).
 What this says: the lexer, the parser and the names had no use for `do` (10 such functions in 1,700 lines); the types, whose
 every step can change what is known, did. Error unions saved next to nothing here: a compiler has few kinds of failure, each
 from one place. Programs that use files, the network and a database at once are where to look for them.
+
+### The messages
+
+Every error of the Rust front end, with its explanation and fixes, in 60 modules and 19,800 lines (1,850 of them tables of
+Unicode). Codex wrote the checks of names and of patterns, Claude those of types and kinds.
+
+| What happened | Times | What comes of it |
+|---|---|---|
+| Two modules have a constructor of one name (`Function` of a type and of a place, `Union` of a name and of a declaration), and importing both with `(..)` makes every use ambiguous | 4 | renamed or qualified; watch |
+| A helper's or a local's name is taken by a function of the module (`first`, `one`, `after`, `known`, `span`): the shadowing rule wants another | 9 | the message says so at once; the names that result are not better |
+| A new field in a constructor (`Alias`) has to be written into every pattern on it | 1 | the compiler lists them all; a record would have needed none |
+| `do` for what goes on after a problem and collects them all (`Resolve.Check`, a class instance of its own) | 27 | names and instances are written with it; without it each is a pyramid |
+| An error union | 0 | still none missed: problems are values that add up, not failures |
+| A type mistake in 60 modules | – | almost every change built after one or two errors and then did what it should |
+
+What it gave the Rust compiler, as each program had to get the same from both, also programs damaged at random:
+
+- Two types of one name, one of them without `Eq`, ended in an internal error; with different contexts for `Eq` the compiler
+  never finished.
+- `E Int`, for `type alias E r = { r | x : Int }` of another module, was accepted.
+- The fix that adds a class to an annotation broke the annotation if that had a class that does not exist.
+- An error in the text of a declaration was followed by others about the same declaration, and a type variable that is not
+  declared by others about its uses.

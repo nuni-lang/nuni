@@ -81,21 +81,21 @@ check options sources =
                 { source, tree, header, syntax } =
                     module_
 
-                isWhole =
-                    List.isEmpty syntax
+                hasImports =
+                    Resolve.Module.validHeader tree
 
                 reports =
-                    if isWhole || Resolve.Module.validHeader tree then
+                    if hasImports then
                         Imports.problems known source tree header.imports ++ (Dict.get header.name cyclic |> Maybe.withDefault [])
 
                     else
-                        syntax
+                        []
             in
-            if List.isEmpty reports then
+            if hasImports && List.isEmpty reports then
                 Ok module_
 
             else
-                Err { path = source.path, tree = tree, reports = if isWhole then reports else syntax ++ reports }
+                Err { path = source.path, tree = tree, reports = syntax ++ reports }
 
         ( rejected, waiting ) =
             List.map importsOf visible |> split
@@ -231,15 +231,15 @@ one : { isNoting : Bool } -> World -> Parsed -> Result Found Checked
 one options world { source, tree, header, syntax } =
     let
         ( resolved, unknown ) =
-            Resolve.Module.module_ world { isCore = source.isCore, isLibrary = source.isLibrary, isWhole = List.isEmpty syntax } header tree
+            Resolve.Module.module_ world { isCore = source.isCore, isLibrary = source.isLibrary } header tree
 
         ( typed, wrong ) =
-            Infer.Module.module_ world options tree resolved
+            Infer.Module.module_ world options tree resolved (syntax ++ unknown)
 
         earlier =
-            syntax ++ unknown ++ wrong
+            syntax ++ unknown ++ (if List.isEmpty tree.broken then wrong else List.filter (not << Tree.isInBroken tree) wrong)
     in
-    case earlier ++ Patterns.check world tree resolved earlier ++ Patterns.Entry.check tree resolved typed earlier of
+    case earlier ++ Patterns.check world tree resolved typed.doubtful earlier ++ Patterns.Entry.check tree resolved typed earlier of
         [] ->
             Ok { tree = tree, typed = typed }
 

@@ -13,10 +13,10 @@ import Infer.State exposing (..)
 import Infer.Unify as Unify
 import Interface exposing (Instances)
 import Report exposing (Edit, Fix, Phase(..), Report)
-import Resolved exposing (Union)
+import Resolved exposing (Module, Union)
 import Set exposing (Set)
 import Syntax exposing (NodeKind(..))
-import Tree
+import Tree exposing (Span, Tree)
 import Type exposing (Constraint, Type(..))
 
 
@@ -53,7 +53,7 @@ reduceFrom env at work done =
                                 reduceFrom env (at + 1) work done state
 
                             Whole isWritten tipe ->
-                                if constraints env.instances wanted.className tipe == Just [] then
+                                if holds env.instances wanted.className tipe then
                                     reduceFrom env (at + 1) work done state
 
                                 else
@@ -179,7 +179,7 @@ unsatisfied env { className, tipe, span } known state =
         tell problem state
 
 
-atLength : Env -> Tree.Span -> Int -> Messages.Text -> Report
+atLength : Env -> Span -> Int -> Messages.Text -> Report
 atLength env span code { message, above, below } =
     Report.error Types code (Tree.place env.tree span) message |> Report.explain above below
 
@@ -201,7 +201,7 @@ missing env { className, span } place variable =
 
 {-| Adds a constraint to the annotation at a node.
 -}
-addConstraint : Tree.Tree -> Int -> String -> Fix
+addConstraint : Tree -> Int -> String -> Fix
 addConstraint tree node constraint =
     let
         placeOf child =
@@ -336,31 +336,78 @@ usual env classes =
 -- INSTANCES
 
 
-{-| What the variables of a type must be in for the type to be in a class, or nothing if it can not be.
+{-| Whether a type without variables is in a class.
 -}
-constraints : Instances -> String -> Type Int -> Maybe (List (Constraint Int))
-constraints instances className tipe =
+holds : Instances -> String -> Type Int -> Bool
+holds instances className tipe =
+    case tipe of
+        Constructor name parts ->
+            case Dict.get ( className, name ) instances of
+                Just context ->
+                    List.all (\one -> List.get one.variable parts |> Maybe.map (holds instances one.className) |> Maybe.withDefault True) context
+
+                Nothing ->
+                    False
+
+        Tuple parts ->
+            isStructural className && List.all (holds instances className) parts
+
+        Record fields rest ->
+            isStructural className && List.all (.tipe >> holds instances className) fields && holds instances className rest
+
+        NoFields ->
+            isStructural className
+
+        Unit ->
+            isStructural className
+
+        UnresolvedType ->
+            True
+
+        _ ->
+            False
+
+
+{-| What the variables of some types must be in for the types to be in a class, and the types that are in none, whatever
+these are, with that class.
+-}
+type alias Needed =
+    { context : List (Constraint Int)
+    , failed : List ( String, Type Int )
+    }
+
+
+constraints : Instances -> String -> Type Int -> Needed -> Needed
+constraints instances className tipe needed =
     let
-        ofAll tipes =
-            if isStructural className then
-                together (constraints instances className) tipes
+        fails =
+            if List.any (\( _, other ) -> other == tipe) needed.failed then
+                needed
 
             else
-                Nothing
+                { needed | failed = List.push ( className, tipe ) needed.failed }
+
+        ofAll tipes =
+            if isStructural className then
+                List.foldl (constraints instances className) needed tipes
+
+            else
+                fails
     in
     case tipe of
         Variable variable ->
-            Just [ { className = className, variable = variable } ]
+            { needed | context = List.push { className = className, variable = variable } needed.context }
 
         Constructor name parts ->
             case Dict.get ( className, name ) instances of
                 Just context ->
-                    together
-                        (\one -> constraints instances one.className (List.get one.variable parts |> Maybe.withDefault Unit))
+                    List.foldl
+                        (\one -> constraints instances one.className (List.get one.variable parts |> Maybe.withDefault UnresolvedType))
+                        needed
                         context
 
                 Nothing ->
-                    Nothing
+                    fails
 
         Tuple parts ->
             ofAll parts
@@ -375,77 +422,180 @@ constraints instances className tipe =
             ofAll []
 
         UnresolvedType ->
-            Just []
+            needed
 
         Function _ _ ->
-            Nothing
+            fails
 
         Applied _ _ ->
-            Nothing
+            fails
 
 
-together : (a -> Maybe (List b)) -> List a -> Maybe (List b)
-together some list =
-    List.foldl (\one -> Maybe.andThen (\before -> some one |> Maybe.map (\more -> before ++ more))) (Just []) list
-
-
+{-| An instance that a type may have: of a class that it derives, which is written at a token, or of `Eq`.
+-}
 type alias Derived =
     { union : Union
     , className : String
-    , isWritten : Bool
+    , token : Maybe Int
     }
 
 
-{-| Adds the instances of the module's types: those of the classes they derive, and `Eq` for each that can have it.
+{-| Adds the instances of a module's types, those of the classes they derive and `Eq` for each that can have it, and
+reports those that can not be. An instance also needs one of each superclass that has all it needs.
 
 A type can hold itself, so all of them are taken to need nothing at first, and what they do need is found again until it
 stays the same.
 
 -}
-derive : List Union -> Instances -> Instances
-derive unions instances =
+derive : Tree -> Dict String (List String) -> Module -> Instances -> ( Instances, List Report )
+derive tree superclasses { unions, instances } known =
     let
-        written union =
-            List.map (\className -> { union = union, className = className, isWritten = True }) union.deriving_
+        ( derivable, others ) =
+            List.concatMap (\union -> List.map (\{ className, token } -> { union = union, className = className, token = Just token }) union.deriving_) unions
+                |> List.partition (.className >> isStructural)
 
-        equality union =
-            if union.isBuiltIn || List.member "Basics.Eq" union.deriving_ || Dict.member ( "Basics.Eq", union.id ) instances then
-                []
-
-            else
-                [ { union = union, className = "Basics.Eq", isWritten = False } ]
+        needsEquality union =
+            not union.isBuiltIn && not (List.any (\{ className } -> className == "Basics.Eq") union.deriving_) && not (Dict.member ( "Basics.Eq", union.id ) known)
 
         derived =
-            List.concatMap (\union -> written union ++ equality union) unions
+            derivable ++ List.map (\union -> { union = union, className = "Basics.Eq", token = Nothing }) (List.filter needsEquality unions)
+
+        all =
+            settle derived (List.foldl (\{ union, className } -> Dict.insert ( className, union.id ) []) known derived)
+
+        at token =
+            { first = token, end = token + 1 }
+
+        reports =
+            List.map (\{ className, token } -> problem 4012 (at (Maybe.withDefault 0 token)) (Messages.notDerivable className)) others
+                ++ List.concatMap (failures all) derived
+
+        problem code span message =
+            Report.error Types code (Tree.place tree span) message
+
+        failures settled { union, className, token } =
+            case token of
+                Just written ->
+                    (neededOf settled union className).failed |> List.map (underivable tree (at written))
+
+                Nothing ->
+                    []
+
+        written_ =
+            List.map (\{ className, head, names, span } -> { className = className, head = head, names = names, span = span }) instances
+                ++ List.map
+                    (\{ union, className, token } ->
+                        { className = className, head = union.id, names = union.parameters, span = at (Maybe.withDefault union.binder token) }
+                    )
+                    derived
+
+        isSaid span =
+            List.any (\report -> report.start == (Tree.place tree span).start) reports
+
+        above { className, head, names, span } =
+            case Dict.get ( className, head ) all of
+                Just context ->
+                    Dict.get className superclasses
+                        |> Maybe.withDefault []
+                        |> List.filterMap (superclass all superclasses className head names context)
+                        |> List.map (problem 4010 span)
+
+                Nothing ->
+                    []
     in
-    settle derived (List.foldl (\{ union, className } -> Dict.insert ( className, union.id ) []) instances derived)
+    ( all, reports ++ List.concatMap above (List.filter (.span >> isSaid >> not) written_) )
 
 
+{-| What is wrong with an instance for one superclass, if anything.
+-}
+superclass : Instances -> Dict String (List String) -> String -> String -> List String -> List (Constraint Int) -> String -> Maybe String
+superclass instances superclasses className head names context wanted =
+    let
+        isMissing needed =
+            not (List.any (\given -> given.variable == needed.variable && leadsTo superclasses needed.className given.className) context)
+    in
+    case Dict.get ( wanted, head ) instances of
+        Nothing ->
+            Just (Messages.superclassInstance className wanted head)
+
+        Just asked ->
+            List.filter isMissing asked
+                |> List.head
+                |> Maybe.map (\needed -> Messages.superclassContext wanted head needed.className (List.get needed.variable names |> Maybe.withDefault ""))
+
+
+{-| Reports a type that a class can not hold on where a type derives it.
+-}
+underivable : Tree -> Span -> ( String, Type Int ) -> Report
+underivable tree span ( className, tipe ) =
+    let
+        shown =
+            Type.toString letterOf tipe
+
+        letterOf variable =
+            List.takeWhile (\other -> other /= variable) (Type.variables tipe) |> List.length |> Type.letter
+
+        said =
+            Messages.noInstance className (shapeOf tipe) shown
+    in
+    case tipe of
+        Applied _ _ ->
+            Report.error Types 4012 (Tree.place tree span) (Messages.derivedContext className shown)
+
+        _ ->
+            Report.error Types 4007 (Tree.place tree span) said.message |> Report.explain said.above said.below
+
+
+{-| What a type is made of, without its parts.
+-}
+shapeOf : Type Int -> Slot
+shapeOf tipe =
+    case tipe of
+        Constructor name _ ->
+            ConstructorOf name []
+
+        Function _ _ ->
+            FunctionOf 0 0
+
+        _ ->
+            Whole False tipe
+
+
+neededOf : Instances -> Union -> String -> Needed
+neededOf instances union className =
+    List.foldl (constraints instances className) { context = [], failed = [] } union.fields
+
+
+{-| A type that has to be in a class stays in it, whatever is wrong with that.
+-}
 settle : List Derived -> Instances -> Instances
 settle derived instances =
     let
+        improve { union, className, token } before =
+            let
+                needed =
+                    neededOf before union className
+            in
+            if not (Dict.member ( className, union.id ) before) then
+                before
+
+            else if token == Nothing && not (List.isEmpty needed.failed) then
+                Dict.remove ( className, union.id ) before
+
+            else
+                Dict.insert ( className, union.id ) (tidy needed.context) before
+
         after =
             List.foldl improve instances derived
+
+        isSettled { union, className } =
+            Dict.get ( className, union.id ) after == Dict.get ( className, union.id ) instances
     in
-    if List.all (\{ union, className } -> Dict.get ( className, union.id ) after == Dict.get ( className, union.id ) instances) derived then
+    if List.all isSettled derived then
         after
 
     else
         settle derived after
-
-
-improve : Derived -> Instances -> Instances
-improve { union, className } instances =
-    if Dict.member ( className, union.id ) instances then
-        case together (constraints instances className) union.fields of
-            Just context ->
-                Dict.insert ( className, union.id ) (tidy context) instances
-
-            Nothing ->
-                Dict.remove ( className, union.id ) instances
-
-    else
-        instances
 
 
 tidy : List (Constraint Int) -> List (Constraint Int)

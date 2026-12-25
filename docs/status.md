@@ -31,7 +31,8 @@ The server half works: `main : Task String ()`, files, processes, TCP and HTTP, 
 - Packages from directories and git repositories: `nuni.toml`, `nuni.lock`, `add`, `remove`, `update`, `tree`
   (`nuni help`). `packages/token` is one, which `programs/links` uses.
 - nuni and elmx are one since 2026-12-25; files are `.nuni`, projects have a `nuni.toml`.
-- `programs/compiler`, the front end in nuni: lexer, parser, names and types of programs without mistakes, the same as the
-  Rust ones at 2.1 times their time. What it was like to write is in [friction](friction.md). Its messages are not begun.
+- `programs/compiler`, the front end in nuni: lexer, parser, names, types, patterns and all their messages, the same as the
+  Rust ones over the 1,501 test programs (but one with ports, which nuni has not) and all but about one in 300 of those
+  damaged at random (`compare.py`). What it was like to write is in [friction](friction.md).
 - Next: `Task.compute`, a long computation beside a server's requests; an HTTP client, on streams.
 - Open: TLS, PostgreSQL, large request bodies (hyper is faster), long computations starving other connections of their core.

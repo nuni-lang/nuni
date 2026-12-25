@@ -243,10 +243,10 @@ callee tree { span, meaning } arguments =
 
         named =
             if isInfix then
-                Operator text
+                Operator (Tree.operatorAt tree span)
 
             else if span.end > span.first + 1 then
-                Name (Tree.text tree (span.first + 1))
+                Name (Tree.operatorAt tree { first = span.first + 1, end = span.end - 1 })
 
             else if Tree.isUpper tree span.first then
                 Name (Type.unqualified text)

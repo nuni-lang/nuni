@@ -136,6 +136,11 @@ is 10 % larger, not from this but from `Task.andThen`, whose copies became large
   programs are the same machine code, and Words takes 1.00 of the time.
 - **`do`**: the 18 programs are the same machine code as before it. The front end in nuni, with `do` in its names, takes
   the same time (66 ms on one core, 1,469 definitions, `check 20`).
+- **All messages of the front end in nuni** (`check 20` over its own 48 modules and the library, 1,842 definitions, one core,
+  best of 20, three runs): 107 → 118 ms and 5 % more instructions than when it only found types, for the checks of names,
+  kinds, deriving, patterns and `main`. 81 ms on 12 cores. Rust takes 54 ms on one core (`taskset`, `NUNI_TIMINGS`; the
+  tests are among its modules, and its build has the checks between passes). What a program without problems does not need,
+  as types in full or which patterns are doubtful, is only found on a second time through a module that has some.
 
 ## Rejected
 

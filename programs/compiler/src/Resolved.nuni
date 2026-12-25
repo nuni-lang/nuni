@@ -1,5 +1,5 @@
 module Resolved exposing
-    ( Module, Union, Instance
+    ( Module, Union, Deriving, Instance
     , Expression, Meaning(..), Line(..), Pattern, Shape(..), Binding(..), Definition, Signature(..), Annotation
     , binders, boundBy, ordered, uses, dependencies
     )
@@ -12,7 +12,7 @@ it where it is defined, so no two are alike.
 
 # Modules
 
-@docs Module, Union, Instance
+@docs Module, Union, Deriving, Instance
 
 
 # Values
@@ -28,12 +28,14 @@ it where it is defined, so no two are alike.
 
 import Dict exposing (Dict)
 import Graph
-import Interface exposing (Interface, Variant)
+import Interface exposing (Kinds, Interface, Variant)
+import Report exposing (Report)
 import Tree exposing (Span)
 import Type exposing (Constraint, Scheme, Type)
 
 
-{-| A module. `definitions` are all it defines, first its own values, then its classes' defaults and its instances'
+{-| A module. If it declares types or classes that are `illKinded`, nothing can be said of the types of what it defines.
+`definitions` are all it defines, first its own values, then its classes' defaults and its instances'
 methods, and `groups` are the same with each after those it needs. `own` has the names it defines and `exposed` those
 of them that are for other modules.
 -}
@@ -45,6 +47,8 @@ type alias Module =
     , instances : List Instance
     , superclasses : Dict String (List String)
     , exposed : Interface
+    , kinds : Kinds
+    , illKinded : List Report
     }
 
 
@@ -53,20 +57,31 @@ derives. A type the runtime makes has nothing that can be seen.
 -}
 type alias Union =
     { id : String
-    , parameters : Int
+    , binder : Int
+    , parameters : List String
     , variants : List Variant
     , fields : List (Type Int)
-    , deriving_ : List String
+    , deriving_ : List Deriving
     , isBuiltIn : Bool
     }
 
 
-{-| An instance: a type is in a class if its parameters are in some.
+{-| A class that is written after a type, and the token where it is.
+-}
+type alias Deriving =
+    { className : String
+    , token : Int
+    }
+
+
+{-| An instance: a type is in a class if its parameters, which have names, are in some.
 -}
 type alias Instance =
     { className : String
     , head : String
+    , names : List String
     , context : List (Constraint Int)
+    , span : Span
     }
 
 

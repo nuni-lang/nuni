@@ -54,7 +54,13 @@ build images tipe =
                         succeed made
 
                     Closed ->
-                        whole tipe
+                        case tipe of
+                            Function _ _ ->
+                                -- Each use of a function has its own problems.
+                                new (Whole False tipe)
+
+                            _ ->
+                                whole tipe
             )
 
 

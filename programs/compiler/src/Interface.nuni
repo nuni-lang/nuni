@@ -1,6 +1,6 @@
 module Interface exposing
     ( Interface, Reference(..), Named(..), Constructor, Variant, Class, Method, Operator, Associativity(..), empty
-    , World, Instances, emptyWorld, add
+    , World, Instances, Kinds, emptyWorld, add
     )
 
 {-| What modules know of each other.
@@ -10,7 +10,7 @@ module Interface exposing
 
 # All of them
 
-@docs World, Instances, emptyWorld, add
+@docs World, Instances, Kinds, emptyWorld, add
 
 -}
 
@@ -38,11 +38,11 @@ type Reference
 
 
 {-| What a type's name stands for. A union goes by its module, name and arity, and has the names of its constructors if
-they are for others too. An alias has the type it stands for, with its parameters.
+they are for others too. An alias goes by them as well, and has the type it stands for, with its parameters.
 -}
 type Named
     = Union String Int (List String)
-    | Alias (List String) (Type String)
+    | Alias String (List String) (Type String)
 
 
 {-| A constructor: its type as a function, how many arguments it takes, and the type it is of, which for that of a record
@@ -118,7 +118,15 @@ type alias World =
     , instances : Instances
     , superclasses : Dict String (List String)
     , unions : Dict String (List Variant)
+    , kinds : Kinds
     }
+
+
+{-| How many types each parameter of a type takes, if any of them takes some. For a class, by `class` and its name, that
+is its own variable.
+-}
+type alias Kinds =
+    Dict String (List Int)
 
 
 {-| For a class and a type what the type's parameters, by their place, must be in for the type to be in the class.
@@ -131,7 +139,7 @@ type alias Instances =
 -}
 emptyWorld : World
 emptyWorld =
-    { interfaces = Dict.empty, instances = Dict.empty, superclasses = Dict.empty, unions = Dict.empty }
+    { interfaces = Dict.empty, instances = Dict.empty, superclasses = Dict.empty, unions = Dict.empty, kinds = Dict.empty }
 
 
 {-| A world with one more module.
@@ -143,6 +151,7 @@ add :
         , instances : Instances
         , superclasses : Dict String (List String)
         , unions : Dict String (List Variant)
+        , kinds : Kinds
     }
     -> World
     -> World
@@ -151,4 +160,5 @@ add done world =
     , instances = Dict.union done.instances world.instances
     , superclasses = Dict.union done.superclasses world.superclasses
     , unions = Dict.union done.unions world.unions
+    , kinds = Dict.union done.kinds world.kinds
     }

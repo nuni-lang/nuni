@@ -8,7 +8,7 @@ module Infer.Unify exposing (same, poison, resolved, open)
 
 import Dict
 import Infer.State exposing (..)
-import Type exposing (Field, Type(..))
+import Type exposing (Field, Type(..), isResolved)
 
 
 {-| Makes a type that is found and the one that is wanted the same.
@@ -82,7 +82,22 @@ pair env a b known other =
 
         _ ->
             resolved a
-                |> andThen (\first -> resolved b |> andThen (\second -> structures env a b first second |> linking a b))
+                |> andThen
+                    (\first ->
+                        resolved b
+                            |> andThen
+                                (\second ->
+                                    case ( first, second ) of
+                                        ( Broken, _ ) ->
+                                            poison b
+
+                                        ( _, Broken ) ->
+                                            poison a
+
+                                        _ ->
+                                            structures env a b first second |> linking a b
+                                )
+                    )
 
 
 {-| Two different types of which one is known. It fails, and this finds where.
@@ -172,9 +187,6 @@ poison tipe state =
         Whole True _ ->
             Done () state
 
-        AppliedOf head _ ->
-            (put place Broken |> then_ (poison head)) state
-
         _ ->
             put place Broken state
 
@@ -213,33 +225,6 @@ isNoNumber env known =
 
         _ ->
             False
-
-
-{-| Whether all that a type is made of is known.
--}
-isResolved : Type Int -> Bool
-isResolved tipe =
-    case tipe of
-        UnresolvedType ->
-            False
-
-        Function argument result ->
-            isResolved argument && isResolved result
-
-        Constructor _ parts ->
-            List.all isResolved parts
-
-        Applied _ parts ->
-            List.all isResolved parts
-
-        Tuple parts ->
-            List.all isResolved parts
-
-        Record fields rest ->
-            List.all (.tipe >> isResolved) fields && isResolved rest
-
-        _ ->
-            True
 
 
 {-| Makes a flexible type a known one. What is in that is then no deeper than the flexible one was.

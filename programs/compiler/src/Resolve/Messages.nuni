@@ -344,3 +344,16 @@ effectType name place =
 missingEffect : String -> Place -> Report
 missingEffect name place =
     Report.error Names 3024 place ("an effect manager must define `" ++ name ++ "`")
+
+
+extension : Place -> Report
+extension place =
+    Report.error Report.Types 4004 place "this record is extended by a type that is not a record"
+
+
+phantomVariable : Place -> Report
+phantomVariable place =
+    Report.error Report.Types
+        3039
+        place
+        "this method's type does not depend on its class's type variable once its aliases are expanded, so no use could choose an instance"

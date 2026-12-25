@@ -306,6 +306,11 @@ checkFunction env parameters body tipe =
 -}
 pattern : Env -> Pattern -> Infer Int
 pattern env { span, shape } =
+    patternOf env span shape |> andThen (notePattern env span)
+
+
+patternOf : Env -> Span -> Shape -> Infer Int
+patternOf env span shape =
     case shape of
         Anything ->
             flexible env

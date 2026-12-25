@@ -57,13 +57,20 @@ resolve argument scope node =
                         else
                             wrong arity
 
-                    Just (Alias parameters body) ->
+                    Just (Alias _ parameters body) ->
                         if count == List.length parameters then
                             let
                                 images =
                                     List.map2 Tuple.pair parameters parts |> Dict.fromList
+
+                                image parameter =
+                                    Dict.get parameter images |> Maybe.withDefault UnresolvedType
                             in
-                            Clean (Type.substitute (\parameter -> Dict.get parameter images |> Maybe.withDefault UnresolvedType) body)
+                            if Type.extends (image >> Type.isRecord) body then
+                                Clean (Type.substitute image body)
+
+                            else
+                                Check.problem (Message.extension (Check.at tree node)) UnresolvedType
 
                         else
                             wrong (List.length parameters)

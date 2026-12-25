@@ -1,6 +1,6 @@
 module Type exposing
     ( Type(..), Field, Scheme, Constraint, mono
-    , function, arguments, applied, extended, substitute, variables, quantify
+    , function, arguments, applied, extended, extends, isRecord, isResolved, substitute, variables, quantify
     , toString, schemeToString, letter, unqualified, isAtom
     )
 
@@ -12,7 +12,7 @@ while it runs, are `Infer.State`'s.
 
 # Building
 
-@docs function, arguments, applied, extended, substitute, variables, quantify
+@docs function, arguments, applied, extended, extends, isRecord, isResolved, substitute, variables, quantify
 
 
 # Showing
@@ -156,6 +156,86 @@ merge fields others =
     fields
         ++ List.filter (\other -> not (List.any (\field -> field.name == other.name) fields)) others
         |> List.sortBy .name
+
+
+{-| Whether every variable that a record in a type extends is one of some.
+-}
+extends : (v -> Bool) -> Type v -> Bool
+extends isAllowed tipe =
+    case tipe of
+        Record fields rest ->
+            List.all (.tipe >> extends isAllowed) fields
+                &&
+                    (case rest of
+                        Variable variable ->
+                            isAllowed variable
+
+                        _ ->
+                            True
+                    )
+
+        Function argument result ->
+            extends isAllowed argument && extends isAllowed result
+
+        Constructor _ parts ->
+            List.all (extends isAllowed) parts
+
+        Applied _ parts ->
+            List.all (extends isAllowed) parts
+
+        Tuple parts ->
+            List.all (extends isAllowed) parts
+
+        _ ->
+            True
+
+
+{-| Whether a type may be extended with fields.
+-}
+isRecord : Type v -> Bool
+isRecord tipe =
+    case tipe of
+        Record _ _ ->
+            True
+
+        NoFields ->
+            True
+
+        Variable _ ->
+            True
+
+        UnresolvedType ->
+            True
+
+        _ ->
+            False
+
+
+{-| Whether everything in a type is known.
+-}
+isResolved : Type v -> Bool
+isResolved tipe =
+    case tipe of
+        UnresolvedType ->
+            False
+
+        Function argument result ->
+            isResolved argument && isResolved result
+
+        Constructor _ parts ->
+            List.all isResolved parts
+
+        Applied _ parts ->
+            List.all isResolved parts
+
+        Tuple parts ->
+            List.all isResolved parts
+
+        Record fields rest ->
+            List.all (.tipe >> isResolved) fields && isResolved rest
+
+        _ ->
+            True
 
 
 {-| A type with other types for its variables.

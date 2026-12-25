@@ -11,7 +11,7 @@ import Infer.Class
 import Infer.Expression
 import Infer.Scheme
 import Infer.State as State exposing (Env, State, Step(..))
-import Interface exposing (Instances, Interface, Reference(..), Variant, World)
+import Interface exposing (Instances, Kinds, Interface, Reference(..), Variant, World)
 import Report exposing (Report)
 import Resolved exposing (Module)
 import Tree exposing (Span, Tree)
@@ -19,7 +19,7 @@ import Type exposing (Scheme)
 
 
 {-| What a module gives to others, the scheme of everything it defines, in order, and the type of every expression if
-that is asked for.
+that is asked for. The patterns that are `doubtful` have a type that is wrong or not known.
 -}
 type alias Typed =
     { name : String
@@ -27,18 +27,26 @@ type alias Typed =
     , instances : Instances
     , superclasses : Dict String (List String)
     , unions : Dict String (List Variant)
+    , kinds : Kinds
     , definitions : List ( String, Scheme )
+    , doubtful : List Span
     , expressions : List ( Span, Scheme )
     }
 
 
-{-| Finds the types of a module that has this tree, and what is wrong with them.
+{-| Finds the types of a module that has this tree and these problems so far, and what is wrong with them.
 -}
-module_ : World -> { isNoting : Bool } -> Tree -> Module -> ( Typed, List Report )
-module_ world { isNoting } tree resolved =
+module_ : World -> { isNoting : Bool } -> Tree -> Module -> List Report -> ( Typed, List Report )
+module_ world { isNoting } tree resolved earlier =
     let
+        superclasses =
+            Dict.union resolved.superclasses world.superclasses
+
         written =
             List.map (\{ className, head, context } -> ( ( className, head ), context )) resolved.instances |> Dict.fromList
+
+        ( instances, wrong ) =
+            Infer.Class.derive tree superclasses resolved (Dict.union written world.instances)
 
         env =
             { level = 0
@@ -47,13 +55,14 @@ module_ world { isNoting } tree resolved =
             , annotations = []
             , checked = ""
             , tree = tree
-            , instances = Infer.Class.derive resolved.unions (Dict.union written world.instances)
-            , superclasses = Dict.union resolved.superclasses world.superclasses
+            , instances = instances
+            , superclasses = superclasses
             , isNoting = isNoting
+            , isWrong = not (List.isEmpty earlier)
             }
 
-        solved explained =
-            case State.every (Infer.Expression.group env) resolved.groups (State.start (List.length tree.tokens) explained) of
+        solved isWrong explained =
+            case State.every (Infer.Expression.group { env | isWrong = isWrong }) resolved.groups (State.start (List.length tree.tokens) explained) of
                 Done _ found ->
                     found
 
@@ -61,7 +70,7 @@ module_ world { isNoting } tree resolved =
                     found
 
         first =
-            solved []
+            solved env.isWrong []
 
         state =
             if List.isEmpty first.failed then
@@ -69,13 +78,28 @@ module_ world { isNoting } tree resolved =
 
             else
                 -- Again, now that it is known which types to explain.
-                solved (List.take 100 first.failed)
+                solved True (List.take 100 first.failed)
     in
-    ( typed world env resolved state, state.reports )
+    if List.isEmpty resolved.illKinded then
+        ( typed world env resolved state, wrong ++ state.reports )
+
+    else
+        ( unknown world env resolved, resolved.illKinded )
+
+
+{-| A module with types or classes that no one can make sense of.
+-}
+unknown : World -> Env -> Module -> Typed
+unknown world env resolved =
+    let
+        nothing =
+            typed world env resolved (State.start 0 [])
+    in
+    { nothing | definitions = List.map (\{ name } -> ( name, Type.mono Type.UnresolvedType )) resolved.definitions }
 
 
 typed : World -> Env -> Module -> State -> Typed
-typed world env resolved { slots, schemes, seen } =
+typed world env resolved { slots, schemes, seen, patterns } =
     let
         schemeOf binder =
             List.get binder schemes |> Maybe.withDefault (Type.mono Type.Unit)
@@ -99,7 +123,9 @@ typed world env resolved { slots, schemes, seen } =
         }
     , instances = Dict.filter (\id _ -> not (Dict.member id world.instances)) env.instances
     , superclasses = resolved.superclasses
+    , kinds = resolved.kinds
     , unions = List.map (\{ id, variants } -> ( id, variants )) resolved.unions |> Dict.fromList
     , definitions = List.map (\{ name, binder } -> ( name, schemeOf binder )) resolved.definitions
+    , doubtful = List.filter (Tuple.second >> Infer.Scheme.rename slots >> .tipe >> Type.isResolved >> not) patterns |> List.map Tuple.first
     , expressions = List.map (\( span, tipe ) -> ( span, Infer.Scheme.rename slots tipe )) seen
     }

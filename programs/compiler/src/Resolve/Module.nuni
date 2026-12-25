@@ -8,17 +8,18 @@ module Resolve.Module exposing (Header, header, module_, validHeader)
 
 import Dict exposing (Dict)
 import Graph
-import Interface exposing (Associativity(..), Interface, Method, Named(..), Operator, Reference(..), World)
+import Interface exposing (Kinds, Associativity(..), Interface, Method, Named(..), Operator, Reference(..), World)
 import Report exposing (Report)
 import Resolve.Check as Check exposing (Check(..))
 import Resolve.Cycles as Cycles
 import Resolve.Expression
 import Resolve.Instance as Instance
+import Resolve.Kinds as Kinds
 import Resolve.Messages as Message
 import Resolve.Scope as Scope exposing (Entry, Scope)
 import Resolve.Type
 import Resolved exposing (Binding(..), Definition, Module, Signature(..))
-import Set
+import Set exposing (Set)
 import Syntax exposing (NodeKind(..))
 import Tree exposing (Tree)
 import Type exposing (Type(..))
@@ -158,23 +159,58 @@ itemsOfKind kind tree items =
 -- MODULES
 
 
-{-| Resolves the names in a module, and finds what is wrong with them. All its imports are in the world. If its text has
-problems, the declarations that do are left out, and their names stand for something unknown.
+{-| Resolves the names in a module, and finds what is wrong with them. All its imports are in the world. Declarations
+with problems in their text are left out, and what they declare is unknown.
 -}
-module_ : World -> { isCore : Bool, isLibrary : Bool, isWhole : Bool } -> Header -> Tree -> ( Module, List Report )
+module_ : World -> { isCore : Bool, isLibrary : Bool } -> Header -> Tree -> ( Module, List Report )
 module_ world options header_ tree =
-    let
-        ( broken, intact ) =
-            if options.isWhole then
-                ( [], itemsOf tree )
+    if List.isEmpty tree.broken then
+        resolve world options header_ tree (itemsOf tree) Set.empty |> finish
 
-            else
-                List.partition (damaged tree) (itemsOf tree)
+    else
+        let
+            ( broken, intact ) =
+                List.partition (Tree.isBroken tree) (itemsOf tree)
+        in
+        List.concatMap (namesIn tree) broken |> Set.fromList |> resolve world options header_ tree intact |> finish
+
+
+{-| The names that a declaration may be meant to declare.
+-}
+namesIn : Tree -> Int -> List String
+namesIn tree node =
+    let
+        under =
+            Tree.children tree node
+
+        first =
+            (Scope.firstName tree node).text
+
+        name =
+            (declaredName tree node).text
+
+        tipe =
+            Scope.unknownName Message.TypeName name
     in
-    itemsOfKind ValueDecl tree broken
-        |> List.map (Tree.name tree >> .text)
-        |> resolve world options header_ tree intact
-        |> finish
+    case Tree.kind tree node of
+        CustomType ->
+            tipe :: List.map (Scope.firstName tree >> .text) (itemsOfKind Variant tree under)
+
+        TypeAlias ->
+            [ tipe, name ]
+
+        ClassDecl ->
+            tipe
+                :: List.map (Scope.firstName tree >> .text) (itemsOfKind Annotation tree under ++ itemsOfKind ValueDecl tree under)
+
+        ValueDecl ->
+            [ first ]
+
+        PortDecl ->
+            [ (Tree.name tree node).text ]
+
+        _ ->
+            []
 
 
 {-| A module full of unknown names is unlikely to contain only slips.
@@ -194,25 +230,12 @@ validHeader : Tree -> Bool
 validHeader tree =
     itemsOf tree
         |> List.filter (\node -> List.member (Tree.kind tree node) [ ModuleHeader, Import ])
-        |> List.any (damaged tree)
+        |> List.any (Tree.isBroken tree)
         |> not
 
 
-damaged : Tree -> Int -> Bool
-damaged tree node =
-    case Tree.kind tree node of
-        Error ->
-            True
-
-        Missing ->
-            True
-
-        _ ->
-            List.any (damaged tree) (Tree.children tree node)
-
-
-resolve : World -> { a | isCore : Bool, isLibrary : Bool } -> Header -> Tree -> List Int -> List String -> Check Module
-resolve world options { name, imports } tree items poisoned =
+resolve : World -> { a | isCore : Bool, isLibrary : Bool } -> Header -> Tree -> List Int -> Set String -> Check Module
+resolve world options { name, imports } tree items unknown =
     let
         ofKind kind =
             itemsOfKind kind tree items
@@ -230,10 +253,35 @@ resolve world options { name, imports } tree items poisoned =
                 , own = { empty | types = List.map (unionName name tree) (ofKind CustomType) |> Dict.fromList }
                 , imports = known
                 , isKernel = options.isLibrary
+                , kinds = world.kinds
+                , variables = Dict.empty
+                , unknown = unknown
                 }
         scope <- classes (ofKind ClassDecl) named
         unions <- Check.each (union options scope) (ofKind CustomType)
-        values world items poisoned (withConstructors (List.concatMap .constructors unions) scope) (List.map .union unions)
+        let
+            ( kinds, illKinded ) =
+                Kinds.declarations scope (declared tree items)
+        values world items illKinded kinds (withConstructors (List.concatMap .constructors unions) { scope | kinds = Dict.union kinds world.kinds }) (List.map .union unions)
+
+
+{-| The types, classes and instances among a module's items.
+-}
+declared : Tree -> List Int -> Kinds.Declared
+declared tree items =
+    let
+        named kind =
+            itemsOfKind kind tree items
+                |> List.map
+                    (\node ->
+                        let
+                            ( name, parameters ) =
+                                headOf tree node
+                        in
+                        { node = node, name = name, parameters = parameters }
+                    )
+    in
+    { unions = named CustomType, aliases = named TypeAlias, classes = named ClassDecl, instances = itemsOfKind InstanceDecl tree items }
 
 
 {-| Classes come after types, and methods after top-level values, regardless of source order.
@@ -287,8 +335,8 @@ declaredName tree node =
 
 {-| Everything that has values in it, when the types and classes are known.
 -}
-values : World -> List Int -> List String -> Scope -> List Resolved.Union -> Check Module
-values world items poisoned before unions =
+values : World -> List Int -> List Report -> Kinds -> Scope -> List Resolved.Union -> Check Module
+values world items illKinded kinds before unions =
     let
         tree =
             before.tree
@@ -311,7 +359,7 @@ values world items poisoned before unions =
         named =
             List.foldl (\name -> Dict.insert name (Known (Type.mono UnresolvedType)))
                 (List.foldl (\{ text, token } -> Dict.insert text (Here token)) own.values valueNames)
-                (poisoned ++ List.map (Tree.name tree >> .text) ports)
+                (List.map (Tree.name tree >> .text) ports)
 
         scope =
             { before | own = { own | values = named } }
@@ -321,7 +369,7 @@ values world items poisoned before unions =
         _ <- Check.each (port_ scope) ports
         definitions <- Check.each (\( name, node ) -> Resolve.Expression.named scope name node) valuesHere
         defaultMethods <- Check.each (defaultsOf scope) (ofKind ClassDecl)
-        ( instances, methods ) <- Instance.resolve world scope unions (ofKind InstanceDecl)
+        ( instances, methods ) <- Instance.resolve world scope unions (List.filter (Tree.isBroken tree) (itemsOf tree)) (ofKind InstanceDecl)
         supers <- superclasses scope (ofKind ClassDecl)
         operators <- Check.each (operator scope) (ofKind InfixDecl)
         let
@@ -334,7 +382,7 @@ values world items poisoned before unions =
             entries =
                 exposing_ tree (ofKind ModuleHeader)
         groups <- Cycles.top tree (List.map Define all)
-        Check.add (effects scope (ofKind ModuleHeader) ++ exports interface (Maybe.withDefault [] entries))
+        Check.add (effects scope (ofKind ModuleHeader) ++ exports scope.unknown interface (Maybe.withDefault [] entries))
             (Clean
                 { name = scope.home
                 , definitions = all
@@ -343,6 +391,8 @@ values world items poisoned before unions =
                 , instances = instances
                 , superclasses = supers
                 , exposed = exposedOf entries interface
+                , kinds = kinds
+                , illKinded = illKinded
                 }
             )
 
@@ -402,7 +452,7 @@ aliases nodes scope =
                             ( aliasName, parameters ) =
                                 headOf tree (index place)
                         in
-                        Dict.insert aliasName (Alias parameters UnresolvedType) types
+                        Dict.insert aliasName (Alias (scope.home ++ "." ++ aliasName) parameters UnresolvedType) types
 
                     own =
                         before.own
@@ -488,7 +538,7 @@ alias_ node scope =
                 { scope
                     | own =
                         { own
-                            | types = Dict.insert name (Alias parameters tipe) own.types
+                            | types = Dict.insert name (Alias (scope.home ++ "." ++ name) parameters tipe) own.types
                             , constructors =
                                 case recordFields tree body of
                                     Just fields ->
@@ -594,17 +644,18 @@ union { isCore } scope node =
                         Clean found
 
                     Just class_ ->
-                        if List.member class_.id found then
+                        if List.any (\given -> given.className == class_.id) found then
                             Check.problem (Message.duplicateInstance (Tuple.second (Tree.splitName class_.id)) name scope.home (Check.token tree one.token)) found
 
                         else
-                            Clean (List.push class_.id found)
+                            Clean (List.push { className = class_.id, token = one.token } found)
     in
     Check.map2
         (\variants derived ->
             { union =
                 { id = id
-                , parameters = List.length parameters
+                , binder = (declaredName tree node).token
+                , parameters = parameters
                 , variants = List.map (\( one, given ) -> { name = one, arity = List.length given }) variants
                 , fields = List.concatMap Tuple.second variants |> List.map (Type.quantify Dict.empty parameters [] >> .tipe)
                 , deriving_ = derived
@@ -712,11 +763,20 @@ method scope className variable ( hasDefault, node ) =
             result =
                 { name = name.text
                 , hasDefault = hasDefault
-                , scheme = Type.quantify Dict.empty [ variable ] ({ className = className, variable = variable } :: context) tipe
+                , scheme =
+                    -- A type without the class's variable is reported, and its uses should not be too.
+                    Type.quantify Dict.empty [ variable ] (if List.isEmpty missing then { className = className, variable = variable } :: context else context) tipe
                 }
 
             missing =
-                if mentions then [] else [ Message.absentVariable name.text variable (Check.token tree name.token) ]
+                if not mentions then
+                    [ Message.absentVariable name.text variable (Check.token tree name.token) ]
+
+                else if List.member variable (Type.variables tipe) || not (Type.isResolved tipe) then
+                    []
+
+                else
+                    [ Message.phantomVariable (Check.token tree name.token) ]
 
             wrong =
                 case constrained of
@@ -743,6 +803,14 @@ defaultsOf scope node =
         own =
             { className = scope.home ++ "." ++ name, variable = List.head parameters |> Maybe.withDefault "" }
 
+        classVariable =
+            case ( parameters, Dict.get ("class " ++ own.className) scope.kinds ) of
+                ( [ variable ], Just [ kind ] ) ->
+                    Dict.singleton variable kind
+
+                _ ->
+                    Dict.empty
+
         withClass definition =
             case definition.signature of
                 Signed annotation ->
@@ -753,7 +821,7 @@ defaultsOf scope node =
     in
     Tree.children scope.tree node
         |> itemsOfKind ValueDecl scope.tree
-        |> Check.each (Resolve.Expression.defaultMethod scope)
+        |> Check.each (Resolve.Expression.defaultMethod { scope | variables = classVariable })
         |> Check.map (List.map withClass)
 
 
@@ -901,7 +969,7 @@ exposedOf exposed own =
                             else
                                 Union id arity []
 
-                        Alias _ _ ->
+                        Alias _ _ _ ->
                             named
 
                 types =
@@ -912,7 +980,7 @@ exposedOf exposed own =
                         Union _ _ all ->
                             all
 
-                        Alias _ _ ->
+                        Alias _ _ _ ->
                             [ name ]
 
                 visible =
@@ -938,8 +1006,8 @@ exposedOf exposed own =
             own
 
 
-exports : Interface -> List Entry -> List Report
-exports own entries =
+exports : Set String -> Interface -> List Entry -> List Report
+exports unknown own entries =
     let
         check item seen =
             let
@@ -963,12 +1031,12 @@ exports own entries =
                     Nothing ->
                         Clean after
 
-            else if Dict.member name own.classes || Dict.member name own.operators then
+            else if List.any (\one -> Set.member one unknown) [ name, "", Scope.unknownName Message.TypeName name, Scope.unknownName Message.TypeName "" ] || Dict.member name own.classes || Dict.member name own.operators then
                 Clean after
 
             else
                 case Dict.get name own.types of
-                    Just (Alias _ _) ->
+                    Just (Alias _ _ _) ->
                         if item.isOpen then fail Message.exposeAlias else Clean after
 
                     Just _ ->

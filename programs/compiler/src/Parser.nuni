@@ -1,5 +1,5 @@
 module Parser exposing
-    ( Parser, Options, Effects(..), start, maxDepth
+    ( Parser, Span, Options, Effects(..), start, maxDepth
     , kind, kindAt, columnAt, continues, continuesAt, atBoundary, atEnd, atUpper, isAligned, atDoLine, touches, follows
     , atWord, atText, text, operatorLength, startsOperator, closedOperator, parenthesizedOperator
     , bump, skip, eat, eatWord, whenEaten, expect, expectThen, expectWord
@@ -17,7 +17,7 @@ tree as `Missing` or `Error`, and the next rule goes on from there.
 
 # The parser
 
-@docs Parser, Options, Effects, start, maxDepth
+@docs Parser, Span, Options, Effects, start, maxDepth
 
 
 # Looking
@@ -65,7 +65,8 @@ import Token exposing (Kind(..), Significant, Token)
 the one at `exempt`: that is the first of a branch or a definition, which stands at the indent itself. `doColumn` is where
 the lines of the innermost `do` stand, or -1.
 
-`reported` is whether the declaration has a problem already, as only its first is reported.
+`reported` is whether the declaration has a problem already, as only its first is reported. `broken` has those that do,
+each with its first node and the one after its last.
 
 -}
 type alias Parser =
@@ -80,10 +81,19 @@ type alias Parser =
     , depth : Int
     , nodes : List Node
     , problems : List Report
+    , broken : List Span
     , reported : Bool
     , tooDeep : Bool
     , effects : Effects
     , lastPort : Maybe Report
+    }
+
+
+{-| Some nodes, from `first` up to `end`.
+-}
+type alias Span =
+    { first : Int
+    , end : Int
     }
 
 
@@ -119,6 +129,7 @@ start options lexed =
     , depth = 0
     , nodes = []
     , problems = []
+    , broken = []
     , reported = False
     , tooDeep = False
     , effects = Headerless

@@ -1,6 +1,7 @@
 module Infer.Messages exposing
     ( Text, mismatch, infinite
     , noInstance, missingContext, addConstraint, ambiguous
+    , notDerivable, derivedContext, superclassInstance, superclassContext
     , escaped, className
     )
 
@@ -12,6 +13,11 @@ module Infer.Messages exposing
 # Classes
 
 @docs noInstance, missingContext, addConstraint, ambiguous
+
+
+# Instances
+
+@docs notDerivable, derivedContext, superclassInstance, superclassContext
 
 
 # Others
@@ -214,3 +220,61 @@ ambiguous id variable =
 escaped : String
 escaped =
     "this annotation's type variable stands for a type from outside the definition, so the definition is less general than its annotation"
+
+
+{-| A class that no type can derive.
+-}
+notDerivable : String -> String
+notDerivable id =
+    "`" ++ className id ++ "` cannot be derived: only `Eq`, `Ord`, `Encode` and `Decode` can; write the instance"
+
+
+{-| A derived instance that would need more than its type's parameters to be in the class.
+-}
+derivedContext : String -> String -> String
+derivedContext id shown =
+    let
+        name =
+            className id
+    in
+    "a derived `"
+        ++ name
+        ++ "` instance needs `"
+        ++ name
+        ++ "` on the type's parameters only, but this one would need `"
+        ++ name
+        ++ " ("
+        ++ shown
+        ++ ")`: write the instance"
+
+
+{-| An instance of a class for a type that has none of the superclass.
+-}
+superclassInstance : String -> String -> String -> String
+superclassInstance id superclass head =
+    "this `"
+        ++ className id
+        ++ "` instance needs a `"
+        ++ className superclass
+        ++ "` instance for `"
+        ++ Type.unqualified head
+        ++ "`, since `"
+        ++ className superclass
+        ++ "` is a superclass of `"
+        ++ className id
+        ++ "`"
+
+
+{-| An instance that asks for less than that of the superclass.
+-}
+superclassContext : String -> String -> String -> String -> String
+superclassContext superclass head needed variable =
+    "the `"
+        ++ className superclass
+        ++ "` instance for `"
+        ++ Type.unqualified head
+        ++ "` needs `"
+        ++ className needed
+        ++ " "
+        ++ variable
+        ++ "`, which this instance's context does not give"
