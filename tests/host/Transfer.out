@@ -1,0 +1,12 @@
+before:abcdef:after
+empty Ok True
+long Ok True
+of the kernel Ok True
+to the end of one Ok True
+both ways at once Ok [False,True]
+a slow taker Ok 2400000
+to a file Ok True
+one leaves Ok 20
+cancelled Ok Nothing
+through a program Ok True
+no reader Err "/proc/version: permission denied"

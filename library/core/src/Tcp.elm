@@ -1,21 +1,51 @@
-module Tcp exposing (Connection, listen, connect, Error(..), errorToString)
+module Tcp exposing (Connection, listen, connect, finish, Error(..), errorToString)
 
 {-| Connections over TCP.
 
-@docs Connection, listen, connect, Error, errorToString
+    echo : Task Tcp.Error ()
+    echo =
+        Tcp.listen { host = "127.0.0.1", port_ = 7000, limit = 1000 }
+            (\connection ->
+                connection.input
+                    |> Stream.into connection.output
+                    |> Task.onError (\_ -> Task.succeed ())
+            )
+
+@docs Connection, listen, connect, finish, Error, errorToString
 
 -}
 
 import Basics exposing (..)
-import Host exposing (Input, Output, Task)
+import Descriptor
+import Host exposing (Bytes, Sink, Stream, Task)
+import Stream
 import String exposing (String)
 import Task
 
 
-{-| Both ways of a connection.
+{-| Both ways of a connection. What came can be read once: `input` run again goes on where it stopped.
 -}
 type alias Connection =
-    { input : Input, output : Output }
+    { input : Stream Stream.Error Bytes, output : Sink Stream.Error Bytes }
+
+
+connection : Int -> Connection
+connection fd =
+    { input = Descriptor.input fd, output = Descriptor.output fd }
+
+
+{-| Tell the other side that nothing more comes from here. What it sends can still be read.
+-}
+finish : Connection -> Task x ()
+finish { output } =
+    let
+        (Host.Sink start) =
+            output
+    in
+    start 0
+        |> Task.map (\drain -> Host.finish drain.to)
+        |> Task.map (\_ -> ())
+        |> Task.onError (\_ -> Task.succeed ())
 
 
 {-| What went wrong.
@@ -70,7 +100,7 @@ is cancelled.
 -}
 listen : { host : String, port_ : Int, limit : Int } -> (Connection -> Task Never ()) -> Task Error ()
 listen config handler =
-    Host.serve False config.host config.port_ config.limit (\fd -> handler { input = Host.Input fd, output = Host.Output fd })
+    Host.serve False config.host config.port_ config.limit (\fd -> handler (connection fd))
         |> Task.mapError errorOf
 
 
@@ -90,7 +120,7 @@ connect { host, port_ } failure use =
                     ok ()
                 )
         )
-        (\fd -> use { input = Host.Input fd, output = Host.Output fd })
+        (\fd -> use (connection fd))
 
 
 open : String -> Int -> Task Error Int

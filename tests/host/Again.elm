@@ -3,6 +3,7 @@ module Main exposing (main)
 import Bytes
 import Console
 import Env
+import Sink
 import Stream
 import Task exposing (Task)
 import Tcp
@@ -16,7 +17,7 @@ names =
 talk : Int -> Task String Int
 talk port_ =
     Tcp.connect { host = "127.0.0.1", port_ = port_ } Tcp.errorToString
-        (\c -> Stream.writeString "hi" c.output |> Task.andThen (\_ -> Stream.closeOutput c.output |> Task.andThen (\_ -> Task.succeed 1)) |> Task.mapError Stream.errorToString)
+        (\c -> Sink.write (Bytes.fromString "hi") c.output |> Task.andThen (\_ -> Tcp.finish c |> Task.andThen (\_ -> Task.succeed 1)) |> Task.mapError Stream.errorToString)
         |> Task.onError (\_ -> Task.succeed 0)
 
 
@@ -27,7 +28,7 @@ once n =
         extra = List.map (\s -> s ++ String.fromInt n) names
         server =
             Tcp.listen { host = "127.0.0.1", port_ = port_, limit = 1 + modBy 9 n }
-                (\c -> Stream.writeString (String.join "," (List.take 50 extra)) c.output
+                (\c -> Sink.write (Bytes.fromString (String.join "," (List.take 50 extra))) c.output
                     |> Task.andThen (\_ -> Task.sleep (toFloat (modBy 4 n)))
                     |> Task.onError (\_ -> Task.succeed ()))
                 |> Task.mapError Tcp.errorToString

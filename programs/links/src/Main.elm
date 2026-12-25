@@ -13,6 +13,7 @@ import Http exposing (Request, Response)
 import Json
 import Sqlite exposing (Database)
 import Store exposing (Link, NewLink, User)
+import Stream
 import Task exposing (Task)
 import Token
 
@@ -109,7 +110,7 @@ route service request =
                 |> Task.map
                     (\was ->
                         if was then
-                            { status = 204, headers = [], body = Bytes.empty }
+                            { status = 204, headers = [], body = Stream.empty }
 
                         else
                             failure 404 "no such link"
@@ -125,7 +126,7 @@ route service request =
                         (\found ->
                             case found of
                                 Just url ->
-                                    { status = 302, headers = [ ( "Location", url ) ], body = Bytes.empty }
+                                    { status = 302, headers = [ ( "Location", url ) ], body = Stream.empty }
 
                                 Nothing ->
                                     failure 404 "no such link"
@@ -197,12 +198,17 @@ ask service query =
 
 body : Decode a => Request -> Task Problem a
 body request =
-    case Json.decode request.body of
-        Ok a ->
-            Task.succeed a
+    Http.readBytes 65536 request
+        |> Task.mapError Answer
+        |> Task.andThen
+            (\content ->
+                case Json.decode content of
+                    Ok a ->
+                        Task.succeed a
 
-        Err error ->
-            Task.fail (Answer (failure 400 (Json.errorToString error)))
+                    Err error ->
+                        Task.fail (Answer (failure 400 (Json.errorToString error)))
+            )
 
 
 

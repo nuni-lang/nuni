@@ -20,8 +20,8 @@ pub const NAME: &str = "elm/core";
 const HOST: &str = "Host";
 
 const MODULES: &[(&str, &str)] = modules![
-    "Basics", "Bitwise", "Bytes", "Cell", "Char", "Codec", "Console", "Debug", "Dict", "Env", "File", "Host", "Http", "Json", "List", "Maybe",
-    "Process", "Random", "Result", "Set", "Sqlite", "Stream", "String", "Task", "Tcp", "Time", "Tuple";
+    "Basics", "Bitwise", "Bytes", "Cell", "Char", "Codec", "Console", "Debug", "Descriptor", "Dict", "Env", "File", "Host", "Http", "Json", "List", "Maybe",
+    "Process", "Random", "Result", "Set", "Sink", "Sqlite", "Stream", "String", "Task", "Tcp", "Time", "Tuple";
     "Json.Decode": "Json/Decode.elm", "Json.Encode": "Json/Encode.elm",
     "Sqlite.Decode": "Sqlite/Decode.elm", "Sqlite.Encode": "Sqlite/Encode.elm",
 ];

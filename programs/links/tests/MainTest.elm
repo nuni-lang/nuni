@@ -6,6 +6,7 @@ import Http exposing (Response)
 import Json.Decode as Decode exposing (Decoder)
 import Main exposing (Service)
 import Store
+import Stream
 import Task exposing (Task)
 import Test exposing (Test, describe, task)
 
@@ -35,10 +36,11 @@ links =
                                 |> Task.andThen
                                     (\followed ->
                                         ask service "GET" "/links" token ""
+                                            |> Task.andThen visits
                                             |> Task.map
                                                 (Expect.all
                                                     [ \_ -> Http.header "Location" followed |> Expect.equal (Just "https://elm-lang.org")
-                                                    , \list -> visits list |> Expect.equal (Ok [ 1 ])
+                                                    , Expect.equal [ 1 ]
                                                     ]
                                                 )
                                     )
@@ -54,10 +56,11 @@ links =
                                 |> Task.andThen
                                     (\removed ->
                                         ask service "GET" "/links" grace ""
+                                            |> Task.andThen visits
                                             |> Task.map
                                                 (Expect.all
                                                     [ \_ -> removed |> status 404
-                                                    , \list -> visits list |> Expect.equal (Ok [])
+                                                    , Expect.equal []
                                                     ]
                                                 )
                                     )
@@ -86,7 +89,7 @@ ask service method path token body =
         , path = path
         , query = ""
         , headers = [ ( "authorization", "Bearer " ++ token ) ]
-        , body = Bytes.fromString body
+        , body = Stream.fromList [ Bytes.fromString body ]
         }
         |> Task.mapError never
 
@@ -105,12 +108,16 @@ create service token url =
 
 field : String -> Decoder a -> Response -> Task String a
 field name decoder response =
-    case Decode.decodeBytes (Decode.field name decoder) response.body of
-        Ok value ->
-            Task.succeed value
+    Stream.collect response.body
+        |> Task.andThen
+            (\body ->
+                case Decode.decodeBytes (Decode.field name decoder) body of
+                    Ok value ->
+                        Task.succeed value
 
-        Err error ->
-            Task.fail (Decode.errorToString error)
+                    Err error ->
+                        Task.fail (Decode.errorToString error)
+            )
 
 
 status : Int -> Response -> Expectation
@@ -118,6 +125,6 @@ status expected response =
     response.status |> Expect.equal expected
 
 
-visits : Response -> Result Decode.Error (List Int)
+visits : Response -> Task String (List Int)
 visits response =
-    Decode.decodeBytes (Decode.field "links" (Decode.list (Decode.field "visits" Decode.int))) response.body
+    field "links" (Decode.list (Decode.field "visits" Decode.int)) response

@@ -8,6 +8,7 @@ which step comes then (`Elm.Kernel.Host`), or nothing, and the fiber ends.
 
 import Basics exposing (..)
 import Elm.Kernel.Host
+import Maybe exposing (Maybe(..))
 import Result exposing (Result(..))
 import String exposing (String)
 
@@ -59,12 +60,45 @@ type SqlMistake
     = SqlMistake String String
 
 
-type Input
-    = Input Int
+{-| Values that come one after the other, as `Stream.Stream`: those of a list, those of a task that opens nothing, or what
+a function opens in a scope (runtime/src/streams.c).
+-}
+type Stream x a
+    = Known (List a)
+    | Plain (Task x (Step x a))
+    | Stream (Int -> Task x (Step x a))
 
 
-type Output
-    = Output Int
+{-| Where a stream has got to: its end, some values and how to get those after them, or all bytes that a descriptor
+still gives, at most so many (-1: any), which the system can move on its own, or else the last task gets them.
+-}
+type Step x a
+    = End
+    | More (List a) (Task x (Step x a))
+    | Bulk (Moving x a)
+
+
+{-| See `Step`. `from` is -1 if only the program can get them. `whole` gets them all together, if that is faster.
+-}
+type alias Moving x a =
+    { from : Int
+    , most : Int
+    , failure : Int -> Maybe x
+    , pieces : Task x (Step x a)
+    , whole : Maybe (Task x (List a))
+    }
+
+
+{-| Where values go, as `Sink.Sink`. It is opened in a scope.
+-}
+type Sink x a
+    = Sink (Int -> Task x (Drain x a))
+
+
+{-| An open sink: how to give it values, and how to end. `to` is the descriptor bytes go to as they are, or -1.
+-}
+type alias Drain x a =
+    { to : Int, failure : Int -> x, put : List a -> Task x (), end : Task x () }
 
 
 {-| The same as `print`, and the end of the line: another core prints nothing between.
@@ -518,3 +552,271 @@ boolAt text nodes node =
 
     else
         expected "a boolean" nodes node
+
+
+{-| Runs what opens things in a scope, and closes them whatever happens.
+-}
+scoped : (Int -> Task x a) -> Task x a
+scoped body =
+    Task
+        (\ok err ->
+            let
+                all =
+                    scope 0
+
+                _ =
+                    push (\_ _ -> unwind all (\_ _ -> 0))
+
+                end next =
+                    let
+                        _ =
+                            pop 0
+                    in
+                    unwind all (\_ _ -> next ())
+
+                (Task run) =
+                    body all
+            in
+            run (\a -> end (\_ -> ok a)) (\x -> end (\_ -> err x))
+        )
+
+
+shut : Int -> Task x ()
+shut all =
+    Task (\ok _ -> unwind all (\_ _ -> ok ()))
+
+
+{-| Gets something and has the scope give it back. Getting it is not interrupted.
+-}
+acquire : Int -> Task x r -> (r -> Task Never ()) -> Task x r
+acquire all (Task get) giveBack =
+    Task
+        (\ok err ->
+            let
+                _ =
+                    mask 1
+
+                stopped _ =
+                    mask -1 /= 0
+            in
+            get
+                (\r ->
+                    let
+                        _ =
+                            own all
+                                (\_ _ ->
+                                    let
+                                        (Task back) =
+                                            giveBack r
+                                    in
+                                    back (\_ -> closed 0) never
+                                )
+                    in
+                    if stopped () then
+                        0
+
+                    else
+                        ok r
+                )
+                (\x ->
+                    if stopped () then
+                        0
+
+                    else
+                        err x
+                )
+        )
+
+
+{-| A new scope in another, or in none (0).
+-}
+scope : Int -> Int
+scope =
+    Elm.Kernel.Host.scope
+
+
+{-| Has a scope close something, which ends in `closed`.
+-}
+own : Int -> (Int -> String -> Int) -> Int
+own =
+    Elm.Kernel.Host.own
+
+
+{-| Closes all in a scope, the latest first, and the scope. That is not interrupted, but does not go on if it was to be.
+-}
+unwind : Int -> (Int -> String -> Int) -> Int
+unwind =
+    Elm.Kernel.Host.unwind
+
+
+closed : Int -> Int
+closed =
+    Elm.Kernel.Host.closed
+
+
+{-| What one fiber waits for until another tells it.
+-}
+latch : Int -> Int
+latch =
+    Elm.Kernel.Host.latch
+
+
+await : Int -> (Int -> String -> Int) -> Int
+await =
+    Elm.Kernel.Host.await
+
+
+tell : Int -> Int
+tell =
+    Elm.Kernel.Host.tell
+
+
+{-| A group whose fibers go on beside the one that made it, until a scope disbands it.
+-}
+band : Int -> Int
+band all =
+    let
+        fibers =
+            Elm.Kernel.Host.band 0
+
+        _ =
+            own all (\_ _ -> disband fibers (\_ _ -> closed 0))
+    in
+    fibers
+
+
+disband : Int -> (Int -> String -> Int) -> Int
+disband =
+    Elm.Kernel.Host.disband
+
+
+{-| Gives bytes back to a descriptor, to be received next.
+-}
+putBack : Int -> String -> Int
+putBack =
+    Elm.Kernel.Host.putBack
+
+
+{-| A number kept with a descriptor.
+-}
+note : Int -> Int -> Int
+note =
+    Elm.Kernel.Host.note
+
+
+noted : Int -> Int
+noted =
+    Elm.Kernel.Host.noted
+
+
+{-| What a group's fibers share. Whoever takes it puts it back in the same step.
+-}
+share : Int -> a -> Int
+share fibers a =
+    let
+        give : () -> a
+        give _ =
+            a
+    in
+    Elm.Kernel.Host.hold fibers give
+
+
+shared : Int -> a
+shared fibers =
+    let
+        give : () -> a
+        give =
+            Elm.Kernel.Host.held fibers
+    in
+    give ()
+
+
+{-| Goes on once the other side of a connection has gone, without reading.
+-}
+hangup : Int -> (Int -> String -> Int) -> Int
+hangup =
+    Elm.Kernel.Host.hangup
+
+
+{-| Ends what is written to a socket.
+-}
+finish : Int -> Int
+finish =
+    Elm.Kernel.Host.finish
+
+
+open : Stream x a -> Int -> Task x (Step x a)
+open stream all =
+    case stream of
+        Known list ->
+            Task (\ok _ -> ok (known list))
+
+        Plain first ->
+            first
+
+        Stream begin ->
+            begin all
+
+
+{-| Runs what goes through a stream, in a scope if the stream needs one.
+-}
+running : Stream x a -> (Task x (Step x a) -> Task x b) -> Task x b
+running stream use =
+    case stream of
+        Stream begin ->
+            scoped (\all -> use (begin all))
+
+        _ ->
+            use (open stream 0)
+
+
+known : List a -> Step x a
+known list =
+    case list of
+        [] ->
+            End
+
+        _ ->
+            More list (Task (\ok _ -> ok End))
+
+
+{-| Moves up to so many bytes (-1: all) from one descriptor to another inside the system: how many, or -38 if it cannot
+for these two, or a number below 0 for an error, less 1000 if it was in writing (runtime/src/transfer.c).
+-}
+transfer : Int -> Int -> Int -> (Int -> String -> Int) -> Int
+transfer =
+    Elm.Kernel.Host.transfer
+
+
+{-| Starts a program with arguments that each end in a zero byte: its number, and the descriptors of its input, output
+and errors (runtime/src/process.c).
+-}
+start : String -> String -> (Int -> String -> Int) -> Int
+start =
+    Elm.Kernel.Host.start
+
+
+{-| How the program of a number has ended, once it has.
+-}
+exited : Int -> (Int -> String -> Int) -> Int
+exited =
+    Elm.Kernel.Host.exited
+
+
+{-| Lets go of the number of a program that has ended.
+-}
+forget : Int -> Int
+forget =
+    Elm.Kernel.Host.forget
+
+
+signal : Int -> Int -> Int
+signal =
+    Elm.Kernel.Host.signal
+
+
+{-| Where a byte is last, or -1.
+-}
+lastByte : String -> Int -> Int
+lastByte =
+    Elm.Kernel.Host.lastByte

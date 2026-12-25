@@ -6,6 +6,7 @@ import Bytes
 import Console
 import Env
 import Http
+import Sink
 import Stream
 import Task exposing (Task)
 import Tcp
@@ -21,8 +22,8 @@ ask port_ request =
     Tcp.connect { host = "localhost", port_ = port_ }
         Tcp.errorToString
         (\c ->
-            Stream.writeString request c.output
-                |> then_ (Stream.readAll c.input)
+            Sink.write (Bytes.fromString request) c.output
+                |> then_ (Stream.collect c.input)
                 |> Task.mapError Stream.errorToString
                 |> Task.map Bytes.toStringLossy
         )
@@ -45,7 +46,7 @@ handler request =
             Task.sleep 5000 |> Task.map (\_ -> Http.text "slow") |> Task.finally (Console.print "cancelled")
 
         [ "echo" ] ->
-            Task.succeed (Http.bytes "text/plain" request.body)
+            Http.readBytes 100 request |> Task.map (Http.bytes "text/plain") |> Task.onError Task.succeed
 
         [ "wait", ms ] ->
             Task.sleep (Maybe.withDefault 0 (String.toFloat ms)) |> Task.map (\_ -> Http.text ms)
@@ -69,7 +70,7 @@ client port_ =
         |> then_ (show (Tcp.connect { host = "localhost", port_ = 1 } Tcp.errorToString (\_ -> Task.succeed "?")))
         |> then_ (show (Tcp.connect { host = "no-such-host.invalid", port_ = 1 } Tcp.errorToString (\_ -> Task.succeed "?")))
         |> then_ (show (Tcp.listen { host = "localhost", port_ = port_, limit = 1 } (\_ -> Task.succeed ()) |> Task.mapError Tcp.errorToString |> Task.map (\_ -> "?")))
-        |> then_ (show (Tcp.connect { host = "localhost", port_ = port_ } Tcp.errorToString (\c -> Stream.readWithin 10 c.input |> Task.mapError Stream.errorToString |> Task.map (\_ -> "?"))))
+        |> then_ (show (Tcp.connect { host = "localhost", port_ = port_ } Tcp.errorToString (\c -> Stream.first (Stream.timeout 10 Stream.TimedOut c.input) |> Task.mapError Stream.errorToString |> Task.map (\_ -> "?"))))
         |> then_ (show (Task.timeout 50 (ask port_ (get "/slow")) |> Task.map Debug.toString))
 
 

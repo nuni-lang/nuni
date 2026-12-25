@@ -13,12 +13,13 @@
 #include "sqlite3.h"
 
 enum { ELMX_SQL_OPEN, ELMX_SQL_CLOSE, ELMX_SQL_QUERY, ELMX_SQL_FIRST, ELMX_SQL_EXECUTE,
-       ELMX_SQL_BEGIN, ELMX_SQL_COMMIT, ELMX_SQL_ROLLBACK, ELMX_SQL_SCRIPT };
+       ELMX_SQL_BEGIN, ELMX_SQL_COMMIT, ELMX_SQL_ROLLBACK, ELMX_SQL_SCRIPT,
+       ELMX_SQL_STREAM, ELMX_SQL_PULL, ELMX_SQL_END };
 
 /* What an answer below 0 says; its text says why. */
 enum { ELMX_SQL_CONFLICT = -1, ELMX_SQL_REFUSED = -2, ELMX_SQL_FAILED = -3 };
 
-enum { ELMX_SQL_STATEMENTS = 64, ELMX_SQL_READERS = 8, ELMX_SQL_BATCH = 256, ELMX_SQL_DEPTH = 32,
+enum { ELMX_SQL_STATEMENTS = 64, ELMX_SQL_READERS = 8, ELMX_SQL_STREAMS = 16, ELMX_SQL_BATCH = 256, ELMX_SQL_DEPTH = 32,
        ELMX_SQL_PATIENCE = 5000 /* ms, for a lock and for another's transaction */,
        ELMX_SQL_BATCH_TIME = 5 };
 
@@ -53,6 +54,12 @@ typedef struct {
     elmx_bytes_c cells, heap;
 } elmx_connection;
 
+typedef struct {
+    struct elmx_database *database;
+    pthread_cond_t ready;
+    elmx_query *job;
+} elmx_cursor;
+
 typedef struct elmx_database {
     struct elmx_database *next;
     int64_t id;
@@ -64,6 +71,7 @@ typedef struct elmx_database {
     int threads, readers, idle, to_do, closing; /* to_do: how many reads wait */
     int64_t stack[ELMX_SQL_DEPTH], tokens;
     int depth;
+    elmx_cursor streams[ELMX_SQL_STREAMS];
     elmx_query *close;
 } elmx_database;
 
@@ -271,6 +279,8 @@ static size_t elmx_sql_value_end(size_t at, const elmx_sql_value *v) {
 
 /* Gives each parameter the value of its name, and refuses one without a value and a value without one. */
 static int elmx_sql_bind(elmx_connection *c, elmx_query *q, sqlite3_stmt *s) {
+    /* A stream keeps its bindings after the job that opened it. */
+    sqlite3_destructor_type lifetime = q->op == ELMX_SQL_STREAM ? SQLITE_TRANSIENT : SQLITE_STATIC;
     const char *data = q->job.data;
     size_t size = q->job.size, hint = 0;
     int count = sqlite3_bind_parameter_count(s), straight = 1;
@@ -304,8 +314,8 @@ static int elmx_sql_bind(elmx_connection *c, elmx_query *q, sqlite3_stmt *s) {
         const char *bytes = data + at + sizeof v + v.name;
         int rc = v.kind == ELMX_SQL_INT ? sqlite3_bind_int64(s, i, v.value.i)
                : v.kind == ELMX_SQL_FLOAT ? sqlite3_bind_double(s, i, v.value.f)
-               : v.kind == ELMX_SQL_TEXT ? sqlite3_bind_text64(s, i, bytes, (sqlite3_uint64)v.value.i, SQLITE_STATIC, SQLITE_UTF8)
-               : v.kind == ELMX_SQL_BYTES ? sqlite3_bind_blob64(s, i, bytes, (sqlite3_uint64)v.value.i, SQLITE_STATIC)
+               : v.kind == ELMX_SQL_TEXT ? sqlite3_bind_text64(s, i, bytes, (sqlite3_uint64)v.value.i, lifetime, SQLITE_UTF8)
+               : v.kind == ELMX_SQL_BYTES ? sqlite3_bind_blob64(s, i, bytes, (sqlite3_uint64)v.value.i, lifetime)
                : sqlite3_bind_null(s, i);
         if (rc != SQLITE_OK) {
             elmx_sql_error(c, q, rc);
@@ -415,6 +425,51 @@ static int elmx_sql_row(elmx_connection *c, sqlite3_stmt *s, int columns) {
     return SQLITE_OK;
 }
 
+static void elmx_sql_step(elmx_connection *c, elmx_query *q, sqlite3_stmt *s) {
+    c->cells.len = c->heap.len = 0;
+    int64_t before = sqlite3_total_changes64(c->db);
+    uint64_t rows = 0;
+    int columns = 0, rc;
+    int first = q->op == ELMX_SQL_FIRST && sqlite3_stmt_readonly(s);
+    while ((rc = sqlite3_step(s)) == SQLITE_ROW) {
+        if (q->op == ELMX_SQL_EXECUTE || (q->op == ELMX_SQL_FIRST && rows)) continue;
+        if (!rows++) {
+            /* After the first step: that may prepare it again, for a table that changed. */
+            columns = sqlite3_column_count(s);
+            elmx_sql_names(c, s, columns);
+        }
+        rc = elmx_sql_row(c, s, columns);
+        if (rc != SQLITE_OK) break;
+        if (q->op == ELMX_SQL_PULL && (rows >= 512 || c->cells.len + c->heap.len >= 65536)) {
+            rc = SQLITE_ROW;
+            break;
+        }
+        if (first) {
+            rc = SQLITE_DONE;
+            break;
+        }
+    }
+    if (rc != SQLITE_DONE && rc != SQLITE_ROW) {
+        elmx_sql_error(c, q, rc);
+    } else if (q->op == ELMX_SQL_EXECUTE) {
+        q->job.code = sqlite3_total_changes64(c->db) == before ? 0 : sqlite3_changes64(c->db);
+    } else if (rows) {
+        /* Stepping again after DONE would start the statement over. */
+        if (q->op == ELMX_SQL_PULL && rc == SQLITE_DONE) q->job.code = 1;
+        elmx_sql_head head = {.columns = (uint32_t)columns, .rows = rows};
+        elmx_job_room(&q->job, sizeof head + c->cells.len + c->heap.len);
+        elmx_job_add(&q->job, (char *)&head, sizeof head);
+        elmx_job_add(&q->job, c->cells.bytes, c->cells.len);
+        if (c->heap.len) elmx_job_add(&q->job, c->heap.bytes, c->heap.len);
+    }
+    /* What one large answer took is not kept. */
+    if (c->cells.cap + c->heap.cap > (size_t)1 << 21) {
+        free(c->cells.bytes);
+        free(c->heap.bytes);
+        c->cells = c->heap = (elmx_bytes_c){0};
+    }
+}
+
 /* Runs one statement and leaves the answer: the rows, or how many it changed. 0: it writes, and this is a
  * reader's connection. */
 static int elmx_sql_run(elmx_connection *c, elmx_query *q, int reader) {
@@ -433,48 +488,14 @@ static int elmx_sql_run(elmx_connection *c, elmx_query *q, int reader) {
         sqlite3_clear_bindings(s);
         return 1;
     }
-    c->cells.len = c->heap.len = 0;
-    int64_t before = sqlite3_total_changes64(c->db);
-    uint64_t rows = 0;
-    int columns = 0, rc;
     /* VACUUM is made of statements that are not for others. */
     static const char *const vacuum[] = {"vacuum"};
     c->control = elmx_sql_word(q->job.path, vacuum, 1) == 0;
-    while ((rc = sqlite3_step(s)) == SQLITE_ROW) {
-        if (q->op == ELMX_SQL_EXECUTE || (q->op == ELMX_SQL_FIRST && rows)) continue;
-        if (!rows++) {
-            /* After the first step: that may prepare it again, for a table that changed. */
-            columns = sqlite3_column_count(s);
-            elmx_sql_names(c, s, columns);
-        }
-        rc = elmx_sql_row(c, s, columns);
-        if (rc != SQLITE_OK) break;
-        if (q->op == ELMX_SQL_FIRST && reads) {
-            rc = SQLITE_DONE;
-            break;
-        }
-    }
+    elmx_sql_step(c, q, s);
     c->control = 0;
-    if (rc != SQLITE_DONE) {
-        elmx_sql_error(c, q, rc);
-    } else if (q->op == ELMX_SQL_EXECUTE) {
-        q->job.code = sqlite3_total_changes64(c->db) == before ? 0 : sqlite3_changes64(c->db);
-    } else if (rows) {
-        elmx_sql_head head = {.columns = (uint32_t)columns, .rows = rows};
-        elmx_job_room(&q->job, sizeof head + c->cells.len + c->heap.len);
-        elmx_job_add(&q->job, (char *)&head, sizeof head);
-        elmx_job_add(&q->job, c->cells.bytes, c->cells.len);
-        if (c->heap.len) elmx_job_add(&q->job, c->heap.bytes, c->heap.len);
-    }
     sqlite3_reset(s);
     sqlite3_clear_bindings(s);
     c->now = NULL;
-    /* What one large answer took is not kept. */
-    if (c->cells.cap + c->heap.cap > (size_t)1 << 21) {
-        free(c->cells.bytes);
-        free(c->heap.bytes);
-        c->cells = c->heap = (elmx_bytes_c){0};
-    }
     return 1;
 }
 
@@ -494,6 +515,51 @@ static void elmx_sql_done(elmx_query *q) {
     pthread_mutex_lock(&elmx_jobs.lock);
     elmx_job_give(&q->job);
     pthread_mutex_unlock(&elmx_jobs.lock);
+}
+
+/* A paused statement holds its read snapshot, but no thread or connection of the ordinary readers.
+ * Only this thread touches the connection. The database lock protects its slot and the next job. */
+static void *elmx_sql_stream(void *arg) {
+    elmx_cursor *cursor = arg;
+    elmx_database *d = cursor->database;
+    elmx_query *q = cursor->job;
+    elmx_connection c = {.now = q};
+    int rc = elmx_sql_connect(&c, d, 0);
+    sqlite3_stmt *s = NULL;
+    if (rc != SQLITE_OK) {
+        elmx_sql_error(&c, q, rc);
+    } else if ((s = elmx_sql_prepare(&c, q)) != NULL) {
+        if (!sqlite3_stmt_readonly(s) || !sqlite3_column_count(s))
+            elmx_sql_fail(q, ELMX_SQL_REFUSED, "a stream needs a read statement");
+        else if (elmx_sql_bind(&c, q, s))
+            q->job.code = cursor - d->streams + 1;
+    }
+    if (q->job.code < 0) goto end;
+    /* Even after a failed pull, keep the slot until its scope gives it back. */
+    for (;;) {
+        c.now = NULL;
+        pthread_mutex_lock(&d->lock);
+        cursor->job = NULL;
+        pthread_mutex_unlock(&d->lock);
+        elmx_sql_done(q);
+        pthread_mutex_lock(&d->lock);
+        while (!cursor->job && !d->closing) pthread_cond_wait(&cursor->ready, &d->lock);
+        q = cursor->job;
+        pthread_mutex_unlock(&d->lock);
+        if (!q || q->op == ELMX_SQL_END) break;
+        c.now = q;
+        elmx_sql_step(&c, q, s);
+    }
+end:
+    elmx_sql_disconnect(&c);
+    pthread_mutex_lock(&d->lock);
+    pthread_cond_destroy(&cursor->ready);
+    cursor->database = NULL;
+    d->threads--;
+    pthread_cond_signal(&d->to_write);
+    pthread_mutex_unlock(&d->lock);
+    if (q) elmx_sql_done(q);
+    return NULL;
 }
 
 static void *elmx_sql_reader(void *arg) {
@@ -821,6 +887,28 @@ static int64_t elmx_host_sql(int64_t op, int64_t database, int64_t token, elmx_w
         return 0;
     }
     pthread_mutex_lock(&d->lock);
+    elmx_cursor *cursor = NULL;
+    if (op == ELMX_SQL_STREAM) {
+        const char *why = token ? "cannot stream in a transaction" : d->memory ? "cannot stream a database in memory" : NULL;
+        if (!why) {
+            for (int i = 0; i < ELMX_SQL_STREAMS; i++)
+                if (!d->streams[i].database) {
+                    cursor = &d->streams[i];
+                    break;
+                }
+            if (!cursor) why = "too many open streams on this database";
+        }
+        if (why) {
+            pthread_mutex_unlock(&d->lock);
+            pthread_mutex_unlock(&elmx_databases.lock);
+            free(text);
+            elmx_sql_refuse(values, then, ELMX_SQL_FAILED, why);
+            return 0;
+        }
+    } else if (op == ELMX_SQL_PULL || op == ELMX_SQL_END) {
+        cursor = &d->streams[token - 1];
+        token = 0;
+    }
     int open = token == 0;
     for (int i = 0; i < d->depth; i++) open |= d->stack[i] == token;
     if (!open) {
@@ -839,10 +927,31 @@ static int64_t elmx_host_sql(int64_t op, int64_t database, int64_t token, elmx_w
     elmx_query *q = elmx_sql_job((int)op, text, values, then);
     q->database = database;
     q->token = token;
-    if (op == ELMX_SQL_CLOSE) {
+    if (cursor) {
+        cursor->job = q;
+        if (op == ELMX_SQL_STREAM) {
+            cursor->database = d;
+            pthread_cond_init(&cursor->ready, NULL);
+            d->threads++;
+            if (!elmx_start_thread(elmx_sql_stream, cursor, 1 << 20)) {
+                d->threads--;
+                cursor->database = NULL;
+                pthread_cond_destroy(&cursor->ready);
+                pthread_mutex_unlock(&d->lock);
+                pthread_mutex_unlock(&elmx_databases.lock);
+                elmx_sql_fail(q, ELMX_SQL_FAILED, "cannot start a stream reader");
+                elmx_sql_done(q);
+                return 0;
+            }
+        } else {
+            pthread_cond_signal(&cursor->ready);
+        }
+    } else if (op == ELMX_SQL_CLOSE) {
         *at = d->next;
         d->close = q;
         d->closing = 1;
+        for (int i = 0; i < ELMX_SQL_STREAMS; i++)
+            if (d->streams[i].database) pthread_cond_signal(&d->streams[i].ready);
         pthread_cond_broadcast(&d->to_read);
         pthread_cond_signal(&d->to_write);
     } else if (token) {

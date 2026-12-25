@@ -1,8 +1,8 @@
 module Main exposing (main)
 
-import Bytes
 import Env
 import Http
+import Stream
 import Task exposing (Task)
 
 
@@ -16,7 +16,12 @@ handle request =
             Task.succeed (Http.text ("Hello, " ++ name ++ "! " ++ Maybe.withDefault "-" (Http.queryValue "q" request)))
 
         [ "echo" ] ->
-            Task.succeed (Http.bytes "application/octet-stream" request.body)
+            Http.readBytes 100000000 request
+                |> Task.map (Http.bytes "application/octet-stream")
+                |> Task.onError Task.succeed
+
+        [ "pass" ] ->
+            Task.succeed (Http.stream "application/octet-stream" (Stream.mapError Stream.errorToString request.body))
 
         [ "sleep", ms ] ->
             Task.sleep (Maybe.withDefault 0 (String.toFloat ms)) |> Task.map (\_ -> Http.text "slept")

@@ -5,6 +5,7 @@ import Console
 import Env
 import File
 import Process
+import Sink
 import Stream
 import Task exposing (Task)
 
@@ -31,23 +32,6 @@ show message task =
 file : Task File.Error a -> Task x ()
 file =
     show File.errorToString
-
-
-copy : Stream.Input -> Stream.Output -> Int -> Task String Int
-copy input output total =
-    Stream.read input
-        |> Task.mapError Stream.errorToString
-        |> Task.andThen
-            (\next ->
-                case next of
-                    Nothing ->
-                        Task.succeed total
-
-                    Just bytes ->
-                        Stream.write bytes output
-                            |> Task.mapError Stream.errorToString
-                            |> Task.andThen (\_ -> copy input output (total + Bytes.width bytes))
-            )
 
 
 in_ : String -> String -> String
@@ -91,7 +75,14 @@ run dir =
         |> then_ (file (File.info (path "a") |> Task.map .kind))
         |> then_ (file (File.remove (path "empty") |> then_ (File.list dir)))
         |> then_ (file (File.write (path "long") long |> then_ (File.read (path "long")) |> Task.map ((==) long)))
-        |> then_ (show identity (File.withInput (path "long") File.errorToString (\i -> File.withOutput (path "copy") File.errorToString (\o -> copy i o 0))))
+        |> then_ (file (File.stream (path "long") |> Stream.into (File.sink (path "copy"))))
+        |> then_ (file (File.stream (path "copy") |> Stream.fold (\bytes n -> n + Bytes.width bytes) 0))
+        |> then_ (file (File.stream (path "long") |> Stream.lines |> Stream.fold (\line n -> n + String.length line) 0))
+        |> then_ (file (Stream.fromList [ "x", "y" ] |> Stream.into (Sink.lines (File.appending (path "more")))))
+        |> then_ (file (Stream.fromList [ "z" ] |> Stream.into (Sink.lines (File.appending (path "more"))) |> then_ (File.read (path "more"))))
+        |> then_ (file (File.stream "no/such/file" |> Stream.toList |> Task.map List.length))
+        |> then_ (file (Stream.empty |> Stream.into (File.sink "no/such/file")))
+        |> then_ (file (File.stream "/" |> Stream.toList |> Task.map List.length))
         |> then_ (file (File.read (path "copy") |> Task.map ((==) long)))
         -- Relative paths, so the messages are the same everywhere.
         |> then_ (file (File.read "no/such/file"))

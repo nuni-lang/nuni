@@ -481,7 +481,8 @@ static elmx_list elmx_str_split(elmx_w sep, elmx_w s) {
         if (m == 0) {
             end = elmx_next(b, n, i);
         } else {
-            const char *at = memmem(b + i, (size_t)(n - i), p, (size_t)m);
+            const char *at = m == 1 ? memchr(b + i, *p, (size_t)(n - i))
+                                    : memmem(b + i, (size_t)(n - i), p, (size_t)m);
             end = at == NULL ? n : at - b;
         }
         elmx_w piece = elmx_str_piece(s, i, end);
@@ -490,6 +491,47 @@ static elmx_list elmx_str_split(elmx_w sep, elmx_w s) {
         i = end + m;
     }
     return elmx_list_end(list, ELMX_NO_LIST);
+}
+
+/* For a local match (Low's local_split), one reference keeps all the
+ * fields alive. Use the standard block and slice layouts, as for constants.
+ * A wide row or an empty separator takes the ordinary path. */
+enum { ELMX_FIELDS = 8 };
+typedef struct {
+    elmx_w block[1 + ELMX_BLOCK_FIELDS + ELMX_FIELDS];
+    elmx_w view[ELMX_FIELDS][4];
+    elmx_w source;
+} elmx_fields;
+
+static elmx_list elmx_split_local(elmx_w sep, elmx_w s, elmx_fields *fields) {
+    const char *p = elmx_str_bytes(sep), *b = elmx_str_bytes(s);
+    size_t m = (size_t)elmx_str_len(sep), n = (size_t)elmx_str_len(s);
+    if (!m) return elmx_str_split(sep, s);
+    elmx_block *block = (elmx_block *)fields->block;
+    size_t i = 0;
+    for (uint32_t k = 0; k < ELMX_FIELDS; k++) {
+        const char *at = m == 1 ? memchr(b + i, *p, n - i) : memmem(b + i, n - i, p, m);
+        size_t end = at ? (size_t)(at - b) : n;
+        elmx_w *view = fields->view[k];
+        view[0] = ELMX_STATIC_HDR(ELMX_SLICE, 0, 0);
+        view[1] = end - i;
+        view[2] = s;
+        view[3] = (elmx_w)(b + i);
+        block->at[k] = (elmx_w)view;
+        if (!at) {
+            *block = (elmx_block){.h = {.kind = ELMX_LIST, .tag = 1, .scan = 1},
+                                  .end = k + 1, .cap = ELMX_FIELDS, .next = ELMX_EMPTY};
+            elmx_dup(s);
+            fields->source = s;
+            return (elmx_list){(elmx_w)block, 0};
+        }
+        i = end + m;
+    }
+    return elmx_str_split(sep, s);
+}
+
+static inline void elmx_fields_drop(elmx_fields *fields, elmx_w block) {
+    elmx_drop(block == (elmx_w)fields->block ? fields->source : block);
 }
 
 static int64_t elmx_str_contains(elmx_w sub, elmx_w s) {
@@ -592,6 +634,20 @@ static elmx_w elmx_str_word_piece(elmx_w s, int64_t start, int64_t end) {
     return elmx_str_piece(s, start, end < start ? start : end);
 }
 
+#ifdef __SSE2__
+typedef uint8_t elmx_v16 __attribute__((vector_size(16)));
+typedef char elmx_v16c __attribute__((vector_size(16)));
+
+static inline elmx_v16 elmx_load16(const char *p) {
+    elmx_v16 v;
+    memcpy(&v, p, 16);
+    return v;
+}
+
+/* A bit for each byte of a comparison. */
+static inline unsigned elmx_bits16(elmx_v16 mask) { return (unsigned)__builtin_ia32_pmovmskb128((elmx_v16c)mask); }
+#endif
+
 /* The top bit of each byte of `w` that is `c`, an ASCII byte. */
 static inline uint64_t elmx_bytes_of(uint64_t w, char c) {
     const uint64_t low = UINT64_C(0x7F7F7F7F7F7F7F7F);
@@ -601,6 +657,13 @@ static inline uint64_t elmx_bytes_of(uint64_t w, char c) {
 
 /* The first CR or LF of `b` from `i` on, or `n`. */
 static inline int64_t elmx_line_end(const char *b, int64_t n, int64_t i) {
+#ifdef __SSE2__
+    for (; n - i >= 16; i += 16) {
+        elmx_v16 v = elmx_load16(b + i);
+        unsigned mask = elmx_bits16((elmx_v16)(v == '\r') | (elmx_v16)(v == '\n'));
+        if (mask) return i + __builtin_ctz(mask);
+    }
+#endif
     for (; n - i >= 8; i += 8) {
         uint64_t w;
         memcpy(&w, b + i, 8);
@@ -615,6 +678,18 @@ static inline int64_t elmx_line_end(const char *b, int64_t n, int64_t i) {
 static int64_t elmx_line_ends(const char *b, int64_t n) {
     int64_t ends = 0, i = 0;
     /* An LF is an end, as is a CR unless an LF follows: the byte after each is read with it. */
+#ifdef __SSE2__
+    /* Count up to 255 ends per lane before adding the lanes together. */
+    while (n - i > 16) {
+        int64_t stop = n - i > 255 * 16 ? i + 255 * 16 : n - 1;
+        elmx_v16 counts = {0};
+        for (; stop - i >= 16; i += 16) {
+            elmx_v16 v = elmx_load16(b + i), after = elmx_load16(b + i + 1);
+            counts -= (elmx_v16)((v == '\n') | ((v == '\r') & (after != '\n')));
+        }
+        for (int k = 0; k < 16; k++) ends += counts[k];
+    }
+#endif
     for (; n - i >= 9; i += 8) {
         uint64_t w, after;
         memcpy(&w, b + i, 8);
@@ -633,8 +708,8 @@ static elmx_list elmx_str_lines(elmx_w s) {
     for (int64_t i = 0;;) {
         int64_t start = i;
         i = elmx_line_end(b, n, i);
-        elmx_w piece = elmx_str_piece(s, start, i);
-        list = elmx_list_add(list, &piece, 1, 1);
+        elmx_block *block = ELMX_BLOCK(list);
+        block->at[block->end++] = elmx_str_piece(s, start, i);
         if (i == n) break;
         if (b[i++] == '\r' && i < n && b[i] == '\n') i++;
     }

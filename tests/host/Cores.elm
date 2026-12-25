@@ -4,6 +4,7 @@ import Bytes exposing (Bytes)
 import Console
 import Env
 import File
+import Sink exposing (Sink)
 import Stream
 import Task exposing (Task)
 import Tcp
@@ -59,13 +60,13 @@ lines n =
 
 
 {-| Holds its connection until it has the rest, so that each of the eight has a core. -}
-handle : Stream.Output -> Tcp.Connection -> Task Never ()
+handle : Sink String Bytes -> Tcp.Connection -> Task Never ()
 handle log connection =
-    Stream.read connection.input
-        |> Task.andThen (\asked -> Stream.writeString (String.fromInt (used (build (20 + width asked)))) connection.output)
+    Stream.first connection.input
+        |> Task.andThen (\asked -> Sink.write (Bytes.fromString (String.fromInt (used (build (20 + width asked))))) connection.output)
         |> Task.onError (\_ -> Task.succeed ())
         |> Task.andThen (\_ -> lines 2000)
-        |> Task.andThen (\_ -> Stream.closeOutput log |> Task.onError (\_ -> Task.succeed ()))
+        |> Task.andThen (\_ -> Sink.write (Bytes.fromString "one of the eight\n") log |> Task.onError (\_ -> Task.succeed ()))
 
 
 width : Maybe Bytes -> Int
@@ -75,8 +76,8 @@ width =
 
 ask : Tcp.Connection -> Task String ()
 ask connection =
-    Stream.writeString "x" connection.output
-        |> Task.andThen (\_ -> Stream.readAll connection.input)
+    Sink.write (Bytes.fromString "x") connection.output
+        |> Task.andThen (\_ -> Stream.collect connection.input)
         |> Task.map (\_ -> ())
         |> Task.mapError Stream.errorToString
 
@@ -107,13 +108,12 @@ main =
         port_ =
             Maybe.withDefault 0 (Maybe.andThen String.toInt (List.head Env.arguments))
     in
-    File.withOutput "cores.log"
-        File.errorToString
+    Sink.open (Sink.mapError File.errorToString (File.sink "cores.log"))
         (\log ->
             Task.race
                 (Tcp.listen { host = "127.0.0.1", port_ = port_, limit = 20 } (handle log) |> Task.mapError Tcp.errorToString)
                 [ clients port_ 8 ]
-                |> Task.andThen (\_ -> Stream.writeString "still" log |> Task.mapError Stream.errorToString)
+                |> Task.andThen (\_ -> Sink.write (Bytes.fromString "still") log)
         )
         |> Task.andThen (\_ -> File.read "/proc/self/status" |> Task.mapError File.errorToString)
         |> Task.andThen (\status -> Console.print ("open " ++ peak status))

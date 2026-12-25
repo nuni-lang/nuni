@@ -11,7 +11,7 @@ use elmx_driver::Roots;
 use elmx_suite::backend::{EVERY, binary, build, checked, development, side_by_side};
 
 /// Each program, and what it reads from standard input.
-const PROGRAMS: [(&str, &[u8]); 22] = [
+const PROGRAMS: [(&str, &[u8]); 27] = [
     ("Json", b""),
     ("JsonDerived", b""),
     ("JsonBridges", b""),
@@ -19,6 +19,7 @@ const PROGRAMS: [(&str, &[u8]); 22] = [
     ("JsonInstances", b""),
     ("JsonTexts", include_bytes!("../../../tests/host/JsonTexts.txt")),
     ("Sqlite", b""),
+    ("SqliteStream", b""),
     ("Taken", b""),
     ("Nested", b""),
     ("Once", b""),
@@ -27,8 +28,12 @@ const PROGRAMS: [(&str, &[u8]); 22] = [
     ("Results", b""),
     ("Tasks", b""),
     ("Chains", b""),
+    ("Children", b""),
     ("Files", b"one\r\ntwo\n\nstop\nrest \xff\nend"),
     ("Closed", b""),
+    ("Streams", b""),
+    ("StreamEdges", b""),
+    ("ProcessEdges", b""),
     ("Mask", b""),
     ("Rename", b""),
     ("Cancel", b""),
@@ -57,6 +62,16 @@ fn network_program_agrees_with_its_out_file() {
     check_programs(&[("Network", b"")]);
 }
 
+#[test]
+fn transfer_program_agrees_with_its_out_file() {
+    check_programs(&[("Transfer", b"skip\nabcdef")]);
+}
+
+#[test]
+fn bodies_program_agrees_with_its_out_file() {
+    check_programs(&[("Bodies", b"")]);
+}
+
 fn check_programs(programs: &[(&str, &[u8])]) {
     let failures = side_by_side(programs, |&(name, input)| {
         let mut failures = Vec::new();
@@ -81,7 +96,7 @@ fn check_programs(programs: &[(&str, &[u8])]) {
                 .arg(program)
                 .args(match name {
                     "Files" => vec!["files".into(), "é".into()],
-                    "Network" => vec![free_port().to_string()],
+                    "Network" | "Bodies" | "Transfer" => vec![free_port().to_string()],
                     _ => Vec::new(),
                 })
                 .env("ELMX_TEST", "yes")

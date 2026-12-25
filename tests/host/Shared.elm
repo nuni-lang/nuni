@@ -1,11 +1,12 @@
 module Main exposing (main)
 
+import Bytes exposing (Bytes)
 import Console
 import Dict exposing (Dict)
 import Env
 import File
 import Http
-import Stream
+import Sink exposing (Sink)
 import Task exposing (Task)
 
 
@@ -25,7 +26,7 @@ nested =
     List.map (\i -> { name = String.slice 1 40 (String.repeat 60 (String.fromInt i)), parts = List.map (\j -> ( j, Just (String.fromInt (i * j)) )) (List.range 1 9) }) (List.range 1 50)
 
 
-handle : Stream.Output -> Dict String Int -> List (Int -> Int) -> String -> Http.Request -> Task Never Http.Response
+handle : Sink String Bytes -> Dict String Int -> List (Int -> Int) -> String -> Http.Request -> Task Never Http.Response
 handle log local more slice request =
     case Http.segments request of
         [ "all", n ] ->
@@ -41,7 +42,7 @@ handle log local more slice request =
                         , slice
                         ]
             in
-            Stream.writeString "x" log
+            Sink.write (Bytes.fromString "x") log
                 |> Task.attempt
                 |> Task.map (\_ -> Http.text text)
 
@@ -64,5 +65,5 @@ main =
         local = Dict.fromList (List.map (\i -> ( String.fromInt i, i )) (List.range 1 (port_ // 20)))
         slice = String.slice 5 90 (String.repeat port_ "ab")
     in
-    File.withOutput "shared.log" File.errorToString
+    Sink.open (Sink.mapError File.errorToString (File.sink "shared.log"))
         (\log -> Http.serve { host = "127.0.0.1", port_ = port_, limit = 40 } (handle log local (List.map (\n -> (*) n) (List.range 1 3)) slice))

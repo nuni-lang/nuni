@@ -7,6 +7,7 @@ import Cell exposing (Cell)
 import Console
 import Dict exposing (Dict)
 import Env
+import Sink
 import Stream
 import Task exposing (Task)
 import Tcp
@@ -142,11 +143,11 @@ impatient state =
 
 handle : State -> Tcp.Connection -> Task Never ()
 handle state connection =
-    Stream.read connection.input
+    Stream.first connection.input
         |> Task.map (Maybe.andThen Bytes.toString >> Maybe.withDefault "?")
         |> Task.onError (\_ -> Task.succeed "!")
         |> Task.andThen (\text -> Task.concurrent [ work state text, takes state 20, impatient state ])
-        |> Task.andThen (\_ -> Stream.writeString "done" connection.output |> Task.onError (\_ -> Task.succeed ()))
+        |> Task.andThen (\_ -> Sink.write (Bytes.fromString "done") connection.output |> Task.onError (\_ -> Task.succeed ()))
 
 
 client : Int -> Int -> Task String ()
@@ -154,8 +155,8 @@ client port_ n =
     Tcp.connect { host = "127.0.0.1", port_ = port_ }
         Tcp.errorToString
         (\connection ->
-            Stream.writeString (String.padLeft 9 '0' (String.fromInt (modBy 10 n)) ++ String.repeat 50 "text") connection.output
-                |> Task.andThen (\_ -> Stream.readAll connection.input)
+            Sink.write (Bytes.fromString (String.padLeft 9 '0' (String.fromInt (modBy 10 n)) ++ String.repeat 50 "text")) connection.output
+                |> Task.andThen (\_ -> Stream.collect connection.input)
                 |> Task.mapError Stream.errorToString
                 |> Task.andThen
                     (\answer ->

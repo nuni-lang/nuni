@@ -31,7 +31,7 @@ drop a call that can reach an impure host function. It works that out itself; ty
   server more (see *Servers*). I/O overlaps through each one's event loop.
   Blocking calls (files, names, processes) go to a small pool that never touches Elm values.
 
-The modules are `Task`, `Console`, `Env`, `File`, `Process`, `Stream`, `Tcp`, `Http`, `Bytes`, `Time` and
+The modules are `Task`, `Console`, `Env`, `File`, `Process`, `Stream`, `Sink`, `Tcp`, `Http`, `Bytes`, `Time` and
 `Random`; their sources in `library/core/src` document each function. What is async is a `Task`
 (`File.read`, `Console.readLine`, `Tcp.connect`); what is not is a value or a call (`Env.get`,
 `Time.now ()`, `Random.int 1 6`, `Process.exit 2`). `Time.now` takes `()` because a name without
@@ -50,8 +50,8 @@ with its error. The runtime (`runtime/src/host.c`) keeps the fibers, timers, des
   directly enclosing timeouts, even against ready timers. Cancellation during additional work
   inside the timeout (including cleanup) does not undo an earlier change.
 - `finally` and `bracket` clean up exactly once, on success, failure or cancellation.
-- What is opened is closed: `File.withInput`, `File.withOutput` and `Tcp.connect` take what to do with
-  the file or connection, and how to turn a failure to open it into the caller's error.
+- What is opened is closed: `Tcp.connect`, `Process.start` and `Sink.open` take what to do with
+  the connection, program or sink, and a stream closes what it opened ([streams](streams.md)).
 - A top-level task may refer to itself, so a loop is `loop = step |> Task.andThen (\_ -> loop)`.
 - A long computation starves the other tasks of its thread until it ends. Open.
 - Recursive top-level values are computed once per concrete type, like other globals. Within a
@@ -67,11 +67,12 @@ with its error. The runtime (`runtime/src/host.c`) keeps the fibers, timers, des
   stays. Cores start as connections come.
 - Cores share nothing that changes (`runtime/src/cores.c`). Each has a heap of its own and a copy of the
   handler with what it captures; top-level values are read by all, and lose their counts for good before
-  the first core starts. A handler may write to a file opened before the server, but not close it, and
+  the first core starts. A handler may write to a sink kept open around the server (`Sink.open`), and
   should not read standard input.
 - Each core gives back most of its empty pages before it sleeps, since no other thread can. A file is closed by
   the thread that opened it alone. A process that may open few files or map little gets fewer cores.
-- `Http` is written in Elm on `Tcp`: HTTP/1.1, connections kept open, chunked bodies. A request whose
+- `Http` is written in Elm on `Tcp`: HTTP/1.1, connections kept open, and bodies
+  that are [streams](streams.md) both ways. A request whose
   length is ambiguous is refused.
 - Tasks share state in a `Cell` (`library/core/src/Cell.elm`, `runtime/src/cells.c`): `new`, `read`, `update` with a
   pure function, and `wait`, which waits until its function allows the change. This is nuni's design, but for two
@@ -112,7 +113,7 @@ with its error. The runtime (`runtime/src/host.c`) keeps the fibers, timers, des
 
 A `String` is UTF-8, and `length`, `slice` and `indexes` count its `Char`s (Unicode scalar
 values). `File.read` fails for bytes that are not UTF-8; a stream gives `Bytes`, as a character can
-span two reads.
+span two reads: `Stream.lines` and `Stream.text` make strings of them.
 
 ## Tools
 

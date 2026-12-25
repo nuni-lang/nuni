@@ -1,6 +1,8 @@
 module Http exposing
     ( serve, Request, Response
+    , readBytes, readText, readJson
     , text, html, json, bytes, status, withStatus, withHeader
+    , stream, file, events, Event
     , header, segments, queryValue
     )
 
@@ -21,49 +23,67 @@ module Http exposing
 @docs serve, Request, Response
 
 
+# Requests
+
+@docs header, segments, queryValue, readBytes, readText, readJson
+
+
 # Responses
 
 @docs text, html, json, bytes, status, withStatus, withHeader
 
 
-# Requests
+# Large and endless responses
 
-@docs header, segments, queryValue
+@docs stream, file, events, Event
 
 -}
 
 import Basics exposing (..)
 import Bytes exposing (Bytes)
+import Cell
 import Char exposing (Char)
-import Host
+import Codec exposing (Decode)
+import File
+import Host exposing (Step(..), Stream(..))
+import Json
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
 import Result exposing (Result(..))
-import Stream
+import Stream exposing (Stream)
 import String exposing (String)
 import Task exposing (Task)
-import Tcp
 import Tuple
 
 
 {-| What a client asks for. The names of `headers` are in lower case. `query` is what follows `?` in the
 address, as it was sent.
+
+The body comes as the client sends it, and is read once: a second reader gets an empty stream. It need not be read.
+`readJson` and the others do so for what is not large, and a file can go to the disk as it comes:
+
+    request.body
+        |> Stream.mapError Stream.errorToString
+        |> Stream.into (Sink.mapError File.errorToString (File.sink "upload"))
+
 -}
 type alias Request =
     { method : String
     , path : String
     , query : String
     , headers : List ( String, String )
-    , body : Bytes
+    , body : Stream Stream.Error Bytes
     }
 
 
-{-| What it gets. The server adds `Content-Length` and `Connection`.
+{-| What it gets. The server adds `Connection`, and `Content-Length` if all of the body is there already
+(`Stream.fromList`). Any other body goes out as it comes; if it fails, the connection is closed, and the client knows
+that something is missing.
 -}
 type alias Response =
     { status : Int
     , headers : List ( String, String )
-    , body : Bytes
+    , body : Stream String Bytes
     }
 
 
@@ -104,7 +124,60 @@ typed kind content =
 -}
 bytes : String -> Bytes -> Response
 bytes kind content =
+    { status = 200, headers = [ ( "Content-Type", kind ) ], body = Known [ content ] }
+
+
+{-| Bytes of some media type, sent as they come.
+
+    Http.stream "text/csv" (Stream.map toRow orders |> Stream.map Bytes.fromString)
+
+-}
+stream : String -> Stream String Bytes -> Response
+stream kind content =
     { status = 200, headers = [ ( "Content-Type", kind ) ], body = content }
+
+
+{-| A file of some media type. The system moves it to the connection, so its size does not matter.
+-}
+file : String -> String -> Task File.Error Response
+file kind path =
+    File.info path
+        |> Task.map
+            (\info ->
+                { status = 200
+                , headers = [ ( "Content-Type", kind ), ( "Content-Length", String.fromInt info.size ) ]
+                , body = Stream.mapError File.errorToString (File.stream path)
+                }
+            )
+
+
+{-| Something that happened, for a page that listens (`EventSource`). `name` may be empty.
+-}
+type alias Event =
+    { name : String, data : String }
+
+
+{-| Events, each sent when it comes. The stream is closed when the client goes away.
+-}
+events : Stream String Event -> Response
+events happening =
+    { status = 200
+    , headers = [ ( "Content-Type", "text/event-stream" ), ( "Cache-Control", "no-cache" ) ]
+    , body = Stream.map (\event -> Bytes.fromString (eventText event)) happening
+    }
+
+
+eventText : Event -> String
+eventText { name, data } =
+    List.foldl (\line before -> before ++ "data: " ++ line ++ "\n")
+        (if name == "" then
+            ""
+
+         else
+            "event: " ++ clean name ++ "\n"
+        )
+        (String.lines data)
+        ++ "\n"
 
 
 {-| Only a status, its reason as the text.
@@ -167,6 +240,75 @@ find name pairs =
 
             else
                 find name rest
+
+
+{-| All of a request's body, if it has at most so many bytes. If it has more, or does not come, the task fails with a
+response that says so.
+-}
+readBytes : Int -> Request -> Task Response Bytes
+readBytes most request =
+    let
+        refused error =
+            case error of
+                Stream.TimedOut ->
+                    status 408
+
+                _ ->
+                    status 400
+    in
+    case Maybe.andThen String.toInt (find "content-length" request.headers) of
+        Just length ->
+            if length > most then
+                Task.fail (status 413)
+
+            else
+                Task.mapError refused (Stream.collect request.body)
+
+        Nothing ->
+            request.body
+                |> Stream.mapError refused
+                |> Stream.limit most (status 413)
+                |> Stream.collect
+
+
+{-| The same as text. A body that is not UTF-8 is refused.
+-}
+readText : Int -> Request -> Task Response String
+readText most request =
+    readBytes most request
+        |> Task.andThen
+            (\content ->
+                case Bytes.toString content of
+                    Just some ->
+                        Task.succeed some
+
+                    Nothing ->
+                        Task.fail (withStatus 400 (text "the body is not UTF-8"))
+            )
+
+
+{-| A request's body from JSON, as `Json.decode` reads it.
+
+    create : Http.Request -> Task Never Http.Response
+    create request =
+        Http.readJson 65536 request
+            |> Task.andThen (\order -> save order)
+            |> Task.map (\_ -> Http.status 201)
+            |> Task.onError Task.succeed
+
+-}
+readJson : Decode a => Int -> Request -> Task Response a
+readJson most request =
+    readBytes most request
+        |> Task.andThen
+            (\content ->
+                case Json.decode content of
+                    Ok a ->
+                        Task.succeed a
+
+                    Err error ->
+                        Task.fail (withStatus 400 (text (Json.errorToString error)))
+            )
 
 
 {-| The parts of the path between slashes, `%` codes decoded.
@@ -280,7 +422,8 @@ size string =
 {-| Answer requests until the program is stopped. At most `limit` connections are open at once. Each is handled
 at the same time as the others, and its requests one after the other.
 
-A request may have a head of 64 KiB and a body of 16 MiB. A connection nothing comes from for a minute is closed.
+A request may have a head of 64 KiB. How much of its body is read, and when, is for the handler to say. A connection
+nothing comes from for a minute is closed.
 
 SIGTERM, or Ctrl-C, stops the program. The requests that have begun are answered first, if that takes no more
 than 8 seconds; then the task is cancelled, and what it is in, such as `Sqlite.withDatabase`, is closed.
@@ -288,7 +431,7 @@ than 8 seconds; then the task is cancelled, and what it is in, such as `Sqlite.w
 -}
 serve : { host : String, port_ : Int, limit : Int } -> (Request -> Task Never Response) -> Task String ()
 serve config handler =
-    Host.serve True config.host config.port_ config.limit (\fd -> requests handler { input = Host.Input fd, output = Host.Output fd } Bytes.empty)
+    Host.serve True config.host config.port_ config.limit (\fd -> requests handler fd Bytes.empty)
         |> Task.mapError
             (\code ->
                 if code == 98 then
@@ -304,11 +447,6 @@ maxHead =
     65536
 
 
-maxBody : Int
-maxBody =
-    16777216
-
-
 {-| Why a request got no answer of the handler's.
 -}
 type Problem
@@ -317,7 +455,7 @@ type Problem
 
 
 type alias Head =
-    { request : Request, body : Body, keep : Bool, continues : Bool }
+    { request : Request, body : Body, keep : Bool, continues : Bool, recent : Bool }
 
 
 type Body
@@ -327,94 +465,510 @@ type Body
 
 {-| The requests of a connection, of which `buffer` has come and is not used yet.
 -}
-requests : (Request -> Task Never Response) -> Tcp.Connection -> Bytes -> Task Never ()
-requests handler connection buffer =
-    readHead connection buffer 0
-        |> Task.andThen
-            (\( head, rest ) ->
-                expect connection head rest
-                    |> Task.andThen (\_ -> readBody connection head.body rest)
-                    |> Task.map (\( body, after ) -> ( head, body, after ))
-            )
+requests : (Request -> Task Never Response) -> Int -> Bytes -> Task Never ()
+requests handler fd buffer =
+    readHead fd buffer 0
         |> Task.attempt
         |> Task.andThen
             (\result ->
                 case result of
-                    Ok ( head, body, after ) ->
-                        answer handler connection head body after
+                    Ok ( head, rest ) ->
+                        answer handler fd head rest
 
                     Err (Refused code) ->
-                        respond connection False False (status code)
+                        respond fd False False True (status code)
+                            |> Task.andThen (\_ -> leave fd 16)
 
                     Err Gone ->
                         Task.succeed ()
             )
 
 
-answer : (Request -> Task Never Response) -> Tcp.Connection -> Head -> Bytes -> Bytes -> Task Never ()
-answer handler connection head body after =
-    let
-        request =
-            head.request
-    in
-    handler { request | body = body }
-        |> Task.andThen (respondTo connection head)
+{-| Only the first run may read, and none after the handler has ended: the next request comes then.
+-}
+withBody : Request -> Task Stream.Error (Step Stream.Error Bytes) -> (Request -> Task Never Bool) -> Task Never Bool
+withBody request from use =
+    Cell.new True
         |> Task.andThen
-            (\sent ->
-                if head.keep && sent then
-                    requests handler connection after
+            (\fresh ->
+                let
+                    claim =
+                        Cell.update (\first -> ( False, first )) fresh
 
-                else
-                    Task.succeed ()
+                    body =
+                        Plain (claim |> Task.andThen (\first -> if first then from else Task.succeed End))
+                in
+                use { request | body = body }
+                    |> Task.finally (Task.map (\_ -> ()) claim)
             )
 
 
-respondTo : Tcp.Connection -> Head -> Response -> Task Never Bool
-respondTo connection head response =
-    send connection.output (head.keep && not (Host.stopping 0)) (head.request.method == "HEAD") response
-        |> Task.map (\_ -> True)
-        |> Task.onError (\_ -> Task.succeed False)
-
-
-respond : Tcp.Connection -> Bool -> Bool -> Response -> Task Never ()
-respond connection keep bare response =
-    send connection.output keep bare response
-        |> Task.onError (\_ -> Task.succeed ())
-
-
-{-| A client that waits to be asked for its body is asked.
+{-| A body that has come with the head is given as it is. The number kept with the descriptor says what is left of
+another (`bodyStep`).
 -}
-expect : Tcp.Connection -> Head -> Bytes -> Task Problem ()
-expect connection head rest =
-    if head.continues && Bytes.width rest == 0 then
-        Stream.writeString "HTTP/1.1 100 Continue\u{000D}\n\u{000D}\n" connection.output
-            |> Task.mapError (\_ -> Gone)
+answer : (Request -> Task Never Response) -> Int -> Head -> Bytes -> Task Never ()
+answer handler fd head rest =
+    let
+        request =
+            head.request
+
+        come =
+            Bytes.width rest
+
+        whole length =
+            (if length == 0 then
+                handler request |> Task.andThen (respondTo fd head)
+
+             else
+                let
+                    _ =
+                        Host.note fd buffered
+                in
+                handler { request | body = Plain (Task.defer (\_ -> bufferedStep fd (Bytes.slice 0 length rest))) }
+                    |> Task.andThen (respondTo fd head)
+                    |> Task.map
+                        (\sent ->
+                            let
+                                _ =
+                                    Host.note fd 0
+                            in
+                            sent
+                        )
+            )
+                |> Task.andThen
+                    (\sent ->
+                        if head.keep && sent then
+                            requests handler fd (Bytes.slice length come rest)
+
+                        else
+                            Task.succeed ()
+                    )
+
+        coming left =
+            let
+                _ =
+                    giveBack fd rest
+
+                _ =
+                    Host.note fd
+                        (if head.continues && come == 0 then
+                            unasked - left
+
+                         else
+                            left
+                        )
+            in
+            withBody request (bodyFrom fd (left < 0))
+                (\r ->
+                    handler r
+                        |> Task.andThen
+                            (\response ->
+                                let
+                                    rests =
+                                        Host.noted fd
+                                in
+                                case response.body of
+                                    Known _ ->
+                                        let
+                                            -- What is not worth waiting for, or will not come.
+                                            stays =
+                                                head.keep && rests >= lineNext && rests <= skipped
+                                        in
+                                        respondTo fd { head | keep = stays } response
+                                            |> Task.andThen (\sent -> skipBody fd (left < 0) (sent && stays))
+
+                                    _ ->
+                                        -- The response may be made from the body.
+                                        (if rests < broken then
+                                            continue fd |> Task.onError (\_ -> Task.succeed ())
+
+                                         else
+                                            Task.succeed ()
+                                        )
+                                            |> Task.andThen (\_ -> respondTo fd head response)
+                                            |> Task.andThen (\sent -> skipBody fd (left < 0) (sent && head.keep))
+                            )
+                )
+                |> Task.andThen
+                    (\again ->
+                        if again then
+                            requests handler fd Bytes.empty
+
+                        else
+                            leave fd 16
+                    )
+    in
+    case head.body of
+        Length length ->
+            if length <= come then
+                whole length
+
+            else
+                Task.defer (\_ -> coming length)
+
+        Chunked ->
+            Task.defer (\_ -> coming sizeNext)
+
+
+giveBack : Int -> Bytes -> Int
+giveBack fd (Host.Bytes rest) =
+    Host.putBack fd rest
+
+
+{-| What the number kept with a descriptor says of the request's body, if it is not the bytes left of it, or of its
+chunk: a chunk's size comes next, or the end of a line and then that, or what came is not a body.
+-}
+sizeNext : Int
+sizeNext =
+    -1
+
+
+lineNext : Int
+lineNext =
+    -2
+
+
+broken : Int
+broken =
+    -3
+
+
+{-| All of the body has come with the head and nobody has taken it.
+-}
+buffered : Int
+buffered =
+    -5
+
+
+bufferedStep : Int -> Bytes -> Task x (Step x Bytes)
+bufferedStep fd body =
+    if Host.noted fd == buffered then
+        let
+            _ =
+                Host.note fd 0
+        in
+        Task.succeed (Host.known [ body ])
 
     else
+        Task.succeed End
+
+
+{-| The client waits to be asked for the body. What is said then is this less the number.
+-}
+unasked : Int
+unasked =
+    -5
+
+
+{-| Chunks end with one of no size; a body with a length, once that has come.
+-}
+bodyFrom : Int -> Bool -> Task Stream.Error (Step Stream.Error Bytes)
+bodyFrom fd chunked =
+    Task.defer
+        (\_ ->
+            if Host.noted fd < broken then
+                continue fd |> Task.andThen (\_ -> bodyStart fd chunked)
+
+            else
+                bodyStart fd chunked
+        )
+
+
+continue : Int -> Task Stream.Error ()
+continue fd =
+    let
+        _ =
+            Host.note fd (unasked - Host.noted fd)
+    in
+    send fd "HTTP/1.1 100 Continue\u{000D}\n\u{000D}\n"
+        |> Task.mapError (\_ -> Stream.Closed)
+
+
+{-| The rest of a body with a length can be read into one string.
+-}
+bodyStart : Int -> Bool -> Task Stream.Error (Step Stream.Error Bytes)
+bodyStart fd chunked =
+    if chunked then
+        bodyStep fd True
+
+    else
+        Task.succeed
+            (Bulk
+                { from = -1
+                , most = max 0 (Host.noted fd)
+                , failure = \_ -> Just Stream.Closed
+                , pieces = bodyStep fd False
+                , whole = Just (restOf fd Bytes.empty)
+                }
+            )
+
+
+restOf : Int -> Bytes -> Task Stream.Error (List Bytes)
+restOf fd before =
+    Task.defer
+        (\_ ->
+            let
+                left =
+                    Host.noted fd
+
+                goOn come =
+                    let
+                        _ =
+                            Host.note fd (left - (Bytes.width come - Bytes.width before))
+                    in
+                    restOf fd come
+            in
+            if left <= 0 then
+                Task.succeed [ before ]
+
+            else if Bytes.width before == 0 then
+                -- What came with the head, or some more.
+                receive fd (min left 65536) |> Task.andThen goOn
+
+            else
+                receiveInto fd before (min left 16777216) |> Task.andThen goOn
+        )
+
+
+{-| `before` and some bytes after it.
+-}
+receiveInto : Int -> Bytes -> Int -> Task Stream.Error Bytes
+receiveInto fd (Host.Bytes before) most =
+    Host.Task (\ok err -> Host.receiveInto fd before most 60000 (received ok err))
+
+
+received : (Bytes -> Int) -> (Stream.Error -> Int) -> Int -> String -> Int
+received ok err count come =
+    if count > 0 then
+        ok (Host.Bytes come)
+
+    else if count == -110 then
+        err Stream.TimedOut
+
+    else
+        err Stream.Closed
+
+
+bodyStep : Int -> Bool -> Task Stream.Error (Step Stream.Error Bytes)
+bodyStep fd chunked =
+    Task.defer
+        (\_ ->
+            let
+                left =
+                    Host.noted fd
+
+                -- A cancelled read can lose part of a chunk line. Only reuse the connection
+                -- once a complete step has recorded where to resume.
+                _ =
+                    if left /= 0 then Host.note fd broken else 0
+            in
+            if left == 0 then
+                Task.succeed End
+
+            else if left > 0 then
+                receive fd (min left 262144)
+                    |> Task.andThen
+                        (\piece_ ->
+                            let
+                                after =
+                                    left - Bytes.width piece_
+
+                                _ =
+                                    Host.note fd
+                                        (if after == 0 && chunked then
+                                            lineNext
+
+                                         else
+                                            after
+                                        )
+                            in
+                            Task.succeed (More [ piece_ ] (bodyStep fd chunked))
+                        )
+
+            else if left == lineNext then
+                lineOf fd Bytes.empty
+                    |> Task.andThen
+                        (\line ->
+                            if line == "" then
+                                chunkFrom fd
+
+                            else
+                                refuse fd
+                        )
+
+            else if left == sizeNext then
+                chunkFrom fd
+
+            else
+                Task.fail notABody
+        )
+
+
+chunkFrom : Int -> Task Stream.Error (Step Stream.Error Bytes)
+chunkFrom fd =
+    lineOf fd Bytes.empty
+        |> Task.andThen
+            (\line ->
+                case chunkSize line of
+                    Nothing ->
+                        refuse fd
+
+                    Just 0 ->
+                        trailers fd 0
+
+                    Just length ->
+                        let
+                            _ =
+                                Host.note fd length
+                        in
+                        bodyStep fd True
+            )
+
+
+trailers : Int -> Int -> Task Stream.Error (Step Stream.Error Bytes)
+trailers fd count =
+    lineOf fd Bytes.empty
+        |> Task.andThen
+            (\line ->
+                if line == "" then
+                    let
+                        _ =
+                            Host.note fd 0
+                    in
+                    Task.succeed End
+
+                else if count > 100 then
+                    refuse fd
+
+                else
+                    trailers fd (count + 1)
+            )
+
+
+refuse : Int -> Task Stream.Error a
+refuse fd =
+    let
+        _ =
+            Host.note fd broken
+    in
+    Task.fail notABody
+
+
+notABody : Stream.Error
+notABody =
+    Stream.Failed "the body is not as HTTP has it"
+
+
+{-| Some bytes of a body, for which a client has a minute.
+-}
+receive : Int -> Int -> Task Stream.Error Bytes
+receive fd most =
+    Host.Task (\ok err -> Host.receive fd most 60000 (received ok err))
+
+
+{-| A short line. What comes after it is given back.
+-}
+lineOf : Int -> Bytes -> Task Stream.Error String
+lineOf fd before =
+    receive fd 65536
+        |> Task.andThen
+            (\come ->
+                let
+                    all =
+                        Bytes.append before come
+                in
+                case Bytes.indexOf endOfLine 0 all of
+                    Just end ->
+                        let
+                            _ =
+                                giveBack fd (Bytes.slice (end + 2) (Bytes.width all) all)
+                        in
+                        Task.succeed (Bytes.toStringLossy (Bytes.slice 0 end all))
+
+                    Nothing ->
+                        if Bytes.width all > 4096 then
+                            refuse fd
+
+                        else
+                            lineOf fd all
+            )
+
+
+{-| Whether the next request can come, after what the handler left of a body, if that is little.
+-}
+skipBody : Int -> Bool -> Bool -> Task Never Bool
+skipBody fd chunked keep =
+    if not keep then
+        Task.succeed False
+
+    else if Host.noted fd == 0 then
+        Task.succeed True
+
+    else
+        Plain (bodyStep fd chunked)
+            |> Stream.limit skipped Stream.Closed
+            |> Stream.fold (\_ _ -> True) True
+            |> Task.onError (\_ -> Task.succeed False)
+
+
+skipped : Int
+skipped =
+    262144
+
+
+{-| Before a connection is closed that still sends: closed at once, the client might not get the answer.
+-}
+leave : Int -> Int -> Task Never ()
+leave fd times =
+    let
+        _ =
+            if times == 16 then
+                Host.finish fd
+
+            else
+                0
+    in
+    if times == 0 then
         Task.succeed ()
+
+    else
+        Host.Task
+            (\ok _ ->
+                Host.receive fd
+                    65536
+                    1000
+                    (\count _ ->
+                        if count <= 0 then
+                            ok ()
+
+                        else
+                            let
+                                (Host.Task run) =
+                                    leave fd (times - 1)
+                            in
+                            run ok never
+                    )
+            )
+
+
+respondTo : Int -> Head -> Response -> Task Never Bool
+respondTo fd head response =
+    respond fd (head.keep && not (Host.stopping 0)) (head.request.method == "HEAD") head.recent response
 
 
 {-| More bytes after `buffer`.
 -}
-more : Tcp.Connection -> Bytes -> Task Problem Bytes
-more connection buffer =
-    Stream.readWithin 60000 connection.input
+more : Int -> Bytes -> Task Problem Bytes
+more fd buffer =
+    receive fd 65536
+        |> Task.map (Bytes.append buffer)
         |> Task.mapError (\_ -> Gone)
-        |> Task.andThen
-            (\next ->
-                case next of
-                    Nothing ->
-                        Task.fail Gone
-
-                    Just come ->
-                        Task.succeed (Bytes.append buffer come)
-            )
 
 
 {-| The head at the start of `buffer`, whose end is not before `searched`, and what follows it.
 -}
-readHead : Tcp.Connection -> Bytes -> Int -> Task Problem ( Head, Bytes )
-readHead connection buffer searched =
+readHead : Int -> Bytes -> Int -> Task Problem ( Head, Bytes )
+readHead fd buffer searched =
     case Bytes.indexOf endOfHead searched buffer of
         Just end ->
             if end > maxHead then
@@ -434,12 +988,12 @@ readHead connection buffer searched =
 
             else
                 (if Bytes.width buffer == 0 then
-                    idle (more connection buffer)
+                    idle (more fd buffer)
 
                  else
-                    more connection buffer
+                    more fd buffer
                 )
-                    |> Task.andThen (\longer -> readHead connection longer (max 0 (Bytes.width buffer - 3)))
+                    |> Task.andThen (\longer -> readHead fd longer (max 0 (Bytes.width buffer - 3)))
 
 
 {-| Between two requests: when the program is to stop, nobody waits for the next one.
@@ -565,7 +1119,7 @@ headOf recent method target headers =
             splitTarget (withoutHost target)
 
         request =
-            { method = method, path = path, query = query, headers = headers, body = Bytes.empty }
+            { method = method, path = path, query = query, headers = headers, body = Known [] }
 
         continues =
             String.toLower (Maybe.withDefault "" (find "expect" headers)) == "100-continue"
@@ -579,7 +1133,7 @@ headOf recent method target headers =
     else
         case ( find "transfer-encoding" headers, lengths ) of
             ( Nothing, [] ) ->
-                Ok { request = request, body = Length 0, keep = keep, continues = False }
+                Ok { request = request, body = Length 0, keep = keep, continues = False, recent = recent }
 
             ( Nothing, [ ( _, digits ) ] ) ->
                 if digits == "" || not (String.all Char.isDigit digits) then
@@ -588,18 +1142,14 @@ headOf recent method target headers =
                 else
                     case String.toInt digits of
                         Just length ->
-                            if length > maxBody then
-                                Err 413
-
-                            else
-                                Ok { request = request, body = Length length, keep = keep, continues = continues }
+                            Ok { request = request, body = Length length, keep = keep, continues = continues, recent = recent }
 
                         Nothing ->
                             Err 413
 
             ( Just coding, [] ) ->
                 if String.toLower coding == "chunked" && recent then
-                    Ok { request = request, body = Chunked, keep = keep, continues = continues }
+                    Ok { request = request, body = Chunked, keep = keep, continues = continues, recent = recent }
 
                 else
                     Err 501
@@ -635,77 +1185,6 @@ splitTarget target =
             ( piece 0 i target, piece (i + 1) (size target) target )
 
 
-{-| A request's body, and what comes after it.
--}
-readBody : Tcp.Connection -> Body -> Bytes -> Task Problem ( Bytes, Bytes )
-readBody connection body buffer =
-    case body of
-        Length length ->
-            readLength connection length buffer
-
-        Chunked ->
-            readChunks connection Bytes.empty buffer
-
-
-readLength : Tcp.Connection -> Int -> Bytes -> Task Problem ( Bytes, Bytes )
-readLength connection length buffer =
-    if Bytes.width buffer >= length then
-        Task.succeed ( Bytes.slice 0 length buffer, Bytes.slice length (Bytes.width buffer) buffer )
-
-    else if length - Bytes.width buffer > 65536 then
-        readLarge connection.input buffer (length - Bytes.width buffer)
-            |> Task.andThen (readLength connection length)
-
-    else
-        more connection buffer
-            |> Task.andThen (readLength connection length)
-
-
-{-| Let the host read up to the remaining length in one go when it is already available.
--}
-readLarge : Stream.Input -> Bytes -> Int -> Task Problem Bytes
-readLarge (Host.Input fd) (Host.Bytes prefix) remaining =
-    Host.ask (Host.receiveInto fd prefix remaining 60000) (\_ -> Gone) (\_ raw -> Host.Bytes raw)
-        |> Task.andThen
-            (\part ->
-                if Bytes.width part == 0 then
-                    Task.fail Gone
-
-                else
-                    Task.succeed part
-            )
-
-
-readChunks : Tcp.Connection -> Bytes -> Bytes -> Task Problem ( Bytes, Bytes )
-readChunks connection body buffer =
-    readLine connection buffer
-        |> Task.andThen
-            (\( line, rest ) ->
-                case chunkSize line of
-                    Nothing ->
-                        Task.fail (Refused 400)
-
-                    Just 0 ->
-                        readTrailers connection rest
-                            |> Task.map (\after -> ( body, after ))
-
-                    Just length ->
-                        if length > maxBody || length + Bytes.width body > maxBody then
-                            Task.fail (Refused 413)
-
-                        else
-                            readLength connection (length + 2) rest
-                                |> Task.andThen
-                                    (\( chunk, after ) ->
-                                        if Bytes.slice length (length + 2) chunk == endOfLine then
-                                            readChunks connection (Bytes.append body (Bytes.slice 0 length chunk)) after
-
-                                        else
-                                            Task.fail (Refused 400)
-                                    )
-            )
-
-
 {-| The digits of a chunk's length, before any extension.
 -}
 chunkSize : String -> Maybe Int
@@ -729,79 +1208,268 @@ chunkSize line =
             (Bytes.toList (Bytes.fromString digits))
 
 
-readTrailers : Tcp.Connection -> Bytes -> Task Problem Bytes
-readTrailers connection buffer =
-    readLine connection buffer
-        |> Task.andThen
-            (\( line, rest ) ->
-                if line == "" then
-                    Task.succeed rest
-
-                else
-                    readTrailers connection rest
-            )
-
-
-readLine : Tcp.Connection -> Bytes -> Task Problem ( String, Bytes )
-readLine connection buffer =
-    case Bytes.indexOf endOfLine 0 buffer of
-        Just end ->
-            Task.succeed
-                ( Bytes.toStringLossy (Bytes.slice 0 end buffer)
-                , Bytes.slice (end + 2) (Bytes.width buffer) buffer
-                )
-
-        Nothing ->
-            if Bytes.width buffer > 4096 then
-                Task.fail (Refused 400)
-
-            else
-                more connection buffer
-                    |> Task.andThen (readLine connection)
-
-
-{-| A response as it is sent; to `HEAD` without its body.
+{-| Sends a response, to `HEAD` without its body, and says whether all went out.
 -}
-send : Stream.Output -> Bool -> Bool -> Response -> Task () ()
-send output keep bare response =
+respond : Int -> Bool -> Bool -> Bool -> Response -> Task Never Bool
+respond fd keep bare recent response =
     let
         bodiless =
             response.status == 204 || response.status == 304 || response.status < 200
 
-        length =
-            if bodiless then
-                ""
-
-            else
-                "Content-Length: " ++ String.fromInt (Bytes.width response.body) ++ "\u{000D}\n"
-
-        connection =
+        ending =
             if keep then
                 "\u{000D}\n"
 
             else
                 "Connection: close\u{000D}\n\u{000D}\n"
 
-        head =
+        begin =
             List.foldl
-                (\( name, value ) before -> before ++ clean name ++ ": " ++ clean value ++ "\u{000D}\n")
+                (\( name, value ) before ->
+                    let
+                        cleaned =
+                            clean name
+                    in
+                    if isFraming cleaned then
+                        before
+
+                    else
+                        before ++ cleaned ++ ": " ++ clean value ++ "\u{000D}\n"
+                )
                 ("HTTP/1.1 " ++ String.fromInt response.status ++ " " ++ reason response.status ++ "\u{000D}\n")
                 response.headers
-                ++ length
-                ++ connection
-    in
-    if bare || bodiless then
-        Stream.writeString head output |> Task.mapError (\_ -> ())
 
-    else if Bytes.width response.body >= 65536 then
-        writePair output head response.body
+        given =
+            named "content-length" response.headers
+                |> Maybe.andThen (\digits -> if String.all Char.isDigit digits then String.toInt digits else Nothing)
+
+        sized n =
+            "Content-Length: " ++ String.fromInt n ++ "\u{000D}\n"
+
+        bareHead =
+            begin
+                ++
+                    (if bodiless then
+                        ""
+
+                     else
+                        Maybe.withDefault "" (Maybe.map sized given)
+                    )
+                ++ ending
+    in
+    case response.body of
+        Known pieces ->
+            let
+                content =
+                    case pieces of
+                        [ one ] ->
+                            one
+
+                        _ ->
+                            Bytes.concat pieces
+
+                head =
+                    begin
+                        ++
+                            (if bodiless then
+                                ""
+
+                             else
+                                sized
+                                    (if bare then
+                                        Maybe.withDefault (Bytes.width content) given
+
+                                     else
+                                        Bytes.width content
+                                    )
+                            )
+                        ++ ending
+            in
+            (if bare || bodiless then
+                send fd head
+
+             else if Bytes.width content >= 65536 then
+                sendPair fd head content
+
+             else
+                sendBytes fd (Bytes.append (Bytes.fromString head) content)
+            )
+                |> sentAll
+
+        _ ->
+            if bare || bodiless then
+                send fd bareHead |> sentAll
+
+            else
+                case given of
+                    Just length ->
+                        send fd (begin ++ sized length ++ ending)
+                            |> Task.andThen (\_ -> whileThere fd (Host.running (told response.body) (sendExactly fd length)))
+                            |> sentAll
+
+                    Nothing ->
+                        if recent then
+                            send fd (begin ++ "Transfer-Encoding: chunked\u{000D}\n" ++ ending)
+                                |> Task.andThen (\_ -> whileThere fd (Host.running (told response.body) (sendChunks fd "")))
+                                |> sentAll
+
+                        else
+                            -- An older client knows the end by the connection's.
+                            send fd (begin ++ "Connection: close\u{000D}\n\u{000D}\n")
+                                |> Task.andThen (\_ -> whileThere fd (Stream.forEach (sendBytes fd) (told response.body)))
+                                |> sentAll
+                                |> Task.map (\_ -> False)
+
+
+{-| A failure is told on standard error: the client can only see that something is missing.
+-}
+told : Stream String Bytes -> Stream () Bytes
+told body =
+    Stream.mapError
+        (\why ->
+            let
+                _ =
+                    Host.printLine 2 ("Http: a response stopped: " ++ why)
+            in
+            ()
+        )
+        body
+
+
+{-| Whether a header says where the message ends, which is for the server to say.
+-}
+isFraming : String -> Bool
+isFraming name =
+    let
+        length =
+            size name
+    in
+    (length == 14 || length == 17 || length == 10)
+        && List.member (String.toLower name) [ "content-length", "transfer-encoding", "connection" ]
+
+
+sentAll : Task () () -> Task Never Bool
+sentAll sending =
+    sending
+        |> Task.map (\_ -> True)
+        |> Task.onError (\_ -> Task.succeed False)
+
+
+{-| As many bytes as the header says, neither more nor fewer.
+-}
+sendExactly : Int -> Int -> Task () (Step () Bytes) -> Task () ()
+sendExactly fd left from =
+    if left <= 0 then
+        Task.succeed ()
 
     else
-        Stream.write (Bytes.append (Bytes.fromString head) response.body) output |> Task.mapError (\_ -> ())
+        from
+            |> Task.andThen
+                (\step ->
+                    case step of
+                        End ->
+                            Task.fail ()
+
+                        More pieces next ->
+                            let
+                                some =
+                                    Bytes.slice 0 left (Bytes.concat pieces)
+                            in
+                            sendBytes fd some
+                                |> Task.andThen (\_ -> sendExactly fd (left - Bytes.width some) next)
+
+                        Bulk bulk ->
+                            Host.Task
+                                (\ok err ->
+                                    Host.transfer bulk.from
+                                        fd
+                                        left
+                                        (\n _ ->
+                                            if n == -38 then
+                                                let
+                                                    (Host.Task run) =
+                                                        sendExactly fd left bulk.pieces
+                                                in
+                                                run ok err
+
+                                            else if n == left then
+                                                ok ()
+
+                                            else
+                                                err ()
+                                        )
+                                )
+                )
 
 
-writePair : Stream.Output -> String -> Bytes -> Task () ()
-writePair (Host.Output fd) head (Host.Bytes body) =
+{-| `before` ends the last chunk.
+-}
+sendChunks : Int -> String -> Task () (Step () Bytes) -> Task () ()
+sendChunks fd before from =
+    from
+        |> Task.andThen
+            (\step ->
+                case step of
+                    End ->
+                        send fd (before ++ "0\u{000D}\n\u{000D}\n")
+
+                    More pieces next ->
+                        let
+                            content =
+                                case pieces of
+                                    [ one ] ->
+                                        one
+
+                                    _ ->
+                                        Bytes.concat pieces
+                        in
+                        if Bytes.width content == 0 then
+                            sendChunks fd before next
+
+                        else
+                            sendPair fd (before ++ hex (Bytes.width content) "" ++ "\u{000D}\n") content
+                                |> Task.andThen (\_ -> send fd "\u{000D}\n")
+                                |> Task.andThen (\_ -> sendChunks fd "" next)
+
+                    Bulk { pieces } ->
+                        sendChunks fd before pieces
+            )
+
+
+hex : Int -> String -> String
+hex n after =
+    if n < 16 then
+        hexOf n ++ after
+
+    else
+        hex (n // 16) (hexOf (modBy 16 n) ++ after)
+
+
+hexOf : Int -> String
+hexOf n =
+    piece n (n + 1) "0123456789abcdef"
+
+
+{-| Runs what sends for long, and cancels it if the client goes away meanwhile. That is seen without reading, as there may
+be more of the request's body, or the next request.
+-}
+whileThere : Int -> Task () () -> Task () ()
+whileThere fd sending =
+    Task.race sending [ Host.Task (\_ err -> Host.hangup fd (\_ _ -> err ())) ]
+
+
+send : Int -> String -> Task () ()
+send fd content =
+    Host.ask (Host.send fd content) (\_ -> ()) (\_ _ -> ())
+
+
+sendBytes : Int -> Bytes -> Task () ()
+sendBytes fd (Host.Bytes content) =
+    send fd content
+
+
+sendPair : Int -> String -> Bytes -> Task () ()
+sendPair fd head (Host.Bytes body) =
     Host.ask (Host.sendPair fd head body) (\_ -> ()) (\_ _ -> ())
 
 

@@ -10,7 +10,8 @@ If standard output cannot be written, the program ends: quietly if its reader ha
 
 import Basics exposing (..)
 import Bytes
-import Host exposing (Input, Output, Task)
+import Descriptor
+import Host exposing (Bytes, Sink, Stream, Task)
 import Maybe exposing (Maybe(..))
 import String exposing (String)
 
@@ -95,22 +96,25 @@ readRest before ok =
         )
 
 
-{-| Standard input as a stream.
+{-| Standard input as a stream of bytes. It can be read once, so do not run it twice, nor use `readLine` while it runs.
+
+    Console.stdin |> Stream.lines |> Stream.forEach Console.print
+
 -}
-stdin : Input
+stdin : Stream x Bytes
 stdin =
-    Host.Input 0
+    Descriptor.stdin
 
 
-{-| Standard output as a stream.
+{-| Standard output as a sink. For strings there are `Sink.text` and `Sink.lines`.
 -}
-stdout : Output
+stdout : Sink x Bytes
 stdout =
-    Host.Output 1
+    Descriptor.printing 1
 
 
-{-| Standard error as a stream.
+{-| Standard error as a sink.
 -}
-stderr : Output
+stderr : Sink x Bytes
 stderr =
-    Host.Output 2
+    Descriptor.printing 2

@@ -171,8 +171,10 @@ impl Prim {
             Prim::ListSet | Prim::ListPush | Prim::ListAppend | Prim::ListSortInt | Prim::StrPush | Prim::StrAppend | Prim::StrAppendMany
                 | Prim::BytesPush
                 | Prim::HostLater | Prim::HostPush | Prim::HostHold | Prim::HostFork | Prim::HostSpread | Prim::HostJoin
+                | Prim::HostOwn | Prim::HostUnwind | Prim::HostAwait | Prim::HostDisband | Prim::HostPutBack
                 | Prim::HostRoom | Prim::HostSettle | Prim::HostSleep | Prim::HostReceive | Prim::HostReceiveInto | Prim::HostLine
-                | Prim::HostAccept | Prim::HostSend | Prim::HostSendPair | Prim::HostJob | Prim::HostConnect
+                | Prim::HostStart | Prim::HostExited | Prim::HostHangup
+                | Prim::HostTransfer | Prim::HostAccept | Prim::HostSend | Prim::HostSendPair | Prim::HostJob | Prim::HostConnect
                 | Prim::HostCellWait | Prim::HostJsonPushString | Prim::HostJsonPushName | Prim::HostJsonPushInt | Prim::HostJsonPushFloat
                 | Prim::HostSql | Prim::HostSqlPushInt | Prim::HostSqlPushFloat | Prim::HostSqlPushText
         )
@@ -470,12 +472,52 @@ prims! {
     HostRoom: "Host.room" (Int, Int, Then) -> Int, "elmx_host_room";
     /// Ends a group early, and says how its waiter goes on.
     HostSettle: "Host.settle" (Int, Then) -> Int, "elmx_host_settle";
+    /// A new scope for what a stream opens, in another or in none (0).
+    HostScope: "Host.scope" (Int) -> Int, "elmx_host_scope";
+    /// Has a scope close something.
+    HostOwn: "Host.own" (Int, Then) -> Int, "elmx_host_own";
+    /// Closes the last thing in a scope, and goes on with 1, or 0 once there is none.
+    HostUnwind: "Host.unwind" (Int, Then) -> Int, "elmx_host_unwind";
+    /// What a scope closed is closed.
+    HostClosed: "Host.closed" (Int) -> Int, "elmx_host_closed";
+    /// A latch in a scope.
+    HostLatch: "Host.latch" (Int) -> Int, "elmx_host_latch";
+    /// Waits for a latch.
+    HostAwait: "Host.await" (Int, Then) -> Int, "elmx_host_await";
+    /// Tells the fiber that waits for a latch, or will.
+    HostTell: "Host.tell" (Int) -> Int, "elmx_host_tell";
+    /// A group that outlives the step.
+    HostBand: "Host.band" (Int) -> Int, "elmx_host_band";
+    /// Cancels one, and goes on once its fibers have ended.
+    HostDisband: "Host.disband" (Int, Then) -> Int, "elmx_host_disband";
+    /// Gives bytes back to a descriptor.
+    HostPutBack: "Host.putBack" (Int, String) -> Int, "elmx_host_put_back";
+    /// Waits for the peer to close its end without reading the next request.
+    HostHangup: "Host.hangup" (Int, Then) -> Int, "elmx_host_hangup";
+    /// Ends what is written to a socket.
+    HostFinish: "Host.finish" (Int) -> Int, "elmx_host_finish";
+    /// Keeps a number with a descriptor.
+    HostNote: "Host.note" (Int, Int) -> Int, "elmx_host_note";
+    /// The number kept.
+    HostNoted: "Host.noted" (Int) -> Int, "elmx_host_noted";
     /// Waits for so many milliseconds.
     HostSleep: "Host.sleep" (Float, Then) -> Int, "elmx_host_sleep";
     /// Some bytes of a descriptor, within so many milliseconds; 0 for no limit.
     HostReceive: "Host.receive" (Int, Int, Float, Then) -> Int, "elmx_host_receive";
     /// Receives up to a known remaining length, extending a prefix.
     HostReceiveInto: "Host.receiveInto" (Int, String, Int, Float, Then) -> Int, "elmx_host_receive_into";
+    /// Start an interactive process.
+    HostStart: "Host.start" (String, String, Then) -> Int, "elmx_host_start";
+    /// Await the exit status of a child.
+    HostExited: "Host.exited" (Int, Then) -> Int, "elmx_host_exited";
+    /// Forget a child that has ended.
+    HostForget: "Host.forget" (Int) -> Int, "elmx_host_forget";
+    /// Signal a child that is still running.
+    HostSignal: "Host.signal" (Int, Int) -> Int, "elmx_host_signal";
+    /// Byte offset of the last occurrence, or -1.
+    HostLastByte: "Host.lastByte" (String, Int) -> Int, "elmx_host_last_byte";
+    /// Transfer up to a byte limit between descriptors.
+    HostTransfer: "Host.transfer" (Int, Int, Int, Then) -> Int, "elmx_host_transfer";
     /// A line of standard input.
     HostLine: "Host.line" (Then) -> Int, "elmx_host_line";
     /// A listening socket's next connection.

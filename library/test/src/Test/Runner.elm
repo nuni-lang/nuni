@@ -6,10 +6,11 @@ module Test.Runner exposing (run)
 
 -}
 
+import Bytes
 import Console
 import Env
 import Json.Encode as Encode
-import Stream
+import Sink
 import Task exposing (Task)
 import Test.Case exposing (Test(..))
 import Test.Expectation exposing (Expectation(..))
@@ -78,8 +79,7 @@ keep its line.
 -}
 flush : Task x ()
 flush =
-    Stream.writeString "" Console.stderr
-        |> Task.onError (\_ -> Task.succeed ())
+    Sink.write Bytes.empty Console.stderr
 
 
 tell : List ( String, Encode.Value ) -> Task x ()

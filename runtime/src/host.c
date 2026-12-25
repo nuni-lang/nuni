@@ -29,7 +29,7 @@
 
 extern char **environ;
 
-enum { ELMX_RUNS, ELMX_READY, ELMX_READS, ELMX_WRITES, ELMX_SLEEPS, ELMX_WORKS, ELMX_JOINS, ELMX_ROOM, ELMX_CHANGES };
+enum { ELMX_RUNS, ELMX_READY, ELMX_READS, ELMX_WRITES, ELMX_SLEEPS, ELMX_WORKS, ELMX_JOINS, ELMX_ROOM, ELMX_CHANGES, ELMX_AWAITS, ELMX_EXITS, ELMX_HANGUP };
 
 typedef struct elmx_fiber elmx_fiber;
 typedef struct elmx_group elmx_group;
@@ -48,6 +48,11 @@ struct elmx_fiber {
     /* The group it waits for, or made last and has not joined yet. */
     elmx_group *group;
     elmx_cleanup *cleanups;
+    /* How it goes on once what it closes is closed (streams.c). */
+    struct elmx_unwinding *after;
+    struct elmx_transfer *transfer;
+    struct elmx_child *child;
+    elmx_fiber *next_waiter;
     /* The next step: a callback, 0 for none, and what it is called with. */
     elmx_w then;
     elmx_w text;
@@ -104,6 +109,7 @@ static void elmx_wake(int event) {
 static atomic_int elmx_servers, elmx_draining;
 
 static void elmx_cell_leave(elmx_fiber *f);
+static void elmx_latch_leave(elmx_fiber *f);
 static void elmx_cells_heard(void);
 static void elmx_cores_stop(elmx_group *g);
 static void elmx_cores_drain(void);
@@ -193,7 +199,7 @@ static void elmx_flush_last(void) {
 /* Adds to standard output, whose lock the caller has. */
 static void elmx_out_add(const char *b, size_t n) {
     if (n > sizeof elmx_out.bytes - elmx_out.len) elmx_flush_held();
-    if (n > sizeof elmx_out.bytes) {
+    if (n >= sizeof elmx_out.bytes) {
         elmx_put(b, n);
         return;
     }
@@ -278,8 +284,13 @@ static void elmx_dequeue(elmx_fiber *f) {
 static int64_t elmx_host_close(int64_t handle);
 static void elmx_timer_remove(elmx_fiber *f);
 
+static void elmx_child_cancel(elmx_fiber *f);
+static void elmx_children_end(void);
+static void elmx_child_ready(int64_t number);
+
 /* Drops the step `f` would run next. */
 static void elmx_forget(elmx_fiber *f) {
+    if (f->child) elmx_child_cancel(f);
     if (f->holds) elmx_host_close(f->code);
     f->holds = 0;
     elmx_drop(f->then);
@@ -530,9 +541,14 @@ static int64_t elmx_host_sleep(double ms, elmx_w then) {
  * is asked first. */
 
 typedef struct {
-    elmx_fiber *reader, *writer;
+    elmx_fiber *reader, *writer, *hangup;
     /* Watched by epoll; may have something to read; its other end has gone. */
     uint8_t watched, readable, gone, blocks;
+    /* The last read got all it asked for. */
+    uint8_t filled;
+    /* Bytes given back, received before others, and a number for whoever reads it (streams.c). */
+    elmx_w back;
+    int64_t note;
     /* The descriptor's use this is about, 0 for none yet. */
     uint64_t use;
 } elmx_file;
@@ -639,11 +655,12 @@ static int elmx_can(int fd, short what) {
     return poll(&p, 1, 0) != 0;
 }
 
-ELMX_OWN char elmx_input[1 << 16];
+enum { ELMX_CHUNK = 1 << 16 };
 
 enum { ELMX_RECEIVE, ELMX_ACCEPT, ELMX_SEND, ELMX_SEND_PAIR, ELMX_CONNECT, ELMX_LINE };
 
 static elmx_w elmx_str_mend(const char *b, int64_t n);
+static elmx_w elmx_bytes_slice(elmx_w s, int64_t from, int64_t to);
 
 /* Standard input's bytes read and not used yet, by this thread: it is for one to read. */
 ELMX_OWN struct {
@@ -658,13 +675,16 @@ static int elmx_again(int fd) { return errno == EINTR ? 1 : errno == EAGAIN && e
 /* A large read, when the bytes are already waiting, can go straight into the result.
  * Do not allocate for bytes that a peer has only promised. */
 static size_t elmx_read_size(int fd, int64_t limit) {
-    if (limit <= (int64_t)sizeof elmx_input) return (size_t)limit;
+    if (limit <= (int64_t)ELMX_CHUNK) return (size_t)limit;
     int waiting;
-    if (ioctl(fd, FIONREAD, &waiting) < 0 || waiting <= (int)sizeof elmx_input) return sizeof elmx_input;
+    if (ioctl(fd, FIONREAD, &waiting) < 0 || waiting <= (int)ELMX_CHUNK) return ELMX_CHUNK;
     if (waiting > limit) waiting = (int)limit;
     if (waiting > (1 << 20)) waiting = 1 << 20;
-    return elmx_fits((size_t)waiting + 24) ? (size_t)waiting : sizeof elmx_input;
+    return elmx_fits((size_t)waiting + 24) ? (size_t)waiting : ELMX_CHUNK;
 }
+
+/* Where a read goes that may get little. */
+ELMX_OWN char elmx_input[ELMX_CHUNK];
 
 static void elmx_try_read(elmx_fiber *f) {
     int fd = f->fd;
@@ -678,23 +698,41 @@ static void elmx_try_read(elmx_fiber *f) {
                 n = accept4(fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
             } else {
                 size_t max = elmx_read_size(fd, f->code);
-                char *dest = elmx_input;
-                /* A body prefix may be a slice, shared, or already a unique builder.
-                 * Reserve only for queued data or one ordinary read, never for a promise. */
                 size_t len = (size_t)elmx_str_len(f->text);
-                int direct = len != 0 || max > sizeof elmx_input;
-                if (direct) {
-                    f->text = elmx_str_reserve(f->text, len + max);
-                    ELMX_F(f->text)[0] = len;
-                    dest = (char *)(ELMX_F(f->text) + 1) + len;
+                /* What gets much is read into its string. A request that gets little would
+                 * have to touch, and give back, the memory of a whole chunk for it. */
+                int copied = !len && file->watched && !file->filled && max <= ELMX_CHUNK;
+                char *dest = elmx_input;
+                elmx_w buffer = 0;
+                if (copied) {
+                } else if (len) {
+                    buffer = f->text = elmx_str_reserve(f->text, len + max);
+                    ELMX_F(buffer)[0] = len;
+                    dest = (char *)(ELMX_F(buffer) + 1) + len;
+                } else {
+                    /* Nothing reserved while waiting. malloc can reuse a dropped chunk. */
+                    buffer = elmx_str_new((int64_t)max, &dest);
                 }
                 n = read(fd, dest, max);
-                /* Drained: what comes next, epoll tells, and a watched socket is not asked. */
-                if (n > 0 && (size_t)n < max && file->watched && !file->gone) file->readable = 0;
-                if (direct && n > 0) {
-                    ELMX_F(f->text)[0] = len + (size_t)n;
-                    elmx_answer(f, n, f->text);
+                if (n > 0) {
+                    file->filled = (size_t)n == max;
+                    if (copied) buffer = elmx_str_of(elmx_input, n);
+                    if ((size_t)n < max && file->watched && !file->gone) file->readable = 0;
+                    if (!len) {
+                        elmx_drop(f->text);
+                        /* A small request must not pin a whole chunk. Shrink in place
+                         * where possible, keeping the allocator's charge accurate. */
+                        if (!copied && ELMX_H(buffer)->large && (size_t)n < max / 2)
+                            buffer = elmx_resize_buffer(buffer, 16 + (((size_t)n + 7) & ~(size_t)7));
+                    }
+                    ELMX_F(buffer)[0] = len + (size_t)n;
+                    elmx_answer(f, n, buffer);
                     return;
+                }
+                if (!len && !copied) {
+                    int error = errno;
+                    elmx_drop(buffer);
+                    errno = error;
                 }
             }
         }
@@ -726,7 +764,7 @@ static void elmx_try_read(elmx_fiber *f) {
             return;
         }
         elmx_drop(f->text);
-        elmx_answer(f, n, n > 0 ? elmx_str_of(elmx_input, n) : elmx_no_text());
+        elmx_answer(f, n, elmx_no_text());
         return;
     }
 }
@@ -816,14 +854,14 @@ static void elmx_try_line(elmx_fiber *f) {
             elmx_in.len -= elmx_in.at;
             elmx_in.at = 0;
         }
-        if (elmx_in.cap - elmx_in.len < sizeof elmx_input) {
-            elmx_in.cap = 2 * elmx_in.cap + sizeof elmx_input;
+        if (elmx_in.cap - elmx_in.len < ELMX_CHUNK) {
+            elmx_in.cap = 2 * elmx_in.cap + ELMX_CHUNK;
             elmx_in.bytes = elmx_need(realloc(elmx_in.bytes, elmx_in.cap));
         }
         ssize_t n = -1;
         errno = EAGAIN;
         if (!file->blocks || elmx_can(0, POLLIN) || !elmx_watch(0))
-            n = read(0, elmx_in.bytes + elmx_in.len, sizeof elmx_input);
+            n = read(0, elmx_in.bytes + elmx_in.len, ELMX_CHUNK);
         if (n > 0) {
             elmx_in.len += (size_t)n;
             continue;
@@ -868,6 +906,23 @@ static void elmx_operate(int64_t handle, int op, int64_t code, elmx_w text, elmx
 }
 
 static int64_t elmx_host_receive(int64_t fd, int64_t max, double ms, elmx_w then) {
+    if (max < 1) max = 1;
+    int known = elmx_fd(fd);
+    elmx_file *file = known > 2 ? elmx_file_of(known) : NULL;
+    if (file && file->back) {
+        elmx_w text = file->back;
+        file->back = 0;
+        int64_t n = elmx_str_len(text);
+        if (n > max) {
+            file->back = elmx_bytes_slice(text, max, n);
+            elmx_w first = elmx_bytes_slice(text, 0, max);
+            elmx_drop(text);
+            text = first;
+            n = max;
+        }
+        elmx_answers(then, n, text);
+        return 0;
+    }
     if (fd == 0 && elmx_in.len > elmx_in.at) {
         size_t n = elmx_in.len - elmx_in.at;
         if ((int64_t)n > max) n = (size_t)max;
@@ -876,7 +931,7 @@ static int64_t elmx_host_receive(int64_t fd, int64_t max, double ms, elmx_w then
         elmx_answers(then, (int64_t)n, text);
         return 0;
     }
-    elmx_operate(fd, ELMX_RECEIVE, max < 1 ? 1 : max, elmx_no_text(), then);
+    elmx_operate(fd, ELMX_RECEIVE, max, elmx_no_text(), then);
     if (ms > 0 && elmx_host.now->waits == ELMX_READS) elmx_timer_set(elmx_host.now, ms);
     return 0;
 }
@@ -918,6 +973,10 @@ static int64_t elmx_host_send_pair(int64_t fd, elmx_w head, elmx_w body, elmx_w 
     return 0;
 }
 
+static void elmx_transfer_leave(elmx_fiber *f);
+static void elmx_transfer_end(elmx_fiber *f, int64_t code);
+static void elmx_transfer_run(elmx_fiber *f);
+
 static int64_t elmx_host_close(int64_t handle) {
     int fd = elmx_fd(handle);
     if (fd < 3) return 0;
@@ -926,9 +985,16 @@ static int64_t elmx_host_close(int64_t handle) {
     /* Before it is closed: another thread may then have it at once. */
     elmx_slot_of(fd)->use = file->use & ~UINT64_C(1);
     elmx_fiber *waiting[2] = {file->reader, file->writer};
+    if (file->hangup) elmx_answer(file->hangup, 0, elmx_no_text());
+    if (file->back) elmx_drop(file->back);
     *file = (elmx_file){0};
     for (int i = 0; i < 2; i++) {
         if (!waiting[i]) continue;
+        if (waiting[i]->transfer) {
+            if (waiting[i]->waits == ELMX_READY) elmx_dequeue(waiting[i]);
+            elmx_transfer_end(waiting[i], -EBADF - 1000 * i);
+            continue;
+        }
         elmx_drop(waiting[i]->text);
         elmx_answer(waiting[i], -EBADF, elmx_no_text());
     }
@@ -1000,9 +1066,10 @@ static int64_t elmx_host_port(int64_t fd) {
 /* The pool. */
 
 enum { ELMX_READ_FILE, ELMX_WRITE_FILE, ELMX_APPEND_FILE, ELMX_REMOVE, ELMX_RENAME, ELMX_MAKE_DIRECTORY,
-       ELMX_LIST_DIRECTORY, ELMX_INFO, ELMX_OPEN_READ, ELMX_OPEN_WRITE, ELMX_LOOKUP, ELMX_PROCESS, ELMX_SQL };
+       ELMX_LIST_DIRECTORY, ELMX_INFO, ELMX_OPEN_READ, ELMX_OPEN_WRITE, ELMX_LOOKUP, ELMX_PROCESS, ELMX_SQL, ELMX_START };
 
 struct elmx_job {
+    struct elmx_child *child;
     elmx_job *next;
     elmx_fiber *fiber;
     elmx_hosting *host; /* The thread that waits for it. */
@@ -1129,10 +1196,9 @@ static int64_t elmx_lookup(elmx_job *j) {
     return 0;
 }
 
-/* Runs a program to its end with no input. `data` is its arguments, each followed by a zero
- * byte. Gives its exit code (128 and the signal's number if one ended it) and the length of what
- * it wrote to standard output, a space, that, and what it wrote to standard error. */
-static int64_t elmx_process(elmx_job *j) {
+/* Both process APIs use the same argument encoding and child environment. */
+static int elmx_spawn_program(elmx_job *j, const int stdio[3], pid_t *pid, int wake) {
+    if (j->size && j->data[j->size - 1]) return EINVAL;
     size_t n = 0;
     for (size_t i = 0; i < j->size; i++) n += j->data[i] == 0;
     char **argv = elmx_need(malloc((n + 2) * sizeof *argv));
@@ -1140,44 +1206,54 @@ static int64_t elmx_process(elmx_job *j) {
     const char *at = j->data;
     for (size_t i = 0; i < n; i++, at += strlen(at) + 1) argv[i + 1] = (char *)at;
     argv[n + 1] = NULL;
-    int out[2], err[2], wake = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-    if (wake < 0) {
-        free(argv);
-        return -(int64_t)errno;
-    }
-    if (pipe2(out, O_CLOEXEC) != 0) {
-        close(wake);
-        free(argv);
-        return -(int64_t)errno;
-    }
-    if (pipe2(err, O_CLOEXEC) != 0) {
-        int64_t error = errno;
-        close(wake), close(out[0]), close(out[1]);
-        free(argv);
-        return -error;
-    }
     posix_spawn_file_actions_t files;
     posix_spawnattr_t how;
     sigset_t none, pipes;
     sigemptyset(&none);
     sigemptyset(&pipes);
     sigaddset(&pipes, SIGPIPE);
-    posix_spawn_file_actions_init(&files);
-    posix_spawn_file_actions_addopen(&files, 0, "/dev/null", O_RDONLY, 0);
-    posix_spawn_file_actions_adddup2(&files, out[1], 1);
-    posix_spawn_file_actions_adddup2(&files, err[1], 2);
-    posix_spawnattr_init(&how);
-    posix_spawnattr_setflags(&how, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
-    posix_spawnattr_setsigmask(&how, &none);
-    posix_spawnattr_setsigdefault(&how, &pipes);
-    pid_t pid = 0;
-    pthread_mutex_lock(&elmx_jobs.lock);
-    int failed = j->stop ? ECANCELED : posix_spawnp(&pid, j->path, &files, &how, argv, environ);
-    if (!failed) j->pid = pid, j->wake = wake;
-    pthread_mutex_unlock(&elmx_jobs.lock);
+    int error = posix_spawn_file_actions_init(&files);
+    if (error) goto done;
+    for (int i = 0; i < 3 && !error; i++)
+        error = stdio[i] < 0 ? posix_spawn_file_actions_addopen(&files, i, "/dev/null", O_RDONLY, 0)
+                             : posix_spawn_file_actions_adddup2(&files, stdio[i], i);
+    if (!error) error = posix_spawn_file_actions_addclosefrom_np(&files, 3);
+    if (!error) error = posix_spawnattr_init(&how);
+    if (!error) {
+        posix_spawnattr_setflags(&how, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
+        posix_spawnattr_setsigmask(&how, &none);
+        posix_spawnattr_setsigdefault(&how, &pipes);
+        pthread_mutex_lock(&elmx_jobs.lock);
+        error = j->stop ? ECANCELED : posix_spawnp(pid, j->path, &files, &how, argv, environ);
+        if (!error && wake >= 0) j->pid = *pid, j->wake = wake;
+        pthread_mutex_unlock(&elmx_jobs.lock);
+        posix_spawnattr_destroy(&how);
+    }
     posix_spawn_file_actions_destroy(&files);
-    posix_spawnattr_destroy(&how);
+done:
     free(argv);
+    return error;
+}
+
+/* Runs a program to its end with no input. `data` is its arguments, each followed by a zero
+ * byte. Gives its exit code (128 and the signal's number if one ended it) and the length of what
+ * it wrote to standard output, a space, that, and what it wrote to standard error. */
+static int64_t elmx_process(elmx_job *j) {
+    int out[2], err[2], wake = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (wake < 0) {
+        return -(int64_t)errno;
+    }
+    if (pipe2(out, O_CLOEXEC) != 0) {
+        close(wake);
+        return -(int64_t)errno;
+    }
+    if (pipe2(err, O_CLOEXEC) != 0) {
+        int64_t error = errno;
+        close(wake), close(out[0]), close(out[1]);
+        return -error;
+    }
+    pid_t pid = 0;
+    int failed = elmx_spawn_program(j, (int[]){-1, out[1], err[1]}, &pid, wake);
     close(out[1]);
     close(err[1]);
     elmx_job errors = {0};
@@ -1221,6 +1297,9 @@ static int64_t elmx_process(elmx_job *j) {
     return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
 }
 
+static int64_t elmx_spawn_interactive(elmx_job *j);
+static void elmx_child_give(elmx_job *j);
+
 static int64_t elmx_work(elmx_job *j) {
     switch (j->op) {
         case ELMX_READ_FILE: return elmx_read_file(j);
@@ -1233,10 +1312,11 @@ static int64_t elmx_work(elmx_job *j) {
         case ELMX_INFO: return elmx_file_info(j);
         case ELMX_LOOKUP: return elmx_lookup(j);
         case ELMX_PROCESS: return elmx_process(j);
+        case ELMX_START: return elmx_spawn_interactive(j);
         default: break;
     }
     int write = j->op == ELMX_OPEN_WRITE;
-    int fd = open(j->path, (write ? O_WRONLY | O_CREAT | O_TRUNC : O_RDONLY) | O_CLOEXEC, 0666);
+    int fd = open(j->path, (write ? O_WRONLY | O_CREAT | (j->data[0] ? O_APPEND : O_TRUNC) : O_RDONLY) | O_CLOEXEC, 0666);
     return fd < 0 ? -(int64_t)errno : fd;
 }
 
@@ -1334,6 +1414,7 @@ static void elmx_jobs_done(void) {
         next = j->next;
         elmx_fiber *f = j->fiber;
         elmx_drop(f->text);
+        if (j->child) elmx_child_give(j);
         if ((j->op == ELMX_OPEN_READ || j->op == ELMX_OPEN_WRITE) && j->code >= 0) {
             j->code = elmx_file_open((int)j->code, 1);
             f->holds = j->code >= 0;
@@ -1384,7 +1465,10 @@ static void elmx_cancel(elmx_fiber *f) {
     if (f->cancelled) return;
     f->cancelled = 1;
     if (f->masked > 0) return;
-    switch (f->waits) {
+    if (f->transfer) {
+        if (f->waits == ELMX_READY) elmx_dequeue(f);
+        elmx_transfer_leave(f);
+    } else switch (f->waits) {
         case ELMX_RUNS: return; /* It stops at the end of its step. */
         case ELMX_WORKS: { /* It ends by itself, but for a process. */
             elmx_job *j = (elmx_job *)(intptr_t)f->code;
@@ -1404,6 +1488,8 @@ static void elmx_cancel(elmx_fiber *f) {
         case ELMX_WRITES: elmx_files[f->fd].writer = NULL; break;
         case ELMX_ROOM: f->of->acceptor = NULL; break;
         case ELMX_CHANGES: elmx_cell_leave(f); break;
+        case ELMX_HANGUP: elmx_files[f->fd].hangup = NULL; break;
+        case ELMX_AWAITS: elmx_latch_leave(f); break;
         default: break;
     }
     if (f->timed) elmx_timer_remove(f);
@@ -1467,6 +1553,7 @@ static void elmx_step(elmx_fiber *f) {
     elmx_group *g = f->group;
     f->group = NULL;
     f->waits = ELMX_RUNS;
+    f->child = NULL;
     f->holds = 0;
     f->idle = 0;
     f->then = ELMX_NO_STEP;
@@ -1494,7 +1581,7 @@ static int elmx_drained;
 static void elmx_drain(void) {
     for (size_t fd = 0; fd < elmx_nfiles; fd++) {
         elmx_fiber *f = elmx_files[fd].reader;
-        if (!f || !f->idle) continue;
+        if (!f || !f->idle || f->transfer) continue;
         elmx_files[fd].reader = NULL;
         elmx_try(f);
     }
@@ -1562,21 +1649,39 @@ static void elmx_poll(int timeout) {
             elmx_cores_heard();
             continue;
         }
+        if (handle >> 63) {
+            elmx_child_ready((int64_t)(handle & INT64_MAX));
+            continue;
+        }
         int fd = elmx_fd((int64_t)handle);
         if (fd < 0) continue;
         elmx_file *file = elmx_file_of(fd);
-        if (what & (EPOLLRDHUP | EPOLLHUP | EPOLLERR)) file->gone = 1;
+        if (what & (EPOLLRDHUP | EPOLLHUP | EPOLLERR)) {
+            file->gone = 1;
+            if (file->hangup) {
+                elmx_answer(file->hangup, 0, elmx_no_text());
+                file->hangup = NULL;
+            }
+        }
         if (what & (EPOLLIN | EPOLLRDHUP | EPOLLHUP | EPOLLERR)) {
             file->readable = 1;
             elmx_fiber *f = file->reader;
-            file->reader = NULL;
-            if (f) elmx_try(f);
+            if (f && f->transfer) {
+                if (f->waits == ELMX_READS) elmx_transfer_run(f);
+            } else if (f) {
+                elmx_files[fd].reader = NULL;
+                elmx_try(f);
+            }
         }
         if (what & (EPOLLOUT | EPOLLHUP | EPOLLERR)) {
             /* Accepting a connection may have moved the file table. */
             elmx_fiber *f = elmx_files[fd].writer;
-            elmx_files[fd].writer = NULL;
-            if (f) elmx_try(f);
+            if (f && f->transfer) {
+                if (f->waits == ELMX_WRITES) elmx_transfer_run(f);
+            } else if (f) {
+                elmx_files[fd].writer = NULL;
+                elmx_try(f);
+            }
         }
     }
 }
@@ -1595,7 +1700,7 @@ static int elmx_loop_make(int *epoll, int *event) {
 static int elmx_cores_wanted(void);
 
 /* Before the program's first step, which runs as its top-level values are made. */
-static void elmx_host_start(void) {
+static void elmx_host_init(void) {
     elmx_cores_wanted();
     elmx_host.base = __builtin_frame_address(0);
     if (!elmx_loop_make(&elmx_host.epoll, &elmx_host.event)) elmx_internal("epoll");
@@ -1619,7 +1724,8 @@ static void elmx_run_ready(void) {
         elmx_interrupt();
         elmx_fiber *f = elmx_host.first;
         elmx_dequeue(f);
-        elmx_step(f);
+        if (f->transfer) elmx_transfer_run(f);
+        else elmx_step(f);
     }
     elmx_interrupt();
 }
@@ -1630,7 +1736,7 @@ static void elmx_wait_more(void) {
     if (elmx_host.first) {
         left = 0;
     } else {
-        elmx_flush();
+        if (elmx_nfiles <= 1 || !elmx_files[1].writer || !elmx_files[1].writer->transfer) elmx_flush();
         elmx_pool_rest();
         if (elmx_host.ntimers) {
             left = elmx_host.timers[0]->wakes - elmx_clock();
@@ -1659,6 +1765,7 @@ static void elmx_wait_more(void) {
 
 /* What this thread waited with, but its event: others may be about to wake it. */
 static void elmx_loop_end(void) {
+    elmx_children_end();
     close(elmx_host.epoll);
     free(elmx_files);
     free(elmx_host.timers);
@@ -1674,6 +1781,7 @@ static void elmx_host_run(void) {
         elmx_run_ready();
         if (elmx_host.root) elmx_wait_more();
     }
+    elmx_children_end();
     elmx_flush();
 #ifndef ELMX_CHECK /* It ends as any other, to be checked. */
     if (elmx_signal && !elmx_drained) {
@@ -1850,4 +1958,10 @@ static elmx_w elmx_bytes_mend(elmx_w s) {
 static elmx_w elmx_bytes_push(elmx_w s, int64_t byte) {
     char b[1] = {(char)byte};
     return elmx_str_append(s, elmx_str_of(b, 1));
+}
+
+static int64_t elmx_host_last_byte(elmx_w s, int64_t byte) {
+    const char *b = elmx_str_bytes(s);
+    const char *at = byte < 0 || byte > 255 ? NULL : memrchr(b, (int)byte, (size_t)elmx_str_len(s));
+    return at ? at - b : -1;
 }

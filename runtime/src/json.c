@@ -45,20 +45,6 @@ ELMX_OWN struct {
     const char *reason;
 } elmx_json_wrong;
 
-#ifdef __SSE2__
-typedef uint8_t elmx_v16 __attribute__((vector_size(16)));
-typedef char elmx_v16c __attribute__((vector_size(16)));
-
-static inline elmx_v16 elmx_load16(const char *p) {
-    elmx_v16 v;
-    memcpy(&v, p, 16);
-    return v;
-}
-
-/* A bit for each byte of a comparison. */
-static inline unsigned elmx_bits16(elmx_v16 mask) { return (unsigned)__builtin_ia32_pmovmskb128((elmx_v16c)mask); }
-#endif
-
 /* Which of eight bytes end a run of a string's plain bytes: a byte's upper bit is set where it is below 32,
  * a quote or a `\`. Those above the first such may be wrong, as a borrow goes up. */
 static inline uint64_t elmx_json_stops(uint64_t w) {

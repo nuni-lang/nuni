@@ -11,6 +11,23 @@ static void elmx_program(void) {
     int64_t handle = elmx_file_open(fd[0], 0);
     elmx_fiber f = {0};
     elmx_host.now = &f;
+    /* Keep a thousand one-byte reads. Their charge must reflect what
+     * arrived, even when the caller offered a full chunk every time. */
+    elmx_w requests[1000];
+    for (size_t i = 0; i < 1000; i++) {
+        expect(write(fd[1], "r", 1) == 1, "request");
+        elmx_host_receive(handle, 65536, 0, ELMX_NO_STEP);
+        expect(f.waits == ELMX_READY && f.code == 1, "short read");
+        requests[i] = f.text;
+        elmx_dequeue(&f);
+        f.waits = ELMX_RUNS;
+    }
+    expect(elmx_live_bytes < 1024 * 1024, "short requests hold little memory");
+    for (size_t i = 0; i < 1000; i++) {
+        expect(elmx_str_len(requests[i]) == 1 && *elmx_str_bytes(requests[i]) == 'r', "retained bytes");
+        elmx_drop(requests[i]);
+    }
+
     char original[1024];
     memset(original, 'a', sizeof original);
     elmx_w root = elmx_str_of(original, sizeof original);

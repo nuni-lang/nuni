@@ -30,7 +30,7 @@ use elmx_core::{Layout, LayoutId, StrId};
 use elmx_low::{Atom, BlockId, Cell, Const, ConstKind, End, Func, FuncId, GlobalId, Low, Op, Stmt, Top, VarId, pointers};
 
 /// The runtime, its interface first, in the order the translation unit needs it.
-pub const RUNTIME: [&str; 13] = [
+pub const RUNTIME: [&str; 16] = [
     include_str!("../../../runtime/include/elmx.h"),
     include_str!("../../../runtime/src/trap.c"),
     include_str!("../../../runtime/src/memory.c"),
@@ -40,10 +40,13 @@ pub const RUNTIME: [&str; 13] = [
     include_str!("../../../runtime/src/double.c"),
     include_str!("../../../runtime/src/runtime.c"),
     include_str!("../../../runtime/src/host.c"),
+    include_str!("../../../runtime/src/transfer.c"),
+    include_str!("../../../runtime/src/process.c"),
     include_str!("../../../runtime/src/json.c"),
     include_str!("../../../runtime/src/copy.c"),
     include_str!("../../../runtime/src/cells.c"),
     include_str!("../../../runtime/src/cores.c"),
+    include_str!("../../../runtime/src/streams.c"),
 ];
 
 /// What a program that uses SQLite starts with: it has to be linked.
@@ -571,7 +574,7 @@ impl<'a> Emitter<'a> {
         // The text to print, or the first step of a `Task`, an `Int`.
         let task = matches!(root, Some((_, Layout::Int)));
         if task {
-            self.out.push_str("    elmx_host_start();\n");
+            self.out.push_str("    elmx_host_init();\n");
         }
         for (k, global) in low.globals.iter_enumerated() {
             let name = self.global_name(k);
@@ -679,6 +682,10 @@ impl<'a> Emitter<'a> {
     /// The variables and blocks of `g`, up to the brace that ends them.
     fn body(&mut self, g: FuncId) {
         let f = &self.low.funcs[g];
+        let split = f.local_split();
+        if split.is_some() {
+            self.out.push_str("    elmx_fields fields_;\n");
+        }
         self.lists = f.stmts.iter().filter_map(|&s| match s {
             Stmt::Let { var, op } if op.lists() => Some(var),
             _ => None,
@@ -701,9 +708,18 @@ impl<'a> Emitter<'a> {
                         tail = Some((to, args));
                         break;
                     }
+                    Stmt::Let { var, op: Op::Prim(_, args) } if Some(var) == split => {
+                        let args = f.atoms(args);
+                        let (sep, text) = (self.atom(f, args[0]), self.atom(f, args[1]));
+                        writeln!(self.out, "    elmx_list r{0}_ = elmx_split_local({sep}, {text}, &fields_); {1} = r{0}_.block;",
+                                 var.0, self.var(f, var)).unwrap();
+                    }
                     Stmt::Let { var, op } => self.stmt(f, var, op),
                     Stmt::Dup(v) => {
                         writeln!(self.out, "    elmx_dup({});", self.var(f, v)).unwrap()
+                    }
+                    Stmt::Drop(v) if Some(v) == split => {
+                        writeln!(self.out, "    elmx_fields_drop(&fields_, {});", self.var(f, v)).unwrap()
                     }
                     Stmt::Drop(v) => {
                         writeln!(self.out, "    elmx_drop({});", self.var(f, v)).unwrap()

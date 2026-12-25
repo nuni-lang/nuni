@@ -615,11 +615,15 @@ fn problems(
     backend: &[Diagnostic],
     format: Format,
 ) -> usize {
-    let own = result.modules.iter().filter(|m| {
+    let own = |m: &&_| {
+        let m: &ModuleOutcome = m;
         m.package == project.root || project.packages[m.package].origin != Origin::Library
-    });
+    };
+    // The library's are shown only if nothing else says why there is no program.
+    let silent = backend.is_empty() && result.modules.iter().filter(own).flat_map(|m| &m.diagnostics).all(|d| d.code == codes::BLOCKED_BY);
+    let shown = result.modules.iter().filter(|m| silent || own(m));
     let mut problems = 0;
-    for d in own.flat_map(|m| &m.diagnostics).chain(backend) {
+    for d in shown.flat_map(|m| &m.diagnostics).chain(backend) {
         let m = result.modules.iter().find(|m| m.file == d.primary.file);
         let m = m.expect("a diagnostic is in a module's file");
         problems += usize::from(d.kind != DiagKind::Note);

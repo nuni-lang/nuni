@@ -36,6 +36,12 @@ const WIDTH: usize = 16;
 /// How many times its size the program may grow, and the size it always may reach.
 const GROWTH: usize = 16;
 const ANY_SIZE: usize = 1 << 18;
+/// How many copies a definition may have for functions that hold others, one that calls itself
+/// and any other. A task's continuation holds the ones after it, so each use of a task would be
+/// another shape of all that it is made of. Past this only the outer function is known. A loop
+/// gains from its copy at each turn, what runs once does not.
+const LOOPS: usize = 64;
+const COPIES: usize = 8;
 
 /// `core`, a monomorphic program, and `roots` in it, with known functions specialized.
 pub fn specialize(core: &Core, roots: &[DefId]) -> (Core, Vec<DefId>) {
@@ -302,6 +308,8 @@ struct Specializer {
     copies: HashMap<(DefId, Rc<[Shape]>), DefId>,
     queue: Vec<(DefId, DefId, Rc<[Shape]>)>,
     env: HashMap<Var, Binding>,
+    /// How many more copies a definition may have for functions that hold functions.
+    nested: HashMap<DefId, usize>,
     labels: HashMap<Label, Label>,
     /// The size of the copies made, and the size past which nothing more is specialized.
     size: usize,
@@ -319,6 +327,7 @@ impl Specializer {
             copies: HashMap::default(),
             queue: Vec::new(),
             env: HashMap::default(),
+            nested: HashMap::default(),
             labels: HashMap::default(),
             size: 0,
             limit: size * GROWTH + ANY_SIZE,
@@ -523,7 +532,19 @@ impl Specializer {
                 h => h,
             })
             .collect();
-        let copy = self.demand(func, args.iter().map(Held::shape).collect());
+        let mut args = args;
+        let mut shapes: Rc<[Shape]> = args.iter().map(Held::shape).collect();
+        if args.iter().any(|h| h.width() > 1) && !self.copies.contains_key(&(func, Rc::clone(&shapes))) {
+            let defs = &self.from.defs;
+            let left = self.nested.entry(func).or_insert_with(|| if calls(&defs[func].body, func) { LOOPS } else { COPIES });
+            if *left > 0 {
+                *left -= 1;
+            } else {
+                args = args.into_iter().map(|h| self.shallow(h, span)).collect();
+                shapes = args.iter().map(Held::shape).collect();
+            }
+        }
+        let copy = self.demand(func, shapes);
         let mut values = Vec::new();
         args.into_iter().for_each(|h| h.values(&mut values));
         if values.is_empty() {
@@ -533,6 +554,17 @@ impl Specializer {
         let types: Vec<TypeId> = values.iter().map(|a| a.ty).collect();
         let ty = self.from.core.types.arrows(&types, result);
         Term::new(Kind::App(Box::new(Term::new(Kind::Global(copy), ty, span)), values), result, span)
+    }
+
+    /// `h` with the functions it holds closures.
+    fn shallow(&mut self, h: Held, span: ByteRange) -> Held {
+        match h {
+            Held::Fn(k) => {
+                let held = k.held.into_iter().map(|h| Held::Any(self.value(h, span))).collect();
+                Held::Fn(Known { held, ..k })
+            }
+            any => any,
+        }
     }
 
     fn int(&mut self) -> TypeId {
@@ -637,6 +669,13 @@ impl Specializer {
     fn all(&mut self, args: &[Term]) -> Vec<Term> {
         args.iter().map(|a| self.copy(a)).collect()
     }
+}
+
+/// Whether `t` names `d`.
+fn calls(t: &Term, d: DefId) -> bool {
+    let mut found = matches!(t.kind, Kind::Global(g) if g == d);
+    t.each_child(|x| found = found || calls(x, d));
+    found
 }
 
 /// `body` under `lets`, the first outermost.

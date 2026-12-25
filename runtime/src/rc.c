@@ -80,7 +80,11 @@ static void elmx_release(elmx_w v) {
                 while (!dead && b->used < b->end) {
                     elmx_w w = b->at[(size_t)b->used * b->h.tag + (size_t)b->h.rc];
                     if (++b->h.rc == b->h.scan) b->h.rc = 0, b->used++;
-                    if (elmx_last(w)) dead = w;
+                    if (!elmx_last(w)) continue;
+                    /* Flat strings have no children. Free them here without
+                     * pushing the list and popping it again for each field. */
+                    if (ELMX_H(w)->kind == ELMX_STRING) elmx_free(ELMX_H(w));
+                    else dead = w;
                 }
             }
             if (dead) {

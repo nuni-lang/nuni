@@ -1,7 +1,7 @@
 module File exposing
     ( read, write, append, readBytes, writeBytes
     , list, info, Info, Kind(..), makeDirectory, remove, rename
-    , withInput, withOutput
+    , stream, sink, appending
     , Error(..), errorToString
     )
 
@@ -20,7 +20,15 @@ module File exposing
 
 # Large files
 
-@docs withInput, withOutput
+A file read or written piece by piece takes little memory, however large it is.
+
+    -- Keep the lines with an error.
+    File.stream "server.log"
+        |> Stream.lines
+        |> Stream.filter (String.contains "ERROR")
+        |> Stream.into (Sink.lines (File.sink "errors.log"))
+
+@docs stream, sink, appending
 
 
 # Errors
@@ -31,7 +39,8 @@ module File exposing
 
 import Basics exposing (..)
 import Bytes
-import Host exposing (Bytes, Input, Output, Task)
+import Descriptor
+import Host exposing (Bytes, Sink(..), Step(..), Stream(..), Task)
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
 import String exposing (String)
@@ -207,24 +216,45 @@ info path =
         )
 
 
-{-| Open a file, read it piece by piece, and close it whatever happens.
+{-| The bytes of a file.
 -}
-withInput : String -> (Error -> x) -> (Input -> Task x a) -> Task x a
-withInput path failure use =
-    Task.bracket
-        (Task.mapError failure (job 8 path "" (\fd _ -> fd)))
-        close
-        (\fd -> use (Host.Input fd))
+stream : String -> Stream Error Bytes
+stream path =
+    Stream
+        (\scope ->
+            Host.acquire scope (job 8 path "" (\fd _ -> fd)) close
+                |> Task.map
+                    (\fd ->
+                        let
+                            failure code =
+                                Just (errorOf path code)
+                        in
+                        Bulk { from = fd, most = -1, failure = failure, pieces = Descriptor.pieces fd failure, whole = Nothing }
+                    )
+        )
 
 
-{-| Make or replace a file, write it piece by piece, and close it whatever happens.
+{-| Make a file, or replace what is in one.
 -}
-withOutput : String -> (Error -> x) -> (Output -> Task x a) -> Task x a
-withOutput path failure use =
-    Task.bracket
-        (Task.mapError failure (job 9 path "" (\fd _ -> fd)))
-        close
-        (\fd -> use (Host.Output fd))
+sink : String -> Sink Error Bytes
+sink path =
+    writing "" path
+
+
+{-| Add to the end of a file, which is made if there is none.
+-}
+appending : String -> Sink Error Bytes
+appending path =
+    writing "a" path
+
+
+writing : String -> String -> Sink Error Bytes
+writing how path =
+    Sink
+        (\scope ->
+            Host.acquire scope (job 9 path how (\fd _ -> fd)) close
+                |> Task.map (\fd -> Descriptor.drain fd (errorOf path))
+        )
 
 
 close : Int -> Task Never ()

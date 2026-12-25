@@ -6,6 +6,7 @@
 mod check;
 mod eval;
 mod ir;
+mod split;
 
 pub use check::{LowError, check, check_ownership};
 pub use eval::{eval, eval_with};

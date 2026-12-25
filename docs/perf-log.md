@@ -95,6 +95,30 @@ The compiler before them against the one with them, 15 interleaved runs each: th
 from the second to the first: 184,600 lists/s against 179,100 with 64 connections, 61 MB both, within noise. Its binary
 is 10 % larger, not from this but from `Task.andThen`, whose copies became larger when long chains were bounded.
 
+### Streams (2026-12-25)
+
+`bench/streams/run.py`, 210 MB of rows, medians of 5 in ms and the peak in MB; Rust and Go do the same work.
+
+| | elmx | Rust | Go |
+| --- | --- | --- | --- |
+| Copy to `/dev/null` | 4.2 / 4.6 | 15.4 / 2.1 | 16.3 / 3.1 |
+| Split lines, parse, filter, sum | 185 / 4.7 | 334 with iterators, 225 by hand / 2.2 | 444 / 12.0 |
+| Characters of each line | 121 / 4.6 | 114 / 2.1 | 107 / 5.6 |
+| 100 M numbers through four stages | 495 / 4.6 | 19, one loop | 68, one loop |
+
+- Values travel in lists as large as what was read; a stage is one loop over each. Joining neighbouring stages by hand
+  gained nothing: the time goes to the lists and strings, not to the steps between them.
+- Bytes from a descriptor to another do not enter the program (Codex): a file of 210 MB over HTTP takes 40 ms and 5 MB.
+- Lines are counted and cut 16 bytes at a time, into a list made at its size; a split whose fields are only looked at
+  has its list on the stack and its fields as views (Codex): 502 to 187 ms for the same program.
+- What gets a full buffer is read straight into its string; what gets little goes through a buffer that is already in
+  the cache. Always reading straight cost requests of 20 KB 8 to 13 %.
+- An echo of 100 bytes, one core: 117,000 requests/s against 127,000 before bodies were streams, 11 % more
+  instructions. A stream that opens nothing runs without a scope, which took back half of the loss.
+- A definition has at most 8 copies for functions that hold functions, and a loop 64 (`specialize.rs`): each use of a
+  task was another copy of all it is made of. `tests/host/Bodies.elm` went from 2.26 to 0.83 MB with `--release`; the 18
+  programs take 0.99 of the time, and `bench/compiler` is the same program.
+
 ## Rejected
 
 - **Aliases resolved while fusing, going down**: they hid the uses still to be counted, so pipelines were

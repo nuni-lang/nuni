@@ -1,6 +1,6 @@
 module Sqlite exposing
     ( Database, withDatabase, withMemory
-    , query, first, execute
+    , query, stream, first, execute
     , transaction, migrate
     , Error(..), errorToString
     )
@@ -38,7 +38,7 @@ module Sqlite exposing
 
 # Statements
 
-@docs query, first, execute
+@docs query, stream, first, execute
 
 
 # Several statements
@@ -54,7 +54,7 @@ module Sqlite exposing
 
 import Basics exposing (..)
 import Elm.Kernel.Host
-import Host exposing (Sql(..), SqlDecoder(..), SqlMistake(..))
+import Host exposing (Sql(..), SqlDecoder(..), SqlMistake(..), Step(..), Stream(..))
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
 import Result exposing (Result(..))
@@ -183,6 +183,37 @@ rowsFrom run rows columns row last done =
 
             Err (SqlMistake column reason) ->
                 Err (Mismatch { column = column, reason = reason })
+
+
+{-| The rows of a query as a stream, for results too large for a list. Each run reads one snapshot, a few
+hundred rows at a time. Writes can go on while it is open and do not show in it.
+
+Only read statements on a file database work here. A database in memory, a transaction and opening a
+seventeenth stream on the same database all give `Failed` without waiting for another stream to end.
+
+-}
+stream : SqlDecoder a -> String -> List ( String, Sql ) -> Database -> Stream Error a
+stream (SqlDecoder run) sql values ((Database id _) as database) =
+    Stream
+        (\scope ->
+            Host.acquire scope
+                (ask startStream database sql (pushAll values "") (\number _ -> Ok (Database id number)))
+                (ending endStream)
+                |> Task.andThen (pull run sql)
+        )
+
+
+pull : (String -> Int -> Int -> Result SqlMistake a) -> String -> Database -> Task Error (Step Error a)
+pull run sql cursor =
+    askFor sql moreRows cursor "" ""
+        (\done rows ->
+            if countOf rows 0 == 0 then
+                Ok End
+
+            else
+                rowsFrom run rows (countOf rows 1) 1 (countOf rows 0) []
+                    |> Result.map (\list -> More list (if done == 1 then Task.succeed End else pull run sql cursor))
+        )
 
 
 {-| The first row, if there is any. This is also for a change that tells of itself:
@@ -349,8 +380,28 @@ script =
     8
 
 
+startStream : Int
+startStream =
+    9
+
+
+moreRows : Int
+moreRows =
+    10
+
+
+endStream : Int
+endStream =
+    11
+
+
 ask : Int -> Database -> String -> String -> (Int -> String -> Result Error a) -> Task Error a
-ask what (Database id token) sql values answer =
+ask what database sql =
+    askFor sql what database sql
+
+
+askFor : String -> Int -> Database -> String -> String -> (Int -> String -> Result Error a) -> Task Error a
+askFor statement what (Database id token) sql values answer =
     Host.Task
         (\ok err ->
             sqlite what
@@ -360,7 +411,7 @@ ask what (Database id token) sql values answer =
                 values
                 (\code text ->
                     if code < 0 then
-                        err (errorOf sql code text)
+                        err (errorOf statement code text)
 
                     else
                         case answer code text of

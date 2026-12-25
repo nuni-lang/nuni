@@ -7,6 +7,8 @@ The server half works: `main : Task String ()`, files, processes, TCP and HTTP, 
   than Go. The HTTP server answers about 126,000
   requests/s on one core in 5 MB and 750,000 on 12 in 29 MB, and uses every core it may.
 - Small programs, `bench/run.py`: 0.93x Rust's time before the latest changes, which take about 9 % off.
+- [Streams](streams.md) (`Stream`, `Sink`) for files, connections, standard input and output, programs, rows of a query
+  and HTTP bodies both ways. 210 MB of rows split, parsed and summed: 185 ms (Go 444, Rust 225 to 334), in 5 MB.
 - `List` is the only sequence type, stored as blocks: see [Lists as blocks](list.md).
 - `Cell` shares state between requests: a counter 700,000 requests/s on 12 cores (Go 330,000, hyper 300,000), a
   dictionary of 10,000 with 5 % changes 790,000 (340,000, 306,000).
@@ -25,5 +27,5 @@ The server half works: `main : Task String ()`, files, processes, TCP and HTTP, 
   not change: `programs/links` builds in 0.35 s after an edit, 4.4 s with `--release`.
 - Packages from directories and git repositories: `elmx.toml`, `elmx.lock`, `add`, `remove`, `update`, `tree`
   (`elmx help`). `packages/token` is one, which `programs/links` uses.
-- Next: an HTTP client. Handing work between cores only if measured to pay.
+- Next: an HTTP client, on streams. Handing work between cores only if measured to pay.
 - Open: TLS, PostgreSQL, large request bodies (hyper is faster), long computations starving other connections of their core.

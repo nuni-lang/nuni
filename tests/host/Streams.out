@@ -1,0 +1,67 @@
+count [1,2,3,4,5,6,7]
+empty []
+map [2,4,6,8,10]
+filter [2,4,6,8]
+filter none []
+filterMap [1,3]
+take [1,2,3,4]
+take 0 []
+take many [1,2,3,4]
+take endless [1,2,3]
+drop [5,6,7,8,9]
+drop all []
+takeWhile [1,2,3,4]
+scan [1,0,3,0,6,0,10,0,-10]
+groupsOf [3,7,5]
+groupsOf even [3,3]
+append [1,2,3,4,10,11]
+concatMap [11,21,22,31,32,33,41,42,43,44]
+zip [3,8,15,24,35,48,63]
+zip short [2,3]
+mapTask 1 [1,2,3,4,5]
+mapTask 3 [1,2,3,4,5,6,7,8,9,10]
+mapTask 100 [1,2,3,4,5,6,7,8,9,10]
+mapTask none []
+mapTask fails fails: five
+buffer [1,2,3,4,5,6,7,8,9,10]
+buffer fails fails: end
+merge [1,2,5,3,4]
+merge none []
+timeout fails: late
+in time [1,2]
+mapError fails: BAD
+onError [1,2,3]
+lines [3,2,0,2]
+lines none []
+lines ended [1,0]
+lines cut [1,1]
+lines short [3,3]
+lines long fails: long
+limit [2,2]
+over limit fails: much
+text [1,1,1,1,1]
+text broken [1,2]
+to the end: ok +a -a
+stopped early: ok +a -a
+first: ok +a +b -b -a
+one after the other: ok +a -a +b -b
+one in the other: ok +a +1 -1 +2 -2 -a
+early in the other: ok +a +1 -1 -a
+zip: ok +a +b -b -a
+failed: x +a -a
+failed taker: x +a -a
+goes on: ok +a -a +b -b
+cancelled: ok +a -a
+cancelled while it opens: ok -late
+cancelled buffer: ok +a -a
+early buffer: ok +a -a
+early mapTask: ok +a -a
+failed merge: x +a -a
+slow to close: ok -slow
+at once 820 0 5
+made ahead some
+1;2;3;4;5;
+last
+1
+2
+sink fails: three
