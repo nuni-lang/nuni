@@ -106,6 +106,9 @@ part images tipe =
         Unit ->
             succeed Closed
 
+        UnresolvedType ->
+            new (Flexible anyDepth) |> map Open
+
 
 {-| A type from the types in it, if one of them has variables.
 -}

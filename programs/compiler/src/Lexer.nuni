@@ -197,11 +197,11 @@ position countsReturns source at end line column =
 
 {-| The line and the column of a byte.
 -}
-positionOf : Lexed -> Int -> ( Int, Int )
-positionOf lexed at =
-    case tokenAt lexed.tokens at 0 (List.length lexed.tokens) of
+positionOf : { a | source : Bytes, tokens : List Token } -> Int -> ( Int, Int )
+positionOf { source, tokens } at =
+    case tokenAt tokens at 0 (List.length tokens) of
         Just token ->
-            position (token.kind /= Whitespace && token.kind /= MultiString) lexed.source token.start at token.line token.column
+            position (token.kind /= Whitespace && token.kind /= MultiString) source token.start at token.line token.column
 
         Nothing ->
             ( 1, 1 )

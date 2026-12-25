@@ -3,7 +3,8 @@ module TypeTest exposing (types, wrong)
 import Bytes
 import Dump
 import Expect exposing (Expectation)
-import Program exposing (Source, What(..))
+import Program exposing (Source)
+import Report exposing (Phase(..))
 import Test exposing (Test, describe, test)
 
 
@@ -53,7 +54,7 @@ instance Chain Maybe where
     }
 
 
-check : String -> Result Program.Problem (List Program.Checked)
+check : String -> Result (List Program.Found) (List Program.Checked)
 check text =
     Program.check { isNoting = False }
         [ basics
@@ -73,8 +74,8 @@ typesOf text =
                 |> Maybe.map (Dump.definitions >> String.lines >> List.filter (\line -> line /= ""))
                 |> Maybe.withDefault []
 
-        Err problem ->
-            [ Dump.problem problem ]
+        Err found ->
+            List.concatMap (\{ path, tree, reports } -> Dump.problems path tree reports) found
 
 
 types : Test
@@ -105,19 +106,19 @@ types =
         ]
 
 
-isTypeProblem : String -> Expectation
-isTypeProblem text =
+phasesOf : String -> List Phase
+phasesOf text =
     case check text of
-        Err { what } ->
-            case what of
-                Types _ _ ->
-                    Expect.pass
-
-                _ ->
-                    Expect.fail "another problem"
+        Err found ->
+            List.concatMap .reports found |> List.map .phase
 
         Ok _ ->
-            Expect.fail "no problem"
+            []
+
+
+isTypeProblem : String -> Expectation
+isTypeProblem text =
+    phasesOf text |> Expect.equal [ Types ]
 
 
 wrong : Test
@@ -130,17 +131,5 @@ wrong =
         , test "the steps of a do are of one type"
             (\_ -> isTypeProblem "x =\n    do\n        a <- Just True\n        a\n")
         , test "a name that is not there is found"
-            (\_ ->
-                case check "x =\n    nothing\n" of
-                    Err { what } ->
-                        case what of
-                            Name _ _ ->
-                                Expect.pass
-
-                            _ ->
-                                Expect.fail "another problem"
-
-                    Ok _ ->
-                        Expect.fail "no problem"
-            )
+            (\_ -> phasesOf "x =\n    nothing\n" |> Expect.equal [ Names ])
         ]

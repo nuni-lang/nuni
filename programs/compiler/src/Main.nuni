@@ -3,7 +3,8 @@ module Main exposing (main)
 {-| The front end of nuni, written in nuni: `compiler tokens FILE...` and `compiler cst FILE...` print what
 `nuni dump` does. `compiler types LIBRARY FILE...` prints the types of a program's modules and of the library's, which
 are in the folder `LIBRARY`, as `nuni dump types PROJECT` does, and those of all expressions with `--expressions` before
-the folder. `compiler parse ROUNDS FILE...` and `compiler check ROUNDS LIBRARY FILE...` measure how long it takes.
+the folder. `compiler problems LIBRARY FILE...` prints what is wrong, as `nuni check --message-format short` does.
+`compiler parse ROUNDS FILE...` and `compiler check ROUNDS LIBRARY FILE...` measure how long it takes.
 -}
 
 import Bytes exposing (Bytes)
@@ -39,12 +40,15 @@ main =
         "types" :: library :: paths ->
             readProgram library paths |> Task.andThen (Program.check { isNoting = False } >> printTypes Dump.definitions)
 
+        "problems" :: library :: paths ->
+            readProgram library paths |> Task.andThen (Program.check { isNoting = False } >> printFound)
+
         "check" :: rounds :: library :: paths ->
             readProgram library paths
                 |> Task.andThen (\sources -> checkRounds (String.toInt rounds |> Maybe.withDefault 1) sources)
 
         _ ->
-            Task.fail "usage: compiler tokens|cst FILE..., types [--expressions] LIBRARY FILE..., parse ROUNDS FILE... or check ROUNDS LIBRARY FILE..."
+            Task.fail "usage: compiler tokens|cst FILE..., types [--expressions] LIBRARY FILE..., problems LIBRARY FILE..., parse ROUNDS FILE... or check ROUNDS LIBRARY FILE..."
 
 
 readProgram : String -> List String -> Task String (List Source)
@@ -91,7 +95,7 @@ modulesIn folder =
         |> Task.map List.concat
 
 
-printTypes : (Program.Checked -> String) -> Result Program.Problem (List Program.Checked) -> Task String ()
+printTypes : (Program.Checked -> String) -> Result (List Program.Found) (List Program.Checked) -> Task String ()
 printTypes show result =
     case result of
         Ok modules ->
@@ -100,8 +104,23 @@ printTypes show result =
                 |> String.join "\n"
                 |> Console.write
 
-        Err problem ->
-            Task.fail (Dump.problem problem)
+        Err found ->
+            Task.fail (describe found)
+
+
+printFound : Result (List Program.Found) (List Program.Checked) -> Task String ()
+printFound result =
+    case result of
+        Ok _ ->
+            Task.succeed ()
+
+        Err found ->
+            Task.fail (describe found)
+
+
+describe : List Program.Found -> String
+describe found =
+    List.concatMap (\one -> Dump.problems one.path one.tree one.reports) found |> String.join "\n"
 
 
 {-| Checks a program a number of times and says how long the fastest round took.
@@ -116,14 +135,14 @@ checkRounds rounds sources =
         ( best, Ok found ) :: _ ->
             Console.print (String.fromInt found ++ " definitions, best " ++ String.fromFloat best ++ " ms, all " ++ String.fromFloat (Time.elapsed () - begun) ++ " ms")
 
-        ( _, Err problem ) :: _ ->
-            Task.fail (Dump.problem problem)
+        ( _, Err found ) :: _ ->
+            Task.fail (describe found)
 
         [] ->
             Task.succeed ()
 
 
-checkRound : List Source -> ( Float, Result Program.Problem Int )
+checkRound : List Source -> ( Float, Result (List Program.Found) Int )
 checkRound sources =
     let
         begun =
@@ -228,7 +247,7 @@ tokens path source =
             Lexer.lex source
     in
     Console.write (Dump.tokens lexed)
-        |> Task.andThen (\_ -> printProblems (Dump.problems path lexed lexed.problems))
+        |> Task.andThen (\_ -> printProblems (Dump.problems path lexed (List.map Program.problem lexed.problems)))
 
 
 tree : String -> Bytes -> Task x ()
@@ -241,7 +260,7 @@ tree path source =
             Parse.Module.parse { isKernel = False, isPackage = False } lexed
     in
     Console.write (Dump.nodes parsed.nodes)
-        |> Task.andThen (\_ -> printProblems (Dump.problems path lexed parsed.problems))
+        |> Task.andThen (\_ -> printProblems (Dump.problems path lexed (List.map Program.problem parsed.problems)))
 
 
 printProblems : List String -> Task x ()

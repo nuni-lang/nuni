@@ -10,10 +10,11 @@ import Dict exposing (Dict)
 import Infer.Class
 import Infer.Expression
 import Infer.Scheme
-import Infer.State as State exposing (Env, Problem, Step(..))
-import Interface exposing (Instances, Interface, Reference(..), World)
+import Infer.State as State exposing (Env, Problem, State, Step(..), What(..))
+import Interface exposing (Instances, Interface, Reference(..), Variant, World)
+import Report exposing (Phase(..), Report)
 import Resolved exposing (Module)
-import Tree exposing (Span)
+import Tree exposing (Span, Tree)
 import Type exposing (Scheme)
 
 
@@ -25,15 +26,16 @@ type alias Typed =
     , interface : Interface
     , instances : Instances
     , superclasses : Dict String (List String)
+    , unions : Dict String (List Variant)
     , definitions : List ( String, Scheme )
     , expressions : List ( Span, Scheme )
     }
 
 
-{-| Finds the types of a module that has some number of tokens.
+{-| Finds the types of a module that has this tree, and what is wrong with them.
 -}
-module_ : World -> { isNoting : Bool, tokens : Int } -> Module -> Result Problem Typed
-module_ world { isNoting, tokens } resolved =
+module_ : World -> { isNoting : Bool } -> Tree -> Module -> ( Typed, List Report )
+module_ world { isNoting } tree resolved =
     let
         written =
             List.map (\{ className, head, context } -> ( ( className, head ), context )) resolved.instances |> Dict.fromList
@@ -46,36 +48,64 @@ module_ world { isNoting, tokens } resolved =
             , superclasses = Dict.union resolved.superclasses world.superclasses
             , isNoting = isNoting
             }
+
+        first =
+            State.start (List.length tree.tokens)
     in
-    case State.every (Infer.Expression.group env) resolved.groups (State.start tokens) of
+    case State.every (Infer.Expression.group env) resolved.groups first of
         Failed problem ->
-            Err problem
+            ( typed world env resolved first, [ report tree problem ] )
 
-        Done _ { slots, schemes, seen } ->
-            let
-                schemeOf binder =
-                    List.get binder schemes |> Maybe.withDefault (Type.mono Type.Unit)
+        Done _ state ->
+            ( typed world env resolved state, [] )
 
-                known _ reference =
-                    case reference of
-                        Here binder ->
-                            Known (schemeOf binder)
 
-                        Known _ ->
-                            reference
+typed : World -> Env -> Module -> State -> Typed
+typed world env resolved { slots, schemes, seen } =
+    let
+        schemeOf binder =
+            List.get binder schemes |> Maybe.withDefault (Type.mono Type.Unit)
 
-                { exposed } =
-                    resolved
-            in
-            Ok
-                { name = resolved.name
-                , interface =
-                    { exposed
-                        | values = Dict.map known exposed.values
-                        , operators = Dict.map (\_ operator -> { operator | function = known "" operator.function }) exposed.operators
-                    }
-                , instances = Dict.filter (\id _ -> not (Dict.member id world.instances)) env.instances
-                , superclasses = resolved.superclasses
-                , definitions = List.map (\{ name, binder } -> ( name, schemeOf binder )) resolved.definitions
-                , expressions = List.map (\( span, tipe ) -> ( span, Infer.Scheme.rename slots tipe )) seen
-                }
+        known _ reference =
+            case reference of
+                Here binder ->
+                    Known (schemeOf binder)
+
+                Known _ ->
+                    reference
+
+        { exposed } =
+            resolved
+    in
+    { name = resolved.name
+    , interface =
+        { exposed
+            | values = Dict.map known exposed.values
+            , operators = Dict.map (\_ operator -> { operator | function = known "" operator.function }) exposed.operators
+        }
+    , instances = Dict.filter (\id _ -> not (Dict.member id world.instances)) env.instances
+    , superclasses = resolved.superclasses
+    , unions = List.map (\{ id, variants } -> ( id, variants )) resolved.unions |> Dict.fromList
+    , definitions = List.map (\{ name, binder } -> ( name, schemeOf binder )) resolved.definitions
+    , expressions = List.map (\( span, tipe ) -> ( span, Infer.Scheme.rename slots tipe )) seen
+    }
+
+
+report : Tree -> Problem -> Report
+report tree { token, what } =
+    let
+        at =
+            Tree.place tree { first = token, end = token + 1 }
+    in
+    case what of
+        Mismatch ->
+            Report.error Types 4001 at "the types do not match"
+
+        Infinite ->
+            Report.error Types 4002 at "this would need an infinite type"
+
+        NotInClass name ->
+            Report.error Types 4007 at ("the type is not in " ++ name)
+
+        Ambiguous name ->
+            Report.error Types 4009 at ("which type in " ++ name ++ " is not known")

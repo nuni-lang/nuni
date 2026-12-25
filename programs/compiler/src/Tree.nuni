@@ -1,15 +1,16 @@
-module Tree exposing (Tree, Span, Name, parse, kind, children, span, own, names, name, operator, text, splitName, isUpper)
+module Tree exposing (Tree, Span, Name, parse, kind, children, span, place, own, names, name, operator, text, splitName, isUpper)
 
 {-| Looking at the tree of a module: what is under a node, and which names stand in it.
 
-@docs Tree, Span, Name, parse, kind, children, span, own, names, name, operator, text, splitName, isUpper
+@docs Tree, Span, Name, parse, kind, children, span, place, own, names, name, operator, text, splitName, isUpper
 
 -}
 
 import Bytes exposing (Bytes)
 import Lexer
 import Parse.Module
-import Problem exposing (Report)
+import Problem
+import Report exposing (Place)
 import Syntax exposing (Node, NodeKind(..))
 import Token exposing (Kind(..), Token)
 
@@ -39,9 +40,9 @@ type alias Name =
     }
 
 
-{-| The tree of a module, or what is wrong with its text.
+{-| The tree of a module, and what is wrong with its text.
 -}
-parse : { isKernel : Bool, isPackage : Bool } -> Bytes -> Result (List Report) Tree
+parse : { isKernel : Bool, isPackage : Bool } -> Bytes -> ( Tree, List Problem.Report )
 parse options source =
     let
         lexed =
@@ -50,11 +51,7 @@ parse options source =
         parsed =
             Parse.Module.parse options lexed
     in
-    if List.isEmpty parsed.problems then
-        Ok { source = source, tokens = lexed.tokens, nodes = parsed.nodes }
-
-    else
-        Err parsed.problems
+    ( { source = source, tokens = lexed.tokens, nodes = parsed.nodes }, parsed.problems )
 
 
 {-| The kind of a node.
@@ -86,6 +83,15 @@ span tree node =
 
         Nothing ->
             { first = 0, end = 0 }
+
+
+{-| The bytes of some tokens.
+-}
+place : Tree -> Span -> Place
+place tree { first, end } =
+    { start = List.get first tree.tokens |> Maybe.map .start |> Maybe.withDefault 0
+    , end = List.get (end - 1) tree.tokens |> Maybe.map .end |> Maybe.withDefault 0
+    }
 
 
 skipTrivia : Tree -> Int -> Int

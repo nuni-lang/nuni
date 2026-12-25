@@ -1,6 +1,6 @@
 module Resolved exposing
     ( Module, Union, Instance
-    , Expression, Meaning(..), Pattern(..), Binding(..), Definition, Signature(..), Annotation
+    , Expression, Meaning(..), Pattern, Shape(..), Binding(..), Definition, Signature(..), Annotation
     , binders, boundBy, ordered
     )
 
@@ -17,7 +17,7 @@ it where it is defined, so no two are alike.
 
 # Values
 
-@docs Expression, Meaning, Pattern, Binding, Definition, Signature, Annotation
+@docs Expression, Meaning, Pattern, Shape, Binding, Definition, Signature, Annotation
 
 
 # Bindings
@@ -28,7 +28,7 @@ it where it is defined, so no two are alike.
 
 import Dict exposing (Dict)
 import Graph
-import Interface exposing (Interface)
+import Interface exposing (Interface, Variant)
 import Tree exposing (Span)
 import Type exposing (Constraint, Scheme, Type)
 
@@ -49,11 +49,12 @@ type alias Module =
 
 
 {-| A custom type: the types of everything its constructors hold, with its parameters as variables, and the classes it
-derives. A type the runtime makes has none that can be seen.
+derives. A type the runtime makes has nothing that can be seen.
 -}
 type alias Union =
     { id : String
     , parameters : Int
+    , variants : List Variant
     , fields : List (Type Int)
     , deriving_ : List String
     , isBuiltIn : Bool
@@ -78,7 +79,7 @@ type alias Expression =
 
 
 {-| What an expression is. Of a literal only the kind matters to its type. `Kernel` is a function of the runtime, which
-has whatever type is asked of it.
+has whatever type is asked of it, and so has `Unresolved`, which stands for what has a problem that is reported.
 -}
 type Meaning
     = IntLiteral
@@ -101,15 +102,25 @@ type Meaning
     | If (List ( Expression, Expression )) Expression
     | Case Expression (List ( Pattern, Expression ))
     | Let (List (List Binding)) Expression
+    | Unresolved
 
 
-{-| A pattern. The names it binds have the number they go by.
+{-| A pattern and where it stands.
 -}
-type Pattern
+type alias Pattern =
+    { span : Span
+    , shape : Shape
+    }
+
+
+{-| What a pattern is. The names it binds have the number they go by, and a literal has its text as it is written, with
+its quotes. A constructor has the type it is of and its name there. `UnresolvedPattern` has a problem that is reported.
+-}
+type Shape
     = Anything
-    | IntPattern
-    | StringPattern
-    | CharPattern
+    | IntPattern String
+    | StringPattern String
+    | CharPattern String
     | UnitPattern
     | Bind String Int
     | As Pattern String Int
@@ -117,7 +128,8 @@ type Pattern
     | ListPattern (List Pattern)
     | ConsPattern Pattern Pattern
     | FieldsPattern (List ( String, Int ))
-    | ConstructorPattern Scheme (List Pattern)
+    | ConstructorPattern { union : String, name : String, scheme : Scheme } (List Pattern)
+    | UnresolvedPattern (List Pattern)
 
 
 {-| A definition in a `let` or at the top of a module, or a pattern in a `let` that takes a value apart.
@@ -164,7 +176,7 @@ binders pattern =
 
 addBinders : Pattern -> List ( String, Int ) -> List ( String, Int )
 addBinders pattern found =
-    case pattern of
+    case pattern.shape of
         Bind name binder ->
             List.push ( name, binder ) found
 
@@ -184,6 +196,9 @@ addBinders pattern found =
             found ++ fields
 
         ConstructorPattern _ parts ->
+            List.foldl addBinders found parts
+
+        UnresolvedPattern parts ->
             List.foldl addBinders found parts
 
         _ ->

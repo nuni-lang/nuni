@@ -4,6 +4,7 @@ import Bytes
 import Dump
 import Expect
 import Lexer exposing (Lexed)
+import Program
 import Test exposing (Test, describe, test)
 
 
@@ -18,7 +19,7 @@ problemsOf text =
         all =
             lexed text
     in
-    Dump.problems "A" all all.problems
+    Dump.problems "A" all (List.map Program.problem all.problems)
 
 
 tokens : Test

@@ -1,11 +1,11 @@
 module Interface exposing
-    ( Interface, Reference(..), Named(..), Constructor, Class, Method, Operator, Associativity(..), empty
+    ( Interface, Reference(..), Named(..), Constructor, Variant, Class, Method, Operator, Associativity(..), empty
     , World, Instances, emptyWorld, add
     )
 
 {-| What modules know of each other.
 
-@docs Interface, Reference, Named, Constructor, Class, Method, Operator, Associativity, empty
+@docs Interface, Reference, Named, Constructor, Variant, Class, Method, Operator, Associativity, empty
 
 
 # All of them
@@ -45,10 +45,20 @@ type Named
     | Alias (List String) (Type String)
 
 
-{-| A constructor: its type as a function and how many arguments it takes. That of a record alias is no pattern.
+{-| A constructor: its type as a function, how many arguments it takes, and the type it is of, which for that of a record
+alias is `""`: it is no pattern.
 -}
 type alias Constructor =
     { scheme : Scheme
+    , arity : Int
+    , union : String
+    }
+
+
+{-| A constructor by its name, with how many arguments it takes.
+-}
+type alias Variant =
+    { name : String
     , arity : Int
     }
 
@@ -99,12 +109,13 @@ empty =
 
 
 {-| Everything known of the modules that are done: their interfaces by name, the instances in them, and what other
-classes a class needs.
+classes a class needs. `unions` has all constructors of every custom type, also those that no other module can name.
 -}
 type alias World =
     { interfaces : Dict String Interface
     , instances : Instances
     , superclasses : Dict String (List String)
+    , unions : Dict String (List Variant)
     }
 
 
@@ -118,14 +129,24 @@ type alias Instances =
 -}
 emptyWorld : World
 emptyWorld =
-    { interfaces = Dict.empty, instances = Dict.empty, superclasses = Dict.empty }
+    { interfaces = Dict.empty, instances = Dict.empty, superclasses = Dict.empty, unions = Dict.empty }
 
 
 {-| A world with one more module.
 -}
-add : { a | name : String, interface : Interface, instances : Instances, superclasses : Dict String (List String) } -> World -> World
+add :
+    { a
+        | name : String
+        , interface : Interface
+        , instances : Instances
+        , superclasses : Dict String (List String)
+        , unions : Dict String (List Variant)
+    }
+    -> World
+    -> World
 add done world =
     { interfaces = Dict.insert done.name done.interface world.interfaces
     , instances = Dict.union done.instances world.instances
     , superclasses = Dict.union done.superclasses world.superclasses
+    , unions = Dict.union done.unions world.unions
     }

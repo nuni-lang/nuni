@@ -1,17 +1,15 @@
-module Dump exposing (definitions, expressions, nodes, problem, problems, tokens)
+module Dump exposing (definitions, expressions, nodes, problems, tokens)
 
 {-| What `nuni dump` and `nuni check` print, so that the two compilers can be compared.
 
-@docs tokens, nodes, problems, definitions, expressions, problem
+@docs tokens, nodes, problems, definitions, expressions
 
 -}
 
 import Bytes exposing (Bytes)
-import Infer.State
 import Lexer exposing (Lexed)
-import Problem exposing (Problem(..), Report)
 import Program exposing (Checked)
-import Resolve.Scope
+import Report exposing (Report)
 import Syntax exposing (Node)
 import Token exposing (Kind(..), Token)
 import Tree exposing (Tree)
@@ -118,15 +116,14 @@ hexadecimal value =
 
 {-| Problems, one per line and in order, with the path of their file.
 -}
-problems : String -> Lexed -> List Report -> List String
-problems path lexed reports =
-    reports
-        |> List.sortWith compareReports
+problems : String -> { a | source : Bytes, tokens : List Token } -> List Report -> List String
+problems path text reports =
+    Report.order reports
         |> List.map
             (\report ->
                 let
                     ( line, column ) =
-                        Lexer.positionOf lexed report.start
+                        Lexer.positionOf text report.start
                 in
                 path
                     ++ ":"
@@ -134,23 +131,18 @@ problems path lexed reports =
                     ++ ":"
                     ++ String.fromInt column
                     ++
-                        (if report.problem == NestedTooDeep then
-                            ": limit"
+                        (if Report.isLimit report then
+                            ": limit ["
 
                          else
-                            ": error"
+                            ": error ["
                         )
-                    ++ " [syntax "
-                    ++ String.fromInt (Problem.code report.problem)
+                    ++ Report.phaseToString report.phase
+                    ++ " "
+                    ++ String.fromInt report.code
                     ++ "]: "
-                    ++ Problem.message report.problem
+                    ++ report.message
             )
-
-
-compareReports : Report -> Report -> Order
-compareReports a b =
-    compare ( a.start, a.end, ( Problem.code a.problem, Problem.message a.problem ) )
-        ( b.start, b.end, ( Problem.code b.problem, Problem.message b.problem ) )
 
 
 
@@ -189,51 +181,3 @@ position tree token =
 
         Nothing ->
             "end"
-
-
-{-| What is wrong with a program. What the problem is with names and types is said in few words only.
--}
-problem : Program.Problem -> String
-problem { path, what } =
-    path
-        ++
-            (case what of
-                Program.Text reports ->
-                    ": " ++ String.fromInt (List.length reports) ++ " syntax problems"
-
-                Program.Name at found ->
-                    ", byte "
-                        ++ String.fromInt at
-                        ++
-                            (case found of
-                                Resolve.Scope.Unknown name ->
-                                    ": I do not know `" ++ name ++ "`"
-
-                                Resolve.Scope.OperatorsConflict ->
-                                    ": these operators need parentheses"
-
-                                Resolve.Scope.OnlyForPlatforms ->
-                                    ": ports and effect modules are for platforms"
-                            )
-
-                Program.Types at found ->
-                    ", byte "
-                        ++ String.fromInt at
-                        ++
-                            (case found of
-                                Infer.State.Mismatch ->
-                                    ": the types do not match"
-
-                                Infer.State.Infinite ->
-                                    ": the type would be infinite"
-
-                                Infer.State.NotInClass name ->
-                                    ": the type is not in " ++ name
-
-                                Infer.State.Ambiguous name ->
-                                    ": which type in " ++ name ++ " is not known"
-                            )
-
-                Program.Unreachable names ->
-                    "these modules import each other or some that are not there: " ++ String.join ", " names
-            )

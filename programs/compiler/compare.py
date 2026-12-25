@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compares this front end with the Rust one: compare.py tokens|cst|types|expressions [--damage SEED] [--jobs N] [PLACE...]
+"""Compares this front end with the Rust one: compare.py tokens|cst|types|expressions|problems [--damage SEED] [--phase NAME] [--jobs N] [PLACE...]
 
 Without places it takes every .nuni file of the repository. With --damage each file is changed at a few places first, so
 that most have errors. Both must print the same, problems included.
@@ -8,14 +8,19 @@ For types and expressions the places are programs, one file or a folder with a n
 out. Without places it takes the projects in programs/ and every file that is a program, but for modules with the name of
 one of the library, which this front end does not know apart, and `doubling`, whose type is 2^30 long written out: the Rust
 one keeps types that are the same once.
+
+For problems the places are files, by default the conformance and bank programs of the phases after the text's, and
+what counts is what `check` says is wrong with each, of one phase only with --phase NAME. Those with problems in their
+text are left out. A table says how many of each kind are the same, missing and wrong.
 """
 
-import argparse, concurrent.futures, os, pathlib, random, re, subprocess, sys, tempfile
+import argparse, collections, concurrent.futures, os, pathlib, random, re, shutil, subprocess, sys, tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 RUST = os.environ.get("NUNI", ROOT / "target/gate/nuni")
 NUNI = os.environ.get("NUNI_IN_NUNI", HERE / ".nuni/Main")
+TALLY = collections.defaultdict(collections.Counter)
 LEXICAL = {f"[syntax {n}]" for n in (1002, 1004, 1005, 1006, 1011, 1012, 1013, 1014, 1019)}
 PIECES = """( ) [ ] { } , \\ _ -> => = | : :: .. . - -- {- -} {-| \" \"\"\" ' ' + ++ |> let in if then else case of do <- type alias
 module exposing import as where class instance deriving port infix effect x X A.b A. 0x 0xF 01 1. 1.5 1e 1e5 \\n \\u{ é É 世""".split() + ["\n", "\n\n", "\n    ", " ", "  ", "\t", "\r", "\0", "\n  }"]
@@ -117,10 +122,56 @@ def compare_types(what, path):
     return path, False, None, sum(map(len, theirs.values()))
 
 
+def said(text, base, phase):
+    """What is wrong by the lines of a check: file, line and column, the phase and code, and the message."""
+    lines = (line.removeprefix(str(base)).lstrip("/") for line in text.splitlines())
+    return sorted(line for line in lines if re.search(rf": (error|limit) \[{phase or ''}", line))
+
+
+def compare_problems(phase, path, scratch):
+    """`path` is a file, or a folder `src` of a program, which is made a project for the Rust one."""
+    place = base = pathlib.Path(path)
+    files = [path]
+    if place.is_dir():
+        base = pathlib.Path(tempfile.mkdtemp(dir=scratch))
+        (base / "nuni.toml").write_text('[project]\nname = "x"\n')
+        shutil.copytree(place, base / "src")
+        files = sorted(map(str, (base / "src").rglob("*.nuni")))
+        place = base
+    rust = subprocess.run([RUST, "check", "--message-format", "short", place], capture_output=True, text=True, timeout=60)
+    if ": error [syntax " in rust.stderr:
+        return path, True, None
+    theirs = said(rust.stderr, base, phase)
+    nuni = subprocess.run([NUNI, "problems", ROOT / "library", *files], capture_output=True, text=True, timeout=10)
+    ours = said(nuni.stderr, base, phase)
+    counts = collections.Counter(theirs), collections.Counter(ours)
+    missing, more = counts[0] - counts[1], counts[1] - counts[0]
+    for part, lines in ("same", counts[0] & counts[1]), ("missing", missing), ("wrong", more):
+        for line, count in lines.items():
+            TALLY[re.search(r"\[(\w+ \d+)\]", line).group(1)][part] += count
+    crashed = nuni.returncode and not re.search(r": (error|limit) \[", nuni.stderr)
+    if not (missing or more or crashed):
+        return path, bool(theirs), None
+    told = [f"\n  Rust {line}" for line in missing] + [f"\n  nuni {line}" for line in more]
+    return path, True, "".join(told or [f"\n  nuni ends with {nuni.returncode}: {nuni.stderr[:300]}"])
+
+
+def programs(files):
+    """The files, but those of a program of several modules as its folder."""
+    found = []
+    for file in files:
+        folder = file.split("/src/")[0] + "/src"
+        place = folder if "/src/" in file and len(list(pathlib.Path(folder).rglob("*.nuni"))) > 1 else file
+        if place not in found[-1:]:
+            found.append(place)
+    return found
+
+
 def main():
     options = argparse.ArgumentParser()
-    options.add_argument("what", choices=["tokens", "cst", "types", "expressions"])
+    options.add_argument("what", choices=["tokens", "cst", "types", "expressions", "problems"])
     options.add_argument("--damage")
+    options.add_argument("--phase", choices=["imports", "names", "types", "patterns", "main"])
     options.add_argument("--jobs", type=int, default=4)
     options.add_argument("--show", type=int, default=10)
     options.add_argument("files", nargs="*")
@@ -131,14 +182,21 @@ def main():
     if typed and not o.files:
         projects = {f.parent for f in ROOT.glob("programs/*/nuni.toml")}
         files = [str(p) for p in projects] + [f for f in files if not re.search("/(library|programs|prelude)/|/doubling|explicit-list/src/List|shadowed/src/Json/Decode", f)]
+    if o.what == "problems" and not o.files:
+        files = [f for f in files if re.search("/tests/(conformance|bank)/", f) and not re.search("/conformance/(lex|layout|grammar)/", f)]
+        files = programs(files)
     scratch = tempfile.mkdtemp()
     with concurrent.futures.ThreadPoolExecutor(o.jobs) as pool:
-        results = list(pool.map(lambda f: compare_types(o.what, f) if typed else compare(o.what, f, o.damage, scratch), files))
+        results = list(pool.map(lambda f: compare_problems(o.phase, f, scratch) if o.what == "problems" else compare_types(o.what, f) if typed else compare(o.what, f, o.damage, scratch), files))
     wrong = [(path, difference) for path, _, difference, *_ in results if difference]
     for path, difference in wrong[: o.show]:
         print(f"{path}: {difference}")
+    for kind, counts in sorted(TALLY.items()):
+        print(f"{kind:14}" + "".join(f"{counts[part]:6} {part}" for part in ("same", "missing", "wrong")))
     if typed:
         print(f"{sum(lines for _, _, _, *same in results for lines in same)} types are the same")
+    if not wrong or o.damage is None:
+        shutil.rmtree(scratch)
     print(f"{len(results)} files, {sum(bad for _, bad, *_ in results)} with problems, {len(wrong)} differ")
     sys.exit(bool(wrong))
 

@@ -10,7 +10,7 @@ import Dict
 import Interface exposing (Associativity(..), Operator, Reference(..))
 import Resolve.Scope as Scope exposing (Problem, Scope, What(..))
 import Resolve.Type
-import Resolved exposing (Binding(..), Definition, Expression, Meaning(..), Pattern(..), Signature(..))
+import Resolved exposing (Binding(..), Definition, Expression, Meaning(..), Pattern, Shape(..), Signature(..))
 import Syntax exposing (NodeKind(..))
 import Token
 import Tree exposing (Name, Span)
@@ -75,6 +75,9 @@ pattern scope node =
         tree =
             scope.tree
 
+        here shape =
+            { span = Tree.span tree node, shape = shape }
+
         parts =
             Tree.children tree node |> Try.each (pattern scope)
 
@@ -83,44 +86,55 @@ pattern scope node =
     in
     case Tree.kind tree node of
         PVar ->
-            Ok (Bind name.text name.token)
+            Ok (here (Bind name.text name.token))
 
         PAnything ->
-            Ok Anything
+            Ok (here Anything)
 
         PLiteral ->
+            let
+                written =
+                    Tree.own tree node |> List.map (Tree.text tree) |> String.concat
+            in
             Ok
-                (case literal scope node of
-                    StringLiteral ->
-                        StringPattern
+                (here
+                    (case literal scope node of
+                        StringLiteral ->
+                            StringPattern written
 
-                    CharLiteral ->
-                        CharPattern
+                        CharLiteral ->
+                            CharPattern written
 
-                    _ ->
-                        IntPattern
+                        _ ->
+                            IntPattern written
+                    )
                 )
 
         PUnit ->
-            Ok UnitPattern
+            Ok (here UnitPattern)
 
         PTuple ->
-            Result.map TuplePattern parts
+            Result.map (TuplePattern >> here) parts
 
         PList ->
-            Result.map ListPattern parts
+            Result.map (ListPattern >> here) parts
 
         PCons ->
             Result.map conses parts
 
         PAs ->
-            Result.map (\inner -> As (only inner) name.text name.token) parts
+            Result.map (\inner -> here (As (only inner) name.text name.token)) parts
 
         PRecord ->
-            Tree.names tree node |> List.map (\{ text, token } -> ( text, token )) |> FieldsPattern |> Ok
+            Tree.names tree node |> List.map (\{ text, token } -> ( text, token )) |> FieldsPattern |> here |> Ok
 
         PCtor ->
-            Result.map2 (\constructor -> ConstructorPattern constructor.scheme) (Scope.find .constructors scope name) parts
+            Result.map2
+                (\{ union, scheme } ->
+                    ConstructorPattern { union = union, name = Tuple.second (Tree.splitName name.text), scheme = scheme } >> here
+                )
+                (Scope.find .constructors scope name)
+                parts
 
         _ ->
             -- Parentheses, which hold one pattern.
@@ -129,17 +143,18 @@ pattern scope node =
 
 only : List Pattern -> Pattern
 only parts =
-    List.head parts |> Maybe.withDefault Anything
+    List.head parts |> Maybe.withDefault { span = { first = 0, end = 0 }, shape = Anything }
 
 
+{-| `a :: b :: c` is `a` in front of `b :: c`.
+-}
 conses : List Pattern -> Pattern
 conses parts =
-    case List.last parts of
-        Just tail ->
-            List.foldr ConsPattern tail (List.take (List.length parts - 1) parts)
-
-        Nothing ->
-            Anything
+    let
+        inFront head tail =
+            { span = { first = head.span.first, end = tail.span.end }, shape = ConsPattern head tail }
+    in
+    List.foldr inFront (List.drop (List.length parts - 1) parts |> only) (List.take (List.length parts - 1) parts)
 
 
 
@@ -413,7 +428,7 @@ lines block scope from under =
                             (after rest (Scope.bindAll (Resolved.binders parameter) scope))
 
                 _ ->
-                    Result.map2 (chained UnitPattern) (expression scope line) (after rest scope)
+                    Result.map2 (chained { span = Tree.span scope.tree line, shape = UnitPattern }) (expression scope line) (after rest scope)
 
         [] ->
             Err { token = block.first, what = Unknown "" }

@@ -30,6 +30,8 @@ Aliases are gone: they are put in where they are used. A constructor goes by its
 `Dict.Dict`. A record's fields are in the order of their names, and `Record fields rest` has those of `rest` too, which
 is a variable or `NoFields`.
 
+`UnresolvedType` stands where a type is written that no one knows. That is reported, so it fits everything.
+
 -}
 type Type v
     = Variable v
@@ -40,6 +42,7 @@ type Type v
     | Record (List (Field v)) (Type v)
     | NoFields
     | Unit
+    | UnresolvedType
 
 
 {-| A field of a record.
@@ -184,6 +187,9 @@ substitute image tipe =
         Unit ->
             Unit
 
+        UnresolvedType ->
+            UnresolvedType
+
 
 {-| The variables of a type, each once, in the order in which they are first seen when it is printed.
 -}
@@ -217,6 +223,9 @@ addVariables tipe found =
             found
 
         Unit ->
+            found
+
+        UnresolvedType ->
             found
 
 
@@ -364,6 +373,9 @@ write name tipe before =
 
         Unit ->
             before ++ "()"
+
+        UnresolvedType ->
+            before ++ "?"
 
 
 {-| An argument of a constructor, in parentheses if it would not be read as one without them.

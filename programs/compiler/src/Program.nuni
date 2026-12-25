@@ -1,22 +1,19 @@
-module Program exposing (Source, Checked, Problem, What(..), check)
+module Program exposing (Source, Checked, Found, check, problem)
 
 {-| All modules of a program, each after those it imports and as many at once as there are cores.
 
-@docs Source, Checked, Problem, What, check
+@docs Source, Checked, Found, check, problem
 
 -}
 
 import Bytes exposing (Bytes)
-import Dict exposing (Dict)
 import Infer.Module exposing (Typed)
-import Infer.State
 import Interface exposing (World)
 import Problem
+import Report exposing (Phase(..), Report)
 import Resolve.Module exposing (Header)
-import Resolve.Scope
 import Set exposing (Set)
 import Tree exposing (Tree)
-import Try
 
 
 {-| The text of a module. Those of the library may use the runtime, and those of its core have no imports they do not
@@ -45,84 +42,116 @@ type alias Checked =
     }
 
 
-{-| Something wrong in a module, with its path.
+{-| What is wrong with the module at a path.
 -}
-type alias Problem =
+type alias Found =
     { path : String
-    , what : What
+    , tree : Tree
+    , reports : List Report
     }
 
 
-{-| Which part found it, and at which byte.
+{-| Finds the types of all modules, or what is wrong with those that have problems. A module that needs one of these is
+not looked at.
 -}
-type What
-    = Text (List Problem.Report)
-    | Name Int Resolve.Scope.What
-    | Types Int Infer.State.What
-    | Unreachable (List String)
-
-
-{-| Finds the types of all modules, or a problem in one of them.
--}
-check : { isNoting : Bool } -> List Source -> Result Problem (List Checked)
+check : { isNoting : Bool } -> List Source -> Result (List Found) (List Checked)
 check options sources =
-    List.parallelMap parse sources
-        |> Try.each identity
-        |> Result.andThen (rounds options Interface.emptyWorld Set.empty [])
-
-
-parse : Source -> Result Problem Parsed
-parse source =
-    case Tree.parse { isKernel = source.isLibrary, isPackage = source.isLibrary } source.text of
-        Ok tree ->
-            Ok { source = source, tree = tree, header = Resolve.Module.header { isCore = source.isCore } tree }
-
-        Err problems ->
-            Err { path = source.path, what = Text problems }
-
-
-{-| Checks the modules whose imports are all done, and then goes on with the others.
--}
-rounds : { isNoting : Bool } -> World -> Set String -> List Checked -> List Parsed -> Result Problem (List Checked)
-rounds options world done checked waiting =
     let
-        isReady { header } =
-            List.all (\{ name } -> Set.member name.text done || String.startsWith "Elm.Kernel." name.text) header.imports
+        parsed =
+            List.parallelMap parse sources
 
-        ( ready, others ) =
-            List.partition isReady waiting
+        ( whole, broken ) =
+            List.partition (\( _, { reports } ) -> List.isEmpty reports) parsed
+
+        names =
+            List.map (Tuple.first >> .header >> .name) parsed |> Set.fromList
     in
-    if List.isEmpty waiting then
-        Ok checked
+    rounds options Interface.emptyWorld names [] (List.map Tuple.second broken) (List.map Tuple.first whole)
 
-    else if List.isEmpty ready then
-        Err { path = "", what = Unreachable (List.map (.header >> .name) waiting) }
+
+{-| The problems and the successes among some results.
+-}
+split : List (Result x a) -> ( List x, List a )
+split results =
+    List.foldl
+        (\result ( failed, done ) ->
+            case result of
+                Ok success ->
+                    ( failed, List.push success done )
+
+                Err problems ->
+                    ( List.push problems failed, done )
+        )
+        ( [], [] )
+        results
+
+
+parse : Source -> ( Parsed, Found )
+parse source =
+    let
+        ( tree, problems ) =
+            Tree.parse { isKernel = source.isLibrary, isPackage = source.isLibrary } source.text
+    in
+    ( { source = source, tree = tree, header = Resolve.Module.header { isCore = source.isCore } tree }
+    , { path = source.path, tree = tree, reports = List.map problem problems }
+    )
+
+
+{-| A problem with the text of a module as every other part reports its own.
+-}
+problem : Problem.Report -> Report
+problem report =
+    Report.error Syntax (Problem.code report.problem) { start = report.start, end = report.end } (Problem.message report.problem)
+
+
+{-| Checks the modules whose imports are all done, and then goes on with the others. `left` are the names of those not
+done, of which some never are if there are problems.
+-}
+rounds : { isNoting : Bool } -> World -> Set String -> List Checked -> List Found -> List Parsed -> Result (List Found) (List Checked)
+rounds options world left checked broken waiting =
+    let
+        ( ready, others ) =
+            List.partition (\{ header } -> not (List.any (\{ name } -> Set.member name.text left) header.imports)) waiting
+    in
+    if List.isEmpty ready then
+        if List.isEmpty broken && List.isEmpty waiting then
+            Ok checked
+
+        else
+            Err (broken ++ List.map unreachable (List.filter (\_ -> List.isEmpty broken) waiting))
 
     else
-        List.parallelMap (one options world) ready
-            |> Try.each identity
-            |> Result.andThen
-                (\more ->
-                    rounds options
-                        (List.foldl (.typed >> Interface.add) world more)
-                        (List.foldl (.header >> .name >> Set.insert) done ready)
-                        (checked ++ more)
-                        others
-                )
+        let
+            ( failed, done ) =
+                List.parallelMap (one options world) ready |> split
+        in
+        rounds options
+            (List.foldl (.typed >> Interface.add) world done)
+            (List.foldl (.typed >> .name >> Set.remove) left done)
+            (checked ++ done)
+            (broken ++ failed)
+            others
 
 
-one : { isNoting : Bool } -> World -> Parsed -> Result Problem Checked
-one { isNoting } world { source, tree, header } =
-    Resolve.Module.module_ world { isCore = source.isCore } header tree
-        |> Result.mapError (\{ token, what } -> { path = source.path, what = Name (startOf tree token) what })
-        |> Result.andThen
-            (\resolved ->
-                Infer.Module.module_ world { isNoting = isNoting, tokens = List.length tree.tokens } resolved
-                    |> Result.map (\typed -> { tree = tree, typed = typed })
-                    |> Result.mapError (\{ token, what } -> { path = source.path, what = Types (startOf tree token) what })
-            )
+{-| A module in a cycle of imports, or one that imports such a module.
+-}
+unreachable : Parsed -> Found
+unreachable { source, tree } =
+    { path = source.path, tree = tree, reports = [ Report.error Imports 2005 { start = 0, end = 0 } "this module is in an import cycle, or needs one" ] }
 
 
-startOf : Tree -> Int -> Int
-startOf tree token =
-    List.get token tree.tokens |> Maybe.map .start |> Maybe.withDefault 0
+one : { isNoting : Bool } -> World -> Parsed -> Result Found Checked
+one options world { source, tree, header } =
+    let
+        ( resolved, unknown ) =
+            Resolve.Module.module_ world { isCore = source.isCore } header tree
+
+        ( typed, wrong ) =
+            Infer.Module.module_ world options tree resolved
+    in
+    case unknown ++ wrong of
+        [] ->
+            Ok { tree = tree, typed = typed }
+
+        reports ->
+            Err { path = source.path, tree = tree, reports = reports }

@@ -9,6 +9,7 @@ module Resolve.Module exposing (Header, header, module_)
 import Dict exposing (Dict)
 import Graph
 import Interface exposing (Associativity(..), Class, Interface, Method, Named(..), Operator, Reference(..), World)
+import Report exposing (Phase(..), Place, Report)
 import Resolve.Expression
 import Resolve.Scope as Scope exposing (Entry, Problem, Scope, What(..))
 import Resolve.Type
@@ -148,10 +149,42 @@ itemsOfKind kind tree items =
 -- MODULES
 
 
-{-| Resolves the names in a module. All its imports are in the world.
+{-| Resolves the names in a module, and finds what is wrong with them. All its imports are in the world.
 -}
-module_ : World -> { isCore : Bool } -> Header -> Tree -> Result Problem Module
-module_ world options { name, imports } tree =
+module_ : World -> { isCore : Bool } -> Header -> Tree -> ( Module, List Report )
+module_ world options header_ tree =
+    case resolve world options header_ tree of
+        Ok resolved ->
+            ( resolved, [] )
+
+        Err { token, what } ->
+            ( { name = header_.name
+              , definitions = []
+              , groups = []
+              , unions = []
+              , instances = []
+              , superclasses = Dict.empty
+              , exposed = Interface.empty
+              }
+            , [ report (Tree.place tree { first = token, end = token + 1 }) what ]
+            )
+
+
+report : Place -> What -> Report
+report at what =
+    case what of
+        Unknown name ->
+            Report.error Names 3001 at ("I cannot find a `" ++ name ++ "` variable")
+
+        OperatorsConflict ->
+            Report.error Names 3031 at "these operators need parentheses"
+
+        OnlyForPlatforms ->
+            Report.error Syntax 1007 at "ports and effect modules are for platforms"
+
+
+resolve : World -> { isCore : Bool } -> Header -> Tree -> Result Problem Module
+resolve world options { name, imports } tree =
     let
         items =
             itemsOf tree
@@ -366,13 +399,14 @@ recordConstructor parameters fields tipe =
                 _ ->
                     []
     in
-    constructor parameters (List.concatMap typeOf fields) tipe
+    constructor "" parameters (List.concatMap typeOf fields) tipe
 
 
-constructor : List String -> List (Type String) -> Type String -> Interface.Constructor
-constructor parameters given result =
+constructor : String -> List String -> List (Type String) -> Type String -> Interface.Constructor
+constructor id parameters given result =
     { scheme = Type.quantify Dict.empty parameters [] (Type.function given result)
     , arity = List.length given
+    , union = id
     }
 
 
@@ -414,11 +448,12 @@ union { isCore } scope node =
             { union =
                 { id = id
                 , parameters = List.length parameters
+                , variants = List.map (\( one, given ) -> { name = one, arity = List.length given }) variants
                 , fields = List.concatMap Tuple.second variants |> List.map (Type.quantify Dict.empty parameters [] >> .tipe)
                 , deriving_ = List.map .id derived
                 , isBuiltIn = isCore && variants == [ ( name, [] ) ]
                 }
-            , constructors = List.map (\( one, given ) -> ( one, constructor parameters given whole )) variants
+            , constructors = List.map (\( one, given ) -> ( one, constructor id parameters given whole )) variants
             }
         )
         (Try.each variant (itemsOfKind Variant tree under))

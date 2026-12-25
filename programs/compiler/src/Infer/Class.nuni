@@ -248,6 +248,9 @@ constraints instances className tipe =
         Unit ->
             ofAll []
 
+        UnresolvedType ->
+            Just []
+
         Function _ _ ->
             Nothing
 

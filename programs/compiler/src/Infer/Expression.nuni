@@ -11,7 +11,7 @@ import Infer.Class as Class
 import Infer.Scheme as Scheme
 import Infer.State exposing (..)
 import Infer.Unify as Unify
-import Resolved exposing (Binding(..), Definition, Expression, Meaning(..), Pattern(..), Signature(..))
+import Resolved exposing (Binding(..), Definition, Expression, Meaning(..), Pattern, Shape(..), Signature(..))
 import Tree exposing (Span)
 import Type exposing (Scheme, Type(..))
 
@@ -238,7 +238,7 @@ checkFunction env parameters body tipe =
 {-| The type of what a pattern fits.
 -}
 pattern : Env -> Pattern -> Infer Int
-pattern env shape =
+pattern env { span, shape } =
     case shape of
         Anything ->
             flexible env
@@ -247,13 +247,13 @@ pattern env shape =
             flexible env
                 |> andThen (\tipe -> bindMono binder tipe |> map (\_ -> tipe))
 
-        IntPattern ->
+        IntPattern _ ->
             whole int
 
-        StringPattern ->
+        StringPattern _ ->
             whole string
 
-        CharPattern ->
+        CharPattern _ ->
             whole char
 
         UnitPattern ->
@@ -285,15 +285,18 @@ pattern env shape =
                     )
 
         FieldsPattern fields ->
-            each (\( name, binder ) -> pattern env (Bind name binder) |> map (Member name)) fields
+            each (\( name, binder ) -> pattern env { span = span, shape = Bind name binder } |> map (Member name)) fields
                 |> andThen
                     (\members ->
                         flexible env |> andThen (\rest -> new (RecordOf (List.sortBy .name members) rest))
                     )
 
-        ConstructorPattern scheme parts ->
-            Scheme.instantiate env 0 scheme
+        ConstructorPattern { scheme } parts ->
+            Scheme.instantiate env span.first scheme
                 |> andThen (constructor env parts)
+
+        UnresolvedPattern parts ->
+            every (pattern env) parts |> then_ (flexible env)
 
 
 {-| The type that is left of a constructor's when it has its arguments.
@@ -378,6 +381,9 @@ typeOf env span meaning =
             whole Unit
 
         Kernel ->
+            flexible env
+
+        Unresolved ->
             flexible env
 
         Access record name ->

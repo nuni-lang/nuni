@@ -1,0 +1,129 @@
+module Report exposing (Report, Phase(..), Explanation, Fix, Edit, Place, error, explain, offer, isLimit, order, phaseToString)
+
+{-| Something wrong with a module, whichever part of the compiler found it.
+
+@docs Report, Phase, Explanation, Fix, Edit, Place, error, explain, offer, isLimit, order, phaseToString
+
+-}
+
+
+{-| A problem and the bytes it is about, from `start` up to `end`. `code` is the number that `nuni explain` knows and
+`message` says it in one line. `fixes` are changes that may solve it, the likeliest first.
+-}
+type alias Report =
+    { phase : Phase
+    , code : Int
+    , start : Int
+    , end : Int
+    , message : String
+    , explanation : Maybe Explanation
+    , fixes : List Fix
+    }
+
+
+{-| The parts of the compiler that find problems, in their order.
+-}
+type Phase
+    = Syntax
+    | Imports
+    | Names
+    | Types
+    | Patterns
+    | Main
+    deriving (Ord)
+
+
+{-| A problem at length: a sentence for above the source, and paragraphs for below it.
+-}
+type alias Explanation =
+    { above : String
+    , below : String
+    }
+
+
+{-| A change to the source. The title says what it does, as a command.
+-}
+type alias Fix =
+    { title : String
+    , edits : List Edit
+    }
+
+
+{-| What some bytes become.
+-}
+type alias Edit =
+    { start : Int
+    , end : Int
+    , text : String
+    }
+
+
+{-| Some bytes of a module.
+-}
+type alias Place =
+    { start : Int
+    , end : Int
+    }
+
+
+{-| A problem at a place, with its code and its message.
+-}
+error : Phase -> Int -> Place -> String -> Report
+error phase code { start, end } message =
+    { phase = phase, code = code, start = start, end = end, message = message, explanation = Nothing, fixes = [] }
+
+
+{-| Says a problem at length: what stands above the source, and what below it.
+-}
+explain : String -> String -> Report -> Report
+explain above below report =
+    { report | explanation = Just { above = above, below = below } }
+
+
+{-| Offers names for what is at a place.
+-}
+offer : Place -> List String -> Report -> Report
+offer { start, end } names report =
+    let
+        change name =
+            { title = "Change to `" ++ name ++ "`", edits = [ { start = start, end = end, text = name } ] }
+    in
+    { report | fixes = report.fixes ++ List.map change names }
+
+
+{-| Whether the problem is a limit of the compiler and not a mistake.
+-}
+isLimit : Report -> Bool
+isLimit { code } =
+    code >= 9000
+
+
+{-| Reports in the order in which they are shown.
+-}
+order : List Report -> List Report
+order =
+    List.sortBy (\{ phase, code, start, end, message } -> ( ( start, end ), phase, ( code, message ) ))
+
+
+{-| The name of a phase.
+-}
+phaseToString : Phase -> String
+phaseToString phase =
+    case phase of
+        Syntax ->
+            "syntax"
+
+        Imports ->
+            "imports"
+
+        Names ->
+            "names"
+
+        Types ->
+            "types"
+
+        Patterns ->
+            "patterns"
+
+        Main ->
+            "main"
