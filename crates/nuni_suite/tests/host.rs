@@ -11,7 +11,7 @@ use nuni_driver::{Roots, Stages};
 use nuni_suite::backend::{EVERY, binary, build, checked, development, side_by_side};
 
 /// Each program, and what it reads from standard input.
-const PROGRAMS: [(&str, &[u8]); 31] = [
+const PROGRAMS: [(&str, &[u8]); 33] = [
     ("ParallelValues", b""),
     ("ParallelSharing", b""),
     ("ParallelWork", b""),
@@ -32,6 +32,8 @@ const PROGRAMS: [(&str, &[u8]); 31] = [
     ("Results", b""),
     ("Tasks", b""),
     ("Chains", b""),
+    ("Steps", b""),
+    ("StepsByHand", b""),
     ("Children", b""),
     ("Files", b"one\r\ntwo\n\nstop\nrest \xff\nend"),
     ("Closed", b""),

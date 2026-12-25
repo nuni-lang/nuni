@@ -19,6 +19,40 @@ type Task x a
     = Task ((a -> Int) -> (x -> Int) -> Int)
 
 
+instance Chain (Task x) where
+    andThen =
+        chainTasks
+
+
+{-| `Task.andThen`.
+-}
+chainTasks : (a -> Task x b) -> Task x a -> Task x b
+chainTasks next (Task run) =
+    Task
+        (\ok err ->
+            beginTask run
+                (\a ->
+                    step
+                        (\_ ->
+                            let
+                                (Task then_) =
+                                    next a
+                            in
+                            then_ ok err
+                        )
+                )
+                err
+        )
+
+
+{-| A prebuilt chain grows the stack on the way in as well as on the way back through its callbacks. Bound both with
+the fiber's step budget.
+-}
+beginTask : ((a -> Int) -> (x -> Int) -> Int) -> (a -> Int) -> (x -> Int) -> Int
+beginTask run ok err =
+    step (\_ -> run ok err)
+
+
 {-| Bytes, held as a string that need not be UTF-8.
 -}
 type Bytes
@@ -52,6 +86,30 @@ for the whole row.
 -}
 type SqlDecoder a
     = SqlDecoder (String -> Int -> Int -> Result SqlMistake a)
+
+
+instance Chain SqlDecoder where
+    andThen =
+        chainSql
+
+
+{-| `Sqlite.Decode.andThen`.
+-}
+chainSql : (a -> SqlDecoder b) -> SqlDecoder a -> SqlDecoder b
+chainSql next (SqlDecoder run) =
+    SqlDecoder
+        (\rows start_ column ->
+            case run rows start_ column of
+                Ok a ->
+                    let
+                        (SqlDecoder then_) =
+                            next a
+                    in
+                    then_ rows start_ column
+
+                Err mistake ->
+                    Err mistake
+        )
 
 
 {-| The column, and what is wrong there.
@@ -466,6 +524,30 @@ the node of the value there.
 -}
 type JsonDecoder a
     = JsonDecoder (String -> String -> Int -> Result Problem a)
+
+
+instance Chain JsonDecoder where
+    andThen =
+        chainJson
+
+
+{-| `Json.Decode.andThen`.
+-}
+chainJson : (a -> JsonDecoder b) -> JsonDecoder a -> JsonDecoder b
+chainJson next (JsonDecoder run) =
+    JsonDecoder
+        (\text nodes node ->
+            case run text nodes node of
+                Ok a ->
+                    let
+                        (JsonDecoder then_) =
+                            next a
+                    in
+                    then_ text nodes node
+
+                Err problem ->
+                    Err problem
+        )
 
 
 {-| Why a value cannot be read, as `Codec.Problem`: the way to the place in it, and what is wrong there.

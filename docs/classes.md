@@ -168,5 +168,6 @@ code is compiled for the type and the format together.
 
 ## Left out
 
-Classes with several parameters, operators of your own, `do`, `Show` (`Debug.toString` takes anything), and `Functor` or
-`Monad` in the library. Classes over types with parameters, such as `class Container f`, do work.
+Classes with several parameters, operators of your own, `Show` (`Debug.toString` takes anything), and `Functor` or
+`Monad` in the library. Classes over types with parameters, such as `class Container f`, do work;
+`Chain` in `Basics` is one, which [`do`](do.md) uses.

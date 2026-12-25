@@ -1,0 +1,10 @@
+-- nuni-test: names.do, names.shadowing
+-- expect: reject names
+module Main exposing (..)
+
+
+x =
+    do
+        a <- Just 1
+        a <- Just 2
+        Just a

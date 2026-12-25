@@ -143,6 +143,8 @@ pub enum SyntaxKind {
     ECase,
     /// `let defs in e`: `ValueDecl` and `LetDestructure` nodes, then the body.
     ELet,
+    /// `do` and its lines: `DoBind` and `DoLet` nodes and expressions, the last an expression.
+    EDo,
     /// `[glsl| … |]` (rejected: GLSL is not supported).
     EGlsl,
 
@@ -154,6 +156,10 @@ pub enum SyntaxKind {
     CaseBranch,
     /// `pattern = e` in a `let`.
     LetDestructure,
+    /// `p <- e` in a `do`.
+    DoBind,
+    /// `let defs` without `in` in a `do`.
+    DoLet,
 
     /// A type variable.
     TVar,

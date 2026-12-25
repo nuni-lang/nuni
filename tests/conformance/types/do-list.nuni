@@ -1,0 +1,9 @@
+-- nuni-test: types.do
+-- expect: reject types
+module Main exposing (..)
+
+
+x =
+    do
+        a <- [ 1 ]
+        [ a ]

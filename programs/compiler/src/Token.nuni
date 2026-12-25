@@ -97,6 +97,7 @@ type Kind
     | KwClass
     | KwInstance
     | KwDeriving
+    | KwDo
     | EndOfFile
 
 
@@ -233,6 +234,9 @@ keyword name =
 
         Just "deriving" ->
             KwDeriving
+
+        Just "do" ->
+            KwDo
 
         _ ->
             LowerName
@@ -416,6 +420,9 @@ kindToString kind =
 
         KwDeriving ->
             "KwDeriving"
+
+        KwDo ->
+            "KwDo"
 
         EndOfFile ->
             "EndOfFile"

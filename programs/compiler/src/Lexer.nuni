@@ -291,6 +291,9 @@ isLongPunctuation first second =
         ':' ->
             second == ':'
 
+        '<' ->
+            second == '-'
+
         '.' ->
             second == '.'
 
@@ -298,7 +301,8 @@ isLongPunctuation first second =
             False
 
 
-{-| Whether a whole run of operator characters is punctuation and no operator. `::` is an operator, in expressions.
+{-| Whether a whole run of operator characters is punctuation and no operator. `::` is an operator in expressions, and `<-` is
+read as one where it does not belong.
 -}
 isPunctuation : Bytes -> Int -> Int -> Bool
 isPunctuation source start end =
@@ -310,7 +314,7 @@ isPunctuation source start end =
         first == '.' || isShortPunctuation first
 
     else
-        end == start + 2 && first /= ':' && isLongPunctuation first (charAt (start + 1) source)
+        end == start + 2 && first /= ':' && first /= '<' && isLongPunctuation first (charAt (start + 1) source)
 
 
 isOperator : Char -> Bool

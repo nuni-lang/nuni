@@ -188,6 +188,8 @@ views! {
     ECase = ECase;
     /// `let … in e`.
     LetExpr = ELet;
+    /// `do` and its lines.
+    EDo = EDo;
     /// `[glsl| … |]`.
     EGlsl = EGlsl;
     /// An operator in an `EBinOps` chain.
@@ -198,6 +200,10 @@ views! {
     CaseBranch = CaseBranch;
     /// `pattern = e` in a `let`.
     LetDestructure = LetDestructure;
+    /// `p <- e` in a `do`.
+    DoBind = DoBind;
+    /// `let` definitions in a `do`.
+    DoLet = DoLet;
     /// A type variable.
     TVar = TVar;
     /// A type constructor with its arguments.
@@ -592,6 +598,20 @@ items! {
         /// The body.
         node body = "body";
     }
+    EDo {
+        /// The lines (`DoBind`, `DoLet` and expressions, the last an expression), in source order.
+        nodes lines_into = "line";
+    }
+    DoBind {
+        /// The pattern.
+        node pattern = "pattern";
+        /// The step.
+        node step = "step";
+    }
+    DoLet {
+        /// The definitions (`ValueDecl`, `LetDestructure`), in source order.
+        nodes defs_into = "def";
+    }
     Operator {
         /// The operator's characters.
         tokens ops_into = "op";
@@ -753,6 +773,7 @@ sums! {
         If(EIf),
         Case(ECase),
         Let(LetExpr),
+        Do(EDo),
         Glsl(EGlsl),
     }
     /// A pattern.

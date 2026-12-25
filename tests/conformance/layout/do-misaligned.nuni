@@ -1,0 +1,10 @@
+-- nuni-test: layout.do
+-- expect: reject names
+module Main exposing (..)
+
+
+x =
+    do
+        a <- Just 1
+          b <- Just 2
+        Just (a + b)

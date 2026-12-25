@@ -75,11 +75,14 @@ type NodeKind
     | EIf
     | ECase
     | ELet
+    | EDo
     | EGlsl
     | Operator
     | EField
     | CaseBranch
     | LetDestructure
+    | DoBind
+    | DoLet
     | TVar
     | TCon
     | TApp
@@ -281,6 +284,9 @@ kindToString kind =
         ELet ->
             "ELet"
 
+        EDo ->
+            "EDo"
+
         EGlsl ->
             "EGlsl"
 
@@ -295,6 +301,12 @@ kindToString kind =
 
         LetDestructure ->
             "LetDestructure"
+
+        DoBind ->
+            "DoBind"
+
+        DoLet ->
+            "DoLet"
 
         TVar ->
             "TVar"

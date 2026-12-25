@@ -28,6 +28,11 @@ impl Infer<'_> {
         loop {
             // Descend to the first non-call child.
             let mut val = match hir.exprs[cur] {
+                ExprKind::Call { .. } if self.do_line(cur) => {
+                    let result = self.flex();
+                    self.do_block(cur, result, false);
+                    result
+                }
                 ExprKind::Call { func, .. } => {
                     stack.push(Frame { call: cur, next: 0, f: Var::NONE });
                     cur = func;
@@ -67,6 +72,68 @@ impl Infer<'_> {
                 let Frame { call, f, .. } = stack.pop().expect("a call");
                 self.expr_var[call] = f;
                 val = f;
+            }
+        }
+    }
+
+    /// Whether a line of a `do` became `e`.
+    fn do_line(&self, e: ExprId) -> bool {
+        self.hir.do_lines.binary_search_by_key(&e, |l| l.0).is_ok()
+    }
+
+    /// Checks a `do` block, from its line `e` on, against `want`: each line's step is of the
+    /// block's type, then what it finds is what the lines below have names for. As the calls of
+    /// `andThen` they are, the last line would come first, before the types of its names are
+    /// known, and a step of another type would be an argument of a function not in the program.
+    /// `annotated` is whether `want` is an annotation's type ([`Infer::check`]).
+    fn do_block(&mut self, e: ExprId, mut want: Var, mut annotated: bool) {
+        let hir = self.hir;
+        let mut line = e;
+        loop {
+            self.expr_var[line] = want;
+            match hir.exprs[line] {
+                ExprKind::Let { defs, body } if self.do_line(line) => {
+                    for group in hir.let_groups(defs) {
+                        self.let_group(group);
+                    }
+                    line = body;
+                }
+                ExprKind::Call { func, args } if self.do_line(line) => {
+                    let (next, step) = (hir.at(args, 0), hir.at(args, 1));
+                    let ExprKind::Lambda { params, body } = hir.exprs[next] else {
+                        unreachable!("a line's names and the lines below are a function")
+                    };
+                    let pat = hir.at(params, 0);
+                    let at = hir.expr_span[step];
+                    // `(a -> m b) -> m a -> m b`.
+                    let (found, below, whole, gives) = (self.flex(), self.flex(), self.flex(), self.flex());
+                    let names = self.fresh(Content::Fn(found, below));
+                    let rest = self.fresh(Content::Fn(whole, gives));
+                    let shape = self.fresh(Content::Fn(names, rest));
+                    let and_then = self.expr_here(func);
+                    self.expect(and_then, shape, at, Place::Other);
+                    let errors = self.diags.len();
+                    self.expect(gives, want, hir.expr_span[line], Place::Block);
+                    if self.diags.len() > errors {
+                        // No line can be right: the lines below are checked on their own.
+                        (want, annotated) = (gives, false);
+                    }
+
+                    let sv = self.expr(step);
+                    self.expect(sv, whole, at, Place::Step);
+                    let pv = self.pattern(pat);
+                    let alone = hir.pats[pat] == PatKind::Unit && hir.pat_span[pat] == at;
+                    let place = if alone { Place::Alone } else { Place::Found };
+                    self.expect(pv, found, hir.pat_span[pat], place);
+                    self.expr_var[next] = names;
+                    line = body;
+                }
+                _ if !annotated => {
+                    let v = self.expr(line);
+                    self.expect(v, want, hir.expr_span[line], Place::LastStep);
+                    return;
+                }
+                _ => return self.check(line, want),
             }
         }
     }
@@ -172,6 +239,11 @@ impl Infer<'_> {
                     let bv = self.expr(b);
                     self.expect(bv, result, hir.expr_span[b], Place::CaseBranch(i));
                 }
+                result
+            }
+            ExprKind::Let { .. } if self.do_line(e) => {
+                let result = self.flex();
+                self.do_block(e, result, false);
                 result
             }
             ExprKind::Let { defs, body } => {
@@ -396,6 +468,9 @@ impl Infer<'_> {
                     self.expect(pv, sv, hir.pat_span[p], Place::CasePattern);
                     self.check(b, want);
                 }
+            }
+            ExprKind::Call { .. } | ExprKind::Let { .. } if self.do_line(e) => {
+                self.do_block(e, want, true);
             }
             ExprKind::Let { defs, body } => {
                 for group in hir.let_groups(defs) {

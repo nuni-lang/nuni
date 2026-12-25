@@ -19,7 +19,7 @@ you with optional arguments, error handling, and records with optional fields.
 -}
 
 
-import Basics exposing (Bool(..))
+import Basics exposing (Bool(..), Chain)
 
 
 
@@ -39,6 +39,11 @@ sometimes, but does not absolutely need it.
 type Maybe a
     = Just a
     | Nothing
+
+
+instance Chain Maybe where
+    andThen =
+        andThen
 
 
 {-| Provide a default value, turning an optional value into a normal

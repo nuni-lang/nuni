@@ -489,6 +489,7 @@ impl Lower<'_> {
             Expr::If(i) => self.if_expr(i, at),
             Expr::Case(c) => self.case(c, at),
             Expr::Let(l) => self.let_expr(l, at),
+            Expr::Do(d) => self.do_block(d, at),
             Expr::BinOps(b) => self.binops(b, at),
             Expr::OperatorRef(r) => {
                 let symbol = self.op_symbol(|v| r.ops_into(v));
@@ -573,10 +574,103 @@ impl Lower<'_> {
 
     /// `let … in body` (`canonicalizeLet`).
     fn let_expr(&mut self, l: ast::LetExpr, at: ByteRange) -> ExprId {
-        let t = self.c.tree;
         let mut decls = Vec::new();
         l.defs_into(&mut decls);
         let mark = self.scope.len();
+        let defs = self.let_defs(&decls, at);
+        let body = self.expr_or_error(l.body(), at);
+        self.exit_scope(mark);
+        self.push_expr(ExprKind::Let { defs, body }, at)
+    }
+
+    /// A `do` block (`docs/spec/05-names.md`, *names.do*): `p <- e` and the lines after it are
+    /// `andThen (\p -> lines) e`, with `Basics`' method whatever is in scope; a line that is a
+    /// step alone binds `()`; `let` definitions are those of a `let` around the lines after them.
+    /// The lines are walked down, each in the scope of those before it, then the calls built up
+    /// from the last. They are noted in [`Hir::do_lines`](nuni_ir::Hir::do_lines).
+    fn do_block(&mut self, d: ast::EDo, at: ByteRange) -> ExprId {
+        /// What a line puts around those after it, and where the line starts.
+        enum Around {
+            Step { step: ExprId, params: Range<PatId> },
+            Let(Range<nuni_ir::LetDefId>),
+        }
+        let t = self.c.tree;
+        let mut lines = self.take();
+        d.lines_into(&mut lines);
+        let last = lines.pop();
+        let mark = self.scope.len();
+        let mut around: Vec<(Around, u32)> = Vec::with_capacity(lines.len());
+        let mut delayed = 0;
+        for &line in &lines {
+            let line_at = t.extent(line);
+            if let Some(l) = ast::DoLet::cast(t, line) {
+                let mut decls = Vec::new();
+                l.defs_into(&mut decls);
+                let defs = self.let_defs(&decls, line_at);
+                around.push((Around::Let(defs), line_at.start));
+                continue;
+            }
+            let bind = ast::DoBind::cast(t, line);
+            let step = match bind {
+                Some(b) => self.expr_or_error(b.step(), line_at),
+                None => self.expr(line),
+            };
+            let mut binds = Vec::new();
+            let pat = match bind.map(|b| b.pattern()) {
+                Some(Some(p)) => self.pattern(p, &mut binds),
+                Some(None) => self.push_pat(PatKind::Error, line_at),
+                None => self.push_pat(PatKind::Unit, line_at),
+            };
+            self.enter(&binds);
+            // What follows is in a function: its references are no direct uses.
+            self.lambda_depth += 1;
+            delayed += 1;
+            let params = self.hir.push_extra([pat.0]);
+            around.push((Around::Step { step, params }, line_at.start));
+        }
+        self.give(lines);
+        let mut body = self.expr_or_error(last, at);
+        self.lambda_depth -= delayed;
+        self.exit_scope(mark);
+
+        let word = ByteRange { start: at.start, end: at.start + 2 };
+        while let Some((line, start)) = around.pop() {
+            let first = around.is_empty();
+            let rest = if first { at } else { ByteRange { start, end: at.end } };
+            body = match line {
+                Around::Let(defs) => self.push_expr(ExprKind::Let { defs, body }, rest),
+                Around::Step { step, params } => {
+                    let func = match self.and_then() {
+                        Some(g) => self.push_expr(ExprKind::Global(g), word),
+                        None => {
+                            self.names(codes::UNKNOWN_OPERATOR, word, messages::DO_WITHOUT_BASICS);
+                            return self.error_expr(at);
+                        }
+                    };
+                    let next = self.push_expr(ExprKind::Lambda { params, body }, rest);
+                    let args = self.hir.push_extra([next.0, step.0]);
+                    self.push_expr(ExprKind::Call { func, args }, rest)
+                }
+            };
+            self.hir.do_lines.push((body, first));
+        }
+        body
+    }
+
+    /// `Basics`' method `andThen`, which `do` means.
+    fn and_then(&mut self) -> Option<GlobalRef> {
+        let (&module, basics) = self
+            .foreign
+            .interfaces
+            .iter()
+            .find(|(_, i)| i.canonical.is_core(Symbol::BASICS))?;
+        let k = basics.methods.iter().position(|m| m.name == Symbol::AND_THEN)?;
+        Some(GlobalRef { module, item: ItemRef::new(ItemKind::Method, k as u32) })
+    }
+
+    /// The definitions of a `let`, in dependency order; what they bind is left in scope.
+    fn let_defs(&mut self, decls: &[NodeId], at: ByteRange) -> Range<nuni_ir::LetDefId> {
+        let t = self.c.tree;
         let frame = self.let_frames.len() as u32;
         self.let_frames.push(LetFrame { deps: vec![Vec::new(); decls.len()], current: None });
 
@@ -658,10 +752,7 @@ impl Lower<'_> {
                 ids.push(self.hir.let_defs.push(def).0);
             }
         }
-        let body = self.expr_or_error(l.body(), at);
-        self.exit_scope(mark);
-        let defs = self.hir.push_extra(ids);
-        self.push_expr(ExprKind::Let { defs, body }, at)
+        self.hir.push_extra(ids)
     }
 
     // ---- operators ----

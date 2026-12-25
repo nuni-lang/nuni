@@ -3,7 +3,7 @@ module Parse.Expression exposing (annotation, definition, expression, isDefiniti
 {-| Expressions, and the definitions they are in.
 
     expression ::= block | operand (operator (operand | block))*
-    block      ::= let | if | case | lambda
+    block      ::= let | if | case | lambda | do
     operand    ::= negatable argument*
 
 A chain of operators is one flat node, as their precedence is not known here.
@@ -49,7 +49,7 @@ startsBlock parser =
 
 isBlock : Kind -> Bool
 isBlock next =
-    next == KwLet || next == KwIf || next == KwCase || next == Backslash
+    next == KwLet || next == KwIf || next == KwCase || next == Backslash || next == KwDo
 
 
 {-| Whether a term is some places ahead. A `.` starts one if a small name follows it at once.
@@ -407,6 +407,9 @@ block parser =
                 |> expectThen KwOf MissingOf (alignedBlock branch Pattern.starts MissingCasePattern)
                 |> finish ECase (mark parser)
 
+        KwDo ->
+            parser |> do_ |> finish EDo (mark parser)
+
         _ ->
             parser |> lambda |> finish ELambda (mark parser)
 
@@ -468,6 +471,178 @@ letIn parser =
     in
     { inside | indent = parser.indent, exempt = -1 }
         |> expectThen KwIn MissingIn expression
+
+
+{-| A `do`: lines in one column, the last of them its value. Each line is in what the lines before it find, so each is a
+level deeper.
+-}
+do_ : Parser -> Parser
+do_ parser =
+    let
+        first =
+            bump parser
+
+        after =
+            { first | doColumn = columnAt 0 first }
+                |> alignedBlock doLine startsDoLine EmptyDo
+
+        done =
+            { after | doColumn = parser.doColumn, depth = parser.depth }
+    in
+    case List.last after.nodes of
+        Just last ->
+            if last.kind == DoBind || last.kind == DoLet then
+                done |> errorAt (lineFrom last.first done.at done) NoLastStep |> missing
+
+            else
+                done
+
+        Nothing ->
+            done
+
+
+{-| The first significant token that is not before a token, going back from one after it.
+-}
+lineFrom : Int -> Int -> Parser -> Int
+lineFrom token at parser =
+    case List.get (at - 1) parser.significant of
+        Just before ->
+            if before.index >= token then
+                lineFrom token (at - 1) parser
+
+            else
+                at
+
+        Nothing ->
+            at
+
+
+{-| Whether a line of a `do` can start with the next token. Anything else in the lines' column ends the block.
+-}
+startsDoLine : Parser -> Bool
+startsDoLine parser =
+    isTermAt 0 parser || kind parser == Underscore || kind parser == Minus || kind parser == KwLet || isBlock (kind parser)
+
+
+doLine : Parser -> Parser
+doLine parser =
+    let
+        line =
+            enter parser
+    in
+    if line.depth > maxDepth then
+        line
+
+    else if kind line == KwLet then
+        doLet line
+
+    else if isBind 0 line then
+        line
+            |> Pattern.pattern
+            |> expectWord backArrow MissingBindArrow step
+            |> finish DoBind (mark line)
+
+    else
+        let
+            after =
+                expression line
+        in
+        if continues after && kind after == Equals then
+            error DefinitionInDo after
+
+        else
+            after
+
+
+step : Parser -> Parser
+step parser =
+    if continues parser then
+        expression parser
+
+    else
+        absent MissingStep parser
+
+
+{-| Whether `<-` follows a pattern: before it is only what a pattern may hold.
+-}
+isBind : Int -> Parser -> Bool
+isBind ahead parser =
+    if ahead > 0 && not (continuesAt ahead parser) then
+        False
+
+    else
+        case kindAt ahead parser of
+            Lt ->
+                atWord ahead backArrow parser && operatorLength ahead parser == 2
+
+            Dot ->
+                False
+
+            next ->
+                if isTermAt ahead parser || isInPattern next then
+                    isBind (ahead + 1) parser
+
+                else
+                    False
+
+
+{-| Whether a token that starts no term may stand in a pattern.
+-}
+isInPattern : Kind -> Bool
+isInPattern next =
+    case next of
+        Minus ->
+            True
+
+        Colon ->
+            True
+
+        Underscore ->
+            True
+
+        KwAs ->
+            True
+
+        Comma ->
+            True
+
+        RParen ->
+            True
+
+        RBracket ->
+            True
+
+        RBrace ->
+            True
+
+        _ ->
+            False
+
+
+{-| `let` and definitions for the lines after them, or, if `in` follows, a `let` like any other.
+-}
+doLet : Parser -> Parser
+doLet parser =
+    let
+        inside =
+            parser |> bump |> alignedBlock letDefinition Pattern.starts EmptyLet
+    in
+    if kind inside == KwIn then
+        inside |> expectThen KwIn MissingIn (exemptBody >> expression) |> finish ELet (mark parser)
+
+    else
+        finish DoLet (mark parser) inside
+
+
+{-| What `in` is for may stand under it.
+-}
+exemptBody : Parser -> Parser
+exemptBody parser =
+    if atDoLine parser then
+        { parser | exempt = parser.at }
+
+    else
+        parser
 
 
 letDefinition : Parser -> Parser

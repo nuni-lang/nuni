@@ -316,6 +316,32 @@ fn a_superclass_cycle_is_named_at_its_first_class() {
     );
 }
 
+/// What is wrong in a `do` is said of its lines, never of the `andThen` they become.
+#[test]
+fn a_do_is_spoken_of_as_it_is_written() {
+    let head = "module Main exposing (..)\n\nimport Task exposing (Task)\n\n\n";
+    let said = |name: &str, lines: &str| {
+        let dir = app_dir(name);
+        let src = format!("{head}a : Task String Int\na =\n    do\n{lines}");
+        std::fs::write(std::path::Path::new(&dir).join("src/Main.nuni"), src).unwrap();
+        let (_, err, code) = nuni_as_is(&["check", &dir]);
+        assert_eq!(code, 1, "{err}");
+        assert!(!err.contains("andThen") && err.contains("1 error in 1 module"), "{err}");
+        err
+    };
+    for (name, lines, wanted) in [
+        ("do-unnamed", "        Task.succeed 1\n        Task.succeed 2\n", "with `_ <- …`"),
+        ("do-result", "        x <- Ok 1\n        Task.succeed x\n", "`Task.fromResult` makes"),
+        ("do-error", "        x <- Task.fail 'x'\n        Task.succeed x\n", "`Task.mapError` changes"),
+        ("do-value", "        x <- Task.succeed 1\n        x\n", "But the annotation says it is:"),
+        ("do-last", "        x <- Task.succeed 1\n", "The last line of a `do` is its value"),
+        ("do-equals", "        x = 1\n        Task.succeed x\n", "stands under a `let`"),
+    ] {
+        let err = said(name, lines);
+        assert!(err.contains(wanted), "{name}: {err}");
+    }
+}
+
 #[test]
 fn check_through_a_phase() {
     // regress: 6988ec8

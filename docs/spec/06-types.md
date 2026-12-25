@@ -139,6 +139,15 @@ enclosing body), not a new one, and is not generalized (`Constrain/Expression.hs
 type variables in scope). An annotation whose variable would stand for a type from outside the
 definition is a type error (elm 0.19.1 crashes there).
 
+## Do
+
+<a id="types.do"></a>
+**[types.do]** A `do` has the type of what it is written for (names.do): each line's step and the
+last line are of one type `m`, with an instance of `Chain`, applied to what each finds; the pattern
+before `<-` is for what its step finds, and a line that is a step alone finds `()`. The lines are
+checked from the first to the last, so a problem is reported at the line that differs from those
+above it.
+
 ## Records
 
 A record type lists fields with their types, and is either closed (`{ x : Int }`, exactly those

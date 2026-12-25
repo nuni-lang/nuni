@@ -46,8 +46,9 @@ usage =
 
 serve : Int -> Database -> Task String ()
 serve port_ database =
-    start database
-        |> Task.andThen (\service -> Http.serve { host = "127.0.0.1", port_ = port_, limit = 10000 } (respond service))
+    do
+        service <- start database
+        Http.serve { host = "127.0.0.1", port_ = port_, limit = 10000 } (respond service)
 
 
 {-| The service on a database, with nobody signed in.
@@ -91,29 +92,28 @@ route service request =
             signIn service request
 
         ( [ "links" ], "GET" ) ->
-            signedIn service request
-                |> Task.andThen (\user -> ask service (Store.list user))
-                |> Task.map (\links -> answer 200 { links = links })
+            do
+                user <- signedIn service request
+                links <- ask service (Store.list user)
+                Task.succeed (answer 200 { links = links })
 
         ( [ "links" ], "POST" ) ->
-            signedIn service request
-                |> Task.andThen
-                    (\user ->
-                        body request
-                            |> Task.andThen (\new -> ask service (Store.create user new))
-                    )
-                |> Task.map (\link -> answer 201 link)
+            do
+                user <- signedIn service request
+                new <- body request
+                link <- ask service (Store.create user new)
+                Task.succeed (answer 201 link)
 
         ( [ "links", code ], "DELETE" ) ->
-            signedIn service request
-                |> Task.andThen (\user -> ask service (Store.remove user code))
-                |> Task.map
-                    (\was ->
-                        if was then
-                            { status = 204, headers = [], body = Stream.empty }
+            do
+                user <- signedIn service request
+                was <- ask service (Store.remove user code)
+                Task.succeed
+                    (if was then
+                        { status = 204, headers = [], body = Stream.empty }
 
-                        else
-                            failure 404 "no such link"
+                     else
+                        failure 404 "no such link"
                     )
 
         ( [ code ], "GET" ) ->
@@ -150,35 +150,28 @@ notAllowed =
 signIn : Service -> Request -> Task Problem Response
 signIn service request =
     let
-        find : { name : Name } -> Task Problem User
-        find { name } =
-            ask service (Store.user (nameToString name))
+        login : Task Problem { name : Name }
+        login =
+            body request
     in
-    body request
-        |> Task.andThen find
-        |> Task.andThen
-            (\user ->
-                Token.new 16
-                    |> Task.andThen
-                        (\token ->
-                            Cell.update (\sessions -> ( Dict.insert token user sessions, () )) service.sessions
-                                |> Task.map (\_ -> answer 201 { token = token })
-                        )
-            )
+    do
+        { name } <- login
+        user <- ask service (Store.user (nameToString name))
+        token <- Token.new 16
+        Cell.update (\sessions -> ( Dict.insert token user sessions, () )) service.sessions
+        Task.succeed (answer 201 { token = token })
 
 
 signedIn : Service -> Request -> Task Problem User
 signedIn service request =
-    Cell.read service.sessions
-        |> Task.andThen
-            (\sessions ->
-                case Maybe.andThen (\token -> Dict.get token sessions) (bearer request) of
-                    Just user ->
-                        Task.succeed user
-
-                    Nothing ->
-                        Task.fail (Answer (failure 401 "sign in first"))
-            )
+    do
+        sessions <- Cell.read service.sessions
+        (do
+            token <- bearer request
+            Dict.get token sessions
+        )
+            |> Result.fromMaybe (Answer (failure 401 "sign in first"))
+            |> Task.fromResult
 
 
 bearer : Request -> Maybe String
@@ -198,17 +191,11 @@ ask service query =
 
 body : Decode a => Request -> Task Problem a
 body request =
-    Http.readBytes 65536 request
-        |> Task.mapError Answer
-        |> Task.andThen
-            (\content ->
-                case Json.decode content of
-                    Ok a ->
-                        Task.succeed a
-
-                    Err error ->
-                        Task.fail (Answer (failure 400 (Json.errorToString error)))
-            )
+    do
+        content <- Http.readBytes 65536 request |> Task.mapError Answer
+        Json.decode content
+            |> Result.mapError (\error -> Answer (failure 400 (Json.errorToString error)))
+            |> Task.fromResult
 
 
 

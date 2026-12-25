@@ -37,9 +37,9 @@ inMemory use =
 
 prepared : (Database -> Task String a) -> Database -> Task String a
 prepared use database =
-    Sqlite.migrate migrations database
-        |> Task.mapError Sqlite.errorToString
-        |> Task.andThen (\_ -> use database)
+    do
+        Sqlite.migrate migrations database |> Task.mapError Sqlite.errorToString
+        use database
 
 
 migrations : List String

@@ -4,7 +4,7 @@ module Basics exposing
   , toFloat, round, floor, ceiling, truncate
   , (==), (/=)
   , (<), (>), (<=), (>=), max, min, Order(..)
-  , Eq, Ord(..), Num, Power, Append
+  , Eq, Ord(..), Num, Power, Append, Chain
   , Bool(..), not, (&&), (||), xor
   , (++)
   , modBy, remainderBy, negate, abs, clamp, sqrt, logBase, e
@@ -560,6 +560,12 @@ instance.
 -}
 class Append a where
   append : a -> a -> a
+
+
+{-| The types whose steps can follow one another, as the lines of a `do` do.
+-}
+class Chain m where
+  andThen : (a -> m b) -> m a -> m b
 
 
 -- FANCIER MATH

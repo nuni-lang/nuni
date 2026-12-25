@@ -46,7 +46,8 @@ fn build(name: &str) -> (PathBuf, PathBuf) {
     (nuni, scratch)
 }
 
-/// The lines after each `module NAME`, by that name.
+/// The lines after each `module NAME`, by that name, sorted: several expressions can stand at one
+/// place, in no order that matters.
 fn by_module(text: &str) -> HashMap<&str, Vec<&str>> {
     let mut found: HashMap<&str, Vec<&str>> = HashMap::new();
     let mut module = "";
@@ -56,6 +57,7 @@ fn by_module(text: &str) -> HashMap<&str, Vec<&str>> {
             _ => found.entry(module).or_default().push(line),
         }
     }
+    found.values_mut().for_each(|lines| lines.sort_unstable());
     found
 }
 

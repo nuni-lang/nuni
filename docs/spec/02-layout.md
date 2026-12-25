@@ -38,8 +38,13 @@ x =
     a + b
 ```
 
+<a id="layout.do"></a>
+**[layout.do]** In `do`, the first line's column becomes the indent, and every later line starts
+at exactly that column. `then`, `else`, `of`, `in`, `,`, `)`, `]` and `}` start no line: at that
+column they continue the line before them, as does the expression after such an `in`.
+
 <a id="layout.block"></a>
-**[layout.block]** The branches of `case e of`, the definitions of `let`
+**[layout.block]** The branches of `case e of`, the definitions of `let`, the lines of `do`
 and the methods after a class's or an instance's `where` are the items of a block, and all
 follow one rule. The first item's first token must continue the enclosing
 construct (`layout.indent`); its column becomes the indent. Every later item starts at exactly

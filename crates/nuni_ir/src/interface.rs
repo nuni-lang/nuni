@@ -35,6 +35,13 @@ pub struct ModuleName {
     pub module: Symbol,
 }
 
+impl ModuleName {
+    /// Whether it is the core library's module `name`.
+    pub fn is_core(self, name: Symbol) -> bool {
+        (self.author, self.project, self.module) == (Symbol::ELM, Symbol::CORE, name)
+    }
+}
+
 /// A union constructor.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ICtor {

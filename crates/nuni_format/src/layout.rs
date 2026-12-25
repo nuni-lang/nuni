@@ -8,6 +8,8 @@ pub(super) struct Gap {
     pub lines: usize,
     pub tight: bool,
     pub after_header: bool,
+    /// One blank line stays if there is one.
+    pub keeps_blank: bool,
     indent: usize,
     // Even a nominal space can break after a comment.
     floor: usize,
@@ -15,7 +17,7 @@ pub(super) struct Gap {
 
 impl Gap {
     pub fn space(indent: usize) -> Self {
-        Self { lines: 0, tight: false, after_header: false, indent, floor: 0 }
+        Self { lines: 0, tight: false, after_header: false, keeps_blank: false, indent, floor: 0 }
     }
 
     fn line(indent: usize, lines: usize) -> Self {
@@ -51,6 +53,8 @@ struct Frame {
     extended: bool,
     split_test: bool,
     continuation: usize,
+    /// The least indent of a closing bracket or a comma, which the lines of a `do` may have too.
+    closing: usize,
 }
 
 use Item::{Node, Token};
@@ -72,8 +76,12 @@ impl Frame {
                 | (S::ValueDecl, Node(S::Annotation), _)
                 | (S::EIf, _, Token(T::KwThen | T::KwElse))
                 | (S::ELet, _, Token(T::KwIn))
+                | (S::ELet, Token(T::KwIn), _)
         ) {
-            gap.floor = self.continuation;
+            gap.floor = match item {
+                Token(T::Comma | T::RParen | T::RBracket | T::RBrace) => self.closing,
+                _ => self.continuation,
+            };
         }
         gap
     }
@@ -132,6 +140,12 @@ impl Frame {
                 Gap::line(nested, if left == Token(T::KwOf) { 1 } else { 2 })
             }
             (S::ELambda | S::CaseBranch, Token(T::Gt), _) if multi => deeper,
+            (S::EDo, Token(T::KwDo), _) => deeper,
+            (S::EDo, ..) => Gap { keeps_blank: true, ..deeper },
+            (S::DoBind, Token(T::Minus), _) if multi => deeper,
+            (S::DoLet, _, Node(_)) if multi => {
+                Gap::line(nested, if left == Token(T::KwLet) { 1 } else { 2 })
+            }
             // <| starts an argument. The remaining operators belong to that
             // argument even though the parser leaves the infix chain flat.
             (S::EBinOps, _, Item::ApplyLeft) if multi => Gap::space(base),
@@ -200,10 +214,12 @@ pub(super) fn walk(tree: &SyntaxTree, mut emit: impl FnMut(u32, Gap)) {
         .kind
         .iter()
         .map(|&kind| {
-            if kind == T::Newline {
+            let at = line;
+            // What follows `do` goes on lines of its own, so all around it takes several.
+            if matches!(kind, T::Newline | T::KwDo) {
                 line += 1;
             }
-            line
+            at
         })
         .collect();
     let mut frames: Vec<Frame> = Vec::new();
@@ -242,12 +258,19 @@ pub(super) fn walk(tree: &SyntaxTree, mut emit: impl FnMut(u32, Gap)) {
                 let continuation = match (frames.last().map(|p| p.kind), node.kind) {
                     (Some(S::File), _)
                     | (Some(S::ClassDecl | S::InstanceDecl), S::Annotation | S::ValueDecl)
-                    | (Some(S::ELet), S::ValueDecl | S::LetDestructure)
+                    | (Some(S::ELet | S::DoLet), S::ValueDecl | S::LetDestructure)
+                    | (Some(S::EDo), _)
                     | (Some(S::ECase), S::CaseBranch) => start.indent + 4,
                     _ => frames.last().map_or(0, |p| p.continuation),
                 };
+                let closing = match frames.last() {
+                    Some(parent) if parent.kind == S::EDo => start.indent,
+                    Some(parent) if parent.continuation == continuation => parent.closing,
+                    _ => continuation,
+                };
                 frames.push(Frame {
                     continuation,
+                    closing,
                     kind: node.kind,
                     start,
                     multi,

@@ -1,0 +1,14 @@
+-- nuni-test: names.do
+-- expect: accept
+module Main exposing (..)
+
+
+andThen : Int
+andThen =
+    1
+
+
+x =
+    do
+        a <- Just andThen
+        Just (a + 1)

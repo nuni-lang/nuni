@@ -1,0 +1,10 @@
+-- nuni-test: types.do
+-- expect: reject types
+module Main exposing (..)
+
+
+x =
+    do
+        a <- Just 1
+        b <- Ok 2
+        Just (a + b)

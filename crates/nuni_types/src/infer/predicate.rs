@@ -506,6 +506,11 @@ impl Infer<'_> {
             Some(CoreClass::Ord) => messages::not_ordered(&shown),
             _ => message(class, &shown),
         };
+        // The lines of a `do` need the same of one type at one place, its `do`.
+        let at = self.span(p.at);
+        if self.diags.iter().any(|d| d.primary == at && d.message == msg) {
+            return;
+        }
         let core = self.core_class.get(&p.class).copied();
         let said = messages::no_instance_at_length(core, class, &shown);
         self.report_at_length(codes::NO_INSTANCE, p.at, &msg, said);

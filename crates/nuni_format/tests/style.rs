@@ -315,3 +315,83 @@ g x = x
 ",
     );
 }
+
+#[test]
+fn the_lines_of_a_do() {
+    example(
+        r"f x=do
+       a<-Just 1 -- note
+       -- alone
+       b <- case x of
+         1 -> Just 2
+         _ -> Nothing
+
+
+       let c = 3
+       if c == b then Nothing
+       else Just (a+b)
+g=h<|do Just 1
+i=do
+   (x,_)  <-
+      j
+   let y = x in if y
+    then k
+    else [ do l,
+     m ]
+n=do
+  (a -- why
+   )
+  [1,
+   2]",
+        r"f x =
+    do
+        a <- Just 1 -- note
+        -- alone
+        b <-
+            case x of
+                1 -> Just 2
+
+                _ -> Nothing
+
+        let c = 3
+        if c == b then
+            Nothing
+
+        else
+            Just (a + b)
+
+
+g =
+    h <|
+        do
+            Just 1
+
+
+i =
+    do
+        ( x, _ ) <-
+            j
+        let
+            y = x
+        in
+        if y then
+            k
+
+        else
+            [ do
+                l
+            , m
+            ]
+
+
+n =
+    do
+        (
+            a -- why
+        )
+        [ 1
+        , 2
+        ]
+",
+    );
+}

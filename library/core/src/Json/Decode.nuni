@@ -557,20 +557,8 @@ fail reason =
 
 -}
 andThen : (a -> Decoder b) -> Decoder a -> Decoder b
-andThen next (JsonDecoder run) =
-    JsonDecoder
-        (\text nodes node ->
-            case run text nodes node of
-                Ok a ->
-                    let
-                        (JsonDecoder then_) =
-                            next a
-                    in
-                    then_ text nodes node
-
-                Err problem ->
-                    Err problem
-        )
+andThen =
+    Host.chainJson
 
 
 {-| -}

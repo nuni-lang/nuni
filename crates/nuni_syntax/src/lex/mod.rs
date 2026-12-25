@@ -159,11 +159,13 @@ pub enum TokenKind {
     KwInstance,
     /// `deriving`.
     KwDeriving,
+    /// `do`.
+    KwDo,
 }
 
 impl TokenKind {
-    /// The number of kinds: [`TokenKind::KwDeriving`] is the last.
-    pub const COUNT: usize = TokenKind::KwDeriving as usize + 1;
+    /// The number of kinds: [`TokenKind::KwDo`] is the last.
+    pub const COUNT: usize = TokenKind::KwDo as usize + 1;
 
     /// Whether the parser skips this token (whitespace, newlines, comments, tabs).
     #[inline]
@@ -374,14 +376,14 @@ fn op_char(b: u8) -> bool {
 /// `--` right after one starts a comment (`x =-- note`), where after any other run it extends
 /// the operator (`+--`). `::` is one of them in patterns; `.` is not (Elm reads a field or a
 /// name right after it, never whitespace).
-const SPACED_WORDS: [&[u8]; 7] = [b"=", b"->", b":", b"|", b"::", b"..", b"=>"];
+const SPACED_WORDS: [&[u8]; 8] = [b"=", b"->", b"<-", b":", b"|", b"::", b"..", b"=>"];
 
 /// The operator runs that are only punctuation, which no operator site reads as a name: their
 /// first token carries none. `.` is one (field access, qualified names); `::` is not, being an
 /// operator in expressions.
 const PUNCTUATION_RUNS: [&[u8]; 7] = [b"=", b":", b"|", b"->", b".", b"..", b"=>"];
 
-/// The 17 reserved words: Elm's 14 (`Parse/Variable.hs` `reservedWords`) and those of classes. `alias`, `infix`, `effect`,
+/// The 18 reserved words: Elm's 14 (`Parse/Variable.hs` `reservedWords`), those of classes and `do`. `alias`, `infix`, `effect`,
 /// `left`, `right` and `non` are ordinary lower names, recognized by the parser in position.
 fn keyword(s: &[u8]) -> Option<TokenKind> {
     use TokenKind::*;
@@ -403,6 +405,7 @@ fn keyword(s: &[u8]) -> Option<TokenKind> {
         b"class" => KwClass,
         b"instance" => KwInstance,
         b"deriving" => KwDeriving,
+        b"do" => KwDo,
         _ => return None,
     })
 }

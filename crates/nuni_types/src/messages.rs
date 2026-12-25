@@ -172,6 +172,15 @@ pub(crate) fn no_instance_at_length(
                 format!("Hint: A custom type can with `deriving ({class})` after its last constructor.")
             },
         ),
+        None if class == "Chain" => (
+            "The lines of this `do` are no steps:".to_owned(),
+            match ty {
+                "List" => "Hint: `List.map` and `List.concatMap` do something for each item of a list.",
+                _ => "A step is a `Task`, a `Result`, a `Maybe`, a decoder, or of another type with an \
+                      `instance Chain`.",
+            }
+            .to_owned(),
+        ),
         None => (
             format!("This needs a type with an instance of `{class}`:"),
             format!("There is no `instance {class}` for it."),

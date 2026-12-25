@@ -4,7 +4,7 @@ module Basics exposing
   , toFloat, round, floor, ceiling, truncate
   , (==), (/=)
   , (<), (>), (<=), (>=), max, min, Order(..)
-  , Eq, Ord(..), Num, Power, Append
+  , Eq, Ord(..), Num, Power, Append, Chain
   , Bool(..), not, (&&), (||), xor
   , (++)
   , modBy, remainderBy, negate, abs, clamp, sqrt, logBase, e
@@ -39,6 +39,9 @@ derive it.
 
 # Append Strings and Lists
 @docs Append, (++)
+
+# Steps
+@docs Chain
 
 # Fancier Math
 @docs modBy, remainderBy, negate, abs, clamp, sqrt, logBase, e
@@ -554,6 +557,40 @@ instance.
 -}
 class Append a where
   append : a -> a -> a
+
+
+{-| What `do` works on: types whose values are steps that give something to the next one. The class has one method,
+
+    andThen : (a -> m b) -> m a -> m b
+
+and these two blocks are the same:
+
+    do
+        name <- readName
+        greet name
+
+    readName |> andThen (\name -> greet name)
+
+`Task`, `Result`, `Maybe` and the decoders have an instance. A type of your own gets one like this:
+
+    type Parser a
+        = Parser (String -> Result String ( a, String ))
+
+
+    instance Chain Parser where
+        andThen next (Parser parse) =
+            Parser
+                (\text ->
+                    do
+                        ( a, rest ) <- parse text
+                        let
+                            (Parser then_) =
+                                next a
+                        then_ rest
+                )
+-}
+class Chain m where
+  andThen : (a -> m b) -> m a -> m b
 
 
 -- FANCIER MATH

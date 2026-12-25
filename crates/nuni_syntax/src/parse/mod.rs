@@ -112,6 +112,8 @@ struct Parser<'t> {
     /// The significant index of the first token of a `case` branch or `let` definition: it
     /// sits at the indent (its alignment was checked), so it is exempt from the indent check.
     first_ok: Option<usize>,
+    /// The column of the innermost `do`'s lines ([`Parser::continues_do_line`]).
+    do_column: Option<u32>,
     /// The span of the last port declaration's name, if any.
     last_port: Option<Span>,
 }
@@ -134,6 +136,8 @@ struct Mark {
 
 /// `->`.
 const ARROW: &[TokenKind] = &[TokenKind::Minus, TokenKind::Gt];
+/// `<-`.
+const BIND: &[TokenKind] = &[TokenKind::Lt, TokenKind::Minus];
 /// `..`.
 const DOT_DOT: &[TokenKind] = &[TokenKind::Dot, TokenKind::Dot];
 /// `::`.
@@ -179,6 +183,27 @@ impl<'t> Parser<'t> {
     fn continues_at(&self, k: usize) -> bool {
         let first = self.first_ok == Some(self.pos + k);
         self.col_at(k).is_some_and(|c| (first || c > self.indent) && c > 1)
+            || self.continues_do_line(k)
+    }
+
+    /// Whether the token at `self.pos + k` stands where the lines of the innermost `do` start
+    /// and is one that no line starts with, so it continues the line before it.
+    fn continues_do_line(&self, k: usize) -> bool {
+        self.do_column == Some(self.indent)
+            && self.col_at(k) == Some(self.indent)
+            && matches!(
+                self.peek_at(k),
+                Some(
+                    TokenKind::KwThen
+                        | TokenKind::KwElse
+                        | TokenKind::KwOf
+                        | TokenKind::KwIn
+                        | TokenKind::Comma
+                        | TokenKind::RParen
+                        | TokenKind::RBracket
+                        | TokenKind::RBrace
+                )
+            )
     }
 
     /// Whether the current token is an upper name, qualified or not, that continues the
@@ -722,6 +747,7 @@ pub fn parse(
         indent: 0,
         minus_sym,
         first_ok: None,
+        do_column: None,
         last_port: None,
     };
     p.file();

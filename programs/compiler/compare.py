@@ -17,7 +17,7 @@ ROOT = HERE.parent.parent
 RUST = os.environ.get("NUNI", ROOT / "target/gate/nuni")
 NUNI = os.environ.get("NUNI_IN_NUNI", HERE / ".nuni/Main")
 LEXICAL = {f"[syntax {n}]" for n in (1002, 1004, 1005, 1006, 1011, 1012, 1013, 1014, 1019)}
-PIECES = """( ) [ ] { } , \\ _ -> => = | : :: .. . - -- {- -} {-| \" \"\"\" ' ' + ++ |> let in if then else case of type alias
+PIECES = """( ) [ ] { } , \\ _ -> => = | : :: .. . - -- {- -} {-| \" \"\"\" ' ' + ++ |> let in if then else case of do <- type alias
 module exposing import as where class instance deriving port infix effect x X A.b A. 0x 0xF 01 1. 1.5 1e 1e5 \\n \\u{ é É 世""".split() + ["\n", "\n\n", "\n    ", " ", "  ", "\t", "\r", "\0", "\n  }"]
 
 
@@ -106,8 +106,11 @@ def compare_types(what, path):
         header = re.search(rb"^(?:port )?module\s+([\w.]+)", place.read_bytes(), re.M)
         theirs = {header.group(1).decode() if header else "Main": rust.stdout.decode().splitlines()}
     for module, lines in theirs.items():
-        if lines != ours.get(module):
-            mine = ours.get(module, [])
+        mine = ours.get(module, [])
+        if what == "expressions":
+            # Several can stand at one place, in no order that matters.
+            lines, mine = sorted(lines), sorted(mine)
+        if lines != mine:
             line = next((i for i, (a, b) in enumerate(zip(lines, mine)) if a != b), min(len(lines), len(mine)))
             wrong = sum(a != b for a, b in zip(lines, mine)) + abs(len(lines) - len(mine))
             return path, False, f"{module}: {wrong} lines, first {line + 1}:\n  Rust {lines[line:line + 1]}\n  nuni {mine[line:line + 1]}"

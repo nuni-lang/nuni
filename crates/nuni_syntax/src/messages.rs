@@ -164,6 +164,15 @@ pub(crate) const MISSING_BRANCH_ARROW: Message = Message("expected `->` after th
 pub(crate) const EMPTY_LET: Message = Message("expected a definition after `let`");
 pub(crate) const MISSING_IN: Message = Message("expected `in` after the `let` definitions");
 pub(crate) const MISSING_DESTRUCTURE_EQUALS: Message = Message("expected `=` after this pattern");
+pub(crate) const EMPTY_DO: Message =
+    Message("expected a line of this `do`, indented more than what the `do` is in");
+pub(crate) const NO_LAST_STEP: Message =
+    Message("the last line of a `do` is its value: expected an expression after this one");
+pub(crate) const MISSING_BIND_ARROW: Message = Message("expected `<-` after this pattern");
+pub(crate) const MISSING_STEP: Message = Message("expected a step after `<-`");
+pub(crate) const DEFINITION_IN_DO: Message = Message(
+    "a definition in a `do` stands under a `let`; `pattern <- step` names what a step finds",
+);
 pub(crate) const MISSING_DEFINITION: Message = Message("expected a definition");
 
 #[cfg(test)]

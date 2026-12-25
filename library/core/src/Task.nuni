@@ -1,7 +1,7 @@
 module Task exposing
     ( Task, succeed, fail
     , map, map2, map3, andThen, sequence
-    , onError, mapError, attempt
+    , onError, mapError, attempt, fromResult
     , concurrent, race, timeout, sleep
     , finally, bracket, defer
     )
@@ -21,7 +21,7 @@ run twice does its work twice.
 
 # Errors
 
-@docs onError, mapError, attempt
+@docs onError, mapError, attempt, fromResult
 
 
 # Many at once
@@ -37,7 +37,7 @@ run twice does its work twice.
 
 import Basics exposing (..)
 import Elm.Kernel.Host
-import Host exposing (step)
+import Host exposing (beginTask, step)
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
 import Result exposing (Result(..))
@@ -48,6 +48,24 @@ import String exposing (String)
 -}
 type alias Task x a =
     Host.Task x a
+
+
+{-| What is already known as a task: it gives what is `Ok` and fails with what is `Err`.
+
+    readPort : String -> Task String Int
+    readPort path =
+        do
+            text <- File.read path |> Task.mapError File.errorToString
+            Task.fromResult (String.toInt (String.trim text) |> Result.fromMaybe "not a number")
+-}
+fromResult : Result x a -> Task x a
+fromResult result =
+    case result of
+        Ok a ->
+            succeed a
+
+        Err x ->
+            fail x
 
 
 {-| A task that gives `a` at once.
@@ -64,25 +82,18 @@ fail x =
     Host.Task (\_ err -> err x)
 
 
--- A prebuilt chain grows the stack on the way in as well as on the way
--- back through its callbacks. Bound both with the fiber's step budget.
-start : ((a -> Int) -> (x -> Int) -> Int) -> (a -> Int) -> (x -> Int) -> Int
-start run ok err =
-    step (\_ -> run ok err)
-
-
 {-| Change what a task gives.
 -}
 map : (a -> b) -> Task x a -> Task x b
 map f (Host.Task run) =
-    Host.Task (\ok err -> start run (\a -> step (\_ -> ok (f a))) err)
+    Host.Task (\ok err -> beginTask run (\a -> step (\_ -> ok (f a))) err)
 
 
 {-| Combine what two tasks give. The second starts when the first has ended.
 -}
 map2 : (a -> b -> c) -> Task x a -> Task x b -> Task x c
 map2 f (Host.Task first) (Host.Task second) =
-    Host.Task (\ok err -> start first (\a -> second (\b -> step (\_ -> ok (f a b))) err) err)
+    Host.Task (\ok err -> beginTask first (\a -> second (\b -> step (\_ -> ok (f a b))) err) err)
 
 
 {-| Combine what three tasks give, one after the other.
@@ -99,22 +110,8 @@ map3 f first second third =
 
 -}
 andThen : (a -> Task x b) -> Task x a -> Task x b
-andThen f (Host.Task run) =
-    Host.Task
-        (\ok err ->
-            start run
-                (\a ->
-                    step
-                        (\_ ->
-                            let
-                                (Host.Task next) =
-                                    f a
-                            in
-                            next ok err
-                        )
-                )
-                err
-        )
+andThen =
+    Host.chainTasks
 
 
 {-| Run tasks one after the other. The first to fail is the last to run.
@@ -140,7 +137,7 @@ onError : (x -> Task y a) -> Task x a -> Task y a
 onError f (Host.Task run) =
     Host.Task
         (\ok err ->
-            start run ok
+            beginTask run ok
                 (\x ->
                     step
                         (\_ ->
@@ -162,7 +159,7 @@ onError f (Host.Task run) =
 -}
 mapError : (x -> y) -> Task x a -> Task y a
 mapError f (Host.Task run) =
-    Host.Task (\ok err -> start run ok (\x -> step (\_ -> err (f x))))
+    Host.Task (\ok err -> beginTask run ok (\x -> step (\_ -> err (f x))))
 
 
 {-| A task that never fails, and gives how another one ended.

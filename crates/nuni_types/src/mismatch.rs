@@ -40,6 +40,14 @@ pub(crate) enum Site {
     Parameter { name: String },
     /// The value of `pattern = value`.
     Taken,
+    /// A `do` block, against what is needed there.
+    Block,
+    /// A step of a `do`, or its last line, against the block.
+    Step { last: bool },
+    /// A pattern before `<-`, against what the step finds.
+    Found,
+    /// The `()` a line without `<-` stands for, against what its step finds.
+    Alone,
     Other,
 }
 
@@ -252,6 +260,46 @@ pub(crate) fn explain(types: &Types<'_>, site: &Site, found: TypeId, wanted: Typ
             found,
             wanted,
         ),
+        Site::Block => Said {
+            message: Some(format!(
+                "a `do` gives something with steps, such as a `Task`, but here `{}` is needed",
+                types.show(wanted)
+            )),
+            above: "A `do` gives something with steps, such as a `Task` or a `Result`:".to_owned(),
+            below: format!("But here it must be:\n\n{}", types.block(wanted)),
+            instead: Vec::new(),
+        },
+        Site::Step { last } => {
+            let what = if *last { "The last line of this `do`" } else { "This step" };
+            let mut said = two(
+                format!("{what} is of another type than the `do` it is in:"),
+                "It is:",
+                "But in this `do` it must be:",
+                found,
+                wanted,
+            );
+            if let Some(hint) = types.as_step(found, wanted) {
+                let types = said.below.split("\n\nHint:").next().unwrap_or_default();
+                said.below = format!("{types}\n\nHint: {hint}");
+            }
+            said
+        }
+        Site::Found => two(
+            "This pattern does not fit what the step finds:".to_owned(),
+            "The pattern is for:",
+            "But the step finds:",
+            found,
+            wanted,
+        ),
+        Site::Alone => Said {
+            message: Some("nothing here uses what this step finds: write `_ <-` before it".to_owned()),
+            above: "Nothing here uses what this step finds:".to_owned(),
+            below: format!(
+                "It finds:\n\n{}\n\nHint: Name it, as in `name <- …`, or say that it is of no use with `_ <- …`.",
+                types.block(wanted)
+            ),
+            instead: Vec::new(),
+        },
         Site::Other => two(
             "These two types should be one:".to_owned(),
             "Here it is:",
@@ -285,6 +333,25 @@ impl<'a> Types<'a> {
 
     fn is(&self, t: TypeId, con: TyCon) -> bool {
         matches!(self.view(t), TypeView::App(c, _) if c == con)
+    }
+
+    /// How to make a step of type `found` one of a block whose steps are as `wanted`.
+    fn as_step(&self, found: TypeId, wanted: TypeId) -> Option<String> {
+        let name = |t| match self.view(t) {
+            TypeView::App(c, args) => Some((self.interner.resolve(c.name), args)),
+            _ => None,
+        };
+        let ((from, had), (to, needed)) = (name(found)?, name(wanted)?);
+        match (from, to) {
+            ("Result", "Task") => Some("`Task.fromResult` makes a `Result` a step of a task.".into()),
+            ("Task", "Task") if self.show(had[0]) != self.show(needed[0]) => {
+                Some("All steps fail with one type: `Task.mapError` changes a step's.".into())
+            }
+            ("Result", "Result") if self.show(had[0]) != self.show(needed[0]) => {
+                Some("All steps fail with one type: `Result.mapError` changes a step's.".into())
+            }
+            _ => None,
+        }
     }
 
     fn show(&self, t: TypeId) -> String {

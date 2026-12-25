@@ -245,7 +245,7 @@ const ARG: Kinds = TERM | kinds(&[K::ENegate]);
 /// What `application` builds: an operand of an operator chain.
 const OPERAND: Kinds = ARG | kinds(&[K::ECall]);
 /// What `block` builds.
-const BLOCK: Kinds = kinds(&[K::ELet, K::EIf, K::ECase, K::ELambda]);
+const BLOCK: Kinds = kinds(&[K::ELet, K::EIf, K::ECase, K::ELambda, K::EDo]);
 /// What `expr` builds.
 const EXPR: Kinds = OPERAND | BLOCK | kinds(&[K::EBinOps]);
 
@@ -627,6 +627,13 @@ pub static SHAPES: [Shape; K::Eof as usize + 1] = [
             ns(EXPR).named("body"),
         ],
     ),
+    shape(
+        K::EDo,
+        &[
+            t(T::KwDo),
+            ns(EXPR | kinds(&[K::DoBind, K::DoLet])).named("line").plus(),
+        ],
+    ),
     shape(K::EGlsl, &[t(T::Glsl)]),
     shape(K::Operator, &[ts(OP).named("op").plus()]),
     shape(K::EField, &[t(T::LowerName).named("name"), t(T::Equals), ns(EXPR).named("value")]),
@@ -637,6 +644,14 @@ pub static SHAPES: [Shape; K::Eof as usize + 1] = [
     shape(
         K::LetDestructure,
         &[ns(PATTERN_TERM).named("pattern"), t(T::Equals), ns(EXPR).named("body")],
+    ),
+    shape(
+        K::DoBind,
+        &[ns(PATTERN).named("pattern"), t(T::Lt), t(T::Minus), ns(EXPR).named("step")],
+    ),
+    shape(
+        K::DoLet,
+        &[t(T::KwLet), ns(kinds(&[K::ValueDecl, K::LetDestructure])).named("def").plus()],
     ),
     shape(K::TVar, &[t(T::LowerName).named("name")]),
     shape(K::TCon, &[ts(UPPER).named("name"), ns(TYPE_TERM).named("arg").star()]),

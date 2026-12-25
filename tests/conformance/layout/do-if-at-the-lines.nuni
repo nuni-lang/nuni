@@ -1,0 +1,14 @@
+-- nuni-test: layout.do
+-- expect: accept
+module Main exposing (..)
+
+
+x =
+    do
+        a <- Just 1
+        if a == 1 then
+            Just 2
+        else if a == 2
+        then Just 3
+        else
+            Nothing

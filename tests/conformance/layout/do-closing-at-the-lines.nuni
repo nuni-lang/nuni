@@ -1,0 +1,29 @@
+-- nuni-test: layout.do
+-- expect: accept
+module Main exposing (..)
+
+
+x =
+    [ do
+        a <-
+            Just 1
+        b <- Just
+          (a
+        )
+        let
+            c = [ a
+             , b
+             ]
+        Just
+            [ a
+        , b
+        ]
+    ,
+      do
+      Just
+        { a = 1
+      , b = 2
+      }
+        |> Maybe.map .a
+        |> Maybe.map List.singleton
+      ]

@@ -1097,6 +1097,60 @@ fn recursion_under_constructors_runs_on_a_small_stack() {
     }
 }
 
+/// The C of `tests/host/Steps.nuni` is that of the same program with its `andThen`s written out,
+/// but for the names of variables and the numbers of strings.
+#[test]
+fn a_do_compiles_to_what_its_steps_do_by_hand() {
+    let code = |name: &str| {
+        let src = std::fs::read_to_string(repo().join("tests/host").join(name)).unwrap();
+        let build = built(&src);
+        without_names(build.stages.as_ref().and_then(|s| s.c.as_ref()).expect("C"))
+    };
+    let (with, by_hand) = (code("Steps.nuni"), code("StepsByHand.nuni"));
+    let differ = with.lines().zip(by_hand.lines()).find(|(a, b)| a != b);
+    assert!(with == by_hand, "{differ:?}");
+}
+
+/// The program with each string's text for its number, and `nu_v1` for `nu_v1_name`.
+fn without_names(c: &str) -> String {
+    let id = |word: &str| -> Option<String> {
+        let rest = word.strip_prefix("nu_")?;
+        let digits = rest.get(1..)?.bytes().take_while(u8::is_ascii_digit).count();
+        (digits > 0).then(|| rest[..=digits].to_owned())
+    };
+    let mut strings = std::collections::HashMap::new();
+    let mut lines = Vec::new();
+    for line in c.lines() {
+        match line.split_once("} nu_s").and_then(|(_, rest)| rest.split_once(" = ")) {
+            Some((number, text)) => {
+                strings.insert(format!("s{number}"), text);
+            }
+            None => lines.push(line),
+        }
+    }
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut out = String::new();
+    for line in lines {
+        let mut rest = line;
+        while !rest.is_empty() {
+            let word = rest.find(|c| !is_word(c)).unwrap_or(rest.len());
+            if word == 0 {
+                let other = rest.find(is_word).unwrap_or(rest.len());
+                out.push_str(&rest[..other]);
+                rest = &rest[other..];
+                continue;
+            }
+            match id(&rest[..word]) {
+                Some(id) => out.push_str(strings.get(&id).copied().unwrap_or(&id)),
+                None => out.push_str(&rest[..word]),
+            }
+            rest = &rest[word..];
+        }
+        out.push('\n');
+    }
+    out
+}
+
 /// Dropping a list of ten million elements takes no frame per element: it runs on a 1 MiB
 /// stack, with and without the sanitizers.
 #[test]

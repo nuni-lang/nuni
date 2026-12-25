@@ -1,0 +1,21 @@
+-- nuni-test: types.do
+-- expect: accept
+module Main exposing (..)
+
+
+twice : Chain m => m a -> m ( a, a )
+twice step =
+    do
+        a <- step
+        b <- step
+        same ( a, b ) step
+
+
+same : Chain m => a -> m b -> m a
+same a step =
+    same a step
+
+
+x : Result String ( Int, Int )
+x =
+    twice (Ok 1)

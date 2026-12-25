@@ -1,0 +1,7 @@
+-- nuni-test: names.do
+-- expect: reject names
+module Main exposing (..)
+
+
+x =
+    a <- Just 1

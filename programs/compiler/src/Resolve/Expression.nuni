@@ -15,6 +15,7 @@ import Syntax exposing (NodeKind(..))
 import Token
 import Tree exposing (Name, Span)
 import Try
+import Type exposing (Scheme, Type(..))
 
 
 {-| The definition at a node, with its annotation if it has one.
@@ -53,14 +54,13 @@ function scope parts =
         count =
             List.length parts - 1
     in
-    Try.each (pattern scope) (List.take count parts)
-        |> Result.andThen
-            (\patterns ->
-                List.get count parts
-                    |> Maybe.withDefault 0
-                    |> expression (Scope.bindAll (List.concatMap Resolved.binders patterns) scope)
-                    |> Result.map (Tuple.pair patterns)
-            )
+    do
+        patterns <- Try.each (pattern scope) (List.take count parts)
+        body <-
+            List.get count parts
+                |> Maybe.withDefault 0
+                |> expression (Scope.bindAll (List.concatMap Resolved.binders patterns) scope)
+        Ok ( patterns, body )
 
 
 
@@ -193,6 +193,9 @@ expression scope node =
 
         ELet ->
             let_ scope under |> Result.map here
+
+        EDo ->
+            lines (Tree.span tree node) scope (Tree.span tree node).first under
 
         EIf ->
             with (ifs [] >> here)
@@ -328,21 +331,22 @@ let_ scope under =
     let
         count =
             List.length under - 1
-
-        declarations =
-            List.take count under
     in
-    Try.each (declared scope) declarations
-        |> Result.andThen
-            (\names ->
-                let
-                    inner =
-                        Scope.bindAll (List.concat names) scope
-                in
-                Result.map2 (\bindings body -> Let (Resolved.ordered bindings) body)
-                    (Try.each (binding inner) declarations)
-                    (expression inner (List.get count under |> Maybe.withDefault 0))
-            )
+    letBefore scope (List.take count under) (\inner -> expression inner (List.get count under |> Maybe.withDefault 0))
+
+
+{-| Definitions around what is made of the scope that has them.
+-}
+letBefore : Scope -> List Int -> (Scope -> Result Problem Expression) -> Result Problem Meaning
+letBefore scope declarations body =
+    do
+        names <- Try.each (declared scope) declarations
+        let
+            inner =
+                Scope.bindAll (List.concat names) scope
+        bindings <- Try.each (binding inner) declarations
+        after <- body inner
+        Ok (Let (Resolved.ordered bindings) after)
 
 
 declared : Scope -> Int -> Result Problem (List ( String, Int ))
@@ -370,6 +374,75 @@ binding scope node =
 
 
 
+-- DO
+
+
+{-| The lines of a `do` that starts and ends with a span, from the one that starts at a token on: a step and the lines
+after it are a call of `andThen`, and definitions are a `let` around the lines after them.
+-}
+lines : Span -> Scope -> Int -> List Int -> Result Problem Expression
+lines block scope from under =
+    let
+        here meaning =
+            { span = { first = from, end = block.end }, meaning = meaning }
+
+        after rest inner =
+            lines block inner (startOf scope rest) rest
+
+        chained parameter step rest =
+            here
+                (Call
+                    { span = { first = block.first, end = block.first + 1 }, meaning = Global andThen }
+                    [ here (Lambda [ parameter ] rest), step ]
+                )
+    in
+    case under of
+        [ last ] ->
+            expression scope last
+
+        line :: rest ->
+            case ( Tree.kind scope.tree line, Tree.children scope.tree line ) of
+                ( DoLet, declarations ) ->
+                    letBefore scope declarations (after rest) |> Result.map here
+
+                ( DoBind, [ found, step ] ) ->
+                    do
+                        parameter <- pattern scope found
+                        Result.map2 (chained parameter)
+                            (expression scope step)
+                            (after rest (Scope.bindAll (Resolved.binders parameter) scope))
+
+                _ ->
+                    Result.map2 (chained UnitPattern) (expression scope line) (after rest scope)
+
+        [] ->
+            Err { token = block.first, what = Unknown "" }
+
+
+startOf : Scope -> List Int -> Int
+startOf scope under =
+    case under of
+        node :: _ ->
+            (Tree.span scope.tree node).first
+
+        [] ->
+            0
+
+
+{-| The method of `Chain`, which `do` means whatever is in scope: `(a -> m b) -> m a -> m b`.
+-}
+andThen : Scheme
+andThen =
+    { names = [ "m", "a", "b" ]
+    , context = [ { className = "Basics.Chain", variable = 0 } ]
+    , tipe =
+        Function
+            (Function (Variable 1) (Applied 0 [ Variable 2 ]))
+            (Function (Applied 0 [ Variable 1 ]) (Applied 0 [ Variable 2 ]))
+    }
+
+
+
 -- OPERATORS
 
 
@@ -392,8 +465,10 @@ operators : Scope -> List Int -> Result Problem Expression
 operators scope under =
     case under of
         operand :: rest ->
-            Result.andThen identity
-                (Result.map2 (group []) (expression scope operand) (infixes scope [] rest))
+            do
+                left <- expression scope operand
+                more <- infixes scope [] rest
+                group [] left more
 
         [] ->
             Err { token = 0, what = OperatorsConflict }
@@ -403,10 +478,10 @@ infixes : Scope -> List ( Infix, Expression ) -> List Int -> Result Problem (Lis
 infixes scope found under =
     case under of
         sign :: operand :: rest ->
-            Result.map2 (\known right -> List.push ( { operator = known, span = Tree.span scope.tree sign }, right ) found)
-                (operator scope sign)
-                (expression scope operand)
-                |> Result.andThen (\more -> infixes scope more rest)
+            do
+                known <- operator scope sign
+                right <- expression scope operand
+                infixes scope (List.push ( { operator = known, span = Tree.span scope.tree sign }, right ) found) rest
 
         _ ->
             Ok found

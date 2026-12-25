@@ -1,0 +1,9 @@
+-- nuni-test: patterns.argument
+-- expect: reject patterns
+module Main exposing (..)
+
+
+x m =
+    do
+        (Just a) <- Ok m
+        Ok a

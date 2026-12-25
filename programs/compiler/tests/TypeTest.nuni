@@ -13,7 +13,7 @@ basics : Source
 basics =
     { path = "Basics.nuni"
     , text =
-        Bytes.fromString """module Basics exposing (Int, Bool(..), identity)
+        Bytes.fromString """module Basics exposing (Int, Bool(..), Maybe(..), Chain, identity)
 
 
 type Int
@@ -28,6 +28,25 @@ type Bool
 identity : a -> a
 identity x =
     x
+
+
+type Maybe a
+    = Just a
+    | Nothing
+
+
+class Chain m where
+    andThen : (a -> m b) -> m a -> m b
+
+
+instance Chain Maybe where
+    andThen next found =
+        case found of
+            Just a ->
+                next a
+
+            Nothing ->
+                Nothing
 """
     , isLibrary = True
     , isCore = True
@@ -78,6 +97,11 @@ types =
                 typesOf "both r =\n    if r.b then\n        r.a\n\n    else\n        False\n"
                     |> Expect.equal [ "both : { a | a : Bool, b : Bool } -> Bool" ]
             )
+        , test "a do has the type of its last line"
+            (\_ ->
+                typesOf "both one other =\n    do\n        a <- one\n        b <- other\n        Just ( a, b )\n"
+                    |> Expect.equal [ "both : Maybe a -> Maybe b -> Maybe ( a, b )" ]
+            )
         ]
 
 
@@ -103,6 +127,8 @@ wrong =
         , test "a type cannot be in itself" (\_ -> isTypeProblem "f x =\n    x x\n")
         , test "an annotation may not promise more than there is"
             (\_ -> isTypeProblem "f : a -> a\nf x =\n    True\n")
+        , test "the steps of a do are of one type"
+            (\_ -> isTypeProblem "x =\n    do\n        a <- Just True\n        a\n")
         , test "a name that is not there is found"
             (\_ ->
                 case check "x =\n    nothing\n" of

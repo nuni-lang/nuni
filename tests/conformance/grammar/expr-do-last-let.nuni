@@ -1,0 +1,11 @@
+-- nuni-test: grammar.expr.do
+-- expect: reject syntax
+module Main exposing (..)
+
+
+x =
+    do
+        a <- Just 1
+        let
+            b =
+                a

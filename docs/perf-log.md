@@ -134,6 +134,8 @@ is 10 % larger, not from this but from `Task.andThen`, whose copies became large
   phases (`check`, `NUNI_TIMINGS`) take 33 and 20 ms, with checks the other does not have yet, such as of patterns;
   peak memory 25 and 15 MB. Neither gains much from cores, as modules wait for those they import. 17 of the 18
   programs are the same machine code, and Words takes 1.00 of the time.
+- **`do`**: the 18 programs are the same machine code as before it. The front end in nuni, with `do` in its names, takes
+  the same time (66 ms on one core, 1,469 definitions, `check 20`).
 
 ## Rejected
 
@@ -149,6 +151,9 @@ is 10 % larger, not from this but from `Task.andThen`, whose copies became large
   Parse's five equal turns once; 1.00 without it, and Lists and Lookup 30 % slower.
 
 - **The head and a large body of an answer sent in two writes**: 0.7 to 2 % faster, within noise.
+- **`Infer` of the front end as a type of its own, written with `do`**: 67 to 70 → 72 to 74 ms on one core (1,495
+  definitions, best of 20, three runs), 11 % more instructions. A step is then a function that has to be made; see
+  [do](do.md).
 
 ## Found on the way
 
@@ -160,3 +165,5 @@ is 10 % larger, not from this but from `Task.andThen`, whose copies became large
   are given back before live data would pass it.
 - gcc 16.2 with `-O2` passed 0 where one of four calls passes 65,536 (`tests/host/Files.nuni`): its value ranges
   across functions are wrong there. `-fno-ipa-vrp` turns them off; the 18 programs run as fast without.
+- `Task.andThen` with its small helper written out in it made 10 MB of C from `tests/host/Cells.nuni` instead of 2.4, and
+  the build with sanitizers ran into its time limit.

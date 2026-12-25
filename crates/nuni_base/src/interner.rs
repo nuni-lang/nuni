@@ -105,6 +105,7 @@ well_known! {
     CODEC = "Codec",
     ENCODE = "Encode",
     DECODE = "Decode",
+    AND_THEN = "andThen",
     MAIN = "main",
     PLATFORM = "Platform",
     PLATFORM_CMD = "Platform.Cmd",
@@ -385,9 +386,9 @@ mod tests {
 
     #[test]
     fn merge_assigns_ids_in_file_then_first_occurrence_order() {
-        // Hand-computed: 29 well-known names take 0..=28, then file A's names in local
+        // Hand-computed: 30 well-known names take 0..=29, then file A's names in local
         // order, then file B's new names. "view" is shared.
-        assert_eq!(WELL_KNOWN.len(), 29);
+        assert_eq!(WELL_KNOWN.len(), 30);
         let mut i = Interner::new();
         let (a, b) = (file_a(), file_b());
         let ra = i.merge(&a);
@@ -395,9 +396,9 @@ mod tests {
         let ids = |r: &Remap, l: &LocalInterner<'_>| -> Vec<u32> {
             (0..l.len() as u32).map(|k| r.get(LocalSym(k)).as_u32()).collect()
         };
-        assert_eq!(ids(&ra, &a), [29, 30, 31, 32]); // x, update, Model, view
-        assert_eq!(ids(&rb, &b), [32, 33, 34]); // view, Html.Attributes, y
-        assert_eq!(i.len(), 35);
+        assert_eq!(ids(&ra, &a), [30, 31, 32, 33]); // x, update, Model, view
+        assert_eq!(ids(&rb, &b), [33, 34, 35]); // view, Html.Attributes, y
+        assert_eq!(i.len(), 36);
     }
 
     #[test]

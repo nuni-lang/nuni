@@ -249,20 +249,8 @@ fail reason =
 
 -}
 andThen : (a -> Decoder b) -> Decoder a -> Decoder b
-andThen next (SqlDecoder run) =
-    SqlDecoder
-        (\rows start column ->
-            case run rows start column of
-                Ok a ->
-                    let
-                        (SqlDecoder then_) =
-                            next a
-                    in
-                    then_ rows start column
-
-                Err mistake ->
-                    Err mistake
-        )
+andThen =
+    Host.chainSql
 
 
 apply : Decoder a -> Decoder (a -> b) -> Decoder b

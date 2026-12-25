@@ -514,6 +514,9 @@ pub struct Hir {
     pub let_defs: IndexVec<LetDefId, LetDef>,
     /// Expressions.
     pub exprs: IndexVec<ExprId, ExprKind>,
+    /// The calls and `let`s that lines of a `do` became, ascending, and whether each is the first
+    /// of its block, so the whole of it.
+    pub do_lines: Vec<(ExprId, bool)>,
     /// Byte range of each expression.
     pub expr_span: IndexVec<ExprId, ByteRange>,
     /// Patterns.

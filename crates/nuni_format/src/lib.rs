@@ -53,7 +53,9 @@ pub fn format(tree: &SyntaxTree, source: &[u8]) -> Vec<u8> {
             }
         }
         if token < tree.tokens.len() as u32 {
-            if commented && breaks > 0 {
+            if gap.keeps_blank && breaks > 1 {
+                gap.lines = 2;
+            } else if commented && breaks > 0 {
                 // Preserve whether a top-level comment stands alone or
                 // introduces the declaration immediately below it.
                 gap.lines = gap.lines.max(if breaks > 1 { separation } else { 1 });

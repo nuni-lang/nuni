@@ -30,6 +30,16 @@ pub(super) enum Place {
     /// A parameter of the innermost annotated definition.
     Parameter,
     Taken,
+    /// A `do` block, as `andThen` gives it.
+    Block,
+    /// A step of a `do`, against the block.
+    Step,
+    /// What a step finds, against the pattern that names it.
+    Found,
+    /// What a step finds, on a line without a pattern.
+    Alone,
+    /// The last line of a `do`, against the block.
+    LastStep,
     Other,
 }
 
@@ -113,6 +123,11 @@ impl Infer<'_> {
             Place::InnerPattern => Site::InnerPattern,
             Place::Parameter => Site::Parameter { name: annotated() },
             Place::Taken => Site::Taken,
+            Place::Block => Site::Block,
+            Place::Step => Site::Step { last: false },
+            Place::Found => Site::Found,
+            Place::Alone => Site::Alone,
+            Place::LastStep => Site::Step { last: true },
             Place::Other => Site::Other,
         }
     }

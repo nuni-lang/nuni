@@ -1,0 +1,28 @@
+-- nuni-test: grammar.expr.do, layout.do
+-- expect: accept
+module Main exposing (..)
+
+
+x =
+    do
+        a <- Just 1
+        ( b, _ ) <-
+            Just ( a, 2 )
+        let
+            c =
+                b
+
+            d z =
+                z + c
+        _ <- if c == 1 then Just 1 else Nothing
+        Just ()
+        let
+            e =
+                d
+        in
+        Just (e a)
+
+
+y =
+    [ do Just 1, do
+        Just 2 ]

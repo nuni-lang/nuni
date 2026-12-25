@@ -1,0 +1,48 @@
+module Main exposing (main)
+
+import Console
+import Json.Decode as Decode exposing (Decoder)
+import Task exposing (Task)
+
+
+half : Int -> Result String Int
+half n =
+    if modBy 2 n == 0 then
+        Ok (n // 2)
+
+    else
+        Err (String.fromInt n ++ " is odd")
+
+
+eighth : Int -> Result String Int
+eighth n =
+    half n |> Result.andThen (\a -> half a |> Result.andThen (\b -> half b |> Result.andThen (\c -> Ok (c + a))))
+
+
+point : Decoder ( Int, Int )
+point =
+    Decode.field "x" Decode.int
+        |> Decode.andThen (\x -> Decode.field "y" Decode.int |> Decode.andThen (\y -> Decode.succeed ( x, y )))
+
+
+find : List Int -> Maybe Int
+find list =
+    List.head list |> Maybe.andThen (\i -> List.get i list |> Maybe.andThen (\j -> List.get j list))
+
+
+main : Task String ()
+main =
+    Console.print (Debug.toString ( eighth 80, eighth 12, find [ 2, 0, 1 ] ))
+        |> Task.andThen
+            (\() ->
+                Task.succeed 3
+                    |> Task.andThen
+                        (\n ->
+                            Console.print (Debug.toString (Decode.decodeString point "{\"x\":1,\"y\":2}"))
+                                |> Task.andThen
+                                    (\() ->
+                                        Task.sleep (toFloat n)
+                                            |> Task.andThen (\_ -> Console.print "end")
+                                    )
+                        )
+            )

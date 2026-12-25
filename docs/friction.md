@@ -137,7 +137,7 @@ error lists, by Claude. Both worked on their first run after they type-checked.
 | No `List.last`: `List.reverse >> List.head` | 2 | done: `List.last` |
 | No `List.find`: `List.filter >> List.head` | 1 | watch |
 | A parameter may not have the name of a top-level function (`search`), so one of them needs a worse name | 1 | watch: it is Elm's rule |
-| `Task.andThen (\_ -> …)` where the first result is of no use | 3 | watch: what `do` would do. Nothing nests deeper than two |
+| `Task.andThen (\_ -> …)` where the first result is of no use | 3 | done: [`do`](do.md) |
 | Text put together with `++` instead of `\(…)` in a string | 45 lines | watch |
 | `File.info` follows links, so a program that walks directories goes round in a loop of links until the system stops it | 2 programs | to decide: a kind for links |
 | No reading with a check for UTF-8 line by line: `Stream.lines` puts `�` for what is not text | 1 | watch |
@@ -169,7 +169,7 @@ library modules those reach.
 
 | What happened | Times | What comes of it |
 |---|---|---|
-| `andThen` with a function that names what was found, one deeper for each name | 62 in 2,069 lines of `Infer/` | to decide: `do`, below |
+| `andThen` with a function that names what was found, one deeper for each name | 62 in 2,069 lines of `Infer/` | done: [`do`](do.md), though not in `Infer/` yet, where it costs 7 % |
 | `Done a state -> next a state` held `state` twice while `next` ran, so each `List.set` copied the list | the whole program: 20 % of its time | done in the compiler (`perceus.rs`) |
 | A record's alias also makes a constructor, which cannot be exposed next to a variant of the same name | 9 names | watch: other names, or the module's name before them |
 | No `traverse` or `sequence` for `Result`: `Try.each`, 20 lines | 36 uses | to decide: in `Result` |
@@ -223,8 +223,8 @@ records token a b =
 
 20 lines become 14, and the deepest starts at column 16 instead of 36. A chain that passes one result on reads as well without it, as
 `generalize` in `Infer/Expression.nuni` does. `do` needs a class for what has an `andThen`, over types that take a type
-(`Task x`, `Result x`, `Infer`), which can be written today, and `Infer` as a type of its own, as an alias of a function
-cannot have an instance.
+(`Task x`, `Result x`, `Infer`), and `Infer` as a type of its own, as an alias of a function cannot have an instance.
+It was built after this; what it gave is in [do](do.md).
 
 What this says: the lexer, the parser and the names had no use for `do` (10 such functions in 1,700 lines); the types, whose
 every step can change what is known, did. Error unions saved next to nothing here: a compiler has few kinds of failure, each

@@ -138,6 +138,18 @@ fn if_case_and_let_blocks() {
 }
 
 #[test]
+fn the_lines_of_a_do() {
+    let src = "x =\n    do\n        A b 1 <- c\n        let d = 1\n        let e = 2 in f\n        g < -1\n";
+    assert_eq!(
+        app(src),
+        "ValueDecl\n  EDo\n    DoBind\n      PCtor\n        PVar\n        PLiteral\n      EVar\n\
+         \x20   DoLet\n      ValueDecl\n        ELiteral\n    ELet\n      ValueDecl\n        ELiteral\n      EVar\n\
+         \x20   EBinOps\n      EVar\n      Operator\n      ENegate\n        ELiteral\n\
+         Eof\n"
+    );
+}
+
+#[test]
 fn a_negated_argument_is_decided_by_position() {
     // regress: 649ffa6
     // `\r` does not move Elm's position: `f -\r1` passes `-1`, `f\r-1` subtracts.

@@ -50,7 +50,8 @@ move point =
 
 **[format.blocks]** Keep imports together. Separate top-level declarations by two blank
 lines, keeping an annotation with its definition. Leave one blank line between case
-branches, between local definitions and before `else`. Align `in` and the body with `let`.
+branches, between local definitions and before `else`. Align `in` and the body with `let`. The lines of a `do` stand
+below it, with a blank line between two where there is one or more.
 
 ```elm
 label : Maybe Int -> String

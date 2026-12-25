@@ -169,8 +169,8 @@ Node kinds: `PVar`, `PAnything`, `PLiteral`, `PCtor` (with its arguments), `PCon
 ## 3.5 Expressions
 
 ```ebnf
-Expr     ::= Let | If | Case | Lambda
-           | Operand ( Operator ( Operand | Let | If | Case | Lambda ) )*
+Expr     ::= Let | If | Case | Lambda | Do
+           | Operand ( Operator ( Operand | Let | If | Case | Lambda | Do ) )*
 Operand  ::= NegTerm ( Term | NegArg )*
 NegTerm  ::= "-" Term | Term                 /* the "-" touching the term */
 Term     ::= ( Var | Record | Paren ) ( "." lower )* | String | Number | Char | List | "." lower
@@ -180,7 +180,14 @@ Let      ::= "let" ( Def | PatternTerm "=" Expr )+ "in" Expr
 If       ::= "if" Expr "then" Expr "else" Expr
 Case     ::= "case" Expr "of" ( Pattern "->" Expr )+
 Lambda   ::= "\" PatternTerm+ "->" Expr
+Do       ::= "do" ( Pattern "<-" Expr | "let" ( Def | PatternTerm "=" Expr )+ | Expr )* Expr
 ```
+
+<a id="grammar.expr.do"></a>
+**[grammar.expr.do]** The last line of a `do` is an expression. A line is a `Pattern "<-" Expr`
+when `<-` follows what can stand in a pattern. A `let` whose definitions `in` follows is an
+expression. Each line is a level of nesting deeper than the one before it. Node kinds: `EDo`,
+`DoBind`, `DoLet`.
 
 <a id="grammar.expr.operator"></a>
 **[grammar.expr.operator]** After an operand, an operator is the longest run of touching

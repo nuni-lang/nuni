@@ -1,0 +1,11 @@
+-- nuni-test: layout.do
+-- expect: reject syntax
+module Main exposing (..)
+
+
+x =
+    do
+
+
+y =
+    1

@@ -1,0 +1,132 @@
+module Main exposing (main)
+
+{-| `do` on a type of the program's own, and in every place an expression may stand.
+-}
+
+
+type Parser a
+    = Parser (List Char -> Maybe ( a, List Char ))
+
+
+instance Chain Parser where
+    andThen next (Parser parse) =
+        Parser
+            (\text ->
+                do
+                    ( a, rest ) <- parse text
+                    run (next a) rest
+            )
+
+
+run : Parser a -> List Char -> Maybe ( a, List Char )
+run (Parser parse) text =
+    parse text
+
+
+succeed : a -> Parser a
+succeed a =
+    Parser (\text -> Just ( a, text ))
+
+
+one : (Char -> Bool) -> Parser Char
+one isRight =
+    Parser
+        (\text ->
+            case text of
+                char :: rest ->
+                    if isRight char then
+                        Just ( char, rest )
+
+                    else
+                        Nothing
+
+                [] ->
+                    Nothing
+        )
+
+
+orElse : Parser a -> Parser a -> Parser a
+orElse (Parser second) (Parser first) =
+    Parser
+        (\text ->
+            case first text of
+                Nothing ->
+                    second text
+
+                found ->
+                    found
+        )
+
+
+many : (Char -> Bool) -> List Char -> Parser (List Char)
+many isRight found =
+    (do
+        char <- one isRight
+        many isRight (List.push char found)
+    )
+        |> orElse (succeed found)
+
+
+token : Char -> Parser ()
+token char =
+    do
+        _ <- one (\other -> other == char)
+        _ <- many (\other -> other == ' ') []
+        succeed ()
+
+
+number : Parser Int
+number =
+    do
+        digits <- many Char.isDigit []
+        _ <- many (\other -> other == ' ') []
+        case String.toInt (String.fromList digits) of
+            Just n ->
+                succeed n
+
+            Nothing ->
+                Parser (\_ -> Nothing)
+
+
+factor : () -> Parser Int
+factor () =
+    (do
+        token '('
+        n <- sum ()
+        token ')'
+        succeed n
+    )
+        |> orElse number
+
+
+sum : () -> Parser Int
+sum () =
+    do
+        first <- factor ()
+        let
+            more total =
+                (do
+                    token '+'
+                    n <- factor ()
+                    more (total + n)
+                )
+                    |> orElse (succeed total)
+        more first
+
+
+eval : String -> Maybe Int
+eval text =
+    do
+        ( n, rest ) <- run (sum ()) (String.toList text)
+        if List.isEmpty rest then
+            Just n
+
+        else
+            Nothing
+
+
+main : String
+main =
+    [ "1", "1 + 2+3", "(1 + (20 + 3)) + 4", "1 +", "(1", "" ]
+        |> List.map (eval >> Debug.toString)
+        |> String.join "\n"

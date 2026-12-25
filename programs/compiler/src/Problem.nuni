@@ -122,6 +122,11 @@ type Problem
     | MissingIn
     | MissingDestructureEquals
     | MissingDefinition
+    | EmptyDo
+    | NoLastStep
+    | MissingBindArrow
+    | MissingStep
+    | DefinitionInDo
 
 
 {-| The number of a problem, which `nuni explain` knows.
@@ -533,3 +538,18 @@ message problem =
 
         MissingDefinition ->
             "expected a definition"
+
+        EmptyDo ->
+            "expected a line of this `do`, indented more than what the `do` is in"
+
+        NoLastStep ->
+            "the last line of a `do` is its value: expected an expression after this one"
+
+        MissingBindArrow ->
+            "expected `<-` after this pattern"
+
+        MissingStep ->
+            "expected a step after `<-`"
+
+        DefinitionInDo ->
+            "a definition in a `do` stands under a `let`; `pattern <- step` names what a step finds"

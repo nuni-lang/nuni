@@ -1,7 +1,7 @@
 # `do`: steps one after another
 
-A proposal, 2026-12-25; nothing of it is built. The rules are those of the earlier nuni, less what the library of today
-does without.
+Built on 2026-12-25. The rules are those of the earlier nuni, less what the library of today does without. In the
+[specification](spec/00-introduction.md) they are `layout.do`, `grammar.expr.do`, `names.do` and `types.do`.
 
 ## What it looks like
 
@@ -51,10 +51,11 @@ A block has lines that start at one column, as those of `let` and `case` do. A l
   `Task.mapError`, as today.
 - A pattern is one that always fits, as in a function's parameters.
 - A `do` stands wherever an expression may, such as in the branch of a `case`.
+- `then`, `else`, `of`, `in`, a comma and a closing bracket start no line, so they may stand at the lines' column.
 - There is no `<-` inside an expression, and no word for "give back this value": it is `Task.succeed x`, `Ok x` or `Just x`,
   as everywhere else.
 
-`do` becomes a keyword. No file in the repository has it as a name, and `<-` is an error today, so no program here changes.
+`do` is a keyword.
 
 ## What it works on
 
@@ -66,22 +67,21 @@ class Chain m where
 ```
 
 The library gets instances for `Task x`, `Result x`, `Maybe` and the decoders of `Json.Decode` and `Sqlite.Decode`. A program
-writes one for a type of its own, as the compiler in nuni would for `Infer`. Today's classes can do this: a trial with
-such a class ran on `Maybe`, `Result x` and a type that passes a state on.
+writes one for a type of its own, as `tests/run/do_own_type.nuni` does for a parser.
 
 - `Task.andThen`, `Result.andThen` and the others keep their names and types. `Task` and the two decoders are aliases of
   types in the library's hidden `Host`, so their instances, and the code of these three functions, go there.
 - `Basics` exposes `Chain` and not its method, as it does with `Append`: a module may go on having an `andThen` of its own.
 - `List` has no instance. One would make `do` mean "for each of", which is `List.concatMap`.
-- An instance is for a type, not for an alias, so `Infer` changes from an alias of a function to a type around one. What
-  that costs is to be measured, and the front end keeps the alias if it is slower.
+- An instance is for a type, not for an alias. `Infer` of the front end in nuni is an alias of a function and stays one:
+  as a type around it, with `do`, the front end takes 7 % longer (below).
 
 ## Mistakes, and what is said
 
 - The last line is a `<-` or a `let`: the block has no value yet.
 - A step finds something and the line does not name it: write `_ <- …`.
 - Steps of two types, such as a `Result` among tasks: which line differs from those above. A `Result` becomes a task with
-  `Task.fromResult`, which the library does not have yet and gets.
+  `Task.fromResult`.
 - `name = value` without `let`: write `let`.
 - `<-` outside a `do`.
 
@@ -90,14 +90,22 @@ such a class ran on `Maybe`, `Result x` and a type that passes a state on.
 - A loop of many steps written with `do` uses the stack as `andThen` does. It is no loop.
 - A `let` before the first `<-` is computed when the block is made, not when the task runs, as a `let` above a task is.
 
-## What changes
+## How it is made
 
-1. Syntax: the keyword, `<-`, the block and its messages; `nuni format`, which always puts the lines below the `do`.
-2. Names and types: the block becomes `andThen` and functions there, so nothing after type inference knows of it. The
-   messages above speak of the block, never of an `andThen` the programmer did not write.
-3. The library: `Chain`, its instances, and `Task.fromResult : Result x a -> Task x a`.
-4. The front end in nuni learns it too, and still has to agree with the Rust one.
-5. `Infer/` and `programs/links` are written again with it, to compare length and speed with what is there now.
+The parser makes a block of lines, and names (`nuni_canon`) turn it into calls of `andThen` and functions, noted in
+`Hir::do_lines`. Types check it line by line from the top, for the sake of the messages; nothing after them knows of it.
+`tests/host/Steps.nuni` and the same program with its `andThen`s written out give the same C, but for names.
 
-Done when each block in the tests compiles to the same Core as its `andThen` by hand, and the 18 benchmark programs are
-unchanged.
+`Task.andThen` and those of the decoders are in `Host`, as an instance stands where its type is. The shape of
+`Host.chainTasks` matters: with the small function `beginTask` written out in it, `tests/host/Cells.nuni` became 10 MB of C
+instead of 2.4.
+
+## What it gave
+
+- `programs/links`: 13 lines fewer of 248, and nothing nested in a function inside another one.
+- `Infer/` of the front end in nuni, written again with it: of the 86 lines that began at column 33 or later 19 are
+  left, and the text is 2 % shorter in 3 % more lines, but a step of a type of its own is a function that has to be made, where a call of an alias
+  is only a call: 11 % more instructions and 7 % more time for the whole front end. The compiler could do without that
+  function: a definition that gives a function in a type of one constructor would take that function's parameters too.
+  Until then `Infer/` stays as it was; the other version is the branch `infer-do`.
+- The names of the front end use it with `Result` in six places.

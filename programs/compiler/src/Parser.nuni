@@ -1,12 +1,12 @@
 module Parser exposing
     ( Parser, Options, Effects(..), start, maxDepth
-    , kind, kindAt, columnAt, continues, continuesAt, atBoundary, atEnd, atUpper, isAligned, touches, follows
+    , kind, kindAt, columnAt, continues, continuesAt, atBoundary, atEnd, atUpper, isAligned, atDoLine, touches, follows
     , atWord, atText, text, operatorLength, startsOperator, closedOperator, parenthesizedOperator
     , bump, skip, eat, eatWord, whenEaten, expect, expectThen, expectWord
     , Mark, mark, finish, missing, add
     , error, errorAt, reportHere, reportAt, absent, skipToBoundary, bumpToBoundary
     , many, nested, enter, leave, commaList, list, parenthesized, alignedBlock, applied, joined, Fields, recordFields
-    , Word, arrow, fatArrow, cons, dots
+    , Word, arrow, backArrow, fatArrow, cons, dots
     )
 
 {-| What the rules of the grammar are written with.
@@ -22,7 +22,7 @@ tree as `Missing` or `Error`, and the next rule goes on from there.
 
 # Looking
 
-@docs kind, kindAt, columnAt, continues, continuesAt, atBoundary, atEnd, atUpper, isAligned, touches, follows
+@docs kind, kindAt, columnAt, continues, continuesAt, atBoundary, atEnd, atUpper, isAligned, atDoLine, touches, follows
 @docs atWord, atText, text, operatorLength, startsOperator, closedOperator, parenthesizedOperator
 
 
@@ -48,7 +48,7 @@ tree as `Missing` or `Error`, and the next rule goes on from there.
 
 # Punctuation of two characters
 
-@docs Word, arrow, fatArrow, cons, dots
+@docs Word, arrow, backArrow, fatArrow, cons, dots
 
 -}
 
@@ -62,7 +62,8 @@ import Token exposing (Kind(..), Significant, Token)
 {-| The tokens, the place among them, and what is built so far.
 
 `at` counts significant tokens. A token goes on with what is being read if its column is greater than `indent`, except
-the one at `exempt`: that is the first of a branch or a definition, which stands at the indent itself.
+the one at `exempt`: that is the first of a branch or a definition, which stands at the indent itself. `doColumn` is where
+the lines of the innermost `do` stand, or -1.
 
 `reported` is whether the declaration has a problem already, as only its first is reported.
 
@@ -75,6 +76,7 @@ type alias Parser =
     , at : Int
     , indent : Int
     , exempt : Int
+    , doColumn : Int
     , depth : Int
     , nodes : List Node
     , problems : List Report
@@ -113,6 +115,7 @@ start options lexed =
     , at = 0
     , indent = 0
     , exempt = -1
+    , doColumn = -1
     , depth = 0
     , nodes = []
     , problems = []
@@ -194,7 +197,46 @@ continuesAt ahead parser =
         column =
             columnAt ahead parser
     in
-    column > 1 && (column > parser.indent || parser.exempt == parser.at + ahead)
+    (column > 1 && (column > parser.indent || parser.exempt == parser.at + ahead)) || continuesDoLine ahead parser
+
+
+{-| Whether a token stands where the lines of the innermost `do` start and is one that no line starts with, so it goes
+on with the line before it.
+-}
+continuesDoLine : Int -> Parser -> Bool
+continuesDoLine ahead parser =
+    parser.doColumn == parser.indent && columnAt ahead parser == parser.indent && startsNoLine (kindAt ahead parser)
+
+
+startsNoLine : Kind -> Bool
+startsNoLine next =
+    case next of
+        KwThen ->
+            True
+
+        KwElse ->
+            True
+
+        KwOf ->
+            True
+
+        KwIn ->
+            True
+
+        Comma ->
+            True
+
+        RParen ->
+            True
+
+        RBracket ->
+            True
+
+        RBrace ->
+            True
+
+        _ ->
+            False
 
 
 {-| Whether a name with a capital comes next and goes on with what is being read.
@@ -209,6 +251,13 @@ atUpper parser =
 isAligned : Parser -> Bool
 isAligned parser =
     columnAt 0 parser == parser.indent && not (atEnd parser)
+
+
+{-| Whether the next token stands where the lines of the innermost `do` start.
+-}
+atDoLine : Parser -> Bool
+atDoLine parser =
+    parser.doColumn == parser.indent && isAligned parser
 
 
 {-| Whether a token stands where the one before it ended. Elm compares positions here, and `\r` has none.
@@ -240,6 +289,13 @@ type alias Word =
 arrow : Word
 arrow =
     { first = Minus, second = Gt }
+
+
+{-| `<-`
+-}
+backArrow : Word
+backArrow =
+    { first = Lt, second = Minus }
 
 
 {-| `=>`

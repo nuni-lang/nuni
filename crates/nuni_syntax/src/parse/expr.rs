@@ -1,8 +1,8 @@
 //! Expressions (`Parse/Expression.hs`).
 //!
 //! ```text
-//! expr    ::= let | if | case | lambda
-//!           | operand ( op ( operand | let | if | case | lambda ) )*   -- one flat `EBinOps`
+//! expr    ::= let | if | case | lambda | do
+//!           | operand ( op ( operand | let | if | case | lambda | do ) )*   -- one flat `EBinOps`
 //! operand ::= negterm ( term | negarg )*                             -- `ECall` with arguments
 //! negterm ::= "-" term | term                                        -- the `-` touching the term
 //! term    ::= ( var | record | tuple ) ( "." lower )* | string | number | glsl | list
@@ -12,7 +12,8 @@
 //! **Layout.** Every token of an expression continues the current construct: its column is
 //! past the indent and past 1. `case` branches and `let` definitions set the indent to their
 //! first one's column and align on it; the first token of each is checked by that alignment
-//! instead ([`Parser::first_ok`]). `let` first backs the indent off to its own column.
+//! instead ([`Parser::first_ok`]). `let` first backs the indent off to its own column. The lines
+//! of a `do` align in the same way.
 //!
 //! **Adjacency** follows Elm site by site. Byte adjacency (no trivia between the tokens)
 //! decides record access (`accessible`), accessors, prefix negation (`possiblyNegativeTerm`)
@@ -21,7 +22,7 @@
 
 use nuni_base::codes;
 
-use super::{ARROW, Parser};
+use super::{ARROW, BIND, Parser};
 use crate::cst::SyntaxKind;
 use crate::lex::TokenKind;
 use crate::messages;
@@ -67,12 +68,18 @@ impl Parser<'_> {
                 && self.term_start_at(1))
     }
 
-    /// Whether `let`, `if`, `case` or a lambda starts here.
+    /// Whether `let`, `if`, `case`, a lambda or `do` starts here.
     fn starts_block(&self) -> bool {
         self.continues()
             && matches!(
                 self.peek(),
-                Some(TokenKind::KwLet | TokenKind::KwIf | TokenKind::KwCase | TokenKind::Backslash)
+                Some(
+                    TokenKind::KwLet
+                        | TokenKind::KwIf
+                        | TokenKind::KwCase
+                        | TokenKind::Backslash
+                        | TokenKind::KwDo
+                )
             )
     }
 
@@ -90,12 +97,13 @@ impl Parser<'_> {
         });
     }
 
-    /// `let`, `if`, `case` or a lambda.
+    /// `let`, `if`, `case`, a lambda or `do`.
     fn block(&mut self) {
         match self.peek() {
             Some(TokenKind::KwLet) => self.let_expr(),
             Some(TokenKind::KwIf) => self.if_expr(),
             Some(TokenKind::KwCase) => self.case_expr(),
+            Some(TokenKind::KwDo) => self.do_expr(),
             _ => self.lambda(),
         }
     }
@@ -401,6 +409,118 @@ impl Parser<'_> {
         self.first_ok = None;
         self.indent = outer;
         if self.expect(TokenKind::KwIn, messages::MISSING_IN) {
+            self.expr();
+        }
+        self.finish(SyntaxKind::ELet, m);
+    }
+
+    /// Whether this starts a line of the innermost `do`.
+    fn at_do_line(&self) -> bool {
+        self.do_column == Some(self.indent) && self.aligned()
+    }
+
+    /// `do` and lines aligned on the first, the last of them the block's value. Each line is in
+    /// what the lines before it find, so each counts a level of nesting.
+    fn do_expr(&mut self) {
+        let m = self.mark();
+        self.bump(); // do
+        if !self.continues() {
+            self.error(codes::PARSE_ERROR, messages::EMPTY_DO);
+            self.missing();
+            self.finish(SyntaxKind::EDo, m);
+            return;
+        }
+        let (depth, column) = (self.depth, self.do_column);
+        self.do_column = self.col_at(0);
+        self.aligned_block(Self::do_line, Self::starts_do_line, messages::EMPTY_DO);
+        self.do_column = column;
+        self.depth = depth;
+        if let Some(last) = self.nodes.last()
+            && matches!(last.kind, SyntaxKind::DoBind | SyntaxKind::DoLet)
+        {
+            let line = self.toks.sig.partition_point(|&t| t < last.first_token);
+            self.error_at(codes::PARSE_ERROR, line, messages::NO_LAST_STEP);
+            self.missing();
+        }
+        self.finish(SyntaxKind::EDo, m);
+    }
+
+    /// Whether a line of a `do` starts here, by the kind of its first token: what else stands
+    /// at the lines' column ends the block.
+    fn starts_do_line(&self) -> bool {
+        self.term_start_at(0)
+            || matches!(
+                self.peek(),
+                Some(
+                    TokenKind::Underscore
+                        | TokenKind::Minus
+                        | TokenKind::KwLet
+                        | TokenKind::KwIf
+                        | TokenKind::KwCase
+                        | TokenKind::Backslash
+                        | TokenKind::KwDo
+                )
+            )
+    }
+
+    /// `pattern <- e`, `let` and its definitions, or an expression.
+    fn do_line(&mut self) {
+        if !self.enter() {
+            return;
+        }
+        if self.peek() == Some(TokenKind::KwLet) {
+            self.do_let();
+        } else if self.at_bind() {
+            let m = self.mark();
+            self.pattern();
+            if self.expect_word(BIND, messages::MISSING_BIND_ARROW) {
+                if self.continues() {
+                    self.expr();
+                } else {
+                    self.error(codes::PARSE_ERROR, messages::MISSING_STEP);
+                    self.missing();
+                }
+            }
+            self.finish(SyntaxKind::DoBind, m);
+        } else {
+            self.expr();
+            if self.continues() && self.at_word(0, &[TokenKind::Equals]) {
+                self.error(codes::PARSE_ERROR, messages::DEFINITION_IN_DO);
+            }
+        }
+    }
+
+    /// Whether a `<-` follows a pattern here: only what a pattern may hold stands before it.
+    fn at_bind(&self) -> bool {
+        let mut k = 0;
+        while k == 0 || self.continues_at(k) {
+            match self.peek_at(k) {
+                Some(TokenKind::Lt) => return self.at_word(k, BIND) && self.op_run(k) == 2,
+                Some(TokenKind::Minus | TokenKind::Colon | TokenKind::Underscore | TokenKind::KwAs)
+                | Some(TokenKind::Comma | TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace) => {}
+                Some(TokenKind::Dot) => return false,
+                _ if self.term_start_at(k) => {}
+                _ => return false,
+            }
+            k += 1;
+        }
+        false
+    }
+
+    /// `let` and its definitions, or, with an `in` after them, a `let` expression.
+    fn do_let(&mut self) {
+        let m = self.mark();
+        self.bump(); // let
+        self.aligned_block(Self::let_def, Self::starts_pattern_term, messages::EMPTY_LET);
+        if self.peek() != Some(TokenKind::KwIn) {
+            self.finish(SyntaxKind::DoLet, m);
+            return;
+        }
+        if self.expect(TokenKind::KwIn, messages::MISSING_IN) {
+            // The body may stand under the `in`.
+            if self.at_do_line() {
+                self.first_ok = Some(self.pos);
+            }
             self.expr();
         }
         self.finish(SyntaxKind::ELet, m);

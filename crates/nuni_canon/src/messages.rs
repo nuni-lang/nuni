@@ -116,7 +116,13 @@ pub(crate) fn import_missing(prefix: &str) -> String {
     format!("Is `import {prefix}` missing?")
 }
 
+/// `do` in a module of the library that does not import `Basics`.
+pub(crate) const DO_WITHOUT_BASICS: &str = "`do` needs `import Basics`";
+
 pub(crate) fn unknown_operator(op: &str) -> String {
+    if op == "<-" {
+        return "`<-` stands only in a line of a `do`, after a pattern: `name <- step`".to_owned();
+    }
     format!("I cannot find a `{op}` operator")
 }
 

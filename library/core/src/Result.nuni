@@ -22,7 +22,7 @@ way to manage errors in Elm.
 @docs withDefault, toMaybe, fromMaybe, mapError
 -}
 
-import Basics exposing ( Bool(..) )
+import Basics exposing (Bool(..), Chain)
 import Maybe exposing ( Maybe(..) )
 
 
@@ -32,6 +32,11 @@ import Maybe exposing ( Maybe(..) )
 type Result error value
     = Ok value
     | Err error
+
+
+instance Chain (Result x) where
+    andThen =
+        andThen
 
 
 {-| If the result is `Ok` return the value, but if the result is an `Err` then

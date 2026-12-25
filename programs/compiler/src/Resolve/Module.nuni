@@ -167,24 +167,19 @@ module_ world options { name, imports } tree =
             Err { token = (Tree.span tree node).first, what = OnlyForPlatforms }
 
         [] ->
-            Scope.imports world imports
-                |> Result.map
-                    (\known ->
+            do
+                known <- Scope.imports world imports
+                named <-
+                    aliases (ofKind TypeAlias)
                         { tree = tree
                         , home = name
                         , locals = Dict.empty
                         , own = { empty | types = List.map (unionName name tree) (ofKind CustomType) |> Dict.fromList }
                         , imports = known
                         }
-                    )
-                |> Result.andThen (aliases (ofKind TypeAlias))
-                |> Result.andThen (classes (ofKind ClassDecl))
-                |> Result.andThen
-                    (\scope ->
-                        Try.each (union options scope) (ofKind CustomType)
-                            |> Result.andThen
-                                (\unions -> values options items (withConstructors (List.concatMap .constructors unions) scope) (List.map .union unions))
-                    )
+                scope <- classes (ofKind ClassDecl) named
+                unions <- Try.each (union options scope) (ofKind CustomType)
+                values options items (withConstructors (List.concatMap .constructors unions) scope) (List.map .union unions)
 
 
 hasManager : Tree -> Int -> Bool

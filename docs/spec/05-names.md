@@ -177,3 +177,13 @@ definition has no annotation (grammar.decl.instance): its type is its method's a
 never exposed or imported alone: an `exposing` entry naming one is an error, in a header or an
 import (`METHOD_BY_NAME`), and `import M exposing (C(..))` of a class `M` exposes without its
 methods is one too (`IMPORT_CLOSED_CLASS`).
+
+## Do
+
+<a id="names.do"></a>
+**[names.do]** The names a line of a `do` binds, by the pattern before `<-` or by its `let`, are
+in scope in the lines after it and follow the rules of a lambda's parameters and of a `let`. A
+`do` whose first line is `p <- e` is `andThen (\p -> rest) e`, where `rest` is the lines after it
+and `andThen` is the method of `Basics`' class `Chain`, whatever that name means in the module; a
+first line `e` is `() <- e`; a first line `let defs` is `let defs in rest`. `<-` anywhere else is
+no operator.
