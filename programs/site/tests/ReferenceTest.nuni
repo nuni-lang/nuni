@@ -1,0 +1,80 @@
+module ReferenceTest exposing (reader)
+
+import Expect
+import Markdown exposing (Block(..), Inline(..))
+import Reference
+import Test exposing (Test, describe, test)
+
+
+sample : String
+sample =
+    """module Box exposing
+    ( get, Box, Choice(..) )
+
+{-| A **box**. More about it.
+
+    Box.get x
+-}
+
+type Box a
+    = Hidden a
+
+type Choice = Yes | No
+
+{-| The `value`. -}
+get :
+    Box a -> a
+get (Hidden x) = x
+
+private : Int
+private = 0
+"""
+
+
+reader : Test
+reader =
+    describe "module reference"
+        [ test "header order, comments, long signatures and hidden constructors"
+            (\_ ->
+                Reference.read sample
+                    |> Expect.equal
+                        { title = "Box"
+                        , summary = "A **box**."
+                        , blocks =
+                            [ Heading 1 [ Text "module Box" ]
+                            , Paragraph [ Text "A ", Strong [ Text "box" ], Text ". More about it." ]
+                            , Code "nuni" "Box.get x"
+                            , Definition "get"
+                            , Code "nuni" "get :\n    Box a -> a"
+                            , Paragraph [ Text "The ", Span "value", Text "." ]
+                            , Definition "Box"
+                            , Code "nuni" "type Box a"
+                            , Definition "Choice"
+                            , Code "nuni" "type Choice = Yes | No"
+                            ]
+                        }
+            )
+        , test "exposing everything, and a definition without a type"
+            (\_ ->
+                (Reference.read "module All exposing (..)\n\nx : Int\nx = 1\n\n{-| Pass it on. -}\nf value = value\n").blocks
+                    |> Expect.equal
+                        [ Heading 1 [ Text "module All" ]
+                        , Definition "x"
+                        , Code "nuni" "x : Int"
+                        , Definition "f"
+                        , Code "nuni" "f value"
+                        , Paragraph [ Text "Pass it on." ]
+                        ]
+            )
+        , test "operators find the method of their class"
+            (\_ ->
+                (Reference.read "module Ops exposing (Add(..), (+))\n\ninfix left 6 (+) = add\n\nclass Eq a => Add a where\n    add : a -> a -> a\n    add x y = x\n").blocks
+                    |> Expect.equal
+                        [ Heading 1 [ Text "module Ops" ]
+                        , Definition "Add"
+                        , Code "nuni" "class Eq a => Add a where\n    add : a -> a -> a"
+                        , Definition "(+)"
+                        , Code "nuni" "infix left 6 (+) = add\nadd : Add a => a -> a -> a"
+                        ]
+            )
+        ]

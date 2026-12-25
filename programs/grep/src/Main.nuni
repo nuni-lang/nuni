@@ -1,0 +1,117 @@
+module Main exposing (main)
+
+{-| `grep PATTERN [PATH...]`: writes the lines that hold a plain text pattern as `path:number:line`. A directory is
+searched through; with no path, standard input is. The status is 0 if a line matched, 1 if none did, 2 after a problem.
+-}
+
+import Bytes exposing (Bytes)
+import Console
+import Env
+import File
+import Process
+import Stream exposing (Stream)
+import Task exposing (Task)
+
+
+{-| What a search came to.
+-}
+type alias Outcome =
+    { found : Bool, failed : Bool }
+
+
+main : Task String ()
+main =
+    case Env.arguments of
+        [] ->
+            Console.printError "usage: grep PATTERN [PATH...]"
+                |> Task.map (\_ -> Process.exit 2)
+
+        [ pattern ] ->
+            searchLines pattern "(standard input)" Console.stdin
+                |> Task.map leave
+
+        pattern :: paths ->
+            searchAll (search True pattern) paths
+                |> Task.map leave
+
+
+leave : Outcome -> ()
+leave outcome =
+    if outcome.failed then
+        Process.exit 2
+
+    else if outcome.found then
+        ()
+
+    else
+        Process.exit 1
+
+
+{-| Searches every path in order. A problem with one is written, and the others are still searched.
+-}
+searchAll : (String -> Task File.Error Outcome) -> List String -> Task x Outcome
+searchAll visit paths =
+    paths
+        |> List.map (visit >> Task.onError report)
+        |> Task.sequence
+        |> Task.map
+            (\outcomes ->
+                { found = List.any .found outcomes
+                , failed = List.any .failed outcomes
+                }
+            )
+
+
+report : File.Error -> Task x Outcome
+report problem =
+    Console.printError ("grep: " ++ File.errorToString problem)
+        |> Task.map (\_ -> { found = False, failed = True })
+
+
+{-| A path the user names is read whatever it is, a pipe too; inside a directory only regular files are.
+-}
+search : Bool -> String -> String -> Task File.Error Outcome
+search named pattern path =
+    File.info path
+        |> Task.andThen
+            (\info ->
+                if info.kind == File.Directory then
+                    File.list path
+                        |> Task.andThen
+                            (List.map (inside path) >> searchAll (search False pattern))
+
+                else if named || info.kind == File.RegularFile then
+                    searchLines pattern path (File.stream path)
+
+                else
+                    Task.succeed { found = False, failed = False }
+            )
+
+
+inside : String -> String -> String
+inside directory name =
+    if String.endsWith "/" directory then
+        directory ++ name
+
+    else
+        directory ++ "/" ++ name
+
+
+searchLines : String -> String -> Stream x Bytes -> Task x Outcome
+searchLines pattern name source =
+    source
+        |> Stream.lines
+        |> Stream.scan
+            (\line number ->
+                ( number + 1
+                , if String.contains pattern line then
+                    [ name ++ ":" ++ String.fromInt number ++ ":" ++ line ]
+
+                  else
+                    []
+                )
+            )
+            (\_ -> [])
+            1
+        |> Stream.foldTask (\match _ -> Console.print match |> Task.map (\_ -> True)) False
+        |> Task.map (\found -> { found = found, failed = False })

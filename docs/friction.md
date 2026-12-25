@@ -1,0 +1,148 @@
+# Friction
+
+What writing real programs in nuni showed. One line per annoyance: what was written, what
+happened, how often, and what came of it. A new language feature needs two entries from real
+programs and a library attempt that fell short; a missing function,
+a poor message or a bug needs one. Whoever writes the program adds the line, the owner's by hand.
+
+The entries up to 2026-12-24 are about the nuni of before, which had `do`, needs, error lists and an `Array`. They are kept
+for what they say about the language; "done" there does not mean done here.
+
+## Trial programs, 2026-12-23
+A site generator (236 lines), a grep (57) and a two-database program (51), all with fake hosts,
+written by Claude to test the direction. They count as a trial, not as real uses.
+
+| What happened | Times | What comes of it |
+|---|---|---|
+| `[ … ]` builds an `Array`, which has no `filter`, `sort` or `find`: converted to `List` and back | 7 | done: `Array` has them |
+| A closed error list stored in a record's function does not join a bigger one; three errors at first writing, then an adapter function per case | 3 | done: the list is left open on the record (`Files e`), and the message says so. Reopened if a second real program needs one list handled exactly on a record it is given (`research/error-widening.md`) |
+| `total = foldl (…) 0` fails: "`Foldable a` is ambiguous" | 1 | done: the message says to add the parameter |
+| No way to run a task per element; wrote `each` by hand | 1 | done: `forEach` |
+| A trap prints `division-by-zero` with no source position | 1 | done: `at Main:5:7` |
+| `length` is only `Array.length` or `List.length`, unlike `map` and `foldl` | 1 | watch |
+| `\(1 == 1)`: "`Bool` has no `Display` instance", with no hint to use `show` | 1 | done |
+| `"a" + b`: "`String` has no `Additive` instance", with no hint to use `++` | 1 | done |
+| `[ 1 ] \|> List.filter f`: found `List a`, expected `Array a`, with no hint | 1 | done, both ways |
+| `name = "x"` in a `do` block without `let`: "I got stuck here" | 1 | done |
+| Building 236 lines takes 1.8 s, checking them 0.03 s | – | in part: 1.0 s, compiled at `-O1` by default |
+| `if … then pure () else …` to skip an action | 1 | watch; `when` at a second real use |
+| Two functions that call each other share one exact error list, annotated or not; the message points at a third function | 1 | watch; split so only one recurses |
+
+What did not hurt: inferred needs and errors, two databases as two arguments, fakes as records,
+`Task.using`, `Task.all`. Of the site generator's 27 functions, 2 take `files` and none only
+passes it on.
+
+## grep, 2026-12-23
+`programs/grep`, the first program on the real host (194 lines, written by Claude; its options are
+the owner's to write).
+
+| What happened | Times | What comes of it |
+|---|---|---|
+| `if … then pure () else …` to skip a write | 1 | watch: the first real use of `when` |
+| `pattern stdout stderr files` passed through three functions | 3 | bearable at this size; watch |
+| A failed write to standard output looks like an unreadable file, `Failed` both, so the first version went on searching | 1 | watch: `orStop` at the write |
+| `stdout \|> Sink.writeLine <\| long text` cannot be written, so a long text needs a `let` first | 100 test programs | watch |
+
+## A newcomer's four tools, 2026-12-23
+The acceptance trial of 5c: a line counter, a lister, a filter and a length checker, and grep's
+options, written by an agent from the public documents alone.
+
+| What happened | Times | What comes of it |
+|---|---|---|
+| A mistake inside `main` was reported at line 1, with a false second error | 3 | done: at the mistake, once |
+| `nuni run` could not pass arguments | 1 | done: `-- ARGS` |
+| No list of what the library offers; `String.toLower`, `map` over a string's characters, `Path.name` guessed | 6 | `Path.name` in 6; the rest waits for `-i` in grep |
+| `print "hi"` and `main = pure ()` get no hint of `stdout` and `main _ =` | 2 | `print`: done; `main = pure ()`: watch |
+| `Exit 1`'s number is a `Byte`: an `Int` or `-1` there gets no hint | 2 | done for an `Int`; `-1`: watch |
+| One `Task.andThen` gave two "ambiguous" errors before the useful one | 1 | watch |
+| Every single-file program is built as `.nuni/Main`, one over the other, in the current directory | 1 | done: the cache directory |
+
+## The site generator, 2026-12-23
+`programs/site`, first version, written by Claude; the layout is the owner's to write. It worked on
+the first run after it type-checked, and found three dead links in `docs/`.
+
+| What happened | Times | What comes of it |
+|---|---|---|
+| `String.fromList` took an `Array` | 4 | done: `fromArray`, in `Dict` and `Set` too |
+| `::` patterns need a `List` and every text function gives an `Array`: `List.fromArray` and `List.toArray` all over the Markdown parser | 15 | watch: the next parser decides |
+| A small helper named `after`, `text` or `inside` clashes with every local of that name, all reported at the local | 25 | watch; the error could be reported once, at the helper |
+| `links = Array.concatMap (…)` cannot call itself: "only functions can"; nothing says to add the parameter | 3 | done |
+
+## The first tests, 2026-12-23
+`programs/site/tests`, and the test library itself, written by Claude.
+
+| What happened | Times | What comes of it |
+|---|---|---|
+| A long failed value on one line hid which part was wrong | 1 | done: a line for each part, and only the ones that differ |
+| A parameter named as a function further down (`above`) is an error at the parameter | 1 | watch, with the site generator's |
+| `Maybe.withDefault -1` is a subtraction, reported as a missing `Additive` instance of a function | 1 | done: the message says to write `(-1)` |
+| `Block` could not be compared until it derived `Eq` and `Show` | 1 | none: said by the error |
+| The directory of a path was written by hand in the site generator and in the test library | 2 | `Path.parent`, with the next program that needs it |
+
+## A newcomer's link checker, 2026-12-23
+The acceptance trial of 6: `links DIRECTORY`, its tests, a script and an unplanned feature, written
+by an agent from the public documents alone.
+
+| What happened | Times | What comes of it |
+|---|---|---|
+| An interrupted `nuni test` or `nuni run` left a looping program running | 1 | done: `run` becomes the program, and a tested one ends with `nuni test` |
+| A `#!` line did not parse, and its program could take no arguments | 1 | done |
+| `format` put a comment at the end of a line on the next element | 1 | done |
+| `!=`, `Exit`, `NotFound`, and `\(problem)` of an error union: the error did not say what to write | 4 | done |
+| A failed program test did not show the program's standard error | 1 | done |
+| `nuni check` refused a script | 1 | done |
+| `Just a when ok ->` does not say that a guard is `if`; `[ a, .. ]` does not say there is no such pattern | 2 | done |
+| A failure among several in `all` does not say which one it was | 1 | watch |
+| `Char` classes are ASCII only, so a heading's anchor lost its `Á` | 1 | watch: the site generator has the same need |
+| No list of what the library offers | 2 | done: `site library/core/src OUT` |
+
+## The service, 2026-12-24
+`library/std` and `library/test`, written by Claude for milestone 7.
+
+| What happened | Times | What comes of it |
+|---|---|---|
+| A task written as `Task [] a` joins no other; written `Task e a` it joins all | 2 | done: the message says so; the library and the examples write `e` |
+| A helper named `first`, `items`, `fields`, `line` or `end` clashes with every local of that name in the module | 8 | the third program to say so: decide in the review |
+| `Array.slice` was private, and a parser needs it | 2 | done |
+| Parsing loops cannot use `do`: a step inside `andThen` is not a tail call, so 100,000 items would take the stack; they are written with `case` | 3 | watch, with proper tail calls |
+| `replace "&" "&amp;"` and the rest of HTML's escaping written in `programs/site` and again in `programs/links` | 2 | propose: `Html.escape` in std, with the owner |
+| Reading a row needs a function that answers `Nothing` for a row that cannot come | 2 | watch, with the third table |
+| `forEach` of a query needs `map (\_ -> ())`; a `do` statement that gives a value needs `_ <-` | 4 | watch: the rule catches real mistakes too |
+| The tests of the service, a database and all, needed nothing but `task` and `Sqlite.withMemory` | 3 | none |
+
+## A newcomer's service, 2026-12-24
+The acceptance trial of 7: `notes`, a service with its tests and a background task, written by an agent from
+the public documents alone. One compile error in all.
+
+| What happened | Times | What comes of it |
+|---|---|---|
+| A function that does not handle every case of an error is told "a union is never widened" | 2 | done: it names the missing cases |
+| A time limit around a query never passes under `nuni test` | 1 | the clock cannot guess how long a query takes; said in the guide |
+| One slow query holds back the others on its database | 1 | said in the guide; more connections when a program needs them |
+| 300 idle connections held the server for 30 seconds | 1 | done: 1,000 connections, and 10 seconds to begin a request |
+| The type of a handler that is given a task for the time is hard to write | 1 | watch; the guide says what to write |
+| A block without `do` says "this does not continue the declaration" | 1 | watch |
+| `foldM` in `Result` over 250,000 items took a stack frame each and stopped a server with little memory | 1 | done in `Json`; the cause is proper tail calls, for the review |
+| ASCII lower case of a `String` written by hand | 3 | propose: `String.toAsciiLower`, beside `Char`'s |
+| A text cut at the first separator, or at the first character that is not wanted | 5 | propose: one function for it, with the owner |
+| No complete example of a service | 1 | done: `docs/guide/service.md` |
+
+## The move to today's nuni, 2026-12-25
+`programs/grep` (117 lines, was 194) and `programs/site` (1,750 with its tests), written again without `do`, needs or
+error lists, by Claude. Both worked on their first run after they type-checked.
+
+| What happened | Times | What comes of it |
+|---|---|---|
+| `List` has no `takeWhile` and `dropWhile`: written by hand in `Markdown`, used in `Reference` too | 18 calls | to decide: add them |
+| No `List.last`: `List.reverse >> List.head` | 2 | to decide |
+| No `List.find`: `List.filter >> List.head` | 1 | watch |
+| A parameter may not have the name of a top-level function (`search`), so one of them needs a worse name | 1 | watch: it is Elm's rule |
+| `Task.andThen (\_ -> …)` where the first result is of no use | 3 | watch: what `do` would do. Nothing nests deeper than two |
+| Text put together with `++` instead of `\(…)` in a string | 45 lines | watch |
+| `File.info` follows links, so a program that walks directories goes round in a loop of links until the system stops it | 2 programs | to decide: a kind for links |
+| No reading with a check for UTF-8 line by line: `Stream.lines` puts `�` for what is not text | 1 | watch |
+| Standard output that cannot be written ends the program with status 1, which for `grep` says "no match" | 1 | watch |
+| Links in the library's comments are Elm's, `Basics#++`: `nuni doc` knows them, `programs/site` does not | 9 links | to do when the library is on the site |
+
+What did not hurt: errors as `File.Error`, which one `Task.mapError` or `onError` handles; no fakes needed, as the logic of
+`site` is in a module without tasks and its 11 tests call it directly; `List.parallelMap` took one word.

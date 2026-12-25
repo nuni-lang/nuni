@@ -1,0 +1,37 @@
+module Layout exposing (Entry, page)
+
+{-| The page around a document. It is the owner's to design: this one only works.
+-}
+
+import Html
+
+
+{-| A page in the menu: its title and its address from the page being written.
+-}
+type alias Entry =
+    { title : String, url : String }
+
+
+{-| A whole page: its title, the menu and the document as HTML.
+-}
+page : String -> List Entry -> String -> String
+page title menu body =
+    let
+        entries =
+            menu |> List.map (\entry -> "<li><a href=\"" ++ Html.escape entry.url ++ "\">" ++ Html.escape entry.title ++ "</a></li>") |> String.join "\n"
+    in
+    String.join "\n"
+        [ "<!doctype html>"
+        , "<html lang=\"en\">"
+        , "<meta charset=\"utf-8\">"
+        , "<meta name=\"viewport\" content=\"width=device-width\">"
+        , "<title>" ++ Html.escape title ++ "</title>"
+        , "<nav><ul>"
+        , entries
+        , "</ul></nav>"
+        , "<main>"
+        , body
+        , "</main>"
+        , "</html>"
+        , ""
+        ]

@@ -1,0 +1,96 @@
+module SiteTest exposing (links, pages)
+
+import Dict
+import Expect exposing (Expectation)
+import Site
+import Test exposing (Test, describe, test)
+
+
+site : List ( String, String ) -> List Site.Page
+site =
+    List.map Site.read
+
+
+documents : List ( String, String )
+documents =
+    [ ( "a.md", "# A\n\nSee [b](in/b.md#more).\n" )
+    , ( "in/b.md", "# B\n\n## More\n\n[Notes](../notes.txt)\n" )
+    ]
+
+
+box : ( String, String )
+box =
+    ( "lib/Box.nuni", "module Box exposing (get)\n\n{-| A box. More about it. -}\n\nget : Int\nget = 1\n\nprivate : Int\nprivate = 0\n" )
+
+
+links : Test
+links =
+    describe "problems"
+        [ test "there are none"
+            (\_ -> Site.problems (site documents) [ "notes.txt" ] |> Expect.equal [])
+        , test "links that lead nowhere"
+            (\_ ->
+                Site.problems (site [ ( "a.md", "[b](b.md) [a](#no) [t](t.txt) [c](../src/C.nuni) [w](https://nuni.dev)" ) ]) []
+                    |> Expect.equal [ "a.md: nothing at b.md", "a.md: nothing at #no", "a.md: nothing at t.txt" ]
+            )
+        , test "what is not exposed is not there"
+            (\_ ->
+                Site.problems (site [ box, ( "index.md", "[x](lib/Box.nuni#private)" ) ]) []
+                    |> Expect.equal [ "index.md: nothing at lib/Box.nuni#private" ]
+            )
+        , test "what would be lost"
+            (\_ ->
+                Site.problems (site [ ( "a.md", "" ), ( "a.nuni", "" ) ]) [ "index.html", "a.html" ]
+                    |> Expect.equal
+                        [ "a.html: two pages are written there"
+                        , "index.html: a page is written there too"
+                        , "a.html: a page is written there too"
+                        ]
+            )
+        ]
+
+
+pages : Test
+pages =
+    describe "pages"
+        [ test "one for each document, and an index"
+            (\_ ->
+                Site.render (site documents)
+                    |> List.map Tuple.first
+                    |> Expect.equal [ "index.html", "a.html", "in/b.html" ]
+            )
+        , test "a first page of one's own"
+            (\_ ->
+                Site.render (site [ ( "index.md", "# Mine" ) ])
+                    |> List.map Tuple.first
+                    |> Expect.equal [ "index.html" ]
+            )
+        , holds "links are written from the page they are in" documents "a.html" "<a href=\"in/b.html#more\">b</a>"
+        , holds "a file above" documents "in/b.html" "<a href=\"../notes.txt\">Notes</a>"
+        , holds "the index lists modules" [ box ] "index.html" "<a href=\"lib/Box.html\">Box</a> A box.\n"
+        , holds "only definitions that are there become links"
+            [ box, ( "guide/start.md", "Use `Box.get` or `Box.private`." ) ]
+            "guide/start.html"
+            "<a href=\"../lib/Box.html#get\"><code>Box.get</code></a> or <code>Box.private</code>"
+        , holds "a source outside the site stays text"
+            [ ( "index.md", "Read [code](../src/Box.nuni)." ) ]
+            "index.html"
+            "<p>Read code.</p>"
+        ]
+
+
+holds : String -> List ( String, String ) -> String -> String -> Test
+holds name sources page part =
+    test name
+        (\_ ->
+            case Site.render (site sources) |> Dict.fromList |> Dict.get page of
+                Just text ->
+                    if String.contains part text then
+                        Expect.pass
+
+                    else
+                        Expect.fail text
+
+                Nothing ->
+                    Expect.fail ("there is no " ++ page)
+        )

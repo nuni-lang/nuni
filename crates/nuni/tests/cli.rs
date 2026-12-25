@@ -484,6 +484,16 @@ fn the_links_service_is_right() {
 }
 
 #[test]
+fn grep_and_the_site_are_right() {
+    for (program, modules) in [("grep", 1), ("site", 9)] {
+        let dir = format!("{}/../../programs/{program}", env!("CARGO_MANIFEST_DIR"));
+        let (out, err, code) = nuni(&["check", &dir]);
+        assert_eq!((out.lines().count(), err.as_str(), code), (modules, "", 0), "{program}: {out}");
+        assert!(out.lines().all(|line| line.ends_with(": ok")), "{program}: {out}");
+    }
+}
+
+#[test]
 fn check_hides_a_dependency_only_a_broken_module_reaches() {
     let dir = app_with_a_broken_package(
         "hidden-dependency-app",

@@ -1,0 +1,116 @@
+module Main exposing (main)
+
+{-| `site SOURCE OUTPUT` makes a page for each Markdown file and nuni module under a directory and copies the other files.
+A link that leads nowhere stops it before anything is written: it lists all of them and exits with status 1.
+-}
+
+import Console
+import Env
+import File
+import Process
+import Site
+import Stream
+import Task exposing (Task)
+
+
+main : Task String ()
+main =
+    case Env.arguments of
+        [ source, output ] ->
+            if String.startsWith (source ++ "/") (output ++ "/") then
+                Task.fail (output ++ ": the site cannot be made inside its source")
+
+            else
+                build source output |> Task.mapError File.errorToString
+
+        _ ->
+            Console.printError "usage: site SOURCE OUTPUT"
+                |> Task.map (\_ -> Process.exit 2)
+
+
+build : String -> String -> Task File.Error ()
+build source output =
+    filesIn source ""
+        |> Task.andThen
+            (\names ->
+                let
+                    ( documents, others ) =
+                        List.partition Site.isDocument names
+                in
+                documents
+                    |> List.map (\name -> File.read (source ++ "/" ++ name) |> Task.map (Tuple.pair name))
+                    |> Task.concurrent
+                    |> Task.andThen (List.parallelMap Site.read >> make source output others)
+            )
+
+
+make : String -> String -> List String -> List Site.Page -> Task File.Error ()
+make source output others pages =
+    case Site.problems pages others of
+        [] ->
+            List.map (write output) (Site.render pages)
+                ++ List.map (copy source output) others
+                |> Task.concurrent
+                |> Task.andThen
+                    (\_ ->
+                        [ List.length pages, List.length others ]
+                            |> List.map String.fromInt
+                            |> String.join " pages, "
+                            |> (\counts -> Console.print (counts ++ " files"))
+                    )
+
+        found ->
+            Console.printError (String.join "\n" found)
+                |> Task.map (\_ -> Process.exit 1)
+
+
+{-| The files under a directory of the source, by their names from the source.
+-}
+filesIn : String -> String -> Task File.Error (List String)
+filesIn source below =
+    File.list (source ++ "/" ++ below)
+        |> Task.andThen (List.map (\name -> filesAt source (below ++ name)) >> Task.sequence)
+        |> Task.map List.concat
+
+
+filesAt : String -> String -> Task File.Error (List String)
+filesAt source name =
+    File.info (source ++ "/" ++ name)
+        |> Task.andThen
+            (\info ->
+                case info.kind of
+                    File.Directory ->
+                        filesIn source (name ++ "/")
+
+                    File.RegularFile ->
+                        Task.succeed [ name ]
+
+                    File.Other ->
+                        Task.succeed []
+            )
+
+
+write : String -> ( String, String ) -> Task File.Error ()
+write output ( name, text ) =
+    File.makeDirectory (directoryOf (output ++ "/" ++ name))
+        |> Task.andThen (\_ -> File.write (output ++ "/" ++ name) text)
+
+
+copy : String -> String -> String -> Task File.Error ()
+copy source output name =
+    File.makeDirectory (directoryOf (output ++ "/" ++ name))
+        |> Task.andThen
+            (\_ ->
+                File.stream (source ++ "/" ++ name)
+                    |> Stream.into (File.sink (output ++ "/" ++ name))
+            )
+
+
+directoryOf : String -> String
+directoryOf path =
+    case String.split "/" path |> List.reverse of
+        _ :: outer ->
+            outer |> List.reverse |> String.join "/"
+
+        [] ->
+            ""

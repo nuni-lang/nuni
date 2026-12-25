@@ -1,0 +1,337 @@
+module Reference exposing (read)
+
+{-| The public part of a module, in exposing order. Read the library's layout:
+a declaration starts in the first column and its continuations are indented.
+A documentation comment can span paragraphs in either column.
+-}
+
+import Dict
+import Markdown exposing (Block(..), Inline(..), dropWhile, takeWhile)
+
+
+type alias Declaration =
+    { name : String, signature : String, comment : String }
+
+
+type Piece
+    = Doc String
+    | Source String
+
+
+read : String -> { title : String, summary : String, blocks : List Block }
+read text =
+    let
+        pieces =
+            String.lines text |> split
+
+        ( header, comment, rest ) =
+            case pieces of
+                Source head :: Doc intro :: more ->
+                    ( head, intro, more )
+
+                Source head :: more ->
+                    ( head, "", more )
+
+                _ ->
+                    ( "", "", [] )
+
+        title =
+            String.words header |> List.get 1 |> Maybe.withDefault ""
+
+        declarations =
+            collect "" rest
+
+        byName =
+            declarations |> List.map (\d -> ( d.name, d )) |> Dict.fromList
+
+        exposedNames =
+            exports header
+
+        everything =
+            exposedNames == [ ".." ]
+
+        names =
+            if everything then List.map (\d -> d.name) declarations else exposedNames
+
+        entry exposed =
+            let
+                name =
+                    if String.endsWith "(..)" exposed then String.dropRight 4 exposed else exposed
+            in
+            case Dict.get name byName of
+                Just decl ->
+                    let
+                        signature =
+                            if String.startsWith "infix " decl.signature then
+                                operator declarations decl.signature
+
+                            else if everything || String.endsWith "(..)" exposed then
+                                decl.signature
+
+                            else
+                                opaque decl.signature
+                    in
+                    [ Definition name, Code "nuni" signature ] ++ prose decl.comment
+
+                Nothing ->
+                    [ Definition name ]
+    in
+    { title = title
+    , summary = firstSentence comment
+    , blocks = [ Heading 1 [ Text ("module " ++ title) ] ] ++ prose comment ++ List.concatMap entry names
+    }
+
+
+exports : String -> List String
+exports header =
+    let
+        compact =
+            String.words header |> String.concat
+    in
+    case String.split "exposing(" compact of
+        [ _, exposed ] ->
+            String.dropRight 1 exposed |> String.split "," |> List.filter (\n -> n /= "")
+
+        _ ->
+            []
+
+
+firstSentence : String -> String
+firstSentence comment =
+    let
+        words =
+            String.words comment
+
+        before =
+            takeWhile (\word -> not (String.endsWith "." word || String.endsWith "!" word || String.endsWith "?" word)) words
+    in
+    List.take (List.length before + 1) words |> String.join " "
+
+
+{-| The library indents examples four spaces. Let Markdown read the
+rest, including explicit fences, as in a document.
+-}
+prose : String -> List Block
+prose text =
+    if String.contains "```" text then
+        Markdown.parse text
+
+    else
+        String.split "\n\n" text |> paragraphs
+
+
+paragraphs : List String -> List Block
+paragraphs parts =
+    case parts of
+        [] ->
+            []
+
+        first :: _ ->
+            let
+                example =
+                    String.startsWith "    " first
+
+                same part =
+                    String.startsWith "    " part == example
+
+                text =
+                    takeWhile same parts |> String.join "\n\n"
+
+                blocks =
+                    if example then
+                        [ Code "nuni" (String.lines text |> List.map (String.dropLeft 4) |> String.join "\n") ]
+
+                    else
+                        Markdown.parse text
+            in
+            blocks ++ paragraphs (dropWhile same parts)
+
+
+{-| An opaque type stops at its name and parameters. A type alias
+always gives its definition.
+-}
+opaque : String -> String
+opaque signature =
+    if String.startsWith "type " signature && not (String.startsWith "type alias " signature) then
+        String.split "=" signature |> List.head |> Maybe.withDefault "" |> String.trim
+
+    else
+        signature
+
+
+{-| An infix declaration gives a spelling and a precedence. Its type is
+on the function, class method or constructor it names.
+-}
+operator : List Declaration -> String -> String
+operator declarations infixLine =
+    let
+        target =
+            String.words infixLine |> List.reverse |> List.head |> Maybe.withDefault ""
+
+        implementation decl =
+            if decl.name == target then
+                Just decl.signature
+
+            else if String.startsWith "class " decl.signature then
+                let
+                    lines =
+                        String.lines decl.signature
+
+                    constraint =
+                        List.head lines |> Maybe.withDefault "" |> classHead
+                in
+                lines
+                    |> List.map String.trim
+                    |> List.filter (String.startsWith (target ++ " :"))
+                    |> List.head
+                    |> Maybe.map (\line -> target ++ " : " ++ constraint ++ " => " ++ String.dropLeft (String.length target + 3) line)
+
+            else if String.startsWith "type " decl.signature && String.contains ("| " ++ target ++ " ") decl.signature then
+                Just decl.signature
+
+            else
+                Nothing
+    in
+    case List.filterMap implementation declarations |> List.head of
+        Just signature ->
+            infixLine ++ "\n" ++ signature
+
+        Nothing ->
+            infixLine
+
+
+{-| `Ord a` of `class Eq a => Ord a where`.
+-}
+classHead : String -> String
+classHead line =
+    String.dropLeft (String.length "class ") line
+        |> String.split "=>"
+        |> List.reverse
+        |> List.head
+        |> Maybe.withDefault ""
+        |> String.trim
+        |> String.dropRight (String.length " where")
+
+
+{-| Keep the comment with the next declaration only. In particular an
+instance's comment cannot become a later function's.
+-}
+collect : String -> List Piece -> List Declaration
+collect comment pieces =
+    case pieces of
+        [] ->
+            []
+
+        Doc text :: rest ->
+            collect text rest
+
+        Source source :: rest ->
+            case declaration source of
+                Just ( name, signature ) ->
+                    let
+                        after =
+                            case rest of
+                                Source body :: more ->
+                                    if String.startsWith (name ++ " ") body then more else rest
+
+                                _ ->
+                                    rest
+                    in
+                    { name = name, signature = signature, comment = comment } :: collect "" after
+
+                Nothing ->
+                    collect "" rest
+
+
+declaration : String -> Maybe ( String, String )
+declaration source =
+    let
+        words =
+            String.words source
+    in
+    case words of
+        "type" :: "alias" :: name :: _ ->
+            Just ( name, source )
+
+        "type" :: name :: _ ->
+            Just ( name, source )
+
+        "infix" :: _ :: _ :: name :: _ ->
+            Just ( name, source )
+
+        "class" :: _ ->
+            let
+                lines =
+                    String.lines source
+
+                head =
+                    List.head lines |> Maybe.withDefault ""
+
+                name =
+                    classHead head |> String.words |> List.head
+
+                signatures =
+                    List.drop 1 lines |> List.filter (\line -> List.get 1 (String.words line) == Just ":")
+            in
+            name |> Maybe.map (\n -> ( n, String.join "\n" (head :: signatures) ))
+
+        name :: ":" :: _ ->
+            Just ( name, source )
+
+        -- With no annotation the head is all the source tells us.
+        name :: _ ->
+            if name /= "instance" && List.member "=" words then
+                Just ( name, takeWhile (\word -> word /= "=") words |> String.join " " )
+
+            else
+                Nothing
+
+        [] ->
+            Nothing
+
+
+split : List String -> List Piece
+split lines =
+    case lines of
+        [] ->
+            []
+
+        line :: more ->
+            if String.startsWith "{-" line then
+                let
+                    open part =
+                        not (String.endsWith "-}" (String.trimRight part))
+
+                    before =
+                        takeWhile open lines
+
+                    ( closing, rest ) =
+                        case dropWhile open lines of
+                            last :: after ->
+                                ( last, after )
+
+                            [] ->
+                                ( "", [] )
+                in
+                if String.startsWith "{-|" line then
+                    let
+                        text =
+                            before ++ [ closing ] |> String.join "\n" |> String.trimRight |> String.dropLeft 3 |> String.dropRight 2 |> String.trim
+                    in
+                    Doc text :: split rest
+
+                else
+                    split rest
+
+            else if String.trim line == "" || String.startsWith "--" line || String.startsWith "#!" line then
+                split more
+
+            else
+                let
+                    continuation part =
+                        part == "" || String.startsWith " " part || String.startsWith "\t" part
+
+                    source =
+                        line :: takeWhile continuation more |> String.join "\n" |> String.trimRight
+                in
+                Source source :: split (dropWhile continuation more)
