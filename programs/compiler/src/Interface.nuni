@@ -37,11 +37,11 @@ type Reference
     | Known Scheme
 
 
-{-| What a type's name stands for. A union goes by its module and its name, and has the names of its constructors if
+{-| What a type's name stands for. A union goes by its module, name and arity, and has the names of its constructors if
 they are for others too. An alias has the type it stands for, with its parameters.
 -}
 type Named
-    = Union String (List String)
+    = Union String Int (List String)
     | Alias (List String) (Type String)
 
 
@@ -63,10 +63,11 @@ type alias Variant =
     }
 
 
-{-| A class, by its module and its name. The class's own variable is the first of its methods' types.
+{-| A class, by its module and its name. The class's own variable is the first of its methods' types. An open class exposes its methods.
 -}
 type alias Class =
     { id : String
+    , isOpen : Bool
     , methods : List Method
     }
 
@@ -75,6 +76,7 @@ type alias Class =
 -}
 type alias Method =
     { name : String
+    , hasDefault : Bool
     , scheme : Scheme
     }
 

@@ -1,7 +1,7 @@
 module Resolved exposing
     ( Module, Union, Instance
     , Expression, Meaning(..), Line(..), Pattern, Shape(..), Binding(..), Definition, Signature(..), Annotation
-    , binders, boundBy, ordered, uses
+    , binders, boundBy, ordered, uses, dependencies
     )
 
 {-| A module in which every name is known for what it stands for.
@@ -22,7 +22,7 @@ it where it is defined, so no two are alike.
 
 # Bindings
 
-@docs binders, boundBy, ordered, uses
+@docs binders, boundBy, ordered, uses, dependencies
 
 -}
 
@@ -232,6 +232,15 @@ boundBy binding =
 -}
 ordered : List Binding -> List (List Binding)
 ordered bindings =
+    dependencies False bindings
+        |> Graph.components
+        |> List.map (List.filterMap (\place -> List.get place bindings))
+
+
+{-| The indices each binding uses. For immediate uses skip delayed function bodies.
+-}
+dependencies : Bool -> List Binding -> List (List Int)
+dependencies immediate bindings =
     let
         places =
             List.indexedMap (\place binding -> List.map (\( _, binder ) -> ( binder, place )) (boundBy binding)) bindings
@@ -239,81 +248,96 @@ ordered bindings =
                 |> Dict.fromList
 
         needs binding =
-            uses (bodyOf binding) [] |> List.filterMap (\binder -> Dict.get binder places)
+            usesOf immediate binding [] |> List.filterMap (\binder -> Dict.get binder places)
     in
     List.map needs bindings
-        |> Graph.components
-        |> List.map (List.filterMap (\place -> List.get place bindings))
 
 
-bodyOf : Binding -> Expression
-bodyOf binding =
+usesOf : Bool -> Binding -> List Int -> List Int
+usesOf immediate binding found =
     case binding of
         Define definition ->
-            definition.body
+            if immediate && not (List.isEmpty definition.parameters) then
+                found
+
+            else
+                uses immediate definition.body found
 
         Destructure _ body ->
-            body
+            uses immediate body found
 
 
 {-| Every local or top value an expression uses, in order.
 -}
-uses : Expression -> List Int -> List Int
-uses expression found =
+uses : Bool -> Expression -> List Int -> List Int
+uses immediate expression found =
+    let
+        collect =
+            uses immediate
+    in
     case expression.meaning of
         Local binder ->
             List.push binder found
 
         Negate inner ->
-            uses inner found
+            collect inner found
 
         NewList parts ->
-            List.foldl uses found parts
+            List.foldl collect found parts
 
         NewTuple parts ->
-            List.foldl uses found parts
+            List.foldl collect found parts
 
         NewRecord fields ->
-            List.foldl (Tuple.second >> uses) found fields
+            List.foldl (Tuple.second >> collect) found fields
 
         Update record fields ->
-            List.foldl (Tuple.second >> uses) (uses record found) fields
+            List.foldl (Tuple.second >> collect) (collect record found) fields
 
         Access record _ ->
-            uses record found
+            collect record found
 
         Lambda _ body ->
-            uses body found
+            if immediate then found else collect body found
 
         Call function arguments ->
-            List.foldl uses (uses function found) arguments
+            List.foldl collect (collect function found) arguments
 
         If branches otherwise ->
-            List.foldl (\( condition, branch ) -> uses condition >> uses branch) found branches |> uses otherwise
+            List.foldl (\( condition, branch ) -> collect condition >> collect branch) found branches |> collect otherwise
 
         Case subject branches ->
-            List.foldl (Tuple.second >> uses) (uses subject found) branches
+            List.foldl (Tuple.second >> collect) (collect subject found) branches
 
         Let groups body ->
-            usesOfGroups groups found |> uses body
+            usesOfGroups immediate groups found |> collect body
 
         Do lines last ->
-            List.foldl usesOfLine found lines |> uses last
+            usesOfLines immediate lines last found
 
         _ ->
             found
 
 
-usesOfGroups : List (List Binding) -> List Int -> List Int
-usesOfGroups groups found =
-    List.foldl (\group before -> List.foldl (bodyOf >> uses) before group) found groups
+usesOfGroups : Bool -> List (List Binding) -> List Int -> List Int
+usesOfGroups immediate groups found =
+    List.foldl (\group before -> List.foldl (usesOf immediate) before group) found groups
 
 
-usesOfLine : Line -> List Int -> List Int
-usesOfLine line found =
-    case line of
-        Step _ _ step ->
-            uses step found
+{-| The lines after a step are a function of what it finds, so none of them is needed at once.
+-}
+usesOfLines : Bool -> List Line -> Expression -> List Int -> List Int
+usesOfLines immediate lines last found =
+    case lines of
+        [] ->
+            uses immediate last found
 
-        Definitions _ groups ->
-            usesOfGroups groups found
+        (Step _ _ step) :: rest ->
+            if immediate then
+                uses immediate step found
+
+            else
+                uses immediate step found |> usesOfLines immediate rest last
+
+        (Definitions _ groups) :: rest ->
+            usesOfGroups immediate groups found |> usesOfLines immediate rest last

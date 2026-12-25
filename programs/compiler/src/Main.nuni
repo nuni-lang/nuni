@@ -141,7 +141,7 @@ printFound format modules result =
     case result of
         Ok _ ->
             if format == "human" then
-                Console.print (Show.summary modules 0 0)
+                Console.print ("No errors in " ++ Show.count modules "module" ++ ".")
 
             else
                 Task.succeed ()
@@ -155,13 +155,19 @@ printFound format modules result =
             case format of
                 "human" ->
                     let
-                        ( unchecked, checked ) =
-                            List.partition isBlocked found
+                        all =
+                            List.concatMap .reports found
 
-                        reports =
-                            render Show.human checked
+                        errors =
+                            List.filter (Report.isNote >> not) all |> List.length
+
+                        unchecked =
+                            List.filter (.reports >> List.any Report.isBlocked) found |> List.length
+
+                        shown =
+                            List.map (\one -> { one | reports = List.filter (Report.isBlocked >> not) one.reports }) found
                     in
-                    Task.fail (String.concat reports ++ Show.summary modules (List.length reports) (List.length unchecked))
+                    Task.fail (String.concat (render Show.human shown) ++ Show.summary modules errors unchecked)
 
                 "json" ->
                     Console.print (String.join "\n" (render Show.json found))
@@ -171,22 +177,11 @@ printFound format modules result =
                     Task.fail (describe found)
 
 
-isBlocked : Program.Found -> Bool
-isBlocked one =
-    List.all (\report -> report.code == 2006) one.reports
-
-
 describe : List Program.Found -> String
 describe found =
-    let
-        lines one =
-            if isBlocked one then
-                List.map (Show.shortNote one.path one.tree) one.reports
-
-            else
-                Dump.problems one.path one.tree one.reports
-    in
-    List.sortBy .path found |> List.concatMap lines |> String.join "\n"
+    List.sortBy .path found
+        |> List.concatMap (\one -> Dump.problems one.path one.tree one.reports)
+        |> String.join "\n"
 
 
 {-| Checks a program a number of times and says how long the fastest round took.

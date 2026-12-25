@@ -1,0 +1,120 @@
+module Resolve.Check exposing (Check(..), finish, problem, add, map, map2, each, all, token, at)
+
+{-| Every check leaves a value for the next one, even when a name is missing.
+Only a check with something to report carries a list.
+
+@docs Check, finish, problem, add, map, map2, each, all, token, at
+
+-}
+
+import Report exposing (Place, Report)
+import Tree exposing (Tree)
+
+
+type Check a
+    = Clean a
+    | Found a (List Report)
+
+
+instance Chain Check where
+    andThen next checked =
+        case checked of
+            Clean value ->
+                next value
+
+            Found value reports ->
+                add reports (next value)
+
+
+finish : Check a -> ( a, List Report )
+finish checked =
+    case checked of
+        Clean value ->
+            ( value, [] )
+
+        Found value reports ->
+            ( value, reports )
+
+
+problem : Report -> a -> Check a
+problem report value =
+    Found value [ report ]
+
+
+add : List Report -> Check a -> Check a
+add reports checked =
+    if List.isEmpty reports then
+        checked
+
+    else
+        case checked of
+            Clean value ->
+                Found value reports
+
+            Found value more ->
+                Found value (reports ++ more)
+
+
+map : (a -> b) -> Check a -> Check b
+map make checked =
+    case checked of
+        Clean value ->
+            Clean (make value)
+
+        Found value reports ->
+            Found (make value) reports
+
+
+map2 : (a -> b -> c) -> Check a -> Check b -> Check c
+map2 make first second =
+    case first of
+        Clean value ->
+            map (make value) second
+
+        Found value reports ->
+            add reports (map (make value) second)
+
+
+each : (a -> Check b) -> List a -> Check (List b)
+each check items =
+    collect check items [] []
+
+
+collect : (a -> Check b) -> List a -> List b -> List Report -> Check (List b)
+collect check items values reports =
+    case items of
+        [] ->
+            add reports (Clean values)
+
+        item :: rest ->
+            case check item of
+                Clean value ->
+                    collect check rest (List.push value values) reports
+
+                Found value more ->
+                    collect check rest (List.push value values) (reports ++ more)
+
+
+all : (a -> b -> Check b) -> b -> List a -> Check b
+all check before items =
+    case items of
+        item :: rest ->
+            case check item before of
+                Clean after ->
+                    all check after rest
+
+                Found after reports ->
+                    add reports (all check after rest)
+
+        [] ->
+            Clean before
+
+
+token : Tree -> Int -> Place
+token tree index =
+    Tree.place tree { first = index, end = index + 1 }
+
+
+at : Tree -> Int -> Place
+at tree node =
+    Tree.place tree (Tree.span tree node)

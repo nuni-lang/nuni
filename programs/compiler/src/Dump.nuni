@@ -134,6 +134,9 @@ problems path text reports =
                         (if Report.isLimit report then
                             ": limit ["
 
+                         else if Report.isNote report then
+                            ": note ["
+
                          else
                             ": error ["
                         )

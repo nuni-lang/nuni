@@ -1,107 +1,27 @@
-module Resolve.Scope exposing (Scope, Imports, Problem, What(..), find, bind, bindAll, Import, Entry, imports)
+module Resolve.Scope exposing (Scope, Imports, Import, Entry, firstName, variable, constructor, tipe, className, operator, bindAll, imports, methodOf, duplicates)
 
-{-| Which names are known at a place in a module.
-
-@docs Scope, Imports, Problem, What, find, bind, bindAll, Import, Entry, imports
-
+{-| The names known at a place in a module.
 -}
 
 import Dict exposing (Dict)
-import Interface exposing (Interface, Named(..), Reference(..), World)
+import Interface exposing (Class, Constructor, Interface, Named(..), Operator, Reference(..), World)
+import Report exposing (Place, Report)
+import Resolve.Check as Check exposing (Check(..))
+import Resolve.Messages as Message exposing (Subject(..))
+import Similar
 import Tree exposing (Name, Tree)
-import Try
 
 
-{-| The names of the module itself and of its imports, and the local ones around the place.
--}
 type alias Scope =
     { tree : Tree
     , home : String
     , locals : Dict String Int
     , own : Interface
     , imports : Imports
+    , isKernel : Bool
     }
 
 
-{-| Names from imports: those that are listed, those of modules that expose everything, and those that need a name in
-front of them, by it.
--}
-type alias Imports =
-    { listed : Interface
-    , open : List Interface
-    , qualified : Dict String (List Interface)
-    }
-
-
-{-| Something wrong at a token.
--}
-type alias Problem =
-    { token : Int
-    , what : What
-    }
-
-
-{-| Why a name stands for nothing, or a part of a module can not be resolved.
--}
-type What
-    = Unknown String
-    | OperatorsConflict
-    | OnlyForPlatforms
-
-
-{-| What a name stands for among names of one kind. The module's own names come first.
--}
-find : (Interface -> Dict String a) -> Scope -> Name -> Result Problem a
-find namesOf scope { text, token } =
-    let
-        ( prefix, name ) =
-            Tree.splitName text
-
-        found =
-            if prefix == "" then
-                findIn namesOf name (scope.own :: scope.imports.listed :: scope.imports.open)
-
-            else
-                Dict.get prefix scope.imports.qualified |> Maybe.andThen (findIn namesOf name)
-    in
-    Result.fromMaybe { token = token, what = Unknown text } found
-
-
-findIn : (Interface -> Dict String a) -> String -> List Interface -> Maybe a
-findIn namesOf name interfaces =
-    case interfaces of
-        first :: rest ->
-            case Dict.get name (namesOf first) of
-                Nothing ->
-                    findIn namesOf name rest
-
-                found ->
-                    found
-
-        [] ->
-            Nothing
-
-
-{-| A scope with one more local name.
--}
-bind : ( String, Int ) -> Scope -> Scope
-bind ( name, binder ) scope =
-    { scope | locals = Dict.insert name binder scope.locals }
-
-
-{-| A scope with more local names.
--}
-bindAll : List ( String, Int ) -> Scope -> Scope
-bindAll names scope =
-    List.foldl bind scope names
-
-
-
--- IMPORTS
-
-
-{-| An import: of a module, under a name, with everything it has or with some of it.
--}
 type alias Import =
     { name : Name
     , alias_ : String
@@ -110,109 +30,381 @@ type alias Import =
     }
 
 
-{-| A name in an `exposing`. `isOpen` is whether `(..)` follows it.
--}
 type alias Entry =
     { name : Name
     , isOpen : Bool
+    , place : Place
+    , isOperator : Bool
     }
 
 
-{-| What imports bring into a module. The parts of the runtime have no names that can be known.
--}
-imports : World -> List Import -> Result Problem Imports
-imports world =
-    Try.all (add world)
-        { listed = { nothing | types = Dict.singleton "List" (Union "List.List" []) }
-        , open = []
-        , qualified = Dict.empty
-        }
+type alias Source =
+    { home : String, prefix : String, explicit : Bool, interface : Interface }
 
 
-nothing : Interface
-nothing =
-    Interface.empty
+type alias Imports =
+    { exposed : List Source
+    , values : List Source
+    , operators : List Source
+    , constructors : List Source
+    , qualified : Dict String (List Source)
+    , sources : List Source
+    }
 
 
-add : World -> Import -> Imports -> Result Problem Imports
-add world { name, alias_, isOpen, entries } before =
-    case Dict.get name.text world.interfaces of
-        Just interface ->
-            Try.all (expose interface) before.listed entries
-                |> Result.map
-                    (\listed ->
-                        { listed = listed
-                        , open =
-                            if isOpen then
-                                List.push interface before.open
-
-                            else
-                                before.open
-                        , qualified = Dict.update alias_ (Maybe.withDefault [] >> List.push interface >> Just) before.qualified
-                        }
-                    )
-
-        Nothing ->
-            if String.startsWith "Elm.Kernel." name.text then
-                Ok before
-
-            else
-                Err { token = name.token, what = Unknown name.text }
+variable : Scope -> Name -> Check (Maybe Reference)
+variable =
+    find .values ValueName
 
 
-{-| Adds a name that a module gives to the names listed, with what comes with it: the constructors of a type, the
-methods of a class.
--}
-expose : Interface -> Entry -> Interface -> Result Problem Interface
-expose from { name, isOpen } listed =
+constructor : Scope -> Name -> Check (Maybe Constructor)
+constructor =
+    find .constructors ConstructorName
+
+
+tipe : Scope -> Name -> Check (Maybe Named)
+tipe =
+    find .types TypeName
+
+
+className : Scope -> Name -> Check (Maybe Class)
+className =
+    find .classes ClassName
+
+
+find : (Interface -> Dict String a) -> Subject -> Scope -> Name -> Check (Maybe a)
+find names subject scope written =
     let
-        with names one =
-            case Dict.get one names of
-                Just found ->
-                    Dict.insert one found
+        ( prefix, name ) =
+            if String.contains "." written.text then Tree.splitName written.text else ( "", written.text )
 
-                Nothing ->
-                    identity
+        imported sources =
+            case lookup names (subject == TypeName || subject == ClassName) name sources of
+                ( Just item, [] ) ->
+                    Clean (Just item)
+
+                ( _, [] ) ->
+                    let
+                        ( absent, suggestions ) =
+                            suggest names (subject == ValueName) scope prefix name
+                    in
+                    Check.problem (Message.missing subject written.text absent suggestions (Check.token scope.tree written.token)) Nothing
+
+                ( _, homes ) ->
+                    Check.problem (Message.ambiguous subject written.text (String.join " or " homes) (Check.token scope.tree written.token)) Nothing
     in
-    case Dict.get name.text from.types of
-        Just named ->
-            Ok
-                { listed
-                    | types = Dict.insert name.text named listed.types
-                    , constructors =
-                        case named of
-                            Union _ constructors ->
-                                if isOpen then
-                                    List.foldl (with from.constructors) listed.constructors constructors
+    if prefix == "" then
+        case Dict.get name (names scope.own) of
+            Just item ->
+                Clean (Just item)
+
+            Nothing ->
+                case subject of
+                    ValueName ->
+                        imported scope.imports.values
+
+                    ConstructorName ->
+                        imported scope.imports.constructors
+
+                    _ ->
+                        imported scope.imports.exposed
+
+    else
+        imported (Dict.get prefix scope.imports.qualified |> Maybe.withDefault [])
+
+
+lookup : (Interface -> Dict String a) -> Bool -> String -> List Source -> ( Maybe a, List String )
+lookup names replaces name sources =
+    case sources of
+        [ source ] ->
+            ( Dict.get name (names source.interface), [] )
+
+        _ ->
+            meanings names replaces name sources Nothing []
+
+
+{-| An explicit type, class or operator replaces earlier imports. Otherwise
+each new home adds a meaning. Keep no list of homes until two disagree.
+-}
+meanings : (Interface -> Dict String a) -> Bool -> String -> List Source -> Maybe ( String, a ) -> List String -> ( Maybe a, List String )
+meanings names replaces name sources first homes =
+    case sources of
+        [] ->
+            ( Maybe.map Tuple.second first, homes )
+
+        source :: rest ->
+            case Dict.get name (names source.interface) of
+                Nothing ->
+                    meanings names replaces name rest first homes
+
+                Just item ->
+                    if replaces && source.explicit then
+                        meanings names replaces name rest (Just ( source.home, item )) []
+
+                    else
+                        case first of
+                            Nothing ->
+                                meanings names replaces name rest (Just ( source.home, item )) []
+
+                            Just ( home, _ ) ->
+                                if home == source.home || List.member source.home homes then
+                                    meanings names replaces name rest first homes
+
+                                else if List.isEmpty homes then
+                                    meanings names replaces name rest first [ home, source.home ]
 
                                 else
-                                    listed.constructors
+                                    meanings names replaces name rest first (List.push source.home homes)
 
-                            Alias _ _ ->
-                                with from.constructors name.text listed.constructors
+
+operator : Scope -> Tree.Span -> String -> Check (Maybe Operator)
+operator scope span symbol =
+    case lookup .operators True symbol scope.imports.operators of
+        ( Nothing, _ ) ->
+            Check.problem (Message.unknownOperator symbol (Tree.place scope.tree span)) Nothing
+
+        ( found, [] ) ->
+            Clean found
+
+        _ ->
+            Check.problem (Message.ambiguousOperator symbol (Tree.place scope.tree span)) Nothing
+
+
+suggest : (Interface -> Dict String a) -> Bool -> Scope -> String -> String -> ( Maybe String, List String )
+suggest names includeLocals scope prefix name =
+    let
+        known =
+            List.concatMap (.interface >> names >> Dict.keys)
+
+        sources =
+            scope.imports.sources
+
+        has one source =
+            Dict.member one (names source.interface)
+
+        qualify one home =
+            home ++ "." ++ one
+
+        homes =
+            List.filter (has name) sources |> List.map .prefix
+
+        qualified one =
+            sources
+                |> List.filter (\source -> Dict.get source.prefix scope.imports.qualified |> Maybe.withDefault [] |> List.any (has one))
+                |> List.map (.prefix >> qualify one)
+    in
+    if prefix == "" then
+        if List.isEmpty homes then
+            let
+                locals =
+                    if includeLocals then Dict.keys scope.locals else []
+
+                exposed =
+                    List.filter (\source -> source.prefix /= "") scope.imports.exposed
+            in
+            case Similar.similar name (locals ++ Dict.keys (names scope.own) ++ known exposed) of
+                [] ->
+                    ( Nothing, Similar.similar name (known sources) |> List.concatMap qualified |> List.take 4 )
+
+                near ->
+                    ( Nothing, near )
+
+        else
+            ( Nothing, List.take 4 homes |> List.map (qualify name) )
+
+    else
+        case Dict.get prefix scope.imports.qualified of
+            Just under ->
+                ( Nothing, Similar.similar name (known under) |> List.map (\one -> qualify one prefix) )
+
+            Nothing ->
+                ( Just prefix, Similar.similar prefix (List.map .prefix sources) |> List.filter (\home -> List.member home homes) |> List.map (qualify name) )
+
+
+bindAll : List ( String, Int ) -> Scope -> Check Scope
+bindAll bindings scope =
+    let
+        bind ( name, binder ) locals =
+            let
+                after =
+                    Dict.insert name binder locals
+            in
+            if Dict.member name locals && Dict.get name locals /= Dict.get name scope.locals then
+                Check.problem (Message.boundTwice name (Check.token scope.tree binder)) after
+
+            else if Dict.member name scope.locals || Dict.member name scope.own.values then
+                Check.problem (Message.shadowing name (Check.token scope.tree binder)) after
+
+            else
+                Clean after
+    in
+    Check.all bind scope.locals bindings |> Check.map (\locals -> { scope | locals = locals })
+
+
+duplicates : (Name -> Report) -> List Name -> List Report
+duplicates report names =
+    let
+        add name ( seen, found ) =
+            if Dict.member name.text seen then
+                ( seen, List.push (report name) found )
+
+            else
+                ( Dict.insert name.text () seen, found )
+    in
+    List.foldl add ( Dict.empty, [] ) names |> Tuple.second
+
+
+
+-- IMPORTS
+
+
+imports : World -> List Import -> Check Imports
+imports world =
+    let
+        empty =
+            Interface.empty
+
+        builtin =
+            { home = "List", prefix = "", explicit = False, interface = { empty | types = Dict.singleton "List" (Union "List.List" 1 []) } }
+
+        select known =
+            { known
+                | values = List.filter (.interface >> .values >> Dict.isEmpty >> not) known.exposed
+                , operators = List.filter (.interface >> .operators >> Dict.isEmpty >> not) known.exposed
+                , constructors = List.filter (.interface >> .constructors >> Dict.isEmpty >> not) known.exposed
+            }
+    in
+    Check.all (addImport world) { exposed = [ builtin ], qualified = Dict.empty, sources = [], values = [], operators = [], constructors = [] }
+        >> Check.map select
+
+
+addImport : World -> Import -> Imports -> Check Imports
+addImport world { name, alias_, isOpen, entries } before =
+    case Dict.get name.text world.interfaces of
+        Nothing ->
+            -- Kernel imports have no interface.
+            Clean before
+
+        Just interface ->
+            let
+                source =
+                    { home = name.text, prefix = alias_, explicit = False, interface = interface }
+
+                insert listed =
+                    { before
+                        | exposed =
+                            if isOpen then
+                                List.push source before.exposed
+
+                            else if List.isEmpty entries then
+                                before.exposed
+
+                            else
+                                List.push { source | explicit = True, interface = listed } before.exposed
+                        , qualified = Dict.update alias_ (Maybe.withDefault [] >> List.push source >> Just) before.qualified
+                        , sources = List.push source before.sources
+                    }
+            in
+            Check.all (expose name.text interface) Interface.empty entries |> Check.map insert
+
+
+methodOf : Interface -> String -> Maybe String
+methodOf interface name =
+    Dict.toList interface.classes
+        |> List.filter (\( _, class_ ) -> List.any (\method -> method.name == name) class_.methods)
+        |> List.head
+        |> Maybe.map Tuple.first
+
+
+expose : String -> Interface -> Entry -> Interface -> Check Interface
+expose home from entry listed =
+    let
+        name =
+            entry.name.text
+
+        with one constructors =
+            case Dict.get one from.constructors of
+                Just found ->
+                    Dict.insert one found constructors
+
+                Nothing ->
+                    constructors
+
+        fail message =
+            Check.problem (message entry.place) listed
+    in
+    case Dict.get name from.types of
+        Just (Alias _ _) ->
+            if entry.isOpen then
+                fail Message.openAlias
+
+            else
+                Clean { listed | types = include name from.types listed.types, constructors = with name listed.constructors }
+
+        Just (Union _ _ constructors) ->
+            Clean
+                { listed
+                    | types = include name from.types listed.types
+                    , constructors = if entry.isOpen then List.foldl with listed.constructors constructors else listed.constructors
                 }
 
         Nothing ->
-            case Dict.get name.text from.classes of
-                Just className ->
-                    Ok
-                        { listed
-                            | classes = Dict.insert name.text className listed.classes
-                            , values =
-                                if isOpen then
-                                    List.foldl (\method -> Dict.insert method.name (Known method.scheme)) listed.values className.methods
+            case Dict.get name from.classes of
+                Just class_ ->
+                    let
+                        added =
+                            { listed | classes = Dict.insert name class_ listed.classes }
+                    in
+                    if not entry.isOpen then
+                        Clean added
 
-                                else
-                                    listed.values
-                        }
-
-                Nothing ->
-                    if Dict.member name.text from.values || Dict.member name.text from.operators then
-                        Ok
-                            { listed
-                                | values = with from.values name.text listed.values
-                                , operators = with from.operators name.text listed.operators
-                            }
+                    else if not class_.isOpen then
+                        Check.problem (Message.closedClass name entry.place) added
 
                     else
-                        Err { token = name.token, what = Unknown name.text }
+                        Clean { added | values = List.foldl (\method -> Dict.insert method.name (Known method.scheme)) listed.values class_.methods }
+
+                Nothing ->
+                    if Dict.member name from.values then
+                        case methodOf from name of
+                            Just owner ->
+                                fail (Message.methodByName "import" owner)
+
+                            Nothing ->
+                                Clean { listed | values = include name from.values listed.values }
+
+                    else if Dict.member name from.operators then
+                        Clean { listed | operators = include name from.operators listed.operators }
+
+                    else if not entry.isOpen && Dict.member name from.constructors then
+                        case Dict.get name from.constructors of
+                            Just found ->
+                                fail (Message.constructorByName (Tuple.second (Tree.splitName found.union)))
+
+                            Nothing ->
+                                Clean listed
+
+                    else
+                        fail (Message.notExposed home (if entry.isOperator then "(" ++ name ++ ")" else name))
+
+
+include : String -> Dict String a -> Dict String a -> Dict String a
+include name from listed =
+    case Dict.get name from of
+        Just item ->
+            Dict.insert name item listed
+
+        Nothing ->
+            listed
+
+
+{-| A node that starts with its name. Reading just that token saves a walk
+over the children at every use of a variable or a constructor.
+-}
+firstName : Tree -> Int -> Name
+firstName tree node =
+    let
+        token =
+            (Tree.span tree node).first
+    in
+    { text = Tree.text tree token, token = token }

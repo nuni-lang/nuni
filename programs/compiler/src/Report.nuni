@@ -1,8 +1,8 @@
-module Report exposing (Report, Phase(..), Explanation, Fix, Edit, Place, error, explain, offer, isLimit, order, phaseToString)
+module Report exposing (Report, Phase(..), Explanation, Fix, Edit, Place, error, explain, offer, isLimit, isNote, isBlocked, order, phaseToString)
 
 {-| Something wrong with a module, whichever part of the compiler found it.
 
-@docs Report, Phase, Explanation, Fix, Edit, Place, error, explain, offer, isLimit, order, phaseToString
+@docs Report, Phase, Explanation, Fix, Edit, Place, error, explain, offer, isLimit, isNote, isBlocked, order, phaseToString
 
 -}
 
@@ -96,6 +96,20 @@ offer { start, end } names report =
 isLimit : Report -> Bool
 isLimit { code } =
     code >= 9000
+
+
+{-| Whether it only says why a module is not checked.
+-}
+isNote : Report -> Bool
+isNote report =
+    report.code == 2005 || isBlocked report
+
+
+{-| Whether it only says that a module is not checked for the problems of another.
+-}
+isBlocked : Report -> Bool
+isBlocked { code } =
+    code == 2006
 
 
 {-| Reports in the order in which they are shown.

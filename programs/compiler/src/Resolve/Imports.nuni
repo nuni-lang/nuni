@@ -1,0 +1,101 @@
+module Resolve.Imports exposing (Modules, modules, shadowed, problems)
+
+{-| Resolve imports before checking any bodies. A missing import matters
+even when another import would prevent checking the module.
+-}
+
+import Dict exposing (Dict)
+import Report exposing (Report)
+import Resolve.Check as Check
+import Resolve.ImportMessages as Message
+import Resolve.Scope exposing (Import)
+import Set exposing (Set)
+import Tree exposing (Tree)
+
+
+type alias Modules =
+    { core : Set String
+    , tests : Set String
+    , local : Dict String Int
+    }
+
+
+modules : List ( String, Bool, Bool ) -> Modules
+modules sources =
+    let
+        add ( name, library, core ) known =
+            if core then
+                { known | core = Set.insert name known.core }
+
+            else if library then
+                { known | tests = Set.insert name known.tests }
+
+            else
+                { known | local = Dict.update name (Maybe.withDefault 0 >> (\count -> count + 1) >> Just) known.local }
+    in
+    List.foldl add { core = Set.empty, tests = Set.empty, local = Dict.empty } sources
+
+
+shadowed : Modules -> String -> Bool
+shadowed known name =
+    name /= "Host" && Set.member name known.core
+
+
+problems : Modules -> { a | isCore : Bool, isLibrary : Bool, path : String } -> Tree -> List Import -> List Report
+problems known source tree imports =
+    let
+        testing =
+            List.any (\folder -> String.contains ("/" ++ folder ++ "/") ("/" ++ source.path)) [ "tests", "benchmarks" ]
+
+        visible name =
+            shadowed known name
+                || (source.isCore && Set.member name known.core)
+                || (not source.isCore && Set.member name known.tests && (source.isLibrary || (testing && exposedForTests name)))
+
+        available () =
+            Set.union known.core known.tests
+                |> Set.toList
+                |> List.filter visible
+                |> List.append (if source.isLibrary then [] else Dict.keys known.local)
+
+        check { name } =
+            let
+                local =
+                    if source.isLibrary then 0 else Dict.get name.text known.local |> Maybe.withDefault 0
+
+                report message =
+                    Just (message (place tree imports name))
+            in
+            if local > 1 then
+                report (Message.several name.text)
+
+            else if local == 1 && shadowed known name.text then
+                report (Message.ambiguous name.text "elm/core")
+
+            else if local == 1 || visible name.text || (source.isLibrary && String.startsWith "Elm.Kernel." name.text) then
+                Nothing
+
+            else
+                report (Message.missing name.text (available ()))
+    in
+    List.filterMap check imports
+
+
+exposedForTests : String -> Bool
+exposedForTests name =
+    List.member name [ "Benchmark", "Benchmark.Runner", "Expect", "Test", "Test.Runner" ]
+
+
+{-| If a default import is also written, both problems point at the written name.
+-}
+place : Tree -> List Import -> Tree.Name -> Report.Place
+place tree imports name =
+    if name.token /= 0 then
+        Check.token tree name.token
+
+    else
+        imports
+            |> List.filter (\one -> one.name.token /= 0 && one.name.text == name.text)
+            |> List.head
+            |> Maybe.map (\one -> Check.token tree one.name.token)
+            |> Maybe.withDefault { start = 0, end = 0 }

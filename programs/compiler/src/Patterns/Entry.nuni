@@ -6,13 +6,10 @@ module Patterns.Entry exposing (check)
 
 -}
 
-import Dict
-import Graph
 import Infer.Module exposing (Typed)
 import Patterns
 import Report exposing (Report)
 import Resolved exposing (Binding(..), Definition, Module)
-import Syntax exposing (NodeKind(..))
 import Tree exposing (Tree)
 import Type exposing (Scheme, Type(..))
 
@@ -36,11 +33,7 @@ check tree resolved typed earlier =
             else
                 Just (problem tree definition.binder 6001 (badType { scheme | context = [] }))
     in
-    if List.isEmpty resolved.definitions && List.any (\report -> report.phase == Report.Names) earlier then
-        withoutDefinitions tree earlier
-
-    else
-        List.map2 one resolved.definitions typed.definitions |> List.filterMap identity
+    List.map2 one resolved.definitions typed.definitions |> List.filterMap identity
 
 
 problem : Tree -> Int -> Int -> String -> Report
@@ -58,7 +51,7 @@ recursive resolved definition =
                 Destructure _ _ -> False
     in
     List.any (\group -> List.length group > 1 && List.any same group) resolved.groups
-        || List.member definition.binder (Resolved.uses definition.body [])
+        || List.member definition.binder (Resolved.uses False definition.body [])
 
 
 runnable : Scheme -> Bool
@@ -109,83 +102,3 @@ validResult error result =
         ( _, Unit ) -> True
 
         _ -> False
-
-
-{-| When resolution stopped without returning any definitions, a cycle
-through top-level names can still be seen in the syntax. Shadowing those
-names is illegal. An unannotated call of an unknown function has a fresh
-result variable, even though the function itself has an error type.
--}
-withoutDefinitions : Tree -> List Report -> List Report
-withoutDefinitions tree earlier =
-    let
-        declarations =
-            Tree.children tree (List.length tree.nodes - 1)
-                |> List.filter (\node -> Tree.kind tree node == ValueDecl)
-
-        names =
-            List.map (Tree.name tree) declarations
-
-        indices =
-            List.indexedMap (\index name -> ( name.text, index )) names |> Dict.fromList
-
-        references node =
-            if Tree.kind tree node == EVar then
-                Dict.get (Tree.name tree node).text indices |> Maybe.map List.singleton |> Maybe.withDefault []
-
-            else
-                List.concatMap references (Tree.children tree node)
-    in
-    case Dict.get "main" indices of
-        Nothing ->
-            []
-
-        Just index ->
-            let
-                edges =
-                    List.map references declarations
-
-                inCycle component =
-                    List.member index component && List.length component > 1
-
-                node =
-                    List.get index declarations |> Maybe.withDefault 0
-
-                binder =
-                    (Tree.name tree node).token
-
-                self =
-                    List.get index edges |> Maybe.withDefault [] |> List.member index
-            in
-            if self || List.any inCycle (Graph.components edges) then
-                [ problem tree binder 6003 recursiveMain ]
-
-            else if unknownCall tree earlier (Tree.children tree node) then
-                [ problem tree binder 6001 (badType { names = [ "" ], context = [], tipe = Variable 0 }) ]
-
-            else
-                []
-
-
-unknownCall : Tree -> List Report -> List Int -> Bool
-unknownCall tree earlier parts =
-    case parts of
-        [ body ] ->
-            case ( Tree.kind tree body, Tree.children tree body ) of
-                ( EParen, inner ) ->
-                    unknownCall tree earlier inner
-
-                ( ECall, function :: _ ) ->
-                    let
-                        at =
-                            Tree.place tree (Tree.span tree function)
-                    in
-                    Tree.kind tree function
-                        == EVar
-                        && List.any (\report -> report.code == 3001 && report.start == at.start) earlier
-
-                _ ->
-                    False
-
-        _ ->
-            False

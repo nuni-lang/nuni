@@ -1,0 +1,346 @@
+module Resolve.Messages exposing (..)
+
+{-| What the names phase says about a program.
+-}
+
+import Report exposing (Phase(..), Report, Place)
+import Similar
+
+
+plural : Int -> String
+plural count =
+    if count == 1 then "" else "s"
+
+
+quoted : List String -> String
+quoted names =
+    List.map (\name -> "`" ++ name ++ "`") names |> String.join ", "
+
+
+type Subject
+    = ValueName
+    | ConstructorName
+    | TypeName
+    | ClassName
+
+
+description : Subject -> ( Int, String )
+description subject =
+    case subject of
+        ValueName ->
+            ( 3001, "variable" )
+
+        ConstructorName ->
+            ( 3026, "constructor" )
+
+        TypeName ->
+            ( 3008, "type" )
+
+        ClassName ->
+            ( 3037, "class" )
+
+
+missing : Subject -> String -> Maybe String -> List String -> Place -> Report
+missing subject name absent suggestions place =
+    let
+        ( code, word ) =
+            description subject
+
+        message =
+            "I cannot find a `" ++ name ++ "` " ++ word
+
+        below =
+            case absent of
+                Nothing ->
+                    Similar.didYouMean suggestions |> Maybe.map (\question -> "Hint: " ++ question) |> Maybe.withDefault ""
+
+                Just prefix ->
+                    "Nothing is imported as `"
+                        ++ prefix
+                        ++ "`.\n\nHint: "
+                        ++ (Similar.didYouMean suggestions |> Maybe.withDefault ("Is `import " ++ prefix ++ "` missing?"))
+    in
+    Report.error Names code place message
+        |> Report.explain (message ++ ":") below
+        |> Report.offer place suggestions
+
+
+unknownOperator : String -> Place -> Report
+unknownOperator name place =
+    Report.error Names 3027 place
+        (case name of
+            "<-" ->
+                "`<-` stands only in a line of a `do`, after a pattern: `name <- step`"
+
+            "" ->
+                "there is no such operator"
+
+            _ ->
+                "I cannot find a `" ++ name ++ "` operator"
+        )
+
+
+aliasVariables : String -> List String -> List String -> Place -> Report
+aliasVariables name unused undeclared place =
+    let
+        detail =
+            [ ( "unused: ", unused ), ( "undeclared: ", undeclared ) ]
+                |> List.filter (Tuple.second >> List.isEmpty >> not)
+                |> List.map (\( prefix, names ) -> prefix ++ quoted names)
+                |> String.join "; "
+    in
+    Report.error Names 3018 place ("the type alias `" ++ name ++ "` must use exactly the type variables it declares (" ++ detail ++ ")")
+
+
+missingMethods : String -> List String -> Place -> Report
+missingMethods name missingNames place =
+    let
+        count =
+            List.length missingNames
+    in
+    Report.error Names 3042 place
+        ("this instance of `"
+            ++ name
+            ++ "` lacks the method"
+            ++ plural count
+            ++ " "
+            ++ quoted missingNames
+            ++ (if count == 1 then ": it has" else ": they have")
+            ++ " no default"
+        )
+
+
+superclassCycle : String -> List String -> Place -> Report
+superclassCycle name through place =
+    Report.error Names 3047 place
+        ("the class `" ++ name ++ "` is its own superclass" ++ (if List.isEmpty through then "" else ", through " ++ quoted through))
+
+
+shadowing : String -> Place -> Report
+shadowing name place =
+    Report.error Names 3002 place ("the name `" ++ name ++ "` is first defined elsewhere; shadowing is not allowed")
+
+
+boundTwice : String -> Place -> Report
+boundTwice name place =
+    Report.error Names 3003 place ("the name `" ++ name ++ "` is bound more than once here")
+
+
+cyclicValue : String -> Place -> Report
+cyclicValue name place =
+    Report.error Names 3004 place ("the `" ++ name ++ "` value is defined directly in terms of itself, causing an infinite loop")
+
+
+cyclicLet : Place -> Report
+cyclicLet place =
+    Report.error Names 3004 place ("these `let` definitions refer to each other without a function in between: the value would never be computed")
+
+
+duplicateValue : String -> Place -> Report
+duplicateValue name place =
+    Report.error Names 3005 place ("there are multiple top-level definitions of `" ++ name ++ "`")
+
+
+missingExport : String -> Place -> Report
+missingExport name place =
+    Report.error Names 3006 place ("this module exposes `" ++ name ++ "`, but it is not defined")
+
+
+duplicateExport : String -> Place -> Report
+duplicateExport name place =
+    Report.error Names 3007 place ("`" ++ name ++ "` is exposed more than once")
+
+
+notExposed : String -> String -> Place -> Report
+notExposed home name place =
+    Report.error Names 3010 place ("the `" ++ home ++ "` module does not expose `" ++ name ++ "`")
+
+
+constructorByName : String -> Place -> Report
+constructorByName name place =
+    Report.error Names 3011 place ("this is a constructor of `" ++ name ++ "`: import it as `" ++ name ++ "(..)`")
+
+
+openAlias : Place -> Report
+openAlias place =
+    Report.error Names 3012 place ("a type alias has no constructors to expose with `(..)`")
+
+
+ambiguous : Subject -> String -> String -> Place -> Report
+ambiguous subject name homes place =
+    Report.error Names 3013 place ("`" ++ name ++ "` is ambiguous: it could be the " ++ Tuple.second (description subject) ++ " of " ++ homes)
+
+
+ambiguousOperator : String -> Place -> Report
+ambiguousOperator name place =
+    Report.error Names 3013 place ("the `" ++ name ++ "` operator is ambiguous")
+
+
+duplicateType : String -> Place -> Report
+duplicateType name place =
+    Report.error Names 3014 place ("there are multiple types named `" ++ name ++ "`")
+
+
+duplicateClass : String -> Place -> Report
+duplicateClass name place =
+    Report.error Names 3014 place ("there are multiple types or classes named `" ++ name ++ "`")
+
+
+duplicateConstructor : String -> Place -> Report
+duplicateConstructor name place =
+    Report.error Names 3015 place ("there are multiple constructors named `" ++ name ++ "`")
+
+
+typeArity : String -> Int -> Int -> Place -> Report
+typeArity name arity got place =
+    Report.error Names 3016 place ("the `" ++ name ++ "` type needs " ++ String.fromInt arity ++ " argument" ++ plural arity ++ ", but it got " ++ String.fromInt got)
+
+
+unboundVariable : String -> String -> Place -> Report
+unboundVariable name variable place =
+    Report.error Names 3017 place ("the type `" ++ name ++ "` uses a type variable `" ++ variable ++ "` it does not declare")
+
+
+duplicateParameter : String -> String -> Place -> Report
+duplicateParameter kind name place =
+    Report.error Names 3019 place ("this " ++ kind ++ " declares the type variable `" ++ name ++ "` twice")
+
+
+recursiveAlias : String -> Place -> Report
+recursiveAlias name place =
+    Report.error Names 3020 place ("the type alias `" ++ name ++ "` refers to itself")
+
+
+duplicateField : String -> Place -> Report
+duplicateField name place =
+    Report.error Names 3021 place ("the field `" ++ name ++ "` is given twice")
+
+
+duplicateTypeField : String -> Place -> Report
+duplicateTypeField name place =
+    Report.error Names 3021 place ("this record type has the field `" ++ name ++ "` twice")
+
+
+tuple : Place -> Report
+tuple place =
+    Report.error Names 3022 place ("a tuple has at most three parts; use a record")
+
+
+tupleType : Place -> Report
+tupleType place =
+    Report.error Names 3022 place ("a tuple type has at most three parts; use a record")
+
+
+exposeAlias : String -> Place -> Report
+exposeAlias name place =
+    Report.error Names 3025 place ("`" ++ name ++ "` is a type alias: it has no constructors to expose")
+
+
+noBasics : Place -> Report
+noBasics place =
+    Report.error Names 3027 place ("`do` needs `import Basics`")
+
+
+patternArity : String -> Int -> Int -> Place -> Report
+patternArity name arity got place =
+    Report.error Names 3028 place ("the `" ++ name ++ "` constructor takes " ++ String.fromInt arity ++ " argument" ++ plural arity ++ ", but this pattern gives it " ++ String.fromInt got)
+
+
+recordPattern : String -> Place -> Report
+recordPattern name place =
+    Report.error Names 3029 place ("`" ++ name ++ "` is a record's constructor: records are matched with `{ … }`")
+
+
+shortAnnotation : String -> Place -> Report
+shortAnnotation name place =
+    Report.error Names 3030 place ("the annotation of `" ++ name ++ "` says it takes fewer arguments than it is defined with")
+
+
+conflict : String -> String -> Place -> Report
+conflict left right place =
+    Report.error Names 3031 place ("`" ++ left ++ "` and `" ++ right ++ "` have the same precedence but cannot be grouped: add parentheses")
+
+
+closedClass : String -> Place -> Report
+closedClass name place =
+    Report.error Names 3034 place ("`" ++ name ++ "` is exposed without its methods: import it as `" ++ name ++ "`")
+
+
+annotationVariable : String -> Place -> Report
+annotationVariable name place =
+    Report.error Names 3038 place ("`" ++ name ++ "` is constrained, but the annotation's type does not mention it")
+
+
+classVariable : String -> Place -> Report
+classVariable name place =
+    Report.error Names 3038 place ("a superclass constrains the class's own variable, not `" ++ name ++ "`")
+
+
+instanceVariable : String -> Place -> Report
+instanceVariable name place =
+    Report.error Names 3038 place ("`" ++ name ++ "` is not a variable of the instance's head")
+
+
+constraint : Place -> Report
+constraint place =
+    Report.error Names 3038 place ("a constraint applies its class to a type variable")
+
+
+absentVariable : String -> String -> Place -> Report
+absentVariable name variable place =
+    Report.error Names 3039 place ("the type of the method `" ++ name ++ "` does not mention the class's variable `" ++ variable ++ "`")
+
+
+constrainedVariable : String -> Place -> Report
+constrainedVariable variable place =
+    Report.error Names 3039 place ("a method may not constrain the class's variable `" ++ variable ++ "`: the class does")
+
+
+methodByName : String -> String -> Place -> Report
+methodByName verb name place =
+    Report.error Names 3040 place ("this is a method of `" ++ name ++ "`: " ++ verb ++ " it as `" ++ name ++ "(..)`")
+
+
+notMethod : String -> String -> Place -> Report
+notMethod name className place =
+    Report.error Names 3041 place ("`" ++ name ++ "` is not a method of `" ++ className ++ "`")
+
+
+duplicateMethod : String -> Place -> Report
+duplicateMethod name place =
+    Report.error Names 3043 place ("this instance defines `" ++ name ++ "` twice")
+
+
+instanceHead : Place -> Report
+instanceHead place =
+    Report.error Names 3044 place ("an instance is for a type constructor applied to distinct type variables")
+
+
+instanceAlias : Place -> Report
+instanceAlias place =
+    Report.error Names 3044 place ("an instance is for a type constructor, never for a type alias")
+
+
+orphan : String -> String -> String -> String -> Place -> Report
+orphan className classHome tipe typeHome place =
+    Report.error Names 3045 place ("an instance of `" ++ className ++ "` for `" ++ tipe ++ "` lives in `" ++ classHome ++ "` or `" ++ typeHome ++ "`, the modules of the class and of the type")
+
+
+duplicateInstance : String -> String -> String -> Place -> Report
+duplicateInstance className tipe home place =
+    Report.error Names 3046 place ("`" ++ home ++ "` already has an instance of `" ++ className ++ "` for `" ++ tipe ++ "`")
+
+
+badPort : String -> Place -> Report
+badPort name place =
+    Report.error Names 3023 place ("the port `" ++ name ++ "` has an unsupported type: a port must produce a `Cmd` or a `Sub`")
+
+
+effectType : String -> Place -> Report
+effectType name place =
+    Report.error Names 3024 place ("the effect type `" ++ name ++ "` must be a union type of this module")
+
+
+missingEffect : String -> Place -> Report
+missingEffect name place =
+    Report.error Names 3024 place ("an effect manager must define `" ++ name ++ "`")

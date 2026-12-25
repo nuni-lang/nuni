@@ -7,12 +7,16 @@ module Program exposing (Source, Checked, Found, check, problem)
 -}
 
 import Bytes exposing (Bytes)
+import Dict exposing (Dict)
 import Infer.Module exposing (Typed)
 import Interface exposing (World)
 import Patterns
 import Patterns.Entry
 import Problem
 import Report exposing (Phase(..), Report)
+import Resolve.Cycles as Cycles
+import Resolve.ImportMessages as Message
+import Resolve.Imports as Imports
 import Resolve.Module exposing (Header)
 import Set exposing (Set)
 import Tree exposing (Tree)
@@ -33,6 +37,7 @@ type alias Parsed =
     { source : Source
     , tree : Tree
     , header : Header
+    , syntax : List Report
     }
 
 
@@ -62,13 +67,77 @@ check options sources =
         parsed =
             List.parallelMap parse sources
 
-        ( whole, broken ) =
-            List.partition (\( _, { reports } ) -> List.isEmpty reports) parsed
+        known =
+            Imports.modules (List.map (\{ header, source } -> ( header.name, source.isLibrary, source.isCore )) parsed)
 
-        names =
-            List.map (Tuple.first >> .header >> .name) parsed |> Set.fromList
+        visible =
+            List.filter (\{ source, header } -> source.isLibrary || not (Imports.shadowed known header.name)) parsed
+
+        cyclic =
+            cycles visible
+
+        importsOf module_ =
+            let
+                { source, tree, header, syntax } =
+                    module_
+
+                isWhole =
+                    List.isEmpty syntax
+
+                reports =
+                    if isWhole || Resolve.Module.validHeader tree then
+                        Imports.problems known source tree header.imports ++ (Dict.get header.name cyclic |> Maybe.withDefault [])
+
+                    else
+                        syntax
+            in
+            if List.isEmpty reports then
+                Ok module_
+
+            else
+                Err { path = source.path, tree = tree, reports = if isWhole then reports else syntax ++ reports }
+
+        ( rejected, waiting ) =
+            List.map importsOf visible |> split
     in
-    rounds options Interface.emptyWorld names [] (List.map Tuple.second broken) (List.map Tuple.first whole)
+    rounds options Interface.emptyWorld (List.map (.header >> .name) parsed |> Set.fromList) [] rejected waiting
+
+
+{-| Why the modules in cycles of imports are not checked, by their names: each at its first import of one in its cycle.
+Those with problems in their text need no others here.
+-}
+cycles : List Parsed -> Dict String (List Report)
+cycles modules =
+    let
+        whole =
+            List.filter (.syntax >> List.isEmpty) modules
+
+        places =
+            List.indexedMap (\place { header } -> ( header.name, place )) whole |> Dict.fromList
+
+        edges =
+            List.map (\{ header } -> List.filterMap (\{ name } -> Dict.get name.text places) header.imports) whole
+
+        note group place =
+            List.get place whole
+                |> Maybe.andThen
+                    (\{ header, tree } ->
+                        written header
+                            |> List.filter (\{ text } -> List.any (\other -> Dict.get text places == Just other) group)
+                            |> List.head
+                            |> Maybe.map (\name -> ( header.name, [ Message.cycle (List.length group) name.text (Tree.place tree { first = name.token, end = name.token + 1 }) ] ))
+                    )
+    in
+    Cycles.cycles edges
+        |> List.concatMap (\group -> List.filterMap (note group) group)
+        |> Dict.fromList
+
+
+{-| The imports that a module has written, in order.
+-}
+written : Header -> List Tree.Name
+written header =
+    List.map .name header.imports |> List.filter (\name -> name.token /= 0)
 
 
 {-| The problems and the successes among some results.
@@ -88,15 +157,13 @@ split results =
         results
 
 
-parse : Source -> ( Parsed, Found )
+parse : Source -> Parsed
 parse source =
     let
         ( tree, problems ) =
             Tree.parse { isKernel = source.isLibrary, isPackage = source.isLibrary } source.text
     in
-    ( { source = source, tree = tree, header = Resolve.Module.header { isCore = source.isCore } tree }
-    , { path = source.path, tree = tree, reports = List.map problem problems }
-    )
+    { source = source, tree = tree, header = Resolve.Module.header { isCore = source.isCore } tree, syntax = List.map problem problems }
 
 
 {-| A problem with the text of a module as every other part reports its own.
@@ -119,9 +186,6 @@ rounds options world left checked broken waiting =
         if List.isEmpty broken && List.isEmpty waiting then
             Ok checked
 
-        else if List.isEmpty broken then
-            Err (List.map unreachable waiting)
-
         else
             Err (broken ++ List.map (blocked left) waiting)
 
@@ -138,46 +202,42 @@ rounds options world left checked broken waiting =
             others
 
 
-{-| Keep the import locations for notes about modules that could not be checked.
+{-| A module that is not checked for the problems of others. Those of its own text are all it has.
 -}
 blocked : Set String -> Parsed -> Found
-blocked left { source, tree, header } =
+blocked left { source, tree, header, syntax } =
     let
-        note { name } ( seen, reports ) =
+        note name ( seen, reports ) =
             if Set.member name.text left && not (Set.member name.text seen) then
-                let
-                    at =
-                        Tree.place tree { first = name.token, end = name.token + 1 }
-
-                    message =
-                        "`" ++ name.text ++ "` has problems, so this module is not checked"
-                in
-                ( Set.insert name.text seen, List.push (Report.error Imports 2006 at message) reports )
+                ( Set.insert name.text seen
+                , List.push (Message.blocked name.text (Tree.place tree { first = name.token, end = name.token + 1 })) reports
+                )
 
             else
                 ( seen, reports )
     in
-    { path = source.path, tree = tree, reports = List.foldl note ( Set.empty, [] ) header.imports |> Tuple.second }
+    { path = source.path
+    , tree = tree
+    , reports =
+        if List.isEmpty syntax then
+            List.foldl note ( Set.empty, [] ) (written header) |> Tuple.second
 
-
-{-| A module in a cycle of imports, or one that imports such a module.
--}
-unreachable : Parsed -> Found
-unreachable { source, tree } =
-    { path = source.path, tree = tree, reports = [ Report.error Imports 2005 { start = 0, end = 0 } "this module is in an import cycle, or needs one" ] }
+        else
+            syntax
+    }
 
 
 one : { isNoting : Bool } -> World -> Parsed -> Result Found Checked
-one options world { source, tree, header } =
+one options world { source, tree, header, syntax } =
     let
         ( resolved, unknown ) =
-            Resolve.Module.module_ world { isCore = source.isCore } header tree
+            Resolve.Module.module_ world { isCore = source.isCore, isLibrary = source.isLibrary, isWhole = List.isEmpty syntax } header tree
 
         ( typed, wrong ) =
             Infer.Module.module_ world options tree resolved
 
         earlier =
-            unknown ++ wrong
+            syntax ++ unknown ++ wrong
     in
     case earlier ++ Patterns.check world tree resolved earlier ++ Patterns.Entry.check tree resolved typed earlier of
         [] ->

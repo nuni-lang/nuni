@@ -1,8 +1,8 @@
-module Show exposing (human, json, summary, shortNote)
+module Show exposing (human, json, summary, count)
 
 {-| Problems as printed by nuni check, for people and for tools.
 
-@docs human, json, summary, shortNote
+@docs human, json, summary, count
 
 -}
 
@@ -11,17 +11,6 @@ import Json.Encode as Json
 import Lexer
 import Report exposing (Place, Report)
 import Tree exposing (Tree)
-
-
-{-| The short form of a note about an unchecked module.
--}
-shortNote : String -> Tree -> Report -> String
-shortNote path tree report =
-    let
-        ( line, column ) =
-            Lexer.positionOf tree report.start
-    in
-    path ++ ":" ++ String.fromInt line ++ ":" ++ String.fromInt column ++ ": note [imports 2006]: " ++ report.message
 
 
 {-| One JSON object, with byte offsets as well as character positions.
@@ -53,7 +42,7 @@ json path tree report =
                 Nothing ->
                     []
     in
-    [ ( "kind", Json.string (if report.code == 2006 then "note" else if Report.isLimit report then "limit" else "error") )
+    [ ( "kind", Json.string (if Report.isNote report then "note" else if Report.isLimit report then "limit" else "error") )
     , ( "code", Json.int report.code )
     , ( "phase", Json.string (Report.phaseToString report.phase) )
     , ( "title", Json.string (title report) )
@@ -135,19 +124,22 @@ human path tree report =
         ++ "\n"
 
 
-{-| The last line of a human check.
+{-| The last line of a check for people, of so many modules with so many errors, which others were not checked for.
 -}
 summary : Int -> Int -> Int -> String
 summary modules errors unchecked =
-    let
-        count n word =
-            String.fromInt n ++ " " ++ word ++ (if n == 1 then "" else "s")
-    in
     if unchecked > 0 then
         count errors "error" ++ "; " ++ count unchecked "module" ++ " not checked for them."
 
     else
-        (if errors == 0 then "No errors" else count errors "error") ++ " in " ++ count modules "module" ++ "."
+        count errors "error" ++ " in " ++ count modules "module" ++ "."
+
+
+{-| A number of things, by the name of one.
+-}
+count : Int -> String -> String
+count number name =
+    String.fromInt number ++ " " ++ name ++ (if number == 1 then "" else "s")
 
 
 sentence : String -> String

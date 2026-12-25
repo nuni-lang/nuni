@@ -1,0 +1,102 @@
+module Resolve.Cycles exposing (top, local, cycles)
+
+{-| Local cycles must consist entirely of functions. At the top of a module
+only cycles of immediate references are errors.
+-}
+
+import Graph
+import Report exposing (Report)
+import Resolve.Check as Check exposing (Check(..))
+import Resolve.Messages as Message
+import Resolved exposing (Binding(..))
+import Tree exposing (Tree)
+
+
+cycles : List (List Int) -> List (List Int)
+cycles edges =
+    Graph.components edges |> List.filter (cyclic edges)
+
+
+cyclic : List (List Int) -> List Int -> Bool
+cyclic edges group =
+    case group of
+        [ one ] ->
+            List.get one edges |> Maybe.withDefault [] |> List.member one
+
+        _ ->
+            True
+
+
+top : Tree -> List Binding -> Check (List (List Binding))
+top tree bindings =
+    let
+        edges =
+            Resolved.dependencies False bindings
+
+        report group component =
+            case List.head component |> Maybe.andThen (\index -> List.get index group) of
+                Just (Define definition) ->
+                    Just (Message.cyclicValue definition.name (Check.token tree definition.binder))
+
+                _ ->
+                    Nothing
+
+        check indices =
+            let
+                group =
+                    List.filterMap (\index -> List.get index bindings) indices
+            in
+            if cyclic edges indices && List.any isValue group then
+                Check.add (Resolved.dependencies True group |> cycles |> List.filterMap (report group)) (Clean group)
+
+            else
+                Clean group
+    in
+    Graph.components edges |> Check.each check
+
+
+isValue : Binding -> Bool
+isValue binding =
+    case binding of
+        Define definition ->
+            List.isEmpty definition.parameters
+
+        Destructure _ _ ->
+            True
+
+
+local : Tree -> List Int -> List Binding -> Check (List (List Binding))
+local tree nodes bindings =
+    let
+        edges =
+            Resolved.dependencies False bindings
+
+        check indices =
+            let
+                group =
+                    List.filterMap (\index -> List.get index bindings) indices
+
+                bad index =
+                    case List.get index bindings of
+                        Just (Define definition) ->
+                            if List.isEmpty definition.parameters then
+                                Just (Check.token tree definition.binder)
+
+                            else
+                                Nothing
+
+                        _ ->
+                            List.get index nodes |> Maybe.map (Check.at tree)
+            in
+            if cyclic edges indices then
+                case List.filterMap bad indices |> List.head of
+                    Just place ->
+                        Check.problem (Message.cyclicLet place) group
+
+                    Nothing ->
+                        Clean group
+
+            else
+                Clean group
+    in
+    Graph.components edges |> Check.each check

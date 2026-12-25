@@ -125,8 +125,9 @@ def compare_types(what, path):
 
 def said(text, base, phase):
     """What is wrong by the lines of a check: file, line and column, the phase and code, and the message."""
-    lines = (line.removeprefix(str(base)).lstrip("/") for line in text.splitlines())
-    return sorted(line for line in lines if re.search(rf": (error|limit) \[{phase or ''}", line))
+    relative = os.path.relpath(base)
+    lines = (line.removeprefix(str(base)).removeprefix(relative).lstrip("/") for line in text.splitlines())
+    return sorted(line for line in lines if re.search(rf": (error|limit|note) \[{phase or ''}", line))
 
 
 def compare_format(format, place, files, rust, nuni):
@@ -161,6 +162,7 @@ def compare_problems(phase, path, scratch, format):
     if ": error [syntax " in rust.stderr:
         return path, True, None
     theirs = said(rust.stderr, base, phase)
+
     nuni = subprocess.run([NUNI, "problems", ROOT / "library", *files], capture_output=True, text=True, timeout=10)
     ours = said(nuni.stderr, base, phase)
     crashed = nuni.returncode and not re.search(r": (error|limit) \[", nuni.stderr)
