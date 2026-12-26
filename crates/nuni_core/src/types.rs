@@ -227,6 +227,21 @@ impl Types {
         self.open[t]
     }
 
+    /// Whether `t` holds one of `vars`.
+    pub fn holds(&self, t: TypeId, vars: &HashSet<TypeId>) -> bool {
+        let mut seen = HashSet::default();
+        let mut stack = vec![t];
+        while let Some(t) = stack.pop() {
+            if vars.contains(&t) {
+                return true;
+            }
+            if self.open[t] && seen.insert(t) {
+                stack.extend(self[t].children());
+            }
+        }
+        false
+    }
+
     /// `t` with each variable `from` of `map` replaced by its `to`.
     pub fn subst(&mut self, t: TypeId, map: &[(TypeId, TypeId)]) -> TypeId {
         if map.is_empty() {

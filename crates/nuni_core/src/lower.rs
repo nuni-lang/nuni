@@ -25,7 +25,7 @@
 
 use std::sync::Arc;
 
-use nuni_base::hash::FxHashMap as HashMap;
+use nuni_base::hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use nuni_base::{ByteRange, FileId, IndexVec, Interner, NO_NAME, Range, Symbol};
 use nuni_ir::{
     self as ir, ExprKind, GlobalRef, Interface, ItemKind, ItemRef, LetDefId, Literal,
@@ -409,7 +409,8 @@ impl<'a> Program<'a> {
     fn module(&mut self, m: &Module<'_>) {
         let typed = m.typed;
         let hir = &typed.hir;
-        let types = self.convert(&typed.types, |t, _| t.var());
+        let mut types = self.convert(&typed.types, |t, _| t.var());
+        let open = self.settle(typed, &mut types);
         let home = self.interfaces[hir.module.0 as usize].canonical;
         let mut locals = hir.locals.iter().map(|_| None).collect();
         for (d, def) in hir.defs.iter_enumerated() {
@@ -419,6 +420,7 @@ impl<'a> Program<'a> {
                 p: self,
                 m,
                 types: &types,
+                open: &open,
                 locals: &mut locals,
                 body: Body::default(),
                 poison: None,
@@ -430,6 +432,74 @@ impl<'a> Program<'a> {
             let constrained = !typed.context(scheme).is_empty();
             self.core.defs.push(Def { site, rank: 0, quant, constrained, ty, body });
         }
+    }
+
+    /// Has each quantifier of what a destructuring binds stand for the one type its uses have, or for the
+    /// default if there is none, so that the value taken apart has that type as well. The quantifiers
+    /// left are those of several uses: per such local, whether each of its own is.
+    fn settle(
+        &mut self,
+        typed: &TypedIr,
+        types: &mut IndexVec<ir::TypeId, TypeId>,
+    ) -> HashMap<LocalId, Vec<bool>> {
+        let hir = &typed.hir;
+        let quants = |l: LocalId| &typed.quants[typed.local_quant[l].as_usize()];
+        let parts: Vec<LocalId> = hir
+            .let_defs
+            .iter()
+            .filter_map(|def| def.pattern)
+            .flat_map(|p| pattern_locals(hir, p))
+            .filter(|&l| !quants(l).is_empty())
+            .collect();
+        if parts.is_empty() {
+            return HashMap::default();
+        }
+        // What each quantifier's uses have it stand for.
+        let mut images: HashMap<TypeId, Vec<TypeId>> = HashMap::default();
+        for &q in parts.iter().flat_map(|&l| quants(l)) {
+            images.entry(types[q]).or_default();
+        }
+        for &(e, inst) in &typed.inst {
+            let ExprKind::Local(l) = hir.exprs[e] else { continue };
+            for (&q, &t) in quants(l).iter().zip(&typed.inst_args[inst.as_usize()]) {
+                if let Some(of) = images.get_mut(&types[q])
+                    && !of.contains(&types[t])
+                {
+                    of.push(types[t]);
+                }
+            }
+        }
+        // A type with another `let`'s quantifier means nothing outside of that `let`.
+        let inner: HashSet<TypeId> =
+            hir.locals.iter_enumerated().flat_map(|(l, _)| quants(l)).map(|&q| types[q]).collect();
+        let unit = self.core.types.intern(Type::Union(UnionId::UNIT, [].into()));
+        let mut settled: HashMap<TypeId, TypeId> = HashMap::default();
+        // One may stand for a type with the next.
+        loop {
+            let known: Vec<(TypeId, TypeId)> = settled.iter().map(|(&q, &t)| (q, t)).collect();
+            for (&q, of) in &images {
+                let image = match of[..] {
+                    [] => unit,
+                    [t] => self.core.types.subst(t, &known),
+                    _ => continue,
+                };
+                if !settled.contains_key(&q) && !self.core.types.holds(image, &inner) {
+                    settled.insert(q, image);
+                }
+            }
+            if settled.len() == known.len() {
+                break;
+            }
+        }
+        let open = parts
+            .iter()
+            .map(|&l| (l, quants(l).iter().map(|&q| !settled.contains_key(&types[q])).collect()))
+            .collect();
+        let settled: Vec<(TypeId, TypeId)> = settled.into_iter().collect();
+        for t in types.iter_mut() {
+            *t = self.core.types.subst(*t, &settled);
+        }
+        open
     }
 
     /// The instances of `Encode` and `Decode` the compiler writes ([`crate::codec`]), if the
@@ -550,6 +620,8 @@ pub(crate) struct Lowering<'p, 'a, 'm> {
     m: &'m Module<'m>,
     /// The module's types, by source `TypeId`.
     types: &'p IndexVec<ir::TypeId, TypeId>,
+    /// Which quantifiers are left to the locals of destructurings ([`Program::settle`]).
+    open: &'p HashMap<LocalId, Vec<bool>>,
     /// The variable of each of the module's locals met so far.
     locals: &'p mut IndexVec<LocalId, Option<VarId>>,
     pub(crate) body: Body,
@@ -611,12 +683,20 @@ impl<'a, 'm> Lowering<'_, 'a, 'm> {
             return v;
         }
         let typed = self.m.typed;
-        let quant: Vec<TypeId> =
-            typed.quants[typed.local_quant[l].as_usize()].iter().map(|&q| self.ty(q)).collect();
+        let quant = &typed.quants[typed.local_quant[l].as_usize()];
+        let quant: Vec<TypeId> = self.left(l, quant.iter().map(|&q| self.ty(q)));
         let v = self.body.var(typed.hir.locals[l].0, self.ty(typed.local_type[l]), &quant);
         self.body.vars[v].constrained = typed.local_context[l].len > 0;
         self.locals[l] = Some(v);
         v
+    }
+
+    /// Those of `xs`, one per quantifier of `l`, whose quantifier it still has.
+    fn left(&self, l: LocalId, xs: impl Iterator<Item = TypeId>) -> Vec<TypeId> {
+        match self.open.get(&l) {
+            None => xs.collect(),
+            Some(open) => xs.zip(open).filter(|&(_, &open)| open).map(|(x, _)| x).collect(),
+        }
     }
 
     /// A string literal's bytes, added to the program's literals as UTF-8.
@@ -802,7 +882,15 @@ impl<'a, 'm> Lowering<'_, 'a, 'm> {
             ExprKind::Literal(Literal::Unit) => Expr::Con { tag: 0, args: Range::default() },
             ExprKind::Local(l) => {
                 let v = self.local(l);
-                Expr::Local(v, self.instantiation(e))
+                let inst = self.instantiation(e);
+                let inst = match inst.len {
+                    0 => inst,
+                    _ => {
+                        let left = self.left(l, self.body.ids(inst));
+                        self.body.list(left.iter().map(|t| t.0))
+                    }
+                };
+                Expr::Local(v, inst)
             }
             ExprKind::Global(g) => return self.global(e, g),
             ExprKind::Lambda { params, body } => return self.function(params, body, ty, span),
@@ -1118,12 +1206,58 @@ impl<'a, 'm> Lowering<'_, 'a, 'm> {
                     let binds = self.body.list(binds.iter().flat_map(|&(v, e)| [v.0, e.0]));
                     self.push(Expr::LetRec { binds, body: acc }, ty, span)
                 }
+                Step::Destructure(var, value, p) if self.shared(var, p) => {
+                    let body = self.parts(var, p, acc, ty, span);
+                    self.push(Expr::Let { var, value, body }, ty, span)
+                }
                 Step::Destructure(var, value, p) => {
                     let clause = Clause { pats: vec![p], action: acc };
                     let tree = matchcomp::decide(self, vec![var], vec![clause], ty, span);
                     self.push(Expr::Let { var, value, body: tree }, ty, span)
                 }
             };
+        }
+        acc
+    }
+
+    /// Whether a local of pattern `p` is used at several types, and then `var`, the value taken
+    /// apart, is quantified as they are together.
+    fn shared(&mut self, var: VarId, p: PatId) -> bool {
+        let mut quant = Vec::new();
+        for l in pattern_locals(&self.m.typed.hir, p) {
+            let v = self.local(l);
+            quant.extend(self.body.ids(self.body.vars[v].quant));
+        }
+        quant.sort_unstable();
+        quant.dedup();
+        self.body.vars[var].quant = self.body.list(quant.iter().map(|t: &TypeId| t.0));
+        !quant.is_empty()
+    }
+
+    /// `body` with each local of `p` bound by a `let` of its own to its part of `whole`: each use at
+    /// another type takes a copy of `whole` at that type apart.
+    fn parts(&mut self, whole: VarId, p: PatId, body: ExprId, ty: TypeId, span: ByteRange) -> ExprId {
+        let locals = pattern_locals(&self.m.typed.hir, p);
+        let own: Vec<VarId> = locals.iter().map(|&l| self.local(l)).collect();
+        let binder = self.body.vars[whole];
+        let mut acc = body;
+        for (k, &var) in own.iter().enumerate() {
+            for (&l, &v) in locals.iter().zip(&own) {
+                let part = self.fresh(self.body.vars[v].ty);
+                self.locals[l] = Some(part);
+            }
+            let part = self.locals[locals[k]].expect("just made");
+            let of = self.body.vars[var].ty;
+            let action = self.push(Expr::Local(part, Range::default()), of, span);
+            let copy = self.fresh(binder.ty);
+            let clause = Clause { pats: vec![p], action };
+            let part = matchcomp::decide(self, vec![copy], vec![clause], of, span);
+            let value = self.push(Expr::Local(whole, binder.quant), binder.ty, span);
+            let value = self.push(Expr::Let { var: copy, value, body: part }, of, span);
+            acc = self.push(Expr::Let { var, value, body: acc }, ty, span);
+        }
+        for (&l, &v) in locals.iter().zip(&own) {
+            self.locals[l] = Some(v);
         }
         acc
     }

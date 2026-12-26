@@ -1,0 +1,74 @@
+module Main exposing (main)
+
+{-| What a destructuring binds can have any type as well, and each part be used at one, at several, or at none. The compiler
+stopped at the first of these.
+-}
+
+
+type Box a
+    = Box { some : List a, none : Maybe a }
+
+
+one : Int
+one =
+    let
+        ( a, b ) =
+            ( Nothing, [] )
+    in
+    Maybe.withDefault 1 a
+
+
+both : ( Int, String, List Float )
+both =
+    let
+        ( a, b ) =
+            ( Nothing, [] )
+    in
+    ( Maybe.withDefault 1 a, Maybe.withDefault "x" a, 1.5 :: b )
+
+
+names : List a -> ( Int, List ( a, Int ), List ( String, a ) )
+names list =
+    let
+        ( empty, ( size, id ) ) =
+            ( [], ( List.length list, \x -> x ) )
+
+        pair x =
+            let
+                ( first, _ ) =
+                    ( empty, x )
+            in
+            List.map (\y -> ( y, x )) list ++ first
+    in
+    ( id size, pair 1 |> List.take 1, List.map (\y -> ( id "a", id y )) list ++ empty )
+
+
+chain : ( Int, String )
+chain =
+    let
+        ( a, _ ) =
+            ( Nothing, [] )
+
+        ( b, c ) =
+            ( [ a ], a )
+
+        (Box { some, none }) =
+            Box { some = [], none = c }
+    in
+    ( List.map (Maybe.withDefault 7) (b ++ [ Just 3 ]) |> List.sum
+    , String.concat some ++ Maybe.withDefault "none" none ++ Debug.toString (List.length some)
+    )
+
+
+big : ( Maybe ( Int, Int ), Maybe Float, Int )
+big =
+    let
+        ( a, n ) =
+            ( Nothing, List.sum (List.range 1 100) )
+    in
+    ( Maybe.map (\x -> ( x, n )) a, Maybe.map (\x -> x + 0.5) a, n )
+
+
+main : String
+main =
+    Debug.toString ( ( one, both ), ( names [ 'a', 'b' ], names [ 1 ] ), ( chain, big ) )
