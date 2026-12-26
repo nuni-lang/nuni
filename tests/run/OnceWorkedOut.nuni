@@ -1,0 +1,46 @@
+module Main exposing (main)
+
+-- A value that is a function is worked out once, though that needs a long list, not at each call.
+
+
+blocks : Int -> List Int -> List (List Int) -> List (List Int)
+blocks n xs saved =
+    if n == 0 then
+        xs :: saved
+
+    else
+        blocks (n - 1) (n :: xs) (xs :: saved)
+
+
+size : Int
+size =
+    1000
+
+
+input : List Int
+input =
+    List.head (blocks size [] []) |> Maybe.withDefault []
+
+
+step : Int -> Int
+step =
+    case List.get 0 input of
+        Nothing ->
+            \x -> x
+
+        Just _ ->
+            \x -> x + 1
+
+
+walk : Int -> List Int -> Int
+walk n out =
+    if n == 0 then
+        List.sum out
+
+    else
+        walk (n - 1) (List.push (step n) out)
+
+
+main : String
+main =
+    String.fromInt (walk size [])

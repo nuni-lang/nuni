@@ -1,0 +1,26 @@
+module Main exposing (main)
+
+-- What a function returned does when it is called is not dropped with the call, though nothing uses its result.
+
+
+pick : String -> Int -> Int
+pick s =
+    let
+        n =
+            String.length s
+    in
+    if n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n == 0 then
+        \_ -> Debug.todo "boom"
+
+    else
+        \x -> x
+
+
+main : String
+main =
+    let
+        g =
+            pick "x"
+    in
+    always (String.fromInt (g 1 + g 2))
+        ((if String.length "a" == 1 then pick "" else pick "b") 3)

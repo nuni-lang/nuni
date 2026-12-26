@@ -1,0 +1,22 @@
+module Main exposing (main)
+
+-- All arguments of a call are worked out before what is called does anything, also those that only the function it
+-- returns takes.
+
+
+make : Int -> Int -> Int
+make a =
+    let
+        x =
+            if a > 0 then
+                Debug.todo "in the function"
+
+            else
+                a
+    in
+    \y -> x + y
+
+
+main : String
+main =
+    String.fromInt (make 3 (Debug.todo "the argument"))

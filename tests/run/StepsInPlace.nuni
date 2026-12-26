@@ -1,0 +1,182 @@
+module Main exposing (main)
+
+-- Steps that take a state and give the next, `State -> Step a`, and rules of a parser: written as functions that
+-- return functions, they run without closures, and what the state holds is changed in place. The suite runs this
+-- with 100 times as many turns too (`steps_change_their_state_in_place`), which copying the lists would make long.
+
+
+type alias State =
+    { made : List Int
+    , at : Int
+    , log : List String
+    }
+
+
+type Step a
+    = Done a State
+    | Failed Problem State
+
+
+type Problem
+    = Differ Int Int
+    | Endless
+
+
+type alias Rule a =
+    State -> Step a
+
+
+succeed : a -> Rule a
+succeed a state =
+    Done a state
+
+
+andThen : (a -> Rule b) -> Rule a -> Rule b
+andThen next step state =
+    case step state of
+        Done a after ->
+            next a after
+
+        Failed problem after ->
+            Failed problem after
+
+
+each : (a -> Rule b) -> List a -> List b -> Rule (List b)
+each step list found state =
+    case list of
+        first :: rest ->
+            case step first state of
+                Done b after ->
+                    each step rest (List.push b found) after
+
+                Failed problem after ->
+                    Failed problem after
+
+        [] ->
+            Done found state
+
+
+make : Int -> Rule Int
+make n state =
+    Done (List.length state.made) { state | made = List.push n state.made }
+
+
+type Tree
+    = Leaf Int
+    | Node Tree Tree
+    | Many (List Tree)
+    | Wrong
+
+
+{-| One arm works something out before it has its step, the others do not. -}
+build : Int -> Tree -> Rule Int
+build depth tree =
+    case tree of
+        Leaf n ->
+            make (n + depth)
+
+        Node left right ->
+            build (depth + 1) left
+                |> andThen (\a -> build (depth + 1) right |> andThen (\b -> make (a + b)))
+
+        Many trees ->
+            let
+                wanted =
+                    List.filter isRight trees
+            in
+            each (build (depth + 1)) wanted [] |> andThen (\places -> make (List.sum places))
+
+        Wrong ->
+            \state -> Failed (Differ depth state.at) state
+
+
+isRight : Tree -> Bool
+isRight tree =
+    tree /= Wrong
+
+
+full : Int -> Tree
+full depth =
+    if depth == 0 then
+        Leaf 1
+
+    else
+        Node (full (depth - 1)) (full (depth - 1))
+
+
+{-| Looks at the state before in one branch only, after it went on. -}
+rule : Int -> State -> State
+rule n state =
+    let
+        after =
+            { state | made = List.push n state.made, at = state.at + 1 }
+    in
+    if modBy 3 n == 0 then
+        { after | at = after.at + size state }
+
+    else if modBy 3 n == 1 then
+        { after | log = List.take 2 (String.fromInt (List.length state.made) :: after.log) }
+
+    else
+        after
+
+
+size : State -> Int
+size state =
+    modBy 7 (List.length state.made)
+
+
+rules : Int -> State -> State
+rules n state =
+    if n == 0 then
+        state
+
+    else
+        rules (n - 1) (rule n state)
+
+
+{-| Used many times: what it works out first stays worked out. -}
+adder : Int -> Int -> Int
+adder n =
+    let
+        sum =
+            List.sum (List.range 1 n)
+    in
+    \x -> x + sum
+
+
+start : State
+start =
+    { made = [], at = 0, log = [] }
+
+
+show : Step Int -> String
+show step =
+    case step of
+        Done n state ->
+            "done " ++ String.fromInt n ++ " with " ++ String.fromInt (List.length state.made)
+
+        Failed (Differ a b) state ->
+            "failed " ++ String.fromInt a ++ " " ++ String.fromInt b ++ " with " ++ String.fromInt (List.length state.made)
+
+        Failed Endless _ ->
+            "endless"
+
+
+main : String
+main =
+    let
+        last =
+            rules 2000 start
+
+        add =
+            adder 1000
+    in
+    String.join "\n"
+        [ show (build 0 (full 8) start)
+        , show (build 0 (Many [ full 3, Wrong, full 4 ]) start)
+        , show (build 0 (Node (full 3) (Node (Leaf 2) Wrong)) start)
+        , String.fromInt (List.length last.made) ++ " " ++ String.fromInt last.at ++ " " ++ String.join "," last.log
+        , String.fromInt (List.sum (List.map add (List.range 1 2000)))
+        , show (succeed 5 start)
+        ]

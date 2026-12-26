@@ -1,0 +1,39 @@
+module Main exposing (main)
+
+-- A string is not measured at each turn for a length only the last one needs.
+
+
+measure : String -> Int -> Int
+measure s k =
+    String.length s + k + k + k + k + k + k + k + k + k + k + k + k + k + k + k + k
+
+
+step : Int -> String -> String
+step n s =
+    if n == 0 then
+        s
+
+    else
+        step (n - 1) (if String.startsWith "z" s then "a" else s)
+
+
+walk : Int -> String -> Int
+walk n s =
+    let
+        next =
+            step 1 s
+    in
+    if n == 1 then
+        measure s n
+
+    else
+        walk (n - 1) next
+
+
+main : String
+main =
+    let
+        n =
+            1000
+    in
+    String.fromInt (walk n (String.repeat n "x") + measure "" 0)

@@ -252,3 +252,11 @@ What it gave the Rust compiler, as each program had to get the same from both, a
 - The fix that adds a class to an annotation broke the annotation if that had a class that does not exist.
 - An error in the text of a declaration was followed by others about the same declaration, and a type variable that is not
   declared by others about its uses.
+
+### What was slow, and why
+
+The front end in nuni took 2.2 times as long as the Rust one, now about 1.9 times. Most of what was found was the compiler's to do better (see the
+perf log), but two places had to change in the program: `List.length parser.nodes` and `mark parser`, asked for in one branch
+after the parser had gone on, kept the parser as it was before, and so the first change to each of its lists copied it. Asked
+for before the parser goes on, they cost nothing. Nothing tells the writer: the program is right, only slower with each
+declaration. A tool that says which list was copied, and who held it, would have found both at once.

@@ -141,6 +141,28 @@ is 10 % larger, not from this but from `Task.andThen`, whose copies became large
   kinds, deriving, patterns and `main`. 81 ms on 12 cores. Rust takes 54 ms on one core (`taskset`, `NUNI_TIMINGS`; the
   tests are among its modules, and its build has the checks between passes). What a program without problems does not need,
   as types in full or which patterns are doubtful, is only found on a second time through a module that has some.
+- **Functions that return functions** (`arity.rs`, before in `specialize.rs`): `State -> Step a` takes its state at once
+  if all its uses give it, or if little is done before and the function returned would hold all it was given anyway.
+  In the last case it must not hold more than before: a list it holds and someone changes in the meantime is copied.
+- **What only looks at an object is done before the object is given away** (`early.rs`), also in other blocks, for every
+  arm that gives something away, and for the length of a list held in it. A list walk moves to where it may not be
+  needed only before something that would copy that list. 5.9 M list elements copied a round, now 0.13 M; a loop that adds
+  to a list and asks for its length in one branch, 200,000 times: 11 → 0.005 s.
+- **Taking a reference is always in place** (`nuni_dup`), one test for the usual case and the rest in a function: gcc had
+  made it a call in programs this large. Going past an element of a list others hold leaves its count alone if the next
+  one is in the same block. 7 % fewer instructions together.
+- These, with two places changed in the program, on the front end in nuni (`check 20`, 1,842 definitions, one core, a
+  browser running beside it):
+
+  | | Before | After |
+  |---|---|---|
+  | Instructions | 26.8 G | 21.8 G |
+  | Cycles | 11.5 G | 9.0 G |
+  | L1 misses | 282 M | 151 M |
+  | Time a round, best of 4 | 130 ms | 100 ms |
+
+  The 18 programs: 5 are the same machine code, the others 1.004 times the cycles in the mean (best `Tree` 0.95; worst
+  `Lines` 1.06, `Words` 1.04, `Queens` 1.03) and 1.009 times the instructions (`Lookup` 1.11).
 
 ## Rejected
 
@@ -160,6 +182,14 @@ is 10 % larger, not from this but from `Task.andThen`, whose copies became large
   definitions, best of 20, three runs), 11 % more instructions. A step is then a function that has to be made; see
   [do](do.md).
 
+- **Sums of up to six parts held without an object** (four now): 3.5 % more instructions in the front end in nuni.
+- **A function that returns a function taking all arguments wherever its result is called at most once**: needs to know
+  that, that the work before has no effect and ends, and that nothing it would hold longer is changed in the meantime. The
+  first versions gave 20.6 G instructions in the front end in nuni and were wrong in ways the suite did not see (effects
+  swapped, a program that never ends ending, lists copied); right, it gave 21.77 G against 21.82 without, for 470 lines.
+- **A length asked for where several paths meet found at the end of each path instead**, so that the list can be given
+  away: no fewer copies in any program at hand, for 130 lines.
+
 ## Found on the way
 
 - Function values holding other function values doubled their shape at each level: 118 nodes became 73,912.
@@ -172,3 +202,7 @@ is 10 % larger, not from this but from `Task.andThen`, whose copies became large
   across functions are wrong there. `-fno-ipa-vrp` turns them off; the 18 programs run as fast without.
 - `Task.andThen` with its small helper written out in it made 10 MB of C from `tests/host/Cells.nuni` instead of 2.4, and
   the build with sanitizers ran into its time limit.
+- `.out` files hold what goes to stdout, and `Debug.log` writes to stderr: an optimization that swapped two effects passed the
+  whole suite. Two reviews found it and 14 more faults; `backend.rs` now looks at both, and `tests/run/Once*`,
+  `StepsInPlace` and `functions_worked_out` are what they found. One was older: `make 3 (f x)`, `make` with one parameter,
+  did what `make` does before `f x`.

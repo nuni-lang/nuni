@@ -1,0 +1,101 @@
+module Main exposing (main)
+
+-- A function that is worked out and then called: what working it out does comes after what the arguments of the same
+-- call do, before what those of a later call do, and once however often it is called. And two values looked at together, each given away before.
+
+{-| Its result is a function, after an effect. -}
+
+
+make : Int -> Int -> Int
+make a =
+    let
+        x =
+            Debug.log "first" a
+    in
+    \y -> x + y
+
+
+{-| One of two functions, of which one does something once it has its first argument. -}
+choose : Bool -> (Int -> Int -> Int) -> Int -> Int -> Int
+choose isGiven f =
+    if isGiven then
+        f
+
+    else
+        plus
+
+
+plus : Int -> Int -> Int
+plus a b =
+    a + b
+
+
+type alias Thing =
+    { items : String, s : String, a : Int, b : Int, c : Int, d : Int, e : Int, f : Int, g : Int }
+
+
+keep : Int -> String -> String
+keep n xs =
+    if n == 0 then
+        xs
+
+    else
+        keep (n - 1) xs
+
+
+mark : String -> Thing -> Int
+mark ys r =
+    String.length ys + r.a + r.b + r.c + r.d + r.e + r.f + r.g + r.a + r.b + r.c + r.d + r.e + r.f + r.a + r.b + r.c + r.d
+
+
+check : String -> Int -> Int
+check s n =
+    String.length s + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n
+
+
+looked : Bool -> Thing -> String -> Int
+looked flag r ys =
+    let
+        a =
+            if flag then
+                keep 1 r.items
+
+            else
+                ""
+
+        b =
+            keep 1 ys
+    in
+    if String.length a == String.length b then
+        check r.s (mark ys r)
+
+    else
+        1 + 2 + 3 + 4 + 5 + check r.s (mark ys r)
+
+
+main : String
+main =
+    let
+        chosen =
+            (if Debug.log "condition" True then
+                String.fromInt
+
+             else
+                Debug.toString
+            )
+                (Debug.log "argument" 7)
+
+        given =
+            make 3 (Debug.log "second" 4)
+
+        applied =
+            choose True make 5
+
+        n =
+            Debug.log "then" 6
+
+        r =
+            { items = "ab", s = "x", a = 1, b = 2, c = 3, d = 4, e = 5, f = 6, g = 7 }
+    in
+    String.join " "
+        [ chosen, String.fromInt given, String.fromInt (applied n + applied n), String.fromInt (looked True r "cd" + looked False r "ef") ]

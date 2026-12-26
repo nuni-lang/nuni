@@ -1,0 +1,42 @@
+module Main exposing (main)
+
+-- A list put into another is not walked at each turn for a length only the last one needs.
+
+
+blocks : Int -> List Int -> List (List Int) -> List (List Int)
+blocks n xs saved =
+    if n == 0 then
+        xs :: saved
+
+    else
+        blocks (n - 1) (n :: xs) (xs :: saved)
+
+
+walk : Int -> List Int -> Int
+walk n xs =
+    let
+        box =
+            List.push xs []
+    in
+    if n == 1 then
+        List.length xs
+
+    else
+        case box of
+            (_ :: rest) :: _ ->
+                walk (n - 1) rest
+
+            _ ->
+                0
+
+
+main : String
+main =
+    let
+        n =
+            1000
+
+        first =
+            List.head (blocks n [] []) |> Maybe.withDefault []
+    in
+    String.fromInt (walk n first)

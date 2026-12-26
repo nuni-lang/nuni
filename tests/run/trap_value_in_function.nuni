@@ -1,0 +1,27 @@
+module Main exposing (main)
+
+-- A value a function reads is worked out then, though nothing uses the function it returns.
+
+
+flag : Bool
+flag =
+    Debug.todo "flag"
+
+
+make : List Int -> Int -> Int
+make xs =
+    case xs of
+        [] ->
+            if flag then
+                \x -> x
+
+            else
+                \x -> x + 1
+
+        _ :: rest ->
+            make rest
+
+
+main : String
+main =
+    always "ok" (make [ 1 ])

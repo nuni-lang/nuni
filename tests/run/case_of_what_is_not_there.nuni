@@ -1,0 +1,28 @@
+module Main exposing (main)
+
+-- A `case` in a recursion looks at a value that may not be there: its fields are not read before that is known.
+
+import Bytes
+
+
+count : Int -> Maybe Bytes.Bytes -> Int
+count n item =
+    if n == 0 then
+        0
+
+    else
+        let
+            before =
+                count (n - 1) item
+        in
+        case item of
+            Nothing ->
+                before + 1
+
+            Just bytes ->
+                before + Bytes.width bytes
+
+
+main : String
+main =
+    String.fromInt (count 2 Nothing)

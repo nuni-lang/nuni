@@ -1,0 +1,40 @@
+module Main exposing (main)
+
+-- A function made of a list holds what it needs of it, not the list, which then can be changed in place.
+
+
+plus : Int -> Int -> Int
+plus x y =
+    x + y
+
+
+make : List Int -> Int -> Int
+make xs =
+    case xs of
+        [] ->
+            plus 0
+
+        x :: _ ->
+            plus x
+
+
+loop : Int -> List Int -> Int
+loop n xs =
+    if n == 0 then
+        List.length xs
+
+    else
+        let
+            f =
+                make xs
+        in
+        let
+            ys =
+                List.push n xs
+        in
+        loop (n - 1) (List.push (f (List.length ys)) ys)
+
+
+main : String
+main =
+    String.fromInt (loop 1000 [])

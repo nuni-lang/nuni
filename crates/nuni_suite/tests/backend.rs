@@ -486,6 +486,140 @@ main =
     assert!(seconds < 5.0, "{seconds:.1} s: the lists are copied");
 }
 
+/// `tests/run/StepsInPlace` with 100 times the turns: steps written as functions that return functions, and a rule
+/// that asks for the length of the list it added to only in some branch. Copied at each of 200,000 turns, the lists
+/// would be 160 GB in all.
+#[test]
+fn steps_change_their_state_in_place() {
+    let src = std::fs::read_to_string(repo().join("tests/run/StepsInPlace.nuni")).expect("read");
+    let more = src.replace("rules 2000 start", "rules 200000 start").replace("(full 8)", "(full 16)");
+    assert_ne!(src, more);
+    let begun = std::time::Instant::now();
+    let outcome = compiled(&c_of(&more, &[]), &build_dir("steps-in-place"), Profile::Normal).expect("runs in time");
+    // The first: 2^16 leaves, 2^16 - 1 nodes.
+    let expected = b"done 131070 with 131071\ndone 46 with 47\nfailed 2 0 with 16\n200000 399995 199999,199996\n1003001000\ndone 5 with 0\n";
+    assert_eq!(String::from_utf8_lossy(&outcome.output), String::from_utf8_lossy(expected));
+    let seconds = begun.elapsed().as_secs_f64();
+    assert!(seconds < 5.0, "{seconds:.1} s: the lists are copied");
+}
+
+/// What a program does once, or only on its last turn, is not done at each: a function found by a recursion as long
+/// as it is called often, and the length of a list of as many blocks as elements. Done each time, either would take
+/// 40,000,000,000 steps.
+#[test]
+fn what_is_done_once_stays_done_once() {
+    let src = r#"module Main exposing (main)
+
+
+plus : Int -> Int -> Int
+plus a b =
+    a + b
+
+
+count : Int -> Int -> Int -> Int
+count n seed =
+    if n == 0 then
+        plus seed
+
+    else
+        count (n - 1) (modBy 1000003 (seed * seed + 3))
+
+
+total : (Int -> Int) -> Int -> Int -> Int
+total f n sum =
+    if n == 0 then
+        sum
+
+    else
+        total f (n - 1) (sum + f n)
+
+
+blocks : Int -> List Int -> List (List Int) -> List (List Int)
+blocks n xs saved =
+    if n == 0 then
+        xs :: saved
+
+    else
+        blocks (n - 1) (n :: xs) (xs :: saved)
+
+
+skip : Int -> List Int -> List Int
+skip n xs =
+    if n == 0 then
+        xs
+
+    else
+        skip (n - 1) (List.drop 1 xs)
+
+
+walk : Int -> List Int -> Int
+walk n xs =
+    let
+        after =
+            skip 1 xs
+    in
+    if n == 1 then
+        List.length xs
+
+    else
+        walk (n - 1) after
+
+
+main : String
+main =
+    let
+        first =
+            List.head (blocks 200000 [] []) |> Maybe.withDefault []
+    in
+    String.join " " (List.map String.fromInt [ modBy 2 (total (count 200000 1) 200000 0 * 2), walk 200000 first ])
+"#;
+    let begun = std::time::Instant::now();
+    let outcome = binary_of(src, "done-once", Profile::Normal, &[]).expect("runs in time");
+    assert_eq!(outcome.output, b"0 1\n");
+    let seconds = begun.elapsed().as_secs_f64();
+    assert!(seconds < 5.0, "{seconds:.1} s: done again at each turn");
+}
+
+/// The programs `tests/run/Once*` with 200 times the turns: each has something that is done once and takes as long as
+/// all the turns together.
+#[test]
+fn what_takes_long_is_done_once() {
+    let expected =
+        [("OncePushed", "1"), ("OnceMeasured", "200016"), ("OnceHeld", "400000"), ("OnceWorkedOut", "20000300000")];
+    for (name, expected) in expected {
+        let src = std::fs::read_to_string(repo().join(format!("tests/run/{name}.nuni"))).expect("read");
+        let more = src.replace("1000", "200000");
+        assert_ne!(src, more);
+        let begun = std::time::Instant::now();
+        let outcome = binary_of(&more, name, Profile::Normal, &[]).expect("runs in time");
+        assert_eq!(String::from_utf8_lossy(&outcome.output), format!("{expected}\n"), "{name}");
+        let seconds = begun.elapsed().as_secs_f64();
+        assert!(seconds < 5.0, "{name}: {seconds:.1} s");
+    }
+}
+
+/// `tests/run/functions_worked_out` writes its lines in the order its effects come in, each once. They go to
+/// stderr, which its `.out` file does not have.
+#[test]
+fn what_works_out_a_function_is_done_in_its_turn() {
+    let src = std::fs::read_to_string(repo().join("tests/run/functions_worked_out.nuni")).expect("read");
+    let (code, output, lines) = run_with(&binary_at(&src, "worked-out", Profile::Normal), RUN, None);
+    assert_eq!((code, &output[..]), (Some(0), "7 7 22 1969\n"));
+    assert_eq!(lines, "condition: True\nargument: 7\nsecond: 4\nfirst: 3\nfirst: 5\nthen: 6\n");
+}
+
+/// What a function does before it returns a function is done though that is never called: here it ends the program,
+/// before anything is written.
+#[test]
+fn work_before_a_function_is_not_put_off() {
+    let src = PAST_THE_STACK.split("main : String").next().expect("a head").to_string()
+        + "make : Int -> Int -> Int\nmake n =\n    let\n        far =\n            depth n\n    in\n    \\x -> far + x\n\n\n\
+           main : String\nmain =\n    let\n        f =\n            make 1000000000\n\n        isCalled =\n            \
+           Debug.log \"here\" False\n    in\n    if isCalled then\n        String.fromInt (f 1)\n\n    else\n        \"done\"\n";
+    let outcome = binary_of(&src, "not-put-off", Profile::Normal, &[]).expect("a trap");
+    assert_eq!((outcome.trap, &outcome.output[..]), (Some(Trap::Stack), &b""[..]));
+}
+
 /// A state passed on out of an object with something the next function only looks at is held once,
 /// so its lists are changed in place: `Done found after -> next found after`. Copied each time, they
 /// would be 640 GB in all.
