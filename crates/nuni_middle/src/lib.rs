@@ -3,7 +3,8 @@
 //! higher-order function per function it is given; [`simplify`] copies small functions into
 //! their callers and works out what is then known; [`lower`] turns monomorphic Core
 //! into Low: closure conversion, lambda lifting, A-normal form, slot maps; [`trmc`] makes
-//! recursion under constructors a loop; [`early`] reads fields before calls; [`perceus`] counts Low's references.
+//! recursion under constructors a loop; [`early`] reads fields before calls; [`perceus`] counts Low's references; [`settle`] leaves
+//! out those nothing needs.
 
 mod arity;
 mod builders;
@@ -15,6 +16,7 @@ mod optimize;
 mod perceus;
 mod refill;
 mod reuse;
+mod settle;
 mod simplify;
 mod specialize;
 mod term;
@@ -30,6 +32,7 @@ pub use optimize::optimize;
 pub use perceus::perceus;
 pub use refill::refill;
 pub use reuse::reuse;
+pub use settle::settle;
 pub use simplify::simplify;
 pub use specialize::specialize;
 pub use trmc::trmc;

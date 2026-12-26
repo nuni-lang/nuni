@@ -91,6 +91,7 @@ pub fn backend(
             timed(&mut stages.timings, "reuse", || {
                 nuni_middle::reuse(low);
                 nuni_middle::refill(low);
+                nuni_middle::settle(low);
             });
             stages.c = Some(timed(&mut stages.timings, "c", || nuni_c::c(low, names)));
             stages.parts = Some(timed(&mut stages.timings, "parts", || nuni_c::parts(low, names)));

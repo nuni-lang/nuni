@@ -584,8 +584,13 @@ main =
 /// all the turns together.
 #[test]
 fn what_takes_long_is_done_once() {
-    let expected =
-        [("OncePushed", "1"), ("OnceMeasured", "200016"), ("OnceHeld", "400000"), ("OnceWorkedOut", "20000300000")];
+    let expected = [
+        ("OncePushed", "1"),
+        ("OnceMeasured", "200016"),
+        ("OnceHeld", "400000"),
+        ("OnceWorkedOut", "20000300000"),
+        ("OnceTaken", "200000"),
+    ];
     for (name, expected) in expected {
         let src = std::fs::read_to_string(repo().join(format!("tests/run/{name}.nuni"))).expect("read");
         let more = src.replace("1000", "200000");

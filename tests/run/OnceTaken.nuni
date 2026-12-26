@@ -1,0 +1,45 @@
+module Main exposing (main)
+
+-- A list in an object is added to in place although another list of the object is looked at after.
+
+
+type Msg
+    = Step (List String) (List Int)
+    | Stop
+
+
+loop : Int -> Msg -> Int
+loop i msg =
+    case msg of
+        Stop ->
+            0
+
+        Step names acc ->
+            if i == 0 then
+                List.length acc
+
+            else
+                let
+                    more =
+                        List.push i acc
+                in
+                case List.get (modBy 2 i) names of
+                    Just name ->
+                        loop (i - 1) (next name i more)
+
+                    Nothing ->
+                        loop (i - 1) (Step [ "z", "y" ] more)
+
+
+next : String -> Int -> List Int -> Msg
+next name i more =
+    if i < 0 then
+        Stop
+
+    else
+        Step [ name, String.fromInt i ] more
+
+
+main : String
+main =
+    String.fromInt (loop 1000 (Step [ "a", "b" ] []))

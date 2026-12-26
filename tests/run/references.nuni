@@ -1,0 +1,79 @@
+module Main exposing (main)
+
+-- References only some ways through a function need: an element found by its index and kept, or not; one read before
+-- a choice; and a function called once and more than once, with what it holds used after.
+
+
+type Slot
+    = Free
+    | Link Int
+    | Named String (List Int)
+
+
+find : List Slot -> Int -> Slot
+find slots at =
+    case List.get at slots of
+        Just (Link next) ->
+            find slots next
+
+        Just other ->
+            other
+
+        Nothing ->
+            Free
+
+
+type alias State =
+    { slots : List Slot, seen : List String }
+
+
+visit : Int -> State -> State
+visit at state =
+    let
+        slot =
+            find state.slots at
+    in
+    if at > 4 then
+        state
+
+    else
+        case slot of
+            Named name items ->
+                { state | seen = List.push (name ++ String.fromInt (List.sum items)) state.seen, slots = List.set at (Named name (List.push at items)) state.slots }
+
+            _ ->
+                { state | slots = List.set at Free state.slots }
+
+
+keep : String -> List Int -> Int -> String
+keep name items =
+    let
+        size =
+            String.length name + List.length items
+    in
+    if size > 100 then
+        \_ -> name
+
+    else
+        \n -> String.repeat n name ++ String.fromInt (List.sum items + size)
+
+
+main : String
+main =
+    let
+        start =
+            { slots = [ Named (String.repeat 2 "ab") [ 1, 2 ], Link 0, Free, Link 1, Link 9 ], seen = [] }
+
+        end =
+            List.foldl visit start [ 0, 1, 3, 2, 4, 7, 0 ]
+
+        name =
+            String.repeat 3 "x"
+
+        f =
+            keep name (List.range 1 5)
+
+        once =
+            List.map (keep name [ 7 ]) [ 1 ]
+    in
+    String.join " " (end.seen ++ start.seen ++ [ Debug.toString (find start.slots 3), Debug.toString (find end.slots 3) ] ++ once ++ [ f 1, f 2, name ])

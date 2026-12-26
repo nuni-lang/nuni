@@ -163,6 +163,17 @@ is 10 % larger, not from this but from `Task.andThen`, whose copies became large
 
   The 18 programs: 5 are the same machine code, the others 1.004 times the cycles in the mean (best `Tree` 0.95; worst
   `Lines` 1.06, `Words` 1.04, `Queens` 1.03) and 1.009 times the instructions (`Lookup` 1.11).
+- **References nothing needs are left out** (`settle.rs`, a last pass over counted Low): a `dup` and a `drop` of a variable
+  what it was read from keeps alive, and a `dup` before a choice goes to the arms that need it. `state.slots` had been
+  given a reference for each look at one element. A closure no one else holds gives what it holds away uncounted
+  (`nuni_take_captures`). The front end in nuni: 21.5 G → 19.4 G instructions, 8.4 G → 7.9 G cycles; Tree 5 %.
+- **`nuni_release`** (13 to 17 % of the front end in nuni) goes through a list with its place in registers and frees an
+  element nothing of which dies with it without the dead stack: 2 to 3 % of the front end, 3 % of Binary.
+- **gcc's `max-inline-insns-single=200`, `inline-min-speedup=15`**: with `nuni_dup` always in place, `nuni_str_new` had become
+  a call in Lines (8 % slower). Lines is now 0.96 of its time before that, Binary 0.91, the front end the same.
+- All of these on the front end in nuni: 26.8 G → 19.5 G instructions, 11.5 G → 8.3 G cycles since before `arity.rs`. The
+  18 programs: 0.99 times the cycles in the mean; Queens 1.02 to 1.05, from how gcc lays registers out (2 % more
+  instructions).
 
 ## Rejected
 
@@ -183,6 +194,9 @@ is 10 % larger, not from this but from `Task.andThen`, whose copies became large
   [do](do.md).
 
 - **Sums of up to six parts held without an object** (four now): 3.5 % more instructions in the front end in nuni.
+- **No reference of its own for a list an element is looked up in by index**, in `perceus.rs`: the object the list is in was
+  then kept for it, and its other lists copied at each turn (`tests/run/OnceTaken`: linear to quadratic). `settle.rs` gives
+  the same without that.
 - **A function that returns a function taking all arguments wherever its result is called at most once**: needs to know
   that, that the work before has no effect and ends, and that nothing it would hold longer is changed in the meantime. The
   first versions gave 20.6 G instructions in the front end in nuni and were wrong in ways the suite did not see (effects
