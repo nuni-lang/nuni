@@ -67,6 +67,15 @@ pub const TLS_MARK: &str = "#define NUNI_TLS\n";
 /// The runtime's part for that.
 const TLS: &str = include_str!("../../../runtime/src/tls.c");
 
+/// What a program that uses `Compress` for gzip and its like starts with: libdeflate and zlib-ng have to be linked.
+pub const DEFLATE_MARK: &str = "#define NUNI_DEFLATE\n";
+
+/// The same for zstd.
+pub const ZSTD_MARK: &str = "#define NUNI_ZSTD\n";
+
+/// The runtime's part for both.
+const COMPRESS: &str = include_str!("../../../runtime/src/compress.c");
+
 /// How much of a source name a C name carries.
 const NAME_BYTES: usize = 24;
 
@@ -85,6 +94,10 @@ pub struct Uses {
     pub crypto: bool,
     /// `Tls`, which needs OpenSSL linked.
     pub tls: bool,
+    /// gzip and its like, which need libdeflate and zlib-ng linked.
+    pub deflate: bool,
+    /// zstd, which has to be linked.
+    pub zstd: bool,
     /// `List.parallelMap`.
     pub team: bool,
 }
@@ -98,6 +111,8 @@ impl Uses {
                 uses.sqlite |= p.sqlite();
                 uses.crypto |= p.crypto();
                 uses.tls |= p.tls();
+                uses.deflate |= p.deflate();
+                uses.zstd |= p.zstd();
                 uses.team |= *p == Prim::ListParts;
             }
         }
@@ -111,13 +126,22 @@ impl Uses {
             (self.sqlite, SQLITE_MARK),
             (self.crypto, CRYPTO_MARK),
             (self.tls, TLS_MARK),
+            (self.deflate, DEFLATE_MARK),
+            (self.zstd, ZSTD_MARK),
             (self.team, TEAM_MARK),
         ];
         for (used, mark) in marks {
             text += if used { mark } else { "" };
         }
         text += &RUNTIME.concat();
-        for (used, part) in [(self.team, TEAM), (self.sqlite, SQLITE), (self.crypto, CRYPTO), (self.tls, TLS)] {
+        let parts = [
+            (self.team, TEAM),
+            (self.sqlite, SQLITE),
+            (self.crypto, CRYPTO),
+            (self.tls, TLS),
+            (self.deflate || self.zstd, COMPRESS),
+        ];
+        for (used, part) in parts {
             text += if used { part } else { "" };
         }
         text

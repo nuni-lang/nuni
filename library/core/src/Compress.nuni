@@ -1,0 +1,299 @@
+module Compress exposing
+    ( Format, gzip, deflate, zlib, zstd
+    , compress, decompress
+    , compressing, decompressing
+    , Error(..), errorToString
+    )
+
+{-| Make data smaller, and get it back. All at once:
+
+    Compress.compress Compress.gzip (Bytes.fromString page)
+
+Or as a stream, for what is large. The lines of a compressed log of any size, in little memory:
+
+    File.stream "access.log.gz"
+        |> Stream.mapError File.errorToString
+        |> Compress.decompressing Compress.gzip Compress.errorToString
+        |> Stream.lines
+
+
+# Formats
+
+@docs Format, gzip, zstd, zlib, deflate
+
+
+# Whole
+
+@docs compress, decompress
+
+
+# Streams
+
+@docs compressing, decompressing
+
+
+# Errors
+
+@docs Error, errorToString
+
+-}
+
+import Basics exposing (..)
+import Bytes
+import Host exposing (Bytes, Step(..), Stream(..), Task)
+import List exposing ((::))
+import Maybe exposing (Maybe(..))
+import Nuni.Kernel.Host
+import Result exposing (Result(..))
+import String exposing (String)
+import Task
+
+
+{-| A way to compress. A program has only the code of those it uses.
+-}
+type Format
+    = Format
+        { whole : String -> String
+        , back : Int -> String -> String
+        , open : Int -> Int
+        }
+
+
+{-| What most programs read, and browsers too: the format of `.gz` files.
+-}
+gzip : Format
+gzip =
+    deflated 2
+
+
+{-| Faster than `gzip`, and most often smaller: the format of `.zst` files.
+-}
+zstd : Format
+zstd =
+    Format { whole = zstdWhole, back = unzstdWhole, open = zstdOpen }
+
+
+{-| What PNG and PDF have inside, and what HTTP calls "deflate".
+-}
+zlib : Format
+zlib =
+    deflated 1
+
+
+{-| What `gzip` and `zlib` have inside, without a check whether it is damaged. It is for formats with their own, such as ZIP.
+-}
+deflate : Format
+deflate =
+    deflated 0
+
+
+deflated : Int -> Format
+deflated kind =
+    Format { whole = deflateWhole kind, back = inflateWhole kind, open = deflateOpen kind }
+
+
+{-| Make bytes smaller.
+-}
+compress : Format -> Bytes -> Bytes
+compress (Format format) (Host.Bytes bytes) =
+    Host.Bytes (format.whole bytes)
+
+
+{-| Get the bytes back, at most so many. The limit is there as a small text can become one that fills the memory: give
+as much as you are ready to hold.
+
+    Compress.decompress Compress.gzip 10000000 upload
+
+-}
+decompress : Format -> Int -> Bytes -> Result Error Bytes
+decompress (Format format) most (Host.Bytes bytes) =
+    let
+        got =
+            format.back most bytes
+    in
+    case problem 0 of
+        0 ->
+            Ok (Host.Bytes got)
+
+        1 ->
+            Err Damaged
+
+        2 ->
+            Err CutShort
+
+        _ ->
+            Err TooLarge
+
+
+{-| Why there is nothing to get back: it is damaged or of another format, it ends too early, or it is larger than the limit.
+-}
+type Error
+    = Damaged
+    | CutShort
+    | TooLarge
+
+
+{-| Say what went wrong.
+-}
+errorToString : Error -> String
+errorToString error =
+    case error of
+        Damaged ->
+            "the compressed data is damaged, or of another format"
+
+        CutShort ->
+            "the compressed data ends too early"
+
+        TooLarge ->
+            "the data is larger than allowed"
+
+
+{-| Compress what goes through a stream.
+
+    File.stream "access.log"
+        |> Compress.compressing Compress.zstd
+        |> Stream.into (File.sink "access.log.zst")
+
+It comes out in larger pieces than it goes in, as compressing needs much at once.
+
+-}
+compressing : Format -> Stream x Bytes -> Stream x Bytes
+compressing format stream =
+    -- It never fails.
+    through format 1 (\_ -> Task.succeed End) stream
+
+
+{-| Decompress what goes through a stream, which fails if that is damaged or ends too early. It gives pieces of 64 KB at
+most, however much they become in all; for a limit there is `Stream.limit`.
+-}
+decompressing : Format -> (Error -> x) -> Stream x Bytes -> Stream x Bytes
+decompressing format failure stream =
+    through format 0 (\why -> Task.fail (failure why)) stream
+
+
+through : Format -> Int -> (Error -> Task x (Step x Bytes)) -> Stream x Bytes -> Stream x Bytes
+through (Format format) packs failed stream =
+    Stream
+        (\scope ->
+            Host.acquire scope (Task.defer (\_ -> Task.succeed (format.open packs))) close
+                |> Task.andThen (\packer -> pieces packer failed (Host.open stream scope))
+        )
+
+
+pieces : Int -> (Error -> Task x (Step x Bytes)) -> Task x (Step x Bytes) -> Task x (Step x Bytes)
+pieces packer failed from =
+    from
+        |> Task.andThen
+            (\step ->
+                case step of
+                    End ->
+                        some packer failed "" 0 1 (Task.succeed End)
+
+                    More list next ->
+                        let
+                            (Host.Bytes text) =
+                                case list of
+                                    [ piece ] ->
+                                        piece
+
+                                    _ ->
+                                        Bytes.concat list
+                        in
+                        some packer failed text 0 0 (pieces packer failed next)
+
+                    Bulk bulk ->
+                        pieces packer failed bulk.pieces
+            )
+
+
+{-| What comes of a text from byte `from` on, and then of what follows it.
+-}
+some : Int -> (Error -> Task x (Step x Bytes)) -> String -> Int -> Int -> Task x (Step x Bytes) -> Task x (Step x Bytes)
+some packer failed text from ends next =
+    Task.defer
+        (\_ ->
+            let
+                made =
+                    packStep packer text from ends
+
+                at =
+                    packAt packer
+            in
+            if at >= 0 then
+                Task.succeed (More [ Host.Bytes made ] (some packer failed text at ends next))
+
+            else if at == -1 then
+                if made == "" then
+                    next
+
+                else
+                    Task.succeed (More [ Host.Bytes made ] next)
+
+            else if at == -2 then
+                failed Damaged
+
+            else
+                failed CutShort
+        )
+
+
+close : Int -> Task Never ()
+close packer =
+    Task.defer
+        (\_ ->
+            let
+                _ =
+                    packClose packer
+            in
+            Task.succeed ()
+        )
+
+
+deflateWhole : Int -> String -> String
+deflateWhole =
+    Nuni.Kernel.Host.deflateWhole
+
+
+inflateWhole : Int -> Int -> String -> String
+inflateWhole =
+    Nuni.Kernel.Host.deflateBack
+
+
+deflateOpen : Int -> Int -> Int
+deflateOpen =
+    Nuni.Kernel.Host.deflateOpen
+
+
+zstdWhole : String -> String
+zstdWhole =
+    Nuni.Kernel.Host.zstdWhole
+
+
+unzstdWhole : Int -> String -> String
+unzstdWhole =
+    Nuni.Kernel.Host.zstdBack
+
+
+zstdOpen : Int -> Int
+zstdOpen =
+    Nuni.Kernel.Host.zstdOpen
+
+
+problem : Int -> Int
+problem =
+    Nuni.Kernel.Host.packProblem
+
+
+packStep : Int -> String -> Int -> Int -> String
+packStep =
+    Nuni.Kernel.Host.packStep
+
+
+packAt : Int -> Int
+packAt =
+    Nuni.Kernel.Host.packAt
+
+
+packClose : Int -> Int
+packClose =
+    Nuni.Kernel.Host.packClose

@@ -1,6 +1,6 @@
 # What needs C
 
-The plan of 2026-12-26. `Crypto` is built, the rest is not. First comes what only C can do, then what nuni can do itself.
+The plan of 2026-12-26; what is built says so. First comes what only C can do, then what nuni can do itself.
 
 ## What was decided
 
@@ -62,18 +62,37 @@ comes is an error, `Stream.Closed`. It is about as fast as OpenSSL used from C (
 
 Later: `Tls.listen` and HTTPS in `Http.serve`. Until then a server stands behind a proxy, as most do.
 
-## 3. `Gzip`
+## 3. `Compress`: built
 
 ```nuni
-module Gzip exposing (compress, decompress)
+module Compress exposing (Format, gzip, deflate, zlib, zstd, compress, decompress, compressing, decompressing, Error(..), errorToString)
 
-compress : Bytes -> Bytes
-decompress : Int -> Bytes -> Maybe Bytes   -- at most so many bytes; Nothing if there are more or it is not gzip
+compress : Format -> Bytes -> Bytes
+decompress : Format -> Int -> Bytes -> Result Error Bytes    -- at most so many bytes
+
+compressing : Format -> Stream x Bytes -> Stream x Bytes
+decompressing : Format -> (Error -> x) -> Stream x Bytes -> Stream x Bytes
+
+type Error = Damaged | CutShort | TooLarge
 ```
 
-The limit has to be given because a small file can unpack to one that fills the memory. Later: the same for a `Stream`, and zstd.
+A format is a value, so the same four functions work with each, and a program has only the C of those it uses. `decompress` has a
+limit because a small file can become one that fills the memory; a stream comes in pieces of 64 KB, and `Stream.limit` is for one.
 
-## 4. `Task.compute`
+gzip, zlib and deflate are [libdeflate](../runtime/vendor/libdeflate/README.md)'s for whole data and
+[zlib-ng](../runtime/vendor/zlib-ng/README.md)'s in streams, zstd is [its own library's](../runtime/vendor/zstd/README.md)
+(`runtime/src/compress.c`). It is as fast as those from C ([log](perf-log.md)). The first build that uses it takes about 30 seconds, for
+compiling them.
+
+Later: brotli when HTTP needs it, levels, and compressed answers from `Http.serve`.
+
+## 4. `Archive`
+
+Many files in one: tar and ZIP, written in nuni over `Compress`. It is in `nuni/core` as ZIP needs a CRC-32 in C, which nobody else has to
+see. A tar is read and written as a stream; a ZIP is written as one, but has its list of files at the end, so reading it needs
+something like `File.readAt`. It gets a proposal of its own.
+
+## 5. `Task.compute`
 
 ```nuni
 compute : (() -> a) -> Task x a
@@ -81,7 +100,7 @@ compute : (() -> a) -> Task x a
 
 A long calculation on another core, while the server's other requests go on.
 
-## 5. Functions in modules there are
+## 6. Functions in modules there are
 
 ```nuni
 File.sync : String -> Task Error ()             -- back when it is on the disk
@@ -94,7 +113,7 @@ Console.size : () -> Maybe { columns : Int, rows : Int }  -- Nothing if it is no
 Console.readSecret : Task x (Maybe String)      -- a line that is not shown
 ```
 
-## 6. Other sockets
+## 7. Other sockets
 
 ```nuni
 module Udp exposing (Socket, Packet, open)

@@ -19,7 +19,7 @@ pub const NAME: &str = "nuni/core";
 const HOST: &str = "Host";
 
 const MODULES: &[(&str, &str)] = modules![
-    "Basics", "Bitwise", "Bytes", "Cell", "Char", "Codec", "Console", "Crypto", "Debug", "Descriptor", "Dict", "Env", "File", "Host", "Http", "Json", "List", "Maybe",
+    "Basics", "Bitwise", "Bytes", "Cell", "Char", "Codec", "Compress", "Console", "Crypto", "Debug", "Descriptor", "Dict", "Env", "File", "Host", "Http", "Json", "List", "Maybe",
     "Process", "Queue", "Random", "Result", "Set", "Sink", "Sqlite", "Stream", "String", "Task", "Tcp", "Tls", "Time", "Tuple";
     "Json.Decode": "Json/Decode.nuni", "Json.Encode": "Json/Encode.nuni",
     "Sqlite.Decode": "Sqlite/Decode.nuni", "Sqlite.Encode": "Sqlite/Encode.nuni",

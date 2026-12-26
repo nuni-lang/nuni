@@ -1,0 +1,47 @@
+gzip: (True,True,Err TooLarge)
+gzip twice: (True,True,Err TooLarge)
+gzip with a name: (True,True,Err TooLarge)
+gzip stored: (True,True,Err TooLarge)
+zlib: (True,True,Err TooLarge)
+deflate: (True,True,Err TooLarge)
+zstd: (True,True,Err TooLarge)
+zstd twice: (True,True,Err TooLarge)
+gzip cut: []
+zlib cut: []
+deflate cut: []
+zstd cut: []
+gzip damaged: []
+zlib damaged: []
+zstd damaged: []
+gzip and then something else: (Err Damaged,Err Damaged)
+gzip of another: Err Damaged
+gzip, nothing: (True,True,True)
+gzip, a byte: (True,True,True)
+gzip, zeros: (True,True,True)
+gzip, noise: (True,True,True)
+gzip, lines: (True,True,True)
+lines of a file: (1000000,Err "too much",Just "a line of a log")
+zlib and then something else: (Err Damaged,Err Damaged)
+zlib of another: Err Damaged
+zlib, nothing: (True,True,True)
+zlib, a byte: (True,True,True)
+zlib, zeros: (True,True,True)
+zlib, noise: (True,True,True)
+zlib, lines: (True,True,True)
+lines of a file: (1000000,Err "too much",Just "a line of a log")
+deflate and then something else: (Err Damaged,Err Damaged)
+deflate of another: Err Damaged
+deflate, nothing: (True,True,True)
+deflate, a byte: (True,True,True)
+deflate, zeros: (True,True,True)
+deflate, noise: (True,True,True)
+deflate, lines: (True,True,True)
+lines of a file: (1000000,Err "too much",Just "a line of a log")
+zstd and then something else: (Err Damaged,Err Damaged)
+zstd of another: Err Damaged
+zstd, nothing: (True,True,True)
+zstd, a byte: (True,True,True)
+zstd, zeros: (True,True,True)
+zstd, noise: (True,True,True)
+zstd, lines: (True,True,True)
+lines of a file: (1000000,Err "too much",Just "a line of a log")

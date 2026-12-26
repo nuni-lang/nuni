@@ -1,0 +1,251 @@
+module Main exposing (main)
+
+{-| Compressed data of the official tools, damaged and cut in every place, and large data there and back. -}
+
+import Bitwise
+import Bytes exposing (Bytes)
+import Compress exposing (Format)
+import Console
+import Crypto
+import File
+import Sink
+import Stream exposing (Stream)
+import Task exposing (Task)
+
+
+text : Bytes
+text =
+    Bytes.fromString (String.repeat 6 "A server wrote this line, and this line, and this line again. " ++ "é ü 漢字\n")
+
+
+more : Bytes
+more =
+    Bytes.fromString "and more\n"
+
+
+gzipped : Bytes
+gzipped =
+    unhex "1f8b08000000000000037354284e2d2a4b2d52282fca2f495528c9c82c56c8c9cc4bd55148cc4bc1c955484c4fccccd353701cd54d86eec32b150eef5178b667d1d3b5d3b9004852cf0f81010000"
+
+
+gzippedTwice : Bytes
+gzippedTwice =
+    unhex "1f8b08000000000000037354284e2d2a4b2d52282fca2f495528c9c82c56c8c9cc4bd55148cc4bc1c955484c4fccccd353701cd54d86eec32b150eef5178b667d1d3b5d3b9004852cf0f810100001f8b08000000000002034bcc4b51c8cd2f4ae502006bc0e8bd09000000"
+
+
+named : Bytes
+named =
+    unhex "1f8b080800ca9a3b02ff61206e616d65007354284e2d2a4b2d52282fca2f495528c9c82c56c8c9cc4bd55148cc4bc1c955484c4fccccd353701cd54d86eec32b150eef5178b667d1d3b5d3b9004852cf0f81010000"
+
+
+zlibbed : Bytes
+zlibbed =
+    unhex "789c7354284e2d2a4b2d52282fca2f495528c9c82c56c8c9cc4bd55148cc4bc1c955484c4fccccd353701cd54d86eec32b150eef5178b667d1d3b5d3b90077808921"
+
+
+deflated : Bytes
+deflated =
+    unhex "7354284e2d2a4b2d52282fca2f495528c9c82c56c8c9cc4bd55148cc4bc1c955484c4fccccd353701cd54d86eec32b150eef5178b667d1d3b5d3b900"
+
+
+zstandard : Bytes
+zstandard =
+    unhex "28b52ffd0458ed0100240341207365727665722077726f74652074686973206c696e652c20616e6420616761696e2e20c3a920c3bc20e6bca2e5ad970a020033415079b24c27720f39cf"
+
+
+zstandardTwice : Bytes
+zstandardTwice =
+    unhex "28b52ffd0458ed0100240341207365727665722077726f74652074686973206c696e652c20616e6420616761696e2e20c3a920c3bc20e6bca2e5ad970a020033415079b24c27720f39cf28b52ffd0058490000616e64206d6f72650a"
+
+
+stored : Bytes
+stored =
+    unhex "1f8b08000000000004ff010001fffe000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff738c052900010000"
+
+
+unhex : String -> Bytes
+unhex digits =
+    let
+        value i =
+            String.indexes (String.slice i (i + 1) digits) "0123456789abcdef" |> List.sum
+    in
+    Bytes.fromList (List.map (\i -> 16 * value (2 * i) + value (2 * i + 1)) (List.range 0 (String.length digits // 2 - 1)))
+
+
+{-| All of a stream, given in pieces of so many bytes. -}
+streamed : Format -> Int -> Bytes -> Task x (Result Compress.Error Bytes)
+streamed format size bytes =
+    Stream.fromList (pieces size bytes)
+        |> Compress.decompressing format identity
+        |> Stream.collect
+        |> Task.attempt
+
+
+pieces : Int -> Bytes -> List Bytes
+pieces size bytes =
+    List.map (\i -> Bytes.slice (i * size) ((i + 1) * size) bytes) (List.range 0 ((Bytes.width bytes - 1) // size))
+
+
+say : String -> a -> Task x ()
+say name value =
+    Console.print (name ++ ": " ++ Debug.toString value)
+
+
+{-| Files of other programs: whole, and in pieces of 1, 7 and all bytes. -}
+known : String -> Format -> Bytes -> Bytes -> Task x ()
+known name format from want =
+    do
+        streams <- Task.sequence (List.map (\size -> streamed format size from) [ 1, 7, 100000 ])
+        let
+            exactly =
+                Compress.decompress format (Bytes.width want) from
+
+            tooMany =
+                Compress.decompress format (Bytes.width want - 1) from
+        say name ( exactly == Ok want, List.all (\got -> got == Ok want) streams, tooMany )
+
+
+{-| Cut before every byte: never right, and never something else than cut short. -}
+cut : String -> Format -> Bytes -> Task x ()
+cut name format from =
+    do
+        results <- Task.sequence
+            (List.map
+                (\n ->
+                    let
+                        part =
+                            Bytes.slice 0 n from
+                    in
+                    Task.map (\got -> ( n, Compress.decompress format 100000 part, got )) (streamed format 5 part)
+                )
+                (List.range 0 (Bytes.width from - 1))
+            )
+        say (name ++ " cut") (List.filter (\( _, a, b ) -> a /= Err Compress.CutShort || b /= Err Compress.CutShort) results)
+
+
+{-| Each bit changed: what comes is an error or right. Whole and streamed may differ in that, as one library refuses more than the other. -}
+damaged : String -> Format -> Bytes -> Bytes -> Task x ()
+damaged name format from want =
+    let
+        change n =
+            Bytes.append (Bytes.slice 0 (n // 8) from)
+                (Bytes.append
+                    (Bytes.fromList [ Bitwise.xor (Maybe.withDefault 0 (Bytes.get (n // 8) from)) (Bitwise.shiftLeftBy (modBy 8 n) 1) ])
+                    (Bytes.slice (n // 8 + 1) (Bytes.width from) from)
+                )
+
+        wrong result =
+            case result of
+                Ok got ->
+                    got /= want
+
+                Err _ ->
+                    False
+    in
+    do
+        results <- Task.sequence
+            (List.map
+                (\n -> Task.map (\got -> ( n, Compress.decompress format 100000 (change n), got )) (streamed format 9 (change n)))
+                (List.range 0 (8 * Bytes.width from - 1))
+            )
+        say (name ++ " damaged") (List.filter (\( _, a, b ) -> wrong a || wrong b) results)
+
+
+{-| Numbers that look like chance, of so many bytes. -}
+noise : Int -> Bytes
+noise count =
+    Bytes.concat (List.map (\i -> Crypto.sha512 (Bytes.fromString (String.fromInt i))) (List.range 1 (count // 64)))
+
+
+{-| There and back, whole and in streams of several piece sizes, and each read by the other. -}
+turn : String -> Format -> Bytes -> Task x ()
+turn name format bytes =
+    let
+        whole =
+            Compress.compress format bytes
+
+        back =
+            Compress.decompress format (Bytes.width bytes)
+    in
+    do
+        streams <- Task.sequence
+            (List.map
+                (\size -> Stream.fromList (pieces size bytes) |> Compress.compressing format |> Stream.collect)
+                [ 1000, 65536, 10000000 ]
+            )
+        again <- Task.sequence (List.map (streamed format 65536) (whole :: streams))
+        say name
+            ( back whole == Ok bytes
+            , List.all (\made -> back made == Ok bytes) streams
+            , List.all (\got -> got == Ok bytes) again
+            )
+
+
+formats : List ( String, Format )
+formats =
+    [ ( "gzip", Compress.gzip ), ( "zlib", Compress.zlib ), ( "deflate", Compress.deflate ), ( "zstd", Compress.zstd ) ]
+
+
+files : Format -> Task String ()
+files format =
+    do
+        let
+            fine =
+                Task.mapError File.errorToString
+        Stream.fromList (List.repeat 200 (Bytes.fromString (String.repeat 5000 "a line of a log\n")))
+            |> Compress.compressing format
+            |> Stream.into (File.sink "files/log")
+            |> fine
+        lines <- File.stream "files/log"
+            |> Stream.mapError File.errorToString
+            |> Compress.decompressing format Compress.errorToString
+            |> Stream.lines
+            |> Stream.fold (\line n -> if line == "a line of a log" then n + 1 else n) 0
+        limited <- File.stream "files/log"
+            |> Stream.mapError File.errorToString
+            |> Compress.decompressing format Compress.errorToString
+            |> Stream.limit 1000000 "too much"
+            |> Stream.collect
+            |> Task.map Bytes.width
+            |> Task.attempt
+        first <- File.stream "files/log"
+            |> Stream.mapError File.errorToString
+            |> Compress.decompressing format Compress.errorToString
+            |> Stream.lines
+            |> Stream.first
+        say "lines of a file" ( lines, limited, first )
+
+
+main : Task String ()
+main =
+    do
+        known "gzip" Compress.gzip gzipped text
+        known "gzip twice" Compress.gzip gzippedTwice (Bytes.append text more)
+        known "gzip with a name" Compress.gzip named text
+        known "gzip stored" Compress.gzip stored (Bytes.fromList (List.range 0 255))
+        known "zlib" Compress.zlib zlibbed text
+        known "deflate" Compress.deflate deflated text
+        known "zstd" Compress.zstd zstandard text
+        known "zstd twice" Compress.zstd zstandardTwice (Bytes.append text more)
+        cut "gzip" Compress.gzip named
+        cut "zlib" Compress.zlib zlibbed
+        cut "deflate" Compress.deflate deflated
+        cut "zstd" Compress.zstd zstandard
+        damaged "gzip" Compress.gzip gzipped text
+        damaged "zlib" Compress.zlib zlibbed text
+        damaged "zstd" Compress.zstd zstandard text
+        Task.forEach
+            (\( name, format ) ->
+                do
+                    after <- streamed format 3 (Bytes.append (Compress.compress format text) (Bytes.fromString "rest of it"))
+                    say (name ++ " and then something else")
+                        ( Compress.decompress format 1000 (Bytes.append (Compress.compress format text) (Bytes.fromString "rest of it")), after )
+                    say (name ++ " of another") (Compress.decompress format 1000 text)
+                    turn (name ++ ", nothing") format Bytes.empty
+                    turn (name ++ ", a byte") format (Bytes.fromList [ 0 ])
+                    turn (name ++ ", zeros") format (Bytes.fromString (String.repeat 3000000 "0"))
+                    turn (name ++ ", noise") format (noise 400000)
+                    turn (name ++ ", lines") format (Bytes.fromString (String.concat (List.map (\n -> "line " ++ String.fromInt n ++ "\n") (List.range 1 60000))))
+                    files format
+            )
+            formats

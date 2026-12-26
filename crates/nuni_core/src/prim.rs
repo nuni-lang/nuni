@@ -211,6 +211,16 @@ impl Prim {
         self.info().name.starts_with("Host.tls")
     }
 
+    /// Whether it is one of `Compress`, for gzip and its like, for which libdeflate and zlib-ng are linked.
+    pub fn deflate(self) -> bool {
+        self.info().name.starts_with("Host.deflate")
+    }
+
+    /// Whether it is one of `Compress` for zstd, which is then linked.
+    pub fn zstd(self) -> bool {
+        self.info().name.starts_with("Host.zstd")
+    }
+
     /// Its facts.
     pub fn info(self) -> &'static PrimInfo {
         &PRIMS[self as usize]
@@ -669,6 +679,26 @@ prims! {
     HostCryptoPassword: "Host.cryptoPassword" (String, String, Then) -> Int, "nuni_crypto_password";
     /// Begins TLS with a host on a connection: 0, or a number below 0 and why not (runtime/src/tls.c).
     HostTlsSecure: "Host.tlsSecure" (Int, String, Then) -> Int, "nuni_host_tls_secure";
+    /// Compresses bytes as deflate (0), zlib (1) or gzip (2) (runtime/src/compress.c).
+    HostDeflateWhole: "Host.deflateWhole" (Int, String) -> String, "nuni_deflate_whole";
+    /// Gets back at most so many bytes, or none: `HostPackProblem` says why.
+    HostDeflateBack: "Host.deflateBack" (Int, Int, String) -> String, "nuni_inflate_whole";
+    /// The state of a stream that compresses (1) or decompresses (0).
+    HostDeflateOpen: "Host.deflateOpen" (Int, Int) -> Int, "nuni_deflate_open";
+    /// Compresses bytes as zstd.
+    HostZstdWhole: "Host.zstdWhole" (String) -> String, "nuni_zstd_whole";
+    /// Gets back at most so many bytes, or none.
+    HostZstdBack: "Host.zstdBack" (Int, String) -> String, "nuni_unzstd_whole";
+    /// The state of a stream for it.
+    HostZstdOpen: "Host.zstdOpen" (Int) -> Int, "nuni_zstd_open";
+    /// Why nothing was got back: 0 if it was.
+    HostPackProblem: "Host.packProblem" (Int) -> Int, "nuni_pack_problem";
+    /// What a stream's state makes next of a text from a byte on, which may be the last.
+    HostPackStep: "Host.packStep" (Int, String, Int, Int) -> String, "nuni_pack_step";
+    /// Where it goes on in the same text; -1 if it is done with it, or less if something is wrong.
+    HostPackAt: "Host.packAt" (Int) -> Int, "nuni_pack_at";
+    /// Frees the state.
+    HostPackClose: "Host.packClose" (Int) -> Int, "nuni_pack_close";
     /// Ends the program.
     HostExit: "Host.exit" (Int) -> Any, "nuni_host_exit";
     /// The program's arguments.

@@ -274,6 +274,19 @@ A program in nuni and one in C with blocking sockets, against the same server on
 A line there and back takes 4 us more, as a fiber waits with epoll and then reads. Larger buffers for reading, or keeping
 them while a connection is idle, were no faster.
 
+## Compressing
+
+MB/s for 30 MB of source code, unpacked size, best of 2, on the Ryzen 9 5900X. The streams of the program in nuni also read and write files:
+
+| | pack, nuni | pack, C | unpack, nuni | unpack, C |
+|---|---|---|---|---|
+| gzip whole (libdeflate) | 107 | 110 | 1257 | 1360 |
+| gzip stream (zlib-ng) | 84 | 85 | 1021 | 1049 |
+| zstd stream | 237 | 278 | 1449 | 1350 |
+
+The 32.8 million lines of a gzip file of 1.2 GB unpacked counted by `Stream.lines`: 2.15 s in 12 MB of memory; `zcat | wc -l` takes
+3.42 s. Plain zlib, which most programs link, unpacks at 454.
+
 ## Found on the way
 
 - Function values holding other function values doubled their shape at each level: 118 nodes became 73,912.
