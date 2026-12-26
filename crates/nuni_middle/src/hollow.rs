@@ -105,27 +105,42 @@ fn put_back(t: &mut Term, x: Var, read: &mut Option<Term>) {
 
 /// Whether `t` binds an element that is changed, which now leaves a hole.
 fn taken_out(program: &mut Program, all: &All, t: &mut Term) -> bool {
-    let Kind::Let(x, value, body) = &mut t.kind else { return false };
-    let Some((list, at)) = read(value) else { return false };
-    if matches!(program.core.types[program.type_of(*x)], Type::Int | Type::Float | Type::Char)
-        || (Way { list, at, labels: HashMap::default() }).of(body) != Ends::Filled
-        || !all.changed(body).contains(x)
-    {
+    let Kind::Let(x, read_, body) = &mut t.kind else { return false };
+    let Some((list, at)) = read(read_) else { return false };
+    if matches!(program.core.types[program.type_of(*x)], Type::Int | Type::Float | Type::Char) {
         return false;
     }
-    // let x = at list i in let hollow = (list without x) in body
-    let ty = program.type_of(list);
-    let hollow = program.var(NO_NAME, ty);
-    body.rename(list, hollow);
-    let Kind::App(f, args) = &value.kind else { unreachable!("a read") };
-    let mut f = f.clone();
-    f.kind = Kind::Prim(Prim::ListHollow);
-    let int = args[1].ty;
-    f.ty = program.core.types.arrows(&[ty, int], ty);
-    let made = Term::new(Kind::App(f, args.clone()), ty, value.span);
-    let rest = std::mem::replace(&mut **body, Term::new(Kind::Fail, t.ty, t.span));
-    **body = Term::new(Kind::Let(hollow, Box::new(made), Box::new(rest)), t.ty, t.span);
-    true
+    leave_hole(program, all, *x, (list, at), read_, body)
+}
+
+/// Whether there is now a hole for `x`, read of `list` at `at` by `read`, in `t` or in those of its
+/// arms that put another element there: one may give the list away as it is.
+fn leave_hole(program: &mut Program, all: &All, x: Var, (list, at): (Var, At), read: &Term, t: &mut Term) -> bool {
+    if !all.changed(t).contains(&x) {
+        return false;
+    }
+    if (Way { list, at, labels: HashMap::default() }).of(t) == Ends::Filled {
+        // let hollow = (list without x) in t
+        let ty = program.type_of(list);
+        let hollow = program.var(NO_NAME, ty);
+        t.rename(list, hollow);
+        let Kind::App(f, args) = &read.kind else { unreachable!("a read") };
+        let mut f = f.clone();
+        f.kind = Kind::Prim(Prim::ListHollow);
+        let int = args[1].ty;
+        f.ty = program.core.types.arrows(&[ty, int], ty);
+        let made = Term::new(Kind::App(f, args.clone()), ty, read.span);
+        let rest = std::mem::replace(t, Term::new(Kind::Fail, t.ty, t.span));
+        *t = Term::new(Kind::Let(hollow, Box::new(made), Box::new(rest)), t.ty, t.span);
+        return true;
+    }
+    let mut hole = |t: &mut Term| leave_hole(program, all, x, (list, at), read, t);
+    match &mut t.kind {
+        Kind::Let(_, _, body) => hole(body),
+        Kind::Join { rhs, body, .. } => hole(rhs) | hole(body),
+        Kind::Switch(_, arms) => arms.iter_mut().fold(false, |any, (_, arm)| hole(arm) | any),
+        _ => false,
+    }
 }
 
 /// The list and the index `t` reads an element at.

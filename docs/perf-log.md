@@ -191,9 +191,17 @@ is 10 % larger, not from this but from `Task.andThen`, whose copies became large
   changes only a part of it (`look.rs`): `Branch (List.set i (add key (List.get i parts)) parts)`, with `add` a function
   that takes its argument apart, copied a part at each level. Counting 100,000 integer keys in a tree of tables like
   that: 281 → 39 ns a key. The 18 programs do not change.
+- **A hole only in the arms that fill it** (`hollow.rs`): where another arm gave the list away, as an insertion that splits
+  a full node does, no arm got one. Counting in a B-tree: 1,000 integer keys 131 → 60 ns a key, 100,000 383 → 162.
 
 ## Rejected
 
+- **A `Dict` as a B-tree** (branch `btree-dict`): up to 16 entries a node, side by side in a list, integer and string keys
+  found and entries shifted by C. Faster at 1,000,000 integers (counted 549 → 265 ns, looked up 363 → 209) and in
+  order (100 keys 86 → 67), about as fast for 1,000 keys. But a node is two objects, and the search does more than the
+  tree's steps down nodes that are in the cache. M cycles: front end checking itself 401 → 425, `bench/compiler`
+  240 → 260, Lua's tables 1,712 → 1,790, grid 257 → 309, log analyzer 6,180 → 6,225, Lookup 1.9 to 2.0, Tree 2.1 to 2.2,
+  Words 0.98. Nodes of 8 were slower and of 32 about the same (Lookup 1.87, Tree 1.99).
 - **A `Dict` found by hashes** for `Int`, `Char` and `String` keys (branch `hash-dict`): up to 32 keys in order, more in
   hash tables under 16-way nodes, sorted by a radix sort when read in order. Large ones gain much, ns a key, tree and
   hash: 100,000 integers counted 185 and 48, looked up 105 and 24; strings 282 and 126, 208 and 72. But making four keys

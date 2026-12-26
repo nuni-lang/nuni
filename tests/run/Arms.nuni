@@ -1,0 +1,66 @@
+module Main exposing (main)
+
+-- An element changed in its list in some arms, where others give the list away as it is.
+
+
+type Tree
+    = Leaf (List Int)
+    | Node (List Tree)
+
+
+grow : Int -> Tree -> Tree
+grow i tree =
+    case tree of
+        Leaf values ->
+            Leaf (List.push i values)
+
+        Node parts ->
+            let
+                k =
+                    modBy (List.length parts) i
+            in
+            case List.get k parts of
+                Just part ->
+                    if size part >= 4 then
+                        halved k part parts
+
+                    else if modBy 7 i == 0 then
+                        Node (List.set k (Leaf []) parts)
+
+                    else
+                        Node (List.set k (grow i part) parts)
+
+                Nothing ->
+                    tree
+
+
+halved : Int -> Tree -> List Tree -> Tree
+halved k part parts =
+    case part of
+        Leaf values ->
+            Node (List.push (Leaf (List.drop 2 values)) (List.set k (Leaf (List.take 2 values)) parts))
+
+        Node _ ->
+            Node parts
+
+
+size : Tree -> Int
+size tree =
+    case tree of
+        Leaf values ->
+            List.length values
+
+        Node parts ->
+            List.sum (List.map size parts)
+
+
+main : String
+main =
+    let
+        first =
+            List.foldl grow (Node [ Leaf [], Leaf [] ]) (List.range 1 25)
+
+        second =
+            List.foldl grow first (List.range 26 60)
+    in
+    String.join "\n" (List.map Debug.toString [ first, second ] ++ [ String.fromInt (size first), String.fromInt (size second) ])
