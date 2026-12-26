@@ -28,6 +28,5 @@ and against what, is in the [performance log](perf-log.md); what was awkward is 
 **Open**
 
 - An HTTP client, PostgreSQL.
-  What needs C comes first: [the plan](native.md), of which `Crypto`, `Tls`, `Compress`, `Archive`, `Task.compute` and
-  `File.watch` with its like are done.
+  What needed C is done: [the plan](native.md). `Time` is next.
 - Endless recursion does not name its function. Unused imports are not reported.

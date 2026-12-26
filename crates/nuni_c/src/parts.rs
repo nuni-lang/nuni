@@ -284,6 +284,7 @@ mod tests {
                 zstd: all,
                 team: all,
                 compute: all,
+                udp: all,
             });
             assert!(runtime.header.contains("\nextern int nuni_frozen;\n"));
             assert!(runtime.header.contains("\nvoid nuni_program(void);\n"));

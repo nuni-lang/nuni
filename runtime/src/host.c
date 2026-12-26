@@ -14,6 +14,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <linux/openat2.h>
+#include <net/if.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -21,12 +22,14 @@
 #include <spawn.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
+#include <sys/file.h>
 #include <sys/inotify.h>
 #include <sys/ioctl.h>
 #include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <time.h>
@@ -724,7 +727,8 @@ static int nuni_can(int fd, short what) {
 
 enum { NUNI_CHUNK = 1 << 16 };
 
-enum { NUNI_RECEIVE, NUNI_ACCEPT, NUNI_SEND, NUNI_SEND_PAIR, NUNI_CONNECT, NUNI_LINE, NUNI_SECURE };
+enum { NUNI_RECEIVE, NUNI_ACCEPT, NUNI_SEND, NUNI_SEND_PAIR, NUNI_CONNECT, NUNI_LINE, NUNI_SECURE,
+       NUNI_PACKETS_IN, NUNI_PACKETS_OUT };
 
 static nuni_w nuni_str_mend(const char *b, int64_t n);
 static nuni_w nuni_bytes_slice(nuni_w s, int64_t from, int64_t to);
@@ -977,7 +981,19 @@ static void nuni_try_line(nuni_fiber *f) {
     }
 }
 
+#ifdef NUNI_UDP
+static void nuni_packets_in(nuni_fiber *f);
+static void nuni_packets_out(nuni_fiber *f);
+static void nuni_packets_end(void);
+#endif
+
 static void nuni_try(nuni_fiber *f) {
+#ifdef NUNI_UDP
+    if (f->op == NUNI_PACKETS_IN || f->op == NUNI_PACKETS_OUT) {
+        (f->op == NUNI_PACKETS_IN ? nuni_packets_in : nuni_packets_out)(f);
+        return;
+    }
+#endif
 #ifdef NUNI_TLS
     if (f->op == NUNI_SECURE) {
         nuni_tls_try(f);
@@ -998,7 +1014,7 @@ static void nuni_operate(int64_t handle, int op, int64_t code, nuni_w text, nuni
         return;
     }
     nuni_file *file = nuni_file_of(fd);
-    if ((op == NUNI_SEND || op == NUNI_SEND_PAIR || op == NUNI_CONNECT ? file->writer : file->reader) != NULL) {
+    if ((op == NUNI_SEND || op == NUNI_SEND_PAIR || op == NUNI_CONNECT || op == NUNI_PACKETS_OUT ? file->writer : file->reader) != NULL) {
         nuni_drop(text);
         nuni_answers(then, -EBUSY, nuni_no_text());
         return;
@@ -1141,6 +1157,19 @@ static socklen_t nuni_address(const char *host, int64_t port, struct sockaddr_st
         v4->sin_port = htons((uint16_t)port);
         return sizeof *v4;
     }
+    /* `fe80::1%eth0`: an address that only counts at one of the machine's networks. */
+    const char *scope = strchr(host, '%');
+    char bare[INET6_ADDRSTRLEN];
+    if (scope) {
+        if ((size_t)(scope - host) >= sizeof bare) return 0;
+        memcpy(bare, host, (size_t)(scope - host));
+        bare[scope - host] = 0;
+        host = bare;
+        char *end;
+        unsigned long number = strtoul(scope + 1, &end, 10);
+        v6->sin6_scope_id = scope[1] && !*end ? (uint32_t)number : if_nametoindex(scope + 1);
+        if (v6->sin6_scope_id == 0) return 0;
+    }
     if (inet_pton(AF_INET6, host, &v6->sin6_addr) == 1) {
         v6->sin6_family = AF_INET6;
         v6->sin6_port = htons((uint16_t)port);
@@ -1181,6 +1210,72 @@ static int64_t nuni_host_listen(nuni_w host, int64_t port) {
     int64_t fd = nuni_listen_at(name, port);
     free(name);
     return fd;
+}
+
+/* The address of a socket that is a file, and its length; an error below 0. */
+static int64_t nuni_path_address(nuni_w path, struct sockaddr_un *at) {
+    size_t n = (size_t)nuni_str_len(path);
+    if (n == 0) return -ENOENT;
+    if (memchr(nuni_str_bytes(path), 0, n)) return -EINVAL;
+    if (n >= sizeof at->sun_path) return -ENAMETOOLONG;
+    memset(at, 0, sizeof *at);
+    at->sun_family = AF_UNIX;
+    memcpy(at->sun_path, nuni_str_bytes(path), n);
+    return (int64_t)sizeof *at;
+}
+
+/* Whether the socket at a path is of a server that ended without removing it. */
+static int nuni_abandoned(const struct sockaddr_un *at) {
+    struct stat s;
+    if (lstat(at->sun_path, &s) != 0 || !S_ISSOCK(s.st_mode)) return 0;
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0) return 0;
+    int refused = connect(fd, (const struct sockaddr *)at, sizeof *at) != 0 && errno == ECONNREFUSED;
+    close(fd);
+    return refused;
+}
+
+/* Listens at a path. One server does so at a time in a directory, which it locks: else two that find an abandoned socket
+ * could each remove the other's, or one take a socket for abandoned that does not listen yet. */
+static int64_t nuni_host_listen_at(nuni_w path) {
+    struct sockaddr_un at;
+    int64_t error = nuni_path_address(path, &at);
+    if (error < 0) return error;
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -(int64_t)errno;
+    char *slash = strrchr(at.sun_path, '/'), above[sizeof at.sun_path + 1] = ".";
+    if (slash) snprintf(above, sizeof above, "%.*s/", (int)(slash - at.sun_path), at.sun_path);
+    int lock = open(above, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    /* Not for long: it may be locked by a program that does something else. */
+    for (int i = 0; lock >= 0 && i < 100 && flock(lock, LOCK_EX | LOCK_NB) != 0; i++) usleep(1000);
+    int bound = bind(fd, (struct sockaddr *)&at, sizeof at);
+    if (bound != 0 && errno == EADDRINUSE) {
+        if (nuni_abandoned(&at)) unlink(at.sun_path);
+        bound = bind(fd, (struct sockaddr *)&at, sizeof at);
+    }
+    error = bound == 0 && listen(fd, 4096) == 0 ? 0 : -(int64_t)errno;
+    struct stat s = {0};
+    if (error == 0) stat(at.sun_path, &s);
+    if (lock >= 0) close(lock);
+    if (error < 0) {
+        close(fd);
+        return error;
+    }
+    int64_t handle = nuni_file_open(fd, 0);
+    if (handle >= 0) nuni_file_of(nuni_fd(handle))->note = (int64_t)s.st_ino;
+    return handle;
+}
+
+/* Closes a listening socket, and removes it if it is a file, and still this one. */
+static int64_t nuni_host_unlisten(int64_t handle) {
+    int fd = nuni_fd(handle);
+    struct sockaddr_un at = {0};
+    socklen_t size = sizeof at;
+    struct stat s;
+    if (fd >= 0 && getsockname(fd, (struct sockaddr *)&at, &size) == 0 && at.sun_family == AF_UNIX
+        && lstat(at.sun_path, &s) == 0 && S_ISSOCK(s.st_mode) && (int64_t)s.st_ino == nuni_file_of(fd)->note)
+        unlink(at.sun_path);
+    return nuni_host_close(handle);
 }
 
 /* The port a listening socket has: the system chooses one for port 0. */
@@ -1724,21 +1819,9 @@ static void nuni_jobs_done(void) {
     }
 }
 
-/* Connects to an address written as numbers. */
-static int64_t nuni_host_connect(nuni_w host, int64_t port, nuni_w then) {
-    char *name = nuni_c_string(host);
-    nuni_drop(host);
-    struct sockaddr_storage at;
-    socklen_t size = name == NULL || port < 0 || port > 65535 ? 0 : nuni_address(name, port, &at);
-    free(name);
-    int fd = size == 0 ? -1 : socket(at.ss_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-    if (fd < 0) {
-        nuni_answers(then, size == 0 ? -EINVAL : -(int64_t)errno, nuni_no_text());
-        return 0;
-    }
-    int one = 1;
-    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-    if (connect(fd, (struct sockaddr *)&at, size) != 0 && errno != EINPROGRESS) {
+/* Goes on with the handle of `fd`, or with an error, once it is connected. */
+static int64_t nuni_connect(int fd, const struct sockaddr *at, socklen_t size, nuni_w then) {
+    if (connect(fd, at, size) != 0 && errno != EINPROGRESS) {
         int64_t error = errno;
         close(fd);
         nuni_answers(then, -error, nuni_no_text());
@@ -1753,6 +1836,34 @@ static int64_t nuni_host_connect(nuni_w host, int64_t port, nuni_w then) {
     nuni_host.now->holds = 1;
     nuni_operate(handle, NUNI_CONNECT, handle, nuni_no_text(), then);
     return 0;
+}
+
+/* Connects to a socket that is a file; -EAGAIN if too many wait for it already. */
+static int64_t nuni_host_connect_at(nuni_w path, nuni_w then) {
+    struct sockaddr_un at;
+    int64_t size = nuni_path_address(path, &at);
+    nuni_drop(path);
+    int fd = size < 0 ? -1 : socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd >= 0) return nuni_connect(fd, (struct sockaddr *)&at, (socklen_t)size, then);
+    nuni_answers(then, size < 0 ? size : -(int64_t)errno, nuni_no_text());
+    return 0;
+}
+
+/* Connects to an address written as numbers. */
+static int64_t nuni_host_connect(nuni_w host, int64_t port, nuni_w then) {
+    char *name = nuni_c_string(host);
+    nuni_drop(host);
+    struct sockaddr_storage at;
+    socklen_t size = name == NULL || port < 0 || port > 65535 ? 0 : nuni_address(name, port, &at);
+    free(name);
+    int fd = size == 0 ? -1 : socket(at.ss_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0) {
+        nuni_answers(then, size == 0 ? -EINVAL : -(int64_t)errno, nuni_no_text());
+        return 0;
+    }
+    int one = 1;
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+    return nuni_connect(fd, (struct sockaddr *)&at, size, then);
 }
 
 /* Cancelling. */
@@ -2125,6 +2236,9 @@ static void nuni_loop_end(void) {
     free(nuni_files);
     free(nuni_host.timers);
     free(nuni_in.bytes);
+#ifdef NUNI_UDP
+    nuni_packets_end();
+#endif
 }
 
 /* Runs the program to its end, its first step done. */

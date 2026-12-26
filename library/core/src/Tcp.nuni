@@ -1,4 +1,4 @@
-module Tcp exposing (Connection, listen, connect, finish, addresses, Error(..), errorToString)
+module Tcp exposing (Connection, listen, connect, finish, addresses, listenAt, connectAt, Error(..), errorToString)
 
 {-| Connections over TCP.
 
@@ -12,6 +12,14 @@ module Tcp exposing (Connection, listen, connect, finish, addresses, Error(..), 
             )
 
 @docs Connection, listen, connect, finish, addresses, Error, errorToString
+
+
+# On one machine
+
+Two programs can talk over a socket that is a file (a Unix socket). It takes no port, nobody reaches it from elsewhere, and the
+directory's permissions say who may use it. Databases often have one.
+
+@docs listenAt, connectAt
 
 -}
 
@@ -102,8 +110,46 @@ a server ends.
 -}
 listen : { host : String, port : Int, limit : Int } -> (Connection -> Task Never ()) -> Task Error ()
 listen config handler =
-    Host.serve False config.host config.port config.limit (\fd -> handler (connection fd))
+    Host.serve False (\_ -> Host.listen config.host config.port) config.limit (\fd -> handler (connection fd))
         |> Task.mapError errorOf
+
+
+{-| As `listen`, at a path instead of a port.
+
+    Tcp.listenAt { path = "/run/echo/socket", limit = 1000 } handler
+
+The file is made, and removed at the end. One that a server left behind when it was killed is replaced; if a server
+still listens there, it is `AddressInUse`. A path has at most 107 bytes.
+
+-}
+listenAt : { path : String, limit : Int } -> (Connection -> Task Never ()) -> Task Error ()
+listenAt config handler =
+    Host.serve False (\_ -> Host.listenAt config.path) config.limit (\fd -> handler (connection fd))
+        |> Task.mapError errorOf
+
+
+{-| As `connect`, at a path instead of a host and port. If a file is there but no server, it is `ConnectionRefused`.
+-}
+connectAt : String -> (Error -> x) -> (Connection -> Task x a) -> Task x a
+connectAt path failure use =
+    Task.bracket
+        (Task.mapError failure (openPath path))
+        Descriptor.closing
+        (\fd -> use (connection fd))
+
+
+openPath : String -> Task Error Int
+openPath path =
+    Host.ask (Host.connectAt path) identity (\fd _ -> fd)
+        |> Task.onError
+            (\code ->
+                if code == 11 then
+                    -- Too many wait there, and the system does not say when that ends.
+                    Task.sleep 1 |> Task.andThen (\_ -> openPath path)
+
+                else
+                    Task.fail (errorOf code)
+            )
 
 
 {-| The addresses of a host's name, as numbers, the best to connect to first. An address is its own.
@@ -126,16 +172,7 @@ connect : { host : String, port : Int } -> (Error -> x) -> (Connection -> Task x
 connect { host, port } failure use =
     Task.bracket
         (Task.mapError failure (open host port))
-        (\fd ->
-            Host.Task
-                (\ok _ ->
-                    let
-                        _ =
-                            Host.close fd
-                    in
-                    ok ()
-                )
-        )
+        Descriptor.closing
         (\fd -> use (connection fd))
 
 

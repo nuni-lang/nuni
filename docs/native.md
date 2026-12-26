@@ -165,6 +165,8 @@ Console.readSecret : Task x (Maybe String)      -- a line that is not shown
 
 ## 7. Other sockets
 
+Built.
+
 ```nuni
 module Udp exposing (Socket, Packet, open)
 
@@ -183,6 +185,12 @@ Tcp.connectAt : String -> (Error -> x) -> (Connection -> Task x a) -> Task x a
 ```
 
 The last two are for sockets that are files (Unix sockets), as local databases have.
+
+- Packets are received and sent up to 32 with one system call, so an echo keeps up with one in C that takes them singly
+  ([numbers](perf-log.md)).
+- A packet's host may be a name, which is looked up for each. It goes to the first address the socket can send to.
+- `Tcp.listenAt` removes its file at the end, and replaces one whose server was killed. It finds out by connecting to it, with the
+  directory locked, so that of several servers that start at once one gets it.
 
 ## Then, in nuni
 

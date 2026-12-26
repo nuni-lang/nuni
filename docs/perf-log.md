@@ -337,3 +337,14 @@ from one descriptor by position, where each of its files was opened twice before
 - An access log of a million lines (117 MB), read as a stream and counted in dictionaries: 2.35 s, Go 1.29 s, the first
   program found slower than Go's. About 38 % of the cycles go to `Dict` and `Set` with 256,000 strings as keys, whose
   trees have a node for each entry and look at its neighbour at each level. Next: `Dict` as a B-tree.
+
+## Udp
+
+Packets of 100 bytes sent back, server and client each on a core, against `recvfrom` and `sendto` in C (no loss in either):
+
+| on their way | nuni | C |
+| --- | --- | --- |
+| 1 | 54,000/s | 65,000/s |
+| 64 | 209,000–224,000/s | 207,000/s |
+
+With one at a time, nuni waits in epoll, where the C program waits in `recvfrom` itself. 5 MB of memory at most.

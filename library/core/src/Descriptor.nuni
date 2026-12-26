@@ -1,4 +1,4 @@
-module Descriptor exposing (input, output, stdin, printing, drain, pieces, openFile, closeFile, part, partOf)
+module Descriptor exposing (errorOf, closing, input, output, stdin, printing, drain, pieces, openFile, closeFile, part, partOf)
 
 {-| Streams and sinks of the system's descriptors. A program cannot import it.
 -}
@@ -155,6 +155,20 @@ closeFile fd =
                     Host.close fd
             in
             Task.succeed ()
+        )
+
+
+{-| The same, for `Task.bracket`.
+-}
+closing : Int -> Task x ()
+closing fd =
+    Task
+        (\ok _ ->
+            let
+                _ =
+                    Host.close fd
+            in
+            ok ()
         )
 
 

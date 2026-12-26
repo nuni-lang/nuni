@@ -1,0 +1,187 @@
+module Udp exposing (Socket, Packet, open)
+
+{-| Packets over UDP. Each is sent on its own, and may get lost, come twice, or come after a later one.
+
+    -- Send back all that comes.
+    echo : Task Tcp.Error ()
+    echo =
+        Udp.open { host = "0.0.0.0", port = 7000 }
+            identity
+            (\socket ->
+                socket.input
+                    |> Stream.into socket.output
+                    |> Task.mapError (Stream.errorToString >> Tcp.Failed)
+            )
+
+@docs Socket, Packet, open
+
+-}
+
+import Basics exposing (..)
+import Bytes
+import Descriptor
+import Host exposing (Bytes, Sink(..), Step(..), Stream(..), Task)
+import List exposing ((::))
+import Stream
+import String exposing (String)
+import Task
+import Tcp
+
+
+{-| What was sent at once, up to 65,507 bytes. Those of more than about 1,200 are cut on their way through most networks, and
+then get lost more often.
+
+`host` and `port` are where it came from, or where it is to go: an address as numbers, or a name, which is looked up for
+each packet. For many to one host, ask `Tcp.addresses` once.
+
+-}
+type alias Packet =
+    { host : String, port : Int, content : Bytes }
+
+
+{-| What comes, and where what is to be sent goes. If the program is slower than what comes, the system drops
+packets.
+
+A packet that went out has not arrived: nobody says so but an answer, so wait for one with `Task.timeout`.
+
+-}
+type alias Socket =
+    { input : Stream Stream.Error Packet, output : Sink Stream.Error Packet }
+
+
+{-| Open a socket at an address of this machine, use it, and close it whatever happens.
+
+`host` is an address as numbers, or `localhost`; `0.0.0.0` is every address of the machine, and `::` those of IPv6
+too. Port 0 is any free one, for a program that asks first.
+
+    Udp.open { host = "0.0.0.0", port = 0 }
+        Tcp.errorToString
+        (\socket ->
+            do
+                Sink.write { host = "192.168.1.9", port = 7000, content = Bytes.fromString "hello" } socket.output
+                Stream.first socket.input
+        )
+
+-}
+open : { host : String, port : Int } -> (Tcp.Error -> x) -> (Socket -> Task x a) -> Task x a
+open { host, port } failure use =
+    Task.bracket
+        (Task.mapError failure (bind host port))
+        Descriptor.closing
+        (\fd -> use { input = Plain (packets fd), output = Sink (\_ -> Task.succeed (drain fd)) })
+
+
+bind : String -> Int -> Task Tcp.Error Int
+bind host port =
+    Task.defer
+        (\_ ->
+            let
+                fd =
+                    Host.bind host port
+            in
+            if fd == -98 then
+                Task.fail Tcp.AddressInUse
+
+            else if fd < 0 then
+                Task.fail (Tcp.Failed (Host.message (negate fd)))
+
+            else
+                Task.succeed fd
+        )
+
+
+packets : Int -> Task Stream.Error (Step Stream.Error Packet)
+packets fd =
+    Host.ask (Host.packets fd) Descriptor.errorOf (\count some -> More (read some count 0) (packets fd))
+
+
+{-| The packets in what the runtime gives (runtime/src/udp.c), from a byte on: a header of 28 bytes and the content of each.
+-}
+read : String -> Int -> Int -> List Packet
+read some count at =
+    if count == 0 then
+        []
+
+    else
+        let
+            end =
+                at + 28 + Host.packetSize some at
+        in
+        { host = Host.packetHost some at
+        , port = Host.packetPort some at
+        , content = Bytes.slice (at + 28) end (Host.Bytes some)
+        }
+            :: read some (count - 1) end
+
+
+drain : Int -> Host.Drain Stream.Error Packet
+drain fd =
+    { to = -1, failure = Descriptor.errorOf, put = put fd "", end = Task.succeed () }
+
+
+{-| Sends packets, many together. `some` are those that go next.
+-}
+put : Int -> String -> List Packet -> Task Stream.Error ()
+put fd some list =
+    case list of
+        [] ->
+            send fd some
+
+        { host, port, content } :: rest ->
+            let
+                (Host.Bytes bytes) =
+                    content
+
+                before =
+                    Bytes.width (Host.Bytes some)
+
+                more =
+                    Host.packetAdd some host port bytes
+
+                after =
+                    Bytes.width (Host.Bytes more)
+            in
+            if port < 1 || port > 65535 then
+                Task.fail (Stream.Failed ("there is no port " ++ String.fromInt port))
+
+            else if after == before then
+                -- It is a name, not an address.
+                send fd more
+                    |> Task.andThen (\_ -> Tcp.addresses host |> Task.mapError (Tcp.errorToString >> Stream.Failed))
+                    |> Task.andThen (toOne fd port bytes)
+                    |> Task.andThen (\_ -> put fd "" rest)
+
+            else if after >= 65536 then
+                send fd more |> Task.andThen (\_ -> put fd "" rest)
+
+            else
+                put fd more rest
+
+
+send : Int -> String -> Task Stream.Error ()
+send fd some =
+    if some == "" then
+        Task.succeed ()
+
+    else
+        Host.ask (Host.packetsSend fd some) Descriptor.errorOf (\_ _ -> ())
+
+
+{-| To the first address the socket can send to: one for IPv4 cannot to those of IPv6.
+-}
+toOne : Int -> Int -> String -> List String -> Task Stream.Error ()
+toOne fd port bytes list =
+    case list of
+        [] ->
+            Task.succeed ()
+
+        address :: rest ->
+            send fd (Host.packetAdd "" address port bytes)
+                |> Task.onError
+                    (\error ->
+                        if rest == [] then
+                            Task.fail error
+
+                        else
+                            toOne fd port bytes rest
+                    )

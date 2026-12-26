@@ -440,6 +440,76 @@ listen =
     Nuni.Kernel.Host.listen
 
 
+{-| The same at a path.
+-}
+listenAt : String -> Int
+listenAt =
+    Nuni.Kernel.Host.listenAt
+
+
+{-| Closes a listening socket, and removes it if it is a file.
+-}
+unlisten : Int -> Int
+unlisten =
+    Nuni.Kernel.Host.unlisten
+
+
+{-| Connects to a socket that is a file.
+-}
+connectAt : String -> (Int -> String -> Int) -> Int
+connectAt =
+    Nuni.Kernel.Host.connectAt
+
+
+{-| A socket for packets (runtime/src/udp.c): a descriptor, or an error below 0.
+-}
+bind : String -> Int -> Int
+bind =
+    Nuni.Kernel.Host.bind
+
+
+{-| The next packets of one: how many, and they, together in a string.
+-}
+packets : Int -> (Int -> String -> Int) -> Int
+packets =
+    Nuni.Kernel.Host.packets
+
+
+{-| Sends packets that are together.
+-}
+packetsSend : Int -> String -> (Int -> String -> Int) -> Int
+packetsSend =
+    Nuni.Kernel.Host.packetsSend
+
+
+{-| Packets and one more to a host and port, or as they were if the host is no address but a name.
+-}
+packetAdd : String -> String -> Int -> String -> String
+packetAdd =
+    Nuni.Kernel.Host.packetAdd
+
+
+{-| How large the content is of the packet that begins at a byte.
+-}
+packetSize : String -> Int -> Int
+packetSize =
+    Nuni.Kernel.Host.packetSize
+
+
+{-| The port it came from.
+-}
+packetPort : String -> Int -> Int
+packetPort =
+    Nuni.Kernel.Host.packetPort
+
+
+{-| The address it came from.
+-}
+packetHost : String -> Int -> String
+packetHost =
+    Nuni.Kernel.Host.packetHost
+
+
 {-| Does operation `op` (runtime/src/host.c) on another thread.
 -}
 job : Int -> String -> String -> (Int -> String -> Int) -> Int
@@ -473,19 +543,19 @@ stopping =
     Nuni.Kernel.Host.stopping
 
 
-{-| `Tcp.listen`, given how to handle a descriptor; it fails with an error's number.
+{-| `Tcp.listen`, given how to listen and how to handle a descriptor; it fails with an error's number.
 
 If it is `gentle`, a signal that stops the program ends only what is `idle`, and the program goes on being
 cancelled once all handlers have ended, or after some seconds.
 
 -}
-serve : Bool -> String -> Int -> Int -> (Int -> Task Never ()) -> Task Int ()
-serve gentle host port limit handler =
+serve : Bool -> (() -> Int) -> Int -> (Int -> Task Never ()) -> Task Int ()
+serve gentle open_ limit handler =
     Task
         (\ok err ->
             let
                 fd =
-                    listen host port
+                    open_ ()
             in
             if fd < 0 then
                 err (negate fd)
@@ -507,7 +577,7 @@ serve gentle host port limit handler =
                             _ =
                                 serving (negate count)
                         in
-                        close fd
+                        unlisten fd
 
                     _ =
                         push (\_ _ -> end ())
@@ -554,7 +624,7 @@ acceptAll all gentle fd limit handler =
                 (\connection _ ->
                     if connection == -125 then
                         -- The program is to stop, and nobody waits to be accepted.
-                        close fd
+                        unlisten fd
 
                     else if connection < 0 then
                         -- Too many descriptors are open, or the client has gone.

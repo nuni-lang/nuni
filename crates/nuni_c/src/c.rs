@@ -91,6 +91,12 @@ const COMPUTE_MARK: &str = "#define NUNI_COMPUTE\n";
 /// The runtime's part for that.
 const COMPUTE: &str = include_str!("../../../runtime/src/compute.c");
 
+/// What a program that uses `Udp` starts with.
+const UDP_MARK: &str = "#define NUNI_UDP\n";
+
+/// The runtime's part for that.
+const UDP: &str = include_str!("../../../runtime/src/udp.c");
+
 /// The parts of the runtime only some programs have.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct Uses {
@@ -108,6 +114,8 @@ pub struct Uses {
     pub team: bool,
     /// `Task.compute`.
     pub compute: bool,
+    /// `Udp`.
+    pub udp: bool,
 }
 
 impl Uses {
@@ -122,6 +130,7 @@ impl Uses {
                 uses.deflate |= p.deflate();
                 uses.zstd |= p.zstd();
                 uses.compute |= *p == Prim::HostCompute;
+                uses.udp |= *p == Prim::HostBind;
                 uses.team |= matches!(p, Prim::ListParts | Prim::HostCompute);
             }
         }
@@ -139,6 +148,7 @@ impl Uses {
             (self.zstd, ZSTD_MARK),
             (self.team, TEAM_MARK),
             (self.compute, COMPUTE_MARK),
+            (self.udp, UDP_MARK),
         ];
         for (used, mark) in marks {
             text += if used { mark } else { "" };
@@ -147,6 +157,7 @@ impl Uses {
         let parts = [
             (self.team, TEAM),
             (self.compute, COMPUTE),
+            (self.udp, UDP),
             (self.sqlite, SQLITE),
             (self.crypto, CRYPTO),
             (self.tls, TLS),

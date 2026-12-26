@@ -1,0 +1,24 @@
+Ok (Just [("127.0.0.1",True,5),("127.0.0.1",True,0)])
+Ok (Just [("127.0.0.1",True,65507)])
+Err "Message too long"
+Err "there is no such host"
+Err "Address family not supported by protocol"
+Ok (Just True)
+Err "there is no port 0"
+Err "the address is in use"
+Err "Invalid argument"
+Ok Nothing
+Err "No such file or directory"
+Ok (Just 45150)
+Ok []
+Err "the address is in use"
+Ok []
+Ok (Just ())
+Err "the connection was refused"
+Ok (Just "again")
+Ok ()
+Err "the address is in use"
+Ok "mine"
+Err "File name too long"
+Err "No such file or directory"
+Err "No such file or directory"

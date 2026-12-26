@@ -432,7 +432,7 @@ than 8 seconds; then the task is cancelled, and what it is in, such as `Sqlite.w
 -}
 serve : { host : String, port : Int, limit : Int } -> (Request -> Task Never Response) -> Task String ()
 serve config handler =
-    Host.serve True config.host config.port config.limit (\fd -> requests handler (Host.peer fd) fd Bytes.empty)
+    Host.serve True (\_ -> Host.listen config.host config.port) config.limit (\fd -> requests handler (Host.peer fd) fd Bytes.empty)
         |> Task.mapError
             (\code ->
                 if code == 98 then

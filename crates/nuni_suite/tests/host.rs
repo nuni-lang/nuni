@@ -11,7 +11,7 @@ use nuni_driver::{Roots, Stages};
 use nuni_suite::backend::{EVERY, binary, build, checked, development, side_by_side};
 
 /// Each program, and what it reads from standard input.
-const PROGRAMS: [(&str, &[u8]); 40] = [
+const PROGRAMS: [(&str, &[u8]); 41] = [
     ("TakeAndMap", b""),
     ("ParallelValues", b""),
     ("ParallelSharing", b""),
@@ -42,6 +42,7 @@ const PROGRAMS: [(&str, &[u8]); 40] = [
     ("StepsByHand", b""),
     ("Children", b""),
     ("Files", b"one\r\ntwo\n\nstop\nrest \xff\nend"),
+    ("Sockets", b""),
     ("Watching", b"no terminal\n"),
     ("Closed", b""),
     ("Streams", b""),
@@ -260,7 +261,7 @@ fn check_programs(programs: &[(&str, &[u8])]) {
                 .arg(program)
                 .args(match name {
                     "Files" => vec!["files".into(), "é".into()],
-                    "Network" | "Bodies" | "Transfer" => vec![free_port().to_string()],
+                    "Network" | "Sockets" | "Bodies" | "Transfer" => vec![free_port().to_string()],
                     "Tls" => server.as_ref().expect("started").ports.clone(),
                     _ => Vec::new(),
                 })

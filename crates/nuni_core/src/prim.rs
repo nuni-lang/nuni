@@ -184,6 +184,7 @@ impl Prim {
                 | Prim::HostRoom | Prim::HostSettle | Prim::HostSleep | Prim::HostReceive | Prim::HostReadAt | Prim::HostReceiveInto | Prim::HostLine
                 | Prim::HostStart | Prim::HostExited | Prim::HostHangup
                 | Prim::HostTransfer | Prim::HostAccept | Prim::HostSend | Prim::HostSendPair | Prim::HostJob | Prim::HostConnect
+                | Prim::HostConnectAt | Prim::HostPackets | Prim::HostPacketsSend | Prim::HostPacketAdd
                 | Prim::HostCellWait | Prim::HostJsonPushString | Prim::HostJsonPushName | Prim::HostJsonPushInt | Prim::HostJsonPushFloat
                 | Prim::HostSql | Prim::HostSqlPushInt | Prim::HostSqlPushFloat | Prim::HostSqlPushText
                 | Prim::HostCryptoPassword | Prim::HostCryptoAdd | Prim::HostTlsSecure
@@ -611,6 +612,26 @@ prims! {
     HostClose: "Host.close" (Int) -> Int, "nuni_host_close";
     /// Listens at an address: a descriptor, or an error below 0.
     HostListen: "Host.listen" (String, Int) -> Int, "nuni_host_listen";
+    /// The same at a path.
+    HostListenAt: "Host.listenAt" (String) -> Int, "nuni_host_listen_at";
+    /// Closes a listening socket, and removes it if it is a file.
+    HostUnlisten: "Host.unlisten" (Int) -> Int, "nuni_host_unlisten";
+    /// Connects to a socket that is a file.
+    HostConnectAt: "Host.connectAt" (String, Then) -> Int, "nuni_host_connect_at";
+    /// A socket for packets at an address: a descriptor, or an error below 0.
+    HostBind: "Host.bind" (String, Int) -> Int, "nuni_host_bind";
+    /// The next packets of one, together.
+    HostPackets: "Host.packets" (Int, Then) -> Int, "nuni_host_packets";
+    /// Sends packets that are together.
+    HostPacketsSend: "Host.packetsSend" (Int, String, Then) -> Int, "nuni_host_packets_send";
+    /// Packets and one more, or as they were if its host is no address.
+    HostPacketAdd: "Host.packetAdd" (String, String, Int, String) -> String, "nuni_host_packet_add";
+    /// How large the packet is that begins at a byte.
+    HostPacketSize: "Host.packetSize" (String, Int) -> Int, "nuni_host_packet_size";
+    /// The port it came from.
+    HostPacketPort: "Host.packetPort" (String, Int) -> Int, "nuni_host_packet_port";
+    /// The address it came from.
+    HostPacketHost: "Host.packetHost" (String, Int) -> String, "nuni_host_packet_host";
     /// The port of a listening socket.
     HostPort: "Host.portOf" (Int) -> Int, "nuni_host_port";
     /// Writes to standard output (1) or error (2).
