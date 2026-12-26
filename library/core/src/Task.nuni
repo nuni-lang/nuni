@@ -281,7 +281,7 @@ raceAll group ok err tasks =
 {-| Give a task so many milliseconds. If the timer wins, cancel the task and give `Nothing`.
 The first to finish on the event loop wins. Directly nested timeouts pass a finished result
 out together, so a timeout around a timeout cannot discard a completed `Cell.wait`.
-Further work inside the timeout, such as an `andThen`, can still be cancelled.
+Further work inside the timeout, such as a `map` or an `andThen`, can still be cancelled.
 -}
 timeout : Float -> Task x a -> Task x (Maybe a)
 timeout ms (Host.Task run) =

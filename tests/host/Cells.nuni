@@ -128,7 +128,8 @@ impatient : State -> Task x ()
 impatient state =
     repeat 30
         (\i ->
-            Task.race (Cell.wait pop state.queue |> Task.map Just) [ Task.sleep (toFloat (modBy 3 i)) |> Task.map (\_ -> Nothing) ]
+            -- Not a race with `Cell.wait … |> Task.map Just`: that can end between the two, and what was taken is lost.
+            Task.timeout (toFloat (modBy 3 i)) (Cell.wait pop state.queue)
                 |> Task.andThen
                     (\got ->
                         case got of
