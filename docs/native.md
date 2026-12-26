@@ -93,11 +93,42 @@ compiling them.
 
 Later: brotli when HTTP needs it, levels, and compressed answers from `Http.serve`.
 
-## 4. `Archive`
+## 4. `Archive`: a proposal
 
 Many files in one: tar and ZIP, written in nuni over `Compress`. It is in `nuni/core` as ZIP needs a CRC-32 in C, which nobody else has to
-see. A tar is read and written as a stream; a ZIP is written as one, but has its list of files at the end, so reading it needs
-something like `File.readAt`. It gets a proposal of its own.
+see.
+
+```nuni
+module Archive exposing (File, file, fromDisk, tar, zip, readTar, Zip, openZip, files, content, Error(..), errorToString)
+
+type alias File =
+    { name : String, size : Int, modified : Time.Posix }
+
+-- Writing: each file with its content, as a stream. A tar needs the size first.
+tar : Stream x ( File, Stream x Bytes ) -> Stream x Bytes
+zip : Stream x ( File, Stream x Bytes ) -> Stream x Bytes
+
+file : String -> Bytes -> ( File, Stream x Bytes )
+fromDisk : String -> String -> Task File.Error ( File, Stream File.Error Bytes )   -- its name, then its path
+
+-- Reading a tar: from the first file to the last, as it comes.
+readTar : (Error -> x) -> (File -> Stream x Bytes -> Task x ()) -> Stream x Bytes -> Task x ()
+
+-- Reading a ZIP: any file, in any order, from one on the disk.
+openZip : String -> (Error -> x) -> (Zip x -> Task x a) -> Task x a
+files : Zip x -> List File
+content : File -> Zip x -> Stream x Bytes
+
+type Error = NotOpened File.Error | Damaged String | Unsafe String
+```
+
+- `readTar` gives each file to a function, not a stream of files: the content is on the way past, so it can be read only then. What the function
+  leaves unread is skipped.
+- A name that leads out of where it is unpacked (`/etc/passwd`, `../../x`) is an error, `Unsafe`. So unpacking to a directory is
+  safe without a thought. Links and devices are skipped.
+- Every file of a ZIP is checked against its CRC-32, and each is packed with deflate. Files above 4 GB work in both. ZIPs with passwords do not.
+- For reading a ZIP `File` gets `streamFrom : { from : Int, length : Int } -> String -> Stream Error Bytes`, which is of use by itself: a
+  server that answers for a part of a file needs it.
 
 ## 5. `Task.compute`
 
