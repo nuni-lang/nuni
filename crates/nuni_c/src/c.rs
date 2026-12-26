@@ -85,6 +85,12 @@ const TEAM_MARK: &str = "#define NUNI_TEAM\n";
 /// The runtime's part for that.
 const TEAM: &str = include_str!("../../../runtime/src/parallel.c");
 
+/// What a program that uses `Task.compute` starts with, besides that.
+const COMPUTE_MARK: &str = "#define NUNI_COMPUTE\n";
+
+/// The runtime's part for that.
+const COMPUTE: &str = include_str!("../../../runtime/src/compute.c");
+
 /// The parts of the runtime only some programs have.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct Uses {
@@ -98,8 +104,10 @@ pub struct Uses {
     pub deflate: bool,
     /// zstd, which has to be linked.
     pub zstd: bool,
-    /// `List.parallelMap`.
+    /// `List.parallelMap`, or `Task.compute`, which has the same marks.
     pub team: bool,
+    /// `Task.compute`.
+    pub compute: bool,
 }
 
 impl Uses {
@@ -113,7 +121,8 @@ impl Uses {
                 uses.tls |= p.tls();
                 uses.deflate |= p.deflate();
                 uses.zstd |= p.zstd();
-                uses.team |= *p == Prim::ListParts;
+                uses.compute |= *p == Prim::HostCompute;
+                uses.team |= matches!(p, Prim::ListParts | Prim::HostCompute);
             }
         }
         uses
@@ -129,6 +138,7 @@ impl Uses {
             (self.deflate, DEFLATE_MARK),
             (self.zstd, ZSTD_MARK),
             (self.team, TEAM_MARK),
+            (self.compute, COMPUTE_MARK),
         ];
         for (used, mark) in marks {
             text += if used { mark } else { "" };
@@ -136,6 +146,7 @@ impl Uses {
         text += &RUNTIME.concat();
         let parts = [
             (self.team, TEAM),
+            (self.compute, COMPUTE),
             (self.sqlite, SQLITE),
             (self.crypto, CRYPTO),
             (self.tls, TLS),

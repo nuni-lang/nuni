@@ -14,7 +14,7 @@ COMMANDS
       too deep) and out-of-memory (21). `Int` is 64 bits and wraps; dividing by zero gives 0.
       NUNI_MEMORY (a size such as 512M) limits the program's memory; the default is the
       machine's or its cgroup's.
-      NUNI_CORES is how many cores its servers and List.parallelMap use; the default is all it may.
+      NUNI_CORES is how many cores its servers, List.parallelMap and Task.compute use; the default is all it may.
 
   nuni build [--release] [-o OUT] [--message-format FORMAT] [file | directory]
       Compiles a native program that runs its `main`, a `Task String ()` (if it fails, its

@@ -1,0 +1,99 @@
+module Main exposing (main)
+
+{-| Requests on several cores that have others calculate for them, and a server that ends before some are done. -}
+
+import Bytes
+import Cell exposing (Cell)
+import Console
+import Dict exposing (Dict)
+import Env
+import Sink
+import Stream
+import Task exposing (Task)
+import Tcp
+
+
+sieve : Int -> List Int
+sieve n =
+    List.filter (\k -> List.all (\d -> d * d > k || modBy d k /= 0) (List.range 2 (min 40 (k - 1)))) (List.range 2 n)
+
+
+index : List String -> Dict String Int
+index lines =
+    List.foldl (\line all -> Dict.update line (\old -> Just (Maybe.withDefault 0 old + 1)) all) Dict.empty lines
+
+
+forever : Int -> Int
+forever n =
+    if n < 0 then
+        n
+
+    else
+        forever (modBy 1000000 (n + 1))
+
+
+handle : Cell (Dict String Int) -> Tcp.Connection -> Task Never ()
+handle seen connection =
+    let
+        answer =
+            do
+                bytes <- Stream.first connection.input
+                let
+                    text =
+                        Maybe.withDefault "?" (Maybe.andThen Bytes.toString bytes)
+
+                    lines =
+                        List.map (\n -> String.slice (modBy 9 n) (modBy 9 n + 12) text) (List.range 1 700)
+                before <- Cell.read seen
+                ( primes, words ) <-
+                    Task.map2 Tuple.pair
+                        (Task.compute (\_ -> List.length (sieve (String.length text * 40))))
+                        (Task.compute (\_ -> Dict.union (index lines) before))
+                Cell.update (\old -> ( Dict.union words old, () )) seen
+                _ <- Task.timeout 1 (Task.compute (\_ -> index (List.concat (List.repeat 60 lines))))
+                Sink.write (Bytes.fromString (String.fromInt primes ++ " " ++ String.fromInt (List.length (Dict.keys words) - Dict.size words))) connection.output
+    in
+    answer |> Task.onError (\_ -> Task.succeed ())
+
+
+client : Int -> Int -> Task String String
+client port n =
+    Tcp.connect { host = "127.0.0.1", port = port }
+        Tcp.errorToString
+        (\connection ->
+            do
+                Sink.write (Bytes.fromString (String.repeat 10 (String.padLeft 9 '0' (String.fromInt (modBy 5 n))))) connection.output
+                    |> Task.mapError Stream.errorToString
+                answer <- Stream.collect connection.input |> Task.mapError Stream.errorToString
+                Task.succeed (Maybe.withDefault "?" (Bytes.toString answer))
+        )
+
+
+{-| A server whose only request leaves a calculation that never ends. -}
+endless : Tcp.Connection -> Task Never ()
+endless connection =
+    do
+        first <- Stream.first connection.input |> Task.onError (\_ -> Task.succeed Nothing)
+        _ <- Task.timeout 5 (Task.compute (\_ -> forever (Bytes.width (Maybe.withDefault Bytes.empty first))))
+        Sink.write (Bytes.fromString "left") connection.output |> Task.onError (\_ -> Task.succeed ())
+
+
+main : Task String ()
+main =
+    let
+        port =
+            Maybe.withDefault 0 (Maybe.andThen String.toInt (List.head Env.arguments))
+
+        listening handler =
+            Tcp.listen { host = "127.0.0.1", port = port, limit = 100 } handler |> Task.mapError Tcp.errorToString |> Task.map (\_ -> [])
+    in
+    do
+        seen <- Cell.new Dict.empty
+        answers <- Task.race (listening (handle seen)) [ Task.concurrent (List.map (client port) (List.range 1 60)) ]
+        Console.print (String.fromInt (List.length answers) ++ " " ++ Debug.toString (Dict.keys (index answers)))
+        words <- Cell.read seen
+        Console.print (String.fromInt (Dict.size words))
+        left <- Task.race (listening endless) [ client port 1 |> Task.map List.singleton ]
+        Console.print (String.join " " left)
+        after <- Task.compute (\_ -> List.length (sieve 1000))
+        Console.print (String.fromInt after)

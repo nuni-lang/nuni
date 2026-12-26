@@ -304,6 +304,20 @@ Opening a file and asking for its size went to a thread of the pool, which took 
 is done at once if the path is in the system's memory (`openat2` with `RESOLVE_CACHED`), as then it waits for no disk. A ZIP is read
 from one descriptor by position, where each of its files was opened twice before (3.10 s).
 
+## Calculations on another core
+
+`Task.compute` (`--release`, Ryzen 5900X), in ms; [parallel](parallel.md) has the server.
+
+| | There | Here |
+| --- | --- | --- |
+| Sum up a tree of a million nodes made here | 3.7 | 3.3 |
+| Make one | 14.4 | 7.2 |
+| 8 times `fib 38` | 70 | 334 |
+| Ask for a number, for each of 100,000 | 0.012 | |
+
+1,000 results of 2.6 MB each, one after another: 370 page faults in all, so their memory is used again. A program without
+`Task.compute` has none of its code.
+
 ## Found on the way
 
 - Function values holding other function values doubled their shape at each level: 118 nodes became 73,912.

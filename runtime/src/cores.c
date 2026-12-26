@@ -93,12 +93,17 @@ static void *nuni_core_thread(void *arg) {
     }
     nuni_drop(c->begin);
     nuni_group_free(c->group);
+    int read = 0;
+#ifdef NUNI_COMPUTE
+    read = nuni_calcs_left();
+#endif
     nuni_loop_end();
 #ifdef NUNI_CHECK
-    nuni_check_empty(nuni_live_objects());
+    if (!read) nuni_check_empty(nuni_live_objects());
 #endif
     free(nuni_dead.items);
-    nuni_heap_end();
+    /* A calculation nobody waits for may still read this heap, which then stays. */
+    if (!read) nuni_heap_end();
 #ifndef __SANITIZE_ADDRESS__ /* It unmaps the stack itself. */
     stack_t none = {.ss_flags = SS_DISABLE};
     sigaltstack(&none, NULL);

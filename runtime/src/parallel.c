@@ -233,7 +233,12 @@ static void nuni_find_held(nuni_words *made, nuni_words *held) {
             nuni_hdr *h = NUNI_H(*at);
             if (h->large & NUNI_SEEN) continue;
             if (!(h->large & NUNI_LOCAL)) {
-                if (__atomic_load_n(&h->rc, __ATOMIC_RELAXED) != 0) nuni_words_add(held, *at);
+#ifdef __SANITIZE_THREAD__
+                /* The one that asked counts it meanwhile (compute.c). Whether it is 0 never changes. */
+                if (!nuni_computes)
+#endif
+                    if (__atomic_load_n(&h->rc, __ATOMIC_RELAXED) == 0) continue;
+                nuni_words_add(held, *at);
                 continue;
             }
             h->large &= (uint8_t)~NUNI_LOCAL;
@@ -310,20 +315,59 @@ static void nuni_count_held(void) {
     }
 }
 
-/* The helpers. */
+/* Threads that run the program's functions. */
 
 typedef struct {
     char *guard;
     void *signal_stack;
+    void (*run)(int me);
     int me;
-} nuni_helper;
+} nuni_deep;
 
-static void *nuni_helper_thread(void *arg) {
-    nuni_helper with = *(nuni_helper *)arg;
+static void *nuni_deep_thread(void *arg) {
+    nuni_deep with = *(nuni_deep *)arg;
     free(arg);
     nuni_guard = with.guard;
     nuni_heap_start();
     nuni_use_signal_stack(with.signal_stack);
+    with.run(with.me);
+    return NULL;
+}
+
+/* Starts a thread that runs `run`, which never ends, with as large a stack as the first: 0 if the system refuses. */
+static int nuni_start_deep(void (*run)(int me), int me) {
+    sigset_t outside, before;
+    /* Signals from outside are the first thread's. */
+    sigfillset(&outside);
+    sigdelset(&outside, SIGSEGV);
+    sigdelset(&outside, SIGBUS);
+    sigdelset(&outside, SIGFPE);
+    sigdelset(&outside, SIGILL);
+    sigdelset(&outside, SIGABRT);
+    size_t stack = NUNI_STACK_BYTES;
+    nuni_deep *with = nuni_need(malloc(sizeof *with));
+    *with = (nuni_deep){nuni_map_stack(&stack), nuni_map_signal_stack(), run, me};
+    pthread_attr_t attr;
+    pthread_t thread;
+    if (with->guard && with->signal_stack != MAP_FAILED && pthread_attr_init(&attr) == 0) {
+        pthread_sigmask(SIG_SETMASK, &outside, &before);
+        int runs = pthread_attr_setstack(&attr, with->guard + NUNI_GUARD, stack) == 0 &&
+                   pthread_create(&thread, &attr, nuni_deep_thread, with) == 0;
+        pthread_sigmask(SIG_SETMASK, &before, NULL);
+        pthread_attr_destroy(&attr);
+        if (runs) {
+            pthread_detach(thread);
+            return 1;
+        }
+    }
+    if (with->guard) munmap(with->guard, NUNI_GUARD + stack);
+    if (with->signal_stack != MAP_FAILED) munmap(with->signal_stack, NUNI_SIGNAL_STACK);
+    free(with);
+    return 0;
+}
+
+/* What helper `me` does. */
+static void nuni_help(int me) {
     for (unsigned long long round = 0;;) {
         pthread_mutex_lock(&nuni_team.lock);
         while (!nuni_team.open || nuni_team.round == round) pthread_cond_wait(&nuni_team.wake, &nuni_team.lock);
@@ -333,49 +377,21 @@ static void *nuni_helper_thread(void *arg) {
         pthread_mutex_unlock(&nuni_team.lock);
         if (!joins) continue;
         nuni_team_wake();
-        nuni_team.step(with.me);
+        nuni_team.step(me);
         pthread_mutex_lock(&nuni_team.lock);
         if (--nuni_team.inside == 0) pthread_cond_signal(&nuni_team.left);
         pthread_mutex_unlock(&nuni_team.lock);
     }
-    return NULL;
 }
 
 /* Starts helpers until there are `most`, or the system refuses. */
 static void nuni_team_start(int most) {
     if (nuni_team.helpers == most || nuni_team.refused) return;
     if (!nuni_team.members) nuni_team.members = nuni_need(calloc((size_t)most + 1, sizeof *nuni_team.members));
-    sigset_t outside, before;
-    /* Signals from outside are the first thread's. */
-    sigfillset(&outside);
-    sigdelset(&outside, SIGSEGV);
-    sigdelset(&outside, SIGBUS);
-    sigdelset(&outside, SIGFPE);
-    sigdelset(&outside, SIGILL);
-    sigdelset(&outside, SIGABRT);
-    pthread_sigmask(SIG_SETMASK, &outside, &before);
     while (nuni_team.helpers < most && !nuni_team.refused) {
-        size_t stack = NUNI_STACK_BYTES;
-        nuni_helper *with = nuni_need(malloc(sizeof *with));
-        *with = (nuni_helper){nuni_map_stack(&stack), nuni_map_signal_stack(), nuni_team.helpers + 1};
-        pthread_attr_t attr;
-        pthread_t thread;
-        if (with->guard && with->signal_stack != MAP_FAILED && pthread_attr_init(&attr) == 0) {
-            if (pthread_attr_setstack(&attr, with->guard + NUNI_GUARD, stack) == 0 &&
-                pthread_create(&thread, &attr, nuni_helper_thread, with) == 0) {
-                pthread_detach(thread);
-                pthread_attr_destroy(&attr);
-                nuni_team.helpers++;
-                continue;
-            }
-            pthread_attr_destroy(&attr);
-        }
-        nuni_team.refused = 1;
-        if (with->guard) munmap(with->guard, NUNI_GUARD + stack);
-        if (with->signal_stack != MAP_FAILED) munmap(with->signal_stack, NUNI_SIGNAL_STACK);
-        free(with);
+        if (nuni_start_deep(nuni_help, nuni_team.helpers + 1)) nuni_team.helpers++;
+        else nuni_team.refused = 1;
     }
-    pthread_sigmask(SIG_SETMASK, &before, NULL);
 }
 
 /* Calls `work`, borrowed, for the parts of a list of `size` elements: with the number of its first and how many

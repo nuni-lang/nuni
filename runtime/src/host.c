@@ -31,12 +31,13 @@
 
 extern char **environ;
 
-enum { NUNI_RUNS, NUNI_READY, NUNI_READS, NUNI_WRITES, NUNI_SLEEPS, NUNI_WORKS, NUNI_JOINS, NUNI_ROOM, NUNI_CHANGES, NUNI_AWAITS, NUNI_EXITS, NUNI_HANGUP };
+enum { NUNI_RUNS, NUNI_READY, NUNI_READS, NUNI_WRITES, NUNI_SLEEPS, NUNI_WORKS, NUNI_JOINS, NUNI_ROOM, NUNI_CHANGES, NUNI_CALCULATES, NUNI_AWAITS, NUNI_EXITS, NUNI_HANGUP };
 
 typedef struct nuni_fiber nuni_fiber;
 typedef struct nuni_group nuni_group;
 typedef struct nuni_job nuni_job;
 typedef struct nuni_core nuni_core;
+typedef struct nuni_calc nuni_calc;
 
 typedef struct nuni_cleanup {
     struct nuni_cleanup *under;
@@ -99,6 +100,8 @@ typedef struct {
     nuni_core *core;
     /* Fibers whose cells have changed (cells.c). */
     struct nuni_waiting *changed;
+    /* Calculations of this thread that are done, under their lock (compute.c). */
+    nuni_calc *calculated;
 } nuni_hosting;
 
 NUNI_OWN nuni_hosting nuni_host;
@@ -114,6 +117,11 @@ static void nuni_wake(int event) {
 static atomic_int nuni_servers, nuni_draining, nuni_listeners;
 
 static void nuni_cell_leave(nuni_fiber *f);
+#ifdef NUNI_COMPUTE
+static void nuni_calc_leave(nuni_fiber *f);
+static void nuni_calcs_done(void);
+static int nuni_calcs_left(void);
+#endif
 static void nuni_latch_leave(nuni_fiber *f);
 static void nuni_cells_heard(void);
 static void nuni_cores_stop(nuni_group *g);
@@ -1617,6 +1625,9 @@ static void nuni_cancel(nuni_fiber *f) {
             break;
         case NUNI_ROOM: f->of->acceptor = NULL; break;
         case NUNI_CHANGES: nuni_cell_leave(f); break;
+#ifdef NUNI_COMPUTE
+        case NUNI_CALCULATES: nuni_calc_leave(f); break;
+#endif
         case NUNI_HANGUP: nuni_files[f->fd].hangup = NULL; break;
         case NUNI_AWAITS: nuni_latch_leave(f); break;
         default: break;
@@ -1812,6 +1823,9 @@ static void nuni_poll(int timeout) {
             if (read(nuni_host.event, &count, sizeof count) < 0) {}
             nuni_jobs_done();
             nuni_cells_heard();
+#ifdef NUNI_COMPUTE
+            nuni_calcs_done();
+#endif
             nuni_cores_heard();
             continue;
         }
@@ -1965,6 +1979,9 @@ static void nuni_host_run(void) {
         raise(nuni_signal);
     }
 #else
+#ifdef NUNI_COMPUTE
+    if (nuni_calcs_left()) nuni_stuck++;
+#endif
     nuni_loop_end();
     close(nuni_host.event);
 #endif

@@ -11,12 +11,13 @@ use nuni_driver::{Roots, Stages};
 use nuni_suite::backend::{EVERY, binary, build, checked, development, side_by_side};
 
 /// Each program, and what it reads from standard input.
-const PROGRAMS: [(&str, &[u8]); 38] = [
+const PROGRAMS: [(&str, &[u8]); 39] = [
     ("TakeAndMap", b""),
     ("ParallelValues", b""),
     ("ParallelSharing", b""),
     ("ParallelWork", b""),
     ("ParallelPages", b""),
+    ("Compute", b""),
     ("Json", b""),
     ("JsonDerived", b""),
     ("JsonBridges", b""),
@@ -682,6 +683,17 @@ fn agrees_on_six_cores_with(name: &str, more: &[String], env: &[(&str, &std::ffi
         let said = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr), ran.status.code());
         assert_eq!((&*said.0, &*said.1, said.2), (&*want, "", Some(0)), "{program:?}");
     }
+}
+
+/// What a calculation on another thread reads is used and changed meanwhile, and a server may end before it does.
+#[test]
+fn calculations_share_what_they_are_given() {
+    agrees_on_six_cores("Compute");
+}
+
+#[test]
+fn servers_calculate_beside_their_requests() {
+    agrees_on_six_cores("ComputeServer");
 }
 
 /// Servers on several cores begun and cancelled again and again, with connections in all states.

@@ -2,7 +2,7 @@ module Task exposing
     ( Task, succeed, fail
     , map, map2, map3, andThen, sequence, forEach
     , onError, mapError, attempt, fromResult
-    , concurrent, race, timeout, sleep
+    , concurrent, race, timeout, sleep, compute
     , finally, bracket, defer
     )
 
@@ -26,7 +26,7 @@ run twice does its work twice.
 
 # Many at once
 
-@docs concurrent, race, timeout, sleep
+@docs concurrent, race, timeout, sleep, compute
 
 
 # Cleaning up
@@ -328,6 +328,53 @@ timeout ms (Host.Task run) =
 sleep : Float -> Task x ()
 sleep ms =
     Host.Task (\ok _ -> Host.sleep ms (\_ _ -> ok ()))
+
+
+{-| A long calculation on another core. The task waits for it as for a file, while the program's other tasks, such as
+the requests of a server, go on.
+
+    report : List Hit -> Task Never Http.Response
+    report hits =
+        Task.compute (\_ -> summarize hits)
+            |> Task.map Http.html
+
+What the function uses is not copied, however large it is. Asking for a result takes some 20 microseconds, so
+it pays from about a millisecond on. Several calculations run at once, as many as there are cores:
+
+    Task.concurrent (List.map (\day -> Task.compute (\_ -> summarize day)) days)
+
+A task that is cancelled, as by `timeout`, does not wait for its calculation. One that has begun still runs to its end,
+and its result is dropped.
+
+To share out a single list where nothing else has to go on meanwhile, use `List.parallelMap`.
+
+-}
+compute : (() -> a) -> Task x a
+compute work =
+    Host.Task (\ok _ -> elsewhere (calculate work) (\_ result -> ok (computed result ())))
+
+
+elsewhere : (Int -> (() -> a)) -> (Int -> String -> Int) -> Int
+elsewhere =
+    Nuni.Kernel.Host.compute
+
+
+{-| The runtime passes the function that `calculate` made on as a string.
+-}
+computed : String -> (() -> a)
+computed =
+    Nuni.Kernel.Host.computed
+
+
+{-| What the other core calls. It gives the result in a function, as the runtime knows nothing of its type.
+-}
+calculate : (() -> a) -> Int -> (() -> a)
+calculate work _ =
+    let
+        made =
+            work ()
+    in
+    \_ -> made
 
 
 {-| Run a task, then a last one, exactly once and not interrupted: whether the first ended, failed or was

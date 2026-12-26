@@ -51,6 +51,8 @@ typedef struct nuni_page {
 typedef struct nuni_segment {
     nuni_page pages[NUNI_PAGES];
     struct nuni_segment *next;
+    /* Whether it is the computers', whose pages other threads may have (compute.c). */
+    int lent;
 } nuni_segment;
 
 _Static_assert(sizeof(nuni_segment) <= NUNI_PAGE, "a segment's records fit its first page");
@@ -113,6 +115,19 @@ static void nuni_keep(size_t pages) {
     atomic_fetch_add_explicit(&nuni_all_kept, pages, memory_order_relaxed);
 }
 
+#ifdef NUNI_COMPUTE
+/* Whether this thread is one that calculates for others (compute.c), and how many of its pages are full. */
+NUNI_OWN int nuni_computes;
+NUNI_OWN size_t nuni_full_pages;
+
+/* The empty pages of such threads that others gave back. */
+static struct {
+    pthread_mutex_t lock;
+    nuni_page *first;
+    atomic_size_t kept;
+} nuni_spare = {.lock = PTHREAD_MUTEX_INITIALIZER};
+#endif
+
 static size_t nuni_kept(void) { return atomic_load_explicit(&nuni_all_kept, memory_order_relaxed); }
 
 /* Gives back the memory of this thread's empty pages but `most`. */
@@ -134,6 +149,9 @@ static void nuni_pool_rest(void) {
 #ifdef NUNI_TEAM
 static void nuni_lent_drain(void);
 #endif
+#ifdef NUNI_COMPUTE
+static void nuni_spare_drain(void);
+#endif
 
 /* Counts `bytes` more as held, if they are within the limit. */
 static int nuni_hold(size_t bytes) {
@@ -146,6 +164,9 @@ static int nuni_hold(size_t bytes) {
     if (nuni_pool.kept && nuni_kept() > nuni_pool_room()) nuni_pool_drain(0);
 #ifdef NUNI_TEAM
     if (nuni_local && nuni_kept() > nuni_pool_room()) nuni_lent_drain();
+#endif
+#ifdef NUNI_COMPUTE
+    if (nuni_spare.kept && nuni_kept() > nuni_pool_room()) nuni_spare_drain();
 #endif
     return 1;
 }
@@ -177,6 +198,9 @@ static int nuni_map_segment(void) {
     if (nuni_segments == NULL) nuni_small_pages(at + before, NUNI_HUGE);
     nuni_segment *segment = (nuni_segment *)(at + before);
     segment->next = nuni_segments;
+#ifdef NUNI_COMPUTE
+    segment->lent = nuni_computes;
+#endif
     nuni_segments = segment;
     nuni_segment_used = 1;
     return 1;
@@ -251,13 +275,63 @@ static nuni_page *nuni_borrow(uint32_t words) {
 }
 #endif
 
+#ifdef NUNI_COMPUTE
+/* Gives back the memory of the spare pages. */
+static __attribute__((noinline)) void nuni_spare_drain(void) {
+    pthread_mutex_lock(&nuni_spare.lock);
+    for (nuni_page *page = nuni_spare.first; nuni_spare.kept > 0; page = page->next) {
+        if (!page->full) continue;
+        madvise(nuni_page_start(page), NUNI_PAGE, MADV_DONTNEED);
+        page->full = 0;
+        nuni_spare.kept--;
+        atomic_fetch_sub_explicit(&nuni_all_kept, 1, memory_order_relaxed);
+    }
+    pthread_mutex_unlock(&nuni_spare.lock);
+}
+
+/* Whether `page`, empty and out of its list, is of a computer and this thread is none: it then goes back. */
+static int nuni_page_returns(nuni_page *page) {
+    if (nuni_computes || !((nuni_segment *)((uintptr_t)page & ~(NUNI_SEGMENT - 1)))->lent) return 0;
+    page->full = nuni_spare.kept < NUNI_POOL && nuni_kept() < nuni_pool_room();
+    if (!page->full) madvise(nuni_page_start(page), NUNI_PAGE, MADV_DONTNEED);
+    pthread_mutex_lock(&nuni_spare.lock);
+    if (page->full) {
+        nuni_spare.kept++;
+        atomic_fetch_add_explicit(&nuni_all_kept, 1, memory_order_relaxed);
+    }
+    page->next = nuni_spare.first;
+    nuni_spare.first = page;
+    pthread_mutex_unlock(&nuni_spare.lock);
+    return 1;
+}
+
+/* Takes some spare pages into this computer's pool. */
+static void nuni_take_spare(void) {
+    pthread_mutex_lock(&nuni_spare.lock);
+    for (int i = 0; i < NUNI_BATCH && nuni_spare.first != NULL; i++) {
+        nuni_page *page = nuni_spare.first;
+        nuni_spare.first = page->next;
+        nuni_spare.kept -= page->full;
+        nuni_pool.kept += page->full;
+        page->next = nuni_pool.first;
+        nuni_pool.first = page;
+    }
+    pthread_mutex_unlock(&nuni_spare.lock);
+}
+#else
+#define nuni_computes 0
+#endif
+
 /* An empty page for cells of `words` words, linked, or one that was lent. */
 static nuni_page *nuni_new_page(uint32_t words) {
 #ifdef NUNI_TEAM
-    if (nuni_local) {
+    if (nuni_local && !nuni_computes) {
         nuni_page *lent = nuni_borrow(words);
         if (lent != NULL) return lent;
     }
+#endif
+#ifdef NUNI_COMPUTE
+    if (nuni_computes && nuni_pool.first == NULL) nuni_take_spare();
 #endif
     if (!nuni_hold(NUNI_PAGE)) nuni_out_of_memory();
     nuni_page *page = nuni_pool.first;
@@ -304,6 +378,9 @@ static __attribute__((noinline)) void *nuni_find_cell(uint32_t words) {
         cell = nuni_fresh_cell(page);
         if (cell != NULL) return cell;
         page->full = 1;
+#ifdef NUNI_COMPUTE
+        nuni_full_pages++;
+#endif
         nuni_unlink(page);
     }
 }
@@ -322,21 +399,31 @@ static size_t nuni_pool_limit(void) {
     return most > NUNI_POOL ? most : NUNI_POOL;
 }
 
+/* Takes `page`, which is empty, out of its size's list. */
+static void nuni_page_retire(nuni_page *page) {
+    nuni_unlink(page);
+    nuni_unhold(NUNI_PAGE);
+#ifdef NUNI_COMPUTE
+    if (nuni_page_returns(page)) return;
+#endif
+    page->full = nuni_pool.kept < nuni_pool_limit() && nuni_kept() < nuni_pool_room();
+    if (page->full) nuni_keep(1);
+    else madvise(nuni_page_start(page), NUNI_PAGE, MADV_DONTNEED);
+    page->next = nuni_pool.first;
+    nuni_pool.first = page;
+}
+
 /* A page that was full, or is now empty, after a cell of it was freed. The last page of a size
  * stays, so that allocating and freeing one object does not take and return a page. */
 static __attribute__((noinline)) void nuni_page_freed(nuni_page *page) {
     if (page->full) {
         page->full = 0;
         nuni_link(page);
+#ifdef NUNI_COMPUTE
+        nuni_full_pages--;
+#endif
     }
-    if (page->used != 0 || (page->next == NULL && page->prev == NULL)) return;
-    nuni_unlink(page);
-    nuni_unhold(NUNI_PAGE);
-    page->full = nuni_pool.kept < nuni_pool_limit() && nuni_kept() < nuni_pool_room();
-    if (page->full) nuni_keep(1);
-    else madvise(nuni_page_start(page), NUNI_PAGE, MADV_DONTNEED);
-    page->next = nuni_pool.first;
-    nuni_pool.first = page;
+    if (page->used == 0 && (page->next != NULL || page->prev != NULL)) nuni_page_retire(page);
 }
 
 /* The bytes the C library holds for `p`: glibc's chunk, the usable bytes and the size word
@@ -447,6 +534,10 @@ static size_t nuni_live_objects(void) {
 
 /* Gives back this thread's heap, in which nothing is live. */
 static void nuni_heap_end(void) {
+#ifdef NUNI_COMPUTE
+    for (size_t i = 0; i <= NUNI_SMALL; i++)
+        while (nuni_sizes[i] != &nuni_no_page) nuni_page_retire(nuni_sizes[i]);
+#endif
     for (nuni_segment *s = nuni_segments, *next; s != NULL; s = next) {
         next = s->next;
         munmap(s, NUNI_SEGMENT);

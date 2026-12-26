@@ -1,0 +1,223 @@
+module Main exposing (main)
+
+{-| Calculations on other threads: what they are given stays in use, and changes, meanwhile. -}
+
+import Cell
+import Console
+import Dict exposing (Dict)
+import Task exposing (Task)
+
+
+type Tree
+    = Leaf
+    | Node Tree Int Tree
+
+
+type alias Mixed =
+    { name : String, ratio : Float, numbers : List Int, lines : List String, tree : Tree, index : Dict String (List Int), apply : Int -> Int }
+
+
+words : List String
+words =
+    List.map (\n -> "word " ++ String.fromInt n) (List.range 1 500)
+
+
+build : Int -> Int -> Tree
+build depth n =
+    if depth == 0 then
+        Leaf
+
+    else
+        Node (build (depth - 1) (2 * n)) n (build (depth - 1) (2 * n + 1))
+
+
+sum : Tree -> Int
+sum tree =
+    case tree of
+        Leaf ->
+            0
+
+        Node a n b ->
+            sum a + n + sum b
+
+
+{-| Little, and pieces of what it is given: twice the same one, a string's piece, a function, a top-level value. -}
+small : Mixed -> Mixed
+small m =
+    { m | name = String.slice 3 9 m.name, tree = Node m.tree 1 m.tree, apply = \n -> m.apply n + 1, lines = String.slice 1 5 m.name :: words }
+
+
+{-| Much, much of it held more than once, with long strings and long lists. -}
+large : Int -> Mixed -> List Mixed
+large n m =
+    let
+        text =
+            String.repeat 300 m.name
+
+        shared =
+            List.map String.fromInt (List.range n (n + 2000))
+    in
+    List.map
+        (\i ->
+            { name = String.slice i (i + 5000) text
+            , ratio = m.ratio + toFloat i
+            , numbers = i :: m.numbers
+            , lines = shared
+            , tree = Node m.tree i (build 6 i)
+            , index = Dict.insert (String.fromInt i) [ i, n ] m.index
+            , apply = \k -> m.apply k * i
+            }
+        )
+        (List.range 1 60)
+
+
+digest : Mixed -> String
+digest m =
+    String.join " "
+        [ String.fromInt (String.foldl (\c acc -> modBy 1000003 (acc * 31 + Char.toCode c)) 7 m.name)
+        , String.fromFloat m.ratio
+        , String.fromInt (List.foldl (\k acc -> modBy 1000003 (acc * 31 + k)) 7 m.numbers)
+        , String.fromInt (List.sum (List.map String.length m.lines))
+        , String.fromInt (sum m.tree)
+        , String.fromInt (List.sum (List.concat (Dict.values m.index)))
+        , String.fromInt (m.apply 5)
+        ]
+
+
+given : Int -> Mixed
+given n =
+    { name = "name of number " ++ String.fromInt n
+    , ratio = toFloat n / 4
+    , numbers = List.range 1 (100 + n)
+    , lines = List.map (\i -> String.fromInt (i * n)) (List.range 1 50)
+    , tree = build 9 n
+    , index = Dict.fromList (List.map (\i -> ( String.fromInt i, List.range i (i + 3) )) (List.range 1 80))
+    , apply = \k -> k + n
+    }
+
+
+{-| Uses all of `m` again and again, and makes new values of its parts, as the calculations read it. -}
+busy : Int -> Mixed -> Int -> Int
+busy n m acc =
+    if n == 0 then
+        acc
+
+    else
+        let
+            more =
+                { m | numbers = n :: m.numbers, lines = m.name :: m.lines, tree = Node m.tree n m.tree, index = Dict.insert "x" [ n ] m.index }
+        in
+        busy (n - 1) m (acc + List.length more.numbers + String.length (String.concat (List.take 3 more.lines)) + Dict.size more.index)
+
+
+repeat : Int -> (Int -> Task x ()) -> Task x ()
+repeat n go =
+    if n == 0 then
+        Task.succeed ()
+
+    else
+        go n |> Task.andThen (\_ -> repeat (n - 1) go)
+
+
+{-| Some at once, while this thread uses the same values. -}
+together : Int -> Task String ()
+together n =
+    let
+        m =
+            given n
+
+        meanwhile =
+            Task.defer (\_ -> Task.succeed (busy 300 m 0))
+    in
+    do
+        ( little, much ) <-
+            Task.map3 (\a b _ -> ( a, b ))
+                (Task.concurrent (List.repeat 3 (Task.compute (\_ -> small m))))
+                (Task.concurrent (List.map (\i -> Task.compute (\_ -> large i m)) [ 1, 2, 3 ]))
+                meanwhile
+        both <-
+            Task.concurrent
+                [ Task.compute (\_ -> List.length (large 4 m))
+                , meanwhile
+                , Task.compute (\_ -> sum m.tree)
+                , meanwhile
+                ]
+        let
+            here =
+                List.map digest (small m :: small m :: small m :: List.concatMap (\i -> large i m) [ 1, 2, 3 ])
+        in
+        if List.map digest (little ++ List.concat much) == here && List.length both == 4 && digest m == digest (given n) then
+            Task.succeed ()
+
+        else
+            Task.fail ("wrong for " ++ String.fromInt n)
+
+
+forever : Int -> Int
+forever n =
+    if n < 0 then
+        n
+
+    else
+        forever (modBy 1000000 (n + 1))
+
+
+long : Int -> Int
+long n =
+    sum (build 14 n)
+
+
+main : Task String ()
+main =
+    do
+        repeat 12 together
+        Console.print "values agree"
+
+        -- Results of one in the next, on whichever thread.
+        tree <- List.foldl (\n -> Task.andThen (\t -> Task.compute (\_ -> Node t n (build 10 n)))) (Task.succeed Leaf) (List.range 1 40)
+        Console.print (String.fromInt (sum tree))
+
+        -- What several threads share.
+        cell <- Cell.new (given 3)
+        inside <- Cell.read cell
+        out <- Task.compute (\_ -> { inside | numbers = 1 :: inside.numbers })
+        Cell.update (\_ -> ( out, () )) cell
+        back <- Cell.read cell
+        Console.print (digest back)
+
+        -- Nothing, a function, a number.
+        Task.compute (\_ -> ())
+        f <- Task.compute (\_ -> modBy)
+        x <- Task.compute (\_ -> 0.1 + 0.2)
+        Console.print (String.fromInt (f 7 40) ++ " " ++ String.fromFloat x)
+
+        -- In turn with lists that all cores make, one of them inside.
+        inner <-
+            Task.concurrent
+                [ Task.compute (\_ -> List.sum (List.parallelMap long (List.range 1 8)))
+                , Task.defer (\_ -> Task.succeed (List.sum (List.parallelMap long (List.range 1 8))))
+                , Task.compute (\_ -> List.sum (List.map long (List.range 1 8)))
+                ]
+        Console.print (String.fromInt (List.length inner) ++ " " ++ Debug.toString (List.all (\n -> Just n == List.head inner) inner))
+
+        -- Cancelled: more than there are threads, so that most have not begun.
+        repeat 5 (\i -> Task.timeout 1 (Task.concurrent (List.map (\k -> Task.compute (\_ -> large (k * i) (given k))) (List.range 1 60))) |> Task.map (\_ -> ()))
+        failed <- Task.attempt (Task.concurrent [ Task.compute (\_ -> long 1), Task.fail "no", Task.compute (\_ -> long 2) ])
+        Console.print
+            (case failed of
+                Err why ->
+                    why
+
+                Ok _ ->
+                    "?"
+            )
+        first <- Task.race (Task.compute (\_ -> "calculated")) [ Task.sleep 20000 |> Task.map (\_ -> "slept") ]
+        Console.print first
+        cleaned <- Cell.new 0
+        _ <- Task.timeout 1 (Task.compute (\_ -> List.sum (List.map long (List.range 1 50))) |> Task.finally (Cell.update (\n -> ( n + 1, () )) cleaned))
+        n <- Cell.read cleaned
+        Console.print (String.fromInt n)
+
+        -- One that never ends holds nobody up.
+        nothing <- Task.timeout 5 (Task.compute (\_ -> forever 1))
+        Console.print (Debug.toString nothing)

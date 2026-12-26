@@ -20,14 +20,14 @@ It is `List.map` and gives the same list; only the time differs. It is no `Task`
 the language is pure, so no function can tell in what order the others ran. A program that calls `List.map` changes one
 word.
 
-In a server a long computation also keeps the other requests of its core waiting. For that, not built yet:
+In a server a long computation also keeps the other requests of its core waiting. For that there is
 
 ```nuni
-Task.compute : (() -> a) -> Task x a
+-- in Task
+compute : (() -> a) -> Task x a
 ```
 
-runs a function on another core while the task waits for it as for a file. It works with `Task.concurrent`, `race` and
-`timeout`; a computation that is cancelled runs to its end and its result is dropped.
+which runs a function on another core while the task waits for it as for a file ([below](#a-long-calculation)).
 
 Rejected:
 
@@ -145,6 +145,32 @@ By file it is 5.3 times as fast on 12 cores, Rust 4.7 and Go 3.0 times. We aimed
 reading, writing and starting are a part of so short a run. By pass it gains 2.7 times. On one core `parallelMap` takes 5 to
 6 % longer than `List.map`; we aimed at 5.
 
-## Next
+## A long calculation
 
-`Task.compute`, which copies what the function holds, since the caller goes on meanwhile, and takes the pages of the result.
+`Task.compute` calls one function on a thread kept for that. The task that asked goes on when it is done, and meanwhile its
+core has other tasks to run, so here nobody stands still as in `parallelMap`. The values still cross as above, without a copy:
+
+- **Input.** The task holds the function until the end, and so all it reaches. What two hold is never updated in place, so
+  the other core can read it while this one uses it too. The first plan was to copy it, 20 ns for each object on the thread that
+  is not to be kept waiting.
+- **Result.** The pages it is in become the asker's. Each keeps some memory though it holds little, so a small result (up to
+  4,096 objects that leave three quarters of their pages empty) is moved out of them, at most some 0.1 ms.
+- **Pages.** Those of these threads go back to them once they are empty. Otherwise each result would take new ones from the system.
+
+A calculation cannot be stopped halfway: the program's code does not look whether it should. So a cancelled task
+does not wait for it, its result is dropped by the thread that made it, and another thread takes its place, as it may never end. There are
+as many places as cores, and at most four times as many threads. If a server ends while such a calculation still reads the memory of one of its
+cores, that memory is not freed.
+
+Programs that use it have the test for the mark, as those with `parallelMap`. A `parallelMap` in a calculation runs as `List.map`.
+
+A server whose heavy requests take 38 ms each, three at a time, and eight clients that ask for something small (Ryzen 5900X, `--release`):
+
+| Cores | Heavy requests | Heavy/s | Small ones, median in ms | 99 % |
+| --- | --- | --- | --- | --- |
+| 1 | in the handler | 27.8 | 107.92 | 158.01 |
+| 1 | with `Task.compute` | 28.0 | 0.04 | 0.28 |
+| 4 | in the handler | 53.8 | 0.04 | 35.89 |
+| 4 | with `Task.compute` | 80.2 | 0.04 | 0.27 |
+
+One core here is one for the requests and one for calculations. To ask for a calculation and get its result takes 12 µs. To make a tree of a million nodes there and get it takes 14 ms, and here 7.

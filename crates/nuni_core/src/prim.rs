@@ -179,7 +179,7 @@ impl Prim {
             self,
             Prim::ListSet | Prim::ListHollow | Prim::ListPush | Prim::ListAppend | Prim::ListSortInt | Prim::ListWithout | Prim::StrPush | Prim::StrAppend | Prim::StrAppendMany
                 | Prim::BytesPush
-                | Prim::HostLater | Prim::HostUnwound | Prim::HostPush | Prim::HostHold | Prim::HostFork | Prim::HostSpread | Prim::HostJoin
+                | Prim::HostLater | Prim::HostUnwound | Prim::HostPush | Prim::HostHold | Prim::HostCompute | Prim::HostFork | Prim::HostSpread | Prim::HostJoin
                 | Prim::HostOwn | Prim::HostUnwind | Prim::HostAwait | Prim::HostDisband | Prim::HostPutBack
                 | Prim::HostRoom | Prim::HostSettle | Prim::HostSleep | Prim::HostReceive | Prim::HostReadAt | Prim::HostReceiveInto | Prim::HostLine
                 | Prim::HostStart | Prim::HostExited | Prim::HostHangup
@@ -607,6 +607,10 @@ prims! {
     HostPrint: "Host.print" (Int, String) -> Int, "nuni_host_print";
     /// The same, and the end of a line.
     HostPrintLine: "Host.printLine" (Int, String) -> Int, "nuni_host_print_line";
+    /// Has another thread call a function, whose result is one that gives what was asked for.
+    HostCompute: "Host.compute" (Fn, Then) -> Int, "nuni_host_compute";
+    /// That result, passed on as a string.
+    HostComputed: "Host.computed" (String) -> Fn, "nuni_host_computed";
     /// A cell that holds what a function gives.
     HostCell: "Host.cell" (Fn) -> String, "nuni_host_cell";
     /// Its number, no other's.

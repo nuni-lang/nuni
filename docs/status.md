@@ -8,7 +8,8 @@ and against what, is in the [performance log](perf-log.md); what was awkward is 
 - The language: Elm's syntax and types, [type classes](classes.md) and [`do`](do.md).
 - The library: files, processes, TCP, HTTP servers, JSON, SQLite, [streams](streams.md), shared state (`Cell`) and
   [queues](queue.md). `List` is [blocks of elements](list.md), `Dict` and `Set` are found by hashes and in no order.
-- All cores: an HTTP server uses them by itself, a computation with [`List.parallelMap`](parallel.md).
+- All cores: an HTTP server uses them by itself, a computation with [`List.parallelMap`](parallel.md),
+  and a long one beside a server's requests with `Task.compute`.
 - The tools, all in `nuni` (`nuni help`): `new`, `run`, `build`, `check --fix`, `test`, `bench`, `format`, `doc`, `explain`,
   `lsp` ([editors](editors.md)), and packages from directories and git.
 
@@ -26,6 +27,6 @@ and against what, is in the [performance log](perf-log.md); what was awkward is 
 
 **Open**
 
-- An HTTP client, TLS, PostgreSQL, `Task.compute` for a long computation beside a server's requests.
-  What needs C comes first: [the plan](native.md), of which `Crypto`, `Tls`, `Compress` and `Archive` are done.
+- An HTTP client, PostgreSQL.
+  What needs C comes first: [the plan](native.md), of which `Crypto`, `Tls`, `Compress`, `Archive` and `Task.compute` are done.
 - Endless recursion does not name its function. Unused imports are not reported.

@@ -133,6 +133,8 @@ type Error = NotOpened File.Error | Damaged String | Unsafe String
 
 ## 5. `Task.compute`
 
+Built: [parallel](parallel.md).
+
 ```nuni
 compute : (() -> a) -> Task x a
 ```
