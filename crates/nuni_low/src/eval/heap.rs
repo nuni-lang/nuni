@@ -468,6 +468,38 @@ impl Heap {
         if v == Value::Imm(NIL) {
             return Ok(v);
         }
+        let v = self.whole(v, at)?;
+        let list = self.building(v)?;
+        let mut elements: Vec<_> = list.words.chunks_exact(list.width()).collect();
+        elements.sort_by_key(|words| {
+            let Value::Int(key) = words[slot] else { unreachable!("an integer sort key") };
+            key
+        });
+        list.words = elements.into_iter().flatten().copied().collect();
+        Ok(v)
+    }
+
+    /// The consumed list without element `i`.
+    pub(crate) fn without(&mut self, v: Value, at: Value, i: usize) -> Result<Value, Trap> {
+        let v = self.whole(v, at)?;
+        let list = self.building(v)?;
+        let width = list.width();
+        let old: Vec<Value> = list.pointers(i, i + 1).collect();
+        list.words.drain(i * width..(i + 1) * width);
+        let none = list.words.is_empty();
+        self.used -= width * WORD;
+        for word in old {
+            self.drop(word)?;
+        }
+        if none {
+            self.drop(v)?;
+            return Ok(Value::Imm(NIL));
+        }
+        Ok(v)
+    }
+
+    /// The list at `at` of `v`, consumed and not empty, as one block no one else holds, which begins with it.
+    fn whole(&mut self, v: Value, at: Value) -> Result<Value, Trap> {
         let (v, at) = self.own(v, at)?;
         if at != Value::Int(0) {
             self.lend(v, at)?;
@@ -477,13 +509,6 @@ impl Heap {
             list.used = 0;
             self.used -= skip * WORD;
         }
-        let list = self.building(v)?;
-        let mut elements: Vec<_> = list.words.chunks_exact(list.width()).collect();
-        elements.sort_by_key(|words| {
-            let Value::Int(key) = words[slot] else { unreachable!("an integer sort key") };
-            key
-        });
-        list.words = elements.into_iter().flatten().copied().collect();
         Ok(v)
     }
 

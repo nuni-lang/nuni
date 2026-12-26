@@ -411,6 +411,20 @@ static nuni_list nuni_list_append(nuni_list l, nuni_list end, uint8_t width, uin
     return l;
 }
 
+/* `l`, consumed, without element `i`, which it has. */
+static nuni_list nuni_list_without(nuni_list l, int64_t i) {
+    const uint8_t width = NUNI_H(l.block)->tag, scan = NUNI_H(l.block)->scan;
+    l = nuni_list_own(l, 0, width, scan);
+    nuni_block *b = NUNI_BLOCK(l.block);
+    nuni_w *from = nuni_list_words(l.block, l.at + i, width);
+    for (size_t k = 0; k < scan; k++) nuni_drop(from[k]);
+    b->end--;
+    memmove(from, from + width, (size_t)(nuni_list_words(l.block, b->end, width) - from) * sizeof *from);
+    if ((size_t)l.at < b->end) return l;
+    nuni_drop(l.block);
+    return NUNI_NO_LIST;
+}
+
 /* Stable sort on an Int or an inline Int field. The compiler supplies its word
  * position here and its field rank for Core, whose records still have names.
  * The list is consumed. A sorted list can stay shared, even across blocks. */

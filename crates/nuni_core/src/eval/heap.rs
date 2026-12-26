@@ -77,6 +77,8 @@ pub(crate) enum Code {
     Primitive(Primitive),
     /// A comparison of values of a type a part of which has an instance written for it.
     Compare { by: Primitive, of: TypeId },
+    /// `Dict.hash` or `Dict.isHashed` for keys of a type.
+    Key { hash: bool, of: TypeId },
 }
 
 /// A heap object.
@@ -95,25 +97,37 @@ pub(crate) enum Obj {
     Pap { func: Value, args: Range<Value> },
 }
 
-/// In-order traversal of the library Dict. A node holds color, key, value, left, right.
-struct Cursor {
-    tree: Value,
-    path: Vec<Value>,
-}
+/// The entries of a library `Dict` that are left, the next one last.
+struct Cursor(Vec<(Value, Value)>);
 
 impl Cursor {
-    fn new(tree: Value) -> Self {
-        Self { tree, path: vec![] }
+    /// A few entries, a table's index and entries, a number and parts, a tree's node
+    /// (color, key, value, left, right), or a number and a tree.
+    fn new(dict: Value, heap: &Heap) -> Self {
+        let (mut entries, mut steps) = (Vec::new(), vec![(dict, false)]);
+        while let Some((dict, own)) = steps.pop() {
+            match heap.tag(dict) {
+                3 if own => entries.push((heap.field(dict, 1), heap.field(dict, 2))),
+                3 => steps.extend([(heap.field(dict, 3), false), (dict, true), (heap.field(dict, 4), false)]),
+                4 => steps.push((heap.field(dict, 1), false)),
+                2 => steps.extend(heap.items(heap.field(dict, 1)).into_iter().map(|part| (part, false))),
+                k => {
+                    let list = heap.items(heap.field(dict, k));
+                    entries.extend(list.iter().rev().map(|&e| (heap.field(e, 0), heap.field(e, 1))));
+                }
+            }
+        }
+        Self(entries)
     }
 
-    fn next(&mut self, heap: &Heap) -> Option<(Value, Value)> {
-        while let Value::Obj(_) = self.tree {
-            self.path.push(self.tree);
-            self.tree = heap.field(self.tree, 3);
-        }
-        let node = self.path.pop()?;
-        self.tree = heap.field(node, 4);
-        Some((heap.field(node, 1), heap.field(node, 2)))
+    fn next(&mut self) -> Option<(Value, Value)> {
+        self.0.pop()
+    }
+
+    /// The entries in the order of their keys, for a comparison: a hash gives them none.
+    fn sorted(mut self, heap: &Heap) -> Self {
+        self.0.sort_by(|a, b| heap.compare(b.0, a.0));
+        self
     }
 }
 
@@ -331,7 +345,7 @@ impl<'c> Heap<'c> {
                     continue;
                 }
                 Entries(mut cursor, set, first) => {
-                    if let Some((k, v)) = cursor.next(self) {
+                    if let Some((k, v)) = cursor.next() {
                         if !first {
                             result.push(',');
                         }
@@ -395,7 +409,7 @@ impl<'c> Heap<'c> {
                         let set = known.set == Some(union);
                         result.push_str(if set { "Set.fromList [" } else { "Dict.fromList [" });
                         let tree = if set { self.field(value, 0) } else { value };
-                        stack.push(Entries(Cursor::new(tree), set, true));
+                        stack.push(Entries(Cursor::new(tree, self), set, true));
                     }
                     Obj::Con { union, tag, fields } => {
                         let tuple = self.core.unions[union].is_tuple();
@@ -430,7 +444,7 @@ impl<'c> Heap<'c> {
         while let Some(check) = pairs.pop() {
             let (a, b) = match check {
                 Check::Pair(a, b) => (a, b),
-                Check::Entries(mut l, mut r) => match (l.next(self), r.next(self)) {
+                Check::Entries(mut l, mut r) => match (l.next(), r.next()) {
                     (None, None) => continue,
                     (Some((k, v)), Some((key, value))) => {
                         pairs.push(Check::Entries(l, r));
@@ -449,7 +463,7 @@ impl<'c> Heap<'c> {
             };
             match (self.obj(a), self.obj(b)) {
                 (Obj::Con { union, .. }, _) if Some(union) == self.core.known.dict => {
-                    pairs.push(Check::Entries(Cursor::new(a), Cursor::new(b)));
+                    pairs.push(Check::Entries(Cursor::new(a, self).sorted(self), Cursor::new(b, self).sorted(self)));
                 }
                 (Obj::Con { tag: s, .. }, Obj::Con { tag: t, .. }) if s != t => return Ok(false),
                 // A record's fields are in the order of their names' text, which `==` follows.

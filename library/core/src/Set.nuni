@@ -11,7 +11,8 @@ module Set exposing
 order (`Ord`): `Int`, `Float`, `Char`, `String`, and tuples, records and lists
 of them.
 
-Insert, remove, and query operations all take *O(log n)* time.
+Inserting, removing and finding a value take about the same time however many there
+are. The values are in no particular order, as the keys of a [`Dict`](Dict) are.
 
 # Sets
 @docs Set
@@ -117,7 +118,7 @@ diff (Set_elm_builtin dict1) (Set_elm_builtin dict2) =
   Set_elm_builtin (Dict.diff dict1 dict2)
 
 
-{-| Convert a set into a list, sorted from lowest to highest.
+{-| Convert a set into a list, in no particular order.
 -}
 toList : Set a -> List a
 toList (Set_elm_builtin dict) =
@@ -131,14 +132,14 @@ fromList list =
   List.foldl insert empty list
 
 
-{-| Fold over the values in a set, in order from lowest to highest.
+{-| Fold over the values in a set, in the order of `toList`.
 -}
 foldl : (a -> b -> b) -> b -> Set a -> b
 foldl func initialState (Set_elm_builtin dict) =
   Dict.foldl (\key _ state -> func key state) initialState dict
 
 
-{-| Fold over the values in a set, in order from highest to lowest.
+{-| Fold over the values in a set, in the reverse order of `toList`.
 -}
 foldr : (a -> b -> b) -> b -> Set a -> b
 foldr func initialState (Set_elm_builtin dict) =

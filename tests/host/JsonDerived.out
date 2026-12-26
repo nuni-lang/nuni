@@ -2,7 +2,7 @@
 True
 Ok (Node (Node Leaf 1 Leaf) 2 Leaf)
 {"a":[1,null],"b":[]}
-[[[1,"x"]],[1,2],null]
+[[[1,"x"]],[2,1],null]
 Ok [("x","x3"),("y","y0")]
 [0]: expected a field "size"
 [0].tags[0]: expected a string, but this is a number

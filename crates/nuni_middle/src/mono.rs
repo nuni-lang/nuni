@@ -99,6 +99,12 @@ enum Work {
     Derived(Derived, TypeId),
     /// `(::)` on a list type, unapplied.
     Cons(TypeId),
+    /// A key's hash, of a type that has one but no primitive, or 0.
+    Hash(TypeId),
+    /// The hash of what came before and a union or a record.
+    HashPart(TypeId),
+    /// Whether a type of keys has a hash.
+    IsHashed(TypeId),
     /// Format an aggregate, parenthesizing nested constructor applications.
     Debug(TypeId, bool),
 }
@@ -213,6 +219,18 @@ impl<'c> Mono<'c> {
             // A generated function has no effect to order: it comes after every value.
             &Work::Structural(base, t) => (site, u32::MAX, self.binary(t, self.result(base))),
             &Work::Derived(_, t) => (site, u32::MAX, self.binary(t, self.bool)),
+            &Work::Hash(t) => {
+                let int = self.out.types.intern(Type::Int);
+                (site, u32::MAX, self.out.types.arrows(&[t], int))
+            }
+            &Work::HashPart(t) => {
+                let int = self.out.types.intern(Type::Int);
+                (site, u32::MAX, self.out.types.arrows(&[int, t], int))
+            }
+            &Work::IsHashed(t) => {
+                let bool = self.bool.expect("the library asks with an `if`");
+                (site, u32::MAX, self.out.types.arrows(&[t], bool))
+            }
             &Work::Debug(t, _) => {
                 let string = self.out.types.intern(Type::String);
                 (site, u32::MAX, self.out.types.arrows(&[t], string))
@@ -257,6 +275,8 @@ impl<'c> Mono<'c> {
             "Basics.le" => self.derived(Derived::Le, arg, site),
             "Basics.gt" => self.derived(Derived::Gt, arg, site),
             "Basics.ge" => self.derived(Derived::Ge, arg, site),
+            "Dict.hash" => Some(self.call(Work::Hash(arg), site)),
+            "Dict.isHashed" => Some(self.call(Work::IsHashed(arg), site)),
             "Basics.append" => match &self.out.types[arg] {
                 Type::Union(UnionId::LIST, elem) => {
                     let append = self.src.known.list_append?;
@@ -381,6 +401,15 @@ impl<'c> Mono<'c> {
             Work::Structural(base, t) => g.structural(base, t),
             Work::Derived(op, t) => g.derived(op, t),
             Work::Cons(_) => g.cons(ty),
+            Work::Hash(t) => g.hash(t),
+            Work::HashPart(t) => g.hash_part(t),
+            Work::IsHashed(t) => {
+                let hashed = g.m.src.hashed(&g.m.out.types, t);
+                let x = g.var(t);
+                let bool = g.result(Base::Equal);
+                let body = g.tag(if hashed { TRUE } else { FALSE }, bool);
+                g.lambda(&[x], body)
+            }
             Work::Debug(t, nested) => g.debug(t, nested, ty),
         };
         g.body.root = root;
@@ -674,6 +703,100 @@ impl Gen<'_, '_> {
             let body = g.switch(c, arms, bool);
             g.node(Expr::Let { var: c, value, body }, bool)
         })
+    }
+
+    /// `\params -> body`.
+    fn lambda(&mut self, params: &[VarId], body: ExprId) -> ExprId {
+        let types: Vec<TypeId> = params.iter().map(|&p| self.body.vars[p].ty).collect();
+        let ty = self.m.out.types.arrows(&types, self.body.types[body]);
+        let params = self.body.list(params.iter().map(|p| p.0));
+        self.node(Expr::Lam { params, body }, ty)
+    }
+
+    fn int(&mut self, n: i64) -> ExprId {
+        let int = self.m.out.types.intern(Type::Int);
+        self.node(Expr::Int(n), int)
+    }
+
+    /// The hash of a key: 0 for a type without one.
+    fn hash(&mut self, t: TypeId) -> ExprId {
+        let x = self.var(t);
+        let start = self.int(0);
+        let body = if self.m.src.hashed(&self.m.out.types, t) {
+            let part = self.local(x);
+            self.hash_with(start, part, t)
+        } else {
+            start
+        };
+        self.lambda(&[x], body)
+    }
+
+    /// The hash of `hash` and then `x`, of type `t`.
+    fn hash_with(&mut self, hash: ExprId, x: ExprId, t: TypeId) -> ExprId {
+        let int = self.m.out.types.intern(Type::Int);
+        let number = match self.m.out.types[t] {
+            Type::Int => x,
+            Type::Char | Type::Float | Type::String => {
+                let p = match self.m.out.types[t] {
+                    Type::Char => Prim::CharToCode,
+                    Type::Float => Prim::FloatHash,
+                    _ => Prim::StrHash,
+                };
+                let ty = self.m.out.types.arrows(&[t], int);
+                let func = self.node(Expr::Prim(p), ty);
+                let args = self.body.list([x.0]);
+                self.node(Expr::App { func, args }, int)
+            }
+            _ => {
+                let ty = self.m.out.types.arrows(&[int, t], int);
+                let part = self.m.call(Work::HashPart(t), self.site);
+                return self.call(part, ty, hash, x, int);
+            }
+        };
+        let ty = self.m.out.types.arrows(&[int, int], int);
+        self.call(Expr::Prim(Prim::HashMix), ty, hash, number, int)
+    }
+
+    /// The hash of what came before and a union or a record, `t`: a union's tag if it has others,
+    /// and the fields left to right, a record's by name.
+    fn hash_part(&mut self, t: TypeId) -> ExprId {
+        let int = self.m.out.types.intern(Type::Int);
+        let (before, x) = (self.var(int), self.var(t));
+        let fold = |g: &mut Self, mut hash: ExprId, parts: &[(Part, TypeId)]| {
+            for &(part, f) in parts {
+                let value = g.node(part.of(x), f);
+                hash = g.hash_with(hash, value, f);
+            }
+            hash
+        };
+        let body = match self.m.out.types[t].clone() {
+            Type::Record(names, types) => {
+                let parts: Vec<_> =
+                    self.m.out.by_name(&names).into_iter().map(|k| (Part::Named(names[k]), types[k])).collect();
+                let start = self.local(before);
+                fold(self, start, &parts)
+            }
+            Type::Union(u, args) => {
+                let union = self.m.out.unions[u].clone();
+                let map: Vec<(TypeId, TypeId)> = union.params.iter().copied().zip(args.iter().copied()).collect();
+                let mut arms = Vec::new();
+                for (tag, fields) in (0..).zip(&union.ctors) {
+                    let parts: Vec<_> = (fields.iter().zip(0..))
+                        .map(|(&f, index)| (Part::Field(tag, index), self.m.out.types.subst(f, &map)))
+                        .collect();
+                    let mut start = self.local(before);
+                    if union.ctors.len() > 1 {
+                        let (tag, ty) = (self.int(i64::from(tag)), self.m.out.types.arrows(&[int, int], int));
+                        start = self.call(Expr::Prim(Prim::HashMix), ty, start, tag, int);
+                    }
+                    let body = fold(self, start, &parts);
+                    arms.push(Arm { test: Test::Tag(tag), body });
+                }
+                self.switch(x, arms, int)
+            }
+            _ => unreachable!("a union or a record"),
+        };
+        self.lambda(&[before, x], body)
     }
 
     /// `\x xs -> x :: xs`, of type `ty`.

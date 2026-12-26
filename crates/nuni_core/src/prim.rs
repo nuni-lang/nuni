@@ -177,7 +177,7 @@ impl Prim {
     pub fn consumes(self) -> bool {
         matches!(
             self,
-            Prim::ListSet | Prim::ListHollow | Prim::ListPush | Prim::ListAppend | Prim::ListSortInt | Prim::StrPush | Prim::StrAppend | Prim::StrAppendMany
+            Prim::ListSet | Prim::ListHollow | Prim::ListPush | Prim::ListAppend | Prim::ListSortInt | Prim::ListWithout | Prim::StrPush | Prim::StrAppend | Prim::StrAppendMany
                 | Prim::BytesPush
                 | Prim::HostLater | Prim::HostUnwound | Prim::HostPush | Prim::HostHold | Prim::HostFork | Prim::HostSpread | Prim::HostJoin
                 | Prim::HostOwn | Prim::HostUnwind | Prim::HostAwait | Prim::HostDisband | Prim::HostPutBack
@@ -342,6 +342,8 @@ prims! {
     ListLength: "List.size" (Listed) -> Int, "nuni_list_length";
     /// Read a checked index, keeping the parts of the element separate.
     ListGet: "List.at" (Listed, Int) -> Any, "";
+    /// The list without the element at a checked index.
+    ListWithout: "List.without" (Listed, Int) -> Listed, "nuni_list_without";
     /// Replace the element at a checked index.
     ListSet: "List.put" (Listed, Int, Any) -> Listed, "";
     /// The list with nothing at a checked index, which must then be filled before it is read: only
@@ -387,6 +389,17 @@ prims! {
     StrLower: "String.toLower" (String) -> String, "nuni_str_lower";
     /// Private byte cursors for the library's UTF-8 loops.
     StrBytes: "String.byteLength" (String) -> Int, "nuni_str_len";
+    /// A number that equal keys share and others hardly do. A type made of others has a function
+    /// for it that the compiler makes ([`crate::Core::hashed`]).
+    StrHash: "Dict.hash" (String) -> Int, "nuni_str_hash";
+    /// [`Prim::StrHash`].
+    IntHash: "Dict.hash" (Int) -> Int, "nuni_int_hash";
+    /// [`Prim::StrHash`].
+    FloatHash: "Dict.hash" (Float) -> Int, "nuni_float_hash";
+    /// [`Prim::StrHash`].
+    CharHash: "Dict.hash" (Char) -> Int, "nuni_int_hash";
+    /// The hash of what came before with a number.
+    HashMix: "Dict.mix" (Int, Int) -> Int, "nuni_hash_mix";
     /// Read the scalar at a byte boundary.
     StrAt: "String.at" (String, Int) -> Char, "nuni_str_at";
     /// The preceding scalar's byte offset.
@@ -673,6 +686,45 @@ impl Prim {
         };
         let start = offset(from);
         start..offset(to).max(start)
+    }
+
+    /// What [`Prim::IntHash`] gives, as `nuni_int_hash` in C.
+    pub fn hash_int(n: i64) -> i64 {
+        let mixed = (n as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        ((mixed ^ mixed >> 32) << 32) as i64
+    }
+
+    /// What [`Prim::FloatHash`] gives, as `nuni_float_hash` in C: `0` and `-0` are equal.
+    pub fn hash_float(x: f64) -> i64 {
+        Prim::hash_mix((x + 0.0).to_bits() as i64, 0)
+    }
+
+    /// [`Prim::HashMix`], as `nuni_hash_mix` in C: multiplied into 128 bits and folded.
+    pub fn hash_mix(a: i64, b: i64) -> i64 {
+        let wide = u128::from((a ^ b) as u64) * 0x9e37_79b9_7f4a_7c15;
+        (wide as u64 ^ (wide >> 64) as u64) as i64
+    }
+
+    /// [`Prim::StrHash`], 8 bytes at a time.
+    pub fn hash(s: &[u8]) -> i64 {
+        let word = |at: usize, n: usize| {
+            let mut bytes = [0; 8];
+            bytes[..n].copy_from_slice(&s[at..at + n]);
+            i64::from_le_bytes(bytes)
+        };
+        let n = s.len();
+        let (mut h, mut at) = (n as i64 ^ 0x2545_f491_4f6c_dd1d, 0);
+        while n - at > 8 {
+            h = Prim::hash_mix(h, word(at, 8));
+            at += 8;
+        }
+        let rest = match n {
+            8.. => word(n - 8, 8),
+            4.. => word(0, 4) << 32 | word(n - 4, 4),
+            1.. => word(0, 1) << 16 | word(n / 2, 1) << 8 | word(n - 1, 1),
+            0 => 0,
+        };
+        Prim::hash_mix(Prim::hash_mix(h, rest), 0)
     }
 
     /// Decode at most four bytes at a valid cursor, without validating the rest again.

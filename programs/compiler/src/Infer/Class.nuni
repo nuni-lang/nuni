@@ -603,4 +603,5 @@ tidy context =
     List.map (\{ className, variable } -> ( className, variable )) context
         |> Set.fromList
         |> Set.toList
+        |> List.sort
         |> List.map (\( className, variable ) -> { className = className, variable = variable })

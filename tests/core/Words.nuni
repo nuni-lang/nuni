@@ -43,6 +43,7 @@ main =
         , String.words (String.repeat 50 "α beta ")
             |> List.foldl count Dict.empty
             |> Dict.toList
+            |> List.sort
             |> (==) [ ("beta", 50), ("α", 50) ]
         , words == ["é","😀","a\u{0085}b"]
         , String.words "" == [""]

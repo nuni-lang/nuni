@@ -34,6 +34,11 @@ pub(crate) fn call(p: Prim, heap: &mut Heap, args: &[Value]) -> Result<Value, Tr
         Prim::ListParts => Ok(Value::Int(0)),
         // No part was made.
         Prim::ListPart => Err(Trap::Internal("a part of a list".into())),
+        Prim::ListWithout => heap.without(args[0], args[1], int(2)? as usize),
+        Prim::StrHash => Ok(Value::Int(Prim::hash(heap.str(args[0])?))),
+        Prim::IntHash | Prim::CharHash => Ok(Value::Int(Prim::hash_int(int(0)?))),
+        Prim::FloatHash => Ok(Value::Int(Prim::hash_float(float(0)?))),
+        Prim::HashMix => Ok(Value::Int(Prim::hash_mix(int(0)?, int(1)?))),
         Prim::ListSortInt => heap.sort_int(args[0], args[1], int(2)? as usize),
         Prim::ListLength => {
             let (mut block, mut at) = (args[0], int(1)?);
@@ -365,8 +370,8 @@ mod tests {
                 assert!(info.helper.is_empty());
                 continue;
             }
-            // There are no parts to take one of: ListParts makes none here.
-            if info.prim == Prim::ListPart {
+            // There are no parts to take one of, as ListParts makes none here, and no element to leave out.
+            if matches!(info.prim, Prim::ListPart | Prim::ListWithout) {
                 continue;
             }
             if info.prim.host() {

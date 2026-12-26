@@ -109,6 +109,11 @@ impl Primitive {
                 prefix.push(args.get(2).copied().unwrap_or(Value::Int(0)));
                 heap.list_onto(prefix, heap.field(xs, 1))
             }
+            Prim::ListWithout => {
+                let mut items = heap.items(args[0]);
+                items.remove(int(1)? as usize);
+                heap.list_onto(items, Value::Imm(UnionId::LIST, NIL))
+            }
             Prim::ListSortInt => {
                 let rank = int(2)?;
                 let field = heap.core.field_ranks.iter()
@@ -278,6 +283,13 @@ impl Primitive {
             }
             Prim::StrUpper => heap.string(text(heap, args[0])?.to_uppercase().as_bytes()),
             Prim::StrLower => heap.string(text(heap, args[0])?.to_lowercase().as_bytes()),
+            Prim::StrHash => Ok(Value::Int(Prim::hash(heap.str(args[0])))),
+            Prim::IntHash | Prim::CharHash => Ok(Value::Int(Prim::hash_int(match args[0] {
+                Value::Char(c) => i64::from(c),
+                _ => int(0)?,
+            }))),
+            Prim::FloatHash => Ok(Value::Int(Prim::hash_float(float(0)?))),
+            Prim::HashMix => Ok(Value::Int(Prim::hash_mix(int(0)?, int(1)?))),
             Prim::StrBytes => Ok(Value::Int(heap.str(args[0]).len() as i64)),
             Prim::StrAt => {
                 Ok(Value::Char(Prim::scalar_at(heap.str(args[0]), int(1)? as usize) as u32))

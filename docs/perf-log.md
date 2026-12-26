@@ -193,6 +193,16 @@ is 10 % larger, not from this but from `Task.andThen`, whose copies became large
   that: 281 → 39 ns a key. The 18 programs do not change.
 - **A hole only in the arms that fill it** (`hollow.rs`): where another arm gave the list away, as an insertion that splits
   a full node does, no arm got one. Counting in a B-tree: 1,000 integer keys 131 → 60 ns a key, 100,000 383 → 162.
+- **A `Dict` found by hashes, in no order** (`Dict.nuni`; `mono.rs` makes the hash of a type of keys). Up to 8 entries are
+  a list looked through, up to 256 a list with an index of slots, and more are in 16 parts by their hashes. Unlike the
+  version under *Rejected* it never sorts, has one list for keys and values, and hashes tuples, records, unions and
+  `Float`s too. M cycles: log analyzer 6,620 → 4,689 (52 → 43 MB), grid 256 → 161, front end checking itself 404 → 407,
+  `bench/compiler` 255 → 250, docs site 36 → 36, Lua's tables 1,709 → 1,758 and 170 → 177; Lookup 0.63, Words 0.83,
+  Tree 1.00. ns a key, counted / looked up: 1,000 integers 63 → 17 / 29 → 10, 100,000 181 → 58 / 109 → 27, 1,000,000
+  497 → 151 / 388 → 77; strings 94 → 23 / 58 → 14, 346 → 118 / 250 → 52, 673 → 196 / 598 → 107. Slower: changing a large
+  one with string keys while the old one is held, 516 → 786 at 100,000 and 1,115 → 2,027 at 1,000,000.
+  Parts of 512 made that 1,426 and of 128 488, with the rest slightly better and worse. A table with a key 128 slots
+  from its own becomes a tree: 200,000 integers chosen to collide took over 15 s without that, and 0.09 s with it.
 
 ## Rejected
 

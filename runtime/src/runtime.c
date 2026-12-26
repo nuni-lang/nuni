@@ -127,6 +127,44 @@ static nuni_w nuni_str_new(int64_t len, char **bytes) {
     return s;
 }
 
+/* What a dictionary finds its keys by. As Prim::hash_int, Prim::hash_mix and Prim::hash in the
+ * compiler. */
+static inline int64_t nuni_int_hash(int64_t n) {
+    uint64_t mixed = (uint64_t)n * UINT64_C(0x9e3779b97f4a7c15);
+    return (int64_t)((mixed ^ mixed >> 32) << 32);
+}
+
+static inline int64_t nuni_hash_mix(int64_t a, int64_t b) {
+    unsigned __int128 wide = (unsigned __int128)(uint64_t)(a ^ b) * UINT64_C(0x9e3779b97f4a7c15);
+    return (int64_t)((uint64_t)wide ^ (uint64_t)(wide >> 64));
+}
+
+static inline int64_t nuni_float_hash(double x) {
+    int64_t bits;
+    x += 0.0; /* -0 is equal to 0 */
+    memcpy(&bits, &x, 8);
+    return nuni_hash_mix(bits, 0);
+}
+
+static int64_t nuni_str_hash(nuni_w s) {
+    const char *p = nuni_str_bytes(s);
+    size_t n = (size_t)nuni_str_len(s), at = 0;
+    int64_t h = (int64_t)(n ^ UINT64_C(0x2545f4914f6cdd1d)), w = 0;
+    for (; n - at > 8; at += 8) {
+        memcpy(&w, p + at, 8);
+        h = nuni_hash_mix(h, w);
+    }
+    w = 0;
+    if (n >= 8) memcpy(&w, p + n - 8, 8);
+    else if (n >= 4) {
+        uint32_t a, b;
+        memcpy(&a, p, 4);
+        memcpy(&b, p + n - 4, 4);
+        w = (int64_t)((uint64_t)a << 32 | b);
+    } else if (n) w = (int64_t)((uint64_t)(uint8_t)p[0] << 16 | (uint64_t)(uint8_t)p[n / 2] << 8 | (uint8_t)p[n - 1]);
+    return nuni_hash_mix(nuni_hash_mix(h, w), 0);
+}
+
 /* Inline short keys (8..16 bytes) using their overlapping first and last
  * words. Big-endian word order agrees with lexicographic byte order. */
 static inline int nuni_str_cmp_bytes(nuni_w a, nuni_w b, size_t n) {

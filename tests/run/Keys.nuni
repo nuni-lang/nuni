@@ -1,0 +1,128 @@
+module Main exposing (main)
+
+import Bitwise
+import Dict exposing (Dict)
+import Set
+
+
+type Shape
+    = Dot
+    | Line Int
+    | Box { w : Int, name : String }
+    deriving (Eq, Ord)
+
+
+next : Int -> Int
+next x =
+    modBy 1000003 (x * 7919 + 12345)
+
+
+step : Ord k => (Int -> k) -> Int -> Int -> ( Dict k Int, Int ) -> ( Dict k Int, Int )
+step key wide i ( dict, x ) =
+    let
+        k =
+            key (modBy wide (x // 7))
+
+        changed =
+            case modBy 8 x of
+                0 ->
+                    Dict.remove k dict
+
+                1 ->
+                    Dict.update k (Maybe.map (\v -> v + 1)) dict
+
+                2 ->
+                    Dict.update k (\_ -> Nothing) dict
+
+                3 ->
+                    Dict.update k (\v -> Just (Maybe.withDefault 0 v + i)) dict
+
+                _ ->
+                    Dict.insert k i dict
+    in
+    ( changed, next x )
+
+
+sorted : Ord k => Dict k Int -> List ( k, Int )
+sorted dict =
+    List.sort (Dict.toList dict)
+
+
+digest : Ord k => (k -> String) -> List ( k, Int ) -> Int
+digest show list =
+    List.foldl (\( k, v ) h -> modBy 1000000007 (h * 31 + v * 7 + String.length (show k))) 7 list
+
+
+report : Ord k => String -> (k -> String) -> (Int -> k) -> Int -> Int -> String
+report name show key wide count =
+    let
+        ( old, x ) =
+            List.foldl (step key wide) ( Dict.empty, 5 ) (List.range 1 count)
+
+        ( new, _ ) =
+            List.foldl (step key wide) ( old, x ) (List.range 1 (count // 4))
+
+        found =
+            List.sum (List.filterMap (\i -> Dict.get (key i) new) (List.range 0 (wide - 1)))
+
+        ( yes, no ) =
+            Dict.partition (\_ v -> modBy 3 v == 0) new
+
+        again =
+            Dict.fromList (List.reverse (Dict.toList new))
+    in
+    String.join " "
+        [ name
+        , String.fromInt (Dict.size old)
+        , String.fromInt (Dict.size new)
+        , String.fromInt (List.length (Dict.toList new))
+        , String.fromInt found
+        , String.fromInt (digest show (sorted old))
+        , String.fromInt (digest show (sorted new))
+        , String.fromInt (digest show (sorted (Dict.union old new)))
+        , String.fromInt (digest show (sorted (Dict.diff old yes)))
+        , String.fromInt (digest show (sorted (Dict.intersect old no)))
+        , String.fromInt (digest show (sorted (Dict.map (\_ v -> v * 2) new)))
+        , String.fromInt (digest show (Dict.merge (\k a l -> ( k, a ) :: l) (\k a b l -> ( k, a - b ) :: l) (\k b l -> ( k, b ) :: l) old new []))
+        , Debug.toString (again == new)
+        , Debug.toString (old == new)
+        , Debug.toString (Dict.isEmpty (List.foldl Dict.remove new (Dict.keys new)))
+        , String.fromInt (Set.size (Set.fromList (Dict.keys new)))
+        ]
+
+
+all : Int -> Int -> List String
+all wide count =
+    [ report "int" String.fromInt (\n -> n) wide count
+    , report "spread" String.fromInt (\n -> n * 4294967296 - n) wide count
+    , report "char" String.fromChar (\n -> Char.fromCode (n + 60)) (min wide 5000) count
+    , report "string" (\s -> s) (\n -> String.repeat (modBy 5 n) "key " ++ String.fromInt n) wide count
+    , report "pair" Debug.toString (\n -> ( modBy 40 n, n // 40 )) wide count
+    , report "shape" Debug.toString (\n -> if n == 0 then Dot else if modBy 2 n == 0 then Line n else Box { w = n, name = String.fromInt n }) wide count
+    , report "list" Debug.toString (\n -> [ n, n + 1 ]) wide count
+    , report "float" String.fromFloat (\n -> toFloat n / 4) wide count
+    , report "hostile" String.fromInt hostile (min wide 3000) count
+    , report "hostile pair" Debug.toString (\n -> ( 1, hostile n )) (min wide 3000) count
+    , report "float in type" Debug.toString (\n -> ( n, toFloat n / 8 )) wide count
+    , report "zeros" String.fromFloat (\n -> if modBy 2 n == 0 then 0 else -0.0 * toFloat n) wide count
+    , nans (min 150 wide)
+    ]
+
+
+hostile : Int -> Int
+hostile n =
+    Bitwise.or (Bitwise.shiftLeftBy 32 n) (Bitwise.xor n 77) * (-1018231460777725123)
+
+
+nans : Int -> String
+nans n =
+    let
+        dict =
+            List.foldl (\i d -> Dict.insert (0 / 0) i (Dict.insert (toFloat i) i d)) Dict.empty (List.range 1 n)
+    in
+    String.fromInt (Dict.size dict) ++ Debug.toString ( Dict.get (0 / 0) dict, Dict.get 3 dict, dict == dict )
+
+
+main : String
+main =
+    String.join "\n" (List.concatMap (\( w, c ) -> all w c) [ ( 5, 60 ), ( 12, 200 ), ( 60, 1000 ) ])

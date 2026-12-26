@@ -276,6 +276,10 @@ impl<'c> Machine<'c> {
             Expr::Primitive(k) => {
                 let name = &self.core.primitives[k];
                 match self.core.types[body.types[e]] {
+                    Type::Fn([of, _]) if ["Dict.hash", "Dict.isHashed"].contains(&name.as_str()) => {
+                        let of = self.close(of);
+                        self.heap.closure(Code::Key { hash: name == "Dict.hash", of }, 1, &[])?
+                    }
                     Type::Fn([of, _]) if Base::of_primitive(name).is_some() => {
                         let of = self.close(of);
                         self.comparison(name, of)?
@@ -507,6 +511,16 @@ impl<'c> Machine<'c> {
                     // `x > y` is `y < x`, so that both are false where neither comes first (NaN).
                     let pair = if matches!(by, Primitive::Gt | Primitive::Ge) { (of, y, x) } else { (of, x, y) };
                     self.compare(by, vec![pair])
+                }
+                Code::Key { hash, of } => {
+                    let key = self.operands[base];
+                    self.operands.drain(base..base + arity);
+                    let hashed = self.core.hashed(&self.types, of);
+                    Ok(Step::Return(if hash {
+                        Value::Int(if hashed { self.hash(of, key) } else { 0 })
+                    } else {
+                        Value::Imm(self.core.known.bool.expect("Bool"), if hashed { TRUE } else { FALSE })
+                    }))
                 }
                 Code::Lam { def, lam, tenv } => {
                     // A call whose value is its caller's: the caller's window is done.
@@ -746,6 +760,46 @@ impl<'c> Machine<'c> {
         let v = self.function(primitive)?;
         self.primitives[k] = Some(v);
         Ok(v)
+    }
+
+    /// The hash of `key`, of type `of`: as the functions monomorphization makes.
+    fn hash(&mut self, of: TypeId, key: Value) -> i64 {
+        match key {
+            Value::Int(n) => return crate::Prim::hash_int(n),
+            Value::Char(c) => return crate::Prim::hash_int(i64::from(c)),
+            Value::Float(x) => return crate::Prim::hash_float(f64::from_bits(x)),
+            _ if self.types[of] == Type::String => return crate::Prim::hash(self.heap.str(key)),
+            _ => {}
+        }
+        let mut hash = 0;
+        let mut parts = vec![(of, key)];
+        while let Some((of, v)) = parts.pop() {
+            match &self.types[of] {
+                Type::String => hash = crate::Prim::hash_mix(hash, crate::Prim::hash(self.heap.str(v))),
+                Type::Record(names, fields) => {
+                    let order = self.core.by_name(names);
+                    parts.extend(order.iter().enumerate().rev().map(|(k, &f)| (fields[f], self.heap.part(v, k))));
+                }
+                Type::Union(u, args) => {
+                    let (tag, union) = (self.heap.tag(v), &self.core.unions[*u]);
+                    if union.ctors.len() > 1 {
+                        hash = crate::Prim::hash_mix(hash, i64::from(tag));
+                    }
+                    let mut memo = union.params.iter().copied().zip(args.iter().copied()).collect();
+                    let fields = union.ctors[tag as usize].clone();
+                    for (k, &f) in fields.iter().enumerate().rev() {
+                        parts.push((self.types.close(f, &mut memo), self.heap.part(v, k)));
+                    }
+                }
+                _ => match v {
+                    Value::Int(n) => hash = crate::Prim::hash_mix(hash, n),
+                    Value::Char(c) => hash = crate::Prim::hash_mix(hash, i64::from(c)),
+                    Value::Float(x) => hash = crate::Prim::hash_mix(hash, crate::Prim::hash_float(f64::from_bits(x))),
+                    _ => unreachable!("a key with a hash"),
+                },
+            }
+        }
+        hash
     }
 
     /// Comparison primitive `name` on type `of`: on values as they are, unless a part of the

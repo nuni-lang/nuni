@@ -5,6 +5,7 @@
 //! users of resolution, monomorphization and the interpreter, close the instantiation first
 //! (Jones, "Dictionary-Free Overloading by Partial Evaluation", PEPM 1994).
 
+use nuni_base::hash::FxHashSet as HashSet;
 use nuni_base::{Symbol, newtype_index};
 
 use crate::ir::{Core, DefId, Expr, PrimitiveRef};
@@ -141,6 +142,31 @@ impl Core {
     pub fn written(&self, base: Base, head: Head) -> Option<DefId> {
         let instance = self.instances.get(&(self.class_of(base)?, head))?;
         instance.methods.first().copied().flatten().filter(|&d| self.alias(d).is_none())
+    }
+
+    /// Whether a dictionary finds keys of type `of` by a hash of their structure: if no part has an
+    /// instance someone wrote, by which others than those that look the same may be equal.
+    pub fn hashed(&self, types: &Types, of: TypeId) -> bool {
+        let (mut stack, mut seen) = (vec![of], HashSet::default());
+        while let Some(t) = stack.pop() {
+            let written = |base| Head::of(&types[t]).is_some_and(|(head, _)| self.written(base, head).is_some());
+            if !seen.insert(t) {
+                continue;
+            }
+            if written(Base::Equal) || written(Base::Order) {
+                return false;
+            }
+            match &types[t] {
+                Type::Fn(_) => return false,
+                Type::Union(u, args) => {
+                    stack.extend(args.iter());
+                    stack.extend(self.unions[*u].ctors.iter().flatten());
+                }
+                Type::Record(_, fields) => stack.extend(fields.iter()),
+                _ => {}
+            }
+        }
+        true
     }
 
     /// Every definition method `m` may resolve to: each instance's, and its class's default.

@@ -42,7 +42,7 @@ similar name known =
                 else
                     Nothing
     in
-    case List.filterMap close known |> Set.fromList |> Set.toList of
+    case List.filterMap close known |> Set.fromList |> Set.toList |> List.sort of
         [] ->
             []
 
