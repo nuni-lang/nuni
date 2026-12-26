@@ -4,7 +4,7 @@
 
 use nuni_core::{Core, DefId};
 
-use crate::{fuse, look, simplify, specialize, whole};
+use crate::{fuse, look, simplify, simplify_last, specialize, whole};
 
 /// How often the two run: a function passed through an object is known after the first.
 const ROUNDS: usize = 3;
@@ -20,7 +20,7 @@ pub fn optimize(core: &Core, roots: &[DefId]) -> (Core, Vec<DefId>) {
     }
     (core, roots) = checked("simplify", simplify(&core, &roots));
     (core, roots) = checked("whole", whole(&core, &roots));
-    (core, roots) = checked("simplify", simplify(&core, &roots));
+    (core, roots) = checked("simplify", simplify_last(&core, &roots));
     checked("look", look(&core, &roots))
 }
 

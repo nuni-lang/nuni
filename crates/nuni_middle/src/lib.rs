@@ -35,7 +35,7 @@ pub use perceus::perceus;
 pub use refill::refill;
 pub use reuse::reuse;
 pub use settle::{descend, settle};
-pub use simplify::simplify;
+pub use simplify::{simplify, simplify_last};
 pub use specialize::specialize;
 pub use trmc::trmc;
 pub use whole::whole;

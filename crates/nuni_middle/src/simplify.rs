@@ -21,7 +21,7 @@
 
 use nuni_base::hash::FxHashMap as HashMap;
 use nuni_base::{ByteRange, IndexVec, NO_NAME, Symbol};
-use nuni_core::{CONS, Core, DefId, StrId, Test, Type, TypeId, UnionId};
+use nuni_core::{CONS, Core, DefId, Prim, StrId, Test, Type, TypeId, UnionId};
 
 use crate::arity::give;
 use crate::term::{Function, Kind, Label, Program, Term, Var, deep};
@@ -38,10 +38,21 @@ const ROUNDS: usize = 4;
 /// `core`, a monomorphic program, and `roots` in it, simplified. Only what the roots reach is
 /// kept.
 pub fn simplify(core: &Core, roots: &[DefId]) -> (Core, Vec<DefId>) {
+    with(core, roots, false)
+}
+
+/// [`simplify`], and what makes an object moved into the decisions that follow it: each way that has a use for
+/// it makes its own, and where another is changed for it, that may be done with by then.
+pub fn simplify_last(core: &Core, roots: &[DefId]) -> (Core, Vec<DefId>) {
+    with(core, roots, true)
+}
+
+fn with(core: &Core, roots: &[DefId], last: bool) -> (Core, Vec<DefId>) {
     deep(|| {
         let program = Program::new(core);
         let order = callees_first(&program, roots);
         let mut s = Simplifier::new(program, &order, roots);
+        s.last = last;
         for &(d, recursive) in &order {
             s.function(d, recursive);
         }
@@ -160,6 +171,8 @@ enum Copied {
 
 struct Simplifier {
     program: Program,
+    /// Whether nothing is simplified after this.
+    last: bool,
     /// Whether each definition may be copied to its uses.
     copied: IndexVec<DefId, bool>,
     /// Whether evaluating each definition's body has no effect and ends.
@@ -213,6 +226,7 @@ impl Simplifier {
             rests: HashMap::default(),
             grown: 0,
             changed: false,
+            last: false,
             program,
         }
     }
@@ -261,13 +275,15 @@ impl Simplifier {
             {
                 self.place(v, *value, *body)
             }
+            Kind::Let(v, value, body) if self.last && self.makes(&value) => self.place(v, *value, *body),
             kind => Term { kind, ..t },
         }
     }
 
     /// `let v = value in t`, a read, placed as far down `t` as it goes. One of a list goes no further than
     /// a call that is given what follows in it: the list would be held until after the call, which
-    /// could then change none of the rest in place.
+    /// could then change none of the rest in place. What makes an object goes over decisions and what they take
+    /// alone: anything else could change what it is made of.
     fn place(&mut self, v: Var, value: Term, t: Term) -> Term {
         if let Kind::Let(_, x, _) = &t.kind
             && let Kind::Field { of, .. } = value.kind
@@ -278,7 +294,7 @@ impl Simplifier {
         }
         let Term { kind, ty, span } = t;
         let kind = match kind {
-            Kind::Let(w, x, body) if !uses(&x, v) => {
+            Kind::Let(w, x, body) if !uses(&x, v) && (changes_nothing(&x) || matches!(value.kind, Kind::Field { .. } | Kind::Access { .. })) => {
                 Kind::Let(w, x, Box::new(self.place(v, value, *body)))
             }
             Kind::Switch(on, arms) if on != v => {
@@ -310,6 +326,15 @@ impl Simplifier {
             kind => return wrap(vec![(v, value)], Term { kind, ty, span }),
         };
         Term { kind, ty, span }
+    }
+
+    /// Whether `t` makes a record or a union's value, but not of a list, of what is there.
+    fn makes(&self, t: &Term) -> bool {
+        let list = matches!(self.program.core.types[t.ty], Type::Union(UnionId::LIST, _));
+        let made = matches!(&t.kind, Kind::Record(_) | Kind::Update { .. }) || matches!(&t.kind, Kind::Con(_, xs) if !xs.is_empty());
+        let mut still = made && !list;
+        t.each_child(|x| still = still && is_still(x));
+        still
     }
 
     fn is_list(&self, v: Var) -> bool {
@@ -901,6 +926,26 @@ pub(crate) fn wrap(lets: Vec<(Var, Term)>, body: Term) -> Term {
         let (ty, span) = (body.ty, body.span);
         Term::new(Kind::Let(v, Box::new(value), Box::new(body)), ty, span)
     })
+}
+
+/// Whether evaluating `t` has no effect and gives nothing away that could be changed.
+fn changes_nothing(t: &Term) -> bool {
+    let mut nothing = match &t.kind {
+        Kind::App(f, _) => matches!(f.kind, Kind::Prim(p) if p.info().pure && !p.consumes()),
+        Kind::Lam(..) | Kind::LetRec(..) | Kind::Fail => false,
+        _ => true,
+    };
+    t.each_child(|x| nothing = nothing && changes_nothing(x));
+    nothing
+}
+
+/// Whether `t` is there, or is found in little time and is no object.
+fn is_still(t: &Term) -> bool {
+    match &t.kind {
+        Kind::Field { .. } | Kind::Access { .. } => true,
+        Kind::App(f, args) => matches!(f.kind, Kind::Prim(p) if p.is_light() || p == Prim::ListLength) && args.iter().all(is_still),
+        _ => t.is_atom(),
+    }
 }
 
 /// Whether `t` uses `v`.
