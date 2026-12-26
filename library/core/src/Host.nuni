@@ -199,6 +199,18 @@ step go =
         go ()
 
 
+{-| Runs `go`, once the stack is unwound if it has become deep: at once, so nothing comes between a result and what is
+only made of it. What was taken out of a cell so is not lost to a timer on its way through a `map`.
+-}
+passOn : (() -> Int) -> Int
+passOn go =
+    if deep 0 then
+        unwound (\_ _ -> go ())
+
+    else
+        go ()
+
+
 deep : Int -> Bool
 deep =
     Elm.Kernel.Host.deep
@@ -226,6 +238,13 @@ ask request failure success =
 message : Int -> String
 message =
     Elm.Kernel.Host.message
+
+
+{-| The next step, in the same turn, once this one has ended.
+-}
+unwound : (Int -> String -> Int) -> Int
+unwound =
+    Elm.Kernel.Host.unwound
 
 
 {-| The next step, when it is this fiber's turn again.

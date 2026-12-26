@@ -37,7 +37,7 @@ run twice does its work twice.
 
 import Basics exposing (..)
 import Elm.Kernel.Host
-import Host exposing (beginTask, step)
+import Host exposing (beginTask, passOn, step)
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
 import Result exposing (Result(..))
@@ -82,18 +82,18 @@ fail x =
     Host.Task (\_ err -> err x)
 
 
-{-| Change what a task gives.
+{-| Change what a task gives. A task that has ended is not cancelled before this is done.
 -}
 map : (a -> b) -> Task x a -> Task x b
 map f (Host.Task run) =
-    Host.Task (\ok err -> beginTask run (\a -> step (\_ -> ok (f a))) err)
+    Host.Task (\ok err -> beginTask run (\a -> passOn (\_ -> ok (f a))) err)
 
 
 {-| Combine what two tasks give. The second starts when the first has ended.
 -}
 map2 : (a -> b -> c) -> Task x a -> Task x b -> Task x c
 map2 f (Host.Task first) (Host.Task second) =
-    Host.Task (\ok err -> beginTask first (\a -> second (\b -> step (\_ -> ok (f a b))) err) err)
+    Host.Task (\ok err -> beginTask first (\a -> second (\b -> passOn (\_ -> ok (f a b))) err) err)
 
 
 {-| Combine what three tasks give, one after the other.
@@ -159,7 +159,7 @@ onError f (Host.Task run) =
 -}
 mapError : (x -> y) -> Task x a -> Task y a
 mapError f (Host.Task run) =
-    Host.Task (\ok err -> beginTask run ok (\x -> step (\_ -> err (f x))))
+    Host.Task (\ok err -> beginTask run ok (\x -> passOn (\_ -> err (f x))))
 
 
 {-| A task that never fails, and gives how another one ended.
@@ -281,7 +281,7 @@ raceAll group ok err tasks =
 {-| Give a task so many milliseconds. If the timer wins, cancel the task and give `Nothing`.
 The first to finish on the event loop wins. Directly nested timeouts pass a finished result
 out together, so a timeout around a timeout cannot discard a completed `Cell.wait`.
-Further work inside the timeout, such as a `map` or an `andThen`, can still be cancelled.
+A `map` belongs to the task it is of, too. Other work inside the timeout, such as an `andThen`, can still be cancelled.
 -}
 timeout : Float -> Task x a -> Task x (Maybe a)
 timeout ms (Host.Task run) =
@@ -291,7 +291,7 @@ timeout ms (Host.Task run) =
                 group =
                     Host.group 0
 
-                -- Settle in the step that gets the answer. Even a map can yield.
+                -- Settle in the step that gets the answer.
                 _ =
                     Host.fork group
                         -1

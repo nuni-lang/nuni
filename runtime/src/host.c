@@ -87,6 +87,8 @@ typedef struct {
     size_t ntimers, captimers;
     int epoll, event;
     int64_t steps, ready;
+    /* Whether the running fiber has another step in this turn. */
+    int unwound;
     const char *base;
     /* Jobs of this thread that are done, under the pool's lock. */
     nuni_job *done;
@@ -340,6 +342,14 @@ static int64_t nuni_host_deep(int64_t unused) {
 
 static int64_t nuni_host_later(nuni_w then) {
     nuni_answers(then, 0, nuni_no_text());
+    return 0;
+}
+
+/* The next step of the running fiber, in the same turn: nothing comes between. */
+static int64_t nuni_host_unwound(nuni_w then) {
+    if (nuni_host.now->waits != NUNI_RUNS || nuni_host.unwound) nuni_internal("a step waits for two things");
+    nuni_host.now->then = then;
+    nuni_host.unwound = 1;
     return 0;
 }
 
@@ -1548,6 +1558,21 @@ static void nuni_settle_step(nuni_fiber *f) {
     nuni_fiber_ends(f);
 }
 
+/* The steps the running fiber `f` has in this turn after its first. */
+static void nuni_go_on(nuni_fiber *f) {
+    while (nuni_host.unwound) {
+        nuni_host.unwound = 0;
+        if (nuni_stops(f)) {
+            nuni_forget(f);
+            return;
+        }
+        const nuni_w none[2] = {0, nuni_no_text()};
+        nuni_w then = f->then;
+        f->then = NUNI_NO_STEP;
+        nuni_apply(then, 2, none);
+    }
+}
+
 static void nuni_step(nuni_fiber *f) {
     nuni_w then = f->then;
     const nuni_w args[2] = {(nuni_w)f->code, f->text};
@@ -1562,6 +1587,7 @@ static void nuni_step(nuni_fiber *f) {
     f->text = nuni_no_text();
     nuni_host.now = f;
     if (then != NUNI_NO_STEP) nuni_apply(then, 2, args);
+    nuni_go_on(f);
     nuni_host.now = NULL;
     if (joined) nuni_group_free(g);
     nuni_settle_step(f);
@@ -1777,6 +1803,7 @@ static void nuni_loop_end(void) {
 /* Runs the program to its end, its first step done. */
 static void nuni_host_run(void) {
     nuni_fiber *first = nuni_host.now;
+    nuni_go_on(first);
     nuni_host.now = NULL;
     nuni_settle_step(first);
     while (nuni_host.root) {

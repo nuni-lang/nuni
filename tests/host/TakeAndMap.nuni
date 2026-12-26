@@ -1,0 +1,76 @@
+module Main exposing (main)
+
+{-| What a task takes from a cell and gives through `Task.map` is never lost in a race: it is given, or still there. -}
+
+import Cell exposing (Cell)
+import Console
+import Task exposing (Task)
+
+
+pop : List Int -> Maybe ( List Int, Int )
+pop items =
+    case items of
+        first :: rest ->
+            Just ( rest, first )
+
+        [] ->
+            Nothing
+
+
+type alias Counts =
+    { given : Int, left : Int, lost : Int }
+
+
+{-| The other task of the race ends in its first turn, so it wins if the first one lets it have a turn. How many maps there are differs, so that some
+turn runs out of steps at each of them. -}
+turn : Cell (List Int) -> Int -> Counts -> Task x Counts
+turn queue n counts =
+    if n == 0 then
+        Task.succeed counts
+
+    else
+        Cell.update (\items -> ( List.push n items, () )) queue
+            |> Task.andThen
+                (\_ ->
+                    Task.race
+                        (Task.map2 (\a b -> a + b) (Task.succeed 0) (Cell.wait pop queue)
+                            |> chain (modBy 7 n)
+                            |> Task.map (\a -> Just (a - modBy 7 n))
+                        )
+                        [ Task.succeed Nothing ]
+                )
+            |> Task.andThen (\got -> Cell.update (\items -> ( [], ( got, List.length items ) )) queue)
+            |> Task.andThen
+                (\( got, left ) ->
+                    turn queue
+                        (n - 1)
+                        (if got == Just n && left == 0 then
+                            { counts | given = counts.given + 1 }
+
+                         else if got == Nothing && left == 1 then
+                            { counts | left = counts.left + 1 }
+
+                         else
+                            { counts | lost = counts.lost + 1 }
+                        )
+                )
+
+
+{-| A long chain of maps does not fill the stack. -}
+chain : Int -> Task x Int -> Task x Int
+chain n task =
+    if n == 0 then
+        task
+
+    else
+        chain (n - 1) (Task.map (\a -> a + 1) task)
+
+
+main : Task String ()
+main =
+    -- The program's first step.
+    chain 1000000 (Task.succeed 0)
+        |> Task.andThen (\n -> Console.print (String.fromInt n))
+        |> Task.andThen (\_ -> Cell.new [])
+        |> Task.andThen (\queue -> turn queue 20000 { given = 0, left = 0, lost = 0 })
+        |> Task.andThen (\counts -> Console.print ("lost " ++ String.fromInt counts.lost ++ " of " ++ String.fromInt (counts.given + counts.left + counts.lost)))

@@ -261,9 +261,9 @@ after the parser had gone on, kept the parser as it was before, and so the first
 for before the parser goes on, they cost nothing. Nothing tells the writer: the program is right, only slower with each
 declaration. A tool that says which list was copied, and who held it, would have found both at once.
 
-### A take that is lost in a race
+### A take that was lost in a race
 
-`Task.race (Cell.wait pop queue |> Task.map Just) [ Task.sleep 1 |> Task.map (\_ -> Nothing) ]` loses an item about once in
-50,000 times: the fiber may let others go first between the take and the `map`, and the timer can win there. The test `Cells`
-had it, and hung once in 200 to 500 runs. `Task.timeout 1 (Cell.wait pop queue)` is right, and the documentation says so, but
-nothing tells who writes the other, and `map` looks like no work at all.
+`Task.race (Cell.wait pop queue |> Task.map Just) [ Task.sleep 1 |> Task.map (\_ -> Nothing) ]` lost an item about once in
+50,000 times: the fiber could let others go first between the take and the `map`, and the timer win there. The test `Cells`
+hung for it once in 200 to 500 runs. A `map` no longer lets others go first (`tests/host/TakeAndMap`). An `andThen` after
+the take still does, as loops are made of it: nothing tells who writes that but the documentation of `Cell.wait`.

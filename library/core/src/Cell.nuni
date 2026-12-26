@@ -109,8 +109,8 @@ called again after each change.
             )
 
 A task cancelled while it waits has taken nothing. `Task.timeout 100 (take queue)` gives the item or
-leaves it, even inside more timeouts. If there is more work inside the timeout or race, be it only a
-`Task.map` after the take, cancellation during that work does not put the item back.
+leaves it, even inside more timeouts, and with a `Task.map` after the take. If there is more work inside
+the timeout or race, such as an `andThen`, cancellation during that work does not put the item back.
 
 -}
 wait : (a -> Maybe ( a, b )) -> Cell a -> Task x b

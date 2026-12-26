@@ -179,7 +179,7 @@ impl Prim {
             self,
             Prim::ListSet | Prim::ListPush | Prim::ListAppend | Prim::ListSortInt | Prim::StrPush | Prim::StrAppend | Prim::StrAppendMany
                 | Prim::BytesPush
-                | Prim::HostLater | Prim::HostPush | Prim::HostHold | Prim::HostFork | Prim::HostSpread | Prim::HostJoin
+                | Prim::HostLater | Prim::HostUnwound | Prim::HostPush | Prim::HostHold | Prim::HostFork | Prim::HostSpread | Prim::HostJoin
                 | Prim::HostOwn | Prim::HostUnwind | Prim::HostAwait | Prim::HostDisband | Prim::HostPutBack
                 | Prim::HostRoom | Prim::HostSettle | Prim::HostSleep | Prim::HostReceive | Prim::HostReceiveInto | Prim::HostLine
                 | Prim::HostStart | Prim::HostExited | Prim::HostHangup
@@ -464,6 +464,8 @@ prims! {
     HostDeep: "Host.deep" (Int) -> Bool, "nuni_host_deep";
     /// The next step, when it is this fiber's turn again.
     HostLater: "Host.later" (Then) -> Int, "nuni_host_later";
+    /// The next step, at once but from the start of the stack.
+    HostUnwound: "Host.unwound" (Then) -> Int, "nuni_host_unwound";
     /// What to do if the fiber is cancelled.
     HostPush: "Host.push" (Then) -> Int, "nuni_host_push";
     /// Takes back the last of those.
