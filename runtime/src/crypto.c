@@ -1,15 +1,21 @@
-/* Hashes and passwords, for `Crypto`. SHA-1 and SHA-256 are here; SHA-512 and Argon2 are Monocypher's.
+/* Hashes and passwords, for `Crypto`. The SHAs are here, each in plain C and with the instructions the
+ * processor may have for it; Argon2 is Monocypher's.
  *
  * Nothing here branches or looks up memory by a secret, and what is left of one is wiped. */
 
 #include "monocypher.h"
-#include "monocypher-ed25519.h"
 #if defined(__x86_64__)
 #include <cpuid.h>
 #include <immintrin.h>
 #endif
 
-typedef void nuni_sha_run(uint32_t *state, const uint8_t *p, size_t blocks);
+typedef void nuni_sha_run(void *state, const uint8_t *p, size_t blocks);
+
+/* Clears what was secret, also where the compiler sees that nobody reads it again. */
+static inline void nuni_wipe(void *p, size_t n) {
+    memset(p, 0, n);
+    __asm__("" : : "r"(p) : "memory");
+}
 
 static inline uint32_t nuni_be32(const uint8_t *p) {
     uint32_t x;
@@ -25,7 +31,8 @@ static inline void nuni_put_be32(uint8_t *p, uint32_t x) {
 static inline uint32_t nuni_rol(uint32_t x, int n) { return x << n | x >> (32 - n); }
 static inline uint32_t nuni_ror(uint32_t x, int n) { return x >> n | x << (32 - n); }
 
-static void nuni_sha1_blocks(uint32_t *s, const uint8_t *p, size_t blocks) {
+static void nuni_sha1_plain(void *state, const uint8_t *p, size_t blocks) {
+    uint32_t *s = state;
     uint32_t w[80];
     for (; blocks--; p += 64) {
         for (int i = 0; i < 16; i++) w[i] = nuni_be32(p + 4 * i);
@@ -41,7 +48,7 @@ static void nuni_sha1_blocks(uint32_t *s, const uint8_t *p, size_t blocks) {
         }
         s[0] += a, s[1] += b, s[2] += c, s[3] += d, s[4] += e;
     }
-    crypto_wipe(w, sizeof w);
+    nuni_wipe(w, sizeof w);
 }
 
 static const uint32_t nuni_sha256_k[64] = {
@@ -54,7 +61,8 @@ static const uint32_t nuni_sha256_k[64] = {
     0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
 
-static void nuni_sha256_plain(uint32_t *s, const uint8_t *p, size_t blocks) {
+static void nuni_sha256_plain(void *state, const uint8_t *p, size_t blocks) {
+    uint32_t *s = state;
     uint32_t w[64];
     for (; blocks--; p += 64) {
         for (int i = 0; i < 16; i++) w[i] = nuni_be32(p + 4 * i);
@@ -75,14 +83,114 @@ static void nuni_sha256_plain(uint32_t *s, const uint8_t *p, size_t blocks) {
             v[0] = t + u;
         }
         for (int i = 0; i < 8; i++) s[i] += v[i];
-        crypto_wipe(v, sizeof v);
+        nuni_wipe(v, sizeof v);
     }
-    crypto_wipe(w, sizeof w);
+    nuni_wipe(w, sizeof w);
+}
+
+static inline uint64_t nuni_be64(const uint8_t *p) {
+    uint64_t x;
+    memcpy(&x, p, 8);
+    return __builtin_bswap64(x);
+}
+
+static inline uint64_t nuni_ror64(uint64_t x, int n) { return x >> n | x << (64 - n); }
+
+static const uint64_t nuni_sha512_k[80] = {
+    0x428a2f98d728ae22, 0x7137449123ef65cd, 0xb5c0fbcfec4d3b2f, 0xe9b5dba58189dbbc,
+    0x3956c25bf348b538, 0x59f111f1b605d019, 0x923f82a4af194f9b, 0xab1c5ed5da6d8118,
+    0xd807aa98a3030242, 0x12835b0145706fbe, 0x243185be4ee4b28c, 0x550c7dc3d5ffb4e2,
+    0x72be5d74f27b896f, 0x80deb1fe3b1696b1, 0x9bdc06a725c71235, 0xc19bf174cf692694,
+    0xe49b69c19ef14ad2, 0xefbe4786384f25e3, 0x0fc19dc68b8cd5b5, 0x240ca1cc77ac9c65,
+    0x2de92c6f592b0275, 0x4a7484aa6ea6e483, 0x5cb0a9dcbd41fbd4, 0x76f988da831153b5,
+    0x983e5152ee66dfab, 0xa831c66d2db43210, 0xb00327c898fb213f, 0xbf597fc7beef0ee4,
+    0xc6e00bf33da88fc2, 0xd5a79147930aa725, 0x06ca6351e003826f, 0x142929670a0e6e70,
+    0x27b70a8546d22ffc, 0x2e1b21385c26c926, 0x4d2c6dfc5ac42aed, 0x53380d139d95b3df,
+    0x650a73548baf63de, 0x766a0abb3c77b2a8, 0x81c2c92e47edaee6, 0x92722c851482353b,
+    0xa2bfe8a14cf10364, 0xa81a664bbc423001, 0xc24b8b70d0f89791, 0xc76c51a30654be30,
+    0xd192e819d6ef5218, 0xd69906245565a910, 0xf40e35855771202a, 0x106aa07032bbd1b8,
+    0x19a4c116b8d2d0c8, 0x1e376c085141ab53, 0x2748774cdf8eeb99, 0x34b0bcb5e19b48a8,
+    0x391c0cb3c5c95a63, 0x4ed8aa4ae3418acb, 0x5b9cca4f7763e373, 0x682e6ff3d6b2b8a3,
+    0x748f82ee5defb2fc, 0x78a5636f43172f60, 0x84c87814a1f0ab72, 0x8cc702081a6439ec,
+    0x90befffa23631e28, 0xa4506cebde82bde9, 0xbef9a3f7b2c67915, 0xc67178f2e372532b,
+    0xca273eceea26619c, 0xd186b8c721c0c207, 0xeada7dd6cde0eb1e, 0xf57d4f7fee6ed178,
+    0x06f067aa72176fba, 0x0a637dc5a2c898a6, 0x113f9804bef90dae, 0x1b710b35131c471b,
+    0x28db77f523047d84, 0x32caab7b40c72493, 0x3c9ebe0a15c9bebc, 0x431d67c49c100d4c,
+    0x4cc5d4becb3e42b6, 0x597f299cfc657e2a, 0x5fcb6fab3ad6faec, 0x6c44198c4a475817};
+
+/* A round of SHA-512, for eight variables that change places from one to the next. `m` is the word and its
+ * constant, `bc` what the round before found of b and c, and `ab` the same for the next. */
+#define NUNI_SHA512_ROUND(a, b, c, d, e, f, g, h, ab, bc, m) do { \
+        h += (m) + (~e & g) + (e & f) + (nuni_ror64(e, 14) ^ nuni_ror64(e, 18) ^ nuni_ror64(e, 41)); \
+        d += h; \
+        ab = a ^ b; \
+        h += (b ^ (ab & bc)) + (nuni_ror64(a, 28) ^ nuni_ror64(a, 34) ^ nuni_ror64(a, 39)); \
+    } while (0)
+
+/* Four of them, with words from `m(i)` on. */
+#define NUNI_SHA512_FOUR(a, b, c, d, e, f, g, h, m, i) do { \
+        NUNI_SHA512_ROUND(a, b, c, d, e, f, g, h, ab, bc, m(i)); \
+        NUNI_SHA512_ROUND(h, a, b, c, d, e, f, g, bc, ab, m(i + 1)); \
+        NUNI_SHA512_ROUND(g, h, a, b, c, d, e, f, ab, bc, m(i + 2)); \
+        NUNI_SHA512_ROUND(f, g, h, a, b, c, d, e, bc, ab, m(i + 3)); \
+    } while (0)
+
+static void nuni_sha512_plain(void *state, const uint8_t *p, size_t blocks) {
+    uint64_t *s = state, w[80];
+    for (; blocks--; p += 128) {
+        for (int i = 0; i < 16; i++) w[i] = nuni_be64(p + 8 * i);
+        for (int i = 16; i < 80; i++) {
+            uint64_t x = w[i - 15], y = w[i - 2];
+            w[i] = w[i - 16] + (nuni_ror64(x, 1) ^ nuni_ror64(x, 8) ^ x >> 7) + w[i - 7]
+                   + (nuni_ror64(y, 19) ^ nuni_ror64(y, 61) ^ y >> 6);
+        }
+        uint64_t a = s[0], b = s[1], c = s[2], d = s[3], e = s[4], f = s[5], g = s[6], h = s[7], ab, bc = b ^ c;
+#define NUNI_WORD(i) (nuni_sha512_k[i] + w[i])
+        for (int i = 0; i < 80; i += 8) {
+            NUNI_SHA512_FOUR(a, b, c, d, e, f, g, h, NUNI_WORD, i);
+            NUNI_SHA512_FOUR(e, f, g, h, a, b, c, d, NUNI_WORD, i + 4);
+        }
+#undef NUNI_WORD
+        s[0] += a, s[1] += b, s[2] += c, s[3] += d, s[4] += e, s[5] += f, s[6] += g, s[7] += h;
+    }
+    nuni_wipe(w, sizeof w);
 }
 
 #if defined(__x86_64__)
-/* The same by the processor's instructions for it. */
-__attribute__((target("sha,sse4.1,ssse3"))) static void nuni_sha256_fast(uint32_t *s, const uint8_t *p, size_t blocks) {
+/* The same by the processor's instructions. SHA-1: four rounds at a time. */
+__attribute__((target("sha,sse4.1,ssse3"))) static void nuni_sha1_fast(void *state, const uint8_t *p, size_t blocks) {
+    uint32_t *s = state;
+    const __m128i order = _mm_set_epi64x(0x0001020304050607, 0x08090a0b0c0d0e0f);
+    __m128i abcd = _mm_shuffle_epi32(_mm_loadu_si128((const __m128i *)s), 0x1b);
+    __m128i e = _mm_set_epi32((int)s[4], 0, 0, 0);
+    for (; blocks--; p += 64) {
+        __m128i w[4], abcd0 = abcd, e0 = e;
+        /* `k` is the round's function, which has to be written in the instruction. */
+#define NUNI_FOUR(i, k) do { \
+            if (i < 4) w[i & 3] = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)(p + 16 * (i & 3))), order); \
+            else w[i & 3] = _mm_sha1msg2_epu32(_mm_xor_si128(_mm_sha1msg1_epu32(w[i & 3], w[(i + 1) & 3]), w[(i + 2) & 3]), w[(i + 3) & 3]); \
+            __m128i m = i == 0 ? _mm_add_epi32(e, w[0]) : _mm_sha1nexte_epu32(e, w[i & 3]); \
+            e = abcd; \
+            abcd = _mm_sha1rnds4_epu32(abcd, m, k); \
+        } while (0)
+#define NUNI_TWENTY(i, k) do { \
+            NUNI_FOUR(i, k); NUNI_FOUR((i + 1), k); NUNI_FOUR((i + 2), k); NUNI_FOUR((i + 3), k); NUNI_FOUR((i + 4), k); \
+        } while (0)
+        NUNI_TWENTY(0, 0);
+        NUNI_TWENTY(5, 1);
+        NUNI_TWENTY(10, 2);
+        NUNI_TWENTY(15, 3);
+#undef NUNI_TWENTY
+#undef NUNI_FOUR
+        e = _mm_sha1nexte_epu32(e, e0);
+        abcd = _mm_add_epi32(abcd, abcd0);
+    }
+    _mm_storeu_si128((__m128i *)s, _mm_shuffle_epi32(abcd, 0x1b));
+    s[4] = (uint32_t)_mm_extract_epi32(e, 3);
+}
+
+__attribute__((target("sha,sse4.1,ssse3"))) static void nuni_sha256_fast(void *state, const uint8_t *p, size_t blocks) {
+    uint32_t *s = state;
     const __m128i order = _mm_set_epi64x(0x0c0d0e0f08090a0b, 0x0405060700010203);
     __m128i t = _mm_shuffle_epi32(_mm_loadu_si128((const __m128i *)s), 0xb1);
     __m128i y = _mm_shuffle_epi32(_mm_loadu_si128((const __m128i *)(s + 4)), 0x1b);
@@ -90,6 +198,7 @@ __attribute__((target("sha,sse4.1,ssse3"))) static void nuni_sha256_fast(uint32_
     y = _mm_blend_epi16(y, t, 0xf0);      /* CDGH */
     for (; blocks--; p += 64) {
         __m128i w[4], x0 = x, y0 = y;
+#pragma GCC unroll 16
         for (int i = 0; i < 16; i++) {
             if (i < 4) {
                 w[i] = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)(p + 16 * i)), order);
@@ -111,43 +220,98 @@ __attribute__((target("sha,sse4.1,ssse3"))) static void nuni_sha256_fast(uint32_
     _mm_storeu_si128((__m128i *)s, _mm_blend_epi16(t, y, 0xf0));
     _mm_storeu_si128((__m128i *)(s + 4), _mm_alignr_epi8(y, t, 8));
 }
+
+/* The words of SHA-512 four at a time, between the rounds. */
+__attribute__((target("avx2,bmi,bmi2"))) static void nuni_sha512_fast(void *state, const uint8_t *p, size_t blocks) {
+    uint64_t *s = state, m[4] __attribute__((aligned(32)));
+    const __m256i order = _mm256_broadcastsi128_si256(_mm_set_epi64x(0x08090a0b0c0d0e0f, 0x0001020304050607));
+    uint64_t a = s[0], b = s[1], c = s[2], d = s[3], e = s[4], f = s[5], g = s[6], h = s[7], ab, bc = b ^ c;
+#define NUNI_ROR(x, n) _mm256_or_si256(_mm256_srli_epi64(x, n), _mm256_slli_epi64(x, 64 - n))
+#define NUNI_LATE(x) _mm256_xor_si256(_mm256_xor_si256(NUNI_ROR(x, 19), NUNI_ROR(x, 61)), _mm256_srli_epi64(x, 6))
+    for (; blocks--; p += 128) {
+        __m256i w[4];
+#pragma GCC unroll 20
+        for (int i = 0; i < 20; i++) {
+            __m256i *now = &w[i & 3];
+            if (i < 4) {
+                *now = _mm256_shuffle_epi8(_mm256_loadu_si256((const __m256i *)(p + 32 * i)), order);
+            } else {
+                __m256i w1 = w[(i + 1) & 3], w2 = w[(i + 2) & 3], w3 = w[(i + 3) & 3];
+                __m256i x = _mm256_alignr_epi8(_mm256_permute2x128_si256(*now, w1, 0x21), *now, 8);
+                __m256i y = _mm256_alignr_epi8(_mm256_permute2x128_si256(w2, w3, 0x21), w2, 8);
+                x = _mm256_xor_si256(_mm256_xor_si256(NUNI_ROR(x, 1), NUNI_ROR(x, 8)), _mm256_srli_epi64(x, 7));
+                __m256i sum = _mm256_add_epi64(_mm256_add_epi64(*now, x), y);
+                /* The last two of the four need the first two. The late part of zeros is zero. */
+                __m256i two = _mm256_permute2x128_si256(w3, w3, 0x81);
+                sum = _mm256_add_epi64(sum, NUNI_LATE(two));
+                two = _mm256_permute2x128_si256(sum, sum, 0x08);
+                *now = _mm256_add_epi64(sum, NUNI_LATE(two));
+            }
+            _mm256_store_si256((__m256i *)m, _mm256_add_epi64(*now, _mm256_loadu_si256((const __m256i *)(nuni_sha512_k + 4 * i))));
+            /* Or gcc takes the words out of the wide register one by one, which is slower than from memory. */
+            __asm__("" : "+m"(m));
+#define NUNI_WORD(i) m[i]
+            if (i % 2 == 0) NUNI_SHA512_FOUR(a, b, c, d, e, f, g, h, NUNI_WORD, 0);
+            else NUNI_SHA512_FOUR(e, f, g, h, a, b, c, d, NUNI_WORD, 0);
+#undef NUNI_WORD
+        }
+        a = s[0] += a, b = s[1] += b, c = s[2] += c, d = s[3] += d, e = s[4] += e, f = s[5] += f, g = s[6] += g, h = s[7] += h;
+        bc = b ^ c;
+    }
+    nuni_wipe(m, sizeof m);
+#undef NUNI_LATE
+#undef NUNI_ROR
+}
 #endif
 
-static void nuni_sha256_blocks(uint32_t *s, const uint8_t *p, size_t blocks) {
-    static _Atomic(nuni_sha_run *) best;
-    nuni_sha_run *run = atomic_load_explicit(&best, memory_order_relaxed);
-    if (run == NULL) {
-        run = nuni_sha256_plain;
+/* Which of them there are here: 1 for SHA-1 and SHA-256, 2 for SHA-512, 4 once that is known. */
+static int nuni_sha_can(void) {
+    static atomic_int known;
+    int can = atomic_load_explicit(&known, memory_order_relaxed);
+    if (can) return can;
+    can = 4;
 #if defined(__x86_64__)
-        unsigned a, b, c, d;
-        if (__get_cpuid_count(7, 0, &a, &b, &c, &d) && b >> 29 & 1 && __get_cpuid(1, &a, &b, &c, &d) && c >> 19 & 1)
-            run = nuni_sha256_fast;
+    unsigned a, b, c, d;
+    __builtin_cpu_init();
+    if (__get_cpuid_count(7, 0, &a, &b, &c, &d) && b >> 29 & 1 && __builtin_cpu_supports("sse4.1")) can |= 1;
+    /* This one also asks whether the system keeps the wide registers. */
+    if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("bmi") && __builtin_cpu_supports("bmi2")) can |= 2;
 #endif
-        atomic_store_explicit(&best, run, memory_order_relaxed);
-    }
+    atomic_store_explicit(&known, can, memory_order_relaxed);
+    return can;
+}
+
+/* Adds blocks to the state of the SHA of so many bits, 1 for SHA-1. */
+static void nuni_sha_blocks(int bits, void *state, const uint8_t *p, size_t blocks) {
+    nuni_sha_run *plain = bits == 1 ? nuni_sha1_plain : bits == 256 ? nuni_sha256_plain : nuni_sha512_plain, *run = plain;
+#if defined(__x86_64__)
+    if (nuni_sha_can() & (bits == 512 ? 2 : 1))
+        run = bits == 1 ? nuni_sha1_fast : bits == 256 ? nuni_sha256_fast : nuni_sha512_fast;
+#endif
 #ifdef NUNI_CHECK
-    uint32_t same[8];
-    memcpy(same, s, sizeof same);
-    nuni_sha256_plain(same, p, blocks);
-    run(s, p, blocks);
-    if (memcmp(same, s, sizeof same) != 0) nuni_internal("sha256");
+    uint64_t same[8];
+    size_t size = bits == 1 ? 20 : (size_t)bits / 8;
+    memcpy(same, state, size);
+    plain(same, p, blocks);
+    run(state, p, blocks);
+    if (memcmp(same, state, size) != 0) nuni_internal("sha");
 #else
-    run(s, p, blocks);
+    run(state, p, blocks);
 #endif
 }
 
 /* What SHA-1 and SHA-256 have in common: blocks of 64 bytes, and an end that says how many bytes there were. */
 typedef struct {
     uint32_t state[8];
-    nuni_sha_run *run;
+    int bits;
     uint64_t size;
     uint8_t rest[64];
 } nuni_sha;
 
 static nuni_sha nuni_sha_start(int bits) {
-    if (bits == 1) return (nuni_sha){.state = {0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0}, .run = nuni_sha1_blocks};
+    if (bits == 1) return (nuni_sha){.state = {0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0}, .bits = 1};
     return (nuni_sha){.state = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19},
-                      .run = nuni_sha256_blocks};
+                      .bits = 256};
 }
 
 static void nuni_sha_add(nuni_sha *h, const void *bytes, size_t n) {
@@ -159,9 +323,9 @@ static void nuni_sha_add(nuni_sha *h, const void *bytes, size_t n) {
         memcpy(h->rest + held, p, k);
         p += k, n -= k;
         if (held + k < 64) return;
-        h->run(h->state, h->rest, 1);
+        nuni_sha_blocks(h->bits, h->state, h->rest, 1);
     }
-    if (n >= 64) h->run(h->state, p, n / 64);
+    if (n >= 64) nuni_sha_blocks(h->bits, h->state, p, n / 64);
     if (n % 64) memcpy(h->rest, p + n / 64 * 64, n % 64);
 }
 
@@ -173,7 +337,27 @@ static void nuni_sha_end(nuni_sha *h, uint8_t *out, int words) {
     nuni_put_be32(end + zeros + 4, (uint32_t)bits);
     nuni_sha_add(h, end, zeros + 8);
     for (int i = 0; i < words; i++) nuni_put_be32(out + 4 * i, h->state[i]);
-    crypto_wipe(h, sizeof *h);
+    nuni_wipe(h, sizeof *h);
+}
+
+/* SHA-512 of all there is at once. */
+static void nuni_sha512(uint8_t *out, const uint8_t *p, size_t n) {
+    uint64_t state[8] = {0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
+                         0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179};
+    uint8_t end[256] = {0};
+    size_t rest = n % 128, size = rest < 112 ? 128 : 256;
+    if (n >= 128) nuni_sha_blocks(512, state, p, n / 128);
+    if (rest) memcpy(end, p + n - rest, rest);
+    end[rest] = 0x80;
+    nuni_put_be32(end + size - 8, (uint32_t)((uint64_t)n >> 29));
+    nuni_put_be32(end + size - 4, (uint32_t)n << 3);
+    nuni_sha_blocks(512, state, end, size / 128);
+    for (int i = 0; i < 8; i++) {
+        nuni_put_be32(out + 8 * i, (uint32_t)(state[i] >> 32));
+        nuni_put_be32(out + 8 * i + 4, (uint32_t)state[i]);
+    }
+    nuni_wipe(end, sizeof end);
+    nuni_wipe(state, sizeof state);
 }
 
 /* SHA-1 (1), SHA-256 (256) or SHA-512 (512). */
@@ -183,7 +367,7 @@ static nuni_w nuni_crypto_hash(int64_t bits, nuni_w bytes) {
     char *out;
     nuni_w made = nuni_str_new(bits == 1 ? 20 : bits / 8, &out);
     if (bits == 512) {
-        crypto_sha512((uint8_t *)out, (const uint8_t *)p, n);
+        nuni_sha512((uint8_t *)out, (const uint8_t *)p, n);
         return made;
     }
     nuni_sha h = nuni_sha_start((int)bits);
@@ -212,7 +396,7 @@ static nuni_hmac nuni_hmac_start(nuni_w key) {
     nuni_sha_add(&h.inner, block, 64);
     for (int i = 0; i < 64; i++) block[i] ^= 0x36 ^ 0x5c;
     nuni_sha_add(&h.outer, block, 64);
-    crypto_wipe(block, sizeof block);
+    nuni_wipe(block, sizeof block);
     return h;
 }
 
@@ -237,26 +421,30 @@ static nuni_w nuni_crypto_pbkdf2(nuni_w password, nuni_w salt, int64_t rounds, i
     if (length < 0) length = 0;
     nuni_w made = nuni_str_new(length, &out);
     nuni_hmac keyed = nuni_hmac_start(password);
-    uint8_t number[4], u[32], sum[32];
+    /* From the second round on each hash is of 32 bytes after the key's block, so it is one block, whose end stays. */
+    uint8_t number[4], sum[32], block[64] = {[32] = 0x80, [62] = 768 >> 8, [63] = 768 & 255};
     uint32_t part = 0;
     for (int64_t at = 0; at < length; at += 32) {
         nuni_put_be32(number, ++part);
         nuni_hmac h = keyed;
         nuni_sha_add(&h.inner, nuni_str_bytes(salt), (size_t)nuni_str_len(salt));
         nuni_sha_add(&h.inner, number, 4);
-        nuni_hmac_end(&h, u);
-        memcpy(sum, u, 32);
+        nuni_hmac_end(&h, block);
+        memcpy(sum, block, 32);
         for (int64_t i = 1; i < rounds; i++) {
-            h = keyed;
-            nuni_sha_add(&h.inner, u, 32);
-            nuni_hmac_end(&h, u);
-            for (int k = 0; k < 32; k++) sum[k] ^= u[k];
+            for (int side = 0; side < 2; side++) {
+                uint32_t state[8];
+                memcpy(state, side ? keyed.outer.state : keyed.inner.state, sizeof state);
+                nuni_sha_blocks(256, state, block, 1);
+                for (int k = 0; k < 8; k++) nuni_put_be32(block + 4 * k, state[k]);
+            }
+            for (int k = 0; k < 32; k++) sum[k] ^= block[k];
         }
         memcpy(out + at, sum, (size_t)(length - at < 32 ? length - at : 32));
     }
-    crypto_wipe(&keyed, sizeof keyed);
-    crypto_wipe(u, sizeof u);
-    crypto_wipe(sum, sizeof sum);
+    nuni_wipe(&keyed, sizeof keyed);
+    nuni_wipe(block, sizeof block);
+    nuni_wipe(sum, sizeof sum);
     return made;
 }
 
@@ -342,7 +530,7 @@ static int64_t nuni_check_password(nuni_job *j) {
     nuni_argon2(hash, size, (crypto_argon2_config){CRYPTO_ARGON2_ID, memory, passes, lanes}, j, salt, salted);
     uint8_t differ = 0;
     for (size_t i = 0; i < size; i++) differ |= hash[i] ^ want[i];
-    crypto_wipe(hash, sizeof hash);
+    nuni_wipe(hash, sizeof hash);
     return differ == 0;
 }
 

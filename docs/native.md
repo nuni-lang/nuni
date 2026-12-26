@@ -31,9 +31,9 @@ checkPassword : String -> String -> Task x Bool  -- the hash first
 A password takes 13 ms and 19 MB on purpose (what OWASP recommends), so it is a `Task` on a thread of its own and no request waits
 for it. The settings are in the text, so they can grow and old passwords still work. The rest is an ordinary call. `Random.bytes` already gives bytes fit for keys.
 
-SHA-1 and SHA-256 are in `runtime/src/crypto.c`, SHA-256 with the processor's instructions where it has them: 2.0 GB/s, and
-OpenSSL's 2.3. SHA-512 and Argon2 are [Monocypher](../runtime/vendor/monocypher/README.md)'s, whose Argon2 is as fast as the
-reference one.
+The hashes are in `runtime/src/crypto.c`, with the processor's instructions for them, or AVX2 for SHA-512, where it has them:
+SHA-1 and SHA-256 are as fast as OpenSSL's assembly, SHA-512 takes 1.07 times as long ([log](perf-log.md)). Argon2 is
+[Monocypher](../runtime/vendor/monocypher/README.md)'s, as fast as the reference one.
 
 Later: encryption (ChaCha20-Poly1305) and signatures (Ed25519), which Monocypher has, with the first program that needs them.
 

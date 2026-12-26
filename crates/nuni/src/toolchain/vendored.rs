@@ -46,7 +46,7 @@ const SQLITE: Library = Library {
 const MONOCYPHER: Library = Library {
     name: "monocypher",
     title: "Monocypher",
-    files: files!("monocypher": "monocypher.c", "monocypher.h", "monocypher-ed25519.c", "monocypher-ed25519.h"),
+    files: files!("monocypher": "monocypher.c", "monocypher.h"),
     options: &[],
 };
 

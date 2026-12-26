@@ -246,6 +246,20 @@ is 10 % larger, not from this but from `Task.andThen`, whose copies became large
 - **A length asked for where several paths meet found at the end of each path instead**, so that the list can be given
   away: no fewer copies in any program at hand, for 130 lines.
 
+## Hashes
+
+GB/s of `runtime/src/crypto.c` and of OpenSSL 4.1's assembly, on the Ryzen 9 5900X, 1 MB at a time (1,000 bytes in brackets), best of 5:
+
+| | plain C | with the processor's instructions | OpenSSL |
+|---|---|---|---|
+| SHA-1 | 0.27 | 2.46 (2.42) | 2.48 (1.96) |
+| SHA-256 | - | 2.32 (2.27) | 2.28 (1.87) |
+| SHA-512 | 0.52 (Monocypher's) | 1.02 (0.90) | 1.10 (0.94) |
+
+For SHA-512, AVX2 prepares the words and the rounds stay ordinary C. What made it fast is a barrier after the words are stored:
+without it gcc takes them back out of the wide registers. Slower were the words of two blocks at once, as OpenSSL does it
+(0.83), rounds in inline assembly (0.86), and all of it in a short loop (0.55).
+
 ## Found on the way
 
 - Function values holding other function values doubled their shape at each level: 118 nodes became 73,912.
