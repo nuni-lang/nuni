@@ -52,7 +52,16 @@ missing subject name absent suggestions place =
         below =
             case absent of
                 Nothing ->
-                    Similar.didYouMean suggestions |> Maybe.map (\question -> "Hint: " ++ question) |> Maybe.withDefault ""
+                    case Similar.didYouMean suggestions of
+                        Just question ->
+                            "Hint: " ++ question
+
+                        Nothing ->
+                            if subject == TypeName && List.member name libraryTypes then
+                                "Hint: Is `import " ++ name ++ " exposing (" ++ name ++ ")` missing?"
+
+                            else
+                                ""
 
                 Just prefix ->
                     "Nothing is imported as `"
@@ -63,6 +72,13 @@ missing subject name absent suggestions place =
     Report.error Names code place message
         |> Report.explain (message ++ ":") below
         |> Report.offer place suggestions
+
+
+{-| The types that modules of the library are named after.
+-}
+libraryTypes : List String
+libraryTypes =
+    [ "Bytes", "Cell", "Dict", "Queue", "Set", "Sink", "Stream", "Task" ]
 
 
 importMissing : String -> String

@@ -204,12 +204,15 @@ pub(crate) const UNCLOSED_RECORD: Message = Message("expected `}` to close the r
 pub(crate) const MISSING_LAMBDA_PATTERN: Message = Message("expected a pattern after `\\`");
 pub(crate) const MISSING_LAMBDA_ARROW: Message = Message("expected `->` in this lambda");
 pub(crate) const MISSING_THEN: Message = Message("expected `then`");
-pub(crate) const MISSING_ELSE: Message = Message("expected `else`");
+pub(crate) const MISSING_ELSE: Message =
+    Message("expected `else`, which every `if` has; a step that does nothing is `Task.succeed ()`");
 pub(crate) const MISSING_OF: Message = Message("expected `of`");
 pub(crate) const MISSING_CASE_PATTERN: Message = Message("expected a pattern after `of`");
 pub(crate) const MISSING_BRANCH_ARROW: Message = Message("expected `->` after this pattern");
 pub(crate) const EMPTY_LET: Message = Message("expected a definition after `let`");
-pub(crate) const MISSING_IN: Message = Message("expected `in` after the `let` definitions");
+pub(crate) const MISSING_IN: Message = Message(
+    "expected `in` after the `let` definitions; each definition starts in the same column as the first",
+);
 pub(crate) const MISSING_DESTRUCTURE_EQUALS: Message = Message("expected `=` after this pattern");
 pub(crate) const EMPTY_DO: Message =
     Message("expected a line of this `do`, indented more than what the `do` is in");

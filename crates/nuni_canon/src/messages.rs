@@ -111,6 +111,12 @@ pub(crate) fn no_such_prefix(prefix: &str) -> String {
     format!("Nothing is imported as `{prefix}`.")
 }
 
+/// What to write, if `name` is the type a module of the library is named after.
+pub(crate) fn type_missing(name: &str) -> Option<String> {
+    let known = ["Bytes", "Cell", "Dict", "Queue", "Set", "Sink", "Stream", "Task"];
+    known.contains(&name).then(|| format!("Is `import {name} exposing ({name})` missing?"))
+}
+
 /// What to write, if `prefix` is a module that was not imported.
 pub(crate) fn import_missing(prefix: &str) -> String {
     if ["Cmd", "Platform", "Sub"].contains(&prefix) {

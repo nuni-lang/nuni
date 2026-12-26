@@ -375,6 +375,9 @@ impl<'a> Lower<'a> {
             },
         };
         let hint = did_you_mean(&names).or_else(|| {
+            if ns == env::Ns::Types && q.is_none() {
+                return messages::type_missing(text(name));
+            }
             first.is_some().then(|| messages::import_missing(q.map_or("", text)))
         });
         let below: Vec<String> =

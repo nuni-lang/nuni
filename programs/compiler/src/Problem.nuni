@@ -532,7 +532,7 @@ message problem =
             "expected `then`"
 
         MissingElse ->
-            "expected `else`"
+            "expected `else`, which every `if` has; a step that does nothing is `Task.succeed ()`"
 
         MissingOf ->
             "expected `of`"
@@ -547,7 +547,7 @@ message problem =
             "expected a definition after `let`"
 
         MissingIn ->
-            "expected `in` after the `let` definitions"
+            "expected `in` after the `let` definitions; each definition starts in the same column as the first"
 
         MissingDestructureEquals ->
             "expected `=` after this pattern"
