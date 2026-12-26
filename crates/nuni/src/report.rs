@@ -276,9 +276,6 @@ fn title(d: &Diagnostic) -> &'static str {
         codes::BAD_ESCAPE => "UNKNOWN ESCAPE",
         codes::BAD_CHAR => "BAD CHARACTER",
         codes::NO_PORTS => "PORT PROBLEM",
-        codes::EFFECT_OUTSIDE_KERNEL
-        | codes::EFFECT_PROBLEM
-        | codes::EFFECT_MAP_NOT_POLYMORPHIC => "EFFECT MODULE PROBLEM",
         codes::NOT_UTF8 => "NOT UTF-8",
         codes::IMPORT_NOT_FOUND => "MODULE NOT FOUND",
         codes::IMPORT_AMBIGUOUS

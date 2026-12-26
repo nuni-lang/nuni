@@ -579,12 +579,10 @@ impl<'a> Program<'a> {
     }
 
     /// The Core definition of top-level value `g`, or why it has none: its module was not
-    /// given to lowering, or it is a port or effect manager function (numbered after the
-    /// module's definitions).
+    /// given to lowering.
     fn def_of(&self, g: GlobalRef) -> Result<DefId, Reason> {
         match self.defs[g.module.0 as usize] {
             None => Err(Reason::Missing),
-            Some((_, n)) if g.item.index() >= n => Err(Reason::Effect),
             Some((first, _)) => Ok(DefId(first.0 + g.item.index())),
         }
     }

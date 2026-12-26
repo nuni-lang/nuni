@@ -1,7 +1,7 @@
 //! Module structure: the header, imports, infix declarations and top-level declarations
 //! (`Parse/Module.hs`, `Parse/Declaration.hs`).
 
-use nuni_base::{Span, codes};
+use nuni_base::codes;
 
 use super::{Ctx, DOT_DOT, Mark, Parser};
 use crate::cst::SyntaxKind;
@@ -9,33 +9,16 @@ use crate::lex::TokenKind;
 use crate::messages;
 
 impl Parser<'_> {
-    /// The span from the significant token at `from` to the current one (exclusive).
-    fn span_from(&self, from: usize) -> Span {
-        let s = self.toks.range(self.toks.sig[from]).0;
-        let e = self.toks.range(self.toks.sig[self.pos.max(from + 1) - 1]).1;
-        Span::new(self.file, s, e)
-    }
-
-    /// `module …` or `effect module … where { … }` (`chompHeader`), then the
+    /// `module …` (`chompHeader`), then the
     /// module's doc comment if one follows on a fresh line (`chompModuleDocCommentSpace`).
     pub(super) fn header(&mut self) {
         let m = self.mark();
-        let start = self.pos;
-        let manager = self.at_ctx(Ctx::Effect);
         if self.at_ctx(Ctx::Port) {
             self.error(codes::NO_PORTS, messages::NO_PORTS);
-        }
-        if !self.at_ctx(Ctx::Module) {
-            self.bump(); // effect or port
+            self.bump();
         }
         self.bump_as(TokenKind::KwModule);
-        if manager {
-            self.manager = Some(self.span_from(start));
-        }
         self.module_name();
-        if manager {
-            self.effect_manager();
-        }
         if self.expect_ctx(Ctx::Exposing, messages::MISSING_EXPOSING) {
             self.exposing();
         }
@@ -60,41 +43,6 @@ impl Parser<'_> {
             self.error(codes::PARSE_ERROR, messages::MISSING_MODULE_NAME);
             self.missing();
         }
-    }
-
-    /// `where { command = C }`, `{ subscription = S }`, or both in either order (`chompManager`).
-    fn effect_manager(&mut self) {
-        let m = self.mark();
-        if !self.expect_ctx(Ctx::Where, messages::MISSING_EFFECT_WHERE)
-            || !self.expect(TokenKind::LBrace, messages::MISSING_EFFECT_BRACE)
-        {
-            self.finish(SyntaxKind::EffectManager, m);
-            return;
-        }
-        let first = self.manager_field(None);
-        if self.eat(TokenKind::Comma) {
-            self.manager_field(first);
-        }
-        self.expect(TokenKind::RBrace, messages::UNCLOSED_EFFECT_MANAGER);
-        self.finish(SyntaxKind::EffectManager, m);
-    }
-
-    /// `command = C` or `subscription = S`, not the same as `other`. Returns which.
-    fn manager_field(&mut self, other: Option<Ctx>) -> Option<Ctx> {
-        let m = self.mark();
-        let which = [Ctx::Command, Ctx::Subscription]
-            .into_iter()
-            .find(|&w| Some(w) != other && self.at_ctx(w) && self.continues());
-        let Some(w) = which else {
-            self.error(codes::PARSE_ERROR, messages::MISSING_EFFECT_FIELD);
-            self.missing();
-            return None;
-        };
-        self.bump();
-        self.expect(TokenKind::Equals, messages::MISSING_EQUALS);
-        self.expect(TokenKind::UpperName, messages::MISSING_TYPE_NAME);
-        self.finish(SyntaxKind::ManagerField, m);
-        Some(w)
     }
 
     /// `(..)` or `(item, …)` (`Parse/Module.hs` `exposing`).

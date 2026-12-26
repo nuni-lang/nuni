@@ -1,4 +1,4 @@
-//! Elm 0.19.1 rules over types that exist only for parity, deleted with it: what a port or `main`'s
+//! Elm 0.19.1 rules over types that exist only for parity, deleted with it: what `main`'s
 //! flags may carry (`Canonicalize/Effects.hs`, `checkPayload`), and the canonical names those rules
 //! compare.
 

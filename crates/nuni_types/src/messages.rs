@@ -293,9 +293,6 @@ pub(crate) const BAD_EXTENSION: &str = "this record is extended by a type that i
 pub(crate) const ESCAPED_TYPE_VARIABLE: &str = "this annotation's type variable stands for a \
      type from outside the definition, so the definition is less general than its annotation";
 
-/// An effect manager's `cmdMap`/`subMap` that fixes `a` or `b` (Elm crashes instead).
-pub(crate) const EFFECT_MAP_NOT_POLYMORPHIC: &str = "this map must work for any types `a` and `b`";
-
 /// Inference's work budget is spent (I5; Elm has none).
 pub(crate) const INFERENCE_WORK_LIMIT: &str = "type inference exceeded its work budget";
 

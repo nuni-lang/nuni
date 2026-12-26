@@ -26,8 +26,6 @@ type NodeKind
     = File
     | ModuleHeader
     | ModuleName
-    | EffectManager
-    | ManagerField
     | Exposing
     | ExposeAll
     | ExposedName
@@ -134,12 +132,6 @@ kindToString kind =
 
         ModuleName ->
             "ModuleName"
-
-        EffectManager ->
-            "EffectManager"
-
-        ManagerField ->
-            "ManagerField"
 
         Exposing ->
             "Exposing"

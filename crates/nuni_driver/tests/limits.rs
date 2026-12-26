@@ -715,56 +715,6 @@ fn a_mismatch_message_cuts_its_types_silently() {
     assert_eq!(codes, [(DiagKind::Error, codes::TYPE_MISMATCH)], "{:?}", m.diagnostics);
 }
 
-/// An effect module `Fx` (`command = MyCmd`) with `cmdMap` annotated `map`, checked with the
-/// core modules it imports: its outcome and source.
-fn effect_module(map: &str) -> (ModuleOutcome, String) {
-    let fx = format!(
-        "effect module Fx where {{ command = MyCmd }} exposing (..)\n\nimport Elm.Kernel.Fx\nimport Platform\nimport Basics exposing (Never)\nimport Platform.Cmd exposing (Cmd)\n\n\ntype U\n    = U\n\n\ntype MyCmd msg\n    = Send msg\n\n\ntype alias State =\n    ()\n\n\ninit : Platform.Task Never State\ninit =\n    Elm.Kernel.Fx.init\n\n\nonEffects : Platform.Router msg Never -> List (MyCmd msg) -> State -> Platform.Task Never State\nonEffects router cmds state =\n    Elm.Kernel.Fx.onEffects\n\n\nonSelfMsg : Platform.Router msg Never -> Never -> State -> Platform.Task Never State\nonSelfMsg router self state =\n    Elm.Kernel.Fx.onSelfMsg\n\n\n{map}\ncmdMap f c =\n    cmdMap f c\n"
-    );
-    let core = "module Platform exposing (..)\n\n\ntype Task x a\n    = Task\n\n\ntype Router a b\n    = Router\n";
-    let basics = "module Basics exposing (..)\n\n\ntype Never\n    = Never Never\n";
-    let cmd = "module Platform.Cmd exposing (..)\n\n\ntype Cmd msg\n    = Cmd\n";
-    let modules = [("Platform", core), ("Basics", basics), ("Platform.Cmd", cmd), ("Fx", &fx)]
-        .iter()
-        .map(|(n, b)| ModuleSource {
-            name: (*n).into(),
-            bytes: b.as_bytes().to_vec(),
-            in_source_dir: true,
-        })
-        .collect();
-    let p = Project {
-        packages: vec![Package {
-            name: "elm/core".into(),
-            modules,
-            kernel_modules: vec!["Elm.Kernel.Fx".into()],
-            ..Package::default()
-        }],
-        root: 0,
-    };
-    let r = nuni_base::on_big_stack(move || check(&p, &Options::default()));
-    let m = r.modules.into_iter().find(|m| m.name == "Fx").expect("Fx");
-    (m, fx)
-}
-
-#[test]
-fn an_effect_map_checked_past_the_depth_is_cut_at_its_name() {
-    // `a` meets `( c, U -> … -> x )` and `( U -> … -> y, y )`: `c` takes the second's spine,
-    // `y` the first's, so `a` is 10,001 deep, and the walk asking whether it stays generic
-    // stops before any variable (it answered "generic" silently).
-    let map = format!(
-        "cmdMap : (( c, {} ) -> b) -> MyCmd ( {}, y ) -> MyCmd b",
-        arrows_to(5_000, "x"),
-        arrows_to(5_000, "y")
-    );
-    let (m, src) = effect_module(&map);
-    let d = types_diags(&m);
-    assert_eq!(d.len(), 1, "{d:?}");
-    assert_eq!((d[0].kind, d[0].code), (DiagKind::Limit, codes::TYPE_DEPTH_LIMIT), "{d:?}");
-    let at = last_span(&src, "\ncmdMap f c").start + 1;
-    assert_eq!((d[0].primary.start as usize, d[0].primary.end as usize), (at, at + 6), "{d:?}");
-    assert_eq!(d[0].message, nuni_base::TYPE_DEPTH_MESSAGE);
-}
-
 #[test]
 fn the_parser_nesting_limit_comes_before_the_type_depth() {
     // The limits nest: parentheses past the parser's 512 levels stop a type

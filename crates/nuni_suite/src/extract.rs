@@ -70,24 +70,19 @@ fn to_raw_in(
     }
 }
 
-/// The normalized type of every top-level value of a module, by name: definitions, ports and
-/// an effect manager's generated `command` / `subscription` (all in Elm's `.elmi`).
+/// The normalized type of every top-level value of a module, by name: all in Elm's `.elmi`.
 pub fn module_types(m: &ModuleOutcome, interner: &Interner) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let Some(typed) = &m.typed else { return out };
-    let named =
-        typed.hir.defs.iter_enumerated().map(|(i, d)| (d.name, typed.def_scheme[i])).chain(
-            typed.hir.other_values.iter().zip(&typed.other_scheme).map(|(o, &s)| (o.name, s)),
-        );
-    for (name, scheme) in named {
-        let raw = to_raw(&typed.types, scheme.ty, interner);
-        out.insert(interner.resolve(name).to_owned(), normalize(&raw).to_string());
+    for (i, d) in typed.hir.defs.iter_enumerated() {
+        let raw = to_raw(&typed.types, typed.def_scheme[i].ty, interner);
+        out.insert(interner.resolve(d.name).to_owned(), normalize(&raw).to_string());
     }
     out
 }
 
 /// Check R on nuni's side: each value definition's resolution digest, `G ; O`. `G` is the sorted
-/// set of globals its expression references, without itself: values, ports, effect functions,
+/// set of globals its expression references, without itself: values,
 /// constructors and record-alias constructors used as values (`True`/`False` are literals;
 /// patterns, kernel values and locals are not globals), each `pkg:Module.name`. `O` is the sorted
 /// multiset of operator trees: one per call of an operator's function (any analyzed interface's

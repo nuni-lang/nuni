@@ -181,9 +181,6 @@ impl Names {
                 self.pattern(h, p, h.expr_span[d.body]);
             }
         }
-        for (i, d) in h.other_values.iter().enumerate() {
-            self.define(global(ItemKind::Value, h.defs.len() + i), d.name, d.name_span);
-        }
         for (i, d) in h.aliases.iter().enumerate() {
             self.define(global(ItemKind::Alias, i), d.name, d.name_span);
         }

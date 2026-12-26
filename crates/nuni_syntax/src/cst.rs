@@ -33,15 +33,10 @@ newtype_index!(
 pub enum SyntaxKind {
     /// The whole file: `ModuleHeader?`, `Import*`, `InfixDecl*`, declarations, `Eof`.
     File,
-    /// `module M exposing (…)`, or `effect module M where { … } exposing (…)`;
-    /// the keywords are its tokens, and the module doc comment (if any) is its last token.
+    /// `module M exposing (…)`: the keywords are its tokens, and the module doc comment (if any) is its last token.
     ModuleHeader,
     /// A module name (`A.B`).
     ModuleName,
-    /// `where { command = C, subscription = S }` in an effect module header.
-    EffectManager,
-    /// `command = C` or `subscription = S`.
-    ManagerField,
     /// `exposing (…)`'s parenthesized list.
     Exposing,
     /// `(..)` in an exposing list.

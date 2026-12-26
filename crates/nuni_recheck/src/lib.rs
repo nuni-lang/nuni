@@ -698,10 +698,7 @@ impl<'a> Check<'a> {
             let s = if method {
                 self.t.method_scheme.get(i).copied()
             } else {
-                // A definition, or (past them) a port or generated effect value.
-                let others = i.checked_sub(self.t.def_scheme.len());
-                let other = others.and_then(|k| self.t.other_scheme.get(k));
-                self.t.def_scheme.get(DefIndex(i as u32)).or(other).copied()
+                self.t.def_scheme.get(DefIndex(i as u32)).copied()
             };
             let Some(s) = s else {
                 return self.fail(format!("{e:?}: no item {g:?} in the module"));

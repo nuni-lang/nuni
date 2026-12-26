@@ -286,13 +286,9 @@ fn interface(
     // The values' schemes first, by a plain copy: their nodes come from the module's
     // hash-consed table, so they are distinct and need no hashing. Declared types are interned
     // into the same table after them (only a module that declares types pays for the index).
-    let mut values: Vec<IValue> = Vec::with_capacity(hir.defs.len() + hir.other_values.len());
+    let mut values: Vec<IValue> = Vec::with_capacity(hir.defs.len());
     for (i, d) in hir.defs.iter_enumerated() {
         values.push(IValue { name: d.name, scheme: typed.def_scheme[i], exposed: d.exposed });
-    }
-    // Then ports and effect functions (value `defs.len() + k`).
-    for (o, &scheme) in hir.other_values.iter().zip(&typed.other_scheme) {
-        values.push(IValue { name: o.name, scheme, exposed: o.exposed });
     }
     let mut methods = Vec::new();
     let classes: Vec<IClass> = hir

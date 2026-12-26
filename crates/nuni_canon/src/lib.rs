@@ -58,28 +58,12 @@ pub(crate) use nuni_ir::NO_NAME;
 /// After so many problems, an unknown name is reported without names like it.
 const SUGGESTED: usize = 100;
 
-/// What an effect manager's field declares: its commands or its subscriptions.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Effect {
-    Command,
-    Subscription,
-}
-
-/// One `key = Type` field of an effect module's `where`.
-struct EffectField {
-    key: u32,
-    ty: u32,
-    /// The key's name and meaning when it is `command` or `subscription` (only those are
-    /// values); any other key is still a field, for the diagnostics' position.
-    effect: Option<(Symbol, Effect)>,
-}
-
 pub(crate) struct Lower<'a> {
     c: &'a ModuleInput<'a>,
     hir: Hir,
     diags: Vec<Diagnostic>,
     foreign: Foreign<'a>,
-    /// The module's own top-level values (definitions, then effect functions).
+    /// The module's own top-level values (its definitions).
     top: HashMap<Symbol, ItemRef>,
     /// Its own types: `ItemRef(Union, i)` or `ItemRef(Alias, i)`.
     top_types: HashMap<Symbol, ItemRef>,
@@ -418,9 +402,6 @@ impl<'a> Lower<'a> {
         self.define_classes(&classes);
         self.deriving(&unions);
         self.instances(&instances);
-        // After every definition, the classes' and the instances' among them: their indices
-        // follow the definitions'.
-        let effects = self.declare_others(header);
         self.infixes(&infixes);
 
         for (idx, &v) in values.iter().enumerate() {
@@ -441,7 +422,6 @@ impl<'a> Lower<'a> {
         }
         self.current = None;
 
-        self.effects(effects);
         self.exports(header);
         self.order();
     }
@@ -567,24 +547,6 @@ impl<'a> Lower<'a> {
         }
     }
 
-    /// Registers an effect manager's `command`/`subscription` (`Local.hs`
-    /// `collectVars`), after every definition. Returns the effect manager's fields.
-    fn declare_others(&mut self, header: Option<ast::ModuleHeader<'_>>) -> Vec<EffectField> {
-        let mut named: Vec<(Symbol, ByteRange)> = Vec::new();
-        let effects = self.manager_fields(header);
-        for f in &effects {
-            let Some((name, _)) = f.effect else { continue };
-            let name_span = self.token_bytes(f.key);
-            self.hir.other_values.push(nuni_ir::OtherValue { name, name_span, exposed: false });
-            named.push((name, name_span));
-        }
-        let defs = self.hir.defs.len();
-        for (i, &(name, at)) in named.iter().enumerate() {
-            self.declare_value(ItemRef::new(ItemKind::Value, (defs + i) as u32), name, at);
-        }
-        effects
-    }
-
     /// The name token `tok` names, with its byte range; without one, the nameless name at
     /// node `d`.
     fn name_at(&self, tok: Option<u32>, d: NodeId) -> (Symbol, ByteRange) {
@@ -601,25 +563,6 @@ impl<'a> Lower<'a> {
             let msg = messages::duplicate_value(self.text(name));
             self.names(codes::NAME_CLASH, at, msg);
         }
-    }
-
-    /// An effect module's `where { key = Type, … }` fields, in written order.
-    fn manager_fields(&self, header: Option<ast::ModuleHeader<'_>>) -> Vec<EffectField> {
-        let t = self.c.tree;
-        let Some(m) = header.and_then(|h| h.manager()) else { return Vec::new() };
-        let mut fields = Vec::new();
-        m.fields_into(&mut fields);
-        let field = |f| {
-            let f = ast::ManagerField::cast(t, f)?;
-            let (key, ty) = (f.name()?, f.tipe()?);
-            let effect = self.sym_of(key).and_then(|(_, name)| match self.text(name) {
-                "command" => Some((name, Effect::Command)),
-                "subscription" => Some((name, Effect::Subscription)),
-                _ => None,
-            });
-            Some(EffectField { key, ty, effect })
-        };
-        fields.into_iter().filter_map(field).collect()
     }
 
     /// Adds a top-level definition, its body to come.

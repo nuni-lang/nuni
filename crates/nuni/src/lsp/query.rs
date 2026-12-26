@@ -164,11 +164,7 @@ impl<'a> Index<'a> {
         Some(match g.item.kind() {
             ItemKind::Value => {
                 let t = m.typed.as_ref()?;
-                let scheme = if i < t.def_scheme.len() {
-                    &t.def_scheme.as_slice()[i]
-                } else {
-                    t.other_scheme.get(i - t.def_scheme.len())?
-                };
+                let scheme = t.def_scheme.as_slice().get(i)?;
                 self.scheme(&t.types, scheme.ty, t.quantifiers(*scheme), t.context(*scheme))
             }
             ItemKind::Union => {

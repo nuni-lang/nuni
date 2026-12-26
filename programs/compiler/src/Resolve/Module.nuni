@@ -373,7 +373,7 @@ values world items illKinded kinds before unions =
             entries =
                 exposing_ tree (ofKind ModuleHeader)
         groups <- Cycles.top tree (List.map Define all)
-        Check.add (effects scope (ofKind ModuleHeader) ++ exports scope.unknown interface (Maybe.withDefault [] entries))
+        Check.add (exports scope.unknown interface (Maybe.withDefault [] entries))
             (Clean
                 { name = scope.home
                 , definitions = all
@@ -1037,55 +1037,3 @@ exports unknown own entries =
                         fail Message.missingExport
     in
     Check.all check Set.empty entries |> Check.finish |> Tuple.second
-
-
-effects : Scope -> List Int -> List Report
-effects scope headers =
-    let
-        tree =
-            scope.tree
-
-        fields =
-            List.concatMap (Tree.children tree) headers |> itemsOfKind EffectManager tree |> List.concatMap (Tree.children tree) |> List.map (Tree.names tree)
-
-        needed names =
-            case names of
-                key :: _ ->
-                    case key.text of
-                        "command" ->
-                            Just "cmdMap"
-
-                        "subscription" ->
-                            Just "subMap"
-
-                        _ ->
-                            Nothing
-
-                [] ->
-                    Nothing
-
-        check names =
-            case ( needed names, names ) of
-                ( Just _, _ :: tipe :: _ ) ->
-                    case Dict.get tipe.text scope.own.types of
-                        Just (Union _ _ _) ->
-                            Nothing
-
-                        _ ->
-                            Just (Message.effectType tipe.text (Check.token tree tipe.token))
-
-                _ ->
-                    Nothing
-    in
-    case fields of
-        (key :: _) :: _ ->
-            List.filterMap check fields
-                ++
-                    ([ "init", "onEffects", "onSelfMsg" ]
-                        ++ List.filterMap needed fields
-                        |> List.filter (\name -> not (Dict.member name scope.own.values))
-                        |> List.map (\name -> Message.missingEffect name (Check.token tree key.token))
-                    )
-
-        _ ->
-            []

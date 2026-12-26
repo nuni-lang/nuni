@@ -18,9 +18,6 @@ pub struct TypedIr {
     pub pat_type: IndexVec<PatId, TypeId>,
     /// The scheme of each top-level definition.
     pub def_scheme: IndexVec<DefIndex, Scheme>,
-    /// Each of [`Hir::other_values`]' schemes: a port's from its annotation, an effect
-    /// manager's `command : MyCmd msg -> Cmd msg` / `subscription : MySub msg -> Sub msg`.
-    pub other_scheme: Vec<Scheme>,
     /// The scheme of each of the module's methods (`ItemRef(Method, k)` at `k`): the class's
     /// variable its first quantifier, the class on it its first predicate.
     pub method_scheme: Vec<Scheme>,

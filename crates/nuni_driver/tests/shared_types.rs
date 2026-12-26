@@ -100,66 +100,6 @@ fn a_large_polymorphic_import_has_its_own_allowance() {
 }
 
 #[test]
-fn an_effect_map_that_is_not_polymorphic_is_a_types_error() {
-    // `cmdMap` must work for any `a` and `b` (Elm's `checkMap` makes them rigid; on this
-    // module Elm stops with "You ran into a compiler bug").
-    let fx = |map: &str| {
-        format!(
-            "effect module Fx where {{ command = MyCmd }} exposing (..)\n\nimport Elm.Kernel.Fx\nimport Platform\nimport Basics exposing (Never, Int)\nimport Platform.Cmd exposing (Cmd)\n\n\ntype MyCmd msg\n    = Send msg\n\n\ntype alias State =\n    ()\n\n\ninit : Platform.Task Never State\ninit =\n    Elm.Kernel.Fx.init\n\n\nonEffects : Platform.Router msg Never -> List (MyCmd msg) -> State -> Platform.Task Never State\nonEffects router cmds state =\n    Elm.Kernel.Fx.onEffects\n\n\nonSelfMsg : Platform.Router msg Never -> Never -> State -> Platform.Task Never State\nonSelfMsg router self state =\n    Elm.Kernel.Fx.onSelfMsg\n\n\n{map}\ncmdMap f (Send a) =\n    Send (f a)\n"
-        )
-    };
-    let core = "module Platform exposing (..)\n\n\ntype Task x a\n    = Task\n\n\ntype Router a b\n    = Router\n";
-    let basics =
-        "module Basics exposing (..)\n\n\ntype Never\n    = Never Never\n\n\ntype Int\n    = Int\n";
-    let cmd = "module Platform.Cmd exposing (..)\n\n\ntype Cmd msg\n    = Cmd\n";
-    let verdict = |map: &str| {
-        let modules =
-            [("Platform", core), ("Basics", basics), ("Platform.Cmd", cmd), ("Fx", &fx(map))]
-                .iter()
-                .map(|(n, b)| ModuleSource {
-                    name: (*n).into(),
-                    bytes: b.as_bytes().to_vec(),
-                    in_source_dir: true,
-                })
-                .collect();
-        let p = Project {
-            packages: vec![Package {
-                name: "elm/core".into(),
-                modules,
-                kernel_modules: vec!["Elm.Kernel.Fx".into()],
-                ..Package::default()
-            }],
-            root: 0,
-        };
-        let r = nuni_base::on_big_stack(move || check(&p, &Options::default()));
-        let m = r.modules.iter().find(|m| m.name == "Fx").expect("Fx");
-        (m.verdict, m.diagnostics.clone())
-    };
-    let (v, d) = verdict("cmdMap : (a -> b) -> MyCmd a -> MyCmd b");
-    assert_eq!(v, Verdict::Accept, "{d:?}");
-    // `a` and `b` may meet: Elm accepts this one.
-    let (v, d) = verdict("cmdMap : (a -> a) -> MyCmd a -> MyCmd a");
-    assert_eq!(v, Verdict::Accept, "{d:?}");
-    // A variable reached through a record's field keeps `a` and `b` generic: the walk reads
-    // the fields of a record that has variables in them (as today; Elm crashes on any map
-    // whose `a` is not its own).
-    let (v, d) = verdict("cmdMap : ({ f : a } -> { f : b }) -> MyCmd { f : a } -> MyCmd { f : b }");
-    assert_eq!(v, Verdict::Accept, "{d:?}");
-    let (v, d) = verdict("cmdMap : (Int -> Int) -> MyCmd Int -> MyCmd Int");
-    assert_eq!(v, Verdict::Reject(nuni_base::Phase::Types), "{d:?}");
-    assert!(d.iter().any(|d| d.code == nuni_base::codes::EFFECT_MAP_NOT_POLYMORPHIC), "{d:?}");
-    // A shared (DAG) type of 2^40 nodes as a tree: the check stays linear.
-    let aliases: String = (1..=40)
-        .map(|k| format!("type alias T{k} =\n    ( T{}, T{} )\n\n\n", k - 1, k - 1))
-        .collect();
-    let (v, d) = verdict(&format!(
-        "type alias T0 =\n    Int\n\n\n{aliases}cmdMap : (T40 -> T40) -> MyCmd T40 -> MyCmd T40"
-    ));
-    assert_eq!(v, Verdict::Reject(nuni_base::Phase::Types), "{d:?}");
-    assert!(d.iter().any(|d| d.code == nuni_base::codes::EFFECT_MAP_NOT_POLYMORPHIC), "{d:?}");
-}
-
-#[test]
 fn a_dag_of_shared_tuples_is_accepted_at_twenty_levels() {
     // `x_k = ( x_(k-1), x_(k-1) )` from a ground `x_0`: each definition's type has no
     // variable, so generalization makes it ground and every use shares it (I5: Accept,

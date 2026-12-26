@@ -151,7 +151,6 @@ fn a_header_and_imports_expose_every_item() {
     let t = tree(src);
     let h = ast::ModuleHeader::cast(&t, find(&t, ModuleHeader)).unwrap();
     assert_eq!(text(src, &t, h.name().unwrap().name()), "M.N");
-    assert!(h.manager().is_none());
     assert_eq!(text(src, &t, h.doc()), "{-| doc -}");
     let mut items = Vec::new();
     h.exposing().unwrap().items_into(&mut items);
@@ -175,16 +174,11 @@ fn a_header_and_imports_expose_every_item() {
 }
 
 #[test]
-fn an_effect_manager_and_an_infix_declaration_expose_every_item() {
+fn an_infix_declaration_expose_every_item() {
     let kernel = ParseOptions { kernel: true };
     let src =
-        "effect module M where { command = MyCmd } exposing (..)\n\ninfix left  6 (+) = add\n";
+        "module M exposing (..)\n\ninfix left  6 (+) = add\n";
     let t = parsed(src, kernel);
-    let h = ast::ModuleHeader::cast(&t, find(&t, SyntaxKind::ModuleHeader)).unwrap();
-    let mut fields = Vec::new();
-    h.manager().unwrap().fields_into(&mut fields);
-    let f = ast::ManagerField::cast(&t, fields[0]).unwrap();
-    assert_eq!((text(src, &t, f.name()), text(src, &t, f.tipe())), ("command", "MyCmd"));
     let i = ast::InfixDecl::cast(&t, find(&t, SyntaxKind::InfixDecl)).unwrap();
     assert_eq!(text(src, &t, i.associativity()), "left");
     assert_eq!(text(src, &t, i.precedence()), "6");

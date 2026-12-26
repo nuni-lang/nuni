@@ -84,13 +84,6 @@ pub(crate) const MISSING_MODULE_NAME: Message = Message("expected a module name"
 pub(crate) const MISSING_EXPOSING: Message = Message("expected `exposing` after the module name");
 pub(crate) const MODULE_DOC_NOT_ALONE: Message =
     Message("the module doc comment must be followed by a new line");
-pub(crate) const MISSING_EFFECT_WHERE: Message =
-    Message("expected `where` in an effect module header");
-pub(crate) const MISSING_EFFECT_BRACE: Message = Message("expected `{` after `where`");
-pub(crate) const UNCLOSED_EFFECT_MANAGER: Message =
-    Message("expected `}` to close the effect manager");
-pub(crate) const MISSING_EFFECT_FIELD: Message =
-    Message("expected `command = …` or `subscription = …`");
 pub(crate) const MISSING_EXPOSING_PAREN: Message =
     Message("expected `(` to start the exposing list");
 pub(crate) const UNCLOSED_EXPOSING: Message = Message("expected `)` to close the exposing list");
@@ -125,8 +118,6 @@ pub(crate) const DERIVING_AT_THE_EDGE: Message =
 pub(crate) const DERIVING_ALIAS: Message = Message("`deriving` follows the constructors of a `type`; a `type alias` needs none, as a record has the classes that its fields have");
 pub(crate) const NO_PORTS: Message =
     Message("nuni has no ports: a program talks to the world with tasks, and every module is a plain `module`");
-pub(crate) const EFFECT_MODULE_OUTSIDE_KERNEL: Message =
-    Message("effect modules are allowed only in elm and elm-explorations packages");
 
 // Types.
 pub(crate) const MISSING_TYPE: Message = Message("expected a type");

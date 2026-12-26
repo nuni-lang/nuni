@@ -1,5 +1,5 @@
 //! Declarations: union types, aliases and their types (`Environment/Local.hs`, `Type.hs`),
-//! `infix` declarations, effect managers (`Effects.hs`), and the module's
+//! `infix` declarations, and the module's
 //! `exposing` list (`Module.hs` `canonicalizeExports`).
 
 use nuni_base::hash::{FxHashMap as HashMap, FxHashSet as HashSet};
@@ -480,45 +480,6 @@ impl Lower<'_> {
         }
     }
 
-    /// An effect manager's checks: its `command`/`subscription` types are unions of the
-    /// module, and it defines `init`, `onEffects`, `onSelfMsg` and `cmdMap`/`subMap`
-    /// (`Effects.hs` `verifyManager`, `verifyEffectType`).
-    pub(super) fn effects(&mut self, fields: Vec<super::EffectField>) {
-        if fields.is_empty() {
-            return;
-        }
-        let mut needed = vec!["init", "onEffects", "onSelfMsg"];
-        for f in &fields {
-            let Some((_, effect)) = f.effect else { continue };
-            let command = effect == super::Effect::Command;
-            needed.push(if command { "cmdMap" } else { "subMap" });
-            let ty = f.ty;
-            let Some((_, tname)) = self.sym_of(ty) else { continue };
-            let union = self.top_types.get(&tname).filter(|i| i.kind() == ItemKind::Union);
-            if let Some(u) = union {
-                let slot =
-                    if command { &mut self.hir.effect_cmd } else { &mut self.hir.effect_sub };
-                *slot = Some(u.index());
-            } else {
-                let msg = messages::effect_type_not_union(self.text(tname));
-                self.names(codes::EFFECT_PROBLEM, self.token_bytes(ty), msg);
-            }
-        }
-        let at = self.token_bytes(fields[0].key);
-        for f in needed {
-            let defined = self
-                .c
-                .interner
-                .get(f)
-                .and_then(|s| self.top.get(&s))
-                .is_some_and(|i| (i.index() as usize) < self.hir.defs.len());
-            if !defined {
-                let msg = messages::effect_missing(f);
-                self.names(codes::EFFECT_PROBLEM, at, msg);
-            }
-        }
-    }
-
     /// The module's `exposing` list (`Module.hs` `canonicalizeExports`); no header means
     /// `exposing (..)`.
     pub(super) fn exports(&mut self, header: Option<ast::ModuleHeader<'_>>) {
@@ -531,9 +492,6 @@ impl Lower<'_> {
         if all {
             for d in self.hir.defs.iter_mut().filter(|d| d.owner == nuni_ir::Owner::Module) {
                 d.exposed = true;
-            }
-            for o in self.hir.other_values.iter_mut() {
-                o.exposed = true;
             }
             for c in self.hir.classes.iter_mut() {
                 c.visibility = Visibility::Open;
@@ -569,13 +527,8 @@ impl Lower<'_> {
                         continue;
                     }
                     Some(&i) => {
-                        let i = i.index() as usize;
-                        // Not an effect manager's function, which comes after the definitions.
-                        let defined = i < self.hir.defs.len();
-                        if defined {
-                            self.hir.defs[nuni_ir::DefIndex(i as u32)].exposed = true;
-                        }
-                        defined
+                        self.hir.defs[nuni_ir::DefIndex(i.index())].exposed = true;
+                        true
                     }
                     None => false,
                 },

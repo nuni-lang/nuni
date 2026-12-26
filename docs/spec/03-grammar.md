@@ -11,23 +11,20 @@ absent) is declared once, in `nuni_syntax::shape::SHAPES`; every tree the parser
 matches it, and inside a declaration with a syntax error it matches leniently, as recovery
 leaves it.
 
-*Parity scaffolding* (chapter 0): `effect module` headers, infix declarations and `grammar.module.effects` exist only to check existing Elm code, and
-will be removed after parity.
+Infix declarations are only for the library.
 
 ## 3.1 Modules
 
 ```ebnf
 Module   ::= Header? Import* Infix* Decl+
 Header   ::= "module" ModName "exposing" Exposing DocComment?
-           | "effect" "module" ModName "where" Manager "exposing" Exposing DocComment?
-Manager  ::= "{" Field ( "," Field )? "}"         /* command = C, subscription = S */
 Exposing ::= "(" ( ".." | Item ( "," Item )* ) ")"
 Item     ::= lower | "(" Operator ")" | Upper ( "(" ".." ")" )?
 Import   ::= "import" ModName ( "as" Upper )? ( "exposing" Exposing )?
 ```
 
 <a id="grammar.module.header"></a>
-**[grammar.module.header]** A module starts with its header: `module` or `effect module`, the module name, and `exposing` with its list. An exposed type may be followed
+**[grammar.module.header]** A module starts with its header: `module`, the module name, and `exposing` with its list. An exposed type may be followed
 by `(..)` to expose its constructors, with or without spaces (`Maybe(..)`, `Maybe ( .. )`); an
 exposed operator is written in parentheses with no spaces (`(+)`).
 
@@ -48,16 +45,12 @@ list. An import after a declaration is a syntax error.
 <a id="grammar.module.declarations"></a>
 **[grammar.module.declarations]** A module has at least one declaration.
 
-<a id="grammar.module.effects"></a>
-**[grammar.module.effects]** An `effect module` is allowed only in the `elm` and
-`elm-explorations` packages; elsewhere it is a syntax error.
-
 <a id="grammar.module.ports"></a>
 **[grammar.module.ports]** There are no ports, and `port` is a name like any other. A file that
 starts with `port module`, and a declaration that starts with `port name :`, are Elm's: they are
 syntax errors that say so.
 
-Node kinds: `File`, `ModuleHeader`, `ModuleName`, `EffectManager`, `ManagerField`, `Exposing`,
+Node kinds: `File`, `ModuleHeader`, `ModuleName`, `Exposing`,
 `ExposeAll`, `ExposedName`, `ExposedOperator`, `Import`, `ImportAlias`.
 
 ## 3.2 Declarations

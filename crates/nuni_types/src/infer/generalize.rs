@@ -153,41 +153,6 @@ impl Infer<'_> {
         self.gen_pool[range.indices()].to_vec()
     }
 
-    /// Whether `v` still reaches a variable above level `outer` (Elm's `adjustRank`: a
-    /// structure is as young as its youngest part): one fixed to outer types is not generic.
-    /// A cut answers "generic", flagged for the caller, which reports it instead of judging.
-    pub(super) fn stays_generic(&mut self, v: Var, outer: Level, depth: u32) -> bool {
-        if depth >= MAX_TYPE_DEPTH {
-            self.cut = true;
-            return true;
-        }
-        let r = self.find(v);
-        // A ground type holds no variable; a node already visited reached none (else the walk
-        // had stopped): with visit marks the walk is linear in a shared (DAG) type.
-        if self.ground[r] || self.visited(r) {
-            return false;
-        }
-        self.work += 1;
-        match self.content[r] {
-            Content::Flex => self.level[r] > outer,
-            Content::Error => true,
-            Content::Rigid(..) => false,
-            // Skipping a record's ground fields changes no answer and no `work`: a ground
-            // child returns before it is counted, and the extension, at the same depth, cuts
-            // wherever a field would.
-            c => {
-                let mut i = self.first_child(r);
-                while let Some(x) = self.child(c, i) {
-                    if self.stays_generic(x, outer, depth + 1) {
-                        return true;
-                    }
-                    i += 1;
-                }
-                false
-            }
-        }
-    }
-
     /// A use `e` of generalized local `l`: instantiates the generic variables recorded at its
     /// generalization (its `local_quant`).
     pub(super) fn use_local(&mut self, e: ExprId, l: LocalId) -> Var {
@@ -216,19 +181,7 @@ impl Infer<'_> {
     /// A fresh instance of `v` with `vars` (its generic variables) copied, recorded as `e`'s
     /// row, and `context` (over `vars`) needed of the copies.
     pub(super) fn instance(&mut self, e: ExprId, v: Var, vars: &[Var], context: &[Pred]) -> Var {
-        self.instance_at(Some(e), v, vars, context, self.hir.expr_span[e])
-    }
-
-    /// [`Infer::instance`], with no row when `e` is `None` (an effect manager's check); a cut
-    /// is reported at `at`.
-    pub(super) fn instance_at(
-        &mut self,
-        e: Option<ExprId>,
-        v: Var,
-        vars: &[Var],
-        context: &[Pred],
-        at: ByteRange,
-    ) -> Var {
+        let at = self.hir.expr_span[e];
         let fresh: Vec<Var> = vars
             .iter()
             .map(|&g| match self.content[g] {
@@ -239,9 +192,7 @@ impl Infer<'_> {
         self.need_all(context, &fresh, at);
         let t = self.copy_with(v, vars, &fresh);
         // A use of a binder with no quantifiers has no row (the contract).
-        if let Some(e) = e
-            && !fresh.is_empty()
-        {
+        if !fresh.is_empty() {
             self.inst.push((e, fresh));
         }
         self.report_cut(at);

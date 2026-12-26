@@ -138,9 +138,8 @@ fn entries(
 pub fn type_entries(ir: &nuni_ir::TypedIr, interner: &Interner) -> Vec<(String, String)> {
     let mut types = Types::new(&ir.types, interner);
     let hir = &ir.hir;
-    let schemes = ir.def_scheme.iter().chain(&ir.other_scheme);
     let mut out = Vec::new();
-    for ((name, at), s) in values(hir).zip(schemes) {
+    for ((name, at), s) in values(hir).zip(ir.def_scheme.iter()) {
         let key = format!("type {} {}-{}", name_of(interner, name), at.start, at.end);
         out.push((key, types.value(s.ty)));
     }
@@ -180,11 +179,9 @@ pub fn type_entries(ir: &nuni_ir::TypedIr, interner: &Interner) -> Vec<(String, 
     out
 }
 
-/// The module's values, names and spans, in the interface's order: the definitions, then the
-/// ports and effect functions.
+/// The module's values, names and spans, in the interface's order.
 fn values(hir: &nuni_ir::Hir) -> impl Iterator<Item = (nuni_base::Symbol, nuni_base::ByteRange)> {
-    let defs = hir.defs.iter().map(|d| (d.name, d.name_span));
-    defs.chain(hir.other_values.iter().map(|o| (o.name, o.name_span)))
+    hir.defs.iter().map(|d| (d.name, d.name_span))
 }
 
 /// A symbol's text, or `<no name>` for `NO_NAME`: a declaration that failed to parse keeps

@@ -260,40 +260,19 @@ pub static SHAPES: [Shape; K::Eof as usize + 1] = [
             n(K::Eof),
         ],
     ),
-    // ModuleHeader: `module`, or `effect` (a lower name) `module` with a manager.
+    // `port` first in a module of Elm, which is an error.
     shape(
         K::ModuleHeader,
         &[
-            alt(&[
-                seq(&[t(T::KwModule), n(K::ModuleName).named("name")]),
-                seq(&[
-                    t(T::LowerName),
-                    t(T::KwModule),
-                    n(K::ModuleName).named("name"),
-                    n(K::EffectManager).named("manager"),
-                ]),
-            ]),
+            t(T::LowerName).opt(),
+            t(T::KwModule),
+            n(K::ModuleName).named("name"),
             t(T::KwExposing),
             n(K::Exposing).named("exposing"),
             t(T::DocComment).named("doc").opt(),
         ],
     ),
     shape(K::ModuleName, &[ts(UPPER).named("name")]),
-    shape(
-        K::EffectManager,
-        &[
-            t(T::KwWhere),
-            t(T::LBrace),
-            seq(&[n(K::ManagerField).named("field"), t(T::Comma)]).opt(),
-            n(K::ManagerField).named("field"),
-            t(T::RBrace),
-        ],
-    ),
-    // `command` or `subscription` (lower names), `=`, the type.
-    shape(
-        K::ManagerField,
-        &[t(T::LowerName).named("name"), t(T::Equals), t(T::UpperName).named("tipe")],
-    ),
     shape(
         K::Exposing,
         &[

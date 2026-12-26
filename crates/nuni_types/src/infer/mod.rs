@@ -219,9 +219,6 @@ struct Infer<'a> {
     /// range of `gen_pool`: its uses' rows and its scheme's quantifiers, in one order (a later
     /// `flatten` may reorder a row's fields, so they are not walked again).
     def_gen: IndexVec<DefIndex, VarRange>,
-    /// Each other value's (port's, generated effect value's) type and generic variables.
-    other_var: Vec<Var>,
-    other_gen: Vec<VarRange>,
     /// `(expr, fresh vars of the instantiation)`, in visit order.
     inst: Vec<(ExprId, Vec<Var>)>,
     /// Each annotated definition's skolems, paired with the annotation variables they copy:
@@ -379,8 +376,6 @@ impl<'a> Infer<'a> {
             def_var: filled(hir.defs.len(), Var::PLACEHOLDER),
             def_done: filled(hir.defs.len(), false),
             def_gen: filled(hir.defs.len(), VarRange::EMPTY),
-            other_var: Vec::new(),
-            other_gen: Vec::new(),
             inst: Vec::new(),
             skolems: Vec::new(),
             annotated: HashMap::default(),
@@ -494,11 +489,9 @@ pub(crate) fn infer(
         let mut inf = Infer::new(&hir, kinds, home, interner, field_rank, ifaces, imports);
         inf.explain = explain;
         inf.classes();
-        inf.other_values();
         for group in hir.sccs() {
             inf.group(group);
         }
-        inf.effect_checks();
         inf
     };
     let mut inf = inferred(Vec::new());
@@ -551,13 +544,6 @@ pub(crate) fn infer(
             Scheme { quant, context, ty }
         })
         .collect();
-    let other_scheme = (0..hir.other_values.len())
-        .map(|k| {
-            let ty = inf.freeze(inf.other_var[k], &mut table, memo, 0);
-            let quant = inf.freeze_gen(inf.other_gen[k], &mut table, memo, &mut quants);
-            Scheme { quant, ty, ..Scheme::default() }
-        })
-        .collect();
     let error = table.intern(TypeNode::Error);
     let local_type = (0..hir.locals.len())
         .map(|i| match inf.local_var[LocalId(i as u32)] {
@@ -605,7 +591,6 @@ pub(crate) fn infer(
         expr_type,
         pat_type,
         def_scheme,
-        other_scheme,
         method_scheme,
         quants,
         preds,
@@ -629,7 +614,6 @@ pub(crate) fn untyped(hir: Hir) -> TypedIr {
         expr_type: filled(hir.exprs.len(), error),
         pat_type: filled(hir.pats.len(), error),
         def_scheme: filled(hir.defs.len(), none),
-        other_scheme: vec![none; hir.other_values.len()],
         method_scheme: vec![none; hir.methods().count()],
         quants: Vec::new(),
         preds: Vec::new(),

@@ -11,7 +11,7 @@ The specification covers the static semantics of nuni: lexical structure, layout
 modules and imports, names and scope, types and type inference, and patterns and
 exhaustiveness. How programs evaluate is described informatively (chapter 8). The appendix lists every diagnostic code with
 its phase and Elm's title. Features kept only for parity with Elm — kernel
-imports, effect modules and infix declarations — are what the library is written with
+imports and infix declarations — are what the library is written with
 (chapter 3 marks them), and may be removed. Ports and GLSL are not part of the language.
 
 <a id="limits.nesting"></a>

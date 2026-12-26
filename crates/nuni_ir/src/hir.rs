@@ -430,18 +430,6 @@ pub struct AliasDecl {
     pub exposed: bool,
 }
 
-/// An effect manager's generated `command` or `subscription`: value `defs.len() + k` of the module is the
-/// `k`th of these.
-#[derive(Clone, Debug)]
-pub struct OtherValue {
-    /// The name.
-    pub name: Symbol,
-    /// Byte range of the name.
-    pub name_span: ByteRange,
-    /// Whether the module exposes it.
-    pub exposed: bool,
-}
-
 /// An `infix` declaration (kernel packages only).
 #[derive(Clone, Debug)]
 pub struct BinopDecl {
@@ -495,13 +483,6 @@ pub struct Hir {
     pub unions: Vec<UnionDecl>,
     /// Type aliases, in source order.
     pub aliases: Vec<AliasDecl>,
-    /// Effect-manager functions.
-    pub other_values: Vec<OtherValue>,
-    /// An effect module's `command` union (`MyCmd`), an index into `unions`: the generated
-    /// `command : MyCmd msg -> Cmd msg` is typed from it.
-    pub effect_cmd: Option<u32>,
-    /// An effect module's `subscription` union (`MySub`), an index into `unions`.
-    pub effect_sub: Option<u32>,
     /// `infix` declarations.
     pub binops: Vec<BinopDecl>,
     /// Classes, in source order.

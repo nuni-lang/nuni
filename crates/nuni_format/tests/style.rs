@@ -5,7 +5,7 @@ use nuni_syntax::{ParseOptions, SourceText, lex, parse};
 
 fn example(input: &str, expected: &str) {
     let read = |text: &SourceText| {
-        let kernel = input.starts_with("effect module");
+        let kernel = input.contains("\ninfix ");
         let opts = ParseOptions { kernel };
         let tree = parse(lex(text, FileId(0)), FileId(0), opts).0;
         assert!(tree.diagnostics.is_empty(), "{:?}", tree.diagnostics);
@@ -145,10 +145,10 @@ x =
 #[test]
 fn kernel_syntax() {
     example(
-        r"effect module A where{command=C,subscription=S}exposing(..)
+        r"module A exposing(..)
 infix left 5 (++)=append
 append x y=x",
-        r"effect module A where { command = C, subscription = S } exposing (..)
+        r"module A exposing (..)
 
 
 infix left 5 (++) = append

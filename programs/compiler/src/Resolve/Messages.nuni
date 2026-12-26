@@ -394,16 +394,6 @@ duplicateInstance className tipe home place =
     Report.error Names 3046 place ("`" ++ home ++ "` already has an instance of `" ++ className ++ "` for `" ++ tipe ++ "`")
 
 
-effectType : String -> Place -> Report
-effectType name place =
-    Report.error Names 3024 place ("the effect type `" ++ name ++ "` must be a union type of this module")
-
-
-missingEffect : String -> Place -> Report
-missingEffect name place =
-    Report.error Names 3024 place ("an effect manager must define `" ++ name ++ "`")
-
-
 extension : Place -> Report
 extension place =
     Report.error Report.Types 4004 place "this record is extended by a type that is not a record"

@@ -1,5 +1,5 @@
 module Parser exposing
-    ( Parser, Span, Options, Effects(..), start, maxDepth
+    ( Parser, Span, Options, start, maxDepth
     , kind, kindAt, columnAt, continues, continuesAt, atBoundary, atEnd, atUpper, isAligned, atDoLine, touches, follows
     , atWord, atText, atKeyword, atDeclaration, namesField, text, operatorLength, startsOperator, closedOperator, parenthesizedOperator
     , bump, bumpAs, skip, eat, eatWord, whenEaten, whenKeyword, expect, expectThen, expectKeyword, expectWord
@@ -17,7 +17,7 @@ tree as `Missing` or `Error`, and the next rule goes on from there.
 
 # The parser
 
-@docs Parser, Span, Options, Effects, start, maxDepth
+@docs Parser, Span, Options, start, maxDepth
 
 
 # Looking
@@ -84,7 +84,6 @@ type alias Parser =
     , broken : List Span
     , reported : Bool
     , tooDeep : Bool
-    , effects : Effects
     }
 
 
@@ -96,18 +95,11 @@ type alias Span =
     }
 
 
-{-| Kernel packages may define operators and effect modules.
+{-| Kernel packages may define operators.
 -}
 type alias Options =
     { isKernel : Bool
     }
-
-
-{-| Whether a module's header says `effect module`, with the first and last byte of that.
--}
-type Effects
-    = NoEffects
-    | Manager Int Int
 
 
 {-| A parser before the first token.
@@ -128,7 +120,6 @@ start options lexed =
     , broken = []
     , reported = False
     , tooDeep = False
-    , effects = NoEffects
     }
 
 
@@ -332,7 +323,7 @@ atWord ahead word parser =
     (kindAt ahead parser == word.first) && (kindAt (ahead + 1) parser == word.second) && follows (ahead + 1) parser
 
 
-{-| Whether the next token is a small name with this text. `alias`, `infix`, `effect` and a few more are keywords only
+{-| Whether the next token is a small name with this text. `alias`, `infix` and a few more are keywords only
 where they are expected, and have no kind of their own.
 -}
 atText : String -> Parser -> Bool

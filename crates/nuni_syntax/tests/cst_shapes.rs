@@ -52,19 +52,6 @@ fn header_imports_and_module_doc() {
 }
 
 #[test]
-fn an_effect_header() {
-    let effect =
-        "effect module M where { command = C, subscription = S } exposing (..)\n\n\nx =\n    1\n";
-    let kernel = ParseOptions { kernel: true };
-    assert_eq!(
-        shape(effect, kernel),
-        "ModuleHeader\n  ModuleName\n  EffectManager\n    ManagerField\n    ManagerField\n  Exposing\n    ExposeAll\n\
-         ValueDecl\n  ELiteral\n\
-         Eof\n"
-    );
-}
-
-#[test]
 fn type_declarations() {
     let src = "type alias R a =\n    { a | f : Int, g : ( Int, () ) }\n\n\ntype T a\n    = A\n    | B a (List a)\n";
     assert_eq!(

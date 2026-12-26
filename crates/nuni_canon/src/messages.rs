@@ -208,14 +208,6 @@ pub(crate) fn alias_type_variables(alias: &str, unused: &[&str], undeclared: &[&
     )
 }
 
-pub(crate) fn effect_type_not_union(ty: &str) -> String {
-    format!("the effect type `{ty}` must be a union type of this module")
-}
-
-pub(crate) fn effect_missing(function: &str) -> String {
-    format!("an effect manager must define `{function}`")
-}
-
 pub(crate) fn cyclic_value(name: &str) -> String {
     format!("the `{name}` value is defined directly in terms of itself, causing an infinite loop")
 }

@@ -160,16 +160,6 @@ impl Infer<'_> {
             ExprKind::Global(g) if g.item.kind() == ItemKind::Method => {
                 self.method_use(e, g.item.index())
             }
-            ExprKind::Global(g) if g.item.index() as usize >= self.hir.defs.len() => {
-                let k = g.item.index() as usize - self.hir.defs.len();
-                match self.other_var.get(k) {
-                    Some(&v) => {
-                        let vars = self.gen_vars(self.other_gen[k]);
-                        self.instance(e, v, &vars, &[])
-                    }
-                    None => self.fresh(Content::Error),
-                }
-            }
             ExprKind::Global(g) => {
                 debug_assert_eq!(g.item.kind(), ItemKind::Value);
                 let def = DefIndex(g.item.index());

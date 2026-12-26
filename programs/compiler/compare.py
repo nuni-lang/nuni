@@ -23,7 +23,7 @@ NUNI = os.environ.get("NUNI_IN_NUNI", HERE / ".nuni/Main")
 TALLY = collections.defaultdict(collections.Counter)
 LEXICAL = {f"[syntax {n}]" for n in (1002, 1004, 1005, 1006, 1011, 1012, 1013, 1014, 1019)}
 PIECES = """( ) [ ] { } , \\ _ -> => = | : :: .. . - -- {- -} {-| \" \"\"\" ' ' + ++ |> let in if then else case of do <- type alias
-module exposing import as where class instance deriving port infix effect x X A.b A. 0x 0xF 01 1. 1.5 1e 1e5 \\n \\u{ é É 世""".split() + ["\n", "\n\n", "\n    ", " ", "  ", "\t", "\r", "\0", "\n  }"]
+module exposing import as where class instance deriving port infix x X A.b A. 0x 0xF 01 1. 1.5 1e 1e5 \\n \\u{ é É 世""".split() + ["\n", "\n\n", "\n    ", " ", "  ", "\t", "\r", "\0", "\n  }"]
 
 
 def damaged(data, rng):

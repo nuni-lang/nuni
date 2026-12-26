@@ -34,16 +34,6 @@ impl TyCon {
     pub const LIST: TyCon = TyCon::core(Symbol::LIST, Symbol::LIST);
     /// `Maybe.Maybe`.
     pub const MAYBE: TyCon = TyCon::core(Symbol::MAYBE, Symbol::MAYBE);
-    /// `Platform.Cmd.Cmd`.
-    pub const CMD: TyCon = TyCon::core(Symbol::PLATFORM_CMD, Symbol::CMD);
-    /// `Platform.Sub.Sub`.
-    pub const SUB: TyCon = TyCon::core(Symbol::PLATFORM_SUB, Symbol::SUB);
-    /// `Platform.Task`.
-    pub const TASK: TyCon = TyCon::core(Symbol::PLATFORM, Symbol::TASK);
-    /// `Platform.Router`.
-    pub const ROUTER: TyCon = TyCon::core(Symbol::PLATFORM, Symbol::ROUTER);
-    /// `Basics.Never`.
-    pub const NEVER: TyCon = TyCon::core(Symbol::BASICS, Symbol::NEVER);
 
     const fn core(module: Symbol, name: Symbol) -> TyCon {
         TyCon { author: Symbol::ELM, project: Symbol::CORE, module, name }

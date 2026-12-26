@@ -15,7 +15,7 @@ and against what, is in the [performance log](perf-log.md); what was awkward is 
 **Programs in `programs/`**
 
 - `compiler`: nuni's own front end in nuni, with the same messages as the Rust one on every test program, and on all but
-  about one in 300 of those damaged at random (`compare.py`).
+  about one in 200 of those damaged at random (`compare.py`).
 - `tally`: counts a site's visits, with a page of statistics. `links`: a service with sessions, on SQLite.
 - `site`: makes a site of `docs/`. `grep`: finds text in files.
 

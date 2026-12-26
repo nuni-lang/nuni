@@ -86,14 +86,10 @@ macro_rules! views {
 views! {
     /// The root: header, imports and declarations, then `Eof`.
     Module = File;
-    /// `module M exposing (…)` or `effect module … where { … } exposing (…)`.
+    /// `module M exposing (…)`.
     ModuleHeader = ModuleHeader;
     /// A module name in a header or an import.
     ModuleName = ModuleName;
-    /// `where { command = C, subscription = S }`.
-    EffectManager = EffectManager;
-    /// One field of an effect manager.
-    ManagerField = ManagerField;
     /// `exposing (…)`.
     Exposing = Exposing;
     /// `(..)` in an exposing list.
@@ -318,8 +314,6 @@ items! {
     ModuleHeader {
         /// The module's name.
         view name = "name": ModuleName;
-        /// An effect module's manager.
-        view manager = "manager": EffectManager;
         /// The exposing list.
         view exposing = "exposing": Exposing;
         /// The module's doc comment.
@@ -328,16 +322,6 @@ items! {
     ModuleName {
         /// The name's token (`A` or `A.B.C`).
         token name = "name";
-    }
-    EffectManager {
-        /// The fields (`ManagerField`), in source order.
-        nodes fields_into = "field";
-    }
-    ManagerField {
-        /// `command` or `subscription`.
-        token name = "name";
-        /// The type the field names.
-        token tipe = "tipe";
     }
     Exposing {
         /// The exposed items (`ExposedName`, `ExposedOperator`), in source order.

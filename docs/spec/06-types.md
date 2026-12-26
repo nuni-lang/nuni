@@ -198,23 +198,6 @@ it, instantiated afresh at every use exactly as a value of this module would be:
 polymorphic value may be used at several types, a constructor's parameters are fresh at every
 use, an alias stands for its body.
 
-## Effect managers
-
-<a id="types.effects"></a>
-**[types.effects]** An effect module whose command type is `MyCmd` gets
-`command : MyCmd msg -> Cmd msg` (and for a subscription type `MySub`,
-`subscription : MySub msg -> Sub msg`). Its manager functions must have these types, with one
-state type `s` and one self-message type `self` throughout (`Constrain/Module.hs`
-`constrainEffects`):
-
-| Function | Type |
-|---|---|
-| `init` | `Task Never s` |
-| `onEffects` | `Router msg self -> List (MyCmd msg) -> List (MySub msg) -> s -> Task Never s` (the lists the module declares) |
-| `onSelfMsg` | `Router msg self -> self -> s -> Task Never s` |
-| `cmdMap` | `(a -> b) -> MyCmd a -> MyCmd b` |
-| `subMap` | `(a -> b) -> MySub a -> MySub b` |
-
 ## Classes
 
 <a id="types.class"></a>

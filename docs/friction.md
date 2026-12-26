@@ -191,7 +191,7 @@ in Go.
 | `do` is not for a type that is a function by an alias (`State -> Step a`, the front end's `Infer`) | 1 | a type of its own costs 11 % there; watch |
 | No `List.span`, `List.indexOf`, `Task.forEach` or `List.update` that hands an element out; `List.last` is there and was not found | 6 | done: added |
 | `Ord Bool` missing | 1 | open |
-| The front ends differ on 3 of 1,497 damaged programs (`compare.py problems --damage 4`: `types/1-76`, `1-283`, `1-292`): one reports a type mismatch the other leaves out | 3 | open; older than the hashed `Dict` |
+| The front ends differ on 3 of 1,497 damaged programs (`compare.py problems --damage 4`: `types/1-76`, `1-283`, `1-292`), on 7 of 1,494 with `--damage 11`: mostly one reports a type mismatch the other leaves out | 10 | open; older than the hashed `Dict` |
 | No `fsync`, truncating of a file, or smallest key of a `Dict` | 3 | open; the server's log needs the first |
 | To wait so that it can be cancelled, then write so that it cannot, takes care each time | 1 | open, with the spelling of "do not interrupt" |
 | A TCP server stopped by SIGTERM ends "by the signal", an HTTP server with 0 | 1 | done: both with 0 |

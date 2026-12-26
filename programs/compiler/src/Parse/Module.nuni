@@ -74,7 +74,6 @@ file lexed parser =
                 |> items (\p -> p.options.isKernel && atText "infix" p) infix_
                 |> needsDeclaration
                 |> items (not << atEnd) declaration
-                |> checkEffects
 
         count =
             List.length lexed.tokens
@@ -144,19 +143,12 @@ needsDeclaration parser =
 
 header : Parser -> Parser
 header parser =
-    let
-        first =
-            (reportHere NoDeclarations parser).start
-    in
     if atDeclaration KwModule parser then
-        item (\inside -> headerFrom (always NoEffects) (mark inside) inside) parser
-
-    else if atText "effect" parser && startsHeader (bump parser) then
-        item (\inside -> inside |> bump |> headerFrom (Manager first) (mark inside)) parser
+        item (\inside -> headerFrom (mark inside) inside) parser
 
     else if atText "port" parser && startsHeader (bump parser) then
         -- A module of Elm.
-        item (\inside -> inside |> error NoPorts |> bump |> headerFrom (always NoEffects) (mark inside)) parser
+        item (\inside -> inside |> error NoPorts |> bump |> headerFrom (mark inside)) parser
 
     else
         parser
@@ -169,12 +161,11 @@ startsHeader parser =
 
 {-| `module M exposing (...)`.
 -}
-headerFrom : (Int -> Effects) -> Mark -> Parser -> Parser
-headerFrom effects from parser =
-    { parser | effects = effects (reportHere NoDeclarations parser).end }
+headerFrom : Mark -> Parser -> Parser
+headerFrom from parser =
+    parser
         |> bumpAs KwModule
         |> moduleName
-        |> effectManager
         |> expectKeyword KwExposing MissingExposing exposing_
         |> moduleDoc
         |> finish ModuleHeader from
@@ -206,52 +197,6 @@ moduleName parser =
 
     else
         absent MissingModuleName parser
-
-
-{-| `where { command = C, subscription = S }`, in the header of an effect module.
--}
-effectManager : Parser -> Parser
-effectManager parser =
-    case parser.effects of
-        Manager _ _ ->
-            parser
-                |> expectKeyword KwWhere MissingEffectWhere (expectThen LBrace MissingEffectBrace managerFields)
-                |> finish EffectManager (mark parser)
-
-        _ ->
-            parser
-
-
-managerFields : Parser -> Parser
-managerFields parser =
-    let
-        other =
-            if atText "command" parser then
-                [ "subscription" ]
-
-            else if atText "subscription" parser then
-                [ "command" ]
-
-            else
-                [ "command", "subscription" ]
-    in
-    parser
-        |> managerField [ "command", "subscription" ]
-        |> whenEaten Comma (managerField other) identity
-        |> expect RBrace UnclosedEffectManager
-
-
-managerField : List String -> Parser -> Parser
-managerField names parser =
-    if List.any (\name -> atText name parser) names && continues parser then
-        parser
-            |> bump
-            |> expect Equals MissingEquals
-            |> expect UpperName MissingTypeName
-            |> finish ManagerField (mark parser)
-
-    else
-        absent MissingEffectField parser
 
 
 exposing_ : Parser -> Parser
@@ -589,31 +534,6 @@ whereBlock rule problem =
 
 
 -- AFTER ALL DECLARATIONS
-
-
-{-| Only a kernel package may have effects. A module with other problems is not told of this too.
--}
-checkEffects : Parser -> Parser
-checkEffects parser =
-    if List.isEmpty parser.problems then
-        { parser | problems = effectProblems parser }
-
-    else
-        parser
-
-
-effectProblems : Parser -> List Report
-effectProblems parser =
-    case parser.effects of
-        Manager first end ->
-            if parser.options.isKernel then
-                []
-
-            else
-                [ Report first end EffectModuleOutsideKernel ]
-
-        _ ->
-            []
 
 
 {-| A tree may be no deeper than `maxDepth` nodes. The parser counts levels as it goes, and a few of them give more than one

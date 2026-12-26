@@ -105,8 +105,6 @@ pub mod codes {
     pub const BAD_CHAR: DiagCode = DiagCode(1014);
     /// A port or a `port module` of Elm.
     pub const NO_PORTS: DiagCode = DiagCode(1015);
-    /// An `effect module` outside the elm and elm-explorations packages.
-    pub const EFFECT_OUTSIDE_KERNEL: DiagCode = DiagCode(1018);
     /// A source file that is not valid UTF-8 (Elm refuses to read it).
     pub const NOT_UTF8: DiagCode = DiagCode(1019);
 
@@ -167,8 +165,6 @@ pub mod codes {
     pub const DUPLICATE_FIELD: DiagCode = DiagCode(3021);
     /// A tuple type of more than three parts.
     pub const TUPLE_TOO_LARGE: DiagCode = DiagCode(3022);
-    /// An effect manager missing its types or functions.
-    pub const EFFECT_PROBLEM: DiagCode = DiagCode(3024);
     /// `exposing (Alias(..))` in a module header.
     pub const EXPORT_OPEN_ALIAS: DiagCode = DiagCode(3025);
     /// A constructor that is not defined.
@@ -222,9 +218,6 @@ pub mod codes {
     /// A record extension filled with a type that is not a record (`E Int` for
     /// `type alias E r = { r | x : Int }`; Elm crashes, `Type/Type.hs:413`).
     pub const BAD_EXTENSION: DiagCode = DiagCode(4004);
-    /// An effect manager's `cmdMap` or `subMap` that does not work for any `a` and `b` (Elm
-    /// crashes, `Type/Solve.hs` `isGeneric`).
-    pub const EFFECT_MAP_NOT_POLYMORPHIC: DiagCode = DiagCode(4005);
     /// A class predicate on a type no instance covers: a type constructor without one, a
     /// function, a record, a tuple or `()`.
     pub const NO_INSTANCE: DiagCode = DiagCode(4007);

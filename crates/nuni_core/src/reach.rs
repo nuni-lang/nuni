@@ -102,6 +102,5 @@ fn message(reason: Reason) -> &'static str {
             "a value defined through itself is not supported by the backend yet"
         }
         Reason::Missing => "this definition's module was not given to the backend",
-        Reason::Effect => "ports and effect managers need the Elm runtime, which nuni does not have",
     }
 }

@@ -30,7 +30,6 @@ verdict, first error or exit code counts it. A module a dependency's module shad
 | 1013 | `BAD_ESCAPE` | UNKNOWN ESCAPE, BAD UNICODE ESCAPE | An unknown or malformed escape. |
 | 1014 | `BAD_CHAR` | NEEDS DOUBLE QUOTES, MISSING SINGLE QUOTE | A char literal of other than one character. |
 | 1015 | `NO_PORTS` | none | A port or a `port module` of Elm. |
-| 1018 | `EFFECT_OUTSIDE_KERNEL` | INVALID EFFECT MODULE | An `effect module` outside elm and elm-explorations. |
 | 1019 | `NOT_UTF8` | BAD ENCODING (a build problem) | A source file that is not UTF-8. |
 
 ## Imports
@@ -69,7 +68,6 @@ verdict, first error or exit code counts it. A module a dependency's module shad
 | 3020 | `RECURSIVE_ALIAS` | ALIAS PROBLEM | Aliases that refer to themselves. |
 | 3021 | `DUPLICATE_FIELD` | NAME CLASH | A record with a field twice. |
 | 3022 | `TUPLE_TOO_LARGE` | BAD TUPLE | A tuple of more than three parts. |
-| 3024 | `EFFECT_PROBLEM` | EFFECT PROBLEM | An effect manager missing a type or a function. |
 | 3025 | `EXPORT_OPEN_ALIAS` | BAD EXPORT | `exposing (Alias(..))` in a header. |
 | 3026 | `UNKNOWN_CTOR` | NAMING ERROR | A constructor that is not defined. |
 | 3027 | `UNKNOWN_OPERATOR` | UNKNOWN OPERATOR | An operator not in scope. |
@@ -99,7 +97,6 @@ verdict, first error or exit code counts it. A module a dependency's module shad
 | 4002 | `INFINITE_TYPE` | INFINITE TYPE | A type that would contain itself. |
 | 4003 | `ESCAPED_TYPE_VARIABLE` | none (Elm crashes) | A `let` annotation more general than its definition. |
 | 4004 | `BAD_EXTENSION` | none (Elm crashes) | A record extension filled with a non-record. |
-| 4005 | `EFFECT_MAP_NOT_POLYMORPHIC` | none (Elm crashes) | A `cmdMap` or `subMap` not general in `a` and `b`. |
 | 4007 | `NO_INSTANCE` | none | A class predicate on a type no instance covers: a type constructor without one, a function, a record, a tuple or `()`. |
 | 4008 | `MISSING_CONTEXT` | none | A class predicate on an annotation's variable that its context does not entail. |
 | 4009 | `AMBIGUOUS_TYPE` | none | A class predicate on a type variable nothing fixes. |

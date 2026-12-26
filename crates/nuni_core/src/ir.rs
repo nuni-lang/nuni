@@ -331,8 +331,6 @@ pub enum Reason {
     RecursiveValue,
     /// A definition whose module was not given to lowering.
     Missing,
-    /// A port, or an effect manager's function: there is no Elm runtime to run it.
-    Effect,
 }
 
 /// A [`Expr::Switch`] arm.

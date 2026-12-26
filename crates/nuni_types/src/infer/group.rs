@@ -2,11 +2,7 @@
 //! Elm's order (`compiler/src/Type/Constrain/Expression.hs:607`, `recDefsHelp`): annotated
 //! members bound from their annotations and generalized first, the unannotated ones solved
 //! and generalized next, the annotated bodies checked last against rigid copies, each of
-//! which must stay generic (`Type/Solve.hs:189`). Before every group, the values no definition
-//! declares are bound: ports and an effect manager's `command`/`subscription`
-//! (`Constrain/Module.hs:71`, `letPort`; `:91`, `letCmd`; `:100`, `letSub`); after every
-//! group, the manager's functions are checked against Elm's shapes (`:109`,
-//! `constrainEffects`; `:172`, `checkMap`).
+//! which must stay generic (`Type/Solve.hs:189`).
 //!
 //! The predicates the unannotated members' bodies need are reduced when those members are
 //! generalized, and each annotated body's at its end (`predicate`).
@@ -138,136 +134,6 @@ impl Infer<'_> {
             }
         }
         self.cur_level = outer;
-    }
-
-    /// Ports and an effect manager's generated values: bound around every definition, each
-    /// generalized over its variables (`Constrain/Module.hs` `letPort`, `letCmd`, `letSub`).
-    pub(super) fn other_values(&mut self) {
-        let hir = self.hir;
-        for o in &hir.other_values {
-            self.cur_level = Level::TOP.inner();
-            let command = self.interner.resolve(o.name) == "command";
-            let (union, out) =
-                if command { (hir.effect_cmd, TyCon::CMD) } else { (hir.effect_sub, TyCon::SUB) };
-            let t = match union {
-                Some(u) => {
-                    let msg = self.flex();
-                    let mine = self.effect_union(u, msg);
-                    let theirs = self.app(out, &[msg]);
-                    self.node(Content::Fn(mine, theirs))
-                }
-                None => self.fresh(Content::Error),
-            };
-            self.cur_level = Level::TOP;
-            self.generalize_binder(t, Level::TOP, o.name_span);
-            let range = self.record_gen(t, o.name_span);
-            self.other_gen.push(range);
-            self.other_var.push(t);
-        }
-    }
-
-    /// The module's effect union `u` applied to `arg`.
-    pub(super) fn effect_union(&mut self, u: u32, arg: Var) -> Var {
-        let g = nuni_ir::GlobalRef {
-            module: self.hir.module,
-            item: nuni_ir::ItemRef::new(ItemKind::Union, u),
-        };
-        let con = (self.tycon)(self.hir, g);
-        self.app(con, &[arg])
-    }
-
-    /// An effect manager's functions against Elm's shapes, after every definition
-    /// (`constrainEffects`, `checkMap`): each is used at a fresh instance.
-    pub(super) fn effect_checks(&mut self) {
-        let hir = self.hir;
-        let (cmd, sub) = (hir.effect_cmd, hir.effect_sub);
-        if cmd.is_none() && sub.is_none() {
-            return;
-        }
-        self.cur_level = Level::TOP.inner();
-        let find = |inf: &Self, name: &str| {
-            hir.defs
-                .iter_enumerated()
-                .find(|(_, d)| inf.interner.resolve(d.name) == name)
-                .map(|(i, _)| i)
-        };
-        let mut f = || self.flex();
-        let (s0, s1, s2, m1, m2, sm1, sm2) = (f(), f(), f(), f(), f(), f(), f());
-        let never = self.app(TyCon::NEVER, &[]);
-        let task = |inf: &mut Self, x: Var| inf.app(TyCon::TASK, &[never, x]);
-        let arrows = |inf: &mut Self, ts: &[Var]| {
-            let mut t = *ts.last().expect("a result");
-            for &a in ts[..ts.len() - 1].iter().rev() {
-                t = inf.node(Content::Fn(a, t));
-            }
-            t
-        };
-        let list_of = |inf: &mut Self, u: u32, msg: Var| {
-            let e = inf.effect_union(u, msg);
-            inf.app(TyCon::LIST, &[e])
-        };
-        let init = task(self, s0);
-        let router1 = self.app(TyCon::ROUTER, &[m1, sm1]);
-        let mut on_effects = vec![router1];
-        for u in [cmd, sub].into_iter().flatten() {
-            let l = list_of(self, u, m1);
-            on_effects.push(l);
-        }
-        let t1 = task(self, s1);
-        on_effects.extend([s1, t1]);
-        let on_effects = arrows(self, &on_effects);
-        let router2 = self.app(TyCon::ROUTER, &[m2, sm2]);
-        let t2 = task(self, s2);
-        let on_self = arrows(self, &[router2, sm2, s2, t2]);
-        let check = |inf: &mut Self, name: &str, want: Var| -> Option<ByteRange> {
-            let d = find(inf, name)?;
-            let vars = inf.gen_vars(inf.def_gen[d]);
-            let at = hir.defs[d].name_span;
-            let have = inf.instance_at(None, inf.def_var[d], &vars, &[], at);
-            inf.expect(have, want, at, Place::Other);
-            Some(at)
-        };
-        check(self, "init", init);
-        let r1 = check(self, "onEffects", on_effects);
-        let r2 = check(self, "onSelfMsg", on_self);
-        if let Some(at) = r1 {
-            self.expect(s0, s1, at, Place::Other);
-        }
-        if let Some(at) = r2 {
-            self.expect(s0, s2, at, Place::Other);
-            self.expect(sm1, sm2, at, Place::Other);
-        }
-        // Elm's `checkMap`: `a` and `b` are flexible, one level deeper, and must stay generic
-        // after the map is used at `(a -> b) -> M a -> M b` (they may meet each other: a map
-        // `(a -> a) -> M a -> M a` passes); one fixed to an outer type is a Types error, where
-        // Elm crashes (`Type/Solve.hs` `isGeneric`).
-        for (u, name) in [(cmd, "cmdMap"), (sub, "subMap")] {
-            if let Some(u) = u {
-                self.cur_level = Level::TOP.inner().inner();
-                let (a, b) = (self.flex(), self.flex());
-                let ab = self.node(Content::Fn(a, b));
-                let ua = self.effect_union(u, a);
-                let ub = self.effect_union(u, b);
-                let want = arrows(self, &[ab, ua, ub]);
-                let before = self.diags.len();
-                if let Some(at) = check(self, name, want)
-                    && self.diags.len() == before
-                {
-                    let generic = |inf: &mut Self, v: Var| {
-                        inf.new_walk();
-                        inf.stays_generic(v, Level::TOP.inner(), 0)
-                    };
-                    let both = generic(self, a) && generic(self, b);
-                    // A cut answers nothing: it is the `Limit`, not a judgement of the map.
-                    if !self.report_cut(at) && !both {
-                        let msg = messages::EFFECT_MAP_NOT_POLYMORPHIC;
-                        self.report(codes::EFFECT_MAP_NOT_POLYMORPHIC, at, msg);
-                    }
-                }
-                self.cur_level = Level::TOP.inner();
-            }
-        }
-        self.cur_level = Level::TOP;
     }
 
     /// One group of mutually dependent top-level definitions (an SCC, in dependency order).

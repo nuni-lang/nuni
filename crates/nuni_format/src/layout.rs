@@ -115,7 +115,6 @@ impl Frame {
                 Gap::line(nested, if method { 2 } else { 1 })
             }
             (S::Annotation, Node(S::Context), _) if multi => deeper,
-            (S::EffectManager, _, Token(T::LBrace)) if multi => line,
             (S::CustomType, _, Node(S::Variant)) if multi => Gap::space(nested),
             (
                 S::ModuleHeader | S::Import | S::PCtor | S::PAs | S::Variant | S::ECall | S::TCon,

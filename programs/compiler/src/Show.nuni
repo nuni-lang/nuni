@@ -359,12 +359,6 @@ title report =
 
             1015 -> "PORT PROBLEM"
 
-            1018 -> "EFFECT MODULE PROBLEM"
-
-            3024 -> "EFFECT MODULE PROBLEM"
-
-            4005 -> "EFFECT MODULE PROBLEM"
-
             1019 -> "NOT UTF-8"
 
             2001 -> "MODULE NOT FOUND"

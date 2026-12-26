@@ -138,8 +138,6 @@ const KINDS: &[&str] = &[
     "File",
     "ModuleHeader",
     "ModuleName",
-    "EffectManager",
-    "ManagerField",
     "Exposing",
     "ExposeAll",
     "ExposedName",
@@ -199,9 +197,8 @@ const KINDS: &[&str] = &[
 
 #[test]
 fn dump_cst_shows_every_node_kind() {
-    // An effect header outside the kernel still parses (the rule is a diagnostic); the
-    // `Error` (a stray `)`) and the `Missing` (no body) are errors, as intended.
-    let everything = "effect module Main where { command = C } exposing (..)\n\
+    // The `Error` (a stray `)`) and the `Missing` (no body) are errors, as intended.
+    let everything = "module Main exposing (..)\n\
         \n\
         import A.B as C exposing (Maybe(..), (+), x)\n\
         \n\

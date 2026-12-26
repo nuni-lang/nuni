@@ -44,10 +44,6 @@ type Problem
     | MissingModuleName
     | MissingExposing
     | ModuleDocNotAlone
-    | MissingEffectWhere
-    | MissingEffectBrace
-    | UnclosedEffectManager
-    | MissingEffectField
     | MissingExposingParen
     | UnclosedExposing
     | UnclosedExposedConstructors
@@ -71,7 +67,6 @@ type Problem
     | MissingTypeEquals
     | MissingConstructorName
     | NoPorts
-    | EffectModuleOutsideKernel
     | MissingType
     | MissingFieldColon
     | UnclosedRecordType
@@ -195,9 +190,6 @@ code problem =
         NoPorts ->
             1015
 
-        EffectModuleOutsideKernel ->
-            1018
-
         _ ->
             1001
 
@@ -282,18 +274,6 @@ message problem =
         ModuleDocNotAlone ->
             "the module doc comment must be followed by a new line"
 
-        MissingEffectWhere ->
-            "expected `where` in an effect module header"
-
-        MissingEffectBrace ->
-            "expected `{` after `where`"
-
-        UnclosedEffectManager ->
-            "expected `}` to close the effect manager"
-
-        MissingEffectField ->
-            "expected `command = …` or `subscription = …`"
-
         MissingExposingParen ->
             "expected `(` to start the exposing list"
 
@@ -362,9 +342,6 @@ message problem =
 
         NoPorts ->
             "nuni has no ports: a program talks to the world with tasks, and every module is a plain `module`"
-
-        EffectModuleOutsideKernel ->
-            "effect modules are allowed only in elm and elm-explorations packages"
 
         MissingType ->
             "expected a type"

@@ -5,7 +5,7 @@
 //!
 //! - [`module`]: the header, imports, infix declarations and declarations (`Parse/Module.hs`,
 //!   `Parse/Declaration.hs`), including every Syntax-phase rule there: annotation and definition
-//!   pairing, doc comment slots, and where effect modules are allowed;
+//!   pairing, doc comment slots;
 //! - [`types`] (`Parse/Type.hs`) and [`patterns`] (`Parse/Pattern.hs`);
 //! - [`expr`]: expressions, with `case` and `let` layout (`Parse/Expression.hs`).
 //!
@@ -44,8 +44,8 @@ pub const MAX_DEPTH: u32 = 512;
 /// What the parser must know about the module's package (`Parse/Module.hs` `ProjectType`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct ParseOptions {
-    /// A kernel package (author `elm` or `elm-explorations`): infix declarations and effect
-    /// modules are allowed.
+    /// A kernel package (author `elm` or `elm-explorations`): infix declarations are
+    /// allowed.
     pub kernel: bool,
 }
 
@@ -57,10 +57,7 @@ enum Ctx {
     Left,
     Right,
     Non,
-    Effect,
     Port,
-    Command,
-    Subscription,
     Module,
     Exposing,
     Import,
@@ -72,25 +69,9 @@ enum Ctx {
     Deriving,
 }
 
-const CTX_WORDS: [&str; 18] = [
-    "alias",
-    "infix",
-    "left",
-    "right",
-    "non",
-    "effect",
-    "port",
-    "command",
-    "subscription",
-    "module",
-    "exposing",
-    "import",
-    "as",
-    "type",
-    "where",
-    "class",
-    "instance",
-    "deriving",
+const CTX_WORDS: [&str; 15] = [
+    "alias", "infix", "left", "right", "non", "port", "module", "exposing", "import", "as", "type",
+    "where", "class", "instance", "deriving",
 ];
 
 impl Ctx {
@@ -148,9 +129,7 @@ struct Parser<'t> {
     /// The local name symbol of each significant token, or [`NO_SYM`].
     sig_sym: Vec<u32>,
     /// The local symbols of [`CTX_WORDS`].
-    ctx_syms: [u32; 18],
-    /// Where the header says `effect module`, if it does.
-    manager: Option<Span>,
+    ctx_syms: [u32; 15],
     /// The layout indent: a token continues a construct when its column is greater
     /// (`Parse/Primitives.hs` state `_indent`); 0 at the top level.
     indent: u32,
@@ -719,11 +698,9 @@ impl<'t> Parser<'t> {
             self.skip_to_boundary();
             self.end_item();
         }
-        // `module` or `effect module`, or Elm's `port module`, to say that there is none.
+        // `module`, or Elm's `port module`, to say that there is none.
         if self.at_declaration(Ctx::Module)
-            || (self.at_ctx(Ctx::Effect) || self.at_ctx(Ctx::Port))
-                && self.at_ctx_at(1, Ctx::Module)
-                && self.continues_at(1)
+            || self.at_ctx(Ctx::Port) && self.at_ctx_at(1, Ctx::Module) && self.continues_at(1)
         {
             self.begin_item();
             self.header();
@@ -752,14 +729,6 @@ impl<'t> Parser<'t> {
             self.begin_item();
             self.decl();
             self.end_item();
-        }
-        // Checked after the whole module parsed: one with a syntax error is not told of this too.
-        if let Some(header) = self.manager
-            && !self.opts.kernel
-            && !self.diags.iter().any(|d| d.phase == Phase::Syntax)
-        {
-            let (code, msg) = (codes::EFFECT_OUTSIDE_KERNEL, messages::EFFECT_MODULE_OUTSIDE_KERNEL);
-            self.diags.push(Diagnostic::error(Phase::Syntax, code, header, msg.text()));
         }
         // Eof owns the trailing trivia.
         let n_tokens = self.toks.len() as u32;
@@ -804,7 +773,6 @@ pub fn parse(
         limited: false,
         sig_sym,
         ctx_syms,
-        manager: None,
         indent: 0,
         minus_sym,
         first_ok: None,
