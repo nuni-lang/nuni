@@ -34,7 +34,8 @@ The sources (`library/core/src/Stream.nuni`, `Sink.nuni`) document each function
 
 - **A stream is a description**, as a task is. Running it (`fold`, `into`, `forEach`, `toList`, `first`) opens what it
   needs; running it twice does the work twice. What a connection, a request or standard input gives comes once: run
-  again, the stream goes on where it stopped.
+  again, the stream goes on after what was read, which may be more than the first run gave: `first` of `lines` has read a
+  piece with many lines. For the first values and then the rest there is `splitAt`.
 - **What it opens is closed once**, the latest first: at its end, when it fails, when it is cancelled, and when nobody
   wants more of it (`take`, `takeWhile`, `first`, `zip`). In `append` and `concatMap` one stream is closed before the
   next opens.

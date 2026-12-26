@@ -13,7 +13,7 @@ import Task exposing (Task)
 
 main : Task String ()
 main =
-    Task.map (\_ -> ()) (Task.sequence (List.map check pure ++ [ closing, atOnce, failing ]))
+    Task.map (\_ -> ()) (Task.sequence (List.map check pure ++ [ closing, atOnce, splitting, failing ]))
 
 
 check : ( String, Stream String Int ) -> Task String ()
@@ -193,6 +193,24 @@ atOnce =
                     |> Task.andThen (\_ -> Cell.read made)
                     |> Task.andThen (\n -> Console.print ("made ahead " ++ (if n >= 10 && n <= 22 then "some" else String.fromInt n)))
             )
+
+
+splitting : Task String ()
+splitting =
+    let
+        shown first rest =
+            Stream.toList rest |> Task.andThen (\list -> Console.print ("split " ++ Debug.toString ( first, list )))
+
+        split n stream =
+            Stream.splitAt n shown stream
+    in
+    split 2 (count 5)
+        |> Task.andThen (\_ -> split 0 (count 2))
+        |> Task.andThen (\_ -> split 5 (count 5))
+        |> Task.andThen (\_ -> split 9 (count 3))
+        |> Task.andThen (\_ -> split 3 (Stream.fromList [ 1, 2, 3, 4 ]))
+        |> Task.andThen (\_ -> split 1 (Stream.fromList [ "a\nb", "\nc\n", "d" ] |> Stream.map Bytes.fromString |> Stream.lines))
+        |> Task.andThen (\_ -> Stream.splitAt 2 (\first _ -> Console.print ("split " ++ Debug.toString first)) (count 1000000000))
 
 
 failing : Task String ()

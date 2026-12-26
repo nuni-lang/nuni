@@ -1,5 +1,5 @@
 module Stream exposing
-    ( Stream, fold, forEach, foldTask, into, toList, first, collect
+    ( Stream, fold, forEach, foldTask, into, toList, first, splitAt, collect
     , empty, fromList, fromTask, poll, unfold, every, bracket
     , map, filter, filterMap, take, takeWhile, drop, scan, groupsOf
     , append, concatMap, zip
@@ -20,7 +20,8 @@ module Stream exposing
 
 A stream is a description, as a task is. Nothing happens until something runs it, such as `fold` or `into`. What it
 needs, say a file, is opened then, and closed when it ends, fails, is cancelled or nobody wants more of it. One that is
-run twice does its work twice.
+run twice does its work twice. What comes only once, such as standard input or a connection, is not there a second time,
+and a first run that ended early may have read more than it gave: see `splitAt`.
 
 Nothing is read before it is asked for, so a stream of any length takes little memory, and one who is slow to take
 values slows down where they come from. Values travel in groups, as many as there are: a read of a file gives all lines
@@ -31,7 +32,7 @@ in it at once. A group never waits to become larger.
 
 # Running
 
-@docs fold, forEach, foldTask, into, toList, first, collect
+@docs fold, forEach, foldTask, into, toList, first, splitAt, collect
 
 
 # Making
@@ -347,11 +348,58 @@ toList stream =
             fold (\a list -> List.push a list) [] stream
 
 
-{-| The first value, if there is any. The stream is closed then.
+{-| The first value, if there is any. The stream is closed then. For the first and also the rest there is `splitAt`.
 -}
 first : Stream x a -> Task x (Maybe a)
 first stream =
     Task.map List.head (toList (take 1 stream))
+
+
+{-| The first values, and a stream of those after them: a header and its rows, for example.
+
+    Console.stdin
+        |> Stream.lines
+        |> Stream.splitAt 1
+            (\header rows ->
+                Stream.forEach (printRow header) rows
+            )
+
+There are fewer first values if the stream has no more. The rest is there until the function's task ends, and can be run
+once.
+
+-}
+splitAt : Int -> (List a -> Stream x a -> Task x b) -> Stream x a -> Task x b
+splitAt n use stream =
+    Host.running stream (splitFrom (max 0 n) use [])
+
+
+splitFrom : Int -> (List a -> Stream x a -> Task x b) -> List a -> Task x (Step x a) -> Task x b
+splitFrom n use before from =
+    if n == 0 then
+        use before (Plain from)
+
+    else
+        from
+            |> Task.andThen
+                (\step ->
+                    case step of
+                        End ->
+                            use before empty
+
+                        More list next ->
+                            let
+                                count =
+                                    List.length list
+                            in
+                            if count <= n then
+                                splitFrom (n - count) use (before ++ list) next
+
+                            else
+                                use (before ++ List.take n list) (Plain (Task.succeed (More (List.drop n list) next)))
+
+                        Bulk { pieces } ->
+                            splitFrom n use before pieces
+                )
 
 
 {-| All bytes together.

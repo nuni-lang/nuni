@@ -60,6 +60,13 @@ failed merge: x +a -a
 slow to close: ok -slow
 at once 820 0 5
 made ahead some
+split ([1,2],[3,4,5])
+split ([],[1,2])
+split ([1,2,3,4,5],[])
+split ([1,2,3],[])
+split ([1,2,3],[4])
+split (["a"],["b","c","d"])
+split [1,2]
 1;2;3;4;5;
 last
 1

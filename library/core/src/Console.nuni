@@ -96,7 +96,8 @@ readRest before ok =
         )
 
 
-{-| Standard input as a stream of bytes. It can be read once, so do not run it twice, nor use `readLine` while it runs.
+{-| Standard input as a stream of bytes. It can be read once, so do not run it twice, nor use `readLine` while it runs. For its
+first line and then the others there is `Stream.splitAt`.
 
     Console.stdin |> Stream.lines |> Stream.forEach Console.print
 
