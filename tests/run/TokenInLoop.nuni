@@ -1,0 +1,50 @@
+module Main exposing (main)
+
+{- The memory of an object goes to a call in some turns of a loop and has no use in others: there it is freed. -}
+
+import Dict exposing (Dict)
+
+
+type alias Row =
+    { text : String, a : Int, b : Int, c : Int, d : Int, e : Int, f : Int, g : Int, h : Int, i : Int }
+
+
+row : Int -> Dict Int Row
+row a =
+    Dict.singleton 0 { text = "", a = a, b = 1, c = 1, d = 1, e = 1, f = 1, g = 1, h = 1, i = 1 }
+
+
+rows : Int -> Dict Int Int -> Dict Int Int -> List (Dict Int Row)
+rows start left right =
+    Dict.merge
+        (\_ _ _ -> List.set 0 (row start) [])
+        (\a _ _ _ -> [ row a ])
+        (\a _ _ -> List.intersperse (row a) [])
+        left
+        right
+        []
+
+
+count : List a -> Int
+count list =
+    case list of
+        [] ->
+            0
+
+        _ :: rest ->
+            count rest
+
+
+main : String
+main =
+    let
+        left =
+            List.range 1 50 |> List.map (\i -> ( i, i )) |> Dict.fromList
+
+        right =
+            List.range 1 50 |> List.map (\i -> ( i * 2, i )) |> Dict.fromList
+    in
+    String.join "\n"
+        [ String.fromInt (count (rows 3 left right))
+        , String.fromInt (count (rows 0 left left))
+        ]

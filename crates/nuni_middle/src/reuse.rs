@@ -380,8 +380,12 @@ impl<'f> Reuse<'f> {
         // Whether a constructor, or anything, has a use for it from each block on.
         let mut con: HashMap<BlockId, bool> = HashMap::default();
         let mut any: HashMap<BlockId, bool> = HashMap::default();
+        // The next turn of the loop is no way on: the token ends with this one.
+        let on = |to: BlockId, known: &HashMap<BlockId, bool>| {
+            to != BlockId::ENTRY && known.get(&to).is_some_and(|&k| k)
+        };
         let after = |f: &Func, b: BlockId, known: &HashMap<BlockId, bool>| {
-            f.successors(b).any(|to| known.get(&to).is_some_and(|&k| k))
+            f.successors(b).any(|to| on(to, known))
         };
         for &b in reached.iter().rev() {
             let here = self.con(b, start(b), size).is_some();
@@ -433,7 +437,7 @@ impl<'f> Reuse<'f> {
                     }
                     held.remove(&b);
                 }
-                End::Jump(to, _) if any.get(&to).is_some_and(|&a| a) => {}
+                End::Jump(to, _) if on(to, &any) => {}
                 End::Jump(..) | End::Return(_) => {
                     self.plan.last.entry(b).or_default().push(token);
                     held.remove(&b);
