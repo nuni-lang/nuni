@@ -59,7 +59,9 @@ walk globals locals expr =
     in
     case expr of
         Number p n -> Ok (Number p n)
+
         Text p s -> Ok (Text p s)
+
         Truth p b -> Ok (Truth p b)
 
         Use p name ->

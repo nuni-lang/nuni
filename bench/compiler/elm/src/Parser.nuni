@@ -134,11 +134,17 @@ operator : Kind -> Maybe ( Op, Int, Int )
 operator kind =
     case kind of
         Mark "::" -> Just ( Cons, 1, 1 )
+
         Mark "<" -> Just ( Less, 2, 3 )
+
         Mark "+" -> Just ( Add, 3, 4 )
+
         Mark "-" -> Just ( Sub, 3, 4 )
+
         Mark "++" -> Just ( Cat, 3, 4 )
+
         Mark "*" -> Just ( Mul, 4, 5 )
+
         _ -> Nothing
 
 
@@ -151,6 +157,7 @@ extend : Int -> Expr String -> Parser (Expr String)
 extend minimum left tokens =
     let
         t = peek tokens
+
         rest = List.drop 1 tokens
     in
     case t.kind of
@@ -179,15 +186,22 @@ atom : Parser (Expr String)
 atom tokens =
     let
         t = peek tokens
+
         rest = List.drop 1 tokens
     in
     case t.kind of
         Name value -> Ok ( Use t.pos value, rest )
+
         Numeric n -> Ok ( Number t.pos n, rest )
+
         Quoted s -> Ok ( Text t.pos s, rest )
+
         Mark "true" -> Ok ( Truth t.pos True, rest )
+
         Mark "false" -> Ok ( Truth t.pos False, rest )
+
         Mark "(" -> before ")" expression rest
+
         Mark "[" ->
             if (peek rest).kind == Mark "]" then
                 Ok ( Items t.pos [], List.drop 1 rest )

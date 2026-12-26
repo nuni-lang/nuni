@@ -98,9 +98,11 @@ finishWord : Pos -> List Char -> List Char -> List Token -> Result String (List 
 finishWord p chars rev tokens =
     let
         name = String.fromList (List.reverse rev)
+
         kind =
             if List.member name [ "fun", "if", "then", "else", "let", "in", "true", "false" ] then
                 Mark name
+
             else
                 Name name
     in

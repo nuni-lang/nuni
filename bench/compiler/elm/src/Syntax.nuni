@@ -45,11 +45,19 @@ position : Expr a -> Pos
 position expr =
     case expr of
         Number p _ -> p
+
         Text p _ -> p
+
         Truth p _ -> p
+
         Use p _ -> p
+
         Items p _ -> p
+
         Call p _ _ -> p
+
         Binary p _ _ _ -> p
+
         Let p _ _ _ -> p
+
         If p _ _ _ _ -> p
