@@ -164,6 +164,15 @@ impl PrimInfo {
 }
 
 impl Prim {
+    /// Whether the operation takes about the same little time whatever it is given, makes no object and has no effect.
+    pub fn is_light(self) -> bool {
+        let scalar = |t: &PrimType| matches!(t, PrimType::Int | PrimType::Float | PrimType::Char | PrimType::Bool | PrimType::Order);
+        let info = self.info();
+        info.pure
+            && scalar(&info.result)
+            && (info.params.iter().all(scalar) || matches!(self, Prim::StrBytes | Prim::ByteAt | Prim::StrAt))
+    }
+
     /// Writes take ownership so the buffer can be updated when uniquely held.
     pub fn consumes(self) -> bool {
         matches!(
