@@ -1,0 +1,10 @@
+nil true 1.5 0 NaN text table 7 closure 3/6 Infinity table -1
+nil true 0.75 0 NaN text table 7 closure 3/6 Infinity table -1 nil
+[Swapped 2 1.25,Both 4.5 3,Two 6.5 5.5,None]
+True
+[False,False,True,False,False,False,False,False,False,False]
+[False,False,False,True,False,False,False,False,False,False]
+7.5
+Just { at = 2, value = Number 1.5 }
+Ok { a = 1, at = 5, b = 2, c = 3, d = 4, e = "e", names = ["sum"], registers = [Number 100.5,Number 1.5,Text "sum"], steps = 137 }
+Err "table 4 and nil at 3"

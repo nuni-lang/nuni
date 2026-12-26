@@ -7,6 +7,8 @@
 //! A *sum* (a union of several constructors, some with fields) of at most
 //! [`SUM`] parts is held as its tag and then room for the parts of any one constructor, pointers
 //! first; what a value does not use holds an immediate or zero. So `Just 3` is two integers.
+//! A sum of integers and floats too wide with room for each has room for either: a float is then held by
+//! its bits, in a part that is an integer.
 //! Every other value is one part, of its type's [`Layout`]: a wider product is an object, whose
 //! fields may themselves be flat. Whether a type is flat depends on the type alone, so any two
 //! places agree on it. A sum that holds itself in any way, as a tree does, is an object, and so
@@ -202,8 +204,14 @@ impl<'c> Shapes<'c> {
 
     /// Sum `t`, of `n` constructors, as its tag and the parts of one, unless they are too many.
     fn sum(&mut self, t: TypeId, n: u32) -> Option<Flat> {
+        self.sum_with(t, n, false).or_else(|| self.sum_with(t, n, true))
+    }
+
+    /// The same, with the floats held where integers are if `shared`.
+    fn sum_with(&mut self, t: TypeId, n: u32, shared: bool) -> Option<Flat> {
         const KINDS: [Layout; 3] = [Layout::Ptr, Layout::Int, Layout::Float];
-        let kind = |l| KINDS.iter().position(|&k| k == l).expect("a value's layout");
+        let kind = |l| if shared && l == Layout::Float { Layout::Int } else { l };
+        let kind = |l| KINDS.iter().position(|&k| k == kind(l)).expect("a value's layout");
         // Each field's parts by their kind and their place within it, then those of any one.
         let mut most = [0; KINDS.len()];
         let mut ctors = Vec::new();
@@ -428,6 +436,27 @@ mod tests {
         assert_eq!(flat.ctors, [vec![vec![2], vec![1]], vec![vec![3]], vec![vec![1]]]);
         assert_eq!(s.object(mixed, 0).fields, [[1], [0]], "packed");
         assert_eq!((&*s.parts(wide), s.flat(wide)), (&[Ptr][..], None));
+    }
+
+    #[test]
+    fn a_sum_too_wide_for_both_holds_a_float_where_an_integer_goes() {
+        let mut f = Fixture::new();
+        let (int, string) = (f.int, f.string);
+        let float = f.core.types.intern(Type::Float);
+        let list = f.list(int);
+        // With room for each it would be five parts.
+        let u = union(&mut f, vec![], vec![vec![float], vec![string], vec![int, list]]);
+        let value = of(&mut f, u, &[]);
+        // Room for each is no more than the most here.
+        let u = union(&mut f, vec![], vec![vec![float], vec![int]]);
+        let number = of(&mut f, u, &[]);
+        let mut s = Shapes::new(&f.core);
+        assert_eq!(*s.parts(value), [Int, Ptr, Int, Int]);
+        let flat = s.flat(value).expect("flat");
+        assert_eq!(flat.ctors, [vec![vec![2]], vec![vec![1]], vec![vec![2], vec![1, 3]]]);
+        // Its own object holds it as it is.
+        assert_eq!(s.object(value, 0).layouts, [Float]);
+        assert_eq!(*s.parts(number), [Int, Int, Float]);
     }
 
     #[test]

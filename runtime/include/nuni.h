@@ -82,6 +82,10 @@ static inline double nuni_word_float(nuni_w w) {
     return x;
 }
 
+/* The same for a union's part that holds an integer or a double. */
+static inline int64_t nuni_float_bits(double x) { return (int64_t)nuni_float_word(x); }
+static inline double nuni_bits_float(int64_t w) { return nuni_word_float((nuni_w)w); }
+
 /* A static object's header as one word (`rc == 0`), for static objects, whose header is
  * their first word: the header's fields in little-endian order. */
 _Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "headers are little-endian words");

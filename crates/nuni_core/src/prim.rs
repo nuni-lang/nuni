@@ -351,6 +351,10 @@ prims! {
     /// Stable sort by a signed integer at a physical slot. Core uses the field rank
     /// instead, or -1 for the element itself.
     ListSortInt: "" (Listed, Int, Int) -> Listed, "nuni_list_sort_int";
+    /// The bits of a `Float`, held where a sum has room for an integer or a float.
+    FloatWord: "" (Float) -> Int, "nuni_float_bits";
+    /// A `Float` of such bits.
+    WordFloat: "" (Int) -> Float, "nuni_bits_float";
     /// Has all cores call a function for the parts of a list of that length. How many parts, or 0
     /// if it is not worth it, or this thread may not: then nothing is called.
     ListParts: "List.parts" (Int, Fn) -> Int, "nuni_list_parts";

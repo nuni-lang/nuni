@@ -483,10 +483,29 @@ impl<'c> Lowering<'c> {
             return Atom::Imm(tag);
         }
         let mut fields = vec![Atom::Int(0); packed.len()];
-        for (i, place, _) in packed {
-            fields[place.slot as usize] = parts[i];
+        for (i, place, layout) in packed {
+            fields[place.slot as usize] = self.held(f, parts[i], layout);
         }
         self.make(f, tag, fields)
+    }
+
+    /// `a`, a part of a sum or what goes there, as `layout`: a sum may hold a float by its bits. Made in `f`
+    /// after its statements so far.
+    fn held(&mut self, f: FuncId, a: Atom, layout: LayoutId) -> Atom {
+        let p = match (self.low.atom_layout(&self.low.funcs[f], a), self.low.layouts[layout]) {
+            (Layout::Float, Layout::Int) => Prim::FloatWord,
+            (Layout::Int, Layout::Float) => Prim::WordFloat,
+            _ => return a,
+        };
+        match a {
+            Atom::Float(bits) => Atom::Int(bits.cast_signed()),
+            Atom::Int(bits) => Atom::Float(bits.cast_unsigned()),
+            _ => {
+                let func = &mut self.low.funcs[f];
+                let args = Range::push(&mut func.atoms, [a]);
+                func.bind(Op::Prim(p, args), layout)
+            }
+        }
     }
 
     /// What the parts of flat sum `t` hold in a value of constructor `tag` that has no use for
@@ -535,7 +554,9 @@ impl<'c> Lowering<'c> {
             } else {
                 let mut results = self.blank(t, tag);
                 for (i, place, layout) in self.packed(t, tag) {
-                    results[i] = self.low.funcs[f].bind(Op::Field(given[0], place), layout);
+                    let part = self.low.funcs[f].bind(Op::Field(given[0], place), layout);
+                    let into = self.low.layouts.intern(flat.parts[i]);
+                    results[i] = self.held(f, part, into);
                 }
                 results
             };
@@ -1152,7 +1173,8 @@ impl<'l, 'c> Builder<'l, 'c> {
             let mut parts = self.l.blank(t, tag);
             for (places, field) in flat.ctors[tag as usize].iter().zip(fields) {
                 for (&i, &a) in places.iter().zip(field) {
-                    parts[i] = a;
+                    let into = self.l.low.layouts.intern(flat.parts[i]);
+                    parts[i] = self.l.held(self.id, a, into);
                 }
             }
             return parts;
@@ -1172,7 +1194,12 @@ impl<'l, 'c> Builder<'l, 'c> {
         let t = self.body.vars[of].ty;
         if let Some(flat) = self.l.shapes.flat(t) {
             let parts = self.value(of);
-            let field: Vec<Atom> = flat.ctors[tag as usize][k].iter().map(|&i| parts[i]).collect();
+            let mut field: Vec<Atom> = flat.ctors[tag as usize][k].iter().map(|&i| parts[i]).collect();
+            if flat.tagged && field.iter().any(|&a| self.l.low.atom_layout(&self.l.low.funcs[self.id], a) == Layout::Int) {
+                for (a, (_, layout)) in field.iter_mut().zip(self.l.places(t, tag, k)) {
+                    *a = self.l.held(self.id, *a, layout);
+                }
+            }
             if matches!(self.l.core.types[t], Type::Union(u, _) if self.l.core.unions[u].ctors.len() > 1) {
                 self.maybe.extend(field.iter().filter_map(|a| if let Atom::Var(v) = a { Some(*v) } else { None }));
             }

@@ -28,6 +28,8 @@ pub(crate) fn call(p: Prim, heap: &mut Heap, args: &[Value]) -> Result<Value, Tr
     };
     let truth = |k: usize| Ok(int(k)? == i64::from(TRUE));
     match p {
+        Prim::FloatWord => Ok(Value::Int(float(0)?.to_bits().cast_signed())),
+        Prim::WordFloat => Ok(Value::Float(int(0)?.cast_unsigned())),
         // It has one core.
         Prim::ListParts => Ok(Value::Int(0)),
         // No part was made.

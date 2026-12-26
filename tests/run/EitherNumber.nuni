@@ -1,0 +1,192 @@
+module Main exposing (main)
+
+-- Unions whose values hold an integer or a float, too wide with room for each: a float is held by its bits. And a record
+-- made before a decision, which each way on makes for itself.
+
+import Dict exposing (Dict)
+
+
+type Value
+    = Nil
+    | Boolean Bool
+    | Number Float
+    | Text String
+    | Table Int
+    | Closure Int (List Int)
+
+
+type Pair
+    = Both Float Int
+    | Swapped Int Float
+    | Two Float Float
+    | None
+
+
+type alias Held a =
+    { value : a, at : Int }
+
+
+show : Value -> String
+show value =
+    case value of
+        Nil ->
+            "nil"
+
+        Boolean b ->
+            if b then
+                "true"
+
+            else
+                "false"
+
+        Number x ->
+            String.fromFloat x
+
+        Text s ->
+            s
+
+        Table i ->
+            "table " ++ String.fromInt i
+
+        Closure i xs ->
+            "closure " ++ String.fromInt i ++ "/" ++ String.fromInt (List.sum xs)
+
+
+swap : Pair -> Pair
+swap pair =
+    case pair of
+        Both x n ->
+            Swapped n x
+
+        Swapped n x ->
+            Both x n
+
+        Two x y ->
+            Two y x
+
+        None ->
+            None
+
+
+values : List Value
+values =
+    [ Nil, Boolean True, Number 1.5, Number -0.0, Number (0 / 0), Text "text", Table 7, Closure 3 [ 1, 2, 3 ], Number (1 / 0), Table -1 ]
+
+
+pairs : List Pair
+pairs =
+    [ Both 1.25 2, Swapped 3 4.5, Two 5.5 6.5, None ]
+
+
+apply : (a -> b) -> a -> b
+apply f x =
+    f x
+
+
+type Instruction
+    = Load Int Float
+    | Add Int Int Int
+    | JumpIfBelow Int Float Int
+    | Name Int String
+    | Stop
+
+
+type alias Machine =
+    { registers : List Value, at : Int, steps : Int, names : List String, a : Int, b : Int, c : Int, d : Int, e : String }
+
+
+code : List Instruction
+code =
+    [ Load 0 0, Load 1 1.5, Name 2 "sum", Add 0 0 1, JumpIfBelow 0 100 3, Stop ]
+
+
+run : Machine -> Result String Machine
+run machine =
+    let
+        next =
+            { machine | at = machine.at + 1, steps = machine.steps + 1 }
+
+        read i =
+            List.get i machine.registers |> Maybe.withDefault Nil
+
+        write i value =
+            { next | registers = List.set i value next.registers }
+    in
+    case List.get machine.at code of
+        Nothing ->
+            Err ("no instruction " ++ String.fromInt machine.at)
+
+        Just instruction ->
+            case instruction of
+                Load to x ->
+                    run (write to (Number x))
+
+                Add to i j ->
+                    case ( read i, read j ) of
+                        ( Number x, Number y ) ->
+                            run (write to (Number (x + y)))
+
+                        ( x, y ) ->
+                            Err (show x ++ " and " ++ show y ++ " at " ++ String.fromInt machine.at)
+
+                JumpIfBelow i limit to ->
+                    case read i of
+                        Number x ->
+                            if x < limit then
+                                run { machine | at = to, steps = next.steps }
+
+                            else
+                                run next
+
+                        _ ->
+                            Err ("no number at " ++ String.fromInt machine.at)
+
+                Name to name ->
+                    run { next | names = name :: machine.names, registers = List.set to (Text name) machine.registers }
+
+                Stop ->
+                    Ok machine
+
+
+start : List Value -> Machine
+start registers =
+    { registers = registers, at = 0, steps = 0, names = [], a = 1, b = 2, c = 3, d = 4, e = "e" }
+
+
+half : Maybe Value -> Value
+half found =
+    case found of
+        Just (Number x) ->
+            Number (x / 2)
+
+        Just other ->
+            other
+
+        Nothing ->
+            Nil
+
+
+main : String
+main =
+    let
+        byName =
+            Dict.fromList (List.indexedMap (\i v -> ( i, { value = v, at = i } )) values)
+
+        found i =
+            Dict.get i byName |> Maybe.map .value |> half |> show
+    in
+    String.join "\n"
+        [ String.join " " (List.map show values)
+        , String.join " " (List.map found (List.range 0 10))
+        , Debug.toString (List.map swap pairs)
+        , Debug.toString (List.map (apply swap >> swap) pairs == pairs)
+        , Debug.toString (List.map (\v -> v == Number 1.5) values)
+        , Debug.toString (List.map (\v -> v == Number 0) values)
+        , Debug.toString (List.foldl (\v sum -> case v of
+            Number x -> if x < 100 then sum + x else sum
+            Table i -> sum + toFloat i
+            _ -> sum) 0 values)
+        , Debug.toString (Dict.get 2 byName)
+        , Debug.toString (run (start [ Nil, Nil, Nil ]))
+        , Debug.toString ((\m -> run { m | at = 3 }) (start [ Table 4, Nil ]) |> Result.map .steps)
+        ]
