@@ -47,8 +47,15 @@ impl Profile {
             "-fno-ipa-vrp",
         ];
         let own: &[&str] = match self {
-            // Without the second, where a hot loop lands decides its speed: 30 % of bench Points.
-            Profile::Normal => &["-O2", "-falign-loops=32"],
+            // Without the second, where a hot loop lands decides its speed: 30 % of bench Points. With the last two
+            // the runtime's functions are put in place where they are used although the generated ones are large:
+            // 9 % of Lines, 7 % of Binary.
+            Profile::Normal => &[
+                "-O2",
+                "-falign-loops=32",
+                "--param=max-inline-insns-single=200",
+                "--param=inline-min-speedup=15",
+            ],
             // A call in tail position reuses its caller's frame, as in the other profiles.
             Profile::Development => &["-O1", "-foptimize-sibling-calls"],
             Profile::Sanitize => &[
