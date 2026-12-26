@@ -345,8 +345,9 @@ static __attribute__((noinline)) nuni_list nuni_list_grow(nuni_list l, size_t n,
     return (nuni_list){v, (int64_t)front};
 }
 
-/* `l` with `x` in the place of element `i`, both consumed: `i` is one it has. */
-static inline nuni_list nuni_list_set(nuni_list l, int64_t i, const nuni_w *x, uint8_t width, uint8_t scan) {
+/* `l` with `x` in the place of element `i`, both consumed: `i` is one it has. In its caller, where the width
+ * is known, it is a few stores. */
+static inline __attribute__((always_inline)) nuni_list nuni_list_set(nuni_list l, int64_t i, const nuni_w *x, uint8_t width, uint8_t scan) {
     l = nuni_list_own(l, 0, width, scan);
     nuni_w *to = nuni_list_words(l.block, l.at + i, width), old[UINT8_MAX];
     memcpy(old, to, scan * sizeof *old);
