@@ -1,0 +1,17 @@
+-- nuni-test: lex.name.reserved
+-- expect: accept
+module Main exposing (..)
+
+
+type : Int
+type =
+    1
+
+
+class : Int -> Int
+class where =
+    let
+        import =
+            2
+    in
+    import + where

@@ -85,10 +85,18 @@ are those of the Unicode version elm 0.19.1 was built with, and nuni's tables eq
 directly followed by a name character (`_x`, `_1`) is a syntax error wherever it appears.
 
 <a id="lex.name.reserved"></a>
-**[lex.name.reserved]** These words are reserved and are never names: `if then else case of
-let in type module where import exposing as class instance deriving do`. The words `alias`, `infix`, `effect`,
-`left`, `right` and `non` are ordinary names that have a special meaning only in the
-positions the grammar gives them.
+**[lex.name.reserved]** These words build expressions, and are never the names of values: `if then
+else case of let in do`. They can be the names of fields: `{ if = 1 }`, `{ in : Int }`, `r.of`, `.then`. All other words
+of the grammar, such as `type`, `module`, `import`, `exposing`, `as`, `where`, `class`, `instance`, `deriving`, `alias`
+and `infix`, are ordinary names, and mean something only where the grammar has them:
+
+- `type`, `class`, `instance`, `module`, `import` and `deriving` at the start of a declaration, unless `=` or `:`
+  follows: `type = 1` and `type : Int` declare a value. A function of such a name needs an annotation (`type : Int -> Int`
+  and then `type n = …`) or a lambda;
+- `exposing` and `as` after the name of a module;
+- `as` after a pattern, so an argument of a constructor cannot have that name (`Just as`), but a parameter or a part of a
+  tuple can;
+- `where` and `deriving` in a type, so no type variable has these names.
 
 <a id="lex.name.qualified"></a>
 **[lex.name.qualified]** A qualified name is one or more upper names each followed by `.`,
@@ -98,9 +106,9 @@ qualified name (and an unresolved one). A dot after an upper name that no name d
 follows (`Foo.` followed by a space) is a syntax error.
 
 <a id="lex.name.field"></a>
-**[lex.name.field]** A `.` directly followed by a lower name, with no space between, names a
+**[lex.name.field]** A `.` directly followed by a lower name or any word, with no space between, names a
 field: in record access (`point.x`, where the `.` also directly follows the record) and in an
-accessor function (`.x`). A reserved word cannot be a field name (`.if` is a syntax error).
+accessor function (`.x`). So `.if` is the field `if`.
 
 ## 1.5 String and character literals
 

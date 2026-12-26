@@ -16,10 +16,12 @@ import Syntax exposing (Node, NodeKind(..))
 import Token exposing (Kind(..), Token)
 
 
-{-| The nodes of a module, with every problem in it, those of the lexer included.
+{-| The nodes of a module, with every problem in it, those of the lexer included, and its tokens, each of the kind that
+its place makes it.
 -}
 type alias Parsed =
-    { nodes : List Node
+    { tokens : List Token
+    , nodes : List Node
     , broken : List Span
     , problems : List Report
     }
@@ -33,7 +35,8 @@ parse options lexed =
         parser =
             start options lexed |> file lexed
     in
-    { nodes = parser.nodes
+    { tokens = parser.tokens
+    , nodes = parser.nodes
     , broken = parser.broken ++ List.concatMap (itemsAt lexed.tokens parser.nodes) lexed.problems
     , problems = tooDeepItems lexed.tokens parser.nodes (parser.problems ++ lexed.problems)
     }
@@ -67,7 +70,7 @@ file lexed parser =
             parser
                 |> indentedStart
                 |> header
-                |> items (\p -> kind p == KwImport) importDeclaration
+                |> items (atDeclaration KwImport) importDeclaration
                 |> items (\p -> p.options.isKernel && atText "infix" p) infix_
                 |> needsDeclaration
                 |> items (not << atEnd) declaration
@@ -106,7 +109,9 @@ item rule parser =
                 after
 
             else
-                after |> error StuckInDeclaration |> skipToBoundary
+                after
+                    |> error (if atKeyword KwDeriving after then DerivingAlias else StuckInDeclaration)
+                    |> skipToBoundary
     in
     if whole.reported then
         { whole | broken = List.push { first = first, end = List.length whole.nodes } whole.broken }
@@ -143,39 +148,34 @@ header parser =
         first =
             (reportHere NoDeclarations parser).start
     in
-    case kind parser of
-        KwModule ->
-            item (\inside -> inside |> bump |> headerFrom (always NoEffects) (mark inside)) parser
+    if atDeclaration KwModule parser then
+        item (\inside -> headerFrom (always NoEffects) (mark inside) inside) parser
 
-        _ ->
-            if atText "effect" parser then
-                item (\inside -> inside |> bump |> prefixedHeader (Manager first) (mark inside)) parser
+    else if atText "effect" parser && startsHeader (bump parser) then
+        item (\inside -> inside |> bump |> headerFrom (Manager first) (mark inside)) parser
 
-            else if atText "port" parser && kindAt 1 parser == KwModule then
-                -- A module of Elm.
-                item (\inside -> inside |> error NoPorts |> bump |> prefixedHeader (always NoEffects) (mark inside)) parser
+    else if atText "port" parser && startsHeader (bump parser) then
+        -- A module of Elm.
+        item (\inside -> inside |> error NoPorts |> bump |> headerFrom (always NoEffects) (mark inside)) parser
 
-            else
-                parser
+    else
+        parser
 
 
-{-| `module M exposing (...)` after `port` or `effect`.
--}
-prefixedHeader : (Int -> Effects) -> Mark -> Parser -> Parser
-prefixedHeader effects from =
-    whenEaten KwModule
-        (headerFrom effects from)
-        (\inside -> inside |> error MissingModuleKeyword |> finish ModuleHeader from)
+startsHeader : Parser -> Bool
+startsHeader parser =
+    atKeyword KwModule parser && continues parser
 
 
-{-| What follows `module`.
+{-| `module M exposing (...)`.
 -}
 headerFrom : (Int -> Effects) -> Mark -> Parser -> Parser
 headerFrom effects from parser =
-    { parser | effects = effects (reportAt (parser.at - 1) NoDeclarations parser).end }
+    { parser | effects = effects (reportHere NoDeclarations parser).end }
+        |> bumpAs KwModule
         |> moduleName
         |> effectManager
-        |> expectThen KwExposing MissingExposing exposing_
+        |> expectKeyword KwExposing MissingExposing exposing_
         |> moduleDoc
         |> finish ModuleHeader from
 
@@ -215,7 +215,7 @@ effectManager parser =
     case parser.effects of
         Manager _ _ ->
             parser
-                |> expectThen KwWhere MissingEffectWhere (expectThen LBrace MissingEffectBrace managerFields)
+                |> expectKeyword KwWhere MissingEffectWhere (expectThen LBrace MissingEffectBrace managerFields)
                 |> finish EffectManager (mark parser)
 
         _ ->
@@ -310,16 +310,16 @@ exposedConstructors parser =
 importDeclaration : Parser -> Parser
 importDeclaration parser =
     parser
-        |> bump
+        |> bumpAs KwImport
         |> moduleName
         |> importAlias
-        |> whenEaten KwExposing exposing_ identity
+        |> whenKeyword KwExposing exposing_ identity
         |> finish Import (mark parser)
 
 
 importAlias : Parser -> Parser
 importAlias parser =
-    whenEaten KwAs
+    whenKeyword KwAs
         (\inside -> inside |> expect UpperName MissingModuleAlias |> finish ImportAlias (mark parser))
         identity
         parser
@@ -393,26 +393,29 @@ declarationFrom from parser =
     in
     case kind parser of
         LowerName ->
-            if atText "port" parser && kindAt 1 parser == LowerName && kindAt 2 parser == Colon then
+            if atDeclaration KwType parser then
+                typeDeclaration from parser
+
+            else if atDeclaration KwClass parser then
+                class_ from parser
+
+            else if atDeclaration KwInstance parser then
+                instance_ from parser
+
+            else if atDeclaration KwModule parser then
+                misplaced MisplacedModuleHeader
+
+            else if atDeclaration KwImport parser then
+                misplaced MisplacedImport
+
+            else if atDeclaration KwDeriving parser then
+                misplaced DerivingAtTheEdge
+
+            else if atText "port" parser && kindAt 1 parser == LowerName && kindAt 2 parser == Colon then
                 misplaced NoPorts
 
             else
                 value from parser
-
-        KwType ->
-            typeDeclaration from parser
-
-        KwClass ->
-            class_ from parser
-
-        KwInstance ->
-            instance_ from parser
-
-        KwModule ->
-            misplaced MisplacedModuleHeader
-
-        KwImport ->
-            misplaced MisplacedImport
 
         DocComment ->
             misplaced StrayDocComment
@@ -453,7 +456,7 @@ typeDeclaration : Mark -> Parser -> Parser
 typeDeclaration from parser =
     let
         inside =
-            bump parser
+            bumpAs KwType parser
     in
     if atText "alias" inside && continues inside then
         inside |> bump |> typeHead |> Type.tipe |> finish TypeAlias from
@@ -468,7 +471,7 @@ typeHead : Parser -> Parser
 typeHead parser =
     parser
         |> requires MissingTypeName 1 (\p -> kind p == UpperName)
-        |> many (\p -> kind p == LowerName) bump
+        |> many Type.isVariable bump
         |> expect Equals MissingTypeEquals
 
 
@@ -486,7 +489,7 @@ variant parser =
 
 derivings : Parser -> Parser
 derivings parser =
-    whenEaten KwDeriving
+    whenKeyword KwDeriving
         (\inside ->
             inside
                 |> expectThen LParen
@@ -505,10 +508,10 @@ derivings parser =
 class_ : Mark -> Parser -> Parser
 class_ from parser =
     parser
-        |> bump
+        |> bumpAs KwClass
         |> Type.context
         |> requires MissingClassName 1 (\p -> kind p == UpperName)
-        |> requires MissingClassVariable 1 (\p -> kind p == LowerName)
+        |> requires MissingClassVariable 1 Type.isVariable
         |> whereBlock method EmptyClass
         |> finish ClassDecl from
 
@@ -544,7 +547,7 @@ method parser =
 instance_ : Mark -> Parser -> Parser
 instance_ from parser =
     parser
-        |> bump
+        |> bumpAs KwInstance
         |> Type.context
         |> Type.constraint
         |> whereBlock implementation EmptyInstance
@@ -581,7 +584,7 @@ implementation parser =
 
 whereBlock : (Parser -> Parser) -> Problem -> Parser -> Parser
 whereBlock rule problem =
-    whenEaten KwWhere (alignedBlock rule (\p -> kind p == LowerName) problem) identity
+    whenKeyword KwWhere (alignedBlock rule (\p -> kind p == LowerName) problem) identity
 
 
 

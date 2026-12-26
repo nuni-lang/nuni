@@ -29,8 +29,7 @@ Import   ::= "import" ModName ( "as" Upper )? ( "exposing" Exposing )?
 <a id="grammar.module.header"></a>
 **[grammar.module.header]** A module starts with its header: `module` or `effect module`, the module name, and `exposing` with its list. An exposed type may be followed
 by `(..)` to expose its constructors, with or without spaces (`Maybe(..)`, `Maybe ( .. )`); an
-exposed operator is written in parentheses with no spaces (`(+)`). A file that starts with
-`effect` commits to a header.
+exposed operator is written in parentheses with no spaces (`(+)`).
 
 <a id="grammar.module.name"></a>
 **[grammar.module.name]** A module in a source directory must have a header, and its name must
@@ -124,7 +123,7 @@ Node kinds: `ValueDecl` (with its `Annotation` inside), `TypeAlias`, `CustomType
 Type     ::= TypeApp ( "->" TypeApp )*
 TypeApp  ::= ( Upper | lower ) TypeTerm* | TypeTerm
 TypeTerm ::= Upper | lower | "()" | "(" Type ( "," Type )* ")" | "{" Record? "}"
-Record   ::= ( lower "|" )? lower ":" Type ( "," lower ":" Type )*
+Record   ::= ( lower "|" )? field ":" Type ( "," field ":" Type )*     /* field: lower or any word */
 ```
 
 <a id="grammar.type.unit"></a>
@@ -171,9 +170,9 @@ Expr     ::= Let | If | Case | Lambda | Do
            | Operand ( Operator ( Operand | Let | If | Case | Lambda | Do ) )*
 Operand  ::= NegTerm ( Term | NegArg )*
 NegTerm  ::= "-" Term | Term                 /* the "-" touching the term */
-Term     ::= ( Var | Record | Paren ) ( "." lower )* | String | Number | Char | List | "." lower
+Term     ::= ( Var | Record | Paren ) ( "." field )* | String | Number | Char | List | "." field
 Paren    ::= "()" | "(" Operator ")" | "(" Expr ( "," Expr )* ")"
-Record   ::= "{" "}" | "{" ( lower "|" )? lower "=" Expr ( "," lower "=" Expr )* "}"
+Record   ::= "{" "}" | "{" ( lower "|" )? field "=" Expr ( "," field "=" Expr )* "}"
 Let      ::= "let" ( Def | PatternTerm "=" Expr )+ "in" Expr
 If       ::= "if" Expr "then" Expr "else" Expr
 Case     ::= "case" Expr "of" ( Pattern "->" Expr )+

@@ -41,7 +41,6 @@ type Problem
     | DeclarationIndented
     | StuckInDeclaration
     | NoDeclarations
-    | MissingModuleKeyword
     | MissingModuleName
     | MissingExposing
     | ModuleDocNotAlone
@@ -273,9 +272,6 @@ message problem =
 
         NoDeclarations ->
             "expected a declaration, such as `x = 1`"
-
-        MissingModuleKeyword ->
-            "expected `module`"
 
         MissingModuleName ->
             "expected a module name"

@@ -379,15 +379,12 @@ const SPACED_WORDS: [&[u8]; 8] = [b"=", b"->", b"<-", b":", b"|", b"::", b"..", 
 /// operator in expressions.
 const PUNCTUATION_RUNS: [&[u8]; 7] = [b"=", b":", b"|", b"->", b".", b"..", b"=>"];
 
-/// The 18 reserved words: Elm's 14 (`Parse/Variable.hs` `reservedWords`), those of classes and `do`. `alias`, `infix`, `effect`,
-/// `left`, `right` and `non` are ordinary lower names, recognized by the parser in position.
+/// The words an expression is built with. They are never the name of a value, but can be a field's,
+/// and the words of declarations (`type`, `module`, `as`) are ordinary lower names: the parser
+/// makes each what its place says it is.
 fn keyword(s: &[u8]) -> Option<TokenKind> {
     use TokenKind::*;
     Some(match s {
-        b"module" => KwModule,
-        b"exposing" => KwExposing,
-        b"import" => KwImport,
-        b"as" => KwAs,
         b"let" => KwLet,
         b"in" => KwIn,
         b"if" => KwIf,
@@ -395,11 +392,6 @@ fn keyword(s: &[u8]) -> Option<TokenKind> {
         b"else" => KwElse,
         b"case" => KwCase,
         b"of" => KwOf,
-        b"type" => KwType,
-        b"where" => KwWhere,
-        b"class" => KwClass,
-        b"instance" => KwInstance,
-        b"deriving" => KwDeriving,
         b"do" => KwDo,
         _ => return None,
     })

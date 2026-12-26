@@ -174,7 +174,7 @@ library modules those reach.
 | A record's alias also makes a constructor, which cannot be exposed next to a variant of the same name | 9 names | watch: other names, or the module's name before them |
 | No `traverse` or `sequence` for `Result`: `Try.each`, 20 lines | 36 uses | to decide: in `Result` |
 | Two kinds of problems, one per part, made one type by hand (`Program.What`) with `Result.mapError` | 2 | error unions would save the type and 2 lines |
-| `class` and `instance` are keywords: `className`, `instantiate` | 3 names | none |
+| `class` and `instance` are keywords: `className`, `instantiate` | 3 names | done: the words of declarations are names wherever no declaration is, and those of expressions are fields (`{ type = 1, if = 2 }`) |
 | `let` computes all it names, also what only one branch needs: where that calls itself, the time was exponential | 2 | watch: a function instead |
 | A type is a tree: one 2^30 long written out (`tests/run/doubling`), which the Rust one keeps once, does not end | 1 program | none: it is a test for that |
 

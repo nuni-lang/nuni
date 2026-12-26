@@ -55,7 +55,7 @@ A block has lines that start at one column, as those of `let` and `case` do. A l
 - There is no `<-` inside an expression, and no word for "give back this value": it is `Task.succeed x`, `Ok x` or `Just x`,
   as everywhere else.
 
-`do` is a keyword.
+`do` is a keyword, but can be the name of a field.
 
 ## What it works on
 

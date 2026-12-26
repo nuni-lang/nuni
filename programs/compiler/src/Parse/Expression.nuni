@@ -94,7 +94,7 @@ isTermAt ahead parser =
             True
 
         Dot ->
-            follows (ahead + 1) parser && kindAt (ahead + 1) parser == LowerName
+            follows (ahead + 1) parser && namesField (ahead + 1) parser
 
         _ ->
             False
@@ -334,8 +334,8 @@ fieldsFrom from levels parser =
 
 fieldName : Parser -> Parser
 fieldName parser =
-    if kind parser == LowerName && follows 0 parser then
-        bump parser
+    if namesField 0 parser && follows 0 parser then
+        bumpAs LowerName parser
 
     else
         error MissingAccessorField parser
@@ -592,9 +592,6 @@ isInPattern next =
             True
 
         Underscore ->
-            True
-
-        KwAs ->
             True
 
         Comma ->

@@ -49,9 +49,8 @@ pub struct ParseOptions {
     pub kernel: bool,
 }
 
-/// Words that are keywords only in position (`Parse/Keyword.hs`); they lex as lower names.
+/// Words that are keywords only in position; they lex as lower names.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[repr(usize)]
 enum Ctx {
     Alias,
     Infix,
@@ -62,10 +61,71 @@ enum Ctx {
     Port,
     Command,
     Subscription,
+    Module,
+    Exposing,
+    Import,
+    As,
+    Type,
+    Where,
+    Class,
+    Instance,
+    Deriving,
 }
 
-const CTX_WORDS: [&str; 9] =
-    ["alias", "infix", "left", "right", "non", "effect", "port", "command", "subscription"];
+const CTX_WORDS: [&str; 18] = [
+    "alias",
+    "infix",
+    "left",
+    "right",
+    "non",
+    "effect",
+    "port",
+    "command",
+    "subscription",
+    "module",
+    "exposing",
+    "import",
+    "as",
+    "type",
+    "where",
+    "class",
+    "instance",
+    "deriving",
+];
+
+impl Ctx {
+    /// The kind a token has where it is this word, which most have.
+    fn kind(self) -> TokenKind {
+        match self {
+            Ctx::Module => TokenKind::KwModule,
+            Ctx::Exposing => TokenKind::KwExposing,
+            Ctx::Import => TokenKind::KwImport,
+            Ctx::As => TokenKind::KwAs,
+            Ctx::Type => TokenKind::KwType,
+            Ctx::Where => TokenKind::KwWhere,
+            Ctx::Class => TokenKind::KwClass,
+            Ctx::Instance => TokenKind::KwInstance,
+            Ctx::Deriving => TokenKind::KwDeriving,
+            _ => TokenKind::LowerName,
+        }
+    }
+}
+
+/// The text of a word that expressions are built with, which can be the name of a field.
+fn expression_word(kind: Option<TokenKind>) -> Option<&'static str> {
+    use TokenKind::*;
+    Some(match kind? {
+        KwLet => "let",
+        KwIn => "in",
+        KwIf => "if",
+        KwThen => "then",
+        KwElse => "else",
+        KwCase => "case",
+        KwOf => "of",
+        KwDo => "do",
+        _ => return None,
+    })
+}
 
 struct Parser<'t> {
     toks: &'t Tokens,
@@ -88,7 +148,7 @@ struct Parser<'t> {
     /// The local name symbol of each significant token, or [`NO_SYM`].
     sig_sym: Vec<u32>,
     /// The local symbols of [`CTX_WORDS`].
-    ctx_syms: [u32; 9],
+    ctx_syms: [u32; 18],
     /// Where the header says `effect module`, if it does.
     manager: Option<Span>,
     /// The layout indent: a token continues a construct when its column is greater
@@ -101,6 +161,8 @@ struct Parser<'t> {
     first_ok: Option<usize>,
     /// The column of the innermost `do`'s lines ([`Parser::continues_do_line`]).
     do_column: Option<u32>,
+    /// The tokens that their place makes another kind than the lexer did, in order.
+    placed: Vec<(u32, TokenKind)>,
 }
 
 /// No name at this significant token.
@@ -222,6 +284,40 @@ impl<'t> Parser<'t> {
     fn at_ctx_at(&self, k: usize, w: Ctx) -> bool {
         self.peek_at(k) == Some(TokenKind::LowerName)
             && self.sig_sym[self.pos + k] == self.ctx_syms[w as usize]
+    }
+
+    /// Whether a declaration starts here with the word `w`, and not one of a value of that name:
+    /// `type = …` or `type : …`.
+    fn at_declaration(&self, w: Ctx) -> bool {
+        self.at_ctx(w) && !matches!(self.peek_at(1), Some(TokenKind::Equals | TokenKind::Colon))
+    }
+
+    /// Consumes the current token, whose place makes it a `kind`.
+    fn bump_as(&mut self, kind: TokenKind) {
+        if self.peek() != Some(kind) {
+            self.placed.push((self.toks.sig[self.pos], kind));
+        }
+        self.bump();
+    }
+
+    /// Consumes the word `w` if it is next and continues the declaration.
+    fn eat_ctx(&mut self, w: Ctx) -> bool {
+        let next = self.at_ctx(w) && self.continues();
+        if next {
+            self.bump_as(w.kind());
+        }
+        next
+    }
+
+    /// Requires the word `w` next, in the current declaration.
+    fn expect_ctx(&mut self, w: Ctx, msg: Message) -> bool {
+        self.eat_ctx(w) || self.absent(msg)
+    }
+
+    /// Whether the token at `self.pos + k` can be the name of a field, by kind only.
+    fn names_field(&self, k: usize) -> bool {
+        let kind = self.peek_at(k);
+        kind == Some(TokenKind::LowerName) || expression_word(kind).is_some()
     }
 
     /// The name symbol of the significant token at `self.pos + k`.
@@ -436,9 +532,14 @@ impl<'t> Parser<'t> {
         }
         loop {
             let f = self.mark();
-            if self.expect(TokenKind::LowerName, messages::MISSING_FIELD_NAME)
-                && self.expect(sep, sep_msg)
-            {
+            // `{ if = 1 }`: a word followed by the separator can only be a name.
+            let named = if self.names_field(0) && self.peek_at(1) == Some(sep) && self.continues() {
+                self.bump_as(TokenKind::LowerName);
+                true
+            } else {
+                self.expect(TokenKind::LowerName, messages::MISSING_FIELD_NAME)
+            };
+            if named && self.expect(sep, sep_msg) {
                 value(self);
             }
             self.finish(field, f);
@@ -588,7 +689,11 @@ impl<'t> Parser<'t> {
     /// item with an error has [`Node::ERRORED`] set on each of its top-level nodes.
     fn end_item(&mut self) {
         if !self.at_boundary() {
-            self.error(codes::PARSE_ERROR, messages::STUCK_IN_DECLARATION);
+            let alias = self.at_ctx(Ctx::Deriving);
+            self.error(
+                codes::PARSE_ERROR,
+                if alias { messages::DERIVING_ALIAS } else { messages::STUCK_IN_DECLARATION },
+            );
             self.skip_to_boundary();
         }
         if self.decl_errored {
@@ -614,17 +719,17 @@ impl<'t> Parser<'t> {
             self.skip_to_boundary();
             self.end_item();
         }
-        // `chompHeader`: `module` or `effect module` (`effect` commits to a header, so a headerless
-        // file cannot start with it), or Elm's `port module`, to say that there is none.
-        if self.peek() == Some(TokenKind::KwModule)
-            || self.at_ctx(Ctx::Effect)
-            || self.at_ctx(Ctx::Port) && self.peek_at(1) == Some(TokenKind::KwModule)
+        // `module` or `effect module`, or Elm's `port module`, to say that there is none.
+        if self.at_declaration(Ctx::Module)
+            || (self.at_ctx(Ctx::Effect) || self.at_ctx(Ctx::Port))
+                && self.at_ctx_at(1, Ctx::Module)
+                && self.continues_at(1)
         {
             self.begin_item();
             self.header();
             self.end_item();
         }
-        while self.peek() == Some(TokenKind::KwImport) {
+        while self.at_declaration(Ctx::Import) {
             self.begin_item();
             self.import();
             self.end_item();
@@ -670,7 +775,7 @@ pub fn parse(
     file: FileId,
     opts: ParseOptions,
 ) -> (SyntaxTree, LocalInterner<'_>) {
-    let Lexed { tokens, mut names, name_syms, diagnostics } = lexed;
+    let Lexed { mut tokens, mut names, mut name_syms, diagnostics } = lexed;
     // The name symbol of each significant token, by one merge of the two ascending lists.
     let mut sig_sym = vec![NO_SYM; tokens.sig.len()];
     let mut k = 0;
@@ -704,9 +809,19 @@ pub fn parse(
         minus_sym,
         first_ok: None,
         do_column: None,
+        placed: Vec::new(),
     };
     p.file();
-    let Parser { nodes, diags, file, .. } = p;
+    let Parser { nodes, diags, file, placed, .. } = p;
+    for (token, kind) in placed {
+        let was = std::mem::replace(&mut tokens.kind[token as usize], kind);
+        // A field has a name, which the lexer gave none of these.
+        if let Some(word) = expression_word(Some(was)) {
+            let at = name_syms.tokens.partition_point(|&t| t < token);
+            name_syms.tokens.insert(at, token);
+            name_syms.syms.insert(at, (NO_QUALIFIER, LocalSym::as_u32(names.intern(word))));
+        }
+    }
     let lexical: Vec<u32> = diagnostics.iter().map(|d| d.primary.start).collect();
     let mut all = diagnostics;
     all.extend(diags);

@@ -52,7 +52,7 @@ parse options source =
         parsed =
             Parse.Module.parse options lexed
     in
-    ( { source = source, tokens = lexed.tokens, nodes = parsed.nodes, broken = parsed.broken }, parsed.problems )
+    ( { source = source, tokens = parsed.tokens, nodes = parsed.nodes, broken = parsed.broken }, parsed.problems )
 
 
 {-| The kind of a node.

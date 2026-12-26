@@ -25,17 +25,10 @@ impl Parser<'_> {
         if self.at_ctx(Ctx::Port) {
             self.error(codes::NO_PORTS, messages::NO_PORTS);
         }
-        // The header's first token is at the item's start (a boundary), so it is consumed
-        // directly; `module` after `effect` must continue the line.
-        if self.peek() != Some(TokenKind::KwModule) {
-            self.bump();
-            if !self.continues() || self.peek() != Some(TokenKind::KwModule) {
-                self.error(codes::PARSE_ERROR, messages::MISSING_MODULE_KEYWORD);
-                self.finish(SyntaxKind::ModuleHeader, m);
-                return;
-            }
+        if !self.at_ctx(Ctx::Module) {
+            self.bump(); // effect or port
         }
-        self.bump();
+        self.bump_as(TokenKind::KwModule);
         if manager {
             self.manager = Some(self.span_from(start));
         }
@@ -43,7 +36,7 @@ impl Parser<'_> {
         if manager {
             self.effect_manager();
         }
-        if self.expect(TokenKind::KwExposing, messages::MISSING_EXPOSING) {
+        if self.expect_ctx(Ctx::Exposing, messages::MISSING_EXPOSING) {
             self.exposing();
         }
         // The first doc comment after the header, on a fresh line, is the module's
@@ -72,7 +65,7 @@ impl Parser<'_> {
     /// `where { command = C }`, `{ subscription = S }`, or both in either order (`chompManager`).
     fn effect_manager(&mut self) {
         let m = self.mark();
-        if !self.expect(TokenKind::KwWhere, messages::MISSING_EFFECT_WHERE)
+        if !self.expect_ctx(Ctx::Where, messages::MISSING_EFFECT_WHERE)
             || !self.expect(TokenKind::LBrace, messages::MISSING_EFFECT_BRACE)
         {
             self.finish(SyntaxKind::EffectManager, m);
@@ -161,16 +154,14 @@ impl Parser<'_> {
     /// `import A.B [as C] [exposing (…)]`, ending at a fresh line (`chompImport`).
     pub(super) fn import(&mut self) {
         let m = self.mark();
-        self.bump(); // import
+        self.bump_as(TokenKind::KwImport);
         self.module_name();
-        if self.continues() && self.peek() == Some(TokenKind::KwAs) {
-            let a = self.mark();
-            self.bump();
+        let a = self.mark();
+        if self.eat_ctx(Ctx::As) {
             self.expect(TokenKind::UpperName, messages::MISSING_MODULE_ALIAS);
             self.finish(SyntaxKind::ImportAlias, a);
         }
-        if self.continues() && self.peek() == Some(TokenKind::KwExposing) {
-            self.bump();
+        if self.eat_ctx(Ctx::Exposing) {
             self.exposing();
         }
         self.finish(SyntaxKind::Import, m);
@@ -226,9 +217,16 @@ impl Parser<'_> {
             }
         }
         match self.peek() {
-            Some(TokenKind::KwType) => self.type_decl(m),
-            Some(TokenKind::KwClass) => self.class_decl(m),
-            Some(TokenKind::KwInstance) => self.instance_decl(m),
+            _ if self.at_declaration(Ctx::Type) => self.type_decl(m),
+            _ if self.at_declaration(Ctx::Class) => self.class_decl(m),
+            _ if self.at_declaration(Ctx::Instance) => self.instance_decl(m),
+            _ if self.at_declaration(Ctx::Module) => {
+                self.misplaced(m, messages::MISPLACED_MODULE_HEADER);
+            }
+            _ if self.at_declaration(Ctx::Import) => self.misplaced(m, messages::MISPLACED_IMPORT),
+            _ if self.at_declaration(Ctx::Deriving) => {
+                self.misplaced(m, messages::DERIVING_AT_THE_EDGE);
+            }
             // Elm's `port name : type`.
             Some(TokenKind::LowerName)
                 if self.at_ctx(Ctx::Port)
@@ -241,19 +239,17 @@ impl Parser<'_> {
                 self.finish(SyntaxKind::Error, m);
             }
             Some(TokenKind::LowerName) => self.value_decl(m),
-            _ => {
-                let msg = match self.peek() {
-                    Some(TokenKind::KwModule) => messages::MISPLACED_MODULE_HEADER,
-                    Some(TokenKind::KwImport) => messages::MISPLACED_IMPORT,
-                    Some(TokenKind::DocComment) => messages::STRAY_DOC_COMMENT,
-                    _ => messages::MISSING_DECLARATION,
-                };
-                self.error(codes::PARSE_ERROR, msg);
-                self.bump();
-                self.bump_to_boundary();
-                self.finish(SyntaxKind::Error, m);
-            }
+            Some(TokenKind::DocComment) => self.misplaced(m, messages::STRAY_DOC_COMMENT),
+            _ => self.misplaced(m, messages::MISSING_DECLARATION),
         }
+    }
+
+    /// What cannot stand here, up to the next declaration.
+    fn misplaced(&mut self, m: Mark, msg: messages::Message) {
+        self.error(codes::PARSE_ERROR, msg);
+        self.bump();
+        self.bump_to_boundary();
+        self.finish(SyntaxKind::Error, m);
     }
 
     /// `[name : type] name p … = expr` (`valueDecl`): an annotation must be followed, on a fresh
@@ -311,15 +307,12 @@ impl Parser<'_> {
     /// `type alias Name a … = type` or `type Name a … = Ctor … | … [deriving (…)]`
     /// (`grammar.decl.type`).
     fn type_decl(&mut self, m: Mark) {
-        self.bump(); // type
-        let alias = self.at_ctx(Ctx::Alias) && self.continues();
-        if alias {
-            self.bump();
-        }
+        self.bump_as(TokenKind::KwType);
+        let alias = self.eat_ctx(Ctx::Alias);
         if !self.eat(TokenKind::UpperName) {
             self.error(codes::PARSE_ERROR, messages::MISSING_TYPE_NAME);
         }
-        while self.eat(TokenKind::LowerName) {}
+        while self.at_type_variable() && self.eat(TokenKind::LowerName) {}
         self.expect(TokenKind::Equals, messages::MISSING_TYPE_EQUALS);
         if alias {
             self.tipe();
@@ -330,7 +323,7 @@ impl Parser<'_> {
         while self.eat(TokenKind::Bar) {
             self.variant();
         }
-        if self.peek() == Some(TokenKind::KwDeriving) && self.continues() {
+        if self.at_ctx(Ctx::Deriving) && self.continues() {
             self.deriving();
         }
         self.finish(SyntaxKind::CustomType, m);
@@ -339,7 +332,7 @@ impl Parser<'_> {
     /// `deriving (Class, …)`, ending a custom type (`grammar.decl.deriving`).
     fn deriving(&mut self) {
         let m = self.mark();
-        self.bump(); // deriving
+        self.bump_as(TokenKind::KwDeriving);
         if self.expect(TokenKind::LParen, messages::MISSING_DERIVING_PAREN) {
             self.comma_list(Self::derived_class);
             self.expect(TokenKind::RParen, messages::UNCLOSED_DERIVING);
@@ -367,12 +360,12 @@ impl Parser<'_> {
 
     /// `class [ctx =>] Name var [where methods]` (`grammar.decl.class`).
     fn class_decl(&mut self, m: Mark) {
-        self.bump(); // class
+        self.bump_as(TokenKind::KwClass);
         self.context();
         if !self.eat(TokenKind::UpperName) {
             self.error(codes::PARSE_ERROR, messages::MISSING_CLASS_NAME);
         }
-        if !self.eat(TokenKind::LowerName) {
+        if !(self.at_type_variable() && self.eat(TokenKind::LowerName)) {
             self.error(codes::PARSE_ERROR, messages::MISSING_CLASS_VARIABLE);
         }
         self.where_body(Self::class_method, messages::EMPTY_CLASS);
@@ -396,7 +389,7 @@ impl Parser<'_> {
 
     /// `instance [ctx =>] Class type [where definitions]` (`grammar.decl.instance`).
     fn instance_decl(&mut self, m: Mark) {
-        self.bump(); // instance
+        self.bump_as(TokenKind::KwInstance);
         self.context();
         self.constraint();
         self.where_body(Self::instance_method, messages::EMPTY_INSTANCE);
@@ -425,7 +418,7 @@ impl Parser<'_> {
     /// instance's body, which leaves out `where` when it is empty (`empty`, reported after a
     /// `where` that nothing follows).
     fn where_body(&mut self, one: fn(&mut Self), empty: messages::Message) {
-        if self.eat(TokenKind::KwWhere) {
+        if self.eat_ctx(Ctx::Where) {
             self.aligned_block(one, Self::starts_definition, empty);
         }
     }

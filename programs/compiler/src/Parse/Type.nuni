@@ -1,4 +1,4 @@
-module Parse.Type exposing (constraint, context, starts, term, tipe)
+module Parse.Type exposing (constraint, context, isVariable, starts, term, tipe)
 
 {-| Types, and the contexts in front of them.
 
@@ -7,7 +7,7 @@ module Parse.Type exposing (constraint, context, starts, term, tipe)
     context    ::= (constraint | "(" constraint ("," constraint)+ ")") "=>"
     constraint ::= Upper term
 
-@docs tipe, term, starts, context, constraint
+@docs tipe, term, starts, isVariable, context, constraint
 
 -}
 
@@ -29,7 +29,7 @@ starts parser =
             True
 
         LowerName ->
-            True
+            isVariable parser
 
         LParen ->
             True
@@ -41,6 +41,13 @@ starts parser =
             False
 
 
+{-| Whether a type variable is next: a small name, but not `where` or `deriving`, which end types.
+-}
+isVariable : Parser -> Bool
+isVariable parser =
+    kind parser == LowerName && not (atKeyword KwWhere parser || atKeyword KwDeriving parser)
+
+
 {-| A whole type.
 -}
 tipe : Parser -> Parser
@@ -50,7 +57,7 @@ tipe =
 
 application : Parser -> Parser
 application parser =
-    if kind parser == LowerName && continues parser then
+    if isVariable parser && continues parser then
         let
             from =
                 mark parser
@@ -84,7 +91,11 @@ term parser =
                 parser |> bump |> finish TCon (mark parser)
 
             LowerName ->
-                parser |> bump |> finish TVar (mark parser)
+                if isVariable parser then
+                    parser |> bump |> finish TVar (mark parser)
+
+                else
+                    absent MissingType parser
 
             LParen ->
                 if kindAt 1 parser == RParen && follows 1 parser then
@@ -184,7 +195,7 @@ startsContext ahead depth parser =
                 goOn depth parser
 
             LowerName ->
-                goOn depth parser
+                isVariable (skip ahead parser) && goOn depth parser
 
             Comma ->
                 goOn depth parser

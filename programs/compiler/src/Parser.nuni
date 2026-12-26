@@ -1,8 +1,8 @@
 module Parser exposing
     ( Parser, Span, Options, Effects(..), start, maxDepth
     , kind, kindAt, columnAt, continues, continuesAt, atBoundary, atEnd, atUpper, isAligned, atDoLine, touches, follows
-    , atWord, atText, text, operatorLength, startsOperator, closedOperator, parenthesizedOperator
-    , bump, skip, eat, eatWord, whenEaten, expect, expectThen, expectWord
+    , atWord, atText, atKeyword, atDeclaration, namesField, text, operatorLength, startsOperator, closedOperator, parenthesizedOperator
+    , bump, bumpAs, skip, eat, eatWord, whenEaten, whenKeyword, expect, expectThen, expectKeyword, expectWord
     , Mark, mark, finish, missing, add
     , error, errorAt, reportHere, reportAt, absent, skipToBoundary, bumpToBoundary
     , many, nested, enter, leave, commaList, list, parenthesized, alignedBlock, applied, joined, Fields, recordFields
@@ -23,12 +23,12 @@ tree as `Missing` or `Error`, and the next rule goes on from there.
 # Looking
 
 @docs kind, kindAt, columnAt, continues, continuesAt, atBoundary, atEnd, atUpper, isAligned, atDoLine, touches, follows
-@docs atWord, atText, text, operatorLength, startsOperator, closedOperator, parenthesizedOperator
+@docs atWord, atText, atKeyword, atDeclaration, namesField, text, operatorLength, startsOperator, closedOperator, parenthesizedOperator
 
 
 # Reading
 
-@docs bump, skip, eat, eatWord, whenEaten, expect, expectThen, expectWord
+@docs bump, bumpAs, skip, eat, eatWord, whenEaten, whenKeyword, expect, expectThen, expectKeyword, expectWord
 
 
 # Building
@@ -333,11 +333,32 @@ atWord ahead word parser =
 
 
 {-| Whether the next token is a small name with this text. `alias`, `infix`, `effect` and a few more are keywords only
-where they are expected.
+where they are expected, and have no kind of their own.
 -}
 atText : String -> Parser -> Bool
 atText word parser =
     kind parser == LowerName && text 0 parser == Bytes.fromString word
+
+
+{-| Whether the next token is one of the words of declarations, by its kind in its place.
+-}
+atKeyword : Kind -> Parser -> Bool
+atKeyword word =
+    atText (Token.wordToString word)
+
+
+{-| Whether a declaration starts here with a word, and not one of a value of that name: `type = ...` or `type : ...`.
+-}
+atDeclaration : Kind -> Parser -> Bool
+atDeclaration word parser =
+    atKeyword word parser && kindAt 1 parser /= Equals && kindAt 1 parser /= Colon
+
+
+{-| Whether the token some places ahead can be the name of a field.
+-}
+namesField : Int -> Parser -> Bool
+namesField ahead parser =
+    kindAt ahead parser == LowerName || Token.isExpressionWord (kindAt ahead parser)
 
 
 {-| The bytes of the token some places ahead.
@@ -420,6 +441,35 @@ parenthesizedOperator parser =
 bump : Parser -> Parser
 bump parser =
     { parser | at = parser.at + 1 }
+
+
+{-| Goes past a token that its place makes another kind than the lexer did.
+-}
+bumpAs : Kind -> Parser -> Parser
+bumpAs placed parser =
+    let
+        { index } =
+            peek 0 parser
+    in
+    bump { parser | tokens = List.update index (\token -> { token | kind = placed }) parser.tokens }
+
+
+{-| One rule after a word of declarations, or another if it does not come next.
+-}
+whenKeyword : Kind -> (Parser -> Parser) -> (Parser -> Parser) -> Parser -> Parser
+whenKeyword word yes no parser =
+    if atKeyword word parser && continues parser then
+        yes (bumpAs word parser)
+
+    else
+        no parser
+
+
+{-| A rule after a word of declarations, which has to come next.
+-}
+expectKeyword : Kind -> Problem -> (Parser -> Parser) -> Parser -> Parser
+expectKeyword word problem rule =
+    whenKeyword word rule (absent problem)
 
 
 {-| Goes past some tokens.
@@ -581,16 +631,10 @@ instead : Problem -> Token -> Maybe Problem
 instead problem token =
     case ( problem, token.kind ) of
         ( MissingExpression, Bang ) ->
-            Just NotIsAWord
+            if token.column > 1 then Just NotIsAWord else Nothing
 
         ( MissingOperand, Bang ) ->
-            Just NotIsAWord
-
-        ( MissingDeclaration, KwDeriving ) ->
-            Just DerivingAtTheEdge
-
-        ( StuckInDeclaration, KwDeriving ) ->
-            Just DerivingAlias
+            if token.column > 1 then Just NotIsAWord else Nothing
 
         _ ->
             reserved problem token
@@ -636,35 +680,8 @@ reserved problem token =
     in
     if isName then
         case token.kind of
-            KwModule ->
-                Just (ReservedWord "module")
-
-            KwExposing ->
-                Just (ReservedWord "exposing")
-
-            KwImport ->
-                Just (ReservedWord "import")
-
-            KwAs ->
-                Just (ReservedWord "as")
-
             KwOf ->
                 Just (ReservedWord "of")
-
-            KwType ->
-                Just (ReservedWord "type")
-
-            KwWhere ->
-                Just (ReservedWord "where")
-
-            KwClass ->
-                Just (ReservedWord "class")
-
-            KwInstance ->
-                Just (ReservedWord "instance")
-
-            KwDeriving ->
-                Just (ReservedWord "deriving")
 
             KwDo ->
                 Just (ReservedWord "do")
@@ -925,6 +942,17 @@ recordFields parts parser =
 
 recordField : Fields -> Parser -> Parser
 recordField parts parser =
+    let
+        rest =
+            expectThen parts.separator parts.noSeparator parts.value
+    in
     parser
-        |> expectThen LowerName MissingFieldName (expectThen parts.separator parts.noSeparator parts.value)
+        |>
+            (if namesField 0 parser && kindAt 1 parser == parts.separator && continues parser then
+                -- `{ if = 1 }`: a word followed by the separator can only be a name.
+                bumpAs LowerName >> rest
+
+             else
+                expectThen LowerName MissingFieldName rest
+            )
         |> finish parts.field (mark parser)

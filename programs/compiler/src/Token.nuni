@@ -1,8 +1,8 @@
-module Token exposing (Kind(..), Significant, Token, isOperator, isTrivia, keyword, kindToString)
+module Token exposing (Kind(..), Significant, Token, isOperator, isTrivia, keyword, wordToString, isExpressionWord, kindToString)
 
 {-| What the lexer makes of a file: tokens that together hold every byte of it, in order.
 
-@docs Token, Significant, Kind, isTrivia, isOperator, keyword, kindToString
+@docs Token, Significant, Kind, isTrivia, isOperator, keyword, wordToString, isExpressionWord, kindToString
 
 -}
 
@@ -177,23 +177,12 @@ isOperator kind =
             False
 
 
-{-| The kind of a name that starts with a small letter: a keyword's own, or `LowerName`.
+{-| The kind of a name that starts with a small letter: that of a word of expressions, or `LowerName`. The words of
+declarations are names too, until the parser finds them in their places.
 -}
 keyword : Bytes -> Kind
 keyword name =
     case Bytes.toString name of
-        Just "module" ->
-            KwModule
-
-        Just "exposing" ->
-            KwExposing
-
-        Just "import" ->
-            KwImport
-
-        Just "as" ->
-            KwAs
-
         Just "let" ->
             KwLet
 
@@ -215,26 +204,80 @@ keyword name =
         Just "of" ->
             KwOf
 
-        Just "type" ->
-            KwType
-
-        Just "where" ->
-            KwWhere
-
-        Just "class" ->
-            KwClass
-
-        Just "instance" ->
-            KwInstance
-
-        Just "deriving" ->
-            KwDeriving
-
         Just "do" ->
             KwDo
 
         _ ->
             LowerName
+
+
+{-| The text of a word of declarations.
+-}
+wordToString : Kind -> String
+wordToString kind =
+    case kind of
+        KwModule ->
+            "module"
+
+        KwExposing ->
+            "exposing"
+
+        KwImport ->
+            "import"
+
+        KwAs ->
+            "as"
+
+        KwType ->
+            "type"
+
+        KwWhere ->
+            "where"
+
+        KwClass ->
+            "class"
+
+        KwInstance ->
+            "instance"
+
+        KwDeriving ->
+            "deriving"
+
+        _ ->
+            ""
+
+
+{-| Whether a word of expressions, which is no name of a value but can be one of a field.
+-}
+isExpressionWord : Kind -> Bool
+isExpressionWord kind =
+    case kind of
+        KwLet ->
+            True
+
+        KwIn ->
+            True
+
+        KwIf ->
+            True
+
+        KwThen ->
+            True
+
+        KwElse ->
+            True
+
+        KwCase ->
+            True
+
+        KwOf ->
+            True
+
+        KwDo ->
+            True
+
+        _ ->
+            False
 
 
 {-| The name of a kind.

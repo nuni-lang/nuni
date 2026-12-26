@@ -12,24 +12,36 @@
 
 use nuni_base::codes;
 
-use super::{ARROW, FAT_ARROW, Parser};
+use super::{ARROW, Ctx, FAT_ARROW, Parser};
 use crate::cst::SyntaxKind;
 use crate::lex::TokenKind;
 use crate::messages;
 
 impl Parser<'_> {
+    /// Whether a type variable is next: a lower name, but not `where` or `deriving`, which end
+    /// types.
+    pub(super) fn at_type_variable(&self) -> bool {
+        self.type_variable_at(0)
+    }
+
+    fn type_variable_at(&self, k: usize) -> bool {
+        self.peek_at(k) == Some(TokenKind::LowerName)
+            && !self.at_ctx_at(k, Ctx::Where)
+            && !self.at_ctx_at(k, Ctx::Deriving)
+    }
+
     /// Whether a type term can start here.
     pub(super) fn starts_type_term(&self) -> bool {
-        matches!(
-            self.peek(),
-            Some(
-                TokenKind::UpperName
-                    | TokenKind::QualUpper
-                    | TokenKind::LowerName
-                    | TokenKind::LParen
-                    | TokenKind::LBrace
+        self.at_type_variable()
+            || matches!(
+                self.peek(),
+                Some(
+                    TokenKind::UpperName
+                        | TokenKind::QualUpper
+                        | TokenKind::LParen
+                        | TokenKind::LBrace
+                )
             )
-        )
     }
 
     /// A type expression, one level of nesting.
@@ -42,7 +54,7 @@ impl Parser<'_> {
 
     /// `Upper term*`, `lower term*` or a term: a variable with arguments is a `TApp`.
     fn type_app(&mut self) {
-        if self.peek() != Some(TokenKind::LowerName) || !self.continues() {
+        if !self.at_type_variable() || !self.continues() {
             self.applied(Self::starts_type_term, Self::type_term, SyntaxKind::TCon);
             return;
         }
@@ -93,13 +105,13 @@ impl Parser<'_> {
                 Some(
                     TokenKind::UpperName
                     | TokenKind::QualUpper
-                    | TokenKind::LowerName
                     | TokenKind::Comma
                     | TokenKind::Colon
                     | TokenKind::Bar
                     | TokenKind::Minus
                     | TokenKind::Gt,
                 ) => {}
+                _ if self.type_variable_at(k) => {}
                 _ => return false,
             }
             k += 1;
@@ -128,7 +140,7 @@ impl Parser<'_> {
                 self.bump();
                 self.finish(SyntaxKind::TCon, m);
             }
-            Some(TokenKind::LowerName) if self.continues() => {
+            Some(TokenKind::LowerName) if self.at_type_variable() && self.continues() => {
                 self.bump();
                 self.finish(SyntaxKind::TVar, m);
             }

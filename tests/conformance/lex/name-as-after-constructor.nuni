@@ -1,0 +1,12 @@
+-- nuni-test: lex.name.reserved
+-- expect: reject syntax
+module Main exposing (..)
+
+
+f x =
+    case x of
+        Just as ->
+            1
+
+        _ ->
+            2

@@ -1,0 +1,111 @@
+module Main exposing (main, type)
+
+{-| The words of declarations are names wherever no declaration is, and those of expressions are fields.
+-}
+
+import List as As
+
+
+type alias Item =
+    { type : String, in : Int, of : { let : Int, do : Maybe Int }, where : List Int, port : Int, module : Bool }
+
+
+type Kind type
+    = Kind type
+    | Other { if : type, then : Int, else : Int, case : { r : Int } }
+    deriving (Eq)
+
+
+class Named class where
+    instance : class -> String
+
+    named : class -> String
+    named import =
+        instance import ++ "!"
+
+
+instance Named Int where
+    instance import =
+        String.fromInt import
+
+
+type : String
+type =
+    "type"
+
+
+typeOf : { r | type : a } -> a
+typeOf =
+    .type
+
+
+class =
+    3
+
+
+module : Int -> Int
+module import =
+    import * 2
+
+
+deriving : Int -> Int
+deriving where =
+    where + 1
+
+
+exposing as =
+    module as
+
+
+match value =
+    case value of
+        ( as, (import :: where) as rest ) ->
+            as + import + List.length where + List.length rest
+
+        ( import, _ ) ->
+            import
+
+
+effect =
+    let
+        port : Int
+        port =
+            2
+
+        alias where =
+            where + port
+
+        ( import, as ) =
+            ( 3, 4 )
+    in
+    alias class + import + as
+
+
+steps =
+    do
+        import <- Just 1
+        as <- Just 2
+        let
+            where =
+                import + as
+        Just (where * 10)
+
+
+main : String
+main =
+    let
+        item : Item
+        item =
+            { type = "a", in = 1, of = { let = 2, do = Just 3 }, where = [ 4, 5 ], port = 6, module = True }
+
+        changed =
+            { item | in = item.of.let + 1, type = item.type ++ type }
+    in
+    String.join "\n"
+        [ Debug.toString changed
+        , typeOf item
+        , Debug.toString ( match ( 1, [ 2, 3 ] ), match ( 7, [] ), effect )
+        , Debug.toString ( steps, As.map .in [ item, changed ], (\as -> as) (exposing 4) )
+        , Debug.toString ( Kind 1 == Kind 1, Other { if = 1, then = 2, else = 3, case = { r = 4 } }, deriving 1 )
+        , named 5
+        ]

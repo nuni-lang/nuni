@@ -12,7 +12,7 @@
 
 use nuni_base::codes;
 
-use super::{CONS, Parser};
+use super::{CONS, Ctx, Parser};
 use crate::cst::SyntaxKind;
 use crate::lex::TokenKind;
 use crate::messages;
@@ -44,16 +44,21 @@ impl Parser<'_> {
         self.nested(|p| {
             let m = p.mark();
             p.joined(m, CONS, Self::pattern_part, SyntaxKind::PCons);
-            if p.eat(TokenKind::KwAs) {
+            if p.eat_ctx(Ctx::As) {
                 p.expect(TokenKind::LowerName, messages::MISSING_ALIAS_NAME);
                 p.finish(SyntaxKind::PAs, m);
             }
         });
     }
 
+    /// Whether an argument of a constructor starts here: after a pattern, `as` names it.
+    fn starts_argument(&self) -> bool {
+        self.starts_pattern_term() && !self.at_ctx(Ctx::As)
+    }
+
     /// `Upper term*` or a term (`exprPart`).
     fn pattern_part(&mut self) {
-        self.applied(Self::starts_pattern_term, Self::pattern_term, SyntaxKind::PCtor);
+        self.applied(Self::starts_argument, Self::pattern_term, SyntaxKind::PCtor);
     }
 
     /// A parameter or `let` destructuring: one pattern term, counted as a nesting level like a

@@ -47,7 +47,7 @@ impl Parser<'_> {
             ) => true,
             // An accessor: a `.` touching a lower name.
             Some(TokenKind::Dot) => {
-                self.adjacent(k + 1) && self.peek_at(k + 1) == Some(TokenKind::LowerName)
+                self.adjacent(k + 1) && self.names_field(k + 1)
             }
             _ => false,
         }
@@ -282,10 +282,10 @@ impl Parser<'_> {
         }
     }
 
-    /// The lower name touching a `.` (`Var.lower`: never a reserved word).
+    /// The name touching a `.`, any word (`r.if`).
     fn field_name(&mut self) {
-        if self.peek() == Some(TokenKind::LowerName) && self.adjacent(0) {
-            self.bump();
+        if self.names_field(0) && self.adjacent(0) {
+            self.bump_as(TokenKind::LowerName);
         } else {
             self.error(codes::PARSE_ERROR, messages::MISSING_ACCESSOR_FIELD);
         }
@@ -489,7 +489,7 @@ impl Parser<'_> {
         while k == 0 || self.continues_at(k) {
             match self.peek_at(k) {
                 Some(TokenKind::Lt) => return self.at_word(k, BIND) && self.op_run(k) == 2,
-                Some(TokenKind::Minus | TokenKind::Colon | TokenKind::Underscore | TokenKind::KwAs)
+                Some(TokenKind::Minus | TokenKind::Colon | TokenKind::Underscore)
                 | Some(TokenKind::Comma | TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace) => {}
                 Some(TokenKind::Dot) => return false,
                 _ if self.term_start_at(k) => {}

@@ -60,6 +60,13 @@ starts parser =
             False
 
 
+{-| Whether an argument of a constructor starts here: after a pattern, `as` names it.
+-}
+startsArgument : Parser -> Bool
+startsArgument parser =
+    starts parser && not (atKeyword KwAs parser)
+
+
 {-| A whole pattern.
 -}
 pattern : Parser -> Parser
@@ -71,8 +78,8 @@ pattern =
                     mark parser
             in
             parser
-                |> joined cons (applied starts term PCtor) PCons
-                |> whenEaten KwAs (\named -> named |> expect LowerName MissingAliasName |> finish PAs from) identity
+                |> joined cons (applied startsArgument term PCtor) PCons
+                |> whenKeyword KwAs (\named -> named |> expect LowerName MissingAliasName |> finish PAs from) identity
         )
 
 

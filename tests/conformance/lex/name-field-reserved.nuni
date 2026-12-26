@@ -1,5 +1,5 @@
 -- nuni-test: lex.name.field
--- expect: reject syntax
+-- expect: accept
 module Main exposing (..)
 
 

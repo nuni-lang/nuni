@@ -22,12 +22,6 @@ pub(crate) fn instead(message: Message, found: TokenKind) -> Option<Message> {
     if [MISSING_EXPRESSION, MISSING_OPERAND].contains(&message) && found == Bang {
         return Some(Message("there is no `!`: `not x` turns a `Bool` around"));
     }
-    if message == MISSING_DECLARATION && found == KwDeriving {
-        return Some(Message("`deriving` belongs to the `type` before it: indent it"));
-    }
-    if message == STUCK_IN_DECLARATION && found == KwDeriving {
-        return Some(Message("`deriving` follows the constructors of a `type`; a `type alias` needs none, as a record has the classes that its fields have"));
-    }
     let names = [
         MISSING_EXPOSED_NAME,
         MISSING_DECLARATION,
@@ -44,16 +38,7 @@ pub(crate) fn instead(message: Message, found: TokenKind) -> Option<Message> {
         return None;
     }
     Some(match found {
-        KwModule => Message("`module` is a word of the language, so it cannot be a name; `module_` can be one"),
-        KwExposing => Message("`exposing` is a word of the language, so it cannot be a name; `exposing_` can be one"),
-        KwImport => Message("`import` is a word of the language, so it cannot be a name; `import_` can be one"),
-        KwAs => Message("`as` is a word of the language, so it cannot be a name; `as_` can be one"),
         KwOf => Message("`of` is a word of the language, so it cannot be a name; `of_` can be one"),
-        KwType => Message("`type` is a word of the language, so it cannot be a name; `type_` can be one"),
-        KwWhere => Message("`where` is a word of the language, so it cannot be a name; `where_` can be one"),
-        KwClass => Message("`class` is a word of the language, so it cannot be a name; `class_` can be one"),
-        KwInstance => Message("`instance` is a word of the language, so it cannot be a name; `instance_` can be one"),
-        KwDeriving => Message("`deriving` is a word of the language, so it cannot be a name; `deriving_` can be one"),
         KwDo => Message("`do` is a word of the language, so it cannot be a name; `do_` can be one"),
         _ => return None,
     })
@@ -95,7 +80,6 @@ pub(crate) const DECLARATION_INDENTED: Message =
 pub(crate) const STUCK_IN_DECLARATION: Message =
     Message("I got stuck here: this does not continue the declaration");
 pub(crate) const NO_DECLARATIONS: Message = Message("expected a declaration, such as `x = 1`");
-pub(crate) const MISSING_MODULE_KEYWORD: Message = Message("expected `module`");
 pub(crate) const MISSING_MODULE_NAME: Message = Message("expected a module name");
 pub(crate) const MISSING_EXPOSING: Message = Message("expected `exposing` after the module name");
 pub(crate) const MODULE_DOC_NOT_ALONE: Message =
@@ -136,6 +120,9 @@ pub(crate) const ANNOTATION_NAME_MISMATCH: Message =
 pub(crate) const MISSING_TYPE_NAME: Message = Message("expected a type name");
 pub(crate) const MISSING_TYPE_EQUALS: Message = Message("expected `=` in this type declaration");
 pub(crate) const MISSING_CONSTRUCTOR_NAME: Message = Message("expected a constructor name");
+pub(crate) const DERIVING_AT_THE_EDGE: Message =
+    Message("`deriving` belongs to the `type` before it: indent it");
+pub(crate) const DERIVING_ALIAS: Message = Message("`deriving` follows the constructors of a `type`; a `type alias` needs none, as a record has the classes that its fields have");
 pub(crate) const NO_PORTS: Message =
     Message("nuni has no ports: a program talks to the world with tasks, and every module is a plain `module`");
 pub(crate) const EFFECT_MODULE_OUTSIDE_KERNEL: Message =
