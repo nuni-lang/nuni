@@ -95,6 +95,9 @@ items starts rule parser =
 item : (Parser -> Parser) -> Parser -> Parser
 item rule parser =
     let
+        first =
+            List.length parser.nodes
+
         after =
             rule { parser | reported = False, tooDeep = False }
 
@@ -106,7 +109,7 @@ item rule parser =
                 after |> error StuckInDeclaration |> skipToBoundary
     in
     if whole.reported then
-        { whole | broken = List.push { first = List.length parser.nodes, end = List.length whole.nodes } whole.broken }
+        { whole | broken = List.push { first = first, end = List.length whole.nodes } whole.broken }
 
     else
         whole

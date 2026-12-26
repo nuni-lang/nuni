@@ -66,11 +66,13 @@ pattern : Parser -> Parser
 pattern =
     nested
         (\parser ->
+            let
+                from =
+                    mark parser
+            in
             parser
                 |> joined cons (applied starts term PCtor) PCons
-                |> whenEaten KwAs
-                    (\named -> named |> expect LowerName MissingAliasName |> finish PAs (mark parser))
-                    identity
+                |> whenEaten KwAs (\named -> named |> expect LowerName MissingAliasName |> finish PAs from) identity
         )
 
 
