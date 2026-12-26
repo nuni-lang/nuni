@@ -35,80 +35,90 @@ static void nuni_bury_words(const nuni_w *w, size_t n) {
     while (n > 0) nuni_bury(w[--n]);
 }
 
+/* Frees constructor `v` and buries what only it held but the first of it, which is to be freed next, without going
+ * through the stack: 0 if there is none. */
+static inline nuni_w nuni_end_con(nuni_w v) {
+    nuni_w *f = NUNI_F(v), next = 0;
+    for (size_t i = NUNI_H(v)->scan; i > 0; i--) {
+        nuni_w w = f[i - 1];
+        if (!nuni_last(w)) continue;
+        if (next) nuni_push_dead(next);
+        next = w;
+    }
+    nuni_free(NUNI_H(v));
+    return next;
+}
+
+/* Frees list block `v` the same way. Its elements go one at a time, the block waiting on the stack while what one
+ * that died held is freed: a list of a million objects takes one place there. Its count, done with, is how many
+ * words of element `used` have been dropped. */
+static inline nuni_w nuni_end_list(nuni_w v) {
+    nuni_block *b = NUNI_BLOCK(v);
+    size_t width = b->h.tag, scan = b->h.scan;
+    if (scan) {
+        size_t k = (size_t)b->h.rc;
+        for (int64_t i = b->used; i < b->end; i++, k = 0) {
+            const nuni_w *item = &b->at[(size_t)i * width];
+            while (k < scan) {
+                nuni_w w = item[k++];
+                if (!nuni_last(w)) continue;
+                size_t below = nuni_dead.len;
+                /* Flat strings hold nothing, and most objects nothing that dies with them. */
+                if (NUNI_H(w)->kind == NUNI_STRING) nuni_free(NUNI_H(w));
+                else if (NUNI_H(w)->kind != NUNI_CON || (w = nuni_end_con(w))) {
+                    b->used = i;
+                    b->h.rc = (int32_t)k;
+                    /* Beneath what the element left there, which would else stay until the list is done. */
+                    nuni_push_dead(v);
+                    nuni_dead.items[nuni_dead.len - 1] = nuni_dead.items[below];
+                    nuni_dead.items[below] = v;
+                    return w;
+                }
+            }
+        }
+    }
+    nuni_w next = b->next;
+    nuni_free(&b->h);
+    return nuni_last(next) ? next : 0;
+}
+
 /* Frees `v`, whose last reference is gone, and what only it held. */
 static void nuni_release(nuni_w v) {
     for (;;) {
-        nuni_w *f = NUNI_F(v);
-        switch (NUNI_H(v)->kind) {
-        case NUNI_CON: {
-            /* The first field to die is freed next, without going through the stack: a list
-             * is freed in a loop. */
-            nuni_w next = 0;
-            for (size_t i = NUNI_H(v)->scan; i > 0; i--) {
-                nuni_w w = f[i - 1];
-                if (!nuni_last(w)) continue;
-                if (next) nuni_push_dead(next);
-                next = w;
+        uint8_t kind = NUNI_H(v)->kind;
+        if (kind == NUNI_CON) {
+            v = nuni_end_con(v);
+        } else if (kind == NUNI_LIST) {
+            v = nuni_end_list(v);
+        } else {
+            nuni_w *f = NUNI_F(v);
+            if (kind == NUNI_CLOSURE) {
+                nuni_bury_words(f + 1, NUNI_H(v)->scan);
+            } else if (kind == NUNI_PAP) {
+                const uint8_t *pointer = nuni_info_of(f[0])->pointer;
+                for (size_t i = f[1]; i > 0; i--)
+                    if (pointer[i - 1]) nuni_bury(f[1 + i]);
+                nuni_bury(f[0]);
+            } else if (kind == NUNI_SLICE) {
+                nuni_bury(f[1]);
             }
             nuni_free(NUNI_H(v));
-            if (!next) goto pop;
-            v = next;
-            continue;
+            v = 0;
         }
-        case NUNI_CLOSURE:
-            nuni_bury_words(f + 1, NUNI_H(v)->scan);
-            break;
-        case NUNI_PAP: {
-            const uint8_t *pointer = nuni_info_of(f[0])->pointer;
-            for (size_t i = f[1]; i > 0; i--)
-                if (pointer[i - 1]) nuni_bury(f[1 + i]);
-            nuni_bury(f[0]);
-            break;
-        }
-        case NUNI_SLICE:
-            nuni_bury(f[1]);
-            break;
-        case NUNI_STRING:
-            break;
-        case NUNI_LIST: {
-            /* Its elements go one at a time, the block waiting on the stack while one that died
-             * is freed: a list of a million objects takes one place there. Its count, done
-             * with, is how many words of element `used` have been dropped. */
-            nuni_block *b = NUNI_BLOCK(v);
-            nuni_w dead = 0;
-            if (b->h.scan) {
-                while (!dead && b->used < b->end) {
-                    nuni_w w = b->at[(size_t)b->used * b->h.tag + (size_t)b->h.rc];
-                    if (++b->h.rc == b->h.scan) b->h.rc = 0, b->used++;
-                    if (!nuni_last(w)) continue;
-                    /* Flat strings have no children. Free them here without
-                     * pushing the list and popping it again for each field. */
-                    if (NUNI_H(w)->kind == NUNI_STRING) nuni_free(NUNI_H(w));
-                    else dead = w;
-                }
-            }
-            if (dead) {
-                nuni_push_dead(v);
-                v = dead;
-                continue;
-            }
-            nuni_w next = b->next;
-            nuni_free(&b->h);
-            if (!nuni_last(next)) goto pop;
-            v = next;
-            continue;
-        }
-        }
-        nuni_free(NUNI_H(v));
-    pop:
+        if (v) continue;
         if (nuni_dead.len == 0) return;
         v = nuni_dead.items[--nuni_dead.len];
     }
 }
 
 /* A closure's code taking its captures out of `self`, which it consumes: each pointer-like
- * capture, already loaded, gets a reference of its own, then `self` is dropped. */
+ * capture, already loaded, gets a reference of its own, then `self` is dropped. If no one else holds
+ * `self`, they have its references. */
 static void nuni_take_captures(nuni_w self) {
+    if (nuni_unique(self)) {
+        nuni_free(NUNI_H(self));
+        return;
+    }
     for (size_t i = 0; i < NUNI_H(self)->scan; i++) nuni_dup(NUNI_F(self)[1 + i]);
     nuni_drop(self);
 }

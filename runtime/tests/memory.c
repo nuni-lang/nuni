@@ -79,6 +79,19 @@ static void a_long_list_is_freed_on_a_small_stack(void) {
         nuni_internal("a thread of 64 KiB");
 }
 
+/* What elements leave to be freed goes before the list, which else would be under it all until its end. */
+static void a_list_of_objects_takes_little_of_the_dead_stack(void) {
+    nuni_list list = {1, 0};
+    for (int i = 0; i < 1000; i++) {
+        nuni_w node = nuni_con(0, 3, 3);
+        for (int k = 0; k < 3; k++) NUNI_F(node)[k] = text("held");
+        list = nuni_list_cons(&node, list, 1, 1);
+    }
+    nuni_drop(list.block);
+    expect(nuni_dead.cap <= 64, "a list of objects takes little of the dead stack");
+    expect_empty("a list of objects is freed");
+}
+
 /* A function of a `String` and an `Int` captured, then a `String`, an `Int`, a `Float` and a
  * `List Int`: as compiled closure code, it consumes itself and its arguments. */
 static nuni_w mixed_code(nuni_w self, const nuni_w *a);
@@ -165,6 +178,7 @@ static void nuni_program(void) {
     static_objects_and_immediates_are_not_counted();
     the_last_drop_frees_what_only_it_held();
     a_long_list_is_freed_on_a_small_stack();
+    a_list_of_objects_takes_little_of_the_dead_stack();
     partial_applications_own_what_they_hold();
     top_level_values_are_immortal_until_released();
     a_count_that_overflows_sticks();
