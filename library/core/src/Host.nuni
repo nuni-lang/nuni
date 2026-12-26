@@ -380,6 +380,14 @@ connect =
     Nuni.Kernel.Host.connect
 
 
+{-| Begins TLS on a connection with a host of that name: goes on with 0, or with -1 and why its certificate is not
+trusted, or with -2 and what failed (runtime/src/tls.c).
+-}
+tlsSecure : Int -> String -> (Int -> String -> Int) -> Int
+tlsSecure =
+    Nuni.Kernel.Host.tlsSecure
+
+
 {-| Closes a descriptor.
 -}
 close : Int -> Int

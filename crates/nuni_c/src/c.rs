@@ -61,6 +61,12 @@ pub const CRYPTO_MARK: &str = "#define NUNI_CRYPTO\n";
 /// The runtime's part for that.
 const CRYPTO: &str = include_str!("../../../runtime/src/crypto.c");
 
+/// What a program that uses `Tls` starts with: OpenSSL has to be linked.
+pub const TLS_MARK: &str = "#define NUNI_TLS\n";
+
+/// The runtime's part for that.
+const TLS: &str = include_str!("../../../runtime/src/tls.c");
+
 /// How much of a source name a C name carries.
 const NAME_BYTES: usize = 24;
 
@@ -77,6 +83,8 @@ pub struct Uses {
     pub sqlite: bool,
     /// `Crypto`, which needs Monocypher linked.
     pub crypto: bool,
+    /// `Tls`, which needs OpenSSL linked.
+    pub tls: bool,
     /// `List.parallelMap`.
     pub team: bool,
 }
@@ -89,6 +97,7 @@ impl Uses {
             if let Stmt::Let { op: Op::Prim(p, _), .. } = s {
                 uses.sqlite |= p.sqlite();
                 uses.crypto |= p.crypto();
+                uses.tls |= p.tls();
                 uses.team |= *p == Prim::ListParts;
             }
         }
@@ -98,11 +107,17 @@ impl Uses {
     /// The runtime with them as one text, their marks first.
     pub(crate) fn runtime(self) -> String {
         let mut text = String::new();
-        for (used, mark) in [(self.sqlite, SQLITE_MARK), (self.crypto, CRYPTO_MARK), (self.team, TEAM_MARK)] {
+        let marks = [
+            (self.sqlite, SQLITE_MARK),
+            (self.crypto, CRYPTO_MARK),
+            (self.tls, TLS_MARK),
+            (self.team, TEAM_MARK),
+        ];
+        for (used, mark) in marks {
             text += if used { mark } else { "" };
         }
         text += &RUNTIME.concat();
-        for (used, part) in [(self.team, TEAM), (self.sqlite, SQLITE), (self.crypto, CRYPTO)] {
+        for (used, part) in [(self.team, TEAM), (self.sqlite, SQLITE), (self.crypto, CRYPTO), (self.tls, TLS)] {
             text += if used { part } else { "" };
         }
         text

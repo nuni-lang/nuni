@@ -1,0 +1,91 @@
+module Main exposing (main)
+
+{-| A few connections in TLS that handlers on all cores use in turn, as a pool of a database's. The arguments are the
+port to listen at and that of the server (tls_server.c). -}
+
+import Bytes
+import Cell exposing (Cell)
+import Console
+import Env
+import Queue exposing (Queue)
+import Sink
+import Stream
+import Task exposing (Task)
+import Tcp
+import Tls
+
+
+argument : Int -> Int
+argument n =
+    List.drop n Env.arguments |> List.head |> Maybe.andThen String.toInt |> Maybe.withDefault 0
+
+
+said : Task Stream.Error a -> Task String a
+said =
+    Task.mapError Stream.errorToString
+
+
+{-| Lines there and back, by whoever has the connection now: how many were right. -}
+turns : Queue Tcp.Connection -> Int -> Int -> Task String Int
+turns pool left right =
+    if left == 0 then
+        Task.succeed right
+
+    else
+        do
+            connection <- Queue.take pool
+            let
+                line =
+                    String.repeat left "line " ++ String.fromInt left
+            Sink.write (Bytes.fromString (line ++ "\n")) connection.output |> said
+            got <- Stream.first (Stream.lines connection.input) |> said
+            Queue.put connection pool
+            turns pool (left - 1) (right + (if got == Just line then 1 else 0))
+
+
+handle : Queue Tcp.Connection -> Cell (List (Result String Int)) -> Tcp.Connection -> Task Never ()
+handle pool done _ =
+    do
+        result <- turns pool 30 0 |> Task.attempt
+        Cell.update (\all -> ( result :: all, () )) done
+
+
+withAll : Int -> Queue Tcp.Connection -> Task String () -> Task String ()
+withAll n pool task =
+    if n == 0 then
+        task
+
+    else
+        Tls.connect { host = "localhost", port = argument 1 }
+            Tls.errorToString
+            (\connection ->
+                do
+                    Sink.write (Bytes.fromString "back \n") connection.output |> said
+                    Queue.put connection pool
+                    withAll (n - 1) pool task
+            )
+
+
+main : Task String ()
+main =
+    let
+        address =
+            { host = "127.0.0.1", port = argument 0 }
+    in
+    do
+        pool <- Queue.new 10
+        done <- Cell.new []
+        withAll 3 pool
+            (do
+                results <-
+                    Task.race
+                        (Tcp.listen { host = address.host, port = address.port, limit = 100 } (handle pool done)
+                            |> Task.map (\_ -> [])
+                            |> Task.mapError Tcp.errorToString
+                        )
+                        [ do
+                            _ <- Task.concurrent (List.repeat 24 (Tcp.connect address Tcp.errorToString (\_ -> Task.succeed ())))
+                            Cell.wait (\all -> if List.length all == 24 then Just ( all, all ) else Nothing) done
+                        ]
+                Console.print (Debug.toString results)
+            )

@@ -736,6 +736,11 @@ fn stage(
         Err(CompileError::Compiler(stderr)) => {
             Err(format!("nuni: the C compiler {:?} failed:\n{stderr}", toolchain::cc()))
         }
+        Err(CompileError::NoOpenSsl) => Err(
+            "nuni: this program uses `Tls`, which needs OpenSSL with its headers. Install your system's package for \
+             it: `openssl` on Arch, `libssl-dev` on Debian and Ubuntu, `openssl-devel` on Fedora."
+                .to_owned(),
+        ),
     }
 }
 

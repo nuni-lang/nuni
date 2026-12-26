@@ -37,7 +37,7 @@ SHA-1 and SHA-256 are as fast as OpenSSL's assembly, SHA-512 takes 1.07 times as
 
 Later: encryption (ChaCha20-Poly1305) and signatures (Ed25519), which Monocypher has, with the first program that needs them.
 
-## 2. `Tls`
+## 2. `Tls`: built
 
 ```nuni
 module Tls exposing (connect, secure, Error(..), errorToString)
@@ -55,6 +55,10 @@ type Error
 
 `connect` has the shape of `Tcp.connect` and gives the same `Connection`, so what works over TCP works over TLS. Certificates
 are always checked, against those the system trusts; there is no switch to turn it off. TLS 1.2 is the oldest spoken.
+
+It is below the descriptors (`runtime/src/tls.c`): where the runtime reads and writes one, OpenSSL does if it has TLS. So
+streams, limits, cancelling and use from other cores are as without it. A connection that ends without the server's word that nothing more
+comes is an error, `Stream.Closed`. It is about as fast as OpenSSL used from C ([log](perf-log.md)).
 
 Later: `Tls.listen` and HTTPS in `Http.serve`. Until then a server stands behind a proxy, as most do.
 

@@ -82,6 +82,8 @@ pub enum CompileError {
     Io(std::io::Error),
     /// The compiler failed: its stderr.
     Compiler(String),
+    /// The program uses `Tls`, and OpenSSL is not installed for the compiler to find.
+    NoOpenSsl,
 }
 
 /// Compiles C program `c`, written to `source`, to binary `out` under `profile`, linked with
@@ -125,7 +127,10 @@ fn run_cc(profile: Profile, args: &[OsString]) -> Result<(), CompileError> {
     if output.status.success() {
         Ok(())
     } else {
-        Err(CompileError::Compiler(String::from_utf8_lossy(&output.stderr).into_owned()))
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        // Its header if it is missing, or its library.
+        let missing = ["openssl/bio.h", "-lssl", "-lcrypto"].iter().any(|name| stderr.contains(name));
+        Err(if missing { CompileError::NoOpenSsl } else { CompileError::Compiler(stderr) })
     }
 }
 

@@ -174,7 +174,6 @@ static int64_t nuni_host_put_back(int64_t handle, nuni_w text) {
     return 0;
 }
 
-/* A number kept with a descriptor while it is open. */
 /* The address of a connection's other end, without its port. An IPv4 one looks the same on a socket for both. */
 static nuni_w nuni_host_peer(int64_t handle) {
     int fd = nuni_fd(handle);
@@ -192,6 +191,7 @@ static nuni_w nuni_host_peer(int64_t handle) {
     return nuni_str_of(text, (int64_t)strlen(text));
 }
 
+/* A number kept with a descriptor while it is open. */
 static int64_t nuni_host_note(int64_t handle, int64_t n) {
     int fd = nuni_fd(handle);
     if (fd < 0) return -EBADF;
@@ -220,5 +220,8 @@ static int64_t nuni_host_hangup(int64_t handle, nuni_w then) {
 /* Tells the other side of a socket that nothing more comes. */
 static int64_t nuni_host_finish(int64_t handle) {
     int fd = nuni_fd(handle);
+#ifdef NUNI_TLS
+    if (fd >= 0 && nuni_tls_finish(fd, 0)) return 0;
+#endif
     return fd < 0 ? -EBADF : shutdown(fd, SHUT_WR) == 0 ? 0 : -(int64_t)errno;
 }

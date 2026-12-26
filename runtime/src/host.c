@@ -557,6 +557,8 @@ typedef struct {
     nuni_fiber *reader, *writer, *hangup;
     /* Watched by epoll; may have something to read; its other end has gone. */
     uint8_t watched, readable, gone, blocks;
+    /* With TLS: reading may wait until it can be written, and writing until it can be read. */
+    uint8_t both;
     /* The last read got all it asked for. */
     uint8_t filled;
     /* Bytes given back, received before others, and a number for whoever reads it (streams.c). */
@@ -576,6 +578,10 @@ typedef struct {
     _Atomic uint64_t use;
     /* The thread that has it, which alone closes it: another could close the next use of its number. */
     _Atomic(nuni_hosting *) owner;
+#ifdef NUNI_TLS
+    /* Its TLS (tls.c), if it has any. */
+    _Atomic(struct nuni_tls *) tls;
+#endif
     uint8_t blocks;
 } nuni_slot;
 
@@ -670,7 +676,7 @@ static int nuni_can(int fd, short what) {
 
 enum { NUNI_CHUNK = 1 << 16 };
 
-enum { NUNI_RECEIVE, NUNI_ACCEPT, NUNI_SEND, NUNI_SEND_PAIR, NUNI_CONNECT, NUNI_LINE };
+enum { NUNI_RECEIVE, NUNI_ACCEPT, NUNI_SEND, NUNI_SEND_PAIR, NUNI_CONNECT, NUNI_LINE, NUNI_SECURE };
 
 static nuni_w nuni_str_mend(const char *b, int64_t n);
 static nuni_w nuni_bytes_slice(nuni_w s, int64_t from, int64_t to);
@@ -696,6 +702,38 @@ static size_t nuni_read_size(int fd, int64_t limit) {
     return nuni_fits((size_t)waiting + 24) ? (size_t)waiting : NUNI_CHUNK;
 }
 
+#ifdef NUNI_TLS
+static struct nuni_tls *nuni_tls_hold(int fd, uint64_t use);
+static ssize_t nuni_tls_get(struct nuni_tls *t, char *to, size_t max);
+static ssize_t nuni_tls_put(struct nuni_tls *t, const char *from, size_t size);
+static void nuni_tls_give_up(int fd);
+static int nuni_tls_finish(int fd, int again);
+static void nuni_tls_close(int fd);
+static void nuni_tls_try(nuni_fiber *f);
+#define NUNI_HAS_TLS(fd) (atomic_load_explicit(&nuni_slot_of(fd)->tls, memory_order_acquire) != NULL)
+#else
+#define NUNI_HAS_TLS(fd) 0
+#endif
+
+/* `read` and `write`, in TLS if the descriptor has it. */
+static ssize_t nuni_file_read(int fd, char *to, size_t max) {
+#ifdef NUNI_TLS
+    struct nuni_tls *t = nuni_tls_hold(fd, nuni_file_of(fd)->use);
+    if (t) return nuni_tls_get(t, to, max);
+    if (errno) return -1;
+#endif
+    return read(fd, to, max);
+}
+
+static ssize_t nuni_file_write(int fd, const char *from, size_t size) {
+#ifdef NUNI_TLS
+    struct nuni_tls *t = nuni_tls_hold(fd, nuni_file_of(fd)->use);
+    if (t) return nuni_tls_put(t, from, size);
+    if (errno) return -1;
+#endif
+    return write(fd, from, size);
+}
+
 /* Where a read goes that may get little. */
 NUNI_OWN char nuni_input[NUNI_CHUNK];
 
@@ -706,7 +744,7 @@ static void nuni_try_read(nuni_fiber *f) {
         ssize_t n = -1;
         errno = EAGAIN;
         int last = f->idle && nuni_draining;
-        if (file->blocks ? nuni_can(fd, POLLIN) || !nuni_watch(fd) : file->readable || !file->watched || last) {
+        if (file->blocks ? nuni_can(fd, POLLIN) || !nuni_watch(fd) : file->readable || !file->watched || last || NUNI_HAS_TLS(fd)) {
             if (f->op == NUNI_ACCEPT) {
                 n = accept4(fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
             } else {
@@ -726,7 +764,7 @@ static void nuni_try_read(nuni_fiber *f) {
                     /* Nothing reserved while waiting. malloc can reuse a dropped chunk. */
                     buffer = nuni_str_new((int64_t)max, &dest);
                 }
-                n = read(fd, dest, max);
+                n = nuni_file_read(fd, dest, max);
                 if (n > 0) {
                     file->filled = (size_t)n == max;
                     if (copied) buffer = nuni_str_of(nuni_input, n);
@@ -811,7 +849,9 @@ static void nuni_try_write(nuni_fiber *f) {
         if (left == 0) break;
         ssize_t n = -1;
         errno = EAGAIN;
-        if (f->code < prefix) {
+        if (f->code < prefix && NUNI_HAS_TLS(fd)) {
+            n = nuni_file_write(fd, nuni_str_bytes(head) + f->code, (size_t)(prefix - f->code));
+        } else if (f->code < prefix) {
             struct iovec parts[2] = {
                 {(void *)(nuni_str_bytes(head) + f->code), (size_t)(prefix - f->code)},
                 {(void *)nuni_str_bytes(body), (size_t)nuni_str_len(body)}
@@ -820,7 +860,7 @@ static void nuni_try_write(nuni_fiber *f) {
         } else if (!file->blocks || nuni_can(fd, POLLOUT) || !nuni_watch(fd)) {
             /* A pipe with room has it for this much. */
             if (file->blocks && left > 4096) left = 4096;
-            n = write(fd, nuni_str_bytes(body) + (f->code - prefix), left);
+            n = nuni_file_write(fd, nuni_str_bytes(body) + (f->code - prefix), left);
         }
         if (n >= 0) {
             f->code += n;
@@ -890,6 +930,12 @@ static void nuni_try_line(nuni_fiber *f) {
 }
 
 static void nuni_try(nuni_fiber *f) {
+#ifdef NUNI_TLS
+    if (f->op == NUNI_SECURE) {
+        nuni_tls_try(f);
+        return;
+    }
+#endif
     if (f->op == NUNI_LINE) nuni_try_line(f);
     else if (f->op == NUNI_RECEIVE || f->op == NUNI_ACCEPT) nuni_try_read(f);
     else nuni_try_write(f);
@@ -997,6 +1043,9 @@ static int64_t nuni_host_close(int64_t handle) {
     nuni_file *file = nuni_file_of(fd);
     /* Before it is closed: another thread may then have it at once. */
     nuni_slot_of(fd)->use = file->use & ~UINT64_C(1);
+#ifdef NUNI_TLS
+    nuni_tls_close(fd);
+#endif
     nuni_fiber *waiting[2] = {file->reader, file->writer};
     if (file->hangup) nuni_answer(file->hangup, 0, nuni_no_text());
     if (file->back) nuni_drop(file->back);
@@ -1508,7 +1557,12 @@ static void nuni_cancel(nuni_fiber *f) {
         case NUNI_JOINS: nuni_group_stop(f->group, NULL); return;
         case NUNI_READY: nuni_dequeue(f); break;
         case NUNI_READS: nuni_files[f->fd].reader = NULL; break;
-        case NUNI_WRITES: nuni_files[f->fd].writer = NULL; break;
+        case NUNI_WRITES:
+            nuni_files[f->fd].writer = NULL;
+#ifdef NUNI_TLS
+            nuni_tls_give_up(f->fd);
+#endif
+            break;
         case NUNI_ROOM: f->of->acceptor = NULL; break;
         case NUNI_CHANGES: nuni_cell_leave(f); break;
         case NUNI_HANGUP: nuni_files[f->fd].hangup = NULL; break;
@@ -1716,6 +1770,10 @@ static void nuni_poll(int timeout) {
         int fd = nuni_fd((int64_t)handle);
         if (fd < 0) continue;
         nuni_file *file = nuni_file_of(fd);
+        if (file->both) {
+            file->both = 0;
+            what |= EPOLLIN | EPOLLOUT;
+        }
         if (what & (EPOLLRDHUP | EPOLLHUP | EPOLLERR)) {
             file->gone = 1;
             if (file->hangup) {
@@ -1742,6 +1800,9 @@ static void nuni_poll(int timeout) {
                 nuni_files[fd].writer = NULL;
                 nuni_try(f);
             }
+#ifdef NUNI_TLS
+            if (nuni_fd((int64_t)handle) == fd) nuni_tls_finish(fd, 1);
+#endif
         }
     }
 }

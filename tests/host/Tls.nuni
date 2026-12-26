@@ -1,0 +1,187 @@
+module Main exposing (main)
+
+{-| Everything a server in TLS can do to a client (tls_server.c), whose ports are the arguments. -}
+
+import Bitwise
+import Bytes exposing (Bytes)
+import Console
+import Env
+import File
+import Sink
+import Stream
+import Task exposing (Task)
+import Tcp
+import Tls
+
+
+port_ : Int -> Int
+port_ kind =
+    List.drop kind Env.arguments |> List.head |> Maybe.andThen String.toInt |> Maybe.withDefault 0
+
+
+show : String -> Task String a -> (a -> String) -> Task x ()
+show name task say =
+    Task.attempt task
+        |> Task.andThen
+            (\result ->
+                case result of
+                    Ok value ->
+                        Console.print (name ++ ": " ++ say value)
+
+                    Err why ->
+                        Console.print (name ++ ": error: " ++ why)
+            )
+
+
+with : String -> Int -> (Tcp.Connection -> Task String a) -> Task String a
+with host kind =
+    Tls.connect { host = host, port = port_ kind } Tls.errorToString
+
+
+said : Task Stream.Error a -> Task String a
+said =
+    Task.mapError Stream.errorToString
+
+
+tell : String -> Tcp.Connection -> Task String ()
+tell what connection =
+    Sink.write (Bytes.fromString (what ++ "\n")) connection.output |> said
+
+
+{-| What the server answers to a line. -}
+ask : String -> Tcp.Connection -> Task String Bytes
+ask what connection =
+    do
+        tell what connection
+        Stream.collect connection.input |> said
+
+
+text : Bytes -> String
+text =
+    Bytes.toStringLossy
+
+
+{-| The bytes both sides send. -}
+bytes : Int -> Int -> Bytes
+bytes from count =
+    Bytes.fromList (List.map (\i -> Bitwise.and 255 (i * 7 + i // 251)) (List.range from (from + count - 1)))
+
+
+check : Int -> Bytes -> String
+check count got =
+    if got == bytes 0 count then
+        String.fromInt count ++ " bytes, right"
+
+    else
+        String.fromInt (Bytes.width got) ++ " bytes, wrong"
+
+
+{-| More than the system takes at once. -}
+long : Bytes
+long =
+    bytes 0 9000000
+
+
+{-| So many bytes in pieces, then the end, then what the server found. -}
+give : String -> Int -> Int -> Tcp.Connection -> Task String Bytes
+give what piece count connection =
+    do
+        tell what connection
+        Stream.fromList (List.map (\k -> bytes (k * piece) piece) (List.range 0 (count - 1)))
+            |> Stream.into connection.output
+            |> said
+        Tcp.finish connection
+        Stream.collect connection.input |> said
+
+
+{-| TLS after a line without it. -}
+later : Int -> String -> (Tcp.Connection -> Task String a) -> Task String a
+later kind host use =
+    Tcp.connect { host = "localhost", port = port_ kind }
+        Tcp.errorToString
+        (\connection ->
+            do
+                tell "start" connection
+                answer <- Stream.first (Stream.lines connection.input) |> said
+                if answer == Just "go" then
+                    Tls.secure host Tls.errorToString use connection
+
+                else
+                    Task.fail "no go"
+        )
+
+
+main : Task String ()
+main =
+    do
+        show "a name" (with "localhost" 0 (ask "name ")) text
+        show "an address" (with "127.0.0.1" 0 (ask "name ")) text
+        show "too old" (with "localhost" 1 (ask "name ")) text
+        show "another host" (with "localhost" 2 (ask "name ")) text
+        show "nobody known" (with "localhost" 3 (ask "name ")) text
+        show "TLS 1.1" (with "localhost" 4 (ask "name ") |> Task.mapError (\_ -> "refused")) text
+        show "no TLS" (with "localhost" 5 (ask "name ")) text
+        show "nobody there" (Tls.connect { host = "127.0.0.1", port = 1 } Tls.errorToString (ask "name ")) text
+        show "much comes" (with "localhost" 0 (ask "send 3000000")) (check 3000000)
+        show "nothing comes" (with "localhost" 0 (ask "send 0")) (check 0)
+        show "new keys" (with "localhost" 0 (ask "keys 1000000")) (check 1000000)
+        show "cut short" (with "localhost" 0 (ask "cut  100000")) (check 100000)
+        show "small pieces" (with "localhost" 0 (give "take 0" 10 3000)) text
+        show "large pieces" (with "localhost" 0 (give "take 1" 700000 4)) text
+        show "both ways"
+            (with "localhost" 0
+                (\connection ->
+                    do
+                        tell "back " connection
+                        both <-
+                            Task.concurrent
+                                [ Stream.fromList (List.range 1 5000)
+                                    |> Stream.map (\n -> Bytes.fromString (String.fromInt n ++ "\n"))
+                                    |> Stream.into connection.output
+                                    |> said
+                                    |> Task.map (\_ -> 0)
+                                , Stream.lines connection.input
+                                    |> Stream.take 5000
+                                    |> Stream.fold (\line sum -> sum + Maybe.withDefault 0 (String.toInt line)) 0
+                                    |> said
+                                ]
+                        Task.succeed (List.sum both)
+                )
+            )
+            String.fromInt
+        show "to a file"
+            (with "localhost" 0
+                (\connection ->
+                    do
+                        tell "send 300000" connection
+                        Stream.mapError Stream.errorToString connection.input
+                            |> Stream.into (Sink.mapError File.errorToString (File.sink "files/got"))
+                        File.readBytes "files/got" |> Task.mapError File.errorToString
+                )
+            )
+            (check 300000)
+        show "a server that waits"
+            (with "localhost" 0
+                (\connection ->
+                    do
+                        tell "wait " connection
+                        Stream.collect connection.input |> said |> Task.timeout 50
+                )
+            )
+            Debug.toString
+        show "given up in the middle"
+            (with "localhost" 0
+                (\connection ->
+                    do
+                        tell "take 9" connection
+                        gone <- Sink.write long connection.output |> said |> Task.timeout 30
+                        after <- tell "more" connection |> Task.attempt
+                        Task.succeed ( gone, after )
+                )
+            )
+            Debug.toString
+        show "TLS later" (later 6 "localhost" (ask "name ")) text
+        show "TLS later, another name" (later 6 "example.org" (ask "name ")) text
+        show "no name" (later 6 "" (ask "name ")) text
+        show "said too early" (later 7 "localhost" (ask "name ")) text
+        show "twice" (with "localhost" 0 (Tls.secure "localhost" Tls.errorToString (ask "name "))) text

@@ -134,6 +134,60 @@ fn bodies_program_agrees_with_its_out_file() {
     check_programs(&[("Bodies", b"")]);
 }
 
+/// The servers of `tests/host/tls_server.c`, until dropped.
+struct TlsServer {
+    process: std::process::Child,
+    ports: Vec<String>,
+    /// The certificate to trust.
+    root: PathBuf,
+}
+
+impl TlsServer {
+    fn start(name: &str) -> TlsServer {
+        let dir = repo().join("target/nuni-run/host").join(name);
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let (program, root) = (dir.join("server"), dir.join("root.pem"));
+        let made = Command::new("cc")
+            .args(["-O1", "-pthread", "-o"])
+            .arg(&program)
+            .arg(repo().join("tests/host/tls_server.c"))
+            .args(["-lssl", "-lcrypto"])
+            .status();
+        assert!(made.expect("cc").success(), "OpenSSL with its headers has to be installed");
+        let mut process = Command::new(program)
+            .arg(&root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("a process");
+        let mut line = String::new();
+        let mut said = std::io::BufReader::new(process.stdout.take().expect("piped"));
+        std::io::BufRead::read_line(&mut said, &mut line).expect("its ports");
+        TlsServer { process, ports: line.split_whitespace().map(str::to_owned).collect(), root }
+    }
+}
+
+impl Drop for TlsServer {
+    fn drop(&mut self) {
+        // It ends when its input does.
+        drop(self.process.stdin.take());
+        let _ = self.process.wait();
+    }
+}
+
+#[test]
+fn tls_program_agrees_with_its_out_file() {
+    check_programs(&[("Tls", b"")]);
+}
+
+/// Connections in TLS that handlers on six cores use in turn.
+#[test]
+fn cores_share_connections_in_tls() {
+    let server = TlsServer::start("TlsShared");
+    let env = [("SSL_CERT_FILE", server.root.as_os_str())];
+    agrees_on_six_cores_with("TlsShared", &server.ports[..1], &env);
+}
+
 fn host_program(name: &str) -> (Stages, String, PathBuf) {
     let source = std::fs::read(repo().join(format!("tests/host/{name}.nuni"))).expect("the program");
     let want = std::fs::read_to_string(repo().join(format!("tests/host/{name}.out")))
@@ -150,6 +204,7 @@ fn check_programs(programs: &[(&str, &[u8])]) {
         let mut failures = Vec::new();
         let (stages, want, dir) = host_program(name);
         let c = stages.c.as_ref().expect("checked");
+        let server = (name == "Tls").then(|| TlsServer::start(name));
         for profile in EVERY {
             let program = match profile {
                 Profile::Development => development(stages.parts.as_ref().expect("checked"), &dir),
@@ -165,9 +220,11 @@ fn check_programs(programs: &[(&str, &[u8])]) {
                 .args(match name {
                     "Files" => vec!["files".into(), "é".into()],
                     "Network" | "Bodies" | "Transfer" => vec![free_port().to_string()],
+                    "Tls" => server.as_ref().expect("started").ports.clone(),
                     _ => Vec::new(),
                 })
                 .env("NUNI_TEST", "yes")
+                .envs(server.as_ref().map(|s| ("SSL_CERT_FILE", &s.root)))
                 .env("NUNI_MEMORY", if name == "Chains" { "128M" } else { "256M" })
                 .current_dir(&dir)
                 .stdin(Stdio::piped())
@@ -587,6 +644,8 @@ fn with_thread_sanitizer(normal: &Path) -> PathBuf {
         .arg(&races)
         .arg(normal.with_extension("c"))
         .arg("-lm")
+        // Linked only into what uses them.
+        .args(["-Wl,--as-needed", "-lssl", "-lcrypto"])
         .status();
     assert!(made.expect("cc").success());
     races
@@ -595,6 +654,11 @@ fn with_thread_sanitizer(normal: &Path) -> PathBuf {
 /// Runs program `name` with a port, on six cores: as usual, with ThreadSanitizer and with the
 /// sanitizers that find errors and leaks. Each time it writes its `.out`.
 fn agrees_on_six_cores(name: &str) {
+    agrees_on_six_cores_with(name, &[], &[]);
+}
+
+/// The same with more arguments and variables.
+fn agrees_on_six_cores_with(name: &str, more: &[String], env: &[(&str, &std::ffi::OsStr)]) {
     let tests = repo().join("tests/host");
     let source = std::fs::read(tests.join(format!("{name}.nuni"))).expect("the program");
     let want = std::fs::read_to_string(tests.join(format!("{name}.out"))).expect("its .out");
@@ -608,7 +672,9 @@ fn agrees_on_six_cores(name: &str) {
             .arg("100")
             .arg(&program)
             .arg(free_port().to_string())
+            .args(more)
             .env("NUNI_CORES", "6")
+            .envs(env.iter().copied())
             .output()
             .expect("a run");
         let said = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr), ran.status.code());

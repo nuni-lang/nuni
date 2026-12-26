@@ -27,5 +27,5 @@ and against what, is in the [performance log](perf-log.md); what was awkward is 
 **Open**
 
 - An HTTP client, TLS, PostgreSQL, `Task.compute` for a long computation beside a server's requests.
-  What needs C comes first: [the plan](native.md), of which `Crypto` is done.
+  What needs C comes first: [the plan](native.md), of which `Crypto` and `Tls` are done.
 - Endless recursion does not name its function. Unused imports are not reported.

@@ -150,6 +150,8 @@ static int nuni_transfer_prepare(struct nuni_transfer *t) {
     if (fstat(in, &a)) return -errno;
     if (fstat(out, &b)) return -1000 - errno;
     if (S_ISDIR(a.st_mode)) return -EISDIR;
+    /* The system knows nothing of what is in TLS. */
+    if (NUNI_HAS_TLS(in) || NUNI_HAS_TLS(out)) return -ENOSYS;
     if (in == out || (w & O_APPEND) || nuni_files[in].back) return -ENOSYS;
     /* SPLICE_F_NONBLOCK only guarantees this for pipes. Never change
      * O_NONBLOCK on a file description inherited from the shell. */

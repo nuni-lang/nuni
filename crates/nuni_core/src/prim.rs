@@ -186,7 +186,7 @@ impl Prim {
                 | Prim::HostTransfer | Prim::HostAccept | Prim::HostSend | Prim::HostSendPair | Prim::HostJob | Prim::HostConnect
                 | Prim::HostCellWait | Prim::HostJsonPushString | Prim::HostJsonPushName | Prim::HostJsonPushInt | Prim::HostJsonPushFloat
                 | Prim::HostSql | Prim::HostSqlPushInt | Prim::HostSqlPushFloat | Prim::HostSqlPushText
-                | Prim::HostCryptoPassword
+                | Prim::HostCryptoPassword | Prim::HostTlsSecure
         )
     }
 
@@ -204,6 +204,11 @@ impl Prim {
     /// Whether it is one of `Crypto`, which is linked only into a program that uses it.
     pub fn crypto(self) -> bool {
         self.info().name.starts_with("Host.crypto")
+    }
+
+    /// Whether it is one of `Tls`, for which OpenSSL is linked.
+    pub fn tls(self) -> bool {
+        self.info().name.starts_with("Host.tls")
     }
 
     /// Its facts.
@@ -662,6 +667,8 @@ prims! {
     HostCryptoEqual: "Host.cryptoEqual" (String, String) -> Bool, "nuni_crypto_equal";
     /// Checks a password against a hash, or hashes it if that is empty.
     HostCryptoPassword: "Host.cryptoPassword" (String, String, Then) -> Int, "nuni_crypto_password";
+    /// Begins TLS with a host on a connection: 0, or a number below 0 and why not (runtime/src/tls.c).
+    HostTlsSecure: "Host.tlsSecure" (Int, String, Then) -> Int, "nuni_host_tls_secure";
     /// Ends the program.
     HostExit: "Host.exit" (Int) -> Any, "nuni_host_exit";
     /// The program's arguments.

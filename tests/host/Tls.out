@@ -1,0 +1,23 @@
+a name: localhost TLSv1.3
+an address: - TLSv1.3
+too old: error: the server's certificate is not to be trusted: certificate has expired
+another host: error: the server's certificate is not to be trusted: hostname mismatch
+nobody known: error: the server's certificate is not to be trusted: unable to get local issuer certificate
+TLS 1.1: error: refused
+no TLS: error: the server does not speak TLS
+nobody there: error: the connection was refused
+much comes: 3000000 bytes, right
+nothing comes: 0 bytes, right
+new keys: 1000000 bytes, right
+cut short: error: the stream is closed
+small pieces: 30000 right ended
+large pieces: 2800000 right ended
+both ways: 12502500
+to a file: 300000 bytes, right
+a server that waits: Nothing
+given up in the middle: (Nothing,Err "the stream is closed")
+TLS later: localhost TLSv1.2
+TLS later, another name: error: the server's certificate is not to be trusted: hostname mismatch
+no name: error: this is no name of a host
+said too early: localhost TLSv1.3
+twice: error: the connection has TLS already

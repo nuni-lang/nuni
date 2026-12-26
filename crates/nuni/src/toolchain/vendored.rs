@@ -4,7 +4,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use nuni_c::{CRYPTO_MARK, SQLITE_MARK, Uses};
+use nuni_c::{CRYPTO_MARK, SQLITE_MARK, TLS_MARK, Uses};
 
 use super::{CompileError, Profile, cache, run_cc};
 
@@ -69,6 +69,10 @@ pub(super) fn linked(uses: Uses, profile: Profile, beside: &Path) -> Result<Link
             linked.includes.extend(["-I".into(), dir.into()]);
         }
     }
+    if uses.tls {
+        // The system's.
+        linked.objects.extend(["-lssl".into(), "-lcrypto".into()]);
+    }
     Ok(linked)
 }
 
@@ -78,6 +82,7 @@ pub(super) fn uses_of(c: &str) -> Uses {
     Uses {
         sqlite: marks().any(|line| line == SQLITE_MARK),
         crypto: marks().any(|line| line == CRYPTO_MARK),
+        tls: marks().any(|line| line == TLS_MARK),
         ..Uses::default()
     }
 }

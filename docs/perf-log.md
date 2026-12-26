@@ -260,6 +260,20 @@ For SHA-512, AVX2 prepares the words and the rounds stay ordinary C. What made i
 without it gcc takes them back out of the wide registers. Slower were the words of two blocks at once, as OpenSSL does it
 (0.83), rounds in inline assembly (0.86), and all of it in a short loop (0.55).
 
+## TLS
+
+A program in nuni and one in C with blocking sockets, against the same server on the same machine, best of 6, in ms (Ryzen 9 5900X, OpenSSL 4.1.1):
+
+| | nuni | C |
+|---|---|---|
+| receive 2 GB | 888 | 952 |
+| send 2 GB | 1319 | 1198 |
+| 50,000 lines there and back | 1374 | 1180 |
+| 1,000 connections | 992 | 1005 |
+
+A line there and back takes 4 us more, as a fiber waits with epoll and then reads. Larger buffers for reading, or keeping
+them while a connection is idle, were no faster.
+
 ## Found on the way
 
 - Function values holding other function values doubled their shape at each level: 118 nodes became 73,912.

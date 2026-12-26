@@ -1,0 +1,104 @@
+module Tls exposing (connect, secure, Error(..), errorToString)
+
+{-| Connections nobody between can read or change. They are what `Tcp` gives, so all that works with those works
+with these.
+
+    page : Task String Bytes
+    page =
+        Tls.connect { host = "example.com", port = 443 }
+            Tls.errorToString
+            (\connection ->
+                Sink.write (Bytes.fromString "GET / HTTP/1.0\u{000D}\nHost: example.com\u{000D}\n\u{000D}\n") connection.output
+                    |> Task.andThen (\_ -> Stream.collect connection.input)
+                    |> Task.mapError Stream.errorToString
+            )
+
+The server's certificate is always checked: it has to be of that host, and signed by one of those the system trusts.
+For others, such as a company's own, name a file with them in the environment variable `SSL_CERT_FILE`. TLS 1.2 is the oldest spoken.
+
+Reading ends well only if the server says that nothing more comes. If the connection just ends the error is
+`Stream.Closed`, as somebody between may have cut it.
+
+This is the system's OpenSSL: a program that uses it needs that installed, to build and to run.
+
+@docs connect, secure, Error, errorToString
+
+-}
+
+import Basics exposing (..)
+import Descriptor
+import Host exposing (Task)
+import String exposing (String)
+import Task
+import Tcp
+
+
+{-| What went wrong. `Untrusted` says why the certificate is refused: it is too old, of another host, or of nobody known.
+-}
+type Error
+    = NotConnected Tcp.Error
+    | Untrusted String
+    | Failed String
+
+
+{-| Say what went wrong.
+-}
+errorToString : Error -> String
+errorToString error =
+    case error of
+        NotConnected why ->
+            Tcp.errorToString why
+
+        Untrusted why ->
+            "the server's certificate is not to be trusted: " ++ why
+
+        Failed why ->
+            why
+
+
+{-| Connect to a server, use the connection, and close it whatever happens.
+-}
+connect : { host : String, port : Int } -> (Error -> x) -> (Tcp.Connection -> Task x a) -> Task x a
+connect config failure use =
+    Tcp.connect config (\why -> failure (NotConnected why)) (secure config.host failure use)
+
+
+{-| Go on in TLS over an open connection, for protocols that begin without it, as those of PostgreSQL and mail
+servers do. The text is the host's name, which the certificate has to be of.
+
+From then on all that goes over the connection is in TLS. What came before never passes for something said in it.
+
+-}
+secure : String -> (Error -> x) -> (Tcp.Connection -> Task x a) -> Tcp.Connection -> Task x a
+secure host failure use { output } =
+    let
+        (Host.Sink start) =
+            output
+    in
+    start 0
+        |> Task.mapError (\_ -> failure (Failed "this is no open connection"))
+        |> Task.andThen
+            (\drain ->
+                begin drain.to host
+                    |> Task.mapError failure
+                    |> Task.andThen (\_ -> use { input = Descriptor.input drain.to, output = Descriptor.output drain.to })
+            )
+
+
+begin : Int -> String -> Task Error ()
+begin fd host =
+    Host.Task
+        (\ok err ->
+            Host.tlsSecure fd
+                host
+                (\code why ->
+                    if code == 0 then
+                        ok ()
+
+                    else if code == -1 then
+                        err (Untrusted why)
+
+                    else
+                        err (Failed why)
+                )
+        )

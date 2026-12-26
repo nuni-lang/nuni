@@ -208,6 +208,12 @@ pub fn split_runtime(uses: Uses) -> Runtime {
         let own = line.starts_with("NUNI_OWN ");
         let main = line.starts_with("int main(");
         let shared = own || main || line.contains("static ") && !line.starts_with([' ', '#', '/', '\t']);
+        if line.starts_with("#include <openssl/") {
+            // Large, and only the runtime's own part for it needs it.
+            source.push_str(line);
+            source.push('\n');
+            continue;
+        }
         if !shared {
             for out in [&mut header, &mut source] {
                 out.push_str(line);
@@ -270,7 +276,7 @@ mod tests {
     #[test]
     fn the_runtime_shares_its_functions_and_data() {
         for all in [false, true] {
-            let runtime = split_runtime(Uses { sqlite: all, crypto: all, team: all });
+            let runtime = split_runtime(Uses { sqlite: all, crypto: all, tls: all, team: all });
             assert!(runtime.header.contains("\nextern int nuni_frozen;\n"));
             assert!(runtime.header.contains("\nvoid nuni_program(void);\n"));
             assert!(!runtime.header.contains("int main("));
