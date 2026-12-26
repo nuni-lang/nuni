@@ -1,0 +1,85 @@
+module Main exposing (main)
+
+{-| An object taken apart after the block that ways meet in was declared, and made again in that block: its memory goes
+there. The compiler stopped at this once.
+-}
+
+import Dict exposing (Dict)
+
+
+type alias Deque =
+    { front : List String, back : List String }
+
+
+type Value
+    = Text String
+    | Items Deque
+
+
+type alias Entry =
+    { value : Value, ends : Int }
+
+
+popFront : Deque -> Maybe ( String, Deque )
+popFront deque =
+    case deque.front of
+        first :: rest ->
+            Just ( first, { deque | front = rest } )
+
+        [] ->
+            case List.reverse deque.back of
+                first :: rest ->
+                    Just ( first, { front = rest, back = [] } )
+
+                [] ->
+                    Nothing
+
+
+pop : Dict Int Entry -> ( Dict Int Entry, String )
+pop store =
+    case Dict.get 1 store of
+        Nothing ->
+            ( store, "none" )
+
+        Just entry ->
+            case entry.value of
+                Items items ->
+                    case popFront items of
+                        Just ( first, rest ) ->
+                            ( Dict.insert 1 { value = Items rest, ends = entry.ends } store, first )
+
+                        Nothing ->
+                            ( store, "empty" )
+
+                Text text ->
+                    ( store, text )
+
+
+times : Int -> Dict Int Entry -> List String -> List String
+times n store popped =
+    if n == 0 then
+        List.reverse popped
+
+    else
+        let
+            ( rest, first ) =
+                pop store
+        in
+        times (n - 1) rest (first :: popped)
+
+
+main : String
+main =
+    let
+        store value =
+            Dict.singleton 1 { value = value, ends = 0 }
+
+        kept =
+            store (Items { front = [ "a", "b" ], back = [ "d", "c" ] })
+    in
+    String.join " "
+        (times 5 kept []
+            ++ times 2 (store (Text "t")) []
+            ++ times 1 Dict.empty []
+            ++ [ Debug.toString kept ]
+        )

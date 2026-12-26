@@ -481,15 +481,11 @@ fn rebuild(f: &mut Func, plan: Plan, sizes: &IndexVec<FuncId, Vec<u32>>) {
         of.get(&b).into_iter().flatten().map(|&t| Stmt::Free(t)).collect()
     };
     let mut stmts = Vec::with_capacity(f.stmts.len());
-    // Where each statement of each block, and its end, now is.
-    let mut places: Vec<Vec<u32>> = Vec::with_capacity(f.blocks.len());
     let mut ranges = Vec::with_capacity(f.blocks.len());
     for b in (0..f.blocks.len()).map(BlockId::from_usize) {
         let start = stmts.len();
         stmts.extend(frees(&first, b));
-        let mut place = Vec::new();
         for (i, s) in f.stmts(b).to_vec().into_iter().enumerate() {
-            place.push((stmts.len() - start) as u32);
             match (edits.remove(&(b, i)), s) {
                 (Some(new), _) => stmts.extend(new),
                 (None, Stmt::Let { var, op: Op::Call(g, args) }) if !sizes[g].is_empty() => {
@@ -506,9 +502,7 @@ fn rebuild(f: &mut Func, plan: Plan, sizes: &IndexVec<FuncId, Vec<u32>>) {
                 (None, s) => stmts.push(s),
             }
         }
-        place.push((stmts.len() - start) as u32);
         stmts.extend(frees(&last, b));
-        places.push(place);
         ranges.push(Range::since(start, &stmts));
         if let End::Jump(BlockId::ENTRY, args) = f.blocks[b].end
             && !tokens.is_empty()
@@ -518,11 +512,15 @@ fn rebuild(f: &mut Func, plan: Plan, sizes: &IndexVec<FuncId, Vec<u32>>) {
             f.blocks[b].end = End::Jump(BlockId::ENTRY, Range::push(&mut f.atoms, args));
         }
     }
+    // Control comes to a block after all of the one it is declared in, a token bound late in that
+    // among it.
+    for block in f.blocks.iter_mut() {
+        if let Some((p, k)) = &mut block.scope {
+            *k = ranges[p.index()].len;
+        }
+    }
     for (block, range) in f.blocks.iter_mut().zip(ranges) {
         block.stmts = range;
-        if let Some((p, k)) = &mut block.scope {
-            *k = places[p.index()][*k as usize];
-        }
     }
     f.stmts = stmts;
     let params = f.params(BlockId::ENTRY).iter().copied().chain(tokens.iter().map(|&(_, t)| t));
