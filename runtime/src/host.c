@@ -1615,9 +1615,18 @@ static void nuni_drain(void) {
     }
 }
 
+/* Whether the program knows of the signal, and the seconds it has until it does: a long computation
+ * holds the loop, and the signal then ends the program as it would any other. */
+static int nuni_heard;
+enum { NUNI_DEAF_TIME = 2 };
+
 /* The signal cancels the program, but servers first end what they have begun. */
 static void nuni_interrupt(void) {
     if (!nuni_signal || !nuni_host.root) return;
+    if (!nuni_heard) {
+        nuni_heard = 1;
+        alarm(0);
+    }
     if (nuni_servers > 0) {
         if (!nuni_draining) {
             nuni_drain_until = nuni_clock() + NUNI_DRAIN_TIME;
@@ -1651,6 +1660,13 @@ static int64_t nuni_host_stopping(int64_t unused) {
     return nuni_bool(nuni_draining);
 }
 
+static void nuni_on_deaf(int alarm_) {
+    (void)alarm_;
+    signal(nuni_signal, SIG_DFL);
+    /* The alarm may come to a thread that others' signals do not. */
+    kill(getpid(), nuni_signal);
+}
+
 static void nuni_on_signal(int signal_) {
     int saved = errno;
     int first = 0;
@@ -1659,6 +1675,7 @@ static void nuni_on_signal(int signal_) {
         raise(signal_);
         return;
     }
+    alarm(NUNI_DEAF_TIME + (nuni_servers > 0 ? NUNI_DRAIN_TIME / 1000 : 0));
     nuni_wake(nuni_signal_event);
     errno = saved;
 }
@@ -1742,6 +1759,8 @@ static void nuni_host_init(void) {
     sigemptyset(&action.sa_mask);
     sigaction(SIGINT, &action, NULL);
     sigaction(SIGTERM, &action, NULL);
+    action.sa_handler = nuni_on_deaf;
+    sigaction(SIGALRM, &action, NULL);
     nuni_host.root = nuni_fiber_new(NULL, NUNI_NO_STEP);
     nuni_host.now = nuni_host.root;
 }

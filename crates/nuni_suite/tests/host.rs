@@ -520,6 +520,30 @@ fn a_signal_does_not_cut_a_cleanup_short() {
     }
 }
 
+/// A signal ends a program that computes, which is never told of it, if not at once.
+#[test]
+fn a_signal_ends_a_long_computation() {
+    use std::io::{BufRead as _, BufReader};
+    use std::os::unix::process::ExitStatusExt as _;
+    let (stages, _, dir) = host_program("Busy");
+    let program = binary(stages.c.as_ref().expect("checked"), &dir, Profile::Normal);
+    let mut child = Command::new("timeout")
+        .args(["--signal=KILL", "20"])
+        .arg(program.unwrap_or_else(|e| panic!("{e}")))
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("a process");
+    let mut first = String::new();
+    BufReader::new(child.stdout.take().expect("piped")).read_line(&mut first).expect("its marker");
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    // To the program: `timeout` would send a signal of its own again.
+    let sent = Command::new("pkill").args(["-TERM", "-P", &child.id().to_string()]).status();
+    assert!(sent.expect("pkill").success());
+    let status = child.wait().expect("its end");
+    // `timeout` ends as its program did, by its signal or with what a shell says of it.
+    assert!(status.signal() == Some(15) || status.code() == Some(143), "{status:?}");
+}
+
 /// Program `normal`, compiled again with ThreadSanitizer.
 fn with_thread_sanitizer(normal: &Path) -> PathBuf {
     let races = normal.with_file_name("races");
