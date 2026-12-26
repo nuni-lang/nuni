@@ -1,11 +1,11 @@
 module List exposing
   ( singleton, repeat, range, (::)
   , map, parallelMap, indexedMap, foldl, foldr, filter, filterMap
-  , get, set, push
+  , get, set, update, push, indexOf
   , length, reverse, member, all, any, maximum, minimum, sum, product
   , append, concat, concatMap, intersperse, map2, map3, map4, map5
   , sort, sortBy, sortWith
-  , isEmpty, head, last, tail, take, drop, takeWhile, dropWhile, partition, unzip
+  , isEmpty, head, last, tail, take, drop, takeWhile, dropWhile, span, partition, unzip
   )
 
 {-| You can create a `List` in Elm with the `[1,2,3]` syntax, so lists are
@@ -19,7 +19,7 @@ with them!
 @docs map, parallelMap, indexedMap, foldl, foldr, filter, filterMap
 
 # Indexing
-@docs get, set, push
+@docs get, set, update, push, indexOf
 
 # Utilities
 @docs length, reverse, member, all, any, maximum, minimum, sum, product
@@ -31,7 +31,7 @@ with them!
 @docs sort, sortBy, sortWith
 
 # Deconstruct
-@docs isEmpty, head, last, tail, take, drop, takeWhile, dropWhile, partition, unzip
+@docs isEmpty, head, last, tail, take, drop, takeWhile, dropWhile, span, partition, unzip
 
 -}
 
@@ -352,6 +352,45 @@ set i value xs =
     xs
   else
     put xs i value
+
+
+{-| Change the element at a zero-based index. An index outside the list
+leaves it unchanged.
+
+    update 1 negate [1,2,3] == [1,-2,3]
+    update 3 negate [1,2,3] == [1,2,3]
+
+A cell of a grid: `update y (update x change) grid`.
+-}
+update : Int -> (a -> a) -> List a -> List a
+update i change xs =
+  if i < 0 || i >= size xs then
+    xs
+  else
+    put xs i (change (at xs i))
+
+
+{-| The zero-based index of the first element that is equal to a value.
+
+    indexOf "b" ["a","b","b"] == Just 1
+    indexOf "c" ["a","b","b"] == Nothing
+-}
+indexOf : Eq a => a -> List a -> Maybe Int
+indexOf wanted xs =
+  indexFrom 0 wanted xs
+
+
+indexFrom : Eq a => Int -> a -> List a -> Maybe Int
+indexFrom i wanted xs =
+  case xs of
+    [] ->
+      Nothing
+
+    x :: rest ->
+      if x == wanted then
+        Just i
+      else
+        indexFrom (i + 1) wanted rest
 
 
 {-| Add one element at the end of a list.
@@ -946,6 +985,29 @@ dropWhile isGood list =
         dropWhile isGood xs
       else
         list
+
+
+{-| `takeWhile` and `dropWhile` at once: the elements before the first that
+fails a test, and the rest.
+
+    span (\x -> x < 3) [1,2,3,1] == ([1,2], [3,1])
+-}
+span : (a -> Bool) -> List a -> (List a, List a)
+span isGood list =
+  spanHelp isGood [] list
+
+
+spanHelp : (a -> Bool) -> List a -> List a -> (List a, List a)
+spanHelp isGood good list =
+  case list of
+    [] ->
+      (good, list)
+
+    x :: rest ->
+      if isGood x then
+        spanHelp isGood (snoc good x) rest
+      else
+        (good, list)
 
 
 {-| Partition a list based on some test. The first list contains all values

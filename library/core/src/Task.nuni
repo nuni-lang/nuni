@@ -1,6 +1,6 @@
 module Task exposing
     ( Task, succeed, fail
-    , map, map2, map3, andThen, sequence
+    , map, map2, map3, andThen, sequence, forEach
     , onError, mapError, attempt, fromResult
     , concurrent, race, timeout, sleep
     , finally, bracket, defer
@@ -16,7 +16,7 @@ run twice does its work twice.
 
 # Chains
 
-@docs map, map2, map3, andThen, sequence
+@docs map, map2, map3, andThen, sequence, forEach
 
 
 # Errors
@@ -129,6 +129,21 @@ sequenceHelp tasks results =
 
         task :: rest ->
             andThen (\a -> sequenceHelp rest (List.push a results)) task
+
+
+{-| Do something for each element of a list, one after the other. The first to fail is the last to run.
+
+    Task.forEach Console.print [ "one", "two" ]
+
+-}
+forEach : (a -> Task x ()) -> List a -> Task x ()
+forEach do_ list =
+    case list of
+        [] ->
+            succeed ()
+
+        x :: rest ->
+            andThen (\_ -> forEach do_ rest) (do_ x)
 
 
 {-| Go on with another task if the first fails.
