@@ -79,8 +79,8 @@ fn check(src: &[u8]) -> Result<(), String> {
     let src = src.to_vec();
     nuni_base::on_big_stack(move || {
         let text = SourceText::new(src).expect("test inputs are small");
-        for (kernel, package) in [(false, false), (false, true), (true, true)] {
-            let opts = ParseOptions { kernel, package };
+        for kernel in [false, true] {
+            let opts = ParseOptions { kernel };
             let (tree, _) = parse(lex(&text, FileId(0)), FileId(0), opts);
             shape::conforms(&tree).map_err(|e| format!("{opts:?}: {e}"))?;
             walk_holds(&tree, text.bytes()).map_err(|e| format!("{opts:?}: walk: {e}"))?;

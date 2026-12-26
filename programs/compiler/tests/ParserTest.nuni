@@ -11,7 +11,7 @@ import Test exposing (Test, describe, test)
 kinds : String -> List String
 kinds text =
     Lexer.lex (Bytes.fromString text)
-        |> Parse.Module.parse { isKernel = False, isPackage = False }
+        |> Parse.Module.parse { isKernel = False }
         |> .nodes
         |> Dump.nodes
         |> String.lines
@@ -21,7 +21,7 @@ kinds text =
 problemCount : String -> Int
 problemCount text =
     Lexer.lex (Bytes.fromString text)
-        |> Parse.Module.parse { isKernel = False, isPackage = False }
+        |> Parse.Module.parse { isKernel = False }
         |> .problems
         |> List.length
 

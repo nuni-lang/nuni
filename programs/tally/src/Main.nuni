@@ -37,8 +37,8 @@ main =
     do
         settings <- Task.fromResult settingsOfEnv
         case Env.arguments of
-            [ port_, path ] ->
-                case String.toInt port_ of
+            [ port, path ] ->
+                case String.toInt port of
                     Just number ->
                         Store.open path (serve settings number)
 
@@ -82,14 +82,14 @@ nothingIf isBad a =
 {-| What waits is written also when the program is told to stop, after the last request.
 -}
 serve : Settings -> Int -> Database -> Task String ()
-serve settings port_ database =
+serve settings port database =
     do
         service <- start settings database
         let
             host =
                 Maybe.withDefault "127.0.0.1" (Env.get "TALLY_HOST")
-        Console.print ("http://" ++ host ++ ":" ++ String.fromInt port_)
-        Task.race (Http.serve { host = host, port_ = port_, limit = 10000 } (respond service))
+        Console.print ("http://" ++ host ++ ":" ++ String.fromInt port)
+        Task.race (Http.serve { host = host, port = port, limit = 10000 } (respond service))
             [ Counter.run service.counter ]
             |> Task.finally (Counter.flush service.counter)
 

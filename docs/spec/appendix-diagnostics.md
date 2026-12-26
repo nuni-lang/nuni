@@ -23,7 +23,6 @@ verdict, first error or exit code counts it. A module a dependency's module shad
 | 1004 | `UNTERMINATED_COMMENT` | ENDLESS COMMENT | A `{-` with no closing `-}`. |
 | 1005 | `UNTERMINATED_LITERAL` | ENDLESS STRING, MISSING SINGLE QUOTE | A string or char with no closing quote. |
 | 1006 | `INVALID_CHARACTER` | UNEXPECTED SYMBOL and similar | Bytes that are no token. |
-| 1007 | `UNSUPPORTED_SYNTAX` | none | A construct nuni does not implement (GLSL). |
 | 1008 | `MODULE_NAME_MISMATCH` | MODULE NAME MISMATCH | A header whose name is not the file's path. |
 | 1009 | `DECLARATION_INDENTED` | many (`UNEXPECTED SPACES`, …) | A declaration that does not start at column 1. |
 | 1010 | `MODULE_NAME_MISSING` | MODULE NAME MISSING | A source-directory module with no header. |
@@ -31,9 +30,7 @@ verdict, first error or exit code counts it. A module a dependency's module shad
 | 1012 | `BAD_NUMBER` | many (`WEIRD NUMBER`, …) | A malformed number. |
 | 1013 | `BAD_ESCAPE` | UNKNOWN ESCAPE, BAD UNICODE ESCAPE | An unknown or malformed escape. |
 | 1014 | `BAD_CHAR` | NEEDS DOUBLE QUOTES, MISSING SINGLE QUOTE | A char literal of other than one character. |
-| 1015 | `UNEXPECTED_PORT` | UNEXPECTED PORTS | A port outside a `port module`. |
-| 1016 | `NO_PORTS` | NO PORTS | A `port module` without ports. |
-| 1017 | `PORTS_IN_PACKAGE` | PACKAGES CANNOT HAVE PORTS | A port or `port module` in a package. |
+| 1015 | `NO_PORTS` | none | A port or a `port module` of Elm. |
 | 1018 | `EFFECT_OUTSIDE_KERNEL` | INVALID EFFECT MODULE | An `effect module` outside elm and elm-explorations. |
 | 1019 | `NOT_UTF8` | BAD ENCODING (a build problem) | A source file that is not UTF-8. |
 
@@ -73,7 +70,6 @@ verdict, first error or exit code counts it. A module a dependency's module shad
 | 3020 | `RECURSIVE_ALIAS` | ALIAS PROBLEM | Aliases that refer to themselves. |
 | 3021 | `DUPLICATE_FIELD` | NAME CLASH | A record with a field twice. |
 | 3022 | `TUPLE_TOO_LARGE` | BAD TUPLE | A tuple of more than three parts. |
-| 3023 | `BAD_PORT` | BAD PORT, PORT ERROR | A port whose type is not allowed. |
 | 3024 | `EFFECT_PROBLEM` | EFFECT PROBLEM | An effect manager missing a type or a function. |
 | 3025 | `EXPORT_OPEN_ALIAS` | BAD EXPORT | `exposing (Alias(..))` in a header. |
 | 3026 | `UNKNOWN_CTOR` | NAMING ERROR | A constructor that is not defined. |
@@ -132,7 +128,7 @@ verdict, first error or exit code counts it. A module a dependency's module shad
 
 | Code | Name | Elm title | Meaning |
 |---|---|---|---|
-| 8001 | `UNSUPPORTED` | none | A construct the backend does not support yet (records, `Float`, ports, a value defined through itself), or an erroneous expression of a trusted dependency, reached from `main`. |
+| 8001 | `UNSUPPORTED` | none | A construct the backend does not support yet (records, `Float`, a value defined through itself), or an erroneous expression of a trusted dependency, reached from `main`. |
 | 8002 | `UNRESOLVED` | none | A kernel function reached from `main` at a type the backend has no case for yet (`+` on `Float`, `String.fromFloat`). |
 | 8003 | `ENTRY` | none | The entry rule: the module `nuni build` or `nuni run` is given has no `main`, or its `main` is not a `String` (the text the program prints). |
 | 8005 | `GROWING_TYPE` | none | A use that needs a copy at a type that grows each time round a cycle of uses: one copy for every size of the type. |

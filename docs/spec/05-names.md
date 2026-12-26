@@ -35,7 +35,7 @@ in scope in that module, so elm/core's `List` writes `::` only in patterns.
 ## Declarations
 
 <a id="names.decl.clash"></a>
-**[names.decl.clash]** A module defines each value (definitions and ports), each type (unions
+**[names.decl.clash]** A module defines each value (definitions), each type (unions
 and aliases together) and each constructor (union constructors and record-alias constructors
 together) at most once.
 
@@ -60,24 +60,17 @@ of the module itself (`command = MyCmd`, `subscription = MySub`), and defines `i
 applied to exactly as many arguments as it has parameters. A record type names each field once,
 and a tuple type has two or three parts.
 
-<a id="names.port"></a>
-**[names.port]** A port's type, after its aliases are expanded, is `payload -> Cmd msg` or
-`(payload -> msg) -> Sub msg` with `msg` a type variable, where a payload is `Int`, `Float`,
-`Bool`, `String`, `Json.Encode.Value`, `()`, `List` or `Maybe` of a payload, a tuple of
-payloads, or a record (not extensible) of payloads.
-
 ## Exports
 
 <a id="names.export"></a>
-**[names.export]** A module's `exposing` list names its own values, ports, types and operators,
+**[names.export]** A module's `exposing` list names its own values, types and operators,
 each once. `Type(..)` must name a union (exposing its constructors); an alias is exposed without
 `(..)`.
 
 ## Expressions and patterns
 
 <a id="names.var"></a>
-**[names.var]** A lower-case name in an expression is a local, else a value of the module (a
-definition or a port), else an imported value; a qualified name is an imported value; a
+**[names.var]** A lower-case name in an expression is a local, else a value of the module, else an imported value; a qualified name is an imported value; a
 capitalized name is a constructor (a union's, or a record alias's), looked up the same way. A
 name that means nothing, or several imported items, is an error. `Elm.Kernel.M.x` is a kernel
 value in kernel packages.

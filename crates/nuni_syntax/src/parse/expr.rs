@@ -5,7 +5,7 @@
 //!           | operand ( op ( operand | let | if | case | lambda | do ) )*   -- one flat `EBinOps`
 //! operand ::= negterm ( term | negarg )*                             -- `ECall` with arguments
 //! negterm ::= "-" term | term                                        -- the `-` touching the term
-//! term    ::= ( var | record | tuple ) ( "." lower )* | string | number | glsl | list
+//! term    ::= ( var | record | tuple ) ( "." lower )* | string | number | list
 //!           | accessor | char
 //! ```
 //!
@@ -41,7 +41,6 @@ impl Parser<'_> {
                 | TokenKind::String
                 | TokenKind::MultiString
                 | TokenKind::Char
-                | TokenKind::Glsl
                 | TokenKind::LParen
                 | TokenKind::LBracket
                 | TokenKind::LBrace,
@@ -225,12 +224,6 @@ impl Parser<'_> {
             ) => {
                 self.bump();
                 self.finish(SyntaxKind::ELiteral, m);
-                false
-            }
-            Some(TokenKind::Glsl) => {
-                self.error(codes::UNSUPPORTED_SYNTAX, messages::GLSL_UNSUPPORTED);
-                self.bump();
-                self.finish(SyntaxKind::EGlsl, m);
                 false
             }
             Some(TokenKind::LBracket) => {

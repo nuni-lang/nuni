@@ -440,7 +440,7 @@ impl Lower<'_> {
             }
             Expr::Paren(p) => self.expr_or_error(p.inner(), at),
             Expr::Unit(_) => self.push_expr(ExprKind::Literal(Literal::Unit), at),
-            Expr::Glsl(_) | Expr::Hole(_) => self.error_expr(at),
+            Expr::Hole(_) => self.error_expr(at),
             Expr::Negate(n) => match n.inner() {
                 Some(e) => {
                     let e = self.expr(e);
@@ -795,7 +795,7 @@ impl Lower<'_> {
 
     /// A use of the module's own top-level value `item`, recorded as a dependency of the
     /// definition being lowered (outside any lambda, also as one its value needs first). A
-    /// port needs nothing first, and a method is no dependency: its instances are reached through it at its type.
+    /// method is no dependency: its instances are reached through it at its type.
     fn own_value(&mut self, item: ItemRef) -> GlobalRef {
         let def = DefIndex(item.index());
         if item.kind() == ItemKind::Value

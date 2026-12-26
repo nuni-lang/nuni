@@ -459,21 +459,6 @@ fn an_alias_1_001_arrows_deep_is_accepted() {
     assert!(!has_error_type(&r, "f"), "`f`'s type was cut");
 }
 
-#[test]
-fn a_port_whose_type_is_cut_is_a_limit_not_a_bad_port() {
-    // `out : A -> Cmd msg` with `A` 9,999 arrows: canonicalization's port builder counts the
-    // alias, so `A`'s arrows end 10,001 deep, and the builder cuts. (Inference converts an
-    // imported alias from depth 0 wherever it sits, so it does not cut here: logged for E6.)
-    let lib = format!("{LIB_HEAD}{}", arrow_alias("A", 9_999));
-    let cmd = "module Platform.Cmd exposing (..)\n\n\ntype Cmd msg\n    = Cmd\n";
-    let main = "port module Main exposing (..)\n\nimport Lib exposing (A)\nimport Platform.Cmd exposing (Cmd)\n\n\nport out : A -> Cmd msg\n";
-    let r = check_modules(vec![("Lib", lib), ("Platform.Cmd", cmd.into()), ("Main", main.into())]);
-    let m = outcome(&r, "Main");
-    assert_eq!(m.verdict, Verdict::Limit, "{:?}", m.diagnostics);
-    assert_eq!(limits(m), [(Phase::Names, codes::TYPE_DEPTH_LIMIT)], "{:?}", m.diagnostics);
-    assert!(m.diagnostics.iter().all(|d| d.code != codes::BAD_PORT), "{:?}", m.diagnostics);
-}
-
 // Inference's own depth cuts (plan E6, E6-D3): each reports one `Limit` at the nearest place
 // holding a span and yields the poison type, never an answer that becomes another diagnostic.
 // Each test asserts the place, so the freeze and builder backstops (at the module's start, at

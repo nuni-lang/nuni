@@ -84,9 +84,6 @@ isTermAt ahead parser =
         Char ->
             True
 
-        Glsl ->
-            True
-
         LParen ->
             True
 
@@ -282,9 +279,6 @@ term parser =
 
         Char ->
             single ELiteral
-
-        Glsl ->
-            parser |> error GlslUnsupported |> bump |> finish EGlsl (mark parser)
 
         LBracket ->
             parser |> list expression UnclosedList |> finish EList (mark parser)

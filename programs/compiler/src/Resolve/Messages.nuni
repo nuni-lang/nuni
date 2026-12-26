@@ -394,11 +394,6 @@ duplicateInstance className tipe home place =
     Report.error Names 3046 place ("`" ++ home ++ "` already has an instance of `" ++ className ++ "` for `" ++ tipe ++ "`")
 
 
-badPort : String -> Place -> Report
-badPort name place =
-    Report.error Names 3023 place ("the port `" ++ name ++ "` has an unsupported type: a port must produce a `Cmd` or a `Sub`")
-
-
 effectType : String -> Place -> Report
 effectType name place =
     Report.error Names 3024 place ("the effect type `" ++ name ++ "` must be a union type of this module")

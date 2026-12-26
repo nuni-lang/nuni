@@ -12,7 +12,7 @@
 //!   union using a variable it does not declare, an alias whose variables differ from its
 //!   parameters, aliases that refer to themselves (`Environment/Local.hs`);
 //! - types: unknown or ambiguous types, wrong arity, a record field twice, tuples of more
-//!   than three (`Type.hs`); ports (`Effects.hs`, [`decls`]);
+//!   than three (`Type.hs`);
 //! - classes: unknown or ambiguous classes; a constraint on anything but a variable its
 //!   context may constrain; a method whose type misses its class's variable or whose context
 //!   constrains it; a method exposed or imported without its class;
@@ -79,7 +79,7 @@ pub(crate) struct Lower<'a> {
     hir: Hir,
     diags: Vec<Diagnostic>,
     foreign: Foreign<'a>,
-    /// The module's own top-level values (definitions, then ports and effect functions).
+    /// The module's own top-level values (definitions, then effect functions).
     top: HashMap<Symbol, ItemRef>,
     /// Its own types: `ItemRef(Union, i)` or `ItemRef(Alias, i)`.
     top_types: HashMap<Symbol, ItemRef>,
@@ -242,12 +242,6 @@ impl<'a> Lower<'a> {
         out
     }
 
-    /// A port's name and its span, when the parser read one (only those are values).
-    fn port_name(&self, p: ast::PortDecl<'_>) -> Option<(Symbol, ByteRange)> {
-        let k = p.name()?;
-        Some((self.sym_of(k)?.1, self.token_bytes(k)))
-    }
-
     /// A type or constructor by name (`Env.findType`, `findCtor` and their qualified forms):
     /// the module's own (`own` picks `top_types` or `top_ctors`) first, where a poisoned one is
     /// the poison node (`None`, no diagnostic), else the imports' in namespace `ns`.
@@ -390,8 +384,8 @@ impl<'a> Lower<'a> {
     fn module(&mut self) {
         let t = self.c.tree;
         let mut header = None;
-        let (mut imports, mut values, mut aliases, mut unions, mut ports, mut infixes) =
-            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut imports, mut values, mut aliases, mut unions, mut infixes) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let (mut classes, mut instances) = (Vec::new(), Vec::new());
         let mut items = Vec::new();
         ast::Module::of(t).decls_into(&mut items);
@@ -408,7 +402,6 @@ impl<'a> Lower<'a> {
                 Decl::Value(v) => values.push(v),
                 Decl::Alias(a) => aliases.push(a),
                 Decl::Union(u) => unions.push(u),
-                Decl::Port(p) => ports.push(p),
                 Decl::Infix(i) => infixes.push(i),
                 Decl::Class(c) => classes.push(c),
                 Decl::Instance(i) => instances.push(i),
@@ -427,7 +420,7 @@ impl<'a> Lower<'a> {
         self.instances(&instances);
         // After every definition, the classes' and the instances' among them: their indices
         // follow the definitions'.
-        let effects = self.declare_others(&ports, header);
+        let effects = self.declare_others(header);
         self.infixes(&infixes);
 
         for (idx, &v) in values.iter().enumerate() {
@@ -448,7 +441,6 @@ impl<'a> Lower<'a> {
         }
         self.current = None;
 
-        self.ports(&ports);
         self.effects(effects);
         self.exports(header);
         self.order();
@@ -575,36 +567,15 @@ impl<'a> Lower<'a> {
         }
     }
 
-    /// Registers the ports, then an effect manager's `command`/`subscription` (`Local.hs`
+    /// Registers an effect manager's `command`/`subscription` (`Local.hs`
     /// `collectVars`), after every definition. Returns the effect manager's fields.
-    fn declare_others(
-        &mut self,
-        ports: &[ast::PortDecl<'_>],
-        header: Option<ast::ModuleHeader<'_>>,
-    ) -> Vec<EffectField> {
+    fn declare_others(&mut self, header: Option<ast::ModuleHeader<'_>>) -> Vec<EffectField> {
         let mut named: Vec<(Symbol, ByteRange)> = Vec::new();
-        for &p in ports {
-            let Some((name, name_span)) = self.port_name(p) else { continue };
-            self.hir.other_values.push(nuni_ir::OtherValue {
-                name,
-                name_span,
-                kind: nuni_ir::OtherValueKind::Port,
-                annotation: None,
-                exposed: false,
-            });
-            named.push((name, name_span));
-        }
         let effects = self.manager_fields(header);
         for f in &effects {
             let Some((name, _)) = f.effect else { continue };
             let name_span = self.token_bytes(f.key);
-            self.hir.other_values.push(nuni_ir::OtherValue {
-                name,
-                name_span,
-                kind: nuni_ir::OtherValueKind::Effect,
-                annotation: None,
-                exposed: false,
-            });
+            self.hir.other_values.push(nuni_ir::OtherValue { name, name_span, exposed: false });
             named.push((name, name_span));
         }
         let defs = self.hir.defs.len();

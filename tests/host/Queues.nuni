@@ -143,7 +143,7 @@ main : Task String ()
 main =
     let
         address =
-            { host = "127.0.0.1", port_ = Maybe.withDefault 0 (Maybe.andThen String.toInt (List.head Env.arguments)) }
+            { host = "127.0.0.1", port = Maybe.withDefault 0 (Maybe.andThen String.toInt (List.head Env.arguments)) }
 
         client =
             Tcp.connect address Tcp.errorToString (\_ -> Task.succeed ())
@@ -158,7 +158,7 @@ main =
             state =
                 { small = small, large = large, producer = producer, refused = refused, taken = taken }
         ( all, lists ) <- Task.race
-            (Tcp.listen { host = address.host, port_ = address.port_, limit = 100 } (handle state)
+            (Tcp.listen { host = address.host, port = address.port, limit = 100 } (handle state)
                 |> Task.map (\_ -> ( [], [] ))
                 |> Task.mapError Tcp.errorToString
             )

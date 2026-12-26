@@ -43,7 +43,7 @@ type alias Name =
 
 {-| The tree of a module, and what is wrong with its text.
 -}
-parse : { isKernel : Bool, isPackage : Bool } -> Bytes -> ( Tree, List Problem.Report )
+parse : { isKernel : Bool } -> Bytes -> ( Tree, List Problem.Report )
 parse options source =
     let
         lexed =

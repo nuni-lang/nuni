@@ -324,4 +324,4 @@ in Go.
 | `Env.args` for `Env.arguments`: "I cannot find", without a hint | 1 | open: a name that begins the same is near |
 | Changing an element of an element (a grid) copied the inner list | 1 | done: see the [perf log](perf-log.md) |
 | `\a b -> a \|\| b` as a value stopped the compiler; `NaN > 1` was True; `"\u{FFFF}"` was two other characters; memory leaked in some loops | 4 | done, found by random programs compared with each other |
-| `port` cannot be a name, though nuni has no ports: `port_` in the records of `Http.serve`, `Tcp.listen` and `Tcp.connect`, and a test that named a variable so did not build | 2 | to decide: give the word back |
+| `port` cannot be a name, though nuni has no ports: `port_` in the records of `Http.serve`, `Tcp.listen` and `Tcp.connect`, and a test that named a variable so did not build | 2 | done: `port` is a name, and the fields are `port` |

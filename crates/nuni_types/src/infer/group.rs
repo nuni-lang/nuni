@@ -146,28 +146,17 @@ impl Infer<'_> {
         let hir = self.hir;
         for o in &hir.other_values {
             self.cur_level = Level::TOP.inner();
-            let t = match o.kind {
-                nuni_ir::OtherValueKind::Port => match o.annotation {
-                    Some(a) => self.header_annotation(a, &mut HashMap::default()),
-                    None => self.fresh(Content::Error),
-                },
-                nuni_ir::OtherValueKind::Effect => {
-                    let command = self.interner.resolve(o.name) == "command";
-                    let (union, out) = if command {
-                        (hir.effect_cmd, TyCon::CMD)
-                    } else {
-                        (hir.effect_sub, TyCon::SUB)
-                    };
-                    match union {
-                        Some(u) => {
-                            let msg = self.flex();
-                            let mine = self.effect_union(u, msg);
-                            let theirs = self.app(out, &[msg]);
-                            self.node(Content::Fn(mine, theirs))
-                        }
-                        None => self.fresh(Content::Error),
-                    }
+            let command = self.interner.resolve(o.name) == "command";
+            let (union, out) =
+                if command { (hir.effect_cmd, TyCon::CMD) } else { (hir.effect_sub, TyCon::SUB) };
+            let t = match union {
+                Some(u) => {
+                    let msg = self.flex();
+                    let mine = self.effect_union(u, msg);
+                    let theirs = self.app(out, &[msg]);
+                    self.node(Content::Fn(mine, theirs))
                 }
+                None => self.fresh(Content::Error),
             };
             self.cur_level = Level::TOP;
             self.generalize_binder(t, Level::TOP, o.name_span);

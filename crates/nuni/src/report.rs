@@ -268,7 +268,6 @@ fn title(d: &Diagnostic) -> &'static str {
         codes::UNTERMINATED_COMMENT => "ENDLESS COMMENT",
         codes::UNTERMINATED_LITERAL => "ENDLESS STRING",
         codes::INVALID_CHARACTER => "UNEXPECTED CHARACTER",
-        codes::UNSUPPORTED_SYNTAX => "UNSUPPORTED SYNTAX",
         codes::MODULE_NAME_MISMATCH => "MODULE NAME MISMATCH",
         codes::DECLARATION_INDENTED => "UNEXPECTED INDENTATION",
         codes::MODULE_NAME_MISSING => "MODULE NAME MISSING",
@@ -276,9 +275,7 @@ fn title(d: &Diagnostic) -> &'static str {
         codes::BAD_NUMBER => "BAD NUMBER",
         codes::BAD_ESCAPE => "UNKNOWN ESCAPE",
         codes::BAD_CHAR => "BAD CHARACTER",
-        codes::UNEXPECTED_PORT | codes::NO_PORTS | codes::PORTS_IN_PACKAGE | codes::BAD_PORT => {
-            "PORT PROBLEM"
-        }
+        codes::NO_PORTS => "PORT PROBLEM",
         codes::EFFECT_OUTSIDE_KERNEL
         | codes::EFFECT_PROBLEM
         | codes::EFFECT_MAP_NOT_POLYMORPHIC => "EFFECT MODULE PROBLEM",

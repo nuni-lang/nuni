@@ -126,8 +126,8 @@ numbers n =
 {-| What comes back for some bytes sent, each part after the one before it has had time to arrive.
 -}
 ask : Int -> List String -> Task String String
-ask port_ parts =
-    Tcp.connect { host = "127.0.0.1", port_ = port_ }
+ask port parts =
+    Tcp.connect { host = "127.0.0.1", port = port }
         Tcp.errorToString
         (\c ->
             Stream.fromList parts
@@ -177,8 +177,8 @@ chunked =
 {-| Sends a request, waits for some of the answer and goes away.
 -}
 leave : Int -> String -> Float -> Task String String
-leave port_ path ms =
-    Tcp.connect { host = "127.0.0.1", port_ = port_ }
+leave port path ms =
+    Tcp.connect { host = "127.0.0.1", port = port }
         Tcp.errorToString
         (\c ->
             Sink.write (Bytes.fromString (if path == "posted" then post "quiet" [ "Content-Length: 6" ] else get path)) c.output
@@ -191,10 +191,10 @@ leave port_ path ms =
 
 
 client : Int -> Task String ()
-client port_ =
+client port =
     let
         a name parts =
-            show name (ask port_ parts)
+            show name (ask port parts)
     in
     Task.map (\_ -> ())
         (Task.sequence
@@ -211,7 +211,7 @@ client port_ =
             , a "unread" [ post "unread" [ "Content-Length: 20000" ], String.repeat 20000 "x" ++ bye ]
             , a "unread chunks" [ post "unread" [ chunked ], "3" ++ crlf ++ "abc" ++ crlf ++ "0" ++ crlf ++ crlf ++ bye ]
             , a "part" [ post "part" [ "Content-Length: 20000" ], String.repeat 10000 "x", String.repeat 10000 "x" ++ bye ]
-            , show "cancel" (Task.timeout 500 (ask port_ [ post "cancel" [ chunked ] ++ "1" ]) |> Task.map (Maybe.withDefault "timed out"))
+            , show "cancel" (Task.timeout 500 (ask port [ post "cancel" [ chunked ] ++ "1" ]) |> Task.map (Maybe.withDefault "timed out"))
             , a "part chunk" [ post "part" [ chunked ] ++ "6" ++ crlf ++ "abc", "def" ++ crlf ++ "0" ++ crlf ++ crlf ++ bye ]
             , a "twice" [ post "twice" [ "Content-Length: 2" ] ++ "ok" ++ bye ]
             , a "both" [ post "both" [ "Content-Length: 2" ] ++ "ok" ++ bye ]
@@ -232,10 +232,10 @@ client port_ =
             , a "file" [ get "file" ]
             , a "short" [ get "short" ]
             , a "long" [ get "long" ]
-            , show "endless" (leave port_ "endless" 20)
-            , show "posted" (leave port_ "posted" 0)
-            , show "quietLength" (leave port_ "quietLength" 0)
-            , show "quiet" (leave port_ "quiet" 0)
+            , show "endless" (leave port "endless" 20)
+            , show "posted" (leave port "posted" 0)
+            , show "quietLength" (leave port "quietLength" 0)
+            , show "quiet" (leave port "quiet" 0)
             ]
         )
 
@@ -243,13 +243,13 @@ client port_ =
 main : Task String ()
 main =
     let
-        port_ =
+        port =
             Env.arguments |> List.head |> Maybe.andThen String.toInt |> Maybe.withDefault 0
     in
     File.write "bodies.txt" "some text\n"
         |> Task.mapError File.errorToString
         |> Task.andThen
             (\_ ->
-                Task.race (Http.serve { host = "127.0.0.1", port_ = port_, limit = 100 } handler)
-                    [ Task.sleep 5 |> Task.andThen (\_ -> client port_) ]
+                Task.race (Http.serve { host = "127.0.0.1", port = port, limit = 100 } handler)
+                    [ Task.sleep 5 |> Task.andThen (\_ -> client port) ]
             )

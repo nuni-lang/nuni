@@ -11,15 +11,14 @@ absent) is declared once, in `nuni_syntax::shape::SHAPES`; every tree the parser
 matches it, and inside a declaration with a syntax error it matches leniently, as recovery
 leaves it.
 
-*Parity scaffolding* (chapter 0): `port module` and `effect module` headers, port declarations,
-infix declarations and `grammar.module.effects` exist only to check existing Elm code, and
+*Parity scaffolding* (chapter 0): `effect module` headers, infix declarations and `grammar.module.effects` exist only to check existing Elm code, and
 will be removed after parity.
 
 ## 3.1 Modules
 
 ```ebnf
 Module   ::= Header? Import* Infix* Decl+
-Header   ::= ( "module" | "port" "module" ) ModName "exposing" Exposing DocComment?
+Header   ::= "module" ModName "exposing" Exposing DocComment?
            | "effect" "module" ModName "where" Manager "exposing" Exposing DocComment?
 Manager  ::= "{" Field ( "," Field )? "}"         /* command = C, subscription = S */
 Exposing ::= "(" ( ".." | Item ( "," Item )* ) ")"
@@ -28,11 +27,10 @@ Import   ::= "import" ModName ( "as" Upper )? ( "exposing" Exposing )?
 ```
 
 <a id="grammar.module.header"></a>
-**[grammar.module.header]** A module starts with its header: `module`, `port module` or
-`effect module`, the module name, and `exposing` with its list. An exposed type may be followed
+**[grammar.module.header]** A module starts with its header: `module` or `effect module`, the module name, and `exposing` with its list. An exposed type may be followed
 by `(..)` to expose its constructors, with or without spaces (`Maybe(..)`, `Maybe ( .. )`); an
 exposed operator is written in parentheses with no spaces (`(+)`). A file that starts with
-`port` or `effect` commits to a header.
+`effect` commits to a header.
 
 <a id="grammar.module.name"></a>
 **[grammar.module.name]** A module in a source directory must have a header, and its name must
@@ -52,12 +50,13 @@ list. An import after a declaration is a syntax error.
 **[grammar.module.declarations]** A module has at least one declaration.
 
 <a id="grammar.module.effects"></a>
-**[grammar.module.effects]** Ports and effect modules follow these rules (elm 0.19.1
-`Parse/Module.hs` `checkEffects`); breaking any is a syntax error:
-- only a `port module` may declare ports, and a `port module` must declare at least one;
-- a package may have neither ports nor port modules;
-- an `effect module` is allowed only in the `elm` and `elm-explorations` packages, and
-  declares no ports.
+**[grammar.module.effects]** An `effect module` is allowed only in the `elm` and
+`elm-explorations` packages; elsewhere it is a syntax error.
+
+<a id="grammar.module.ports"></a>
+**[grammar.module.ports]** There are no ports, and `port` is a name like any other. A file that
+starts with `port module`, and a declaration that starts with `port name :`, are Elm's: they are
+syntax errors that say so.
 
 Node kinds: `File`, `ModuleHeader`, `ModuleName`, `EffectManager`, `ManagerField`, `Exposing`,
 `ExposeAll`, `ExposedName`, `ExposedOperator`, `Import`, `ImportAlias`.
@@ -76,7 +75,6 @@ Instance   ::= "instance" ( Context "=>" )? Constraint ( "where" Value+ )?
 Qualified  ::= ( Context "=>" )? Type
 Context    ::= Constraint | "(" Constraint ( "," Constraint )+ ")"
 Constraint ::= Upper TypeTerm
-Port       ::= "port" lower ":" Type
 Infix      ::= "infix" ( "left" | "right" | "non" ) Digit "(" Operator ")" "=" lower
 ```
 
@@ -118,7 +116,7 @@ and precedence (a single digit). Infix declarations are allowed only in the `elm
 `infix …` is read as a value declaration (and fails as one).
 
 Node kinds: `ValueDecl` (with its `Annotation` inside), `TypeAlias`, `CustomType` with
-`Variant` children and a `Deriving`, `ClassDecl`, `InstanceDecl`, `PortDecl`, `InfixDecl`; `Error` and `Missing` mark recovery.
+`Variant` children and a `Deriving`, `ClassDecl`, `InstanceDecl`, `InfixDecl`; `Error` and `Missing` mark recovery.
 
 ## 3.3 Types
 
@@ -222,5 +220,4 @@ arguments), `EBinOps` (operands with `Operator` nodes between them, flat; preced
 later), `EOperatorRef`, `EAccess` (record, then the field token), `EAccessor`, `EList`,
 `ETuple`, `EUnit`, `EParen`, `ERecord` and `ERecordUpdate` (with `EField` children), `EIf` (flat:
 conditions and branches alternating, then the final `else`), `ECase` (scrutinee, then
-`CaseBranch` nodes), `ELet` (`ValueDecl` and `LetDestructure` nodes, then the body), `ELambda`,
-`EGlsl`.
+`CaseBranch` nodes), `ELet` (`ValueDecl` and `LetDestructure` nodes, then the body), `ELambda`.

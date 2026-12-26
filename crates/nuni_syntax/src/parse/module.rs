@@ -3,7 +3,7 @@
 
 use nuni_base::{Span, codes};
 
-use super::{Ctx, DOT_DOT, Effects, Mark, Parser};
+use super::{Ctx, DOT_DOT, Mark, Parser};
 use crate::cst::SyntaxKind;
 use crate::lex::TokenKind;
 use crate::messages;
@@ -16,27 +16,31 @@ impl Parser<'_> {
         Span::new(self.file, s, e)
     }
 
-    /// `module …`, `port module …` or `effect module … where { … }` (`chompHeader`), then the
+    /// `module …` or `effect module … where { … }` (`chompHeader`), then the
     /// module's doc comment if one follows on a fresh line (`chompModuleDocCommentSpace`).
     pub(super) fn header(&mut self) {
         let m = self.mark();
         let start = self.pos;
-        // The header's first token is at the item's start (a boundary), so it is consumed
-        // directly; `module` after `port` or `effect` must continue the line.
-        let (effects, prefixed): (fn(Span) -> Effects, bool) = match self.peek() {
-            Some(TokenKind::KwModule) => (Effects::Plain, false),
-            Some(TokenKind::KwPort) => (Effects::Ports, true),
-            _ => (Effects::Manager, true),
-        };
-        self.bump();
-        if prefixed && !self.eat(TokenKind::KwModule) {
-            self.error(codes::PARSE_ERROR, messages::MISSING_MODULE_KEYWORD);
-            self.finish(SyntaxKind::ModuleHeader, m);
-            return;
+        let manager = self.at_ctx(Ctx::Effect);
+        if self.at_ctx(Ctx::Port) {
+            self.error(codes::NO_PORTS, messages::NO_PORTS);
         }
-        self.effects = effects(self.span_from(start));
+        // The header's first token is at the item's start (a boundary), so it is consumed
+        // directly; `module` after `effect` must continue the line.
+        if self.peek() != Some(TokenKind::KwModule) {
+            self.bump();
+            if !self.continues() || self.peek() != Some(TokenKind::KwModule) {
+                self.error(codes::PARSE_ERROR, messages::MISSING_MODULE_KEYWORD);
+                self.finish(SyntaxKind::ModuleHeader, m);
+                return;
+            }
+        }
+        self.bump();
+        if manager {
+            self.manager = Some(self.span_from(start));
+        }
         self.module_name();
-        if matches!(self.effects, Effects::Manager(_)) {
+        if manager {
             self.effect_manager();
         }
         if self.expect(TokenKind::KwExposing, messages::MISSING_EXPOSING) {
@@ -204,7 +208,7 @@ impl Parser<'_> {
     }
 
     /// A top-level declaration (`Parse/Declaration.hs` `declaration`): an optional doc comment
-    /// (followed by a fresh line), then a type, port or value declaration.
+    /// (followed by a fresh line), then a type or value declaration.
     pub(super) fn decl(&mut self) {
         let m = self.mark();
         if self.peek() == Some(TokenKind::DocComment) {
@@ -223,9 +227,19 @@ impl Parser<'_> {
         }
         match self.peek() {
             Some(TokenKind::KwType) => self.type_decl(m),
-            Some(TokenKind::KwPort) => self.port_decl(m),
             Some(TokenKind::KwClass) => self.class_decl(m),
             Some(TokenKind::KwInstance) => self.instance_decl(m),
+            // Elm's `port name : type`.
+            Some(TokenKind::LowerName)
+                if self.at_ctx(Ctx::Port)
+                    && self.peek_at(1) == Some(TokenKind::LowerName)
+                    && self.peek_at(2) == Some(TokenKind::Colon) =>
+            {
+                self.error(codes::NO_PORTS, messages::NO_PORTS);
+                self.bump();
+                self.bump_to_boundary();
+                self.finish(SyntaxKind::Error, m);
+            }
             Some(TokenKind::LowerName) => self.value_decl(m),
             _ => {
                 let msg = match self.peek() {
@@ -419,23 +433,5 @@ impl Parser<'_> {
     /// Whether a definition (or an annotation) starts here: a lower name.
     fn starts_definition(&self) -> bool {
         self.peek() == Some(TokenKind::LowerName)
-    }
-
-    /// `port name : type` (`portDecl`).
-    fn port_decl(&mut self, m: Mark) {
-        self.bump(); // port
-        if self.peek() == Some(TokenKind::LowerName) && self.continues() {
-            let span = self.span_at(0);
-            // Elm's `categorizeDecls` conses ports onto a list, so `NoPortsInPackage` names
-            // the last one.
-            self.last_port = Some(span);
-            self.bump();
-        } else {
-            self.error(codes::PARSE_ERROR, messages::MISSING_PORT_NAME);
-        }
-        if self.expect(TokenKind::Colon, messages::MISSING_PORT_COLON) {
-            self.tipe();
-        }
-        self.finish(SyntaxKind::PortDecl, m);
     }
 }

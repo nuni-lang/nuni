@@ -33,7 +33,7 @@ newtype_index!(
 pub enum SyntaxKind {
     /// The whole file: `ModuleHeader?`, `Import*`, `InfixDecl*`, declarations, `Eof`.
     File,
-    /// `module M exposing (…)`, `port module …`, or `effect module M where { … } exposing (…)`;
+    /// `module M exposing (…)`, or `effect module M where { … } exposing (…)`;
     /// the keywords are its tokens, and the module doc comment (if any) is its last token.
     ModuleHeader,
     /// A module name (`A.B`).
@@ -66,8 +66,6 @@ pub enum SyntaxKind {
     CustomType,
     /// `Ctor t …` in a custom type.
     Variant,
-    /// `port name : type`.
-    PortDecl,
     /// `class [ctx =>] Name a where …`: its methods are `Annotation`s, or `ValueDecl`s when
     /// they have a default definition.
     ClassDecl,
@@ -145,8 +143,6 @@ pub enum SyntaxKind {
     ELet,
     /// `do` and its lines: `DoBind` and `DoLet` nodes and expressions, the last an expression.
     EDo,
-    /// `[glsl| … |]` (rejected: GLSL is not supported).
-    EGlsl,
 
     /// An operator in a chain: one or more touching operator-character tokens.
     Operator,

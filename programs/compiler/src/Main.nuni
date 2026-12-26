@@ -275,7 +275,7 @@ count source =
             Lexer.lex source
 
         parsed =
-            Parse.Module.parse { isKernel = False, isPackage = False } lexed
+            Parse.Module.parse { isKernel = False } lexed
     in
     { tokens = List.length lexed.tokens
     , nodes = List.length parsed.nodes
@@ -318,7 +318,7 @@ tree path source =
             Lexer.lex source
 
         parsed =
-            Parse.Module.parse { isKernel = False, isPackage = False } lexed
+            Parse.Module.parse { isKernel = False } lexed
     in
     Console.write (Dump.nodes parsed.nodes)
         |> Task.andThen (\_ -> printProblems (Dump.problems path lexed (List.map Program.problem parsed.problems)))

@@ -1,0 +1,14 @@
+-- nuni-test: lex.name.reserved
+-- expect: accept
+-- expect-type: f : elm/core:Basics.Int -> elm/core:Basics.Int
+-- expect-type: port : elm/core:Basics.Int
+module Main exposing (..)
+
+
+port : Int
+port =
+    8000
+
+
+f port_ =
+    { port = port_ + port }.port

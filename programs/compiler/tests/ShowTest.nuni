@@ -10,7 +10,7 @@ import Tree exposing (Tree)
 
 tree : String -> Tree
 tree source =
-    Tree.parse { isKernel = False, isPackage = False } (Bytes.fromString source) |> Tuple.first
+    Tree.parse { isKernel = False } (Bytes.fromString source) |> Tuple.first
 
 
 problem : Int -> Int -> Report

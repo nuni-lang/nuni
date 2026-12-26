@@ -86,7 +86,7 @@ directly followed by a name character (`_x`, `_1`) is a syntax error wherever it
 
 <a id="lex.name.reserved"></a>
 **[lex.name.reserved]** These words are reserved and are never names: `if then else case of
-let in type module where import exposing as port class instance deriving do`. The words `alias`, `infix`, `effect`,
+let in type module where import exposing as class instance deriving do`. The words `alias`, `infix`, `effect`,
 `left`, `right` and `non` are ordinary names that have a special meaning only in the
 positions the grammar gives them.
 

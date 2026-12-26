@@ -108,7 +108,7 @@ impl Frame {
             {
                 deeper
             }
-            (S::Annotation | S::PortDecl | S::TField, Token(T::Colon), _) if multi => deeper,
+            (S::Annotation | S::TField, Token(T::Colon), _) if multi => deeper,
             (S::CustomType, _, Token(T::Equals | T::Bar) | Node(S::Deriving)) if multi => deeper,
             (S::ClassDecl | S::InstanceDecl, _, Node(S::Annotation | S::ValueDecl)) => {
                 let method = matches!(left, Node(S::Annotation | S::ValueDecl));

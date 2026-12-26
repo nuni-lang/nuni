@@ -151,7 +151,6 @@ const KINDS: &[&str] = &[
     "TypeAlias",
     "CustomType",
     "Variant",
-    "PortDecl",
     "PVar",
     "PAnything",
     "PLiteral",
@@ -181,7 +180,6 @@ const KINDS: &[&str] = &[
     "EIf",
     "ECase",
     "ELet",
-    "EGlsl",
     "Operator",
     "EField",
     "CaseBranch",
@@ -201,8 +199,8 @@ const KINDS: &[&str] = &[
 
 #[test]
 fn dump_cst_shows_every_node_kind() {
-    // An effect header outside the kernel still parses (the rule is a diagnostic); the GLSL
-    // block, the `Error` (a stray `)`) and the `Missing` (no body) are errors, as intended.
+    // An effect header outside the kernel still parses (the rule is a diagnostic); the
+    // `Error` (a stray `)`) and the `Missing` (no body) are errors, as intended.
     let everything = "effect module Main where { command = C } exposing (..)\n\
         \n\
         import A.B as C exposing (Maybe(..), (+), x)\n\
@@ -214,9 +212,6 @@ fn dump_cst_shows_every_node_kind() {
         type T = A Int | B\n\
         \n\
         \n\
-        port p : Int -> Cmd msg\n\
-        \n\
-        \n\
         f : a -> a\n\
         f _ (x :: xs as l) (A 1) () (y) ( a, b ) [] { r } =\n\
         \x20   let\n\
@@ -225,10 +220,6 @@ fn dump_cst_shows_every_node_kind() {
         \x20   in\n\
         \x20   case -x of\n\
         \x20       _ -> if r.a then \\z -> f (z) .b else [ { o | g = () } , { h = (1, 2) } ] ++ g y\n\
-        \n\
-        \n\
-        s =\n\
-        \x20   [glsl| |]\n\
         \n\
         \n\
         e = )\n\

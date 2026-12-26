@@ -161,7 +161,7 @@ parse : Source -> Parsed
 parse source =
     let
         ( tree, problems ) =
-            Tree.parse { isKernel = source.isLibrary, isPackage = source.isLibrary } source.text
+            Tree.parse { isKernel = source.isLibrary } source.text
     in
     { source = source, tree = tree, header = Resolve.Module.header { isCore = source.isCore } tree, syntax = List.map problem problems }
 

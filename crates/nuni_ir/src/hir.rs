@@ -430,16 +430,7 @@ pub struct AliasDecl {
     pub exposed: bool,
 }
 
-/// What a value that is not a definition is.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum OtherValueKind {
-    /// A `port`.
-    Port,
-    /// An effect manager's generated `command` or `subscription`.
-    Effect,
-}
-
-/// A top-level value that is not a definition: value `defs.len() + k` of the module is the
+/// An effect manager's generated `command` or `subscription`: value `defs.len() + k` of the module is the
 /// `k`th of these.
 #[derive(Clone, Debug)]
 pub struct OtherValue {
@@ -447,10 +438,6 @@ pub struct OtherValue {
     pub name: Symbol,
     /// Byte range of the name.
     pub name_span: ByteRange,
-    /// What it is.
-    pub kind: OtherValueKind,
-    /// A port's type.
-    pub annotation: Option<AnnId>,
     /// Whether the module exposes it.
     pub exposed: bool,
 }
@@ -508,7 +495,7 @@ pub struct Hir {
     pub unions: Vec<UnionDecl>,
     /// Type aliases, in source order.
     pub aliases: Vec<AliasDecl>,
-    /// Ports, then effect-manager functions.
+    /// Effect-manager functions.
     pub other_values: Vec<OtherValue>,
     /// An effect module's `command` union (`MyCmd`), an index into `unions`: the generated
     /// `command : MyCmd msg -> Cmd msg` is typed from it (M4).

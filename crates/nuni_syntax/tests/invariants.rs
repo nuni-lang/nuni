@@ -235,8 +235,6 @@ fn lexical_errors_by_rule() {
         ("x = 0x7FFFFFFFFFFFFFFF", None),
         ("x = \"a\\\nb\"", Some(BAD_ESCAPE)),
         ("x = §", Some(INVALID_CHARACTER)),
-        ("x = [glsl| void main() {} |]", None),
-        ("x = [glsl| void", Some(UNTERMINATED_LITERAL)),
         ("x = Foo. 1", Some(BAD_NAME)),
         ("x = Foo.Bar.baz", None),
         ("x = Foo.if", None),
@@ -298,7 +296,8 @@ fn token_classes() {
         kinds("( ) [ ] { } , \\ _"),
         [LParen, RParen, LBracket, RBracket, LBrace, RBrace, Comma, Backslash, Underscore]
     );
-    assert_eq!(kinds("x = [glsl| a |]"), [LowerName, Equals, Glsl]);
+    // Neither is a word of nuni, as they are of Elm.
+    assert_eq!(kinds("port [glsl| a"), [LowerName, LBracket, LowerName, Bar, LowerName]);
     assert_eq!(kinds("{-| d -} x"), [DocComment, LowerName]);
     assert_eq!(kinds("A.B.c D.E"), [QualLower, QualUpper]);
     assert_eq!(kinds("§"), [Invalid]);

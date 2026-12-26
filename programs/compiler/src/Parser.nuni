@@ -85,7 +85,6 @@ type alias Parser =
     , reported : Bool
     , tooDeep : Bool
     , effects : Effects
-    , lastPort : Maybe Report
     }
 
 
@@ -97,20 +96,17 @@ type alias Span =
     }
 
 
-{-| Kernel packages may define operators and effect modules. Packages may not have ports.
+{-| Kernel packages may define operators and effect modules.
 -}
 type alias Options =
     { isKernel : Bool
-    , isPackage : Bool
     }
 
 
-{-| What a module's header says about its effects, with the first and last byte of its first words.
+{-| Whether a module's header says `effect module`, with the first and last byte of that.
 -}
 type Effects
-    = Headerless
-    | Plain Int Int
-    | Ports Int Int
+    = NoEffects
     | Manager Int Int
 
 
@@ -132,8 +128,7 @@ start options lexed =
     , broken = []
     , reported = False
     , tooDeep = False
-    , effects = Headerless
-    , lastPort = Nothing
+    , effects = NoEffects
     }
 
 
@@ -658,9 +653,6 @@ reserved problem token =
 
             KwType ->
                 Just (ReservedWord "type")
-
-            KwPort ->
-                Just (ReservedWord "port")
 
             KwWhere ->
                 Just (ReservedWord "where")

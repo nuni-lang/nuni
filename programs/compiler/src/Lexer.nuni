@@ -431,11 +431,7 @@ scan source start =
             single RParen
 
         '[' ->
-            if Bytes.slice start (start + 6) source == glslStart then
-                glsl source start
-
-            else
-                single LBracket
+            single LBracket
 
         ']' ->
             single RBracket
@@ -524,26 +520,6 @@ upperName source start kind end =
 
     else
         Lexeme kind end []
-
-
-glslStart : Bytes
-glslStart =
-    Bytes.fromString "[glsl|"
-
-
-glslEnd : Bytes
-glslEnd =
-    Bytes.fromString "|]"
-
-
-glsl : Bytes -> Int -> Lexeme
-glsl source start =
-    case Bytes.indexOf glslEnd (start + 6) source of
-        Just at ->
-            Lexeme Glsl (at + 2) []
-
-        Nothing ->
-            unclosed Glsl start (Bytes.width source) UnclosedGlsl []
 
 
 unclosed : Kind -> Int -> Int -> Problem -> List Report -> Lexeme

@@ -6,7 +6,7 @@ use nuni_syntax::{ParseOptions, SourceText, lex, parse};
 fn example(input: &str, expected: &str) {
     let read = |text: &SourceText| {
         let kernel = input.starts_with("effect module");
-        let opts = ParseOptions { kernel, package: kernel };
+        let opts = ParseOptions { kernel };
         let tree = parse(lex(text, FileId(0)), FileId(0), opts).0;
         assert!(tree.diagnostics.is_empty(), "{:?}", tree.diagnostics);
         tree
@@ -143,11 +143,7 @@ x =
 }
 
 #[test]
-fn ports_and_kernel_syntax() {
-    example(
-        "port module A exposing(..)\nport send:String->Cmd msg",
-        "port module A exposing (..)\n\n\nport send : String -> Cmd msg\n",
-    );
+fn kernel_syntax() {
     example(
         r"effect module A where{command=C,subscription=S}exposing(..)
 infix left 5 (++)=append

@@ -1,17 +1,17 @@
 //! Declarations: union types, aliases and their types (`Environment/Local.hs`, `Type.hs`),
-//! `infix` declarations, ports and effect managers (`Effects.hs`), and the module's
+//! `infix` declarations, effect managers (`Effects.hs`), and the module's
 //! `exposing` list (`Module.hs` `canonicalizeExports`).
 
 use nuni_base::hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use nuni_base::{ByteRange, Symbol, codes, graph};
 use nuni_ir::{
     AliasDecl, AnnId, AnnKind, Assoc, BinopDecl, CtorDecl, GlobalRef, ItemKind, ItemRef, TyCon,
-    TypeId, TypeNode, TypeTable, TypeView, UnionDecl, Visibility,
+    UnionDecl, Visibility,
 };
 use nuni_syntax::NodeId;
 use nuni_syntax::ast::{self, Type};
 
-use super::messages::{self, PortProblem, Subject, TypeDecl};
+use super::messages::{self, Subject, TypeDecl};
 
 use super::Lower;
 use super::env::Exposed;
@@ -480,98 +480,6 @@ impl Lower<'_> {
         }
     }
 
-    /// Ports: their types, which must be `payload -> Cmd msg` or `(payload -> msg) -> Sub msg`
-    /// with a payload JSON can carry (`Effects.hs` `canonicalizePort`, `checkPayload`).
-    pub(super) fn ports(&mut self, ports: &[ast::PortDecl<'_>]) {
-        // `declare_values` gave each named port its value, in order, first.
-        let named: Vec<_> = ports.iter().filter(|&&p| self.port_name(p).is_some()).collect();
-        for (k, &&p) in named.iter().enumerate() {
-            let Some(other) = self.hir.other_values.get(k) else { break };
-            if other.kind != nuni_ir::OtherValueKind::Port {
-                break;
-            }
-            let node = p.syntax().id();
-            if self.c.tree.node(node).errored() {
-                let at = self.c.tree.extent(node);
-                self.hir.other_values[k].annotation = Some(self.push_ann(AnnKind::Error, at));
-                continue;
-            }
-            let Some(ty) = p.tipe() else { continue };
-            let errors_before = self.diags.len();
-            let ann = self.ty(ty);
-            self.hir.other_values[k].annotation = Some(ann);
-            if self.diags.len() > errors_before {
-                continue; // already rejected
-            }
-            let at = self.hir.other_values[k].name_span;
-            let mut b = self.builder();
-            let ty = b.ann(ann);
-            // A type cut at the depth is reported as such, not judged as a port's.
-            if b.cut().is_some() {
-                self.depth_limit(ann);
-                continue;
-            }
-            if let Err(why) = self.check_port(b.table(), ty) {
-                let name = self.hir.other_values[k].name;
-                let msg = messages::bad_port(self.text(name), why);
-                self.names(codes::BAD_PORT, at, msg);
-            }
-        }
-    }
-
-    /// Whether `ty`, a port's type in `tt`, is one a port may have.
-    fn check_port(&self, tt: &TypeTable, ty: TypeId) -> Result<(), PortProblem> {
-        let carried = |t| {
-            nuni_ir::elm_compat::payload_ok(tt, self.c.interner, t).map_err(PortProblem::Payload)
-        };
-        // `Type.delambda (Type.deepDealias t)`, from the right.
-        let mut parts = Vec::new();
-        let mut cur = tt.unalias(ty);
-        while let TypeView::Fn(a, r) = tt.view(cur) {
-            parts.push(a);
-            cur = tt.unalias(r);
-        }
-        let result = tt.view(cur).to_node();
-        match result {
-            TypeNode::App(c, args) if args.len() == 1 && c == TyCon::CMD => {
-                let msg = tt.unalias(args[0]);
-                match parts.as_slice() {
-                    [] => Err(PortProblem::NoPayload),
-                    [payload] => {
-                        if !matches!(tt.view(msg), TypeView::Var { .. }) {
-                            return Err(PortProblem::OutgoingCommand);
-                        }
-                        carried(*payload)
-                    }
-                    _ => Err(PortProblem::OutgoingArity),
-                }
-            }
-            TypeNode::App(c, args) if args.len() == 1 && c == TyCon::SUB => {
-                let msg2 = tt.unalias(args[0]);
-                match parts.as_slice() {
-                    [f] => {
-                        let f = tt.unalias(*f);
-                        match tt.view(f).to_node() {
-                            TypeNode::Fn(incoming, m1) => {
-                                let m1 = tt.unalias(m1);
-                                match (tt.view(m1), tt.view(msg2)) {
-                                    (
-                                        TypeView::Var { name: n1, .. },
-                                        TypeView::Var { name: n2, .. },
-                                    ) if n1 == n2 => carried(incoming),
-                                    _ => Err(PortProblem::Incoming),
-                                }
-                            }
-                            _ => Err(PortProblem::Incoming),
-                        }
-                    }
-                    _ => Err(PortProblem::Incoming),
-                }
-            }
-            _ => Err(PortProblem::NotCmdOrSub),
-        }
-    }
-
     /// An effect manager's checks: its `command`/`subscription` types are unions of the
     /// module, and it defines `init`, `onEffects`, `onSelfMsg` and `cmdMap`/`subMap`
     /// (`Effects.hs` `verifyManager`, `verifyEffectType`).
@@ -662,18 +570,12 @@ impl Lower<'_> {
                     }
                     Some(&i) => {
                         let i = i.index() as usize;
-                        let ndefs = self.hir.defs.len();
-                        if i < ndefs {
+                        // Not an effect manager's function, which comes after the definitions.
+                        let defined = i < self.hir.defs.len();
+                        if defined {
                             self.hir.defs[nuni_ir::DefIndex(i as u32)].exposed = true;
-                            true
-                        } else if self.hir.other_values[i - ndefs].kind
-                            == nuni_ir::OtherValueKind::Port
-                        {
-                            self.hir.other_values[i - ndefs].exposed = true;
-                            true
-                        } else {
-                            false
                         }
+                        defined
                     }
                     None => false,
                 },

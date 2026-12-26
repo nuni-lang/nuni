@@ -5,7 +5,7 @@
 //!
 //! - [`module`]: the header, imports, infix declarations and declarations (`Parse/Module.hs`,
 //!   `Parse/Declaration.hs`), including every Syntax-phase rule there: annotation and definition
-//!   pairing, doc comment slots, and the `checkEffects` table for ports and effect modules;
+//!   pairing, doc comment slots, and where effect modules are allowed;
 //! - [`types`] (`Parse/Type.hs`) and [`patterns`] (`Parse/Pattern.hs`);
 //! - [`expr`]: expressions, with `case` and `let` layout (`Parse/Expression.hs`).
 //!
@@ -47,8 +47,6 @@ pub struct ParseOptions {
     /// A kernel package (author `elm` or `elm-explorations`): infix declarations and effect
     /// modules are allowed.
     pub kernel: bool,
-    /// A package rather than an application: port modules and ports are not allowed.
-    pub package: bool,
 }
 
 /// Words that are keywords only in position (`Parse/Keyword.hs`); they lex as lower names.
@@ -61,25 +59,13 @@ enum Ctx {
     Right,
     Non,
     Effect,
+    Port,
     Command,
     Subscription,
 }
 
-const CTX_WORDS: [&str; 8] =
-    ["alias", "infix", "left", "right", "non", "effect", "command", "subscription"];
-
-/// The module's effects, as the header declares them (`Parse/Module.hs` `Effects`).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Effects {
-    /// No header.
-    Headerless,
-    /// `module …`, with the header's span.
-    Plain(Span),
-    /// `port module …`.
-    Ports(Span),
-    /// `effect module …`.
-    Manager(Span),
-}
+const CTX_WORDS: [&str; 9] =
+    ["alias", "infix", "left", "right", "non", "effect", "port", "command", "subscription"];
 
 struct Parser<'t> {
     toks: &'t Tokens,
@@ -102,8 +88,9 @@ struct Parser<'t> {
     /// The local name symbol of each significant token, or [`NO_SYM`].
     sig_sym: Vec<u32>,
     /// The local symbols of [`CTX_WORDS`].
-    ctx_syms: [u32; 8],
-    effects: Effects,
+    ctx_syms: [u32; 9],
+    /// Where the header says `effect module`, if it does.
+    manager: Option<Span>,
     /// The layout indent: a token continues a construct when its column is greater
     /// (`Parse/Primitives.hs` state `_indent`); 0 at the top level.
     indent: u32,
@@ -114,8 +101,6 @@ struct Parser<'t> {
     first_ok: Option<usize>,
     /// The column of the innermost `do`'s lines ([`Parser::continues_do_line`]).
     do_column: Option<u32>,
-    /// The span of the last port declaration's name, if any.
-    last_port: Option<Span>,
 }
 
 /// No name at this significant token.
@@ -537,11 +522,6 @@ impl<'t> Parser<'t> {
         })
     }
 
-    /// The span of the significant token at `self.pos + k`, else the current one's.
-    fn span_at(&self, k: usize) -> Span {
-        self.span_of(self.pos + k).unwrap_or_else(|| self.span_of_current())
-    }
-
     /// Reports an error at the current token: the item's first one is its diagnostic.
     fn error(&mut self, code: DiagCode, msg: Message) {
         self.error_at(code, self.pos, msg);
@@ -634,10 +614,11 @@ impl<'t> Parser<'t> {
             self.skip_to_boundary();
             self.end_item();
         }
-        // `chompHeader`: `module`, `port module`, or `effect module` (the `port` and `effect`
-        // keywords commit to a header, so a headerless file cannot start with them).
-        if matches!(self.peek(), Some(TokenKind::KwModule | TokenKind::KwPort))
+        // `chompHeader`: `module` or `effect module` (`effect` commits to a header, so a headerless
+        // file cannot start with it), or Elm's `port module`, to say that there is none.
+        if self.peek() == Some(TokenKind::KwModule)
             || self.at_ctx(Ctx::Effect)
+            || self.at_ctx(Ctx::Port) && self.peek_at(1) == Some(TokenKind::KwModule)
         {
             self.begin_item();
             self.header();
@@ -667,48 +648,18 @@ impl<'t> Parser<'t> {
             self.decl();
             self.end_item();
         }
-        self.check_effects();
+        // Checked after the whole module parsed: one with a syntax error is not told of this too.
+        if let Some(header) = self.manager
+            && !self.opts.kernel
+            && !self.diags.iter().any(|d| d.phase == Phase::Syntax)
+        {
+            let (code, msg) = (codes::EFFECT_OUTSIDE_KERNEL, messages::EFFECT_MODULE_OUTSIDE_KERNEL);
+            self.diags.push(Diagnostic::error(Phase::Syntax, code, header, msg.text()));
+        }
         // Eof owns the trailing trivia.
         let n_tokens = self.toks.len() as u32;
         self.push_node(SyntaxKind::Eof, 0, self.after_prev(), n_tokens, 1);
         self.push_node(SyntaxKind::File, 0, 0, n_tokens, self.nodes.len() + 1);
-    }
-
-    /// Elm's `checkEffects` (`Parse/Module.hs:108-137`), after the whole module parsed: which
-    /// headers may have ports, and where effect modules are allowed. A module that already has
-    /// a syntax error gets none of these (Elm checks only a module that parsed).
-    fn check_effects(&mut self) {
-        if self.diags.iter().any(|d| d.phase == Phase::Syntax) {
-            return;
-        }
-        let (opts, port) = (self.opts, self.last_port);
-        let problem = match self.effects {
-            Effects::Headerless => None,
-            Effects::Plain(header) => port.map(|p| {
-                if opts.package {
-                    (codes::PORTS_IN_PACKAGE, p, messages::PORT_IN_PACKAGE)
-                } else {
-                    (codes::UNEXPECTED_PORT, header, messages::PORT_OUTSIDE_PORT_MODULE)
-                }
-            }),
-            Effects::Ports(header) if opts.package => {
-                Some((codes::PORTS_IN_PACKAGE, header, messages::PORT_MODULE_IN_PACKAGE))
-            }
-            Effects::Ports(header) => port.is_none().then_some((
-                codes::NO_PORTS,
-                header,
-                messages::PORT_MODULE_WITHOUT_PORTS,
-            )),
-            Effects::Manager(header) if !opts.kernel => {
-                Some((codes::EFFECT_OUTSIDE_KERNEL, header, messages::EFFECT_MODULE_OUTSIDE_KERNEL))
-            }
-            Effects::Manager(header) => {
-                port.map(|_| (codes::UNEXPECTED_PORT, header, messages::PORT_IN_EFFECT_MODULE))
-            }
-        };
-        if let Some((code, span, msg)) = problem {
-            self.diags.push(Diagnostic::error(Phase::Syntax, code, span, msg.text()));
-        }
     }
 }
 
@@ -748,12 +699,11 @@ pub fn parse(
         limited: false,
         sig_sym,
         ctx_syms,
-        effects: Effects::Headerless,
+        manager: None,
         indent: 0,
         minus_sym,
         first_ok: None,
         do_column: None,
-        last_port: None,
     };
     p.file();
     let Parser { nodes, diags, file, .. } = p;

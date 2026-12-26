@@ -343,8 +343,6 @@ title report =
 
             1006 -> "UNEXPECTED CHARACTER"
 
-            1007 -> "UNSUPPORTED SYNTAX"
-
             1008 -> "MODULE NAME MISMATCH"
 
             1009 -> "UNEXPECTED INDENTATION"
@@ -360,12 +358,6 @@ title report =
             1014 -> "BAD CHARACTER"
 
             1015 -> "PORT PROBLEM"
-
-            1016 -> "PORT PROBLEM"
-
-            1017 -> "PORT PROBLEM"
-
-            3023 -> "PORT PROBLEM"
 
             1018 -> "EFFECT MODULE PROBLEM"
 

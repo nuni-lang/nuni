@@ -89,8 +89,6 @@ pub mod codes {
     pub const UNTERMINATED_LITERAL: DiagCode = DiagCode(1005);
     /// A byte sequence that is not part of any token.
     pub const INVALID_CHARACTER: DiagCode = DiagCode(1006);
-    /// A construct outside the grammar nuni currently implements.
-    pub const UNSUPPORTED_SYNTAX: DiagCode = DiagCode(1007);
     /// A module header whose name does not match the file's path.
     pub const MODULE_NAME_MISMATCH: DiagCode = DiagCode(1008);
     /// A declaration that does not start at column 1.
@@ -105,12 +103,8 @@ pub mod codes {
     pub const BAD_ESCAPE: DiagCode = DiagCode(1013);
     /// A char literal that does not hold exactly one character.
     pub const BAD_CHAR: DiagCode = DiagCode(1014);
-    /// A port in a module that is not a `port module` (or in an effect module).
-    pub const UNEXPECTED_PORT: DiagCode = DiagCode(1015);
-    /// A `port module` that declares no ports.
-    pub const NO_PORTS: DiagCode = DiagCode(1016);
-    /// A port or a `port module` in a package.
-    pub const PORTS_IN_PACKAGE: DiagCode = DiagCode(1017);
+    /// A port or a `port module` of Elm.
+    pub const NO_PORTS: DiagCode = DiagCode(1015);
     /// An `effect module` outside the elm and elm-explorations packages.
     pub const EFFECT_OUTSIDE_KERNEL: DiagCode = DiagCode(1018);
     /// A source file that is not valid UTF-8 (Elm refuses to read it).
@@ -173,8 +167,6 @@ pub mod codes {
     pub const DUPLICATE_FIELD: DiagCode = DiagCode(3021);
     /// A tuple type of more than three parts.
     pub const TUPLE_TOO_LARGE: DiagCode = DiagCode(3022);
-    /// A port whose type is not allowed.
-    pub const BAD_PORT: DiagCode = DiagCode(3023);
     /// An effect manager missing its types or functions.
     pub const EFFECT_PROBLEM: DiagCode = DiagCode(3024);
     /// `exposing (Alias(..))` in a module header.

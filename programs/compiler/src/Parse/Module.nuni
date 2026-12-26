@@ -145,14 +145,15 @@ header parser =
     in
     case kind parser of
         KwModule ->
-            item (\inside -> inside |> bump |> headerFrom (Plain first) (mark inside)) parser
-
-        KwPort ->
-            item (\inside -> inside |> bump |> prefixedHeader (Ports first) (mark inside)) parser
+            item (\inside -> inside |> bump |> headerFrom (always NoEffects) (mark inside)) parser
 
         _ ->
             if atText "effect" parser then
                 item (\inside -> inside |> bump |> prefixedHeader (Manager first) (mark inside)) parser
+
+            else if atText "port" parser && kindAt 1 parser == KwModule then
+                -- A module of Elm.
+                item (\inside -> inside |> error NoPorts |> bump |> prefixedHeader (always NoEffects) (mark inside)) parser
 
             else
                 parser
@@ -392,13 +393,14 @@ declarationFrom from parser =
     in
     case kind parser of
         LowerName ->
-            value from parser
+            if atText "port" parser && kindAt 1 parser == LowerName && kindAt 2 parser == Colon then
+                misplaced NoPorts
+
+            else
+                value from parser
 
         KwType ->
             typeDeclaration from parser
-
-        KwPort ->
-            port_ from parser
 
         KwClass ->
             class_ from parser
@@ -582,29 +584,11 @@ whereBlock rule problem =
     whenEaten KwWhere (alignedBlock rule (\p -> kind p == LowerName) problem) identity
 
 
-port_ : Mark -> Parser -> Parser
-port_ from parser =
-    parser
-        |> bump
-        |> portName
-        |> expectThen Colon MissingPortColon Type.tipe
-        |> finish PortDecl from
-
-
-portName : Parser -> Parser
-portName parser =
-    if kind parser == LowerName && continues parser then
-        bump { parser | lastPort = Just (reportHere PortInPackage parser) }
-
-    else
-        error MissingPortName parser
-
-
 
 -- AFTER ALL DECLARATIONS
 
 
-{-| Which modules may have ports and effects. A module with other problems has none of these.
+{-| Only a kernel package may have effects. A module with other problems is not told of this too.
 -}
 checkEffects : Parser -> Parser
 checkEffects parser =
@@ -617,37 +601,13 @@ checkEffects parser =
 
 effectProblems : Parser -> List Report
 effectProblems parser =
-    let
-        { isKernel, isPackage } =
-            parser.options
-    in
-    case ( parser.effects, parser.lastPort ) of
-        ( Plain first end, Just report ) ->
-            if isPackage then
-                [ report ]
-
-            else
-                [ Report first end PortOutsidePortModule ]
-
-        ( Ports first end, lastPort ) ->
-            if isPackage then
-                [ Report first end PortModuleInPackage ]
-
-            else if lastPort == Nothing then
-                [ Report first end PortModuleWithoutPorts ]
-
-            else
+    case parser.effects of
+        Manager first end ->
+            if parser.options.isKernel then
                 []
 
-        ( Manager first end, lastPort ) ->
-            if not isKernel then
+            else
                 [ Report first end EffectModuleOutsideKernel ]
-
-            else if lastPort /= Nothing then
-                [ Report first end PortInEffectModule ]
-
-            else
-                []
 
         _ ->
             []

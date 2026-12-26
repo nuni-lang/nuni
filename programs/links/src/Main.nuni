@@ -27,8 +27,8 @@ type alias Service =
 main : Task String ()
 main =
     case Env.arguments of
-        [ port_, path ] ->
-            case String.toInt port_ of
+        [ port, path ] ->
+            case String.toInt port of
                 Just number ->
                     Store.open path (serve number)
 
@@ -45,10 +45,10 @@ usage =
 
 
 serve : Int -> Database -> Task String ()
-serve port_ database =
+serve port database =
     do
         service <- start database
-        Http.serve { host = "127.0.0.1", port_ = port_, limit = 10000 } (respond service)
+        Http.serve { host = "127.0.0.1", port = port, limit = 10000 } (respond service)
 
 
 {-| The service on a database, with nobody signed in.

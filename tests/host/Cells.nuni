@@ -151,8 +151,8 @@ handle state connection =
 
 
 client : Int -> Int -> Task String ()
-client port_ n =
-    Tcp.connect { host = "127.0.0.1", port_ = port_ }
+client port n =
+    Tcp.connect { host = "127.0.0.1", port = port }
         Tcp.errorToString
         (\connection ->
             Sink.write (Bytes.fromString (String.padLeft 9 '0' (String.fromInt (modBy 10 n)) ++ String.repeat 50 "text")) connection.output
@@ -211,15 +211,15 @@ start =
 main : Task String ()
 main =
     let
-        port_ =
+        port =
             Maybe.withDefault 0 (Maybe.andThen String.toInt (List.head Env.arguments))
     in
     start
         |> Task.andThen
             (\state ->
                 Task.race
-                    (Tcp.listen { host = "127.0.0.1", port_ = port_, limit = 100 } (handle state) |> Task.mapError Tcp.errorToString)
-                    [ Task.concurrent (List.map (client port_) (List.range 1 60)) |> Task.map (\_ -> ()) ]
+                    (Tcp.listen { host = "127.0.0.1", port = port, limit = 100 } (handle state) |> Task.mapError Tcp.errorToString)
+                    [ Task.concurrent (List.map (client port) (List.range 1 60)) |> Task.map (\_ -> ()) ]
                     |> Task.andThen (\_ -> report state)
                     |> Task.andThen (\_ -> Console.print ("same " ++ Debug.toString ( state.hits == state.hits, state.hits == state.taken )))
             )

@@ -86,7 +86,7 @@ macro_rules! views {
 views! {
     /// The root: header, imports and declarations, then `Eof`.
     Module = File;
-    /// `module M exposing (…)`, `port module …` or `effect module … where { … } exposing (…)`.
+    /// `module M exposing (…)` or `effect module … where { … } exposing (…)`.
     ModuleHeader = ModuleHeader;
     /// A module name in a header or an import.
     ModuleName = ModuleName;
@@ -118,8 +118,6 @@ views! {
     CustomType = CustomType;
     /// One constructor of a custom type.
     Variant = Variant;
-    /// `port name : type`.
-    PortDecl = PortDecl;
     /// `class [ctx =>] Name a where …`.
     ClassDecl = ClassDecl;
     /// `instance [ctx =>] Class type where …`.
@@ -190,8 +188,6 @@ views! {
     LetExpr = ELet;
     /// `do` and its lines.
     EDo = EDo;
-    /// `[glsl| … |]`.
-    EGlsl = EGlsl;
     /// An operator in an `EBinOps` chain.
     Operator = Operator;
     /// `field = e`.
@@ -463,14 +459,6 @@ items! {
         token name = "name";
         /// The argument types, in source order.
         nodes args_into = "arg";
-    }
-    PortDecl {
-        /// The doc comment.
-        token doc = "doc";
-        /// The port's name.
-        token name = "name";
-        /// The port's type.
-        node tipe = "tipe";
     }
     PVar {
         /// The bound name.
@@ -774,7 +762,6 @@ sums! {
         Case(ECase),
         Let(LetExpr),
         Do(EDo),
-        Glsl(EGlsl),
     }
     /// A pattern.
     Pattern {
@@ -810,7 +797,6 @@ sums! {
         Value(ValueDecl),
         Alias(TypeAlias),
         Union(CustomType),
-        Port(PortDecl),
         Class(ClassDecl),
         Instance(InstanceDecl),
     }

@@ -55,7 +55,6 @@ type Kind
     | String
     | MultiString
     | Char
-    | Glsl
     | LParen
     | RParen
     | LBracket
@@ -92,7 +91,6 @@ type Kind
     | KwCase
     | KwOf
     | KwType
-    | KwPort
     | KwWhere
     | KwClass
     | KwInstance
@@ -220,9 +218,6 @@ keyword name =
         Just "type" ->
             KwType
 
-        Just "port" ->
-            KwPort
-
         Just "where" ->
             KwWhere
 
@@ -294,9 +289,6 @@ kindToString kind =
 
         Char ->
             "Char"
-
-        Glsl ->
-            "Glsl"
 
         LParen ->
             "LParen"
@@ -405,9 +397,6 @@ kindToString kind =
 
         KwType ->
             "KwType"
-
-        KwPort ->
-            "KwPort"
 
         KwWhere ->
             "KwWhere"

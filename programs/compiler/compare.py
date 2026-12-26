@@ -108,7 +108,7 @@ def compare_types(what, path):
     if folders:
         theirs = by_module(rust.stdout)
     else:
-        header = re.search(rb"^(?:port )?module\s+([\w.]+)", place.read_bytes(), re.M)
+        header = re.search(rb"^module\s+([\w.]+)", place.read_bytes(), re.M)
         theirs = {header.group(1).decode() if header else "Main": rust.stdout.decode().splitlines()}
     for module, lines in theirs.items():
         mine = ours.get(module, [])

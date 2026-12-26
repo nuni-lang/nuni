@@ -199,7 +199,6 @@ const DECL: Kinds = kinds(&[
     K::ValueDecl,
     K::TypeAlias,
     K::CustomType,
-    K::PortDecl,
     K::ClassDecl,
     K::InstanceDecl,
 ]);
@@ -239,7 +238,7 @@ const ACCESSIBLE: Kinds = kinds(&[
     K::EAccess,
 ]);
 /// What `term` builds.
-const TERM: Kinds = ACCESSIBLE | kinds(&[K::ELiteral, K::EGlsl, K::EList, K::EAccessor]);
+const TERM: Kinds = ACCESSIBLE | kinds(&[K::ELiteral, K::EList, K::EAccessor]);
 /// A callee or an argument: a term, or a negated term.
 const ARG: Kinds = TERM | kinds(&[K::ENegate]);
 /// What `application` builds: an operand of an operator chain.
@@ -261,12 +260,12 @@ pub static SHAPES: [Shape; K::Eof as usize + 1] = [
             n(K::Eof),
         ],
     ),
-    // ModuleHeader: `port module`, `module`, or `effect` (a lower name) `module` with a manager.
+    // ModuleHeader: `module`, or `effect` (a lower name) `module` with a manager.
     shape(
         K::ModuleHeader,
         &[
             alt(&[
-                seq(&[t(T::KwPort).opt(), t(T::KwModule), n(K::ModuleName).named("name")]),
+                seq(&[t(T::KwModule), n(K::ModuleName).named("name")]),
                 seq(&[
                     t(T::LowerName),
                     t(T::KwModule),
@@ -394,16 +393,6 @@ pub static SHAPES: [Shape; K::Eof as usize + 1] = [
         ],
     ),
     shape(K::Variant, &[t(T::UpperName).named("name"), ns(TYPE_TERM).named("arg").star()]),
-    shape(
-        K::PortDecl,
-        &[
-            t(T::DocComment).named("doc").opt(),
-            t(T::KwPort),
-            t(T::LowerName).named("name"),
-            t(T::Colon),
-            ns(TYPE).named("tipe"),
-        ],
-    ),
     shape(
         K::ClassDecl,
         &[
@@ -634,7 +623,6 @@ pub static SHAPES: [Shape; K::Eof as usize + 1] = [
             ns(EXPR | kinds(&[K::DoBind, K::DoLet])).named("line").plus(),
         ],
     ),
-    shape(K::EGlsl, &[t(T::Glsl)]),
     shape(K::Operator, &[ts(OP).named("op").plus()]),
     shape(K::EField, &[t(T::LowerName).named("name"), t(T::Equals), ns(EXPR).named("value")]),
     shape(

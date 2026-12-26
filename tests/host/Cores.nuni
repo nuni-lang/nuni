@@ -84,14 +84,14 @@ ask connection =
 
 {-| Opens `n` connections, then asks on each, the last first. -}
 clients : Int -> Int -> Task String ()
-clients port_ n =
+clients port n =
     if n == 0 then
         Task.succeed ()
 
     else
-        Tcp.connect { host = "127.0.0.1", port_ = port_ }
+        Tcp.connect { host = "127.0.0.1", port = port }
             Tcp.errorToString
-            (\connection -> clients port_ (n - 1) |> Task.andThen (\_ -> ask connection))
+            (\connection -> clients port (n - 1) |> Task.andThen (\_ -> ask connection))
 
 
 peak : String -> String
@@ -105,14 +105,14 @@ peak status =
 main : Task String ()
 main =
     let
-        port_ =
+        port =
             Maybe.withDefault 0 (Maybe.andThen String.toInt (List.head Env.arguments))
     in
     Sink.open (Sink.mapError File.errorToString (File.sink "cores.log"))
         (\log ->
             Task.race
-                (Tcp.listen { host = "127.0.0.1", port_ = port_, limit = 20 } (handle log) |> Task.mapError Tcp.errorToString)
-                [ clients port_ 8 ]
+                (Tcp.listen { host = "127.0.0.1", port = port, limit = 20 } (handle log) |> Task.mapError Tcp.errorToString)
+                [ clients port 8 ]
                 |> Task.andThen (\_ -> Sink.write (Bytes.fromString "still") log)
         )
         |> Task.andThen (\_ -> File.read "/proc/self/status" |> Task.mapError File.errorToString)

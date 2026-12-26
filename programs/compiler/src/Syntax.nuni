@@ -40,7 +40,6 @@ type NodeKind
     | TypeAlias
     | CustomType
     | Variant
-    | PortDecl
     | ClassDecl
     | InstanceDecl
     | Deriving
@@ -76,7 +75,6 @@ type NodeKind
     | ECase
     | ELet
     | EDo
-    | EGlsl
     | Operator
     | EField
     | CaseBranch
@@ -178,9 +176,6 @@ kindToString kind =
 
         Variant ->
             "Variant"
-
-        PortDecl ->
-            "PortDecl"
 
         ClassDecl ->
             "ClassDecl"
@@ -286,9 +281,6 @@ kindToString kind =
 
         EDo ->
             "EDo"
-
-        EGlsl ->
-            "EGlsl"
 
         Operator ->
             "Operator"

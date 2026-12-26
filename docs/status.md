@@ -35,7 +35,7 @@ The server half works: `main : Task String ()`, files, processes, TCP and HTTP, 
 - [`Queue`](queue.md): what tasks hand to each other, with a limit.
 - nuni and elmx are one since 2026-12-25; files are `.nuni`, projects have a `nuni.toml`.
 - `programs/compiler`, the front end in nuni: lexer, parser, names, types, patterns and all their messages, the same as the
-  Rust ones over the 1,501 test programs (but one with ports, which nuni has not) and all but about one in 300 of those
+  Rust ones over the 1,501 test programs and all but about one in 300 of those
   damaged at random (`compare.py`). What it was like to write is in [friction](friction.md).
   On one core it takes 91 ms for its own source (130 before the last changes, Rust about 54).
 - Next: `Task.compute`, a long computation beside a server's requests; an HTTP client, on streams.

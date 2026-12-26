@@ -44,31 +44,6 @@ pub(crate) enum TypeDecl {
     Alias,
 }
 
-/// Why a port's type is not one a port may have (`Effects.hs` `checkPayload`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PortProblem {
-    Incoming,
-    NoPayload,
-    OutgoingCommand,
-    OutgoingArity,
-    NotCmdOrSub,
-    /// The payload rule's own reason ([`nuni_ir::elm_compat::payload_ok`]).
-    Payload(&'static str),
-}
-
-impl PortProblem {
-    fn text(self) -> &'static str {
-        match self {
-            PortProblem::Incoming => "an incoming port must be `(payload -> msg) -> Sub msg`",
-            PortProblem::NoPayload => "an outgoing port needs a payload: `payload -> Cmd msg`",
-            PortProblem::OutgoingCommand => "an outgoing port's command must be `Cmd msg`",
-            PortProblem::OutgoingArity => "an outgoing port takes one argument",
-            PortProblem::NotCmdOrSub => "a port must produce a `Cmd` or a `Sub`",
-            PortProblem::Payload(why) => why,
-        }
-    }
-}
-
 /// Whose context a constraint is in: it decides which variables it may constrain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Constrained {
@@ -231,10 +206,6 @@ pub(crate) fn alias_type_variables(alias: &str, unused: &[&str], undeclared: &[&
         "the type alias `{alias}` must use exactly the type variables it declares ({})",
         detail.join("; ")
     )
-}
-
-pub(crate) fn bad_port(port: &str, why: PortProblem) -> String {
-    format!("the port `{port}` has an unsupported type: {}", why.text())
 }
 
 pub(crate) fn effect_type_not_union(ty: &str) -> String {

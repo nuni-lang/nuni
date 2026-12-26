@@ -4,7 +4,7 @@ module Tcp exposing (Connection, listen, connect, finish, Error(..), errorToStri
 
     echo : Task Tcp.Error ()
     echo =
-        Tcp.listen { host = "127.0.0.1", port_ = 7000, limit = 1000 }
+        Tcp.listen { host = "127.0.0.1", port = 7000, limit = 1000 }
             (\connection ->
                 connection.input
                     |> Stream.into connection.output
@@ -99,18 +99,18 @@ is cancelled. SIGTERM, or Ctrl-C, cancels the program with all its handlers at o
 a server ends.
 
 -}
-listen : { host : String, port_ : Int, limit : Int } -> (Connection -> Task Never ()) -> Task Error ()
+listen : { host : String, port : Int, limit : Int } -> (Connection -> Task Never ()) -> Task Error ()
 listen config handler =
-    Host.serve False config.host config.port_ config.limit (\fd -> handler (connection fd))
+    Host.serve False config.host config.port config.limit (\fd -> handler (connection fd))
         |> Task.mapError errorOf
 
 
 {-| Connect to a server, use the connection, and close it whatever happens.
 -}
-connect : { host : String, port_ : Int } -> (Error -> x) -> (Connection -> Task x a) -> Task x a
-connect { host, port_ } failure use =
+connect : { host : String, port : Int } -> (Error -> x) -> (Connection -> Task x a) -> Task x a
+connect { host, port } failure use =
     Task.bracket
-        (Task.mapError failure (open host port_))
+        (Task.mapError failure (open host port))
         (\fd ->
             Host.Task
                 (\ok _ ->
@@ -125,13 +125,13 @@ connect { host, port_ } failure use =
 
 
 open : String -> Int -> Task Error Int
-open host port_ =
+open host port =
     Host.Task
         (\ok err ->
             Host.connect host
-                port_
+                port
                 (\fd _ ->
-                    if fd == -22 && port_ >= 0 && port_ <= 65535 then
+                    if fd == -22 && port >= 0 && port <= 65535 then
                         -- It is a name, not an address.
                         Host.job 10
                             host
@@ -141,7 +141,7 @@ open host port_ =
                                     err HostNotFound
 
                                 else
-                                    Host.connect address port_ (\other _ -> opened other ok err)
+                                    Host.connect address port (\other _ -> opened other ok err)
                             )
 
                     else

@@ -543,8 +543,8 @@ fail reason =
 
 {-| Go on as the value says, to check it or to choose by it.
 
-    port_ : Decoder Int
-    port_ =
+    port : Decoder Int
+    port =
         int
             |> andThen
                 (\n ->

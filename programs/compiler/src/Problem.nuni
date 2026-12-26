@@ -21,7 +21,6 @@ type alias Report =
 type Problem
     = NestedTooDeep
     | TabCharacter
-    | UnclosedGlsl
     | UnderscoreName
     | InvalidCharacter
     | MissingNameAfterDot
@@ -72,14 +71,8 @@ type Problem
     | MissingTypeName
     | MissingTypeEquals
     | MissingConstructorName
-    | MissingPortName
-    | MissingPortColon
-    | PortInPackage
-    | PortOutsidePortModule
-    | PortModuleInPackage
-    | PortModuleWithoutPorts
+    | NoPorts
     | EffectModuleOutsideKernel
-    | PortInEffectModule
     | MissingType
     | MissingFieldColon
     | UnclosedRecordType
@@ -108,7 +101,6 @@ type Problem
     | MissingExpression
     | MissingNegatedTerm
     | MissingOperand
-    | GlslUnsupported
     | MissingAccessorField
     | MissingParenthesized
     | UnclosedOperatorRef
@@ -143,9 +135,6 @@ code problem =
 
         TabCharacter ->
             1002
-
-        UnclosedGlsl ->
-            1005
 
         UnderscoreName ->
             1011
@@ -204,26 +193,11 @@ code problem =
         AnnotationNameMismatch ->
             1003
 
-        PortInPackage ->
-            1017
-
-        PortOutsidePortModule ->
+        NoPorts ->
             1015
-
-        PortModuleInPackage ->
-            1017
-
-        PortModuleWithoutPorts ->
-            1016
 
         EffectModuleOutsideKernel ->
             1018
-
-        PortInEffectModule ->
-            1015
-
-        GlslUnsupported ->
-            1007
 
         _ ->
             1001
@@ -239,9 +213,6 @@ message problem =
 
         TabCharacter ->
             "tab characters are not allowed; use spaces"
-
-        UnclosedGlsl ->
-            "this GLSL block is never closed with |]"
 
         UnderscoreName ->
             "names cannot start with `_`"
@@ -393,29 +364,11 @@ message problem =
         MissingConstructorName ->
             "expected a constructor name"
 
-        MissingPortName ->
-            "expected the port's name"
-
-        MissingPortColon ->
-            "expected `:` after the port's name"
-
-        PortInPackage ->
-            "packages cannot declare ports"
-
-        PortOutsidePortModule ->
-            "only a `port module` can declare ports"
-
-        PortModuleInPackage ->
-            "packages cannot have port modules"
-
-        PortModuleWithoutPorts ->
-            "this `port module` declares no ports: `main` is a `Task`, and a `module` is all there is"
+        NoPorts ->
+            "nuni has no ports: a program talks to the world with tasks, and every module is a plain `module`"
 
         EffectModuleOutsideKernel ->
             "effect modules are allowed only in elm and elm-explorations packages"
-
-        PortInEffectModule ->
-            "an effect module cannot declare ports"
 
         MissingType ->
             "expected a type"
@@ -500,9 +453,6 @@ message problem =
 
         MissingOperand ->
             "expected an expression after this operator"
-
-        GlslUnsupported ->
-            "GLSL is not supported"
 
         MissingAccessorField ->
             "expected a field name right after this `.`"

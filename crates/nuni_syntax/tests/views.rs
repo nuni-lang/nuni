@@ -147,7 +147,7 @@ fn kind_of(t: &SyntaxTree, id: Option<NodeId>) -> SyntaxKind {
 #[test]
 fn a_header_and_imports_expose_every_item() {
     use SyntaxKind::*;
-    let src = "port module M.N exposing (a, B(..), (+))\n\n{-| doc -}\n\nimport A.B as C exposing (..)\nimport D\n\n\nx = 1\n";
+    let src = "module M.N exposing (a, B(..), (+))\n\n{-| doc -}\n\nimport A.B as C exposing (..)\nimport D\n\n\nx = 1\n";
     let t = tree(src);
     let h = ast::ModuleHeader::cast(&t, find(&t, ModuleHeader)).unwrap();
     assert_eq!(text(src, &t, h.name().unwrap().name()), "M.N");
@@ -176,7 +176,7 @@ fn a_header_and_imports_expose_every_item() {
 
 #[test]
 fn an_effect_manager_and_an_infix_declaration_expose_every_item() {
-    let kernel = ParseOptions { kernel: true, package: true };
+    let kernel = ParseOptions { kernel: true };
     let src =
         "effect module M where { command = MyCmd } exposing (..)\n\ninfix left  6 (+) = add\n";
     let t = parsed(src, kernel);
@@ -197,7 +197,7 @@ fn an_effect_manager_and_an_infix_declaration_expose_every_item() {
 #[test]
 fn declarations_expose_every_item() {
     use SyntaxKind::*;
-    let src = "module M exposing (..)\n\n{-| m -}\n\n\n{-| d -}\nf : Int\nf x _ =\n    x\n\n\ntype alias A a =\n    List a\n\n\ntype T a b\n    = C a\n    | D\n\n\nport p : Int\n";
+    let src = "module M exposing (..)\n\n{-| m -}\n\n\n{-| d -}\nf : Int\nf x _ =\n    x\n\n\ntype alias A a =\n    List a\n\n\ntype T a b\n    = C a\n    | D\n";
     let t = tree(src);
     let v = ast::ValueDecl::cast(&t, find(&t, ValueDecl)).unwrap();
     assert_eq!(text(src, &t, v.doc()), "{-| d -}");
@@ -230,8 +230,6 @@ fn declarations_expose_every_item() {
     assert_eq!((text(src, &t, vc.name()), kinds(&t, &args)), ("C", vec![TVar]));
     vd.args_into(&mut args);
     assert_eq!((text(src, &t, vd.name()), args.len()), ("D", 0));
-    let p = ast::PortDecl::cast(&t, find(&t, PortDecl)).unwrap();
-    assert_eq!((text(src, &t, p.name()), kind_of(&t, p.tipe())), ("p", TCon));
 }
 
 #[test]

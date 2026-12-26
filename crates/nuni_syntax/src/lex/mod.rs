@@ -72,8 +72,6 @@ pub enum TokenKind {
     MultiString,
     /// A `'…'` char literal.
     Char,
-    /// A `[glsl| … |]` block.
-    Glsl,
     /// `(`.
     LParen,
     /// `)`.
@@ -149,8 +147,6 @@ pub enum TokenKind {
     KwOf,
     /// `type`.
     KwType,
-    /// `port`.
-    KwPort,
     /// `where`.
     KwWhere,
     /// `class`.
@@ -400,7 +396,6 @@ fn keyword(s: &[u8]) -> Option<TokenKind> {
         b"case" => KwCase,
         b"of" => KwOf,
         b"type" => KwType,
-        b"port" => KwPort,
         b"where" => KwWhere,
         b"class" => KwClass,
         b"instance" => KwInstance,
@@ -693,7 +688,6 @@ impl<'s> Lexer<'s> {
                     self.out.cr_ranges.push((start as u32, i as u32));
                 }
                 b'{' if src.get(i + 1) == Some(&b'-') => self.block_comment(&mut i),
-                b'[' if src[i..].starts_with(b"[glsl|") => self.glsl(&mut i),
                 b'_' => {
                     i += 1;
                     if inner(src, i) > 0 {
@@ -808,19 +802,7 @@ impl<'s> Lexer<'s> {
         self.name(kind, start, *i);
     }
 
-    /// A `[glsl| … |]` block at `*i` (rare: kept out of `run`'s loop).
-    #[inline(never)]
-    fn glsl(&mut self, i: &mut usize) {
-        let src = self.src;
-        let start = *i;
-        let body = start + b"[glsl|".len();
-        let close = src[body..].windows(2).position(|w| w == b"|]");
-        *i = close.map_or(src.len(), |k| body + k + 2);
-        let unclosed = close.is_none().then_some(messages::UNCLOSED_GLSL);
-        self.literal(TokenKind::Glsl, start, *i, true, unclosed);
-    }
-
-    /// Pushes the literal `start..end` (a string, char or GLSL block), reporting it `unclosed`.
+    /// Pushes the literal `start..end` (a string or a char), reporting it `unclosed`.
     /// Where `cr_counts`, a `\r` in it advances the column: that range is recorded before the
     /// token's end column is measured (`significant`), which reads it.
     fn literal(

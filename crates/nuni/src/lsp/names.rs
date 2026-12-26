@@ -359,8 +359,6 @@ impl Names {
                 (c.name(), c.doc())
             } else if let Some(c) = ast::Variant::cast(tree, id) {
                 (c.name(), None)
-            } else if let Some(p) = ast::PortDecl::cast(tree, id) {
-                (p.name(), p.doc())
             } else if let Some(h) = ast::ModuleHeader::cast(tree, id) {
                 (h.name().and_then(|n| n.name()), h.doc())
             } else {

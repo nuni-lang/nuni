@@ -30,8 +30,8 @@ tree =
     Decode.map2 Tree (Decode.index 0 Decode.int) (Decode.index 1 (Decode.list (Decode.lazy (\_ -> tree))))
 
 
-port_ : Decoder Int
-port_ =
+port : Decoder Int
+port =
     Decode.int
         |> Decode.andThen
             (\n ->
@@ -113,8 +113,8 @@ main =
     , read (Decode.list (Decode.oneOf [ Decode.map String.fromInt Decode.int, Decode.field "x" Decode.string ])) """[1,{"x":2}]"""
     , read (Decode.oneOf [ Decode.fail "first", Decode.succeed 2 ]) "1"
     , read (Decode.maybe (Decode.field "x" Decode.int)) """{"x":"y"}"""
-    , read port_ "80"
-    , read port_ "65536"
+    , read port "80"
+    , read port "65536"
     , read tree "[1,[[2,[]],[3,[[4,[]]]]]]"
     , read tree "[1,[[2,[]],[3,[[\"4\",[]]]]]]"
     , "-- malformed"

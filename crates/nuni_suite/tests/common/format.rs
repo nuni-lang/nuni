@@ -5,7 +5,7 @@ use nuni_syntax::{ParseOptions, SourceText, lex, parse};
 
 pub fn check(label: &str, bytes: Vec<u8>) -> bool {
     let text = SourceText::new(bytes).unwrap();
-    for opts in [ParseOptions::default(), ParseOptions { kernel: true, package: true }] {
+    for opts in [ParseOptions::default(), ParseOptions { kernel: true }] {
         let read = |source: &SourceText| parse(lex(source, FileId(0)), FileId(0), opts).0;
         let tree = read(&text);
         let src = text.bytes();

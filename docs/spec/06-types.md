@@ -198,11 +198,7 @@ it, instantiated afresh at every use exactly as a value of this module would be:
 polymorphic value may be used at several types, a constructor's parameters are fresh at every
 use, an alias stands for its body.
 
-## Ports and effect managers
-
-<a id="types.port"></a>
-**[types.port]** A port has the type its annotation gives, generalized over its variables, and
-every use instantiates it afresh.
+## Effect managers
 
 <a id="types.effects"></a>
 **[types.effects]** An effect module whose command type is `MyCmd` gets

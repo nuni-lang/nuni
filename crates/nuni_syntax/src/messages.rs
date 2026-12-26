@@ -50,7 +50,6 @@ pub(crate) fn instead(message: Message, found: TokenKind) -> Option<Message> {
         KwAs => Message("`as` is a word of the language, so it cannot be a name; `as_` can be one"),
         KwOf => Message("`of` is a word of the language, so it cannot be a name; `of_` can be one"),
         KwType => Message("`type` is a word of the language, so it cannot be a name; `type_` can be one"),
-        KwPort => Message("`port` is a word of the language, so it cannot be a name; `port_` can be one"),
         KwWhere => Message("`where` is a word of the language, so it cannot be a name; `where_` can be one"),
         KwClass => Message("`class` is a word of the language, so it cannot be a name; `class_` can be one"),
         KwInstance => Message("`instance` is a word of the language, so it cannot be a name; `instance_` can be one"),
@@ -68,7 +67,6 @@ pub(crate) const NESTED_TOO_DEEP: Message = Message("this is nested more than 51
 
 // Lexical problems.
 pub(crate) const TAB: Message = Message("tab characters are not allowed; use spaces");
-pub(crate) const UNCLOSED_GLSL: Message = Message("this GLSL block is never closed with |]");
 pub(crate) const UNDERSCORE_NAME: Message = Message("names cannot start with `_`");
 pub(crate) const INVALID_CHARACTER: Message = Message("this character cannot appear here");
 pub(crate) const MISSING_NAME_AFTER_DOT: Message = Message("expected a name after this dot");
@@ -138,19 +136,10 @@ pub(crate) const ANNOTATION_NAME_MISMATCH: Message =
 pub(crate) const MISSING_TYPE_NAME: Message = Message("expected a type name");
 pub(crate) const MISSING_TYPE_EQUALS: Message = Message("expected `=` in this type declaration");
 pub(crate) const MISSING_CONSTRUCTOR_NAME: Message = Message("expected a constructor name");
-pub(crate) const MISSING_PORT_NAME: Message = Message("expected the port's name");
-pub(crate) const MISSING_PORT_COLON: Message = Message("expected `:` after the port's name");
-
-// Elm's `checkEffects`: where ports and effect modules are allowed.
-pub(crate) const PORT_IN_PACKAGE: Message = Message("packages cannot declare ports");
-pub(crate) const PORT_OUTSIDE_PORT_MODULE: Message =
-    Message("only a `port module` can declare ports");
-pub(crate) const PORT_MODULE_IN_PACKAGE: Message = Message("packages cannot have port modules");
-pub(crate) const PORT_MODULE_WITHOUT_PORTS: Message =
-    Message("this `port module` declares no ports: `main` is a `Task`, and a `module` is all there is");
+pub(crate) const NO_PORTS: Message =
+    Message("nuni has no ports: a program talks to the world with tasks, and every module is a plain `module`");
 pub(crate) const EFFECT_MODULE_OUTSIDE_KERNEL: Message =
     Message("effect modules are allowed only in elm and elm-explorations packages");
-pub(crate) const PORT_IN_EFFECT_MODULE: Message = Message("an effect module cannot declare ports");
 
 // Types.
 pub(crate) const MISSING_TYPE: Message = Message("expected a type");
@@ -193,7 +182,6 @@ pub(crate) const UNCLOSED_RECORD_PATTERN: Message =
 pub(crate) const MISSING_EXPRESSION: Message = Message("expected an expression");
 pub(crate) const MISSING_NEGATED_TERM: Message = Message("expected a term right after this `-`");
 pub(crate) const MISSING_OPERAND: Message = Message("expected an expression after this operator");
-pub(crate) const GLSL_UNSUPPORTED: Message = Message("GLSL is not supported");
 pub(crate) const MISSING_ACCESSOR_FIELD: Message =
     Message("expected a field name right after this `.`");
 pub(crate) const MISSING_PARENTHESIZED: Message = Message("expected an expression after `(`");

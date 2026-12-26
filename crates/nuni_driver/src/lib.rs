@@ -362,13 +362,10 @@ pub fn verdict(diags: &[Diagnostic]) -> Verdict {
 
 /// What the parser must know about a package, from its name (`Elm/Package.hs:83`): a name
 /// with a `/` is a package, and its author `elm` or `elm-explorations` makes it a kernel
-/// package. Applications are named without a `/`.
+/// package.
 pub fn parse_options(package_name: &str) -> nuni_syntax::ParseOptions {
     let author = package_name.split_once('/').map(|(a, _)| a);
-    nuni_syntax::ParseOptions {
-        package: author.is_some(),
-        kernel: matches!(author, Some("elm" | "elm-explorations")),
-    }
+    nuni_syntax::ParseOptions { kernel: matches!(author, Some("elm" | "elm-explorations")) }
 }
 
 /// One file through Syntax only (`nuni dump tokens|cst`).
@@ -625,12 +622,12 @@ mod options_tests {
     #[test]
     fn options_follow_the_package_name() {
         let o = super::parse_options("elm/core");
-        assert!(o.package && o.kernel);
+        assert!(o.kernel);
         let o = super::parse_options("elm-explorations/test");
-        assert!(o.package && o.kernel);
+        assert!(o.kernel);
         let o = super::parse_options("rtfeldman/elm-css");
-        assert!(o.package && !o.kernel);
+        assert!(!o.kernel);
         let o = super::parse_options("app");
-        assert!(!o.package && !o.kernel);
+        assert!(!o.kernel);
     }
 }

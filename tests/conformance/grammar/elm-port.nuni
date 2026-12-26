@@ -1,6 +1,6 @@
--- nuni-test: grammar.module.effects
+-- nuni-test: grammar.module.ports
 -- expect: reject syntax
--- expect-region: 1:1-1:7
+-- expect-region: 4:1-4:5
 module Main exposing (..)
 
 

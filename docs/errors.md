@@ -150,7 +150,7 @@ name =
 
 ## 1015 PORT PROBLEM
 
-Ports connect an Elm page to JavaScript. An nuni program is no page: it talks to the world with tasks, as `Http`, `File`, `Process` and `Console` give them.
+Ports connect an Elm page to JavaScript. A nuni program is no page: it talks to the world with tasks, as `Http`, `File`, `Process` and `Console` give them. Write `module` for `port module`, and a task or a function for each port. `port` itself is a name like any other: `{ port = 8000 }`.
 
 ## 1019 NOT UTF-8
 

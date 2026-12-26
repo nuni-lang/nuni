@@ -12,8 +12,8 @@ modules and imports, names and scope, types and type inference, and patterns and
 exhaustiveness. How programs evaluate (strict evaluation, structural equality) is described
 informatively until a backend exists (chapter 8). The appendix lists every diagnostic code with
 its phase and Elm's title. Features kept only for parity with Elm — kernel
-imports, effect modules, ports and infix declarations — are specified only as far as checking
-existing Elm code needs (chapter 3 marks them), and will be removed; GLSL is not supported.
+imports, effect modules and infix declarations — are specified only as far as checking
+existing Elm code needs (chapter 3 marks them), and will be removed. Ports and GLSL are not part of the language.
 
 <a id="limits.nesting"></a>
 **[limits.nesting]** **Implementation limits.** A syntax tree deeper than 512 nodes, or a type

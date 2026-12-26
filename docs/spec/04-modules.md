@@ -75,9 +75,9 @@ otherwise it is an error (`BAD MAIN TYPE`). A module's own type of the same name
 `VirtualDom.Node`.
 
 <a id="main.flags"></a>
-**[main.flags]** A `Program`'s `flags` is a payload as a port's is (names.port): a type
-variable, a function or an extensible record in it is an error (`BAD FLAGS`), as is any other
-type than those names.port lists.
+**[main.flags]** A `Program`'s `flags` is what JSON can carry: `Int`, `Float`, `Bool`, `String`,
+`Json.Encode.Value`, `()`, `List` or `Maybe` of such a type, a tuple of them, or a record of them
+that is not extensible. Any other type is an error (`BAD FLAGS`).
 
 <a id="main.recursive"></a>
 **[main.recursive]** `main` in a group of mutually dependent definitions (names.cycle), or

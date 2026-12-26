@@ -206,9 +206,6 @@ namesIn tree node =
         ValueDecl ->
             [ first ]
 
-        PortDecl ->
-            [ (Tree.name tree node).text ]
-
         _ ->
             []
 
@@ -325,7 +322,7 @@ declarations tree items valueNames =
         ++ List.map (duplicate Message.duplicateClass) clashes
         ++ Scope.duplicates (duplicate Message.duplicateClass) others
         ++ Scope.duplicates (\one -> duplicate (Message.duplicateConstructor (List.member one records)) one) (constructors ++ records)
-        ++ Scope.duplicates (duplicate Message.duplicateValue) (valueNames ++ methods ++ List.map (Tree.name tree) (nodes PortDecl))
+        ++ Scope.duplicates (duplicate Message.duplicateValue) (valueNames ++ methods)
 
 
 declaredName : Tree -> Int -> Tree.Name
@@ -353,20 +350,14 @@ values world items illKinded kinds before unions =
         valueNames =
             List.map Tuple.first valuesHere
 
-        ports =
-            ofKind PortDecl
-
         named =
-            List.foldl (\name -> Dict.insert name (Known (Type.mono UnresolvedType)))
-                (List.foldl (\{ text, token } -> Dict.insert text (Here token)) own.values valueNames)
-                (List.map (Tree.name tree >> .text) ports)
+            List.foldl (\{ text, token } -> Dict.insert text (Here token)) own.values valueNames
 
         scope =
             { before | own = { own | values = named } }
     in
     do
         Check.add (declarations tree items valueNames) (Clean ())
-        _ <- Check.each (port_ scope) ports
         definitions <- Check.each (\( name, node ) -> Resolve.Expression.named scope name node) valuesHere
         defaultMethods <- Check.each (defaultsOf scope) (ofKind ClassDecl)
         ( instances, methods ) <- Instance.resolve world scope unions (List.filter (Tree.isBroken tree) (itemsOf tree)) (ofKind InstanceDecl)
@@ -1046,23 +1037,6 @@ exports unknown own entries =
                         fail Message.missingExport
     in
     Check.all check Set.empty entries |> Check.finish |> Tuple.second
-
-
-{-| The built-in core has no Platform.Cmd or Platform.Sub. A type that
-resolved completely therefore always fails the outer port check.
--}
-port_ : Scope -> Int -> Check ()
-port_ scope node =
-    let
-        name =
-            Tree.name scope.tree node
-    in
-    case Check.each (Resolve.Type.tipe scope) (Tree.children scope.tree node) of
-        Found _ reports ->
-            Found () reports
-
-        Clean _ ->
-            Check.problem (Message.badPort name.text (Check.token scope.tree name.token)) ()
 
 
 effects : Scope -> List Int -> List Report

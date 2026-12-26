@@ -52,17 +52,10 @@ fn header_imports_and_module_doc() {
 }
 
 #[test]
-fn port_and_effect_headers() {
-    let port = "port module M exposing (..)\n\n\nport p : Int -> Cmd msg\n";
-    assert_eq!(
-        app(port),
-        "ModuleHeader\n  ModuleName\n  Exposing\n    ExposeAll\n\
-         PortDecl\n  TArrow\n    TCon\n    TCon\n      TVar\n\
-         Eof\n"
-    );
+fn an_effect_header() {
     let effect =
         "effect module M where { command = C, subscription = S } exposing (..)\n\n\nx =\n    1\n";
-    let kernel = ParseOptions { kernel: true, package: true };
+    let kernel = ParseOptions { kernel: true };
     assert_eq!(
         shape(effect, kernel),
         "ModuleHeader\n  ModuleName\n  EffectManager\n    ManagerField\n    ManagerField\n  Exposing\n    ExposeAll\n\
@@ -98,7 +91,7 @@ fn annotated_definition_with_patterns() {
 #[test]
 fn infix_declarations_in_kernel_packages() {
     let src = "module M exposing ((+++))\n\n\ninfix left 6 (+++) = plus\n\n\nplus a b =\n    a\n";
-    let kernel = ParseOptions { kernel: true, package: true };
+    let kernel = ParseOptions { kernel: true };
     assert_eq!(
         shape(src, kernel),
         "ModuleHeader\n  ModuleName\n  Exposing\n    ExposedOperator\nInfixDecl\nValueDecl\n  PVar\n  PVar\n  EVar\nEof\n"

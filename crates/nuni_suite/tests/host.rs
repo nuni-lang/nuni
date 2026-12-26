@@ -394,12 +394,12 @@ fn ended_well(server: std::process::Child, what: &str) {
 #[test]
 fn only_a_server_ends_well_by_a_signal() {
     use std::os::unix::process::ExitStatusExt as _;
-    let listen = "    Tcp.listen { host = \"127.0.0.1\", port_ = Maybe.withDefault 0 number, limit = 9 } (\\_ -> Task.sleep 60000)\n        \
+    let listen = "    Tcp.listen { host = \"127.0.0.1\", port = Maybe.withDefault 0 port, limit = 9 } (\\_ -> Task.sleep 60000)\n        \
                   |> Task.mapError Tcp.errorToString\n";
-    for (name, does, well) in [("Listen", listen, true), ("Wait", "    if number == Nothing then\n        Task.succeed ()\n\n    else\n        Task.sleep 60000\n", false)] {
+    for (name, does, well) in [("Listen", listen, true), ("Wait", "    if port == Nothing then\n        Task.succeed ()\n\n    else\n        Task.sleep 60000\n", false)] {
         let source = format!(
             "module Main exposing (main)\n\nimport Env\nimport Task exposing (Task)\nimport Tcp\n\n\n\
-             main : Task String ()\nmain =\n    let\n        number =\n            List.head Env.arguments |> Maybe.andThen String.toInt\n    in\n{does}"
+             main : Task String ()\nmain =\n    let\n        port =\n            List.head Env.arguments |> Maybe.andThen String.toInt\n    in\n{does}"
         );
         let built = build(&nuni_suite::load::file(source.into_bytes()), Roots::Main);
         let c = built.stages.as_ref().and_then(|s| s.c.as_ref()).expect("a program");

@@ -180,8 +180,7 @@ fn read(name: &str, bytes: Vec<u8>) -> Module {
                     S::ValueDecl
                     | S::TypeAlias
                     | S::CustomType
-                    | S::ClassDecl
-                    | S::PortDecl => {
+                    | S::ClassDecl => {
                         module.items.extend(tokens.item(node.kind, exposed.as_deref()));
                     }
                     _ => {}
@@ -262,7 +261,7 @@ impl Tokens<'_> {
                 let at = tokens.iter().position(|&t| is(t, T::KwWhere)).unwrap_or(tokens.len());
                 (self.text(tokens[at - 2], tokens[at - 2]), at)
             }
-            // `type alias Name`, `type Name`, `port name`: the keywords are names to no one else.
+            // `type alias Name`, `type Name`: the keywords are names to no one else.
             _ => {
                 let name = tokens.iter().skip(1).filter(|t| named(t));
                 let name = name.map(|&t| self.text(t, t)).find(|n| n != "alias")?;
