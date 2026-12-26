@@ -174,6 +174,15 @@ is 10 % larger, not from this but from `Task.andThen`, whose copies became large
 - All of these on the front end in nuni: 26.8 G → 19.5 G instructions, 11.5 G → 8.3 G cycles since before `arity.rs`. The
   18 programs: 0.99 times the cycles in the mean; Queens 1.02 to 1.05, from how gcc lays registers out (2 % more
   instructions).
+- **Code in its natural order copies no list** (`simplify.rs`, `look.rs`, `settle.rs`): updates of one record one after
+  another are one update; a list is read before the call that is given the rest; and a count is moved down to the path
+  that needs it. 40,000 turns of a chain of updates: 633 M → 3.5 M instructions; `tests/run/NaturalOrder` at 2 M turns:
+  10.7 → 0.09 s. A pairing heap written plainly 3.70 G → 1.82 G, the version tuned by hand 1.92 G.
+- **`List.set` in its caller**, where the width of an element is known: Arrays 0.87 times the instructions together with
+  the last, Words 0.92; 18 programs 0.99.
+- **A Float in an integer's word** in a union that would otherwise be an object, and **an object made in the branch that
+  needs it**. The interpreter like Lua, in G instructions, before all of these and now: fib 10.05 → 6.77, sieve
+  9.88 → 5.91, tables 9.41 → 6.15, closures 5.32 → 3.62. The 18 programs do not change.
 
 ## Rejected
 

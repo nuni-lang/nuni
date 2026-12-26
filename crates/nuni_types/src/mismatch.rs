@@ -176,7 +176,7 @@ pub(crate) fn explain(types: &Types<'_>, site: &Site, found: TypeId, wanted: Typ
             Said {
                 message: Some(format!("{name} takes {taken} argument{s}, but it is given {of}")),
                 above: format!("{name} takes {taken} argument{s}, but it is given {of}:"),
-                below: "Hint: a comma, an operator or parentheses may be missing.".to_owned(),
+                below: "Hint: a comma, an operator or parentheses may be missing, or a line is indented too far and goes on with this one.".to_owned(),
                 instead: Vec::new(),
             }
         }
@@ -344,6 +344,7 @@ impl<'a> Types<'a> {
         let ((from, had), (to, needed)) = (name(found)?, name(wanted)?);
         match (from, to) {
             ("Result", "Task") => Some("`Task.fromResult` makes a `Result` a step of a task.".into()),
+            ("Maybe", "Task") => Some("`Result.fromMaybe` makes a `Result` of a `Maybe`, and `Task.fromResult` a `Task` of that.".into()),
             ("Task", "Task") if self.show(had[0]) != self.show(needed[0]) => {
                 Some("All steps fail with one type: `Task.mapError` changes a step's.".into())
             }
@@ -565,6 +566,12 @@ impl<'a> Types<'a> {
         }
         if is(found, TyCon::CHAR) && is(wanted, TyCon::STRING) {
             return say("`String.fromChar` turns a `Char` into a `String`, and a string is in double quotes.");
+        }
+        if named(found, "Result") && named(wanted, "Task") {
+            return say("`Task.fromResult` makes a `Task` of a `Result`.");
+        }
+        if is(found, TyCon::MAYBE) && named(wanted, "Task") {
+            return say("`Result.fromMaybe` makes a `Result` of a `Maybe`, and `Task.fromResult` a `Task` of that.");
         }
         if is(found, TyCon::MAYBE) && holds(found, wanted) {
             return say("there may be `Nothing`: use a `case`, or `Maybe.withDefault` for a value in its place.");

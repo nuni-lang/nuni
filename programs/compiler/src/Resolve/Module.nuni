@@ -324,7 +324,7 @@ declarations tree items valueNames =
     Scope.duplicates (duplicate Message.duplicateType) types
         ++ List.map (duplicate Message.duplicateClass) clashes
         ++ Scope.duplicates (duplicate Message.duplicateClass) others
-        ++ Scope.duplicates (duplicate Message.duplicateConstructor) (constructors ++ records)
+        ++ Scope.duplicates (\one -> duplicate (Message.duplicateConstructor (List.member one records)) one) (constructors ++ records)
         ++ Scope.duplicates (duplicate Message.duplicateValue) (valueNames ++ methods ++ List.map (Tree.name tree) (nodes PortDecl))
 
 

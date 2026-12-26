@@ -409,7 +409,7 @@ message problem =
             "packages cannot have port modules"
 
         PortModuleWithoutPorts ->
-            "this `port module` declares no ports"
+            "this `port module` declares no ports: `main` is a `Task`, and a `module` is all there is"
 
         EffectModuleOutsideKernel ->
             "effect modules are allowed only in elm and elm-explorations packages"

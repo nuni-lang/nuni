@@ -822,7 +822,9 @@ impl Lower<'_> {
         let mut ops: Vec<Option<Op>> = Vec::with_capacity(op_nodes.len());
         for k in 0..operand_nodes.len().max(op_nodes.len()) {
             if let Some(&e) = operand_nodes.get(k) {
-                operands.push(self.expr(e));
+                // What is before `<-` was to be a pattern.
+                let named = op_nodes.get(k).is_some_and(|&o| &self.c.source[t.extent(o).as_usize()] == b"<-");
+                operands.push(if named { self.error_expr(t.extent(e)) } else { self.expr(e) });
             }
             if let Some(&o) = op_nodes.get(k) {
                 let op = ast::Operator::cast(t, o).expect("an operator");

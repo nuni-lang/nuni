@@ -5,23 +5,25 @@
 
 use nuni_base::{Diagnostic, FileId, Interner, Phase, Symbol, codes};
 use nuni_ir::elm_compat::{named, payload_ok};
-use nuni_ir::{DefIndex, TypeView, TypedIr};
+use nuni_ir::{DefIndex, GlobalRef, TypeView, TypedIr};
 
 use crate::messages;
 
 /// The `main` diagnostics of a module: one per definition named `main` that is not one
 /// (more than one only beside a Names error, as when a broken file repeats it). A `main`
-/// whose type holds the poison type passes: its error is reported where it arose.
+/// whose type holds the poison type passes: its error is reported where it arose. `num` is the
+/// class of numbers, if the module sees it.
 pub(crate) fn check_main(
     typed: &TypedIr,
     file: FileId,
     interner: &Interner,
     tainted: &[bool],
+    num: Option<GlobalRef>,
     earlier_errors: bool,
 ) -> Vec<Diagnostic> {
     let hir = &typed.hir;
     let mains = hir.defs.iter_enumerated().filter(|(_, d)| d.name == Symbol::MAIN);
-    mains.filter_map(|(d, _)| check(typed, d, file, interner, tainted, earlier_errors)).collect()
+    mains.filter_map(|(d, _)| check(typed, d, file, interner, tainted, num, earlier_errors)).collect()
 }
 
 /// The diagnostic of definition `d`, named `main`, if it is not a valid one: recursion first,
@@ -32,6 +34,7 @@ fn check(
     file: FileId,
     interner: &Interner,
     tainted: &[bool],
+    num: Option<GlobalRef>,
     earlier_errors: bool,
 ) -> Option<Diagnostic> {
     let hir = &typed.hir;
@@ -86,8 +89,10 @@ fn check(
             }
         }
         _ => {
-            let shown = messages::show_type(table, ty, interner);
-            error(codes::BAD_MAIN_TYPE, messages::bad_main_type(&shown))
+            let is_number = matches!(table.view(ty), TypeView::Var { .. })
+                && typed.context(typed.def_scheme[d]).iter().any(|p| Some(p.class) == num);
+            let shown = (!is_number).then(|| messages::show_type(table, ty, interner));
+            error(codes::BAD_MAIN_TYPE, messages::bad_main_type(shown.as_deref()))
         }
     }
 }

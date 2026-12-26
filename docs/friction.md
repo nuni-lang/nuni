@@ -293,3 +293,31 @@ style), written by Claude.
 
 What did not hurt: `do` (26 blocks), rows as JSON in one statement, `deriving`-free `Json.encode` of records, tests that run
 the whole service on a database in memory. Six modules checked without an error at first writing.
+
+## A newcomer, a key-value server and an interpreter, 2026-12-26
+
+Three programs written by Claude, and what each ran into: a newcomer who had only `nuni help` and the documentation, a
+server that keeps keys in memory and on disk over TCP, and an interpreter for a language like Lua, compared with the same
+in Go.
+
+| What happened | Times | What comes of it |
+|---|---|---|
+| A step or argument of `Task.andThen` that is a `Result` or a `Maybe`: the hint named `Task.succeed` | 3 | done: `Task.fromResult`, and `Result.fromMaybe` before it |
+| `<-` where the word `do` is missing, or on a line indented too far: also "I cannot find `a`", about the name it was to give | 2 | done: only the first, and it says what may be missing |
+| A line indented deeper than the last goes on with it: "takes 1 argument, but it is given 3" | 2 | done: the hint says so |
+| `main = 42`: "not `a`" | 1 | done: "not a number" |
+| A record alias beside a constructor of its name: "multiple constructors", of which one is to be seen | 1 | done: it says what makes the other |
+| A record changed field by field in a chain of `let`s copied its list at each step | 2 | done: see the [perf log](perf-log.md) |
+| A list read after the call that gets the rest of it was copied | 2 | done: read before the call where nobody can tell |
+| A program that only computes could not be stopped by SIGTERM | 1 | done: it ends two seconds later |
+| `do` is not for a type that is a function by an alias (`State -> Step a`, the front end's `Infer`) | 1 | a type of its own costs 11 % there; watch |
+| No `List.span`, `List.indexOf`, last element, `Task.forEach` or `List.update` that hands an element out | 6 | open, one decision for all |
+| `Ord Bool` missing | 1 | open |
+| No `fsync`, truncating of a file, or smallest key of a `Dict` | 3 | open; the server's log needs the first |
+| To wait so that it can be cancelled, then write so that it cannot, takes care each time | 1 | open, with the spelling of "do not interrupt" |
+| A TCP server stopped by SIGTERM ends "by the signal", an HTTP server with 0 | 1 | to decide |
+| `nuni build` prints nothing, also not where the program is | 1 | open |
+| `nuni remove shout` does not suggest `me/shout` | 1 | open |
+| Unused imports are not reported | 1 | open |
+| `Debug.toString` takes quadratic time in how deep a value is | 1 | left: it is for debugging |
+| Endless recursion runs for ever with `--release`, and overflows the stack without, where the message does not name the function | 1 | open |

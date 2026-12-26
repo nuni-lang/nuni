@@ -147,7 +147,7 @@ pub(crate) const PORT_OUTSIDE_PORT_MODULE: Message =
     Message("only a `port module` can declare ports");
 pub(crate) const PORT_MODULE_IN_PACKAGE: Message = Message("packages cannot have port modules");
 pub(crate) const PORT_MODULE_WITHOUT_PORTS: Message =
-    Message("this `port module` declares no ports");
+    Message("this `port module` declares no ports: `main` is a `Task`, and a `module` is all there is");
 pub(crate) const EFFECT_MODULE_OUTSIDE_KERNEL: Message =
     Message("effect modules are allowed only in elm and elm-explorations packages");
 pub(crate) const PORT_IN_EFFECT_MODULE: Message = Message("an effect module cannot declare ports");

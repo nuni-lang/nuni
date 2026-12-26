@@ -66,6 +66,19 @@ pub(super) struct Signed {
     pub(super) order: Option<Vec<(Symbol, Var)>>,
 }
 
+/// Class `k` of module `iface`.
+fn class_ref(iface: &Interface, k: usize) -> GlobalRef {
+    GlobalRef { module: iface.module, item: nuni_ir::ItemRef::new(ItemKind::Class, k as u32) }
+}
+
+/// The core class `class`, if one of `ifaces` declares it.
+pub(crate) fn core_class(ifaces: &HashMap<ModuleId, &Interface>, class: CoreClass) -> Option<GlobalRef> {
+    ifaces.values().find_map(|iface| {
+        let k = iface.classes.iter().position(|c| CoreClass::of(iface.canonical, c.name) == Some(class))?;
+        Some(class_ref(iface, k))
+    })
+}
+
 impl Infer<'_> {
     /// The classes and instances, before any group: the core classes, every instance the
     /// module sees, the signatures of its methods' definitions, its methods' schemes, the
@@ -78,10 +91,7 @@ impl Infer<'_> {
                 self.instances.insert((i.class, i.head), i.context.clone());
             }
             for (k, c) in iface.classes.iter().enumerate() {
-                let class = GlobalRef {
-                    module: iface.module,
-                    item: nuni_ir::ItemRef::new(ItemKind::Class, k as u32),
-                };
+                let class = class_ref(iface, k);
                 self.note_core_class(class, iface.canonical, c.name);
             }
         }

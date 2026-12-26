@@ -491,7 +491,8 @@ pub(crate) fn bad_flags(why: &str) -> String {
 }
 
 /// `shown` from [`show_type`] (plan E6-D5: within the message bounds; Elm: `Main.hs:39`,
-/// `BadType`).
-pub(crate) fn bad_main_type(shown: &str) -> String {
-    format!("`main` must be a `Task String ()` or a `String`, not `{shown}`")
+/// `BadType`), or nothing for a number.
+pub(crate) fn bad_main_type(shown: Option<&str>) -> String {
+    let shown = shown.map_or_else(|| "a number".to_owned(), |t| format!("`{t}`"));
+    format!("`main` must be a `Task String ()` or a `String`, not {shown}")
 }

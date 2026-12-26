@@ -30,7 +30,7 @@ check tree resolved typed earlier =
                 Nothing
 
             else
-                Just (problem tree definition.binder 6001 (badType { scheme | context = [] }))
+                Just (problem tree definition.binder 6001 (badType scheme))
     in
     List.map2 one resolved.definitions typed.definitions |> List.filterMap identity
 
@@ -100,7 +100,15 @@ recursiveMain =
 
 badType : Scheme -> String
 badType scheme =
-    "`main` must be a `Task String ()` or a `String`, not `" ++ Type.schemeToString scheme ++ "`"
+    let
+        shown =
+            if List.any (.className >> (==) "Basics.Num") scheme.context && variable scheme.tipe then
+                "a number"
+
+            else
+                "`" ++ Type.schemeToString { scheme | context = [] } ++ "`"
+    in
+    "`main` must be a `Task String ()` or a `String`, not " ++ shown
 
 
 validResult : Type Int -> Type Int -> Bool

@@ -53,6 +53,7 @@ use crate::messages;
 use explain::Place;
 
 use crate::marks::{Marked, Marks};
+pub(crate) use predicate::core_class;
 use predicate::{Pending, Signature};
 use var::{FieldRange, Level, Var, VarRange};
 

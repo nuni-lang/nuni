@@ -95,7 +95,7 @@ unknownOperator name place =
     Report.error Names 3027 place
         (case name of
             "<-" ->
-                "`<-` stands only in a line of a `do`, after a pattern: `name <- step`"
+                "`<-` stands only in a line of a `do`, after a pattern: `name <- step`. The word `do` may be missing above, or this line is indented too far"
 
             "" ->
                 "there is no such operator"
@@ -243,9 +243,15 @@ duplicateClass name place =
     Report.error Names 3014 place ("there are multiple types or classes named `" ++ name ++ "`")
 
 
-duplicateConstructor : String -> Place -> Report
-duplicateConstructor name place =
-    Report.error Names 3015 place ("there are multiple constructors named `" ++ name ++ "`")
+{-| `isAlias`: the second is a record's, which its `type alias` makes.
+-}
+duplicateConstructor : Bool -> String -> Place -> Report
+duplicateConstructor isAlias name place =
+    Report.error Names 3015 place
+        ("there are multiple constructors named `"
+            ++ name
+            ++ (if isAlias then "`: the `type alias` of a record makes one of its name" else "`")
+        )
 
 
 typeArity : String -> Int -> Int -> Place -> Report

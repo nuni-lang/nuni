@@ -132,7 +132,7 @@ explain slots site found wanted =
             in
             { message = message
             , above = message ++ ":"
-            , below = "Hint: a comma, an operator or parentheses may be missing."
+            , below = "Hint: a comma, an operator or parentheses may be missing, or a line is indented too far and goes on with this one."
             , instead = []
             }
 
@@ -322,6 +322,9 @@ asStep slots found wanted =
             case ( Type.unqualified from, Type.unqualified to ) of
                 ( "Result", "Task" ) ->
                     Just "`Task.fromResult` makes a `Result` a step of a task."
+
+                ( "Maybe", "Task" ) ->
+                    Just "`Result.fromMaybe` makes a `Result` of a `Maybe`, and `Task.fromResult` a `Task` of that."
 
                 ( "Task", "Task" ) ->
                     if failure had /= failure needed then
@@ -746,6 +749,12 @@ advice slots found wanted =
 
     else if found == Constructor "Char.Char" [] && wanted == string then
         Just "`String.fromChar` turns a `Char` into a `String`, and a string is in double quotes."
+
+    else if is "Result" found && is "Task" wanted then
+        Just "`Task.fromResult` makes a `Task` of a `Result`."
+
+    else if is "Maybe" found && is "Task" wanted then
+        Just "`Result.fromMaybe` makes a `Result` of a `Maybe`, and `Task.fromResult` a `Task` of that."
 
     else if is "Maybe" found && holds found wanted then
         Just "there may be `Nothing`: use a `case`, or `Maybe.withDefault` for a value in its place."

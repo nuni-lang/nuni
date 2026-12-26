@@ -131,7 +131,7 @@ pub(crate) const DO_WITHOUT_BASICS: &str = "`do` needs `import Basics`";
 
 pub(crate) fn unknown_operator(op: &str) -> String {
     if op == "<-" {
-        return "`<-` stands only in a line of a `do`, after a pattern: `name <- step`".to_owned();
+        return "`<-` stands only in a line of a `do`, after a pattern: `name <- step`. The word `do` may be missing above, or this line is indented too far".to_owned();
     }
     let ours = match op {
         "!=" => "`/=`",
@@ -189,8 +189,10 @@ pub(crate) fn duplicate_class(name: &str) -> String {
     format!("there are multiple types or classes named `{name}`")
 }
 
-pub(crate) fn duplicate_ctor(name: &str) -> String {
-    format!("there are multiple constructors named `{name}`")
+/// `alias`: the second is a record's, which its `type alias` makes.
+pub(crate) fn duplicate_ctor(name: &str, alias: bool) -> String {
+    let why = if alias { ": the `type alias` of a record makes one of its name" } else { "" };
+    format!("there are multiple constructors named `{name}`{why}")
 }
 
 pub(crate) fn duplicate_type_param(decl: TypeDecl, var: &str) -> String {

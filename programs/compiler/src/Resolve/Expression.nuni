@@ -603,7 +603,7 @@ operators scope span under =
     case under of
         operand :: rest ->
             do
-                left <- expression scope operand
+                left <- side scope rest operand
                 more <- infixes scope [] True rest
                 case more of
                     Nothing ->
@@ -616,6 +616,26 @@ operators scope span under =
             Clean { span = span, meaning = Unresolved }
 
 
+{-| An operand with what comes after it. What is before `<-` was to be a pattern.
+-}
+side : Scope -> List Int -> Int -> Check Expression
+side scope rest operand =
+    let
+        isPattern =
+            case rest of
+                sign :: _ ->
+                    Tree.operatorAt scope.tree (Tree.span scope.tree sign) == "<-"
+
+                [] ->
+                    False
+    in
+    if isPattern then
+        Clean { span = Tree.span scope.tree operand, meaning = Unresolved }
+
+    else
+        expression scope operand
+
+
 infixes : Scope -> List ( Infix, Expression ) -> Bool -> List Int -> Check (Maybe (List ( Infix, Expression )))
 infixes scope found valid under =
     case under of
@@ -625,7 +645,7 @@ infixes scope found valid under =
                     span =
                         Tree.span scope.tree sign
                 known <- Scope.operator scope span (Tree.operatorAt scope.tree span)
-                right <- expression scope operand
+                right <- side scope rest operand
                 case known of
                     Just op ->
                         infixes scope (List.push ( { operator = op, span = span }, right ) found) valid rest

@@ -24,6 +24,7 @@ use nuni_base::hash::FxHashMap as HashMap;
 use nuni_base::{ByteRange, DiagKind, Diagnostic, FileId, Interner, ModuleId, Phase, Span, Symbol, codes};
 use nuni_ir::builder::{TypeBuilder, tycon};
 use nuni_ir::{
+    CoreClass,
     Hir, IAlias, IBinop, IClass, ICtor, IInstance, IMethod, IUnion, IValue, Import, Interface, inside,
     ItemKind, ItemRef, Scheme, TypeId, TypeNode, TypeTable, TypeView, TypedIr, Visibility,
 };
@@ -120,6 +121,7 @@ pub fn check(hir: Hir, canon: Vec<Diagnostic>, input: &TypesInput<'_>) -> Module
                 input.file,
                 input.interner,
                 &tainted,
+                infer::core_class(&ifaces, CoreClass::Num),
                 earlier_errors || !typed.hir.flagged.is_empty(),
             ));
         }

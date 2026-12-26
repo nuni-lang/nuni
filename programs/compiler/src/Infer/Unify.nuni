@@ -72,39 +72,44 @@ pair env a b known other =
                 mismatch known other
 
             else
-                opened env a b known other
+                opened env a b identity
 
         ( Whole _ tipe, _ ) ->
-            is env b tipe |> orElse (opened env a b known other)
+            is env b tipe |> orElse (opened env a b identity)
 
         ( _, Whole _ tipe ) ->
-            is env a tipe |> orElse (opened env a b known other)
+            is env a tipe |> orElse (opened env a b identity)
 
         _ ->
-            resolved a
-                |> andThen
-                    (\first ->
-                        resolved b
-                            |> andThen
-                                (\second ->
-                                    case ( first, second ) of
-                                        ( Broken, _ ) ->
-                                            poison b
-
-                                        ( _, Broken ) ->
-                                            poison a
-
-                                        _ ->
-                                            structures env a b first second |> linking a b
-                                )
-                    )
+            opened env a b (linking a b)
 
 
-{-| Two different types of which one is known. It fails, and this finds where.
+{-| Compares the parts of two types, once it is known what each of them is. With a known type it fails, and this finds
+where.
 -}
-opened : Env -> Int -> Int -> Slot -> Slot -> Infer ()
-opened env a b known other =
-    open known |> andThen (\first -> open other |> andThen (structures env a b first))
+opened : Env -> Int -> Int -> (Infer () -> Infer ()) -> Infer ()
+opened env a b finish =
+    let
+        parts place =
+            resolved place |> andThen open
+    in
+    parts a
+        |> andThen
+            (\first ->
+                parts b
+                    |> andThen
+                        (\second ->
+                            case ( first, second ) of
+                                ( Broken, _ ) ->
+                                    poison b
+
+                                ( _, Broken ) ->
+                                    poison a
+
+                                _ ->
+                                    structures env a b first second |> finish
+                        )
+            )
 
 
 orElse : Infer a -> Infer a -> Infer a

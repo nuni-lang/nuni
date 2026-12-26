@@ -204,7 +204,7 @@ impl Lower<'_> {
 
     fn add_ctor(&mut self, name: Symbol, at: ByteRange, item: ItemRef) {
         if self.declare(|l| &mut l.top_ctors, item, name, at) {
-            let msg = messages::duplicate_ctor(self.text(name));
+            let msg = messages::duplicate_ctor(self.text(name), item.kind() == ItemKind::Alias);
             self.names(codes::DUPLICATE_CTOR, at, msg);
         }
     }
