@@ -186,7 +186,7 @@ impl Prim {
                 | Prim::HostTransfer | Prim::HostAccept | Prim::HostSend | Prim::HostSendPair | Prim::HostJob | Prim::HostConnect
                 | Prim::HostCellWait | Prim::HostJsonPushString | Prim::HostJsonPushName | Prim::HostJsonPushInt | Prim::HostJsonPushFloat
                 | Prim::HostSql | Prim::HostSqlPushInt | Prim::HostSqlPushFloat | Prim::HostSqlPushText
-                | Prim::HostCryptoPassword | Prim::HostTlsSecure
+                | Prim::HostCryptoPassword | Prim::HostCryptoAdd | Prim::HostTlsSecure
         )
     }
 
@@ -667,10 +667,14 @@ prims! {
     HostSqlFloat: "Host.sqlFloat" (String, Int) -> Float, "nuni_sql_float";
     /// A cell's text or bytes.
     HostSqlText: "Host.sqlText" (String, Int) -> String, "nuni_sql_text";
-    /// The hash of bytes: SHA-1 (1), SHA-256 (256) or SHA-512 (512) (runtime/src/crypto.c).
-    HostCryptoHash: "Host.cryptoHash" (Int, String) -> String, "nuni_crypto_hash";
-    /// HMAC-SHA-256 of a key and bytes.
-    HostCryptoHmac: "Host.cryptoHmac" (String, String) -> String, "nuni_crypto_hmac";
+    /// The hash of bytes: SHA-1 (1), SHA-256 (256), SHA-512 (512), or HMAC-SHA-256 with a key (0) (runtime/src/crypto.c).
+    HostCryptoHash: "Host.cryptoHash" (Int, String, String) -> String, "nuni_crypto_hash";
+    /// The state of a hash of nothing yet.
+    HostCryptoBegin: "Host.cryptoBegin" (Int, String) -> String, "nuni_crypto_begin";
+    /// That with more bytes.
+    HostCryptoAdd: "Host.cryptoAdd" (String, String) -> String, "nuni_crypto_add";
+    /// The hash of a state.
+    HostCryptoEnd: "Host.cryptoEnd" (String) -> String, "nuni_crypto_end";
     /// PBKDF2 of a password, a salt, a number of rounds and one of bytes.
     HostCryptoPbkdf2: "Host.cryptoPbkdf2" (String, String, Int, Int) -> String, "nuni_crypto_pbkdf2";
     /// Whether two have the same bytes, in a time that does not say where they differ.

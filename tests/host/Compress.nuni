@@ -154,7 +154,7 @@ damaged name format from want =
 {-| Numbers that look like chance, of so many bytes. -}
 noise : Int -> Bytes
 noise count =
-    Bytes.concat (List.map (\i -> Crypto.sha512 (Bytes.fromString (String.fromInt i))) (List.range 1 (count // 64)))
+    Bytes.concat (List.map (\i -> Crypto.hash Crypto.sha512 (Bytes.fromString (String.fromInt i))) (List.range 1 (count // 64)))
 
 
 {-| There and back, whole and in streams of several piece sizes, and each read by the other. -}

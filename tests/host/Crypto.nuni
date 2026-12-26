@@ -6,6 +6,7 @@ import Bitwise
 import Bytes exposing (Bytes)
 import Console
 import Crypto
+import Stream
 import String
 import Task exposing (Task)
 
@@ -54,6 +55,19 @@ foreign =
     ]
 
 
+{-| Whether bytes in pieces of a size have the hashes they have together, also if a stream has more than one reader. -}
+streamed : Int -> Bytes -> Task x Bool
+streamed size bytes =
+    let
+        stream =
+            Stream.fromList (List.map (\i -> Bytes.slice (i * size) ((i + 1) * size) bytes) (List.range 0 (Bytes.width bytes // size)))
+    in
+    [ Crypto.sha1, Crypto.sha256, Crypto.sha512, Crypto.hmacSha256 (text "key") ]
+        |> List.map (\way -> Crypto.hashing way stream |> Task.map (\got -> got == Crypto.hash way bytes))
+        |> Task.concurrent
+        |> Task.map (List.all identity)
+
+
 show : String -> Bool -> Task x ()
 show name is =
     Console.print (name ++ ": " ++ (if is then "yes" else "no"))
@@ -62,18 +76,22 @@ show name is =
 main : Task String ()
 main =
     do
-        Console.print (hex (Crypto.sha1 (text "abc")))
-        Console.print (hex (Crypto.sha256 (text "abc")))
-        Console.print (hex (Crypto.sha512 (text "abc")))
-        Console.print (all Crypto.sha1)
-        Console.print (all Crypto.sha256)
-        Console.print (all Crypto.sha512)
-        Console.print (all (Crypto.hmacSha256 (text "a key")))
-        Console.print (all (\message -> Crypto.hmacSha256 message (text "a message")))
+        Console.print (hex (Crypto.hash Crypto.sha1 (text "abc")))
+        Console.print (hex (Crypto.hash Crypto.sha256 (text "abc")))
+        Console.print (hex (Crypto.hash Crypto.sha512 (text "abc")))
+        Console.print (all (Crypto.hash Crypto.sha1))
+        Console.print (all (Crypto.hash Crypto.sha256))
+        Console.print (all (Crypto.hash Crypto.sha512))
+        Console.print (all (Crypto.hash (Crypto.hmacSha256 (text "a key"))))
+        Console.print (all (\message -> Crypto.hash (Crypto.hmacSha256 message) (text "a message")))
         Console.print (all (\salt -> Crypto.pbkdf2Sha256 { salt = salt, rounds = 3, length = 71 } (text "pass")))
         Console.print (hex (Crypto.pbkdf2Sha256 { salt = text "salt", rounds = 4096, length = 32 } (text "password")))
         Console.print (hex (Crypto.pbkdf2Sha256 { salt = text "salt", rounds = 0, length = 8 } (text "")))
         show "no bytes" (Crypto.pbkdf2Sha256 { salt = text "salt", rounds = 1, length = -5 } (text "p") == Bytes.empty)
+        streams <- Task.sequence (List.map2 streamed [ 1, 63, 64, 65, 127, 128, 129, 1000 ] (List.repeat 8 (some 700)))
+        show "streams" (List.all identity streams)
+        nothing <- Crypto.hashing Crypto.sha512 Stream.empty
+        show "a stream of nothing" (nothing == Crypto.hash Crypto.sha512 Bytes.empty)
         show "equal" (Crypto.equal (some 100) (some 100))
         show "equal, the last differs" (Crypto.equal (text "secret1") (text "secret2"))
         show "equal, longer" (Crypto.equal (text "secret") (text "secret2"))

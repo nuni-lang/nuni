@@ -10,6 +10,8 @@ e0b68555e8c873d2a99785ddbe41d0ff6fd5654e
 c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a
 f135c27993baf987
 no bytes: yes
+streams: yes
+a stream of nothing: yes
 equal: yes
 equal, the last differs: no
 equal, longer: no

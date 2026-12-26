@@ -5,6 +5,9 @@ The plan of 2026-12-26; what is built says so. First comes what only C can do, t
 ## What was decided
 
 - A package has no C. What needs it is part of nuni, in `nuni/core`, and linked only into the programs that use it.
+- What can be large has a version for streams, which its documentation shows first. One for whole data is there only if it is a plain
+  function of a value, made of the same parts unless there is a faster way. Reading all of a file or a connection is a short name for
+  collecting its stream.
 - An API starts as small as is useful and grows when a program needs more.
 - TLS is the system's OpenSSL, so its fixes come with the system's. A program with TLS needs it installed, to build and to run.
 - Hashes, passwords and compression are small C sources, in `runtime/vendor` or our own, linked as SQLite is, so a program that only hashes
@@ -14,12 +17,16 @@ The plan of 2026-12-26; what is built says so. First comes what only C can do, t
 ## 1. `Crypto`: built
 
 ```nuni
-module Crypto exposing (sha1, sha256, sha512, hmacSha256, pbkdf2Sha256, equal, hashPassword, checkPassword)
+module Crypto exposing (Hash, sha256, sha512, sha1, hmacSha256, hashing, hash, equal, hashPassword, checkPassword, pbkdf2Sha256)
 
-sha1 : Bytes -> Bytes                      -- only for protocols that ask for it, as WebSocket does
-sha256 : Bytes -> Bytes
-sha512 : Bytes -> Bytes
-hmacSha256 : Bytes -> Bytes -> Bytes       -- the key first
+sha256 : Hash
+sha512 : Hash
+sha1 : Hash                                -- only for protocols that ask for it, as WebSocket does
+hmacSha256 : Bytes -> Hash                 -- with this key
+
+hashing : Hash -> Stream x Bytes -> Task x Bytes
+hash : Hash -> Bytes -> Bytes
+
 pbkdf2Sha256 : { salt : Bytes, rounds : Int, length : Int } -> Bytes -> Bytes  -- how PostgreSQL logs in
 
 equal : Bytes -> Bytes -> Bool             -- takes as long wherever they differ

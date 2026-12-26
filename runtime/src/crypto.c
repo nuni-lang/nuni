@@ -300,80 +300,64 @@ static void nuni_sha_blocks(int bits, void *state, const uint8_t *p, size_t bloc
 #endif
 }
 
-/* What SHA-1 and SHA-256 have in common: blocks of 64 bytes, and an end that says how many bytes there were. */
+/* A SHA under way, of 1, 256 or 512 bits, which goes on with more bytes. The state is of 32-bit words but for SHA-512. */
 typedef struct {
-    uint32_t state[8];
+    uint64_t state[8];
     int bits;
     uint64_t size;
-    uint8_t rest[64];
+    uint8_t rest[128];
 } nuni_sha;
 
 static nuni_sha nuni_sha_start(int bits) {
-    if (bits == 1) return (nuni_sha){.state = {0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0}, .bits = 1};
-    return (nuni_sha){.state = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19},
-                      .bits = 256};
+    static const uint32_t one[8] = {0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0};
+    static const uint32_t two[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+    static const uint64_t long_[8] = {0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
+                                      0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179};
+    nuni_sha h;
+    h.bits = bits;
+    h.size = 0;
+    if (bits == 512) memcpy(h.state, long_, sizeof long_);
+    else memcpy(h.state, bits == 1 ? one : two, sizeof two);
+    return h;
 }
+
+static size_t nuni_sha_size(int bits) { return bits == 1 ? 20 : (size_t)bits / 8; }
 
 static void nuni_sha_add(nuni_sha *h, const void *bytes, size_t n) {
     const uint8_t *p = bytes;
-    size_t held = h->size % 64;
+    size_t block = h->bits == 512 ? 128 : 64, held = h->size % block;
     h->size += n;
     if (held) {
-        size_t k = n < 64 - held ? n : 64 - held;
+        size_t k = n < block - held ? n : block - held;
         memcpy(h->rest + held, p, k);
         p += k, n -= k;
-        if (held + k < 64) return;
+        if (held + k < block) return;
         nuni_sha_blocks(h->bits, h->state, h->rest, 1);
     }
-    if (n >= 64) nuni_sha_blocks(h->bits, h->state, p, n / 64);
-    if (n % 64) memcpy(h->rest, p + n / 64 * 64, n % 64);
+    if (n >= block) nuni_sha_blocks(h->bits, h->state, p, n / block);
+    if (n % block) memcpy(h->rest, p + n / block * block, n % block);
 }
 
-static void nuni_sha_end(nuni_sha *h, uint8_t *out, int words) {
-    uint64_t bits = h->size * 8;
-    uint8_t end[72] = {0x80};
-    size_t zeros = (119 - h->size % 64) % 64 + 1;
-    nuni_put_be32(end + zeros, (uint32_t)(bits >> 32));
-    nuni_put_be32(end + zeros + 4, (uint32_t)bits);
-    nuni_sha_add(h, end, zeros + 8);
-    for (int i = 0; i < words; i++) nuni_put_be32(out + 4 * i, h->state[i]);
+static void nuni_sha_end(nuni_sha *h, uint8_t *out) {
+    /* A 1, zeros, and the size in bits, up to the end of a block. */
+    size_t block = h->bits == 512 ? 128 : 64, held = h->size % block, last = block / 8;
+    if (held + 1 + last > block) {
+        h->rest[held] = 0x80;
+        memset(h->rest + held + 1, 0, block - held - 1);
+        nuni_sha_blocks(h->bits, h->state, h->rest, 1);
+        memset(h->rest, 0, block);
+    } else {
+        h->rest[held] = 0x80;
+        memset(h->rest + held + 1, 0, block - held - 1);
+    }
+    nuni_put_be32(h->rest + block - 8, (uint32_t)(h->size >> 29));
+    nuni_put_be32(h->rest + block - 4, (uint32_t)h->size << 3);
+    nuni_sha_blocks(h->bits, h->state, h->rest, 1);
+    const uint32_t *words = (const uint32_t *)h->state;
+    for (size_t i = 0; i < nuni_sha_size(h->bits) / 4; i++) {
+        nuni_put_be32(out + 4 * i, h->bits == 512 ? (uint32_t)(h->state[i / 2] >> (i % 2 ? 0 : 32)) : words[i]);
+    }
     nuni_wipe(h, sizeof *h);
-}
-
-/* SHA-512 of all there is at once. */
-static void nuni_sha512(uint8_t *out, const uint8_t *p, size_t n) {
-    uint64_t state[8] = {0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
-                         0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179};
-    uint8_t end[256] = {0};
-    size_t rest = n % 128, size = rest < 112 ? 128 : 256;
-    if (n >= 128) nuni_sha_blocks(512, state, p, n / 128);
-    if (rest) memcpy(end, p + n - rest, rest);
-    end[rest] = 0x80;
-    nuni_put_be32(end + size - 8, (uint32_t)((uint64_t)n >> 29));
-    nuni_put_be32(end + size - 4, (uint32_t)n << 3);
-    nuni_sha_blocks(512, state, end, size / 128);
-    for (int i = 0; i < 8; i++) {
-        nuni_put_be32(out + 8 * i, (uint32_t)(state[i] >> 32));
-        nuni_put_be32(out + 8 * i + 4, (uint32_t)state[i]);
-    }
-    nuni_wipe(end, sizeof end);
-    nuni_wipe(state, sizeof state);
-}
-
-/* SHA-1 (1), SHA-256 (256) or SHA-512 (512). */
-static nuni_w nuni_crypto_hash(int64_t bits, nuni_w bytes) {
-    const char *p = nuni_str_bytes(bytes);
-    size_t n = (size_t)nuni_str_len(bytes);
-    char *out;
-    nuni_w made = nuni_str_new(bits == 1 ? 20 : bits / 8, &out);
-    if (bits == 512) {
-        nuni_sha512((uint8_t *)out, (const uint8_t *)p, n);
-        return made;
-    }
-    nuni_sha h = nuni_sha_start((int)bits);
-    nuni_sha_add(&h, p, n);
-    nuni_sha_end(&h, (uint8_t *)out, bits == 1 ? 5 : 8);
-    return made;
 }
 
 /* HMAC-SHA-256 with one key: what the key does to each of its two hashes, done once. */
@@ -388,7 +372,7 @@ static nuni_hmac nuni_hmac_start(nuni_w key) {
     if (n > sizeof block) {
         nuni_sha k = nuni_sha_start(256);
         nuni_sha_add(&k, nuni_str_bytes(key), n);
-        nuni_sha_end(&k, block, 8);
+        nuni_sha_end(&k, block);
     } else if (n) {
         memcpy(block, nuni_str_bytes(key), n);
     }
@@ -401,18 +385,75 @@ static nuni_hmac nuni_hmac_start(nuni_w key) {
 }
 
 static void nuni_hmac_end(nuni_hmac *h, uint8_t *out) {
-    nuni_sha_end(&h->inner, out, 8);
+    nuni_sha_end(&h->inner, out);
     nuni_sha_add(&h->outer, out, 32);
-    nuni_sha_end(&h->outer, out, 8);
+    nuni_sha_end(&h->outer, out);
 }
 
-static nuni_w nuni_crypto_hmac(nuni_w key, nuni_w message) {
+/* A hash under way as a string of a program's: with a key it is HMAC-SHA-256 (0), else a SHA. */
+typedef struct {
+    nuni_hmac h;
+    int keyed;
+} nuni_digest;
+
+static nuni_digest nuni_digest_start(int64_t bits, nuni_w key) {
+    nuni_digest d;
+    d.keyed = bits == 0;
+    if (d.keyed) d.h = nuni_hmac_start(key);
+    else d.h.inner = nuni_sha_start((int)bits);
+    return d;
+}
+
+static nuni_w nuni_digest_end(nuni_digest *d) {
     char *out;
-    nuni_w made = nuni_str_new(32, &out);
-    nuni_hmac h = nuni_hmac_start(key);
-    nuni_sha_add(&h.inner, nuni_str_bytes(message), (size_t)nuni_str_len(message));
-    nuni_hmac_end(&h, (uint8_t *)out);
+    nuni_w made = nuni_str_new(d->keyed ? 32 : (int64_t)nuni_sha_size(d->h.inner.bits), &out);
+    if (d->keyed) nuni_hmac_end(&d->h, (uint8_t *)out);
+    else nuni_sha_end(&d->h.inner, (uint8_t *)out);
     return made;
+}
+
+/* The hash of all there is: SHA-1 (1), SHA-256 (256), SHA-512 (512), or with a key (0). */
+static nuni_w nuni_crypto_hash(int64_t bits, nuni_w key, nuni_w bytes) {
+    const char *p = nuni_str_bytes(bytes);
+    size_t n = (size_t)nuni_str_len(bytes);
+    char *out;
+    nuni_w made = nuni_str_new(bits ? (int64_t)nuni_sha_size((int)bits) : 32, &out);
+    if (bits) {
+        nuni_sha h = nuni_sha_start((int)bits);
+        nuni_sha_add(&h, p, n);
+        nuni_sha_end(&h, (uint8_t *)out);
+    } else {
+        nuni_hmac h = nuni_hmac_start(key);
+        nuni_sha_add(&h.inner, p, n);
+        nuni_hmac_end(&h, (uint8_t *)out);
+    }
+    return made;
+}
+
+/* The same in parts. */
+static nuni_w nuni_crypto_begin(int64_t bits, nuni_w key) {
+    char *out;
+    nuni_w made = nuni_str_new(sizeof(nuni_digest), &out);
+    *(nuni_digest *)out = nuni_digest_start(bits, key);
+    return made;
+}
+
+/* Changes `state` if nobody else has it. */
+static nuni_w nuni_crypto_add(nuni_w state, nuni_w bytes) {
+    if (!nuni_unique(state)) {
+        nuni_w own = nuni_str_of(nuni_str_bytes(state), nuni_str_len(state));
+        nuni_drop(state);
+        state = own;
+    }
+    nuni_sha_add(&((nuni_digest *)(NUNI_F(state) + 1))->h.inner, nuni_str_bytes(bytes), (size_t)nuni_str_len(bytes));
+    nuni_drop(bytes);
+    return state;
+}
+
+static nuni_w nuni_crypto_end(nuni_w state) {
+    nuni_digest d;
+    memcpy(&d, nuni_str_bytes(state), sizeof d);
+    return nuni_digest_end(&d);
 }
 
 /* PBKDF2 with HMAC-SHA-256: `length` bytes, after at least one round. */

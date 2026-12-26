@@ -1,4 +1,8 @@
-module Crypto exposing (sha1, sha256, sha512, hmacSha256, pbkdf2Sha256, equal, hashPassword, checkPassword)
+module Crypto exposing
+    ( Hash, sha256, sha512, sha1, hmacSha256
+    , hashing, hash, equal
+    , hashPassword, checkPassword, pbkdf2Sha256
+    )
 
 {-| Hashes of bytes, and passwords kept so that nobody can read them. `Random.bytes` gives bytes fit for keys and
 tokens.
@@ -6,7 +10,9 @@ tokens.
 
 # Hashes
 
-@docs sha256, sha512, sha1, hmacSha256, equal
+@docs hashing, hash, equal
+
+@docs Hash, sha256, sha512, sha1, hmacSha256
 
 
 # Passwords
@@ -19,47 +25,75 @@ import Basics exposing (..)
 import Bytes exposing (Bytes)
 import Host
 import Nuni.Kernel.Host
+import Stream exposing (Stream)
 import String exposing (String)
 import Task exposing (Task)
 
 
-{-| The SHA-256 of some bytes, which is 32 bytes. For a password it is too fast: see `hashPassword`.
+{-| A way to make a hash.
 -}
-sha256 : Bytes -> Bytes
+type Hash
+    = Hash Int String
+
+
+{-| Gives 32 bytes. For a password it is too fast: see `hashPassword`.
+-}
+sha256 : Hash
 sha256 =
-    hash 256
+    Hash 256 ""
 
 
-{-| The SHA-512 of some bytes, which is 64 bytes.
+{-| Gives 64 bytes.
 -}
-sha512 : Bytes -> Bytes
+sha512 : Hash
 sha512 =
-    hash 512
+    Hash 512 ""
 
 
-{-| The SHA-1 of some bytes, which is 20 bytes. Others can make two texts with the same one, so it is only for what
-asks for it, such as WebSocket.
+{-| Gives 20 bytes. Others can make two texts with the same one, so it is only for what asks for it, such as WebSocket.
 -}
-sha1 : Bytes -> Bytes
+sha1 : Hash
 sha1 =
-    hash 1
+    Hash 1 ""
 
 
-hash : Int -> Bytes -> Bytes
-hash kind (Host.Bytes bytes) =
-    Host.Bytes (Nuni.Kernel.Host.cryptoHash kind bytes)
-
-
-{-| What shows that a message is from someone with the key, which comes first, and that nobody changed it: 32 bytes.
-Compare it with `equal`.
+{-| Gives 32 bytes that show that a message is from someone with this key, and that nobody changed it. Compare them with
+`equal`.
 
     signature =
-        Crypto.hmacSha256 key message
+        Crypto.hash (Crypto.hmacSha256 key) message
 
 -}
-hmacSha256 : Bytes -> Bytes -> Bytes
-hmacSha256 (Host.Bytes key) (Host.Bytes message) =
-    Host.Bytes (Nuni.Kernel.Host.cryptoHmac key message)
+hmacSha256 : Bytes -> Hash
+hmacSha256 (Host.Bytes key) =
+    Hash 0 key
+
+
+{-| The hash of all that comes from a stream, in little memory however much that is.
+
+    File.stream "backup.tar"
+        |> Crypto.hashing Crypto.sha256
+
+-}
+hashing : Hash -> Stream x Bytes -> Task x Bytes
+hashing (Hash kind key) stream =
+    Task.defer (\_ -> Stream.fold add (Nuni.Kernel.Host.cryptoBegin kind key) stream)
+        |> Task.map (\state -> Host.Bytes (Nuni.Kernel.Host.cryptoEnd state))
+
+
+add : Bytes -> String -> String
+add (Host.Bytes bytes) state =
+    Nuni.Kernel.Host.cryptoAdd state bytes
+
+
+{-| The hash of some bytes.
+
+    Crypto.hash Crypto.sha256 (Bytes.fromString "abc")
+
+-}
+hash : Hash -> Bytes -> Bytes
+hash (Hash kind key) (Host.Bytes bytes) =
+    Host.Bytes (Nuni.Kernel.Host.cryptoHash kind key bytes)
 
 
 {-| Whether two are the same. Unlike `==`, it takes as long wherever they differ, so nobody can find a signature or a
