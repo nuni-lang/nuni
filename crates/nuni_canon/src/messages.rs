@@ -113,6 +113,10 @@ pub(crate) fn no_such_prefix(prefix: &str) -> String {
 
 /// What to write, if `prefix` is a module that was not imported.
 pub(crate) fn import_missing(prefix: &str) -> String {
+    if ["Cmd", "Platform", "Sub"].contains(&prefix) {
+        return "`main` is a `Task`, which does things one after the other: there is no `Program`, `Cmd` or `Sub`."
+            .to_owned();
+    }
     format!("Is `import {prefix}` missing?")
 }
 
@@ -123,7 +127,16 @@ pub(crate) fn unknown_operator(op: &str) -> String {
     if op == "<-" {
         return "`<-` stands only in a line of a `do`, after a pattern: `name <- step`".to_owned();
     }
-    format!("I cannot find a `{op}` operator")
+    let ours = match op {
+        "!=" => "`/=`",
+        "!==" => "`/=`",
+        "===" => "`==`",
+        "**" => "`^`",
+        "<>" => "`++`",
+        "%" => "`modBy`, as in `modBy 10 n`",
+        _ => return format!("I cannot find a `{op}` operator"),
+    };
+    format!("there is no `{op}` operator: here it is {ours}")
 }
 
 pub(crate) fn ambiguous_operator(op: &str) -> String {

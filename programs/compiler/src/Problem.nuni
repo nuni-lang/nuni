@@ -85,6 +85,8 @@ type Problem
     | UnclosedRecordType
     | MissingFieldName
     | ReservedWord String
+    | DerivingAlias
+    | NotIsAWord
     | UnclosedParen
     | MissingClassName
     | MissingClassVariable
@@ -425,6 +427,12 @@ message problem =
 
         MissingFieldName ->
             "expected a field name"
+
+        DerivingAlias ->
+            "`deriving` follows the constructors of a `type`; a `type alias` needs none, as a record has the classes that its fields have"
+
+        NotIsAWord ->
+            "there is no `!`: `not x` turns a `Bool` around"
 
         ReservedWord word ->
             "`" ++ word ++ "` is a word of the language, so it cannot be a name; `" ++ word ++ "_` can be one"

@@ -58,11 +58,20 @@ missing subject name absent suggestions place =
                     "Nothing is imported as `"
                         ++ prefix
                         ++ "`.\n\nHint: "
-                        ++ (Similar.didYouMean suggestions |> Maybe.withDefault ("Is `import " ++ prefix ++ "` missing?"))
+                        ++ (Similar.didYouMean suggestions |> Maybe.withDefault (importMissing prefix))
     in
     Report.error Names code place message
         |> Report.explain (message ++ ":") below
         |> Report.offer place suggestions
+
+
+importMissing : String -> String
+importMissing prefix =
+    if List.member prefix [ "Cmd", "Platform", "Sub" ] then
+        "`main` is a `Task`, which does things one after the other: there is no `Program`, `Cmd` or `Sub`."
+
+    else
+        "Is `import " ++ prefix ++ "` missing?"
 
 
 unknownOperator : String -> Place -> Report
@@ -76,8 +85,40 @@ unknownOperator name place =
                 "there is no such operator"
 
             _ ->
-                "I cannot find a `" ++ name ++ "` operator"
+                case ours name of
+                    "" ->
+                        "I cannot find a `" ++ name ++ "` operator"
+
+                    known ->
+                        "there is no `" ++ name ++ "` operator: here it is " ++ known
         )
+
+
+{-| How the operator of other languages is written here, or an empty string.
+-}
+ours : String -> String
+ours name =
+    case name of
+        "!=" ->
+            "`/=`"
+
+        "!==" ->
+            "`/=`"
+
+        "===" ->
+            "`==`"
+
+        "**" ->
+            "`^`"
+
+        "<>" ->
+            "`++`"
+
+        "%" ->
+            "`modBy`, as in `modBy 10 n`"
+
+        _ ->
+            ""
 
 
 aliasVariables : String -> List String -> List String -> Place -> Report

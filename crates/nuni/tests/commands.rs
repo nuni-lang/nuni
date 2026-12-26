@@ -83,6 +83,10 @@ fn doc_tells_of_the_project_and_the_library() {
     assert!(out.starts_with("-- Time\ntype Posix\n\n"), "{out}");
     let (_, err, code) = nuni(&dir, &["doc", "filterMpa"]);
     assert!(err.contains("Did you mean `filterMap`?") && code == Some(1), "{err}");
+    // Where there is no project, what tests are written with is there as well.
+    let nowhere = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let (out, _, code) = nuni(nowhere, &["doc", "Expect"]);
+    assert!(out.starts_with("module Expect\n") && code == Some(0), "{out}");
 }
 
 #[test]

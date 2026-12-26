@@ -557,7 +557,7 @@ impl<'t> Parser<'t> {
             let inside = msg == messages::MISSING_DECLARATION
                 || self.toks.sig_col.get(at).is_some_and(|&c| c & COL_MASK > 1);
             let found = self.toks.sig.get(at).map(|&t| self.toks.kind[t as usize]).filter(|_| inside);
-            let msg = found.and_then(|found| messages::reserved(msg, found)).unwrap_or(msg);
+            let msg = found.and_then(|found| messages::instead(msg, found)).unwrap_or(msg);
             self.diags.push(Diagnostic::error(Phase::Syntax, code, span, msg.text()));
         }
     }

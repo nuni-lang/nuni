@@ -86,6 +86,11 @@ fn modules() -> Result<Vec<Module>, String> {
         None => {
             let mut project = nuni_project::load_file(Vec::new());
             project.packages[0].modules.clear();
+            // `test` and `bench` point here for what their modules are written with.
+            let tests = project.packages.len();
+            let core = project.packages[0].direct_deps[0];
+            project.packages.push(nuni_project::test_library::package(Some(core)));
+            project.packages[0].direct_deps.push(tests);
             project
         }
     };

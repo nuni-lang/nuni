@@ -579,9 +579,25 @@ reportHere problem parser =
     reportAt parser.at problem parser
 
 
-{-| What to say in place of a problem where a name could stand, if there is a reserved word instead. What starts a line
-of the file is the next declaration, and nothing for this one.
+{-| What to say in place of a problem for the token found there, if more is known: a reserved word where a name could
+stand, or what other languages write. What starts a line of the file is the next declaration, and nothing for this one.
 -}
+instead : Problem -> Token -> Maybe Problem
+instead problem token =
+    case ( problem, token.kind ) of
+        ( MissingExpression, Bang ) ->
+            Just NotIsAWord
+
+        ( MissingOperand, Bang ) ->
+            Just NotIsAWord
+
+        ( StuckInDeclaration, KwDeriving ) ->
+            Just DerivingAlias
+
+        _ ->
+            reserved problem token
+
+
 reserved : Problem -> Token -> Maybe Problem
 reserved problem token =
     let
@@ -671,7 +687,7 @@ reportAt : Int -> Problem -> Parser -> Report
 reportAt index problem parser =
     case List.get index parser.significant |> Maybe.andThen (\token -> List.get token.index parser.tokens) of
         Just token ->
-            { start = token.start, end = token.end, problem = Maybe.withDefault problem (reserved problem token) }
+            { start = token.start, end = token.end, problem = Maybe.withDefault problem (instead problem token) }
 
         Nothing ->
             { start = Bytes.width parser.source, end = Bytes.width parser.source, problem = problem }

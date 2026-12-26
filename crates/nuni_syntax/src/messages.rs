@@ -15,9 +15,16 @@ impl Message {
     }
 }
 
-/// What to say in place of `message` where a name could stand, if there is a reserved word instead.
-pub(crate) fn reserved(message: Message, found: TokenKind) -> Option<Message> {
+/// What to say in place of `message` for the token found there, if more is known: a reserved word
+/// where a name could stand, or what other languages write.
+pub(crate) fn instead(message: Message, found: TokenKind) -> Option<Message> {
     use TokenKind::*;
+    if [MISSING_EXPRESSION, MISSING_OPERAND].contains(&message) && found == Bang {
+        return Some(Message("there is no `!`: `not x` turns a `Bool` around"));
+    }
+    if message == STUCK_IN_DECLARATION && found == KwDeriving {
+        return Some(Message("`deriving` follows the constructors of a `type`; a `type alias` needs none, as a record has the classes that its fields have"));
+    }
     let names = [
         MISSING_EXPOSED_NAME,
         MISSING_DECLARATION,
