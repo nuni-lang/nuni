@@ -86,6 +86,7 @@ type Problem
     | MissingFieldName
     | ReservedWord String
     | DerivingAlias
+    | DerivingAtTheEdge
     | NotIsAWord
     | UnclosedParen
     | MissingClassName
@@ -430,6 +431,9 @@ message problem =
 
         DerivingAlias ->
             "`deriving` follows the constructors of a `type`; a `type alias` needs none, as a record has the classes that its fields have"
+
+        DerivingAtTheEdge ->
+            "`deriving` belongs to the `type` before it: indent it"
 
         NotIsAWord ->
             "there is no `!`: `not x` turns a `Bool` around"

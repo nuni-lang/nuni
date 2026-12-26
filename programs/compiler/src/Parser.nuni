@@ -591,6 +591,9 @@ instead problem token =
         ( MissingOperand, Bang ) ->
             Just NotIsAWord
 
+        ( MissingDeclaration, KwDeriving ) ->
+            Just DerivingAtTheEdge
+
         ( StuckInDeclaration, KwDeriving ) ->
             Just DerivingAlias
 

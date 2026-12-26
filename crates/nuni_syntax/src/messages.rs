@@ -22,6 +22,9 @@ pub(crate) fn instead(message: Message, found: TokenKind) -> Option<Message> {
     if [MISSING_EXPRESSION, MISSING_OPERAND].contains(&message) && found == Bang {
         return Some(Message("there is no `!`: `not x` turns a `Bool` around"));
     }
+    if message == MISSING_DECLARATION && found == KwDeriving {
+        return Some(Message("`deriving` belongs to the `type` before it: indent it"));
+    }
     if message == STUCK_IN_DECLARATION && found == KwDeriving {
         return Some(Message("`deriving` follows the constructors of a `type`; a `type alias` needs none, as a record has the classes that its fields have"));
     }

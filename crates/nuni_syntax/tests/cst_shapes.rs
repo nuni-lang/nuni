@@ -307,5 +307,5 @@ fn a_deriving_clause_ends_a_custom_type() {
         "expected `)` to close the derived classes"
     );
     // At column 1 it is no part of the type.
-    assert_eq!(error("type T = A\nderiving (Eq)\n"), "expected a declaration");
+    assert_eq!(error("type T = A\nderiving (Eq)\n"), "`deriving` belongs to the `type` before it: indent it");
 }
