@@ -366,7 +366,7 @@ impl<'c> Lowering<'c> {
     /// The value, by its parts, of primitive `p` on `values`, made in `f` after its statements so
     /// far, if `p` reads or writes a place of its first operand, a list of `t`.
     fn placed(&mut self, f: FuncId, p: Prim, values: &[Vec<Atom>], t: TypeId) -> Option<Vec<Atom>> {
-        if !matches!(p, Prim::ListGet | Prim::ListSet | Prim::ListPush | Prim::ListAppend) {
+        if !matches!(p, Prim::ListGet | Prim::ListSet | Prim::ListHollow | Prim::ListPush | Prim::ListAppend) {
             return None;
         }
         let (object, cell) = (self.shapes.cell(t), self.cell(t));
@@ -381,12 +381,16 @@ impl<'c> Lowering<'c> {
             args.extend_from_slice(&values[1]);
             Op::Append(cell, Range::push(&mut func.atoms, args))
         } else {
-            if p == Prim::ListSet {
+            if p != Prim::ListPush {
                 args.extend_from_slice(&values[1]);
             }
-            args.extend(words(&object, values.last().expect("an element")));
+            if p == Prim::ListHollow {
+                args.extend(object.layouts.iter().map(|&l| hole(l)));
+            } else {
+                args.extend(words(&object, values.last().expect("an element")));
+            }
             let args = Range::push(&mut func.atoms, args);
-            if p == Prim::ListSet { Op::Set(cell, args) } else { Op::Push(cell, args) }
+            if p == Prim::ListPush { Op::Push(cell, args) } else { Op::Set(cell, args) }
         };
         let block = func.bind(op, ptr);
         let Atom::Var(first) = block else { unreachable!("a variable") };
@@ -582,6 +586,15 @@ impl<'c> Lowering<'c> {
         let func = &mut self.low.funcs[f];
         let fields = Range::push(&mut func.atoms, fields);
         func.bind(Op::Con(tag, fields), ptr)
+    }
+}
+
+/// What stands in a word of `layout` that is read by no one: no reference.
+fn hole(layout: Layout) -> Atom {
+    match layout {
+        Layout::Float => Atom::Float(0),
+        Layout::Ptr => Atom::Imm(0),
+        Layout::Int | Layout::Slot => Atom::Int(0),
     }
 }
 

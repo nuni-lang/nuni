@@ -177,7 +177,7 @@ impl Prim {
     pub fn consumes(self) -> bool {
         matches!(
             self,
-            Prim::ListSet | Prim::ListPush | Prim::ListAppend | Prim::ListSortInt | Prim::StrPush | Prim::StrAppend | Prim::StrAppendMany
+            Prim::ListSet | Prim::ListHollow | Prim::ListPush | Prim::ListAppend | Prim::ListSortInt | Prim::StrPush | Prim::StrAppend | Prim::StrAppendMany
                 | Prim::BytesPush
                 | Prim::HostLater | Prim::HostUnwound | Prim::HostPush | Prim::HostHold | Prim::HostFork | Prim::HostSpread | Prim::HostJoin
                 | Prim::HostOwn | Prim::HostUnwind | Prim::HostAwait | Prim::HostDisband | Prim::HostPutBack
@@ -344,6 +344,9 @@ prims! {
     ListGet: "List.at" (Listed, Int) -> Any, "";
     /// Replace the element at a checked index.
     ListSet: "List.put" (Listed, Int, Any) -> Listed, "";
+    /// The list with nothing at a checked index, which must then be filled before it is read: only
+    /// the compiler writes it, for an element that is changed ([`Prim::ListSet`]).
+    ListHollow: "List.hollow" (Listed, Int) -> Listed, "";
     /// Append one element to a list.
     ListPush: "List.push" (Listed, Any) -> Listed, "";
     /// The elements of one, then those of the other.

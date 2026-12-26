@@ -21,17 +21,16 @@ const FAR: usize = 16;
 
 /// How a variable is used, together: looked at, kept in something new or given back, and given to
 /// what may change it.
-type Uses = u8;
+pub(crate) type Uses = u8;
 const LOOKED: Uses = 1;
 const KEPT: Uses = 2;
-const GIVEN: Uses = 4;
+pub(crate) const GIVEN: Uses = 4;
 
 /// `core`, a monomorphic program, and `roots` in it, each look moved before a change.
 pub fn look(core: &Core, roots: &[DefId]) -> (Core, Vec<DefId>) {
     deep(|| {
         let mut program = Program::new(core);
-        let mut all = All { looks: IndexVec::new(), pure: IndexVec::new() };
-        all.learn(&program);
+        let all = All::of(&program);
         for d in 0..program.defs.len() {
             let d = DefId(d as u32);
             let mut body = std::mem::replace(&mut program.defs[d].body, Term::new(Kind::Fail, core.defs[d].ty, Default::default()));
@@ -43,7 +42,7 @@ pub fn look(core: &Core, roots: &[DefId]) -> (Core, Vec<DefId>) {
 }
 
 /// What is known of all definitions.
-struct All {
+pub(crate) struct All {
     /// Whether each only looks at each of its parameters.
     looks: IndexVec<DefId, Vec<bool>>,
     /// Those that end and have no effect, by how many arguments they take.
@@ -57,6 +56,12 @@ struct Later {
 }
 
 impl All {
+    pub(crate) fn of(program: &Program) -> All {
+        let mut all = All { looks: IndexVec::new(), pure: IndexVec::new() };
+        all.learn(program);
+        all
+    }
+
     fn learn(&mut self, program: &Program) {
         self.looks = program.defs.iter().map(|f| vec![true; f.params.len()]).collect();
         self.pure = program.defs.iter().map(|_| None).collect();
@@ -84,7 +89,7 @@ impl All {
     }
 
     /// How `t` uses each variable.
-    fn uses(&self, t: &Term) -> HashMap<Var, Uses> {
+    pub(crate) fn uses(&self, t: &Term) -> HashMap<Var, Uses> {
         let mut uses = HashMap::default();
         self.walk(t, &mut uses);
         uses

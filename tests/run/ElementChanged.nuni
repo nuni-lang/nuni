@@ -1,0 +1,124 @@
+module Main exposing (main)
+
+{- An element is changed in its list: it is taken out while that is done, unless someone else can see. -}
+
+
+type alias Row =
+    { name : String, cells : List Int, sum : Float }
+
+
+type Tree
+    = Leaf (List Int)
+    | Node (List Tree)
+
+
+type alias State =
+    { grid : List (List Int), rows : List Row, turns : Int }
+
+
+update : Int -> (a -> a) -> List a -> List a
+update i change list =
+    case List.get i list of
+        Just x ->
+            List.set i (change x) list
+
+        Nothing ->
+            list
+
+
+paint : Int -> Int -> Int -> List (List Int) -> List (List Int)
+paint x y color grid =
+    update y (List.set x color) grid
+
+
+turn : Int -> State -> State
+turn n state =
+    if n == 0 then
+        state
+
+    else
+        turn (n - 1)
+            { state
+                | grid = paint (modBy 3 n) (modBy 4 n) n state.grid
+                , rows = update (modBy 5 n) (\row -> { row | cells = List.push n row.cells, sum = row.sum + toFloat n }) state.rows
+                , turns = state.turns + 1
+            }
+
+
+grow : Int -> Tree -> Tree
+grow n tree =
+    case tree of
+        Leaf xs ->
+            if List.length xs == 4 then
+                Node [ Leaf (List.take 2 xs), Leaf (List.push n (List.drop 2 xs)) ]
+
+            else
+                Leaf (List.push n xs)
+
+        Node children ->
+            let
+                i =
+                    modBy (List.length children) n
+            in
+            case List.get i children of
+                Just child ->
+                    List.set i (grow (n // 2) child) children |> Node
+
+                Nothing ->
+                    tree
+
+
+{-| The list as it was is still wanted. -}
+both : Int -> List (List Int) -> ( List (List Int), List (List Int) )
+both i grid =
+    ( update i (List.push 9) grid, grid )
+
+
+{-| The element as it was is still wanted. -}
+swap : Int -> Int -> List (List Int) -> List (List Int)
+swap i j grid =
+    case ( List.get i grid, List.get j grid ) of
+        ( Just a, Just b ) ->
+            grid |> List.set i (List.push 0 b) |> List.set j (List.push 1 a)
+
+        _ ->
+            grid
+
+
+{-| Not every way changes it, and some look at it on the way. -}
+maybe : Int -> List (List Int) -> List (List Int)
+maybe i grid =
+    case List.get i grid of
+        Just row ->
+            if List.sum row > 5 then
+                List.set i (List.push (List.length (List.concat grid)) row) grid
+
+            else if List.isEmpty row then
+                grid
+
+            else
+                List.set i (List.reverse row) grid
+
+        Nothing ->
+            [] :: grid
+
+
+main : String
+main =
+    let
+        grid =
+            [ [ 1, 2, 3 ], [], [ 4, 5 ], [ 6 ] ]
+
+        start =
+            { grid = grid, rows = List.map (\i -> { name = String.fromInt i, cells = [], sum = 0 }) (List.range 0 4), turns = 0 }
+    in
+    String.join "\n"
+        [ Debug.toString (turn 11 start)
+        , Debug.toString start
+        , Debug.toString (List.foldl grow (Leaf []) (List.range 1 20))
+        , Debug.toString (both 1 grid)
+        , Debug.toString (swap 0 2 grid)
+        , Debug.toString (swap 2 2 grid)
+        , Debug.toString (List.foldl maybe grid [ 0, 1, 2, 3, 4, -1, 0, 3 ])
+        , Debug.toString grid
+        ]

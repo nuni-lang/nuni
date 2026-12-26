@@ -45,7 +45,7 @@ pub(crate) fn call(p: Prim, heap: &mut Heap, args: &[Value]) -> Result<Value, Tr
             }
             Ok(Value::Int(n))
         }
-        Prim::ListGet | Prim::ListSet | Prim::ListPush | Prim::ListAppend => {
+        Prim::ListGet | Prim::ListSet | Prim::ListHollow | Prim::ListPush | Prim::ListAppend => {
             unreachable!("lowered to list operations")
         }
         Prim::Add => Ok(Value::Int(int(0)?.wrapping_add(int(1)?))),
@@ -361,7 +361,7 @@ mod tests {
                 args.push(arg);
             }
             assert_eq!(args.len(), info.operands().len());
-            if matches!(info.prim, Prim::ListGet | Prim::ListSet | Prim::ListPush | Prim::ListAppend) {
+            if matches!(info.prim, Prim::ListGet | Prim::ListSet | Prim::ListHollow | Prim::ListPush | Prim::ListAppend) {
                 assert!(info.helper.is_empty());
                 continue;
             }

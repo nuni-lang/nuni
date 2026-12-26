@@ -321,3 +321,6 @@ in Go.
 | Unused imports are not reported | 1 | open |
 | `Debug.toString` takes quadratic time in how deep a value is | 1 | left: it is for debugging |
 | Endless recursion runs for ever with `--release`, and overflows the stack without, where the message does not name the function | 1 | open |
+| `Env.args` for `Env.arguments`: "I cannot find", without a hint | 1 | open: a name that begins the same is near |
+| Changing an element of an element (a grid) copied the inner list | 1 | done: see the [perf log](perf-log.md) |
+| `\a b -> a \|\| b` as a value stopped the compiler; `NaN > 1` was True; `"\u{FFFF}"` was two other characters; memory leaked in some loops | 4 | done, found by random programs compared with each other |

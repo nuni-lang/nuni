@@ -183,6 +183,10 @@ is 10 % larger, not from this but from `Task.andThen`, whose copies became large
 - **A Float in an integer's word** in a union that would otherwise be an object, and **an object made in the branch that
   needs it**. The interpreter like Lua, in G instructions, before all of these and now: fib 10.05 → 6.77, sieve
   9.88 → 5.91, tables 9.41 → 6.15, closures 5.32 → 3.62. The 18 programs do not change.
+- **An element taken out of its list while it is changed** (`hollow.rs`), and **no question asked twice** (`same.rs`):
+  `List.set i (f x) xs`, where `x` was read of `xs` at `i`, held `x` twice, so `f` copied it. The list gets a hole in its
+  place until it has the new one. A cell set in a grid of 100 lists of 1,000: 1,352 → 97 instructions, 154 → 7 ms for a
+  million. The 18 programs do not change.
 
 ## Rejected
 
@@ -229,3 +233,6 @@ is 10 % larger, not from this but from `Task.andThen`, whose copies became large
   whole suite. Two reviews found it and 14 more faults; `backend.rs` now looks at both, and `tests/run/Once*`,
   `StepsInPlace` and `functions_worked_out` are what they found. One was older: `make 3 (f x)`, `make` with one parameter,
   did what `make` does before `f x`.
+- An access log of a million lines (117 MB), read as a stream and counted in dictionaries: 2.35 s, Go 1.29 s, the first
+  program found slower than Go's. About 38 % of the cycles go to `Dict` and `Set` with 256,000 strings as keys, whose
+  trees have a node for each entry and look at its neighbour at each level. Next: `Dict` as a B-tree.

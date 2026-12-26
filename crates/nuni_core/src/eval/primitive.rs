@@ -98,7 +98,7 @@ impl Primitive {
                 let cell = heap.list_index(args[0])?[int(1)? as usize];
                 Ok(heap.field(Value::Obj(cell), 0))
             }
-            Prim::ListSet => {
+            Prim::ListSet | Prim::ListHollow => {
                 // Core still has cells. Copy just the prefix and share the tail.
                 let mut xs = args[0];
                 let mut prefix = Vec::new();
@@ -106,7 +106,7 @@ impl Primitive {
                     prefix.push(heap.field(xs, 0));
                     xs = heap.field(xs, 1);
                 }
-                prefix.push(args[2]);
+                prefix.push(args.get(2).copied().unwrap_or(Value::Int(0)));
                 heap.list_onto(prefix, heap.field(xs, 1))
             }
             Prim::ListSortInt => {

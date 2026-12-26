@@ -150,6 +150,17 @@ impl Term {
         self.each_child(|x| x.each_var(used, bound));
     }
 
+    /// Puts `to` wherever it uses `from`.
+    pub fn rename(&mut self, from: Var, to: Var) {
+        if let Kind::Var(v) | Kind::Field { of: v, .. } | Kind::Access { of: v, .. } | Kind::Update { of: v, .. } | Kind::Switch(v, _) =
+            &mut self.kind
+            && *v == from
+        {
+            *v = to;
+        }
+        self.each_child_mut(|x| x.rename(from, to));
+    }
+
     /// The variables it uses but does not bind, each once, in the order of their first use.
     pub fn free_vars(&self) -> Vec<Var> {
         let (mut uses, mut bound) = (Vec::new(), nuni_base::hash::FxHashSet::default());
