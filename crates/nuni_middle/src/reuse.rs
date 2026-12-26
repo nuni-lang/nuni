@@ -131,6 +131,8 @@ struct Reuse<'f> {
     position: Vec<usize>,
     /// The blocks going to each block.
     into: Vec<Vec<BlockId>>,
+    /// What is read of each object, anywhere.
+    reads: HashMap<VarId, Vec<(VarId, Op)>>,
 }
 
 /// What a block of statements reads of a list's first element.
@@ -170,15 +172,21 @@ impl<'f> Reuse<'f> {
                 into[to.index()].push(b);
             }
         }
-        Reuse { f, plan, plans, given, ptr, order, position, into }
+        let mut reads: HashMap<VarId, Vec<(VarId, Op)>> = HashMap::default();
+        for s in &f.stmts {
+            if let Stmt::Let { var, op } = *s
+                && let Op::Field(Atom::Var(of), _) | Op::Item { block: Atom::Var(of), .. } | Op::Next(_, Atom::Var(of), _) = op
+            {
+                reads.entry(of).or_default().push((var, op));
+            }
+        }
+        Reuse { f, plan, plans, given, ptr, order, position, into, reads }
     }
 
     /// Takes apart what block `b` drops.
     fn block(&mut self, b: BlockId) {
-        // The fields read in this block of each object, and the object's shape.
-        let mut read: HashMap<VarId, (Shape, Vec<(u32, VarId)>)> = HashMap::default();
-        // The element read of each block, and what follows it.
-        let mut passed: HashMap<VarId, Element> = HashMap::default();
+        // What was read in this block of each object.
+        let mut read: HashSet<VarId> = HashSet::default();
         // Each variable's last `dup` with nothing consuming it since.
         let mut dups: HashMap<VarId, usize> = HashMap::default();
         for (i, s) in self.f.stmts(b).to_vec().into_iter().enumerate() {
@@ -187,23 +195,13 @@ impl<'f> Reuse<'f> {
                     dups.insert(v, i);
                     continue;
                 }
-                Stmt::Let { var, op: Op::Field(Atom::Var(of), place) } => {
-                    read.entry(of).or_insert((place.shape, Vec::new())).1.push((place.slot, var));
-                }
-                Stmt::Let { var, op: Op::Item { block: Atom::Var(of), at, slot, .. } } => {
-                    let element = passed.entry(of).or_default();
-                    element.at = Some(at);
-                    element.words.push((slot, var));
-                }
-                Stmt::Let { var, op: Op::Next(cell, Atom::Var(of), at) } => {
-                    let element = passed.entry(of).or_default();
-                    element.at = Some(at);
-                    element.next = Some((var, cell));
+                Stmt::Let { var, op: Op::Field(..) | Op::Item { .. } | Op::Next(..) } => {
+                    read.insert(var);
                 }
                 Stmt::Drop(v) => {
-                    if let Some((shape, fields)) = read.remove(&v) {
+                    if let Some((shape, fields)) = self.fields(v, &read, &dups) {
                         self.take((b, i), v, shape, &fields, &mut dups);
-                    } else if let Some(element) = passed.remove(&v) {
+                    } else if let Some(element) = self.element(v, &read, &dups) {
                         self.pass((b, i), v, element, &mut dups);
                     }
                 }
@@ -213,6 +211,41 @@ impl<'f> Reuse<'f> {
                 dups.remove(&v);
             });
         }
+    }
+
+    /// The fields of `v` that are in `read`, this block's reads, or that were read before a decision and are
+    /// in `dups`, by slot; and the shape of `v`.
+    fn fields(&self, v: VarId, read: &HashSet<VarId>, dups: &HashMap<VarId, usize>) -> Option<(Shape, Vec<(u32, VarId)>)> {
+        let of = self.reads.get(&v)?.iter().filter_map(|&(var, op)| match op {
+            Op::Field(_, place) => Some((var, place)),
+            _ => None,
+        });
+        let here = of.clone().find(|(var, _)| read.contains(var));
+        let shape = here.or_else(|| of.clone().find(|(var, place)| place.sure && dups.contains_key(var)))?.1.shape;
+        let known = of.filter(|(var, place)| place.shape == shape && (read.contains(var) || dups.contains_key(var)));
+        Some((shape, known.map(|(var, place)| (place.slot, var)).collect()))
+    }
+
+    /// The same for the element read of `v`, a list's block.
+    fn element(&self, v: VarId, read: &HashSet<VarId>, dups: &HashMap<VarId, usize>) -> Option<Element> {
+        let mut element = Element::default();
+        for &(var, op) in self.reads.get(&v)? {
+            if !read.contains(&var) && !dups.contains_key(&var) {
+                continue;
+            }
+            match op {
+                Op::Item { at, slot, .. } => {
+                    element.at = Some(at);
+                    element.words.push((slot, var));
+                }
+                Op::Next(cell, _, at) => {
+                    element.at = Some(at);
+                    element.next = Some((var, cell));
+                }
+                _ => {}
+            }
+        }
+        Some(element)
     }
 
     /// Calls `f` on each variable whose reference `s` consumes.

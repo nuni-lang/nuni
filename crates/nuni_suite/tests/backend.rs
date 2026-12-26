@@ -503,6 +503,24 @@ fn steps_change_their_state_in_place() {
     assert!(seconds < 5.0, "{seconds:.1} s: the lists are copied");
 }
 
+/// `tests/run/NaturalOrder` with 4,000 times the turns: what is read of a list after it was given to `List.set`, a
+/// record made from one just made, and the first elements of a list used after a call on the rest. Copied at each of
+/// 2,000,000 turns, the lists would be 320 GB for each of the first two.
+#[test]
+fn the_natural_order_copies_nothing() {
+    let src = std::fs::read_to_string(repo().join("tests/run/NaturalOrder.nuni")).expect("read");
+    let more = src.replacen("\n    500\n", "\n    2000000\n", 1);
+    assert_ne!(src, more);
+    let c = c_of(&more, &[]);
+    let begun = std::time::Instant::now();
+    let outcome = compiled(&c, &build_dir("natural-order"), Profile::Normal).expect("runs in time");
+    // By hand: the numbers up to 2,000,000 were each put where the one read before them had been, and the 1s are left.
+    let output = String::from_utf8_lossy(&outcome.output);
+    assert!(output.starts_with("2000001020000\n2000001020000\n"), "{output}");
+    let seconds = begun.elapsed().as_secs_f64();
+    assert!(seconds < 5.0, "{seconds:.1} s: the lists are copied");
+}
+
 /// What a program does once, or only on its last turn, is not done at each: a function found by a recursion as long
 /// as it is called often, and the length of a list of as many blocks as elements. Done each time, either would take
 /// 40,000,000,000 steps.

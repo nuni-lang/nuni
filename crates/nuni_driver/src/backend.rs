@@ -89,6 +89,7 @@ pub fn backend(
             });
             timed(&mut stages.timings, "perceus", || nuni_middle::perceus(low));
             timed(&mut stages.timings, "reuse", || {
+                nuni_middle::descend(low);
                 nuni_middle::reuse(low);
                 nuni_middle::refill(low);
                 nuni_middle::settle(low);

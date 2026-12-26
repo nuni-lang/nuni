@@ -1,0 +1,222 @@
+module Main exposing (main)
+
+-- Code in the order it comes to mind, which held a list where it was changed, so that each turn copied it: an element
+-- read after `List.set` was given the list, records made one from the other, and the first elements of a list used
+-- after a call on the rest. The suite runs this with 4,000 times as many turns too (`the_natural_order_copies_nothing`),
+-- which copying the lists would make long. What someone else holds stays as it was.
+
+
+turns : Int
+turns =
+    500
+
+
+wide : List Int
+wide =
+    List.repeat 20000 1
+
+
+
+-- THE OLD ELEMENT READ AFTER
+
+
+inCall : Int -> List Int -> Int -> Int
+inCall n xs sum =
+    if n == 0 then
+        sum + List.sum xs
+
+    else
+        inCall (n - 1) (List.set (modBy 5000 n) n xs) (sum + Maybe.withDefault 0 (List.get (modBy 5000 n) xs))
+
+
+bound : Int -> List Int -> Int -> Int
+bound n xs sum =
+    if n == 0 then
+        sum + List.sum xs
+
+    else
+        let
+            i =
+                modBy 5000 (n * 7)
+
+            after =
+                List.set i n xs
+
+            before =
+                List.get i xs |> Maybe.withDefault 0
+        in
+        bound (n - 1) after (sum + before)
+
+
+swap : Int -> Int -> List Int -> List Int
+swap i j xs =
+    case List.get j xs of
+        Just y ->
+            List.set i y (List.set j (List.get i xs |> Maybe.withDefault 0) xs)
+
+        Nothing ->
+            xs
+
+
+swaps : Int -> List Int -> List Int
+swaps n xs =
+    if n == 0 then
+        xs
+
+    else
+        swaps (n - 1) (swap (modBy 100 n) (modBy 100 (n * 3)) xs)
+
+
+
+-- ONE RECORD FROM ANOTHER
+
+
+type alias Machine =
+    { slots : List Int, at : Int, made : Int }
+
+
+put : Int -> Int -> Machine -> Machine
+put i x machine =
+    { machine | slots = List.set i x machine.slots }
+
+
+step : Machine -> Machine
+step machine =
+    let
+        moved =
+            { machine | at = modBy 5000 (machine.at + 1) }
+
+        counted =
+            { moved | made = moved.made + 1 }
+
+        x =
+            List.get counted.at counted.slots |> Maybe.withDefault 0
+    in
+    put counted.at (x + counted.made) counted
+
+
+steps : Int -> Machine -> Machine
+steps n machine =
+    if n == 0 then
+        machine
+
+    else
+        steps (n - 1) (step machine)
+
+
+
+-- THE FIRST ELEMENTS USED AFTER THE REST
+
+
+type Heap
+    = Empty
+    | Node Int (List Int)
+
+
+merge : Heap -> Heap -> Heap
+merge a b =
+    case ( a, b ) of
+        ( Empty, _ ) ->
+            b
+
+        ( _, Empty ) ->
+            a
+
+        ( Node x xs, Node y ys ) ->
+            if x <= y then
+                Node x (List.set (modBy 5000 y) y xs)
+
+            else
+                Node y (List.set (modBy 5000 x) x ys)
+
+
+pairs : List Heap -> Heap
+pairs heaps =
+    case heaps of
+        [] ->
+            Empty
+
+        [ heap ] ->
+            heap
+
+        a :: b :: rest ->
+            merge (merge a b) (pairs rest)
+
+
+pairsAfter : List Heap -> Heap
+pairsAfter heaps =
+    case heaps of
+        [] ->
+            Empty
+
+        [ heap ] ->
+            heap
+
+        a :: b :: rest ->
+            let
+                others =
+                    pairsAfter rest
+            in
+            merge (merge a b) others
+
+
+heapsOf : Int -> List Heap
+heapsOf n =
+    List.range 1 n |> List.map (\i -> Node (modBy 10 (i * 7)) (List.range i (i + 9)))
+
+
+show : Heap -> String
+show heap =
+    case heap of
+        Empty ->
+            "empty"
+
+        Node x xs ->
+            String.fromInt x ++ ":" ++ String.join "," (List.map String.fromInt xs)
+
+
+
+-- WHAT IS HELD ELSEWHERE
+
+
+held : String
+held =
+    let
+        xs =
+            [ 1, 2, 3, 4 ]
+
+        ys =
+            swap 0 3 xs
+
+        heaps =
+            heapsOf 5
+
+        one =
+            { slots = xs, at = 0, made = 1 }
+
+        two =
+            step one
+    in
+    String.join " "
+        [ Debug.toString xs
+        , Debug.toString ys
+        , show (pairs heaps)
+        , show (pairsAfter heaps)
+        , String.join "/" (List.map show heaps)
+        , Debug.toString one
+        , Debug.toString two
+        ]
+
+
+main : String
+main =
+    String.join "\n"
+        [ String.fromInt (inCall turns wide 0)
+        , String.fromInt (bound turns wide 0)
+        , String.fromInt (List.sum (List.take 50 (swaps turns (List.range 1 5000))))
+        , (\m -> String.fromInt (List.sum m.slots) ++ " " ++ String.fromInt m.at ++ " " ++ String.fromInt m.made)
+            (steps turns { slots = wide, at = 0, made = 0 })
+        , show (pairs (heapsOf (turns // 5)))
+        , show (pairsAfter (heapsOf (turns // 5)))
+        , held
+        ]

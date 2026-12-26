@@ -10,31 +10,57 @@
 //! A `dup` goes past a statement that consumes neither the variable nor what it was read from, or
 //! what that was, and so on. Which of those holds the reference it lives by does not matter then,
 //! nor who else holds the object: what is held through another object is never changed in place.
+//!
+//! [`descend()`] moves a `dup` to the arms in the same way, before [`crate::reuse()`], if some of
+//! them drop the object the variable was read from: `case xs of a :: more -> case more of b :: rest`
+//! reads `more` and decides by it before `xs` is dropped.
 
+use nuni_base::hash::FxHashSet as HashSet;
 use nuni_base::{Idx, Range};
 use nuni_low::{Atom, BlockId, End, Func, Low, Op, Stmt, VarId};
 
 /// How many switches a `dup` is looked ahead for.
 const DEPTH: usize = 6;
 
+/// Moves each `dup` of what was read from an object to where that is dropped, over decisions.
+pub fn descend(low: &mut Low) {
+    each(low, Goal::Object);
+}
+
 /// Leaves out what `low`'s counts can do without. Debug builds check the result (B-I3, B-I6).
 pub fn settle(low: &mut Low) {
+    each(low, Goal::Out);
+}
+
+fn each(low: &mut Low, goal: Goal) {
     let borrows: Vec<Vec<bool>> = low.funcs.iter().map(|f| f.borrowed.clone()).collect();
     for f in low.funcs.iter_mut() {
-        Settler::new(f, &borrows).run();
+        Settler::new(f, &borrows, goal).run();
     }
     #[cfg(debug_assertions)]
     if let Err(e) = nuni_low::check_ownership(low) {
-        panic!("settle broke B-I3 or B-I6: {:?}", &e[..e.len().min(3)]);
+        panic!("settling broke B-I3 or B-I6: {:?}", &e[..e.len().min(3)]);
     }
 }
 
+/// What a `dup` is moved for.
+#[derive(Clone, Copy, PartialEq)]
+enum Goal {
+    /// A drop of the variable, to leave both out.
+    Out,
+    /// A drop of what the variable was read from, to stand before it.
+    Object,
+}
+
 struct Settler<'a> {
+    goal: Goal,
     f: &'a mut Func,
     /// Which parameters each function borrows.
     borrows: &'a [Vec<bool>],
     /// What each variable was read from, if it borrows.
     from: Vec<Option<VarId>>,
+    /// The parts of a list's elements.
+    items: HashSet<VarId>,
     /// Each block's statements, but those left out.
     stmts: Vec<Vec<Option<Stmt>>>,
     /// The references given as each block starts.
@@ -45,7 +71,7 @@ struct Settler<'a> {
 
 /// What a `dup` moved down meets.
 enum Meets {
-    /// A drop of the variable, at this place.
+    /// The drop it is moved for, at this place.
     Drop(usize),
     /// The block's switch.
     Switch,
@@ -54,7 +80,7 @@ enum Meets {
 }
 
 impl<'a> Settler<'a> {
-    fn new(f: &'a mut Func, borrows: &'a [Vec<bool>]) -> Settler<'a> {
+    fn new(f: &'a mut Func, borrows: &'a [Vec<bool>], goal: Goal) -> Settler<'a> {
         let mut from = vec![None; f.vars.len()];
         for s in &f.stmts {
             if let Stmt::Let { var, op } = *s
@@ -66,12 +92,14 @@ impl<'a> Settler<'a> {
                 from[var.index()] = Some(of);
             }
         }
+        let item = |s: &Stmt| if let Stmt::Let { var, op: Op::Item { .. } } = *s { Some(var) } else { None };
+        let items = f.stmts.iter().filter_map(item).collect();
         let blocks = (0..f.blocks.len()).map(BlockId::from_usize);
         let mut ways = vec![0; f.blocks.len()];
         blocks.clone().for_each(|b| f.successors(b).for_each(|to| ways[to.index()] += 1));
         let stmts = blocks.map(|b| f.stmts(b).iter().copied().map(Some).collect()).collect();
         let first = vec![Vec::new(); f.blocks.len()];
-        Settler { f, borrows, from, stmts, first, ways }
+        Settler { goal, f, borrows, from, items, stmts, first, ways }
     }
 
     /// Goes through the `dup`s in the order they come in: what a variable was read from is settled
@@ -93,6 +121,7 @@ impl<'a> Settler<'a> {
     /// it. If not, nothing is changed.
     fn settle(&mut self, b: BlockId, i: usize, v: VarId) -> bool {
         match self.meets(b, i, v) {
+            Meets::Drop(_) if self.goal == Goal::Object => return false,
             Meets::Drop(at) => self.stmts[b.index()][at] = None,
             Meets::Switch if self.gains(b, v, DEPTH) => {
                 let arms: Vec<BlockId> = self.f.successors(b).collect();
@@ -107,8 +136,8 @@ impl<'a> Settler<'a> {
         true
     }
 
-    /// Whether some arm of `b`'s switch, or of one it leads to, drops `v`, and no other way leads to
-    /// the arms.
+    /// Whether some arm of `b`'s switch, or of one it leads to, has the drop `v` is moved for, and no
+    /// other way leads to the arms.
     fn gains(&self, b: BlockId, v: VarId, depth: usize) -> bool {
         depth > 0
             && self.f.successors(b).all(|arm| self.ways[arm.index()] == 1)
@@ -120,9 +149,14 @@ impl<'a> Settler<'a> {
     }
 
     fn meets(&self, b: BlockId, i: usize, v: VarId) -> Meets {
+        let aim = match self.goal {
+            Goal::Out => Some(v),
+            // [`crate::refill()`] moves an element out where it is read, which is before the decision.
+            Goal::Object => self.from[v.index()].filter(|_| !self.items.contains(&v)),
+        };
         for (at, s) in self.stmts[b.index()].iter().enumerate().skip(i) {
             match *s {
-                Some(Stmt::Drop(w)) if w == v => return Meets::Drop(at),
+                Some(Stmt::Drop(w)) if Some(w) == aim => return Meets::Drop(at),
                 Some(s) if self.stops(s, v) => return Meets::End,
                 _ => {}
             }

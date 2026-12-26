@@ -21,7 +21,7 @@
 
 use nuni_base::hash::FxHashMap as HashMap;
 use nuni_base::{ByteRange, IndexVec, NO_NAME, Symbol};
-use nuni_core::{Core, DefId, StrId, Test, Type, TypeId};
+use nuni_core::{CONS, Core, DefId, StrId, Test, Type, TypeId, UnionId};
 
 use crate::arity::give;
 use crate::term::{Function, Kind, Label, Program, Term, Var, deep};
@@ -175,6 +175,11 @@ struct Simplifier {
     code: HashMap<Label, (Vec<Var>, Term)>,
     /// What is known of the variables of the code written.
     known: HashMap<Var, Known>,
+    /// The record that a variable of the code written is a changed copy of, and the fields changed,
+    /// atoms: of those not used as a whole.
+    changes: HashMap<Var, (Var, Vec<(Symbol, Term)>)>,
+    /// The list that each variable, the rest of one, was read of.
+    rests: HashMap<Var, Var>,
     /// How many nodes the function written has gained by copying.
     grown: usize,
     changed: bool,
@@ -204,6 +209,8 @@ impl Simplifier {
             inline: HashMap::default(),
             code: HashMap::default(),
             known: HashMap::default(),
+            changes: HashMap::default(),
+            rests: HashMap::default(),
             grown: 0,
             changed: false,
             program,
@@ -213,6 +220,7 @@ impl Simplifier {
     /// Simplifies definition `d`, those it calls being simplified.
     fn function(&mut self, d: DefId, recursive: bool) {
         self.known.clear();
+        self.changes.clear();
         self.grown = 0;
         let mut body = std::mem::replace(&mut self.program.defs[d].body, nothing());
         for _ in 0..ROUNDS {
@@ -233,6 +241,8 @@ impl Simplifier {
                 break;
             }
         }
+        self.rests.clear();
+        self.rests(&body);
         let body = self.sink(body);
         let size = body.size();
         let f = &mut self.program.defs[d];
@@ -255,8 +265,17 @@ impl Simplifier {
         }
     }
 
-    /// `let v = value in t`, a read, placed as far down `t` as it goes.
+    /// `let v = value in t`, a read, placed as far down `t` as it goes. One of a list goes no further than
+    /// a call that is given what follows in it: the list would be held until after the call, which
+    /// could then change none of the rest in place.
     fn place(&mut self, v: Var, value: Term, t: Term) -> Term {
+        if let Kind::Let(_, x, _) = &t.kind
+            && let Kind::Field { of, .. } = value.kind
+            && self.is_list(of)
+            && self.gives(x, of)
+        {
+            return wrap(vec![(v, value)], t);
+        }
         let Term { kind, ty, span } = t;
         let kind = match kind {
             Kind::Let(w, x, body) if !uses(&x, v) => {
@@ -271,6 +290,9 @@ impl Simplifier {
                         let own = if first { v } else { self.fresh(v) };
                         if !first {
                             rename(&mut arm, v, own);
+                            if let Some(&of) = self.rests.get(&v) {
+                                self.rests.insert(own, of);
+                            }
                         }
                         first = false;
                         arm = self.place(own, value.clone(), arm);
@@ -288,6 +310,34 @@ impl Simplifier {
             kind => return wrap(vec![(v, value)], Term { kind, ty, span }),
         };
         Term { kind, ty, span }
+    }
+
+    fn is_list(&self, v: Var) -> bool {
+        matches!(self.program.core.types[self.program.type_of(v)], Type::Union(UnionId::LIST, _))
+    }
+
+    /// Whether `t` gives `list`, or what is read of it, to something that may change it.
+    fn gives(&self, t: &Term, list: Var) -> bool {
+        let mut found = match &t.kind {
+            Kind::App(f, args) if !matches!(f.kind, Kind::Prim(p) if !p.consumes()) => args.iter().any(|a| {
+                let first = if let Kind::Var(v) | Kind::Field { of: v, .. } = a.kind { Some(v) } else { None };
+                std::iter::successors(first, |v| self.rests.get(v).copied()).any(|v| v == list)
+            }),
+            _ => false,
+        };
+        t.each_child(|x| found = found || self.gives(x, list));
+        found
+    }
+
+    /// Learns of each list bound in `t` that is the rest of another.
+    fn rests(&mut self, t: &Term) {
+        if let Kind::Let(v, value, _) = &t.kind
+            && let Kind::Field { of, tag: CONS, index: 1 } = value.kind
+            && self.is_list(of)
+        {
+            self.rests.insert(*v, of);
+        }
+        t.each_child(|x| self.rests(x));
     }
 
     /// Finds the join points of `t` to copy to their jumps: those with one, and tiny ones.
@@ -407,7 +457,14 @@ impl Simplifier {
                 Kind::Field { of, tag, index }
             }
             Kind::Access { of, field } => {
-                let of = self.of(of);
+                let mut of = self.of(of);
+                while let Some((base, changed)) = self.changes.get(&of) {
+                    self.changed = true;
+                    if let Some((_, x)) = changed.iter().find(|&&(f, _)| f == field) {
+                        return x.clone();
+                    }
+                    of = *base;
+                }
                 let index = self.index(of, field);
                 if let Some(x) = self.field(of, index) {
                     return x;
@@ -508,8 +565,17 @@ impl Simplifier {
     }
 
     fn update(&mut self, of: Var, fields: Vec<(Symbol, Term)>, ty: TypeId, span: ByteRange) -> Term {
-        let of = self.of(of);
-        let new: Vec<(Symbol, Term)> = fields.into_iter().map(|(f, x)| (f, self.term(x))).collect();
+        let mut of = self.of(of);
+        let mut new: Vec<(Symbol, Term)> = fields.into_iter().map(|(f, x)| (f, self.term(x))).collect();
+        while let Some((base, changed)) = self.changes.get(&of) {
+            self.changed = true;
+            for (f, x) in changed {
+                if !new.iter().any(|(g, _)| g == f) {
+                    new.push((*f, x.clone()));
+                }
+            }
+            of = *base;
+        }
         let old = match self.known.get(&of) {
             Some(Known::Con(_, old)) => old.iter().cloned().collect::<Option<Vec<Term>>>(),
             _ => None,
@@ -540,7 +606,21 @@ impl Simplifier {
             }
             _ => body,
         };
-        self.bind(v, value, &mut lets);
+        if let Kind::Update { of, fields } = value.kind {
+            // A record only its fields are read of, or that another is made from, need not be made.
+            let apart = !whole(&body, v);
+            let fields = match apart {
+                true => fields.into_iter().map(|(f, x)| (f, self.atom(x, &mut lets))).collect(),
+                false => fields,
+            };
+            let changed = apart.then(|| fields.clone());
+            self.bind(v, Term { kind: Kind::Update { of, fields }, ..value }, &mut lets);
+            if let Some(changed) = changed {
+                self.changes.insert(self.of(v), (of, changed));
+            }
+        } else {
+            self.bind(v, value, &mut lets);
+        }
         let body = self.term(body);
         wrap(lets, body)
     }
@@ -807,7 +887,7 @@ fn trivial(t: &Term) -> bool {
 }
 
 /// `t` without the bindings around it, which go to `lets`.
-fn peel(mut t: Term, lets: &mut Vec<(Var, Term)>) -> Term {
+pub(crate) fn peel(mut t: Term, lets: &mut Vec<(Var, Term)>) -> Term {
     while let Kind::Let(v, value, body) = t.kind {
         lets.push((v, *value));
         t = *body;
@@ -816,7 +896,7 @@ fn peel(mut t: Term, lets: &mut Vec<(Var, Term)>) -> Term {
 }
 
 /// `body` under `lets`, the first outermost.
-fn wrap(lets: Vec<(Var, Term)>, body: Term) -> Term {
+pub(crate) fn wrap(lets: Vec<(Var, Term)>, body: Term) -> Term {
     lets.into_iter().rev().fold(body, |body, (v, value)| {
         let (ty, span) = (body.ty, body.span);
         Term::new(Kind::Let(v, Box::new(value), Box::new(body)), ty, span)
@@ -854,15 +934,22 @@ pub(crate) fn rename(t: &mut Term, v: Var, to: Var) {
     t.each_child_mut(|x| rename(x, v, to));
 }
 
+/// Whether `t` uses record `v` other than for a field or to make another of it.
+fn whole(t: &Term, v: Var) -> bool {
+    let mut found = matches!(t.kind, Kind::Var(w) | Kind::Field { of: w, .. } | Kind::Switch(w, _) if w == v);
+    t.each_child(|x| found = found || whole(x, v));
+    found
+}
+
 /// Whether `t` jumps anywhere: copied, it would jump there from more than one place.
-fn jumps_out(t: &Term) -> bool {
+pub(crate) fn jumps_out(t: &Term) -> bool {
     let mut found = matches!(t.kind, Kind::Jump(..));
     t.each_child(|x| found = found || jumps_out(x));
     found
 }
 
 /// Whether evaluating `t` has no effect and ends, given which definitions' bodies do.
-fn is_pure(t: &Term, pure: &IndexVec<DefId, Option<usize>>) -> bool {
+pub(crate) fn is_pure(t: &Term, pure: &IndexVec<DefId, Option<usize>>) -> bool {
     let head = match &t.kind {
         Kind::Fail | Kind::LetRec(..) => false,
         Kind::Lam(..) => return true,
