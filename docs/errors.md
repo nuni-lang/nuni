@@ -6,12 +6,12 @@ What `nuni explain` says of each kind of error, by its code. The first example h
 
 What is written here is no nuni. The message says what was expected at the place where reading stopped, but the mistake is often a little before it: a bracket left open, a missing `=` or `then`, or a line that begins too far left. A line that goes on with an expression has to be indented more than the definition it is in.
 
-```elm
+```nuni
 total =
     List.sum [ 1, 2, 3
 ```
 
-```elm
+```nuni
 total =
     List.sum [ 1, 2, 3 ]
 ```
@@ -24,13 +24,13 @@ Indentation has a meaning, and a tab is not as wide everywhere. Use spaces, four
 
 A type annotation goes right above the definition it is of, under the same name.
 
-```elm
+```nuni
 size : String -> Int
 length text =
     String.length text
 ```
 
-```elm
+```nuni
 size : String -> Int
 size text =
     String.length text
@@ -40,13 +40,13 @@ size text =
 
 A comment that begins with `{-` goes on to its `-}`. Comments can be in each other, so each `{-` in one needs its own end.
 
-```elm
+```nuni
 one =
     1
 {- the rest
 ```
 
-```elm
+```nuni
 one =
     1
 {- the rest -}
@@ -56,12 +56,12 @@ one =
 
 A string in single quotes marks ends on its line. For a text of several lines use `"""`, or `\n` for the line break.
 
-```elm
+```nuni
 greeting =
     "Hello
 ```
 
-```elm
+```nuni
 greeting =
     "Hello"
 ```
@@ -70,12 +70,12 @@ greeting =
 
 This character is part of no program. It often comes with text copied from a page: curly quotes, or spaces that only look like spaces. In a string any character is fine.
 
-```elm
+```nuni
 price =
     3 # 4
 ```
 
-```elm
+```nuni
 price =
     3 * 4
 ```
@@ -96,12 +96,12 @@ A module in a source directory says its name and what others may use, in its fir
 
 Names of values and type variables begin with a small letter, those of types, constructors and modules with a capital. A name does not begin with `_`; for something you do not need write `_` alone.
 
-```elm
+```nuni
 twice _n =
     2
 ```
 
-```elm
+```nuni
 twice _ =
     2
 ```
@@ -110,12 +110,12 @@ twice _ =
 
 A number does not begin with 0 unless it is hexadecimal (`0xff`) or a fraction (`0.5`), and has digits on both sides of its point.
 
-```elm
+```nuni
 half =
     0.
 ```
 
-```elm
+```nuni
 half =
     0.5
 ```
@@ -124,12 +124,12 @@ half =
 
 In a string or a character, `\` begins one of `\n`, `\r`, `\t`, `\"`, `\'`, `\\` and `\u{1F600}`, a character by its code. For a `\` itself write `\\`.
 
-```elm
+```nuni
 path =
     "C:\data"
 ```
 
-```elm
+```nuni
 path =
     "C:\\data"
 ```
@@ -138,12 +138,12 @@ path =
 
 Single quotes are for one character. A string has double quotes, even one of a single character.
 
-```elm
+```nuni
 name =
     'Ada'
 ```
 
-```elm
+```nuni
 name =
     "Ada"
 ```
@@ -156,14 +156,14 @@ Source files are in UTF-8. Save this one so; most editors can.
 
 No source directory of the project has a module of this name, and no package it depends on. Look for a typing mistake: the name is the file's path, capitals included. `Test`, `Expect` and `Benchmark` can be imported only by modules in `tests/` and `benchmarks/`. `nuni doc` lists what there is.
 
-```elm
+```nuni
 import Jsn.Decode
 
 one =
     1
 ```
 
-```elm
+```nuni
 import Json.Decode
 
 one =
@@ -186,12 +186,12 @@ This module imports one that has errors. It is checked once they are gone.
 
 Nothing of this name is in scope here. It can be a typing mistake; a value of another module, which needs an import and, unless it is exposed there, the module's name before it (`String.length`); or a name of a `let` or a `case` branch, used outside it. The same goes for types and constructors (3008, 3026), type variables (3017) and classes (3037).
 
-```elm
+```nuni
 size =
     lenght "nuni"
 ```
 
-```elm
+```nuni
 size =
     String.length "nuni"
 ```
@@ -200,7 +200,7 @@ size =
 
 Here a name is given to something while the same name already stands for something else. A name has one meaning in all places where it can be used, so that nobody has to look up which of two is meant. Choose another name for one of them.
 
-```elm
+```nuni
 name =
     "Ada"
 
@@ -208,7 +208,7 @@ greet name =
     "Hello, " ++ name
 ```
 
-```elm
+```nuni
 name =
     "Ada"
 
@@ -220,12 +220,12 @@ greet someone =
 
 This value is defined through itself, so computing it would never end. A function can call itself, as it has an argument that changes; a value cannot.
 
-```elm
+```nuni
 count =
     count + 1
 ```
 
-```elm
+```nuni
 count n =
     if n == 0 then
         0
@@ -238,7 +238,7 @@ count n =
 
 Two things have the same name in the same place: two definitions of a module, two types, two constructors, two parameters or two parts of a pattern (3003, 3014, 3015, 3019). Rename one, or remove it if it is a copy.
 
-```elm
+```nuni
 one =
     1
 
@@ -246,7 +246,7 @@ one =
     2
 ```
 
-```elm
+```nuni
 one =
     1
 
@@ -258,14 +258,14 @@ two =
 
 What a module exposes has to be defined in it, and is named once. A type's constructors are exposed with `Shape(..)`; an alias has none, so it stands alone (3007, 3025).
 
-```elm
+```nuni
 module Main exposing (one, two)
 
 one =
     1
 ```
 
-```elm
+```nuni
 module Main exposing (one)
 
 one =
@@ -276,14 +276,14 @@ one =
 
 The module does not expose this name: it can have another, or be private to that module. `nuni doc` with the module's name lists what it exposes. A constructor comes with its type, `Maybe(..)`, not by its own name (3011), and an alias has none to bring (3012). The methods of a class come with it too, `Shape(..)`, and not by their own names (3040), if its module exposes them (3034).
 
-```elm
+```nuni
 import String exposing (size)
 
 one =
     1
 ```
 
-```elm
+```nuni
 import String exposing (length)
 
 one =
@@ -294,7 +294,7 @@ one =
 
 Two imports expose this name, so it could mean either. Write the module before it, or expose it from one of them only.
 
-```elm
+```nuni
 import Dict exposing (map)
 import Set exposing (map)
 
@@ -302,7 +302,7 @@ twice numbers =
     map (\n -> n * 2) numbers
 ```
 
-```elm
+```nuni
 import Set exposing (map)
 
 twice numbers =
@@ -313,13 +313,13 @@ twice numbers =
 
 A type or a constructor has so many arguments, and gets another number here. `List` alone is no type: it is a `List` of something. A pattern names or ignores each of a constructor's arguments (3028).
 
-```elm
+```nuni
 names : List
 names =
     []
 ```
 
-```elm
+```nuni
 names : List String
 names =
     []
@@ -329,12 +329,12 @@ names =
 
 The type variables an alias uses are its parameters, to the left of `=`: each that is used, and none that is not.
 
-```elm
+```nuni
 type alias Named =
     { name : String, value : a }
 ```
 
-```elm
+```nuni
 type alias Named a =
     { name : String, value : a }
 ```
@@ -343,12 +343,12 @@ type alias Named a =
 
 An alias is another name for a type written out, and one that has itself in it could not be. Make it a type of its own with a constructor.
 
-```elm
+```nuni
 type alias Comment =
     { text : String, answers : List Comment }
 ```
 
-```elm
+```nuni
 type alias Comment =
     { text : String, answers : Answers }
 
@@ -360,12 +360,12 @@ type Answers
 
 A record has each field once.
 
-```elm
+```nuni
 point =
     { x = 1, x = 2 }
 ```
 
-```elm
+```nuni
 point =
     { x = 1, y = 2 }
 ```
@@ -374,12 +374,12 @@ point =
 
 A tuple has two or three parts. With more nobody remembers which is which: a record gives each a name.
 
-```elm
+```nuni
 user =
     ( "Ada", 36, "London", True )
 ```
 
-```elm
+```nuni
 user =
     { name = "Ada", age = 36, city = "London", active = True }
 ```
@@ -388,12 +388,12 @@ user =
 
 There is no operator of this name, and programs cannot define their own. "Not equal" is `/=`, the rest of a division is `modBy`, a power is `^`, and texts are joined with `++`.
 
-```elm
+```nuni
 rest =
     7 % 2
 ```
 
-```elm
+```nuni
 rest =
     modBy 2 7
 ```
@@ -402,7 +402,7 @@ rest =
 
 A record alias gives a function that makes such records, but it is not a constructor to match with. Take the fields by their names.
 
-```elm
+```nuni
 type alias Point =
     { x : Int, y : Int }
 
@@ -410,7 +410,7 @@ left (Point x y) =
     x
 ```
 
-```elm
+```nuni
 type alias Point =
     { x : Int, y : Int }
 
@@ -422,13 +422,13 @@ left { x } =
 
 The definition has more parameters than its type has arguments.
 
-```elm
+```nuni
 add : Int -> Int
 add a b =
     a + b
 ```
 
-```elm
+```nuni
 add : Int -> Int -> Int
 add a b =
     a + b
@@ -438,12 +438,12 @@ add a b =
 
 These operators cannot follow each other without parentheses: there is no rule for which comes first. `a == b == c` compares what a comparison gives, which is rarely what is meant.
 
-```elm
+```nuni
 same a b c =
     a == b == c
 ```
 
-```elm
+```nuni
 same a b c =
     a == b && b == c
 ```
@@ -456,13 +456,13 @@ same a b c =
 
 What stands before `=>` says which classes the type variables have, so each part is a class and a variable of the type after it. A certain type needs no such promise: it has the instance or not.
 
-```elm
+```nuni
 largest : Ord (List a) => List a -> List a -> List a
 largest a b =
     max a b
 ```
 
-```elm
+```nuni
 largest : Ord a => List a -> List a -> List a
 largest a b =
     max a b
@@ -472,13 +472,13 @@ largest a b =
 
 The type of each method mentions the variable of its class: it is what chooses the instance. A method cannot ask for more classes of that variable; ask for them of the class, `class Eq a => Shape a`. A class cannot be needed by itself, directly or through others (3047).
 
-```elm
+```nuni
 class Shape a where
     area : a -> Float
     unit : Float
 ```
 
-```elm
+```nuni
 class Shape a where
     area : a -> Float
 
@@ -491,7 +491,7 @@ unit =
 
 An instance defines each method of its class that has no default. It defines nothing else (3041), and no method twice (3043). It is for one type with variables as its arguments, such as `List a` and not `List Int` (3044). There is one for each class and type (3046), in the module of the class or in that of the type (3045), so that it is the same everywhere. If the class needs another one, `class Eq a => Shape a`, the type has an instance of that too (4010).
 
-```elm
+```nuni
 class Shape a where
     area : a -> Float
     name : a -> String
@@ -504,7 +504,7 @@ instance Shape Square where
         side * side
 ```
 
-```elm
+```nuni
 class Shape a where
     area : a -> Float
     name : a -> String
@@ -524,12 +524,12 @@ instance Shape Square where
 
 A value is of one type where another is needed. The message shows both, and marks the place where the two first meet, which is not always where the mistake is: a function that gets a wrong argument may be the wrong function. Nothing is converted by itself: use `String.fromInt`, `toFloat`, `round` and the like. All branches of an `if` or a `case`, and all elements of a list, have the same type. With annotations on functions the message is nearer to the mistake.
 
-```elm
+```nuni
 message =
     "There are " ++ 3 ++ " files"
 ```
 
-```elm
+```nuni
 message =
     "There are " ++ String.fromInt 3 ++ " files"
 ```
@@ -538,7 +538,7 @@ message =
 
 A type would have to contain itself. Usually a function gets itself or its own result as an argument, or a list is put in itself. An annotation helps to find where.
 
-```elm
+```nuni
 push x list =
     if list == x then
         list
@@ -547,7 +547,7 @@ push x list =
         x :: list
 ```
 
-```elm
+```nuni
 push x list =
     if List.member x list then
         list
@@ -564,7 +564,7 @@ The annotation of this local definition says that it works for any type, but it 
 
 What is done here needs a class that the type is not an instance of. All types can be compared with `==` but those with functions in them. Numbers, text, lists, and the tuples and records of such have an order; a type of your own gets one with `deriving (Ord)`, in the order of its constructors. For another class write the instance.
 
-```elm
+```nuni
 type Level
     = Low
     | High
@@ -574,7 +574,7 @@ worst levels =
     List.maximum levels
 ```
 
-```elm
+```nuni
 type Level
     = Low
     | High
@@ -589,7 +589,7 @@ worst levels =
 
 A type variable in an annotation can be any type, so the definition can do with it only what works for all. Say before the type which classes it needs, as in `Ord a => …`, or `(Num a, Ord a) => …` for several. `nuni check --fix` does it. The `comparable`, `number` and `appendable` of Elm are `Ord a`, `Num a` and `Append a` here.
 
-```elm
+```nuni
 larger : a -> a -> a
 larger x y =
     if x > y then
@@ -599,7 +599,7 @@ larger x y =
         y
 ```
 
-```elm
+```nuni
 larger : Ord a => a -> a -> a
 larger x y =
     if x > y then
@@ -613,7 +613,7 @@ larger x y =
 
 The type decides which instance is used, and here nothing says what type it is: any with an instance would do. An annotation helps, or a value of a certain type. A number of which nothing is known is an `Int`.
 
-```elm
+```nuni
 class Named a where
     name : a -> String
 
@@ -629,7 +629,7 @@ empty =
     name []
 ```
 
-```elm
+```nuni
 class Named a where
     name : a -> String
 
@@ -653,7 +653,7 @@ empty =
 
 A type like `Maybe` or `List` needs an argument to be the type of a value. A class can be of such types without their argument, and then all its instances are for such types, as a class of what can hold others, `class Box f`, with `put : a -> f a`.
 
-```elm
+```nuni
 class Named a where
     name : a -> String
 
@@ -662,7 +662,7 @@ instance Named Maybe where
         "maybe"
 ```
 
-```elm
+```nuni
 class Named a where
     name : a -> String
 
@@ -675,7 +675,7 @@ instance Named (Maybe a) where
 
 The compiler writes an instance for `deriving` if every part of the constructors has one. `Ord` can be derived; `Eq` too, but every type that can have it has it without asking. For any other class write the instance.
 
-```elm
+```nuni
 class Named a where
     name : a -> String
 
@@ -684,7 +684,7 @@ type Job
     deriving (Named)
 ```
 
-```elm
+```nuni
 class Named a where
     name : a -> String
 
@@ -700,7 +700,7 @@ instance Named Job where
 
 No value reaches this branch: those above it take all it would match. Remove it, or put it higher if it is a special case of one of them.
 
-```elm
+```nuni
 describe n =
     case n of
         _ ->
@@ -710,7 +710,7 @@ describe n =
             "none"
 ```
 
-```elm
+```nuni
 describe n =
     case n of
         0 ->
@@ -724,14 +724,14 @@ describe n =
 
 The `case` has no branch for some values, which the message shows. Add one for each. A last branch `_` takes all that is left, but then the compiler cannot tell you when the type gets another constructor.
 
-```elm
+```nuni
 first list =
     case list of
         x :: _ ->
             x
 ```
 
-```elm
+```nuni
 first list =
     case list of
         x :: _ ->
@@ -745,12 +745,12 @@ first list =
 
 A parameter or a `let` has just one pattern, so it has to match every value there can be. Where others are possible use `case`, with a branch for them.
 
-```elm
+```nuni
 value (Just x) =
     x
 ```
 
-```elm
+```nuni
 value found =
     case found of
         Just x ->

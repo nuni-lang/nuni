@@ -4,7 +4,7 @@ A class names functions that several types have, each its own way.
 
 ## Declaring and using
 
-```elm
+```nuni
 class Describe a where
     describe : a -> String
 
@@ -69,7 +69,7 @@ They are ordinary classes in `Basics` and `Codec`: a type can have an instance o
 `number`, `comparable` and `appendable` are now names of type variables like any other. `nuni check --fix` puts the
 contexts into old annotations.
 
-```elm
+```nuni
 type Level
     = Low
     | Middle
@@ -82,7 +82,7 @@ then by what they hold. `Ord`, `Encode` and `Decode` can be derived; `Eq` is the
 
 ## Writing and reading data
 
-```elm
+```nuni
 type Status
     = Draft
     | Published { by : String, at : Int }
@@ -126,7 +126,7 @@ a number`.
 
 For a type that is another one with a condition, write the instance with `Codec.check` and `Codec.via`:
 
-```elm
+```nuni
 type Url
     = Url String
 

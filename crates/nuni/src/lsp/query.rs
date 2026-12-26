@@ -244,7 +244,7 @@ impl<'a> Index<'a> {
             }
         }
         let range = self.encoding.place(m, at?);
-        let mut value = format!("```elm\n{}\n```", detail?);
+        let mut value = format!("```nuni\n{}\n```", detail?);
         if !doc.is_empty() {
             value.push_str("\n\n");
             value.push_str(doc);

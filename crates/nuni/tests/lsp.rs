@@ -125,7 +125,7 @@ impl Editor {
         self.notify(
             "textDocument/didOpen",
             &format!(
-                r#"{{"textDocument":{{"uri":"{uri}","languageId":"elm","version":1,"text":{}}}}}"#,
+                r#"{{"textDocument":{{"uri":"{uri}","languageId":"nuni","version":1,"text":{}}}}}"#,
                 quote(text)
             ),
         );

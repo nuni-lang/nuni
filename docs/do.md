@@ -7,7 +7,7 @@ Built on 2026-12-25. The rules are those of the earlier nuni, less what the libr
 
 From `programs/links`, today:
 
-```elm
+```nuni
 signIn service request =
     body request
         |> Task.andThen find
@@ -24,7 +24,7 @@ signIn service request =
 
 With `do`:
 
-```elm
+```nuni
 signIn service request =
     do
         login <- body request
@@ -61,7 +61,7 @@ A block has lines that start at one column, as those of `let` and `case` do. A l
 
 On every type with an instance of a new class in `Basics`:
 
-```elm
+```nuni
 class Chain m where
     andThen : (a -> m b) -> m a -> m b
 ```

@@ -5,12 +5,12 @@ computations takes as long as one after another (5.34 s and 5.34 s); `List.paral
 
 ## In code
 
-```elm
+```nuni
 -- in List
 parallelMap : (a -> b) -> List a -> List b
 ```
 
-```elm
+```nuni
 check : Dict String Interface -> List Module -> List (Result (List Error) Typed)
 check interfaces modules =
     List.parallelMap (checkModule interfaces) modules
@@ -22,7 +22,7 @@ word.
 
 In a server a long computation also keeps the other requests of its core waiting. For that, not built yet:
 
-```elm
+```nuni
 Task.compute : (() -> a) -> Task x a
 ```
 

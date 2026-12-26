@@ -43,7 +43,7 @@ pub(super) fn command(args: &[&str], o: &mut Output) -> Result<ExitCode, String>
     outln!(o, "{} ({})\n", page.title, page.code);
     for line in page.text.lines() {
         match line {
-            "```elm" | "```" => {}
+            "```nuni" | "```" => {}
             _ if line.len() > WIDTH => out!(o, "{}", folded(line)),
             _ => outln!(o, "{line}"),
         }

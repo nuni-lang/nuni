@@ -1,8 +1,8 @@
 # Using nuni in an editor
 
 Put `nuni` on the editor's PATH or use the absolute path to the binary in the examples.
-The editor starts `nuni lsp` and talks to it over standard input and output. nuni looks like Elm, so
-the examples use the Elm grammar for colors, for `.nuni` files.
+The editor starts `nuni lsp` and talks to it over standard input and output. Colors come from the grammar
+[tree-sitter-nuni](https://github.com/nuni-lang/tree-sitter-nuni).
 
 The server checks the project of the nearest `nuni.toml` with the unsaved contents of open
 files. That includes the modules in `tests/` and `benchmarks/`. Outside a project it checks the file alone. It offers formatting, quick fixes, hover,
@@ -13,37 +13,24 @@ copy of that core module under `$XDG_CACHE_HOME/nuni/core/src` (by default
 
 ## Helix
 
-Add this to [languages.toml](https://docs.helix-editor.com/languages.html) in the Helix
-configuration directory or in the project's `.helix` directory. Helix reads the latter
-only in a workspace you have told it to trust.
+Clone the grammar's repository. Append its `editors/helix/languages.toml` to `~/.config/helix/languages.toml`,
+copy the queries, `editors/helix/*.scm`, to `~/.config/helix/runtime/queries/nuni/`, and run:
 
-```toml
-[language-server.nuni]
-command = "nuni"
-args = ["lsp"]
-
-[[language]]
-name = "nuni"
-scope = "source.nuni"
-grammar = "elm"
-file-types = ["nuni"]
-comment-token = "--"
-indent = { tab-width = 4, unit = "    " }
-roots = ["nuni.toml"]
-language-servers = ["nuni"]
+```sh
+hx --grammar fetch
+hx --grammar build
+hx --health nuni
 ```
-
-For colors, copy the directory `queries/elm` of Helix's runtime to `runtime/queries/nuni` in its configuration directory.
 
 ## Neovim
 
 With [Neovim 0.11 or later](https://neovim.io/doc/user/lsp/), add this to `init.lua`.
 
 ```lua
-vim.filetype.add({ extension = { nuni = "elm" } })
+vim.filetype.add({ extension = { nuni = "nuni" } })
 vim.lsp.config("nuni", {
   cmd = { "nuni", "lsp" },
-  filetypes = { "elm" },
+  filetypes = { "nuni" },
   root_markers = { "nuni.toml" },
 })
 vim.lsp.enable("nuni")
@@ -51,22 +38,11 @@ vim.lsp.enable("nuni")
 
 ## Zed
 
-Install the [Elm extension](https://zed.dev/docs/languages/elm). Override its
-[server binary](https://zed.dev/docs/configuring-languages) in `settings.json`,
-replacing the example path with the full path to nuni.
+Clone the extension, [zed-nuni](https://github.com/nuni-lang/zed-nuni), run `zed: install dev extension` and
+choose its directory. If `nuni` is not on the path, say where it is in `settings.json`:
 
 ```json
-{
-  "file_types": { "Elm": ["nuni"] },
-  "lsp": {
-    "elm-language-server": {
-      "binary": {
-        "path": "/absolute/path/to/nuni",
-        "arguments": ["lsp"]
-      }
-    }
-  }
-}
+{ "lsp": { "nuni": { "binary": { "path": "/absolute/path/to/nuni", "arguments": ["lsp"] } } } }
 ```
 
 ## VS Code

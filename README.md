@@ -4,7 +4,7 @@ A language with Elm's syntax and types, and type classes, compiled to native pro
 counting (Perceus), without a garbage collector. It is for programs on servers and the command line: files, processes, TCP,
 HTTP, JSON, SQLite and streams are in the library. Compatibility with Elm is not a goal.
 
-```elm
+```nuni
 module Main exposing (main)
 
 import Console

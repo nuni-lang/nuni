@@ -23,7 +23,7 @@ fn every_page_shows_its_error_and_a_way_out() {
         for page in pages.split("\n## ").skip(1) {
             let code: u16 = page[..4].parse().expect("a code");
             let examples: Vec<&str> =
-                page.split("```elm\n").skip(1).filter_map(|p| p.split("```").next()).collect();
+                page.split("```nuni\n").skip(1).filter_map(|p| p.split("```").next()).collect();
             if examples.is_empty() {
                 continue;
             }

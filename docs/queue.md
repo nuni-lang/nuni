@@ -14,7 +14,7 @@ the last item is the first. The documentation of `Cell` says so, which has not h
 
 What tasks hand to each other, first in, first out, with a limit.
 
-```elm
+```nuni
 module Queue exposing (Queue, new, put, offer, take, takeAll)
 
 new : Int -> Task x (Queue a)        -- for at most so many items
@@ -28,7 +28,7 @@ takeAll : Queue a -> Task x (List a) -- all there are now, maybe none; does not 
 
 In `tally`, where a hit comes in and once a second all are written:
 
-```elm
+```nuni
 Queue.offer hit service.waiting
 
 do
@@ -39,7 +39,7 @@ do
 
 A worker, of which any number may run:
 
-```elm
+```nuni
 work jobs =
     do
         job <- Queue.take jobs

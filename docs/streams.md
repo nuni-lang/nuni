@@ -4,7 +4,7 @@ All that comes or goes piece by piece is one of two types. `Stream x a` gives va
 fail with `x`. `Sink x a` takes them. Files, connections, standard input and output, programs, the rows of a query and
 the bodies of HTTP are streams and sinks, so what works on one works on all.
 
-```elm
+```nuni
 total : Task File.Error Int
 total =
     File.stream "sales.csv"
@@ -58,7 +58,7 @@ A million rows take 0.20 s, and 0.16 s with `Sqlite.query`, which keeps them all
 A request's `body` is a stream, which can be read once: a second reader gets nothing. `Http.readJson`, `readText` and `readBytes` take the most bytes they accept and fail with
 the response to send, so a handler says what is too much; there is no limit for all requests any more.
 
-```elm
+```nuni
 create : Request -> Task Never Response
 create request =
     Http.readJson 65536 request

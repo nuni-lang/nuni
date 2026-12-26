@@ -17,7 +17,7 @@ gives the same bytes. There are no settings and no line length limit.
 tuples and records. Keep empty forms, grouping parentheses, field access and negation
 tight. A space can distinguish subtraction from a negative argument.
 
-```elm
+```nuni
 pair x = ( x, [ 1, 2 ] )
 
 
@@ -34,7 +34,7 @@ In a record update or extensible record type, indent the bar and commas one leve
 Keep groups of exposed names and call arguments together. Break before infix operators
 except for `<|`, which ends the line introducing its argument.
 
-```elm
+```nuni
 points =
     [ ( 1, 2 )
     , ( 3, 4 )
@@ -53,7 +53,7 @@ lines, keeping an annotation with its definition. Leave one blank line between c
 branches, between local definitions and before `else`. Align `in` and the body with `let`. The lines of a `do` stand
 below it, with a blank line between two where there is one or more.
 
-```elm
+```nuni
 label : Maybe Int -> String
 label value =
     case value of
@@ -77,7 +77,7 @@ An uppercase section heading such as `-- BUILDING` between declarations gets thr
 blank lines before it and two after. A documentation comment sits immediately above
 its declaration.
 
-```elm
+```nuni
 {-| The initial count. -}
 initial = 0 -- before the first step
 ```

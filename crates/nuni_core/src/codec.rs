@@ -3,7 +3,7 @@
 //! derive them. Each is a definition as an instance's in a module is, over the types of the
 //! parts and the format, and made of calls of `Codec`'s functions:
 //!
-//! ```elm
+//! ```nuni
 //! encode r to = endRecord (writeField False "b" r.b (writeField True "a" r.a (startRecord 2 to)))
 //!
 //! decode from =
