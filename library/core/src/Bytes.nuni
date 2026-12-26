@@ -18,7 +18,8 @@ import Maybe exposing (Maybe(..))
 import String exposing (String)
 
 
-{-| A sequence of bytes.
+{-| A sequence of bytes. `++` puts two together, and they have an order, that of their first different byte, so a `Dict`
+can have them as keys.
 -}
 type alias Bytes =
     Host.Bytes

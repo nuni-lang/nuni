@@ -57,6 +57,12 @@ beginTask run ok err =
 -}
 type Bytes
     = Bytes String
+    deriving (Ord)
+
+
+instance Append Bytes where
+    append (Bytes a) (Bytes b) =
+        Bytes (a ++ b)
 
 
 {-| JSON, as `Json.Encode.Value`.

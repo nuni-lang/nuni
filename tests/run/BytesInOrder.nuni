@@ -1,0 +1,25 @@
+module Main exposing (main)
+
+import Bytes exposing (Bytes)
+import Dict
+
+
+bytes : String -> Bytes
+bytes =
+    Bytes.fromString
+
+
+main : String
+main =
+    let
+        sorted =
+            List.sort [ bytes "b", bytes "", Bytes.fromList [ 255 ], bytes "ab", Bytes.fromList [ 0 ], bytes "a", bytes "é" ]
+
+        counted =
+            [ "x", "y", "x" ] |> List.foldl (\key -> Dict.update (bytes key) (\n -> Just (Maybe.withDefault 0 n + 1))) Dict.empty
+    in
+    Debug.toString
+        ( List.map Bytes.toList sorted
+        , Dict.toList counted
+        , Bytes.toString (bytes "a" ++ bytes "é" ++ Bytes.empty)
+        )
