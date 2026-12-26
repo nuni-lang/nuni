@@ -1,5 +1,5 @@
-//! Layouts: how a value of a monomorphic type is held (`language.md`, *Representation*), in a
-//! hash-consed table, so later milestones add layouts (lambda sets, unboxed records) without a
+//! Layouts: how a value of a monomorphic type is held, in a
+//! hash-consed table, so layouts can be added (lambda sets, unboxed records) without a
 //! format change.
 //!
 //! A value is an `int64_t`, a `double` or a pointer-like word. `Int`, `Char`, a union whose

@@ -1,4 +1,4 @@
-//! The Core checker, B-I1 (`language.md` Part IV): every definition's types agree,
+//! The Core checker, B-I1: every definition's types agree,
 //! every variable is bound once and used in its binder's scope, every jump goes to a join
 //! point in scope from a tail position, and every switch covers its scrutinee.
 //!

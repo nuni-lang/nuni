@@ -1,4 +1,4 @@
-//! The driver's robustness (milestone 3, checkpoint 3): import errors, cycles, shadowing,
+//! The driver's robustness: import errors, cycles, shadowing,
 //! injected panics and limits, empty and fully decided projects, and every thread count. Each
 //! check runs under a timeout: the pool must drain and every module must get a verdict. I8:
 //! the result never depends on the thread count.
@@ -86,7 +86,7 @@ fn import_errors_cycles_and_blocking() {
             module("UsesA", &src("UsesA", &["A"], "1")),
             module("Selfish", &src("Selfish", &["Selfish"], "1")),
             // Syntax errors decide first, and block importers. Its header and imports parsed, so
-            // its imports are resolved (plan M5, recovery): the missing one is reported too.
+            // its imports are resolved: the missing one is reported too.
             module("Broken", "module Broken exposing (..)\n\nimport Missing\n\n\nx =\n"),
             module("UsesBroken", &src("UsesBroken", &["Broken"], "1")),
             // A names error blocks importers.
@@ -112,7 +112,7 @@ fn import_errors_cycles_and_blocking() {
     let got = verdicts(&r);
     assert_eq!(got, want.map(|(n, v)| (n.to_owned(), v)));
     assert_eq!(codes_of(&r, "Main"), [codes::IMPORT_NOT_FOUND.0]);
-    // S3 (plan M5): a broken module reports more than its syntax error.
+    // S3: a broken module reports more than its syntax error.
     let broken = codes_of(&r, "Broken");
     assert!(broken.contains(&codes::IMPORT_NOT_FOUND.0), "{broken:?}");
     // Resolved imports are listed by id, failed ones are not.
@@ -413,7 +413,7 @@ fn many_large_modules_parse_on_many_workers_with_the_same_result() {
 
 #[test]
 fn a_mismatched_left_operand_has_a_well_formed_span() {
-    // From `analyze_no_panic` (M4 CP5): a binary operation is a call of its operator, whose
+    // From `analyze_no_panic`: a binary operation is a call of its operator, whose
     // left operand comes before it; the argument's span ran from the operator back to the
     // operand's end (a debug assertion).
     let op = "module Op exposing ((|+|), plus)\n\n\ninfix left 6 (|+|) = plus\n\n\nplus : Int -> Int -> Int\nplus a b =\n    a\n\n\ntype Int\n    = Int\n";
@@ -429,7 +429,7 @@ fn a_mismatched_left_operand_has_a_well_formed_span() {
     }
 }
 
-/// A syntax-broken module whose header and imports parsed (plan M5, recovery): its other
+/// A syntax-broken module whose header and imports parsed: its other
 /// declarations are analyzed against its imports once they finish `Accept`, never as part of
 /// the graph Elm checks, and without hanging the pool.
 #[test]
@@ -578,7 +578,6 @@ fn crashes_on_any_thread_count(inject: Inject) {
 
 #[test]
 fn a_panic_outside_a_crawl_job_crashes_the_check_and_never_hangs() {
-    // regress: M6-CP4-R1-B2 (no test could fail if a pool's stop guard went missing)
     // The crawl's bookkeeping panics after one module while other workers wait for work: the
     // stop flag must end the pool, so the panic reaches the caller.
     crashes_on_any_thread_count(Inject {
@@ -589,7 +588,6 @@ fn a_panic_outside_a_crawl_job_crashes_the_check_and_never_hangs() {
 
 #[test]
 fn a_panic_outside_an_analysis_crashes_the_check_and_never_hangs() {
-    // regress: M6-CP4-R1-B2
     crashes_on_any_thread_count(Inject {
         bookkeeping_panic: vec![(Pool::Analyze, "U3".into())],
         ..Inject::default()
@@ -605,7 +603,6 @@ fn a_panic_in_phase_2_crashes_the_check() {
 
 #[test]
 fn a_module_many_import_is_read_once() {
-    // regress: M6-CP4-R1-B1 (a second parse of a module would overwrite the first unseen)
     // Thirty large importers reach `Common` on several workers at once: it is queued once
     // (the crawl asserts a module is never parsed twice), so it has one result.
     let mut mods = vec![module("Common", &src("Common", &[], "1"))];

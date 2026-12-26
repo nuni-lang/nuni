@@ -1,4 +1,4 @@
-//! Precise reference counting (`language.md`, *Low IR and Perceus*; Reinking, Xie, de Moura
+//! Precise reference counting (Reinking, Xie, de Moura
 //! and Leijen, "Perceus: Garbage Free Reference Counting with Reuse", PLDI 2021), with borrowed
 //! parameters (Ullrich and de Moura, "Counting Immutable Beans", IFL 2019).
 //!

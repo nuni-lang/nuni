@@ -1,4 +1,4 @@
-//! The test-project loader (architecture: Conformance tests, "Loader"): a test directory or
+//! The test-project loader: a test directory or
 //! file as a [`Project`], against the vendored prelude only (no dependency solving, no
 //! `ELM_HOME`).
 //!
@@ -155,14 +155,6 @@ fn read_modules(dir: &Path, source_dirs: &[String]) -> Result<Vec<ModuleSource>,
             Ok(ModuleSource { name, bytes, in_source_dir: true })
         })
         .collect()
-}
-
-/// A test's root modules and their files, in the order [`load`] gives them.
-pub fn module_files(case: &crate::header::TestCase) -> Result<Vec<(String, PathBuf)>, String> {
-    match case {
-        crate::header::TestCase::File(f) => Ok(vec![("Main".to_owned(), f.clone())]),
-        crate::header::TestCase::Dir(d) => module_paths(d, &read_elm_json(d)?.source_dirs),
-    }
 }
 
 /// `Elm.Kernel.X` for each `src/Elm/Kernel/X.js` of `dir`, sorted.

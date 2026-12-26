@@ -259,7 +259,7 @@ pub mod codes {
     /// A `main` in a recursive group.
     pub const BAD_MAIN: DiagCode = DiagCode(6003);
 
-    // 8xxx — the backend (`docs/backend.md`), reported only for what a root reaches.
+    // 8xxx — the backend, reported only for what a root reaches.
     /// A construct the backend does not support yet, or an erroneous expression of a trusted
     /// dependency.
     pub const UNSUPPORTED: DiagCode = DiagCode(8001);

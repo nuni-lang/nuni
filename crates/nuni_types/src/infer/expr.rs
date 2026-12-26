@@ -1,13 +1,13 @@
 //! The typing walk over expressions: Elm's constraint generation
 //! (`compiler/src/Type/Constrain/Expression.hs:40`, `constrain`), each constraint solved where
-//! Elm would emit it (architecture D6), in Elm's order, so a failure is reported where Elm
+//! Elm would emit it, in Elm's order, so a failure is reported where Elm
 //! reports it. A type an annotation gives is pushed into `if`, `case` and `let` bodies
 //! (`check`), as Elm's expected types are. Calls are walked iteratively (`expr`).
 
 use super::*;
 
 impl Infer<'_> {
-    /// An expression's type. Calls are walked iteratively (architecture, "Spines"): an
+    /// An expression's type. Calls are walked iteratively: an
     /// operator chain of n terms is n nested calls with no syntactic limit, so the calls in a
     /// call's function or argument position are taken from an explicit stack; every other
     /// form recurses, bounded by the CST's nesting limit. The order is Elm's `constrainCall`

@@ -1,4 +1,4 @@
-//! The per-module policy (architecture: Interfaces, `nuni_driver`): what decides a module's
+//! The per-module policy: what decides a module's
 //! verdict and whether, and how, it is analyzed. Phase 2 and phase 3 apply it to a project's
 //! modules as their facts and imports' verdicts come in; [`crate::Session`] to one module
 //! whose imports' verdicts are known up front. The rules live only here, so the two cannot
@@ -34,7 +34,7 @@ pub(crate) enum Decision {
     Done(Verdict),
     /// `Reject(Syntax)`, analyzed for its other declarations' diagnostics: `recover` when its
     /// header and imports parsed and resolved, so it is analyzed with its imports once they
-    /// all finish `Accept` (plan M5, recovery); otherwise against no imports.
+    /// all finish `Accept`; otherwise against no imports.
     Broken { recover: bool },
     /// Its verdict waits for its imports: `Blocked` unless they all finish `Accept`, and then
     /// its analysis.
@@ -52,7 +52,7 @@ pub(crate) enum Analysis {
     Alone,
 }
 
-/// The decision, by the architecture plan's precedence: a panic, then shadowing, then the
+/// The decision, by precedence: a panic, then shadowing, then the
 /// module's own syntax errors, then the import graph (cycles before import errors). Through
 /// Syntax the graph decides nothing.
 pub(crate) fn decide(f: &Facts) -> Decision {
@@ -156,10 +156,9 @@ pub(crate) enum Reason {
 /// The notes on module `m` that explain `why`, from its imports in source order and
 /// `explains(k)`: whether import `k`'s module is in its cycle, or did not finish `Accept`. A
 /// cycle member gets one, at its first import into the cycle (the edge to break; E7-D1); a
-/// blocked module one per module that did not finish `Accept`, at its first import of it
-/// (E7-D2). A default import it does not write is placed at its header's name, or at 0..0
-/// without a header (Elm's `A.zero`). Each costs O(1) to build and print, whatever the graph's
-/// size (E7-D4).
+/// blocked module one per module that did not finish `Accept`, at its first import of it. A default
+/// import it does not write is placed at its header's name, or at 0..0 without a header (Elm's
+/// `A.zero`). Each costs O(1) to build and print, whatever the graph's size.
 pub(crate) fn notes(m: &Module, why: Reason, explains: impl Fn(usize) -> bool) -> Vec<Diagnostic> {
     // A default import keeps its empty span unless the module also writes it.
     let unwritten = |k: usize| m.written[k].span.start == m.written[k].span.end;

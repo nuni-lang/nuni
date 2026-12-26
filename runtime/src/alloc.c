@@ -9,9 +9,9 @@
  * each starting with its pages' records: a cell's page is found from its address. A larger
  * object is the C library's.
  *
- * Out of memory is measured on the bytes held for live data (language.md, What stops a
- * program): the pages in use and the larger objects, never past the live limit (memory.c). Empty
- * pages that keep their memory give it back before it would take the program past that.
+ * Out of memory is measured on the bytes held for live data: the pages in use and the larger
+ * objects, never past the live limit (memory.c). Empty pages that keep their memory give it back
+ * before it would take the program past that.
  *
  * Under AddressSanitizer every object is the C library's, so that a use after free is caught. */
 

@@ -1,4 +1,4 @@
-//! The Low checker (B-I3, `language.md` Part IV): every operand an atom bound in scope, a hole
+//! The Low checker (B-I3): every operand an atom bound in scope, a hole
 //! only a constructor's field, layouts agreeing at every use, every jump in scope, every object
 //! within its header's widths.
 //!
@@ -589,7 +589,7 @@ impl Checker<'_> {
         if cell.width == 0 || cell.width as usize > MAX_POINTERS || cell.pointers > cell.width {
             self.error(b, "elements past a block's header");
         }
-        if layouts.is_empty() || layouts.len() % width != 0 || !layouts.chunks(width).all(row) {
+        if layouts.is_empty() || !layouts.len().is_multiple_of(width) || !layouts.chunks(width).all(row) {
             self.error(b, "elements not of their list's kind");
         }
     }

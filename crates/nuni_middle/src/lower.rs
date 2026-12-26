@@ -1,4 +1,4 @@
-//! Monomorphic Core to Low (`language.md`, *Closures*): closure conversion, lambda
+//! Monomorphic Core to Low: closure conversion, lambda
 //! lifting, A-normal form, slot maps and self tail calls.
 //!
 //! - **Functions.** A top-level definition whose value is a lambda is a function; any other

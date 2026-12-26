@@ -1,4 +1,4 @@
-/* The nuni runtime's interface (language.md Part III): values, objects and their ownership.
+/* The nuni runtime's interface: values, objects and their ownership.
  * The emitter writes this file, then the runtime's sources (src/), then the program, as one
  * translation unit.
  *
@@ -149,7 +149,7 @@ enum { NUNI_TRUE = 0, NUNI_FALSE = 1, NUNI_LT = 0, NUNI_EQ = 1, NUNI_GT = 2 };
 enum { NUNI_JUST = 0, NUNI_NOTHING = 1 };
 enum { NUNI_NIL = 0, NUNI_CONS = 1 };
 
-/* Ownership (language.md, Low IR and Perceus). A reference is owned or borrowed; an
+/* Ownership. A reference is owned or borrowed; an
  * operation that consumes an operand takes over its caller's reference, to store, pass on or
  * drop.
  *   - A compiled function consumes its arguments; its result is its caller's.

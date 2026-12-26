@@ -1,4 +1,4 @@
-//! The ownership checker (B-I6, `language.md`, *Low IR and Perceus*): on every path through a
+//! The ownership checker (B-I6): on every path through a
 //! function, each reference a pointer-like variable owns is consumed or dropped exactly once,
 //! and nothing is read after its last reference is gone.
 //!

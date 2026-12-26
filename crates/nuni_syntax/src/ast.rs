@@ -1,4 +1,4 @@
-//! Typed views of the CST (architecture plan, Interfaces: `ast::Module`, `ast::LetExpr`, …).
+//! Typed views of the CST.
 //!
 //! Every [`SyntaxKind`] has one `Copy` view: a tree reference and a [`NodeId`], built by
 //! `cast`, which checks the kind. Accessors return `Option`, because a recovered tree may lack

@@ -1,5 +1,4 @@
-/* Traps: `nuni: trap <kind>` on stderr and one exit code per kind (language.md, What stops a
- * program). */
+/* Traps: `nuni: trap <kind>` on stderr and one exit code per kind. */
 
 static void nuni_write(int fd, const char *bytes, size_t n) {
     while (n > 0) {

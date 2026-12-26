@@ -1,4 +1,4 @@
-//! The adversarial workloads of the self-snapshot (plan E1): one program just past each of
+//! The adversarial workloads of the self-snapshot: one program just past each of
 //! nuni's resource limits, so a change to where a limit fires, or what it reports, shows. Each
 //! states what its recording must hold, and a test holds the generator to it: a workload one
 //! step short of its limit would record as clean and catch nothing.

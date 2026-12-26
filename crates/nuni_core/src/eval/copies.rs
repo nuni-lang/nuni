@@ -1,5 +1,5 @@
 //! The instantiations a constrained `let` group is evaluated at, in the order monomorphization
-//! copies it (`language.md`, *Monomorphization and class resolution*): the closed
+//! copies it: the closed
 //! instantiations of its members' uses in its body, in evaluation order, then those of the uses
 //! in each copy's values, copy by copy; a group nested in the walk is copied the same way, its
 //! body first, and one without a context and without uses once, at its quantifiers' defaults.

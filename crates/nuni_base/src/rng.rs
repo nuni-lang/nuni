@@ -43,7 +43,7 @@ mod tests {
 
     #[test]
     fn below_is_pinned() {
-        // The negative suite's mutants are drawn with `below` (plan E1, the mutant manifest),
+        // The negative suite's mutants are drawn with `below`,
         // so its values are pinned too: the first four from seed 0 (computed from the
         // reference sequence, `x % n`).
         let mut r = SplitMix64::new(0);

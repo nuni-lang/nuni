@@ -23,8 +23,8 @@
 //! Elm columns count characters, not bytes (`Parse/Variable.hs:308`), and a `\r` in
 //! whitespace adds no column while a `\r` in a comment adds one (`Parse/Space.hs:146,170,234`).
 //!
-//! Name-bearing tokens are interned into a file-local table as they are lexed (architecture:
-//! Symbols, phase 1). The loops step over runs of bytes with the scans below (`find`).
+//! Name-bearing tokens are interned into a file-local table as they are lexed. The loops step over
+//! runs of bytes with the scans below (`find`).
 
 use nuni_base::{Diagnostic, FileId, LocalInterner, LocalSym, Phase, Span, codes};
 
@@ -250,7 +250,7 @@ pub struct Tokens {
     /// Kind of each significant token.
     pub sig_kind: Vec<TokenKind>,
     /// Per significant token: its Elm column in bits 0–30 and [`POS_ADJACENT`]. Layout needs no
-    /// line-start bit: a boundary is any token at column 1 (M2-D8).
+    /// line-start bit: a boundary is any token at column 1.
     pub sig_col: Vec<u32>,
     /// Byte ranges where a `\r` advances the Elm column: comments and single-line string and
     /// char literals (`Parse/Space.hs:170,234`, `Parse/String.hs:213`). Elsewhere (whitespace,

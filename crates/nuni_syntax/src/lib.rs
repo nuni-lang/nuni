@@ -1,7 +1,7 @@
 //! Lexer, lossless CST and error-recovering parser for nuni's Elm-syntax source.
 //!
 //! This crate knows no names, types or other modules, so the future formatter can depend on
-//! it alone. Its contract (architecture plan, Interfaces): [`SourceText::new`] bounds the
+//! it alone. Its contract: [`SourceText::new`] bounds the
 //! input's size; [`lex`] produces [`Tokens`]; [`parse`] produces a [`SyntaxTree`] that always
 //! covers every byte and carries its own diagnostics; [`SyntaxTree::print`] reproduces the
 //! input exactly.

@@ -1,4 +1,4 @@
-//! I7 and I8/I12 on the frozen suite (plan E1): every conformance test and bank program
+//! I7 and I8/I12 on the frozen suite: every conformance test and bank program
 //! passes recheck, and records the same entries under all six configurations.
 
 use std::path::{Path, PathBuf};

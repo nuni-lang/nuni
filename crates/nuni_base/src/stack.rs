@@ -1,10 +1,9 @@
 //! Running deep work on a big stack.
 //!
 //! Parsing, inference and the harness's type decoders recurse, with their depth bounded by
-//! explicit limits (CST nesting 512, type-term depth 10,000; architecture I5). Those limits
-//! are sized for a 64 MiB stack, so every thread that does such work is spawned with one
-//! (`docs/conventions.md`). Spines with no syntactic limit (operator chains, arrow chains)
-//! are walked iteratively (architecture, "Spines").
+//! explicit limits (CST nesting 512, type-term depth 10,000; I5). Those limits
+//! are sized for a 64 MiB stack, so every thread that does such work is spawned with one. Spines
+//! with no syntactic limit (operator chains, arrow chains) are walked iteratively.
 
 /// The stack size of threads that parse, analyze, decode or print types.
 pub const STACK_SIZE: usize = 64 << 20;

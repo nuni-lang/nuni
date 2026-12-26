@@ -1,4 +1,4 @@
-//! One module analyzed against a checked project (architecture: the per-module path): the job
+//! One module analyzed against a checked project: the job
 //! builder for callers outside the pool (the fuzz target, the pipeline tests, the purity test
 //! and, later, the LSP). A module goes through the same steps as in [`crate::check`] (parse,
 //! resolve its imports through the package scopes, find its cycles, [`crate::decide`], then

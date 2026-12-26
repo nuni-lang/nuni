@@ -1,4 +1,4 @@
-//! Every diagnostic text of `nuni_types` is built in `src/messages.rs` (plan E6, E6-D4), and
+//! Every diagnostic text of `nuni_types` is built in `src/messages.rs`, and
 //! what explains a type mismatch in `src/mismatch.rs`: this
 //! test reads the crate's other sources and fails on any `format!` and on any string literal
 //! handed to `report`, `limit`, `error` or a `Diagnostic` constructor, or bound to a `msg`.

@@ -153,7 +153,7 @@ fn the_bank_keeps_every_stages_invariants() {
             Err(Failure::Reported(_)) => {}
         }
     }
-    // 256 reach C (B1 CP4); the rest use records, `Float` or kernels B1 lacks.
+    // 256 reach C; the rest use records, `Float` or kernels B1 lacks.
     assert!(c >= 250, "only {c} bank programs reached C");
     // The bank's accepted programs (469): the backend is never given a rejected one.
     assert!(programs >= 450, "only {programs} bank programs lowered");
@@ -316,7 +316,7 @@ fn a_list_pattern_of_300_000_lowers() {
 
 /// `==` on records of 20,000 fields lowers within 60 s: each field's slot is found in a slot
 /// map built once per record type, not rebuilt and sorted per field.
-// regress: milestone-3 review N4 (quadratic slot maps)
+// Slot maps were quadratic.
 #[test]
 fn equality_on_a_record_of_20_000_fields_lowers() {
     let fields: Vec<String> = (0..20_000).map(|i| format!("f{i} = {i}")).collect();
@@ -888,7 +888,6 @@ fn an_exponential_match_is_compiled_clause_by_clause() {
 /// instances, and let 65,536 of a bigger body take 3.87 GB), but about 2.5 million nodes, past
 /// the work budget for a program this size. As top-level definitions and as `let`s, so `let`
 /// copies count too.
-// regress: B1-CP3-R1-B1
 #[test]
 fn regress_monomorphization_counts_the_nodes_it_makes() {
     let ints: Vec<String> = (0..300).map(|i| i.to_string()).collect();
@@ -1504,7 +1503,7 @@ fn the_adversarial_programs_agree() {
     adversarial_programs_agree(Profile::Normal);
 }
 
-/// The adversarial programs agree in their sanitized binary too: run at a milestone's close
+/// The adversarial programs agree in their sanitized binary too: run now and then
 /// (`--ignored`), as the `++` chain's sanitized build takes about a minute.
 #[test]
 #[ignore]

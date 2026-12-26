@@ -1,4 +1,4 @@
-//! Low printed as C (`language.md`, *C generation*): the runtime, then the program, one
+//! Low printed as C: the runtime, then the program, one
 //! translation unit.
 //!
 //! A Low variable is a C local of its layout's type, `int64_t`, `double` or `nuni_w`, all

@@ -1,5 +1,4 @@
-//! Lowering: the checked program's typed IRs to [`Core`] (`language.md`, *Elaboration into
-//! Core*).
+//! Lowering: the checked program's typed IRs to [`Core`].
 //!
 //! A desugaring, node by node. `if` and saturated `&&` and `||` become switches on `Bool`, so the
 //! right operand runs only when needed (an unsaturated `(&&)` stays a strict call); operators are

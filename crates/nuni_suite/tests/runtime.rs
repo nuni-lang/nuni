@@ -1,4 +1,4 @@
-//! The runtime's own C tests (`runtime/tests/`, `language.md` Part IV): each `.c` file,
+//! The runtime's own C tests (`runtime/tests/`): each `.c` file,
 //! compiled after the runtime, agrees with its `.out` under both profiles, the sanitized one
 //! with LeakSanitizer looking for leaks.
 

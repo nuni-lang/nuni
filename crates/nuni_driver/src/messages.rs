@@ -1,4 +1,4 @@
-//! The wording of the driver's notes (D23: a phase crate owns its texts), one function per
+//! The wording of the driver's notes, one function per
 //! note; [`crate::decide::notes`] places them. Elm names one import cycle per build ("Your
 //! module imports form a cycle:", `builder/src/Reporting/Exit.hs:1870`) and says nothing about
 //! a blocked module. Each text is one line whose size does not depend on the graph: a cycle

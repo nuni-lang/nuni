@@ -266,7 +266,7 @@ impl Infer<'_> {
     ///
     /// Its per-`Content` rebuild stays a copy of `freeze`'s and `import_type`'s: one shared
     /// rebuild (each node's children mapped through a `Shape`) cost w3-chain-16000 +1.45%
-    /// instructions even inlined (+4.42% not), past plan E6-D6's 1% (E6 CP4, `perf-log.md`).
+    /// instructions even inlined (+4.42% not).
     pub(super) fn instantiate(&mut self, v: Var, depth: u32) -> Var {
         if depth >= MAX_TYPE_DEPTH {
             return self.cut_here();

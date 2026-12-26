@@ -1,4 +1,4 @@
-//! The self-snapshot recorder (architecture D21, plan E1): everything nuni outputs for a
+//! The self-snapshot recorder: everything nuni outputs for a
 //! project, as plain-text entries a later commit's output can be compared with.
 //!
 //! An entry is `(module, key, value)`. Keys use names this format owns, never Rust enum names
@@ -15,7 +15,7 @@
 //!   `ann <start>-<end>`: one per annotation node; `binder value|union|ctor|alias <name>
 //!   <start>-<end>`: where each top-level name is bound (these place every name canon reads);
 //! - `flagged <start>-<end>`: each top-level item with a syntax error, by its extent (the
-//!   range no Names diagnostic comes from; plan E5, D2);
+//!   range no Names diagnostic comes from);
 //! - `resolve <name>`: the resolution digest (Check R's);
 //! - `iface value|union|ctor|alias|binop <name>`: the module's interface, what importers see
 //!   (its alias bodies and constructor arguments are where aliases are kept);
@@ -34,7 +34,7 @@ use nuni_driver::{
 use nuni_ir::{ExprKind, ItemKind, TyCon, TypeId, TypeTable, TypeView};
 
 /// The format's version. A commit that changes what is recorded or how changes this, and
-/// changes no frontend behaviour (D21).
+/// changes no frontend behaviour.
 pub const FORMAT: &str = "nuni-snapshot 6";
 
 /// The module name of the entries about the whole project.
@@ -52,7 +52,7 @@ pub struct Entry {
 }
 
 /// The type rendering's bounds: those of messages (`nuni_types::messages`), kept as the
-/// recorder's own (D21).
+/// recorder's own.
 const RENDER_NODES: usize = 60;
 const RENDER_BYTES: usize = 400;
 
@@ -75,9 +75,8 @@ pub fn record(project: &Project, options: &Options) -> Result<Vec<Entry>, String
     Ok(entries(project, &typed, &listing, outcome))
 }
 
-/// Whether `m`'s verdict lacks a diagnostic that says why. Every verdict but `Accept` has one
-/// (architecture E7: the import graph's are notes), except a shadowed module's: Elm never
-/// reads it.
+/// Whether `m`'s verdict lacks a diagnostic that says why. Every verdict but `Accept` has one,
+/// except a shadowed module's: Elm never reads it.
 fn unexplained(m: &ModuleOutcome) -> bool {
     m.verdict != Verdict::Accept && m.shadowed_by.is_none() && m.diagnostics.is_empty()
 }

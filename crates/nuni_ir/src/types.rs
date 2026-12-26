@@ -217,7 +217,7 @@ pub struct AliasType {
 }
 
 /// A borrowed reading of one table node: what every consumer matches on. Children are
-/// slices, so the table's storage can change without touching a reader (M4-D5).
+/// slices, so the table's storage can change without touching a reader.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TypeView<'a> {
     /// A type variable: its identity within the table and written name.

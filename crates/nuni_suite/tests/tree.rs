@@ -1,4 +1,4 @@
-//! The CST in release (plan E4, Invariants), on every tree the parser builds from the
+//! The CST in release, on every tree the parser builds from the
 //! conformance tests and the bank: it matches the shape table
 //! (`nuni_syntax::shape`; `parse` asserts the same in debug and gate builds), and its walk
 //! (`SyntaxTree::walk`) visits every node once, nested and in source order, with token events

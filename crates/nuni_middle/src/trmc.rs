@@ -1,4 +1,4 @@
-//! Tail recursion modulo cons (`language.md`, *Low IR and Perceus*; Leijen and Lorenzen, "Tail
+//! Tail recursion modulo cons (Leijen and Lorenzen, "Tail
 //! Recursion Modulo Context", POPL 2023), for constructor contexts, before Perceus counts.
 //!
 //! A call of a function to itself is a *site* when its value goes into a constructor alone,

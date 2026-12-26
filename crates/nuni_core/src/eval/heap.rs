@@ -433,8 +433,7 @@ impl<'c> Heap<'c> {
         result
     }
 
-    /// Structural equality, leftmost difference first; functions trap (`language.md`:
-    /// functions have no equality).
+    /// Structural equality, leftmost difference first; functions trap.
     pub(crate) fn equal(&self, a: Value, b: Value) -> Result<bool, Trap> {
         enum Check {
             Pair(Value, Value),

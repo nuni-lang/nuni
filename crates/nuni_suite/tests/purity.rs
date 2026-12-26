@@ -1,4 +1,4 @@
-//! Purity (plan E2): a module's analysis depends only on its own source and its imports. For
+//! Purity: a module's analysis depends only on its own source and its imports. For
 //! every conformance test and bank program, each root module the pool analyzed, or the import
 //! graph decided (with notes), is analyzed again by a `Session` over the same project with the
 //! root package reduced to the module's transitive imports, and must come out the same:

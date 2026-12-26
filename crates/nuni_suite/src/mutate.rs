@@ -1,5 +1,4 @@
-//! The mutation operators (milestone 2, 3, 4 and 5 plans, "Negative suite"; moved here in
-//! milestone 5 for the bank, byte for byte, so their mutants stay as the oracle built them):
+//! The mutation operators of the bank, unchanged since Elm's compiler judged the mutants they made:
 //! each applies one edit to a module at a place a seeded generator picks, in four strata
 //! (Syntax; Names; Types; Patterns), and the negative suite's sanity rule is per stratum.
 

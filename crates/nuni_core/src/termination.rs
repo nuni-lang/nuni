@@ -1,8 +1,7 @@
-//! Termination of monomorphization (`language.md`, *Monomorphization and class resolution*;
-//! `types.termination`): a static check, before any copy is made, that the program needs
-//! finitely many copies. Lutze, Schuster and Brachthäuser ("The Simple Essence of
-//! Monomorphization", OOPSLA 2025) find cycles in the flow of types; this is that check, with
-//! instance resolution in the flow.
+//! Termination of monomorphization (`types.termination`): a static check, before any copy is made,
+//! that the program needs finitely many copies. Lutze, Schuster and Brachthäuser ("The Simple
+//! Essence of Monomorphization", OOPSLA 2025) find cycles in the flow of types; this is that check,
+//! with instance resolution in the flow.
 //!
 //! A node is a type variable: a definition's quantifier, or a `let`-bound local's (variables
 //! are unique in the program). Each use in a body gives the quantifiers of what it uses types

@@ -1,4 +1,4 @@
-//! The Low IR (`language.md`, *Low IR and Perceus*): first-order functions in A-normal form,
+//! The Low IR: first-order functions in A-normal form,
 //! each a tree of basic blocks with parameters.
 //!
 //! A block is a run of statements `let x = op(atoms)` ended by a `return`, a `jump` to a

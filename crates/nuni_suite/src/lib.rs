@@ -1,4 +1,4 @@
-//! nuni's own test suite (architecture D20): what outlives the parity harness. Test headers
+//! nuni's own test suite: what outlives the parity harness. Test headers
 //! and the runner that checks nuni against them with no oracle, the test-project loader over
 //! the vendored prelude (`tests/prelude/`), the normalized types, instance check and
 //! extraction that headers and the harness compare in, the mutation operators, and the

@@ -1,4 +1,4 @@
-//! Test headers (architecture: Data formats, "Conformance tests"): one block of comment lines
+//! Test headers: one block of comment lines
 //! at the top of a module, stating what nuni must answer for it.
 //!
 //! ```text
@@ -206,40 +206,6 @@ impl TestCase {
     }
 }
 
-/// Every header of a test, read from its files (not loaded): the file of a single-file test,
-/// each `.nuni` file of a directory test, in path order.
-pub fn case_headers(case: &TestCase) -> Result<Vec<(PathBuf, Header)>, String> {
-    let mut files = Vec::new();
-    match case {
-        TestCase::File(f) => files.push(f.clone()),
-        TestCase::Dir(d) => {
-            collect_elm(d, &mut files).map_err(|e| format!("{}: {e}", d.display()))?
-        }
-    }
-    files.sort();
-    let mut out = Vec::new();
-    for f in files {
-        let text = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
-        if block_len(&text) > 0 {
-            let h = parse(&text).map_err(|e| format!("{}: {e}", f.display()))?;
-            out.push((f, h));
-        }
-    }
-    Ok(out)
-}
-
-fn collect_elm(d: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
-    for e in std::fs::read_dir(d)? {
-        let p = e?.path();
-        if p.is_dir() {
-            collect_elm(&p, out)?;
-        } else if p.extension().is_some_and(|x| x == "nuni") {
-            out.push(p);
-        }
-    }
-    Ok(())
-}
-
 /// All tests under `dir`, in path order: directories with an `elm.json` are one test each;
 /// other `.nuni` files are single-file tests.
 pub fn test_cases(dir: &Path) -> std::io::Result<Vec<TestCase>> {
@@ -268,7 +234,7 @@ pub fn test_cases(dir: &Path) -> std::io::Result<Vec<TestCase>> {
     Ok(out)
 }
 
-/// The phase a test is compared through (plan M2-D4), from all its modules' headers: the last
+/// The phase a test is compared through, from all its modules' headers: the last
 /// phase its cited rules' spec chapters cover (lexical structure, layout and grammar are
 /// Syntax; a test citing none, `cap`), its expected rejections' phases, Names when it states
 /// digests and Types when it states types; never beyond `cap`.
@@ -300,7 +266,7 @@ pub fn test_phase<'h>(headers: impl IntoIterator<Item = &'h Header>, cap: Phase)
             phase = phase.max(Phase::Types);
         }
     }
-    // A test citing no rule (the bank) is checked through `cap` (plan M5, harness).
+    // A test citing no rule (the bank) is checked through `cap`.
     phase.max(rules.unwrap_or(cap)).min(cap)
 }
 
@@ -313,9 +279,6 @@ pub const TEST_ELM_JSON: &str = r#"{
     "test-dependencies": {"direct": {}, "indirect": {}}
 }
 "#;
-
-/// The packages of [`TEST_ELM_JSON`], as `author/project/version`.
-pub const TEST_APP_DEPENDENCIES: [&str; 2] = ["elm/core/1.0.5", "elm/json/1.1.3"];
 
 #[cfg(test)]
 mod tests {

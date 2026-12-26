@@ -10,7 +10,7 @@ fn tree(src: &str) -> SyntaxTree {
     parse(lex(&text, FileId(0)), FileId(0), ParseOptions::default()).0
 }
 
-/// The recovered trees the parser builds (plan E4, Accessors): each has an error and
+/// The recovered trees the parser builds: each has an error and
 /// conforms. The ones with a `Missing` or an `Error` node stop conforming once the flag is
 /// cleared, because neither may exist outside an errored item.
 #[test]

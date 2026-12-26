@@ -1,7 +1,6 @@
-//! One module's analysis: canonicalization, then types, through a phase (architecture: the
-//! per-module path). Phase 3's workers and [`crate::Session`] both call [`Module::analyze`],
-//! which builds the job, runs [`analyze_module`] and concludes it, so a module is analyzed one
-//! way wherever it is.
+//! One module's analysis: canonicalization, then types, through a phase. Phase 3's workers and
+//! [`crate::Session`] both call [`Module::analyze`], which builds the job, runs [`analyze_module`]
+//! and concludes it, so a module is analyzed one way wherever it is.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;

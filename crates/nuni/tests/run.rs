@@ -1,4 +1,4 @@
-//! `nuni build` and `nuni run` (`docs/milestones/B1-runs.md`, CLI): output, files and exit
+//! `nuni build` and `nuni run`: output, files and exit
 //! codes. Each test works in a directory of its own.
 
 use std::path::{Path, PathBuf};

@@ -1,7 +1,7 @@
 //! The driver: a pure function from an in-memory [`Project`] to per-module results.
 //!
 //! It touches no filesystem, network or `nuni.toml` (that is `nuni_project`'s job). The
-//! pipeline (architecture: Concurrency model):
+//! pipeline:
 //!
 //! 1. **Phase 1** (parallel): lex and parse every file, interning names into file-local
 //!    tables.
@@ -132,7 +132,7 @@ impl Package {
     }
 }
 
-/// The last phase analysis runs for modules of an [`Origin::Library`] (plan M3-D1, M4-D4):
+/// The last phase analysis runs for modules of an [`Origin::Library`]:
 /// dependencies are type-checked, so a nuni bug in one shows. A dependency module with errors
 /// is trusted (Elm built it): its importers are still checked.
 pub const DEPENDENCY_CEILING: Phase = Phase::Types;
@@ -264,7 +264,7 @@ pub struct ProjectResult {
     pub interfaces: Vec<Arc<Interface>>,
     /// The session interner, for resolving symbols in outputs.
     pub interner: Interner,
-    /// Where the time went, phase by phase (plan M6, timing trace): the only field that
+    /// Where the time went, phase by phase: the only field that
     /// differs between runs (I8 covers the rest).
     pub timings: Vec<PhaseTime>,
 }
@@ -336,7 +336,7 @@ impl Meter {
     }
 }
 
-/// The verdict for a module's own diagnostics, by the architecture plan's precedence
+/// The verdict for a module's own diagnostics, by precedence
 /// (Interfaces, `nuni_driver`): own syntax errors, then import errors, then internal errors,
 /// then limits, then the earliest phase with an error, then accept. Cycles and blocking come
 /// from the import graph.

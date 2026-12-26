@@ -1,6 +1,6 @@
-//! Traps: how a run stops early, one table for every way of running a program (`docs/language.md`,
-//! *What stops a program*). Semantic traps are the program's meaning and are compared exactly;
-//! resource traps say only that a limit was hit, and make a comparison inconclusive.
+//! Traps: how a run stops early, one table for every way of running a program. Semantic traps are
+//! the program's meaning and are compared exactly; resource traps say only that a limit was hit,
+//! and make a comparison inconclusive.
 
 /// Why a run stopped early.
 #[derive(Clone, PartialEq, Eq, Debug)]

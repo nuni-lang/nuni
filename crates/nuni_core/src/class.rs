@@ -1,9 +1,9 @@
 //! Classes in Core: the program's methods, its classes' default definitions and its instances,
-//! as data, and [`Core::resolve`], which finds the definition a method is at a closed type
-//! (`language.md`, *Monomorphization and class resolution*). Core carries types, never evidence:
-//! a method's use names its method and its instantiation ([`crate::Expr::Method`]), and both
-//! users of resolution, monomorphization and the interpreter, close the instantiation first
-//! (Jones, "Dictionary-Free Overloading by Partial Evaluation", PEPM 1994).
+//! as data, and [`Core::resolve`], which finds the definition a method is at a closed type. Core
+//! carries types, never evidence: a method's use names its method and its instantiation
+//! ([`crate::Expr::Method`]), and both users of resolution, monomorphization and the interpreter,
+//! close the instantiation first (Jones, "Dictionary-Free Overloading by Partial Evaluation", PEPM
+//! 1994).
 
 use nuni_base::hash::FxHashSet as HashSet;
 use nuni_base::{Symbol, newtype_index};

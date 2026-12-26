@@ -1,5 +1,5 @@
 //! Type inference: Hindley–Milner (Milner 1978; Damas and Milner 1982) with level-based
-//! generalization, solved as the HIR is walked, with no constraint tree (architecture D6).
+//! generalization, solved as the HIR is walked, with no constraint tree.
 //!
 //! Generalization uses levels (Rémy 1992; Kiselyov, "How OCaml type checker works"): each
 //! type variable records the let-level at which it was created, binding a variable lowers the
@@ -18,7 +18,7 @@
 //! are monomorphic; an annotated definition's scheme comes from its annotation before its body
 //! is checked, so the group's other members use it polymorphically (polymorphic recursion
 //! through another definition, as in Elm), while its own body uses it at its rigid type, as
-//! Elm does (`docs/elm-legacy-decisions.md`). Annotation variables are rigid.
+//! Elm does. Annotation variables are rigid.
 //!
 //! The occurs check runs when a variable is bound, and finds any cycle on its walk (two
 //! structures are linked before their members unify, which can close one); Elm checks once per
@@ -27,7 +27,7 @@
 //! `Error`, which unifies with anything silently (I6). Type terms deeper than
 //! [`MAX_TYPE_DEPTH`] and work beyond the budget give `Limit` diagnostics (I5); a cut with no
 //! span in reach is flagged (`cut_here`) and reported by the nearest caller holding one
-//! (`report_cut`, plan E6-D3).
+//! (`report_cut`).
 //!
 //! The modules: `var` (the vocabulary: variables, levels, pool ranges, epoch marks) and
 //! `store` (the union-find and its pools); the typing walk, `expr`, `pattern`, `annotation` and
@@ -432,7 +432,7 @@ impl<'a> Infer<'a> {
         self.diags.push(Diagnostic::error(Phase::Types, code, span, msg).explain(above, below));
     }
 
-    /// Reports the module's `Limit`: only the first is kept (plan E6-D3).
+    /// Reports the module's `Limit`: only the first is kept.
     pub(super) fn limit(&mut self, code: DiagCode, at: ByteRange, msg: &str) {
         if !self.limited {
             self.limited = true;
@@ -450,7 +450,7 @@ impl<'a> Infer<'a> {
     }
 
     /// Reports a depth cut flagged since the last report as the module's `Limit` at `at`, the
-    /// nearest place holding a span (plan E6-D3); whether there was one.
+    /// nearest place holding a span; whether there was one.
     #[inline]
     pub(super) fn report_cut(&mut self, at: ByteRange) -> bool {
         let cut = std::mem::take(&mut self.cut);

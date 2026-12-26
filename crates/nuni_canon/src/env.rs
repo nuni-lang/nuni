@@ -8,7 +8,7 @@
 //! Elm builds the whole scope per module; here an import keeps only its interface, prefix and
 //! the entries its `exposing` list names (a flat sorted list), and a use is resolved when it
 //! is looked up, by binary search in the interfaces' sorted `by_name`. Importing costs
-//! O(imports + exposing entries), not O(imported names), per module (milestone 3 guard).
+//! O(imports + exposing entries), not O(imported names), per module.
 //! A lookup replays the imports in order, which keeps Elm's order rule: an explicitly exposed
 //! type or operator (`Map.insert`) replaces the meanings earlier imports gave the name, and
 //! later imports add to it again (`Map.union`).

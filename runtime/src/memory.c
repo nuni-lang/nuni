@@ -1,4 +1,4 @@
-/* The memory a program may use (language.md, What stops a program; Part III, Memory): one
+/* The memory a program may use: one
  * number, found once at start, shared between the runtime, the stack and live data. */
 
 /* The size `text` writes, decimal digits then optionally K, M or G (powers of 1024), into

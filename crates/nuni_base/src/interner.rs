@@ -1,7 +1,7 @@
 //! The symbol interner: deterministic IDs for every name in a session.
 //!
 //! Names are interned in two steps, so that the parallel phase needs no locks and the IDs
-//! do not depend on thread scheduling (architecture: Symbols, I12):
+//! do not depend on thread scheduling:
 //!
 //! 1. **Phase 1, parallel.** Each file interns its names into its own [`LocalInterner`],
 //!    which borrows the source text and assigns file-local IDs in first-occurrence order.

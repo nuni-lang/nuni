@@ -1,4 +1,4 @@
-//! Phase 1 as one pipelined crawl (plan M6, Scheduling): the way Elm's builder crawls
+//! Phase 1 as one pipelined crawl: the way Elm's builder crawls
 //! (`Build.hs:255-333`), a module is parsed, its imports resolved against the package scopes,
 //! and every module it reaches queued at once; a dependency module nothing imports is never
 //! parsed. One queue on the shared pool ([`crate::pool`]) feeds workers that start only when
@@ -55,7 +55,7 @@ struct Ctx<'a, 's> {
 }
 
 /// Source bytes queued per worker before another starts: starting a thread costs about as
-/// much as lexing and parsing 10 KiB (M3 CP3), so a new worker needs several times that.
+/// much as lexing and parsing 10 KiB, so a new worker needs several times that.
 const BYTES_PER_WORKER: usize = 64 << 10;
 
 impl Ctx<'_, '_> {
@@ -168,7 +168,7 @@ where
 }
 
 /// Whether to start another worker, counting it as started: more ready jobs than idle
-/// workers, enough of their bytes to pay for a thread (M6 CP4: the dozen small default imports
+/// workers, enough of their bytes to pay for a thread (the dozen small default imports
 /// of elm/core stay on the threads already running), and fewer than `threads`.
 fn should_spawn(c: &Ctx<'_, '_>, q: &mut State<Jobs<'_>>) -> bool {
     let spawn = q.jobs.pending.len() > q.idle

@@ -1,7 +1,6 @@
-//! Re-plant tests through nuni's public interface (plan E1): each checks a one-module
+//! Tests of past bugs through nuni's public interface: each checks a one-module
 //! application, over the vendored prelude, with `nuni_driver::check`, and pins what a past bug
-//! changed in the output. They replace tests that reached the bug through internal APIs, which
-//! the elegance milestones rework (`tests/replant/*.patch` name them).
+//! changed in the output. None reaches the bug through internals.
 
 use nuni_base::{DiagKind, Diagnostic, Phase};
 use nuni_driver::{Options, ProjectResult, Verdict, check};
@@ -26,7 +25,6 @@ fn phases(diags: &[Diagnostic]) -> Vec<Phase> {
     diags.iter().map(|d| d.phase).collect()
 }
 
-// regress: M5-CP2-R1-B1
 #[test]
 fn a_broken_item_declared_first_does_not_take_a_clean_items_names() {
     // A broken union declares `C` and `T`, which clean declarations after it declare too: the
@@ -37,7 +35,6 @@ fn a_broken_item_declared_first_does_not_take_a_clean_items_names() {
     assert_eq!(phases(&diags), [Phase::Syntax, Phase::Types, Phase::Types], "{diags:?}");
 }
 
-// regress: M5-CP3-F1 and its relevance bit (M5-CP3-F1-bit)
 #[test]
 fn deep_patterns_in_a_tuple_and_a_list_are_checked_within_the_budget() {
     // finos/morphir-elm `Morphir.IR.SDK.Maybe`, reduced: without row relevance the pattern
@@ -71,8 +68,6 @@ fn deep_patterns_in_a_tuple_and_a_list_are_checked_within_the_budget() {
     assert_eq!(verdict, Verdict::Accept, "{diags:?}");
 }
 
-// Not M5-CP2-R1-N4's test (that bug changes only a node's flag, which nothing outputs; its
-// views test judges it): the recovery around the same input.
 #[test]
 fn an_indented_first_token_leaves_the_next_definition_checked() {
     // The leftovers of an indented first token are a broken item of their own: the definition
@@ -82,7 +77,6 @@ fn an_indented_first_token_leaves_the_next_definition_checked() {
     assert!(phases(&diags).contains(&Phase::Types), "{diags:?}");
 }
 
-// regress: M5-CP4-R1-B1
 #[test]
 fn a_broken_definition_keeps_its_annotations_name() {
     // `f : a -> b c` is broken; a token the parser skipped (`c`) must not name it, or `g`'s
@@ -93,11 +87,10 @@ fn a_broken_definition_keeps_its_annotations_name() {
     assert!(names.is_empty(), "{names:?}");
 }
 
-// regress: E5 CP3 (the order the undeclared variables of an alias are listed in)
+// The order the undeclared variables of an alias are listed in.
 #[test]
 fn an_aliass_undeclared_variables_are_listed_last_first() {
-    // Canonicalization walks the alias's body from a stack, so `( a, b )` lists `b` first; the
-    // E5 rewrite onto accessors keeps that order (plan E5, "Walk orders").
+    // Canonicalization walks the alias's body from a stack, so `( a, b )` lists `b` first.
     let src = "module Main exposing (..)\n\n\ntype alias A =\n    ( a, b )\n";
     let (verdict, diags) = main(src);
     assert_eq!(verdict, Verdict::Reject(Phase::Names));
@@ -110,7 +103,7 @@ fn an_aliass_undeclared_variables_are_listed_last_first() {
     );
 }
 
-// regress: E1 CP4 review-log (a nameless declaration's placeholder name in the interface)
+// A nameless declaration's placeholder name in the interface.
 #[test]
 fn a_nameless_declaration_leaves_only_no_name_unresolved() {
     // Bank mutant 1-232: `type type alias R` parses as a union with no name. Its interface

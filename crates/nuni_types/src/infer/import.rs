@@ -14,7 +14,7 @@ impl<'a> Infer<'a> {
     /// Converts type `t` of module `m`'s interface. Its variables are `subst`'s (quantifiers,
     /// or a union's or alias's parameters by name); ground parts are converted once per module
     /// and shared, the rest per use (`memo`, so a shared subterm stays shared). `depth` counts
-    /// from the converted type's root (plan E6-D7); past [`MAX_TYPE_DEPTH`] the rest is the
+    /// from the converted type's root; past [`MAX_TYPE_DEPTH`] the rest is the
     /// poison type and the cut is flagged for the caller holding a span. An interface's
     /// declared types are within the depth (its builder measures them), but a frozen scheme is
     /// a DAG whose shared nodes are not measured again where they are reused, so its tree can
@@ -225,7 +225,7 @@ impl<'a> Infer<'a> {
 
     /// Another module's alias applied to annotations at `depth`: its body with the parameters
     /// replaced. The arguments are converted a level down, so the depth runs through a chain
-    /// alternating local and imported aliases; the body converts from 0 (plan E6-D7).
+    /// alternating local and imported aliases; the body converts from 0.
     pub(super) fn import_alias(
         &mut self,
         g: nuni_ir::GlobalRef,

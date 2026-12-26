@@ -1,4 +1,4 @@
-//! Monomorphization (`language.md`, *Monomorphization*): the program the roots reach, with one copy
+//! Monomorphization: the program the roots reach, with one copy
 //! of each definition per instantiation they use, so no type holds a variable (B-I2). This is
 //! specialization as MLton does it (Weeks, "Whole-Program Compilation in MLton", ML Workshop 2006):
 //! instances are found from the roots by a worklist, keyed by the definition and its instantiation,

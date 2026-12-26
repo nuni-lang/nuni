@@ -1,4 +1,4 @@
-//! The bank as frozen (architecture: Program bank): each generator's programs spread over the
+//! The bank as frozen: each generator's programs spread over the
 //! oracle's verdicts, at least 15% of its `Main` modules accepted and 15% rejected in its
 //! phases (`types`: Types; `names`: Imports or Names; `mutants`: any), and the bank holds at
 //! most 5,000 programs and 20 MB. Every program is its generator's output for its seed and

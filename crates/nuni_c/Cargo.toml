@@ -8,7 +8,6 @@ publish.workspace = true
 
 [dependencies]
 nuni_base.workspace = true
-nuni_ir.workspace = true
 nuni_core.workspace = true
 nuni_low.workspace = true
 

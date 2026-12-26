@@ -991,7 +991,7 @@ impl TokensPick {
 /// an optional doc comment and optional nodes of kinds found nowhere later in the shape), a node
 /// that matches strictly (no [`Node::IN_ERRORED`], or one [`strict_inside_errored`] admits)
 /// holds it as its first significant token after its last such child:
-/// the accessor then reads that token, with no match (E5 CP2: matching cost +2.2% instructions
+/// the accessor then reads that token, with no match (matching cost +2.2% instructions
 /// on W1 for two reads).
 pub(crate) struct TokenPick {
     kind: K,

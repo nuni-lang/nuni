@@ -82,7 +82,7 @@ fn children_come_in_source_order_on_a_long_application() {
     assert_eq!(parts, children, "every child, in order");
 }
 
-/// Which top-level items are flagged as broken (plan M5, recovery): by kind, in order.
+/// Which top-level items are flagged as broken: by kind, in order.
 fn flagged(src: &str) -> Vec<(SyntaxKind, bool)> {
     let t = tree(src);
     let mut items: Vec<_> = ast::Module::of(&t).items_rev().collect();
@@ -113,7 +113,7 @@ fn an_item_with_a_syntax_error_is_flagged_and_its_neighbours_are_not() {
         ]
     );
     assert!(tree(src).analyzable());
-    // An indented first token: its leftovers are flagged too (regress: M5-CP2-R1-N4).
+    // An indented first token: its leftovers are flagged too.
     assert_eq!(flagged("  x\n\n\ny =\n    1\n"), [(Error, true), (ValueDecl, false)]);
     // A broken import makes the module not analyzable; a broken header too.
     assert!(!tree("module M exposing (..)\n\nimport A as\n\n\nx =\n    1\n").analyzable());
@@ -121,7 +121,7 @@ fn an_item_with_a_syntax_error_is_flagged_and_its_neighbours_are_not() {
     assert!(tree("module M exposing (..)\n\nimport A\n\n\nx =\n    1\n").analyzable());
 }
 
-// ---- every named item, per construct (plan E4, Accessors) ----
+// ---- every named item, per construct ----
 
 /// The first node of `kind`, by index (in postorder: the first one finished).
 fn find(t: &SyntaxTree, kind: SyntaxKind) -> NodeId {
@@ -362,7 +362,7 @@ fn types_expose_every_item() {
     assert_eq!(kind_of(&t, ast::TParen::cast(&t, out[3]).unwrap().inner()), TCon);
 }
 
-/// Recovered definitions answer by the item rule (plan E5, Errored items: the E4 fallbacks
+/// Recovered definitions answer by the item rule (the earlier fallbacks
 /// went once the self-snapshot admitted every difference they made).
 #[test]
 fn recovered_definitions_answer_by_their_items() {
@@ -404,18 +404,18 @@ fn recovered_definitions_answer_by_their_items() {
     assert_eq!((kind_of(&t, b.pattern()), kind_of(&t, b.body())), (PCtor, Missing));
 }
 
-/// Where the item rule answers otherwise than CP3's child rules, inside errored items only
-/// (plan E4, Amendments): the binding rule's answers, pinned.
+/// Where the item rule answers otherwise than the child rules, inside errored items only: the
+/// binding rule's answers, pinned.
 #[test]
 fn recovered_nodes_answer_by_the_binding_rule() {
     use SyntaxKind::*;
     let mut out = Vec::new();
-    // `\` alone: its one `Missing` stands for the required parameter (CP3: the body).
+    // `\` alone: its one `Missing` stands for the required parameter (the body).
     let t = tree("f = \\\n");
     let l = ast::ELambda::cast(&t, find(&t, ELambda)).unwrap();
     l.params_into(&mut out);
     assert_eq!((kinds(&t, &out), l.body()), (vec![Missing], None));
-    // `(` alone, in a type: the inner type is the first `Missing` (CP3: the one for `)`).
+    // `(` alone, in a type: the inner type is the first `Missing` (the one for `)`).
     let t = tree("f : (\n");
     let p = ast::TParen::cast(&t, find(&t, TParen)).unwrap();
     let missing: Vec<_> = (0..t.nodes.len())
@@ -423,7 +423,7 @@ fn recovered_nodes_answer_by_the_binding_rule() {
         .filter(|&i| t.node(i).kind == Missing)
         .collect();
     assert_eq!(p.inner(), missing.first().copied());
-    // Parentheses left open around a lambda: each one's inner is the next one in (CP3: its
+    // Parentheses left open around a lambda: each one's inner is the next one in (its
     // trailing `Missing`).
     let t = tree("f =\n    ((\\x -> x\n");
     let outer =

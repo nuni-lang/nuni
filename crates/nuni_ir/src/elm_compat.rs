@@ -1,6 +1,6 @@
-//! Elm 0.19.1 rules over types that exist only for parity (architecture: Non-goals, parity
-//! scaffolding), deleted with it: what a port or `main`'s flags may carry
-//! (`Canonicalize/Effects.hs`, `checkPayload`), and the canonical names those rules compare.
+//! Elm 0.19.1 rules over types that exist only for parity, deleted with it: what a port or `main`'s
+//! flags may carry (`Canonicalize/Effects.hs`, `checkPayload`), and the canonical names those rules
+//! compare.
 
 use nuni_base::Interner;
 

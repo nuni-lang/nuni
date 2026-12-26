@@ -79,10 +79,10 @@ impl Func {
                     return None;
                 }
             }
-            if let End::Return(args) | End::Jump(_, args) = self.blocks[b].end {
-                if self.atoms(args).iter().any(|&a| matches!(a, Atom::Var(v) if local[v.index()])) {
-                    return None;
-                }
+            if let End::Return(args) | End::Jump(_, args) = self.blocks[b].end
+                && self.atoms(args).iter().any(|&a| matches!(a, Atom::Var(v) if local[v.index()]))
+            {
+                return None;
             }
         }
         Some(root)

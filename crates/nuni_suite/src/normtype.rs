@@ -2,7 +2,7 @@
 //!
 //! Both sides of a parity comparison (types decoded from the oracle's `.elmi`, and types
 //! inferred by nuni) are brought into one canonical form, then compared structurally. The
-//! grammar is the architecture plan's (Data formats, "Normalized type"):
+//! grammar:
 //!
 //! ```text
 //! T      ::= F ("->" T)?

@@ -1,6 +1,6 @@
 //! Identifier character classes for non-ASCII code points: GHC `Data.Char`'s `isLower`,
 //! `isUpper` and `isAlpha` as built into elm 0.19.1 (`Parse/Variable.hs`). The tables are
-//! generated and checked against the oracle by `nuni_parity unicode-tables`.
+//! generated, and checked against Elm's compiler, by a tool that ends at the tag `milestone-E4`.
 
 #[rustfmt::skip]
 mod tables {

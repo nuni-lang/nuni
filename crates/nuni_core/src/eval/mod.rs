@@ -11,14 +11,13 @@
 //! loops run in constant depth. A join point needs no frame: jumps are in tail position, so a jump continues
 //! where its join point would return. Values live in an arena ([`heap`]) dropped with the run.
 //!
-//! The machine passes types where the program's classes need them (`language.md`,
-//! *Monomorphization and class resolution*): it runs each body under a substitution of closed
-//! types for its quantifiers, which a closure keeps. A method's use resolves, at its
-//! instantiation closed under the substitution, through [`Core::resolve`]; a definition with a
-//! context is evaluated once per closed instantiation it is used at, when first used; and a
-//! `let` group with one once per closed instantiation of its uses, in monomorphization's order
-//! ([`copies`]), its variable holding the copies. Instances' and classes' definitions of
-//! methods are evaluated when first resolved to, not in [`crate::reach`]'s order.
+//! The machine passes types where the program's classes need them: it runs each body under a
+//! substitution of closed types for its quantifiers, which a closure keeps. A method's use
+//! resolves, at its instantiation closed under the substitution, through [`Core::resolve`]; a
+//! definition with a context is evaluated once per closed instantiation it is used at, when first
+//! used; and a `let` group with one once per closed instantiation of its uses, in
+//! monomorphization's order ([`copies`]), its variable holding the copies. Instances' and classes'
+//! definitions of methods are evaluated when first resolved to, not in [`crate::reach`]'s order.
 //!
 //! Traps end the run ([`Trap`]): the program's own, three resource limits ([`Limits`]), and
 //! [`Trap::Internal`] for code this interpreter cannot run (a primitive missing from its table).

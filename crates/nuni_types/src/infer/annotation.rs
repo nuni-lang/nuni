@@ -58,8 +58,8 @@ impl Infer<'_> {
                 self.node(Content::Tuple(members))
             }
             // Built as nodes, so a variable-free annotation is ground (shared safely). The
-            // arrows are a spine with no syntactic limit (`a -> b -> …`), walked iteratively
-            // (architecture, "Spines"); one longer than the type-depth limit is that Limit.
+            // arrows are a spine with no syntactic limit (`a -> b -> …`), walked iteratively; one
+            // longer than the type-depth limit is that Limit.
             AnnKind::Arrow(..) => {
                 let hir = self.hir;
                 let mut args = Vec::new();
@@ -198,7 +198,7 @@ impl Infer<'_> {
 
     /// One of the module's aliases applied to `args` at `depth`: its body with the parameters
     /// replaced by the arguments' types, both a level down. A nullary alias is expanded once
-    /// and shared (it is ground); a memo hit is not measured again (plan E6-D7).
+    /// and shared (it is ground); a memo hit is not measured again.
     pub(super) fn alias_type(
         &mut self,
         ann: AnnId,
@@ -251,6 +251,7 @@ impl Infer<'_> {
     /// skolems.
     /// The walks over `ann` cut only where generalizing it did, which reported at the binder
     /// (and poisoned `ann`): their cuts report there too.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn check_annotated(
         &mut self,
         binder: Binder,

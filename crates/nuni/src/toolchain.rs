@@ -1,4 +1,4 @@
-//! The C compiler and the compiled program (`docs/toolchain.md`, `build`): the flag lists,
+//! The C compiler and the compiled program: the flag lists,
 //! `$NUNI_CC`, compiling, and reading a run's exit back as an [`Outcome`]. Std-only, beside the
 //! runtime it compiles; the CLI and the suite call it, the driver never does.
 
@@ -22,7 +22,7 @@ use nuni_core::{Outcome, Trap};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Profile {
     /// Optimized. Objects are read as headers and as words alike, so strict aliasing is off;
-    /// no floating-point operations are fused (`language.md`, *Numbers*).
+    /// no floating-point operations are fused.
     Normal,
     /// Compiled in little time, for a program in parts ([`compile_parts`]).
     Development,

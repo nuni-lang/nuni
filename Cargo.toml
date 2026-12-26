@@ -31,7 +31,7 @@ missing_docs = "warn"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 
-# `catch_unwind` in the driver relies on unwinding panics (architecture: Concurrency model).
+# `catch_unwind` in the driver relies on unwinding panics.
 [profile.dev]
 panic = "unwind"
 
@@ -39,7 +39,7 @@ panic = "unwind"
 panic = "unwind"
 debug = "line-tables-only"
 
-# The gate profile (plan E1): release with debug assertions and overflow checks, so the
+# The gate profile: release with debug assertions and overflow checks, so the
 # frontend's invariant checks run on the corpus and the negative suite at every E close.
 [profile.gate]
 inherits = "release"

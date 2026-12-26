@@ -1,5 +1,5 @@
 //! The frozen suite: nuni against every conformance test's and bank program's headers, with no
-//! oracle, on the vendored prelude (architecture D20, layer 2). A wrong header of each kind
+//! oracle, on the vendored prelude. A wrong header of each kind
 //! must fail it.
 
 use std::path::{Path, PathBuf};

@@ -1,9 +1,8 @@
-//! What phase 1's crawl and phase 3's analysis share as worker pools (architecture: Concurrency
-//! model): one mutex and condvar around the phase's own job lists, the count of jobs running,
-//! the workers started and waiting, and a stop flag; the wait loop; the guard that sets the
-//! flag; and worker start on a big stack. Each phase keeps what differs: its job lists, when
-//! it is over, and when it starts workers (the crawl lazily, by queued bytes; phase 3 a fixed
-//! number).
+//! What phase 1's crawl and phase 3's analysis share as worker pools: one mutex and condvar around
+//! the phase's own job lists, the count of jobs running, the workers started and waiting, and a
+//! stop flag; the wait loop; the guard that sets the flag; and worker start on a big stack. Each
+//! phase keeps what differs: its job lists, when it is over, and when it starts workers (the crawl
+//! lazily, by queued bytes; phase 3 a fixed number).
 //!
 //! A job runs outside the lock and under its phase's own `catch_unwind`, so a panic in it is
 //! that module's `Internal` error. A panic outside a job (the pool's own bookkeeping) unwinds

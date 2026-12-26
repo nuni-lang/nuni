@@ -157,11 +157,9 @@ fn main_verdict(p: Project) -> (Verdict, Option<nuni_base::Diagnostic>) {
     (m.verdict, m.diagnostics.into_iter().next())
 }
 
-// regress: M4-CP8-R1-B1
 #[test]
 fn an_operator_chain_of_300_000_terms_is_accepted() {
-    // A left-associated chain of n terms is n nested calls, walked iteratively (architecture,
-    // "Spines"; CP8: 200,000 terms overflowed the stack).
+    // A left-associated chain of n terms is n nested calls, walked iteratively.
     let mut main =
         String::from("module Main exposing (..)\n\nimport Ops exposing ((+))\n\n\nx =\n    1");
     for _ in 0..300_000 {
@@ -172,12 +170,11 @@ fn an_operator_chain_of_300_000_terms_is_accepted() {
     assert_eq!(v, Verdict::Accept, "{d:?}");
 }
 
-// regress: M4-CP8-R1-B1
 #[test]
 fn an_operator_chain_inside_nested_lets_is_accepted() {
     // 200 `let`s nested through their definitions' bodies (within the CST nesting limit),
-    // around a 19,750-term chain: each `let` adds frames between the chain's calls (CP8
-    // review B1: a stack-hopping walk overflowed in debug builds).
+    // around a 19,750-term chain: each `let` adds frames between the chain's calls (a stack-hopping
+    // walk overflowed in debug builds).
     let mut src = vec![
         "module Main exposing (..)".to_owned(),
         String::new(),
@@ -205,10 +202,9 @@ fn an_operator_chain_inside_nested_lets_is_accepted() {
     assert_eq!(v, Verdict::Accept, "{d:?}");
 }
 
-// regress: M4-CP8-R1-B2
 #[test]
 fn an_arrow_chain_past_the_type_depth_is_a_limit() {
-    // `f : U -> U -> … -> U` is a spine too (CP8 review B2: 300,000 arrows overflowed the
+    // `f : U -> U -> … -> U` is a spine too (300,000 arrows overflowed the
     // stack, 20,000 were cut silently): walked iteratively, deeper than 10,000 a `Limit`.
     let chain = |n: usize| {
         let mut src =
@@ -228,10 +224,9 @@ fn an_arrow_chain_past_the_type_depth_is_a_limit() {
     assert_eq!(v, Verdict::Accept, "{d:?}");
 }
 
-// regress: M4-CP8-R1-B2
 #[test]
 fn a_cons_pattern_chain_of_300_000_is_checked() {
-    // `a0 :: a1 :: … :: rest` is a spine (architecture, "Spines").
+    // `a0 :: a1 :: … :: rest` is a spine.
     let mut src = String::from("module Main exposing (..)\n\n\nf l =\n    case l of\n        a0");
     for i in 1..300_000 {
         src.push_str(&format!("\n            :: a{i}"));
@@ -241,7 +236,7 @@ fn a_cons_pattern_chain_of_300_000_is_checked() {
     assert_eq!(v, Verdict::Accept, "{d:?}");
 }
 
-// The type builder's cuts (plan E3, CP4): the depth of the type it builds, aliases counted,
+// The type builder's cuts: the depth of the type it builds, aliases counted,
 // cut at `MAX_TYPE_DEPTH` (a node 10,000 or more from the root) with one `Limit` per builder.
 
 const LIB_HEAD: &str = "module Lib exposing (..)\n\n\ntype U\n    = U\n";
@@ -459,7 +454,7 @@ fn an_alias_1_001_arrows_deep_is_accepted() {
     assert!(!has_error_type(&r, "f"), "`f`'s type was cut");
 }
 
-// Inference's own depth cuts (plan E6, E6-D3): each reports one `Limit` at the nearest place
+// Inference's own depth cuts: each reports one `Limit` at the nearest place
 // holding a span and yields the poison type, never an answer that becomes another diagnostic.
 // Each test asserts the place, so the freeze and builder backstops (at the module's start, at
 // an alias) cannot stand in for a removed report.
@@ -504,7 +499,7 @@ fn assert_only_depth_limit(r: &ProjectResult, at: std::ops::Range<usize>, messag
 
 #[test]
 fn a_rename_chain_of_local_aliases_is_cut_at_the_annotation() {
-    // regress: E6 (review-log "For E6"): `A_i = A_(i-1)` expanded with no depth recursed once
+    // `A_i = A_(i-1)` expanded with no depth recursed once
     // per alias (100,000 frames); before E6 the only `Limit` was the interface builder's, at
     // an alias.
     let n = 100_000;
@@ -521,7 +516,7 @@ fn a_rename_chain_of_local_aliases_is_cut_at_the_annotation() {
 #[test]
 fn a_chain_alternating_local_and_imported_aliases_is_cut_at_the_annotation() {
     // `A_i = Lib.Id A_(i+1)`: an imported alias's arguments are converted one level down, so
-    // the depth runs through it (plan E6-D7; it restarted at 0 there).
+    // the depth runs through it (it restarted at 0 there).
     let lib = "module Lib exposing (..)\n\n\ntype alias Id a =\n    a\n";
     let n = 100_000;
     let mut src = MAIN_HEAD.replace("\n\n\ntype U", "\n\nimport Lib\n\n\ntype U");
@@ -596,7 +591,6 @@ fn a_unification_past_the_depth_is_cut_at_the_argument() {
     assert_only_depth_limit(&r, last_span(&src, "( x, U )"), nuni_base::TYPE_DEPTH_MESSAGE);
 }
 
-// regress: E6-CP2 (848f672)
 #[test]
 fn a_failed_link_poisoned_past_the_depth_is_a_limit_not_a_mismatch() {
     // `( q, V )` against `( x, U )`: `q` takes `x`'s copy, then `V` and `U` fail. The walk that
@@ -626,7 +620,6 @@ fn list_chain(x: &str, n: usize) -> String {
     s
 }
 
-// regress: E6-CP2 (848f672)
 #[test]
 fn two_ground_types_compared_past_the_depth_are_a_limit_not_a_mismatch() {
     // Two chains built apart are equal, but their comparison reaches 10,000 deep: the
@@ -641,7 +634,6 @@ fn two_ground_types_compared_past_the_depth_are_a_limit_not_a_mismatch() {
     assert_only_depth_limit(&r, last_span(&src, &format!("y{n}")), nuni_base::TYPE_DEPTH_MESSAGE);
 }
 
-// regress: E6-CP2 (848f672)
 #[test]
 fn a_recorded_type_past_the_depth_is_cut_where_it_is_frozen() {
     // `p ()` against `r ()`: `c` takes `U -> … -> e` and `e` takes `U -> … -> d`, each binding
@@ -715,7 +707,7 @@ fn a_mismatch_outranks_a_cut_among_shared_fields() {
 #[test]
 fn a_mismatch_message_cuts_its_types_silently() {
     // Freezing `( x, U )` for the message stops 10,000 deep, as printing stops at 60 nodes: a
-    // message's own bound, not the module's types, so no `Limit` (plan E6-D3).
+    // message's own bound, not the module's types, so no `Limit`.
     let src = format!("{MAIN_HEAD}{}\n\nz =\n    same V ( x, U )\n", deep_values());
     let r = check_modules(vec![("Main", src)]);
     let m = outcome(&r, "Main");
@@ -775,7 +767,7 @@ fn an_effect_map_checked_past_the_depth_is_cut_at_its_name() {
 
 #[test]
 fn the_parser_nesting_limit_comes_before_the_type_depth() {
-    // The limits nest (architecture E7): parentheses past the parser's 512 levels stop a type
+    // The limits nest: parentheses past the parser's 512 levels stop a type
     // annotation in the parser, long before the type depth (10,000) could; the type builder
     // and inference share the latter, and recheck has none.
     const { assert!(nuni_syntax::MAX_DEPTH < nuni_base::MAX_TYPE_DEPTH) };

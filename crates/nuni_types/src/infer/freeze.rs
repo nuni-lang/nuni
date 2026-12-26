@@ -173,7 +173,7 @@ impl Infer<'_> {
     /// `actual` and `expected` as types are written, for a mismatch's message: frozen into a
     /// table of their own (the module's freeze memo and its record memo are left as they are),
     /// the freeze charged to the work budget, each printed within the message bounds
-    /// ([`messages::show_type`]). Its freeze's depth cut is silent, by design (plan E6-D3): it
+    /// ([`messages::show_type`]). Its freeze's depth cut is silent, by design: it
     /// bounds a message, which shows the first nodes only, not a type the module records, so
     /// it is no `Limit` (`a_mismatch_message_cuts_its_types_silently`,
     /// `nuni_driver/tests/limits.rs`).

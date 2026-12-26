@@ -11,7 +11,7 @@
 //! A group that is ill-typed (a pattern whose type holds the poison type, or two heads of one
 //! column from different families) or holds a poison pattern (one that failed to
 //! canonicalize, or a constructor of an erroneous union) is skipped, so no error cascades
-//! from an earlier one (plan M5-D4).
+//! from an earlier one.
 
 mod matrix;
 pub(crate) mod space;
@@ -199,7 +199,7 @@ impl Checker<'_> {
     }
 
     /// Ends the phase on a spent budget: a `Limit`, unless an earlier error decides the
-    /// verdict. Silent then by design (plan E6-D3): a `Limit` outranks an error in the
+    /// verdict. Silent then by design: a `Limit` outranks an error in the
     /// verdict, so it would hide the error that made the module wrong, and the patterns left
     /// unchecked add nothing to a module already rejected
     /// (`a_spent_budget_is_a_limit_unless_an_earlier_error_decides`,

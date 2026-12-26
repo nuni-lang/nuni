@@ -245,7 +245,7 @@ fn run(args: &[String], o: &mut Output) -> Result<ExitCode, String> {
     }
     match a.as_slice() {
         ["--version"] => {
-            // A release build has no debug assertions: `nuni_parity bench` refuses the other.
+            // A release build has no debug assertions.
             let build = if cfg!(debug_assertions) { "debug" } else { "release" };
             outln!(o, "nuni {} ({build})", env!("CARGO_PKG_VERSION"));
             Ok(ExitCode::SUCCESS)
@@ -413,7 +413,7 @@ fn run(args: &[String], o: &mut Output) -> Result<ExitCode, String> {
                 print_timings(o, load, &result.timings, &[], output_start.elapsed());
             }
             // The process ends next: freeing every module's tree, source and interface one by
-            // one would only delay that (plan M6, CP5: 1.4 ms on noredink-ui), so they are left
+            // one would only delay that (1.4 ms on noredink-ui), so they are left
             // to the exit.
             std::mem::forget(result);
             std::mem::forget(project);
@@ -783,7 +783,7 @@ fn check_args(args: &[&str]) -> Result<(String, Phase, Option<usize>, bool), Str
 }
 
 /// `check`'s default thread count: the physical cores this process may use. SMT siblings
-/// slow the jobs more than they add (plan M6, CP5: noredink-ui 30.9 ms on 12 threads, 33.4
+/// slow the jobs more than they add (noredink-ui 30.9 ms on 12 threads, 33.4
 /// on 24). Linux's topology names each core's CPUs; elsewhere, or if it cannot be read, every
 /// CPU available.
 fn default_threads() -> usize {

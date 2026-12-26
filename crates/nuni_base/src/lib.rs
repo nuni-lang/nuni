@@ -24,7 +24,7 @@ pub use line_index::{ElmPosition, LineIndex};
 pub use span::{ByteRange, FileId, ModuleId, Span};
 pub use stack::{STACK_SIZE, on_big_stack};
 
-/// The deepest type term a phase builds below a root it converts (architecture I5): a node
+/// The deepest type term a phase builds below a root it converts: a node
 /// this many edges or more below it is cut, with a `Limit`. It bounds what each conversion
 /// builds, not every path through a frozen type: freeze shares a node wherever it recurs, so
 /// an accepted module can hold a longer path (recheck's doubling test: 12,288). Inference,

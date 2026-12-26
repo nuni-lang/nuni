@@ -521,7 +521,6 @@ mod tests {
         t
     }
 
-    // regress: E6 CP2 N3
     #[test]
     fn a_cut_ground_comparison_remembers_nothing() {
         let (hir, interner, ifaces) = (Hir::default(), Interner::new(), HashMap::default());

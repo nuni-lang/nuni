@@ -1,4 +1,4 @@
-/* Reference counting (language.md, Low IR and Perceus): freeing, closures' captures and the
+/* Reference counting: freeing, closures' captures and the
  * top-level values. */
 
 /* Objects whose count overflowed: they stop counting and are never freed. */

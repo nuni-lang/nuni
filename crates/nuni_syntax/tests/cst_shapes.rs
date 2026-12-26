@@ -1,4 +1,4 @@
-//! CST shapes per construct (milestone 2, checkpoint 4). Expected trees are written by hand
+//! CST shapes per construct. Expected trees are written by hand
 //! from the grammar chapter (`docs/spec/03-grammar.md`) and `SyntaxKind`'s docs: each line is
 //! a node's kind, indented two spaces per level; tokens are not shown.
 

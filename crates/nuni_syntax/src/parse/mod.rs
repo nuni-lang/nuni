@@ -38,7 +38,7 @@ use crate::cst::{Node, NodeId, SyntaxKind, SyntaxTree};
 use crate::lex::{COL_MASK, Lexed, NO_QUALIFIER, POS_ADJACENT, TokenKind, Tokens};
 use crate::messages::{self, Message};
 
-/// The deepest syntactic nesting the parser accepts (architecture I5).
+/// The deepest syntactic nesting the parser accepts.
 pub const MAX_DEPTH: u32 = 512;
 
 /// What the parser must know about the module's package (`Parse/Module.hs` `ProjectType`).

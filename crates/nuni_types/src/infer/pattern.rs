@@ -35,7 +35,7 @@ impl Infer<'_> {
                 }
                 self.app(TyCon::LIST, &[elem])
             }
-            // `h :: t` chains are a spine (architecture, "Spines"): the conses are walked
+            // `h :: t` chains are a spine: the conses are walked
             // iteratively, each head against the element type, then the last tail and each
             // cons's tail against its list type, innermost first.
             PatKind::Cons(..) => {
@@ -126,7 +126,7 @@ impl Infer<'_> {
                 }
             }
             PatKind::Cons(..) => {
-                // Iteratively along the spine (architecture, "Spines").
+                // Iteratively along the spine.
                 let mut q = p;
                 while let PatKind::Cons(h, t) = hir.pats[q] {
                     self.pattern_locals(h, out);

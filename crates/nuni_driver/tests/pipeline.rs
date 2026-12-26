@@ -25,8 +25,8 @@ fn typed(out: &SessionOutput) -> &nuni_ir::TypedIr {
 
 #[test]
 fn a_broken_item_is_bound_to_poison_and_adds_nothing() {
-    // S3 (plan M5). Each broken item (a syntax error inside it) keeps its names; their
-    // uses elsewhere add no diagnostic (plan M5, recovery).
+    // Each broken item (a syntax error inside it) keeps its names; their
+    // uses elsewhere add no diagnostic.
     let src = "module M exposing (..)\n\n\ntype T\n    = A Int\n    | (\n\n\ntype alias R =\n    { f : \n\n\nb =\n    1 +\n\n\nb =\n    2\n\n\nuseCtor =\n    A 1 2 3\n\n\nuseType : T -> R\nuseType t =\n    t\n\n\nc =\n    1 +\n\n\nuseDef =\n    c \"s\" b\n\n\nreal =\n    nope\n";
     let (out, syntax) = analyze_src(src, "M");
     assert_eq!(syntax.len(), 4, "{syntax:?}");
@@ -203,7 +203,7 @@ fn literals_are_equal_when_elms_are() {
 
 #[test]
 fn an_ill_typed_or_poisoned_group_is_skipped() {
-    // Each group reports a Patterns error unless its skip holds (plan M5-D4, I6): an
+    // Each group reports a Patterns error unless its skip holds: an
     // unknown constructor (an error pattern), a constructor of a union with an erroneous
     // declaration (the poison family) or of one in a broken item, a pattern whose type
     // holds the poison type, and a column whose patterns disagree on their family.
@@ -267,8 +267,7 @@ fn main_is_checked_for_its_type_and_its_recursion() {
     assert_eq!(main("M", alone), (vec![codes::BAD_MAIN], 1));
     // A type holding the poison type passes; only its own error is reported.
     assert_eq!(main("M", "main =\n    nope\n"), (vec![], 1));
-    // A clean `main` after a broken one (S3) is checked, the broken one passes
-    // (regress: M5-CP4-R1-N3).
+    // A clean `main` after a broken one (S3) is checked, the broken one passes.
     let broken_first = "main : Int\nmain =\n    (\n\n\nmain =\n    ()\n";
     assert_eq!(main("M", broken_first).0, vec![codes::BAD_MAIN_TYPE]);
     // Another name is not checked.
@@ -277,7 +276,7 @@ fn main_is_checked_for_its_type_and_its_recursion() {
 
 #[test]
 fn mismatch_messages_stay_small_however_large_the_types() {
-    // regress: M5-CP6-R1-B2: each message printed its whole type, so n uses of an
+    // Each message printed its whole type, so n uses of an
     // n-field record's function gave n² bytes of messages (I5).
     let n = 2000;
     let fields: Vec<String> = (0..n).map(|i| format!("f{i} : ()")).collect();
@@ -286,7 +285,7 @@ fn mismatch_messages_stay_small_however_large_the_types() {
         "module M exposing (..)\n\n\ntype alias R =\n    {{ {} }}\n\n\ng : R -> ()\ng _ =\n    ()\n{uses}",
         fields.join(", ")
     );
-    // And with one field whose name is 20,000 characters long (review round 2).
+    // And with one field whose name is 20,000 characters long.
     let long = format!("f{}", "x".repeat(20_000));
     let uses: String = (0..500).map(|i| format!("\n\n\ny{i} =\n    g ()\n")).collect();
     let long_src = format!(
@@ -451,7 +450,7 @@ fn alias_record(src: &str, name: &str) -> (Vec<(String, String)>, Option<String>
 
 #[test]
 fn an_if_recovery_leaves_short_does_not_panic() {
-    // From `analyze_no_panic` (M4 CP2): recovery left an `if` with a condition and no
+    // From `analyze_no_panic`: recovery left an `if` with a condition and no
     // branches; its (condition, branch) pairs were odd and inference indexed past them.
     let src = " (..)\n\n--    a - b\n\n\ncount n =\n    if n <= - 1)\n\n\nisEven n =\n    if  log \"xain exp";
     on_big_stack(move || {
@@ -537,7 +536,7 @@ fn errors_do_not_cascade_into_types() {
 
 #[test]
 fn no_form_cascades_a_poisoned_child() {
-    // I6 per form (M4 CP2): an unbound name is a Names error, and its poison type is
+    // I6 per form: an unbound name is a Names error, and its poison type is
     // absorbed by `if`, `case`, lists, tuples, negation and constructor application.
     let union = "type U\n    = U\n\n\ntype T\n    = T U U\n\n\n";
     for body in [
@@ -589,22 +588,20 @@ fn a_misused_ground_type_stays_intact() {
     assert_eq!(types[2], "t : { a : U }");
 }
 
-// regress: M4-CP4-R1-B1
 #[test]
 fn an_alias_expansion_does_not_leak_between_definitions() {
     // `Fun` reaches an expression through `P`'s constructor: the use's failure must not
-    // poison `b`'s annotation (review M4 CP4 B1). Elm reports both errors.
+    // poison `b`'s annotation. Elm reports both errors.
     let src = "type U\n    = U\n\n\ntype V\n    = V\n\n\ntype alias Fun =\n    U -> U\n\n\ntype alias P =\n    { f : Fun }\n\n\na k =\n    ( P k, k V )\n\n\nb : Fun\nb =\n    V\n";
     let (types, d) = infer(src);
     assert_eq!(type_errors(&d), 2, "{d:?}");
     assert_eq!(types[1], "b : U -> U");
 }
 
-// regress: M4-CP4-R1-B2
 #[test]
 fn a_failure_against_a_ground_row_does_not_cascade() {
     // `q` fails against `r`'s (ground) row below its top: `q`'s own row becomes the poison
-    // type, so the second `-q.a` reports nothing (review M4 CP4 B2). Elm reports one error.
+    // type, so the second `-q.a` reports nothing. Elm reports one error.
     let src = "r =\n    { a = \"x\", b = \"y\" }\n\n\nf q =\n    ( -q.a, [ q, r ], -q.a )\n";
     let (_, d) = infer(src);
     assert_eq!(type_errors(&d), 1, "{d:?}");

@@ -1,4 +1,4 @@
-//! The invariant checks that need no oracle (architecture D20): I7, the typed IR rechecked by
+//! The invariant checks that need no oracle: I7, the typed IR rechecked by
 //! the small trusted checker, and I8/I12, results independent of the thread count and of
 //! symbol numbering. The suite runs them on conformance and the bank; the parity harness on
 //! the corpus.

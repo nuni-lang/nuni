@@ -1,5 +1,4 @@
-//! The runner: nuni against each test's headers, with no oracle (architecture: Conformance
-//! tests; the frozen suite).
+//! The runner: nuni against each test's headers, with no oracle.
 
 use std::path::Path;
 
@@ -45,7 +44,7 @@ pub fn projected_verdict(verdict: Verdict, diags: &[Diagnostic], through: Phase)
 }
 
 /// A module's first error's region, in Elm's terms: the first `Error` diagnostic of the phase
-/// that rejects it (`phase`), as Elm reports only that phase's errors (plan M5: a module
+/// that rejects it (`phase`), as Elm reports only that phase's errors (a module
 /// rejected at Syntax may now carry later-phase errors too); else the first of any phase.
 pub fn first_error(m: &ModuleOutcome, phase: Option<Phase>) -> Option<Region> {
     let errors = || m.diagnostics.iter().filter(|d| d.kind == DiagKind::Error);

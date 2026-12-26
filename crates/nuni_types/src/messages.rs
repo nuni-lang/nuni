@@ -1,5 +1,5 @@
 //! The wording of every Types, Patterns and Main diagnostic, one function or constant per
-//! problem, and the bounds of every type a message prints (plan E6-D4, D23). Each function
+//! problem, and the bounds of every type a message prints. Each function
 //! takes what it prints already rendered and returns the text; the diagnostic codes stay at
 //! the call sites. Rendering a type within the bounds lives here ([`show_type`]); freezing a
 //! variable into a table to render stays in `Infer` (it needs the union-find). The depth
@@ -490,7 +490,7 @@ pub(crate) fn bad_flags(why: &str) -> String {
     format!("`main`'s flags: {why}")
 }
 
-/// `shown` from [`show_type`] (plan E6-D5: within the message bounds; Elm: `Main.hs:39`,
+/// `shown` from [`show_type`] (within the message bounds; Elm: `Main.hs:39`,
 /// `BadType`), or nothing for a number.
 pub(crate) fn bad_main_type(shown: Option<&str>) -> String {
     let shown = shown.map_or_else(|| "a number".to_owned(), |t| format!("`{t}`"));

@@ -1,4 +1,4 @@
-//! The program bank's generators (architecture: Program bank; plan M5, Bank): from a seed,
+//! The program bank's generators: from a seed,
 //! programs in the header format's directory layout, each frozen once against the oracle and
 //! checked against its headers with no oracle after.
 //!
@@ -44,11 +44,6 @@ impl Generator {
             Generator::Names => "names",
             Generator::Mutants => "mutants",
         }
-    }
-
-    /// The generator named `name`.
-    pub fn of_name(name: &str) -> Option<Generator> {
-        Generator::ALL.into_iter().find(|g| g.name() == name)
     }
 
     /// Program `n` of `seed`.

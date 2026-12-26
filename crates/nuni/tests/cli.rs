@@ -263,7 +263,7 @@ fn check_defaults_to_main() {
 
 #[test]
 fn a_mismatch_names_the_types_that_differ() {
-    // regress: M5-CP6-R1-B1: the message was built after unification had linked the two
+    // The message was built after unification had linked the two
     // sides, so a pair of private structures printed one merged type twice.
     let dir = app_dir("mismatch-message-app");
     std::fs::write(
@@ -355,7 +355,7 @@ fn check_through_a_phase() {
 
 #[test]
 fn check_reports_every_error_of_a_file_with_a_syntax_error() {
-    // S3 (plan M5). A syntax error, a type error and an unknown name, each in its own item:
+    // A syntax error, a type error and an unknown name, each in its own item:
     // all three are reported, and the syntax error still decides the verdict.
     let dir = app_dir("s3-app");
     let main = "module Main exposing (..)\n\n\na =\n    1 +\n\n\nb : ()\nb =\n    \"s\"\n\n\nc =\n    undefinedName\n";
@@ -623,7 +623,7 @@ fn version_names_the_build() {
 
 #[test]
 fn every_thread_count_prints_the_same_bytes() {
-    // I8 at the CLI (plan M6): the output is identical at every thread count, stdout and
+    // I8 at the CLI: the output is identical at every thread count, stdout and
     // stderr. Several modules, errors in two of them.
     let dir = app_dir("jobs-app");
     let src = std::path::Path::new(&dir).join("src");

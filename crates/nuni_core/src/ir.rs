@@ -1,5 +1,5 @@
 //! Core: the backend's first IR, a typed lambda calculus with decision trees and join points
-//! (`language.md`, *Elaboration into Core*; join points as in Maurer, Downen, Ariola and
+//! (join points as in Maurer, Downen, Ariola and
 //! Peyton Jones, "Compiling without Continuations", PLDI 2017).
 //!
 //! A program is its [`Types`], its [`Union`]s and its top-level [`Def`]s. Each definition owns

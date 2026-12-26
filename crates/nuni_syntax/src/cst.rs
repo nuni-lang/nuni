@@ -211,7 +211,7 @@ impl Iterator for Children<'_> {
 
 impl Node {
     /// On a top-level node (header, import, declaration, or the `Error` node that ends one):
-    /// the parser reported an error in its item (plan M5, recovery).
+    /// the parser reported an error in its item.
     pub const ERRORED: u16 = 1;
 
     /// In an item with [`Node::ERRORED`]: on each node the parser met an error inside (between
@@ -333,7 +333,7 @@ impl SyntaxTree {
     }
 
     /// Whether the module's header and imports parsed without error, so its imports can be
-    /// resolved and its other declarations analyzed (plan M5, recovery).
+    /// resolved and its other declarations analyzed.
     pub fn analyzable(&self) -> bool {
         !self.children_rev(self.root()).any(|c| {
             let n = self.node(c);

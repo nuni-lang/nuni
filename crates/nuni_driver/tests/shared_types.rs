@@ -1,4 +1,4 @@
-//! Imported ground types are shared by every use in a module (M4 CP5, plan "Shared nodes"):
+//! Imported ground types are shared by every use in a module:
 //! a use that fails against one must not change it, so a later definition still reports its
 //! own error, and a definition that uses it correctly keeps a type with no poison.
 use nuni_driver::{ModuleSource, Options, Package, Project, Retain, Verdict, check};
@@ -60,35 +60,32 @@ fn two_imported_ground_types_mismatching_below_the_top_stay_intact() {
     assert_eq!(types[1], "first : U", "{types:?}");
 }
 
-// regress: M4-CP5-R1-B3
 #[test]
 fn a_failure_between_two_ground_types_is_reported_once() {
     // The list's element type is the first entry's (shared, ground) record; the second entry
     // fails against it, and the use's own element node becomes the poison type, so the third
-    // entry adds nothing (I6; review M4 CP5 B3).
+    // entry adds nothing (I6).
     let other = "module Other exposing (..)\n\nimport Lib exposing (..)\n\n\nb : { x : V }\nb =\n    { x = V }\n";
     let main = "module Main exposing (..)\n\nimport Lib exposing (..)\nimport Other exposing (..)\n\n\nboth =\n    [ a, b, b ]\n";
     let (_, errors) = main_types(&project(&[("Lib", LIB), ("Other", other), ("Main", main)]));
     assert_eq!(errors, 1);
 }
 
-// regress: M4-CP7-R1-N2
 #[test]
 fn a_private_variable_bound_to_a_ground_type_fails_once() {
     // `p` takes `a`'s (shared, ground) type; against `b`'s it fails, and `p`'s own class
     // becomes the poison type (not just the instance it met), so the third use adds nothing,
-    // as in Elm (review M4 CP5 round 2 N2, CP7 N2).
+    // as in Elm.
     let other = "module Other exposing (..)\n\nimport Lib exposing (..)\n\n\nb : { x : V }\nb =\n    { x = V }\n";
     let main = "module Main exposing (..)\n\nimport Lib exposing (..)\nimport Other exposing (..)\n\n\nsame x y =\n    [ x, y ]\n\n\nt p =\n    ( same p a, same p b, same p b )\n";
     let (_, errors) = main_types(&project(&[("Lib", LIB), ("Other", other), ("Main", main)]));
     assert_eq!(errors, 1);
 }
 
-// regress: M4-CP5-R1-B1
 #[test]
 fn a_large_polymorphic_import_has_its_own_allowance() {
-    // Each use copies the imported scheme's 3,000-field record: the per-use budget (plan I5;
-    // review M4 CP5 B1). Elm compiles it.
+    // Each use copies the imported scheme's 3,000-field record: the per-use budget (I5). Elm
+    // compiles it.
     let fields: Vec<String> = (0..3000).map(|i| format!("f{i} : a")).collect();
     let lib = format!(
         "module Lib exposing (..)\n\n\nbig : {{ {} }} -> a\nbig r =\n    r.f0\n",
@@ -102,11 +99,10 @@ fn a_large_polymorphic_import_has_its_own_allowance() {
     assert_eq!(m.verdict, Verdict::Accept, "{:?}", m.diagnostics);
 }
 
-// regress: M4-CP5-R1-B2, M4-CP5-R2-B2
 #[test]
 fn an_effect_map_that_is_not_polymorphic_is_a_types_error() {
     // `cmdMap` must work for any `a` and `b` (Elm's `checkMap` makes them rigid; on this
-    // module Elm stops with "You ran into a compiler bug"; review M4 CP5 B2).
+    // module Elm stops with "You ran into a compiler bug").
     let fx = |map: &str| {
         format!(
             "effect module Fx where {{ command = MyCmd }} exposing (..)\n\nimport Elm.Kernel.Fx\nimport Platform\nimport Basics exposing (Never, Int)\nimport Platform.Cmd exposing (Cmd)\n\n\ntype MyCmd msg\n    = Send msg\n\n\ntype alias State =\n    ()\n\n\ninit : Platform.Task Never State\ninit =\n    Elm.Kernel.Fx.init\n\n\nonEffects : Platform.Router msg Never -> List (MyCmd msg) -> State -> Platform.Task Never State\nonEffects router cmds state =\n    Elm.Kernel.Fx.onEffects\n\n\nonSelfMsg : Platform.Router msg Never -> Never -> State -> Platform.Task Never State\nonSelfMsg router self state =\n    Elm.Kernel.Fx.onSelfMsg\n\n\n{map}\ncmdMap f (Send a) =\n    Send (f a)\n"
@@ -152,7 +148,7 @@ fn an_effect_map_that_is_not_polymorphic_is_a_types_error() {
     let (v, d) = verdict("cmdMap : (Int -> Int) -> MyCmd Int -> MyCmd Int");
     assert_eq!(v, Verdict::Reject(nuni_base::Phase::Types), "{d:?}");
     assert!(d.iter().any(|d| d.code == nuni_base::codes::EFFECT_MAP_NOT_POLYMORPHIC), "{d:?}");
-    // A shared (DAG) type of 2^40 nodes as a tree: the check stays linear (review M4 CP5 B4).
+    // A shared (DAG) type of 2^40 nodes as a tree: the check stays linear.
     let aliases: String = (1..=40)
         .map(|k| format!("type alias T{k} =\n    ( T{}, T{} )\n\n\n", k - 1, k - 1))
         .collect();
@@ -166,7 +162,7 @@ fn an_effect_map_that_is_not_polymorphic_is_a_types_error() {
 #[test]
 fn a_dag_of_shared_tuples_is_accepted_at_twenty_levels() {
     // `x_k = ( x_(k-1), x_(k-1) )` from a ground `x_0`: each definition's type has no
-    // variable, so generalization makes it ground and every use shares it (plan I5: Accept,
+    // variable, so generalization makes it ground and every use shares it (I5: Accept,
     // no Limit). At top level and in a `let`.
     let tuples: String =
         (1..=20).map(|k| format!("\n\nx{k} =\n    ( x{}, x{} )\n", k - 1, k - 1)).collect();
@@ -186,12 +182,10 @@ fn a_dag_of_shared_tuples_is_accepted_at_twenty_levels() {
     }
 }
 
-// regress: M4-CP8-R3-B1
 #[test]
 fn a_failed_pair_does_not_poison_a_later_use() {
-    // `xs`'s list meets a tuple and fails; `slen xs` is still its own error, as in Elm (CP8
-    // review round 3: poisoning every failed pair's merged root silenced it). Only a node that
-    // closes a cycle is poisoned.
+    // `xs`'s list meets a tuple and fails; `slen xs` is still its own error, as in Elm (poisoning
+    // every failed pair's merged root silenced it). Only a node that closes a cycle is poisoned.
     let main = "module Main exposing (..)\n\nimport Lib exposing (..)\n\n\nlen : List a -> U\nlen _ =\n    U\n\n\nslen : U -> U\nslen u =\n    u\n\n\nsame : a -> a -> a\nsame x _ =\n    x\n\n\nf xs u =\n    ( len xs, same ( ( u, u ), u ) ( xs, U ), slen xs )\n";
     let (_, errors) = main_types(&project(&[("Lib", LIB), ("Main", main)]));
     assert_eq!(errors, 2);

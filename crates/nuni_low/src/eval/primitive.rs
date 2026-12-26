@@ -408,7 +408,7 @@ mod tests {
         heap.drop(input)?;
 
         let [a, b, c, d, skip] =
-            [b'a', b'b', b'c', b'd', b'x'].map(|ch| heap.string(vec![ch]).unwrap());
+            b"abcdx".map(|ch| heap.string(vec![ch]).unwrap());
         let front = heap.cons(cell, vec![skip, d], tail, Value::Int(1))?;
         assert_eq!(call(Prim::ListLength, &mut heap, &[front, Value::Int(1)])?, Value::Int(3));
         heap.dup(front)?;

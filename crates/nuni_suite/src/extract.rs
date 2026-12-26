@@ -86,14 +86,13 @@ pub fn module_types(m: &ModuleOutcome, interner: &Interner) -> BTreeMap<String, 
     out
 }
 
-/// Check R on nuni's side: each value definition's resolution digest, `G ; O` (architecture:
-/// Data formats, "Check R"). `G` is the sorted set of globals its expression references,
-/// without itself: values, ports, effect functions, constructors and record-alias
-/// constructors used as values (`True`/`False` are literals; patterns, kernel values and
-/// locals are not globals), each `pkg:Module.name`. `O` is the sorted multiset of operator
-/// trees: one per call of an operator's function (any analyzed interface's binops, and
-/// `Basics.negate` for `-e`) that is not a direct argument of another such call, printed
-/// `callee(arg,…)` with nested trees and `_` for other arguments. Walks are iterative.
+/// Check R on nuni's side: each value definition's resolution digest, `G ; O`. `G` is the sorted
+/// set of globals its expression references, without itself: values, ports, effect functions,
+/// constructors and record-alias constructors used as values (`True`/`False` are literals;
+/// patterns, kernel values and locals are not globals), each `pkg:Module.name`. `O` is the sorted
+/// multiset of operator trees: one per call of an operator's function (any analyzed interface's
+/// binops, and `Basics.negate` for `-e`) that is not a direct argument of another such call,
+/// printed `callee(arg,…)` with nested trees and `_` for other arguments. Walks are iterative.
 pub fn module_digests(
     m: &ModuleOutcome,
     result: &nuni_driver::ProjectResult,

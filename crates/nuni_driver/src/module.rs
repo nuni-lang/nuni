@@ -32,7 +32,7 @@ pub(crate) struct Module {
     /// No syntax errors.
     pub(crate) ok: bool,
     /// Its header and imports parsed (`SyntaxTree::analyzable`): with syntax errors elsewhere,
-    /// its imports are resolved and its other declarations analyzed (plan M5, recovery).
+    /// its imports are resolved and its other declarations analyzed.
     pub(crate) analyzable: bool,
     /// Its parse panicked: decided `Internal`, its imports not followed.
     pub(crate) panicked: bool,

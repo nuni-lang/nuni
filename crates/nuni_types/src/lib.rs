@@ -41,11 +41,10 @@ pub struct TypesInput<'a> {
     pub canonical: nuni_ir::ModuleName,
     /// Its imports, resolved, as canonicalization saw them.
     pub imports: &'a [Import<'a>],
-    /// The interfaces of every module it depends on, directly or not: the instances it sees
-    /// (`language.md`, *Type classes*: instances are global).
+    /// The interfaces of every module it depends on, directly or not: the instances it sees.
     pub deps: &'a [&'a Interface],
     /// The last phase to run: through `Names`, inference is skipped and every type is the
-    /// poison type (the driver's `Options::through`, plan M3-D1).
+    /// poison type (the driver's `Options::through`).
     pub through: Phase,
     /// The session's field rank ([`field_rank`]): record fields unify in name order (I12).
     pub field_rank: &'a [u32],

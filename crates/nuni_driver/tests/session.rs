@@ -1,4 +1,4 @@
-//! `Session::analyze` against `check` (plan E2, the per-module path): a module analyzed in a
+//! `Session::analyze` against `check`: a module analyzed in a
 //! session gets the verdict and diagnostics `check` gives it in the project where it stands in
 //! for the module of its name.
 
@@ -50,14 +50,13 @@ const OLD_A: &str = "module A exposing (..)\n\n\ntype T\n    = T1\n    | T2\n\n\
 
 #[test]
 fn a_broken_module_importing_itself_is_not_recovered_against_its_old_self() {
-    // regress: E2-CP3-R1-B1 (the session read the old module's verdict and interface)
+    // The session once read the old module's verdict and interface.
     let new = "module A exposing (..)\n\nimport A exposing (T(..))\n\n\nf : T\nf =\n    T2\n\n\ng =\n    (\n";
     agrees(&[("A", OLD_A)], new);
 }
 
 #[test]
 fn a_broken_module_reaching_itself_through_another_is_not_recovered() {
-    // regress: E2-CP3-R1-B1
     let b = "module B exposing (..)\n\nimport A exposing (T)\n\n\ntype alias U =\n    T\n";
     // Recovered against B's old verdict, `T2` (the old A's) would be unknown here.
     let new =

@@ -1,4 +1,4 @@
-//! The backend's Core IR and its passes (`language.md` Part II): a checked program's typed IRs are
+//! The backend's Core IR and its passes: a checked program's typed IRs are
 //! lowered to Core ([`lower`], with decision trees from [`matchcomp`]), checked ([`check`],
 //! B-I1), searched from roots for what runs and in which order ([`reach`]), and run by an
 //! interpreter ([`eval`]), the reference the compiled program is compared with.

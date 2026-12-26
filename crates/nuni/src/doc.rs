@@ -230,10 +230,7 @@ impl Tokens<'_> {
             if matches!(kind, T::LowerName | T::UpperName) {
                 names.push((text.clone(), false));
             } else if text.starts_with('.') {
-                match names.last_mut() {
-                    Some(last) => last.1 = true,
-                    None => return None,
-                }
+                names.last_mut()?.1 = true;
             }
         }
         Some(names)

@@ -3,7 +3,7 @@
 //! imported alias expands by copying its body from the defining interface's table with the
 //! parameters substituted.
 //!
-//! The built type's depth is bounded as inference bounds its own (architecture I5): a node
+//! The built type's depth is bounded as inference bounds its own: a node
 //! `MAX_TYPE_DEPTH` or more edges from the root of the annotation is cut to the poison type,
 //! an alias node counting one over its arguments and expansion. The bound is checked on the
 //! way down, against the position being built, so the recursion stays within the depth, and
@@ -177,7 +177,7 @@ impl<'a> TypeBuilder<'a> {
             AnnKind::Unit => TypeNode::Unit,
             AnnKind::Error => TypeNode::Error,
             AnnKind::Arrow(..) => {
-                // The spine iteratively (architecture, "Spines"): arguments, then the result
+                // The spine iteratively: arguments, then the result
                 // at the end of the spine, then the arrows from the inside out.
                 let (mut args, mut cur, mut k) = (Vec::new(), a, at);
                 while let AnnKind::Arrow(x, y) = hir.anns[cur] {
@@ -341,7 +341,7 @@ impl<'a> TypeBuilder<'a> {
     /// A canonical record (`Type.hs` `variableToCanType`): an extension that is, through
     /// aliases, a record is merged in, its fields winning over these on a repeated name
     /// (`Map.union subFields canFields`); a variable or the poison type stays the extension;
-    /// anything else is the poison type (elm 0.19.1 crashes there; M4 CP4 reports it). A
+    /// anything else is the poison type (elm 0.19.1 crashes there; nuni reports it). A
     /// merged record is marked `written_ext` (extensible to the port check). `fields` are
     /// sorted by symbol.
     fn record(

@@ -498,7 +498,7 @@ pub struct Hir {
     /// Effect-manager functions.
     pub other_values: Vec<OtherValue>,
     /// An effect module's `command` union (`MyCmd`), an index into `unions`: the generated
-    /// `command : MyCmd msg -> Cmd msg` is typed from it (M4).
+    /// `command : MyCmd msg -> Cmd msg` is typed from it.
     pub effect_cmd: Option<u32>,
     /// An effect module's `subscription` union (`MySub`), an index into `unions`.
     pub effect_sub: Option<u32>,

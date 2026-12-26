@@ -1,4 +1,4 @@
-//! Phase 3: a ready queue on the shared pool ([`crate::pool`]; architecture: Concurrency model).
+//! Phase 3: a ready queue on the shared pool ([`crate::pool`]).
 //!
 //! A module decided in phase 2 finishes at once. Any other waits for its imports to finish;
 //! then it is `Blocked` if one of them did not finish `Accept` (noted on its imports of each
@@ -6,7 +6,7 @@
 //! Its interface is stored before its dependents are released. Cycle members are decided, so
 //! the rest of the graph is acyclic and the pool always drains. A syntax-broken module is also
 //! analyzed for its diagnostics, nothing waiting for that analysis: a *recovering* one (its
-//! header and imports parsed and resolved, plan M5) once every import finished `Accept`, with
+//! header and imports parsed and resolved) once every import finished `Accept`, with
 //! their interfaces, and not at all otherwise; any other against no imports, keeping only its
 //! limits and internal errors. Such an analysis is queued in the same step that finishes its
 //! last import, before the count of unfinished modules can reach zero, so no worker leaves

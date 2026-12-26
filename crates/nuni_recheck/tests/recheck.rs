@@ -76,11 +76,11 @@ const SOUND: &[&str] = &[
     // body is at its rigid type: the next program, with no row).
     "module Main exposing (..)\n\n\nf : a -> a\nf x =\n    let\n        y =\n            h 1\n    in\n    x\n\n\nh : b -> b\nh z =\n    f z\n",
     "module Main exposing (..)\n\n\ng : a -> a\ng x =\n    g x\n\n\nu =\n    ()\n",
-    // M4 CP2: `if`, `case`, lists, tuples, negation, the module's constructors.
+    // `if`, `case`, lists, tuples, negation, the module's constructors.
     "module Main exposing (..)\n\n\ntype T a\n    = T a\n    | U\n\n\nf : Bool -> Int\nf b =\n    if b then\n        -1\n\n    else\n        2\n\n\ng n =\n    case n of\n        x ->\n            [ ( x, T 'c' ), ( -x, U ) ]\n",
-    // M4 CP3: patterns, `let` generalization, destructuring, annotated `let`s and RTV.
+    // Patterns, `let` generalization, destructuring, annotated `let`s and RTV.
     "module Main exposing (..)\n\n\ntype T a\n    = T a Int\n    | U\n\n\nf : a -> List a\nf x =\n    let\n        g : a -> List a\n        g y =\n            [ y, x ]\n    in\n    g x\n\n\nh z =\n    let\n        id a =\n            a\n\n        ( p, _ ) =\n            ( \\b -> b, z )\n\n        k =\n            z\n    in\n    case ( id 1, p 'c', k ) of\n        ( 1, c, _ ) ->\n            [ T c 2 ]\n\n        _ ->\n            case [ U ] of\n                ((T q 3) :: rest) as all ->\n                    all\n\n                [ _ ] ->\n                    []\n\n                _ ->\n                    []\n",
-    // M4 CP4: records, access, accessors, updates, record patterns, record aliases.
+    // Records, access, accessors, updates, record patterns, record aliases.
     "module Main exposing (..)\n\n\ntype U\n    = U\n\n\ntype alias P a =\n    { x : a, y : U }\n\n\np : P U\np =\n    P U U\n\n\nf : { r | x : a } -> a\nf r =\n    r.x\n\n\ng r =\n    { r | y = U }\n\n\nh { x } =\n    x\n\n\nk =\n    ( f p, g p, ( h { x = U, z = () }, .y p, {} ) )\n",
 ];
 
@@ -100,7 +100,6 @@ fn fails(t: &TypedIr, deps: &[std::sync::Arc<nuni_ir::Interface>], rule: &str) {
     assert!(errs.iter().any(|e| e.message.contains(rule)), "{rule}: {errs:?}");
 }
 
-// regress: M4-CP3-R1-B2, M4-CP3-R1-B3
 #[test]
 fn every_corruption_fails() {
     nuni_base::on_big_stack(|| {
@@ -188,7 +187,7 @@ fn every_corruption_fails() {
         t.expr_type[e] = string_of(&mut t);
         fails(&t, &deps2, "a form recheck does not check");
 
-        // M4 CP2 forms: each corrupted, each caught by its rule.
+        // Each form corrupted, each caught by its rule.
         let (base, deps) = typed(SOUND[4]);
         let kind = |k: fn(&ExprKind) -> bool, t: &TypedIr| first(t, &|x| k(x));
         let mut t = base.clone();
@@ -283,7 +282,7 @@ fn every_corruption_fails() {
         t.pat_type[x] = string_of(&mut t);
         fails(&t, &deps, "does not take parameter");
 
-        // M4 CP3 forms (SOUND[5]).
+        // Patterns and `let`s.
         let (base, deps) = typed(SOUND[5]);
         let defs: Vec<nuni_ir::LetDef> = base.hir.let_defs.iter().copied().collect();
         let local_def = |pred: &dyn Fn(&nuni_ir::LetDef) -> bool| {
@@ -383,7 +382,7 @@ fn every_corruption_fails() {
         t.local_quant[id].len = 0;
         fails(&t, &deps, "which no binder in scope fixes");
 
-        // M4 CP4 record forms (SOUND[6]).
+        // Records.
         let (base, deps) = typed(SOUND[6]);
         type ExprPred<'a> = &'a dyn Fn(&ExprKind) -> bool;
         let kinds: [(ExprPred, &str); 5] = [
@@ -544,7 +543,7 @@ fn constructor_class_programs_pass_and_their_corruptions_fail() {
     });
 }
 
-// ---- no depth: recheck walks any type to its leaves (plan E7, "Recheck without depth") ----
+// ---- no depth: recheck walks any type to its leaves ----
 
 /// How many `List`s wrap the innermost non-list of `t`.
 fn list_depth(t: &TypedIr, mut ty: TypeId) -> usize {

@@ -1,4 +1,4 @@
-//! What a check reports (architecture: the listing and exit policy): which modules are listed,
+//! What a check reports: which modules are listed,
 //! whose diagnostics are printed, each one's line, and the exit code. The CLI renders it, the
 //! self-snapshot records it and the harness reads its "listed" rule, so the three cannot
 //! disagree about what nuni says.

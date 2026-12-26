@@ -134,7 +134,7 @@ impl<'a> Lower<'a> {
     /// `top`, `top_types` or `top_ctors`): whether it clashes with an earlier owner. An item
     /// inside one the parser reported an error in is poisoned (a nameless one noted); it never
     /// clashes and keeps no name another owns, and a clean item takes a name whose first owner
-    /// is poisoned, so a recovered part adds no diagnostic (plan M5, recovery).
+    /// is poisoned, so a recovered part adds no diagnostic.
     fn declare(
         &mut self,
         table: fn(&mut Self) -> &mut HashMap<Symbol, ItemRef>,
