@@ -4,7 +4,7 @@
 
 mod cache;
 mod parts;
-mod sqlite;
+mod vendored;
 
 pub use cache::cache as cache_dir;
 pub use parts::compile_parts;
@@ -100,13 +100,12 @@ pub fn check_syntax(c: &str, source: &Path) -> Result<(), CompileError> {
 fn cc_on(c: &str, source: &Path, profile: Profile, args: &[&OsStr]) -> Result<(), CompileError> {
     std::fs::write(source, c).map_err(CompileError::Io)?;
     let mut all: Vec<OsString> = vec![source.into()];
-    if c.starts_with("#define NUNI_SQLITE\n") {
-        let built = sqlite::built(profile, source.parent().unwrap_or(Path::new(".")))?;
-        all.extend(["-I".into(), built.clone().into()]);
-        // An object among the arguments is one to link.
-        if args.contains(&"-o".as_ref()) {
-            all.push(built.join("sqlite3.o").into());
-        }
+    let beside = source.parent().unwrap_or(Path::new("."));
+    let linked = vendored::linked(vendored::uses_of(c), profile, beside)?;
+    all.extend(linked.includes);
+    // An object among the arguments is one to link.
+    if args.contains(&"-o".as_ref()) {
+        all.extend(linked.objects);
     }
     all.extend(args.iter().map(OsString::from));
     run_cc(profile, &all)

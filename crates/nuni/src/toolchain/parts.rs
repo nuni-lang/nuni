@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime};
 
 use nuni_c::{HEADER, Parts, Uses, split_runtime};
 
-use super::{CompileError, Profile, cache, link, run_cc, sqlite};
+use super::{CompileError, Profile, cache, link, run_cc, vendored};
 
 /// How long the object of a part that no build uses is kept: an edit undone finds it.
 const KEPT: Duration = Duration::from_secs(24 * 60 * 60);
@@ -24,8 +24,8 @@ pub fn compile_parts(
     jobs: usize,
 ) -> Result<(), CompileError> {
     std::fs::create_dir_all(objects).map_err(CompileError::Io)?;
-    let sqlite = parts.uses.sqlite.then(|| sqlite::built(profile, objects)).transpose()?;
-    let runtime = runtime(parts.uses, sqlite.as_deref(), profile, objects)?;
+    let linked = vendored::linked(parts.uses, profile, objects)?;
+    let runtime = runtime(parts.uses, &linked.includes, profile, objects)?;
     // The largest first, so that none is left for the end.
     let mut order: Vec<usize> = (0..parts.units.len()).collect();
     order.sort_by_key(|&i| std::cmp::Reverse(parts.units[i].len()));
@@ -33,7 +33,7 @@ pub fn compile_parts(
     let work = || {
         let mut made = Vec::new();
         while let Some(&i) = order.get(next.fetch_add(1, Ordering::Relaxed)) {
-            made.push((i, object(&parts.units[i], &runtime, sqlite.as_deref(), objects, profile)?));
+            made.push((i, object(&parts.units[i], &runtime, &linked.includes, objects, profile)?));
         }
         Ok::<_, CompileError>(made)
     };
@@ -49,7 +49,7 @@ pub fn compile_parts(
     made.sort();
     let mut all: Vec<OsString> = made.into_iter().map(|(_, path)| path.into()).collect();
     all.push(runtime.join("runtime.o").into());
-    all.extend(sqlite.map(|dir| dir.join("sqlite3.o").into()));
+    all.extend(linked.objects);
     link(profile, &all, out)?;
     prune(objects);
     Ok(())
@@ -58,7 +58,7 @@ pub fn compile_parts(
 /// The directory of the runtime's object and header, built first if this is its first use.
 fn runtime(
     uses: Uses,
-    sqlite: Option<&Path>,
+    includes: &[OsString],
     profile: Profile,
     beside: &Path,
 ) -> Result<PathBuf, CompileError> {
@@ -70,9 +70,7 @@ fn runtime(
         std::fs::write(&source, &runtime.source).map_err(CompileError::Io)?;
         std::fs::write(dir.join(HEADER), &runtime.header).map_err(CompileError::Io)?;
         let mut args: Vec<OsString> = vec!["-w".into(), "-c".into()];
-        if let Some(sqlite) = sqlite {
-            args.extend(["-I".into(), sqlite.into()]);
-        }
+        args.extend_from_slice(includes);
         // Once, so it can as well be fast.
         if profile == Profile::Development {
             args.push("-O2".into());
@@ -86,7 +84,7 @@ fn runtime(
 fn object(
     unit: &str,
     runtime: &Path,
-    sqlite: Option<&Path>,
+    includes: &[OsString],
     objects: &Path,
     profile: Profile,
 ) -> Result<PathBuf, CompileError> {
@@ -111,9 +109,7 @@ fn object(
     let compile = || {
         std::fs::write(&source, unit).map_err(CompileError::Io)?;
         let mut args: Vec<OsString> = vec!["-I".into(), runtime.into()];
-        if let Some(sqlite) = sqlite {
-            args.extend(["-I".into(), sqlite.into()]);
-        }
+        args.extend_from_slice(includes);
         args.extend(["-c".into(), "-o".into(), (&made).into(), (&source).into()]);
         run_cc(profile, &args)?;
         std::fs::rename(&made, &object).map_err(CompileError::Io)

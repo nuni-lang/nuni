@@ -4,5 +4,5 @@
 mod c;
 mod parts;
 
-pub use c::{RUNTIME, SQLITE_MARK, Uses, c};
+pub use c::{CRYPTO_MARK, RUNTIME, SQLITE_MARK, Uses, c};
 pub use parts::{HEADER, Parts, Runtime, parts, split_runtime};

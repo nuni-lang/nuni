@@ -186,6 +186,7 @@ impl Prim {
                 | Prim::HostTransfer | Prim::HostAccept | Prim::HostSend | Prim::HostSendPair | Prim::HostJob | Prim::HostConnect
                 | Prim::HostCellWait | Prim::HostJsonPushString | Prim::HostJsonPushName | Prim::HostJsonPushInt | Prim::HostJsonPushFloat
                 | Prim::HostSql | Prim::HostSqlPushInt | Prim::HostSqlPushFloat | Prim::HostSqlPushText
+                | Prim::HostCryptoPassword
         )
     }
 
@@ -198,6 +199,11 @@ impl Prim {
     /// Whether it is SQLite's, which is linked only into a program that uses it.
     pub fn sqlite(self) -> bool {
         self.info().name.starts_with("Host.sql")
+    }
+
+    /// Whether it is one of `Crypto`, which is linked only into a program that uses it.
+    pub fn crypto(self) -> bool {
+        self.info().name.starts_with("Host.crypto")
     }
 
     /// Its facts.
@@ -646,6 +652,16 @@ prims! {
     HostSqlFloat: "Host.sqlFloat" (String, Int) -> Float, "nuni_sql_float";
     /// A cell's text or bytes.
     HostSqlText: "Host.sqlText" (String, Int) -> String, "nuni_sql_text";
+    /// The hash of bytes: SHA-1 (1), SHA-256 (256) or SHA-512 (512) (runtime/src/crypto.c).
+    HostCryptoHash: "Host.cryptoHash" (Int, String) -> String, "nuni_crypto_hash";
+    /// HMAC-SHA-256 of a key and bytes.
+    HostCryptoHmac: "Host.cryptoHmac" (String, String) -> String, "nuni_crypto_hmac";
+    /// PBKDF2 of a password, a salt, a number of rounds and one of bytes.
+    HostCryptoPbkdf2: "Host.cryptoPbkdf2" (String, String, Int, Int) -> String, "nuni_crypto_pbkdf2";
+    /// Whether two have the same bytes, in a time that does not say where they differ.
+    HostCryptoEqual: "Host.cryptoEqual" (String, String) -> Bool, "nuni_crypto_equal";
+    /// Checks a password against a hash, or hashes it if that is empty.
+    HostCryptoPassword: "Host.cryptoPassword" (String, String, Then) -> Int, "nuni_crypto_password";
     /// Ends the program.
     HostExit: "Host.exit" (Int) -> Any, "nuni_host_exit";
     /// The program's arguments.

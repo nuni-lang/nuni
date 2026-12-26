@@ -270,7 +270,7 @@ mod tests {
     #[test]
     fn the_runtime_shares_its_functions_and_data() {
         for all in [false, true] {
-            let runtime = split_runtime(Uses { sqlite: all, team: all });
+            let runtime = split_runtime(Uses { sqlite: all, crypto: all, team: all });
             assert!(runtime.header.contains("\nextern int nuni_frozen;\n"));
             assert!(runtime.header.contains("\nvoid nuni_program(void);\n"));
             assert!(!runtime.header.contains("int main("));

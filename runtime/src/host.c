@@ -1079,7 +1079,8 @@ static int64_t nuni_host_port(int64_t fd) {
 /* The pool. */
 
 enum { NUNI_READ_FILE, NUNI_WRITE_FILE, NUNI_APPEND_FILE, NUNI_REMOVE, NUNI_RENAME, NUNI_MAKE_DIRECTORY,
-       NUNI_LIST_DIRECTORY, NUNI_INFO, NUNI_OPEN_READ, NUNI_OPEN_WRITE, NUNI_LOOKUP, NUNI_PROCESS, NUNI_SQL, NUNI_START };
+       NUNI_LIST_DIRECTORY, NUNI_INFO, NUNI_OPEN_READ, NUNI_OPEN_WRITE, NUNI_LOOKUP, NUNI_PROCESS, NUNI_SQL, NUNI_START,
+       NUNI_HASH_PASSWORD, NUNI_CHECK_PASSWORD };
 
 struct nuni_job {
     struct nuni_child *child;
@@ -1313,6 +1314,11 @@ static int64_t nuni_process(nuni_job *j) {
 static int64_t nuni_spawn_interactive(nuni_job *j);
 static void nuni_child_give(nuni_job *j);
 
+#ifdef NUNI_CRYPTO
+static int64_t nuni_hash_password(nuni_job *j);
+static int64_t nuni_check_password(nuni_job *j);
+#endif
+
 static int64_t nuni_work(nuni_job *j) {
     switch (j->op) {
         case NUNI_READ_FILE: return nuni_read_file(j);
@@ -1326,6 +1332,10 @@ static int64_t nuni_work(nuni_job *j) {
         case NUNI_LOOKUP: return nuni_lookup(j);
         case NUNI_PROCESS: return nuni_process(j);
         case NUNI_START: return nuni_spawn_interactive(j);
+#ifdef NUNI_CRYPTO
+        case NUNI_HASH_PASSWORD: return nuni_hash_password(j);
+        case NUNI_CHECK_PASSWORD: return nuni_check_password(j);
+#endif
         default: break;
     }
     int write = j->op == NUNI_OPEN_WRITE;

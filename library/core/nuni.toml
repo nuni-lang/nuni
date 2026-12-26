@@ -5,5 +5,5 @@ exposed = [
     "Basics", "String", "Char", "Bitwise", "Tuple", "List", "Dict", "Set", "Maybe",
     "Result", "Debug", "Task", "Console", "Env", "File", "Process", "Stream", "Sink", "Tcp", "Http",
     "Codec", "Json", "Json.Decode", "Json.Encode", "Sqlite", "Sqlite.Decode", "Sqlite.Encode", "Bytes",
-    "Cell", "Time", "Random",
+    "Cell", "Queue", "Time", "Random", "Crypto",
 ]

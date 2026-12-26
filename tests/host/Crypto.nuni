@@ -1,0 +1,91 @@
+module Main exposing (main)
+
+{-| Hashes of every length around a block, against another implementation's, and passwords. -}
+
+import Bitwise
+import Bytes exposing (Bytes)
+import Console
+import Crypto
+import String
+import Task exposing (Task)
+
+
+hex : Bytes -> String
+hex bytes =
+    let
+        digit n =
+            String.slice n (n + 1) "0123456789abcdef"
+    in
+    Bytes.toList bytes
+        |> List.map (\b -> digit (Bitwise.shiftRightBy 4 b) ++ digit (Bitwise.and 15 b))
+        |> String.concat
+
+
+{-| So many bytes, all kinds of them. -}
+some : Int -> Bytes
+some count =
+    Bytes.fromList (List.map (\i -> modBy 256 (i * 7 + count)) (List.range 1 count))
+
+
+{-| The hash of the hashes of all lengths up to 300. -}
+all : (Bytes -> Bytes) -> String
+all hash =
+    hex (hash (Bytes.concat (List.map (\n -> hash (some n)) (List.range 0 300))))
+
+
+text : String -> Bytes
+text =
+    Bytes.fromString
+
+
+foreign : List ( String, String )
+foreign =
+    [ ( "another program's", "$argon2id$v=19$m=64,t=2,p=1$c29tZXNhbHQ$FqGkmHNGCd0BRW2kBt6fPZ2pPmyGwwChL8FGUhTOSSI" )
+    , ( "four lanes", "$argon2id$v=19$m=256,t=3,p=4$YW5vdGhlciBzYWx0$MZcYQGGKpszSiEcuK3KHqm2jd6hm0pt6" )
+    , ( "another variant", "$argon2i$v=19$m=64,t=2,p=1$c29tZXNhbHQ$mJ2mVFjovhRArlVdCzyKw6ZYTg0ikLncyRWminHkHB4" )
+    , ( "one letter less", "$argon2id$v=19$m=64,t=2,p=1$c29tZXNhbHQ$FqGkmHNGCd0BRW2kBt6fPZ2pPmyGwwChL8FGUhTOSS" )
+    , ( "too much memory", "$argon2id$v=19$m=99999999,t=2,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc" )
+    , ( "no memory", "$argon2id$v=19$m=0,t=0,p=0$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc" )
+    , ( "no salt", "$argon2id$v=19$m=64,t=2,p=1$$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc" )
+    , ( "no hash", "$argon2id$v=19$m=64,t=2,p=1$c29tZXNhbHQ" )
+    , ( "a zero in it", "$argon2id$\u{0000}" )
+    , ( "nothing", "" )
+    , ( "a word", "password" )
+    ]
+
+
+show : String -> Bool -> Task x ()
+show name is =
+    Console.print (name ++ ": " ++ (if is then "yes" else "no"))
+
+
+main : Task String ()
+main =
+    do
+        Console.print (hex (Crypto.sha1 (text "abc")))
+        Console.print (hex (Crypto.sha256 (text "abc")))
+        Console.print (hex (Crypto.sha512 (text "abc")))
+        Console.print (all Crypto.sha1)
+        Console.print (all Crypto.sha256)
+        Console.print (all Crypto.sha512)
+        Console.print (all (Crypto.hmacSha256 (text "a key")))
+        Console.print (all (\message -> Crypto.hmacSha256 message (text "a message")))
+        Console.print (all (\salt -> Crypto.pbkdf2Sha256 { salt = salt, rounds = 3, length = 71 } (text "pass")))
+        Console.print (hex (Crypto.pbkdf2Sha256 { salt = text "salt", rounds = 4096, length = 32 } (text "password")))
+        Console.print (hex (Crypto.pbkdf2Sha256 { salt = text "salt", rounds = 0, length = 8 } (text "")))
+        show "no bytes" (Crypto.pbkdf2Sha256 { salt = text "salt", rounds = 1, length = -5 } (text "p") == Bytes.empty)
+        show "equal" (Crypto.equal (some 100) (some 100))
+        show "equal, the last differs" (Crypto.equal (text "secret1") (text "secret2"))
+        show "equal, longer" (Crypto.equal (text "secret") (text "secret2"))
+        show "equal, none" (Crypto.equal Bytes.empty Bytes.empty)
+        made <- Task.concurrent (List.map Crypto.hashPassword [ "correct horse", "correct horse", "", "a\u{0000}b", "ñandú" ])
+        Console.print (String.left 31 (String.concat (List.take 1 made)))
+        Console.print (String.join " " (List.map (\m -> String.fromInt (String.length m)) made))
+        show "the same twice" (List.take 1 made == List.take 1 (List.drop 1 made))
+        right <- Task.concurrent (List.map2 Crypto.checkPassword made [ "correct horse", "correct horse", "", "a\u{0000}b", "ñandú" ])
+        wrong <- Task.concurrent (List.map2 Crypto.checkPassword made [ "correct horsE", "", " ", "a", "nandu" ])
+        show "all right" (List.all identity right)
+        show "any wrong" (List.any identity wrong)
+        Task.forEach
+            (\( name, hash ) -> Task.andThen (show name) (Crypto.checkPassword hash "password"))
+            foreign

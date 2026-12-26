@@ -1,0 +1,119 @@
+module Crypto exposing (sha1, sha256, sha512, hmacSha256, pbkdf2Sha256, equal, hashPassword, checkPassword)
+
+{-| Hashes of bytes, and passwords kept so that nobody can read them. `Random.bytes` gives bytes fit for keys and
+tokens.
+
+
+# Hashes
+
+@docs sha256, sha512, sha1, hmacSha256, equal
+
+
+# Passwords
+
+@docs hashPassword, checkPassword, pbkdf2Sha256
+
+-}
+
+import Basics exposing (..)
+import Bytes exposing (Bytes)
+import Host
+import Nuni.Kernel.Host
+import String exposing (String)
+import Task exposing (Task)
+
+
+{-| The SHA-256 of some bytes, which is 32 bytes. For a password it is too fast: see `hashPassword`.
+-}
+sha256 : Bytes -> Bytes
+sha256 =
+    hash 256
+
+
+{-| The SHA-512 of some bytes, which is 64 bytes.
+-}
+sha512 : Bytes -> Bytes
+sha512 =
+    hash 512
+
+
+{-| The SHA-1 of some bytes, which is 20 bytes. Others can make two texts with the same one, so it is only for what
+asks for it, such as WebSocket.
+-}
+sha1 : Bytes -> Bytes
+sha1 =
+    hash 1
+
+
+hash : Int -> Bytes -> Bytes
+hash kind (Host.Bytes bytes) =
+    Host.Bytes (Nuni.Kernel.Host.cryptoHash kind bytes)
+
+
+{-| What shows that a message is from someone with the key, which comes first, and that nobody changed it: 32 bytes.
+Compare it with `equal`.
+
+    signature =
+        Crypto.hmacSha256 key message
+
+-}
+hmacSha256 : Bytes -> Bytes -> Bytes
+hmacSha256 (Host.Bytes key) (Host.Bytes message) =
+    Host.Bytes (Nuni.Kernel.Host.cryptoHmac key message)
+
+
+{-| Whether two are the same. Unlike `==`, it takes as long wherever they differ, so nobody can find a signature or a
+token by measuring how close a guess came. It does show how long they are.
+-}
+equal : Bytes -> Bytes -> Bool
+equal (Host.Bytes a) (Host.Bytes b) =
+    Nuni.Kernel.Host.cryptoEqual a b
+
+
+{-| What to keep of a password: a text with everything `checkPassword` needs, each time another. It is made with
+Argon2id, which is slow and takes 19 MB on purpose, on a thread of its own, so nothing else waits.
+-}
+hashPassword : String -> Task x String
+hashPassword password =
+    ask "" password (\_ made -> made)
+
+
+{-| Whether a password is the one of a text that `hashPassword` made, which comes first. It also knows those that other
+programs made with Argon2id, if they take no more than 1 GB. To any other text the answer is `False`.
+
+    do
+        right <- Crypto.checkPassword user.password given
+        if right then
+            welcome user
+        else
+            Task.fail WrongPassword
+
+-}
+checkPassword : String -> String -> Task x Bool
+checkPassword made password =
+    if made == "" then
+        Task.succeed False
+
+    else
+        ask made password (\code _ -> code == 1)
+
+
+ask : String -> String -> (Int -> String -> a) -> Task x a
+ask made password answer =
+    Host.Task
+        (\ok _ -> Nuni.Kernel.Host.cryptoPassword made password (\code text -> ok (answer code text)))
+
+
+{-| Bytes made of a password, for protocols that ask for them, such as PostgreSQL's. More `rounds` make it slower, for
+others who guess too. To keep a password use `hashPassword`.
+
+    Crypto.pbkdf2Sha256 { salt = salt, rounds = 4096, length = 32 } (Bytes.fromString password)
+
+-}
+pbkdf2Sha256 : { salt : Bytes, rounds : Int, length : Int } -> Bytes -> Bytes
+pbkdf2Sha256 { salt, rounds, length } (Host.Bytes password) =
+    let
+        (Host.Bytes salted) =
+            salt
+    in
+    Host.Bytes (Nuni.Kernel.Host.cryptoPbkdf2 password salted rounds length)

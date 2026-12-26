@@ -166,7 +166,7 @@ style), written by Claude.
 | `nuni build programs/tally` wanted a file, though `check` and `test` take a directory | 1 | done |
 | A server told to stop said `Connection: close` but went on answering a client that did not listen, up to 8 s | 1 | done |
 | A review found that a batch too big for SQLite was put back and tried again whole for ever, and that a client could fill the memory with new names of browsers. Nothing in the language or its library says what is without a bound | 2 | pieces of 5,000, and limits with an answer of 503 |
-| No hash in the library: FNV-1a by hand, which is five lines as `Int` wraps | 1 | open, with the dates and hex already asked for |
+| No hash in the library: FNV-1a by hand, which is five lines as `Int` wraps | 1 | done: `Crypto`; dates and hex are still open |
 | An error union | 0 | the errors are those of SQLite, and responses |
 
 What did not hurt: `do` (26 blocks), rows as JSON in one statement, `deriving`-free `Json.encode` of records, tests that run

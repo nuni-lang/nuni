@@ -55,6 +55,12 @@ pub const SQLITE_MARK: &str = "#define NUNI_SQLITE\n";
 /// The runtime's part for SQLite, after the rest.
 const SQLITE: &str = include_str!("../../../runtime/src/sqlite.c");
 
+/// What a program that uses `Crypto` starts with: Monocypher has to be linked.
+pub const CRYPTO_MARK: &str = "#define NUNI_CRYPTO\n";
+
+/// The runtime's part for that.
+const CRYPTO: &str = include_str!("../../../runtime/src/crypto.c");
+
 /// How much of a source name a C name carries.
 const NAME_BYTES: usize = 24;
 
@@ -69,6 +75,8 @@ const TEAM: &str = include_str!("../../../runtime/src/parallel.c");
 pub struct Uses {
     /// SQLite, which then has to be linked.
     pub sqlite: bool,
+    /// `Crypto`, which needs Monocypher linked.
+    pub crypto: bool,
     /// `List.parallelMap`.
     pub team: bool,
 }
@@ -80,6 +88,7 @@ impl Uses {
         for s in low.funcs.iter().flat_map(|f| f.stmts.iter()) {
             if let Stmt::Let { op: Op::Prim(p, _), .. } = s {
                 uses.sqlite |= p.sqlite();
+                uses.crypto |= p.crypto();
                 uses.team |= *p == Prim::ListParts;
             }
         }
@@ -89,11 +98,11 @@ impl Uses {
     /// The runtime with them as one text, their marks first.
     pub(crate) fn runtime(self) -> String {
         let mut text = String::new();
-        for (used, mark) in [(self.sqlite, SQLITE_MARK), (self.team, TEAM_MARK)] {
+        for (used, mark) in [(self.sqlite, SQLITE_MARK), (self.crypto, CRYPTO_MARK), (self.team, TEAM_MARK)] {
             text += if used { mark } else { "" };
         }
         text += &RUNTIME.concat();
-        for (used, part) in [(self.team, TEAM), (self.sqlite, SQLITE)] {
+        for (used, part) in [(self.team, TEAM), (self.sqlite, SQLITE), (self.crypto, CRYPTO)] {
             text += if used { part } else { "" };
         }
         text

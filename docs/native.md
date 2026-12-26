@@ -1,17 +1,17 @@
 # What needs C
 
-A proposal, of 2026-12-26: nothing here is built yet. First comes what only C can do, then what nuni can do itself.
+The plan of 2026-12-26. `Crypto` is built, the rest is not. First comes what only C can do, then what nuni can do itself.
 
 ## What was decided
 
 - A package has no C. What needs it is part of nuni, in `nuni/core`, and linked only into the programs that use it.
 - An API starts as small as is useful and grows when a program needs more.
 - TLS is the system's OpenSSL, so its fixes come with the system's. A program with TLS needs it installed, to build and to run.
-- Hashes, passwords and compression are small C sources in `runtime/vendor`, as SQLite is, so a program that only hashes
+- Hashes, passwords and compression are small C sources, in `runtime/vendor` or our own, linked as SQLite is, so a program that only hashes
   does not need OpenSSL.
 - What not every program needs is a package of its own in `nuni-lang`, written in nuni.
 
-## 1. `Crypto`
+## 1. `Crypto`: built
 
 ```nuni
 module Crypto exposing (sha1, sha256, sha512, hmacSha256, pbkdf2Sha256, equal, hashPassword, checkPassword)
@@ -28,10 +28,14 @@ hashPassword : String -> Task x String     -- Argon2id, with its salt and settin
 checkPassword : String -> String -> Task x Bool  -- the hash first
 ```
 
-A password takes tens of milliseconds and megabytes on purpose, so it is a `Task` on a thread of its own and no request waits
-for it. The rest is an ordinary call. `Random.bytes` already gives bytes fit for keys.
+A password takes 13 ms and 19 MB on purpose (what OWASP recommends), so it is a `Task` on a thread of its own and no request waits
+for it. The settings are in the text, so they can grow and old passwords still work. The rest is an ordinary call. `Random.bytes` already gives bytes fit for keys.
 
-Later: encryption (AES-GCM) and signatures (Ed25519, RSA), with the first program that needs them.
+SHA-1 and SHA-256 are in `runtime/src/crypto.c`, SHA-256 with the processor's instructions where it has them: 2.0 GB/s, and
+OpenSSL's 2.3. SHA-512 and Argon2 are [Monocypher](../runtime/vendor/monocypher/README.md)'s, whose Argon2 is as fast as the
+reference one.
+
+Later: encryption (ChaCha20-Poly1305) and signatures (Ed25519), which Monocypher has, with the first program that needs them.
 
 ## 2. `Tls`
 
