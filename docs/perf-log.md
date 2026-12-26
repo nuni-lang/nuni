@@ -194,6 +194,13 @@ is 10 % larger, not from this but from `Task.andThen`, whose copies became large
 
 ## Rejected
 
+- **A `Dict` found by hashes** for `Int`, `Char` and `String` keys (branch `hash-dict`): up to 32 keys in order, more in
+  hash tables under 16-way nodes, sorted by a radix sort when read in order. Large ones gain much, ns a key, tree and
+  hash: 100,000 integers counted 185 and 48, looked up 105 and 24; strings 282 and 126, 208 and 72. But making four keys
+  costs 57 and 119, and reading 100 in order 86 and 1,430. Programs do more of the second, M cycles: log analyzer
+  6,076 → 4,756, Lookup 0.68; self-hosted front end checking itself 409 → 417, type inference (`bench/compiler`)
+  245 → 251, Lua's tables 1,711 → 1,831, a grid search with tuple keys (still the tree) 254 → 283, Tree 1.36,
+  Words 1.13.
 - **Aliases resolved while fusing, going down**: they hid the uses still to be counted, so pipelines were
   fused halfway and Lists got slower (0.228 → 0.346). They are resolved before a body is looked at.
 - **Consuming copies used whenever the caller is done with a value**, whoever else holds it: a shared list
