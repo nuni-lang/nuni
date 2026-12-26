@@ -2,6 +2,8 @@
 //! parser report only these: [`Message`] can be made nowhere else, so no text reaches a
 //! diagnostic except through this list.
 
+use crate::lex::TokenKind;
+
 /// A diagnostic's text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Message(&'static str);
@@ -11,6 +13,41 @@ impl Message {
     pub(crate) fn text(self) -> &'static str {
         self.0
     }
+}
+
+/// What to say in place of `message` where a name could stand, if there is a reserved word instead.
+pub(crate) fn reserved(message: Message, found: TokenKind) -> Option<Message> {
+    use TokenKind::*;
+    let names = [
+        MISSING_EXPOSED_NAME,
+        MISSING_DECLARATION,
+        MISSING_DEFINITION_EQUALS,
+        MISSING_FIELD_NAME,
+        MISSING_PATTERN,
+        MISSING_ALIAS_NAME,
+        MISSING_ACCESSOR_FIELD,
+        MISSING_LAMBDA_PATTERN,
+        EMPTY_LET,
+        MISSING_DEFINITION,
+    ];
+    if !names.contains(&message) {
+        return None;
+    }
+    Some(match found {
+        KwModule => Message("`module` is a word of the language, so it cannot be a name; `module_` can be one"),
+        KwExposing => Message("`exposing` is a word of the language, so it cannot be a name; `exposing_` can be one"),
+        KwImport => Message("`import` is a word of the language, so it cannot be a name; `import_` can be one"),
+        KwAs => Message("`as` is a word of the language, so it cannot be a name; `as_` can be one"),
+        KwOf => Message("`of` is a word of the language, so it cannot be a name; `of_` can be one"),
+        KwType => Message("`type` is a word of the language, so it cannot be a name; `type_` can be one"),
+        KwPort => Message("`port` is a word of the language, so it cannot be a name; `port_` can be one"),
+        KwWhere => Message("`where` is a word of the language, so it cannot be a name; `where_` can be one"),
+        KwClass => Message("`class` is a word of the language, so it cannot be a name; `class_` can be one"),
+        KwInstance => Message("`instance` is a word of the language, so it cannot be a name; `instance_` can be one"),
+        KwDeriving => Message("`deriving` is a word of the language, so it cannot be a name; `deriving_` can be one"),
+        KwDo => Message("`do` is a word of the language, so it cannot be a name; `do_` can be one"),
+        _ => return None,
+    })
 }
 
 /// A file of 4 GiB or more ([`TooLarge`](crate::TooLarge); the driver reports it).

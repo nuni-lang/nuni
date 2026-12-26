@@ -553,6 +553,11 @@ impl<'t> Parser<'t> {
         if !self.decl_errored {
             self.decl_errored = true;
             let span = self.span_of(at).unwrap_or_else(|| self.span_of_current());
+            // What starts a line of the file is the next declaration, and nothing for this one.
+            let inside = msg == messages::MISSING_DECLARATION
+                || self.toks.sig_col.get(at).is_some_and(|&c| c & COL_MASK > 1);
+            let found = self.toks.sig.get(at).map(|&t| self.toks.kind[t as usize]).filter(|_| inside);
+            let msg = found.and_then(|found| messages::reserved(msg, found)).unwrap_or(msg);
             self.diags.push(Diagnostic::error(Phase::Syntax, code, span, msg.text()));
         }
     }

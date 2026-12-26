@@ -84,6 +84,7 @@ type Problem
     | MissingFieldColon
     | UnclosedRecordType
     | MissingFieldName
+    | ReservedWord String
     | UnclosedParen
     | MissingClassName
     | MissingClassVariable
@@ -424,6 +425,9 @@ message problem =
 
         MissingFieldName ->
             "expected a field name"
+
+        ReservedWord word ->
+            "`" ++ word ++ "` is a word of the language, so it cannot be a name; `" ++ word ++ "_` can be one"
 
         UnclosedParen ->
             "expected `)`"

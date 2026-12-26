@@ -579,13 +579,99 @@ reportHere problem parser =
     reportAt parser.at problem parser
 
 
+{-| What to say in place of a problem where a name could stand, if there is a reserved word instead. What starts a line
+of the file is the next declaration, and nothing for this one.
+-}
+reserved : Problem -> Token -> Maybe Problem
+reserved problem token =
+    let
+        isName =
+            case problem of
+                MissingDeclaration ->
+                    True
+
+                MissingExposedName ->
+                    token.column > 1
+
+                MissingDefinitionEquals ->
+                    token.column > 1
+
+                MissingFieldName ->
+                    token.column > 1
+
+                MissingPattern ->
+                    token.column > 1
+
+                MissingAliasName ->
+                    token.column > 1
+
+                MissingAccessorField ->
+                    token.column > 1
+
+                MissingLambdaPattern ->
+                    token.column > 1
+
+                EmptyLet ->
+                    token.column > 1
+
+                MissingDefinition ->
+                    token.column > 1
+
+                _ ->
+                    False
+    in
+    if isName then
+        case token.kind of
+            KwModule ->
+                Just (ReservedWord "module")
+
+            KwExposing ->
+                Just (ReservedWord "exposing")
+
+            KwImport ->
+                Just (ReservedWord "import")
+
+            KwAs ->
+                Just (ReservedWord "as")
+
+            KwOf ->
+                Just (ReservedWord "of")
+
+            KwType ->
+                Just (ReservedWord "type")
+
+            KwPort ->
+                Just (ReservedWord "port")
+
+            KwWhere ->
+                Just (ReservedWord "where")
+
+            KwClass ->
+                Just (ReservedWord "class")
+
+            KwInstance ->
+                Just (ReservedWord "instance")
+
+            KwDeriving ->
+                Just (ReservedWord "deriving")
+
+            KwDo ->
+                Just (ReservedWord "do")
+
+            _ ->
+                Nothing
+
+    else
+        Nothing
+
+
 {-| A problem and the place of one of the significant tokens.
 -}
 reportAt : Int -> Problem -> Parser -> Report
 reportAt index problem parser =
     case List.get index parser.significant |> Maybe.andThen (\token -> List.get token.index parser.tokens) of
         Just token ->
-            { start = token.start, end = token.end, problem = problem }
+            { start = token.start, end = token.end, problem = Maybe.withDefault problem (reserved problem token) }
 
         Nothing ->
             { start = Bytes.width parser.source, end = Bytes.width parser.source, problem = problem }
