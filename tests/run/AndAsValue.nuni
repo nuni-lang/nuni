@@ -1,0 +1,25 @@
+module Main exposing (main)
+
+{- `\a b -> a || b` as a value: `True` has the tag of `::`, and was taken for it. -}
+
+
+choose : Bool -> { join : Bool -> Bool -> Bool }
+choose either =
+    if either then
+        { join = \a b -> a || b }
+
+    else
+        { join = \a b -> a && b }
+
+
+main : String
+main =
+    let
+        { join } =
+            choose (List.length (List.range 1 3) == 3)
+    in
+    String.join "\n"
+        [ Debug.toString ( join True False, join False False )
+        , Debug.toString (List.map (\x -> x && x) [ True, False ])
+        , Debug.toString (List.foldl (\a b -> a || b) False [ False, True ])
+        ]

@@ -81,11 +81,13 @@ fn appended(d: DefId, f: &Function) -> Option<(Var, Var)> {
     let Kind::Switch(list, arms) = &f.body.kind else { return None };
     let Kind::Var(end) = arm(arms, NIL)?.kind else { return None };
     let (lets, made) = unlet(arm(arms, CONS)?);
+    // `True` has the tag of `::`, and no parts.
     let Kind::Con(CONS, parts) = &made.kind else { return None };
+    let [first, more] = &parts[..] else { return None };
     let field = |t: &Term, i: u32| {
         matches!(given(&lets, t).kind, Kind::Field { of, tag: CONS, index } if of == *list && index == i)
     };
-    let Kind::App(g, args) = &given(&lets, &parts[1]).kind else { return None };
+    let Kind::App(g, args) = &given(&lets, more).kind else { return None };
     let again = matches!(g.kind, Kind::Global(g) if g == d) && args.len() == 2 && f.params.len() == 2;
     let same = f.params.iter().zip(args).all(|(&p, a)| {
         if p == *list { field(a, 1) } else { p == end && matches!(a.kind, Kind::Var(v) if v == end) }
@@ -93,9 +95,9 @@ fn appended(d: DefId, f: &Function) -> Option<(Var, Var)> {
     let plain = lets.iter().all(|(_, value)| matches!(value.kind, Kind::Field { .. } | Kind::App(..)));
     // The one call is that of the function itself.
     let calls = lets.iter().filter(|(_, value)| matches!(value.kind, Kind::App(..))).count();
-    let alone = calls == usize::from(matches!(parts[1].kind, Kind::Var(_)));
+    let alone = calls == usize::from(matches!(more.kind, Kind::Var(_)));
     let params = f.params.contains(list) && f.params.contains(&end);
-    (again && same && plain && alone && params && field(&parts[0], 0)).then_some((*list, end))
+    (again && same && plain && alone && params && field(first, 0)).then_some((*list, end))
 }
 
 /// The code for constructor `tag` among `arms`.
