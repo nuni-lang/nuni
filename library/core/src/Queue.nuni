@@ -1,0 +1,126 @@
+module Queue exposing (Queue, new, put, offer, take, takeAll)
+
+{-| What tasks hand to each other, first in, first out, on all cores of a server.
+
+    main =
+        do
+            jobs <- Queue.new 1000
+            Task.race
+                (Http.serve address (\request -> Queue.put request.path jobs |> Task.map (\_ -> Http.status 202)))
+                [ work jobs, work jobs ]
+
+    work jobs =
+        do
+            job <- Queue.take jobs
+            run job
+            work jobs
+
+A queue has a limit, so that a program whose work comes faster than it is done slows down whoever brings it, or
+says no, and does not run out of memory.
+
+@docs Queue, new, put, offer, take, takeAll
+
+-}
+
+import Basics exposing (..)
+import Cell exposing (Cell)
+import List exposing ((::))
+import Maybe exposing (Maybe(..))
+import Task exposing (Task)
+
+
+{-| Items on their way from some tasks to others.
+-}
+type Queue a
+    = Queue Int (Cell (Items a))
+
+
+{-| The first item is that of `front`, and the last that of `back`: a cell's list is shared, and one more at its end would
+copy it.
+-}
+type alias Items a =
+    { front : List a, back : List a, size : Int }
+
+
+none : Items a
+none =
+    { front = [], back = [], size = 0 }
+
+
+{-| A queue for so many items at most, and at least one.
+-}
+new : Int -> Task x (Queue a)
+new most =
+    Cell.new none |> Task.map (Queue (max 1 most))
+
+
+{-| Adds an item. While the queue is full, the task waits.
+-}
+put : a -> Queue a -> Task x ()
+put item (Queue most cell) =
+    Cell.wait
+        (\items ->
+            if items.size >= most then
+                Nothing
+
+            else
+                Just ( add item items, () )
+        )
+        cell
+
+
+{-| Adds an item if there is room for it, and says whether there was.
+-}
+offer : a -> Queue a -> Task x Bool
+offer item (Queue most cell) =
+    Cell.update
+        (\items ->
+            if items.size >= most then
+                ( items, False )
+
+            else
+                ( add item items, True )
+        )
+        cell
+
+
+add : a -> Items a -> Items a
+add item items =
+    { items | back = item :: items.back, size = items.size + 1 }
+
+
+{-| Takes the first item. While there is none, the task waits. As with `Cell.wait`, one that is cancelled has taken
+nothing, also in `Task.timeout 100 (Queue.take queue)`.
+-}
+take : Queue a -> Task x a
+take (Queue _ cell) =
+    Cell.wait
+        (\items ->
+            case items.front of
+                first :: rest ->
+                    Just ( { items | front = rest, size = items.size - 1 }, first )
+
+                [] ->
+                    case List.reverse items.back of
+                        first :: rest ->
+                            Just ( { front = rest, back = [], size = items.size - 1 }, first )
+
+                        [] ->
+                            Nothing
+        )
+        cell
+
+
+{-| Takes all items there are now, the first first. It does not wait: that may be none.
+
+    do
+        Task.sleep 1000
+        hits <- Queue.takeAll queue
+        save hits
+
+To wait for some, `take` one and then all that came with it.
+
+-}
+takeAll : Queue a -> Task x (List a)
+takeAll (Queue _ cell) =
+    Cell.update (\items -> ( none, items.front ++ List.reverse items.back )) cell

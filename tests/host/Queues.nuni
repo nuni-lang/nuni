@@ -1,0 +1,173 @@
+module Main exposing (main)
+
+{-| Queues between the fibers of all cores: each item comes out once, those of one producer in order. -}
+
+import Cell exposing (Cell)
+import Console
+import Dict exposing (Dict)
+import Env
+import Queue exposing (Queue)
+import Stream
+import Task exposing (Task)
+import Tcp
+
+
+type alias Item =
+    { producer : Int, number : Int, text : String }
+
+
+type alias State =
+    { small : Queue Item
+    , large : Queue Item
+    , producer : Cell Int
+    , refused : Cell Int
+    , taken : Cell (List (List Item))
+    }
+
+
+producers : Int
+producers =
+    24
+
+
+each : Int
+each =
+    400
+
+
+{-| Every item goes to both. The one that never waits is asked first. -}
+produce : State -> Int -> Int -> Task x ()
+produce state producer number =
+    if number > each then
+        Task.succeed ()
+
+    else
+        let
+            item =
+                { producer = producer, number = number, text = String.repeat (modBy 5 number) "item" }
+        in
+        do
+            Queue.put item state.small
+            there <- Queue.offer item state.large
+            if there then
+                Task.succeed ()
+
+            else
+                do
+                    Cell.update (\n -> ( n + 1, () )) state.refused
+                    Queue.put item state.large
+            produce state producer (number + 1)
+
+
+{-| So many items one by one, some of the takes giving up. -}
+consume : State -> Int -> List Item -> Task x (List Item)
+consume state left items =
+    if left == 0 then
+        Task.succeed items
+
+    else
+        do
+            got <- Task.timeout (toFloat (modBy 3 left)) (Queue.take state.small)
+            case got of
+                Just item ->
+                    consume state (left - 1) (List.push item items)
+
+                Nothing ->
+                    consume state left items
+
+
+consumeAll : State -> List Item -> Task x (List Item)
+consumeAll state items =
+    if List.length items >= producers * each then
+        Task.succeed items
+
+    else
+        do
+            first <- Queue.take state.large
+            more <- Queue.takeAll state.large
+            consumeAll state (items ++ first :: more)
+
+
+handle : State -> Tcp.Connection -> Task Never ()
+handle state connection =
+    do
+        producer <- Cell.update (\n -> ( n + 1, n + 1 )) state.producer
+        _ <- Stream.collect connection.input |> Task.attempt
+        done <- Task.concurrent [ produce state producer 1 |> Task.map (\_ -> []), consume state each [] ]
+        Cell.update (\lists -> ( done ++ lists, () )) state.taken
+
+
+{-| Whether each consumer has each producer's items in the order they were put. -}
+inOrder : List Item -> Bool
+inOrder items =
+    List.foldl
+        (\item ( last, fine ) ->
+            ( Dict.insert item.producer item.number last
+            , fine && item.number > Maybe.withDefault 0 (Dict.get item.producer last) && item.text == String.repeat (modBy 5 item.number) "item"
+            )
+        )
+        ( Dict.empty, True )
+        items
+        |> Tuple.second
+
+
+report : String -> List (List Item) -> Task x ()
+report name lists =
+    let
+        all =
+            List.concat lists
+
+        distinct =
+            Dict.size (Dict.fromList (List.map (\item -> ( ( item.producer, item.number ), () )) all))
+    in
+    Console.print
+        (name
+            ++ String.fromInt (List.length all)
+            ++ " items, "
+            ++ String.fromInt distinct
+            ++ " different, in order "
+            ++ Debug.toString (List.all inOrder lists)
+        )
+
+
+complete : List (List Item) -> Maybe ( List (List Item), List (List Item) )
+complete lists =
+    if List.sum (List.map List.length lists) == producers * each then
+        Just ( [], lists )
+
+    else
+        Nothing
+
+
+main : Task String ()
+main =
+    let
+        address =
+            { host = "127.0.0.1", port_ = Maybe.withDefault 0 (Maybe.andThen String.toInt (List.head Env.arguments)) }
+
+        client =
+            Tcp.connect address Tcp.errorToString (\_ -> Task.succeed ())
+    in
+    do
+        small <- Queue.new 7
+        large <- Queue.new 300
+        producer <- Cell.new 0
+        refused <- Cell.new 0
+        taken <- Cell.new []
+        let
+            state =
+                { small = small, large = large, producer = producer, refused = refused, taken = taken }
+        ( all, lists ) <- Task.race
+            (Tcp.listen { host = address.host, port_ = address.port_, limit = 100 } (handle state)
+                |> Task.map (\_ -> ( [], [] ))
+                |> Task.mapError Tcp.errorToString
+            )
+            [ do
+                _ <- Task.concurrent (List.repeat producers client)
+                Task.map2 Tuple.pair (consumeAll state []) (Cell.wait complete taken)
+            ]
+        report "one by one: " lists
+        report "all at once: " [ all ]
+        left <- Task.timeout 0 (Queue.take small)
+        none <- Queue.takeAll small
+        Console.print (Debug.toString ( left, none ))

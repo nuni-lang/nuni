@@ -21,7 +21,7 @@ const HOST: &str = "Host";
 
 const MODULES: &[(&str, &str)] = modules![
     "Basics", "Bitwise", "Bytes", "Cell", "Char", "Codec", "Console", "Debug", "Descriptor", "Dict", "Env", "File", "Host", "Http", "Json", "List", "Maybe",
-    "Process", "Random", "Result", "Set", "Sink", "Sqlite", "Stream", "String", "Task", "Tcp", "Time", "Tuple";
+    "Process", "Queue", "Random", "Result", "Set", "Sink", "Sqlite", "Stream", "String", "Task", "Tcp", "Time", "Tuple";
     "Json.Decode": "Json/Decode.nuni", "Json.Encode": "Json/Encode.nuni",
     "Sqlite.Decode": "Sqlite/Decode.nuni", "Sqlite.Encode": "Sqlite/Encode.nuni",
 ];

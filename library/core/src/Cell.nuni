@@ -14,7 +14,8 @@ module Cell exposing (Cell, new, read, update, wait)
 A change is a function from the old value to the new one, which takes effect at once and as a whole: nobody
 sees half of it, and none gets lost. The function may run more than once, when another task changes the cell
 meanwhile. Hold what is often changed in a `Dict` or a record: of a `List`, a change copies what comes before
-the place it changes, and what is taken from its front stays in memory until the rest is gone too.
+the place it changes, so `List.push` copies all of it, and what is taken from its front stays in memory until the rest
+is gone too. For items that some tasks add and others take there is `Queue`.
 
 A cell is freed when nothing holds it. One that is in its own value, directly or in a function there, is not.
 

@@ -562,6 +562,12 @@ fn servers_begin_and_end_without_a_trace() {
     agrees_on_six_cores("Again");
 }
 
+/// Items that tasks on all cores put and take, also if they give up, come out once and in order.
+#[test]
+fn queues_lose_no_item() {
+    agrees_on_six_cores("Queues");
+}
+
 /// Cells changed by many tasks on all cores lose no change, and leave nothing behind.
 #[test]
 fn cells_lose_no_change() {

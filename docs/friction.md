@@ -275,7 +275,7 @@ style), written by Claude.
 
 | What happened | Times | What comes of it |
 |---|---|---|
-| A queue in a `Cell` as `List.push hit state.waiting`: each push copied the whole list, 5,000 hits/s on 12 cores and fewer than on one. With `::` and a `List.reverse` where it is read: 125,000. The documentation of `Cell` says it; its author wrote it anyway | 1 | proposed: `Queue` ([queue.md](queue.md)). The second program with it, after the test `Cells` |
+| A queue in a `Cell` as `List.push hit state.waiting`: each push copied the whole list, 5,000 hits/s on 12 cores and fewer than on one. With `::` and a `List.reverse` where it is read: 125,000. The documentation of `Cell` says it; its author wrote it anyway | 1 | done: `Queue` ([queue.md](queue.md)). The second program with it, after the test `Cells` |
 | `Dict.size` counts, and was asked for at each new visitor | 1 | a counter beside it; a `Dict` could know its size |
 | Written by hand: escaping HTML, `%` codes for an address, a cookie read and one written | 4 | open: `Http.cookie`, `Http.setCookie` and `Http.encode` at least. A form was read with `Http.queryValue name { request \| query = body }`, which works and nobody would guess |
 | The client's address was nowhere | 1 | done: `client` in `Http.Request` |

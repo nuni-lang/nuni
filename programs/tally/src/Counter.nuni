@@ -1,12 +1,12 @@
 module Counter exposing (Counter, count, flush, new, run)
 
-{-| Counts hits. They wait in memory and are written together, once a second.
+{-| Counts hits. They wait in a queue and are written together, once a second.
 -}
 
 import Bitwise
-import Cell exposing (Cell)
 import Console
 import Hit exposing (Hit)
+import Queue exposing (Queue)
 import Random
 import Set exposing (Set)
 import Sqlite exposing (Database)
@@ -14,49 +14,44 @@ import Store exposing (Counted)
 import Task exposing (Task)
 
 
+{-| Whoever writes takes the state out of its queue of one, so the others wait for it.
+-}
 type alias Counter =
-    { database : Database, salt : Int, state : Cell State }
+    { database : Database, salt : Int, arrived : Queue Arrived, state : Queue State }
+
+
+{-| A hit, and a number for its visitor.
+-}
+type alias Arrived =
+    { hit : Hit, hour : Int, visitor : Int }
 
 
 {-| `seen` has a number for each of the day's visitors, and one for each page of each. `known` is its size, which a `Set`
-would have to count. The last hit is the first of `waiting`: a cell's list is shared, and one more at its end would copy
-it.
+would have to count. `left` is what could not be written.
 -}
 type alias State =
     { hour : Int
     , seen : Set Int
     , known : Int
-    , waiting : List Counted
-    , waits : Int
+    , left : List Arrived
     }
 
 
 new : Database -> Task x Counter
 new database =
-    Cell.new { hour = 0, seen = Set.empty, known = 0, waiting = [], waits = 0 }
-        |> Task.map (\state -> { database = database, salt = Random.int 1 4611686018427387904, state = state })
+    do
+        arrived <- Queue.new maxWaiting
+        state <- Queue.new 1
+        Queue.put { hour = 0, seen = Set.empty, known = 0, left = [] } state
+        Task.succeed
+            { database = database, salt = Random.int 1 4611686018427387904, arrived = arrived, state = state }
 
 
 {-| Counts a hit in some hour, which is one since 1970. It says no if there are too many already.
 -}
 count : Int -> String -> Hit -> Counter -> Task x Bool
 count hour visitor hit counter =
-    let
-        onSite =
-            numberOf visitor counter.salt
-
-        onPage =
-            numberOf hit.path onSite
-    in
-    Cell.update
-        (\state ->
-            if state.waits >= maxWaiting then
-                ( state, False )
-
-            else
-                ( add hour onSite onPage hit state, True )
-        )
-        counter.state
+    Queue.offer { hit = hit, hour = hour, visitor = numberOf visitor counter.salt } counter.arrived
 
 
 {-| A number that nobody can go back from without the salt, which is another each time the program starts (FNV-1a).
@@ -66,41 +61,28 @@ numberOf text start =
     String.foldl (\char number -> Bitwise.xor number (Char.toCode char) * 1099511628211) start text
 
 
-add : Int -> Int -> Int -> Hit -> State -> State
-add hour onSite onPage hit before =
+add : Arrived -> ( State, List Counted ) -> ( State, List Counted )
+add { hit, hour, visitor } ( before, counted ) =
     let
         state =
             inHour hour before
 
-        full =
-            state.known >= maxKnown
+        ( withSite, newToSite ) =
+            see visitor state
 
-        newToSite =
-            not full && not (Set.member onSite state.seen)
-
-        newToPage =
-            not full && not (Set.member onPage state.seen)
-
-        ( withSite, more ) =
-            if newToSite then
-                ( Set.insert onSite state.seen, 1 )
-
-            else
-                ( state.seen, 0 )
-
-        ( withPage, evenMore ) =
-            if newToPage then
-                ( Set.insert onPage withSite, more + 1 )
-
-            else
-                ( withSite, more )
+        ( withPage, newToPage ) =
+            see (numberOf hit.path visitor) withSite
     in
-    { state
-        | seen = withPage
-        , known = state.known + evenMore
-        , waiting = { hit = hit, hour = hour, newToSite = newToSite, newToPage = newToPage } :: state.waiting
-        , waits = state.waits + 1
-    }
+    ( withPage, List.push { hit = hit, hour = hour, newToSite = newToSite, newToPage = newToPage } counted )
+
+
+see : Int -> State -> ( State, Bool )
+see number state =
+    if state.known >= maxKnown || Set.member number state.seen then
+        ( state, False )
+
+    else
+        ( { state | seen = Set.insert number state.seen, known = state.known + 1 }, True )
 
 
 {-| Another day has other visitors. A hit may be a moment late, but one hour back or more and the clock was set.
@@ -136,42 +118,46 @@ flush counter =
     Task.finally (write counter) (Task.succeed ())
 
 
+{-| What was left goes first. If that does not work either, the rest stays in the queue, which is full some time.
+-}
 write : Counter -> Task Never ()
 write counter =
     do
-        waiting <- Cell.update (\state -> ( { state | waiting = [], waits = 0 }, state.waiting )) counter.state
-        writeAll counter (List.reverse waiting)
+        state <- Queue.take counter.state
+        old <- writeAll counter.database state
+        arrived <- if List.isEmpty old.left then Queue.takeAll counter.arrived else Task.succeed []
+        after <- if List.isEmpty arrived then Task.succeed old else writeAll counter.database { old | left = arrived }
+        Queue.put after counter.state
 
 
-{-| So many in a transaction, that other tasks have their turn meanwhile and what is written has a size.
+{-| So many in a transaction, that other tasks have their turn meanwhile and what is written has a size. Visitors are only
+known once that is written.
 -}
-writeAll : Counter -> List Counted -> Task Never ()
-writeAll counter hits =
-    if List.isEmpty hits then
-        Task.succeed ()
+writeAll : Database -> State -> Task Never State
+writeAll database state =
+    if List.isEmpty state.left then
+        Task.succeed state
 
     else
+        let
+            ( after, counted ) =
+                List.foldl add ( { state | left = List.drop atOnce state.left }, [] ) (List.take atOnce state.left)
+        in
         do
-            result <- Task.attempt (Store.record (List.take atOnce hits) counter.database)
+            result <- Task.attempt (Store.record counted database)
             case result of
                 Ok () ->
-                    writeAll counter (List.drop atOnce hits)
+                    writeAll database after
 
                 Err error ->
-                    do
-                        -- The disk may be full for a while.
-                        Cell.update (putBack hits) counter.state
-                        Console.printError ("cannot write: " ++ Sqlite.errorToString error)
+                    -- The disk may be full for a while.
+                    Console.printError ("cannot write: " ++ Sqlite.errorToString error)
+                        |> Task.map (\_ -> state)
 
 
 atOnce : Int
 atOnce =
     5000
-
-
-putBack : List Counted -> State -> ( State, () )
-putBack hits state =
-    ( { state | waiting = state.waiting ++ List.reverse hits, waits = state.waits + List.length hits }, () )
 
 
 {-| Writes every second, until it is cancelled.

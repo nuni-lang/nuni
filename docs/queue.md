@@ -1,6 +1,6 @@
 # Queues between tasks
 
-A proposal of 2026-12-26; nothing of it is built. It is about what `programs/tally` ran into: hits collected in a `Cell` with
+Built on 2026-12-26 (`library/core/src/Queue.nuni`). It is about what `programs/tally` ran into: hits collected in a `Cell` with
 `List.push` made the server 25 times slower.
 
 ## Why it is slow
@@ -10,7 +10,7 @@ list nobody else holds, so on a cell's list it copies all of it, each time. `::`
 the last item is the first. The documentation of `Cell` says so, which has not helped: both programs with a queue in a cell
 (`tally` and the test `Cells`) were written with `List.push`.
 
-## The proposal: `Queue`
+## `Queue`
 
 What tasks hand to each other, first in, first out, with a limit.
 
@@ -23,7 +23,7 @@ put : a -> Queue a -> Task x ()      -- waits while it is full
 offer : a -> Queue a -> Task x Bool  -- does not wait: False if it is full
 
 take : Queue a -> Task x a           -- waits while it is empty
-takeAll : Queue a -> Task x (List a) -- all there are; waits while it is empty
+takeAll : Queue a -> Task x (List a) -- all there are now, maybe none; does not wait
 ```
 
 In `tally`, where a hit comes in and once a second all are written:
@@ -33,7 +33,7 @@ Queue.offer hit service.waiting
 
 do
     Task.sleep 1000
-    hits <- Queue.takeAll queue
+    hits <- Queue.takeAll service.waiting
     Store.record hits database
 ```
 
@@ -53,7 +53,7 @@ work jobs =
   review of `tally` found just that. `put` slows down whoever fills it, `offer` lets a server answer 503.
 - **Cancelling is as with `Cell.wait`:** a `take` that is cancelled has taken nothing, also in `Task.timeout` and with a
   `Task.map` after it.
-- **Inside** it is a `Cell` of two lists: items go to the front of one, and it is reversed when the other is empty. About 60
+- **Inside** it is a `Cell` of two lists: items go to the front of one, and it is reversed when the other is empty. About 40
   lines of nuni, and nothing in the runtime or the compiler.
 
 ## Measured
@@ -92,8 +92,12 @@ It may still pay for a large `Dict` that changes all the time. No program has on
 - Closing a queue: whoever empties it is cancelled with the rest (`Task.race`). To be added when a program needs an end.
 - `Queue.stream`: `Stream.unfold` on `take` is one line.
 
-## Steps
+## What using it changed
 
-1. `Queue` in the library, with tests on several cores: no item lost, none twice, order kept, cancelled takes and puts.
-2. `tally` on it, measured again; its own limit and counter go away.
-3. The documentation of `Cell` names `Queue` where it warns of lists.
+- `takeAll` was to wait for a first item. `tally` needs what is there when it is stopped, which may be nothing, and to wait is
+  `take` and then `takeAll`. So it does not wait.
+- In `tally` a request only offers its hit, and whoever writes finds out who is new. The answer comes in 0.6 ms instead of 2 to
+  3 at full load on 12 cores. A burst of 300,000 is taken at 380,000/s; beyond it the answer is 503 at the speed of the one
+  who writes, about 115,000 hits/s.
+- A queue of one holds a state that one task at a time may have: `take` it, work, `put` it back. A `Cell` cannot do that, as
+  its change is a function and cannot write to a database.
