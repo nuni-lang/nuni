@@ -5,6 +5,7 @@
 //! into Low: closure conversion, lambda lifting, A-normal form, slot maps; [`trmc`] makes
 //! recursion under constructors a loop; [`early`] reads fields before calls; [`perceus`] counts Low's references.
 
+mod arity;
 mod builders;
 mod early;
 mod fuse;

@@ -9,8 +9,8 @@
 //!
 //! Evaluation keeps its order: an argument that is not an atom is bound before the code that
 //! took it, and only code with no effect ([`nuni_core::prim::PrimInfo::pure`]) that surely ends
-//! is dropped when nothing uses it. A function in a recursive group is never copied, so copying
-//! ends.
+//! is dropped when nothing uses it. Of a recursive group only functions with one use are copied, to that:
+//! the group is entered from outside somewhere, so a cycle in it has a function with two, and copying ends.
 //!
 //! At the end each field is read where it is used ([`Simplifier::sink`]): a `case` that looks at
 //! one field to choose its arm reads the others in the arm that needs them.
@@ -23,6 +23,7 @@ use nuni_base::hash::FxHashMap as HashMap;
 use nuni_base::{ByteRange, IndexVec, NO_NAME, Symbol};
 use nuni_core::{Core, DefId, StrId, Test, Type, TypeId};
 
+use crate::arity::give;
 use crate::term::{Function, Kind, Label, Program, Term, Var, deep};
 
 /// The most nodes a function copied to more than one place may have.
@@ -40,7 +41,7 @@ pub fn simplify(core: &Core, roots: &[DefId]) -> (Core, Vec<DefId>) {
     deep(|| {
         let program = Program::new(core);
         let order = callees_first(&program, roots);
-        let mut s = Simplifier::new(program, &order);
+        let mut s = Simplifier::new(program, &order, roots);
         for &(d, recursive) in &order {
             s.function(d, recursive);
         }
@@ -162,7 +163,7 @@ struct Simplifier {
     /// Whether each definition may be copied to its uses.
     copied: IndexVec<DefId, bool>,
     /// Whether evaluating each definition's body has no effect and ends.
-    pure: IndexVec<DefId, bool>,
+    pure: IndexVec<DefId, Option<usize>>,
     /// How many times each definition is named.
     uses: IndexVec<DefId, usize>,
     /// What each variable of the code read is in the code written: an atom.
@@ -180,16 +181,23 @@ struct Simplifier {
 }
 
 impl Simplifier {
-    fn new(program: Program, order: &[(DefId, bool)]) -> Simplifier {
+    fn new(program: Program, order: &[(DefId, bool)], roots: &[DefId]) -> Simplifier {
         let mut uses: IndexVec<DefId, usize> = program.defs.iter().map(|_| 0).collect();
         for &(d, _) in order {
             for g in globals(&program.defs[d].body) {
                 uses[g] += 1;
             }
         }
+        roots.iter().for_each(|&r| uses[r] += 1);
+        // The others are known when they are simplified, before what they are copied to.
+        let mut copied: IndexVec<DefId, bool> = program.defs.iter().map(|_| false).collect();
+        for &(d, recursive) in order {
+            let f = &program.defs[d];
+            copied[d] = recursive && uses[d] == 1 && !f.params.is_empty() && f.body.fits(LARGE);
+        }
         Simplifier {
-            copied: program.defs.iter().map(|_| false).collect(),
-            pure: program.defs.iter().map(|_| false).collect(),
+            copied,
+            pure: program.defs.iter().map(|_| None).collect(),
             uses,
             env: HashMap::default(),
             labels: HashMap::default(),
@@ -230,8 +238,8 @@ impl Simplifier {
         let f = &mut self.program.defs[d];
         f.body = body;
         let once = self.uses[d] == 1 && size <= LARGE;
-        self.copied[d] = !recursive && !f.params.is_empty() && (size <= SMALL || once);
-        self.pure[d] = !recursive && is_pure(&f.body, &self.pure);
+        self.copied[d] = !f.params.is_empty() && (once || !recursive && size <= SMALL);
+        self.pure[d] = (!recursive && is_pure(&f.body, &self.pure)).then_some(f.params.len());
     }
 
     /// `t` with each field read moved down to the first use of it, on each path that has one.
@@ -714,6 +722,13 @@ impl Simplifier {
                 self.changed = true;
                 wrap(params.into_iter().zip(args).collect(), *body)
             }
+            // What works out which function it is, and then calls it: each end is the call.
+            Kind::Let(..) | Kind::Switch(..) | Kind::Join { .. } if args.iter().all(Term::is_atom) => {
+                self.changed = true;
+                let mut f = f;
+                give(&mut f, &args, ty);
+                f
+            }
             _ => Term::new(Kind::App(Box::new(f), args), ty, span),
         }
     }
@@ -847,12 +862,13 @@ fn jumps_out(t: &Term) -> bool {
 }
 
 /// Whether evaluating `t` has no effect and ends, given which definitions' bodies do.
-fn is_pure(t: &Term, pure: &IndexVec<DefId, bool>) -> bool {
+fn is_pure(t: &Term, pure: &IndexVec<DefId, Option<usize>>) -> bool {
     let head = match &t.kind {
         Kind::Fail | Kind::LetRec(..) => false,
         Kind::Lam(..) => return true,
         Kind::App(f, args) => match f.kind {
-            Kind::Global(d) => pure[d],
+            // What it returns may have an effect when that is called.
+            Kind::Global(d) => pure[d].is_some_and(|n| args.len() <= n),
             Kind::Prim(p) => p.info().pure && args.len() <= p.info().params.len(),
             _ => false,
         },
@@ -865,7 +881,7 @@ fn is_pure(t: &Term, pure: &IndexVec<DefId, bool>) -> bool {
 
 /// Drops what is unused, uses first.
 struct Tidy<'a> {
-    pure: &'a IndexVec<DefId, bool>,
+    pure: &'a IndexVec<DefId, Option<usize>>,
     /// How many times each variable is used in the code kept so far.
     uses: HashMap<Var, usize>,
     jumps: HashMap<Label, usize>,

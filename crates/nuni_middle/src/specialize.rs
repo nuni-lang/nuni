@@ -6,7 +6,7 @@
 //! arguments (lambda lifting: Johnsson, "Lambda Lifting: Transforming Programs to Recursive
 //! Equations", FPCA 1985), so a function value is always a definition or a primitive applied
 //! to too few arguments; and a definition whose body is such a value takes the missing
-//! arguments itself. Then the program is copied from its roots, a definition once per *shape*
+//! arguments itself ([`crate::arity`]). Then the program is copied from its roots, a definition once per *shape*
 //! of its arguments: for an argument that is a known function, which one, and the shapes of
 //! what it holds. The copy takes the held values in the function's place. This is constructor
 //! specialization (Peyton Jones, "Call-pattern Specialisation for Haskell Programs", ICFP
@@ -27,6 +27,7 @@ use nuni_base::hash::FxHashMap as HashMap;
 use nuni_base::{ByteRange, IndexVec, NO_NAME, Symbol};
 use nuni_core::{Core, DefId, Prim, Shapes, Type, TypeId, UnionId};
 
+use crate::arity::{apply, arity, parameters};
 use crate::term::{Function, Kind, Label, Program, Term, Var, deep};
 
 /// How deep the functions in a shape nest.
@@ -47,7 +48,7 @@ const COPIES: usize = 8;
 pub fn specialize(core: &Core, roots: &[DefId]) -> (Core, Vec<DefId>) {
     deep(|| {
         let mut program = lift(Program::new(core));
-        expand(&mut program);
+        arity(&mut program, roots);
         let (program, roots) = Specializer::run(program, roots, core.defs.len());
         (program.core(), roots)
     })
@@ -152,77 +153,6 @@ impl Lifter<'_> {
         }
         t.each_child_mut(|x| self.resolve(x, ids, held));
     }
-}
-
-/// Gives each definition whose body is a function applied to too few arguments the missing
-/// parameters, until none is left. What such a body holds must cost nothing to make again, as
-/// it is made at each call.
-fn expand(program: &mut Program) {
-    let mut again = true;
-    while again {
-        again = false;
-        for d in 0..program.defs.len() as u32 {
-            let d = DefId(d);
-            let Some(missing) = missing(program, &program.defs[d].body) else { continue };
-            let body = std::mem::replace(&mut program.defs[d].body, nothing());
-            let (name, span) = (program.defs[d].site.name, body.span);
-            let (types, result) = parameters(&program.core, body.ty, missing);
-            let params: Vec<Var> = types.into_iter().map(|t| program.var(name, t)).collect();
-            let args = params.iter().map(|&p| Term::new(Kind::Var(p), program.type_of(p), span));
-            let args: Vec<Term> = args.collect();
-            program.defs[d].body = apply(body, args, result, span);
-            program.defs[d].params.extend(params);
-            again = true;
-        }
-    }
-}
-
-/// How many arguments `t` lacks, if it is a known function applied to too few, all free to
-/// make again.
-fn missing(program: &Program, t: &Term) -> Option<usize> {
-    let (f, args) = match &t.kind {
-        Kind::App(f, args) => (&**f, &args[..]),
-        _ => (t, &[][..]),
-    };
-    let arity = arity(program, f)?;
-    let free = |x: &Term| x.is_atom() || missing(program, x).is_some();
-    (args.len() < arity && args.iter().all(free)).then(|| arity - args.len())
-}
-
-/// How many arguments the function `f` names takes, if it names one.
-fn arity(program: &Program, f: &Term) -> Option<usize> {
-    let n = match f.kind {
-        Kind::Global(d) => program.defs[d].params.len(),
-        Kind::Prim(p) => p.info().params.len(),
-        _ => 0,
-    };
-    (n > 0).then_some(n)
-}
-
-/// The types of the first `n` parameters of a function of type `ty`, and what is left.
-fn parameters(core: &Core, mut ty: TypeId, n: usize) -> (Vec<TypeId>, TypeId) {
-    let mut params = Vec::with_capacity(n);
-    for _ in 0..n {
-        let Type::Fn([a, r]) = core.types[ty] else { unreachable!("a function's type") };
-        params.push(a);
-        ty = r;
-    }
-    (params, ty)
-}
-
-/// `f` applied to `args`, one application if `f` is one, which must lack them all.
-fn apply(f: Term, args: Vec<Term>, ty: TypeId, span: ByteRange) -> Term {
-    if args.is_empty() {
-        return f;
-    }
-    let (f, args) = match f.kind {
-        Kind::App(g, mut first) => {
-            first.extend(args);
-            (g, first)
-        }
-        _ => (Box::new(f), args),
-    };
-    Term::new(Kind::App(f, args), ty, span)
 }
 
 /// A function known at compile time.
@@ -510,8 +440,13 @@ impl Specializer {
         if rest.is_empty() {
             return Held::Any(call);
         }
-        let rest = rest.into_iter().map(|h| self.value(h, span)).collect();
-        Held::Any(Term::new(Kind::App(Box::new(call), rest), ty, span))
+        let rest: Vec<Term> = rest.into_iter().map(|h| self.value(h, span)).collect();
+        // All arguments of one call are worked out before it.
+        if rest.iter().all(Term::is_atom) {
+            Held::Any(Term::new(Kind::App(Box::new(call), rest), ty, span))
+        } else {
+            Held::Any(apply(call, rest, ty, span))
+        }
     }
 
     /// The call of `head` on `args`, as many as it takes: of its copy for their shapes.
