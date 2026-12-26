@@ -1,4 +1,4 @@
-//! Patterns (`Parse/Pattern.hs`).
+//! Patterns.
 //!
 //! ```text
 //! pattern ::= part ("::" part)* ("as" lower)?   -- `PCons` is flat; `PAs` wraps the chain
@@ -39,7 +39,7 @@ impl Parser<'_> {
         )
     }
 
-    /// A full pattern (`Parse/Pattern.hs` `expression`), one level of nesting.
+    /// A full pattern, one level of nesting.
     pub(super) fn pattern(&mut self) {
         self.nested(|p| {
             let m = p.mark();
@@ -67,7 +67,7 @@ impl Parser<'_> {
         self.nested(Self::pattern_term);
     }
 
-    /// One pattern term (`Parse/Pattern.hs` `term`).
+    /// One pattern term.
     fn pattern_term(&mut self) {
         let m = self.mark();
         match self.peek() {

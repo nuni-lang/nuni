@@ -1,9 +1,9 @@
 -- nuni-test: types.def
 -- expect: accept
--- expect-type: isEven : t0 -> elm/core:Basics.Bool
--- expect-type: isOdd : t0 -> elm/core:Basics.Bool
--- expect-resolved: isEven = app:Main.isOdd,elm/core:Basics.eq,elm/core:Basics.sub ; elm/core:Basics.eq(_,_) elm/core:Basics.sub(_,_)
--- expect-resolved: isOdd = app:Main.isEven,elm/core:Basics.eq,elm/core:Basics.sub ; elm/core:Basics.eq(_,_) elm/core:Basics.sub(_,_)
+-- expect-type: isEven : t0 -> nuni/core:Basics.Bool
+-- expect-type: isOdd : t0 -> nuni/core:Basics.Bool
+-- expect-resolved: isEven = app:Main.isOdd,nuni/core:Basics.eq,nuni/core:Basics.sub ; nuni/core:Basics.eq(_,_) nuni/core:Basics.sub(_,_)
+-- expect-resolved: isOdd = app:Main.isEven,nuni/core:Basics.eq,nuni/core:Basics.sub ; nuni/core:Basics.eq(_,_) nuni/core:Basics.sub(_,_)
 module Main exposing (..)
 
 

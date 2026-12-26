@@ -1,7 +1,8 @@
 // Identifier character tables (generated; do not edit).
 //
-// Source: Unicode 7.0.0 UnicodeData.txt (sha256 bfa3da58ea982199829e1107ac5a9a544b83100470a2d0cc28fb50ec234cb840), equal to elm 0.19.1's verdicts on every non-ASCII code point. Each table lists the inclusive ranges of non-ASCII code points in
-// the class, sorted; ASCII is handled by the lexer directly.
+// Source: Unicode 7.0.0 UnicodeData.txt (sha256
+// bfa3da58ea982199829e1107ac5a9a544b83100470a2d0cc28fb50ec234cb840). Each table lists the inclusive
+// ranges of non-ASCII code points in the class, sorted; ASCII is handled by the lexer directly.
 
 /// Non-ASCII code points that may start a lower name (GHC `isLower`).
 pub static LOWER_START: [(u32, u32); 624] = [

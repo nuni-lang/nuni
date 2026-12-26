@@ -19,7 +19,6 @@ use std::path::Path;
 
 use nuni_base::rng::SplitMix64;
 
-use crate::header::TEST_ELM_JSON;
 use crate::mutate::{Operator, mutate};
 
 /// A generator.
@@ -74,11 +73,9 @@ pub struct Program {
 }
 
 impl Program {
-    /// Writes the program as a directory test: `elm.json` (the prelude's application) and
-    /// `src/`.
+    /// Writes the program as a directory test, its modules under `src/`.
     pub fn write(&self, dir: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(dir.join("src"))?;
-        std::fs::write(dir.join("elm.json"), TEST_ELM_JSON)?;
         for (path, text) in &self.modules {
             std::fs::write(dir.join("src").join(path), text)?;
         }
@@ -105,8 +102,8 @@ fn mutant(rng: &mut SplitMix64) -> Program {
     }
 }
 
-/// A name for the `k`-th fresh binder: no two binders of a program share one (Elm forbids
-/// shadowing).
+/// A name for the `k`-th fresh binder: no two binders of a program share one (shadowing is an
+/// error).
 fn fresh(prefix: &str, k: &mut usize) -> String {
     *k += 1;
     format!("{prefix}{k}")

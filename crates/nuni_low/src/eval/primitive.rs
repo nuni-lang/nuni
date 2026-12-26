@@ -426,7 +426,7 @@ mod tests {
     }
 
     #[test]
-    fn elm_integer_operations() {
+    fn integer_operations() {
         let (min, max) = (i64::MIN, i64::MAX);
         for (op, a, b, expected) in [
             (Prim::Add, max, 1, min),
@@ -458,7 +458,7 @@ mod tests {
     }
 
     #[test]
-    fn elm_float_operations() {
+    fn float_operations() {
         let real = |x: f64| Value::Float(x.to_bits());
         let mut heap = Heap::new(1024);
         for (x, n) in [

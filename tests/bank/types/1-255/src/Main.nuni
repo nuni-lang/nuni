@@ -1,10 +1,10 @@
 -- expect: accept
--- expect-type: v12 : elm/core:String.String -> elm/core:String.String
--- expect-type: v3 : t0 -> { t1 | a : elm/core:Basics.Int } -> elm/core:Basics.Bool
--- expect-type: v9 : t0 -> t1 -> { a : elm/core:Basics.Int, b : t0 }
+-- expect-type: v12 : nuni/core:String.String -> nuni/core:String.String
+-- expect-type: v3 : t0 -> { t1 | a : nuni/core:Basics.Int } -> nuni/core:Basics.Bool
+-- expect-type: v9 : t0 -> t1 -> { a : nuni/core:Basics.Int, b : t0 }
 -- expect-resolved: v12 = ;
--- expect-resolved: v3 = app:Main.B,elm/core:Basics.add,elm/core:Basics.eq,elm/core:Basics.lt,elm/core:List.length,elm/core:String.fromInt ; elm/core:Basics.eq(_,_) elm/core:Basics.lt(_,_) elm/core:Basics.lt(_,elm/core:Basics.add(_,_))
--- expect-resolved: v9 = elm/core:List.length ;
+-- expect-resolved: v3 = app:Main.B,nuni/core:Basics.add,nuni/core:Basics.eq,nuni/core:Basics.lt,nuni/core:List.length,nuni/core:String.fromInt ; nuni/core:Basics.eq(_,_) nuni/core:Basics.lt(_,_) nuni/core:Basics.lt(_,nuni/core:Basics.add(_,_))
+-- expect-resolved: v9 = nuni/core:List.length ;
 module Main exposing (..)
 
 

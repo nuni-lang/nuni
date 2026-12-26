@@ -1,12 +1,11 @@
 # 2. Layout
 
-Elm has no layout keywords: indentation alone delimits declarations, `case` branches and
+There are no layout keywords: indentation alone delimits declarations, `case` branches and
 `let` definitions. The rules compare columns (chapter 1, `lex.whitespace.cr-column`) with an
-*indent*, a column the parser carries (elm 0.19.1 `Parse/Space.hs`, `Parse/Primitives.hs`).
+*indent*, a column the parser carries.
 
 <a id="layout.column.long"></a>
-**[layout.column.long]** Columns do not wrap: a line may be as long as its file. (Elm 0.19.1 counts
-them modulo 65,536.)
+**[layout.column.long]** Columns do not wrap: a line may be as long as its file.
 
 <a id="layout.top-level"></a>
 **[layout.top-level]** Every top-level item (the header, an import, a declaration) starts at

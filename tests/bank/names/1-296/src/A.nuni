@@ -1,11 +1,11 @@
 -- expect: accept
--- expect-type: a1 : elm/core:Basics.Int
--- expect-type: a2 : elm/core:Basics.Int
--- expect-type: a3 : elm/core:Basics.Int
--- expect-type: a4 : elm/core:Basics.Int
--- expect-type: a5 : elm/core:Basics.Int
--- expect-type: common : elm/core:Basics.Int
--- expect-type: hidden : elm/core:Basics.Int
+-- expect-type: a1 : nuni/core:Basics.Int
+-- expect-type: a2 : nuni/core:Basics.Int
+-- expect-type: a3 : nuni/core:Basics.Int
+-- expect-type: a4 : nuni/core:Basics.Int
+-- expect-type: a5 : nuni/core:Basics.Int
+-- expect-type: common : nuni/core:Basics.Int
+-- expect-type: hidden : nuni/core:Basics.Int
 -- expect-resolved: a1 = ;
 -- expect-resolved: a2 = ;
 -- expect-resolved: a3 = ;

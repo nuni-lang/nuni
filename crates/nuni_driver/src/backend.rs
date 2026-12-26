@@ -243,7 +243,7 @@ fn first_step(core: &mut Core, main: DefId, names: &Interner) -> Option<DefId> {
     let (host, name) = (names.get("Host")?, names.get("perform")?);
     let perform = core.defs.iter_enumerated().find_map(|(d, def)| {
         let home = def.site.home;
-        ((home.author, home.project, home.module, def.site.name) == (Symbol::ELM, Symbol::CORE, host, name))
+        ((home.author, home.project, home.module, def.site.name) == (Symbol::NUNI, Symbol::CORE, host, name))
             .then_some(d)
     })?;
     let takes = core.defs[perform].ty;

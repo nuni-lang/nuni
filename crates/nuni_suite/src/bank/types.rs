@@ -1,9 +1,9 @@
-//! The `types` generator: one module over a union `U`, a record alias `R` and the prelude's
-//! `Int`, `String`, `Bool`, `List Int` and `Maybe String`. Every expression is generated at a
-//! type, so a program is well typed unless it carries the one planted error: an operand of
-//! another type where an operator or constructor needs one (`e + "x"`, `A "x"`), which no
-//! context can make well typed. Binders are fresh (Elm forbids shadowing); `if`, `case` and
-//! `let` start on their own line, so the layout is always Elm's.
+//! The `types` generator: one module over a union `U`, a record alias `R` and the library's `Int`,
+//! `String`, `Bool`, `List Int` and `Maybe String`. Every expression is generated at a type, so a
+//! program is well typed unless it carries the one planted error: an operand of another type where
+//! an operator or constructor needs one (`e + "x"`, `A "x"`), which no context can make well typed.
+//! Binders are fresh (shadowing is an error); `if`, `case` and `let` start on their own line, so
+//! the layout is always right.
 
 use nuni_base::rng::SplitMix64;
 

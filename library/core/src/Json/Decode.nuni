@@ -18,8 +18,8 @@ module Json.Decode exposing
             |> required "url" string
             |> optional "tags" (list string) []
 
-    decodeString link """{ "url": "https://elm-lang.org" }"""
-        == Ok { url = "https://elm-lang.org", tags = [] }
+    decodeString link """{ "url": "https://example.org" }"""
+        == Ok { url = "https://example.org", tags = [] }
 
 
 # Reading
@@ -56,9 +56,9 @@ module Json.Decode exposing
 import Basics exposing (..)
 import Char
 import Dict exposing (Dict)
-import Elm.Kernel.Bytes
-import Elm.Kernel.Host
-import Elm.Kernel.String
+import Nuni.Kernel.Bytes
+import Nuni.Kernel.Host
+import Nuni.Kernel.String
 import Host exposing (Json(..), JsonDecoder(..), Problem(..), boolAt, expected, floatAt, intAt, stringAt)
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
@@ -645,76 +645,76 @@ map8 f a b c d e g h i =
 
 size : String -> Int
 size =
-    Elm.Kernel.String.byteLength
+    Nuni.Kernel.String.byteLength
 
 
 validBytes : String -> Int
 validBytes =
-    Elm.Kernel.Bytes.valid
+    Nuni.Kernel.Bytes.valid
 
 
 sliceBytes : String -> Int -> Int -> String
 sliceBytes =
-    Elm.Kernel.Bytes.slice
+    Nuni.Kernel.Bytes.slice
 
 
 parse : String -> String
 parse =
-    Elm.Kernel.Host.jsonParse
+    Nuni.Kernel.Host.jsonParse
 
 
 problemAt : Int -> Int
 problemAt =
-    Elm.Kernel.Host.jsonProblem
+    Nuni.Kernel.Host.jsonProblem
 
 
 problemIs : Int -> String
 problemIs =
-    Elm.Kernel.Host.jsonReason
+    Nuni.Kernel.Host.jsonReason
 
 
 {-| 0 null, 1 a Bool, 2 a whole number, 3 another, 4 a string, 5 one with escapes, 6 an array, 7 an object.
 -}
 kindOf : String -> Int -> Int
 kindOf =
-    Elm.Kernel.Host.jsonKind
+    Nuni.Kernel.Host.jsonKind
 
 
 after : String -> Int -> Int
 after =
-    Elm.Kernel.Host.jsonNext
+    Nuni.Kernel.Host.jsonNext
 
 
 find : String -> String -> Int -> String -> Int
 find =
-    Elm.Kernel.Host.jsonFind
+    Nuni.Kernel.Host.jsonFind
 
 
 textOf : String -> String -> Int -> String
 textOf =
-    Elm.Kernel.Host.jsonText
+    Nuni.Kernel.Host.jsonText
 
 
 boolOf : String -> Int -> Bool
 boolOf =
-    Elm.Kernel.Host.jsonBool
+    Nuni.Kernel.Host.jsonBool
 
 
 fits : String -> String -> Int -> Bool
 fits =
-    Elm.Kernel.Host.jsonFits
+    Nuni.Kernel.Host.jsonFits
 
 
 intOf : String -> String -> Int -> Int
 intOf =
-    Elm.Kernel.Host.jsonInt
+    Nuni.Kernel.Host.jsonInt
 
 
 pushString : String -> String -> String
 pushString =
-    Elm.Kernel.Host.jsonPushString
+    Nuni.Kernel.Host.jsonPushString
 
 
 floatOf : String -> String -> Int -> Float
 floatOf =
-    Elm.Kernel.Host.jsonFloat
+    Nuni.Kernel.Host.jsonFloat

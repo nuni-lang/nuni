@@ -1,0 +1,11 @@
+-- nuni-test: main.recursive
+-- expect: accept
+module Main exposing (..)
+
+import Console
+import Task exposing (Task)
+
+
+main : Task String ()
+main =
+    Console.print "a" |> Task.andThen (\_ -> main)

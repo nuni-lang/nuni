@@ -44,8 +44,8 @@ import Basics exposing (..)
 import Maybe exposing (..)
 import List exposing (..)
 import Bitwise
-import Elm.Kernel.Dict
-import Elm.Kernel.List
+import Nuni.Kernel.Dict
+import Nuni.Kernel.List
 import Tuple
 
 
@@ -80,11 +80,11 @@ that lets you look up a `String` (such as user names) and find the associated
       }
 -}
 type Dict k v
-    = Few_elm_builtin (List (k,v))
-    | Table_elm_builtin (List Int) (List (k,v))
-    | Parts_elm_builtin Int (List (Dict k v))
-    | RBNode_elm_builtin NColor k v (Dict k v) (Dict k v)
-    | Crowded_elm_builtin Int (Dict k v)
+    = Few_nuni_builtin (List (k,v))
+    | Table_nuni_builtin (List Int) (List (k,v))
+    | Parts_nuni_builtin Int (List (Dict k v))
+    | RBNode_nuni_builtin NColor k v (Dict k v) (Dict k v)
+    | Crowded_nuni_builtin Int (Dict k v)
 
 
 -- Equal if they have the same keys with the same values, however they were made.
@@ -96,7 +96,7 @@ instance (Eq k, Eq v) => Eq (Dict k v) where
 {-| Create an empty dictionary. -}
 empty : Dict k v
 empty =
-  Few_elm_builtin []
+  Few_nuni_builtin []
 
 
 {-| Get the value associated with a key. If the key is not found, return
@@ -123,7 +123,7 @@ getTree : Ord k => k -> Dict k v -> Maybe v
 getTree targetKey dict =
   case dict of
 
-    RBNode_elm_builtin _ key value left right ->
+    RBNode_nuni_builtin _ key value left right ->
       case compare targetKey key of
         LT ->
           getTree targetKey left
@@ -153,16 +153,16 @@ member key dict =
 size : Dict k v -> Int
 size dict =
   case dict of
-    Few_elm_builtin list ->
+    Few_nuni_builtin list ->
       length list
 
-    Table_elm_builtin _ list ->
+    Table_nuni_builtin _ list ->
       length list
 
-    Parts_elm_builtin n _ ->
+    Parts_nuni_builtin n _ ->
       n
 
-    Crowded_elm_builtin n _ ->
+    Crowded_nuni_builtin n _ ->
       n
 
     _ ->
@@ -172,7 +172,7 @@ size dict =
 sizeHelp : Int -> Dict k v -> Int
 sizeHelp n dict =
   case dict of
-    RBNode_elm_builtin _ _ _ left right ->
+    RBNode_nuni_builtin _ _ _ left right ->
       sizeHelp (sizeHelp (n+1) right) left
 
     _ ->
@@ -186,7 +186,7 @@ sizeHelp n dict =
 isEmpty : Dict k v -> Bool
 isEmpty dict =
   case dict of
-    Few_elm_builtin [] ->
+    Few_nuni_builtin [] ->
       True
 
     _ ->
@@ -208,8 +208,8 @@ insertTree : Ord k => k -> v -> Dict k v -> Dict k v
 insertTree key value dict =
   -- Root node is always Black
   case insertHelp key value dict of
-    RBNode_elm_builtin Red k v l r ->
-      RBNode_elm_builtin Black k v l r
+    RBNode_nuni_builtin Red k v l r ->
+      RBNode_nuni_builtin Black k v l r
 
     x ->
       x
@@ -218,13 +218,13 @@ insertTree key value dict =
 insertHelp : Ord k => k -> v -> Dict k v -> Dict k v
 insertHelp key value dict =
   case dict of
-    RBNode_elm_builtin nColor nKey nValue nLeft nRight ->
+    RBNode_nuni_builtin nColor nKey nValue nLeft nRight ->
       case compare key nKey of
         LT ->
           balance nColor nKey nValue (insertHelp key value nLeft) nRight
 
         EQ ->
-          RBNode_elm_builtin nColor nKey value nLeft nRight
+          RBNode_nuni_builtin nColor nKey value nLeft nRight
 
         GT ->
           balance nColor nKey nValue nLeft (insertHelp key value nRight)
@@ -232,37 +232,37 @@ insertHelp key value dict =
     _ ->
       -- New nodes are always red. If it violates the rules, it will be fixed
       -- when balancing.
-      RBNode_elm_builtin Red key value empty empty
+      RBNode_nuni_builtin Red key value empty empty
 
 
 balance : NColor -> k -> v -> Dict k v -> Dict k v -> Dict k v
 balance color key value left right =
   case right of
-    RBNode_elm_builtin Red rK rV rLeft rRight ->
+    RBNode_nuni_builtin Red rK rV rLeft rRight ->
       case left of
-        RBNode_elm_builtin Red lK lV lLeft lRight ->
-          RBNode_elm_builtin
+        RBNode_nuni_builtin Red lK lV lLeft lRight ->
+          RBNode_nuni_builtin
             Red
             key
             value
-            (RBNode_elm_builtin Black lK lV lLeft lRight)
-            (RBNode_elm_builtin Black rK rV rLeft rRight)
+            (RBNode_nuni_builtin Black lK lV lLeft lRight)
+            (RBNode_nuni_builtin Black rK rV rLeft rRight)
 
         _ ->
-          RBNode_elm_builtin color rK rV (RBNode_elm_builtin Red key value left rLeft) rRight
+          RBNode_nuni_builtin color rK rV (RBNode_nuni_builtin Red key value left rLeft) rRight
 
     _ ->
       case left of
-        RBNode_elm_builtin Red lK lV (RBNode_elm_builtin Red llK llV llLeft llRight) lRight ->
-          RBNode_elm_builtin
+        RBNode_nuni_builtin Red lK lV (RBNode_nuni_builtin Red llK llV llLeft llRight) lRight ->
+          RBNode_nuni_builtin
             Red
             lK
             lV
-            (RBNode_elm_builtin Black llK llV llLeft llRight)
-            (RBNode_elm_builtin Black key value lRight right)
+            (RBNode_nuni_builtin Black llK llV llLeft llRight)
+            (RBNode_nuni_builtin Black key value lRight right)
 
         _ ->
-          RBNode_elm_builtin color key value left right
+          RBNode_nuni_builtin color key value left right
 
 
 {-| Remove a key-value pair from a dictionary. If the key is not found,
@@ -280,8 +280,8 @@ removeTree : Ord k => k -> Dict k v -> Dict k v
 removeTree key dict =
   -- Root node is always Black
   case removeHelp key dict of
-    RBNode_elm_builtin Red k v l r ->
-      RBNode_elm_builtin Black k v l r
+    RBNode_nuni_builtin Red k v l r ->
+      RBNode_nuni_builtin Black k v l r
 
     x ->
       x
@@ -296,24 +296,24 @@ up again.
 removeHelp : Ord k => k -> Dict k v -> Dict k v
 removeHelp targetKey dict =
   case dict of
-    RBNode_elm_builtin color key value left right ->
+    RBNode_nuni_builtin color key value left right ->
       if targetKey < key then
         case left of
-          RBNode_elm_builtin Black _ _ lLeft _ ->
+          RBNode_nuni_builtin Black _ _ lLeft _ ->
             case lLeft of
-              RBNode_elm_builtin Red _ _ _ _ ->
-                RBNode_elm_builtin color key value (removeHelp targetKey left) right
+              RBNode_nuni_builtin Red _ _ _ _ ->
+                RBNode_nuni_builtin color key value (removeHelp targetKey left) right
 
               _ ->
                 case moveRedLeft dict of
-                  RBNode_elm_builtin nColor nKey nValue nLeft nRight ->
+                  RBNode_nuni_builtin nColor nKey nValue nLeft nRight ->
                     balance nColor nKey nValue (removeHelp targetKey nLeft) nRight
 
                   _ ->
                     empty
 
           _ ->
-            RBNode_elm_builtin color key value (removeHelp targetKey left) right
+            RBNode_nuni_builtin color key value (removeHelp targetKey left) right
       else
         removeHelpEQGT targetKey (removeHelpPrepEQGT targetKey dict color key value left right)
 
@@ -324,20 +324,20 @@ removeHelp targetKey dict =
 removeHelpPrepEQGT : Ord k => k -> Dict k v -> NColor -> k -> v -> Dict k v -> Dict k v -> Dict k v
 removeHelpPrepEQGT targetKey dict color key value left right =
   case left of
-    RBNode_elm_builtin Red lK lV lLeft lRight ->
-      RBNode_elm_builtin
+    RBNode_nuni_builtin Red lK lV lLeft lRight ->
+      RBNode_nuni_builtin
         color
         lK
         lV
         lLeft
-        (RBNode_elm_builtin Red key value lRight right)
+        (RBNode_nuni_builtin Red key value lRight right)
 
     _ ->
       case right of
-        RBNode_elm_builtin Black _ _ (RBNode_elm_builtin Black _ _ _ _) _ ->
+        RBNode_nuni_builtin Black _ _ (RBNode_nuni_builtin Black _ _ _ _) _ ->
           moveRedRight dict
 
-        RBNode_elm_builtin Black _ _ (Few_elm_builtin _) _ ->
+        RBNode_nuni_builtin Black _ _ (Few_nuni_builtin _) _ ->
           moveRedRight dict
 
         _ ->
@@ -350,10 +350,10 @@ pair with the key-value pair of the left-most node on the right side (the closes
 removeHelpEQGT : Ord k => k -> Dict k v -> Dict k v
 removeHelpEQGT targetKey dict =
   case dict of
-    RBNode_elm_builtin color key value left right ->
+    RBNode_nuni_builtin color key value left right ->
       if targetKey == key then
         case getMin right of
-          RBNode_elm_builtin _ minKey minValue _ _ ->
+          RBNode_nuni_builtin _ minKey minValue _ _ ->
             balance color minKey minValue left (removeMin right)
 
           _ ->
@@ -368,7 +368,7 @@ removeHelpEQGT targetKey dict =
 getMin : Dict k v -> Dict k v
 getMin dict =
   case dict of
-    RBNode_elm_builtin _ _ _ ((RBNode_elm_builtin _ _ _ _ _) as left) _ ->
+    RBNode_nuni_builtin _ _ _ ((RBNode_nuni_builtin _ _ _ _ _) as left) _ ->
       getMin left
 
     _ ->
@@ -378,23 +378,23 @@ getMin dict =
 removeMin : Dict k v -> Dict k v
 removeMin dict =
   case dict of
-    RBNode_elm_builtin color key value ((RBNode_elm_builtin lColor _ _ lLeft _) as left) right ->
+    RBNode_nuni_builtin color key value ((RBNode_nuni_builtin lColor _ _ lLeft _) as left) right ->
       case lColor of
         Black ->
           case lLeft of
-            RBNode_elm_builtin Red _ _ _ _ ->
-              RBNode_elm_builtin color key value (removeMin left) right
+            RBNode_nuni_builtin Red _ _ _ _ ->
+              RBNode_nuni_builtin color key value (removeMin left) right
 
             _ ->
               case moveRedLeft dict of
-                RBNode_elm_builtin nColor nKey nValue nLeft nRight ->
+                RBNode_nuni_builtin nColor nKey nValue nLeft nRight ->
                   balance nColor nKey nValue (removeMin nLeft) nRight
 
                 _ ->
                   empty
 
         _ ->
-          RBNode_elm_builtin color key value (removeMin left) right
+          RBNode_nuni_builtin color key value (removeMin left) right
 
     _ ->
       empty
@@ -403,31 +403,31 @@ removeMin dict =
 moveRedLeft : Dict k v -> Dict k v
 moveRedLeft dict =
   case dict of
-    RBNode_elm_builtin clr k v (RBNode_elm_builtin lClr lK lV lLeft lRight) (RBNode_elm_builtin rClr rK rV ((RBNode_elm_builtin Red rlK rlV rlL rlR) as rLeft) rRight) ->
-      RBNode_elm_builtin
+    RBNode_nuni_builtin clr k v (RBNode_nuni_builtin lClr lK lV lLeft lRight) (RBNode_nuni_builtin rClr rK rV ((RBNode_nuni_builtin Red rlK rlV rlL rlR) as rLeft) rRight) ->
+      RBNode_nuni_builtin
         Red
         rlK
         rlV
-        (RBNode_elm_builtin Black k v (RBNode_elm_builtin Red lK lV lLeft lRight) rlL)
-        (RBNode_elm_builtin Black rK rV rlR rRight)
+        (RBNode_nuni_builtin Black k v (RBNode_nuni_builtin Red lK lV lLeft lRight) rlL)
+        (RBNode_nuni_builtin Black rK rV rlR rRight)
 
-    RBNode_elm_builtin clr k v (RBNode_elm_builtin lClr lK lV lLeft lRight) (RBNode_elm_builtin rClr rK rV rLeft rRight) ->
+    RBNode_nuni_builtin clr k v (RBNode_nuni_builtin lClr lK lV lLeft lRight) (RBNode_nuni_builtin rClr rK rV rLeft rRight) ->
       case clr of
         Black ->
-          RBNode_elm_builtin
+          RBNode_nuni_builtin
             Black
             k
             v
-            (RBNode_elm_builtin Red lK lV lLeft lRight)
-            (RBNode_elm_builtin Red rK rV rLeft rRight)
+            (RBNode_nuni_builtin Red lK lV lLeft lRight)
+            (RBNode_nuni_builtin Red rK rV rLeft rRight)
 
         Red ->
-          RBNode_elm_builtin
+          RBNode_nuni_builtin
             Black
             k
             v
-            (RBNode_elm_builtin Red lK lV lLeft lRight)
-            (RBNode_elm_builtin Red rK rV rLeft rRight)
+            (RBNode_nuni_builtin Red lK lV lLeft lRight)
+            (RBNode_nuni_builtin Red rK rV rLeft rRight)
 
     _ ->
       dict
@@ -436,31 +436,31 @@ moveRedLeft dict =
 moveRedRight : Dict k v -> Dict k v
 moveRedRight dict =
   case dict of
-    RBNode_elm_builtin clr k v (RBNode_elm_builtin lClr lK lV (RBNode_elm_builtin Red llK llV llLeft llRight) lRight) (RBNode_elm_builtin rClr rK rV rLeft rRight) ->
-      RBNode_elm_builtin
+    RBNode_nuni_builtin clr k v (RBNode_nuni_builtin lClr lK lV (RBNode_nuni_builtin Red llK llV llLeft llRight) lRight) (RBNode_nuni_builtin rClr rK rV rLeft rRight) ->
+      RBNode_nuni_builtin
         Red
         lK
         lV
-        (RBNode_elm_builtin Black llK llV llLeft llRight)
-        (RBNode_elm_builtin Black k v lRight (RBNode_elm_builtin Red rK rV rLeft rRight))
+        (RBNode_nuni_builtin Black llK llV llLeft llRight)
+        (RBNode_nuni_builtin Black k v lRight (RBNode_nuni_builtin Red rK rV rLeft rRight))
 
-    RBNode_elm_builtin clr k v (RBNode_elm_builtin lClr lK lV lLeft lRight) (RBNode_elm_builtin rClr rK rV rLeft rRight) ->
+    RBNode_nuni_builtin clr k v (RBNode_nuni_builtin lClr lK lV lLeft lRight) (RBNode_nuni_builtin rClr rK rV rLeft rRight) ->
       case clr of
         Black ->
-          RBNode_elm_builtin
+          RBNode_nuni_builtin
             Black
             k
             v
-            (RBNode_elm_builtin Red lK lV lLeft lRight)
-            (RBNode_elm_builtin Red rK rV rLeft rRight)
+            (RBNode_nuni_builtin Red lK lV lLeft lRight)
+            (RBNode_nuni_builtin Red rK rV rLeft rRight)
 
         Red ->
-          RBNode_elm_builtin
+          RBNode_nuni_builtin
             Black
             k
             v
-            (RBNode_elm_builtin Red lK lV lLeft lRight)
-            (RBNode_elm_builtin Red rK rV rLeft rRight)
+            (RBNode_nuni_builtin Red lK lV lLeft lRight)
+            (RBNode_nuni_builtin Red rK rV rLeft rRight)
 
     _ ->
       dict
@@ -482,8 +482,8 @@ updateTree targetKey alter dictionary =
     ( original, True ) ->
       removeTree targetKey original
 
-    ( RBNode_elm_builtin Red k v l r, False ) ->
-      RBNode_elm_builtin Black k v l r
+    ( RBNode_nuni_builtin Red k v l r, False ) ->
+      RBNode_nuni_builtin Black k v l r
 
     ( updated, False ) ->
       updated
@@ -494,7 +494,7 @@ updateTree targetKey alter dictionary =
 updateHelp : Ord k => k -> (Maybe v -> Maybe v) -> Dict k v -> (Dict k v, Bool)
 updateHelp targetKey alter dict =
   case dict of
-    RBNode_elm_builtin color key value left right ->
+    RBNode_nuni_builtin color key value left right ->
       case compare targetKey key of
         LT ->
           let
@@ -506,7 +506,7 @@ updateHelp targetKey alter dict =
         EQ ->
           case alter (Just value) of
             Just updatedValue ->
-              ( RBNode_elm_builtin color key updatedValue left right, False )
+              ( RBNode_nuni_builtin color key updatedValue left right, False )
 
             Nothing ->
               ( dict, True )
@@ -521,7 +521,7 @@ updateHelp targetKey alter dict =
     _ ->
       case alter Nothing of
         Just value ->
-          ( RBNode_elm_builtin Red targetKey value empty empty, False )
+          ( RBNode_nuni_builtin Red targetKey value empty empty, False )
 
         Nothing ->
           ( dict, True )
@@ -531,11 +531,11 @@ updateHelp targetKey alter dict =
 singleton : Ord k => k -> v -> Dict k v
 singleton key value =
   if isHashed key then
-    Few_elm_builtin [ (key,value) ]
+    Few_nuni_builtin [ (key,value) ]
 
   else
     -- Root node is always Black
-    RBNode_elm_builtin Black key value empty empty
+    RBNode_nuni_builtin Black key value empty empty
 
 
 -- COMBINE
@@ -614,20 +614,20 @@ merge leftStep bothStep rightStep leftDict rightDict initialResult =
 map : (k -> a -> b) -> Dict k a -> Dict k b
 map func dict =
   case dict of
-    Few_elm_builtin list ->
-      Few_elm_builtin (List.map (\(key,value) -> (key,func key value)) list)
+    Few_nuni_builtin list ->
+      Few_nuni_builtin (List.map (\(key,value) -> (key,func key value)) list)
 
-    Table_elm_builtin index list ->
-      Table_elm_builtin index (List.map (\(key,value) -> (key,func key value)) list)
+    Table_nuni_builtin index list ->
+      Table_nuni_builtin index (List.map (\(key,value) -> (key,func key value)) list)
 
-    Parts_elm_builtin n parts ->
-      Parts_elm_builtin n (List.map (\part -> map func part) parts)
+    Parts_nuni_builtin n parts ->
+      Parts_nuni_builtin n (List.map (\part -> map func part) parts)
 
-    Crowded_elm_builtin n tree ->
-      Crowded_elm_builtin n (map func tree)
+    Crowded_nuni_builtin n tree ->
+      Crowded_nuni_builtin n (map func tree)
 
-    RBNode_elm_builtin color key value left right ->
-      RBNode_elm_builtin color key (func key value) (map func left) (map func right)
+    RBNode_nuni_builtin color key value left right ->
+      RBNode_nuni_builtin color key (func key value) (map func left) (map func right)
 
 
 {-| Fold over the key-value pairs in a dictionary in the order of `toList`.
@@ -647,19 +647,19 @@ map func dict =
 foldl : (k -> v -> b -> b) -> b -> Dict k v -> b
 foldl func acc dict =
   case dict of
-    Few_elm_builtin list ->
+    Few_nuni_builtin list ->
       List.foldl (\(key,value) so -> func key value so) acc list
 
-    Table_elm_builtin _ list ->
+    Table_nuni_builtin _ list ->
       List.foldl (\(key,value) so -> func key value so) acc list
 
-    Parts_elm_builtin _ parts ->
+    Parts_nuni_builtin _ parts ->
       List.foldl (\part so -> foldl func so part) acc parts
 
-    Crowded_elm_builtin _ tree ->
+    Crowded_nuni_builtin _ tree ->
       foldl func acc tree
 
-    RBNode_elm_builtin _ key value left right ->
+    RBNode_nuni_builtin _ key value left right ->
       foldl func (func key value (foldl func acc left)) right
 
 
@@ -680,19 +680,19 @@ foldl func acc dict =
 foldr : (k -> v -> b -> b) -> b -> Dict k v -> b
 foldr func acc t =
   case t of
-    Few_elm_builtin list ->
+    Few_nuni_builtin list ->
       List.foldr (\(key,value) so -> func key value so) acc list
 
-    Table_elm_builtin _ list ->
+    Table_nuni_builtin _ list ->
       List.foldr (\(key,value) so -> func key value so) acc list
 
-    Parts_elm_builtin _ parts ->
+    Parts_nuni_builtin _ parts ->
       List.foldr (\part so -> foldr func so part) acc parts
 
-    Crowded_elm_builtin _ tree ->
+    Crowded_nuni_builtin _ tree ->
       foldr func acc tree
 
-    RBNode_elm_builtin _ key value left right ->
+    RBNode_nuni_builtin _ key value left right ->
       foldr func (func key value (foldr func acc right)) left
 
 
@@ -729,10 +729,10 @@ partition isGood dict =
 keys : Dict k v -> List k
 keys dict =
   case dict of
-    Few_elm_builtin list ->
+    Few_nuni_builtin list ->
       List.map Tuple.first list
 
-    Table_elm_builtin _ list ->
+    Table_nuni_builtin _ list ->
       List.map Tuple.first list
 
     _ ->
@@ -746,10 +746,10 @@ keys dict =
 values : Dict k v -> List v
 values dict =
   case dict of
-    Few_elm_builtin list ->
+    Few_nuni_builtin list ->
       List.map Tuple.second list
 
-    Table_elm_builtin _ list ->
+    Table_nuni_builtin _ list ->
       List.map Tuple.second list
 
     _ ->
@@ -761,10 +761,10 @@ particular order. -}
 toList : Dict k v -> List (k,v)
 toList dict =
   case dict of
-    Few_elm_builtin list ->
+    Few_nuni_builtin list ->
       list
 
-    Table_elm_builtin _ list ->
+    Table_nuni_builtin _ list ->
       list
 
     _ ->
@@ -786,7 +786,7 @@ fromList assocs =
 equal : (Eq k, Eq v) => Dict k v -> Dict k v -> Bool
 equal left right =
   case left of
-    RBNode_elm_builtin _ _ _ _ _ ->
+    RBNode_nuni_builtin _ _ _ _ _ ->
       toList left == toList right
 
     _ ->
@@ -821,27 +821,27 @@ many =
 -- context, as the interpreter knows the types of nothing else.
 isHashed : Eq k => k -> Bool
 isHashed =
-  Elm.Kernel.Dict.isHashed
+  Nuni.Kernel.Dict.isHashed
 
 
 hashOf : Eq k => k -> Int
 hashOf =
-  Elm.Kernel.Dict.hash
+  Nuni.Kernel.Dict.hash
 
 
 at : List a -> Int -> a
 at =
-  Elm.Kernel.List.at
+  Nuni.Kernel.List.at
 
 
 put : List a -> Int -> a -> List a
 put =
-  Elm.Kernel.List.put
+  Nuni.Kernel.List.put
 
 
 without : List a -> Int -> List a
 without =
-  Elm.Kernel.List.without
+  Nuni.Kernel.List.without
 
 
 keyAt : List (k,v) -> Int -> k
@@ -916,7 +916,7 @@ probe key wanted mask i index list =
 getTable : Ord k => k -> Dict k v -> Maybe v
 getTable key dict =
   case dict of
-    Few_elm_builtin list ->
+    Few_nuni_builtin list ->
       valueIn list (scan key 0 (length list) list)
 
     _ ->
@@ -935,16 +935,16 @@ valueIn list e =
 getHashed : Ord k => k -> Int -> Int -> Dict k v -> Maybe v
 getHashed key hash shift dict =
   case dict of
-    Few_elm_builtin list ->
+    Few_nuni_builtin list ->
       valueIn list (scan key 0 (length list) list)
 
-    Table_elm_builtin index list ->
+    Table_nuni_builtin index list ->
       valueIn list (find key hash index list)
 
-    Parts_elm_builtin _ parts ->
+    Parts_nuni_builtin _ parts ->
       getHashed key hash (shift - 4) (at parts (partOf hash shift))
 
-    Crowded_elm_builtin _ tree ->
+    Crowded_nuni_builtin _ tree ->
       getTree key tree
 
     _ ->
@@ -955,10 +955,10 @@ getHashed key hash shift dict =
 holds : Eq k => k -> Int -> Int -> Dict k v -> Maybe v
 holds key hash shift dict =
   case dict of
-    Table_elm_builtin index list ->
+    Table_nuni_builtin index list ->
       valueIn list (find key hash index list)
 
-    Parts_elm_builtin _ parts ->
+    Parts_nuni_builtin _ parts ->
       holds key hash (shift - 4) (at parts (partOf hash shift))
 
     _ ->
@@ -972,7 +972,7 @@ holds key hash shift dict =
 insertTable : Ord k => k -> v -> Dict k v -> Dict k v
 insertTable key value dict =
   case dict of
-    Few_elm_builtin list ->
+    Few_nuni_builtin list ->
       insertFew key value list
 
     _ ->
@@ -989,7 +989,7 @@ insertFew key value list =
     addFew key value list
 
   else
-    Few_elm_builtin (setValue e value list)
+    Few_nuni_builtin (setValue e value list)
 
 
 setValue : Int -> v -> List (k,v) -> List (k,v)
@@ -1004,19 +1004,19 @@ addFew key value list =
       push (key,value) list
   in
   if length all <= few then
-    Few_elm_builtin all
+    Few_nuni_builtin all
 
   else
-    Table_elm_builtin (indexed 0 (length all) all (few * 4 - 1) (List.repeat (few * 4) 0)) all
+    Table_nuni_builtin (indexed 0 (length all) all (few * 4 - 1) (List.repeat (few * 4) 0)) all
 
 
 insertHashed : Ord k => k -> v -> Int -> Int -> Dict k v -> Dict k v
 insertHashed key value hash shift dict =
   case dict of
-    Few_elm_builtin list ->
+    Few_nuni_builtin list ->
       insertFew key value list
 
-    Table_elm_builtin index list ->
+    Table_nuni_builtin index list ->
       let
         e =
           find key hash index list
@@ -1025,9 +1025,9 @@ insertHashed key value hash shift dict =
         addTo key value hash (-1 - e) shift index list
 
       else
-        Table_elm_builtin index (setValue e value list)
+        Table_nuni_builtin index (setValue e value list)
 
-    Parts_elm_builtin n parts ->
+    Parts_nuni_builtin n parts ->
       let
         i =
           partOf hash shift
@@ -1041,9 +1041,9 @@ insertHashed key value hash shift dict =
         changed =
           insertHashed key value hash (shift - 4) part
       in
-      Parts_elm_builtin (n - old + size changed) (put parts i changed)
+      Parts_nuni_builtin (n - old + size changed) (put parts i changed)
 
-    Crowded_elm_builtin n tree ->
+    Crowded_nuni_builtin n tree ->
       insertCrowded key value n tree
 
     _ ->
@@ -1053,7 +1053,7 @@ insertHashed key value hash shift dict =
 updateTable : Ord k => k -> (Maybe v -> Maybe v) -> Dict k v -> Dict k v
 updateTable key alter dict =
   case dict of
-    Few_elm_builtin list ->
+    Few_nuni_builtin list ->
       updateFew key alter list
 
     _ ->
@@ -1072,24 +1072,24 @@ updateFew key alter list =
         addFew key value list
 
       Nothing ->
-        Few_elm_builtin list
+        Few_nuni_builtin list
 
   else
     case alter (Just (valueAt list e)) of
       Just value ->
-        Few_elm_builtin (setValue e value list)
+        Few_nuni_builtin (setValue e value list)
 
       Nothing ->
-        Few_elm_builtin (without list e)
+        Few_nuni_builtin (without list e)
 
 
 updateHashed : Ord k => k -> (Maybe v -> Maybe v) -> Int -> Int -> Dict k v -> Dict k v
 updateHashed key alter hash shift dict =
   case dict of
-    Few_elm_builtin list ->
+    Few_nuni_builtin list ->
       updateFew key alter list
 
-    Table_elm_builtin index list ->
+    Table_nuni_builtin index list ->
       let
         e =
           find key hash index list
@@ -1105,12 +1105,12 @@ updateHashed key alter hash shift dict =
       else
         case alter (Just (valueAt list e)) of
           Just value ->
-            Table_elm_builtin index (setValue e value list)
+            Table_nuni_builtin index (setValue e value list)
 
           Nothing ->
             takeOut e hash index list
 
-    Parts_elm_builtin n parts ->
+    Parts_nuni_builtin n parts ->
       let
         i =
           partOf hash shift
@@ -1126,7 +1126,7 @@ updateHashed key alter hash shift dict =
       in
       joined (n - old + size changed) (put parts i changed)
 
-    Crowded_elm_builtin n tree ->
+    Crowded_nuni_builtin n tree ->
       case alter (getTree key tree) of
         Just value ->
           insertCrowded key value n tree
@@ -1141,7 +1141,7 @@ updateHashed key alter hash shift dict =
 removeTable : Ord k => k -> Dict k v -> Dict k v
 removeTable key dict =
   case dict of
-    Few_elm_builtin list ->
+    Few_nuni_builtin list ->
       removeFew key list
 
     _ ->
@@ -1155,19 +1155,19 @@ removeFew key list =
       scan key 0 (length list) list
   in
   if e < 0 then
-    Few_elm_builtin list
+    Few_nuni_builtin list
 
   else
-    Few_elm_builtin (without list e)
+    Few_nuni_builtin (without list e)
 
 
 removeHashed : Ord k => k -> Int -> Int -> Dict k v -> Dict k v
 removeHashed key hash shift dict =
   case dict of
-    Few_elm_builtin list ->
+    Few_nuni_builtin list ->
       removeFew key list
 
-    Table_elm_builtin index list ->
+    Table_nuni_builtin index list ->
       let
         e =
           find key hash index list
@@ -1178,7 +1178,7 @@ removeHashed key hash shift dict =
       else
         takeOut e hash index list
 
-    Parts_elm_builtin n parts ->
+    Parts_nuni_builtin n parts ->
       let
         i =
           partOf hash shift
@@ -1194,7 +1194,7 @@ removeHashed key hash shift dict =
       in
       joined (n - old + size changed) (put parts i changed)
 
-    Crowded_elm_builtin n tree ->
+    Crowded_nuni_builtin n tree ->
       removeCrowded key n tree
 
     _ ->
@@ -1205,31 +1205,31 @@ removeHashed key hash shift dict =
 joined : Ord k => Int -> List (Dict k v) -> Dict k v
 joined n parts =
   if n > many // 4 then
-    Parts_elm_builtin n parts
+    Parts_nuni_builtin n parts
 
   else
-    List.foldl (\part into -> foldl (\key value so -> addNew key value (hashOf key) 60 so) into part) (Few_elm_builtin []) parts
+    List.foldl (\part into -> foldl (\key value so -> addNew key value (hashOf key) 60 so) into part) (Few_nuni_builtin []) parts
 
 
 insertCrowded : Ord k => k -> v -> Int -> Dict k v -> Dict k v
 insertCrowded key value n tree =
   if isInTree key tree then
-    Crowded_elm_builtin n (insertTree key value tree)
+    Crowded_nuni_builtin n (insertTree key value tree)
 
   else
-    Crowded_elm_builtin (n + 1) (insertTree key value tree)
+    Crowded_nuni_builtin (n + 1) (insertTree key value tree)
 
 
 removeCrowded : Ord k => k -> Int -> Dict k v -> Dict k v
 removeCrowded key n tree =
   if not (isInTree key tree) then
-    Crowded_elm_builtin n tree
+    Crowded_nuni_builtin n tree
 
   else if n == 1 then
     empty
 
   else
-    Crowded_elm_builtin (n - 1) (removeTree key tree)
+    Crowded_nuni_builtin (n - 1) (removeTree key tree)
 
 
 isInTree : Ord k => k -> Dict k v -> Bool
@@ -1256,34 +1256,34 @@ addTo key value hash i shift index list =
     insertCrowded key value (n - 1) (List.foldl (\(k,v) tree -> insertTree k v tree) empty list)
 
   else if n * 4 <= room * 3 then
-    Table_elm_builtin (put index i (Bitwise.or (tag hash) n)) (push (key,value) list)
+    Table_nuni_builtin (put index i (Bitwise.or (tag hash) n)) (push (key,value) list)
 
   else if n > many && shift > 40 then
     addNew key value hash shift
-      (Parts_elm_builtin (n - 1) (split 0 (n - 1) list shift (List.repeat 16 (Few_elm_builtin []))))
+      (Parts_nuni_builtin (n - 1) (split 0 (n - 1) list shift (List.repeat 16 (Few_nuni_builtin []))))
 
   else
     let
       all =
         push (key,value) list
     in
-    Table_elm_builtin (indexed 0 n all (room * 2 - 1) (List.repeat (room * 2) 0)) all
+    Table_nuni_builtin (indexed 0 n all (room * 2 - 1) (List.repeat (room * 2) 0)) all
 
 
 addNew : Ord k => k -> v -> Int -> Int -> Dict k v -> Dict k v
 addNew key value hash shift dict =
   case dict of
-    Few_elm_builtin list ->
+    Few_nuni_builtin list ->
       addFew key value list
 
-    Table_elm_builtin index list ->
+    Table_nuni_builtin index list ->
       let
         mask =
           length index - 1
       in
       addTo key value hash (free (home hash mask) mask index) shift index list
 
-    Parts_elm_builtin n parts ->
+    Parts_nuni_builtin n parts ->
       let
         i =
           partOf hash shift
@@ -1291,9 +1291,9 @@ addNew key value hash shift dict =
         part =
           at parts i
       in
-      Parts_elm_builtin (n + 1) (put parts i (addNew key value hash (shift - 4) part))
+      Parts_nuni_builtin (n + 1) (put parts i (addNew key value hash (shift - 4) part))
 
-    Crowded_elm_builtin n tree ->
+    Crowded_nuni_builtin n tree ->
       insertCrowded key value n tree
 
     _ ->
@@ -1358,10 +1358,10 @@ takeOut e hash index list =
       slotAt (e + 1) (home hash mask) mask index
   in
   if final <= few // 2 then
-    Few_elm_builtin (without (put list e (at list final)) final)
+    Few_nuni_builtin (without (put list e (at list final)) final)
 
   else if e == final then
-    Table_elm_builtin (close gone (Bitwise.and (gone + 1) mask) mask index) (without list final)
+    Table_nuni_builtin (close gone (Bitwise.and (gone + 1) mask) mask index) (without list final)
 
   else
     let
@@ -1374,7 +1374,7 @@ takeOut e hash index list =
       there =
         put index (slotAt (final + 1) (home movedHash mask) mask index) (Bitwise.or (tag movedHash) (e + 1))
     in
-    Table_elm_builtin (close gone (Bitwise.and (gone + 1) mask) mask there) (without (put list e moved) final)
+    Table_nuni_builtin (close gone (Bitwise.and (gone + 1) mask) mask there) (without (put list e moved) final)
 
 
 -- The slot of the entry whose place is `place` - 1.

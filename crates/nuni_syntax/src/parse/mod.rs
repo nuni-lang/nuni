@@ -1,22 +1,19 @@
 //! The parser: significant tokens to a postorder CST, with recovery.
 //!
-//! Recursive descent over the significant-token view of [`Tokens`], following elm 0.19.1's
-//! `Parse/*.hs` (read as a spec, never translated):
+//! Recursive descent over the significant-token view of [`Tokens`], following `docs/spec`:
 //!
-//! - [`module`]: the header, imports, infix declarations and declarations (`Parse/Module.hs`,
-//!   `Parse/Declaration.hs`), including every Syntax-phase rule there: annotation and definition
-//!   pairing, doc comment slots;
-//! - [`types`] (`Parse/Type.hs`) and [`patterns`] (`Parse/Pattern.hs`);
-//! - [`expr`]: expressions, with `case` and `let` layout (`Parse/Expression.hs`).
+//! - [`module`]: the header, imports, infix declarations and declarations, including every
+//!   Syntax-phase rule there: annotation and definition pairing, doc comment slots;
+//! - [`types`] and [`patterns`];
+//! - [`expr`]: expressions, with `case` and `let` layout.
 //!
-//! **Layout.** A top-level declaration starts at column 1, and every other token of it is past
-//! the indent and past column 1 (`Parse/Space.hs` `checkFreshLine`, `checkIndent`). A token at
-//! column 1 therefore ends the current declaration; it is also the recovery point: tokens of
-//! a declaration that do not parse are wrapped in an [`SyntaxKind::Error`] node up to there,
-//! and the next declaration parses normally.
+//! **Layout.** A top-level declaration starts at column 1, and every other token of it is past the
+//! indent and past column 1. A token at column 1 therefore ends the current declaration; it is also
+//! the recovery point: tokens of a declaration that do not parse are wrapped in an
+//! [`SyntaxKind::Error`] node up to there, and the next declaration parses normally.
 //!
 //! **Operator characters** are one token each; the parser groups byte-adjacent ones
-//! ([`Parser::at_word`]), as Elm's `word1`/`word2` and `chompOps` do by context.
+//! ([`Parser::at_word`]) by context.
 //!
 //! **Depth (I5).** A CST deeper than [`MAX_DEPTH`] gives a `Limit` diagnostic. Two mechanisms
 //! enforce it. While parsing, a counter of nested expressions, patterns, types, parameters and
@@ -41,11 +38,10 @@ use crate::messages::{self, Message};
 /// The deepest syntactic nesting the parser accepts.
 pub const MAX_DEPTH: u32 = 512;
 
-/// What the parser must know about the module's package (`Parse/Module.hs` `ProjectType`).
+/// What the parser must know about the module's package.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct ParseOptions {
-    /// A kernel package (author `elm` or `elm-explorations`): infix declarations are
-    /// allowed.
+    /// A kernel package (author `nuni`): infix declarations are allowed.
     pub kernel: bool,
 }
 
@@ -57,7 +53,6 @@ enum Ctx {
     Left,
     Right,
     Non,
-    Port,
     Module,
     Exposing,
     Import,
@@ -69,8 +64,8 @@ enum Ctx {
     Deriving,
 }
 
-const CTX_WORDS: [&str; 15] = [
-    "alias", "infix", "left", "right", "non", "port", "module", "exposing", "import", "as", "type",
+const CTX_WORDS: [&str; 14] = [
+    "alias", "infix", "left", "right", "non", "module", "exposing", "import", "as", "type",
     "where", "class", "instance", "deriving",
 ];
 
@@ -129,9 +124,9 @@ struct Parser<'t> {
     /// The local name symbol of each significant token, or [`NO_SYM`].
     sig_sym: Vec<u32>,
     /// The local symbols of [`CTX_WORDS`].
-    ctx_syms: [u32; 15],
-    /// The layout indent: a token continues a construct when its column is greater
-    /// (`Parse/Primitives.hs` state `_indent`); 0 at the top level.
+    ctx_syms: [u32; 14],
+    /// The layout indent: a token continues a construct when its column is greater; 0 at the top
+    /// level.
     indent: u32,
     /// The local symbol of the operator `-`, or [`NO_SYM`].
     minus_sym: u32,
@@ -188,19 +183,18 @@ impl<'t> Parser<'t> {
         self.toks.sig_kind.get(self.pos + k).copied()
     }
 
-    /// The Elm column of the significant token at `self.pos + k`.
+    /// The column of the significant token at `self.pos + k`.
     fn col_at(&self, k: usize) -> Option<u32> {
         self.toks.sig_col.get(self.pos + k).map(|&c| c & COL_MASK)
     }
 
-    /// Whether the current token starts a new top-level item: it is at column 1 (Elm's
-    /// `checkFreshLine`) or the file ended.
+    /// Whether the current token starts a new top-level item: it is at column 1 or the file ended.
     fn at_boundary(&self) -> bool {
         self.col_at(0).is_none_or(|c| c == 1)
     }
 
-    /// Whether the current token continues the current construct: Elm's `checkIndent`, a
-    /// column past the indent and past 1.
+    /// Whether the current token continues the current construct: a column past the indent and past
+    /// 1.
     fn continues(&self) -> bool {
         self.continues_at(0)
     }
@@ -238,13 +232,13 @@ impl<'t> Parser<'t> {
         matches!(self.peek(), Some(TokenKind::UpperName | TokenKind::QualUpper)) && self.continues()
     }
 
-    /// Whether the current token is aligned with the block (Elm's `checkAligned`).
+    /// Whether the current token is aligned with the block.
     fn aligned(&self) -> bool {
         self.col_at(0) == Some(self.indent)
     }
 
-    /// Whether the token at `self.pos + k` starts at Elm's end position of the token before
-    /// it (only `\r`s between): the lexer's position bit.
+    /// Whether the token at `self.pos + k` starts at the end position of the token before it (only
+    /// `\r`s between): the lexer's position bit.
     fn pos_adjacent(&self, k: usize) -> bool {
         self.toks.sig_col.get(self.pos + k).is_some_and(|&c| c & POS_ADJACENT != 0)
     }
@@ -353,9 +347,8 @@ impl<'t> Parser<'t> {
         }
     }
 
-    /// Whether the significant tokens at `self.pos + k` match `word`, each byte-adjacent to
-    /// the one before (Elm's `word2`: a punctuation word made of operator characters, such as
-    /// `->` or `..`).
+    /// Whether the significant tokens at `self.pos + k` match `word`, each byte-adjacent to the one
+    /// before (a punctuation word made of operator characters, such as `->` or `..`).
     fn at_word(&self, k: usize, word: &[TokenKind]) -> bool {
         word.iter()
             .enumerate()
@@ -561,16 +554,15 @@ impl<'t> Parser<'t> {
         n
     }
 
-    /// Whether the run at `self.pos + k` is punctuation, not an operator (`=`, `|`, `->`,
-    /// `:`, `.`, `..`; `Parse/Symbol.hs` `operator`). The lexer names no such run.
+    /// Whether the run at `self.pos + k` is punctuation, not an operator (`=`, `|`, `->`, `:`, `.`,
+    /// `..`). The lexer names no such run.
     fn reserved_run(&self, k: usize) -> bool {
         self.sym_at(k) == NO_SYM
     }
 
-    /// The operator of an operator reference, after its `(`: a run at `self.pos + k` closed
-    /// by an adjacent `)` (Elm's `Symbol.operator`, then `word1 ')'`), and not reserved; `..`
-    /// is the exception, an operator to Elm, which reserves only `.`, `|`, `->`, `=` and `:`.
-    /// Returns its length.
+    /// The operator of an operator reference, after its `(`: a run at `self.pos + k` closed by an
+    /// adjacent `)`, and not reserved; `..` is the exception, an operator here, since reserved are
+    /// only `.`, `|`, `->`, `=` and `:`. Returns its length.
     fn closed_operator(&self, k: usize) -> Option<usize> {
         let n = self.op_run(k);
         let closed =
@@ -579,8 +571,8 @@ impl<'t> Parser<'t> {
         (closed && (dot_dot || !self.reserved_run(k))).then_some(n)
     }
 
-    /// Whether the next tokens are an operator in parentheses, `(op)`, all adjacent (Elm:
-    /// `word1 '('`, [`Parser::closed_operator`]). Returns the number of operator characters.
+    /// Whether the next tokens are an operator in parentheses, `(op)`, all adjacent
+    /// ([`Parser::closed_operator`]). Returns the number of operator characters.
     fn paren_operator(&self) -> Option<usize> {
         if self.peek() != Some(TokenKind::LParen) || !self.continues() || !self.adjacent(1) {
             return None;
@@ -690,18 +682,15 @@ impl<'t> Parser<'t> {
     // ---- file structure ----
 
     fn file(&mut self) {
-        // The header and every declaration start on a fresh line at column 1
-        // (`Parse/Module.hs` `freshLine`); an indented first token is a syntax error.
+        // The header and every declaration start on a fresh line at column 1; an indented first
+        // token is a syntax error.
         if !self.at_end() && !self.at_boundary() {
             self.begin_item();
             self.error(codes::DECLARATION_INDENTED, messages::DECLARATION_INDENTED);
             self.skip_to_boundary();
             self.end_item();
         }
-        // `module`, or Elm's `port module`, to say that there is none.
-        if self.at_declaration(Ctx::Module)
-            || self.at_ctx(Ctx::Port) && self.at_ctx_at(1, Ctx::Module) && self.continues_at(1)
-        {
+        if self.at_declaration(Ctx::Module) {
             self.begin_item();
             self.header();
             self.end_item();

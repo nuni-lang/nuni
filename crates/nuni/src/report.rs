@@ -67,7 +67,7 @@ fn kind(d: &Diagnostic) -> &'static str {
 }
 
 fn short(d: &Diagnostic, source: Source<'_>) -> String {
-    let p = source.index.elm_position(source.text, d.primary.start);
+    let p = source.index.position(source.text, d.primary.start);
     let (kind, phase) = (kind(d), d.phase.as_str());
     format!("{}:{}:{}: {kind} [{phase} {}]: {}\n", source.path, p.line, p.col, d.code.0, d.message)
 }
@@ -77,7 +77,7 @@ fn short(d: &Diagnostic, source: Source<'_>) -> String {
 fn json(d: &Diagnostic, source: Source<'_>) -> String {
     let place = |s: Span| {
         let at = |offset| {
-            let p = source.index.elm_position(source.text, offset);
+            let p = source.index.position(source.text, offset);
             format!("{{\"byte\":{offset},\"line\":{},\"column\":{}}}", p.line, p.col)
         };
         format!("\"start\":{},\"end\":{}", at(s.start), at(s.end))
@@ -126,7 +126,7 @@ fn human(d: &Diagnostic, source: Source<'_>, color: bool) -> String {
         true => format!("\x1b[{code}m{text}\x1b[0m"),
         false => text.to_owned(),
     };
-    let p = source.index.elm_position(source.text, at.start);
+    let p = source.index.position(source.text, at.start);
     let place = format!("{}:{}:{}", source.path, p.line, p.col);
     let title = title(d);
     let dashes = WIDTH.saturating_sub(title.len() + place.chars().count() + 5).max(2);
@@ -214,11 +214,11 @@ fn sentence(s: &str, end: char) -> String {
 fn excerpt(out: &mut String, at: Span, source: Source<'_>, paint: &dyn Fn(&str, &str) -> String) {
     // An end at the start of a line is the end of the one before.
     let (from, mut to) = (
-        source.index.elm_position(source.text, at.start),
-        source.index.elm_position(source.text, at.end),
+        source.index.position(source.text, at.start),
+        source.index.position(source.text, at.end),
     );
     if to.col == 1 && to.line > from.line {
-        to = source.index.elm_position(source.text, at.end - 1);
+        to = source.index.position(source.text, at.end - 1);
         to.col += 1;
     }
     let last = to.line.min(from.line + LINES - 1);
@@ -275,7 +275,6 @@ fn title(d: &Diagnostic) -> &'static str {
         codes::BAD_NUMBER => "BAD NUMBER",
         codes::BAD_ESCAPE => "UNKNOWN ESCAPE",
         codes::BAD_CHAR => "BAD CHARACTER",
-        codes::NO_PORTS => "PORT PROBLEM",
         codes::NOT_UTF8 => "NOT UTF-8",
         codes::IMPORT_NOT_FOUND => "MODULE NOT FOUND",
         codes::IMPORT_AMBIGUOUS
@@ -333,7 +332,7 @@ fn title(d: &Diagnostic) -> &'static str {
         codes::REDUNDANT_PATTERN => "REDUNDANT PATTERN",
         codes::MISSING_PATTERNS => "MISSING BRANCHES",
         codes::UNSAFE_PATTERN => "UNSAFE PATTERN",
-        codes::BAD_MAIN_TYPE | codes::BAD_FLAGS | codes::BAD_MAIN | codes::ENTRY => "BAD MAIN",
+        codes::BAD_MAIN_TYPE | codes::BAD_MAIN | codes::ENTRY => "BAD MAIN",
         codes::UNSUPPORTED | codes::UNRESOLVED => "NOT SUPPORTED",
         _ => "TYPE MISMATCH",
     }

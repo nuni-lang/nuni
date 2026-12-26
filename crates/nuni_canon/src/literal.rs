@@ -1,14 +1,13 @@
-//! Literal values as Elm's parser builds them (`Parse/Number.hs`, `Parse/String.hs`,
-//! `Elm/String.hs` `fromChunks`), for patterns and expressions alike. Exhaustiveness compares
-//! pattern literals, so two are equal exactly when Elm's are: `'A'` and `'\u{0041}'` differ,
-//! `"it's"` and `"it\'s"` do not; an expression literal's text is then decoded
-//! (`nuni_ir::literal::decode`). The lexer has checked each token; on one it rejected, the
-//! result is merely some value.
+//! Literal values as the parser builds them, for patterns and expressions alike. Exhaustiveness
+//! compares pattern literals, so two are equal by their text, not their value: `'A'` and
+//! `'\u{0041}'` differ, `"it's"` and `"it\'s"` do not; an expression literal's text is then decoded
+//! (`nuni_ir::literal::decode`). The lexer has checked each token; on one it rejected, the result
+//! is merely some value.
 
 use nuni_syntax::TokenKind;
 
-/// An `Int` token's value: decimal digits accumulated in a wrapping 64-bit `Int`, as Elm's
-/// `chompInt` does, or `0x` hex digits (the lexer ends a hex literal before it wraps).
+/// An `Int` token's value: decimal digits accumulated in a wrapping 64-bit `Int`, or `0x` hex
+/// digits (the lexer ends a hex literal before it wraps).
 pub(crate) fn int_value(token: &[u8]) -> i64 {
     let fold = |digits: &[u8], base: i64, digit: fn(u8) -> u8| {
         digits.iter().fold(0i64, |n, &d| n.wrapping_mul(base).wrapping_add(i64::from(digit(d))))
@@ -20,10 +19,10 @@ pub(crate) fn int_value(token: &[u8]) -> i64 {
     }
 }
 
-/// A `Char`, `String` or `MultiString` token's text as Elm keeps it: what is written between
-/// the quotes, escapes as written, except that `\u{…}` becomes `\uXXXX` (two of them for a
-/// code point above 0xFFFF), a `'` in a string and a `"` in a char gain a backslash, and
-/// a raw newline or carriage return in a `"""` string becomes `\n` or `\r`. Appended to `out`.
+/// A `Char`, `String` or `MultiString` token's text as patterns compare it: what is written between
+/// the quotes, escapes as written, except that `\u{…}` becomes `\uXXXX` (two of them for a code
+/// point above 0xFFFF), a `'` in a string and a `"` in a char gain a backslash, and a raw newline
+/// or carriage return in a `"""` string becomes `\n` or `\r`. Appended to `out`.
 pub(crate) fn text(token: &[u8], kind: TokenKind, out: &mut Vec<u8>) {
     let quotes = if kind == TokenKind::MultiString { 3 } else { 1 };
     let inner = token.get(quotes..token.len().saturating_sub(quotes)).unwrap_or_default();
@@ -100,7 +99,7 @@ mod tests {
     }
 
     #[test]
-    fn text_is_what_elms_parser_keeps() {
+    fn text_is_what_was_written_but_for_escapes() {
         use TokenKind::{Char, MultiString, String as Str};
         assert_eq!(t(r#""it's""#, Str), r"it\'s");
         assert_eq!(t(r#""it\'s""#, Str), r"it\'s");
@@ -130,7 +129,7 @@ mod tests {
     }
 
     #[test]
-    fn every_elm_escape_decodes_to_its_character() {
+    fn every_escape_decodes_to_its_character() {
         assert_eq!(d(r#""\n\r\t\"\'\\""#, TokenKind::String), b"\n\r\t\"'\\");
         assert_eq!(d(r#""it's \u{0041}""#, TokenKind::String), b"it's A");
         assert_eq!(d(r"'\''", TokenKind::Char), b"'");

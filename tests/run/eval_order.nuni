@@ -1,6 +1,6 @@
 module Main exposing (main)
 
--- Elm evaluates top-level values depth first from `main`, each global's dependencies in
+-- Top-level values are evaluated depth first from `main`, each global's dependencies in
 -- the order of their names: `alpha` before `zeta`, whatever the order they are used in.
 
 

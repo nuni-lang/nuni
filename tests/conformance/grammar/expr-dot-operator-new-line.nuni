@@ -2,7 +2,7 @@
 -- expect: reject syntax
 module Main exposing (..)
 
--- As found by a mutant of terezka/elm-diff (`|.` swapped to `.|`).
+-- As found by a mutant (`|.` swapped to `.|`).
 
 
 f a b =

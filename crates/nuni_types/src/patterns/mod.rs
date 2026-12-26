@@ -1,10 +1,8 @@
-//! Exhaustiveness and redundancy (`Patterns`; Elm's `Nitpick/PatternMatches.hs:206`
-//! `check`), after inference, over the HIR. A `case` reports its first branch no value
-//! reaches, else the values no branch matches; a function's, lambda's or `let`
-//! destructuring's pattern reports the values it does not match. Each pattern group reports
-//! at most one error (`:400` `checkPatterns`). The algorithm is Maranget's usefulness
-//! ("Warnings for pattern matching", 2007), in [`matrix`]; how patterns become constructors,
-//! in [`space`].
+//! Exhaustiveness and redundancy (`Patterns`), after inference, over the HIR. A `case` reports its
+//! first branch no value reaches, else the values no branch matches; a function's, lambda's or
+//! `let` destructuring's pattern reports the values it does not match. Each pattern group reports
+//! at most one error. The algorithm is Maranget's usefulness ("Warnings for pattern matching",
+//! 2007), in [`matrix`]; how patterns become constructors, in [`space`].
 //!
 //! The walk visits every pattern group once; the driver sorts the diagnostics by position.
 //!
@@ -39,8 +37,7 @@ pub(crate) struct Input<'a> {
     pub earlier_errors: bool,
 }
 
-/// The kind of a pattern group, as Elm reports it (its `Context`: `BadArg`, `BadDestruct`,
-/// `BadCase`).
+/// The kind of a pattern group, which its message names.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Group {
     /// A function's or lambda's parameter.
@@ -83,8 +80,7 @@ struct Checker<'a> {
 
 impl Checker<'_> {
     /// Checks the module's pattern groups: each definition's, `let` definition's and lambda's
-    /// parameters, each `let` destructuring, each `case` (Elm's `:237` `checkDef` and `:261`
-    /// `checkExpr`).
+    /// parameters, each `let` destructuring, each `case`.
     fn all_groups(&mut self) -> Result<(), Spent> {
         let hir = &self.input.typed.hir;
         for def in hir.defs.iter() {
@@ -133,8 +129,7 @@ impl Checker<'_> {
         Ok(())
     }
 
-    /// The error of a group, if it has one: its first redundant row, else the values it
-    /// misses (Elm checks redundancy first, `:483` `toNonRedundantRows`).
+    /// The error of a group, if it has one: its first redundant row, else the values it misses.
     fn problem(
         &mut self,
         g: Group,

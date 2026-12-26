@@ -7,7 +7,7 @@ module Time exposing (Posix, now, elapsed, posixToMillis, millisToPosix)
 -}
 
 import Basics exposing (..)
-import Elm.Kernel.Host
+import Nuni.Kernel.Host
 
 
 {-| A moment.
@@ -20,7 +20,7 @@ type Posix
 -}
 now : () -> Posix
 now _ =
-    Posix (Elm.Kernel.Host.now 0)
+    Posix (Nuni.Kernel.Host.now 0)
 
 
 {-| Milliseconds since some moment, for measuring: it never goes back.
@@ -34,7 +34,7 @@ now _ =
 -}
 elapsed : () -> Float
 elapsed _ =
-    Elm.Kernel.Host.elapsed 0
+    Nuni.Kernel.Host.elapsed 0
 
 
 {-| Milliseconds since the start of 1970 (UTC).

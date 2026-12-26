@@ -7,8 +7,7 @@
 //! context    ::= ( constraint | "(" constraint ("," constraint)+ ")" ) "=>"
 //! constraint ::= Upper term                       -- a class applied to one type
 //! ```
-//! `()` must have nothing between its parentheses: Elm reads `( )` as the start of a
-//! parenthesized type.
+//! `()` must have nothing between its parentheses: `( )` is the start of a parenthesized type.
 
 use nuni_base::codes;
 
@@ -132,7 +131,7 @@ impl Parser<'_> {
         self.finish(SyntaxKind::Constraint, m);
     }
 
-    /// One type term (`Parse/Type.hs` `term`).
+    /// One type term.
     pub(super) fn type_term(&mut self) {
         let m = self.mark();
         match self.peek() {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the stream benchmarks with run.py NUNI [RUNS] [NAME ...].
 
-A reference shared by multiple Elm programs is built and timed once. Set GO
+A reference shared by multiple nuni programs is built and timed once. Set GO
 to override the local Go installation. All generated files go under target/.
 """
 import argparse
@@ -74,7 +74,7 @@ def main():
         parser.error("runs must be positive")
     names = args.names or sorted(p.stem for p in here.glob("*.nuni"))
     if not names:
-        parser.error("no Elm benchmarks found in bench/streams")
+        parser.error("no nuni benchmarks found in bench/streams")
     out.mkdir(parents=True, exist_ok=True)
     os.environ.setdefault("GOCACHE", str(out / "go-cache"))
     os.environ.setdefault("GOPROXY", "off")

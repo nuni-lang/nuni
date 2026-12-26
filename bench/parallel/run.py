@@ -42,13 +42,13 @@ def build(nuni):
 
     run("cc", "-O2", root.parent / "peak.c", "-o", "peak")
     # Stage the two entry points with the same passes as bench/compiler.
-    src = out / "elm" / "src"
+    src = out / "nuni" / "src"
     src.mkdir(parents=True, exist_ok=True)
-    shutil.copy(compiler / "elm/nuni.toml", src.parent)
-    for path in (compiler / "elm/src").glob("*.nuni"):
+    shutil.copy(compiler / "nuni/nuni.toml", src.parent)
+    for path in (compiler / "nuni/src").glob("*.nuni"):
         if path.stem not in ("Main", "Compiler", "Workload"):
             shutil.copy(path, src)
-    for path in (root / "elm").glob("*.nuni"):
+    for path in (root / "nuni").glob("*.nuni"):
         shutil.copy(path, src)
     for mode in ("Module", "Phase"):
         run(nuni, "build", "--release", src / f"By{mode}.nuni", "-o", out / mode.lower())

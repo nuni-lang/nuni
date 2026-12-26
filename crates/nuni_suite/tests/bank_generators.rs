@@ -5,15 +5,11 @@
 //! `(seed, n)`.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use nuni_base::Phase;
 use nuni_driver::{Options, Verdict, check};
 use nuni_suite::bank::Generator;
-
-fn prelude() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/prelude")
-}
 
 /// nuni's verdicts on `Main` for programs `0..n` of `seed`, counted.
 fn verdicts(g: Generator, seed: u64, n: u64) -> BTreeMap<String, usize> {
@@ -23,7 +19,7 @@ fn verdicts(g: Generator, seed: u64, n: u64) -> BTreeMap<String, usize> {
         let dir = root.join(format!("{seed}-{k}"));
         let _ = std::fs::remove_dir_all(&dir);
         g.program(seed, k).write(&dir).unwrap();
-        let project = nuni_suite::load::load(&dir, &prelude()).unwrap();
+        let project = nuni_suite::load::load(&dir).unwrap();
         let result = check(&project, &Options { through: Phase::Main, ..Options::default() });
         let main = result.modules.iter().find(|m| m.package == project.root && m.name == "Main");
         let v = main.map_or("absent".to_owned(), |m| format!("{:?}", m.verdict));

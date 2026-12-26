@@ -1,0 +1,11 @@
+-- nuni-test: types.let
+-- expect: accept
+module Main exposing (..)
+
+-- Recursive functions of a published zipper module without their annotations.
+
+import Tree.Zipper
+
+
+x =
+    Tree.Zipper.map

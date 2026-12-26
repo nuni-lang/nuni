@@ -123,7 +123,7 @@ write context ((Value name parts) as value) before =
             if parens then written ++ ")" else written
 
 
-{-| Elm prints the entries of a closed list in reverse. An open list
+{-| The entries of a closed list are printed in reverse. An open list
 keeps its order, with parentheses around nested cons patterns.
 -}
 writeList : Context -> Value -> List Value -> String -> String

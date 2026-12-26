@@ -198,7 +198,7 @@ fn values(kind: &Kind, result: &ProjectResult, modules: &[&str]) -> (Vec<String>
         for value in &interface.values {
             let ty = interface.types.unalias(value.scheme.ty);
             let TypeView::App(con, _) = interface.types.view(ty) else { continue };
-            if !(is(con.author, "elm-explorations") && is(con.module, kind.home)) {
+            if !(is(con.author, "nuni") && is(con.module, kind.home)) {
                 continue;
             }
             let name = names.resolve(value.name);

@@ -1,6 +1,6 @@
-//! The mutation operators of the bank, unchanged since Elm's compiler judged the mutants they made:
-//! each applies one edit to a module at a place a seeded generator picks, in four strata
-//! (Syntax; Names; Types; Patterns), and the negative suite's sanity rule is per stratum.
+//! The mutation operators of the bank, unchanged since its mutants were made: each applies one edit
+//! to a module at a place a seeded generator picks, in four strata (Syntax; Names; Types;
+//! Patterns), and the negative suite's sanity rule is per stratum.
 
 use nuni_base::Phase;
 use nuni_base::rng::SplitMix64;

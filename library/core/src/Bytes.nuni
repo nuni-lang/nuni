@@ -10,8 +10,8 @@ module Bytes exposing
 -}
 
 import Basics exposing (..)
-import Elm.Kernel.Bytes
-import Elm.Kernel.String
+import Nuni.Kernel.Bytes
+import Nuni.Kernel.String
 import Host
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
@@ -43,7 +43,7 @@ fromString =
 -}
 toString : Bytes -> Maybe String
 toString (Host.Bytes s) =
-    if Elm.Kernel.Bytes.valid s == size s then
+    if Nuni.Kernel.Bytes.valid s == size s then
         Just s
 
     else
@@ -54,12 +54,12 @@ toString (Host.Bytes s) =
 -}
 toStringLossy : Bytes -> String
 toStringLossy (Host.Bytes s) =
-    Elm.Kernel.Bytes.mend s
+    Nuni.Kernel.Bytes.mend s
 
 
 size : String -> Int
 size =
-    Elm.Kernel.String.byteLength
+    Nuni.Kernel.String.byteLength
 
 
 {-| How many bytes there are.
@@ -75,7 +75,7 @@ get : Int -> Bytes -> Maybe Int
 get i (Host.Bytes s) =
     let
         byte =
-            Elm.Kernel.Bytes.at s i
+            Nuni.Kernel.Bytes.at s i
     in
     if byte < 0 then
         Nothing
@@ -88,7 +88,7 @@ get i (Host.Bytes s) =
 -}
 slice : Int -> Int -> Bytes -> Bytes
 slice from to (Host.Bytes s) =
-    Host.Bytes (Elm.Kernel.Bytes.slice s from to)
+    Host.Bytes (Nuni.Kernel.Bytes.slice s from to)
 
 
 {-| Where some bytes first are in others, at an index or after it.
@@ -100,7 +100,7 @@ indexOf : Bytes -> Int -> Bytes -> Maybe Int
 indexOf (Host.Bytes sub) from (Host.Bytes s) =
     let
         at =
-            Elm.Kernel.Bytes.find sub s from
+            Nuni.Kernel.Bytes.find sub s from
     in
     if at < 0 then
         Nothing
@@ -132,7 +132,7 @@ fromList bytes =
 
 pushByte : String -> Int -> String
 pushByte =
-    Elm.Kernel.Bytes.push
+    Nuni.Kernel.Bytes.push
 
 
 {-| Each byte as a number from 0 to 255.
@@ -148,4 +148,4 @@ toListFrom s i end =
         []
 
     else
-        Elm.Kernel.Bytes.at s i :: toListFrom s (i + 1) end
+        Nuni.Kernel.Bytes.at s i :: toListFrom s (i + 1) end

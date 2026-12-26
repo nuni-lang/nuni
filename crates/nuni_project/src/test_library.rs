@@ -4,7 +4,7 @@
 use nuni_driver::{ModuleSource, Package};
 
 /// Its package's name.
-pub const NAME: &str = "elm-explorations/test";
+pub const NAME: &str = "nuni/test";
 
 const MODULES: [(&str, &str); 8] = [
     ("Benchmark", include_str!("../../../library/test/src/Benchmark.nuni")),
@@ -20,7 +20,7 @@ const MODULES: [(&str, &str); 8] = [
 /// The directories in a project whose modules see it.
 pub const DIRS: [&str; 2] = ["tests", "benchmarks"];
 
-/// The package, which depends on elm/core, the package `core` of the project.
+/// The package, which depends on nuni/core, the package `core` of the project.
 pub fn package(core: Option<usize>) -> Package {
     let modules = MODULES.map(|(name, source)| ModuleSource {
         name: name.to_owned(),
@@ -32,7 +32,7 @@ pub fn package(core: Option<usize>) -> Package {
         name: NAME.to_owned(),
         direct_deps: core.into_iter().collect(),
         exposed: exposed.map(str::to_owned).to_vec(),
-        kernel_modules: vec!["Elm.Kernel.Host".to_owned()],
+        kernel_modules: vec!["Nuni.Kernel.Host".to_owned()],
         modules: modules.to_vec(),
         ..Package::default()
     }

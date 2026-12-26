@@ -1,17 +1,14 @@
-//! The imported names in scope (`Canonicalize/Environment/Foreign.hs`): per namespace, the
-//! unqualified names that imports expose and the qualified ones, each to every item it may
-//! mean. A name meaning two different items is ambiguous only where it is used
-//! (`Environment.hs` `findType` and friends). The module's own declarations are looked up
-//! first by the canonicalizer: they override imported names, as Elm's `Map.union` and
-//! `Map.insert` in `Environment/Local.hs` do.
+//! The imported names in scope: per namespace, the unqualified names that imports expose and the
+//! qualified ones, each to every item it may mean. A name meaning two different items is ambiguous
+//! only where it is used. The module's own declarations are looked up first by the canonicalizer:
+//! they override imported names.
 //!
-//! Elm builds the whole scope per module; here an import keeps only its interface, prefix and
-//! the entries its `exposing` list names (a flat sorted list), and a use is resolved when it
-//! is looked up, by binary search in the interfaces' sorted `by_name`. Importing costs
-//! O(imports + exposing entries), not O(imported names), per module.
-//! A lookup replays the imports in order, which keeps Elm's order rule: an explicitly exposed
-//! type or operator (`Map.insert`) replaces the meanings earlier imports gave the name, and
-//! later imports add to it again (`Map.union`).
+//! No scope is built per module: an import keeps only its interface, prefix and the entries its
+//! `exposing` list names (a flat sorted list), and a use is resolved when it is looked up, by
+//! binary search in the interfaces' sorted `by_name`. Importing costs O(imports + exposing
+//! entries), not O(imported names), per module. A lookup replays the imports in order, which keeps
+//! the order rule: an explicitly exposed type or operator (`Map.insert`) replaces the meanings
+//! earlier imports gave the name, and later imports add to it again (`Map.union`).
 
 use nuni_base::hash::FxHashMap as HashMap;
 use nuni_base::{ModuleId, Symbol};
@@ -139,7 +136,7 @@ pub(crate) enum Exposed {
     Operator(Symbol),
 }
 
-/// Why an `exposing` entry of an import is wrong (`Foreign.hs` `addExposedValue`).
+/// Why an `exposing` entry of an import is wrong.
 pub(crate) enum ImportProblem {
     /// The module exposes no such name.
     NotFound,
@@ -189,7 +186,7 @@ pub(crate) struct Foreign<'a> {
 }
 
 impl<'a> Foreign<'a> {
-    /// The scope before any import: only the built-in `List` type (`Foreign.hs:62-64`).
+    /// The scope before any import: only the built-in `List` type.
     pub(crate) fn new() -> Self {
         Foreign {
             imports: Vec::new(),
@@ -443,9 +440,8 @@ impl<'a> Foreign<'a> {
 
 #[cfg(test)]
 mod tests {
-    //! The order rule against Elm's `Foreign.hs`: `exposing (..)` adds every operator and
-    //! value by home (`addExposed`, line 119); an explicit `(op)` replaces (`Map.insert`, line
-    //! 270); an explicit value adds (`addExposedValue`).
+    //! The order rule: `exposing (..)` adds every operator and value by home; an explicit `(op)`
+    //! replaces; an explicit value adds.
 
     use super::*;
     use nuni_ir::{IBinop, IValue, ModuleName, Scheme, TypeId};

@@ -1,19 +1,17 @@
-//! The import graph: each import resolved against its package's scope as elm 0.19.1's
-//! builder resolves it, and import cycles.
+//! The import graph: each import resolved against its package's scope, and import cycles.
 //!
-//! Resolution (`builder/src/Build.hs:268-309`, `crawlModule`), for a name imported by a module
-//! of package `P`:
+//! Resolution, for a name imported by a module of package `P`:
 //! 1. one module of `P` has the name: it, unless a direct dependency of `P` also exposes the
 //!    name (ambiguous);
 //! 2. several modules of `P` have it (from different source directories): ambiguous-local;
 //! 3. otherwise the direct dependencies that expose it: one is the module, several are
 //!    ambiguous-foreign;
-//! 4. otherwise `Elm.Kernel.X` in a kernel package, if the package is a dependency or has
-//!    `src/Elm/Kernel/X.js`: a kernel module, which is not a node of the graph;
+//! 4. otherwise `Nuni.Kernel.X` in a kernel package, if the package is a dependency or has
+//!    `src/Nuni/Kernel/X.js`: a kernel module, which is not a node of the graph;
 //! 5. otherwise not found.
 //!
-//! A module of `P` whose name a direct dependency exposes is *shadowed*: Elm never reads it
-//! (its crawl stops at the ambiguity), so it has no edges and is never analyzed.
+//! A module of `P` whose name a direct dependency exposes is *shadowed*: it is never read, so it
+//! has no edges and is never analyzed.
 
 use nuni_base::hash::FxHashMap as HashMap;
 use nuni_base::similar::{did_you_mean, similar};
@@ -24,7 +22,7 @@ use crate::Project;
 /// One `import` of a module, as written (or implied by the default imports).
 pub(crate) struct Import {
     pub name: String,
-    /// The module name in the import; empty for a default import (Elm's `A.zero`).
+    /// The module name in the import; empty for a default import.
     pub span: Span,
 }
 
@@ -33,7 +31,7 @@ pub(crate) struct Import {
 pub(crate) enum Target {
     /// A module, by slot.
     Module(usize),
-    /// A kernel module (`Elm.Kernel.X` backed by `X.js`).
+    /// A kernel module (`Nuni.Kernel.X` backed by `X.js`).
     Kernel,
     /// An import error, reported on the importer.
     Problem,
@@ -163,11 +161,9 @@ impl<'a> Scope<'a> {
                     )
                 }
                 ([], []) => {
-                    // A dependency's kernel import always resolves: its `.js` may be another
-                    // kernel package's (elm/html imports `Elm.Kernel.VirtualDom`;
-                    // `Elm/Details.hs:588-633`, `SKernelForeign`). The root needs its own
-                    // `src/Elm/Kernel/X.js` (`Build.hs:302-305`).
-                    let kernel = name.starts_with("Elm.Kernel.")
+                    // A dependency's kernel import always resolves. The root's must be one of its
+                    // `kernel_modules`.
+                    let kernel = name.starts_with("Nuni.Kernel.")
                         && crate::parse_options(&pkg.name).kernel
                         && (p != self.project.root || pkg.kernel_modules.iter().any(|k| k == name));
                     if kernel {
@@ -209,9 +205,8 @@ pub(crate) fn edges_of(targets: &[Target]) -> Vec<u32> {
 }
 
 /// Per vertex of the import graph `edges`, the import cycle it is a member of, if any
-/// ([`nuni_base::graph::sccs`]): every strongly connected component with more than one member,
-/// or a module importing itself (`Build.hs:612-631` reports a `CyclicSCC`, which includes a
-/// self-loop).
+/// ([`nuni_base::graph::sccs`]): every strongly connected component with more than one member, or a
+/// module importing itself.
 pub(crate) fn components<E: AsRef<[u32]>>(edges: &[E]) -> Vec<Option<Component>> {
     let sccs = nuni_base::graph::sccs(edges);
     let mut of = vec![None; edges.len()];

@@ -1,7 +1,6 @@
 //! Scratch sets and maps cleared in O(1) by epoch marking: a slot is in the set when its mark
-//! equals the current epoch, and clearing starts a new epoch, as Elm's type descriptors carry
-//! a `Mark` (`compiler/src/Type/Type.hs:157`, `nextMark`). Inference's walks and
-//! instantiations use them, and so does the pattern matrix.
+//! equals the current epoch, and clearing starts a new epoch. Inference's walks and instantiations
+//! use them, and so does the pattern matrix.
 
 use std::marker::PhantomData;
 

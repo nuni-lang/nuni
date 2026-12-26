@@ -1,9 +1,9 @@
 -- nuni-test: imports.kernel
 -- expect: reject imports
--- expect-region: 3:8-3:23
+-- expect-region: 3:8-3:24
 module Main exposing (..)
 
-import Elm.Kernel.List
+import Nuni.Kernel.List
 
 
 x =

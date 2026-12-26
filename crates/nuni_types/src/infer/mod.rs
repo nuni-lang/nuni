@@ -1,11 +1,10 @@
 //! Type inference: Hindley–Milner (Milner 1978; Damas and Milner 1982) with level-based
 //! generalization, solved as the HIR is walked, with no constraint tree.
 //!
-//! Generalization uses levels (Rémy 1992; Kiselyov, "How OCaml type checker works"): each
-//! type variable records the let-level at which it was created, binding a variable lowers the
-//! levels in the bound structure to its own, and at the end of a definition group only
-//! variables above the outer level are generalized. Elm achieves the same with ranks and pools
-//! (`compiler/src/Type/Solve.hs:158`, `CLet`; `:276`, `generalize`).
+//! Generalization uses levels (Rémy 1992; Kiselyov, "How OCaml type checker works"): each type
+//! variable records the let-level at which it was created, binding a variable lowers the levels in
+//! the bound structure to its own, and at the end of a definition group only variables above the
+//! outer level are generalized.
 //!
 //! Type variables live in a union-find over flat arrays (`parent`, `level`, `content`), with
 //! path halving (Tarjan and van Leeuwen 1984).
@@ -14,20 +13,18 @@
 //! Haskell", 1999): a use of a scheme with a context adds its predicates, pending, and each
 //! group reduces those its walk added when it is generalized (`predicate`).
 //!
-//! Top-level groups are inferred in dependency order. Inside a group, unannotated definitions
-//! are monomorphic; an annotated definition's scheme comes from its annotation before its body
-//! is checked, so the group's other members use it polymorphically (polymorphic recursion
-//! through another definition, as in Elm), while its own body uses it at its rigid type, as
-//! Elm does. Annotation variables are rigid.
+//! Top-level groups are inferred in dependency order. Inside a group, unannotated definitions are
+//! monomorphic; an annotated definition's scheme comes from its annotation before its body is
+//! checked, so the group's other members use it polymorphically (polymorphic recursion through
+//! another definition), while its own body uses it at its rigid type. Annotation variables are
+//! rigid.
 //!
-//! The occurs check runs when a variable is bound, and finds any cycle on its walk (two
-//! structures are linked before their members unify, which can close one); Elm checks once per
-//! `let` instead (`Solve.hs:256`, `Type/Occurs.hs:20`). A failure is INFINITE TYPE, and a cycle
-//! a failed unification left is poisoned (`break_cycles`). Erroneous parts get the poison type
-//! `Error`, which unifies with anything silently (I6). Type terms deeper than
-//! [`MAX_TYPE_DEPTH`] and work beyond the budget give `Limit` diagnostics (I5); a cut with no
-//! span in reach is flagged (`cut_here`) and reported by the nearest caller holding one
-//! (`report_cut`).
+//! The occurs check runs when a variable is bound, and finds any cycle on its walk (two structures
+//! are linked before their members unify, which can close one). A failure is INFINITE TYPE, and a
+//! cycle a failed unification left is poisoned (`break_cycles`). Erroneous parts get the poison
+//! type `Error`, which unifies with anything silently (I6). Type terms deeper than
+//! [`MAX_TYPE_DEPTH`] and work beyond the budget give `Limit` diagnostics (I5); a cut with no span
+//! in reach is flagged (`cut_here`) and reported by the nearest caller holding one (`report_cut`).
 //!
 //! The modules: `var` (the vocabulary: variables, levels, pool ranges, epoch marks) and
 //! `store` (the union-find and its pools); the typing walk, `expr`, `pattern`, `annotation` and
@@ -177,8 +174,8 @@ struct Infer<'a> {
     local_gen: IndexVec<LocalId, VarRange>,
     /// The generic variables of every generalized binder (local, definition, other value).
     gen_pool: Vec<Var>,
-    /// The rigid type variables in scope (Elm's RTV): each enclosing annotation's variable
-    /// names, mapped to the skolems its body is checked against.
+    /// The rigid type variables in scope: each enclosing annotation's variable names, mapped to the
+    /// skolems its body is checked against.
     rtv: HashMap<Symbol, Var>,
     /// The contexts of the annotated definitions whose bodies are being checked, outermost
     /// first: classes on their rigid variables.
@@ -258,10 +255,8 @@ struct Infer<'a> {
     /// type, a walk of a binder's type): the nearest caller holding a span reports it
     /// ([`Infer::report_cut`]).
     cut: bool,
-    /// The annotated definitions whose bodies are being checked, innermost last, each with
-    /// its rigid type: a use inside its own body is at that type, not an instance (Elm
-    /// introduces a definition's rigid variables while its body is solved, and `makeCopy`
-    /// copies only generic variables).
+    /// The annotated definitions whose bodies are being checked, innermost last, each with its
+    /// rigid type: a use inside its own body is at that type, not an instance.
     checking: Vec<(Binder, Var)>,
 }
 

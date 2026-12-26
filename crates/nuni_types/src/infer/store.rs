@@ -1,8 +1,7 @@
 //! The store: type variables as a union-find over flat arrays (`parent`, `level`, `content`,
-//! `ground`, one entry per variable) with path halving (Tarjan and van Leeuwen 1984), their
-//! child pools, and the scratch marks walks and instantiations use. Elm keeps a descriptor per
-//! variable behind an `IORef` (`compiler/src/Type/UnionFind.hs:62`, `repr`; the descriptor,
-//! `Type/Type.hs:107`); here each field is a column, so a walk reads only what it needs.
+//! `ground`, one entry per variable) with path halving (Tarjan and van Leeuwen 1984), their child
+//! pools, and the scratch marks walks and instantiations use. Each field is a column, so a walk
+//! reads only what it needs.
 //!
 //! The typing walk (`expr`, `pattern`, `group`, `annotation`) reads variables only through
 //! these functions; the solver (`unify`, `row`, `generalize`, `import`, `freeze`) works on the

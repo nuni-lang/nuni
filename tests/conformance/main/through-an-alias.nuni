@@ -1,18 +1,17 @@
 -- nuni-test: main.type
 -- expect: accept
--- expect-type: main : elm/core:Platform.Program elm/core:Basics.Int () ()
--- expect-resolved: main = elm/core:Platform.Cmd.none,elm/core:Platform.Sub.none,elm/core:Platform.worker ;
+-- expect-type: main : nuni/core:Host.Task nuni/core:String.String ()
+-- expect-resolved: main = nuni/core:Console.print ;
 module Main exposing (..)
 
+import Console
+import Task exposing (Task)
 
-type alias App =
-    Program Int () ()
+
+type alias Program =
+    Task String ()
 
 
-main : App
+main : Program
 main =
-    Platform.worker
-        { init = \_ -> ( (), Cmd.none )
-        , update = \_ m -> ( m, Cmd.none )
-        , subscriptions = \_ -> Sub.none
-        }
+    Console.print "a"

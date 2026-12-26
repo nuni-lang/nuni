@@ -140,7 +140,7 @@ fn dump_expression_types(result: &ProjectResult, m: &ModuleOutcome, json: bool) 
     for (i, &e) in order.iter().enumerate() {
         let at = hir.expr_span[e];
         let (a, b) =
-            (m.line_index.elm_position(src, at.start), m.line_index.elm_position(src, at.end));
+            (m.line_index.position(src, at.start), m.line_index.position(src, at.end));
         let ty = nuni_ir::display_type(&typed.types, typed.expr_type[e], &result.interner);
         if json {
             if i > 0 {
@@ -392,7 +392,7 @@ fn run(args: &[String], o: &mut Output) -> Result<ExitCode, String> {
                     }
                     Some(Line::DependencyTypeErrors) => outln!(
                         o,
-                        "dependency {package} {}: accepted (elm built it), with type errors nuni finds",
+                        "dependency {package} {}: accepted, with type errors: a bug of nuni",
                         m.name
                     ),
                     None => {}

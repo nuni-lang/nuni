@@ -1,8 +1,0 @@
--- nuni-test: grammar.module.ports
--- expect: reject syntax
--- expect-region: 1:1-1:5
-port module Main exposing (..)
-
-
-x =
-    1

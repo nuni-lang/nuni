@@ -1,7 +1,7 @@
 -- nuni-test: patterns.argument
 -- expect: accept
--- expect-type: f : (elm/core:Basics.Int, t0) -> { t1 | z : elm/core:Basics.Int } -> app:Main.Wrap -> () -> elm/core:Basics.Int
--- expect-resolved: f = elm/core:Basics.add ; elm/core:Basics.add(elm/core:Basics.add(_,_),_)
+-- expect-type: f : (nuni/core:Basics.Int, t0) -> { t1 | z : nuni/core:Basics.Int } -> app:Main.Wrap -> () -> nuni/core:Basics.Int
+-- expect-resolved: f = nuni/core:Basics.add ; nuni/core:Basics.add(nuni/core:Basics.add(_,_),_)
 module Main exposing (..)
 
 

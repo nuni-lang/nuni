@@ -209,10 +209,12 @@ def main():
     typed = o.what in ("types", "expressions")
     if typed and not o.files:
         projects = {f.parent for f in ROOT.glob("programs/*/nuni.toml")}
-        files = [str(p) for p in projects] + [f for f in files if not re.search("/(library|programs|prelude)/|/doubling|explicit-list/src/List|shadowed/src/Json/Decode", f)]
+        files = [str(p) for p in projects] + [f for f in files if not re.search("/(library|programs)/|/doubling|explicit-list/src/List|shadowed/src/Json/Decode", f)]
     if o.what == "problems" and not o.files:
         files = [f for f in files if re.search("/tests/(conformance|bank)/", f) and not re.search("/conformance/(lex|layout|grammar)/", f)]
-        files = programs(files)
+        # What stands for a package of nuni's own may do more than a program: only the suite checks it.
+        own = [str(f.parent) + "/" for f in ROOT.glob("tests/conformance/*/*/nuni.toml")]
+        files = programs([f for f in files if not f.startswith(tuple(own))])
     scratch = tempfile.mkdtemp()
     with concurrent.futures.ThreadPoolExecutor(o.jobs) as pool:
         results = list(pool.map(lambda f: compare_problems(o.phase, f, scratch, o.format, o.damage) if o.what == "problems" else compare_types(o.what, f) if typed else compare(o.what, f, o.damage, scratch), files))

@@ -25,9 +25,9 @@ module Char exposing
 @docs toCode, fromCode
 -}
 
-import Elm.Kernel.Basics
+import Nuni.Kernel.Basics
 import Basics exposing (Eq, Ord, Bool, Int, (&&), (||), (>=), (<=))
-import Elm.Kernel.Char
+import Nuni.Kernel.Char
 
 
 
@@ -65,12 +65,12 @@ type Char = Char -- NOTE: The compiler provides the real implementation.
 
 instance Eq Char where
   eq =
-    Elm.Kernel.Basics.eq
+    Nuni.Kernel.Basics.eq
 
 
 instance Ord Char where
   compare =
-    Elm.Kernel.Basics.compare
+    Nuni.Kernel.Basics.compare
 
 
 
@@ -212,13 +212,13 @@ isHexDigit char =
 {-| Convert to upper case. -}
 toUpper : Char -> Char
 toUpper =
-  Elm.Kernel.Char.toUpper
+  Nuni.Kernel.Char.toUpper
 
 
 {-| Convert to lower case. -}
 toLower : Char -> Char
 toLower =
-  Elm.Kernel.Char.toLower
+  Nuni.Kernel.Char.toLower
 
 
 {-| Convert to upper case, according to any locale-specific case mappings. -}
@@ -245,7 +245,7 @@ toLocaleLower =
 -}
 toCode : Char -> Int
 toCode =
-  Elm.Kernel.Char.toCode
+  Nuni.Kernel.Char.toCode
 
 
 {-| Convert a Unicode [code point][cp] to a character.
@@ -265,4 +265,4 @@ range, you get [the replacement character][fffd].
 -}
 fromCode : Int -> Char
 fromCode =
-  Elm.Kernel.Char.fromCode
+  Nuni.Kernel.Char.fromCode

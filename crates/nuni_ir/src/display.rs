@@ -1,4 +1,4 @@
-//! Types printed in Elm's style, bounded in nodes and bytes so the work and the text do not
+//! Types printed as they are written, bounded in nodes and bytes so the work and the text do not
 //! grow with a shared type's tree.
 
 use nuni_base::Symbol;
@@ -10,9 +10,9 @@ use crate::*;
 /// `…` (a type that is small as a DAG can be exponential as a tree).
 pub const DISPLAY_NODE_LIMIT: usize = 100_000;
 
-/// Prints a type in Elm's style: arrows right-associative, a function argument parenthesized,
-/// annotation variables under their written names, other variables named `a`, `b`, … in order
-/// of first appearance; those of an error's numbers `number`, `number1`, ….
+/// Prints a type as it is written: arrows right-associative, a function argument parenthesized,
+/// annotation variables under their written names, other variables named `a`, `b`, … in order of
+/// first appearance; those of an error's numbers `number`, `number1`, ….
 pub fn display_type(table: &TypeTable, ty: TypeId, interner: &nuni_base::Interner) -> String {
     display_type_within(table, ty, interner, DISPLAY_NODE_LIMIT, usize::MAX)
 }

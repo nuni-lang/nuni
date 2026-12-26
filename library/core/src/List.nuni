@@ -8,7 +8,7 @@ module List exposing
   , isEmpty, head, last, tail, take, drop, takeWhile, dropWhile, span, partition, unzip
   )
 
-{-| You can create a `List` in Elm with the `[1,2,3]` syntax, so lists are
+{-| You can create a `List` with the `[1,2,3]` syntax, so lists are
 used all over the place. This module has a bunch of functions to help you work
 with them!
 
@@ -35,9 +35,9 @@ with them!
 
 -}
 
-import Elm.Kernel.Basics
+import Nuni.Kernel.Basics
 import Basics exposing (..)
-import Elm.Kernel.List
+import Nuni.Kernel.List
 import Maybe exposing ( Maybe(..) )
 
 
@@ -51,17 +51,17 @@ infix right 5 (::) = cons
 
 instance Eq a => Eq (List a) where
   eq =
-    Elm.Kernel.Basics.eq
+    Nuni.Kernel.Basics.eq
 
 
 instance Ord a => Ord (List a) where
   compare =
-    Elm.Kernel.Basics.compare
+    Nuni.Kernel.Basics.compare
 
 
 instance Append (List a) where
   append =
-    Elm.Kernel.Basics.append
+    Nuni.Kernel.Basics.append
 
 
 
@@ -121,7 +121,7 @@ of it like pushing an entry onto a stack.
 -}
 cons : a -> List a -> List a
 cons =
-  Elm.Kernel.List.cons
+  Nuni.Kernel.List.cons
 
 
 
@@ -159,12 +159,12 @@ parallelMap : (a -> b) -> List a -> List b
 parallelMap f xs =
   let
     count =
-      Elm.Kernel.List.parts (size xs) (part f xs)
+      Nuni.Kernel.List.parts (size xs) (part f xs)
   in
   if count == 0 then
     map f xs
   else
-    gather 1 count (Elm.Kernel.List.part 0 ())
+    gather 1 count (Nuni.Kernel.List.part 0 ())
 
 
 {-| What one core makes at a time: `count` elements, the first being number `start`. The runtime calls it, and knows
@@ -197,7 +197,7 @@ gather i count made =
   if i >= count then
     made
   else
-    gather (i + 1) count (append made (Elm.Kernel.List.part i ()))
+    gather (i + 1) count (append made (Nuni.Kernel.List.part i ()))
 
 
 {-| Same as `map` but the function is also applied to the index of each
@@ -308,22 +308,22 @@ filterMap f xs =
 -- after checking it against the size of the existing list.
 size : List a -> Int
 size =
-  Elm.Kernel.List.size
+  Nuni.Kernel.List.size
 
 
 at : List a -> Int -> a
 at =
-  Elm.Kernel.List.at
+  Nuni.Kernel.List.at
 
 
 put : List a -> Int -> a -> List a
 put =
-  Elm.Kernel.List.put
+  Nuni.Kernel.List.put
 
 
 snoc : List a -> a -> List a
 snoc =
-  Elm.Kernel.List.push
+  Nuni.Kernel.List.push
 
 
 {-| Read an element by its zero-based index. An index outside the list

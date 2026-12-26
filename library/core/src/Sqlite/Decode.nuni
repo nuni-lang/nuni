@@ -42,7 +42,7 @@ A row of one column needs no name: `int` reads that of `select count(*) from lin
 -}
 
 import Basics exposing (..)
-import Elm.Kernel.Host
+import Nuni.Kernel.Host
 import Host exposing (SqlDecoder(..), SqlMistake(..))
 import Maybe exposing (Maybe(..))
 import Result exposing (Result(..))
@@ -337,26 +337,26 @@ map8 f a b c d e g h i =
 
 find : String -> String -> Int
 find =
-    Elm.Kernel.Host.sqlFind
+    Nuni.Kernel.Host.sqlFind
 
 
 {-| 0 null, 1 an Int, 2 a Float, 3 text, 4 bytes, 5 text that is not UTF-8.
 -}
 kindOf : String -> Int -> Int
 kindOf =
-    Elm.Kernel.Host.sqlKind
+    Nuni.Kernel.Host.sqlKind
 
 
 intAt : String -> Int -> Int
 intAt =
-    Elm.Kernel.Host.sqlInt
+    Nuni.Kernel.Host.sqlInt
 
 
 floatAt : String -> Int -> Float
 floatAt =
-    Elm.Kernel.Host.sqlFloat
+    Nuni.Kernel.Host.sqlFloat
 
 
 textAt : String -> Int -> String
 textAt =
-    Elm.Kernel.Host.sqlText
+    Nuni.Kernel.Host.sqlText

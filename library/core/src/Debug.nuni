@@ -13,7 +13,7 @@ module Debug exposing
 
 import Basics exposing (Bool, always, (++))
 import Dict
-import Elm.Kernel.Debug
+import Nuni.Kernel.Debug
 import List
 import Set
 import String exposing (String)
@@ -31,7 +31,7 @@ names. Dictionaries and sets show entries in key order.
 -}
 toString : a -> String
 toString =
-  Elm.Kernel.Debug.toString
+  Nuni.Kernel.Debug.toString
 
 
 {-| Write a tagged value to standard error, then return the value.
@@ -47,7 +47,7 @@ log label value =
 
 write : String -> String -> Bool
 write =
-  Elm.Kernel.Debug.log
+  Nuni.Kernel.Debug.log
 
 
 {-| This is a placeholder for code that you will write later.
@@ -73,7 +73,7 @@ Use `Maybe` or `Result` for recoverable errors.
 -}
 todo : String -> a
 todo =
-  Elm.Kernel.Debug.todo
+  Nuni.Kernel.Debug.todo
 
 
 -- The compiler specializes these for each collection type it prints.

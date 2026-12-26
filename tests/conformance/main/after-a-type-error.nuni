@@ -4,6 +4,6 @@
 module Main exposing (..)
 
 
-main : Program () () ()
+main : String
 main =
     1 + "a"

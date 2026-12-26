@@ -1,13 +1,9 @@
-//! Annotations as types, as Elm's `compiler/src/Type/Instantiate.hs:30` (`fromSrcType`) builds
-//! them: a written variable is rigid (`Type/Type.hs:309`, `nameToRigid`), and
-//! one an enclosing annotation binds is that annotation's (Elm's RTV,
-//! `Type/Constrain/Expression.hs:555`); an alias is expanded with its parameters replaced; an
-//! extensible record over a record merges into it. Built as nodes, a variable-free annotation
-//! is ground and shared.
+//! Annotations as types: a written variable is rigid, and one an enclosing annotation binds is that
+//! annotation's; an alias is expanded with its parameters replaced; an extensible record over a
+//! record merges into it. Built as nodes, a variable-free annotation is ground and shared.
 //!
-//! An annotated definition is checked as Elm's `TypedDef` (`Constrain/Expression.hs:555`): its
-//! body against rigid copies (skolems) of its annotation's generic variables, which must stay
-//! generic (`group`).
+//! An annotated definition is checked by its body against rigid copies (skolems) of its
+//! annotation's generic variables, which must stay generic (`group`).
 
 use super::*;
 
@@ -98,7 +94,7 @@ impl Infer<'_> {
         }
     }
 
-    /// A definition's (or port's) annotation: within it, an alias applied to the same
+    /// A definition's annotation: within it, an alias applied to the same
     /// arguments twice is one node (`f : R a -> R a`: an instance's parameter and result share
     /// their row). A depth cut while converting it is reported at it. Its new variables are
     /// rigid.
@@ -163,11 +159,10 @@ impl Infer<'_> {
         v
     }
 
-    /// `{ ext | fields }` where `ext` is a type: a variable or the poison type extends the
-    /// record, a record (an extensible alias applied to a record) is merged into it, the
-    /// written fields winning (`Unify.hs:682`, `gatherFields`), and anything else is the
-    /// bad-extension error, at `at`: the use of the alias that the record is in, as what is
-    /// given to that is what is wrong.
+    /// `{ ext | fields }` where `ext` is a type: a variable or the poison type extends the record,
+    /// a record (an extensible alias applied to a record) is merged into it, the written fields
+    /// winning, and anything else is the bad-extension error, at `at`: the use of the alias that
+    /// the record is in, as what is given to that is what is wrong.
     pub(super) fn extended(&mut self, fields: Vec<(Symbol, Var)>, ext: Var, at: ByteRange) -> Var {
         let e = self.find(ext);
         match self.content_of(e) {

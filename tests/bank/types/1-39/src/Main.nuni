@@ -1,14 +1,14 @@
 -- expect: accept
--- expect-type: v1 : { a : elm/core:Basics.Int, b : elm/core:String.String }
+-- expect-type: v1 : { a : nuni/core:Basics.Int, b : nuni/core:String.String }
 -- expect-type: v2 : app:Main.U
--- expect-type: v4 : elm/core:List.List elm/core:Basics.Int
--- expect-type: v7 : app:Main.U -> elm/core:List.List elm/core:Basics.Int
--- expect-type: v8 : elm/core:Maybe.Maybe elm/core:String.String
--- expect-resolved: v1 = elm/core:Basics.append ; elm/core:Basics.append(_,_)
--- expect-resolved: v2 = app:Main.A,elm/core:Basics.eq,elm/core:String.length ; elm/core:Basics.eq(_,_)
--- expect-resolved: v4 = app:Main.v1,elm/core:Maybe.Just,elm/core:String.length ;
+-- expect-type: v4 : nuni/core:List.List nuni/core:Basics.Int
+-- expect-type: v7 : app:Main.U -> nuni/core:List.List nuni/core:Basics.Int
+-- expect-type: v8 : nuni/core:Maybe.Maybe nuni/core:String.String
+-- expect-resolved: v1 = nuni/core:Basics.append ; nuni/core:Basics.append(_,_)
+-- expect-resolved: v2 = app:Main.A,nuni/core:Basics.eq,nuni/core:String.length ; nuni/core:Basics.eq(_,_)
+-- expect-resolved: v4 = app:Main.v1,nuni/core:Maybe.Just,nuni/core:String.length ;
 -- expect-resolved: v7 = app:Main.v4 ;
--- expect-resolved: v8 = elm/core:Basics.and,elm/core:Basics.eq,elm/core:Maybe.Just,elm/core:Maybe.Nothing,elm/core:String.fromInt ; elm/core:Basics.and(elm/core:Basics.eq(_,_),_)
+-- expect-resolved: v8 = nuni/core:Basics.and,nuni/core:Basics.eq,nuni/core:Maybe.Just,nuni/core:Maybe.Nothing,nuni/core:String.fromInt ; nuni/core:Basics.and(nuni/core:Basics.eq(_,_),_)
 module Main exposing (..)
 
 

@@ -1,8 +1,8 @@
 # 5. Names
 
-Canonicalization resolves every name of a module against its own declarations and its imports
-(elm 0.19.1 `compiler/src/Canonicalize/`). Each rule here is a Names-phase rule: breaking it
-rejects the module in the Names phase. Expressions and patterns follow in a later section.
+Canonicalization resolves every name of a module against its own declarations and its imports. Each
+rule here is a Names-phase rule: breaking it rejects the module in the Names phase. Expressions and
+patterns follow in a later section.
 
 ## Imported names
 
@@ -30,7 +30,7 @@ defines or exposes it, so `List.List` and `import List exposing (List)` are erro
 <a id="names.operator"></a>
 **[names.operator]** An operator in an expression must be exposed by exactly one imported module
 (`Basics` brings most through the default imports). A module's own `infix` declarations are not
-in scope in that module, so elm/core's `List` writes `::` only in patterns.
+in scope in that module, so nuni/core's `List` writes `::` only in patterns.
 
 ## Declarations
 
@@ -64,10 +64,10 @@ each once. `Type(..)` must name a union (exposing its constructors); an alias is
 ## Expressions and patterns
 
 <a id="names.var"></a>
-**[names.var]** A lower-case name in an expression is a local, else a value of the module, else an imported value; a qualified name is an imported value; a
-capitalized name is a constructor (a union's, or a record alias's), looked up the same way. A
-name that means nothing, or several imported items, is an error. `Elm.Kernel.M.x` is a kernel
-value in kernel packages.
+**[names.var]** A lower-case name in an expression is a local, else a value of the module, else an
+imported value; a qualified name is an imported value; a capitalized name is a constructor (a
+union's, or a record alias's), looked up the same way. A name that means nothing, or several
+imported items, is an error. `Nuni.Kernel.M.x` is a kernel value in kernel packages.
 
 <a id="names.shadowing"></a>
 **[names.shadowing]** A name bound by a parameter, a lambda, a `case` branch or a `let` may not

@@ -10,7 +10,7 @@
 //! -- ledger: <id>                                     (when the oracle disagrees)
 //! -- regress: <ref>                                   (zero or more: the bug it reproduces)
 //! -- blessed: <decision>                              (on a header `bless` changed)
-//! -- origin: nuni                                     (a test of a feature Elm lacks)
+//! -- origin: nuni                                     (written for nuni, not frozen)
 //! ```
 //!
 //! A block starts at a module's first line when that line is `-- nuni-test:` or `-- expect:`,
@@ -35,7 +35,7 @@ pub enum Expect {
     Blocked,
     /// The module is in an import cycle.
     ProjectError,
-    /// nuni stops at an implementation limit (only with a ledger entry: Elm has none).
+    /// nuni stops at an implementation limit (only with a ledger entry).
     Limit,
 }
 
@@ -51,7 +51,7 @@ impl fmt::Display for Expect {
     }
 }
 
-/// A source region, Elm's 1-based `[line, column]` at each end.
+/// A source region, 1-based `[line, column]` at each end.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Region {
     /// Where it starts.
@@ -98,7 +98,7 @@ pub struct Header {
     pub regress: Vec<String>,
     /// The decision that changed a frozen answer (`bless`).
     pub blessed: Option<String>,
-    /// `-- origin: nuni`: a test of a feature Elm lacks, written rather than frozen.
+    /// `-- origin: nuni`: a test written for nuni rather than frozen.
     pub origin_nuni: bool,
 }
 
@@ -187,8 +187,8 @@ pub fn parse(text: &str) -> Result<Header, String> {
     Ok(h)
 }
 
-/// One test: a single `.nuni` file (the `Main` module of a one-module application with
-/// [`TEST_ELM_JSON`]), or a directory with its own `elm.json` (an application or a package).
+/// One test: a single `.nuni` file (the `Main` module of an application), or
+/// a directory with its modules under `src/`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum TestCase {
     /// A single-file test.
@@ -206,13 +206,13 @@ impl TestCase {
     }
 }
 
-/// All tests under `dir`, in path order: directories with an `elm.json` are one test each;
+/// All tests under `dir`, in path order: directories with a `src` are one test each;
 /// other `.nuni` files are single-file tests.
 pub fn test_cases(dir: &Path) -> std::io::Result<Vec<TestCase>> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
-        if d != dir && d.join("elm.json").exists() {
+        if d != dir && d.join("src").is_dir() {
             out.push(TestCase::Dir(d));
             continue;
         }
@@ -255,7 +255,7 @@ pub fn test_phase<'h>(headers: impl IntoIterator<Item = &'h Header>, cap: Phase)
         }
         match h.expect {
             Some(Expect::Reject(p)) => phase = phase.max(p),
-            // Elm decides both from the import graph.
+            // The import graph decides both.
             Some(Expect::Blocked | Expect::ProjectError) => phase = phase.max(Phase::Imports),
             _ => {}
         }
@@ -269,16 +269,6 @@ pub fn test_phase<'h>(headers: impl IntoIterator<Item = &'h Header>, cap: Phase)
     // A test citing no rule (the bank) is checked through `cap`.
     phase.max(rules.unwrap_or(cap)).min(cap)
 }
-
-/// The `elm.json` of a one-module test application: elm/core and elm/json, the prelude.
-pub const TEST_ELM_JSON: &str = r#"{
-    "type": "application",
-    "source-directories": ["src"],
-    "elm-version": "0.19.1",
-    "dependencies": {"direct": {"elm/core": "1.0.5", "elm/json": "1.1.3"}, "indirect": {}},
-    "test-dependencies": {"direct": {}, "indirect": {}}
-}
-"#;
 
 #[cfg(test)]
 mod tests {
@@ -305,7 +295,7 @@ mod tests {
         assert!(parse("-- expect: reject typos\n").is_err());
         assert!(parse("-- expect: maybe\n").is_err());
         assert!(parse("-- expect: accept\n-- expect-region: 3:1\n").is_err());
-        assert!(parse("-- expect: accept\n-- origin: elm\n").is_err());
+        assert!(parse("-- expect: accept\n-- origin: other\n").is_err());
         assert!(parse("-- expect: accept\n-- expect: accept\n").is_err());
         assert!(
             parse("-- expect: accept\n-- expect-region: 1:1-1:2\n-- expect-region: 1:1-1:2\n")

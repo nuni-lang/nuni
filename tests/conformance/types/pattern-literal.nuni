@@ -1,7 +1,7 @@
 -- nuni-test: types.pattern.literal
 -- expect: accept
--- expect-type: f : elm/core:Basics.Int -> elm/core:String.String
--- expect-type: g : elm/core:Char.Char -> elm/core:String.String
+-- expect-type: f : nuni/core:Basics.Int -> nuni/core:String.String
+-- expect-type: g : nuni/core:Char.Char -> nuni/core:String.String
 -- expect-resolved: f = ;
 -- expect-resolved: g = ;
 module Main exposing (..)

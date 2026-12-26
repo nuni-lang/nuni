@@ -63,7 +63,7 @@ def variants(source):
     code = (project / ".nuni/Main.c").read_text()
     binaries = [plain]
     for name, check in checks.items():
-        # Entry of each Elm function, including jumps to loop headers.
+        # Entry of each nuni function, including jumps to loop headers.
         patched, count = re.subn(r"^(?:f[0-9]+)?b0:;$", lambda m: m[0] + " " + check, code, flags=re.M)
         assert count > 0
         path = plain.with_suffix("." + name)
@@ -101,4 +101,4 @@ print("geomean     ", *(f"{statistics.geometric_mean(r):8.3f}" for r in zip(*rat
 workload = root / "target/bench/compiler/source"
 if workload.exists():
     with workload.open("rb") as stdin:
-        compare(root / "bench/compiler/elm/src/Main.nuni", ["--stdin"], stdin)
+        compare(root / "bench/compiler/nuni/src/Main.nuni", ["--stdin"], stdin)

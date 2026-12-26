@@ -55,7 +55,7 @@ pub fn load(
     let project = Manifest::read(dir)?;
     let resolved = resolve::locked(dir, &project, store)?;
     let core = project.name == core_library::NAME;
-    // The root, elm/core, the packages, and what tests are written with.
+    // The root, nuni/core, the packages, and what tests are written with.
     let kept: Vec<usize> =
         (0..resolved.packages.len()).filter(|&i| tests || !resolved.packages[i].dev).collect();
     let first = if core { 1 } else { 2 };
@@ -182,7 +182,7 @@ fn agree(project: &Project, dir: &Path) -> Result<(), LoadError> {
                 let Some((other, _)) = seen.insert(ours, (&dependency.name, theirs)) else {
                     continue;
                 };
-                // elm/core, which cannot be asked to change, comes after the others.
+                // nuni/core, which cannot be asked to change, comes after the others.
                 let (renamed, their) = match dependency.origin {
                     Origin::Library => (other, seen_name(p, project, other, ours)),
                     _ => (dependency.name.as_str(), theirs.as_str()),
@@ -279,9 +279,8 @@ pub fn module_name(rel: &Path) -> Option<String> {
     Some(parts?.join("."))
 }
 
-/// Whether every component of `rel` (a path under a source directory) is an upper name, so
-/// the file is a module Elm can build (`A/B.nuni`); other `.nuni` files (templates, scripts) are
-/// not part of the project.
+/// Whether every component of `rel` (a path under a source directory) is an upper name, so the file
+/// is a module (`A/B.nuni`); other `.nuni` files (templates, scripts) are not part of the project.
 pub fn is_module_path(rel: &Path) -> bool {
     let stem = rel.with_extension("");
     rel.extension().is_some_and(|e| e == "nuni")
@@ -327,7 +326,7 @@ fn parallel_in_order<R: Send>(threads: usize, n: usize, f: impl Fn(usize) -> R +
     out.into_iter().map(|r| r.expect("every index ran")).collect()
 }
 
-/// A standalone file as the one module of an application that depends on nuni's elm/core. The
+/// A standalone file as the one module of an application that depends on nuni's nuni/core. The
 /// driver names the module after its header.
 pub fn load_file(bytes: Vec<u8>) -> Project {
     let app = Package {

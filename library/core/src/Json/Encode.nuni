@@ -20,8 +20,8 @@ module Json.Encode exposing
 import Basics exposing (..)
 import Char exposing (Char)
 import Dict exposing (Dict)
-import Elm.Kernel.Host
-import Elm.Kernel.String
+import Nuni.Kernel.Host
+import Nuni.Kernel.String
 import Host exposing (Json(..))
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
@@ -119,7 +119,7 @@ encode indent value =
 -- Pushing one character keeps the initial reserved buffer, even at length zero.
 push : String -> Char -> String
 push =
-    Elm.Kernel.String.push
+    Nuni.Kernel.String.push
 
 
 write : Value -> String -> String
@@ -216,24 +216,24 @@ writeIndented indent line value text =
 
 start : Int -> String
 start =
-    Elm.Kernel.Host.jsonStart
+    Nuni.Kernel.Host.jsonStart
 
 
 pushName : String -> Bool -> String -> String
 pushName =
-    Elm.Kernel.Host.jsonPushName
+    Nuni.Kernel.Host.jsonPushName
 
 
 pushString : String -> String -> String
 pushString =
-    Elm.Kernel.Host.jsonPushString
+    Nuni.Kernel.Host.jsonPushString
 
 
 pushInt : String -> Int -> String
 pushInt =
-    Elm.Kernel.Host.jsonPushInt
+    Nuni.Kernel.Host.jsonPushInt
 
 
 pushFloat : String -> Float -> String
 pushFloat =
-    Elm.Kernel.Host.jsonPushFloat
+    Nuni.Kernel.Host.jsonPushFloat

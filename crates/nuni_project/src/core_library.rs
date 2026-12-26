@@ -1,5 +1,4 @@
-//! nuni's own elm/core (`library/core`), built into the compiler: the modules of elm/core that
-//! do not need Elm's JavaScript runtime, their kernel functions the backend's primitives.
+//! nuni's library (`library/core`), built into the compiler, its kernel functions the backend's primitives.
 
 use nuni_driver::{ModuleSource, Package};
 
@@ -14,7 +13,7 @@ macro_rules! modules {
 }
 
 /// Its package's name.
-pub const NAME: &str = "elm/core";
+pub const NAME: &str = "nuni/core";
 
 /// What the others are built on, which a program cannot import: how a `Task` is made.
 const HOST: &str = "Host";
@@ -26,18 +25,24 @@ const MODULES: &[(&str, &str)] = modules![
     "Sqlite.Decode": "Sqlite/Decode.nuni", "Sqlite.Encode": "Sqlite/Encode.nuni",
 ];
 
-/// The package `elm/core`.
-pub fn package() -> Package {
-    let mut kernel_modules: Vec<String> = MODULES
+/// The kernel modules that `modules` import: the backend's primitives, under the names the library
+/// knows them by.
+pub fn kernel_modules(modules: &[ModuleSource]) -> Vec<String> {
+    let mut names: Vec<String> = modules
         .iter()
-        .flat_map(|(_, source)| source.lines())
-        .filter_map(|line| line.strip_prefix("import "))
-        .filter_map(|rest| rest.split_whitespace().next())
-        .filter(|name| name.starts_with("Elm.Kernel."))
+        .filter_map(|m| std::str::from_utf8(&m.bytes).ok())
+        .flat_map(str::lines)
+        .filter_map(|line| line.strip_prefix("import ")?.split_whitespace().next())
+        .filter(|name| name.starts_with("Nuni.Kernel."))
         .map(str::to_owned)
         .collect();
-    kernel_modules.sort();
-    kernel_modules.dedup();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The package `nuni/core`.
+pub fn package() -> Package {
     let modules = MODULES
         .iter()
         .map(|&(name, source)| ModuleSource {
@@ -45,7 +50,7 @@ pub fn package() -> Package {
             bytes: source.as_bytes().to_vec(),
             in_source_dir: true,
         })
-        .collect();
+        .collect::<Vec<_>>();
     Package {
         name: NAME.to_owned(),
         exposed: MODULES
@@ -53,7 +58,7 @@ pub fn package() -> Package {
             .map(|&(name, _)| name.to_owned())
             .filter(|name| name != HOST)
             .collect(),
-        kernel_modules,
+        kernel_modules: kernel_modules(&modules),
         modules,
         ..Package::default()
     }

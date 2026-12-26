@@ -73,13 +73,12 @@ struct Compared {
 
 /// Purity over the tests in `dir`.
 fn pure(dir: &str) -> Compared {
-    let prelude = repo().join("tests/prelude");
     let cases = test_cases(&repo().join(dir)).expect("lists the tests");
     let options =
         Options { retain: Retain::TypedIr, through: CHECKED_THROUGH, ..Options::default() };
     let (mut compared, mut problems) = (Compared::default(), Vec::new());
     for case in &cases {
-        let project = load_case(case, &prelude).expect("loads").project;
+        let project = load_case(case).expect("loads").project;
         let full = check(&project, &options);
         let root = project.root;
         for m in full.modules.iter().filter(|m| analyzed(m, root)) {

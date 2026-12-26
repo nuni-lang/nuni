@@ -1,6 +1,6 @@
 -- nuni-test: layout.column.long
 -- expect: accept
--- expect-type: x : elm/core:String.String
+-- expect-type: x : nuni/core:String.String
 module Main exposing (..)
 
 

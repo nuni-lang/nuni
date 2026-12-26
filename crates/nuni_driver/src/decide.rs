@@ -60,13 +60,13 @@ pub(crate) fn decide(f: &Facts) -> Decision {
     if f.panicked {
         Decision::Done(Verdict::Internal)
     } else if f.shadowed {
-        // Elm never reads a shadowed module (`Build.hs:276-278`).
+        // A shadowed module is never read.
         Decision::Done(if graph { Verdict::Blocked } else { Verdict::Accept })
     } else if !f.ok {
         Decision::Broken { recover: f.analyzable && graph && !f.import_problem }
     } else if graph && f.in_cycle {
-        // Elm looks for cycles before checking any module (`Build.hs:574-585`), so a cycle
-        // member is a project error even when it also has import errors.
+        // Cycles are looked for before any module is checked, so a cycle member is a project error
+        // even when it also has import errors.
         Decision::Done(Verdict::ProjectError)
     } else if graph && f.import_problem {
         Decision::Done(Verdict::Reject(Phase::Imports))
@@ -118,7 +118,7 @@ pub(crate) fn after_imports(
 
 /// What an analysis leaves: the diagnostics kept, and for a counted one the verdict, from the
 /// module's own phase 1–2 diagnostics (`own`: a size limit counts too) and the analysis's. A
-/// trusted module's own Types errors do not count (Elm built its package); they stay among
+/// trusted module's own Types errors do not count (the library was built with it); they stay among
 /// its diagnostics.
 pub(crate) fn conclude(
     a: Analysis,
@@ -153,12 +153,12 @@ pub(crate) enum Reason {
     Blocked,
 }
 
-/// The notes on module `m` that explain `why`, from its imports in source order and
-/// `explains(k)`: whether import `k`'s module is in its cycle, or did not finish `Accept`. A
-/// cycle member gets one, at its first import into the cycle (the edge to break; E7-D1); a
-/// blocked module one per module that did not finish `Accept`, at its first import of it. A default
-/// import it does not write is placed at its header's name, or at 0..0 without a header (Elm's
-/// `A.zero`). Each costs O(1) to build and print, whatever the graph's size.
+/// The notes on module `m` that explain `why`, from its imports in source order and `explains(k)`:
+/// whether import `k`'s module is in its cycle, or did not finish `Accept`. A cycle member gets
+/// one, at its first import into the cycle (the edge to break; E7-D1); a blocked module one per
+/// module that did not finish `Accept`, at its first import of it. A default import it does not
+/// write is placed at its header's name, or at 0..0 without a header. Each costs O(1) to build and
+/// print, whatever the graph's size.
 pub(crate) fn notes(m: &Module, why: Reason, explains: impl Fn(usize) -> bool) -> Vec<Diagnostic> {
     // A default import keeps its empty span unless the module also writes it.
     let unwritten = |k: usize| m.written[k].span.start == m.written[k].span.end;

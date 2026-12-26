@@ -79,8 +79,8 @@ fn import_errors_cycles_and_blocking() {
             module("Main", &src("Main", &["Ok", "Missing"], "1")),
             module("Ok", &src("Ok", &[], "1")),
             module("UsesMain", &src("UsesMain", &["Main"], "1")),
-            // A cycle, a module importing it, and a cycle member that also has an import
-            // error (the cycle wins, as in Elm).
+            // A cycle, a module importing it, and a cycle member that also has an import error (the
+            // cycle wins).
             module("A", &src("A", &["B"], "1")),
             module("B", &src("B", &["A", "Missing"], "1")),
             module("UsesA", &src("UsesA", &["A"], "1")),
@@ -179,37 +179,37 @@ fn ambiguous_shadowed_and_unreachable_modules() {
 
 #[test]
 fn kernel_imports() {
-    let kernel = |root_has_js: bool| {
-        // Not named elm/core, so it brings no default imports.
+    let kernel = |root_has_it: bool| {
+        // Not named nuni/core, so it brings no default imports.
         let mut core = package(
-            "elm/kernel",
+            "nuni/test",
             &["Basics"],
-            vec![module("Basics", &src("Basics", &["Elm.Kernel.Basics", "Elm.Kernel.Other"], "1"))],
+            vec![module("Basics", &src("Basics", &["Nuni.Kernel.Basics", "Nuni.Kernel.Other"], "1"))],
         );
-        core.kernel_modules = vec!["Elm.Kernel.Basics".into()];
+        core.kernel_modules = vec!["Nuni.Kernel.Basics".into()];
         let mut root = package(
-            "elm/html",
+            "nuni/test",
             &[],
-            vec![module("Html", &src("Html", &["Basics", "Elm.Kernel.Html"], "1"))],
+            vec![module("Html", &src("Html", &["Basics", "Nuni.Kernel.Html"], "1"))],
         );
         root.direct_deps = vec![1];
-        if root_has_js {
-            root.kernel_modules = vec!["Elm.Kernel.Html".into()];
+        if root_has_it {
+            root.kernel_modules = vec!["Nuni.Kernel.Html".into()];
         }
         Project { packages: vec![root, core], root: 0 }
     };
-    // The root needs its own `.js`; a dependency's kernel imports always resolve.
+    // The root's kernel module must be one it has; a dependency's always resolve.
     let imports = || Options { through: Phase::Imports, ..Options::default() };
     let r = run(kernel(true), imports());
     assert_eq!(
         verdicts(&r),
-        [("Html".into(), Verdict::Accept), ("Basics".into(), Verdict::Accept)]
+        [("Basics".into(), Verdict::Accept), ("Html".into(), Verdict::Accept)]
     );
     let r = run(kernel(false), imports());
     assert_eq!(verdict_of(&r, "Html"), Verdict::Reject(Phase::Imports));
     // Outside kernel packages, a kernel import is not found.
     let p = Project {
-        packages: vec![app(vec![module("Main", &src("Main", &["Elm.Kernel.List"], "1"))])],
+        packages: vec![app(vec![module("Main", &src("Main", &["Nuni.Kernel.List"], "1"))])],
         root: 0,
     };
     assert_eq!(verdict_of(&run(p, Options::default()), "Main"), Verdict::Reject(Phase::Imports));
@@ -359,7 +359,7 @@ fn results_do_not_depend_on_the_thread_count() {
 
 #[test]
 fn through_syntax_ignores_the_import_graph() {
-    // Elm reports syntax errors of every module whatever its imports: through Syntax, missing
+    // Syntax errors of every module are reported whatever its imports: through Syntax, missing
     // imports, cycles, shadowing and blocking decide nothing.
     let project = Project {
         packages: vec![
@@ -419,7 +419,7 @@ fn a_mismatched_left_operand_has_a_well_formed_span() {
     let op = "module Op exposing ((|+|), plus)\n\n\ninfix left 6 (|+|) = plus\n\n\nplus : Int -> Int -> Int\nplus a b =\n    a\n\n\ntype Int\n    = Int\n";
     let main =
         "module Main exposing (..)\n\nimport Op exposing ((|+|))\n\n\nx =\n    \"s\" |+| Op.plus\n";
-    let core = package("elm/core", &["Op", "Main"], vec![module("Op", op), module("Main", main)]);
+    let core = package("nuni/core", &["Op", "Main"], vec![module("Op", op), module("Main", main)]);
     let project = Project { packages: vec![core], root: 0 };
     let r = run(project, Options::default());
     let m = r.modules.iter().find(|m| m.name == "Main").expect("Main");
@@ -429,9 +429,9 @@ fn a_mismatched_left_operand_has_a_well_formed_span() {
     }
 }
 
-/// A syntax-broken module whose header and imports parsed: its other
-/// declarations are analyzed against its imports once they finish `Accept`, never as part of
-/// the graph Elm checks, and without hanging the pool.
+/// A syntax-broken module whose header and imports parsed: its other declarations are analyzed
+/// against its imports once they finish `Accept`, never as part of the import graph, and without
+/// hanging the pool.
 #[test]
 fn a_broken_module_is_analyzed_once_its_imports_finish() {
     // The broken item `x = 1 +` comes first; `y` misnames something, `z` mistypes.
@@ -469,8 +469,8 @@ fn a_broken_module_is_analyzed_once_its_imports_finish() {
     assert_eq!(phases("OnOk"), [Phase::Syntax, Phase::Names, Phase::Types]);
 }
 
-/// A broken one-module application still reaches its dependencies (as it reaches elm/core):
-/// a module only it imports is analyzed, but hidden, since Elm never reads it.
+/// A broken one-module application still reaches its dependencies (as it reaches nuni/core): a
+/// module only it imports is analyzed, but hidden.
 #[test]
 fn a_module_only_a_broken_module_reaches_is_hidden() {
     let main =
@@ -691,16 +691,14 @@ fn the_import_graph_notes_why_it_decided() {
 
 #[test]
 fn a_default_import_is_noted_at_the_header_or_the_start() {
-    // An elm/core whose `Debug` does not parse: every module outside it is blocked.
+    // A nuni/core whose `Debug` does not parse: every module outside it is blocked.
     let core_modules = [
         "Basics",
         "Char",
+        "Codec",
         "Debug",
         "List",
         "Maybe",
-        "Platform",
-        "Platform.Cmd",
-        "Platform.Sub",
         "Result",
         "String",
         "Tuple",
@@ -724,7 +722,7 @@ fn a_default_import_is_noted_at_the_header_or_the_start() {
                     headerless,
                 ])
             },
-            package("elm/core", &core_modules, core),
+            package("nuni/core", &core_modules, core),
         ],
         root: 0,
     };
@@ -764,8 +762,8 @@ fn notes_on_a_long_cycle_stay_small() {
 
 #[test]
 fn every_module_not_accepted_says_why() {
-    // Architecture E7: a module whose verdict is not `Accept` has a diagnostic that says why,
-    // but for a shadowed one (Elm never reads it). Projects reaching every verdict.
+    // Architecture E7: a module whose verdict is not `Accept` has a diagnostic that says why, but
+    // for a shadowed one (it is never read). Projects reaching every verdict.
     let project = Project {
         packages: vec![
             Package {

@@ -6,7 +6,7 @@ module Main exposing (..)
 
 -- `Just v` against `Just ( "s", v )`: the tuples are linked before their members are
 -- compared, `Int` against `String` fails first, and the link would leave `v` a cyclic
--- type no later walk meets (CP8 review round 2). One type error, as in Elm; never a limit.
+-- type no later walk meets (CP8 review round 2). One type error, never a limit.
 
 
 same : a -> a -> a

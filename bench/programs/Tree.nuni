@@ -1,6 +1,6 @@
 module Main exposing (main)
 
--- A red-black tree through elm/core's Dict: path copying, and in-place reuse when unshared.
+-- A red-black tree through nuni/core's Dict: path copying, and in-place reuse when unshared.
 
 import Dict exposing (Dict)
 

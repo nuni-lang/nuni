@@ -1,6 +1,6 @@
 -- nuni-test: types.ambiguity
 -- expect: accept
--- expect-type: n : elm/core:String.String
+-- expect-type: n : nuni/core:String.String
 module Main exposing (..)
 
 

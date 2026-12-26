@@ -4,7 +4,7 @@
 -- expect-resolved: x = ;
 module Main exposing (..)
 
--- Nothing is imported: the eleven default imports resolve to elm/core.
+-- Nothing is imported: the eleven default imports resolve to nuni/core.
 
 
 x =

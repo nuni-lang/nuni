@@ -5,7 +5,7 @@ module Maybe exposing
   , withDefault
   )
 
-{-| This library fills a bunch of important niches in Elm. A `Maybe` can help
+{-| This library fills a bunch of important niches. A `Maybe` can help
 you with optional arguments, error handling, and records with optional fields.
 
 # Definition
@@ -57,9 +57,7 @@ value.  This comes in handy when paired with functions like
 
 **Note:** This can be overused! Many cases are better handled by a `case`
 expression. And if you end up using `withDefault` a lot, it can be a good sign
-that a [custom type][ct] will clean your code up quite a bit!
-
-[ct]: https://guide.elm-lang.org/types/custom_types.html
+that a custom type will clean your code up quite a bit!
 -}
 withDefault : a -> Maybe a -> a
 withDefault default maybe =
@@ -235,7 +233,7 @@ andThen callback maybeValue =
 
 -- FOR INTERNAL USE ONLY
 --
--- Use `case` expressions for this in Elm code!
+-- Use `case` expressions for this in programs!
 
 
 isJust : Maybe a -> Bool

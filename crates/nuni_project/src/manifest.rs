@@ -17,7 +17,9 @@
 use std::path::Path;
 
 use crate::toml::{self, Entry, Value, quote};
-use crate::{LoadError, core_library, test_library};
+use nuni_driver::LIBRARIES;
+
+use crate::LoadError;
 
 /// Its file name.
 pub const FILE: &str = "nuni.toml";
@@ -164,10 +166,6 @@ impl Manifest {
                         "`{name}` is no name: a part or `owner/name`, of lowercase letters, digits and `-`"
                     ));
                 }
-                let own = [core_library::NAME, test_library::NAME];
-                if reserved(&name) && !own.contains(&name.as_str()) {
-                    return Err(format!("`{owner}/…` is kept for what is part of nuni"));
-                }
                 self.name = name;
             }
             ("project", "name", _) => return Err("`name` is a string".into()),
@@ -204,16 +202,7 @@ impl Manifest {
 /// The text of the file in `dir`.
 pub fn text(dir: &Path) -> Result<String, LoadError> {
     let file = dir.join(FILE);
-    std::fs::read_to_string(&file).map_err(|e| {
-        let elm = dir.join("elm.json").exists() && e.kind() == std::io::ErrorKind::NotFound;
-        LoadError(match elm {
-            true => format!(
-                "{} is an Elm project. nuni reads {FILE}, which needs a name at least:\n\n    [project]\n    name = \"my-program\"\n",
-                dir.display()
-            ),
-            false => format!("{}: {e}", file.display()),
-        })
-    })
+    std::fs::read_to_string(&file).map_err(|e| LoadError(format!("{}: {e}", file.display())))
 }
 
 pub(crate) fn at_file(dir: &Path, e: &str) -> LoadError {
@@ -279,7 +268,7 @@ fn dependency(name: &str, value: Value) -> Result<Dependency, String> {
         Some((owner, last)) if name_part(owner) && name_part(last) => {}
         _ => return Err(format!("`{name}` is no name of a package, `owner/name`")),
     }
-    if reserved(name) {
+    if LIBRARIES.contains(&name) {
         return Err(format!("{name} is part of nuni: nothing has to depend on it"));
     }
     let Value::Table(fields) = value else {
@@ -364,11 +353,6 @@ pub fn check_url(url: &str) -> Result<(), String> {
     ))
 }
 
-/// Whether the owner of package `name` stands for nuni itself (`nuni_driver::parse_options`).
-fn reserved(name: &str) -> bool {
-    name.split_once('/').is_some_and(|(owner, _)| matches!(owner, "elm" | "elm-explorations"))
-}
-
 fn name_part(s: &str) -> bool {
     s.starts_with(|c: char| c.is_ascii_lowercase())
         && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
@@ -438,12 +422,11 @@ mod tests {
             ("[project]\n".into(), "`[project]` has no `name`"),
             (format!("{app}nmae = \"b\"\n"), "line 3: unknown key `nmae`"),
             ("[project]\nname = \"A\"\n".into(), "line 2: `A` is no name"),
-            ("[project]\nname = \"elm/http\"\n".into(), "line 2: `elm/…` is kept"),
             (format!("{app}exposed = [\"a\"]\n"), "line 3: `a` is no name of a module"),
             ("name = \"a\"\n".into(), "line 1: `name` is in no table"),
             (format!("{app}[tools]\nx = 1\n"), "line 4: unknown table `[tools]`"),
             (dep("\"b\" = { path = \"b\" }"), "line 4: `b` is no name of a package"),
-            (dep("\"elm/json\" = \"1.0.0\""), "line 4: elm/json is part of nuni"),
+            (dep("\"nuni/core\" = \"1.0.0\""), "line 4: nuni/core is part of nuni"),
             (dep("\"b/c\" = \"1.0.0\""), "line 4: a dependency is `{ path"),
             (dep("\"b/c\" = { git = \"https://x\" }"), "line 4: a repository needs a `version`"),
             (

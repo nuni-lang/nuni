@@ -1,6 +1,5 @@
-//! Declarations: union types, aliases and their types (`Environment/Local.hs`, `Type.hs`),
-//! `infix` declarations, and the module's
-//! `exposing` list (`Module.hs` `canonicalizeExports`).
+//! Declarations: union types, aliases and their types, `infix` declarations, and the module's
+//! `exposing` list.
 
 use nuni_base::hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use nuni_base::{ByteRange, Symbol, codes, graph};
@@ -93,8 +92,7 @@ impl Lower<'_> {
         aliases: &[ast::TypeAlias<'_>],
     ) {
         let t = self.c.tree;
-        // Recursive aliases: Tarjan over unqualified references between aliases
-        // (`Local.hs` `addAliases`, `getEdges`).
+        // Recursive aliases: Tarjan over unqualified references between aliases.
         let alias_index: HashMap<Symbol, usize> = (0..aliases.len())
             .filter_map(|i| {
                 let a = &self.hir.aliases[i];
@@ -189,8 +187,7 @@ impl Lower<'_> {
             let ann = self.ty(body);
             self.hir.aliases[i].body = ann;
             self.forget_undeclared(first, &params);
-            // A record alias (not extensible) has a constructor, its fields in declaration
-            // order (`Local.hs` `canonicalizeAlias`).
+            // A record alias (not extensible) has a constructor, its fields in declaration order.
             if let Some(record) = ast::TRecord::cast(t, self.unparen(body))
                 && record.extends().is_none()
             {
@@ -450,7 +447,7 @@ impl Lower<'_> {
         self.push_ann(kind, at)
     }
 
-    /// `infix left 6 (+) = add` (kernel packages only; `Module.hs` `canonicalizeBinop`).
+    /// `infix left 6 (+) = add` (kernel packages only).
     pub(super) fn infixes(&mut self, infixes: &[ast::InfixDecl<'_>]) {
         let mut ops = Vec::new();
         for &d in infixes {
@@ -480,8 +477,7 @@ impl Lower<'_> {
         }
     }
 
-    /// The module's `exposing` list (`Module.hs` `canonicalizeExports`); no header means
-    /// `exposing (..)`.
+    /// The module's `exposing` list; no header means `exposing (..)`.
     pub(super) fn exports(&mut self, header: Option<ast::ModuleHeader<'_>>) {
         let exposing = header.and_then(|h| h.exposing());
         let (all, entries) = match exposing {

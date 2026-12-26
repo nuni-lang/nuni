@@ -115,7 +115,7 @@ pub struct Known {
     pub from_int: Option<MethodId>,
     /// `Num`'s method `-x` is.
     pub negate: Option<MethodId>,
-    /// The rank of elm/core's List.sortBy, shared by its monomorphic instances.
+    /// The rank of nuni/core's List.sortBy, shared by its monomorphic instances.
     pub list_sort_by_rank: Option<u32>,
 }
 

@@ -116,8 +116,6 @@ pub(crate) const MISSING_CONSTRUCTOR_NAME: Message = Message("expected a constru
 pub(crate) const DERIVING_AT_THE_EDGE: Message =
     Message("`deriving` belongs to the `type` before it: indent it");
 pub(crate) const DERIVING_ALIAS: Message = Message("`deriving` follows the constructors of a `type`; a `type alias` needs none, as a record has the classes that its fields have");
-pub(crate) const NO_PORTS: Message =
-    Message("nuni has no ports: a program talks to the world with tasks, and every module is a plain `module`");
 
 // Types.
 pub(crate) const MISSING_TYPE: Message = Message("expected a type");

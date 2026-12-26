@@ -16,7 +16,7 @@ One count per block, not per element. The block owns its elements from `used` to
 
 ## Operations
 
-| Elm | What happens |
+| nuni | What happens |
 |---|---|
 | `case xs of x :: rest` | read at `at`; `rest` is `(block, at + 1)`, or the next list at `end` |
 | the same, sole owner, `xs` dead after | the element is moved out and `used` goes past it |
@@ -40,7 +40,7 @@ One count per block, not per element. The block owns its elements from `used` to
 - When `specialize.rs` can see that `List.sortBy` reads an `Int` directly (the element itself,
   as in `List.sort`, or one field of a flat record), the runtime sorts stably by the bytes that
   vary, least significant first. It reuses a uniquely owned block and one scratch block.
-  Other keys and custom comparisons keep the Elm implementation.
+  Other keys and custom comparisons keep the implementation in nuni.
 
 ## Known costs
 

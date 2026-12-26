@@ -66,7 +66,6 @@ type Problem
     | MissingTypeName
     | MissingTypeEquals
     | MissingConstructorName
-    | NoPorts
     | MissingType
     | MissingFieldColon
     | UnclosedRecordType
@@ -186,9 +185,6 @@ code problem =
 
         AnnotationNameMismatch ->
             1003
-
-        NoPorts ->
-            1015
 
         _ ->
             1001
@@ -339,9 +335,6 @@ message problem =
 
         MissingConstructorName ->
             "expected a constructor name"
-
-        NoPorts ->
-            "nuni has no ports: a program talks to the world with tasks, and every module is a plain `module`"
 
         MissingType ->
             "expected a type"

@@ -1,7 +1,7 @@
 -- nuni-test: layout.case
 -- expect: accept
--- expect-type: f : elm/core:Basics.Int -> t0
--- expect-resolved: f = elm/core:Basics.identity ;
+-- expect-type: f : nuni/core:Basics.Int -> t0
+-- expect-resolved: f = nuni/core:Basics.identity ;
 module Main exposing (..)
 
 

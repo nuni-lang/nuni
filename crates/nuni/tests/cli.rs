@@ -54,7 +54,7 @@ fn x_equals_one_dumps_as_number() {
 
 #[test]
 fn dump_types_of_every_expression() {
-    // Outer first; the end is exclusive (Elm's regions); variables named per line.
+    // Outer first; the end is exclusive; variables named per line.
     let f = write("exprs.nuni", "f y =\n    [ y, y ]\n");
     let (out, err, code) = nuni(&["dump", "types", "--expressions", &f]);
     assert_eq!((out.as_str(), code), ("2:5-2:13 List a\n2:7-2:8 a\n2:10-2:11 a\n", 0), "{err}");
@@ -570,7 +570,7 @@ fn check_explains_a_module_the_core_library_shadows() {
     .unwrap();
     let (out, err, code) = nuni(&["check", &dir]);
     assert_eq!(
-        out, "Json.Decode: not compiled (elm/core exposes a module of this name)\nMain: ok\n",
+        out, "Json.Decode: not compiled (nuni/core exposes a module of this name)\nMain: ok\n",
         "{err}"
     );
     assert_eq!((err.as_str(), code), ("", 0));

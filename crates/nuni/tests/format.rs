@@ -94,7 +94,7 @@ fn a_syntax_error_does_not_stop_the_batch() {
 #[test]
 fn a_kernel_package_uses_src_and_accepts_infix() {
     let dir = scratch("kernel");
-    fs::write(dir.join("nuni.toml"), "[project]\nname = \"elm/core\"\n").unwrap();
+    fs::write(dir.join("nuni.toml"), "[project]\nname = \"nuni/core\"\n").unwrap();
     fs::create_dir_all(dir.join("src")).unwrap();
     let file = dir.join("src/List.nuni");
     fs::write(&file, "infix right 5 (::)=cons\ncons x xs=xs").unwrap();

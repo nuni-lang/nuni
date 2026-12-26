@@ -12,7 +12,6 @@ pub use nuni_base::{NO_NAME, Packed, Range, Texts};
 
 pub mod builder;
 mod display;
-pub mod elm_compat;
 mod hir;
 mod interface;
 pub mod literal;

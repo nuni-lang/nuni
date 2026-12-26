@@ -1,8 +1,7 @@
 //! Generalization and instantiation by levels (Rémy 1992; Kiselyov, "How OCaml type checker
-//! works"): at the end of a group, the variables of its binders' types above the outer level
-//! become generic (Elm's `compiler/src/Type/Solve.hs:276`, `generalize`, over rank pools), and
-//! each use copies the generic part of its binder's type afresh, sharing the rest (`:575`,
-//! `makeCopy`), its quantifiers' copies recorded as the use's instantiation row.
+//! works"): at the end of a group, the variables of its binders' types above the outer level become
+//! generic, and each use copies the generic part of its binder's type afresh, sharing the rest, its
+//! quantifiers' copies recorded as the use's instantiation row.
 //!
 //! A binder's generic variables are listed once, when it is generalized (`record_gen`): its
 //! scheme's quantifiers and every use's row share that order. A structure with no variable

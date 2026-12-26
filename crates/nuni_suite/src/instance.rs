@@ -1,9 +1,8 @@
-//! Whether one normalized type is an instance of another: the stripped corpus's independent
-//! check on the definitions Elm's types cannot judge (the `ill-typed-recursive-group` rule).
-//! An annotation Elm accepted on the pristine sources must be an instance of the principal
-//! type nuni infers once annotations are stripped; a type more specific than the annotation
-//! means nuni lost generality (which recheck, judging nuni's types against its own rules,
-//! cannot see).
+//! Whether one normalized type is an instance of another: the stripped corpus's independent check
+//! on the definitions no annotation judges. An annotation accepted on the pristine sources must be
+//! an instance of the principal type nuni infers once annotations are stripped; a type more
+//! specific than the annotation means nuni lost generality (which recheck, judging nuni's types
+//! against its own rules, cannot see).
 
 use std::collections::HashMap;
 
@@ -102,8 +101,8 @@ mod tests {
 
     #[test]
     fn instances_bind_variables_consistently() {
-        assert!(inst("t0 -> t0", "elm/core:Basics.Int -> elm/core:Basics.Int"));
-        assert!(!inst("t0 -> t0", "elm/core:Basics.Int -> elm/core:String.String"));
+        assert!(inst("t0 -> t0", "nuni/core:Basics.Int -> nuni/core:Basics.Int"));
+        assert!(!inst("t0 -> t0", "nuni/core:Basics.Int -> nuni/core:String.String"));
         assert!(inst("t0 -> t1", "t0 -> t0"));
         // A type more specific than the annotation is not general enough.
         assert!(!inst("t0 -> t0", "t0 -> t1"));
@@ -111,7 +110,7 @@ mod tests {
 
     #[test]
     fn records_fill_their_extension_with_the_extra_fields() {
-        let i = "elm/core:Basics.Int";
+        let i = "nuni/core:Basics.Int";
         // The extension stands for the extra fields, not the whole record.
         assert!(!inst(
             &format!("{{ t0 | a : {i} }} -> t0"),

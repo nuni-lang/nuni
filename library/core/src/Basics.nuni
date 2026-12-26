@@ -64,7 +64,7 @@ derive it.
 -}
 
 
-import Elm.Kernel.Basics
+import Nuni.Kernel.Basics
 
 
 
@@ -184,33 +184,33 @@ instance Num Int where
     n
 
   add =
-    Elm.Kernel.Basics.add
+    Nuni.Kernel.Basics.add
 
   sub =
-    Elm.Kernel.Basics.sub
+    Nuni.Kernel.Basics.sub
 
   mul =
-    Elm.Kernel.Basics.mul
+    Nuni.Kernel.Basics.mul
 
   neg =
-    Elm.Kernel.Basics.negate
+    Nuni.Kernel.Basics.negate
 
 
 instance Num Float where
   fromInt =
-    Elm.Kernel.Basics.toFloat
+    Nuni.Kernel.Basics.toFloat
 
   add =
-    Elm.Kernel.Basics.add
+    Nuni.Kernel.Basics.add
 
   sub =
-    Elm.Kernel.Basics.sub
+    Nuni.Kernel.Basics.sub
 
   mul =
-    Elm.Kernel.Basics.mul
+    Nuni.Kernel.Basics.mul
 
   neg =
-    Elm.Kernel.Basics.negate
+    Nuni.Kernel.Basics.negate
 
 
 {-| Floating-point division:
@@ -227,7 +227,7 @@ instance Num Float where
 -}
 fdiv : Float -> Float -> Float
 fdiv =
-  Elm.Kernel.Basics.fdiv
+  Nuni.Kernel.Basics.fdiv
 
 
 {-| Integer division:
@@ -248,7 +248,7 @@ function.
 -}
 idiv : Int -> Int -> Int
 idiv =
-  Elm.Kernel.Basics.idiv
+  Nuni.Kernel.Basics.idiv
 
 
 {-| The numbers that `^` raises to a power of their own type.
@@ -262,12 +262,12 @@ class Num a => Power a where
 
 instance Power Int where
   pow =
-    Elm.Kernel.Basics.pow
+    Nuni.Kernel.Basics.pow
 
 
 instance Power Float where
   pow =
-    Elm.Kernel.Basics.pow
+    Nuni.Kernel.Basics.pow
 
 
 -- INT TO FLOAT / FLOAT TO INT
@@ -283,7 +283,7 @@ values like this:
 -}
 toFloat : Int -> Float
 toFloat =
-  Elm.Kernel.Basics.toFloat
+  Nuni.Kernel.Basics.toFloat
 
 
 {-| Round a number to the nearest integer.
@@ -299,7 +299,7 @@ toFloat =
 -}
 round : Float -> Int
 round =
-  Elm.Kernel.Basics.round
+  Nuni.Kernel.Basics.round
 
 
 {-| Floor function, rounding down.
@@ -315,7 +315,7 @@ round =
 -}
 floor : Float -> Int
 floor =
-  Elm.Kernel.Basics.floor
+  Nuni.Kernel.Basics.floor
 
 
 {-| Ceiling function, rounding up.
@@ -331,7 +331,7 @@ floor =
 -}
 ceiling : Float -> Int
 ceiling =
-  Elm.Kernel.Basics.ceiling
+  Nuni.Kernel.Basics.ceiling
 
 
 {-| Truncate a number, rounding towards zero.
@@ -347,7 +347,7 @@ ceiling =
 -}
 truncate : Float -> Int
 truncate =
-  Elm.Kernel.Basics.truncate
+  Nuni.Kernel.Basics.truncate
 
 
 
@@ -371,12 +371,12 @@ class Eq a where
 
 instance Eq Int where
   eq =
-    Elm.Kernel.Basics.eq
+    Nuni.Kernel.Basics.eq
 
 
 instance Eq Float where
   eq =
-    Elm.Kernel.Basics.eq
+    Nuni.Kernel.Basics.eq
 
 
 {-| Check if values are not &ldquo;the same&rdquo;.
@@ -385,7 +385,7 @@ So `(a /= b)` is the same as `(not (a == b))`.
 -}
 neq : Eq a => a -> a -> Bool
 neq =
-  Elm.Kernel.Basics.neq
+  Nuni.Kernel.Basics.neq
 
 
 
@@ -395,25 +395,25 @@ neq =
 {-|-}
 lt : Ord a => a -> a -> Bool
 lt =
-  Elm.Kernel.Basics.lt
+  Nuni.Kernel.Basics.lt
 
 
 {-|-}
 gt : Ord a => a -> a -> Bool
 gt =
-  Elm.Kernel.Basics.gt
+  Nuni.Kernel.Basics.gt
 
 
 {-|-}
 le : Ord a => a -> a -> Bool
 le =
-  Elm.Kernel.Basics.le
+  Nuni.Kernel.Basics.le
 
 
 {-|-}
 ge : Ord a => a -> a -> Bool
 ge =
-  Elm.Kernel.Basics.ge
+  Nuni.Kernel.Basics.ge
 
 
 {-| Find the smaller of two values.
@@ -459,12 +459,12 @@ class Eq a => Ord a where
 
 instance Ord Int where
   compare =
-    Elm.Kernel.Basics.compare
+    Nuni.Kernel.Basics.compare
 
 
 instance Ord Float where
   compare =
-    Elm.Kernel.Basics.compare
+    Nuni.Kernel.Basics.compare
 
 
 {-| Represents the relative ordering of two things.
@@ -480,11 +480,10 @@ type Order = LT | EQ | GT
 {-| A “Boolean” value. It can either be `True` or `False`.
 
 **Note:** Programmers coming from JavaScript, Java, etc. tend to reach for
-boolean values way too often in Elm. Using a [union type][ut] is often clearer
+boolean values way too often. Using a custom type is often clearer
 and more reliable. You can learn more about this from Jeremy [here][jf] or
 from Richard [here][rt].
 
-[ut]: https://guide.elm-lang.org/types/union_types.html
 [jf]: https://youtu.be/6TDKHGtAxeg?t=1m25s
 [rt]: https://youtu.be/IcgmSRJHu_8?t=1m14s
 -}
@@ -498,7 +497,7 @@ type Bool = True | False
 -}
 not : Bool -> Bool
 not =
-  Elm.Kernel.Basics.not
+  Nuni.Kernel.Basics.not
 
 
 {-| The logical AND operator. `True` if both inputs are `True`.
@@ -514,7 +513,7 @@ and just return `False` overall.
 -}
 and : Bool -> Bool -> Bool
 and =
-  Elm.Kernel.Basics.and
+  Nuni.Kernel.Basics.and
 
 
 {-| The logical OR operator. `True` if one or both inputs are `True`.
@@ -530,7 +529,7 @@ and just return `True` overall.
 -}
 or : Bool -> Bool -> Bool
 or =
-  Elm.Kernel.Basics.or
+  Nuni.Kernel.Basics.or
 
 
 {-| The exclusive-or operator. `True` if exactly one input is `True`.
@@ -542,7 +541,7 @@ or =
 -}
 xor : Bool -> Bool -> Bool
 xor =
-  Elm.Kernel.Basics.xor
+  Nuni.Kernel.Basics.xor
 
 
 
@@ -617,7 +616,7 @@ information.
 -}
 modBy : Int -> Int -> Int
 modBy =
-  Elm.Kernel.Basics.modBy
+  Nuni.Kernel.Basics.modBy
 
 
 {-| Get the remainder after division. The result has the sign of the dividend.
@@ -634,7 +633,7 @@ information.
 -}
 remainderBy : Int -> Int -> Int
 remainderBy =
-  Elm.Kernel.Basics.remainderBy
+  Nuni.Kernel.Basics.remainderBy
 
 
 {-| Negate a number.
@@ -688,7 +687,7 @@ clamp low high number =
 -}
 sqrt : Float -> Float
 sqrt =
-  Elm.Kernel.Basics.sqrt
+  Nuni.Kernel.Basics.sqrt
 
 
 {-| Calculate the logarithm of a number with a given base.
@@ -699,8 +698,8 @@ sqrt =
 logBase : Float -> Float -> Float
 logBase base number =
   fdiv
-    (Elm.Kernel.Basics.log number)
-    (Elm.Kernel.Basics.log base)
+    (Nuni.Kernel.Basics.log number)
+    (Nuni.Kernel.Basics.log base)
 
 
 {-| An approximation of e.
@@ -714,7 +713,7 @@ e =
 -- ANGLES
 
 
-{-| Convert radians to standard Elm angles (radians).
+{-| Convert radians to standard angles (radians).
 
     radians pi == 3.141592653589793
 -}
@@ -723,7 +722,7 @@ radians angleInRadians =
   angleInRadians
 
 
-{-| Convert degrees to standard Elm angles (radians).
+{-| Convert degrees to standard angles (radians).
 
     degrees 180 == 3.141592653589793
 -}
@@ -732,7 +731,7 @@ degrees angleInDegrees =
   fdiv (mul angleInDegrees pi) 180
 
 
-{-| Convert turns to standard Elm angles (radians). One turn is equal to 360°.
+{-| Convert turns to standard angles (radians). One turn is equal to 360°.
 
     turns (1/2) == 3.141592653589793
 -}
@@ -762,7 +761,7 @@ pi =
 -}
 cos : Float -> Float
 cos =
-  Elm.Kernel.Basics.cos
+  Nuni.Kernel.Basics.cos
 
 
 {-| Figure out the sine given an angle in radians.
@@ -775,7 +774,7 @@ cos =
 -}
 sin : Float -> Float
 sin =
-  Elm.Kernel.Basics.sin
+  Nuni.Kernel.Basics.sin
 
 
 {-| Figure out the tangent given an angle in radians.
@@ -787,7 +786,7 @@ sin =
 -}
 tan : Float -> Float
 tan =
-  Elm.Kernel.Basics.tan
+  Nuni.Kernel.Basics.tan
 
 
 {-| Figure out the arccosine for `adjacent / hypotenuse` in radians:
@@ -797,7 +796,7 @@ tan =
 -}
 acos : Float -> Float
 acos =
-  Elm.Kernel.Basics.acos
+  Nuni.Kernel.Basics.acos
 
 
 {-| Figure out the arcsine for `opposite / hypotenuse` in radians:
@@ -807,7 +806,7 @@ acos =
 -}
 asin : Float -> Float
 asin =
-  Elm.Kernel.Basics.asin
+  Nuni.Kernel.Basics.asin
 
 
 {-| This helps you find the angle (in radians) to an `(x,y)` coordinate, but
@@ -830,7 +829,7 @@ for figuring out angles in any sort of visualization, so again, check out
 -}
 atan : Float -> Float
 atan =
-  Elm.Kernel.Basics.atan
+  Nuni.Kernel.Basics.atan
 
 
 {-| This helps you find the angle (in radians) to an `(x,y)` coordinate.
@@ -845,7 +844,7 @@ range of angles:
 -}
 atan2 : Float -> Float -> Float
 atan2 =
-  Elm.Kernel.Basics.atan2
+  Nuni.Kernel.Basics.atan2
 
 
 
@@ -890,7 +889,7 @@ numbers](https://en.wikipedia.org/wiki/NaN).
 -}
 isNaN : Float -> Bool
 isNaN =
-  Elm.Kernel.Basics.isNaN
+  Nuni.Kernel.Basics.isNaN
 
 
 {-| Determine whether a float is positive or negative infinity.
@@ -905,7 +904,7 @@ Notice that NaN is not infinite! For float `n` to be finite implies that
 -}
 isInfinite : Float -> Bool
 isInfinite =
-  Elm.Kernel.Basics.isInfinite
+  Nuni.Kernel.Basics.isInfinite
 
 
 

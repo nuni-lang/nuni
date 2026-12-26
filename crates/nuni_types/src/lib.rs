@@ -1,17 +1,13 @@
-//! Types over the HIR of one module: inference, exhaustiveness, the `main` checks, then
-//! interface extraction, Elm's phases after canonicalization in its order (`Compile.hs:42`
-//! `compile`: `:65` `typeCheck`, `:75` `nitpick`, `:85` `optimize`, whose `main` checks are
-//! the only part nuni has; the interface as `Elm/Interface.hs:75` `fromModule`). Pure: no IO,
-//! no syntax (the crate graph forbids `nuni_syntax`), and other modules are seen only through
-//! their interfaces.
+//! Types over the HIR of one module: inference, exhaustiveness, the `main` checks, then interface
+//! extraction, in this order. Pure: no IO, no syntax (the crate graph forbids `nuni_syntax`), and
+//! other modules are seen only through their interfaces.
 //!
-//! [`check`] always produces an interface and a typed IR, even for a broken module:
-//! erroneous parts carry the poison type, so dependents can keep checking (I6). Where Elm
-//! stops at a phase's first failure, nuni runs each later phase over what is sound and lets
-//! the driver's verdict pick.
+//! [`check`] always produces an interface and a typed IR, even for a broken module: erroneous parts
+//! carry the poison type, so dependents can keep checking (I6). Each later phase runs over what is
+//! sound and the driver's verdict picks.
 
-mod elm_compat;
 mod infer;
+mod main_check;
 mod kinds;
 mod marks;
 mod messages;
@@ -115,7 +111,7 @@ pub fn check(hir: Hir, canon: Vec<Diagnostic>, input: &TypesInput<'_>) -> Module
             earlier_errors,
         }));
         if input.through >= Phase::Main {
-            diagnostics.extend(elm_compat::check_main(
+            diagnostics.extend(main_check::check_main(
                 &typed,
                 input.file,
                 input.interner,
@@ -145,9 +141,9 @@ pub fn check(hir: Hir, canon: Vec<Diagnostic>, input: &TypesInput<'_>) -> Module
     ModuleOutput { interface: Arc::new(interface), typed, diagnostics }
 }
 
-/// Every symbol's position among the session's symbols ordered by their strings (bytewise, as
-/// Elm orders record fields: its names are UTF-8 compared bytewise, `Data/Utf8.hs:266`),
-/// indexed by symbol. Computed once per session, after the interner is complete.
+/// Every symbol's position among the session's symbols ordered by their strings (bytewise, the
+/// order of record fields), indexed by symbol. Computed once per session, after the interner is
+/// complete.
 pub fn field_rank(interner: &Interner) -> Vec<u32> {
     let n = interner.len();
     let mut order: Vec<u32> = (0..n as u32).collect();
@@ -168,9 +164,9 @@ pub fn field_rank(interner: &Interner) -> Vec<u32> {
 /// type it converts.
 pub(crate) const WORK_PER_NODE: u64 = 64;
 
-/// A phase's work budget over the `nodes` it counts in the module (I5; Elm has none): a
-/// constant per node, with a floor for the smallest modules. Inference counts expressions,
-/// annotations and patterns; the pattern checker, expressions and patterns.
+/// A phase's work budget over the `nodes` it counts in the module (I5): a constant per node, with a
+/// floor for the smallest modules. Inference counts expressions, annotations and patterns; the
+/// pattern checker, expressions and patterns.
 pub(crate) fn work_budget(nodes: usize) -> u64 {
     WORK_PER_NODE * nodes as u64 + 100_000
 }
@@ -231,11 +227,10 @@ fn scheme_types<'s>(
             TypeView::Tuple(xs) => {
                 TypeNode::Tuple(xs.iter().map(|&a| copy(src, out, map, a)).collect())
             }
-            TypeView::Record { fields, ext, written_ext } => {
+            TypeView::Record { fields, ext } => {
                 TypeNode::Record(Box::new(nuni_ir::RecordType {
                     fields: fields.iter().map(|&(f, t)| (f, copy(src, out, map, t))).collect(),
                     ext: ext.map(|e| copy(src, out, map, e)),
-                    written_ext,
                 }))
             }
             TypeView::Alias { con, args, actual } => {
@@ -422,10 +417,8 @@ fn interface(
     (interface, cut)
 }
 
-/// What importers may name: the exposed values and aliases, the unions and classes not private
-/// and the constructors and methods of the open ones, sorted by symbol for lookup (Elm
-/// restricts by the exports: `Elm/Interface.hs:86` `restrict`, `:101` `restrictUnions`, `:119`
-/// `restrictAliases`).
+/// What importers may name: the exposed values and aliases, the unions and classes not private and
+/// the constructors and methods of the open ones, sorted by symbol for lookup.
 fn importable(
     values: &[IValue],
     unions: &[IUnion],

@@ -43,18 +43,18 @@ pub fn projected_verdict(verdict: Verdict, diags: &[Diagnostic], through: Phase)
     }
 }
 
-/// A module's first error's region, in Elm's terms: the first `Error` diagnostic of the phase
-/// that rejects it (`phase`), as Elm reports only that phase's errors (a module
-/// rejected at Syntax may now carry later-phase errors too); else the first of any phase.
+/// A module's first error's region: the first `Error` diagnostic of the phase that rejects it
+/// (`phase`), since that phase decides the verdict (a module rejected at Syntax may now carry
+/// later-phase errors too); else the first of any phase.
 pub fn first_error(m: &ModuleOutcome, phase: Option<Phase>) -> Option<Region> {
     let errors = || m.diagnostics.iter().filter(|d| d.kind == DiagKind::Error);
     let d = errors().find(|d| Some(d.phase) == phase).or_else(|| errors().next())?;
-    let s = m.line_index.elm_position(m.source.bytes(), d.primary.start);
-    let e = m.line_index.elm_position(m.source.bytes(), d.primary.end);
+    let s = m.line_index.position(m.source.bytes(), d.primary.start);
+    let e = m.line_index.position(m.source.bytes(), d.primary.end);
     Some(Region { start: [s.line, s.col], end: [e.line, e.col] })
 }
 
-/// A test, loaded against the prelude with its headers removed.
+/// A test, loaded with its headers removed.
 pub struct Loaded {
     /// The project as compiled.
     pub project: Project,
@@ -63,12 +63,12 @@ pub struct Loaded {
 }
 
 /// Loads one test.
-pub fn load_case(case: &TestCase, prelude: &Path) -> Result<Loaded, String> {
+pub fn load_case(case: &TestCase) -> Result<Loaded, String> {
     let mut project = match case {
-        TestCase::Dir(d) => load::load(d, prelude)?,
+        TestCase::Dir(d) => load::load(d)?,
         TestCase::File(f) => {
             let bytes = std::fs::read(f).map_err(|e| format!("{}: {e}", f.display()))?;
-            load::load_file(bytes, prelude)?
+            load::load_file(bytes)
         }
     };
     let headers = strip_headers(&mut project)?;
@@ -150,8 +150,8 @@ pub fn judge(
 }
 
 /// Runs one test through its phase (at most `cap`): its disagreements with its headers.
-pub fn run_case(case: &TestCase, prelude: &Path, cap: Phase) -> Result<Vec<String>, String> {
-    let Loaded { project, headers } = load_case(case, prelude)?;
+pub fn run_case(case: &TestCase, cap: Phase) -> Result<Vec<String>, String> {
+    let Loaded { project, headers } = load_case(case)?;
     if !headers.iter().any(|(_, h)| h.expect.is_some()) {
         return Err("no module has an `-- expect:` header".into());
     }
@@ -170,13 +170,13 @@ pub struct Outcome {
     pub failures: Vec<String>,
 }
 
-/// Runs every test under `dir` against `prelude`.
-pub fn run(dir: &Path, prelude: &Path, cap: Phase) -> Result<Outcome, String> {
+/// Runs every test under `dir`.
+pub fn run(dir: &Path, cap: Phase) -> Result<Outcome, String> {
     let mut out = Outcome::default();
     for case in header::test_cases(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
         out.tests += 1;
         let rel = case.path().strip_prefix(dir).unwrap_or(case.path()).display().to_string();
-        match run_case(&case, prelude, cap) {
+        match run_case(&case, cap) {
             Ok(lines) => out.failures.extend(lines.into_iter().map(|l| format!("{rel}: {l}"))),
             Err(e) => out.failures.push(format!("{rel}: {e}")),
         }

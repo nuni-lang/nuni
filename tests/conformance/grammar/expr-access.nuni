@@ -2,10 +2,10 @@
 -- expect: accept
 -- expect-type: r : { a : { b : t0 } }
 -- expect-type: x : t0
--- expect-type: y : elm/core:List.List { b : t0 }
+-- expect-type: y : nuni/core:List.List { b : t0 }
 -- expect-resolved: r = ;
 -- expect-resolved: x = app:Main.r ;
--- expect-resolved: y = app:Main.r,elm/core:List.map ;
+-- expect-resolved: y = app:Main.r,nuni/core:List.map ;
 module Main exposing (..)
 
 

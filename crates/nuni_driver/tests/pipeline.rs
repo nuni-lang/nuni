@@ -1,7 +1,5 @@
 //! Inference through the whole module pipeline: each source goes through
-//! [`Session::analyze`], the way `check` analyzes a module. Expected values come from Elm
-//! 0.19.1's `compiler/src/Type/Unify.hs` (`unifyFlexSuper`, `combineRigidSupers`,
-//! `atomMatchesSuper`), not from this crate.
+//! [`Session::analyze`], the way `check` analyzes a module. 
 
 use nuni_base::{DiagKind, Diagnostic, Phase, codes};
 use nuni_driver::{Session, SessionOutput};
@@ -34,18 +32,6 @@ fn a_broken_item_is_bound_to_poison_and_adds_nothing() {
     // Only `real`'s unknown name: no arity, clash, type or alias error from the broken
     // items or their uses.
     assert_eq!(found, [(codes::UNBOUND_VARIABLE, Phase::Names)], "{:?}", out.diagnostics);
-}
-
-#[test]
-fn a_broken_port_declared_first_does_not_clash_with_a_clean_one() {
-    // A port is a value like a definition: broken (its type does not parse), it leaves the
-    // name to the clean port `p` after it, with no clash (cleanup M5: the rule had judged a
-    // first owner broken only when it was a definition; definitions claim before ports).
-    let src = "port module M exposing (..)\n\n\nport p : Int -> (\n\n\nport p : Int -> Int\n";
-    let (out, syntax) = analyze_src(src, "M");
-    assert!(!syntax.is_empty());
-    let clashes: Vec<_> = out.diagnostics.iter().filter(|d| d.code == codes::NAME_CLASH).collect();
-    assert!(clashes.is_empty(), "{clashes:?}");
 }
 
 #[test]
@@ -148,13 +134,13 @@ fn parameters_and_destructurings_must_match_every_value() {
 }
 
 #[test]
-fn missing_values_print_as_elm_prints_them() {
+fn missing_values_print_as_patterns() {
     let one = |body: &str| {
         let d = patterns(body);
         assert_eq!(d.len(), 1, "{d:?}");
         d[0].2.split_once(": ").map(|(_, w)| w.to_owned()).unwrap()
     };
-    // Lists: `::` chains; a finite list's entries in reverse, as Elm prints them.
+    // Lists: `::` chains; a finite list's entries in reverse.
     assert_eq!(
         one(
             "f l =\n    case l of\n        [] ->\n            ()\n\n        [ _ ] ->\n            ()\n"
@@ -187,7 +173,7 @@ fn missing_values_print_as_elm_prints_them() {
 }
 
 #[test]
-fn literals_are_equal_when_elms_are() {
+fn literals_are_equal_when_their_texts_are() {
     let redundant = |a: &str, b: &str| {
         let body = format!(
             "f x =\n    case x of\n        {a} ->\n            ()\n\n        {b} ->\n            ()\n\n        _ ->\n            ()\n"
@@ -246,7 +232,7 @@ fn a_long_wrong_main_type_is_shown_within_the_message_bounds() {
 
 #[test]
 fn main_is_checked_for_its_type_and_its_recursion() {
-    // The fixture has no elm/core, so a `Program` is the conformance tests' (chapter 04).
+    // The fixture has no nuni/core, so a `Task` is the conformance tests' (chapter 04).
     let main = |module: &str, body: &str| {
         let src = format!("module {module} exposing (..)\n\n\n{body}");
         let (out, _) = analyze_src(&src, module);
@@ -255,9 +241,10 @@ fn main_is_checked_for_its_type_and_its_recursion() {
             errors.iter().filter(|d| d.phase == Phase::Main).map(|d| d.code).collect();
         (main, errors.len())
     };
-    // A `Node` is `elm/virtual-dom`'s, not one of the module's own.
-    let own_node = "type Node a\n    = Node a\n\n\nmain : Node ()\nmain =\n    Node ()\n";
-    assert_eq!(main("VirtualDom", own_node), (vec![codes::BAD_MAIN_TYPE], 1));
+    // A `Task` is nuni/core's, not one of the module's own.
+    let own_task =
+        "type Task x a\n    = Task x a\n\n\nmain : Task () ()\nmain =\n    Task () ()\n";
+    assert_eq!(main("Host", own_task), (vec![codes::BAD_MAIN_TYPE], 1));
     assert_eq!(main("M", "main =\n    ()\n"), (vec![codes::BAD_MAIN_TYPE], 1));
     // In a group with another definition, or alone but referring to itself.
     let pair =
@@ -305,9 +292,9 @@ fn mismatch_messages_stay_small_however_large_the_types() {
 
 #[test]
 fn a_column_missing_constructors_is_checked_in_linear_time() {
-    // regress: M5 guard B1. n constructors present of n + 1, then n rows of anything: each
-    // was copied into every constructor's matrix (n² cells, a `Limit` from n = 400 where
-    // Elm accepts); the reach copies a row only up to each matrix's last relevant row.
+    // regress: M5 guard B1. n constructors present of n + 1, then n rows of anything: each was
+    // copied into every constructor's matrix (n² cells, a `Limit` from n = 400); the reach copies a
+    // row only up to each matrix's last relevant row.
     let n = 2000;
     let union = |t: &str, c: &str, k: usize| {
         let ctors: Vec<_> = (0..k).map(|i| format!("{c}{i}")).collect();
@@ -334,11 +321,11 @@ fn a_column_missing_constructors_is_checked_in_linear_time() {
 
 #[test]
 fn a_spent_budget_is_a_limit_unless_an_earlier_error_decides() {
-    // With every constructor present (no default matrix), every row of anything is
-    // relevant in each constructor's matrix: n constructors and n rows of anything cost
-    // about n² cells, past the budget of about 64 per node (inherent: Elm's `isExhaustive`
-    // and rustc's usefulness check pay it too; with a constructor missing, the reach
-    // stops at each matrix's last relevant row and this shape is linear).
+    // With every constructor present (no default matrix), every row of anything is relevant in each
+    // constructor's matrix: n constructors and n rows of anything cost about n² cells, past the
+    // budget of about 64 per node (inherent: rustc's usefulness check pays it too; with a
+    // constructor missing, the reach stops at each matrix's last relevant row and this shape is
+    // linear).
     let n = 1000;
     let union = |t: &str, c: &str, k: usize| {
         let ctors: Vec<_> = (0..k).map(|i| format!("{c}{i}")).collect();
@@ -462,7 +449,7 @@ fn an_if_recovery_leaves_short_does_not_panic() {
 
 #[test]
 fn an_extensible_alias_applied_to_a_record_flattens() {
-    // `Type.hs` `variableToCanType`: the extension's fields merge in and win on a repeat.
+    // The extension's fields merge in and win on a repeat.
     let alias =
         "type A\n    = A\n\n\ntype B\n    = B\n\n\ntype alias E r =\n    { r | x : A }\n\n\n";
     let f = |arg: &str| format!("{alias}type alias P =\n    E {arg}\n");
@@ -515,7 +502,7 @@ fn the_interface_table_holds_only_the_schemes_types() {
 }
 
 #[test]
-fn elms_hidden_classes_are_names_like_any_other() {
+fn the_old_hidden_classes_are_names_like_any_other() {
     let (t, d) = infer("f : number -> comparable -> number\nf x _ =\n    x\n\ng =\n    f \"s\" 1\n");
     assert_eq!(t, ["f : number -> comparable -> number", "g : String"]);
     assert!(d.is_empty(), "{d:?}");
@@ -567,7 +554,7 @@ fn no_form_cascades_a_poisoned_child() {
 
 #[test]
 fn a_record_extension_filled_by_a_non_record_is_an_error() {
-    // Elm crashes on this (`Type/Type.hs:413`); nuni reports it at the annotation.
+    // Reported at the annotation.
     let src = "type alias E r =\n    { r | x : U }\n\n\ntype U\n    = U\n\n\nf : E U -> U\nf e =\n    e.x\n";
     let (_, d) = infer(src);
     assert!(d.iter().any(|d| d.code == codes::BAD_EXTENSION), "{d:?}");
@@ -590,8 +577,8 @@ fn a_misused_ground_type_stays_intact() {
 
 #[test]
 fn an_alias_expansion_does_not_leak_between_definitions() {
-    // `Fun` reaches an expression through `P`'s constructor: the use's failure must not
-    // poison `b`'s annotation. Elm reports both errors.
+    // `Fun` reaches an expression through `P`'s constructor: the use's failure must not poison
+    // `b`'s annotation. Both errors are reported.
     let src = "type U\n    = U\n\n\ntype V\n    = V\n\n\ntype alias Fun =\n    U -> U\n\n\ntype alias P =\n    { f : Fun }\n\n\na k =\n    ( P k, k V )\n\n\nb : Fun\nb =\n    V\n";
     let (types, d) = infer(src);
     assert_eq!(type_errors(&d), 2, "{d:?}");
@@ -600,8 +587,8 @@ fn an_alias_expansion_does_not_leak_between_definitions() {
 
 #[test]
 fn a_failure_against_a_ground_row_does_not_cascade() {
-    // `q` fails against `r`'s (ground) row below its top: `q`'s own row becomes the poison
-    // type, so the second `-q.a` reports nothing. Elm reports one error.
+    // `q` fails against `r`'s (ground) row below its top: `q`'s own row becomes the poison type, so
+    // the second `-q.a` reports nothing.
     let src = "r =\n    { a = \"x\", b = \"y\" }\n\n\nf q =\n    ( -q.a, [ q, r ], -q.a )\n";
     let (_, d) = infer(src);
     assert_eq!(type_errors(&d), 1, "{d:?}");
@@ -609,8 +596,8 @@ fn a_failure_against_a_ground_row_does_not_cascade() {
 
 #[test]
 fn rows_sharing_a_tail_end_at_the_depth_limit() {
-    // `{ a | x }` against `{ a | y }` over one `a` has no finite solution: Elm 0.19.1
-    // loops forever; nuni stops at the type-depth limit.
+    // `{ a | x }` against `{ a | y }` over one `a` has no finite solution: inference stops at the
+    // type-depth limit.
     on_big_stack(|| {
         let src = "type U\n    = U\n\n\nf : { a | x : U } -> { a | y : U } -> U\nf p q =\n    U\n\n\ng r =\n    f r r\n";
         let (_, d) = infer(src);
@@ -620,11 +607,11 @@ fn rows_sharing_a_tail_end_at_the_depth_limit() {
 
 #[test]
 fn a_let_annotation_variable_may_not_escape() {
-    // `a` would stand for `y`'s type, which is fixed outside `g` (Elm crashes here).
+    // `a` would stand for `y`'s type, which is fixed outside `g`.
     let src = "f y =\n    let\n        g : a -> a\n        g x =\n            y\n    in\n    g\n";
     let (_, d) = infer(src);
     assert!(d.iter().any(|d| d.code == codes::ESCAPED_TYPE_VARIABLE), "{d:?}");
-    // Through a recursive sibling, checked first (Elm's order), so the escape is seen.
+    // Through a recursive sibling, checked first (the order), so the escape is seen.
     let src = "f y =\n    let\n        g : a -> a\n        g x =\n            h x\n\n        h z =\n            (\\_ -> y) (g z)\n    in\n    g\n";
     let (_, d) = infer(src);
     assert!(d.iter().any(|d| d.code == codes::ESCAPED_TYPE_VARIABLE), "{d:?}");
@@ -654,7 +641,7 @@ fn a_let_generalizes_only_what_is_its_own() {
 
 #[test]
 fn an_annotation_permits_polymorphic_recursion_through_another_definition() {
-    // regress: M4-ACC-F1. Its own body uses `f` at its rigid type, as Elm does.
+    // regress: M4-ACC-F1. Its own body uses `f` at its rigid type.
     let (_, d) = infer("f : a -> a\nf x =\n    (\\_ -> x) (f 1)\n");
     assert_eq!(d.len(), 1, "{d:?}");
     let (t, d) = infer("f : a -> a\nf x =\n    (\\_ -> x) (h 1)\n\n\nh : b -> b\nh y =\n    f y\n");

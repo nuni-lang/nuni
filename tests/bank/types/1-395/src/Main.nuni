@@ -1,12 +1,12 @@
 -- expect: accept
--- expect-type: v2 : t0 -> elm/core:String.String
--- expect-type: v3 : elm/core:String.String
--- expect-type: v5 : t0 -> elm/core:Maybe.Maybe t1
--- expect-type: v8 : elm/core:Maybe.Maybe elm/core:String.String -> { a : elm/core:Basics.Int, b : elm/core:String.String } -> elm/core:Basics.Int
+-- expect-type: v2 : t0 -> nuni/core:String.String
+-- expect-type: v3 : nuni/core:String.String
+-- expect-type: v5 : t0 -> nuni/core:Maybe.Maybe t1
+-- expect-type: v8 : nuni/core:Maybe.Maybe nuni/core:String.String -> { a : nuni/core:Basics.Int, b : nuni/core:String.String } -> nuni/core:Basics.Int
 -- expect-resolved: v2 = ;
--- expect-resolved: v3 = app:Main.v2,elm/core:Basics.append,elm/core:String.fromInt ; elm/core:Basics.append(_,elm/core:Basics.append(_,_))
--- expect-resolved: v5 = elm/core:Maybe.Nothing ;
--- expect-resolved: v8 = elm/core:String.length ;
+-- expect-resolved: v3 = app:Main.v2,nuni/core:Basics.append,nuni/core:String.fromInt ; nuni/core:Basics.append(_,nuni/core:Basics.append(_,_))
+-- expect-resolved: v5 = nuni/core:Maybe.Nothing ;
+-- expect-resolved: v8 = nuni/core:String.length ;
 module Main exposing (..)
 
 

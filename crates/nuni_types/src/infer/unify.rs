@@ -1,9 +1,7 @@
-//! Unification (Robinson 1965) over the union-find, as in Huet 1976: two private structures
-//! are linked before their members unify (a pair met again inside is then one root), and a
-//! variable is bound only after the occurs check, which lowers the levels of what it binds to
-//! (Rémy 1992). Elm's `compiler/src/Type/Unify.hs:185` (`actuallyUnify`) is the model: its
-//! rigid variables (`:251`) and its records as rows (`:618`,
-//! here `row`).
+//! Unification (Robinson 1965) over the union-find, as in Huet 1976: two private structures are
+//! linked before their members unify (a pair met again inside is then one root), and a variable is
+//! bound only after the occurs check, which lowers the levels of what it binds to (Rémy 1992).
+//! Records are rows (`row`).
 //!
 //! Shared ground nodes are never written: unified with a private side, that side adopts their
 //! structure, and two ground nodes compare structurally (`ground_eq`). A failure is reported
@@ -46,8 +44,8 @@ impl Infer<'_> {
         self.poison(expected);
     }
 
-    /// Makes `a` and `b` one type (`Unify.hs:29`), `depth` levels below the `expect` that
-    /// asked; the innermost failing pair is noted for the message.
+    /// Makes `a` and `b` one type, `depth` levels below the `expect` that asked; the innermost
+    /// failing pair is noted for the message.
     pub(super) fn unify(&mut self, a: Var, b: Var, depth: u32) -> Result<(), Fail> {
         self.work += 1;
         if depth >= MAX_TYPE_DEPTH {
@@ -80,8 +78,7 @@ impl Infer<'_> {
         res
     }
 
-    /// [`Self::unify`] of two distinct roots with their contents, case by case as Elm's
-    /// `actuallyUnify` (`Unify.hs:185`) and `unifyStructure` (`:513`).
+    /// [`Self::unify`] of two distinct roots with their contents, case by case.
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     pub(super) fn unify_roots(
@@ -115,9 +112,9 @@ impl Infer<'_> {
             }
             (Flex, _) => self.bind(a, b),
             (_, Flex) => self.bind(b, a),
-            // Against a ground type the private side is linked only once its parts unify (as
-            // Elm merges after them): a failure leaves it its own root, for `expect` to poison,
-            // instead of hidden under the shared node.
+            // Against a ground type the private side is linked only once its parts unify: a failure
+            // leaves it its own root, for `expect` to poison, instead of hidden under the shared
+            // node.
             (Fn(a1, a2), Fn(b1, b2)) => {
                 let early = !(ga || gb);
                 if early {
@@ -241,9 +238,9 @@ impl Infer<'_> {
     }
 
     /// Makes the private root `v` a shallow copy of the ground node `g`: the same content (its
-    /// children are `g`'s, shared), so `v` stays its class's root. A class is never linked
-    /// under a shared node: when a later unification of the class fails, the whole class
-    /// becomes `Error`, as in Elm (where each use has its own copy), while `g` stays intact.
+    /// children are `g`'s, shared), so `v` stays its class's root. A class is never linked under a
+    /// shared node: when a later unification of the class fails, the whole class becomes `Error`,
+    /// while `g` stays intact.
     pub(super) fn adopt(&mut self, v: Var, g: Var) {
         self.content[v] = self.content[g];
         self.fields_ground[v] = self.fields_ground[g];
@@ -282,8 +279,7 @@ impl Infer<'_> {
     }
 
     /// Checks that `v` does not occur in the structure of `t`, and lowers the levels of the
-    /// variables there to `lvl` (Rémy's level adjustment; Elm's `Type/Occurs.hs:20`, run
-    /// per `let` there, and `Solve.hs:333`, `adjustRank`).
+    /// variables there to `lvl` (Rémy's level adjustment).
     pub(super) fn occurs_adjust(
         &mut self,
         v: Var,
@@ -304,11 +300,10 @@ impl Infer<'_> {
             return Ok(());
         }
         if self.visited(r) {
-            // Met again on the walk's own path: a cycle. Unification links two structures
-            // before their children, so `t` against `List t` can close one through a link
-            // (no variable is bound to a type containing it, so `r == v` never fires); Elm's
-            // separate occurs pass reports it as an infinite type. The node is poisoned, so
-            // the cycle does not outlive the error.
+            // Met again on the walk's own path: a cycle. Unification links two structures before
+            // their children, so `t` against `List t` can close one through a link (no variable is
+            // bound to a type containing it, so `r == v` never fires); it is an infinite type too.
+            // The node is poisoned, so the cycle does not outlive the error.
             if self.on_path[r] {
                 self.content[r] = Content::Error;
                 return Err(Fail::Infinite);
@@ -448,13 +443,13 @@ impl Infer<'_> {
         }
     }
 
-    /// Two private structures are linked before their members unify; when a member fails,
-    /// the link stays, and it may have closed a cycle (`Just v` against `Just ( "s", v )`
-    /// fails at `"s"` after linking v's tuple under the other) that no later walk meets.
-    /// Every such cycle passes through the merged root: a walk from it poisons the nodes that
-    /// close one, and only those (a node merely in a failed pair stays as it is, as in Elm, so
-    /// later uses of it still report their own errors). Out of line: failures are rare, and
-    /// `unify`'s frame is the hottest of inference. Returns whether the walk was cut.
+    /// Two private structures are linked before their members unify; when a member fails, the link
+    /// stays, and it may have closed a cycle (`Just v` against `Just ( "s", v )` fails at `"s"`
+    /// after linking v's tuple under the other) that no later walk meets. Every such cycle passes
+    /// through the merged root: a walk from it poisons the nodes that close one, and only those (a
+    /// node merely in a failed pair stays as it is, so later uses of it still report their own
+    /// errors). Out of line: failures are rare, and `unify`'s frame is the hottest of inference.
+    /// Returns whether the walk was cut.
     #[cold]
     #[inline(never)]
     pub(super) fn after_failed_link(&mut self, a: Var, b: Var, ca: Content, cb: Content) -> bool {

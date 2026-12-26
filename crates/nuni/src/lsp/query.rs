@@ -319,7 +319,7 @@ impl<'a> Index<'a> {
         };
         let src = SourceText::new(new.as_bytes().to_vec()).map_err(|_| refusal)?;
         if lex(&src, FileId(0)).tokens.kind != [kind] {
-            return Err((-32602, "Invalid Elm name"));
+            return Err((-32602, "Invalid name"));
         }
         if let Target::Local(_, local) = key
             && let Some(t) = &home.typed

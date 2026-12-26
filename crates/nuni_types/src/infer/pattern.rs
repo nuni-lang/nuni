@@ -1,7 +1,6 @@
-//! The typing walk over patterns, as Elm's `compiler/src/Type/Constrain/Pattern.hs:42`
-//! (`add`): a pattern's type is built from its parts, each sub-pattern checked against the type
-//! its position gives (a constructor's argument against its declared type, `:213`, `addCtor`),
-//! so a mismatch is reported at the sub-pattern. The locals a pattern binds get their
+//! The typing walk over patterns: a pattern's type is built from its parts, each sub-pattern
+//! checked against the type its position gives (a constructor's argument against its declared
+//! type), so a mismatch is reported at the sub-pattern. The locals a pattern binds get their
 //! variables here, monomorphic until their `let` generalizes them (`group`).
 
 use super::*;

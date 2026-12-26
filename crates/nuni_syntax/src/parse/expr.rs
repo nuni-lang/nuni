@@ -1,4 +1,4 @@
-//! Expressions (`Parse/Expression.hs`).
+//! Expressions.
 //!
 //! ```text
 //! expr    ::= let | if | case | lambda | do
@@ -15,10 +15,9 @@
 //! instead ([`Parser::first_ok`]). `let` first backs the indent off to its own column. The lines
 //! of a `do` align in the same way.
 //!
-//! **Adjacency** follows Elm site by site. Byte adjacency (no trivia between the tokens)
-//! decides record access (`accessible`), accessors, prefix negation (`possiblyNegativeTerm`)
-//! and the characters of one operator. The position bit (Elm's row and column)
-//! decides a negated argument (`a -b`, `chompExprEnd`) and the `(` branches (`tuple`).
+//! **Adjacency** differs site by site. Byte adjacency (no trivia between the tokens) decides record
+//! access, accessors, prefix negation and the characters of one operator. The position bit (row and
+//! column) decides a negated argument (`a -b`) and the `(` branches.
 
 use nuni_base::codes;
 
@@ -119,9 +118,9 @@ impl Parser<'_> {
         }
     }
 
-    /// `chompExprEnd`'s negative argument: the operator is exactly `-`, does not touch what
-    /// precedes it, and touches what follows (Elm compares positions). Elm then commits: a
-    /// term must follow ([`Parser::application`]).
+    /// A negative argument: the operator is exactly `-`, does not touch what precedes it, and
+    /// touches what follows (positions are compared). Then a term must follow
+    /// ([`Parser::application`]).
     fn at_negated_argument(&self) -> bool {
         self.continues()
             && self.peek() == Some(TokenKind::Minus)
@@ -150,8 +149,7 @@ impl Parser<'_> {
             } else if self.starts_term()
                 || (self.continues() && self.peek() == Some(TokenKind::Dot))
             {
-                // A `.` here is an accessor to Elm, which commits to it at the dot
-                // (`Parse/Expression.hs` `accessor`): `a .| b` is a syntax error, so an
+                // A `.` here is an accessor, whatever follows: `a .| b` is a syntax error, so an
                 // operator that starts with `.` is never usable infix.
                 self.term();
             } else {
@@ -248,7 +246,7 @@ impl Parser<'_> {
             Some(TokenKind::LParen) => {
                 let kind = self.paren();
                 self.finish(kind, m);
-                // Elm applies `accessible` to every `tuple` result, `(+)` included.
+                // Every parenthesized form can be accessed, `(+)` included.
                 true
             }
             Some(TokenKind::Dot) => {
@@ -264,8 +262,8 @@ impl Parser<'_> {
             }
         };
         if accessible {
-            // `e.field`: the `.` touches the term (no check of indentation: Elm's `word1`).
-            // Each access wraps the previous one, one CST level each, so each counts.
+            // `e.field`: the `.` touches the term (no check of indentation). Each access wraps the
+            // previous one, one CST level each, so each counts.
             let mut levels = 0;
             while self.peek() == Some(TokenKind::Dot) && self.adjacent(0) {
                 levels += 1;
@@ -291,9 +289,9 @@ impl Parser<'_> {
         }
     }
 
-    /// After `(` (`tuple`): unit, an operator reference, a parenthesized expression or a
-    /// tuple. Elm's positions decide whether anything stands right after the `(`; inside the
-    /// operator branch, the operator's characters and its `)` touch.
+    /// After `(`: unit, an operator reference, a parenthesized expression or a tuple. Positions
+    /// decide whether anything stands right after the `(`; inside the operator branch, the
+    /// operator's characters and its `)` touch.
     fn paren(&mut self) -> SyntaxKind {
         self.bump(); // (
         // `chompAndCheckIndent`: whatever follows continues the construct, touching or not.
@@ -312,8 +310,8 @@ impl Parser<'_> {
                     self.bump_n(n + 1);
                     return SyntaxKind::EOperatorRef;
                 }
-                // `(-x …)` negates, and `(.x …)` is an accessor (Elm falls through to
-                // `expression` for a `.`); any other operator must be closed at once.
+                // `(-x …)` negates, and `(.x …)` is an accessor; any other operator must be closed
+                // at once.
                 let minus = self.op_run(0) == 1 && self.peek() == Some(TokenKind::Minus);
                 if !minus && self.peek() != Some(TokenKind::Dot) {
                     self.error(codes::PARSE_ERROR, messages::UNCLOSED_OPERATOR_REF);

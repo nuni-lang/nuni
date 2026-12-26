@@ -6,22 +6,21 @@
 //! equal to the input length.
 //!
 //! The parser does not walk trivia. It reads the *significant-token view*: the index of each
-//! non-trivia token (`sig`), its kind (`sig_kind`), and its Elm column with flags (`sig_col`).
-//! Elm's layout rules compare only these columns (`Parse/Space.hs`), so the parser's inner loop
-//! never touches text. Doc comments are significant: they are syntax in Elm.
+//! non-trivia token (`sig`), its kind (`sig_kind`), and its column with flags (`sig_col`).The
+//! layout rules compare only these columns, so the parser's inner loop never touches text. Doc
+//! comments are significant: they are syntax.
 //!
-//! The token rules are elm 0.19.1's (`Parse/Variable.hs`, `Symbol.hs`, `Number.hs`,
-//! `String.hs`, `Space.hs`), read as a spec:
+//! The token rules (`docs/spec/01-lexical.md`):
 //! - names: a lower name starts with `a`–`z` or a lowercase letter, an upper name with
 //!   `A`–`Z` or an uppercase or titlecase letter, and both continue with ASCII letters, digits,
 //!   `_` or any letter (the GHC `Data.Char` tables in [`crate::unicode`]); only 17 words are
 //!   reserved, and only unqualified names are checked against them;
 //! - operators are maximal runs of `+-/*=.<>:&|^?%!`; a run starting with `--` is a comment;
-//! - numbers, strings, chars and escapes are checked as Elm checks them; every lexical error is
-//!   a Syntax diagnostic, and the token still covers its bytes.
+//! - numbers, strings, chars and escapes are checked here; every lexical error is a Syntax
+//!   diagnostic, and the token still covers its bytes.
 //!
-//! Elm columns count characters, not bytes (`Parse/Variable.hs:308`), and a `\r` in
-//! whitespace adds no column while a `\r` in a comment adds one (`Parse/Space.hs:146,170,234`).
+//! columns count characters, not bytes, and a `\r` in whitespace adds no column while a `\r` in a
+//! comment adds one.
 //!
 //! Name-bearing tokens are interned into a file-local table as they are lexed. The loops step over
 //! runs of bytes with the scans below (`find`).
@@ -45,11 +44,11 @@ pub enum TokenKind {
     LineComment,
     /// A `{- -}` comment, nested comments included.
     BlockComment,
-    /// A tab: always an error in Elm, kept as trivia so layout is unaffected.
+    /// A tab: always an error, kept as trivia so layout is unaffected.
     Tab,
 
-    /// A `{-| -}` documentation comment. Significant: Elm's whitespace stops at `{-|`
-    /// (`Parse/Space.hs`), so a doc comment is syntax, allowed only in its slots.
+    /// A `{-| -}` documentation comment. Significant: a doc comment is syntax, allowed only in its
+    /// slots.
     DocComment,
     /// Characters that start no token, and malformed names (`_x`, `.if`, `A.`).
     Invalid,
@@ -58,7 +57,7 @@ pub enum TokenKind {
     LowerName,
     /// A name starting with an uppercase letter.
     UpperName,
-    /// `A.B.c`: a qualified lowercase name (the last segment may be a keyword, as in Elm).
+    /// `A.B.c`: a qualified lowercase name (the last segment may be a keyword).
     QualLower,
     /// `A.B.C`: a qualified uppercase name.
     QualUpper,
@@ -249,22 +248,21 @@ pub struct Tokens {
     pub sig: Vec<u32>,
     /// Kind of each significant token.
     pub sig_kind: Vec<TokenKind>,
-    /// Per significant token: its Elm column in bits 0–30 and [`POS_ADJACENT`]. Layout needs no
+    /// Per significant token: its column in bits 0–30 and [`POS_ADJACENT`]. Layout needs no
     /// line-start bit: a boundary is any token at column 1.
     pub sig_col: Vec<u32>,
-    /// Byte ranges where a `\r` advances the Elm column: comments and single-line string and
-    /// char literals (`Parse/Space.hs:170,234`, `Parse/String.hs:213`). Elsewhere (whitespace,
-    /// multi-line strings) it does not. Sorted and disjoint; feeds [`nuni_base::LineIndex`].
+    /// Byte ranges where a `\r` advances the column: comments and single-line string and char
+    /// literals. Elsewhere (whitespace, multi-line strings) it does not. Sorted and disjoint; feeds
+    /// [`nuni_base::LineIndex`].
     pub cr_ranges: Vec<(u32, u32)>,
 }
 
-/// Bit 31 of `sig_col`: the token's Elm position (row and column) equals the end
-/// position of the previous significant token. Only `\r`s, which advance no column, can lie
-/// between. Elm decides minus versus a negated argument, and the `(` operator-reference branch,
-/// by comparing positions (`Parse/Expression.hs` `chompExprEnd`, `tuple`).
+/// Bit 31 of `sig_col`: the token's position (row and column) equals the end position of the
+/// previous significant token. Only `\r`s, which advance no column, can lie between. It decides
+/// minus versus a negated argument, and the `(` operator-reference branch.
 pub const POS_ADJACENT: u32 = 1 << 31;
 
-/// Bits 0–30 of `sig_col`: the Elm column, at most a source's length.
+/// Bits 0–30 of `sig_col`: the column, at most a source's length.
 pub const COL_MASK: u32 = POS_ADJACENT - 1;
 
 impl Tokens {
@@ -315,7 +313,7 @@ pub struct Lexed<'s> {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// The token of one of Elm's operator characters (`Parse/Symbol.hs` `binopCharSet`).
+/// The token of an operator character.
 const fn op_kind(b: u8) -> Option<TokenKind> {
     use TokenKind::*;
     Some(match b {
@@ -368,10 +366,9 @@ fn op_char(b: u8) -> bool {
     OP_CHAR[b as usize]
 }
 
-/// The punctuation words Elm follows with whitespace (`word1`/`word2` then `spaces`), so a
-/// `--` right after one starts a comment (`x =-- note`), where after any other run it extends
-/// the operator (`+--`). `::` is one of them in patterns; `.` is not (Elm reads a field or a
-/// name right after it, never whitespace).
+/// The punctuation words that whitespace may follow, so a `--` right after one starts a comment (`x
+/// =-- note`), where after any other run it extends the operator (`+--`). `::` is one of them in
+/// patterns; `.` is not (a field or a name comes right after it, never whitespace).
 const SPACED_WORDS: [&[u8]; 8] = [b"=", b"->", b"<-", b":", b"|", b"::", b"..", b"=>"];
 
 /// The operator runs that are only punctuation, which no operator site reads as a name: their
@@ -397,8 +394,7 @@ fn keyword(s: &[u8]) -> Option<TokenKind> {
     })
 }
 
-/// The width of the character at `src[i..]` by its lead byte, as Elm steps characters
-/// (`Parse/Primitives.hs` `getCharWidth`), never past the end.
+/// The width of the character at `src[i..]` by its lead byte, never past the end.
 fn char_width(src: &[u8], i: usize) -> usize {
     lead_width(src[i]).unwrap_or(1).min(src.len() - i)
 }
@@ -420,9 +416,9 @@ fn stray_width(src: &[u8], i: usize) -> usize {
     decode(src, i).map_or(1, |(_, w)| w)
 }
 
-/// The code point of a well-formed multi-byte UTF-8 sequence at `src[i..]`, with its width. Overlong forms, surrogates and values above U+10FFFF are refused, so
-/// a name is always valid UTF-8. (Elm decodes such bytes without checking; files with malformed
-/// UTF-8 in names are not specified.)
+/// The code point of a well-formed multi-byte UTF-8 sequence at `src[i..]`, with its width.
+/// Overlong forms, surrogates and values above U+10FFFF are refused, so a name is always valid
+/// UTF-8.
 fn decode(src: &[u8], i: usize) -> Option<(u32, usize)> {
     let width = lead_width(src[i])?;
     let bytes = src.get(i..i + width)?;
@@ -508,9 +504,9 @@ fn ascii_ident_end(src: &[u8], i: usize) -> usize {
 }
 
 /// The first index whose byte is `"`, `\`, `\n`, or a UTF-8 start byte (`0xC0` and up): what a
-/// string's body must look at. Start bytes are included because Elm steps over a whole
-/// character by its start byte's width (`getCharWidth`), even when a later byte of it is `"`;
-/// continuation bytes (`0x80`-`0xBF`) have width 1 and are skipped.
+/// string's body must look at. Start bytes are included because a whole character is stepped over
+/// by its start byte's width, even when a later byte of it is `"`; continuation bytes
+/// (`0x80`-`0xBF`) have width 1 and are skipped.
 fn string_next(src: &[u8], i: usize) -> usize {
     find(src, i, |b| matches!(b, b'"' | b'\\' | b'\n') || b >= 0xC0)
 }
@@ -524,16 +520,15 @@ struct Lexer<'s> {
     diags: Vec<Diagnostic>,
     /// Byte offset where the current line starts.
     line_start: usize,
-    /// The first `cr_ranges` entry that does not end before `col_at` (see `elm_col`).
+    /// The first `cr_ranges` entry that does not end before `col_at` (see `column`).
     cr_next: usize,
     /// The byte offset up to which the current line's column was last measured, and the
     /// column there: columns are computed incrementally, so each line is scanned once.
     col_at: usize,
     col_val: u32,
-    /// Lines started so far (Elm's row, minus one).
+    /// Lines started so far (the row, minus one).
     row: u32,
-    /// The Elm position `(row, column)` where the previous significant token ended, as
-    /// `Word16`s.
+    /// The position `(row, column)` where the previous significant token ended, as `Word16`s.
     prev_end: Option<(u32, u32)>,
 }
 
@@ -564,8 +559,8 @@ impl<'s> Lexer<'s> {
         ));
     }
 
-    /// The Elm column of `at`, which is on the current line.
-    fn elm_col(&mut self, at: usize) -> u32 {
+    /// The column of `at`, which is on the current line.
+    fn column(&mut self, at: usize) -> u32 {
         if self.col_at < self.line_start {
             self.col_at = self.line_start;
             self.col_val = 1;
@@ -577,7 +572,7 @@ impl<'s> Lexer<'s> {
         while self.cr_next < crs.len() && crs[self.cr_next].1 as usize <= self.col_at {
             self.cr_next += 1;
         }
-        let col = nuni_base::line_index::advance_elm_col(
+        let col = nuni_base::line_index::advance_column(
             self.src,
             self.col_at,
             at,
@@ -603,7 +598,7 @@ impl<'s> Lexer<'s> {
     /// Records the token just pushed (spanning `start..end`) in the significant view.
     fn significant(&mut self, kind: TokenKind, start: usize, end: usize) {
         let idx = self.out.kind.len() as u32 - 1;
-        let col = self.elm_col(start);
+        let col = self.column(start);
         let pos = (self.row, col);
         let mut bits = col & COL_MASK;
         if self.prev_end == Some(pos) {
@@ -615,7 +610,7 @@ impl<'s> Lexer<'s> {
         // The token's end position: multi-line tokens (doc comments, `"""` strings) move the
         // line on.
         self.lines_in(start, end);
-        let end_col = self.elm_col(end);
+        let end_col = self.column(end);
         self.prev_end = Some((self.row, end_col));
     }
 
@@ -683,8 +678,7 @@ impl<'s> Lexer<'s> {
                 b'_' => {
                     i += 1;
                     if inner(src, i) > 0 {
-                        // `_x`: Elm rejects a name starting with `_` everywhere
-                        // (`Parse/Pattern.hs` `PWildcardNotVar`; `Var.lower` fails on `_`).
+                        // `_x`: no name starts with `_`, anywhere.
                         i = self.inner_end(i);
                         self.token(TokenKind::Invalid, start, i);
                         self.diag(codes::BAD_NAME, start, i, messages::UNDERSCORE_NAME);
@@ -721,20 +715,17 @@ impl<'s> Lexer<'s> {
 
     /// A run of operator characters at `*i`, one token per character.
     ///
-    /// Elm groups operator characters by context: at an operator site it takes the maximal run
-    /// (`Parse/Symbol.hs` `chompOps`, so `+--` and `|.` are operators), while at a punctuation
-    /// site it matches exactly the characters it needs and the next one may start a term (`x=-1`,
-    /// `\y->-y`, `g=.name`; `word1`/`word2` in `Parse/Declaration.hs` and `Expression.hs`). A
-    /// context-free lexer cannot decide which, so each character is its own token and the parser
-    /// groups byte-adjacent ones. The run's first token carries the whole run's name, for the
-    /// operator sites.
+    /// Operator characters are grouped by context: at an operator site the maximal run is taken (so
+    /// `+--` and `|.` are operators), while at a punctuation site exactly the characters needed
+    /// match and the next one may start a term (`x=-1`, `\y->-y`, `g=.name`). A context-free lexer
+    /// cannot decide which, so each character is its own token and the parser groups byte-adjacent
+    /// ones. The run's first token carries the whole run's name, for the operator sites.
     ///
-    /// A `--` inside a run is a comment when what precedes it in the run is a punctuation word
-    /// Elm follows with whitespace ([`SPACED_WORDS`]), as in `x =-- note`;
-    /// otherwise it belongs to the operator (`a +-- b` is the operator `+--`). Either way the
-    /// first token's name is the *uncut* run, Elm's `chompOps` from that character: at an
-    /// operator site `1 ::-- c` is then the unknown operator `::--` (a Names error), as in Elm,
-    /// while punctuation sites ignore the name.
+    /// A `--` inside a run is a comment when what precedes it in the run is a punctuation word that
+    /// whitespace may follow ([`SPACED_WORDS`]), as in `x =-- note`; otherwise it belongs to the
+    /// operator (`a +-- b` is the operator `+--`). Either way the first token's name is the *uncut*
+    /// run from that character: at an operator site `1 ::-- c` is then the unknown operator `::--`
+    /// (a Names error), while punctuation sites ignore the name.
     fn operator_run(&mut self, i: &mut usize) {
         let src = self.src;
         let start = *i;
@@ -765,10 +756,9 @@ impl<'s> Lexer<'s> {
         }
     }
 
-    /// An upper name, possibly qualified (`A.B.C`, `A.B.c`), at `*i` (`Var.foreignAlpha`,
-    /// `foreignUpper`). The last lower segment may be a keyword: Elm checks reserved words only
-    /// on unqualified names. A dot after an upper segment that no name follows is an error in
-    /// every position Elm parses an upper name.
+    /// An upper name, possibly qualified (`A.B.C`, `A.B.c`), at `*i`. The last lower segment may be
+    /// a keyword: words are reserved only as unqualified names. A dot after an upper segment that
+    /// no name follows is an error wherever an upper name may stand.
     fn upper(&mut self, i: &mut usize) {
         let src = self.src;
         let start = *i;
@@ -834,8 +824,7 @@ impl<'s> Lexer<'s> {
                     depth -= 1;
                     *i += 2;
                 }
-                // Elm rejects tabs inside block and doc comments (`MultiTab`,
-                // `Parse/Space.hs:221`); each run of tabs is reported once.
+                // Tabs inside block and doc comments are errors; each run of tabs is reported once.
                 (Some(b'\t'), _) => {
                     let start = *i;
                     *i = tabs_end(src, start);
@@ -860,10 +849,10 @@ impl<'s> Lexer<'s> {
         }
     }
 
-    /// Lexes a number at `*i` as Elm does (`Parse/Number.hs`): decimal digits with an optional
-    /// fraction and exponent, or `0x` hex digits. A number must not run into a name character,
-    /// `1.` needs a digit after the dot, `01` has a leading zero, and an exponent needs digits;
-    /// each is a Syntax error at the offending character.
+    /// Lexes a number at `*i`: decimal digits with an optional fraction and exponent, or `0x` hex
+    /// digits. A number must not run into a name character, `1.` needs a digit after the dot, `01`
+    /// has a leading zero, and an exponent needs digits; each is a Syntax error at the offending
+    /// character.
     fn number(&mut self, i: &mut usize) -> TokenKind {
         let src = self.src;
         let n = src.len();
@@ -947,8 +936,8 @@ impl<'s> Lexer<'s> {
         kind
     }
 
-    /// An escape after the `\` at `at` (`Parse/String.hs` `eatEscape`): returns its end, and
-    /// reports a bad one. `None` at end of file.
+    /// An escape after the `\` at `at`: returns its end, and reports a bad one. `None` at end of
+    /// file.
     fn escape(&mut self, at: usize) -> Option<usize> {
         let src = self.src;
         match src.get(at + 1)? {
@@ -1032,14 +1021,12 @@ impl<'s> Lexer<'s> {
             }
         };
         let kind = if multi { TokenKind::MultiString } else { TokenKind::String };
-        // A `\r` adds a column in a single-line string but not in a `"""` one
-        // (`Parse/String.hs`).
+        // A `\r` adds a column in a single-line string but not in a `"""` one.
         let unclosed = (!closed).then_some(messages::UNCLOSED_STRING);
         self.literal(kind, start, *i, !multi, unclosed);
     }
 
-    /// A char literal at `*i`: exactly one character or escape between `'`s
-    /// (`Parse/String.hs` `character`).
+    /// A char literal at `*i`: exactly one character or escape between `'`s.
     fn char_literal(&mut self, i: &mut usize) {
         let src = self.src;
         let n = src.len();
@@ -1099,8 +1086,8 @@ pub fn lex<'s>(src: &'s SourceText, file: FileId) -> Lexed<'s> {
         prev_end: None,
     };
     lx.run();
-    // Elm 0.19.1 reads source files as UTF-8 and refuses any other file before parsing
-    // (`lex.encoding.utf8`): one diagnostic, at the first malformed byte.
+    // A source file is UTF-8 (`lex.encoding.utf8`); any other gets one diagnostic, at the first
+    // malformed byte.
     if let Err(e) = std::str::from_utf8(bytes) {
         let at = e.valid_up_to();
         let end = at + e.error_len().unwrap_or(bytes.len() - at);

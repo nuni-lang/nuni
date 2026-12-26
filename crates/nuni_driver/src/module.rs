@@ -38,15 +38,14 @@ pub(crate) struct Module {
     pub(crate) panicked: bool,
     /// Its line index, made in the parse job (a scan of its bytes, parallel there).
     pub(crate) line_index: LineIndex,
-    /// The dependency package exposing a module of this name, which Elm reads instead.
+    /// The dependency package exposing a module of this name, which is read instead.
     pub(crate) shadowed_by: Option<usize>,
     /// Its default imports.
     pub(crate) defaults: &'static [nuni_canon::ImportSpec],
     /// Whether its package is a kernel package.
     pub(crate) kernel: bool,
-    /// A dependency's module: Elm built its package, so its own Types errors do not decide its
-    /// verdict (they are nuni's to explain: a nuni bug, or an Elm accident Elm accepts and the
-    /// ledger records). They stay among its diagnostics.
+    /// A module of the library: its own Types errors are a nuni bug and do not decide its verdict.
+    /// They stay among its diagnostics.
     pub(crate) trusted: bool,
     /// Whether it may use `Debug`.
     pub(crate) debug: bool,
@@ -68,7 +67,7 @@ pub(crate) struct Module {
     pub(crate) through: Phase,
     /// What its own facts decide ([`decide::decide`]).
     pub(crate) decision: decide::Decision,
-    /// Read only through syntax-broken modules: Elm never reads it (`ModuleOutcome::hidden`).
+    /// Read only through syntax-broken modules (`ModuleOutcome::hidden`).
     pub(crate) hidden: bool,
 }
 
@@ -183,7 +182,7 @@ impl Module {
         if self.through < Phase::Imports {
             self.diagnostics.retain(|d| d.phase != Phase::Imports);
         }
-        // Elm never reads a shadowed module (`Build.hs:276-278`): blocked, whatever it holds.
+        // A shadowed module is never read: blocked, whatever it holds.
         if self.shadowed_by.is_some() {
             self.diagnostics.clear();
         }
@@ -315,7 +314,7 @@ fn module_name(
     ))
 }
 
-/// A module's imports: its package's default imports (when elm/core is in its scope), then
+/// A module's imports: its package's default imports (when nuni/core is in its scope), then
 /// its own, in source order.
 fn imports_of(
     tree: &SyntaxTree,
@@ -332,8 +331,8 @@ fn imports_of(
     ast::Module::of(tree).imports_into(&mut imports);
     for i in imports.into_iter().filter_map(|i| ast::Import::cast(tree, i)) {
         if let Some((name, span)) = i.name().and_then(|n| module_name(tree, n, src, file)) {
-            // Elm reports every problem of a name at its written import (`Build.hs:508-526`,
-            // `regionDict`), the default import's included.
+            // Every problem of a name is reported at its written import, the default import's
+            // included.
             for d in out.iter_mut().filter(|d| d.name == name && d.span.start == d.span.end) {
                 d.span = span;
             }
@@ -343,17 +342,12 @@ fn imports_of(
     out
 }
 
-/// A package's default imports. Elm requires elm/core in every project; a project built
-/// without it (an in-memory test project) gets none rather than eleven failures. nuni's own
-/// elm/core has no `Platform`, so its modules are not imported either.
+/// A package's default imports: none in a project built without the library (an in-memory test
+/// project), rather than nine failures.
 pub fn defaults_of(project: &Project, package: usize) -> &'static [nuni_canon::ImportSpec] {
     let pkg = &project.packages[package];
-    let core = pkg.direct_deps.iter().map(|&d| &project.packages[d]).find(|p| p.name == "elm/core");
-    match core {
-        Some(core) => {
-            let platform = core.exposed.iter().any(|m| m == "Platform");
-            nuni_canon::default_imports(&pkg.name, platform)
-        }
-        None => &[],
+    match pkg.direct_deps.iter().any(|&d| project.packages[d].name == "nuni/core") {
+        true => nuni_canon::default_imports(&pkg.name),
+        false => &[],
     }
 }

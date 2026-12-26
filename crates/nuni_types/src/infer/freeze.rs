@@ -1,9 +1,8 @@
 //! Freezing: solved variables into the module's hash-consed `TypeTable` (the typed IR's types,
-//! schemes and instantiation rows), as Elm reads a solved variable back into a type
-//! (`compiler/src/Type/Type.hs:337`, `toAnnotation`). Each root is frozen once (a memo by
-//! variable), equal structures share one `TypeId` (hash-consing), and a variable keeps its
-//! identity (`TypeNode::Var`'s `id`). A record row is frozen segment by segment and merged
-//! into one record type, the outer occurrence of a repeated field kept, as `flatten` does.
+//! schemes and instantiation rows). Each root is frozen once (a memo by variable), equal structures
+//! share one `TypeId` (hash-consing), and a variable keeps its identity (`TypeNode::Var`'s `id`). A
+//! record row is frozen segment by segment and merged into one record type, the outer occurrence of
+//! a repeated field kept.
 
 use super::*;
 
@@ -99,7 +98,6 @@ impl Infer<'_> {
                 Content::EmptyRecord => TypeNode::Record(Box::new(RecordType {
                     fields: Vec::new(),
                     ext: None,
-                    written_ext: false,
                 })),
                 Content::Record(own, ext) => {
                     // Segment by segment: the rest of the row first, then this segment over it,
@@ -136,7 +134,6 @@ impl Infer<'_> {
                     let t = table.intern(TypeNode::Record(Box::new(RecordType {
                         fields,
                         ext,
-                        written_ext: false,
                     })));
                     self.record_memo.insert((own, rest), t);
                     memo.set(r, t);

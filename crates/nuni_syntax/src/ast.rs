@@ -807,9 +807,9 @@ impl EIf<'_> {
 }
 
 impl ValueDecl<'_> {
-    /// The defined name's token: the definition's (Elm locates a definition there; the
-    /// annotation's name is only matched against it), else, in a definition broken before its
-    /// name, the annotation's.
+    /// The defined name's token: the definition's (a definition is located there; the annotation's
+    /// name is only matched against it), else, in a definition broken before its name, the
+    /// annotation's.
     pub fn name_token(self) -> Option<u32> {
         self.name().or_else(|| self.annotation()?.name())
     }
@@ -820,8 +820,8 @@ impl ValueDecl<'_> {
         self.0.node(&PARAM).is_some()
     }
 
-    /// The name a `let` binds: the annotation's when annotated (Elm locates a local
-    /// definition there), else the definition's.
+    /// The name a `let` binds: the annotation's when annotated (a local definition is located
+    /// there), else the definition's.
     pub fn binder(self) -> Option<u32> {
         match self.annotation() {
             Some(a) => a.name(),

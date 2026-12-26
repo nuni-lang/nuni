@@ -1,9 +1,7 @@
-//! How exhaustiveness sees a module's patterns (Elm's `Nitpick/PatternMatches.hs:54`
-//! `simplify`): every pattern is a constructor of a family applied to argument patterns, or
-//! anything. A variable, `_` and a record pattern match anything; `p as x` is `p`; a tuple,
-//! `()` and a list are constructors of built-in families (Elm's unions `:117` `unit`, `:127`
-//! `pair`, `:137` `triple`, `:147` `list`; `[a, b]` is `a :: b :: []`); a literal is one of
-//! infinitely many argument-less constructors of its kind (Elm's `Literal`, `:43`).
+//! How exhaustiveness sees a module's patterns: every pattern is a constructor of a family applied
+//! to argument patterns, or anything. A variable, `_` and a record pattern match anything; `p as x`
+//! is `p`; a tuple, `()` and a list are constructors of built-in families (`[a, b]` is `a :: b ::
+//! []`); a literal is one of infinitely many argument-less constructors of its kind.
 //!
 //! A pattern's head is decided once per module, so the matrix's hot loop reads one entry per
 //! cell; a list literal is read in place, from an element on, rather than rebuilt as `::`s.

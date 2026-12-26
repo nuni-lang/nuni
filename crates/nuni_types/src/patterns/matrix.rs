@@ -1,10 +1,8 @@
-//! The pattern matrix (Maranget, "Warnings for pattern matching", 2007): which rows of a
-//! pattern group no value reaches first, whether the group is exhaustive, and the values it
-//! misses. Elm asks Maranget's usefulness `U` once per row (`Nitpick/PatternMatches.hs:489`
-//! `toSimplifiedUsefulRows`, `:504` `isUseful`), then lists the missing values
-//! (`:425` `isExhaustive`, his algorithm `I`); [`Matrix::reach`] answers every row's
-//! usefulness and exhaustiveness in one exploration, and [`Matrix::witnesses`] lists the
-//! missing values in `isExhaustive`'s order.
+//! The pattern matrix (Maranget, "Warnings for pattern matching", 2007): which rows of a pattern
+//! group no value reaches first, whether the group is exhaustive, and the values it misses.
+//! Maranget asks usefulness `U` once per row, then lists the missing values (his algorithm `I`);
+//! [`Matrix::reach`] answers every row's usefulness and exhaustiveness in one exploration, and
+//! [`Matrix::witnesses`] lists the missing values in the order of `I`.
 //!
 //! A matrix is explored by specializing its first column (`:555` `specializeRowByCtor`,
 //! `:599` `specializeRowByAnything`): one child matrix per constructor the column needs,
@@ -188,8 +186,8 @@ impl Matrix {
         })
     }
 
-    /// Up to `cap` values no row matches, in the order Elm lists them: depth first, each
-    /// matrix's kids ([`Matrix::witness_kids`]) in declaration order.
+    /// Up to `cap` values no row matches: depth first, each matrix's kids
+    /// ([`Matrix::witness_kids`]) in declaration order.
     pub(super) fn witnesses(
         &mut self,
         space: &Space<'_>,
@@ -227,10 +225,9 @@ impl Matrix {
         Ok(out)
     }
 
-    /// The kids of a witness exploration whose first column is of `family`, extending the
-    /// value `prefix`, as `isExhaustive`'s three cases: a column of literals or anything gives
-    /// anything (Elm's `collectCtors` sees no literal); a column missing constructors gives
-    /// each of those, its arguments anything, with the default matrix (`isMissing`); a
+    /// The kids of a witness exploration whose first column is of `family`, extending the value
+    /// `prefix`, in three cases: a column of literals or anything gives anything; a column missing
+    /// constructors gives each of those, its arguments anything, with the default matrix; a
     /// complete one, each constructor's specialization.
     fn witness_kids(&mut self, space: &Space<'_>, prefix: u32, family: Option<u32>, cap: usize) {
         self.kids.clear();

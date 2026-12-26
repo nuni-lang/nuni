@@ -1,8 +1,7 @@
-//! The wording of every Names diagnostic, one function per problem. Canonicalization reports
-//! only these: each takes the names it prints, already as text, and returns the message; no
-//! other module of the crate builds diagnostic text. The depth `Limit` keeps
-//! [`nuni_base::TYPE_DEPTH_MESSAGE`], shared with inference. Elm's texts for the same problems:
-//! `compiler/src/Reporting/Error/Canonicalize.hs` (nuni's are shorter, one line each).
+//! The wording of every Names diagnostic, one function per problem. Canonicalization reports only
+//! these: each takes the names it prints, already as text, and returns the message; no other module
+//! of the crate builds diagnostic text. The depth `Limit` keeps [`nuni_base::TYPE_DEPTH_MESSAGE`],
+//! shared with inference.
 
 use nuni_base::{DiagCode, codes};
 
@@ -94,10 +93,6 @@ pub(crate) fn type_missing(name: &str) -> Option<String> {
 
 /// What to write, if `prefix` is a module that was not imported.
 pub(crate) fn import_missing(prefix: &str) -> String {
-    if ["Cmd", "Platform", "Sub"].contains(&prefix) {
-        return "`main` is a `Task`, which does things one after the other: there is no `Program`, `Cmd` or `Sub`."
-            .to_owned();
-    }
     format!("Is `import {prefix}` missing?")
 }
 

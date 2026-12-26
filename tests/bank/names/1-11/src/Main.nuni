@@ -1,16 +1,16 @@
 -- expect: accept
--- expect-type: m0 : elm/core:Basics.Int -> elm/core:Basics.Int
--- expect-type: m1 : elm/core:Basics.Int -> elm/core:Basics.Int
--- expect-type: m2 : elm/core:Basics.Int -> elm/core:Basics.Int
--- expect-type: m3 : elm/core:Basics.Int -> elm/core:Basics.Int
--- expect-type: m4 : elm/core:Basics.Int -> elm/core:Basics.Int
--- expect-type: m5 : elm/core:Basics.Int -> elm/core:Basics.Int
--- expect-resolved: m0 = app:B.b1,elm/core:Basics.add ; elm/core:Basics.add(_,_)
+-- expect-type: m0 : nuni/core:Basics.Int -> nuni/core:Basics.Int
+-- expect-type: m1 : nuni/core:Basics.Int -> nuni/core:Basics.Int
+-- expect-type: m2 : nuni/core:Basics.Int -> nuni/core:Basics.Int
+-- expect-type: m3 : nuni/core:Basics.Int -> nuni/core:Basics.Int
+-- expect-type: m4 : nuni/core:Basics.Int -> nuni/core:Basics.Int
+-- expect-type: m5 : nuni/core:Basics.Int -> nuni/core:Basics.Int
+-- expect-resolved: m0 = app:B.b1,nuni/core:Basics.add ; nuni/core:Basics.add(_,_)
 -- expect-resolved: m1 = app:A.T1,app:Main.m0 ;
 -- expect-resolved: m2 = app:A.T1,app:A.a2 ;
--- expect-resolved: m3 = app:B.b1,app:Main.m2,elm/core:Basics.add ; elm/core:Basics.add(elm/core:Basics.add(elm/core:Basics.add(_,_),_),_)
+-- expect-resolved: m3 = app:B.b1,app:Main.m2,nuni/core:Basics.add ; nuni/core:Basics.add(nuni/core:Basics.add(nuni/core:Basics.add(_,_),_),_)
 -- expect-resolved: m4 = app:A.T1,app:A.common ;
--- expect-resolved: m5 = app:A.T1,app:A.a1,app:A.a4,elm/core:Basics.add ; elm/core:Basics.add(_,_)
+-- expect-resolved: m5 = app:A.T1,app:A.a1,app:A.a4,nuni/core:Basics.add ; nuni/core:Basics.add(_,_)
 module Main exposing (..)
 
 import A exposing (..)

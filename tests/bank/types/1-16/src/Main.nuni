@@ -1,18 +1,18 @@
 -- expect: accept
--- expect-type: v12 : elm/core:Basics.Bool
--- expect-type: v15 : elm/core:Basics.Int -> { a : elm/core:Basics.Int, b : elm/core:String.String }
--- expect-type: v16 : elm/core:Maybe.Maybe t0
--- expect-type: v18 : t0 -> elm/core:List.List elm/core:Basics.Int
--- expect-type: v2 : t0 -> elm/core:String.String
--- expect-type: v5 : { a : elm/core:Basics.Int, b : elm/core:String.String } -> elm/core:Basics.Int -> elm/core:Basics.Bool
--- expect-type: v9 : elm/core:Basics.Int -> elm/core:Basics.Bool -> app:Main.U
--- expect-resolved: v12 = app:Main.A,app:Main.v2,app:Main.v5,elm/core:Basics.not ;
+-- expect-type: v12 : nuni/core:Basics.Bool
+-- expect-type: v15 : nuni/core:Basics.Int -> { a : nuni/core:Basics.Int, b : nuni/core:String.String }
+-- expect-type: v16 : nuni/core:Maybe.Maybe t0
+-- expect-type: v18 : t0 -> nuni/core:List.List nuni/core:Basics.Int
+-- expect-type: v2 : t0 -> nuni/core:String.String
+-- expect-type: v5 : { a : nuni/core:Basics.Int, b : nuni/core:String.String } -> nuni/core:Basics.Int -> nuni/core:Basics.Bool
+-- expect-type: v9 : nuni/core:Basics.Int -> nuni/core:Basics.Bool -> app:Main.U
+-- expect-resolved: v12 = app:Main.A,app:Main.v2,app:Main.v5,nuni/core:Basics.not ;
 -- expect-resolved: v15 = ;
--- expect-resolved: v16 = elm/core:Maybe.Nothing ;
--- expect-resolved: v18 = elm/core:List.length,elm/core:List.map ;
+-- expect-resolved: v16 = nuni/core:Maybe.Nothing ;
+-- expect-resolved: v18 = nuni/core:List.length,nuni/core:List.map ;
 -- expect-resolved: v2 = ;
--- expect-resolved: v5 = app:Main.C,app:Main.v2,elm/core:Basics.and,elm/core:Basics.not,elm/core:Maybe.Just ; elm/core:Basics.and(_,_)
--- expect-resolved: v9 = app:Main.C,app:Main.v5,elm/core:Basics.lt,elm/core:List.length,elm/core:String.length ; elm/core:Basics.lt(_,_)
+-- expect-resolved: v5 = app:Main.C,app:Main.v2,nuni/core:Basics.and,nuni/core:Basics.not,nuni/core:Maybe.Just ; nuni/core:Basics.and(_,_)
+-- expect-resolved: v9 = app:Main.C,app:Main.v5,nuni/core:Basics.lt,nuni/core:List.length,nuni/core:String.length ; nuni/core:Basics.lt(_,_)
 module Main exposing (..)
 
 

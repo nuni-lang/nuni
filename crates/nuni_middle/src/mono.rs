@@ -327,7 +327,7 @@ impl<'c> Mono<'c> {
         let (id, def) = self.src.defs.iter_enumerated().find(|(_, def)| {
             let h = def.site.home;
             (h.author, h.project, h.module, def.site.name)
-                == (Symbol::ELM, Symbol::CORE, module, name)
+                == (Symbol::NUNI, Symbol::CORE, module, name)
         })?;
         let Type::Fn([first, _]) = self.src.types[def.ty] else { return None };
         let Type::Union(_, params) = &self.src.types[first] else { return None };

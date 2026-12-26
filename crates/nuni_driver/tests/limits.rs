@@ -137,12 +137,12 @@ fn aliases_used_twice_by_each_other_are_expanded_once() {
     assert_eq!(result.modules[0].verdict, Verdict::Accept, "{:?}", result.modules[0].diagnostics);
 }
 
-/// A project of one `elm/core`-named package (only core packages declare operators), with
+/// A project of one `nuni/core`-named package (only core packages declare operators), with
 /// `Ops` declaring `+` and `Main` using it.
 fn with_plus(main: String) -> Project {
     let ops = "module Ops exposing (..)\n\n\ninfix left 6 (+) = add\n\n\nadd a b =\n    a\n";
     let mut p = project(vec![("Main", main)]);
-    p.packages[0].name = "elm/core".into();
+    p.packages[0].name = "nuni/core".into();
     p.packages[0].modules.push(ModuleSource {
         name: "Ops".into(),
         bytes: ops.as_bytes().to_vec(),

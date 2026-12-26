@@ -1,16 +1,15 @@
 //! The invariant checks that need no oracle: I7, the typed IR rechecked by
 //! the small trusted checker, and I8/I12, results independent of the thread count and of
-//! symbol numbering. The suite runs them on conformance and the bank; the parity harness on
-//! the corpus.
+//! symbol numbering. The suite runs them on conformance and the bank.
 
 use nuni_base::Phase;
 use nuni_driver::{Options, Project, ProjectResult, Verdict};
 
 /// I7 on a checked project (`Retain::TypedIr`, through `through`): every analyzed module is
-/// rechecked, which must not panic; an accepted one free of Types errors must pass, and the
-/// root package's, when inferred, must be free of poison. (A dependency's Types errors do not
-/// reject it, since Elm built it, and its typed IR is then partly poison; a module importing
-/// such a dependency can get poison from it, so only the root's poison is judged.)
+/// rechecked, which must not panic; an accepted one free of Types errors must pass, and the root
+/// package's, when inferred, must be free of poison. (A dependency's Types errors do not reject it,
+/// since the library is trusted, and its typed IR is then partly poison; a module importing such a
+/// dependency can get poison from it, so only the root's poison is judged.)
 pub fn recheck(project: &Project, result: &ProjectResult, through: Phase) -> Rechecked {
     let mut out = Rechecked::default();
     for m in &result.modules {

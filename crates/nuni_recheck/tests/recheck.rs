@@ -6,7 +6,7 @@
 use nuni_driver::{ModuleSource, Options, Package, Project, Retain, check};
 use nuni_ir::{ExprKind, PatKind, TyCon, TypeId, TypeNode, TypeView, TypedIr};
 
-/// A stand-in elm/core: the default imports' modules, with `Basics` declaring the types the
+/// A stand-in nuni/core: the default imports' modules, with `Basics` declaring the types the
 /// tests name (so `Bool`, `Int` and `Float` have their real canonical names).
 fn core() -> Package {
     let module = |name: &str, body: &str| ModuleSource {
@@ -29,12 +29,10 @@ fn core() -> Package {
         module("String", "type String\n    = String\n"),
         module("Char", "type Char\n    = Char\n"),
         module("Tuple", "stub =\n    0\n"),
-        module("Platform", "type Program flags model msg\n    = Program\n"),
-        module("Platform.Cmd", "type Cmd msg\n    = Cmd\n"),
-        module("Platform.Sub", "type Sub msg\n    = Sub\n"),
+        module("Codec", "type Encode a\n    = Encode\n\n\ntype Decode a\n    = Decode\n"),
     ];
     Package {
-        name: "elm/core".into(),
+        name: "nuni/core".into(),
         exposed: modules.iter().map(|m| m.name.clone()).collect(),
         modules,
         ..Package::default()
@@ -168,13 +166,12 @@ fn every_corruption_fails() {
         let mut t = base.clone();
         let mut nodes: Vec<TypeNode> =
             (0..t.types.len()).map(|i| t.types.view(nuni_ir::TypeId(i as u32)).to_node()).collect();
-        let inner = nuni_ir::RecordType { fields: Vec::new(), ext: None, written_ext: false };
+        let inner = nuni_ir::RecordType { fields: Vec::new(), ext: None };
         nodes.push(TypeNode::Record(Box::new(inner)));
         let ext = Some(nuni_ir::TypeId(nodes.len() as u32 - 1));
         nodes.push(TypeNode::Record(Box::new(nuni_ir::RecordType {
             fields: Vec::new(),
             ext,
-            written_ext: false,
         })));
         t.types = nuni_ir::TypeTable::from_distinct(nodes);
         fails(&t, &deps, "a record extended by");

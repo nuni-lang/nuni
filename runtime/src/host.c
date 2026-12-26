@@ -1,6 +1,6 @@
 /* What a program does with its host, for library/core's Task and the modules on it. A thread runs
- * Elm code, the program's only one but for its servers (cores.c), in fibers: a fiber is a chain of steps, each a call of a callback, a closure
- * of an Int and a String. A step ends by giving the fiber what it waits for and its next callback
+ * the program, the only one but for its servers (cores.c), in fibers: a fiber is a chain of steps, each
+ * a call of a callback, a closure of an Int and a String. A step ends by giving the fiber what it waits for and its next callback
  * (nuni_wait), or nothing, which ends the fiber. So a fiber has no stack of its own.
  *
  * A group is the fibers a waiting one started: they end before it goes on. Cancelling a fiber
@@ -8,7 +8,7 @@
  * cannot be undone halfway (a job of the pool, a masked step) ends first.
  *
  * Calls that block (files, name lookups, processes) are jobs of a few threads, which touch no
- * Elm value but the bytes of a string the job keeps. */
+ * value of the program but the bytes of a string the job keeps. */
 
 #include <arpa/inet.h>
 #include <dirent.h>

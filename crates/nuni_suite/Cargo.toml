@@ -1,6 +1,6 @@
 [package]
 name = "nuni_suite"
-description = "nuni's own test suite: test headers, the runner against them, and their tooling (outlives the parity harness)."
+description = "nuni's own test suite: test headers, the runner against them, and their tooling."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

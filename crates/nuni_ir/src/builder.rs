@@ -1,5 +1,5 @@
 //! Canonical annotations (`AnnKind`) as types (`TypeNode`): unions by canonical name, aliases
-//! with their expansion (`TypeNode::Alias`), for the interface and for the port checks. An
+//! with their expansion (`TypeNode::Alias`), for the interface and for the check of `main`. An
 //! imported alias expands by copying its body from the defining interface's table with the
 //! parameters substituted.
 //!
@@ -28,7 +28,7 @@ pub fn tycon(
 ) -> TyCon {
     if g == GlobalRef::LIST {
         return TyCon {
-            author: Symbol::ELM,
+            author: Symbol::NUNI,
             project: Symbol::CORE,
             module: Symbol::LIST,
             name: Symbol::LIST,
@@ -210,7 +210,7 @@ impl<'a> TypeBuilder<'a> {
                         None => self.var(v),
                     }
                 });
-                let r = self.record(fs, ext, false);
+                let r = self.record(fs, ext);
                 // A merged extension's fields come from elsewhere.
                 return self.fit(r, at);
             }
@@ -316,13 +316,13 @@ impl<'a> TypeBuilder<'a> {
             TypeView::Tuple(xs) => TypeNode::Tuple(
                 xs.iter().map(|&x| self.copy(src, x, subst, memo, at + 1)).collect(),
             ),
-            TypeView::Record { fields, ext, written_ext } => {
+            TypeView::Record { fields, ext } => {
                 let fields = fields
                     .iter()
                     .map(|&(f, x)| (f, self.copy(src, x, subst, memo, at + 1)))
                     .collect();
                 let ext = ext.map(|e| self.copy(src, e, subst, memo, at + 1));
-                let c = self.record(fields, ext, written_ext);
+                let c = self.record(fields, ext);
                 let c = self.fit(c, at);
                 memo.insert(t, c);
                 return c;
@@ -338,26 +338,18 @@ impl<'a> TypeBuilder<'a> {
         c
     }
 
-    /// A canonical record (`Type.hs` `variableToCanType`): an extension that is, through
-    /// aliases, a record is merged in, its fields winning over these on a repeated name
-    /// (`Map.union subFields canFields`); a variable or the poison type stays the extension;
-    /// anything else is the poison type (elm 0.19.1 crashes there; nuni reports it). A
-    /// merged record is marked `written_ext` (extensible to the port check). `fields` are
-    /// sorted by symbol.
-    fn record(
-        &mut self,
-        fields: Vec<(Symbol, TypeId)>,
-        ext: Option<TypeId>,
-        written_ext: bool,
-    ) -> TypeId {
+    /// A canonical record: an extension that is, through aliases, a record is merged in, its fields
+    /// winning over these on a repeated name ; a variable or the poison type stays the extension;
+    /// anything else is the poison type, which is reported. `fields` are sorted by symbol.
+    fn record(&mut self, fields: Vec<(Symbol, TypeId)>, ext: Option<TypeId>) -> TypeId {
         let Some(e) = ext else {
-            let r = RecordType { fields, ext: None, written_ext };
+            let r = RecordType { fields, ext: None };
             return self.table.intern(TypeNode::Record(Box::new(r)));
         };
         let e = self.table.unalias(e);
         let node = match self.table.view(e) {
             TypeView::Var { .. } | TypeView::Error => {
-                TypeNode::Record(Box::new(RecordType { fields, ext: Some(e), written_ext }))
+                TypeNode::Record(Box::new(RecordType { fields, ext: Some(e) }))
             }
             TypeView::Record { fields: sub, ext: sub_ext, .. } => {
                 // Both sorted by symbol: merge, the extension's field winning.
@@ -385,11 +377,7 @@ impl<'a> TypeBuilder<'a> {
                         (None, None) => unreachable!("the loop condition"),
                     }
                 }
-                TypeNode::Record(Box::new(RecordType {
-                    fields: merged,
-                    ext: sub_ext,
-                    written_ext: true,
-                }))
+                TypeNode::Record(Box::new(RecordType { fields: merged, ext: sub_ext }))
             }
             _ => TypeNode::Error,
         };

@@ -36,7 +36,7 @@ run twice does its work twice.
 -}
 
 import Basics exposing (..)
-import Elm.Kernel.Host
+import Nuni.Kernel.Host
 import Host exposing (beginTask, passOn, step)
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
@@ -242,7 +242,7 @@ hold group results =
         give _ =
             results
     in
-    Elm.Kernel.Host.hold group give
+    Nuni.Kernel.Host.hold group give
 
 
 held : Int -> List (Maybe a)
@@ -250,7 +250,7 @@ held group =
     let
         give : () -> List (Maybe a)
         give =
-            Elm.Kernel.Host.held group
+            Nuni.Kernel.Host.held group
     in
     give ()
 

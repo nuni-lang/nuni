@@ -1,8 +1,8 @@
 -- expect: accept
--- expect-type: v3 : elm/core:List.List elm/core:Basics.Int -> elm/core:Basics.Bool -> elm/core:String.String
+-- expect-type: v3 : nuni/core:List.List nuni/core:Basics.Int -> nuni/core:Basics.Bool -> nuni/core:String.String
 -- expect-type: v4 : app:Main.U
--- expect-type: v9 : elm/core:Basics.Int -> elm/core:Basics.Int -> elm/core:Basics.Bool
--- expect-resolved: v3 = elm/core:Basics.append ; elm/core:Basics.append(_,_)
+-- expect-type: v9 : nuni/core:Basics.Int -> nuni/core:Basics.Int -> nuni/core:Basics.Bool
+-- expect-resolved: v3 = nuni/core:Basics.append ; nuni/core:Basics.append(_,_)
 -- expect-resolved: v4 = app:Main.A,app:Main.B,app:Main.C ;
 -- expect-resolved: v9 = ;
 module Main exposing (..)

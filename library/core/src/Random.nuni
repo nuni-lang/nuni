@@ -7,7 +7,7 @@ module Random exposing (int, float, bytes)
 -}
 
 import Basics exposing (..)
-import Elm.Kernel.Host
+import Nuni.Kernel.Host
 import Host exposing (Bytes)
 
 
@@ -41,7 +41,7 @@ int a b =
 
 anyInt : () -> Int
 anyInt _ =
-    Elm.Kernel.Host.randomInt 0
+    Nuni.Kernel.Host.randomInt 0
 
 
 {-| A random number from the first up to, but not, the second.
@@ -55,4 +55,4 @@ float a b =
 -}
 bytes : Int -> Bytes
 bytes count =
-    Host.Bytes (Elm.Kernel.Host.random count)
+    Host.Bytes (Nuni.Kernel.Host.random count)

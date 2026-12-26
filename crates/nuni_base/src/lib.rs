@@ -20,7 +20,7 @@ pub use diag::{DiagCode, DiagKind, Diagnostic, Explained, Fix, Phase, codes};
 pub use index::{Idx, IndexVec};
 pub use flat::{Packed, Range, Texts};
 pub use interner::{Interner, LocalInterner, LocalSym, NO_NAME, Remap, Symbol};
-pub use line_index::{ElmPosition, LineIndex};
+pub use line_index::{Position, LineIndex};
 pub use span::{ByteRange, FileId, ModuleId, Span};
 pub use stack::{STACK_SIZE, on_big_stack};
 
@@ -28,7 +28,7 @@ pub use stack::{STACK_SIZE, on_big_stack};
 /// this many edges or more below it is cut, with a `Limit`. It bounds what each conversion
 /// builds, not every path through a frozen type: freeze shares a node wherever it recurs, so
 /// an accepted module can hold a longer path (recheck's doubling test: 12,288). Inference,
-/// the type builder, display and the harness's `.elmi` decoder share it; recheck has no depth.
+/// the type builder, and display share it; recheck has no depth.
 pub const MAX_TYPE_DEPTH: u32 = 10_000;
 
 /// The message of a `TYPE_DEPTH_LIMIT` at a type nested past [`MAX_TYPE_DEPTH`].

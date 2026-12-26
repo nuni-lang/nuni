@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A compiler for a small language (LANGUAGE.md) in Elm, Rust and Go: bench/compiler/run.py NUNI [RUNS]
+"""A compiler for a small language (LANGUAGE.md) in nuni, Rust and Go: bench/compiler/run.py NUNI [RUNS]
 
 Each compiles the same 28,000 lines from standard input to the same bytecode. For each: the best
 and the median time, in turns, and the peak memory. Go is left out if neither $GO nor `go` is there."""
@@ -16,11 +16,11 @@ def main():
     peak, go = os.path.join(target, "peak"), os.environ.get("GO") or shutil.which("go")
     build = lambda command, where: subprocess.run(command, check=True, cwd=where)
     build(["cc", "-O2", os.path.join(root, "..", "peak.c"), "-o", peak], root)
-    build([nuni, "build", "--release", os.path.join(root, "elm", "src", "Main.nuni"), "-o", os.path.join(out, "elm")], out)
+    build([nuni, "build", "--release", os.path.join(root, "nuni", "src", "Main.nuni"), "-o", os.path.join(out, "nuni")], out)
     build(["rustc", "-O", "--edition=2021", os.path.join(root, "rust", "main.rs"), "-o", os.path.join(out, "rust")], out)
     if go:
         build([go, "build", "-o", os.path.join(out, "go"), "."], os.path.join(root, "go"))
-    names = ["elm", "rust"] + ["go"] * bool(go)
+    names = ["nuni", "rust"] + ["go"] * bool(go)
     binary = {name: os.path.join(out, name) for name in names}
     source = os.path.join(out, "source")
     with open(source, "wb") as f:

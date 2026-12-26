@@ -1,22 +1,21 @@
 # nuni design
 
 nuni has Elm's syntax and types, with type classes and `do` added, and compiles to native C with Perceus reference
-counting, for programs on servers. Its back end began apart from it, as elmx.
+counting, for programs on servers.
 
 ## Settled by the owner (2026-12-24)
 
-- **The language is Elm's syntax and types, with [type classes](classes.md) and [`do`](do.md).**
+- **The language has Elm's syntax and types, with [type classes](classes.md) and [`do`](do.md).**
   A keyword is one only where the grammar has it.
 - **Compatibility with upstream Elm is not a goal:** not its core library's exact behaviour, its
   packages or its tools. Where native code has a simpler, faster or more correct answer, take it.
-- **No Elm Architecture and no Elm runtime model.** No `Cmd`, `Sub`, `Program`, ports or
-  `Process.spawn`. `main` is a task.
+- **`main` is a task.** There is no architecture to fit a program in.
 - **JavaScript's constraints are gone.** For example, strings are UTF-8.
 - **`Task e a` means an async computation, and nothing else.** A function is a `Task` if and only
   if it is async. Effects are not tracked: reading the clock or randomness is an ordinary call.
 - **The end goal is speed and memory use comparable to C, Rust and Zig,** and at worst to Go. Every
   optimization that pays is in scope.
-- **The primitives must feel like Elm,** not foreign or injected.
+- **The primitives must feel like the rest of the language,** not foreign or injected.
 
 It follows that an ordinary call can be impure. Such calls run exactly where they are written:
 `let` definitions in source order, an unused one included. The optimizer may not merge, move or
@@ -27,9 +26,9 @@ drop a call that can reach an impure host function. It works that out itself; ty
 - `main` is a `Task String ()`, or a `String` to print. A failure prints its `String` to stderr and
   exits with 1.
 - `Int` is 64-bit and wraps; `Bitwise` works on all 64 bits. Division and remainder by zero give 0.
-- A value belongs to one thread, so counts are not atomic. A program has one that runs Elm code, and a
+- A value belongs to one thread, so counts are not atomic. A program has one that runs the program, and a
   server more (see *Servers*). I/O overlaps through each one's event loop.
-  Blocking calls (files, names, processes) go to a small pool that never touches Elm values.
+  Blocking calls (files, names, processes) go to a small pool that never touches its values.
 
 The modules are `Task`, `Console`, `Env`, `File`, `Process`, `Stream`, `Sink`, `Tcp`, `Http`, `Bytes`, `Time` and
 `Random`; their sources in `library/core/src` document each function. What is async is a `Task`
@@ -37,7 +36,7 @@ The modules are `Task`, `Console`, `Env`, `File`, `Process`, `Stream`, `Sink`, `
 `Time.now ()`, `Random.int 1 6`, `Process.exit 2`). `Time.now` takes `()` because a name without
 arguments is computed once.
 
-A `Task` is itself plain Elm, in the hidden module `Host`: a function of what to do with its value and
+A `Task` is itself plain nuni, in the hidden module `Host`: a function of what to do with its value and
 with its error. The runtime (`runtime/src/host.c`) keeps the fibers, timers, descriptors and pool.
 
 ### Tasks
@@ -71,7 +70,7 @@ with its error. The runtime (`runtime/src/host.c`) keeps the fibers, timers, des
   should not read standard input.
 - Each core gives back most of its empty pages before it sleeps, since no other thread can. A file is closed by
   the thread that opened it alone. A process that may open few files or map little gets fewer cores.
-- `Http` is written in Elm on `Tcp`: HTTP/1.1, connections kept open, and bodies
+- `Http` is written in nuni on `Tcp`: HTTP/1.1, connections kept open, and bodies
   that are [streams](streams.md) both ways. A request whose
   length is ambiguous is refused.
 - Tasks share state in a `Cell` (`library/core/src/Cell.nuni`, `runtime/src/cells.c`): `new`, `read`, `update` with a
@@ -80,7 +79,7 @@ with its error. The runtime (`runtime/src/host.c`) keeps the fibers, timers, des
   changed atomically; a change copies there only what is new in the value. And nothing stops a cell from being in its
   own value: that one is never freed. nuni refuses it by the type.
 - A change is tried without a lock, and again if another came first; after four times the others wait for it.
-- JSON is read and written as elm/json does it (`library/core/src/Json/`), with `required` and `optional` for the
+- JSON is read and written as nuni/json does it (`library/core/src/Json/`), with `required` and `optional` for the
   fields of a record. A text is read once in C, with SIMD (`runtime/src/json.c`), into a flat index of its values, 8 bytes
   each, which the decoders walk; strings that are long become views of the text. Refused are a name twice in an object,
   a number no `Float` holds, and for `int` one no `Int` holds: nothing is rounded or lost in silence.

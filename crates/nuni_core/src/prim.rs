@@ -324,7 +324,7 @@ prims! {
     CharCompare: "Basics.compare" (Char, Char) -> Order, "nuni_int_compare";
     /// IEEE equality. NaNs are unequal to everything.
     FloatEq: "Basics.eq" (Float, Float) -> Bool, "nuni_float_eq";
-    /// Elm compares equal, then less, otherwise greater (including unordered).
+    /// Compares equal, then less, otherwise greater (including unordered).
     FloatCompare: "Basics.compare" (Float, Float) -> Order, "nuni_float_compare";
     /// `==` on `String`.
     StrEq: "Basics.eq" (String, String) -> Bool, "nuni_str_eq";
@@ -426,7 +426,7 @@ prims! {
     ParseInt: "String.toInt" (String) -> Maybe(Int), "nuni_parse_int";
     /// Shortest decimal in ECMAScript notation.
     FromFloat: "String.fromFloat" (Float) -> String, "nuni_from_float";
-    /// Elm's numeric string grammar.
+    /// The grammar of numbers in strings.
     ParseFloat: "String.toFloat" (String) -> Maybe(Float), "nuni_parse_float";
     /// Signed 64-bit AND.
     BitAnd: "Bitwise.and" (Int, Int) -> Int, "nuni_bit_and";
@@ -668,8 +668,8 @@ prims! {
     HostMessage: "Host.message" (Int) -> String, "nuni_host_message";
 }
 
-// The two Rust interpreters share the Elm text grammar. The C runtime checks
-// it independently. Literal parsing still uses the compiler's own grammar.
+// The two Rust interpreters share the grammar of numbers in strings. The C runtime checks it
+// independently. Literal parsing still uses the compiler's own grammar.
 impl Prim {
     /// Byte boundaries for String.slice. A byte length as upper bound
     /// reaches the end immediately, including for non-ASCII strings.
@@ -780,7 +780,7 @@ impl Prim {
         c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())
     }
 
-    /// Elm Debug's quoting of Char and String values.
+    /// `Debug`'s quoting of Char and String values.
     pub fn quoted(s: &str, quote: char) -> String {
         let mut out = String::from(quote);
         for c in s.chars() {

@@ -1,5 +1,5 @@
 //! Type and resolution-digest extraction: nuni's results in the terms tests compare (normalized
-//! types per definition, digests per definition), for the suite and the parity harness alike.
+//! types per definition, digests per definition), for the suite.
 
 use std::collections::BTreeMap;
 
@@ -14,7 +14,7 @@ use crate::normtype::{RawType, normalize};
 const RAW_NODE_LIMIT: usize = 1_000_000;
 
 /// Converts a type of nuni's table to a [`RawType`]. Variables are named by identity
-/// (`t<id>`), so normalization renumbers them in Gate B's canonical way.
+/// (`t<id>`), so normalization renumbers them in the canonical way.
 fn to_raw(table: &TypeTable, ty: TypeId, interner: &Interner) -> RawType {
     let mut budget = RAW_NODE_LIMIT;
     to_raw_in(table, ty, interner, 0, &mut budget)
@@ -70,7 +70,7 @@ fn to_raw_in(
     }
 }
 
-/// The normalized type of every top-level value of a module, by name: all in Elm's `.elmi`.
+/// The normalized type of every top-level value of a module, by name.
 pub fn module_types(m: &ModuleOutcome, interner: &Interner) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let Some(typed) = &m.typed else { return out };
@@ -115,8 +115,8 @@ pub fn module_digests(
         };
         let module = text(canonical.module);
         let pkg = pkg_of(canonical);
-        // `True` and `False` are `Bool` literals in Elm's output.
-        if g.item.kind() == ItemKind::Ctor && pkg == "elm/core" && module == "Basics" {
+        // `True` and `False` are written as `Bool` literals.
+        if g.item.kind() == ItemKind::Ctor && pkg == "nuni/core" && module == "Basics" {
             let n = text(name);
             if n == "True" || n == "False" {
                 return None;
@@ -132,7 +132,7 @@ pub fn module_digests(
             iface.binops.iter().map(move |b| GlobalRef { module: ModuleId(i as u32), item: b.func })
         })
         .collect();
-    const NEGATE: &str = "elm/core:Basics.negate";
+    const NEGATE: &str = "nuni/core:Basics.negate";
     // An operator call: its callee's name and its arguments.
     let op_call = |e: ExprId| -> Option<(String, Vec<ExprId>)> {
         match hir.exprs[e] {

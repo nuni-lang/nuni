@@ -72,7 +72,7 @@ fn uses_of_debug(job: &ModuleJob<'_>, hir: &nuni_ir::Hir) -> Vec<Diagnostic> {
     let is_debug = |import: &&nuni_ir::Import<'_>| {
         import.interface.is_some_and(|i| {
             let name = |s| job.interner.resolve(s);
-            (name(i.canonical.author), name(i.canonical.module)) == ("elm", "Debug")
+            (name(i.canonical.author), name(i.canonical.module)) == ("nuni", "Debug")
         })
     };
     let Some(debug) = job.imports.iter().find(is_debug) else { return Vec::new() };

@@ -1,8 +1,8 @@
 -- nuni-test: types.kind.class, types.kind.instance, types.var-app, types.instance, types.method
 -- expect: accept
--- expect-type: double : t0 elm/core:Basics.Int -> t0 elm/core:Basics.Int
--- expect-type: boxed : app:Main.Box elm/core:Basics.Int
--- expect-type: result : elm/core:Result.Result elm/core:String.String elm/core:Basics.Int
+-- expect-type: double : t0 nuni/core:Basics.Int -> t0 nuni/core:Basics.Int
+-- expect-type: boxed : app:Main.Box nuni/core:Basics.Int
+-- expect-type: result : nuni/core:Result.Result nuni/core:String.String nuni/core:Basics.Int
 module Main exposing (..)
 
 

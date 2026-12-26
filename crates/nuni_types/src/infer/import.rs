@@ -1,8 +1,7 @@
-//! Imported types: another module's values, constructors and aliases, read from its
-//! interface (its frozen `TypeTable`) and converted into variables per use, as Elm converts a
-//! foreign annotation at each use (`compiler/src/Type/Solve.hs:114`, `CForeign`, by
-//! `srcTypeToVariable`, `:502`). A use's quantifiers or parameters become fresh variables, and
-//! a subterm the table shares is converted once per use (`begin_import`).
+//! Imported types: another module's values, constructors and aliases, read from its interface (its
+//! frozen `TypeTable`) and converted into variables per use. A use's quantifiers or parameters
+//! become fresh variables, and a subterm the table shares is converted once per use
+//! (`begin_import`).
 //!
 //! Ground types (no variable, a bit the interface computed when frozen) are converted once per
 //! module and shared by every use, as are records' ground field ranges, so a use of a large

@@ -1,4 +1,4 @@
-//! Examples of the layout choices, including adjacency that matters to Elm.
+//! Examples of the layout choices, including adjacency that matters to the parser.
 
 use nuni_base::FileId;
 use nuni_syntax::{ParseOptions, SourceText, lex, parse};

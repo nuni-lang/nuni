@@ -1,8 +1,7 @@
-//! Phase 1 as one pipelined crawl: the way Elm's builder crawls
-//! (`Build.hs:255-333`), a module is parsed, its imports resolved against the package scopes,
-//! and every module it reaches queued at once; a dependency module nothing imports is never
-//! parsed. One queue on the shared pool ([`crate::pool`]) feeds workers that start only when
-//! ready jobs outnumber idle workers, up to `threads`.
+//! Phase 1 as one pipelined crawl: a module is parsed, its imports resolved against the package
+//! scopes, and every module it reaches queued at once; a dependency module nothing imports is never
+//! parsed. One queue on the shared pool ([`crate::pool`]) feeds workers that start only when ready
+//! jobs outnumber idle workers, up to `threads`.
 //!
 //! The crawl ends when every queued module is parsed (queued equals parsed, under the mutex).
 //! The set parsed depends only on the graph, never on scheduling, and each module's results
@@ -80,10 +79,9 @@ fn job<'s>(c: &Ctx<'_, 's>, i: usize) -> (Module, LocalInterner<'s>, Vec<Target>
         }
         let written = &c.project.packages[p].modules[m];
         let (mut module, local) = parse_one(c.project, p, written, FileId(i as u32), &c.sources[i]);
-        // A shadowed module is never read (`Build.hs:276-278`), as in Elm. A syntax-broken one
-        // is never part of the graph Elm checks; when its header and imports parsed, its
-        // imports are still followed, so its other declarations can be analyzed (the modules
-        // only it reaches are hidden from the results).
+        // A shadowed module is never read. A syntax-broken one is never part of the import graph;
+        // when its header and imports parsed, its imports are still followed, so its other
+        // declarations can be analyzed (the modules only it reaches are hidden from the results).
         module.shadowed_by = c.scope.shadowed(i, &module.name);
         let targets = if module.analyzable && module.shadowed_by.is_none() {
             c.scope.resolve(i, &module.written, &mut module.diagnostics)
@@ -169,7 +167,7 @@ where
 
 /// Whether to start another worker, counting it as started: more ready jobs than idle
 /// workers, enough of their bytes to pay for a thread (the dozen small default imports
-/// of elm/core stay on the threads already running), and fewer than `threads`.
+/// of nuni/core stay on the threads already running), and fewer than `threads`.
 fn should_spawn(c: &Ctx<'_, '_>, q: &mut State<Jobs<'_>>) -> bool {
     let spawn = q.jobs.pending.len() > q.idle
         && q.jobs.pending_bytes >= BYTES_PER_WORKER * q.started

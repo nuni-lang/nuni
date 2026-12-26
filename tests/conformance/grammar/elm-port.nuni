@@ -1,7 +1,0 @@
--- nuni-test: grammar.module.ports
--- expect: reject syntax
--- expect-region: 4:1-4:5
-module Main exposing (..)
-
-
-port out : String -> Cmd msg

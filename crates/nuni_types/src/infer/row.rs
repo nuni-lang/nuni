@@ -1,21 +1,19 @@
-//! Records as rows (Wand 1987; Rémy 1989): a record node holds a segment of fields, sorted
-//! by field rank, and its extension: another record (the row continued), `{}`, a variable or
-//! the poison type. Two rows unify as Elm's `unifyRecord` (`compiler/src/Type/Unify.hs:618`):
-//! the fields only one side has extend the other side's end, and the shared fields unify
-//! pairwise (`unifySharedFields`, `:653`). A field a row repeats through its extension keeps
-//! its outer occurrence (`gatherFields`, `:682`).
+//! Records as rows (Wand 1987; Rémy 1989): a record node holds a segment of fields, sorted by field
+//! rank, and its extension: another record (the row continued), `{}`, a variable or the poison
+//! type. Two rows unify so: the fields only one side has extend the other side's end, and the
+//! shared fields unify pairwise. A field a row repeats through its extension keeps its outer
+//! occurrence.
 //!
-//! Unlike Elm, which gathers both rows into maps at every unification, a row stays segments:
-//! the shared fields are found from the smaller side by binary search in the larger one's
-//! segments, whose own fields stay sub-ranges of them (no copy), and a row grown one field at
-//! a time is kept to O(log n) segments (`compact_row`). Shared ranges (an alias's, an
-//! interface's) are never copied or scanned per use.
+//! A row stays segments, and is not gathered into a map at a unification: the shared fields are
+//! found from the smaller side by binary search in the larger one's segments, whose own fields stay
+//! sub-ranges of them (no copy), and a row grown one field at a time is kept to O(log n) segments
+//! (`compact_row`). Shared ranges (an alias's, an interface's) are never copied or scanned per use.
 
 use super::*;
 
 impl Infer<'_> {
-    /// Unifies the records `a` and `b` as rows (`Unify.hs:618`): the rows' ends first, then
-    /// the shared fields in name order, every one tried. A merge costs the smaller side.
+    /// Unifies the records `a` and `b` as rows: the rows' ends first, then the shared fields in
+    /// name order, every one tried. A merge costs the smaller side.
     pub(super) fn unify_record(&mut self, a: Var, b: Var, depth: u32) -> Result<(), Fail> {
         let (raw_a, raw_b) = (self.content[a], self.content[b]);
         // The same leading fields (instances of one shared range): only the rest of the rows

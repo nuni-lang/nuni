@@ -1,7 +1,7 @@
 -- nuni-test: lex.name.reserved
 -- expect: accept
--- expect-type: f : elm/core:Basics.Int -> elm/core:Basics.Int
--- expect-type: port : elm/core:Basics.Int
+-- expect-type: f : nuni/core:Basics.Int -> nuni/core:Basics.Int
+-- expect-type: port : nuni/core:Basics.Int
 module Main exposing (..)
 
 

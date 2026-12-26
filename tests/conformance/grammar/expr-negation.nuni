@@ -4,8 +4,8 @@
 -- expect-type: x : t0
 -- expect-type: y : t0 -> t0 -> (t0, t0, t0)
 -- expect-resolved: f = ;
--- expect-resolved: x = app:Main.f,elm/core:Basics.negate ; elm/core:Basics.negate(_)
--- expect-resolved: y = elm/core:Basics.add,elm/core:Basics.negate,elm/core:Basics.sub ; elm/core:Basics.add(elm/core:Basics.negate(_),elm/core:Basics.negate(_)) elm/core:Basics.sub(_,_) elm/core:Basics.sub(_,_)
+-- expect-resolved: x = app:Main.f,nuni/core:Basics.negate ; nuni/core:Basics.negate(_)
+-- expect-resolved: y = nuni/core:Basics.add,nuni/core:Basics.negate,nuni/core:Basics.sub ; nuni/core:Basics.add(nuni/core:Basics.negate(_),nuni/core:Basics.negate(_)) nuni/core:Basics.sub(_,_) nuni/core:Basics.sub(_,_)
 module Main exposing (..)
 
 

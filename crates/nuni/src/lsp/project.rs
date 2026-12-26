@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use nuni_driver::{ModuleOutcome, ModuleSource, Options, Origin, Project, ProjectResult, Retain};
 use nuni_project::git::Store;
-use nuni_project::{self as elm, core_library, manifest, test_library};
+use nuni_project::{self as projects, core_library, manifest, test_library};
 
 use super::Document;
 
@@ -71,14 +71,14 @@ impl Loaded {
                 None if path.is_file() => fs::read(path).map_err(|e| e.to_string())?,
                 None => return Err("Missing source file".into()),
             };
-            let project = elm::load_file(bytes);
+            let project = projects::load_file(bytes);
             let files = BTreeMap::from([((0, "Main".into()), path.to_owned())]);
             return Ok(Self { project, files, threads });
         };
         // What is not here yet is for a command to fetch, not for a letter typed.
         let store = Store { online: false, ..crate::store()? };
-        let elm::Loaded { mut project, files: found } =
-            elm::load(dir, &store, threads, true).map_err(|e| e.to_string())?;
+        let projects::Loaded { mut project, files: found } =
+            projects::load(dir, &store, threads, true).map_err(|e| e.to_string())?;
         let mut files = BTreeMap::new();
         for (i, (package, found)) in project.packages.iter_mut().zip(found).enumerate() {
             for (m, file) in package.modules.iter_mut().zip(found) {
@@ -93,13 +93,13 @@ impl Loaded {
             if root(file) != Some(dir) || files.values().any(|p| p == file) {
                 continue;
             }
-            for place in std::iter::once(elm::SOURCES).chain(test_library::DIRS) {
+            for place in std::iter::once(projects::SOURCES).chain(test_library::DIRS) {
                 if let Ok(rel) = file.strip_prefix(dir.join(place))
-                    && elm::is_module_path(rel)
-                    && let Some(name) = elm::module_name(rel)
+                    && projects::is_module_path(rel)
+                    && let Some(name) = projects::module_name(rel)
                 {
                     files.insert((own, name.clone()), file.clone());
-                    if place != elm::SOURCES {
+                    if place != projects::SOURCES {
                         project.packages[own].test_modules.push(name.clone());
                     }
                     project.packages[own].modules.push(ModuleSource {

@@ -92,7 +92,7 @@ impl Infer<'_> {
 
     /// Whether `union` is a type of the core library that only names what the runtime holds.
     fn runtimes_own(&self, union: &nuni_ir::UnionDecl) -> bool {
-        (self.canonical.author, self.canonical.project) == (Symbol::ELM, Symbol::CORE)
+        (self.canonical.author, self.canonical.project) == (Symbol::NUNI, Symbol::CORE)
             && matches!(&union.ctors[..], [only] if only.name == union.name && only.args.len == 0)
     }
 

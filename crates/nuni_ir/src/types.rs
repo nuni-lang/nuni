@@ -9,7 +9,7 @@ use crate::*;
 /// A type constructor, by canonical name.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct TyCon {
-    /// Package author (`elm`).
+    /// Package author (`nuni`).
     pub author: Symbol,
     /// Package project (`core`).
     pub project: Symbol,
@@ -20,13 +20,13 @@ pub struct TyCon {
 }
 
 impl TyCon {
-    /// `elm/core:Basics.Int`.
+    /// `nuni/core:Basics.Int`.
     pub const INT: TyCon = TyCon::core(Symbol::BASICS, Symbol::INT);
-    /// `elm/core:Basics.Float`.
+    /// `nuni/core:Basics.Float`.
     pub const FLOAT: TyCon = TyCon::core(Symbol::BASICS, Symbol::FLOAT);
-    /// `elm/core:String.String`.
+    /// `nuni/core:String.String`.
     pub const STRING: TyCon = TyCon::core(Symbol::STRING, Symbol::STRING);
-    /// `elm/core:Char.Char`.
+    /// `nuni/core:Char.Char`.
     pub const CHAR: TyCon = TyCon::core(Symbol::CHAR, Symbol::CHAR);
     /// `Basics.Bool`.
     pub const BOOL: TyCon = TyCon::core(Symbol::BASICS, Symbol::BOOL);
@@ -35,8 +35,11 @@ impl TyCon {
     /// `Maybe.Maybe`.
     pub const MAYBE: TyCon = TyCon::core(Symbol::MAYBE, Symbol::MAYBE);
 
+    /// `Host.Task`.
+    pub const TASK: TyCon = TyCon::core(Symbol::HOST, Symbol::TASK);
+
     const fn core(module: Symbol, name: Symbol) -> TyCon {
-        TyCon { author: Symbol::ELM, project: Symbol::CORE, module, name }
+        TyCon { author: Symbol::NUNI, project: Symbol::CORE, module, name }
     }
 
     /// The type's own module: an instance for it lives there or in its class's module.
@@ -137,7 +140,7 @@ impl CoreClass {
 
     /// The core class named `name` in `module`, if it is one.
     pub fn of(module: ModuleName, name: Symbol) -> Option<CoreClass> {
-        if (module.author, module.project) != (Symbol::ELM, Symbol::CORE) {
+        if (module.author, module.project) != (Symbol::NUNI, Symbol::CORE) {
             return None;
         }
         let class = CoreClass::ALL.into_iter().find(|c| c.name() == name)?;
@@ -188,11 +191,6 @@ pub struct RecordType {
     pub fields: Vec<(Symbol, TypeId)>,
     /// The extension.
     pub ext: Option<TypeId>,
-    /// Written with an extension that a record filled (an extensible alias applied to a
-    /// record, flattened): extensible to Elm's pre-solve types, which the port check reads.
-    /// Part of the node, so a record written flat stays a distinct node; ignored by type
-    /// equality ([`alias_classes`]), printing and the parity harness.
-    pub written_ext: bool,
 }
 
 /// An alias applied to arguments, with its expansion.
@@ -235,8 +233,6 @@ pub enum TypeView<'a> {
         fields: &'a [(Symbol, TypeId)],
         /// The extension.
         ext: Option<TypeId>,
-        /// See [`RecordType::written_ext`].
-        written_ext: bool,
     },
     /// An alias applied to arguments, wrapping its expansion.
     Alias {
@@ -277,8 +273,8 @@ impl<'a> TypeView<'a> {
             TypeView::Fn(a, b) => TypeNode::Fn(a, b),
             TypeView::Unit => TypeNode::Unit,
             TypeView::Tuple(xs) => TypeNode::Tuple(xs.into()),
-            TypeView::Record { fields, ext, written_ext } => {
-                TypeNode::Record(Box::new(RecordType { fields: fields.to_vec(), ext, written_ext }))
+            TypeView::Record { fields, ext } => {
+                TypeNode::Record(Box::new(RecordType { fields: fields.to_vec(), ext }))
             }
             TypeView::Alias { con, args, actual } => {
                 TypeNode::Alias(Box::new(AliasType { con, args: args.to_vec(), actual }))
@@ -452,7 +448,7 @@ impl TypeTable {
             TypeNode::Unit => TypeView::Unit,
             TypeNode::Tuple(xs) => TypeView::Tuple(xs),
             TypeNode::Record(r) => {
-                TypeView::Record { fields: &r.fields, ext: r.ext, written_ext: r.written_ext }
+                TypeView::Record { fields: &r.fields, ext: r.ext }
             }
             TypeNode::Alias(a) => TypeView::Alias { con: a.con, args: &a.args, actual: a.actual },
             TypeNode::Error => TypeView::Error,
@@ -579,23 +575,5 @@ mod tests {
         assert_ne!(c[list_int], c[list_float]);
         assert_eq!(c[age], c[int]);
         assert_ne!(c[a], c[b], "every variable is its own class");
-    }
-
-    #[test]
-    fn a_record_written_with_an_extension_stays_distinct_but_equal() {
-        // The port check rejects `Named { age : Int }` and accepts `{ age : Int, name : … }`:
-        // hash-consing must not merge them, and type equality must not tell them apart.
-        let mut t = TypeTable::default();
-        let int = t.intern(TypeNode::App(TyCon::INT, Vec::new()));
-        let fields = vec![(Symbol::from_raw(9_001), int), (Symbol::from_raw(9_002), int)];
-        let rec = |t: &mut TypeTable, written_ext| {
-            let r = RecordType { fields: fields.clone(), ext: None, written_ext };
-            t.intern(TypeNode::Record(Box::new(r)))
-        };
-        let (flat, merged) = (rec(&mut t, false), rec(&mut t, true));
-        assert_ne!(flat, merged);
-        assert!(matches!(t.view(merged), TypeView::Record { written_ext: true, .. }));
-        let c = alias_classes(&t);
-        assert_eq!(c[flat], c[merged]);
     }
 }

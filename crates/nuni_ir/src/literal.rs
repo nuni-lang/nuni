@@ -1,16 +1,14 @@
-//! Literal text: [`decode`], the one decoder from the `ES.String` text Elm's parser keeps (`Parse/String.hs`,
-//! `Elm/String.hs`) to the bytes a string or char literal denotes.
+//! Literal text: [`decode`], the one decoder from the `ES.String` text the parser keeps to the
+//! bytes a string or char literal denotes.
 //!
-//! Elm strings are UTF-16, and a literal may hold a lone surrogate (`"\u{D800}"`). The decoder
-//! writes WTF-8 (Simon Sapin, "The WTF-8 encoding", 2014): generalized UTF-8, in which an
-//! adjacent high and low surrogate pair is one 4-byte sequence and a lone surrogate the 3-byte
-//! sequence of its code unit.
+//! A literal may hold a lone surrogate (`"\u{D800}"`). The decoder writes WTF-8 (Simon Sapin, "The
+//! WTF-8 encoding", 2014): generalized UTF-8, in which an adjacent high and low surrogate pair is
+//! one 4-byte sequence and a lone surrogate the 3-byte sequence of its code unit.
 
-/// Appends to `out` the WTF-8 bytes `es` denotes: `es` is a literal's text as Elm's parser
-/// keeps it (`nuni_canon`'s `literal::text`), escapes as written except `\u{…}`, which is
-/// `\uXXXX` per UTF-16 code unit. Elm's escapes are `\n`, `\r`, `\t`, `\"`, `\'`, `\\` and
-/// `\u` (`Parse/String.hs`, `eatEscape`); any other escaped byte, from a token the lexer
-/// rejected, stands for itself.
+/// Appends to `out` the WTF-8 bytes `es` denotes: `es` is a literal's text as the parser keeps it
+/// (`nuni_canon`'s `literal::text`), escapes as written except `\u{…}`, which is `\uXXXX` per
+/// UTF-16 code unit. the escapes are `\n`, `\r`, `\t`, `\"`, `\'`, `\\` and `\u`; any other escaped
+/// byte, from a token the lexer rejected, stands for itself.
 pub fn decode(es: &[u8], out: &mut Vec<u8>) {
     let mut i = 0;
     while i < es.len() {
@@ -85,7 +83,7 @@ mod tests {
     }
 
     #[test]
-    fn each_elm_escape_denotes_its_character() {
+    fn each_escape_denotes_its_character() {
         let table = [
             (r"\n", "\n"),
             (r"\r", "\r"),

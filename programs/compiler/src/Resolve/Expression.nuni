@@ -437,7 +437,7 @@ variable scope name =
                 Clean (here (Local binder))
 
             Nothing ->
-                if scope.isKernel && String.startsWith "Elm.Kernel." name.text then
+                if scope.isKernel && String.startsWith "Nuni.Kernel." name.text then
                     Clean (here Kernel)
 
                 else

@@ -260,11 +260,9 @@ pub static SHAPES: [Shape; K::Eof as usize + 1] = [
             n(K::Eof),
         ],
     ),
-    // `port` first in a module of Elm, which is an error.
     shape(
         K::ModuleHeader,
         &[
-            t(T::LowerName).opt(),
             t(T::KwModule),
             n(K::ModuleName).named("name"),
             t(T::KwExposing),

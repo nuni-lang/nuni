@@ -132,7 +132,7 @@ not have, since several elements are in memory together.
 `bench/parallel`: a compiler for a small language reads 200 files, once with one call over the files, once with a call for each
 of six passes, against Rust with rayon and Go. Median of 7 runs in ms, and peak memory in MB:
 
-| Cores | Elm, by file | Elm, by pass | Rust | Go |
+| Cores | nuni, by file | nuni, by pass | Rust | Go |
 | --- | --- | --- | --- | --- |
 | 1 | 314 / 30 | 326 / 159 | 135 / 23 | 278 / 51 |
 | 2 | 180 / 33 | 228 / 187 | 78 / 23 | 197 / 75 |

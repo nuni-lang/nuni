@@ -1,7 +1,7 @@
 -- nuni-test: types.record.alias
 -- expect: accept
--- expect-type: b : { count : elm/core:Basics.Int, value : elm/core:String.String }
--- expect-type: c : { count : elm/core:Basics.Int, value : elm/core:Char.Char }
+-- expect-type: b : { count : nuni/core:Basics.Int, value : nuni/core:String.String }
+-- expect-type: c : { count : nuni/core:Basics.Int, value : nuni/core:Char.Char }
 -- expect-resolved: b = app:Main.Box ;
 -- expect-resolved: c = app:Main.Box ;
 module Main exposing (..)

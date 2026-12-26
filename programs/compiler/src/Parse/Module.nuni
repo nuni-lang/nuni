@@ -146,10 +146,6 @@ header parser =
     if atDeclaration KwModule parser then
         item (\inside -> headerFrom (mark inside) inside) parser
 
-    else if atText "port" parser && startsHeader (bump parser) then
-        -- A module of Elm.
-        item (\inside -> inside |> error NoPorts |> bump |> headerFrom (mark inside)) parser
-
     else
         parser
 
@@ -355,9 +351,6 @@ declarationFrom from parser =
 
             else if atDeclaration KwDeriving parser then
                 misplaced DerivingAtTheEdge
-
-            else if atText "port" parser && kindAt 1 parser == LowerName && kindAt 2 parser == Colon then
-                misplaced NoPorts
 
             else
                 value from parser

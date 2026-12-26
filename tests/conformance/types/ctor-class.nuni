@@ -1,7 +1,7 @@
 -- nuni-test: types.ctor
 -- expect: accept
 -- expect-type: x : app:Main.Box t0
--- expect-type: y : app:Main.Box elm/core:Basics.Float
+-- expect-type: y : app:Main.Box nuni/core:Basics.Float
 -- expect-resolved: x = app:Main.Box ;
 -- expect-resolved: y = app:Main.Box ;
 -- regress: M4-CP2-R1-B1

@@ -73,9 +73,8 @@ fn a_failure_between_two_ground_types_is_reported_once() {
 
 #[test]
 fn a_private_variable_bound_to_a_ground_type_fails_once() {
-    // `p` takes `a`'s (shared, ground) type; against `b`'s it fails, and `p`'s own class
-    // becomes the poison type (not just the instance it met), so the third use adds nothing,
-    // as in Elm.
+    // `p` takes `a`'s (shared, ground) type; against `b`'s it fails, and `p`'s own class becomes
+    // the poison type (not just the instance it met), so the third use adds nothing.
     let other = "module Other exposing (..)\n\nimport Lib exposing (..)\n\n\nb : { x : V }\nb =\n    { x = V }\n";
     let main = "module Main exposing (..)\n\nimport Lib exposing (..)\nimport Other exposing (..)\n\n\nsame x y =\n    [ x, y ]\n\n\nt p =\n    ( same p a, same p b, same p b )\n";
     let (_, errors) = main_types(&project(&[("Lib", LIB), ("Other", other), ("Main", main)]));
@@ -84,8 +83,7 @@ fn a_private_variable_bound_to_a_ground_type_fails_once() {
 
 #[test]
 fn a_large_polymorphic_import_has_its_own_allowance() {
-    // Each use copies the imported scheme's 3,000-field record: the per-use budget (I5). Elm
-    // compiles it.
+    // Each use copies the imported scheme's 3,000-field record: the per-use budget (I5).
     let fields: Vec<String> = (0..3000).map(|i| format!("f{i} : a")).collect();
     let lib = format!(
         "module Lib exposing (..)\n\n\nbig : {{ {} }} -> a\nbig r =\n    r.f0\n",
@@ -124,8 +122,8 @@ fn a_dag_of_shared_tuples_is_accepted_at_twenty_levels() {
 
 #[test]
 fn a_failed_pair_does_not_poison_a_later_use() {
-    // `xs`'s list meets a tuple and fails; `slen xs` is still its own error, as in Elm (poisoning
-    // every failed pair's merged root silenced it). Only a node that closes a cycle is poisoned.
+    // `xs`'s list meets a tuple and fails; `slen xs` is still its own error (poisoning every failed
+    // pair's merged root silenced it). Only a node that closes a cycle is poisoned.
     let main = "module Main exposing (..)\n\nimport Lib exposing (..)\n\n\nlen : List a -> U\nlen _ =\n    U\n\n\nslen : U -> U\nslen u =\n    u\n\n\nsame : a -> a -> a\nsame x _ =\n    x\n\n\nf xs u =\n    ( len xs, same ( ( u, u ), u ) ( xs, U ), slen xs )\n";
     let (_, errors) = main_types(&project(&[("Lib", LIB), ("Main", main)]));
     assert_eq!(errors, 2);

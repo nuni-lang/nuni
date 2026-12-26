@@ -357,8 +357,6 @@ title report =
 
             1014 -> "BAD CHARACTER"
 
-            1015 -> "PORT PROBLEM"
-
             1019 -> "NOT UTF-8"
 
             2001 -> "MODULE NOT FOUND"
@@ -478,8 +476,6 @@ title report =
             5003 -> "UNSAFE PATTERN"
 
             6001 -> "BAD MAIN"
-
-            6002 -> "BAD MAIN"
 
             6003 -> "BAD MAIN"
 

@@ -2,8 +2,7 @@
 
 After a module is typed, every pattern match is checked: a `case` must handle every value of
 its scrutinee's type, with no branch that only earlier branches' values reach; a function's or
-lambda's parameter and a `let` destructuring must match every value (elm 0.19.1
-`compiler/src/Nitpick/PatternMatches.hs`, after Maranget's "Warnings for pattern matching").
+lambda's parameter and a `let` destructuring must match every value (after Maranget's "Warnings for pattern matching").
 Such an error rejects the module in the Patterns phase. A module that has a Names or Types
 error is rejected there, so its patterns' errors are never its verdict.
 
@@ -27,15 +26,14 @@ A set of patterns is *exhaustive* when every value of the type matches one of th
 constructors are those its declaration lists, whatever the importing module may name.
 
 <a id="patterns.literal"></a>
-**[patterns.literal]** `Int`, `Char` and `String` literal patterns stand for one value each,
-so a set of them is never exhaustive without a pattern matching anything. Two `Int` literals
-are the same pattern when they have the same 64-bit value (`16` and `0x10`). Two `Char` or
-`String` literals are the same pattern when their texts are the same as elm 0.19.1's parser
-keeps them, not when their values are: escapes stay as written, except that `\u{…}` becomes
-`\u` and four upper-case hex digits (two such escapes, a UTF-16 surrogate pair, above
-0xFFFF), a `'` in a string and a `"` in a char gain a backslash, and a raw newline or carriage
-return in a `"""` string becomes `\n` or `\r`. So `"it's"` and `"it\'s"` are one pattern,
-and `'A'` and `'\u{0041}'` are two (an accident of Elm's).
+**[patterns.literal]** `Int`, `Char` and `String` literal patterns stand for one value each, so a
+set of them is never exhaustive without a pattern matching anything. Two `Int` literals are the same
+pattern when they have the same 64-bit value (`16` and `0x10`). Two `Char` or `String` literals are
+the same pattern when their texts are the same, not when their values are: escapes stay as written,
+except that `\u{…}` becomes `\u` and four upper-case hex digits (two such escapes, a UTF-16
+surrogate pair, above 0xFFFF), a `'` in a string and a `"` in a char gain a backslash, and a raw
+newline or carriage return in a `"""` string becomes `\n` or `\r`. So `"it's"` and `"it\'s"` are one
+pattern, and `'A'` and `'\u{0041}'` are two.
 
 ## Checks
 
@@ -53,19 +51,16 @@ MUST be exhaustive on its own (UNSAFE PATTERN, at the pattern).
 **[patterns.destructure]** The pattern of a `let` destructuring `p = e` MUST be exhaustive
 (UNSAFE PATTERN, at `p`).
 
-A module's diagnostics, pattern errors among them, are listed by position. elm 0.19.1 lists its
-pattern errors in its own order instead (definitions in dependency order, a `case`'s
-scrutinee before the `case`, a record's fields by name), so the error it shows first can be
-another one.
+A module's diagnostics, pattern errors among them, are listed by position.
 
 ## Missing values (informative)
 
-A MISSING PATTERNS or UNSAFE PATTERN error lists values the patterns miss, in Elm's pattern
-syntax and order: a column of literals or of anything misses `_`; a column lacking some
+A MISSING PATTERNS or UNSAFE PATTERN error lists values the patterns miss, in pattern
+syntax: a column of literals or of anything misses `_`; a column lacking some
 constructors misses each of those, with anything as arguments, in declaration order (the
 present constructors are not explored, so `case m of Just True -> …` misses `Nothing` only);
 a column with every constructor misses what each constructor's arguments miss. nuni lists at
-most four. A list prints as `_ :: _`, and a finite one as Elm prints it, its entries reversed
+most four. A list prints as `_ :: _`, and a finite one with its entries reversed
 and unspaced (`[_,B _]`).
 
 When a module has a Names or Types error, nuni still checks the patterns no error touches: a

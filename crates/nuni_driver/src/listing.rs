@@ -30,20 +30,19 @@ pub struct Listed {
 pub enum Line {
     /// A root module and its verdict.
     Root(Verdict),
-    /// A module a direct dependency's module of the same name shadows, by package index: Elm
-    /// never reads it, so it has no verdict of its own.
+    /// A module a direct dependency's module of the same name shadows, by package index: it is
+    /// never read, so it has no verdict of its own.
     Shadowed(usize),
-    /// A dependency module nuni does not accept: Elm built it, so this is a nuni bug.
+    /// A library module nuni does not accept: a nuni bug.
     Dependency(Verdict),
-    /// An accepted dependency module with type errors nuni finds: a nuni bug, or an Elm
-    /// accident the ledger records.
+    /// An accepted library module with type errors: a nuni bug.
     DependencyTypeErrors,
 }
 
 /// The report for `result`, `check`'s of `project`. A module read only through syntax-broken
-/// modules (`ModuleOutcome::hidden`) is one Elm never reads, so it is not listed. A root
-/// module is always listed with its diagnostics; an accepted dependency module only when it
-/// has type errors.
+/// modules (`ModuleOutcome::hidden`) is no part of the project, so it is not listed. A root module
+/// is always listed with its diagnostics; an accepted dependency module only when it has type
+/// errors.
 pub fn listing(project: &Project, result: &ProjectResult) -> Listing {
     let mut failed = false;
     let mut modules = Vec::new();

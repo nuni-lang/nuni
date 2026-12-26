@@ -38,7 +38,7 @@ pub struct ModuleName {
 impl ModuleName {
     /// Whether it is the core library's module `name`.
     pub fn is_core(self, name: Symbol) -> bool {
-        (self.author, self.project, self.module) == (Symbol::ELM, Symbol::CORE, name)
+        (self.author, self.project, self.module) == (Symbol::NUNI, Symbol::CORE, name)
     }
 }
 
@@ -266,7 +266,7 @@ impl Interface {
 pub struct Import<'a> {
     /// The imported module.
     pub module: ModuleId,
-    /// Its interface; `None` for a kernel module (`Elm.Kernel.X`), which brings no names.
+    /// Its interface; `None` for a kernel module (`Nuni.Kernel.X`), which brings no names.
     pub interface: Option<&'a Interface>,
     /// What the importing package calls it, which can differ from its own name; `None` with no
     /// interface.

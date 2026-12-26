@@ -1495,7 +1495,7 @@ impl Tree {
                     break;
                 }
                 Some(Up::LetDef(ld)) => {
-                    // The same within a `let` group (Elm checks annotated bodies last).
+                    // The same within a `let` group (annotated bodies are checked last).
                     let Some((e, group)) = self.let_of.get(&ld) else { break };
                     let annotated = |d: LetDefId| {
                         let def = hir.let_defs[d];

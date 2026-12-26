@@ -1,5 +1,4 @@
-//! Module structure: the header, imports, infix declarations and top-level declarations
-//! (`Parse/Module.hs`, `Parse/Declaration.hs`).
+//! Module structure: the header, imports, infix declarations and top-level declarations.
 
 use nuni_base::codes;
 
@@ -13,10 +12,6 @@ impl Parser<'_> {
     /// module's doc comment if one follows on a fresh line (`chompModuleDocCommentSpace`).
     pub(super) fn header(&mut self) {
         let m = self.mark();
-        if self.at_ctx(Ctx::Port) {
-            self.error(codes::NO_PORTS, messages::NO_PORTS);
-            self.bump();
-        }
         self.bump_as(TokenKind::KwModule);
         self.module_name();
         if self.expect_ctx(Ctx::Exposing, messages::MISSING_EXPOSING) {
@@ -45,7 +40,7 @@ impl Parser<'_> {
         }
     }
 
-    /// `(..)` or `(item, …)` (`Parse/Module.hs` `exposing`).
+    /// `(..)` or `(item, …)`.
     pub(super) fn exposing(&mut self) {
         let m = self.mark();
         if !self.expect(TokenKind::LParen, messages::MISSING_EXPOSING_PAREN) {
@@ -115,7 +110,7 @@ impl Parser<'_> {
         self.finish(SyntaxKind::Import, m);
     }
 
-    /// `infix left|right|non N (op) = name` (`Parse/Declaration.hs` `infix_`), kernel only.
+    /// `infix left|right|non N (op) = name`, kernel only.
     pub(super) fn infix(&mut self) {
         let m = self.mark();
         self.bump(); // infix
@@ -146,8 +141,8 @@ impl Parser<'_> {
         self.finish(SyntaxKind::InfixDecl, m);
     }
 
-    /// A top-level declaration (`Parse/Declaration.hs` `declaration`): an optional doc comment
-    /// (followed by a fresh line), then a type or value declaration.
+    /// A top-level declaration: an optional doc comment (followed by a fresh line), then a type or
+    /// value declaration.
     pub(super) fn decl(&mut self) {
         let m = self.mark();
         if self.peek() == Some(TokenKind::DocComment) {
@@ -174,17 +169,6 @@ impl Parser<'_> {
             _ if self.at_declaration(Ctx::Import) => self.misplaced(m, messages::MISPLACED_IMPORT),
             _ if self.at_declaration(Ctx::Deriving) => {
                 self.misplaced(m, messages::DERIVING_AT_THE_EDGE);
-            }
-            // Elm's `port name : type`.
-            Some(TokenKind::LowerName)
-                if self.at_ctx(Ctx::Port)
-                    && self.peek_at(1) == Some(TokenKind::LowerName)
-                    && self.peek_at(2) == Some(TokenKind::Colon) =>
-            {
-                self.error(codes::NO_PORTS, messages::NO_PORTS);
-                self.bump();
-                self.bump_to_boundary();
-                self.finish(SyntaxKind::Error, m);
             }
             Some(TokenKind::LowerName) => self.value_decl(m),
             Some(TokenKind::DocComment) => self.misplaced(m, messages::STRAY_DOC_COMMENT),
@@ -240,9 +224,8 @@ impl Parser<'_> {
         self.aligned() && self.peek() == Some(TokenKind::LowerName) && self.sym_at(0) == name
     }
 
-    /// The rest of a definition after its annotation: the name, the parameters, `=` and the
-    /// body, closed as a `ValueDecl` begun at `m` (Elm's `definition`, the same at the top
-    /// level and in `let`).
+    /// The rest of a definition after its annotation: the name, the parameters, `=` and the body,
+    /// closed as a `ValueDecl` begun at `m` (the same at the top level and in `let`).
     pub(super) fn definition(&mut self, m: Mark) {
         self.bump(); // the defined name
         self.repeat(Self::starts_pattern_term, Self::param);
@@ -297,7 +280,7 @@ impl Parser<'_> {
         }
     }
 
-    /// `Ctor t …` (`Parse/Type.hs` `variant`).
+    /// `Ctor t …`.
     fn variant(&mut self) {
         let m = self.mark();
         if self.expect(TokenKind::UpperName, messages::MISSING_CONSTRUCTOR_NAME) {

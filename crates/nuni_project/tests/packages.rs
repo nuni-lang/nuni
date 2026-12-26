@@ -138,7 +138,7 @@ fn the_highest_version_asked_for_is_taken() {
     assert_eq!(states(&found), ["me/data 1.2.0", "me/left 1.0.0"]);
     let loaded = p.load(false).unwrap();
     let names: Vec<&str> = loaded.project.packages.iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(names, ["app", "elm/core", "me/data", "me/left"]);
+    assert_eq!(names, ["app", "nuni/core", "me/data", "me/left"]);
     assert!(loaded.project.packages[2..].iter().all(|p| p.origin == Origin::Fetched));
     assert_eq!(loaded.project.packages[3].direct_deps, [2, 1]);
     // What an older version needs and the one that is taken does not, is not there.
@@ -337,10 +337,6 @@ fn what_cannot_be() {
     assert!(p.update().unwrap_err().contains("which nobody else has"));
     p.app(&p.at("a", "3.0.0"));
     assert!(p.update().unwrap_err().contains("me/a has no version 3.0.0"));
-    // An Elm project says what to do.
-    let app = p.app("");
-    fs::rename(app.join("nuni.toml"), app.join("elm.json")).unwrap();
-    assert!(p.load(false).unwrap_err().contains("is an Elm project"));
 }
 
 #[test]
@@ -362,8 +358,8 @@ fn tests_have_dependencies_of_their_own() {
         (loaded.packages[0].modules.len(), packages)
     };
     let of = |names: &[&str]| names.iter().map(|&n| n.to_owned()).collect::<Vec<_>>();
-    assert_eq!(names(false), (1, of(&["app", "elm/core"])));
-    let all = of(&["app", "elm/core", "me/fixtures", "me/inner", "elm-explorations/test"]);
+    assert_eq!(names(false), (1, of(&["app", "nuni/core"])));
+    let all = of(&["app", "nuni/core", "me/fixtures", "me/inner", "nuni/test"]);
     assert_eq!(names(true), (3, all));
     p.write("app/tests/Main.nuni", "module Main exposing (x)\n\nx = 1\n");
     assert!(p.load(true).unwrap_err().contains("are both the module Main"));

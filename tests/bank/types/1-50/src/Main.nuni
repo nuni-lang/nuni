@@ -1,16 +1,16 @@
 -- expect: accept
--- expect-type: v10 : { a : t0, b : elm/core:String.String }
+-- expect-type: v10 : { a : t0, b : nuni/core:String.String }
 -- expect-type: v11 : app:Main.U
 -- expect-type: v12 : app:Main.U
--- expect-type: v16 : t0 -> elm/core:String.String -> elm/core:Maybe.Maybe elm/core:String.String
--- expect-type: v24 : app:Main.U -> { a : elm/core:Basics.Int, b : elm/core:String.String }
--- expect-type: v3 : { a : elm/core:Basics.Int, b : elm/core:String.String } -> elm/core:String.String -> app:Main.U
--- expect-resolved: v10 = elm/core:Basics.append ; elm/core:Basics.append(_,_)
--- expect-resolved: v11 = app:Main.A,elm/core:Basics.add ; elm/core:Basics.add(_,_)
--- expect-resolved: v12 = app:Main.A,app:Main.v11,app:Main.v3,elm/core:Basics.add,elm/core:Basics.append,elm/core:Basics.lt,elm/core:Maybe.Just,elm/core:String.length ; elm/core:Basics.append(_,_) elm/core:Basics.lt(elm/core:Basics.add(_,_),_)
--- expect-resolved: v16 = app:Main.C,app:Main.v12,elm/core:Basics.append,elm/core:Maybe.Just,elm/core:String.fromInt ; elm/core:Basics.append(_,_)
+-- expect-type: v16 : t0 -> nuni/core:String.String -> nuni/core:Maybe.Maybe nuni/core:String.String
+-- expect-type: v24 : app:Main.U -> { a : nuni/core:Basics.Int, b : nuni/core:String.String }
+-- expect-type: v3 : { a : nuni/core:Basics.Int, b : nuni/core:String.String } -> nuni/core:String.String -> app:Main.U
+-- expect-resolved: v10 = nuni/core:Basics.append ; nuni/core:Basics.append(_,_)
+-- expect-resolved: v11 = app:Main.A,nuni/core:Basics.add ; nuni/core:Basics.add(_,_)
+-- expect-resolved: v12 = app:Main.A,app:Main.v11,app:Main.v3,nuni/core:Basics.add,nuni/core:Basics.append,nuni/core:Basics.lt,nuni/core:Maybe.Just,nuni/core:String.length ; nuni/core:Basics.append(_,_) nuni/core:Basics.lt(nuni/core:Basics.add(_,_),_)
+-- expect-resolved: v16 = app:Main.C,app:Main.v12,nuni/core:Basics.append,nuni/core:Maybe.Just,nuni/core:String.fromInt ; nuni/core:Basics.append(_,_)
 -- expect-resolved: v24 = app:Main.v10 ;
--- expect-resolved: v3 = app:Main.A,app:Main.B,app:Main.C,elm/core:List.cons,elm/core:Maybe.Just,elm/core:String.length ; elm/core:List.cons(_,_)
+-- expect-resolved: v3 = app:Main.A,app:Main.B,app:Main.C,nuni/core:List.cons,nuni/core:Maybe.Just,nuni/core:String.length ; nuni/core:List.cons(_,_)
 module Main exposing (..)
 
 

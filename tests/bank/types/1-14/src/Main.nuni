@@ -1,10 +1,10 @@
 -- expect: accept
--- expect-type: v3 : elm/core:String.String -> elm/core:Basics.Int -> { a : elm/core:Basics.Int, b : elm/core:String.String }
--- expect-type: v6 : elm/core:Basics.Bool -> elm/core:Maybe.Maybe elm/core:String.String -> elm/core:String.String
--- expect-type: v9 : elm/core:Basics.Int -> elm/core:Basics.Bool -> app:Main.U
+-- expect-type: v3 : nuni/core:String.String -> nuni/core:Basics.Int -> { a : nuni/core:Basics.Int, b : nuni/core:String.String }
+-- expect-type: v6 : nuni/core:Basics.Bool -> nuni/core:Maybe.Maybe nuni/core:String.String -> nuni/core:String.String
+-- expect-type: v9 : nuni/core:Basics.Int -> nuni/core:Basics.Bool -> app:Main.U
 -- expect-resolved: v3 = ;
--- expect-resolved: v6 = elm/core:Basics.append ; elm/core:Basics.append(_,_)
--- expect-resolved: v9 = app:Main.B,app:Main.C,app:Main.v6,elm/core:Basics.and,elm/core:Basics.append,elm/core:Basics.not,elm/core:Maybe.Nothing ; elm/core:Basics.and(_,_) elm/core:Basics.append(_,_)
+-- expect-resolved: v6 = nuni/core:Basics.append ; nuni/core:Basics.append(_,_)
+-- expect-resolved: v9 = app:Main.B,app:Main.C,app:Main.v6,nuni/core:Basics.and,nuni/core:Basics.append,nuni/core:Basics.not,nuni/core:Maybe.Nothing ; nuni/core:Basics.and(_,_) nuni/core:Basics.append(_,_)
 module Main exposing (..)
 
 

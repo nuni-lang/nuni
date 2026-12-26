@@ -1,8 +1,8 @@
 -- nuni-test: types.kind, types.kind.annotation
 -- expect: accept
--- expect-type: held : app:Main.Holder elm/core:Maybe.Maybe
--- expect-type: names : elm/core:List.List elm/core:String.String
--- expect-type: pair : app:Main.Holder (elm/core:Result.Result elm/core:String.String)
+-- expect-type: held : app:Main.Holder nuni/core:Maybe.Maybe
+-- expect-type: names : nuni/core:List.List nuni/core:String.String
+-- expect-type: pair : app:Main.Holder (nuni/core:Result.Result nuni/core:String.String)
 module Main exposing (..)
 
 

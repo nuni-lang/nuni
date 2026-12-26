@@ -311,7 +311,7 @@ impl<'a> Program<'a> {
         let name = self.names.get(name)?;
         self.interfaces.iter().find_map(|iface| {
             let c = iface.canonical;
-            if (c.author, c.project, c.module) != (Symbol::ELM, Symbol::CORE, module) {
+            if (c.author, c.project, c.module) != (Symbol::NUNI, Symbol::CORE, module) {
                 return None;
             }
             let k = iface.values.iter().position(|v| v.name == name)?;
@@ -508,7 +508,7 @@ impl<'a> Program<'a> {
         let names = self.names;
         let formats = ["Codec", "Json"];
         let of_format = |s: Site| {
-            (s.home.author, s.home.project) == (Symbol::ELM, Symbol::CORE)
+            (s.home.author, s.home.project) == (Symbol::NUNI, Symbol::CORE)
                 && formats.contains(&names.resolve(s.home.module))
         };
         let core = &self.core;
@@ -892,10 +892,10 @@ impl<'a, 'm> Lowering<'_, 'a, 'm> {
             ExprKind::Global(g) => return self.global(e, g),
             ExprKind::Lambda { params, body } => return self.function(params, body, ty, span),
             ExprKind::Call { .. } => unreachable!("calls are lowered by `expr`"),
-            // `Elm.Kernel.M.f` is the primitive `M.f`.
+            // `Nuni.Kernel.M.f` is the primitive `M.f`.
             ExprKind::Kernel(module, name) => {
                 let (module, name) = (self.p.names.resolve(module), self.p.names.resolve(name));
-                let module = module.strip_prefix("Elm.Kernel.").unwrap_or(module);
+                let module = module.strip_prefix("Nuni.Kernel.").unwrap_or(module);
                 Expr::Primitive(self.p.primitive(format!("{module}.{name}")))
             }
             ExprKind::Negate(x) => {
@@ -1292,7 +1292,7 @@ impl<'a, 'm> Lowering<'_, 'a, 'm> {
     }
 
     /// `d`'s bindings in a recursive group: its function, or each variable it binds as a
-    /// [`Reason::RecursiveValue`]: the frontend refuses them in a `let`, as Elm does.
+    /// [`Reason::RecursiveValue`]: the frontend refuses them in a `let`.
     fn recursive_binds(&mut self, d: LetDefId, value: ExprId) -> Vec<(VarId, ExprId)> {
         let hir = &self.m.typed.hir;
         let def = hir.let_defs[d];
@@ -1380,8 +1380,8 @@ pub(crate) fn pattern_nodes(hir: &ir::Hir, p: PatId) -> impl Iterator<Item = Pat
     })
 }
 
-/// A literal's WTF-8 bytes as UTF-8: a lone surrogate, which Elm's literals may hold and UTF-8
-/// cannot, is U+FFFD. (A pair of them is already one character.)
+/// A literal's WTF-8 bytes as UTF-8: a lone surrogate, which a literal may hold and UTF-8 cannot,
+/// is U+FFFD. (A pair of them is already one character.)
 fn utf8(wtf8: &[u8]) -> Vec<u8> {
     let mut out = wtf8.to_vec();
     // A surrogate is ED A0..BF xx, and no other sequence starts so.

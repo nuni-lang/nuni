@@ -1,6 +1,6 @@
 module Main exposing (main)
 
--- differential-only: Elm takes past 120 s on x_30, writing its type as a tree into .elmi
+-- The type of x_30 has a billion nodes as a tree, and thirty as they are shared.
 
 
 x0 : Int

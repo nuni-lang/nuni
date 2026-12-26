@@ -1,9 +1,9 @@
 -- expect: accept
--- expect-type: v2 : elm/core:String.String -> elm/core:List.List elm/core:Basics.Int
--- expect-type: v5 : elm/core:String.String -> elm/core:List.List elm/core:Basics.Int
--- expect-type: v8 : elm/core:String.String
--- expect-resolved: v2 = elm/core:List.map ;
--- expect-resolved: v5 = app:Main.v2,elm/core:List.cons,elm/core:List.length,elm/core:Maybe.Just,elm/core:String.length ; elm/core:List.cons(_,_) elm/core:List.cons(_,elm/core:List.cons(_,_))
+-- expect-type: v2 : nuni/core:String.String -> nuni/core:List.List nuni/core:Basics.Int
+-- expect-type: v5 : nuni/core:String.String -> nuni/core:List.List nuni/core:Basics.Int
+-- expect-type: v8 : nuni/core:String.String
+-- expect-resolved: v2 = nuni/core:List.map ;
+-- expect-resolved: v5 = app:Main.v2,nuni/core:List.cons,nuni/core:List.length,nuni/core:Maybe.Just,nuni/core:String.length ; nuni/core:List.cons(_,_) nuni/core:List.cons(_,nuni/core:List.cons(_,_))
 -- expect-resolved: v8 = ;
 module Main exposing (..)
 

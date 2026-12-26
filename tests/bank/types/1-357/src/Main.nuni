@@ -1,16 +1,16 @@
 -- expect: accept
--- expect-type: v10 : elm/core:List.List elm/core:Basics.Int
--- expect-type: v12 : elm/core:List.List elm/core:Basics.Int -> elm/core:String.String
+-- expect-type: v10 : nuni/core:List.List nuni/core:Basics.Int
+-- expect-type: v12 : nuni/core:List.List nuni/core:Basics.Int -> nuni/core:String.String
 -- expect-type: v13 : t0
--- expect-type: v16 : elm/core:String.String -> elm/core:String.String -> elm/core:String.String
--- expect-type: v3 : elm/core:String.String -> elm/core:List.List elm/core:Basics.Int -> { a : elm/core:Basics.Int, b : elm/core:String.String }
--- expect-type: v7 : elm/core:Maybe.Maybe elm/core:String.String -> elm/core:String.String
--- expect-resolved: v10 = elm/core:Basics.add,elm/core:String.length ; elm/core:Basics.add(_,_)
+-- expect-type: v16 : nuni/core:String.String -> nuni/core:String.String -> nuni/core:String.String
+-- expect-type: v3 : nuni/core:String.String -> nuni/core:List.List nuni/core:Basics.Int -> { a : nuni/core:Basics.Int, b : nuni/core:String.String }
+-- expect-type: v7 : nuni/core:Maybe.Maybe nuni/core:String.String -> nuni/core:String.String
+-- expect-resolved: v10 = nuni/core:Basics.add,nuni/core:String.length ; nuni/core:Basics.add(_,_)
 -- expect-resolved: v12 = ;
 -- expect-resolved: v13 = ;
 -- expect-resolved: v16 = ;
--- expect-resolved: v3 = app:Main.C,elm/core:Basics.add ; elm/core:Basics.add(_,_)
--- expect-resolved: v7 = elm/core:Basics.add,elm/core:Basics.append,elm/core:Basics.lt,elm/core:Maybe.Nothing,elm/core:String.fromInt ; elm/core:Basics.append(_,_) elm/core:Basics.append(_,elm/core:Basics.append(_,_)) elm/core:Basics.append(elm/core:Basics.append(_,_),elm/core:Basics.append(_,_)) elm/core:Basics.lt(elm/core:Basics.add(_,_),_)
+-- expect-resolved: v3 = app:Main.C,nuni/core:Basics.add ; nuni/core:Basics.add(_,_)
+-- expect-resolved: v7 = nuni/core:Basics.add,nuni/core:Basics.append,nuni/core:Basics.lt,nuni/core:Maybe.Nothing,nuni/core:String.fromInt ; nuni/core:Basics.append(_,_) nuni/core:Basics.append(_,nuni/core:Basics.append(_,_)) nuni/core:Basics.append(nuni/core:Basics.append(_,_),nuni/core:Basics.append(_,_)) nuni/core:Basics.lt(nuni/core:Basics.add(_,_),_)
 module Main exposing (..)
 
 

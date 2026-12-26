@@ -31,7 +31,7 @@ links =
                 signIn service "Ada"
                     |> Task.andThen
                         (\token ->
-                            create service token "https://elm-lang.org"
+                            create service token "https://example.org"
                                 |> Task.andThen (\code -> ask service "GET" ("/" ++ code) "" "")
                                 |> Task.andThen
                                     (\followed ->
@@ -39,7 +39,7 @@ links =
                                             |> Task.andThen visits
                                             |> Task.map
                                                 (Expect.all
-                                                    [ \_ -> Http.header "Location" followed |> Expect.equal (Just "https://elm-lang.org")
+                                                    [ \_ -> Http.header "Location" followed |> Expect.equal (Just "https://example.org")
                                                     , Expect.equal [ 1 ]
                                                     ]
                                                 )
@@ -51,7 +51,7 @@ links =
                 Task.map2 Tuple.pair (signIn service "Ada") (signIn service "Grace")
                     |> Task.andThen
                         (\( ada, grace ) ->
-                            create service ada "https://elm-lang.org"
+                            create service ada "https://example.org"
                                 |> Task.andThen (\code -> ask service "DELETE" ("/links/" ++ code) grace "")
                                 |> Task.andThen
                                     (\removed ->

@@ -1,4 +1,4 @@
-//! Expressions and patterns (`Canonicalize/Expression.hs`, `Canonicalize/Pattern.hs`).
+//! Expressions and patterns.
 //!
 //! - Every pattern group (a definition's or lambda's parameters, a `case` branch, the names a
 //!   `let` binds) binds each name once and shadows no local or top-level name in scope
@@ -197,9 +197,9 @@ impl Lower<'_> {
         Some(if is_char { PatLit::Char(id) } else { PatLit::Str(id) })
     }
 
-    /// An expression literal, its value entering the module's expression-literal pool: an
-    /// `Int` as Elm's parser computes it, a `Float` as written, a `String` or `Char` decoded
-    /// from the text Elm's parser keeps, exactly as a pattern spelled alike would be.
+    /// An expression literal, its value entering the module's expression-literal pool: an `Int` as
+    /// the parser computes it, a `Float` as written, a `String` or `Char` decoded from the text the
+    /// parser keeps, exactly as a pattern spelled alike would be.
     fn expr_literal(&mut self, tok: u32) -> Literal {
         let kind = self.c.tree.token_kind(tok);
         let token = &self.c.source[self.token_bytes(tok).as_usize()];
@@ -392,7 +392,7 @@ impl Lower<'_> {
             let l = self.foreign.qualified(super::env::Ns::Values, q, name);
             if matches!(l, super::env::Lookup::Missing)
                 && self.c.kernel
-                && self.text(q).starts_with("Elm.Kernel.")
+                && self.text(q).starts_with("Nuni.Kernel.")
             {
                 return self.push_expr(ExprKind::Kernel(q, name), at);
             }
@@ -761,7 +761,7 @@ impl Lower<'_> {
     // ---- operators ----
 
     /// Resolves an operator (`Env.findBinop`): only imported operators are in scope, never the
-    /// module's own `infix` declarations (`Local.add` leaves binops alone; elm/core's `List`
+    /// module's own `infix` declarations (`Local.add` leaves binops alone; nuni/core's `List`
     /// uses `::` only in patterns).
     /// `symbol` is the operator's ([`Lower::op_symbol`]), `at` its extent.
     fn operator(&mut self, symbol: Option<Symbol>, at: ByteRange) -> Option<Op> {

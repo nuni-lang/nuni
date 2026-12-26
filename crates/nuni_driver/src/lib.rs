@@ -50,11 +50,9 @@ pub struct ModuleSource {
     pub name: String,
     /// The file's bytes.
     pub bytes: Vec<u8>,
-    /// Whether the file was found in a source directory, as every module of a project is.
-    /// Such a module must have a `module` header naming it. A file checked on its own
-    /// (`nuni dump`) need not: Elm 0.19.1 accepts a headerless file outside the source
-    /// directories as `Main` (`builder/src/Build.hs`: `LInside` modules go through
-    /// `crawlModule`, which rejects a missing name; `LOutside` roots do not).
+    /// Whether the file was found in a source directory, as every module of a project is. Such a
+    /// module must have a `module` header naming it. A file checked on its own (`nuni dump`) need
+    /// not: without a header it is `Main`.
     pub in_source_dir: bool,
 }
 
@@ -96,7 +94,7 @@ pub struct Package {
     pub origin: Origin,
     /// Modules it exposes to its dependents.
     pub exposed: Vec<String>,
-    /// Modules for which a kernel `.js` file exists (`Elm.Kernel.*` imports).
+    /// Modules for which a kernel `.js` file exists (`Nuni.Kernel.*` imports).
     pub kernel_modules: Vec<String>,
     /// Its modules.
     pub modules: Vec<ModuleSource>,
@@ -120,7 +118,7 @@ pub struct Project {
 pub enum Retain {
     /// Only interfaces and diagnostics (`check`; bounds memory).
     InterfacesOnly,
-    /// Also the typed IR (`dump`, the parity harness).
+    /// Also the typed IR (`dump`, the suite).
     TypedIr,
 }
 
@@ -132,9 +130,9 @@ impl Package {
     }
 }
 
-/// The last phase analysis runs for modules of an [`Origin::Library`]:
-/// dependencies are type-checked, so a nuni bug in one shows. A dependency module with errors
-/// is trusted (Elm built it): its importers are still checked.
+/// The last phase analysis runs for modules of an [`Origin::Library`]: dependencies are
+/// type-checked, so a nuni bug in one shows. A library module with errors is trusted: its importers
+/// are still checked.
 pub const DEPENDENCY_CEILING: Phase = Phase::Types;
 
 /// Options for [`check`].
@@ -245,11 +243,13 @@ pub struct ModuleOutcome {
     /// The tree, with [`Retain::TypedIr`] (`dump cst`).
     pub tree: Option<SyntaxTree>,
     /// For a module a direct dependency's module of the same name shadows (its package's
-    /// dependency, for a root or a dependency module): that dependency's package index. Elm never reads this file (`Build.hs:276-278`), so the
-    /// verdict is [`Verdict::Blocked`] with no diagnostic; importing the name is ambiguous.
+    /// dependency, for a root or a dependency module): that dependency's package index. This file
+    /// is never read, so the verdict is [`Verdict::Blocked`] with no diagnostic; importing the name
+    /// is ambiguous.
     pub shadowed_by: Option<usize>,
     /// A dependency module read only through syntax-broken modules (so that their other
-    /// declarations could be checked): Elm never reads it, so records and the CLI leave it out.
+    /// declarations could be checked): it is no part of the project, so records and the CLI leave
+    /// it out.
     pub hidden: bool,
 }
 
@@ -360,12 +360,13 @@ pub fn verdict(diags: &[Diagnostic]) -> Verdict {
     }
 }
 
-/// What the parser must know about a package, from its name (`Elm/Package.hs:83`): a name
-/// with a `/` is a package, and its author `elm` or `elm-explorations` makes it a kernel
-/// package.
+/// The packages that are part of nuni. Only they declare operators and use kernel values, and no
+/// other package has their names.
+pub const LIBRARIES: [&str; 2] = ["nuni/core", "nuni/test"];
+
+/// The parser options for a module of package `package_name`.
 pub fn parse_options(package_name: &str) -> nuni_syntax::ParseOptions {
-    let author = package_name.split_once('/').map(|(a, _)| a);
-    nuni_syntax::ParseOptions { kernel: matches!(author, Some("elm" | "elm-explorations")) }
+    nuni_syntax::ParseOptions { kernel: LIBRARIES.contains(&package_name) }
 }
 
 /// One file through Syntax only (`nuni dump tokens|cst`).
@@ -472,9 +473,9 @@ fn check_on_this_thread(project: &Project, options: &Options) -> ProjectResult {
     ProjectResult { modules, interfaces, interner, timings: vec![parse, resolve, analyze, finish] }
 }
 
-/// Phase 2 (serial): cycles and the modules Elm reads, over the syntax-clean modules; the merge
-/// of the local tables into the session interner; each module read settled. The records come
-/// back indexed by `ModuleId` (the unread modules drop out), with the interner.
+/// Phase 2 (serial): cycles and the modules that are read, over the syntax-clean modules; the merge
+/// of the local tables into the session interner; each module read settled. The records come back
+/// indexed by `ModuleId` (the unread modules drop out), with the interner.
 fn resolve(
     project: &Project,
     options: &Options,
@@ -621,11 +622,11 @@ mod tests {
 mod options_tests {
     #[test]
     fn options_follow_the_package_name() {
-        let o = super::parse_options("elm/core");
+        let o = super::parse_options("nuni/core");
         assert!(o.kernel);
-        let o = super::parse_options("elm-explorations/test");
+        let o = super::parse_options("nuni/test");
         assert!(o.kernel);
-        let o = super::parse_options("rtfeldman/elm-css");
+        let o = super::parse_options("nuni/token");
         assert!(!o.kernel);
         let o = super::parse_options("app");
         assert!(!o.kernel);

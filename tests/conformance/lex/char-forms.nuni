@@ -1,8 +1,8 @@
 -- nuni-test: lex.char.single, lex.string.escape
 -- expect: accept
--- expect-type: a : elm/core:Char.Char
--- expect-type: b : elm/core:Char.Char
--- expect-type: c : elm/core:Char.Char
+-- expect-type: a : nuni/core:Char.Char
+-- expect-type: b : nuni/core:Char.Char
+-- expect-type: c : nuni/core:Char.Char
 -- expect-resolved: a = ;
 -- expect-resolved: b = ;
 -- expect-resolved: c = ;

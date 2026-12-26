@@ -2,7 +2,7 @@
 
 A language with Elm's syntax and types, and type classes, compiled to native programs through C. Memory is managed by reference
 counting (Perceus), without a garbage collector. It is for programs on servers and the command line: files, processes, TCP,
-HTTP, JSON, SQLite and streams are in the library. There is no Elm Architecture, and compatibility with Elm is not a goal.
+HTTP, JSON, SQLite and streams are in the library. Compatibility with Elm is not a goal.
 
 ```elm
 module Main exposing (main)
@@ -39,5 +39,4 @@ cargo test --profile gate --workspace    # with the checks between the compiler'
 - [Friction](docs/friction.md): what writing real programs showed.
 - [Errors](docs/errors.md), [editors](docs/editors.md), [measurements](docs/perf-log.md) and the [specification](docs/spec).
 
-The frontend was built for parity with Elm 0.19.1; that work, with its comparison against the official compiler, ends at the
-tag `milestone-E4`.
+The syntax, the types and part of the library come from [Elm](https://elm-lang.org), whose licence is in `library/core/LICENSE`.

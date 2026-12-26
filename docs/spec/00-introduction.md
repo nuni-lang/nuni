@@ -7,24 +7,21 @@ says so.
 
 ## Scope
 
-The specification covers the static semantics of nuni: lexical structure, layout, grammar,
-modules and imports, names and scope, types and type inference, and patterns and
-exhaustiveness. How programs evaluate is described informatively (chapter 8). The appendix lists every diagnostic code with
-its phase and Elm's title. Features kept only for parity with Elm — kernel
-imports and infix declarations — are what the library is written with
-(chapter 3 marks them), and may be removed. Ports and GLSL are not part of the language.
+The specification covers the static semantics of nuni: lexical structure, layout, grammar, modules
+and imports, names and scope, types and type inference, and patterns and exhaustiveness. How
+programs evaluate is described informatively (chapter 8). The appendix lists every diagnostic code
+with its phase. Kernel imports and infix declarations are what nuni's own library is written with,
+and no other package may use them (chapters 3 and 4).
 
 <a id="limits.nesting"></a>
 **[limits.nesting]** **Implementation limits.** A syntax tree deeper than 512 nodes, or a type
-nested more than 10,000 levels, gives a `limit` diagnostic instead of a verdict. elm 0.19.1 has
-no such limits, so it accepts some programs nuni refuses this way (600 nested parentheses,
-say); no published package comes near them.
+nested more than 10,000 levels, gives a `limit` diagnostic instead of a verdict. No program written
+by hand comes near them.
 
 ## Relation to Elm
 
-nuni began as the language of elm 0.19.1, and the rules it took from there were tested against the official compiler up to
-the tag `milestone-E4`; many still name the part of that compiler they describe. nuni has since gone its own way, with
-type classes, `do` and keywords that are names elsewhere, and compatibility is no goal: the rules here decide.
+nuni began as the language of Elm 0.19.1, and most of its syntax and types come from there. It has since gone its own
+way, with type classes, `do` and keywords that are names elsewhere, and compatibility is no goal: the rules here decide.
 
 ## Conventions
 

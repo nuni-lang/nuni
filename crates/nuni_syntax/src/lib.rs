@@ -1,4 +1,4 @@
-//! Lexer, lossless CST and error-recovering parser for nuni's Elm-syntax source.
+//! Lexer, lossless CST and error-recovering parser for nuni source.
 //!
 //! This crate knows no names, types or other modules, so the future formatter can depend on
 //! it alone. Its contract: [`SourceText::new`] bounds the

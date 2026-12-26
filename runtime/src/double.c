@@ -413,7 +413,7 @@ static inline uint64_t nuni_dec_short(uint64_t m, int e, int closer, int *scale)
 }
 
 /* Write one JSON number without a terminator. Nonfinite JSON values become
- * null. Elm's different spellings are handled in nuni_from_float. */
+ * null. String.fromFloat's spellings are handled in nuni_from_float. */
 static size_t nuni_double_write(char *out, double x) {
     if (!isfinite(x)) { memcpy(out, "null", 4); return 4; }
     if (x == 0) { out[0] = '0'; return 1; }

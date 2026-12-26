@@ -1,18 +1,18 @@
 -- expect: accept
--- expect-type: v11 : elm/core:List.List elm/core:Basics.Int -> app:Main.U -> elm/core:List.List elm/core:Basics.Int
--- expect-type: v15 : t0 -> t1 -> elm/core:List.List elm/core:Basics.Int
--- expect-type: v20 : t0 -> t1 -> elm/core:List.List t2
--- expect-type: v22 : t0 -> elm/core:String.String
--- expect-type: v3 : elm/core:String.String -> app:Main.U -> elm/core:List.List elm/core:Basics.Int
--- expect-type: v5 : elm/core:Basics.Bool -> { a : elm/core:Basics.Int, b : elm/core:String.String }
+-- expect-type: v11 : nuni/core:List.List nuni/core:Basics.Int -> app:Main.U -> nuni/core:List.List nuni/core:Basics.Int
+-- expect-type: v15 : t0 -> t1 -> nuni/core:List.List nuni/core:Basics.Int
+-- expect-type: v20 : t0 -> t1 -> nuni/core:List.List t2
+-- expect-type: v22 : t0 -> nuni/core:String.String
+-- expect-type: v3 : nuni/core:String.String -> app:Main.U -> nuni/core:List.List nuni/core:Basics.Int
+-- expect-type: v5 : nuni/core:Basics.Bool -> { a : nuni/core:Basics.Int, b : nuni/core:String.String }
 -- expect-type: v6 : app:Main.U
--- expect-resolved: v11 = elm/core:Basics.eq,elm/core:Basics.not,elm/core:List.cons ; elm/core:Basics.eq(_,_) elm/core:List.cons(_,_)
--- expect-resolved: v15 = app:Main.C,app:Main.v11,elm/core:Basics.add,elm/core:List.cons,elm/core:List.map,elm/core:Maybe.Just,elm/core:String.length ; elm/core:Basics.add(_,_) elm/core:List.cons(_,_)
+-- expect-resolved: v11 = nuni/core:Basics.eq,nuni/core:Basics.not,nuni/core:List.cons ; nuni/core:Basics.eq(_,_) nuni/core:List.cons(_,_)
+-- expect-resolved: v15 = app:Main.C,app:Main.v11,nuni/core:Basics.add,nuni/core:List.cons,nuni/core:List.map,nuni/core:Maybe.Just,nuni/core:String.length ; nuni/core:Basics.add(_,_) nuni/core:List.cons(_,_)
 -- expect-resolved: v20 = ;
 -- expect-resolved: v22 = ;
 -- expect-resolved: v3 = ;
--- expect-resolved: v5 = elm/core:List.length ;
--- expect-resolved: v6 = app:Main.B,app:Main.C,elm/core:Basics.lt,elm/core:String.fromInt,elm/core:String.length ; elm/core:Basics.lt(_,_)
+-- expect-resolved: v5 = nuni/core:List.length ;
+-- expect-resolved: v6 = app:Main.B,app:Main.C,nuni/core:Basics.lt,nuni/core:String.fromInt,nuni/core:String.length ; nuni/core:Basics.lt(_,_)
 module Main exposing (..)
 
 

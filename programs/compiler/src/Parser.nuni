@@ -257,7 +257,7 @@ atDoLine parser =
     parser.doColumn == parser.indent && isAligned parser
 
 
-{-| Whether a token stands where the one before it ended. Elm compares positions here, and `\r` has none.
+{-| Whether a token stands where the one before it ended. Positions are compared, and `\r` has none.
 -}
 touches : Int -> Parser -> Bool
 touches ahead parser =
@@ -391,7 +391,7 @@ startsOperator parser =
     (peek 0 parser).startsOperator
 
 
-{-| The length of an operator some places ahead that `)` follows at once, or 0. `..` is one, to Elm.
+{-| The length of an operator some places ahead that `)` follows at once, or 0. `..` is one here.
 -}
 closedOperator : Int -> Parser -> Int
 closedOperator ahead parser =

@@ -81,9 +81,8 @@ pub struct GlobalRef {
 }
 
 impl GlobalRef {
-    /// The built-in `List` type (`elm/core:List.List`), which no module defines: Elm puts it
-    /// into every module's unqualified type scope by itself (`Canonicalize/Environment/
-    /// Foreign.hs:62-64`). A reserved module ID; its item is union 0.
+    /// The built-in `List` type (`nuni/core:List.List`), which no module defines: it is in every
+    /// module's unqualified type scope by itself. A reserved module ID; its item is union 0.
     pub const LIST: GlobalRef = GlobalRef { module: ModuleId(u32::MAX), item: ItemRef((ItemKind::Union as u32) << ItemRef::INDEX_BITS) };
 }
 
@@ -105,11 +104,10 @@ pub enum Literal {
 
 const _: () = assert!(size_of::<Literal>() == 8);
 
-/// A literal pattern's value: two are equal exactly when Elm's are (`Nitpick/PatternMatches.hs`
-/// compares them for exhaustiveness).
+/// A literal pattern's value: exhaustiveness compares them by their text.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum PatLit {
-    /// An `Int`: the 64-bit value Elm's parser computes (wrapping; `0x10` and `16` are equal).
+    /// An `Int`: the 64-bit value the parser computes (wrapping; `0x10` and `16` are equal).
     Int(i64),
     /// A `Char`: its text in the module's pattern-literal pool ([`Hir::pat_texts`]).
     Char(u32),
@@ -141,7 +139,7 @@ pub enum ExprKind {
         /// The arguments, as `ExprId`s in `extra`.
         args: Range<ExprId>,
     },
-    /// A kernel value, `Elm.Kernel.Module.name` (module, name).
+    /// A kernel value, `Nuni.Kernel.Module.name` (module, name).
     Kernel(Symbol, Symbol),
     /// `-e`.
     Negate(ExprId),
@@ -474,8 +472,7 @@ pub struct Hir {
     pub scc_members: Vec<DefIndex>,
     /// Group boundaries into `scc_members`, starting with 0.
     pub scc_bounds: Vec<u32>,
-    /// Per group, whether it is recursive: two or more definitions, or one that refers to
-    /// itself (Elm's `DeclareRec`).
+    /// Per group, whether it is recursive: two or more definitions, or one that refers to itself.
     pub scc_recursive: Vec<bool>,
     /// The heads of constructor patterns and type applications, referenced by index.
     pub heads: Vec<GlobalRef>,
@@ -517,13 +514,13 @@ pub struct Hir {
     /// Variable-length children.
     extra: Vec<u32>,
     /// The pool of `Char` and `String` pattern literals: each distinct (kind, text) once, in
-    /// first-occurrence order, its text exactly the `ES.String` Elm's parser builds
-    /// (`Parse/String.hs`: escapes kept as written, `\u{…}` as `\uXXXX`, `'` in a string and
-    /// `"` in a char escaped, a raw newline or CR in `"""` escaped), which exhaustiveness
-    /// compares; [`literal::decode`] gives the bytes it denotes.
+    /// first-occurrence order, its text as `nuni_canon::literal` builds it (escapes kept as
+    /// written, `\u{…}` as `\uXXXX`, `'` in a string and `"` in a char escaped, a raw newline or CR
+    /// in `"""` escaped), which exhaustiveness compares; [`literal::decode`] gives the bytes it
+    /// denotes.
     pub pat_texts: Texts<u32>,
-    /// The values of `Int` expression literals ([`Literal::Int`]), one per occurrence: Elm's
-    /// wrapping 64-bit parse.
+    /// The values of `Int` expression literals ([`Literal::Int`]), one per occurrence, wrapped to
+    /// 64 bits.
     pub lit_ints: IndexVec<LitId, i64>,
     /// The text of `Float` expression literals as written, and the decoded WTF-8 bytes of
     /// `String` and `Char` ones ([`literal::decode`]), one entry per occurrence: no interning,

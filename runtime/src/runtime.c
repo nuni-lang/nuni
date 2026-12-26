@@ -761,7 +761,7 @@ static int64_t nuni_char_from_code(int64_t c) {
 #define NUNI_COUNT(a) (sizeof(a) / sizeof((a)[0]))
 
 /* Fill up to three scalars. Char keeps only the first, as Char.toCode
- * observes it in Elm. String keeps the entire expansion. */
+ * observes it. String keeps the entire expansion. */
 static int nuni_case_map(int64_t c, int upper, int64_t out[3]) {
     out[0] = c;
     if (c < 128) {
@@ -1182,7 +1182,7 @@ int main(int argc, char **argv) {
     pthread_t thread;
     if (pthread_attr_init(&attr) != 0 || pthread_attr_setstack(&attr, with.guard + NUNI_GUARD, bytes) != 0)
         nuni_internal("thread attributes");
-    /* Deliver termination to the thread running Elm. Otherwise the loop can wake
+    /* Deliver termination to the thread running the program. Otherwise the loop can wake
      * and dispatch a ready timer while the joining thread still has a signal pending. */
     sigset_t stop;
     sigemptyset(&stop);

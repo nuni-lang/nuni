@@ -4,7 +4,7 @@ What `nuni explain` says of each kind of error, by its code. The first example h
 
 ## 1001 SYNTAX ERROR
 
-What is written here is no Elm. The message says what was expected at the place where reading stopped, but the mistake is often a little before it: a bracket left open, a missing `=` or `then`, or a line that begins too far left. A line that goes on with an expression has to be indented more than the definition it is in.
+What is written here is no nuni. The message says what was expected at the place where reading stopped, but the mistake is often a little before it: a bracket left open, a missing `=` or `then`, or a line that begins too far left. A line that goes on with an expression has to be indented more than the definition it is in.
 
 ```elm
 total =
@@ -18,7 +18,7 @@ total =
 
 ## 1002 TAB
 
-Indentation has a meaning in Elm, and a tab is not as wide everywhere. Use spaces, four to a level as `nuni format` writes them.
+Indentation has a meaning, and a tab is not as wide everywhere. Use spaces, four to a level as `nuni format` writes them.
 
 ## 1003 NAME MISMATCH
 
@@ -68,7 +68,7 @@ greeting =
 
 ## 1006 UNEXPECTED CHARACTER
 
-This character is part of no Elm program. It often comes with text copied from a page: curly quotes, or spaces that only look like spaces. In a string any character is fine.
+This character is part of no program. It often comes with text copied from a page: curly quotes, or spaces that only look like spaces. In a string any character is fine.
 
 ```elm
 price =
@@ -148,10 +148,6 @@ name =
     "Ada"
 ```
 
-## 1015 PORT PROBLEM
-
-Ports connect an Elm page to JavaScript. A nuni program is no page: it talks to the world with tasks, as `Http`, `File`, `Process` and `Console` give them. Write `module` for `port module`, and a task or a function for each port. `port` itself is a name like any other: `{ port = 8000 }`.
-
 ## 1019 NOT UTF-8
 
 Source files are in UTF-8. Save this one so; most editors can.
@@ -192,17 +188,17 @@ Nothing of this name is in scope here. It can be a typing mistake; a value of an
 
 ```elm
 size =
-    lenght "elm"
+    lenght "nuni"
 ```
 
 ```elm
 size =
-    String.length "elm"
+    String.length "nuni"
 ```
 
 ## 3002 SHADOWING
 
-Here a name is given to something while the same name already stands for something else. In Elm a name has one meaning in all places where it can be used, so that nobody has to look up which of two is meant. Choose another name for one of them.
+Here a name is given to something while the same name already stands for something else. A name has one meaning in all places where it can be used, so that nobody has to look up which of two is meant. Choose another name for one of them.
 
 ```elm
 name =
@@ -390,7 +386,7 @@ user =
 
 ## 3027 UNKNOWN OPERATOR
 
-Elm has no operator of this name, and programs cannot define their own. "Not equal" is `/=`, the rest of a division is `modBy`, a power is `^`, and texts are joined with `++`.
+There is no operator of this name, and programs cannot define their own. "Not equal" is `/=`, the rest of a division is `modBy`, a power is `^`, and texts are joined with `++`.
 
 ```elm
 rest =
@@ -526,7 +522,7 @@ instance Shape Square where
 
 ## 4001 TYPE MISMATCH
 
-A value is of one type where another is needed. The message shows both, and marks the place where the two first meet, which is not always where the mistake is: a function that gets a wrong argument may be the wrong function. Elm converts nothing by itself: use `String.fromInt`, `toFloat`, `round` and the like. All branches of an `if` or a `case`, and all elements of a list, have the same type. With annotations on functions the message is nearer to the mistake.
+A value is of one type where another is needed. The message shows both, and marks the place where the two first meet, which is not always where the mistake is: a function that gets a wrong argument may be the wrong function. Nothing is converted by itself: use `String.fromInt`, `toFloat`, `round` and the like. All branches of an `if` or a `case`, and all elements of a list, have the same type. With annotations on functions the message is nearer to the mistake.
 
 ```elm
 message =
@@ -591,7 +587,7 @@ worst levels =
 
 ## 4008 MISSING CONTEXT
 
-A type variable in an annotation can be any type, so the definition can do with it only what works for all. Say before the type which classes it needs, as in `Ord a => …`, or `(Num a, Ord a) => …` for several. `nuni check --fix` does it. Elm's `comparable`, `number` and `appendable` are `Ord a`, `Num a` and `Append a` here.
+A type variable in an annotation can be any type, so the definition can do with it only what works for all. Say before the type which classes it needs, as in `Ord a => …`, or `(Num a, Ord a) => …` for several. `nuni check --fix` does it. The `comparable`, `number` and `appendable` of Elm are `Ord a`, `Num a` and `Append a` here.
 
 ```elm
 larger : a -> a -> a

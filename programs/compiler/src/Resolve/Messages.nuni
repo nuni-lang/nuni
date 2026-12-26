@@ -83,11 +83,7 @@ libraryTypes =
 
 importMissing : String -> String
 importMissing prefix =
-    if List.member prefix [ "Cmd", "Platform", "Sub" ] then
-        "`main` is a `Task`, which does things one after the other: there is no `Program`, `Cmd` or `Sub`."
-
-    else
-        "Is `import " ++ prefix ++ "` missing?"
+    "Is `import " ++ prefix ++ "` missing?"
 
 
 unknownOperator : String -> Place -> Report

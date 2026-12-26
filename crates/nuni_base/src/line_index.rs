@@ -2,31 +2,29 @@
 //!
 //! Lines are separated by `\n` only. Two column conventions are served:
 //!
-//! - **Elm column** (1-based), used for parity with elm 0.19.1. Elm's parser advances the
-//!   column by one per *character*, whatever its UTF-8 width (`Parse/Variable.hs:308`), with
-//!   one exception: a `\r` in whitespace adds nothing (`Parse/Space.hs:146`), while a `\r`
-//!   inside a comment or a single-line string or char literal adds one
-//!   (`Parse/Space.hs:170,234`, `Parse/String.hs:213`). Telling them apart needs those
-//!   ranges, which the lexer supplies (`Tokens::cr_ranges`).
+//! - **column** (1-based), used for layout and messages. The parser advances the column by one per
+//!   *character*, whatever its UTF-8 width, with one exception: a `\r` in whitespace adds nothing,
+//!   while a `\r` inside a comment or a single-line string or char literal adds one. Telling them
+//!   apart needs those ranges, which the lexer supplies (`Tokens::cr_ranges`).
 //! - **UTF-16 column** (0-based), the LSP default.
 //!
 //! Bytes that are not valid UTF-8 count as one character each, except continuation bytes
 //! (`0b10xx_xxxx`), which never start a character.
 //!
-//! Construction is O(n). A lookup is a binary search for the line plus a scan of the line
-//! prefix, O(log lines + column). Lines longer than [`CHECKPOINT`] bytes keep the Elm column
-//! every [`CHECKPOINT`] bytes, so an Elm lookup scans at most that much: many diagnostics on
-//! one very long line (the S5 10 MB line) stay linear in total.
+//! Construction is O(n). A lookup is a binary search for the line plus a scan of the line prefix,
+//! O(log lines + column). Lines longer than [`CHECKPOINT`] bytes keep the column every
+//! [`CHECKPOINT`] bytes, so a column lookup scans at most that much: many diagnostics on one very
+//! long line (the S5 10 MB line) stay linear in total.
 
-/// Advances an Elm column from byte `from` to byte `to` of one line, starting at `col`:
-/// one per character, except a `\r` outside `cr_ranges` (sorted, disjoint, half-open). The
-/// lexer calls this incrementally with its own cursor, and [`LineIndex::elm_position`] from
-/// the line start, so layout and reported positions follow one rule.
+/// Advances a column from byte `from` to byte `to` of one line, starting at `col`: one per
+/// character, except a `\r` outside `cr_ranges` (sorted, disjoint, half-open). The lexer calls this
+/// incrementally with its own cursor, and [`LineIndex::position`] from the line start, so layout
+/// and reported positions follow one rule.
 ///
 /// Two counts, not one pass deciding per byte: the character starts other than `\r` (a
 /// branch-free count the compiler vectorizes; 14.7% of the corpus lexing as a byte loop, E4
 /// guard), then the `\r`s inside the ranges that overlap the span (usually none).
-pub fn advance_elm_col(
+pub fn advance_column(
     text: &[u8],
     from: usize,
     to: usize,
@@ -46,7 +44,7 @@ pub fn advance_elm_col(
     col + n as u32
 }
 
-/// The spacing, in bytes, of the Elm-column checkpoints on long lines.
+/// The spacing, in bytes, of the column checkpoints on long lines.
 pub const CHECKPOINT: usize = 4096;
 
 /// Maps byte offsets of one file to lines and columns.
@@ -56,17 +54,17 @@ pub struct LineIndex {
     line_starts: Vec<u32>,
     /// Sorted, disjoint, half-open byte ranges where a `\r` advances the column.
     cr_ranges: Vec<(u32, u32)>,
-    /// `(offset, Elm column)` every [`CHECKPOINT`] bytes from the start of each longer line,
-    /// sorted by offset.
+    /// `(offset, column)` every [`CHECKPOINT`] bytes from the start of each longer line, sorted by
+    /// offset.
     checkpoints: Vec<(u32, u32)>,
 }
 
-/// A 1-based line and Elm column.
+/// A 1-based line and column.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct ElmPosition {
+pub struct Position {
     /// 1-based line.
     pub line: u32,
-    /// 1-based Elm column.
+    /// 1-based column.
     pub col: u32,
 }
 
@@ -88,7 +86,7 @@ impl LineIndex {
         for (&start, end) in line_starts.iter().zip(ends) {
             let (mut at, mut col) = (start as usize, 1);
             while end - at > CHECKPOINT {
-                col = advance_elm_col(text, at, at + CHECKPOINT, cr_ranges, col);
+                col = advance_column(text, at, at + CHECKPOINT, cr_ranges, col);
                 at += CHECKPOINT;
                 checkpoints.push((at as u32, col));
             }
@@ -101,8 +99,8 @@ impl LineIndex {
         self.line_starts.partition_point(|&s| s <= offset) - 1
     }
 
-    /// The Elm position of `offset` in `text` (the text the index was built from).
-    pub fn elm_position(&self, text: &[u8], offset: u32) -> ElmPosition {
+    /// The position of `offset` in `text` (the text the index was built from).
+    pub fn position(&self, text: &[u8], offset: u32) -> Position {
         let line = self.line_of(offset);
         let start = self.line_starts[line];
         // The last checkpoint at or before `offset` on this line, else the line start.
@@ -111,8 +109,8 @@ impl LineIndex {
             Some((o, c)) if o >= start => (o, c),
             _ => (start, 1),
         };
-        let col = advance_elm_col(text, from as usize, offset as usize, &self.cr_ranges, col);
-        ElmPosition { line: line as u32 + 1, col }
+        let col = advance_column(text, from as usize, offset as usize, &self.cr_ranges, col);
+        Position { line: line as u32 + 1, col }
     }
 
     /// The 0-based line and UTF-16 column of `offset`.
@@ -131,7 +129,7 @@ mod tests {
 
     fn pos(text: &str, comments: &[(u32, u32)], offset: u32) -> (u32, u32) {
         let idx = LineIndex::new(text.as_bytes(), comments);
-        let p = idx.elm_position(text.as_bytes(), offset);
+        let p = idx.position(text.as_bytes(), offset);
         (p.line, p.col)
     }
 
@@ -178,13 +176,13 @@ mod tests {
         for offset in (0..text.len() as u32).step_by(97).chain([text.len() as u32 - 1]) {
             let line = idx.line_of(offset);
             let start = idx.line_starts[line] as usize;
-            let want = advance_elm_col(text.as_bytes(), start, offset as usize, &crs, 1);
-            assert_eq!(idx.elm_position(text.as_bytes(), offset).col, want, "offset {offset}");
+            let want = advance_column(text.as_bytes(), start, offset as usize, &crs, 1);
+            assert_eq!(idx.position(text.as_bytes(), offset).col, want, "offset {offset}");
         }
     }
 
     #[test]
-    fn elm_columns_follow_the_rule_by_hand() {
+    fn columns_follow_the_rule_by_hand() {
         // (text, from, to, `\r` ranges, expected advance), counted by hand: one per character
         // start (invalid bytes too, continuation bytes never), a `\r` only inside a range.
         type Case = (&'static [u8], usize, usize, &'static [(u32, u32)], u32);
@@ -201,7 +199,7 @@ mod tests {
             (b"xyz", 1, 1, &[], 0),
         ];
         for &(text, from, to, crs, want) in cases {
-            assert_eq!(advance_elm_col(text, from, to, crs, 7), 7 + want, "{text:?} {from}..{to}");
+            assert_eq!(advance_column(text, from, to, crs, 7), 7 + want, "{text:?} {from}..{to}");
         }
     }
 

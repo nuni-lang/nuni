@@ -1,6 +1,6 @@
 -- nuni-test: grammar.decl.infix
 -- expect: accept
--- expect-type: same : elm/core-infix-method:Ops.Num -> elm/core-infix-method:Ops.Num -> elm/core-infix-method:Ops.Num
+-- expect-type: same : nuni/test:Ops.Num -> nuni/test:Ops.Num -> nuni/test:Ops.Num
 module Ops exposing ((|+|), Similar(..), Num, same)
 
 

@@ -1,9 +1,9 @@
 -- expect: accept
 -- expect-type: v1 : t0
--- expect-type: v4 : elm/core:Basics.Int -> { a : elm/core:Basics.Int, b : elm/core:String.String }
--- expect-type: v6 : elm/core:String.String
+-- expect-type: v4 : nuni/core:Basics.Int -> { a : nuni/core:Basics.Int, b : nuni/core:String.String }
+-- expect-type: v6 : nuni/core:String.String
 -- expect-resolved: v1 = ;
--- expect-resolved: v4 = elm/core:String.length ;
+-- expect-resolved: v4 = nuni/core:String.length ;
 -- expect-resolved: v6 = ;
 module Main exposing (..)
 

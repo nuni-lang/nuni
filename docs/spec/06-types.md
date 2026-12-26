@@ -1,10 +1,9 @@
 # 6. Types
 
-Type inference assigns every definition and expression of a module a type, or rejects the
-module in the Types phase (elm 0.19.1 `compiler/src/Type/`). Inference is Hindley–Milner with
-let-polymorphism: a definition's type is generalized over the variables nothing outside it
-fixes. A type error rejects the module; the rules below say which types each form requires and
-gives.
+Type inference assigns every definition and expression of a module a type, or rejects the module in
+the Types phase. Inference is Hindley–Milner with let-polymorphism: a definition's type is
+generalized over the variables nothing outside it fixes. A type error rejects the module; the rules
+below say which types each form requires and gives.
 
 ## Expressions
 
@@ -27,10 +26,8 @@ type `tᵢ` and `e` has type `t`. A definition `f p₁ … pₙ = e` is the lamb
 and each argument `eᵢ` the type of the corresponding parameter; the call has the type of what
 is left, a function type itself when `f` takes more arguments. Calling a value that is not a
 function is a type error. The parameter's type is a fresh variable `tᵢ`, the argument checked
-against it (so a failing argument poisons that variable, shared with whatever else met it, as
-in Elm's `constrainCall`). Elm checks `f` against `t₁ -> … -> tₙ -> r` before any argument;
-nuni takes the arguments one at a time (`f` against `tᵢ -> rᵢ`, then `eᵢ` against `tᵢ`), which
-can change only which error of a call is reported first, never whether there is one.
+against it (so a failing argument poisons that variable, shared with whatever else met it).
+The arguments are taken one at a time: `f` against `tᵢ -> rᵢ`, then `eᵢ` against `tᵢ`.
 
 <a id="types.operator"></a>
 **[types.operator]** `a op b` calls the operator's function with `a` and `b` (types.call), the
@@ -60,15 +57,14 @@ the empty list `[]` has type `List a` for a fresh `a`.
 type with each parameter `aᵢ` replaced by a fresh variable, separately at every use.
 
 <a id="types.kernel"></a>
-**[types.kernel]** A kernel value `Elm.Kernel.M.v` (in a kernel package) is unconstrained: every
-use has a fresh type, so one value may be used at several types (`Constrain/Expression.hs`,
-`VarKernel` is `CTrue`).
+**[types.kernel]** A kernel value `Nuni.Kernel.M.v` (in a kernel package) is unconstrained: every
+use has a fresh type, so one value may be used at several types.
 
 ## Patterns
 
 A pattern has a type, and the values it matches have that type; the variables it binds get
 the types of the parts they stand for. A sub-pattern is checked against the type its position
-gives it (`Constrain/Pattern.hs`).
+gives it.
 
 <a id="types.pattern.literal"></a>
 **[types.pattern.literal]** An integer pattern has type `Int` (never `Float`: unlike an integer
@@ -126,18 +122,15 @@ generalizes each variable `p` binds on its own:
 `let ( f, _ ) = ( \a -> a, 0 ) in ( f 1, f "a" )` is accepted.
 
 <a id="types.let.annotation"></a>
-**[types.let.annotation]** An annotated `let` definition has its annotation's type, generalized
-over the annotation's variables, from the start of its group (so its group's other members may
-use it at several types), and its body is checked with those variables rigid, after the
-group's unannotated members are generalized (so it may use them at several types too). Its
-own body uses it at that rigid type, not an instance: `f : a -> Int` may not call `f [ x ]`,
-though it may call another member of its group that does (`Type/Solve.hs`: its rigid
-variables are not generic while its body is solved). The same holds for top-level
-definitions. A
-variable name an enclosing annotation already uses is that annotation's variable (rigid in the
-enclosing body), not a new one, and is not generalized (`Constrain/Expression.hs`, the rigid
-type variables in scope). An annotation whose variable would stand for a type from outside the
-definition is a type error (elm 0.19.1 crashes there).
+**[types.let.annotation]** An annotated `let` definition has its annotation's type, generalized over
+the annotation's variables, from the start of its group (so its group's other members may use it at
+several types), and its body is checked with those variables rigid, after the group's unannotated
+members are generalized (so it may use them at several types too). Its own body uses it at that
+rigid type, not an instance: `f : a -> Int` may not call `f [ x ]`, though it may call another
+member of its group that does (its rigid variables are not generic while its body is solved). The
+same holds for top-level definitions. A variable name an enclosing annotation already uses is that
+annotation's variable (rigid in the enclosing body), not a new one, and is not generalized. An
+annotation whose variable would stand for a type from outside the definition is a type error.
 
 ## Do
 
@@ -164,7 +157,7 @@ order fields are written in does not matter.
 field-name order and each compared even after one fails, and the fields only one side has fit
 the other side's extension: a closed record has no room for them, so `{ a : Int }` and
 `{ b : Int }` do not agree, while `{ r | a : Int }` and `{ a : Int, b : Int }` do, `r` being
-`{ b : Int }` (`Type/Unify.hs` `unifyRecord`).
+`{ b : Int }`.
 
 <a id="types.record.access"></a>
 **[types.record.access]** `e.f` has type `t` where `e` has type `{ r | f : t }` for some `r`:
@@ -182,7 +175,7 @@ and `b`, and binds each to its field's type.
 **[types.record.annotation]** In an annotation, `{ x : t }` is closed and `{ r | x : t }` is
 extensible, `r` a type variable like any other (rigid in the annotated body). An alias whose
 body is extensible may fill the extension with a record (the fields together, the written ones
-first); filling it with anything else is a type error (elm 0.19.1 crashes there).
+first); filling it with anything else is a type error.
 
 <a id="types.record.alias"></a>
 **[types.record.alias]** An alias's name stands for its body, with its parameters replaced by

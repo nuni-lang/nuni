@@ -45,11 +45,6 @@ list. An import after a declaration is a syntax error.
 <a id="grammar.module.declarations"></a>
 **[grammar.module.declarations]** A module has at least one declaration.
 
-<a id="grammar.module.ports"></a>
-**[grammar.module.ports]** There are no ports, and `port` is a name like any other. A file that
-starts with `port module`, and a declaration that starts with `port name :`, are Elm's: they are
-syntax errors that say so.
-
 Node kinds: `File`, `ModuleHeader`, `ModuleName`, `Exposing`,
 `ExposeAll`, `ExposedName`, `ExposedOperator`, `Import`, `ImportAlias`.
 
@@ -103,8 +98,8 @@ error.
 
 <a id="grammar.decl.infix"></a>
 **[grammar.decl.infix]** An infix declaration gives an operator its function, associativity
-and precedence (a single digit). Infix declarations are allowed only in the `elm` and
-`elm-explorations` packages, after the imports and before the other declarations; elsewhere
+and precedence (a single digit). Infix declarations are allowed only in nuni's own
+packages, `nuni/core` and `nuni/test`, after the imports and before the other declarations; elsewhere
 `infix …` is read as a value declaration (and fails as one).
 
 Node kinds: `ValueDecl` (with its `Annotation` inside), `TypeAlias`, `CustomType` with

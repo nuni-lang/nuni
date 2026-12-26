@@ -4,19 +4,15 @@
 module Main exposing (..)
 
 
-main : Program () () ()
+main : String
 main =
-    worker ()
+    text ()
 
 
-worker : () -> Program () () ()
-worker _ =
+text : () -> String
+text _ =
     let
         _ =
             main
     in
-    Platform.worker
-        { init = \_ -> ( (), Cmd.none )
-        , update = \_ m -> ( m, Cmd.none )
-        , subscriptions = \_ -> Sub.none
-        }
+    "a"

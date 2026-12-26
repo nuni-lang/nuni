@@ -1,6 +1,6 @@
 # 9. Formatting
 
-`nuni format` edits Elm files in place. A directory selects its `.nuni` files recursively,
+`nuni format` edits nuni files in place. A directory selects its `.nuni` files recursively,
 skipping hidden files and directories. With no paths, use `src/`, `tests/` and
 `benchmarks/` beside the nearest `nuni.toml`. Use `nuni format -` to read standard input and write standard output.
 

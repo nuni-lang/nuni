@@ -1,8 +1,7 @@
-//! Definition groups, top level and `let`, each one level deeper than its surroundings, in
-//! Elm's order (`compiler/src/Type/Constrain/Expression.hs:607`, `recDefsHelp`): annotated
-//! members bound from their annotations and generalized first, the unannotated ones solved
-//! and generalized next, the annotated bodies checked last against rigid copies, each of
-//! which must stay generic (`Type/Solve.hs:189`).
+//! Definition groups, top level and `let`, each one level deeper than its surroundings: annotated
+//! members bound from their annotations and generalized first, the unannotated ones solved and
+//! generalized next, the annotated bodies checked last against rigid copies, each of which must
+//! stay generic.
 //!
 //! The predicates the unannotated members' bodies need are reduced when those members are
 //! generalized, and each annotated body's at its end (`predicate`).
@@ -12,11 +11,10 @@ use predicate::Signed;
 use super::*;
 
 impl Infer<'_> {
-    /// One group of mutually dependent `let` definitions (Elm's `Let`/`LetRec`): binders
-    /// first (annotated ones from their annotations, generalized at once; the others
-    /// monomorphic within the group), then bodies, then generalization at the `let`'s level.
-    /// A destructuring generalizes each local it binds on its own (`constrainDestruct`,
-    /// `Constrain/Expression.hs:511`).
+    /// One group of mutually dependent `let` definitions: binders first (annotated ones from their
+    /// annotations, generalized at once; the others monomorphic within the group), then bodies,
+    /// then generalization at the `let`'s level. A destructuring generalizes each local it binds on
+    /// its own.
     pub(super) fn let_group(&mut self, group: Range<LetDefId>) {
         let hir = self.hir;
         let outer = self.cur_level;
@@ -57,8 +55,8 @@ impl Infer<'_> {
             (None, None) => hir.expr_span[def.body],
         };
         let annotated = |def: &LetDef| def.annotation.is_some() && def.local.is_some();
-        // Elm's order (`recDefsHelp`): unannotated definitions and destructurings are solved
-        // and generalized first; the annotated bodies, checked last, see them polymorphically.
+        // the order (`recDefsHelp`): unannotated definitions and destructurings are solved and
+        // generalized first; the annotated bodies, checked last, see them polymorphically.
         let (mark, errors) = (self.pending.len(), self.diags.len());
         for (def, &v) in defs.iter().zip(&vars) {
             if def.pattern.is_some() {
@@ -121,9 +119,9 @@ impl Infer<'_> {
                 def.params,
                 def.body,
             );
-            // A skolem now standing for a type from outside the definition (its level fell to
-            // the enclosing one's): the annotation is more general than the definition. Nothing
-            // checked later can reach these skolems (Elm: `isGeneric` after each body).
+            // A skolem now standing for a type from outside the definition (its level fell to the
+            // enclosing one's): the annotation is more general than the definition. Nothing checked
+            // later can reach these skolems.
             for s in skolems {
                 let r = self.find(s);
                 if self.level_of(r) <= outer && matches!(self.content_of(r), Content::Rigid(..)) {
@@ -165,8 +163,8 @@ impl Infer<'_> {
                 }
             }
         }
-        // Elm's order (`recDefsHelp`): the unannotated members are solved and generalized
-        // first, so the annotated bodies, checked last, see them polymorphically.
+        // the order (`recDefsHelp`): the unannotated members are solved and generalized first, so
+        // the annotated bodies, checked last, see them polymorphically.
         let flexible = |d: DefIndex| !rigid_of.contains_key(&d);
         let (mark, errors) = (self.pending.len(), self.diags.len());
         for &d in group {

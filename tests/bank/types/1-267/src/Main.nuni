@@ -1,10 +1,10 @@
 -- expect: accept
--- expect-type: v2 : elm/core:Basics.Bool -> elm/core:List.List elm/core:Basics.Int
--- expect-type: v4 : elm/core:Basics.Bool
--- expect-type: v6 : { a : elm/core:Basics.Int, b : elm/core:String.String } -> elm/core:Basics.Bool
--- expect-type: v8 : { a : elm/core:Basics.Int, b : elm/core:String.String } -> elm/core:Basics.Int
--- expect-resolved: v2 = elm/core:Basics.add,elm/core:Maybe.Just ; elm/core:Basics.add(_,_)
--- expect-resolved: v4 = elm/core:Basics.not ;
+-- expect-type: v2 : nuni/core:Basics.Bool -> nuni/core:List.List nuni/core:Basics.Int
+-- expect-type: v4 : nuni/core:Basics.Bool
+-- expect-type: v6 : { a : nuni/core:Basics.Int, b : nuni/core:String.String } -> nuni/core:Basics.Bool
+-- expect-type: v8 : { a : nuni/core:Basics.Int, b : nuni/core:String.String } -> nuni/core:Basics.Int
+-- expect-resolved: v2 = nuni/core:Basics.add,nuni/core:Maybe.Just ; nuni/core:Basics.add(_,_)
+-- expect-resolved: v4 = nuni/core:Basics.not ;
 -- expect-resolved: v6 = app:Main.v4 ;
 -- expect-resolved: v8 = ;
 module Main exposing (..)

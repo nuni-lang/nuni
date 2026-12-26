@@ -25,7 +25,7 @@ What a benchmark needs is best made outside it, as `numbers` is, so that it is n
 -}
 
 import Benchmark.Case exposing (Benchmark(..))
-import Elm.Kernel.Host
+import Nuni.Kernel.Host
 
 
 {-| Something to measure, or some with a name for them all.
@@ -50,7 +50,7 @@ use value =
         give _ =
             value
     in
-    Elm.Kernel.Host.use give
+    Nuni.Kernel.Host.use give
 
 
 {-| Benchmarks to compare: each is shown beside the first.

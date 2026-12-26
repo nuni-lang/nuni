@@ -73,7 +73,7 @@ fn low(build: &Build) -> Result<&Low, Failure> {
 fn with_dependency(main: &str, dep: &str) -> Project {
     let mut project = load::file(main.as_bytes().to_vec());
     let core =
-        project.packages.iter().position(|p| p.name == "elm/core").expect("the core library");
+        project.packages.iter().position(|p| p.name == "nuni/core").expect("the core library");
     project.packages.push(Package {
         name: "test/dep".to_owned(),
         direct_deps: vec![core],
@@ -125,16 +125,11 @@ fn counts_balance(low: &Low) -> Result<(), String> {
 /// every one that reaches it (`-fsyntax-only`).
 #[test]
 fn the_bank_keeps_every_stages_invariants() {
-    let prelude = repo().join("tests/prelude");
     let cases = test_cases(&repo().join("tests/bank")).expect("lists the bank");
     let (mut programs, mut c, mut problems) = (0, 0, Vec::new());
     std::fs::create_dir_all(build_dir("bank")).expect("a build directory");
     for case in &cases {
-        let mut project = load_case(case, &prelude).expect("loads").project;
-        // The prelude's elm/core is Elm's, whose kernel is JavaScript; nuni's runs.
-        for p in project.packages.iter_mut().filter(|p| p.name == "elm/core") {
-            *p = nuni_project::core_library::package();
-        }
+        let project = load_case(case).expect("loads").project;
         let Some(stages) = build(&project, Roots::Monomorphic).stages else { continue };
         programs += 1;
         match checked(&stages) {
@@ -1169,7 +1164,7 @@ fn records_and_nested_updates_run() {
 /// order, slots and comparisons follow names.
 #[test]
 fn a_records_programs_c_is_the_same_under_any_symbol_numbering() {
-    let src = std::fs::read(repo().join("tests/run/records_elm.nuni")).expect("the program");
+    let src = std::fs::read(repo().join("tests/run/records_all.nuni")).expect("the program");
     let project = load::file(src);
     let c = |seed| build_seeded(&project, Roots::Main, seed).c().map(str::to_owned);
     let want = c(None).expect("reaches C");

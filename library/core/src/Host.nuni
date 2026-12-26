@@ -3,11 +3,11 @@ module Host exposing (..)
 {-| What `Task` and the modules of the host are made of. A program cannot import it.
 
 A step is a call that ends in an `Int` nobody reads: it told the runtime what its fiber waits for and
-which step comes then (`Elm.Kernel.Host`), or nothing, and the fiber ends.
+which step comes then (`Nuni.Kernel.Host`), or nothing, and the fiber ends.
 -}
 
 import Basics exposing (..)
-import Elm.Kernel.Host
+import Nuni.Kernel.Host
 import Maybe exposing (Maybe(..))
 import Result exposing (Result(..))
 import String exposing (String)
@@ -169,7 +169,7 @@ type alias Drain x a =
 -}
 printLine : Int -> String -> Int
 printLine =
-    Elm.Kernel.Host.printLine
+    Nuni.Kernel.Host.printLine
 
 
 {-| The first step of a program whose `main` is `task`.
@@ -190,7 +190,7 @@ fail text =
 
 print : Int -> String -> Int
 print =
-    Elm.Kernel.Host.print
+    Nuni.Kernel.Host.print
 
 
 {-| Runs `go`, once the queue comes to this fiber again if it has gone on for long. A chain of tasks
@@ -219,7 +219,7 @@ passOn go =
 
 deep : Int -> Bool
 deep =
-    Elm.Kernel.Host.deep
+    Nuni.Kernel.Host.deep
 
 
 {-| A task that asks the runtime for something: an answer below 0 is an error's number.
@@ -243,56 +243,56 @@ ask request failure success =
 -}
 message : Int -> String
 message =
-    Elm.Kernel.Host.message
+    Nuni.Kernel.Host.message
 
 
 {-| The next step, in the same turn, once this one has ended.
 -}
 unwound : (Int -> String -> Int) -> Int
 unwound =
-    Elm.Kernel.Host.unwound
+    Nuni.Kernel.Host.unwound
 
 
 {-| The next step, when it is this fiber's turn again.
 -}
 later : (Int -> String -> Int) -> Int
 later =
-    Elm.Kernel.Host.later
+    Nuni.Kernel.Host.later
 
 
 {-| What the fiber does if it is cancelled, before what was pushed earlier.
 -}
 push : (Int -> String -> Int) -> Int
 push =
-    Elm.Kernel.Host.push
+    Nuni.Kernel.Host.push
 
 
 {-| Takes back what was pushed last.
 -}
 pop : Int -> Int
 pop =
-    Elm.Kernel.Host.pop
+    Nuni.Kernel.Host.pop
 
 
 {-| Adjust the mask depth. A nonzero result means cancellation is now due.
 -}
 mask : Int -> Int
 mask =
-    Elm.Kernel.Host.mask
+    Nuni.Kernel.Host.mask
 
 
 {-| A new group, which the fiber is to join in this step.
 -}
 group : Int -> Int
 group =
-    Elm.Kernel.Host.group
+    Nuni.Kernel.Host.group
 
 
 {-| Starts a fiber in a group. Its first step gets the descriptor it is to have, or a number below 0.
 -}
 fork : Int -> Int -> (Int -> String -> Int) -> Int
 fork =
-    Elm.Kernel.Host.fork
+    Nuni.Kernel.Host.fork
 
 
 {-| Starts a fiber as `fork` does, on another core if there is one: it shares nothing with the others. Its first
@@ -300,131 +300,131 @@ step has to be the same for all of the group's fibers.
 -}
 spread : Int -> Int -> (Int -> String -> Int) -> Int
 spread =
-    Elm.Kernel.Host.spread
+    Nuni.Kernel.Host.spread
 
 
 {-| Goes on when all fibers of a group have ended.
 -}
 join : Int -> (Int -> String -> Int) -> Int
 join =
-    Elm.Kernel.Host.join
+    Nuni.Kernel.Host.join
 
 
 {-| Goes on when a group has fewer than so many other fibers.
 -}
 room : Int -> Int -> (Int -> String -> Int) -> Int
 room =
-    Elm.Kernel.Host.room
+    Nuni.Kernel.Host.room
 
 
 {-| Cancels the other fibers of a group, and says what follows its join. The first call counts.
 -}
 settle : Int -> (Int -> String -> Int) -> Int
 settle =
-    Elm.Kernel.Host.settle
+    Nuni.Kernel.Host.settle
 
 
 {-| Goes on after so many milliseconds.
 -}
 sleep : Float -> (Int -> String -> Int) -> Int
 sleep =
-    Elm.Kernel.Host.sleep
+    Nuni.Kernel.Host.sleep
 
 
 {-| Up to so many bytes of a descriptor, within so many milliseconds (0: any).
 -}
 receive : Int -> Int -> Float -> (Int -> String -> Int) -> Int
 receive =
-    Elm.Kernel.Host.receive
+    Nuni.Kernel.Host.receive
 
 
 {-| Read some of the remaining bytes into the buffer that already holds the prefix.
 -}
 receiveInto : Int -> String -> Int -> Float -> (Int -> String -> Int) -> Int
 receiveInto =
-    Elm.Kernel.Host.receiveInto
+    Nuni.Kernel.Host.receiveInto
 
 
 {-| The next line of standard input, with 1; 0 at the end.
 -}
 line : (Int -> String -> Int) -> Int
 line =
-    Elm.Kernel.Host.line
+    Nuni.Kernel.Host.line
 
 
 {-| The next connection of a listening socket.
 -}
 accept : Int -> (Int -> String -> Int) -> Int
 accept =
-    Elm.Kernel.Host.accept
+    Nuni.Kernel.Host.accept
 
 
 {-| Writes all of some bytes to a descriptor.
 -}
 send : Int -> String -> (Int -> String -> Int) -> Int
 send =
-    Elm.Kernel.Host.send
+    Nuni.Kernel.Host.send
 
 
 {-| Send two buffers on a socket in order.
 -}
 sendPair : Int -> String -> String -> (Int -> String -> Int) -> Int
 sendPair =
-    Elm.Kernel.Host.sendPair
+    Nuni.Kernel.Host.sendPair
 
 
 {-| Connects to an address written as numbers, and a port.
 -}
 connect : String -> Int -> (Int -> String -> Int) -> Int
 connect =
-    Elm.Kernel.Host.connect
+    Nuni.Kernel.Host.connect
 
 
 {-| Closes a descriptor.
 -}
 close : Int -> Int
 close =
-    Elm.Kernel.Host.close
+    Nuni.Kernel.Host.close
 
 
 {-| A socket listening at an address and a port, or an error below 0.
 -}
 listen : String -> Int -> Int
 listen =
-    Elm.Kernel.Host.listen
+    Nuni.Kernel.Host.listen
 
 
 {-| Does operation `op` (runtime/src/host.c) on another thread.
 -}
 job : Int -> String -> String -> (Int -> String -> Int) -> Int
 job =
-    Elm.Kernel.Host.job
+    Nuni.Kernel.Host.job
 
 
 {-| Ends the program.
 -}
 exit : Int -> a
 exit =
-    Elm.Kernel.Host.exit
+    Nuni.Kernel.Host.exit
 
 
 {-| What the fiber waits for next ends when the program is to stop.
 -}
 idle : Int -> Int
 idle =
-    Elm.Kernel.Host.idle
+    Nuni.Kernel.Host.idle
 
 
 serving : Int -> Int
 serving =
-    Elm.Kernel.Host.serving
+    Nuni.Kernel.Host.serving
 
 
 {-| Whether the program is to stop, and its servers end what they have begun.
 -}
 stopping : Int -> Bool
 stopping =
-    Elm.Kernel.Host.stopping
+    Nuni.Kernel.Host.stopping
 
 
 {-| `Tcp.listen`, given how to handle a descriptor; it fails with an error's number.
@@ -585,7 +585,7 @@ expected : String -> String -> Int -> Result Problem a
 expected what nodes node =
     let
         found =
-            case Elm.Kernel.Host.jsonKind nodes node of
+            case Nuni.Kernel.Host.jsonKind nodes node of
                 0 ->
                     "null"
 
@@ -614,10 +614,10 @@ stringAt : String -> String -> Int -> Result Problem String
 stringAt text nodes node =
     let
         kind =
-            Elm.Kernel.Host.jsonKind nodes node
+            Nuni.Kernel.Host.jsonKind nodes node
     in
     if kind == 4 || kind == 5 then
-        Ok (Elm.Kernel.Host.jsonText text nodes node)
+        Ok (Nuni.Kernel.Host.jsonText text nodes node)
 
     else
         expected "a string" nodes node
@@ -625,14 +625,14 @@ stringAt text nodes node =
 
 intAt : String -> String -> Int -> Result Problem Int
 intAt text nodes node =
-    if Elm.Kernel.Host.jsonKind nodes node == 2 then
-        if Elm.Kernel.Host.jsonFits text nodes node then
-            Ok (Elm.Kernel.Host.jsonInt text nodes node)
+    if Nuni.Kernel.Host.jsonKind nodes node == 2 then
+        if Nuni.Kernel.Host.jsonFits text nodes node then
+            Ok (Nuni.Kernel.Host.jsonInt text nodes node)
 
         else
             Err (Problem "" "this number is too large for an Int")
 
-    else if Elm.Kernel.Host.jsonKind nodes node == 3 then
+    else if Nuni.Kernel.Host.jsonKind nodes node == 3 then
         Err (Problem "" "expected a whole number")
 
     else
@@ -643,10 +643,10 @@ floatAt : String -> String -> Int -> Result Problem Float
 floatAt text nodes node =
     let
         kind =
-            Elm.Kernel.Host.jsonKind nodes node
+            Nuni.Kernel.Host.jsonKind nodes node
     in
     if kind == 2 || kind == 3 then
-        Ok (Elm.Kernel.Host.jsonFloat text nodes node)
+        Ok (Nuni.Kernel.Host.jsonFloat text nodes node)
 
     else
         expected "a number" nodes node
@@ -654,8 +654,8 @@ floatAt text nodes node =
 
 boolAt : String -> String -> Int -> Result Problem Bool
 boolAt text nodes node =
-    if Elm.Kernel.Host.jsonKind nodes node == 1 then
-        Ok (Elm.Kernel.Host.jsonBool nodes node)
+    if Nuni.Kernel.Host.jsonKind nodes node == 1 then
+        Ok (Nuni.Kernel.Host.jsonBool nodes node)
 
     else
         expected "a boolean" nodes node
@@ -739,43 +739,43 @@ acquire all (Task get) giveBack =
 -}
 scope : Int -> Int
 scope =
-    Elm.Kernel.Host.scope
+    Nuni.Kernel.Host.scope
 
 
 {-| Has a scope close something, which ends in `closed`.
 -}
 own : Int -> (Int -> String -> Int) -> Int
 own =
-    Elm.Kernel.Host.own
+    Nuni.Kernel.Host.own
 
 
 {-| Closes all in a scope, the latest first, and the scope. That is not interrupted, but does not go on if it was to be.
 -}
 unwind : Int -> (Int -> String -> Int) -> Int
 unwind =
-    Elm.Kernel.Host.unwind
+    Nuni.Kernel.Host.unwind
 
 
 closed : Int -> Int
 closed =
-    Elm.Kernel.Host.closed
+    Nuni.Kernel.Host.closed
 
 
 {-| What one fiber waits for until another tells it.
 -}
 latch : Int -> Int
 latch =
-    Elm.Kernel.Host.latch
+    Nuni.Kernel.Host.latch
 
 
 await : Int -> (Int -> String -> Int) -> Int
 await =
-    Elm.Kernel.Host.await
+    Nuni.Kernel.Host.await
 
 
 tell : Int -> Int
 tell =
-    Elm.Kernel.Host.tell
+    Nuni.Kernel.Host.tell
 
 
 {-| A group whose fibers go on beside the one that made it, until a scope disbands it.
@@ -784,7 +784,7 @@ band : Int -> Int
 band all =
     let
         fibers =
-            Elm.Kernel.Host.band 0
+            Nuni.Kernel.Host.band 0
 
         _ =
             own all (\_ _ -> disband fibers (\_ _ -> closed 0))
@@ -794,31 +794,31 @@ band all =
 
 disband : Int -> (Int -> String -> Int) -> Int
 disband =
-    Elm.Kernel.Host.disband
+    Nuni.Kernel.Host.disband
 
 
 {-| Gives bytes back to a descriptor, to be received next.
 -}
 putBack : Int -> String -> Int
 putBack =
-    Elm.Kernel.Host.putBack
+    Nuni.Kernel.Host.putBack
 
 
 {-| A number kept with a descriptor.
 -}
 note : Int -> Int -> Int
 note =
-    Elm.Kernel.Host.note
+    Nuni.Kernel.Host.note
 
 
 peer : Int -> String
 peer =
-    Elm.Kernel.Host.peer
+    Nuni.Kernel.Host.peer
 
 
 noted : Int -> Int
 noted =
-    Elm.Kernel.Host.noted
+    Nuni.Kernel.Host.noted
 
 
 {-| What a group's fibers share. Whoever takes it puts it back in the same step.
@@ -830,7 +830,7 @@ share fibers a =
         give _ =
             a
     in
-    Elm.Kernel.Host.hold fibers give
+    Nuni.Kernel.Host.hold fibers give
 
 
 shared : Int -> a
@@ -838,7 +838,7 @@ shared fibers =
     let
         give : () -> a
         give =
-            Elm.Kernel.Host.held fibers
+            Nuni.Kernel.Host.held fibers
     in
     give ()
 
@@ -847,14 +847,14 @@ shared fibers =
 -}
 hangup : Int -> (Int -> String -> Int) -> Int
 hangup =
-    Elm.Kernel.Host.hangup
+    Nuni.Kernel.Host.hangup
 
 
 {-| Ends what is written to a socket.
 -}
 finish : Int -> Int
 finish =
-    Elm.Kernel.Host.finish
+    Nuni.Kernel.Host.finish
 
 
 open : Stream x a -> Int -> Task x (Step x a)
@@ -897,7 +897,7 @@ for these two, or a number below 0 for an error, less 1000 if it was in writing 
 -}
 transfer : Int -> Int -> Int -> (Int -> String -> Int) -> Int
 transfer =
-    Elm.Kernel.Host.transfer
+    Nuni.Kernel.Host.transfer
 
 
 {-| Starts a program with arguments that each end in a zero byte: its number, and the descriptors of its input, output
@@ -905,30 +905,30 @@ and errors (runtime/src/process.c).
 -}
 start : String -> String -> (Int -> String -> Int) -> Int
 start =
-    Elm.Kernel.Host.start
+    Nuni.Kernel.Host.start
 
 
 {-| How the program of a number has ended, once it has.
 -}
 exited : Int -> (Int -> String -> Int) -> Int
 exited =
-    Elm.Kernel.Host.exited
+    Nuni.Kernel.Host.exited
 
 
 {-| Lets go of the number of a program that has ended.
 -}
 forget : Int -> Int
 forget =
-    Elm.Kernel.Host.forget
+    Nuni.Kernel.Host.forget
 
 
 signal : Int -> Int -> Int
 signal =
-    Elm.Kernel.Host.signal
+    Nuni.Kernel.Host.signal
 
 
 {-| Where a byte is last, or -1.
 -}
 lastByte : String -> Int -> Int
 lastByte =
-    Elm.Kernel.Host.lastByte
+    Nuni.Kernel.Host.lastByte

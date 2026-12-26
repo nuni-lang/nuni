@@ -464,7 +464,7 @@ mod tests {
     }
 
     #[test]
-    fn float_operations_use_elm_semantics() {
+    fn float_operations() {
         let mut core = crate::Core::default();
         core.known.bool = Some(UnionId(2));
         let mut heap = Heap::new(&core, 1024);

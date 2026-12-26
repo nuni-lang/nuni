@@ -1,33 +1,31 @@
-//! Canonicalization: the CST of one module to its HIR (`Canonicalize/*.hs`).
+//! Canonicalization: the CST of one module to its HIR.
 //!
-//! Resolves every name against the module's own declarations and its imports' interfaces
-//! ([`env`]), checks the rules Elm checks in its Names phase, and orders the definitions for
-//! inference. Annotations arrive inside their definitions: the parser pairs them, since a
-//! mismatch is a *syntax* error in Elm (`Parse/Declaration.hs:107`).
+//! Resolves every name against the module's own declarations and its imports' interfaces ([`env`]),
+//! checks the rules of the Names phase, and orders the definitions for inference. Annotations
+//! arrive inside their definitions: the parser pairs them, since a mismatch is a *syntax* error.
 //!
-//! The rules, as in elm 0.19.1, each a Names error:
+//! The rules, each a Names error:
 //! - imports: an `exposing` entry the module does not expose, a constructor named as a type,
-//!   `Alias(..)` (`Environment/Foreign.hs`);
-//! - declarations: a value, type or constructor defined twice; type parameters repeated, a
-//!   union using a variable it does not declare, an alias whose variables differ from its
-//!   parameters, aliases that refer to themselves (`Environment/Local.hs`);
-//! - types: unknown or ambiguous types, wrong arity, a record field twice, tuples of more
-//!   than three (`Type.hs`);
+//!   `Alias(..)`;
+//! - declarations: a value, type or constructor defined twice; type parameters repeated, a union
+//!   using a variable it does not declare, an alias whose variables differ from its parameters,
+//!   aliases that refer to themselves;
+//! - types: unknown or ambiguous types, wrong arity, a record field twice, tuples of more than
+//!   three;
 //! - classes: unknown or ambiguous classes; a constraint on anything but a variable its
 //!   context may constrain; a method whose type misses its class's variable or whose context
 //!   constrains it; a method exposed or imported without its class;
 //! - instances: a head other than a type constructor applied to distinct variables, a method
 //!   not of the class, defined twice or missing without a default, an orphan, a second
 //!   instance of one class and type constructor;
-//! - values: a parameter or lambda binder may not shadow a local or a top-level name
-//!   (`Environment.hs:140`, `addLocalBoth`), nor repeat within one pattern list; unknown or
-//!   ambiguous names;
-//! - `exposing` may list only defined names, each once (`Module.hs:225-277`).
+//! - values: a parameter or lambda binder may not shadow a local or a top-level name, nor repeat
+//!   within one pattern list; unknown or ambiguous names;
+//! - `exposing` may list only defined names, each once.
 //!
-//! Definition order (`Canonicalize/Module.hs:70-117,187-202`): strongly connected components
-//! over *all* references give the inference order (Tarjan, dependencies first). Each cyclic
-//! component is split again using only *direct* references, those not under a lambda, and
-//! only from zero-parameter definitions; a cycle there would never terminate (CYCLIC VALUE).
+//! Definition order: strongly connected components over *all* references give the inference order
+//! (Tarjan, dependencies first). Each cyclic component is split again using only *direct*
+//! references, those not under a lambda, and only from zero-parameter definitions; a cycle there
+//! would never terminate (CYCLIC VALUE).
 
 mod classes;
 mod decls;
@@ -426,8 +424,8 @@ impl<'a> Lower<'a> {
         self.order();
     }
 
-    /// The imports, in the driver's order: the default imports, then the written ones. A
-    /// kernel import has no interface and brings nothing (`Foreign.hs` `toSafeImports`).
+    /// The imports, in the driver's order: the default imports, then the written ones. A kernel
+    /// import has no interface and brings nothing.
     fn imports(&mut self, written: &[ast::Import<'_>]) {
         let mut given = self.c.imports.iter();
         for spec in self.c.defaults {
@@ -687,19 +685,18 @@ pub struct ModuleInput<'a> {
     pub tree: &'a nuni_syntax::SyntaxTree,
     /// The session interner (read-only).
     pub interner: &'a Interner,
-    /// The module's canonical name (an application's package is `author/project`, as Elm's).
+    /// The module's canonical name (an application's package is `author/project`).
     pub canonical: nuni_ir::ModuleName,
-    /// Whether its package is a kernel package (it may refer to `Elm.Kernel.*`).
+    /// Whether its package is a kernel package (it may refer to `Nuni.Kernel.*`).
     pub kernel: bool,
-    /// The default imports it gets ([`default_imports`], or none without elm/core).
+    /// The default imports it gets ([`default_imports`], or none without nuni/core).
     pub defaults: &'a [ImportSpec],
     /// Its imports, resolved: one per default import, then one per written `import`. A
     /// shorter list (a module whose imports were not resolved) leaves the rest out.
     pub imports: &'a [nuni_ir::Import<'a>],
 }
 
-/// An import Elm adds to every module outside elm/core (`Elm/Compiler/Imports.hs`), before
-/// the module's own imports.
+/// An import added to every module outside nuni/core, before the module's own imports.
 #[derive(Clone, Copy, Debug)]
 pub struct ImportSpec {
     /// The imported module.
@@ -722,7 +719,7 @@ const fn spec(
     ImportSpec { module, alias, open: false, types, operators: &[] }
 }
 
-const DEFAULT_IMPORTS: [ImportSpec; 11] = [
+const DEFAULT_IMPORTS: [ImportSpec; 9] = [
     ImportSpec { open: true, ..spec("Basics", None, &[]) },
     spec("Debug", None, &[]),
     ImportSpec { operators: &["::"], ..spec("List", None, &[]) },
@@ -731,27 +728,13 @@ const DEFAULT_IMPORTS: [ImportSpec; 11] = [
     spec("String", None, &[("String", false)]),
     spec("Char", None, &[("Char", false)]),
     spec("Tuple", None, &[]),
-    spec("Platform", None, &[("Program", false)]),
-    spec("Platform.Cmd", Some("Cmd"), &[("Cmd", false)]),
-    spec("Platform.Sub", Some("Sub"), &[("Sub", false)]),
+    spec("Codec", None, &[("Encode", false), ("Decode", false)]),
 ];
 
-/// nuni's own: without `Platform` and its modules, and with the classes that types derive.
-const OWN_IMPORTS: [ImportSpec; 9] = {
-    let [basics, debug, list, maybe, result, string, char, tuple, ..] = DEFAULT_IMPORTS;
-    let codec = spec("Codec", None, &[("Encode", false), ("Decode", false)]);
-    [basics, debug, list, maybe, result, string, char, tuple, codec]
-};
-
-/// The imports every module of `package` gets implicitly: none in elm/core
-/// (`Parse/Module.hs:80`), Elm's eleven defaults elsewhere. The driver builds the import graph
-/// from them and canonicalization resolves names with them, so the two agree.
-pub fn default_imports(package: &str, platform: bool) -> &'static [ImportSpec] {
-    match package {
-        "elm/core" => &[],
-        _ if platform => &DEFAULT_IMPORTS,
-        _ => &OWN_IMPORTS,
-    }
+/// The imports every module of `package` gets implicitly: none in nuni/core. The driver builds the
+/// import graph from them and canonicalization resolves names with them, so the two agree.
+pub fn default_imports(package: &str) -> &'static [ImportSpec] {
+    if package == "nuni/core" { &[] } else { &DEFAULT_IMPORTS }
 }
 
 /// An entry of an `exposing` list with its byte range.

@@ -1,5 +1,5 @@
 //! Tests of past bugs through nuni's public interface: each checks a one-module
-//! application, over the vendored prelude, with `nuni_driver::check`, and pins what a past bug
+//! application with `nuni_driver::check`, and pins what a past bug
 //! changed in the output. None reaches the bug through internals.
 
 use nuni_base::{DiagKind, Diagnostic, Phase};
@@ -7,8 +7,7 @@ use nuni_driver::{Options, ProjectResult, Verdict, check};
 
 /// The check of a one-module application, and `Main`'s index in its modules.
 fn checked(src: Vec<u8>) -> (ProjectResult, usize) {
-    let prelude = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/prelude");
-    let project = nuni_suite::load::load_file(src, &prelude).expect("loads");
+    let project = nuni_suite::load::load_file(src);
     let result = check(&project, &Options::default());
     let main = result.modules.iter().position(|m| m.package == project.root).expect("Main");
     (result, main)
@@ -37,7 +36,7 @@ fn a_broken_item_declared_first_does_not_take_a_clean_items_names() {
 
 #[test]
 fn deep_patterns_in_a_tuple_and_a_list_are_checked_within_the_budget() {
-    // finos/morphir-elm `Morphir.IR.SDK.Maybe`, reduced: without row relevance the pattern
+    // A published `Maybe` module, reduced: without row relevance the pattern
     // check multiplied the components' paths and spent its budget. The tuple needs demotion;
     // the list of four (the module's own shape) needs the relevance bit as well.
     let name = |s: &str| {

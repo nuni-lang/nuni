@@ -70,9 +70,9 @@ problems known source tree imports =
                 report (Message.several name.text)
 
             else if local == 1 && shadowed known name.text then
-                report (Message.ambiguous name.text "elm/core")
+                report (Message.ambiguous name.text "nuni/core")
 
-            else if local == 1 || visible name.text || (source.isLibrary && String.startsWith "Elm.Kernel." name.text) then
+            else if local == 1 || visible name.text || (source.isLibrary && String.startsWith "Nuni.Kernel." name.text) then
                 Nothing
 
             else

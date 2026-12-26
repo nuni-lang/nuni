@@ -1,11 +1,9 @@
-//! The wording of every Types, Patterns and Main diagnostic, one function or constant per
-//! problem, and the bounds of every type a message prints. Each function
-//! takes what it prints already rendered and returns the text; the diagnostic codes stay at
-//! the call sites. Rendering a type within the bounds lives here ([`show_type`]); freezing a
-//! variable into a table to render stays in `Infer` (it needs the union-find). The depth
-//! `Limit` keeps [`nuni_base::TYPE_DEPTH_MESSAGE`], shared with Names. Elm's texts for the same
-//! problems are in `compiler/src/Reporting/Error/` (`Type.hs:169`, `Pattern.hs:23` and
-//! `Main.hs:36`, each `toReport`); nuni's are shorter, one line each.
+//! The wording of every Types, Patterns and Main diagnostic, one function or constant per problem,
+//! and the bounds of every type a message prints. Each function takes what it prints already
+//! rendered and returns the text; the diagnostic codes stay at the call sites. Rendering a type
+//! within the bounds lives here ([`show_type`]); freezing a variable into a table to render stays
+//! in `Infer` (it needs the union-find). The depth `Limit` keeps [`nuni_base::TYPE_DEPTH_MESSAGE`],
+//! shared with Names.
 
 use nuni_base::Interner;
 use nuni_ir::{CoreClass, TypeId, TypeTable};
@@ -277,12 +275,12 @@ pub(crate) fn superclass_context(superclass: &str, head: &str, needed: &str, var
     )
 }
 
-/// Two types that had to be one (Elm: `Type.hs:649` `toExprReport`).
+/// Two types that had to be one.
 pub(crate) fn type_mismatch(found: &str, wanted: &str) -> String {
     format!("found `{found}` where `{wanted}` is expected")
 }
 
-/// The occurs check failed (Elm: `Type.hs:1595` `toInfiniteReport`).
+/// The occurs check failed.
 pub(crate) const INFINITE_TYPE: &str = "this would need an infinite type";
 
 /// `{ r | … }` where `r` is not a record type.
@@ -293,7 +291,7 @@ pub(crate) const BAD_EXTENSION: &str = "this record is extended by a type that i
 pub(crate) const ESCAPED_TYPE_VARIABLE: &str = "this annotation's type variable stands for a \
      type from outside the definition, so the definition is less general than its annotation";
 
-/// Inference's work budget is spent (I5; Elm has none).
+/// Inference's work budget is spent (I5).
 pub(crate) const INFERENCE_WORK_LIMIT: &str = "type inference exceeded its work budget";
 
 /// Freeze's backstop: a type the module records nested past the depth.
@@ -305,7 +303,7 @@ pub(crate) const RECORDED_TYPE_TOO_DEEP: &str =
 /// The most missing values a message lists; one more than shown says there are more.
 pub(crate) const SHOWN: usize = 4;
 
-/// The `i`th pattern (from 1) is redundant (Elm: `Pattern.hs:26`).
+/// The `i`th pattern (from 1) is redundant.
 pub(crate) fn redundant_pattern(i: usize) -> String {
     format!(
         "the {} pattern is redundant: a previous pattern handles every value of this shape",
@@ -313,26 +311,26 @@ pub(crate) fn redundant_pattern(i: usize) -> String {
     )
 }
 
-/// `list` from [`missing_values`] (Elm: `Pattern.hs:76`, `BadCase`).
+/// `list` from [`missing_values`].
 pub(crate) fn missing_branches(list: &str) -> String {
     format!("this `case` does not have branches for all possibilities: {list}")
 }
 
-/// `list` from [`missing_values`] (Elm: `Pattern.hs:40`, `BadArg`).
+/// `list` from [`missing_values`].
 pub(crate) fn unsafe_argument(list: &str) -> String {
     format!("this pattern does not cover all possibilities, such as {list}")
 }
 
-/// `list` from [`missing_values`] (Elm: `Pattern.hs:56`, `BadDestruct`).
+/// `list` from [`missing_values`].
 pub(crate) fn unsafe_destructure(list: &str) -> String {
     format!("this pattern does not cover all possible values, such as {list}")
 }
 
-/// The pattern checker's work budget is spent (I5; Elm has none).
+/// The pattern checker's work budget is spent (I5).
 pub(crate) const PATTERNS_WORK_LIMIT: &str = "checking patterns exceeded its work budget";
 
-/// Up to [`SHOWN`] of `missing` (values in preorder tokens), each quoted, then `…` if there
-/// are more (Elm lists them all, `Pattern.hs:99`; I5 bounds a message).
+/// Up to [`SHOWN`] of `missing` (values in preorder tokens), each quoted, then `…` if there are
+/// more (I5 bounds a message).
 pub(crate) fn missing_values(space: &Space<'_>, missing: &[Vec<Token>]) -> String {
     let mut list: Vec<String> =
         missing.iter().take(SHOWN).map(|w| format!("`{}`", show(space, w))).collect();
@@ -342,8 +340,7 @@ pub(crate) fn missing_values(space: &Space<'_>, missing: &[Vec<Token>]) -> Strin
     list.join(", ")
 }
 
-/// `1st`, `2nd`, `3rd`, `4th`, … `11th`, `21st` (Elm's `Reporting/Doc.hs:227`
-/// `intToOrdinal`).
+/// `1st`, `2nd`, `3rd`, `4th`, … `11th`, `21st`.
 pub(crate) fn ordinal(n: usize) -> String {
     let suffix = match (n % 100, n % 10) {
         (11..=13, _) => "th",
@@ -355,9 +352,8 @@ pub(crate) fn ordinal(n: usize) -> String {
     format!("{n}{suffix}")
 }
 
-/// Prints a missing value in Elm's pattern syntax (`Reporting/Error/Pattern.hs:112`
-/// `patternToDoc`, `:180` `delist`): constructors unqualified, a finite list as `[_,_]`, its
-/// entries in reverse as Elm prints them, a `::` chain parenthesized unless it stands alone.
+/// Prints a missing value in pattern syntax: constructors unqualified, a finite list as `[_,_]`,
+/// its entries in reverse, a `::` chain parenthesized unless it stands alone.
 fn show(space: &Space<'_>, tokens: &[Token]) -> String {
     // The tree: in preorder, a node's arguments follow it.
     let mut kids: Vec<Vec<usize>> = vec![Vec::new(); tokens.len()];
@@ -383,14 +379,14 @@ fn show(space: &Space<'_>, tokens: &[Token]) -> String {
     out
 }
 
-/// Where a value is printed (Elm's `Context`, `Pattern.hs:105`).
+/// Where a value is printed.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Ctx {
     /// A constructor's argument.
     Arg,
     /// The head of a `::`.
     Head,
-    /// Anywhere else (Elm's `Unambiguous`).
+    /// Anywhere else.
     Plain,
 }
 
@@ -479,16 +475,10 @@ impl Printer<'_> {
 
 // Main.
 
-/// `main` in a cycle with itself (Elm: `Main.hs:54`, `BadCycle`).
+/// `main` in a cycle with itself.
 pub(crate) const RECURSIVE_MAIN: &str = "`main` cannot be defined in terms of itself";
 
-/// `why` the flags of a `Program` cannot come from JSON (Elm: `Main.hs:68`, `BadFlags`).
-pub(crate) fn bad_flags(why: &str) -> String {
-    format!("`main`'s flags: {why}")
-}
-
-/// `shown` from [`show_type`] (within the message bounds; Elm: `Main.hs:39`,
-/// `BadType`), or nothing for a number.
+/// `shown` from [`show_type`] (within the message bounds), or nothing for a number.
 pub(crate) fn bad_main_type(shown: Option<&str>) -> String {
     let shown = shown.map_or_else(|| "a number".to_owned(), |t| format!("`{t}`"));
     format!("`main` must be a `Task String ()` or a `String`, not {shown}")

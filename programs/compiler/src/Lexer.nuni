@@ -163,7 +163,7 @@ endHere lexer =
     { lexer | lastLine = lexer.line, lastColumn = lexer.column }
 
 
-{-| Goes past some bytes. A column is a character. Elm counts `\r` in comments and in literals on one line, and nowhere
+{-| Goes past some bytes. A column is a character. `\r` counts in comments and in literals on one line, and nowhere
 else.
 -}
 moveOver : Bool -> Bytes -> Int -> Int -> Lexer -> Lexer
@@ -664,7 +664,7 @@ badNumber source kind end at problem =
     Lexeme kind end [ Report at (min (at + 1) (Bytes.width source)) problem ]
 
 
-{-| The digits after `0x`, their value so far, or -1 before the first. As in Elm the value is a 64-bit `Int`: one that
+{-| The digits after `0x`, their value so far, or -1 before the first. The value is a 64-bit `Int`: one that
 turns negative is too large, but at -1 the number just ends.
 -}
 hexadecimal : Bytes -> Int -> Int -> Lexeme

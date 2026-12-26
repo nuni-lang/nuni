@@ -125,10 +125,9 @@ pub fn workloads() -> Vec<Workload> {
 }
 
 impl Workload {
-    /// The workload as a project over `prelude`.
-    pub fn project(&self, prelude: &std::path::Path) -> nuni_driver::Project {
-        let mut p = crate::load::load_file(self.source.clone().into_bytes(), prelude)
-            .expect("the prelude loads");
+    /// The workload as a project.
+    pub fn project(&self) -> nuni_driver::Project {
+        let mut p = crate::load::load_file(self.source.clone().into_bytes());
         let root = p.root;
         for (name, text) in &self.others {
             p.packages[root].modules.push(nuni_driver::ModuleSource {
@@ -148,8 +147,7 @@ mod tests {
 
     /// Whether `w`'s recording holds what it expects.
     fn holds(w: Workload) -> Result<(), String> {
-        let prelude = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/prelude");
-        let project = w.project(&prelude);
+        let project = w.project();
         let entries = crate::snapshot::record(&project, &Options::default())?;
         let module = format!("app/{}", w.expect.module);
         let of_module = || entries.iter().filter(|e| e.module == module);

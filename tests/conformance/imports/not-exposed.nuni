@@ -1,10 +1,10 @@
 -- nuni-test: imports.resolve, imports.not-found
 -- expect: reject imports
--- expect-region: 4:8-4:19
+-- expect-region: 4:8-4:12
 module Main exposing (..)
 
--- elm/core has an `Elm.JsArray` module, but does not expose it.
-import Elm.JsArray
+-- nuni/core has a `Host` module, but does not expose it.
+import Host
 
 
 x =

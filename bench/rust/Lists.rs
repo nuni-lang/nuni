@@ -1,4 +1,4 @@
-// A new Vec per stage, as the Elm program makes a new list per stage.
+// A new Vec per stage, as the nuni program makes a new list per stage.
 fn step(round: i64) -> i64 {
     let a: Vec<i64> = (1..=1_000_000).collect();
     let b: Vec<i64> = a.iter().map(|n| n * 3 + round).collect();

@@ -1,6 +1,6 @@
 # Type classes
 
-A class names functions that several types have, each its own way. It is the only thing nuni adds to Elm's language.
+A class names functions that several types have, each its own way. 
 
 ## Declaring and using
 
@@ -106,7 +106,7 @@ load bytes =
 Records and tuples can be written and read if their parts can, without saying so. The names of fields and constructors
 are those of the data:
 
-| Elm | JSON |
+| nuni | JSON |
 |---|---|
 | `{ b = 1, a = "x" }` | `{"a":"x","b":1}`, in the order of the names |
 | `Draft` | `"Draft"` |

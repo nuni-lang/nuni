@@ -1,6 +1,6 @@
 # Part of nuni: every project has it.
 [project]
-name = "elm/core"
+name = "nuni/core"
 exposed = [
     "Basics", "String", "Char", "Bitwise", "Tuple", "List", "Dict", "Set", "Maybe",
     "Result", "Debug", "Task", "Console", "Env", "File", "Process", "Stream", "Sink", "Tcp", "Http",

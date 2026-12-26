@@ -4,11 +4,11 @@
 //! An entry is `(module, key, value)`. Keys use names this format owns, never Rust enum names
 //! or ID numbers, so a refactor that renumbers or renames internals leaves them unchanged:
 //!
-//! - `verdict` (and the shadowing package, if any) and `diag <kind> <phase> <code>
-//!   <start>-<end>` (the message, labels and Elm position), for every module the CLI lists,
-//!   dependencies included, and `listing`: whether the CLI prints its diagnostics and the line
-//!   it gives it ([`nuni_driver::listing`]); and one `exit` entry, the exit code, under the
-//!   module name `<project>`;
+//! - `verdict` (and the shadowing package, if any) and `diag <kind> <phase> <code> <start>-<end>`
+//!   (the message, labels and position), for every module the CLI lists, dependencies included, and
+//!   `listing`: whether the CLI prints its diagnostics and the line it gives it
+//!   ([`nuni_driver::listing`]); and one `exit` entry, the exit code, under the module name
+//!   `<project>`;
 //! - for the root package's modules: `type <name>`: a top-level value's type;
 //! - `expr <start>-<end> <kind>`: one per expression, its type; `pat <start>-<end>`: one per
 //!   pattern, its type; `local <start>-<end> <name>`: one per local binder, its type;
@@ -76,7 +76,7 @@ pub fn record(project: &Project, options: &Options) -> Result<Vec<Entry>, String
 }
 
 /// Whether `m`'s verdict lacks a diagnostic that says why. Every verdict but `Accept` has one,
-/// except a shadowed module's: Elm never reads it.
+/// except a shadowed module's, which is never read.
 fn unexplained(m: &ModuleOutcome) -> bool {
     m.verdict != Verdict::Accept && m.shadowed_by.is_none() && m.diagnostics.is_empty()
 }
@@ -294,7 +294,7 @@ fn outcome_entries(project: &Project, result: &ProjectResult) -> (Vec<Entry>, Li
         out.push(Entry { module: module.clone(), key: "verdict".into(), value });
         let src = m.source.bytes();
         for d in &m.diagnostics {
-            let p = m.line_index.elm_position(src, d.primary.start);
+            let p = m.line_index.position(src, d.primary.start);
             let mut value = format!("{}:{} {}", p.line, p.col, d.message);
             for (span, text) in &d.labels {
                 value.push_str(&format!(" | {}-{} {text}", span.start, span.end));
@@ -492,8 +492,8 @@ impl<'a> Types<'a> {
             TypeView::Fn(..) => h = h.str("fn"),
             TypeView::Unit => h = h.str("unit"),
             TypeView::Tuple(_) => h = h.str("tuple"),
-            TypeView::Record { ext, written_ext, .. } => {
-                h = h.str("record").u64(u64::from(written_ext)).u64(u64::from(ext.is_some()));
+            TypeView::Record { ext, .. } => {
+                h = h.str("record").u64(u64::from(ext.is_some()));
                 // The field names, in the order `children` gives their types.
                 for f in self.field_names(t) {
                     h = h.str(f);
@@ -551,8 +551,7 @@ mod tests {
     use super::*;
 
     fn project(src: &str) -> Project {
-        let prelude = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/prelude");
-        crate::load::load_file(src.as_bytes().to_vec(), &prelude).expect("loads")
+        crate::load::load_file(src.as_bytes().to_vec())
     }
 
     fn options(seed: Option<u64>) -> Options {
@@ -688,7 +687,6 @@ mod tests {
                 t.intern(TypeNode::Record(Box::new(RecordType {
                     fields,
                     ext: None,
-                    written_ext: false,
                 })))
             })
         };

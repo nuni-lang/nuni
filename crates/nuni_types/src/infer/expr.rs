@@ -1,19 +1,16 @@
-//! The typing walk over expressions: Elm's constraint generation
-//! (`compiler/src/Type/Constrain/Expression.hs:40`, `constrain`), each constraint solved where
-//! Elm would emit it, in Elm's order, so a failure is reported where Elm
-//! reports it. A type an annotation gives is pushed into `if`, `case` and `let` bodies
-//! (`check`), as Elm's expected types are. Calls are walked iteratively (`expr`).
+//! The typing walk over expressions: each constraint is solved where it arises, so a failure is
+//! reported there. A type an annotation gives is pushed into `if`, `case` and `let` bodies
+//! (`check`). Calls are walked iteratively (`expr`).
 
 use super::*;
 
 impl Infer<'_> {
-    /// An expression's type. Calls are walked iteratively: an
-    /// operator chain of n terms is n nested calls with no syntactic limit, so the calls in a
-    /// call's function or argument position are taken from an explicit stack; every other
-    /// form recurses, bounded by the CST's nesting limit. The order is Elm's `constrainCall`
-    /// (`:184`), argument by argument: the function's type, then each argument's, the function
-    /// against `p -> r` and the argument against `p` (a failing argument poisons its own
-    /// class, I6).
+    /// An expression's type. Calls are walked iteratively: an operator chain of n terms is n nested
+    /// calls with no syntactic limit, so the calls in a call's function or argument position are
+    /// taken from an explicit stack; every other form recurses, bounded by the CST's nesting limit.
+    /// The order is argument by argument: the function's type, then each argument's, the function
+    /// against `p -> r` and the argument against `p` (a failing argument poisons its own class,
+    /// I6).
     pub(super) fn expr(&mut self, e: ExprId) -> Var {
         /// A call being checked: the next child to walk (0 the function, k the k-th argument)
         /// and the function type so far.
@@ -54,8 +51,8 @@ impl Infer<'_> {
                     let p = self.flex();
                     let r = self.flex();
                     let want = self.fresh(Content::Fn(p, r));
-                    // A function that is not one at the function, an argument that does not
-                    // fit at the argument (Elm's `constrainCall` and `CallArg` regions).
+                    // A function that is not one at the function, an argument that does not fit at
+                    // the argument.
                     let index = top.next - 1;
                     self.expect(f, want, hir.expr_span[func], Place::Callee { call, index });
                     self.expect(val, p, hir.expr_span[a], Place::Argument { call, index });
@@ -178,7 +175,7 @@ impl Infer<'_> {
             }
             ExprKind::Lambda { params, body } => self.function_type(params, body),
             ExprKind::Call { .. } => unreachable!("calls are walked by `expr`"),
-            // A kernel value is unconstrained (`Constrain/Expression.hs:49`, `CTrue`).
+            // A kernel value is unconstrained.
             ExprKind::Kernel(..) => self.flex(),
             ExprKind::Negate(x) => {
                 let n = self.number(at);
@@ -247,7 +244,7 @@ impl Infer<'_> {
             // `{ f = e, … }`: a closed record of the fields' types.
             ExprKind::Record(r) => {
                 let hir = self.hir;
-                // In name order, as Elm's `Map` of fields is constrained.
+                // In name order, so errors have one order.
                 let mut fields: Vec<(Symbol, ExprId)> = hir.pairs(r).collect();
                 fields.sort_by_key(|&(f, _)| self.rank(f));
                 let fields: Vec<(Symbol, Var)> =
@@ -258,8 +255,7 @@ impl Infer<'_> {
                     self.record(fields, self.empty_record)
                 }
             }
-            // `e.f`: `e` is `{ f : a | r }`, and the access is `a` (`constrain`, `Access`,
-            // `Constrain/Expression.hs:123`).
+            // `e.f`: `e` is `{ f : a | r }`, and the access is `a`.
             ExprKind::Access { record, field } => {
                 let fv = self.flex();
                 let ext = self.flex();
@@ -280,7 +276,7 @@ impl Infer<'_> {
             ExprKind::Update { record, fields } => {
                 let hir = self.hir;
                 let mut pairs: Vec<(Symbol, ExprId)> = hir.pairs(fields).collect();
-                // In name order, as Elm's `Map` of updates is constrained.
+                // In name order, so errors have one order.
                 pairs.sort_by_key(|&(f, _)| self.rank(f));
                 let ext = self.flex();
                 let vars: Vec<Var> = pairs.iter().map(|_| self.flex()).collect();
@@ -405,9 +401,9 @@ impl Infer<'_> {
         result
     }
 
-    /// Checks `\params -> body` against `want`, an annotation's type (Elm's `constrainDef` of
-    /// a `TypedDef`, `:555`): each parameter's pattern against its argument type, at the
-    /// pattern, then the body against the result type ([`Infer::check`]).
+    /// Checks `\params -> body` against `want`, an annotation's type: each parameter's pattern
+    /// against its argument type, at the pattern, then the body against the result type
+    /// ([`Infer::check`]).
     pub(super) fn check_function(
         &mut self,
         params: nuni_ir::Range<PatId>,
@@ -437,8 +433,8 @@ impl Infer<'_> {
     }
 
     /// Checks `e` against `want`, a type an annotation gives it: the branches of an `if` or a
-    /// `case`, and a `let`'s body, are each checked against it (Elm's `TypedIfBranch`,
-    /// `TypedCaseBranch`); any other expression's type is matched with it at the expression.
+    /// `case`, and a `let`'s body, are each checked against it; any other expression's type is
+    /// matched with it at the expression.
     pub(super) fn check(&mut self, e: ExprId, want: Var) {
         let hir = self.hir;
         match hir.exprs[e] {

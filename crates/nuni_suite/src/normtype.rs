@@ -1,7 +1,6 @@
-//! Normalized types: the one printer, parser and comparator for test headers and Gate B.
+//! Normalized types: the one printer, parser and comparator for test headers.
 //!
-//! Both sides of a parity comparison (types decoded from the oracle's `.elmi`, and types
-//! inferred by nuni) are brought into one canonical form, then compared structurally. The
+//! Both sides of a comparison (a header's types and those nuni infers) are brought into one canonical form, then compared structurally. The
 //! grammar:
 //!
 //! ```text
@@ -9,7 +8,7 @@
 //! F      ::= Con A+ | Var A+ | A
 //! A      ::= Con | Var | "()" | "(" T "," T ("," T)? ")" | "{" (Var "|")? Fields? "}" | "(" T ")"
 //! Fields ::= Name ":" T ("," Name ":" T)*
-//! Con    ::= Pkg ":" ModName "." Upper        (* one token, e.g. elm/core:Basics.Int *)
+//! Con    ::= Pkg ":" ModName "." Upper        (* one token, e.g. nuni/core:Basics.Int *)
 //! Var    ::= "t" Digit+
 //! ```
 //!
@@ -517,7 +516,7 @@ mod tests {
         }
     }
 
-    const INT: &str = "elm/core:Basics.Int";
+    const INT: &str = "nuni/core:Basics.Int";
 
     fn con(c: &str, args: Vec<RawType>) -> RawType {
         RawType::Con(c.to_owned(), args)
@@ -538,14 +537,14 @@ mod tests {
 
     #[test]
     fn prints_parentheses_exactly_where_needed() {
-        let maybe = |t| con("elm/core:Maybe.Maybe", vec![t]);
+        let maybe = |t| con("nuni/core:Maybe.Maybe", vec![t]);
         let t = fun(
             maybe(maybe(con(INT, vec![]))),
-            con("elm/core:List.List", vec![fun(var("a"), var("a"))]),
+            con("nuni/core:List.List", vec![fun(var("a"), var("a"))]),
         );
         assert_eq!(
             normalize(&t).to_string(),
-            "elm/core:Maybe.Maybe (elm/core:Maybe.Maybe elm/core:Basics.Int) -> elm/core:List.List (t0 -> t0)"
+            "nuni/core:Maybe.Maybe (nuni/core:Maybe.Maybe nuni/core:Basics.Int) -> nuni/core:List.List (t0 -> t0)"
         );
     }
 
@@ -555,7 +554,7 @@ mod tests {
             Some("r".into()),
             vec![("z".into(), var("a")), ("a".into(), con(INT, vec![]))],
         );
-        assert_eq!(normalize(&t).to_string(), "{ t0 | a : elm/core:Basics.Int, z : t1 }");
+        assert_eq!(normalize(&t).to_string(), "{ t0 | a : nuni/core:Basics.Int, z : t1 }");
         assert_eq!(normalize(&RawType::Record(None, vec![])).to_string(), "{}");
     }
 
@@ -566,16 +565,16 @@ mod tests {
         assert_eq!(parse(canonical).unwrap(), parse(spaced).unwrap());
         assert_eq!(parse(spaced).unwrap().to_string(), canonical);
         // Packages with uppercase authors, with no space after a field colon.
-        let tight = "{x:NoRedInk/elm-json-decode-pipeline:Json.Decode.Pipeline.T}";
+        let tight = "{x:NoRedInk/json-decode-pipeline:Json.Decode.Pipeline.T}";
         assert_eq!(
             parse(tight).unwrap().to_string(),
-            "{ x : NoRedInk/elm-json-decode-pipeline:Json.Decode.Pipeline.T }"
+            "{ x : NoRedInk/json-decode-pipeline:Json.Decode.Pipeline.T }"
         );
     }
 
     #[test]
     fn an_applied_variable_round_trips() {
-        for t in ["t0 t1", "t0 (t1 t2) -> t1 t2", "elm/core:List.List (t0 t1)"] {
+        for t in ["t0 t1", "t0 (t1 t2) -> t1 t2", "nuni/core:List.List (t0 t1)"] {
             assert_eq!(parse(t).unwrap().to_string(), t);
         }
     }
@@ -591,9 +590,9 @@ mod tests {
             "(t0, t1, t2, t3)",
             "{ x }",
             "t0 )",
-            "elm/core:Basics.Int -> ",
+            "nuni/core:Basics.Int -> ",
             "app:Main",
-            "elm/core:Basics.int",
+            "nuni/core:Basics.int",
         ] {
             assert!(parse(bad).is_err(), "{bad:?} should not parse");
         }
@@ -604,10 +603,10 @@ mod tests {
     use nuni_base::rng::SplitMix64 as Rng;
 
     const CONS: &[&str] = &[
-        "elm/core:Basics.Int",
-        "elm/core:Maybe.Maybe",
+        "nuni/core:Basics.Int",
+        "nuni/core:Maybe.Maybe",
         "app:Main.Tree",
-        "elm/json:Json.Decode.Decoder",
+        "nuni/json:Json.Decode.Decoder",
     ];
     const VARS: &[&str] = &["a", "b", "number", "comparable", "number1", "c"];
     const FIELDS: &[&str] = &["x", "y", "name", "age"];

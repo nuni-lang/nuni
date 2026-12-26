@@ -18,7 +18,7 @@ module Sqlite exposing
                 Sqlite.migrate
                     [ "create table links (id integer primary key, url text not null)" ]
                     database
-                    |> Task.andThen (\_ -> add "https://elm-lang.org" database)
+                    |> Task.andThen (\_ -> add "https://example.org" database)
                     |> Task.mapError Sqlite.errorToString
                     |> Task.andThen (\id -> Console.print (String.fromInt id))
 
@@ -53,7 +53,7 @@ module Sqlite exposing
 -}
 
 import Basics exposing (..)
-import Elm.Kernel.Host
+import Nuni.Kernel.Host
 import Host exposing (Sql(..), SqlDecoder(..), SqlMistake(..), Step(..), Stream(..))
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
@@ -431,7 +431,7 @@ ending what (Database id token) =
 
 sqlite : Int -> Int -> Int -> String -> String -> (Int -> String -> Int) -> Int
 sqlite =
-    Elm.Kernel.Host.sql
+    Nuni.Kernel.Host.sql
 
 
 pushAll : List ( String, Sql ) -> String -> String
@@ -462,24 +462,24 @@ pushAll values text =
 
 pushInt : String -> String -> Int -> Int -> String
 pushInt =
-    Elm.Kernel.Host.sqlPushInt
+    Nuni.Kernel.Host.sqlPushInt
 
 
 pushFloat : String -> String -> Float -> String
 pushFloat =
-    Elm.Kernel.Host.sqlPushFloat
+    Nuni.Kernel.Host.sqlPushFloat
 
 
 pushText : String -> String -> Int -> String -> String
 pushText =
-    Elm.Kernel.Host.sqlPushText
+    Nuni.Kernel.Host.sqlPushText
 
 
 countOf : String -> Int -> Int
 countOf =
-    Elm.Kernel.Host.sqlCount
+    Nuni.Kernel.Host.sqlCount
 
 
 intAt : String -> Int -> Int
 intAt =
-    Elm.Kernel.Host.sqlInt
+    Nuni.Kernel.Host.sqlInt

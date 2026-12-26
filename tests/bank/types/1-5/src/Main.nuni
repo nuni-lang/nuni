@@ -1,12 +1,12 @@
 -- expect: accept
 -- expect-type: v12 : { t0 | a : t1 } -> t2 -> t1
--- expect-type: v2 : t0 -> { a : elm/core:Basics.Int, b : elm/core:String.String }
+-- expect-type: v2 : t0 -> { a : nuni/core:Basics.Int, b : nuni/core:String.String }
 -- expect-type: v6 : app:Main.U
--- expect-type: v8 : elm/core:List.List elm/core:Basics.Int
--- expect-resolved: v12 = elm/core:Basics.add ; elm/core:Basics.add(_,_)
--- expect-resolved: v2 = app:Main.B,elm/core:Basics.append,elm/core:List.length ; elm/core:Basics.append(_,_) elm/core:Basics.append(_,_)
--- expect-resolved: v6 = app:Main.A,elm/core:Basics.eq,elm/core:String.length ; elm/core:Basics.eq(_,_)
--- expect-resolved: v8 = elm/core:List.cons,elm/core:Maybe.Just,elm/core:String.length ; elm/core:List.cons(_,elm/core:List.cons(_,_))
+-- expect-type: v8 : nuni/core:List.List nuni/core:Basics.Int
+-- expect-resolved: v12 = nuni/core:Basics.add ; nuni/core:Basics.add(_,_)
+-- expect-resolved: v2 = app:Main.B,nuni/core:Basics.append,nuni/core:List.length ; nuni/core:Basics.append(_,_) nuni/core:Basics.append(_,_)
+-- expect-resolved: v6 = app:Main.A,nuni/core:Basics.eq,nuni/core:String.length ; nuni/core:Basics.eq(_,_)
+-- expect-resolved: v8 = nuni/core:List.cons,nuni/core:Maybe.Just,nuni/core:String.length ; nuni/core:List.cons(_,nuni/core:List.cons(_,_))
 module Main exposing (..)
 
 

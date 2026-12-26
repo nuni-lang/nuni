@@ -38,7 +38,7 @@
 
 typedef uintptr_t nuni_w;
 
-/* What each thread that runs Elm code has of its own: a heap, above all, so that counts are plain
+/* What each thread that runs nuni code has of its own: a heap, above all, so that counts are plain
  * (cores.c). */
 #define NUNI_OWN static _Thread_local
 

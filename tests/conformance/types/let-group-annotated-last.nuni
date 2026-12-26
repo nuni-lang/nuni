@@ -1,6 +1,6 @@
 -- nuni-test: types.let.annotation
 -- expect: accept
--- expect-type: f : elm/core:Basics.Int -> elm/core:Basics.Int
+-- expect-type: f : nuni/core:Basics.Int -> nuni/core:Basics.Int
 -- expect-resolved: f = ;
 -- regress: M4-CP3-R1-B1
 module Main exposing (..)

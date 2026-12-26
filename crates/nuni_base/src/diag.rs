@@ -1,10 +1,9 @@
 //! Diagnostics: what every phase reports, and the phase order verdicts are built on.
 //!
-//! The phase order is the order in which Elm 0.19.1 *evaluates* its checks, each one
-//! short-circuiting the next (`compiler/src/Compile.hs:44-45`): syntax, imports,
-//! canonicalization (names), type checking, pattern exhaustiveness ("nitpick"), and the
-//! `main` checks done during optimization. A module's verdict is derived from the earliest
-//! phase that reported an error (see `nuni_driver`), so this order is load-bearing for parity.
+//! The phase order is the order in which the checks are evaluated, each one short-circuiting the
+//! next: syntax, imports, canonicalization (names), type checking, pattern exhaustiveness
+//! ("nitpick"), and the `main` checks done during optimization. A module's verdict is derived from
+//! the earliest phase that reported an error (see `nuni_driver`), so this order decides verdicts.
 
 use crate::Span;
 
@@ -21,10 +20,10 @@ pub enum Phase {
     Types,
     /// Pattern-match exhaustiveness and redundancy.
     Patterns,
-    /// The Elm-compatibility checks on `main`.
+    /// The checks on `main`.
     Main,
-    /// nuni's backend (lowering, monomorphization, C): not an Elm phase, so it is not in
-    /// [`Phase::ALL`] (the frontend's `--through`, parity records and the bank's spread).
+    /// nuni's backend (lowering, monomorphization, C): not a phase of the frontend, so it is not in
+    /// [`Phase::ALL`] (`--through`, records and the bank's spread).
     Backend,
 }
 
@@ -33,7 +32,7 @@ impl Phase {
     pub const ALL: [Phase; 6] =
         [Phase::Syntax, Phase::Imports, Phase::Names, Phase::Types, Phase::Patterns, Phase::Main];
 
-    /// The lowercase name used in parity records, conformance headers and `check`'s output.
+    /// The lowercase name used in records, conformance headers and `check`'s output.
     pub fn as_str(self) -> &'static str {
         match self {
             Phase::Syntax => "syntax",
@@ -93,22 +92,20 @@ pub mod codes {
     pub const MODULE_NAME_MISMATCH: DiagCode = DiagCode(1008);
     /// A declaration that does not start at column 1.
     pub const DECLARATION_INDENTED: DiagCode = DiagCode(1009);
-    /// A module in a source directory with no `module` header (Elm: MODULE NAME MISSING).
+    /// A module in a source directory with no `module` header.
     pub const MODULE_NAME_MISSING: DiagCode = DiagCode(1010);
     /// A malformed name: `_x`, `.if`, or a dot after an upper name with no name after it.
     pub const BAD_NAME: DiagCode = DiagCode(1011);
-    /// A malformed number literal (`Parse/Number.hs`).
+    /// A malformed number literal.
     pub const BAD_NUMBER: DiagCode = DiagCode(1012);
     /// An unknown or malformed escape in a string or char literal.
     pub const BAD_ESCAPE: DiagCode = DiagCode(1013);
     /// A char literal that does not hold exactly one character.
     pub const BAD_CHAR: DiagCode = DiagCode(1014);
-    /// A port or a `port module` of Elm.
-    pub const NO_PORTS: DiagCode = DiagCode(1015);
-    /// A source file that is not valid UTF-8 (Elm refuses to read it).
+    /// A source file that is not valid UTF-8.
     pub const NOT_UTF8: DiagCode = DiagCode(1019);
 
-    // 2xxx — imports (`builder/src/Build.hs:268-309`).
+    // 2xxx — imports.
     /// An import of a module that no source directory, direct dependency or kernel file has.
     pub const IMPORT_NOT_FOUND: DiagCode = DiagCode(2001);
     /// An import of a name that is both a local module and a dependency's exposed module.
@@ -212,11 +209,11 @@ pub mod codes {
     pub const TYPE_MISMATCH: DiagCode = DiagCode(4001);
     /// A type that would have to contain itself.
     pub const INFINITE_TYPE: DiagCode = DiagCode(4002);
-    /// A `let` annotation's type variable that stands for a type from outside the
-    /// definition (more general than the definition is; Elm crashes, `Solve.hs` `isGeneric`).
+    /// A `let` annotation's type variable that stands for a type from outside the definition (more
+    /// general than the definition is).
     pub const ESCAPED_TYPE_VARIABLE: DiagCode = DiagCode(4003);
     /// A record extension filled with a type that is not a record (`E Int` for
-    /// `type alias E r = { r | x : Int }`; Elm crashes, `Type/Type.hs:413`).
+    /// `type alias E r = { r | x : Int }`).
     pub const BAD_EXTENSION: DiagCode = DiagCode(4004);
     /// A class predicate on a type no instance covers: a type constructor without one, a
     /// function, a record, a tuple or `()`.
@@ -245,10 +242,8 @@ pub mod codes {
     pub const UNSAFE_PATTERN: DiagCode = DiagCode(5003);
 
     // 6xxx — `main`.
-    /// A `main` that is neither a `VirtualDom.Node` nor a `Platform.Program`.
+    /// A `main` that is neither a `Task String ()` nor a `String`.
     pub const BAD_MAIN_TYPE: DiagCode = DiagCode(6001);
-    /// A `Platform.Program` whose flags JSON cannot carry.
-    pub const BAD_FLAGS: DiagCode = DiagCode(6002);
     /// A `main` in a recursive group.
     pub const BAD_MAIN: DiagCode = DiagCode(6003);
 
@@ -429,15 +424,15 @@ mod tests {
     }
 
     #[test]
-    fn phase_order_is_elm_evaluation_order() {
-        // Patterns (nitpick) runs before the `main` checks (optimize) in Compile.hs.
+    fn phase_order_is_evaluation_order() {
+        // Patterns runs before the `main` checks.
         assert!(Phase::Types < Phase::Patterns);
         assert!(Phase::Patterns < Phase::Main);
         assert!(Phase::Syntax < Phase::Imports && Phase::Imports < Phase::Names);
     }
 
     #[test]
-    fn the_backend_follows_every_elm_phase_and_is_none_of_them() {
+    fn the_backend_follows_every_phase_and_is_none_of_them() {
         assert!(Phase::ALL.iter().all(|&p| p < Phase::Backend));
         assert!(!Phase::ALL.contains(&Phase::Backend));
         assert_eq!(Phase::parse("backend"), None);

@@ -16,11 +16,11 @@ fn check(bytes: &[u8]) -> SyntaxTree {
         .tokens
         .verify(src.len())
         .unwrap_or_else(|e| panic!("I1 on {:?}: {e}", String::from_utf8_lossy(bytes)));
-    // The lexer's incremental Elm columns equal `LineIndex`'s, which scans from the line start.
+    // The lexer's incremental columns equal `LineIndex`'s, which scans from the line start.
     let index = nuni_base::LineIndex::new(src.bytes(), &lexed.tokens.cr_ranges);
     for (k, &t) in lexed.tokens.sig.iter().enumerate() {
         let at = lexed.tokens.start[t as usize];
-        let want = index.elm_position(src.bytes(), at).col;
+        let want = index.position(src.bytes(), at).col;
         let got = lexed.tokens.sig_col[k] & nuni_syntax::COL_MASK;
         assert_eq!(
             got,
@@ -75,7 +75,7 @@ fn seeded_inputs_round_trip() {
             let bytes: Vec<u8> = (0..n).map(|_| r.next_u64() as u8).collect();
             check(&bytes);
         }
-        // Bytes from an Elm-flavoured alphabet, which reach deeper into the grammar.
+        // Bytes from an alphabet of nuni's, which reach deeper into the grammar.
         for _ in 0..500 {
             let n = r.below(80);
             let bytes: Vec<u8> = (0..n).map(|_| alphabet[r.below(alphabet.len())]).collect();
@@ -158,7 +158,7 @@ fn the_first_declaration_must_start_at_column_1() {
 
 #[test]
 fn a_carriage_return_counts_inside_single_line_strings_only() {
-    // Elm: `\r` in whitespace adds no column; in a single-line string or a comment it adds one.
+    // `\r` in whitespace adds no column; in a single-line string or a comment it adds one.
     let src = SourceText::new(b"x = \"a\rb\" y\n".to_vec()).unwrap();
     let lexed = lex(&src, FileId(0));
     let y = lexed
@@ -189,10 +189,10 @@ fn a_module_needs_a_declaration() {
     }
 }
 
-/// `sig_col`'s position bit: set when a token starts exactly where the previous significant
-/// token ended in Elm's (row, column) coordinates; a bare `\r` adds no column.
+/// `sig_col`'s position bit: set when a token starts exactly where the previous significant token
+/// ended in (row, column) coordinates; a bare `\r` adds no column.
 #[test]
-fn the_position_bit_follows_elm_positions() {
+fn the_position_bit_follows_positions() {
     let bit = |src: &str, nth: usize| {
         let text = SourceText::new(src.as_bytes().to_vec()).unwrap();
         lex(&text, FileId(0)).tokens.sig_col[nth] & nuni_syntax::POS_ADJACENT != 0
@@ -225,8 +225,8 @@ fn name_syms_cover_fields_and_operators() {
     assert_eq!(names, want.map(|(q, n)| (q.map(str::to_owned), n.to_owned())));
 }
 
-/// Each lexical rule, by the diagnostic the lexer alone gives (no parser involved). Expected
-/// codes come from elm 0.19.1's lexical rules (`Parse/Number.hs`, `String.hs`, `Variable.hs`).
+/// Each lexical rule, by the diagnostic the lexer alone gives (no parser involved). Expected codes
+/// come from the lexical rules.
 #[test]
 fn lexical_errors_by_rule() {
     use nuni_base::codes::*;
@@ -296,7 +296,7 @@ fn token_classes() {
         kinds("( ) [ ] { } , \\ _"),
         [LParen, RParen, LBracket, RBracket, LBrace, RBrace, Comma, Backslash, Underscore]
     );
-    // Neither is a word of nuni, as they are of Elm.
+    // Neither is a word of nuni.
     assert_eq!(kinds("port [glsl| a"), [LowerName, LBracket, LowerName, Bar, LowerName]);
     assert_eq!(kinds("{-| d -} x"), [DocComment, LowerName]);
     assert_eq!(kinds("A.B.c D.E"), [QualLower, QualUpper]);
@@ -317,13 +317,12 @@ fn operator_runs_are_named_on_their_first_character() {
         .filter(|(t, _)| lexed.tokens.kind[**t as usize].is_op_char())
         .map(|(_, &(_, n))| lexed.names.resolve(nuni_base::LocalSym::from_u32(n)).to_owned())
         .collect();
-    // `::--` is the uncut run (Elm's `chompOps`), though `--` starts a comment here.
+    // `::--` is the uncut run, though `--` starts a comment here.
     assert_eq!(ops, ["<|.", "::--"]);
 }
 
-/// Strings step over whole characters by the start byte's width, as Elm does (`Parse/String.hs`
-/// `getCharWidth`), even when a byte inside the step is `"`, `\` or a newline. Expected tokens
-/// are worked by hand: `\xE0` is 3 wide, `\xF0` 4 wide.
+/// Strings step over whole characters by the start byte's width, even when a byte inside the step
+/// is `"`, `\` or a newline. Expected tokens are worked by hand: `\xE0` is 3 wide, `\xF0` 4 wide.
 #[test]
 fn strings_step_over_whole_characters() {
     // regress: aa48e73
@@ -426,7 +425,7 @@ fn the_tree_is_never_deeper_than_the_limit_and_the_limit_is_tight() {
 
 #[test]
 fn the_adversarial_shapes_parse_without_diagnostics() {
-    // S5 at the plan's sizes: no `Limit` (I5) and no syntax error, since each is valid Elm.
+    // S5 at the plan's sizes: no `Limit` (I5) and no syntax error, since each is valid.
     on_big_stack(|| {
         let shapes = [
             ("nesting 500 deep", format!("x =\n    {}1{}\n", "(".repeat(500), ")".repeat(500))),
