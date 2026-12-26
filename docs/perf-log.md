@@ -206,13 +206,13 @@ is 10 % larger, not from this but from `Task.andThen`, whose copies became large
 
 ## Rejected
 
-- **A `Dict` as a B-tree** (branch `btree-dict`): up to 16 entries a node, side by side in a list, integer and string keys
+- **A `Dict` as a B-tree**: up to 16 entries a node, side by side in a list, integer and string keys
   found and entries shifted by C. Faster at 1,000,000 integers (counted 549 → 265 ns, looked up 363 → 209) and in
   order (100 keys 86 → 67), about as fast for 1,000 keys. But a node is two objects, and the search does more than the
   tree's steps down nodes that are in the cache. M cycles: front end checking itself 401 → 425, `bench/compiler`
   240 → 260, Lua's tables 1,712 → 1,790, grid 257 → 309, log analyzer 6,180 → 6,225, Lookup 1.9 to 2.0, Tree 2.1 to 2.2,
   Words 0.98. Nodes of 8 were slower and of 32 about the same (Lookup 1.87, Tree 1.99).
-- **A `Dict` found by hashes** for `Int`, `Char` and `String` keys (branch `hash-dict`): up to 32 keys in order, more in
+- **A `Dict` found by hashes** for `Int`, `Char` and `String` keys: up to 32 keys in order, more in
   hash tables under 16-way nodes, sorted by a radix sort when read in order. Large ones gain much, ns a key, tree and
   hash: 100,000 integers counted 185 and 48, looked up 105 and 24; strings 282 and 126, 208 and 72. But making four keys
   costs 57 and 119, and reading 100 in order 86 and 1,430. Programs do more of the second, M cycles: log analyzer

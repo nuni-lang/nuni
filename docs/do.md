@@ -108,5 +108,5 @@ instead of 2.4.
   left, and the text is 2 % shorter in 3 % more lines. But a step of a type of its own is a function that has to be
   made, where a call of an alias is only a call: 11 % more instructions and 7 % more time for the whole front end. The compiler could do without that
   function: a definition that gives a function in a type of one constructor would take that function's parameters too.
-  Until then `Infer/` stays as it was; the other version is the branch `infer-do`.
+  Until then `Infer/` stays as it was.
 - The names of the front end use it with `Result` in six places.
