@@ -109,7 +109,7 @@ called again after each change. Who gives back the value as it was has changed n
                         Nothing
             )
 
-A task cancelled while it waits has taken nothing. `Task.timeout 100 (take queue)` gives the item or
+A task cancelled while it waits has taken nothing. `Task.timeout (Duration.seconds 1) (take queue)` gives the item or
 leaves it, even inside more timeouts, and with a `Task.map` after the take. If there is more work inside
 the timeout or race, such as an `andThen`, cancellation during that work does not put the item back.
 

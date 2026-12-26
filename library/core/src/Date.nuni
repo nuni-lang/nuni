@@ -1,0 +1,472 @@
+module Date exposing
+    ( Date, from, fromIso, toIso
+    , year, month, day, weekday, Month(..), Weekday(..), monthToInt, monthFromInt
+    , addDays, addMonths, addYears, daysFrom
+    , toUnixDays, fromUnixDays
+    )
+
+{-| Days of the calendar, such as a birthday. Which day it is now depends on where: see `Zone.at`.
+
+
+# Making them
+
+@docs Date, from, fromIso, toIso
+
+
+# Their parts
+
+@docs year, month, day, weekday, Month, Weekday, monthToInt, monthFromInt
+
+
+# Calculating
+
+The later of two dates is the greater.
+
+@docs addDays, addMonths, addYears, daysFrom
+
+
+# As numbers
+
+@docs toUnixDays, fromUnixDays
+
+-}
+
+import Basics exposing (..)
+import Codec exposing (Decode, Encode)
+import Iso
+import Maybe exposing (Maybe(..))
+import Result
+import String exposing (String)
+
+
+{-| A day from the year -999,999 to 999,999, by the calendar we use now also for the time before it was introduced. Inside it is the number of
+days since 1 January 1970.
+-}
+type Date
+    = Date Int
+    deriving (Ord)
+
+
+{-| In JSON it is an ISO text.
+-}
+instance Encode Date where
+    encode date to =
+        Codec.encode (toIso date) to
+
+
+instance Decode Date where
+    decode r =
+        Codec.check (\text -> Result.fromMaybe "expected a date, as 2026-12-26" (fromIso text)) r
+
+
+{-| -}
+type Month
+    = January
+    | February
+    | March
+    | April
+    | May
+    | June
+    | July
+    | August
+    | September
+    | October
+    | November
+    | December
+    deriving (Ord)
+
+
+{-| -}
+type Weekday
+    = Monday
+    | Tuesday
+    | Wednesday
+    | Thursday
+    | Friday
+    | Saturday
+    | Sunday
+    deriving (Ord)
+
+
+{-| A year, a month and a day of it, or `Nothing` if the month has no such day.
+
+    Date.from 2028 February 29
+    -- Just that day
+
+    Date.from 2026 February 29
+    -- Nothing
+
+-}
+from : Int -> Month -> Int -> Maybe Date
+from y m d =
+    if y < -999999 || y > 999999 || d < 1 || d > daysIn y (monthToInt m) then
+        Nothing
+
+    else
+        Just (Date (daysTo y (monthToInt m) d))
+
+
+{-| Read `2026-12-26`.
+-}
+fromIso : String -> Maybe Date
+fromIso text =
+    let
+        signed =
+            String.startsWith "-" text || String.startsWith "+" text
+
+        size =
+            if signed then
+                7
+
+            else
+                4
+
+        years =
+            Iso.digits (String.slice (size - (if signed then 6 else 4)) size text)
+    in
+    case ( years, String.split "-" (String.dropLeft size text) ) of
+        ( Just y, [ "", mm, dd ] ) ->
+            if String.length mm /= 2 || String.length dd /= 2 || (y == 0 && String.startsWith "-" text) then
+                Nothing
+
+            else
+                case ( Maybe.andThen monthFromInt (Iso.digits mm), Iso.digits dd ) of
+                    ( Just m, Just d ) ->
+                        from
+                            (if String.startsWith "-" text then
+                                negate y
+
+                             else
+                                y
+                            )
+                            m
+                            d
+
+                    _ ->
+                        Nothing
+
+        _ ->
+            Nothing
+
+
+{-| As `2026-12-26` (ISO 8601). A year before 0 or after 9999 has a sign and six digits: `+012026-12-26`.
+-}
+toIso : Date -> String
+toIso (Date n) =
+    let
+        ( y, m, d ) =
+            parts n
+
+        years =
+            if y < 0 then
+                "-" ++ Iso.pad 6 (negate y)
+
+            else if y > 9999 then
+                "+" ++ Iso.pad 6 y
+
+            else
+                Iso.pad 4 y
+    in
+    years ++ "-" ++ Iso.pad 2 m ++ "-" ++ Iso.pad 2 d
+
+
+{-| The year before 1 is 0, and -1 the one before that.
+-}
+year : Date -> Int
+year (Date n) =
+    let
+        ( y, _, _ ) =
+            parts n
+    in
+    y
+
+
+{-| -}
+month : Date -> Month
+month (Date n) =
+    let
+        ( _, m, _ ) =
+            parts n
+    in
+    Maybe.withDefault January (monthFromInt m)
+
+
+{-| The day of the month, from 1 on.
+-}
+day : Date -> Int
+day (Date n) =
+    let
+        ( _, _, d ) =
+            parts n
+    in
+    d
+
+
+{-| -}
+weekday : Date -> Weekday
+weekday (Date n) =
+    -- 1 January 1970 was a Thursday.
+    case modBy 7 (n + 3) of
+        0 ->
+            Monday
+
+        1 ->
+            Tuesday
+
+        2 ->
+            Wednesday
+
+        3 ->
+            Thursday
+
+        4 ->
+            Friday
+
+        5 ->
+            Saturday
+
+        _ ->
+            Sunday
+
+
+{-| 1 for January.
+-}
+monthToInt : Month -> Int
+monthToInt m =
+    case m of
+        January ->
+            1
+
+        February ->
+            2
+
+        March ->
+            3
+
+        April ->
+            4
+
+        May ->
+            5
+
+        June ->
+            6
+
+        July ->
+            7
+
+        August ->
+            8
+
+        September ->
+            9
+
+        October ->
+            10
+
+        November ->
+            11
+
+        December ->
+            12
+
+
+{-| -}
+monthFromInt : Int -> Maybe Month
+monthFromInt n =
+    case n of
+        1 ->
+            Just January
+
+        2 ->
+            Just February
+
+        3 ->
+            Just March
+
+        4 ->
+            Just April
+
+        5 ->
+            Just May
+
+        6 ->
+            Just June
+
+        7 ->
+            Just July
+
+        8 ->
+            Just August
+
+        9 ->
+            Just September
+
+        10 ->
+            Just October
+
+        11 ->
+            Just November
+
+        12 ->
+            Just December
+
+        _ ->
+            Nothing
+
+
+{-| So many days later, or earlier if it is below 0.
+-}
+addDays : Int -> Date -> Date
+addDays n (Date days) =
+    Date (clamp first last (days + clamp (first - last) (last - first) n))
+
+
+{-| The same day so many months later, or the month's last if it has no such day: a month after 31 January is 28 or 29 February.
+
+So go from the first date each time to get several: from 28 February you do not get back to the 31st.
+
+-}
+addMonths : Int -> Date -> Date
+addMonths n (Date days) =
+    let
+        ( y, m, d ) =
+            parts days
+
+        count =
+            y * 12 + (m - 1) + clamp -30000000 30000000 n
+
+        there =
+            Iso.floorDiv count 12
+
+        then_ =
+            modBy 12 count + 1
+    in
+    if there < -999999 then
+        Date first
+
+    else if there > 999999 then
+        Date last
+
+    else
+        Date (daysTo there then_ (min d (daysIn there then_)))
+
+
+{-| The same day so many years later, or 28 February for the 29th if there is none.
+-}
+addYears : Int -> Date -> Date
+addYears n date =
+    addMonths (12 * clamp -2500000 2500000 n) date
+
+
+{-| How many days it is from the first to the second: below 0 if the second is earlier.
+-}
+daysFrom : Date -> Date -> Int
+daysFrom (Date a) (Date b) =
+    b - a
+
+
+{-| The days since 1 January 1970, to store or count by.
+-}
+toUnixDays : Date -> Int
+toUnixDays (Date n) =
+    n
+
+
+{-| The other way.
+-}
+fromUnixDays : Int -> Date
+fromUnixDays n =
+    Date (clamp first last n)
+
+
+first : Int
+first =
+    daysTo -999999 1 1
+
+
+last : Int
+last =
+    daysTo 999999 12 31
+
+
+daysIn : Int -> Int -> Int
+daysIn y m =
+    if m == 2 then
+        if modBy 4 y == 0 && (modBy 100 y /= 0 || modBy 400 y == 0) then
+            29
+
+        else
+            28
+
+    else if m == 4 || m == 6 || m == 9 || m == 11 then
+        30
+
+    else
+        31
+
+
+{-| Days since 1970. Years are taken from March on, so that the day that may be missing is the last, and 400 of them have as
+many days as any other 400.
+-}
+daysTo : Int -> Int -> Int -> Int
+daysTo y m d =
+    let
+        from_ =
+            if m <= 2 then
+                y - 1
+
+            else
+                y
+
+        era =
+            Iso.floorDiv from_ 400
+
+        yearOfEra =
+            from_ - era * 400
+
+        dayOfYear =
+            (153 * modBy 12 (m + 9) + 2) // 5 + d - 1
+    in
+    era * 146097 + yearOfEra * 365 + yearOfEra // 4 - yearOfEra // 100 + dayOfYear - 719468
+
+
+{-| The year, month and day.
+-}
+parts : Int -> ( Int, Int, Int )
+parts days =
+    let
+        all =
+            days + 719468
+
+        era =
+            Iso.floorDiv all 146097
+
+        dayOfEra =
+            all - era * 146097
+
+        yearOfEra =
+            (dayOfEra - dayOfEra // 1460 + dayOfEra // 36524 - dayOfEra // 146096) // 365
+
+        dayOfYear =
+            dayOfEra - (365 * yearOfEra + yearOfEra // 4 - yearOfEra // 100)
+
+        fromMarch =
+            (5 * dayOfYear + 2) // 153
+
+        m =
+            modBy 12 (fromMarch + 2) + 1
+    in
+    ( yearOfEra
+        + era
+        * 400
+        +
+            (if m <= 2 then
+                1
+
+             else
+                0
+            )
+    , m
+    , dayOfYear - (153 * fromMarch + 2) // 5 + 1
+    )

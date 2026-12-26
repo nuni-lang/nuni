@@ -5,6 +5,7 @@ module Main exposing (main)
 import Bitwise
 import Bytes exposing (Bytes)
 import Console
+import Duration
 import Env
 import File
 import Sink
@@ -165,7 +166,7 @@ main =
                 (\connection ->
                     do
                         tell "wait " connection
-                        Stream.collect connection.input |> said |> Task.timeout 50
+                        Stream.collect connection.input |> said |> Task.timeout (Duration.milliseconds 50)
                 )
             )
             Debug.toString
@@ -174,7 +175,7 @@ main =
                 (\connection ->
                     do
                         tell "take 9" connection
-                        gone <- Sink.write long connection.output |> said |> Task.timeout 30
+                        gone <- Sink.write long connection.output |> said |> Task.timeout (Duration.milliseconds 30)
                         after <- tell "more" connection |> Task.attempt
                         Task.succeed ( gone, after )
                 )

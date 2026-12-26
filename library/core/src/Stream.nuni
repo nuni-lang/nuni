@@ -68,6 +68,7 @@ in it at once. A group never waits to become larger.
 
 import Basics exposing (..)
 import Bytes
+import Duration exposing (Duration)
 import Host exposing (Bytes, Sink(..), Step(..), Stream(..), Task)
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
@@ -500,11 +501,11 @@ unfoldFrom f state =
             )
 
 
-{-| 1, 2, 3 and so on, one after each wait of so many milliseconds. It has no end.
+{-| 1, 2, 3 and so on, one after each wait. It has no end.
 -}
-every : Float -> Stream x Int
-every ms =
-    unfold (\n -> Task.map (\_ -> Just ( n, n + 1 )) (Task.sleep ms)) 1
+every : Duration -> Stream x Int
+every pause =
+    unfold (\n -> Task.map (\_ -> Just ( n, n + 1 )) (Task.sleep pause)) 1
 
 
 {-| Get something, make a stream with it, and give it back when that is closed, whatever happens.
@@ -1636,16 +1637,16 @@ takenNow ((Heap _ some) as heap) ok err =
                     ok (More values (taken heap))
 
 
-{-| Fails if nothing comes for so many milliseconds.
+{-| Fails if nothing comes for so long.
 -}
-timeout : Float -> x -> Stream x a -> Stream x a
-timeout ms tooLate stream =
-    Stream (\scope -> timeoutFrom ms tooLate (Host.open stream scope))
+timeout : Duration -> x -> Stream x a -> Stream x a
+timeout limit_ tooLate stream =
+    Stream (\scope -> timeoutFrom limit_ tooLate (Host.open stream scope))
 
 
-timeoutFrom : Float -> x -> Task x (Step x a) -> Task x (Step x a)
-timeoutFrom ms tooLate from =
-    Task.timeout ms from
+timeoutFrom : Duration -> x -> Task x (Step x a) -> Task x (Step x a)
+timeoutFrom limit_ tooLate from =
+    Task.timeout limit_ from
         |> Task.andThen
             (\got ->
                 case got of
@@ -1656,10 +1657,10 @@ timeoutFrom ms tooLate from =
                         Task.succeed End
 
                     Just (More list next) ->
-                        Task.succeed (More list (timeoutFrom ms tooLate next))
+                        Task.succeed (More list (timeoutFrom limit_ tooLate next))
 
                     Just (Bulk { pieces }) ->
-                        timeoutFrom ms tooLate pieces
+                        timeoutFrom limit_ tooLate pieces
             )
 
 

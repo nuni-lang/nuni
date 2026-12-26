@@ -17,7 +17,7 @@ The plan of 2026-12-26; what is built says so. First comes what only C can do, t
 ## 1. `Crypto`: built
 
 ```nuni
-module Crypto exposing (Hash, sha256, sha512, sha1, hmacSha256, hashing, hash, equal, hashPassword, checkPassword, pbkdf2Sha256)
+module Crypto exposing (Hash, sha256, sha512, sha1, hmacSha256, hashing, hash, equal, Password, PasswordHash, hashPassword, checkPassword, pbkdf2Sha256)
 
 sha256 : Hash
 sha512 : Hash
@@ -31,8 +31,8 @@ pbkdf2Sha256 : { salt : Bytes, rounds : Int, length : Int } -> Bytes -> Bytes  -
 
 equal : Bytes -> Bytes -> Bool             -- takes as long wherever they differ
 
-hashPassword : String -> Task x String     -- Argon2id, with its salt and settings in the text
-checkPassword : String -> String -> Task x Bool  -- the hash first
+hashPassword : Password -> Task x PasswordHash     -- Argon2id, with its salt and settings in the hash
+checkPassword : Password -> PasswordHash -> Task x Bool
 ```
 
 A password takes 13 ms and 19 MB on purpose (what OWASP recommends), so it is a `Task` on a thread of its own and no request waits
@@ -101,7 +101,7 @@ Many files in one: tar and ZIP, written in nuni over `Compress`, but for the CRC
 module Archive exposing (File, file, fromDisk, tar, zip, readTar, Zip, openZip, files, content, Error(..), errorToString)
 
 type alias File =
-    { name : String, size : Int, modified : Time.Posix }
+    { name : String, size : Int, modified : Instant }
 
 -- Writing: each file with its content, as a stream. A tar needs the size first; a ZIP does not look at it.
 tar : Stream x ( File, Stream x Bytes ) -> Stream x Bytes

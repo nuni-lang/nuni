@@ -90,7 +90,7 @@ add item items =
 
 
 {-| Takes the first item. While there is none, the task waits. As with `Cell.wait`, one that is cancelled has taken
-nothing, also in `Task.timeout 100 (Queue.take queue)`.
+nothing, also in `Task.timeout (Duration.seconds 1) (Queue.take queue)`.
 -}
 take : Queue a -> Task x a
 take (Queue _ cell) =
@@ -114,7 +114,7 @@ take (Queue _ cell) =
 {-| Takes all items there are now, the first first. It does not wait: that may be none.
 
     do
-        Task.sleep 1000
+        Task.sleep (Duration.seconds 1)
         hits <- Queue.takeAll queue
         save hits
 

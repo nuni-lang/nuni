@@ -4,6 +4,7 @@ module Main exposing (main)
 
 import Bytes exposing (Bytes)
 import Console
+import Duration
 import File
 import Process
 import Sink
@@ -83,7 +84,7 @@ main =
                 )
             )
         , show "left running" (sh "sleep 60" (\_ -> Task.succeed ()))
-        , show "timeout" (Task.timeout 20 (sh "sleep 60" Process.wait))
+        , show "timeout" (Task.timeout (Duration.milliseconds 20) (sh "sleep 60" Process.wait))
         , show "stopped" (sh "sleep 60" (\child -> Process.stop child |> Task.andThen (\_ -> Process.wait child)))
         , show "told" (sh "trap 'echo bye; exit 3' TERM; echo up; while :; do sleep 0.01; done" (\child -> Stream.first child.stdout |> Task.andThen (\_ -> Process.stop child) |> Task.mapError Stream.errorToString |> Task.andThen (\_ -> text child.stdout)))
         , show "gone" (sh "exit 0" (\child -> Process.wait child |> Task.andThen (\_ -> write long child)))

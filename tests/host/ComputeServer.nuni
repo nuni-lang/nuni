@@ -6,6 +6,7 @@ import Bytes
 import Cell exposing (Cell)
 import Console
 import Dict exposing (Dict)
+import Duration
 import Env
 import Sink
 import Stream
@@ -50,7 +51,7 @@ handle seen connection =
                         (Task.compute (\_ -> List.length (sieve (String.length text * 40))))
                         (Task.compute (\_ -> Dict.union (index lines) before))
                 Cell.update (\old -> ( Dict.union words old, () )) seen
-                _ <- Task.timeout 1 (Task.compute (\_ -> index (List.concat (List.repeat 60 lines))))
+                _ <- Task.timeout (Duration.milliseconds 1) (Task.compute (\_ -> index (List.concat (List.repeat 60 lines))))
                 Sink.write (Bytes.fromString (String.fromInt primes ++ " " ++ String.fromInt (List.length (Dict.keys words) - Dict.size words))) connection.output
     in
     answer |> Task.onError (\_ -> Task.succeed ())
@@ -74,7 +75,7 @@ endless : Tcp.Connection -> Task Never ()
 endless connection =
     do
         first <- Stream.first connection.input |> Task.onError (\_ -> Task.succeed Nothing)
-        _ <- Task.timeout 5 (Task.compute (\_ -> forever (Bytes.width (Maybe.withDefault Bytes.empty first))))
+        _ <- Task.timeout (Duration.milliseconds 5) (Task.compute (\_ -> forever (Bytes.width (Maybe.withDefault Bytes.empty first))))
         Sink.write (Bytes.fromString "left") connection.output |> Task.onError (\_ -> Task.succeed ())
 
 

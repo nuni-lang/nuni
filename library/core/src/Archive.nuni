@@ -42,9 +42,11 @@ import Bytes
 import Cell exposing (Cell)
 import Compress
 import Descriptor
+import Duration
 import Dict exposing (Dict)
 import File
 import Host exposing (Bytes, Step(..), Stream(..), Task)
+import Instant exposing (Instant)
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
 import Nuni.Kernel.Host
@@ -52,14 +54,13 @@ import Result exposing (Result(..))
 import Stream
 import String exposing (String)
 import Task
-import Time
 import Tuple
 
 
 {-| What an archive says of a file: its name, its size in bytes, and when it was last changed.
 -}
 type alias File =
-    { name : String, size : Int, modified : Time.Posix }
+    { name : String, size : Int, modified : Instant }
 
 
 {-| Why an archive cannot be read: its file does not open, it is damaged or uses something unusual, or a name in it leads
@@ -94,7 +95,7 @@ errorToString error =
 -}
 file : String -> Bytes -> ( File, Stream x Bytes )
 file name bytes =
-    ( { name = name, size = Bytes.width bytes, modified = Time.now () }, Stream.fromList [ bytes ] )
+    ( { name = name, size = Bytes.width bytes, modified = Instant.now () }, Stream.fromList [ bytes ] )
 
 
 {-| A file from the disk, under the name that comes first. It is read when its turn comes.
@@ -233,7 +234,7 @@ tarHeader : File -> Bytes
 tarHeader about =
     let
         seconds =
-            floorDiv (Time.posixToMillis about.modified) 1000
+            floorDiv (Duration.inWholeMicroseconds (Instant.toUnix about.modified)) 1000000
 
         size =
             max 0 about.size
@@ -383,7 +384,7 @@ zipFile written ( about, bytes ) =
             Bytes.fromString about.name
 
         seconds =
-            floorDiv (Time.posixToMillis about.modified) 1000
+            floorDiv (Duration.inWholeMicroseconds (Instant.toUnix about.modified)) 1000000
 
         -- The time in UTC, as the other one is in no zone.
         exact =
@@ -809,8 +810,8 @@ tarFile failure use more source =
                                             { name = name
                                             , size = size
                                             , modified =
-                                                Time.millisToPosix
-                                                    (Maybe.withDefault (1000 * Maybe.withDefault 0 (number 136 12 header)) more.modified)
+                                                Instant.fromUnix
+                                                    (Duration.microseconds (Maybe.withDefault (1000000 * Maybe.withDefault 0 (number 136 12 header)) more.modified))
                                             }
                                             rest
                                             |> Task.andThen (tarFile failure use nothingTold)
@@ -1110,7 +1111,7 @@ told key value more =
                 Nothing
 
     else if key == "mtime" then
-        String.toFloat value |> Maybe.map (\seconds -> { more | modified = Just (round (1000 * seconds)) })
+        String.toFloat value |> Maybe.map (\seconds -> { more | modified = Just (round (1000000 * seconds)) })
 
     else if String.startsWith "GNU.sparse." key then
         Just { more | sparse = True }
@@ -1350,7 +1351,7 @@ entriesOf bytes base count at seen before =
             count
             next
             (seen + 1)
-            (( { name = name, size = entry.size, modified = Time.millisToPosix (1000 * found.seconds) }, entry ) :: before)
+            (( { name = name, size = entry.size, modified = Instant.fromUnix (Duration.seconds found.seconds) }, entry ) :: before)
 
 
 type alias Found =

@@ -32,7 +32,7 @@ In `tally`, where a hit comes in and once a second all are written:
 Queue.offer hit service.waiting
 
 do
-    Task.sleep 1000
+    Task.sleep (Duration.seconds 1)
     hits <- Queue.takeAll service.waiting
     Store.record hits database
 ```

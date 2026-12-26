@@ -19,6 +19,7 @@ equal, none: yes
 $argon2id$v=19$m=19456,t=2,p=1$
 97 97 97 97 97
 the same twice: no
+(Password <function>,[PasswordHash <function>])
 all right: yes
 any wrong: no
 another program's: yes

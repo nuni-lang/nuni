@@ -1,0 +1,190 @@
+module Instant exposing (Instant, now, add, subtract, since, toIso, fromIso, toUnix, fromUnix)
+
+{-| Moments, the same everywhere: when a request came, when a file was changed. Which day and time it was depends on where:
+`Zone.at` says it.
+
+
+# Moments
+
+@docs Instant, now, add, subtract, since
+
+
+# As text and as numbers
+
+@docs toIso, fromIso, toUnix, fromUnix
+
+-}
+
+import Basics exposing (..)
+import Codec exposing (Decode, Encode)
+import Date
+import Duration exposing (Duration)
+import Iso
+import Maybe exposing (Maybe(..))
+import Nuni.Kernel.Host
+import Result
+import String exposing (String)
+
+
+{-| A moment, to the microsecond, up to 285,000 years from now. The later one is the greater. As for all computers a day has 86,400 seconds:
+seconds that were put between are left out.
+-}
+type Instant
+    = Instant Int
+    deriving (Ord)
+
+
+{-| In JSON it is an ISO text.
+-}
+instance Encode Instant where
+    encode instant to =
+        Codec.encode (toIso instant) to
+
+
+instance Decode Instant where
+    decode r =
+        Codec.check (\text -> Result.fromMaybe "expected a moment, as 2026-12-26T18:04:05Z" (fromIso text)) r
+
+
+{-| This moment. It takes `()` because a name without arguments is computed once.
+
+The machine's clock may be set, also back. To measure how long something takes use `Duration.start`.
+
+-}
+now : () -> Instant
+now _ =
+    Instant (Nuni.Kernel.Host.now 0)
+
+
+{-| So much later.
+
+    expires =
+        Instant.now () |> Instant.add (Duration.hours 1)
+
+-}
+add : Duration -> Instant -> Instant
+add duration (Instant n) =
+    Instant (Iso.bound n (Duration.inWholeMicroseconds duration))
+
+
+{-| So much earlier.
+-}
+subtract : Duration -> Instant -> Instant
+subtract duration (Instant n) =
+    Instant (Iso.bound n (negate (Duration.inWholeMicroseconds duration)))
+
+
+{-| How long it was from the first to the second, below zero if the second is earlier.
+
+    age =
+        Instant.now () |> Instant.since file.modified
+
+-}
+since : Instant -> Instant -> Duration
+since (Instant a) (Instant b) =
+    Duration.microseconds (Iso.bound b (negate a))
+
+
+{-| As `2026-12-26T18:04:05Z` (RFC 3339 and ISO 8601), with a fraction if there is one. It is the time in UTC; for that of a place
+there is `Zone.toIso`.
+-}
+toIso : Instant -> String
+toIso (Instant n) =
+    let
+        days =
+            Iso.floorDiv n 86400000000
+    in
+    Date.toIso (Date.fromUnixDays days) ++ "T" ++ Iso.sixtieths (modBy 86400000000 n) ++ "Z"
+
+
+{-| Read a date and a time with `Z` or an offset, such as `2026-12-26T15:04:05-03:00`. Without one it is `Nothing`, as it is no
+moment: see `Zone.instant`.
+-}
+fromIso : String -> Maybe Instant
+fromIso text =
+    let
+        size =
+            if String.startsWith "+" text || String.startsWith "-" text then
+                13
+
+            else
+                10
+
+        mark =
+            String.slice size (size + 1) text
+
+        rest =
+            String.dropLeft (size + 1) text
+
+        read time offset =
+            case ( Date.fromIso (String.left size text), Iso.readSixtieths time ) of
+                ( Just date, Just ( micros, leap ) ) ->
+                    let
+                        days =
+                            Date.toUnixDays date
+
+                        n =
+                            days * 86400000000 + micros - offset * 60000000
+                    in
+                    -- A second put between comes only before midnight in UTC, and counts as the one after.
+                    if abs days >= Iso.limit // 86400000000 || (leap && modBy 86400000000 n >= 1000000) then
+                        Nothing
+
+                    else
+                        Just (Instant n)
+
+                _ ->
+                    Nothing
+    in
+    if mark /= "T" && mark /= "t" && mark /= " " then
+        Nothing
+
+    else if String.endsWith "Z" rest || String.endsWith "z" rest then
+        read (String.dropRight 1 rest) 0
+
+    else
+        case offsetOf (String.right 6 rest) of
+            Just offset ->
+                read (String.dropRight 6 rest) offset
+
+            Nothing ->
+                Nothing
+
+
+{-| The minutes in `-03:00`.
+-}
+offsetOf : String -> Maybe Int
+offsetOf text =
+    case Iso.readSixtieths (String.dropLeft 1 text) of
+        Just ( micros, _ ) ->
+            if String.startsWith "+" text then
+                Just (micros // 60000000)
+
+            else if String.startsWith "-" text then
+                Just (negate (micros // 60000000))
+
+            else
+                Nothing
+
+        Nothing ->
+            Nothing
+
+
+{-| How long it is since the start of 1970 in UTC, as other programs count.
+
+    Duration.inWholeSeconds (Instant.toUnix instant)
+
+-}
+toUnix : Instant -> Duration
+toUnix (Instant n) =
+    Duration.microseconds n
+
+
+{-| The other way.
+
+    Instant.fromUnix (Duration.seconds 1798308245)
+
+-}
+fromUnix : Duration -> Instant
+fromUnix duration =
+    Instant (Duration.inWholeMicroseconds duration)

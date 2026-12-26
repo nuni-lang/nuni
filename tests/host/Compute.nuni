@@ -5,6 +5,7 @@ module Main exposing (main)
 import Cell
 import Console
 import Dict exposing (Dict)
+import Duration
 import Task exposing (Task)
 
 
@@ -201,7 +202,7 @@ main =
         Console.print (String.fromInt (List.length inner) ++ " " ++ Debug.toString (List.all (\n -> Just n == List.head inner) inner))
 
         -- Cancelled: more than there are threads, so that most have not begun.
-        repeat 5 (\i -> Task.timeout 1 (Task.concurrent (List.map (\k -> Task.compute (\_ -> large (k * i) (given k))) (List.range 1 60))) |> Task.map (\_ -> ()))
+        repeat 5 (\i -> Task.timeout (Duration.milliseconds 1) (Task.concurrent (List.map (\k -> Task.compute (\_ -> large (k * i) (given k))) (List.range 1 60))) |> Task.map (\_ -> ()))
         failed <- Task.attempt (Task.concurrent [ Task.compute (\_ -> long 1), Task.fail "no", Task.compute (\_ -> long 2) ])
         Console.print
             (case failed of
@@ -211,13 +212,13 @@ main =
                 Ok _ ->
                     "?"
             )
-        first <- Task.race (Task.compute (\_ -> "calculated")) [ Task.sleep 20000 |> Task.map (\_ -> "slept") ]
+        first <- Task.race (Task.compute (\_ -> "calculated")) [ Task.sleep (Duration.seconds 20) |> Task.map (\_ -> "slept") ]
         Console.print first
         cleaned <- Cell.new 0
-        _ <- Task.timeout 1 (Task.compute (\_ -> List.sum (List.map long (List.range 1 50))) |> Task.finally (Cell.update (\n -> ( n + 1, () )) cleaned))
+        _ <- Task.timeout (Duration.milliseconds 1) (Task.compute (\_ -> List.sum (List.map long (List.range 1 50))) |> Task.finally (Cell.update (\n -> ( n + 1, () )) cleaned))
         n <- Cell.read cleaned
         Console.print (String.fromInt n)
 
         -- One that never ends holds nobody up.
-        nothing <- Task.timeout 5 (Task.compute (\_ -> forever 1))
+        nothing <- Task.timeout (Duration.milliseconds 5) (Task.compute (\_ -> forever 1))
         Console.print (Debug.toString nothing)

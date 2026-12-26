@@ -1,0 +1,861 @@
+module Zone exposing (Zone, utc, local, named, Error(..), errorToString, Local, at, offset, toIso, instant, find, Found(..))
+
+{-| What clocks show at a place, and from when to when.
+
+    -- The same time tomorrow, also if the clocks are changed tonight.
+    tomorrow zone =
+        let
+            here =
+                Zone.at zone (Instant.now ())
+        in
+        Zone.instant zone { here | date = Date.addDays 1 here.date }
+
+
+# Zones
+
+@docs Zone, utc, local, named, Error, errorToString
+
+
+# From a moment to a place
+
+@docs Local, at, offset, toIso
+
+
+# From a place to a moment
+
+@docs instant, find, Found
+
+-}
+
+import Basics exposing (..)
+import Bytes exposing (Bytes)
+import Char
+import Date exposing (Date)
+import Duration exposing (Duration)
+import Env
+import File
+import Instant exposing (Instant)
+import Iso
+import List exposing ((::))
+import Maybe exposing (Maybe(..))
+import String exposing (String)
+import Task exposing (Task)
+import Time exposing (Time)
+
+
+{-| A place's difference to UTC, now and at any other time. For the future it is by the rules of today, which governments may change.
+-}
+type Zone
+    = -- The difference in seconds before all changes, those changes, and what goes on after the last.
+    Zone Int (List Change) (Maybe Rule)
+
+
+{-| From a second since 1970 on, the difference is another.
+-}
+type alias Change =
+    { from : Int, offset : Int }
+
+
+{-| The difference in winter and in summer, and when each year summer begins and ends by the clocks of before.
+-}
+type Rule
+    = Fixed Int
+    | Yearly { winter : Int, summer : Int, begins : Day, ends : Day }
+
+
+{-| A day of each year and the seconds from its midnight on, which may be more than a day has, or below 0.
+-}
+type Day
+    = -- The month, which week of it (5: the last), and the weekday from Sunday on.
+    InMonth Int Int Int Int
+    -- From 1 to 365, never 29 February.
+    | WithoutLeap Int Int
+    -- From 0 to 365.
+    | OfYear Int Int
+
+
+{-| The time all others are told by. It has no summer time.
+-}
+utc : Zone
+utc =
+    Zone 0 [] Nothing
+
+
+{-| The zone of this machine, or of the variable `TZ` if it is set. `utc` if there is none.
+-}
+local : Task x Zone
+local =
+    let
+        orUtc =
+            Task.onError (\_ -> Task.succeed utc)
+    in
+    case Env.get "TZ" of
+        Nothing ->
+            load "/etc/localtime" "/etc/localtime" |> orUtc
+
+        Just "" ->
+            Task.succeed utc
+
+        Just text ->
+            let
+                name =
+                    if String.startsWith ":" text then
+                        String.dropLeft 1 text
+
+                    else
+                        text
+            in
+            (if String.startsWith "/" name then
+                load name name
+
+             else
+                named name
+            )
+                |> Task.onError
+                    (\_ ->
+                        case ruleOf (Bytes.fromString text) of
+                            Just rule ->
+                                Task.succeed (Zone 0 [] (Just rule))
+
+                            Nothing ->
+                                Task.succeed utc
+                    )
+
+
+{-| The zone of a name such as `America/Argentina/Buenos_Aires` or `Europe/Berlin`.
+
+It is read from the system, which keeps them up to date, in `/usr/share/zoneinfo` or where the variable `TZDIR` says. In a
+small container there may be none: install the package `tzdata`. `UTC` is always there.
+
+-}
+named : String -> Task Error Zone
+named name =
+    let
+        dir =
+            Env.get "TZDIR" |> Maybe.withDefault "/usr/share/zoneinfo"
+    in
+    if name == "UTC" then
+        Task.succeed utc
+
+    else if name == "" || String.any (\c -> not (Char.isAlphaNum c || c == '/' || c == '_' || c == '-' || c == '+')) name || String.startsWith "/" name then
+        Task.fail (Unknown name)
+
+    else
+        load name (dir ++ "/" ++ name)
+            |> Task.onError
+                (\error ->
+                    File.info dir
+                        |> Task.mapError (\_ -> NoZones dir)
+                        |> Task.andThen (\_ -> Task.fail error)
+                )
+
+
+{-| Why there is no such zone: the name is none, the system has no zones where they should be, or the file is not what it should
+be.
+-}
+type Error
+    = Unknown String
+    | NoZones String
+    | Damaged String
+
+
+{-| Say what went wrong.
+-}
+errorToString : Error -> String
+errorToString error =
+    case error of
+        Unknown name ->
+            "there is no time zone " ++ name
+
+        NoZones dir ->
+            "there are no time zones in " ++ dir ++ ": the package tzdata is missing"
+
+        Damaged name ->
+            "the file of the time zone " ++ name ++ " is damaged"
+
+
+load : String -> String -> Task Error Zone
+load name path =
+    File.readBytes path
+        |> Task.mapError (\_ -> Unknown name)
+        |> Task.andThen
+            (\bytes ->
+                case read bytes of
+                    Just zone ->
+                        Task.succeed zone
+
+                    Nothing ->
+                        Task.fail (Damaged name)
+            )
+
+
+
+-- TELLING
+
+
+{-| A date and a time, as a calendar and a clock on a wall show them.
+-}
+type alias Local =
+    { date : Date, time : Time }
+
+
+{-| What calendars and clocks there show at a moment.
+-}
+at : Zone -> Instant -> Local
+at zone moment =
+    let
+        n =
+            micros moment + offsetAt zone (secondOf moment) * 1000000
+    in
+    { date = Date.fromUnixDays (Iso.floorDiv n 86400000000)
+    , time = Duration.microseconds (modBy 86400000000 n) |> Time.fromMidnight |> Maybe.withDefault Time.midnight
+    }
+
+
+{-| How much later it is there than in UTC, at a moment. West of Greenwich that is below zero.
+-}
+offset : Zone -> Instant -> Duration
+offset zone moment =
+    Duration.seconds (offsetAt zone (secondOf moment))
+
+
+{-| As `2026-12-26T15:04:05-03:00`: the time there, and its difference to UTC, so `Instant.fromIso` gives the same moment.
+-}
+toIso : Zone -> Instant -> String
+toIso zone moment =
+    let
+        -- Until about 1900 there were seconds in it, which the format has no place for.
+        minutes =
+            offsetAt zone (secondOf moment) // 60
+
+        { date, time } =
+            at (Zone (minutes * 60) [] Nothing) moment
+
+        away =
+            abs minutes
+    in
+    Date.toIso date
+        ++ "T"
+        ++ Time.toIso time
+        ++
+            (if minutes < 0 then
+                "-"
+
+             else
+                "+"
+            )
+        ++ Iso.pad 2 (away // 60)
+        ++ ":"
+        ++ Iso.pad 2 (modBy 60 away)
+
+
+{-| The moment when a calendar and a clock there show that.
+
+When clocks are put back, they show some times twice: it is then the first. When they are put forward they never show some: it is then as
+much later as they were put forward, so 02:30 becomes 03:30. To decide that yourself use `find`.
+
+-}
+instant : Zone -> Local -> Instant
+instant zone there =
+    case find zone there of
+        Once moment ->
+            moment
+
+        Twice moment _ ->
+            moment
+
+        Never moment ->
+            moment
+
+
+{-| How often clocks show a time: `Once` on almost all days, `Twice` when they were put back over it, and `Never` when they
+were put forward, with what `instant` makes of it.
+-}
+type Found
+    = Once Instant
+    | Twice Instant Instant
+    | Never Instant
+
+
+{-| When clocks there show a time, and whether they do.
+-}
+find : Zone -> Local -> Found
+find zone { date, time } =
+    let
+        clock =
+            Date.toUnixDays date * 86400 + Duration.inWholeSeconds (Time.sinceMidnight time)
+
+        -- No place is further than this from UTC.
+        from =
+            clock - 100000
+
+        before =
+            offsetAt zone from
+
+        changes =
+            changesIn zone from (clock + 100000)
+
+        moment away =
+            Instant.fromUnix (Duration.seconds (clock - away) |> Duration.add (Duration.microseconds (Time.microsecond time)))
+    in
+    case spans from before changes |> List.filter (\span -> clock - span.offset >= span.from && clock - span.offset < span.to) of
+        [ one ] ->
+            Once (moment one.offset)
+
+        one :: two :: _ ->
+            Twice (moment one.offset) (moment two.offset)
+
+        [] ->
+            -- It is in the gap of one change, and counts by the clocks of before.
+            Never (moment (gapOf clock before changes))
+
+
+{-| From when to when the difference is what.
+-}
+spans : Int -> Int -> List Change -> List { from : Int, to : Int, offset : Int }
+spans from away changes =
+    case changes of
+        [] ->
+            [ { from = from, to = from + 1000000, offset = away } ]
+
+        change :: rest ->
+            { from = from, to = change.from, offset = away } :: spans change.from change.offset rest
+
+
+gapOf : Int -> Int -> List Change -> Int
+gapOf clock before changes =
+    case changes of
+        change :: rest ->
+            if clock >= change.from + before && clock < change.from + change.offset then
+                before
+
+            else
+                gapOf clock change.offset rest
+
+        [] ->
+            before
+
+
+micros : Instant -> Int
+micros moment =
+    Duration.inWholeMicroseconds (Instant.toUnix moment)
+
+
+secondOf : Instant -> Int
+secondOf moment =
+    Iso.floorDiv (micros moment) 1000000
+
+
+
+-- LOOKING UP
+
+
+offsetAt : Zone -> Int -> Int
+offsetAt (Zone first changes rule) second =
+    let
+        count =
+            upTo changes second 0 (List.length changes)
+
+        known =
+            case List.get (count - 1) changes of
+                Just change ->
+                    change.offset
+
+                Nothing ->
+                    first
+    in
+    case rule of
+        Just how ->
+            if count == List.length changes then
+                List.foldl
+                    (\change found ->
+                        if change.from <= second then
+                            change.offset
+
+                        else
+                            found
+                    )
+                    (if count == 0 then
+                        winterOf how
+
+                     else
+                        known
+                    )
+                    (after changes (yearly how second))
+
+            else
+                known
+
+        Nothing ->
+            known
+
+
+{-| How many of the changes are not after a second.
+-}
+upTo : List Change -> Int -> Int -> Int -> Int
+upTo changes second low high =
+    if low >= high then
+        low
+
+    else
+        let
+            middle =
+                (low + high) // 2
+        in
+        case List.get middle changes of
+            Just change ->
+                if change.from <= second then
+                    upTo changes second (middle + 1) high
+
+                else
+                    upTo changes second low middle
+
+            Nothing ->
+                low
+
+
+{-| The changes after a second and up to another, which is some days later.
+-}
+changesIn : Zone -> Int -> Int -> List Change
+changesIn (Zone _ changes rule) from to =
+    let
+        begin =
+            upTo changes from 0 (List.length changes)
+
+        listed =
+            List.drop begin changes |> List.takeWhile (\change -> change.from <= to)
+
+        ruled =
+            case rule of
+                Just how ->
+                    after changes (yearly how from) |> List.filter (\change -> change.from > from && change.from <= to)
+
+                Nothing ->
+                    []
+    in
+    List.append listed ruled
+
+
+{-| The rule counts only after the last change that is listed.
+-}
+after : List Change -> List Change -> List Change
+after changes ruled =
+    case List.last changes of
+        Just { from } ->
+            List.filter (\change -> change.from > from) ruled
+
+        Nothing ->
+            ruled
+
+
+{-| The changes of a rule in the years about a second, in order.
+-}
+yearly : Rule -> Int -> List Change
+yearly rule second =
+    case rule of
+        Fixed _ ->
+            []
+
+        Yearly { winter, summer, begins, ends } ->
+            let
+                year =
+                    Date.year (Date.fromUnixDays (Iso.floorDiv second 86400))
+            in
+            [ year - 1, year, year + 1 ]
+                |> List.concatMap
+                    (\y ->
+                        [ { from = secondOfDay y begins - winter, offset = summer }
+                        , { from = secondOfDay y ends - summer, offset = winter }
+                        ]
+                    )
+                -- Where it is always summer, a winter ends as it begins.
+                |> List.sortBy
+                    (\change ->
+                        ( change.from
+                        , if change.offset == summer then
+                            1
+
+                          else
+                            0
+                        )
+                    )
+
+
+winterOf : Rule -> Int
+winterOf rule =
+    case rule of
+        Fixed away ->
+            away
+
+        Yearly { winter } ->
+            winter
+
+
+{-| When a rule's day comes in a year, in seconds since 1970 by the clocks there.
+-}
+secondOfDay : Int -> Day -> Int
+secondOfDay year day =
+    let
+        dayOne month =
+            Date.from year (Maybe.withDefault Date.January (Date.monthFromInt month)) 1
+                |> Maybe.map Date.toUnixDays
+                |> Maybe.withDefault 0
+
+        leap =
+            dayOne 3 - dayOne 2 == 29
+    in
+    case day of
+        InMonth month week weekday seconds ->
+            let
+                start =
+                    dayOne month
+
+                -- 1 January 1970 was a Thursday, 4 from Sunday on.
+                first =
+                    start + modBy 7 (weekday - modBy 7 (start + 4))
+
+                next =
+                    if month == 12 then
+                        start + 31
+
+                    else
+                        dayOne (month + 1)
+
+                found =
+                    first + 7 * (week - 1)
+            in
+            (if found >= next then
+                found - 7
+
+             else
+                found
+            )
+                * 86400
+                + seconds
+
+        WithoutLeap n seconds ->
+            (dayOne 1
+                + n
+                -
+                    (if leap && n >= 60 then
+                        0
+
+                     else
+                        1
+                    )
+            )
+                * 86400
+                + seconds
+
+        OfYear n seconds ->
+            (dayOne 1 + n) * 86400 + seconds
+
+
+
+-- READING (RFC 8536)
+
+
+read : Bytes -> Maybe Zone
+read bytes =
+    case header 0 bytes of
+        Just one ->
+            if Maybe.withDefault 0 (Bytes.get 4 bytes) >= 50 then
+                -- The same again with 64 bits for each time, and then the rule.
+                case header (sizeOf 4 one + 44) bytes of
+                    Just two ->
+                        table 8 (sizeOf 4 one + 88) two bytes
+
+                    Nothing ->
+                        Nothing
+
+            else
+                table 4 44 one bytes
+
+        Nothing ->
+            Nothing
+
+
+type alias Header =
+    { utcs : Int, standards : Int, leaps : Int, times : Int, types : Int, letters : Int }
+
+
+header : Int -> Bytes -> Maybe Header
+header from bytes =
+    let
+        count i =
+            number 4 (from + 20 + 4 * i) bytes
+    in
+    if Bytes.slice from (from + 4) bytes /= Bytes.fromString "TZif" || Bytes.width bytes < from + 44 then
+        Nothing
+
+    else
+        Just { utcs = count 0, standards = count 1, leaps = count 2, times = count 3, types = count 4, letters = count 5 }
+
+
+{-| How many bytes come after a header.
+-}
+sizeOf : Int -> Header -> Int
+sizeOf wide { utcs, standards, leaps, times, types, letters } =
+    times * wide + times + types * 6 + letters + leaps * (wide + 4) + standards + utcs
+
+
+table : Int -> Int -> Header -> Bytes -> Maybe Zone
+table wide from counts bytes =
+    let
+        kinds =
+            from + counts.times * wide
+
+        away kind =
+            number 4 (kinds + counts.times + 6 * kind) bytes
+
+        end =
+            from + sizeOf wide counts
+
+        kindAt i =
+            Maybe.withDefault 0 (Bytes.get (kinds + i) bytes)
+
+        changes =
+            List.map (\i -> { from = number wide (from + i * wide) bytes, offset = away (kindAt i) }) (List.range 0 (counts.times - 1))
+
+        rule =
+            Bytes.slice (end + 1) (Bytes.width bytes - 1) bytes
+
+        isWhole =
+            Bytes.width bytes >= end && counts.types > 0 && List.all (\i -> kindAt i < counts.types) (List.range 0 (counts.times - 1))
+    in
+    -- With leap seconds listed, its times are not what the system's clock gives.
+    if not isWhole || counts.leaps > 0 then
+        Nothing
+
+    else if wide == 4 || Bytes.width rule == 0 then
+        Just (Zone (away 0) changes Nothing)
+
+    else
+        case ruleOf rule of
+            Just how ->
+                Just (Zone (away 0) changes (Just how))
+
+            Nothing ->
+                Nothing
+
+
+{-| A number of so many bytes, the largest first, in two's complement.
+-}
+number : Int -> Int -> Bytes -> Int
+number wide from bytes =
+    let
+        byte i =
+            Maybe.withDefault 0 (Bytes.get (from + i) bytes)
+
+        go i n =
+            if i == wide then
+                n
+
+            else
+                go (i + 1) (n * 256 + byte i)
+    in
+    go 1
+        (if byte 0 >= 128 then
+            byte 0 - 256
+
+         else
+            byte 0
+        )
+
+
+{-| A rule such as `CET-1CEST,M3.5.0,M10.5.0/3`, where a difference is what to add to get to UTC.
+-}
+ruleOf : Bytes -> Maybe Rule
+ruleOf bytes =
+    Bytes.toString bytes
+        |> Maybe.andThen
+            (\text ->
+                case String.split "," text of
+                    [ names ] ->
+                        case namesOf names of
+                            Just ( winter, Nothing ) ->
+                                Just (Fixed winter)
+
+                            Just ( winter, Just summer ) ->
+                                -- The rule of the United States, if none is given.
+                                Just (Yearly { winter = winter, summer = summer, begins = InMonth 3 2 0 7200, ends = InMonth 11 1 0 7200 })
+
+                            Nothing ->
+                                Nothing
+
+                    [ names, begin, end ] ->
+                        case ( namesOf names, dayOf begin, dayOf end ) of
+                            ( Just ( winter, Just summer ), Just begins, Just ends ) ->
+                                Just (Yearly { winter = winter, summer = summer, begins = begins, ends = ends })
+
+                            _ ->
+                                Nothing
+
+                    _ ->
+                        Nothing
+            )
+
+
+{-| The differences in winter and in summer, if there is one.
+-}
+namesOf : String -> Maybe ( Int, Maybe Int )
+namesOf text =
+    case differenceOf (afterName text) of
+        Just ( away, "" ) ->
+            Just ( negate away, Nothing )
+
+        Just ( away, rest ) ->
+            case afterName rest of
+                Just "" ->
+                    Just ( negate away, Just (3600 - away) )
+
+                more ->
+                    case differenceOf more of
+                        Just ( other, "" ) ->
+                            Just ( negate away, Just (negate other) )
+
+                        _ ->
+                            Nothing
+
+        Nothing ->
+            Nothing
+
+
+{-| What comes after a name of three letters or more, or of anything in `<` and `>`.
+-}
+afterName : String -> Maybe String
+afterName text =
+    if String.startsWith "<" text then
+        case String.indexes ">" text of
+            end :: _ ->
+                Just (String.dropLeft (end + 1) text)
+
+            [] ->
+                Nothing
+
+    else
+        let
+            letters =
+                String.length text - String.length (dropLetters text)
+        in
+        if letters >= 3 then
+            Just (String.dropLeft letters text)
+
+        else
+            Nothing
+
+
+dropLetters : String -> String
+dropLetters text =
+    case String.uncons text of
+        Just ( c, rest ) ->
+            if Char.isAlpha c then
+                dropLetters rest
+
+            else
+                text
+
+        Nothing ->
+            text
+
+
+{-| The seconds of `-3`, `5:30` or `+1:00:00` at the start, and what comes then.
+-}
+differenceOf : Maybe String -> Maybe ( Int, String )
+differenceOf from =
+    case from of
+        Nothing ->
+            Nothing
+
+        Just text ->
+            let
+                signed =
+                    String.startsWith "-" text || String.startsWith "+" text
+
+                bare =
+                    if signed then
+                        String.dropLeft 1 text
+
+                    else
+                        text
+
+                ( written, rest ) =
+                    List.span (\c -> Char.isDigit c || c == ':') (String.toList bare)
+
+                seconds =
+                    case List.map Iso.digits (String.split ":" (String.fromList written)) of
+                        [ Just h ] ->
+                            Just (h * 3600)
+
+                        [ Just h, Just m ] ->
+                            Just (h * 3600 + m * 60)
+
+                        [ Just h, Just m, Just s ] ->
+                            Just (h * 3600 + m * 60 + s)
+
+                        _ ->
+                            Nothing
+            in
+            Maybe.map
+                (\n ->
+                    ( if String.startsWith "-" text then
+                        negate n
+
+                      else
+                        n
+                    , String.fromList rest
+                    )
+                )
+                seconds
+
+
+{-| A day such as `M3.5.0/3`, `J60` or `59/-1`. Without a time it is 02:00.
+-}
+dayOf : String -> Maybe Day
+dayOf text =
+    let
+        time =
+            case String.split "/" text of
+                [ day ] ->
+                    Just ( day, 7200 )
+
+                [ day, seconds ] ->
+                    case differenceOf (Just seconds) of
+                        Just ( n, "" ) ->
+                            Just ( day, n )
+
+                        _ ->
+                            Nothing
+
+                _ ->
+                    Nothing
+
+        within low high day =
+            Maybe.andThen
+                (\n ->
+                    if n >= low && n <= high then
+                        Just n
+
+                    else
+                        Nothing
+                )
+                (Iso.digits day)
+    in
+    case time of
+        Nothing ->
+            Nothing
+
+        Just ( day, seconds ) ->
+            if String.startsWith "M" day then
+                case String.split "." (String.dropLeft 1 day) of
+                    [ month, week, weekday ] ->
+                        Maybe.map3 (\m w d -> InMonth m w d seconds) (within 1 12 month) (within 1 5 week) (within 0 6 weekday)
+
+                    _ ->
+                        Nothing
+
+            else if String.startsWith "J" day then
+                Maybe.map (\n -> WithoutLeap n seconds) (within 1 365 (String.dropLeft 1 day))
+
+            else
+                Maybe.map (\n -> OfYear n seconds) (within 0 365 day)

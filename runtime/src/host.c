@@ -1398,13 +1398,13 @@ static int64_t nuni_list_directory(nuni_job *j) {
     return error;
 }
 
-/* `kind size modified`: 0 a file, 1 a directory, 2 something else; bytes; milliseconds. */
+/* `kind size modified`: 0 a file, 1 a directory, 2 something else; bytes; microseconds since 1970. */
 static int64_t nuni_file_info(nuni_job *j) {
     struct stat s;
     if (stat(j->path, &s) != 0) return -(int64_t)errno;
     char line[96];
     int n = snprintf(line, sizeof line, "%d %lld %lld", S_ISREG(s.st_mode) ? 0 : S_ISDIR(s.st_mode) ? 1 : 2,
-                     (long long)s.st_size, (long long)s.st_mtim.tv_sec * 1000 + s.st_mtim.tv_nsec / 1000000);
+                     (long long)s.st_size, (long long)s.st_mtim.tv_sec * 1000000 + s.st_mtim.tv_nsec / 1000);
     nuni_job_add(j, line, (size_t)n);
     return 0;
 }
@@ -2304,7 +2304,7 @@ static int64_t nuni_host_now(int64_t unused) {
     nuni_turn();
     struct timespec t;
     clock_gettime(CLOCK_REALTIME, &t);
-    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+    return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000;
 }
 
 /* A use of `value` that the C compiler cannot see through. */

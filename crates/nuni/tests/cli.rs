@@ -521,7 +521,7 @@ fn the_links_service_is_right() {
 fn tally_is_right() {
     let tally = concat!(env!("CARGO_MANIFEST_DIR"), "/../../programs/tally");
     let (out, err, code) = nuni(&["test", tally]);
-    assert!(out.starts_with("16 tests passed") && code == 0, "{out}{err}");
+    assert!(out.starts_with("12 tests passed") && code == 0, "{out}{err}");
     // A directory stands for its project. It ends before it listens, as no password is set.
     let (out, err, code) = nuni(&["run", tally]);
     assert!(out.is_empty() && err.contains("TALLY_PASSWORD") && code == 1, "{out}{err}");

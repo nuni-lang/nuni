@@ -79,8 +79,8 @@ fn doc_tells_of_the_project_and_the_library() {
     let (out, _, _) = nuni(&dir, &["doc", "List.filterMap"]);
     assert!(out.starts_with("-- List\nfilterMap : (a -> Maybe b) -> List a -> List b\n"), "{out}");
     // The constructors of an opaque type are nobody's business.
-    let (out, _, _) = nuni(&dir, &["doc", "Time.Posix"]);
-    assert!(out.starts_with("-- Time\ntype Posix\n\n"), "{out}");
+    let (out, _, _) = nuni(&dir, &["doc", "Instant.Instant"]);
+    assert!(out.starts_with("-- Instant\ntype Instant\n\n"), "{out}");
     let (_, err, code) = nuni(&dir, &["doc", "filterMpa"]);
     assert!(err.contains("Did you mean `filterMap`?") && code == Some(1), "{err}");
     // Where there is no project, what tests are written with is there as well.

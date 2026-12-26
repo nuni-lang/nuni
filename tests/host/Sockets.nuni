@@ -4,6 +4,7 @@ module Main exposing (main)
 
 import Bytes
 import Console
+import Duration
 import Env
 import File
 import Sink
@@ -28,7 +29,7 @@ stream =
 {-| What a task gives while a server runs, which then ends. -}
 beside : Task String () -> Task String a -> Task String (Maybe a)
 beside server task =
-    Task.race (server |> Task.map (\_ -> Nothing)) [ Task.sleep 50 |> Task.andThen (\_ -> Task.map Just task) ]
+    Task.race (server |> Task.map (\_ -> Nothing)) [ Task.sleep (Duration.milliseconds 50) |> Task.andThen (\_ -> Task.map Just task) ]
 
 
 echo : Int -> Task String ()
@@ -104,7 +105,7 @@ main =
         -- Nobody answers.
         show
             (Udp.open { host = "127.0.0.1", port = 0 } Tcp.errorToString <|
-                \socket -> Task.timeout 20 (Stream.first socket.input) |> stream
+                \socket -> Task.timeout (Duration.milliseconds 20) (Stream.first socket.input) |> stream
             )
 
         -- Files.

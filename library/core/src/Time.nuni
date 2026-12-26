@@ -1,51 +1,131 @@
-module Time exposing (Posix, now, elapsed, posixToMillis, millisToPosix)
+module Time exposing (Time, from, midnight, fromIso, toIso, hour, minute, second, microsecond, sinceMidnight, fromMidnight)
 
-{-| The clock.
+{-| Times of day, such as when a shop opens. For what a clock shows now, see `Zone.at`; for a moment, `Instant`; for how long
+something takes, `Duration`.
 
-@docs Posix, now, elapsed, posixToMillis, millisToPosix
+
+# Making them
+
+@docs Time, from, midnight, fromIso, toIso
+
+
+# Their parts
+
+@docs hour, minute, second, microsecond, sinceMidnight, fromMidnight
 
 -}
 
 import Basics exposing (..)
-import Nuni.Kernel.Host
+import Codec exposing (Decode, Encode)
+import Duration exposing (Duration)
+import Iso
+import Maybe exposing (Maybe(..))
+import Result
+import String exposing (String)
 
 
-{-| A moment.
+{-| A time of day, to the microsecond. The later one is the greater.
 -}
-type Posix
-    = Posix Int
+type Time
+    = Time Int
+    deriving (Ord)
 
 
-{-| The time now. It takes `()` because a name without arguments is computed once.
+{-| In JSON it is an ISO text.
 -}
-now : () -> Posix
-now _ =
-    Posix (Nuni.Kernel.Host.now 0)
+instance Encode Time where
+    encode time to =
+        Codec.encode (toIso time) to
 
 
-{-| Milliseconds since some moment, for measuring: it never goes back.
+instance Decode Time where
+    decode r =
+        Codec.check (\text -> Result.fromMaybe "expected a time of day, as 09:30:00" (fromIso text)) r
 
+
+{-| An hour from 0 to 23 and a minute.
+
+    Time.from 9 30
+
+-}
+from : Int -> Int -> Maybe Time
+from h m =
+    if h < 0 || h > 23 || m < 0 || m > 59 then
+        Nothing
+
+    else
+        Just (Time ((h * 60 + m) * 60000000))
+
+
+{-| 00:00, when a day begins.
+-}
+midnight : Time
+midnight =
+    Time 0
+
+
+{-| Read `09:30`, `09:30:15` or `09:30:15.25`.
+-}
+fromIso : String -> Maybe Time
+fromIso text =
+    case Iso.readSixtieths text of
+        Just ( micros, False ) ->
+            Just (Time micros)
+
+        _ ->
+            Nothing
+
+
+{-| As `09:30:00` (ISO 8601), with a fraction if there is one.
+-}
+toIso : Time -> String
+toIso (Time n) =
+    Iso.sixtieths n
+
+
+{-| From 0 to 23.
+-}
+hour : Time -> Int
+hour (Time n) =
+    n // 3600000000
+
+
+{-| -}
+minute : Time -> Int
+minute (Time n) =
+    modBy 60 (n // 60000000)
+
+
+{-| -}
+second : Time -> Int
+second (Time n) =
+    modBy 60 (n // 1000000)
+
+
+{-| What is left of the second, from 0 to 999,999.
+-}
+microsecond : Time -> Int
+microsecond (Time n) =
+    modBy 1000000 n
+
+
+{-| What clocks have gone since 00:00. If they were changed on that day, it was not as long.
+-}
+sinceMidnight : Time -> Duration
+sinceMidnight (Time n) =
+    Duration.microseconds n
+
+
+{-| The other way: `Nothing` if it is negative, or 24 hours or more.
+-}
+fromMidnight : Duration -> Maybe Time
+fromMidnight duration =
     let
-        start =
-            Time.elapsed ()
+        n =
+            Duration.inWholeMicroseconds duration
     in
-    ...
+    if n < 0 || n >= 86400000000 then
+        Nothing
 
--}
-elapsed : () -> Float
-elapsed _ =
-    Nuni.Kernel.Host.elapsed 0
-
-
-{-| Milliseconds since the start of 1970 (UTC).
--}
-posixToMillis : Posix -> Int
-posixToMillis (Posix ms) =
-    ms
-
-
-{-| The moment so many milliseconds after the start of 1970 (UTC).
--}
-millisToPosix : Int -> Posix
-millisToPosix =
-    Posix
+    else
+        Just (Time n)

@@ -1,0 +1,144 @@
+module Main exposing (main)
+
+{-| Durations, instants, dates, times and zones. All days and zones are compared with Python's by `tests/time/compare.py`. -}
+
+import Console
+import Date exposing (Month(..))
+import Duration exposing (Duration)
+import Instant exposing (Instant)
+import Json
+import Task exposing (Task)
+import Time
+import Zone exposing (Zone)
+
+
+type alias Meeting =
+    { day : Date.Date, at : Time.Time, made : Instant }
+
+
+show : a -> Task x ()
+show a =
+    Console.print (Debug.toString a)
+
+
+lines : List String -> Task x ()
+lines list =
+    Task.forEach Console.print list
+
+
+durations : List Duration
+durations =
+    [ Duration.zero
+    , Duration.microseconds 7
+    , Duration.microseconds 1500
+    , Duration.milliseconds -250
+    , Duration.seconds 90
+    , Duration.milliseconds 3600500
+    , Duration.hours 24 |> Duration.add (Duration.minutes 5)
+    , Duration.hours 9999999999999
+    , Duration.hours -9999999999999 |> Duration.subtract (Duration.hours 9999999999999)
+    , Duration.seconds 10 |> Duration.subtract (Duration.seconds 12)
+    , Duration.milliseconds -100 |> Duration.times 3
+    , Duration.hours 1 |> Duration.times -9223372036854775807
+    , Duration.hours -1 |> Duration.times 9223372036854775807
+    ]
+
+
+wall : String -> String -> Maybe Zone.Local
+wall date time =
+    Maybe.map2 (\d t -> { date = d, time = t }) (Date.fromIso date) (Time.fromIso time)
+
+
+found : Zone -> ( String, String ) -> String
+found zone ( date, time ) =
+    let
+        iso =
+            Zone.toIso zone
+    in
+    case Maybe.map (Zone.find zone) (wall date time) of
+        Just (Zone.Once a) ->
+            "once " ++ iso a
+
+        Just (Zone.Twice a b) ->
+            "twice " ++ iso a ++ " " ++ iso b
+
+        Just (Zone.Never a) ->
+            "never " ++ iso a
+
+        Nothing ->
+            "no time"
+
+
+main : Task String ()
+main =
+    do
+        lines (List.map Duration.toString durations)
+        show ( Duration.inSeconds (Duration.milliseconds 1500), Duration.inWholeSeconds (Duration.milliseconds -1500), Duration.seconds 60 == Duration.minutes 1 )
+        show ( Duration.inMinutes (Duration.seconds 90), Duration.inHours (Duration.minutes 90), Duration.seconds 1 < Duration.minutes 1 )
+
+        -- Moments.
+        lines
+            (List.map (Instant.fromIso >> Maybe.map Instant.toIso >> Maybe.withDefault "none")
+                [ "2026-12-26T18:04:05Z"
+                , "2026-12-26t15:04:05.250-03:00"
+                , "1969-12-31 23:59:59.999999Z"
+                , "2016-12-31T23:59:60Z"
+                , "2016-12-31T20:59:60.5-03:00"
+                , "0000-01-01T00:00:00+00:01"
+                , "+012026-01-01T00:00Z"
+                , "2026-12-26T18:04:05.1234567Z"
+                ]
+            )
+        show
+            (List.filterMap Instant.fromIso
+                [ "2026-12-26T18:04:05", "2026-12-26", "2026-02-29T00:00:00Z", "2026-12-26T24:00:00Z", "2026-12-26T18:04:60Z", "2026-12-26T1:04:05Z", "2026-12-26T18:04:05+3:00", "2026-12-26T18:04:05.Z", "", "Z", "+999999-12-31T00:00:00Z" ]
+            )
+        show (Instant.fromUnix (Duration.hours 9999999999999) |> Instant.add (Duration.hours 1) |> Instant.toIso)
+        show (Instant.now () > Instant.fromUnix (Duration.seconds 1700000000))
+        let
+            watch =
+                Duration.start ()
+        Task.sleep (Duration.milliseconds 20)
+        show (Duration.elapsed watch >= Duration.milliseconds 20 && Duration.elapsed watch < Duration.seconds 10)
+
+        -- Dates.
+        lines (List.map (Date.fromIso >> Maybe.map Date.toIso >> Maybe.withDefault "none") [ "2024-02-29", "2026-02-29", "-000001-03-01", "-000000-01-01", "2026-1-01", "2026-13-01", "20260101", "+002026-01-01", "٢٠٢٦-01-01" ])
+        let
+            end =
+                Date.from 2026 January 31 |> Maybe.withDefault (Date.fromUnixDays 0)
+        lines (List.map (\n -> Date.toIso (Date.addMonths n end)) [ 1, 2, -1, -2, 13, 25, 0 ])
+        show (Date.from 2024 February 29 |> Maybe.map (Date.addYears 1 >> Date.toIso))
+        lines [ Date.toIso (Date.addDays 9223372036854775807 end), Date.toIso (Date.addDays -9223372036854775807 end), Date.toIso (Date.addMonths 9223372036854775807 end) ]
+        show ( Date.weekday end, Date.month end, Date.daysFrom end (Date.addYears 1 end) )
+
+        -- Times.
+        lines (List.map (Time.fromIso >> Maybe.map Time.toIso >> Maybe.withDefault "none") [ "09:30", "23:59:59.999999", "24:00", "9:30", "09:60", "23:59:60", "00:00:00.000001", "09:30:", "-1:00" ])
+        show (List.map (Maybe.map Time.toIso) [ Time.from 0 0, Time.from 23 59, Time.from 24 0, Time.from 5 -1, Time.fromMidnight (Duration.seconds 3661), Time.fromMidnight (Duration.hours 24) ])
+
+        -- Zones, at times that no longer change.
+        berlin <- Zone.named "Europe/Berlin" |> Task.mapError Zone.errorToString
+        apia <- Zone.named "Pacific/Apia" |> Task.mapError Zone.errorToString
+        island <- Zone.named "Australia/Lord_Howe" |> Task.mapError Zone.errorToString
+        dublin <- Zone.named "Europe/Dublin" |> Task.mapError Zone.errorToString
+        lines (List.map (found berlin) [ ( "2024-03-31", "01:59" ), ( "2024-03-31", "02:30" ), ( "2024-03-31", "03:00" ), ( "2024-10-27", "02:30" ), ( "2024-10-27", "03:00" ), ( "1890-01-01", "12:00" ) ])
+        -- It has no 30 December 2011.
+        lines (List.map (found apia) [ ( "2011-12-29", "12:00" ), ( "2011-12-30", "12:00" ), ( "2011-12-31", "12:00" ) ])
+        lines (List.map (found island) [ ( "2024-04-07", "01:45" ), ( "2024-10-06", "02:15:00.5" ) ])
+        lines (List.map (found dublin) [ ( "2024-01-01", "12:00" ), ( "2024-07-01", "12:00" ) ])
+        lines [ found Zone.utc ( "2024-03-31", "02:30" ) ]
+        for <- Task.attempt (Zone.named "Europe/Nowhere")
+        show (Result.mapError Zone.errorToString (Result.map (\_ -> ()) for))
+        for2 <- Task.attempt (Zone.named "../../etc/passwd")
+        show (Result.mapError Zone.errorToString (Result.map (\_ -> ()) for2))
+
+        -- As JSON.
+        let
+            meeting : Result Json.Error Meeting
+            meeting =
+                Json.decodeString "{\"day\":\"2026-12-26\",\"at\":\"09:30\",\"made\":\"2026-12-26T15:04:05-03:00\"}"
+        show (Result.map (\m -> Json.encode { m | day = Date.addDays 1 m.day }) meeting |> Result.mapError Json.errorToString)
+        let
+            wrong : Result Json.Error Meeting
+            wrong =
+                Json.decodeString "{\"day\":\"2026-02-30\",\"at\":\"09:30\",\"made\":\"2026-12-26T15:04:05-03:00\"}"
+        show (Result.mapError Json.errorToString (Result.map (\_ -> ()) wrong))

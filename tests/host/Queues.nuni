@@ -5,6 +5,7 @@ module Main exposing (main)
 import Cell exposing (Cell)
 import Console
 import Dict exposing (Dict)
+import Duration
 import Env
 import Queue exposing (Queue)
 import Stream
@@ -67,7 +68,7 @@ consume state left items =
 
     else
         do
-            got <- Task.timeout (toFloat (modBy 3 left)) (Queue.take state.small)
+            got <- Task.timeout (Duration.milliseconds (modBy 3 left)) (Queue.take state.small)
             case got of
                 Just item ->
                     consume state (left - 1) (List.push item items)
@@ -168,6 +169,6 @@ main =
             ]
         report "one by one: " lists
         report "all at once: " [ all ]
-        left <- Task.timeout 0 (Queue.take small)
+        left <- Task.timeout Duration.zero (Queue.take small)
         none <- Queue.takeAll small
         Console.print (Debug.toString ( left, none ))

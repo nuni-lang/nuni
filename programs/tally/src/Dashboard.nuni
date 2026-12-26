@@ -4,7 +4,7 @@ module Dashboard exposing (View, load, period, view)
 -}
 
 import Bytes
-import Date exposing (Day)
+import Day exposing (Day)
 import Dict
 import Html exposing (Attribute, Html, attribute, element, empty, text)
 import Page
@@ -33,7 +33,7 @@ period today value =
             Maybe.withDefault "" (value "page")
 
         date name =
-            Maybe.andThen Date.fromIso (value name)
+            Maybe.andThen Day.fromIso (value name)
     in
     case ( date "from", date "to" ) of
         ( Just a, Just b ) ->
@@ -163,7 +163,7 @@ filters chosen range =
                 [ attribute "type" "date"
                 , attribute "name" name
                 , attribute "aria-label" label
-                , attribute "value" (Date.toIso day)
+                , attribute "value" (Day.toIso day)
                 , attribute "required" ""
                 ]
                 []
@@ -206,7 +206,7 @@ address chosen range =
             "/?last=" ++ String.fromInt days
 
         Between ->
-            "/?from=" ++ Date.toIso range.from ++ "&to=" ++ Date.toIso range.to
+            "/?from=" ++ Day.toIso range.from ++ "&to=" ++ Day.toIso range.to
     )
         ++
             (if range.path == "" then
@@ -269,13 +269,13 @@ bars range slots =
 
         name at =
             if hours == 1 then
-                Date.short (at // 24) ++ ", " ++ String.fromInt (modBy 24 at) ++ ":00"
+                Day.short (at // 24) ++ ", " ++ String.fromInt (modBy 24 at) ++ ":00"
 
             else if range.to - range.from >= 366 then
-                Date.short at ++ " " ++ String.fromInt (Date.fromDay at).year
+                Day.short at ++ " " ++ String.fromInt (Day.year at)
 
             else
-                Date.short at
+                Day.short at
 
         all =
             List.range (range.from * 24 // hours) ((range.to + 1) * 24 // hours - 1)
@@ -295,17 +295,10 @@ maxBars =
 months : Range -> List Slot -> List Bar
 months range slots =
     let
-        monthOf at =
-            let
-                date =
-                    Date.fromDay at
-            in
-            12 * date.year + date.month - 1
-
         sums =
             List.foldl
                 (\slot ->
-                    Dict.update (monthOf slot.at)
+                    Dict.update (Day.months slot.at)
                         (\before ->
                             let
                                 ( views, visitors ) =
@@ -317,14 +310,14 @@ months range slots =
                 Dict.empty
                 slots
     in
-    List.range (monthOf range.from) (monthOf range.to)
+    List.range (Day.months range.from) (Day.months range.to)
         |> List.map
             (\month ->
                 let
                     ( views, visitors ) =
                         Maybe.withDefault ( 0, 0 ) (Dict.get month sums)
                 in
-                { name = Date.monthName (modBy 12 month + 1) ++ " " ++ String.fromInt (month // 12)
+                { name = Day.monthName (modBy 12 month + 1) ++ " " ++ String.fromInt (month // 12)
                 , views = views
                 , visitors = visitors
                 }

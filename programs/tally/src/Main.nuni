@@ -9,16 +9,17 @@ import Console
 import Counter exposing (Counter)
 import Dashboard
 import Dict exposing (Dict)
+import Duration
 import Env
 import Hit
 import Http exposing (Request, Response)
+import Instant
 import Page
 import Script
 import Sqlite exposing (Database)
 import Store
 import Style
 import Task exposing (Task)
-import Time
 import Token
 
 
@@ -106,7 +107,7 @@ start settings database =
 -}
 now : Service -> Int
 now service =
-    Time.posixToMillis (Time.now ()) + service.settings.hoursFromUtc * 3600000
+    Duration.inWholeMilliseconds (Instant.toUnix (Instant.now ())) + service.settings.hoursFromUtc * 3600000
 
 
 
@@ -301,7 +302,7 @@ signIn service request =
                         else
                             do
                                 -- Guessing is slow.
-                                Task.sleep 1000
+                                Task.sleep (Duration.seconds 1)
                                 Task.succeed (page (Page.signIn Page.WrongPassword) |> Http.withStatus 401)
 
                     Err response ->

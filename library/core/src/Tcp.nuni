@@ -25,6 +25,7 @@ directory's permissions say who may use it. Databases often have one.
 
 import Basics exposing (..)
 import Descriptor
+import Duration
 import Host exposing (Bytes, Sink, Stream, Task)
 import List exposing ((::))
 import Stream
@@ -145,7 +146,7 @@ openPath path =
             (\code ->
                 if code == 11 then
                     -- Too many wait there, and the system does not say when that ends.
-                    Task.sleep 1 |> Task.andThen (\_ -> openPath path)
+                    Task.sleep (Duration.milliseconds 1) |> Task.andThen (\_ -> openPath path)
 
                 else
                     Task.fail (errorOf code)

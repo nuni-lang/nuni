@@ -4,6 +4,7 @@ module Main exposing (main)
 
 import Bytes
 import Console
+import Duration
 import Env
 import Http
 import Sink
@@ -43,13 +44,13 @@ handler : Http.Request -> Task Never Http.Response
 handler request =
     case Http.segments request of
         [ "slow" ] ->
-            Task.sleep 5000 |> Task.map (\_ -> Http.text "slow") |> Task.finally (Console.print "cancelled")
+            Task.sleep (Duration.seconds 5) |> Task.map (\_ -> Http.text "slow") |> Task.finally (Console.print "cancelled")
 
         [ "echo" ] ->
             Http.readBytes 100 request |> Task.map (Http.bytes "text/plain") |> Task.onError Task.succeed
 
         [ "wait", ms ] ->
-            Task.sleep (Maybe.withDefault 0 (String.toFloat ms)) |> Task.map (\_ -> Http.text ms)
+            Task.sleep (Duration.milliseconds (Maybe.withDefault 0 (String.toInt ms))) |> Task.map (\_ -> Http.text ms)
 
         parts ->
             Task.succeed (Http.text (Debug.toString ( parts, request.query, request.client )) |> Http.withHeader "X-A" "b\u{000D}\nc")
@@ -70,8 +71,8 @@ client port =
         |> then_ (show (Tcp.connect { host = "localhost", port = 1 } Tcp.errorToString (\_ -> Task.succeed "?")))
         |> then_ (show (Tcp.connect { host = "no-such-host.invalid", port = 1 } Tcp.errorToString (\_ -> Task.succeed "?")))
         |> then_ (show (Tcp.listen { host = "localhost", port = port, limit = 1 } (\_ -> Task.succeed ()) |> Task.mapError Tcp.errorToString |> Task.map (\_ -> "?")))
-        |> then_ (show (Tcp.connect { host = "localhost", port = port } Tcp.errorToString (\c -> Stream.first (Stream.timeout 10 Stream.TimedOut c.input) |> Task.mapError Stream.errorToString |> Task.map (\_ -> "?"))))
-        |> then_ (show (Task.timeout 50 (ask port (get "/slow")) |> Task.map Debug.toString))
+        |> then_ (show (Tcp.connect { host = "localhost", port = port } Tcp.errorToString (\c -> Stream.first (Stream.timeout (Duration.milliseconds 10) Stream.TimedOut c.input) |> Task.mapError Stream.errorToString |> Task.map (\_ -> "?"))))
+        |> then_ (show (Task.timeout (Duration.milliseconds 50) (ask port (get "/slow")) |> Task.map Debug.toString))
 
 
 main : Task String ()
@@ -82,4 +83,4 @@ main =
     in
     -- The limit is less than the clients that come at once.
     Task.race (Http.serve { host = "127.0.0.1", port = port, limit = 100 } handler)
-        [ Task.sleep 5 |> then_ (client port) ]
+        [ Task.sleep (Duration.milliseconds 5) |> then_ (client port) ]

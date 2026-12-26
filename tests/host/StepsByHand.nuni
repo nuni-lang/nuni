@@ -1,6 +1,7 @@
 module Main exposing (main)
 
 import Console
+import Duration
 import Json.Decode as Decode exposing (Decoder)
 import Task exposing (Task)
 
@@ -41,7 +42,7 @@ main =
                             Console.print (Debug.toString (Decode.decodeString point "{\"x\":1,\"y\":2}"))
                                 |> Task.andThen
                                     (\() ->
-                                        Task.sleep (toFloat n)
+                                        Task.sleep (Duration.milliseconds n)
                                             |> Task.andThen (\_ -> Console.print "end")
                                     )
                         )

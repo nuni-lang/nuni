@@ -33,7 +33,7 @@ drop a call that can reach an impure host function. It works that out itself; ty
 The modules are `Task`, `Console`, `Env`, `File`, `Process`, `Stream`, `Sink`, `Tcp`, `Http`, `Bytes`, `Time` and
 `Random`; their sources in `library/core/src` document each function. What is async is a `Task`
 (`File.read`, `Console.readLine`, `Tcp.connect`); what is not is a value or a call (`Env.get`,
-`Time.now ()`, `Random.int 1 6`, `Process.exit 2`). `Time.now` takes `()` because a name without
+`Instant.now ()`, `Random.int 1 6`, `Process.exit 2`). `Instant.now` takes `()` because a name without
 arguments is computed once.
 
 A `Task` is itself plain nuni, in the hidden module `Host`: a function of what to do with its value and

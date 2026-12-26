@@ -1,5 +1,6 @@
 module Main exposing (main)
 
+import Duration
 import Env
 import Http
 import Stream
@@ -24,7 +25,7 @@ handle request =
             Task.succeed (Http.stream "application/octet-stream" (Stream.mapError Stream.errorToString request.body))
 
         [ "sleep", ms ] ->
-            Task.sleep (Maybe.withDefault 0 (String.toFloat ms)) |> Task.map (\_ -> Http.text "slept")
+            Task.sleep (Duration.milliseconds (Maybe.withDefault 0 (String.toInt ms))) |> Task.map (\_ -> Http.text "slept")
 
         [ "sum", n ] ->
             Task.succeed (Http.text (String.fromInt (List.sum (List.range 1 (Maybe.withDefault 0 (String.toInt n))))))

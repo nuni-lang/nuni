@@ -2,6 +2,7 @@ module Main exposing (main)
 
 import Bytes
 import Console
+import Duration
 import Env
 import File
 import Process
@@ -94,7 +95,7 @@ run dir =
         |> then_ (show Process.errorToString (Process.run "sh" [ "-c", "kill -9 $$" ] |> Task.map .exitCode))
         |> then_ (show Process.errorToString (Process.run "sh" [ "-c", "head -c 300000 /dev/zero | tr '\\0' x; echo a b" ] |> Task.map (.stdout >> String.length)))
         |> then_ (show Process.errorToString (Process.run "nuni-no-such-program" []))
-        |> then_ (show Process.errorToString (Task.timeout 20 (Process.run "sleep" [ "60" ])))
+        |> then_ (show Process.errorToString (Task.timeout (Duration.milliseconds 20) (Process.run "sleep" [ "60" ])))
         |> then_ (show identity (Task.concurrent (List.map (\n -> File.read (path "a.txt") |> Task.map String.length) (List.range 1 50)) |> Task.map List.sum |> Task.mapError File.errorToString))
         |> then_ readLines
         |> then_ (Console.readAll |> Task.andThen (\rest -> Console.print (Debug.toString rest)))

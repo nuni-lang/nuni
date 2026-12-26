@@ -1,6 +1,7 @@
 module Main exposing (main)
 
 import Console
+import Duration
 import Sqlite exposing (Database, Error)
 import Sqlite.Decode as Decode
 import Sqlite.Encode as Encode
@@ -65,7 +66,7 @@ check db =
     Task.sequence
         [ show (Sqlite.migrate [ "create table numbers(n integer primary key); with recursive t(i) as (values(1) union all select i+1 from t where i<100000) insert into numbers select i from t" ] db)
         , show all
-        , show (Task.timeout 1000 (first "with recursive t(i) as (values(1) union all select i+1 from t) select i from t"))
+        , show (Task.timeout (Duration.seconds 1) (first "with recursive t(i) as (values(1) union all select i+1 from t) select i from t"))
         , show (Sqlite.stream Decode.int "select n from numbers order by n limit 512" [] db |> Stream.fold ordered 0)
         , show (rows db |> Stream.take 3 |> Stream.toList)
         , show (Sqlite.stream Decode.int "select case n when 1234 then 'bad' else n end from numbers" [] db |> Stream.fold (+) 0)
@@ -74,8 +75,8 @@ check db =
         , show (first "select :missing")
         , show (first "select 1 where 0")
         , show (Sqlite.transaction identity (rows >> Stream.first) db)
-        , show (Task.timeout 20 (first "with recursive t(i) as (values(1) union all select i+1 from t) select max(i) from t"))
-        , show (Task.timeout 20 (holding 1 db (Task.sleep 10000)))
+        , show (Task.timeout (Duration.milliseconds 20) (first "with recursive t(i) as (values(1) union all select i+1 from t) select max(i) from t"))
+        , show (Task.timeout (Duration.milliseconds 20) (holding 1 db (Task.sleep (Duration.seconds 10))))
         , show
             (holding 16 db
                 (Task.attempt (Stream.first (rows db))

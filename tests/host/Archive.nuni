@@ -8,10 +8,11 @@ import Bytes exposing (Bytes)
 import Cell
 import Compress
 import Console
+import Duration
 import File
+import Instant
 import Stream exposing (Stream)
 import Task exposing (Task)
-import Time
 
 
 say : String -> a -> Task x ()
@@ -27,7 +28,7 @@ type alias Seen =
 seen : Archive.File -> Bytes -> Seen
 seen file bytes =
     ( file.name
-    , Time.posixToMillis file.modified
+    , Duration.inWholeMilliseconds (Instant.toUnix file.modified)
     , if Bytes.width bytes /= file.size then
         "wrong size"
 
@@ -103,7 +104,7 @@ some : Stream x ( Archive.File, Stream x Bytes )
 some =
     let
         at millis name size content =
-            ( { name = name, size = size, modified = Time.millisToPosix millis }, content )
+            ( { name = name, size = size, modified = Instant.fromUnix (Duration.milliseconds millis) }, content )
     in
     Stream.fromList
         [ at 1709210096000 "a.txt" 5 (Stream.fromList [ Bytes.fromString "hel", Bytes.empty, Bytes.fromString "lo" ])
@@ -201,7 +202,7 @@ sizes =
     let
         wrong size =
             Stream.fromList
-                [ ( { name = "wrong", size = size, modified = Time.millisToPosix 0 }, Stream.fromList [ Bytes.fromString "0123456789" ] )
+                [ ( { name = "wrong", size = size, modified = Instant.fromUnix Duration.zero }, Stream.fromList [ Bytes.fromString "0123456789" ] )
                 , Archive.file "next" (Bytes.fromString "next")
                 ]
 
@@ -246,12 +247,12 @@ uses =
         failed <- pieces 1000 made |> Archive.readTar Archive.errorToString (\file _ -> Task.fail ("not " ++ file.name)) |> Task.attempt
         say "failed" failed
         slow <- Cell.new 0
-        Stream.append (pieces 1000 made) (Stream.fromTask (Task.sleep 1 |> Task.map (\_ -> Bytes.empty)))
-            |> Stream.mapTask 1 (\piece -> Task.sleep 0.05 |> Task.map (\_ -> piece))
+        Stream.append (pieces 1000 made) (Stream.fromTask (Task.sleep (Duration.milliseconds 1) |> Task.map (\_ -> Bytes.empty)))
+            |> Stream.mapTask 1 (\piece -> Task.sleep (Duration.microseconds 50) |> Task.map (\_ -> piece))
             |> Archive.readTar Archive.errorToString
                 (\_ content ->
                     do
-                        _ <- Task.timeout 2 (Stream.collect content)
+                        _ <- Task.timeout (Duration.milliseconds 2) (Stream.collect content)
                         Cell.update (\n -> ( n + 1, () )) slow
                 )
         all <- Cell.read slow
@@ -275,7 +276,7 @@ uses =
                 do
                     File.remove path |> Task.mapError lost
                     Task.forEach (\file -> Archive.content file zip |> Stream.collect |> Task.andThen (say file.name)) (Archive.files zip)
-                    gone <- Archive.content { name = "gone", size = 0, modified = Time.millisToPosix 0 } zip |> Stream.collect |> Task.attempt
+                    gone <- Archive.content { name = "gone", size = 0, modified = Instant.fromUnix Duration.zero } zip |> Stream.collect |> Task.attempt
                     say "gone" gone
             )
 

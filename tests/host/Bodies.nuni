@@ -6,6 +6,7 @@ off, and one that ends only when the client goes away.
 
 import Bytes exposing (Bytes)
 import Console
+import Duration
 import Env
 import File
 import Http exposing (Request, Response)
@@ -44,7 +45,7 @@ handler request =
                 |> Task.onError (\_ -> Task.succeed (Http.status 400))
 
         [ "cancel" ] ->
-            Task.timeout 20 (Stream.collect request.body)
+            Task.timeout (Duration.milliseconds 20) (Stream.collect request.body)
                 |> Task.map (\_ -> Http.text "stopped")
                 |> Task.onError (\_ -> Task.succeed (Http.status 400))
 
@@ -65,7 +66,7 @@ handler request =
                 |> Task.succeed
 
         [ "quietLength" ] ->
-            Stream.bracket (Console.print "opened") (\_ -> Console.print "closed") (\_ -> Stream.every 1.0e9)
+            Stream.bracket (Console.print "opened") (\_ -> Console.print "closed") (\_ -> Stream.every (Duration.hours 300))
                 |> Stream.map (\_ -> Bytes.empty)
                 |> Http.stream "text/plain"
                 |> Http.withHeader "Content-Length" "6"
@@ -84,13 +85,13 @@ handler request =
             Stream.fromList [ { name = "", data = "one\ntwo" }, { name = "x\ny", data = "" } ] |> Http.events |> Task.succeed
 
         [ "endless" ] ->
-            Stream.bracket (Console.print "opened") (\_ -> Console.print "closed") (\_ -> Stream.every 5)
+            Stream.bracket (Console.print "opened") (\_ -> Console.print "closed") (\_ -> Stream.every (Duration.milliseconds 5))
                 |> Stream.map (\n -> { name = "tick", data = String.fromInt n })
                 |> Http.events
                 |> Task.succeed
 
         [ "quiet" ] ->
-            Stream.bracket (Console.print "opened") (\_ -> Console.print "closed") (\_ -> Stream.every 1.0e9)
+            Stream.bracket (Console.print "opened") (\_ -> Console.print "closed") (\_ -> Stream.every (Duration.hours 300))
                 |> Stream.map (\_ -> { name = "", data = "" })
                 |> Http.events
                 |> Task.succeed
@@ -120,7 +121,7 @@ order request =
 
 numbers : Int -> Stream x Bytes
 numbers n =
-    Stream.take n (Stream.every 1) |> Stream.map (\i -> Bytes.fromString (String.fromInt i ++ ";"))
+    Stream.take n (Stream.every (Duration.milliseconds 1)) |> Stream.map (\i -> Bytes.fromString (String.fromInt i ++ ";"))
 
 
 {-| What comes back for some bytes sent, each part after the one before it has had time to arrive.
@@ -131,7 +132,7 @@ ask port parts =
         Tcp.errorToString
         (\c ->
             Stream.fromList parts
-                |> Stream.mapTask 1 (\part -> Task.map (\_ -> Bytes.fromString part) (Task.sleep 5))
+                |> Stream.mapTask 1 (\part -> Task.map (\_ -> Bytes.fromString part) (Task.sleep (Duration.milliseconds 5)))
                 |> Stream.into c.output
                 |> Task.onError (\_ -> Task.succeed ())
                 |> Task.andThen (\_ -> Stream.collect c.input)
@@ -176,17 +177,17 @@ chunked =
 
 {-| Sends a request, waits for some of the answer and goes away.
 -}
-leave : Int -> String -> Float -> Task String String
+leave : Int -> String -> Int -> Task String String
 leave port path ms =
     Tcp.connect { host = "127.0.0.1", port = port }
         Tcp.errorToString
         (\c ->
             Sink.write (Bytes.fromString (if path == "posted" then post "quiet" [ "Content-Length: 6" ] else get path)) c.output
                 |> Task.andThen (\_ -> Stream.first c.input)
-                |> Task.andThen (\_ -> Task.sleep ms)
+                |> Task.andThen (\_ -> Task.sleep (Duration.milliseconds ms))
                 |> Task.mapError Stream.errorToString
         )
-        |> Task.andThen (\_ -> Task.sleep 50)
+        |> Task.andThen (\_ -> Task.sleep (Duration.milliseconds 50))
         |> Task.map (\_ -> "gone")
 
 
@@ -211,7 +212,7 @@ client port =
             , a "unread" [ post "unread" [ "Content-Length: 20000" ], String.repeat 20000 "x" ++ bye ]
             , a "unread chunks" [ post "unread" [ chunked ], "3" ++ crlf ++ "abc" ++ crlf ++ "0" ++ crlf ++ crlf ++ bye ]
             , a "part" [ post "part" [ "Content-Length: 20000" ], String.repeat 10000 "x", String.repeat 10000 "x" ++ bye ]
-            , show "cancel" (Task.timeout 500 (ask port [ post "cancel" [ chunked ] ++ "1" ]) |> Task.map (Maybe.withDefault "timed out"))
+            , show "cancel" (Task.timeout (Duration.milliseconds 500) (ask port [ post "cancel" [ chunked ] ++ "1" ]) |> Task.map (Maybe.withDefault "timed out"))
             , a "part chunk" [ post "part" [ chunked ] ++ "6" ++ crlf ++ "abc", "def" ++ crlf ++ "0" ++ crlf ++ crlf ++ bye ]
             , a "twice" [ post "twice" [ "Content-Length: 2" ] ++ "ok" ++ bye ]
             , a "both" [ post "both" [ "Content-Length: 2" ] ++ "ok" ++ bye ]
@@ -251,5 +252,5 @@ main =
         |> Task.andThen
             (\_ ->
                 Task.race (Http.serve { host = "127.0.0.1", port = port, limit = 100 } handler)
-                    [ Task.sleep 5 |> Task.andThen (\_ -> client port) ]
+                    [ Task.sleep (Duration.milliseconds 5) |> Task.andThen (\_ -> client port) ]
             )

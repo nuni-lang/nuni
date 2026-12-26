@@ -4,6 +4,7 @@ module Main exposing (main)
 
 import Cell exposing (Cell)
 import Console
+import Duration
 import Task exposing (Task)
 
 
@@ -33,16 +34,16 @@ main =
                 , look (\now -> now.second == 1) cell
                 , look (\_ -> True) cell
                 , do
-                    Task.sleep 1
+                    Task.sleep (Duration.milliseconds 1)
                     Cell.update (\now -> ( { now | second = 1 }, now )) cell
                 , do
-                    Task.sleep 5
+                    Task.sleep (Duration.milliseconds 5)
                     Cell.update (\now -> ( now, now )) cell
                 , do
-                    Task.sleep 10
+                    Task.sleep (Duration.milliseconds 10)
                     Cell.update (\now -> ( { now | second = 2 }, now )) cell
                 , do
-                    Task.sleep 15
+                    Task.sleep (Duration.milliseconds 15)
                     Cell.update (\now -> ( { now | third = 0.5 }, now )) cell
                 ]
         Console.print (Debug.toString seen)

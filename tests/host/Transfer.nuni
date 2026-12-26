@@ -5,6 +5,7 @@ in their order. -}
 
 import Bytes exposing (Bytes)
 import Console
+import Duration
 import Env
 import File
 import Process
@@ -76,7 +77,7 @@ sent connection =
 
 serving : Int -> (Tcp.Connection -> Task Never ()) -> Task String a -> Task String a
 serving port handler task =
-    Task.race (Task.sleep 5 |> Task.andThen (\_ -> task))
+    Task.race (Task.sleep (Duration.milliseconds 5) |> Task.andThen (\_ -> task))
         [ Tcp.listen { host = "127.0.0.1", port = port, limit = 9 } handler |> Task.mapError Tcp.errorToString |> Task.andThen (\_ -> Task.fail "the server ended")
         ]
 
@@ -104,11 +105,11 @@ main =
                     , show "a slow taker"
                         (serving port
                             give
-                            (connect port (\c -> c.input |> Stream.mapTask 1 (\b -> Task.map (\_ -> Bytes.width b) (Task.sleep 1)) |> Stream.fold (+) 0 |> Task.mapError Stream.errorToString))
+                            (connect port (\c -> c.input |> Stream.mapTask 1 (\b -> Task.map (\_ -> Bytes.width b) (Task.sleep (Duration.milliseconds 1))) |> Stream.fold (+) 0 |> Task.mapError Stream.errorToString))
                         )
                     , show "to a file" (serving port give (connect port (\c -> c.input |> Stream.mapError Stream.errorToString |> Stream.into (Sink.mapError File.errorToString (File.sink "got")))) |> Task.andThen (\_ -> same "got" data))
                     , show "one leaves" (serving port give (Task.sequence (List.map (\_ -> connect port (\c -> Stream.first c.input |> Task.mapError Stream.errorToString)) (List.range 1 20))) |> Task.map List.length)
-                    , show "cancelled" (serving port (\_ -> Task.sleep 1.0e9) (Task.timeout 20 (connect port (\c -> c.input |> Stream.into c.output |> Task.mapError Stream.errorToString))))
+                    , show "cancelled" (serving port (\_ -> Task.sleep (Duration.hours 300)) (Task.timeout (Duration.milliseconds 20) (connect port (\c -> c.input |> Stream.into c.output |> Task.mapError Stream.errorToString))))
                     , show "through a program" (file (File.write "from" data) |> Task.andThen (\_ -> Process.start "cat" [] Process.errorToString (\cat -> Task.concurrent [ File.stream "from" |> Stream.mapError File.errorToString |> Stream.into (Sink.mapError Stream.errorToString cat.stdin), cat.stdout |> Stream.mapError Stream.errorToString |> Stream.into (Sink.mapError File.errorToString (File.sink "got2")) ])) |> Task.andThen (\_ -> same "got2" data))
                     , show "no reader" (Stream.into (File.sink "/proc/version") (File.stream "from") |> file)
                     ]

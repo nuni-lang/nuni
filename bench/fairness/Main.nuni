@@ -6,9 +6,9 @@ Arguments are total iterations and iterations between explicit yields.
 -}
 
 import Console
+import Duration
 import Env
 import Task exposing (Task)
-import Time
 
 
 work : Int -> Int -> Int
@@ -30,7 +30,7 @@ run chunk n acc =
             next =
                 work chunk acc
         in
-        Task.sleep 0 |> Task.andThen (\_ -> run chunk (n - chunk) next)
+        Task.sleep Duration.zero |> Task.andThen (\_ -> run chunk (n - chunk) next)
 
 
 measure : Int -> Int -> Task String ()
@@ -39,16 +39,16 @@ measure n chunk =
         (\_ ->
             let
                 start =
-                    Time.elapsed ()
+                    Duration.start ()
 
                 elapsed () =
-                    Console.print (String.fromFloat (Time.elapsed () - start))
+                    Console.print (String.fromFloat (Duration.inMilliseconds (Duration.elapsed start)))
 
                 compute =
                     Task.defer (\_ -> run chunk n 0)
             in
             Task.concurrent
-                [ Task.sleep 1 |> Task.andThen elapsed |> Task.map (\_ -> 0)
+                [ Task.sleep (Duration.milliseconds 1) |> Task.andThen elapsed |> Task.map (\_ -> 0)
                 , compute
                 ]
                 |> Task.andThen

@@ -1,5 +1,6 @@
 module Main exposing (main)
 
+import Duration
 import Env
 import Http
 import Sqlite exposing (Database)
@@ -39,10 +40,10 @@ run op key db =
                         |> Task.andThen (\_ -> run "get" key t)
                 ) db
         "cancel" ->
-            Task.timeout 2 (Sqlite.transaction identity (\t -> bump t |> Task.andThen (\_ -> Task.sleep 1000)) db)
+            Task.timeout (Duration.milliseconds 2) (Sqlite.transaction identity (\t -> bump t |> Task.andThen (\_ -> Task.sleep (Duration.seconds 1))) db)
                 |> Task.map (\r -> if r == Nothing then 0 else -1)
         "scan" ->
-            Task.timeout 1 (Sqlite.first D.int "with recursive n(x) as (values(1) union all select x+1 from n) select max(x) from n" [] db)
+            Task.timeout (Duration.milliseconds 1) (Sqlite.first D.int "with recursive n(x) as (values(1) union all select x+1 from n) select max(x) from n" [] db)
                 |> Task.map (\r -> if r == Nothing then 0 else -1)
         _ -> Task.fail (Sqlite.Failed "bad op")
 

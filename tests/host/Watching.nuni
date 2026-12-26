@@ -4,6 +4,7 @@ module Main exposing (main)
 
 import Cell
 import Console
+import Duration
 import File
 import Process
 import Set
@@ -16,7 +17,7 @@ knock : String -> Cell.Cell Bool -> Task File.Error ()
 knock signal begun =
     do
         File.write signal "x"
-        Task.sleep 2
+        Task.sleep (Duration.milliseconds 2)
         done <- Cell.read begun
         if done then
             Task.succeed ()
@@ -46,7 +47,7 @@ during path signal change =
                 (Task.concurrent
                     [ watching |> Task.map Just
                     , first |> Task.map (\_ -> Nothing)
-                    , knock signal begun |> Task.andThen (\_ -> Task.sleep 50) |> Task.andThen (\_ -> change) |> Task.andThen (\_ -> File.write last "") |> Task.map (\_ -> Nothing)
+                    , knock signal begun |> Task.andThen (\_ -> Task.sleep (Duration.milliseconds 50)) |> Task.andThen (\_ -> change) |> Task.andThen (\_ -> File.write last "") |> Task.map (\_ -> Nothing)
                     ]
                 )
                 (Task.succeed ())
@@ -88,7 +89,7 @@ main =
         ended <-
             Task.concurrent
                 [ File.watch "files/short" |> Stream.toList |> Task.map (List.drop 1000000) |> Task.mapError File.errorToString
-                , Task.sleep 100 |> Task.andThen (\_ -> File.remove "files/short") |> Task.map (\_ -> []) |> Task.mapError File.errorToString
+                , Task.sleep (Duration.milliseconds 100) |> Task.andThen (\_ -> File.remove "files/short") |> Task.map (\_ -> []) |> Task.mapError File.errorToString
                 ]
         Console.print (Debug.toString ended)
 
@@ -98,14 +99,14 @@ main =
             Task.map2 (\list _ -> list)
                 (Task.concurrent
                     [ File.watch "files/config" |> Stream.take 1 |> Stream.toList
-                    , Task.sleep 100 |> Task.andThen (\_ -> shell "echo 2 > other; mv other config") |> Task.map (\_ -> [])
+                    , Task.sleep (Duration.milliseconds 100) |> Task.andThen (\_ -> shell "echo 2 > other; mv other config") |> Task.map (\_ -> [])
                     ]
                     |> Task.mapError File.errorToString
                 )
                 (Task.succeed ())
         Console.print (Debug.toString config)
         show (File.watch "files/none" |> Stream.toList)
-        nothing <- Task.timeout 30 (File.watch "files" |> Stream.toList) |> Task.mapError File.errorToString
+        nothing <- Task.timeout (Duration.milliseconds 30) (File.watch "files" |> Stream.toList) |> Task.mapError File.errorToString
         Console.print (Debug.toString nothing)
 
         -- On the disk, and of a size.

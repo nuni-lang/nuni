@@ -6,7 +6,7 @@ module Store exposing
 {-| What the program keeps in its database: only sums, nothing about a single visitor.
 -}
 
-import Date exposing (Day)
+import Day exposing (Day)
 import Dict exposing (Dict)
 import Hit exposing (Hit)
 import Json

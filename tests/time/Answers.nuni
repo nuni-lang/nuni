@@ -1,0 +1,102 @@
+module Main exposing (main)
+
+{-| What `compare.py` asks: `days` gives all dates of the years from 1 to 9999. Else each line of standard input is a zone (`Z name`), a second since 1970
+(`I`) or a local date and time (`L`). -}
+
+import Bytes
+import Console
+import Date
+import Duration
+import Env
+import Instant
+import Sink
+import Stream
+import Task exposing (Task)
+import Time
+import Zone exposing (Zone)
+
+
+main : Task String ()
+main =
+    if Env.arguments == [ "days" ] then
+        Stream.fromList (List.range -719162 2932896)
+            |> Stream.map
+                (\n ->
+                    let
+                        date =
+                            Date.fromUnixDays n
+
+                        same =
+                            Date.fromIso (Date.toIso date) == Just date && Date.from (Date.year date) (Date.month date) (Date.day date) == Just date
+                    in
+                    Date.toIso date ++ " " ++ Debug.toString (Date.weekday date) ++ (if same then "" else " not itself")
+                )
+            |> Stream.into (Sink.lines Console.stdout)
+
+    else
+        do
+            lines <- Console.readAll
+            answer Zone.utc (String.lines lines)
+
+
+answer : Zone -> List String -> Task String ()
+answer zone lines =
+    case lines of
+        [] ->
+            Task.succeed ()
+
+        line :: rest ->
+            let
+                text =
+                    String.dropLeft 2 line
+            in
+            if String.startsWith "Z" line then
+                do
+                    next <- Zone.named text |> Task.mapError Zone.errorToString
+                    answer next rest
+
+            else
+                do
+                    Console.print (told zone (String.left 1 line) text)
+                    answer zone rest
+
+
+told : Zone -> String -> String -> String
+told zone kind text =
+    if kind == "I" then
+        let
+            moment =
+                Instant.fromUnix (Duration.seconds (Maybe.withDefault 0 (String.toInt text)))
+
+            { date, time } =
+                Zone.at zone moment
+
+            again =
+                Instant.fromIso (Zone.toIso zone moment) == Just moment && Instant.fromIso (Instant.toIso moment) == Just moment
+        in
+        Date.toIso date ++ "T" ++ Time.toIso time ++ " " ++ String.fromInt (Duration.inWholeSeconds (Zone.offset zone moment)) ++ (if again then "" else " not itself")
+
+    else
+        case ( Date.fromIso (String.left 10 text), Time.fromIso (String.dropLeft 11 text) ) of
+            ( Just date, Just time ) ->
+                case Zone.find zone { date = date, time = time } of
+                    Zone.Once a ->
+                        "once " ++ seconds a
+
+                    Zone.Twice a b ->
+                        "twice " ++ seconds a ++ " " ++ seconds b
+
+                    Zone.Never a ->
+                        "never " ++ seconds a
+
+            _ ->
+                if kind == "" then
+                    ""
+
+                else
+                    "what?"
+
+
+seconds : Instant.Instant -> String
+seconds moment =
+    String.fromInt (Duration.inWholeSeconds (Instant.toUnix moment))

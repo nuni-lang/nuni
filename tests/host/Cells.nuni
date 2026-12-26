@@ -6,6 +6,7 @@ import Bytes
 import Cell exposing (Cell)
 import Console
 import Dict exposing (Dict)
+import Duration
 import Env
 import Sink
 import Stream
@@ -128,7 +129,7 @@ impatient : State -> Task x ()
 impatient state =
     repeat 30
         (\i ->
-            Task.race (Cell.wait pop state.queue |> Task.map Just) [ Task.sleep (toFloat (modBy 3 i)) |> Task.map (\_ -> Nothing) ]
+            Task.race (Cell.wait pop state.queue |> Task.map Just) [ Task.sleep (Duration.milliseconds (modBy 3 i)) |> Task.map (\_ -> Nothing) ]
                 |> Task.andThen
                     (\got ->
                         case got of

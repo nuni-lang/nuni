@@ -42,13 +42,14 @@ import Basics exposing (..)
 import Bytes
 import Descriptor
 import Dict exposing (Dict)
+import Duration
 import Host exposing (Bytes, Sink(..), Step(..), Stream(..), Task)
+import Instant exposing (Instant)
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
 import Set exposing (Set)
 import String exposing (String)
 import Task
-import Time
 import Tuple
 
 
@@ -213,7 +214,7 @@ type Kind
 {-| What is known of a file: its kind, its size in bytes, and when it was last changed.
 -}
 type alias Info =
-    { kind : Kind, size : Int, modified : Time.Posix }
+    { kind : Kind, size : Int, modified : Instant }
 
 
 {-| What is known of a file or directory.
@@ -236,11 +237,11 @@ info path =
                         else
                             Other
                     , size = size
-                    , modified = Time.millisToPosix modified
+                    , modified = Instant.fromUnix (Duration.microseconds modified)
                     }
 
                 _ ->
-                    { kind = Other, size = 0, modified = Time.millisToPosix 0 }
+                    { kind = Other, size = 0, modified = Instant.fromUnix Duration.zero }
         )
 
 

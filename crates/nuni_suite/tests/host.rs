@@ -11,7 +11,7 @@ use nuni_driver::{Roots, Stages};
 use nuni_suite::backend::{EVERY, binary, build, checked, development, side_by_side};
 
 /// Each program, and what it reads from standard input.
-const PROGRAMS: [(&str, &[u8]); 41] = [
+const PROGRAMS: [(&str, &[u8]); 42] = [
     ("TakeAndMap", b""),
     ("ParallelValues", b""),
     ("ParallelSharing", b""),
@@ -43,6 +43,7 @@ const PROGRAMS: [(&str, &[u8]); 41] = [
     ("Children", b""),
     ("Files", b"one\r\ntwo\n\nstop\nrest \xff\nend"),
     ("Sockets", b""),
+    ("Times", b""),
     ("Watching", b"no terminal\n"),
     ("Closed", b""),
     ("Streams", b""),
@@ -494,11 +495,11 @@ fn ended_well(server: std::process::Child, what: &str) {
 #[test]
 fn only_a_server_ends_well_by_a_signal() {
     use std::os::unix::process::ExitStatusExt as _;
-    let listen = "    Tcp.listen { host = \"127.0.0.1\", port = Maybe.withDefault 0 port, limit = 9 } (\\_ -> Task.sleep 60000)\n        \
+    let listen = "    Tcp.listen { host = \"127.0.0.1\", port = Maybe.withDefault 0 port, limit = 9 } (\\_ -> Task.sleep (Duration.minutes 1))\n        \
                   |> Task.mapError Tcp.errorToString\n";
-    for (name, does, well) in [("Listen", listen, true), ("Wait", "    if port == Nothing then\n        Task.succeed ()\n\n    else\n        Task.sleep 60000\n", false)] {
+    for (name, does, well) in [("Listen", listen, true), ("Wait", "    if port == Nothing then\n        Task.succeed ()\n\n    else\n        Task.sleep (Duration.minutes 1)\n", false)] {
         let source = format!(
-            "module Main exposing (main)\n\nimport Env\nimport Task exposing (Task)\nimport Tcp\n\n\n\
+            "module Main exposing (main)\n\nimport Duration\nimport Env\nimport Task exposing (Task)\nimport Tcp\n\n\n\
              main : Task String ()\nmain =\n    let\n        port =\n            List.head Env.arguments |> Maybe.andThen String.toInt\n    in\n{does}"
         );
         let built = build(&nuni_suite::load::file(source.into_bytes()), Roots::Main);

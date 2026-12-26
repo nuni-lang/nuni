@@ -1,0 +1,54 @@
+module Day exposing (Day, fromIso, monthName, months, short, toIso, year)
+
+{-| The days hits are counted by, as numbers in the database.
+-}
+
+import Date exposing (Date)
+
+
+{-| Days since 1970-01-01.
+-}
+type alias Day =
+    Int
+
+
+date : Day -> Date
+date =
+    Date.fromUnixDays
+
+
+fromIso : String -> Maybe Day
+fromIso text =
+    Date.fromIso text |> Maybe.map Date.toUnixDays
+
+
+toIso : Day -> String
+toIso day =
+    Date.toIso (date day)
+
+
+year : Day -> Int
+year day =
+    Date.year (date day)
+
+
+{-| The months from the year 0 to the one of a day.
+-}
+months : Day -> Int
+months day =
+    12 * year day + Date.monthToInt (Date.month (date day)) - 1
+
+
+{-| As in `25 Dec`.
+-}
+short : Day -> String
+short day =
+    String.fromInt (Date.day (date day)) ++ " " ++ monthName (Date.monthToInt (Date.month (date day)))
+
+
+{-| From 1 on. -}
+monthName : Int -> String
+monthName month =
+    [ "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" ]
+        |> List.get (month - 1)
+        |> Maybe.withDefault ""

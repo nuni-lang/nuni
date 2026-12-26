@@ -37,6 +37,7 @@ run twice does its work twice.
 
 import Basics exposing (..)
 import Nuni.Kernel.Host
+import Duration exposing (Duration)
 import Host exposing (beginTask, passOn, step)
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
@@ -293,13 +294,13 @@ raceAll group ok err tasks =
             raceAll group ok err rest
 
 
-{-| Give a task so many milliseconds. If the timer wins, cancel the task and give `Nothing`.
+{-| Give a task so much time. If the timer wins, cancel the task and give `Nothing`.
 The first to finish on the event loop wins. Directly nested timeouts pass a finished result
 out together, so a timeout around a timeout cannot discard a completed `Cell.wait`.
 A `map` belongs to the task it is of, too. Other work inside the timeout, such as an `andThen`, can still be cancelled.
 -}
-timeout : Float -> Task x a -> Task x (Maybe a)
-timeout ms (Host.Task run) =
+timeout : Duration -> Task x a -> Task x (Maybe a)
+timeout duration (Host.Task run) =
     Host.Task
         (\ok err ->
             let
@@ -317,17 +318,20 @@ timeout ms (Host.Task run) =
                         )
 
                 _ =
-                    Host.fork group -1 (\_ _ -> Host.sleep ms (\_ _ -> Host.settle group (\_ _ -> ok Nothing)))
+                    Host.fork group -1 (\_ _ -> Host.sleep (Duration.inMilliseconds duration) (\_ _ -> Host.settle group (\_ _ -> ok Nothing)))
             in
             Host.join group (\_ _ -> 0)
         )
 
 
-{-| Wait for so many milliseconds.
+{-| Wait for some time.
+
+    Task.sleep (Duration.seconds 5)
+
 -}
-sleep : Float -> Task x ()
-sleep ms =
-    Host.Task (\ok _ -> Host.sleep ms (\_ _ -> ok ()))
+sleep : Duration -> Task x ()
+sleep duration =
+    Host.Task (\ok _ -> Host.sleep (Duration.inMilliseconds duration) (\_ _ -> ok ()))
 
 
 {-| A long calculation on another core. The task waits for it as for a file, while the program's other tasks, such as
@@ -461,7 +465,7 @@ bracket (Host.Task get) giveBack use =
 
 {-| A task made anew each time it runs, so the calls in it are too.
 
-    Task.defer (\_ -> Console.print (String.fromInt (Time.posixToMillis (Time.now ()))))
+    Task.defer (\_ -> Console.print (Instant.toIso (Instant.now ())))
 
 -}
 defer : (() -> Task x a) -> Task x a

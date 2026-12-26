@@ -10,6 +10,7 @@ the folder. `compiler problems [--message-format human|short|json] LIBRARY FILE.
 import Bytes exposing (Bytes)
 import Console
 import Dump
+import Duration exposing (Duration)
 import Env
 import File
 import Lexer
@@ -19,7 +20,6 @@ import Program exposing (Source)
 import Report
 import Show
 import Task exposing (Task)
-import Time
 
 
 main : Task String ()
@@ -190,11 +190,11 @@ checkRounds : Int -> List Source -> Task String ()
 checkRounds rounds sources =
     let
         begun =
-            Time.elapsed ()
+            Duration.start ()
     in
     case List.repeat (max 1 rounds) sources |> List.map checkRound |> List.sortBy Tuple.first of
         ( best, Ok found ) :: _ ->
-            Console.print (String.fromInt found ++ " definitions, best " ++ String.fromFloat best ++ " ms, all " ++ String.fromFloat (Time.elapsed () - begun) ++ " ms")
+            Console.print (String.fromInt found ++ " definitions, best " ++ Duration.toString best ++ ", all " ++ Duration.toString (Duration.elapsed begun))
 
         ( _, Err found ) :: _ ->
             Task.fail (describe found)
@@ -203,24 +203,24 @@ checkRounds rounds sources =
             Task.succeed ()
 
 
-checkRound : List Source -> ( Float, Result (List Program.Found) Int )
+checkRound : List Source -> ( Duration, Result (List Program.Found) Int )
 checkRound sources =
     let
         begun =
-            Time.elapsed ()
+            Duration.start ()
 
         found =
             Program.check { isNoting = False } sources
                 |> Result.map (List.map (.typed >> .definitions >> List.length) >> List.sum)
     in
-    ( Time.elapsed () - begun, found )
+    ( Duration.elapsed begun, found )
 
 
 type alias Counts =
     { tokens : Int
     , nodes : Int
     , problems : Int
-    , milliseconds : Float
+    , time : Duration
     }
 
 
@@ -238,8 +238,7 @@ parseAll rounds sources =
         ++ " nodes, "
         ++ String.fromInt counts.problems
         ++ " problems, best "
-        ++ String.fromFloat counts.milliseconds
-        ++ " ms"
+        ++ Duration.toString counts.time
 
 
 fastest : Int -> Counts -> List Bytes -> Counts
@@ -252,20 +251,20 @@ fastest rounds best sources =
             next =
                 parseRound sources
         in
-        fastest (rounds - 1) { next | milliseconds = min next.milliseconds best.milliseconds } sources
+        fastest (rounds - 1) { next | time = min next.time best.time } sources
 
 
 parseRound : List Bytes -> Counts
 parseRound sources =
     let
         begun =
-            Time.elapsed ()
+            Duration.start ()
 
         counts =
             List.parallelMap count sources
-                |> List.foldl add { tokens = 0, nodes = 0, problems = 0, milliseconds = 0 }
+                |> List.foldl add { tokens = 0, nodes = 0, problems = 0, time = Duration.zero }
     in
-    { counts | milliseconds = Time.elapsed () - begun }
+    { counts | time = Duration.elapsed begun }
 
 
 count : Bytes -> Counts
@@ -280,7 +279,7 @@ count source =
     { tokens = List.length lexed.tokens
     , nodes = List.length parsed.nodes
     , problems = List.length parsed.problems
-    , milliseconds = 0
+    , time = Duration.zero
     }
 
 

@@ -1,6 +1,7 @@
 module Main exposing (main)
 
 import Console
+import Duration
 import Json.Decode as Decode exposing (Decoder)
 import Task exposing (Task)
 
@@ -45,5 +46,5 @@ main =
         Console.print (Debug.toString ( eighth 80, eighth 12, find [ 2, 0, 1 ] ))
         n <- Task.succeed 3
         Console.print (Debug.toString (Decode.decodeString point "{\"x\":1,\"y\":2}"))
-        _ <- Task.sleep (toFloat n)
+        _ <- Task.sleep (Duration.milliseconds n)
         Console.print "end"

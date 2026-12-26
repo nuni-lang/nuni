@@ -1,0 +1,142 @@
+module Iso exposing (digits, pad, sixtieths, fraction, readSixtieths, floorDiv, bound, limit)
+
+{-| What dates and times share: numbers in ISO texts, and sums that do not run over. A program cannot import it.
+-}
+
+import Basics exposing (..)
+import Char
+import List exposing ((::))
+import Maybe exposing (Maybe(..))
+import String exposing (String)
+
+
+{-| A whole text of digits as a number: no sign, no space.
+-}
+digits : String -> Maybe Int
+digits text =
+    if text /= "" && String.all Char.isDigit text then
+        String.toInt text
+
+    else
+        Nothing
+
+
+{-| A number that is not negative, with at least so many digits.
+-}
+pad : Int -> Int -> String
+pad width n =
+    String.padLeft width '0' (String.fromInt n)
+
+
+{-| Microseconds as `09:30:00`, with as much of a fraction as there is.
+-}
+sixtieths : Int -> String
+sixtieths micros =
+    let
+        seconds =
+            micros // 1000000
+    in
+    pad 2 (seconds // 3600) ++ ":" ++ pad 2 (modBy 60 (seconds // 60)) ++ ":" ++ pad 2 (modBy 60 seconds) ++ fraction (modBy 1000000 micros)
+
+
+{-| Microseconds below a second, as `.25`, or nothing.
+-}
+fraction : Int -> String
+fraction micros =
+    if micros == 0 then
+        ""
+
+    else
+        "." ++ withoutZeros (pad 6 micros)
+
+
+withoutZeros : String -> String
+withoutZeros text =
+    if String.endsWith "0" text then
+        withoutZeros (String.dropRight 1 text)
+
+    else
+        text
+
+
+{-| The microseconds since midnight of `09:30`, `09:30:00` or `09:30:00.25`, and whether the second is a 60th. What is finer
+than a microsecond is cut off.
+-}
+readSixtieths : String -> Maybe ( Int, Bool )
+readSixtieths text =
+    case String.split ":" text of
+        [ hour, minute ] ->
+            sumOf hour minute "00" "0"
+
+        [ hour, minute, rest ] ->
+            case String.split "." rest of
+                [ second ] ->
+                    sumOf hour minute second "0"
+
+                [ second, part ] ->
+                    sumOf hour minute second part
+
+                _ ->
+                    Nothing
+
+        _ ->
+            Nothing
+
+
+sumOf : String -> String -> String -> String -> Maybe ( Int, Bool )
+sumOf hour minute second part =
+    case List.map2 upTo [ 23, 59, 60 ] [ hour, minute, second ] of
+        [ Just h, Just m, Just s ] ->
+            if part /= "" && String.all Char.isDigit part then
+                Just
+                    ( ((h * 60 + m) * 60 + s) * 1000000 + Maybe.withDefault 0 (digits (String.left 6 (String.padRight 6 '0' part)))
+                    , s == 60
+                    )
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+upTo : Int -> String -> Maybe Int
+upTo most text =
+    case digits text of
+        Just n ->
+            if String.length text == 2 && n <= most then
+                Just n
+
+            else
+                Nothing
+
+        Nothing ->
+            Nothing
+
+
+{-| `//`, but down and not towards zero.
+-}
+floorDiv : Int -> Int -> Int
+floorDiv n by =
+    (n - modBy by n) // by
+
+
+{-| The most microseconds there are, 285,000 years: with room, so that a sum of two is seen to be too large.
+-}
+limit : Int
+limit =
+    9000000000000000000
+
+
+{-| A sum of two within the limit, which it does not pass.
+-}
+bound : Int -> Int -> Int
+bound a b =
+    if b > 0 && a > limit - b then
+        limit
+
+    else if b < 0 && a < negate limit - b then
+        negate limit
+
+    else
+        a + b

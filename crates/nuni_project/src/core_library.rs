@@ -15,12 +15,12 @@ macro_rules! modules {
 /// Its package's name.
 pub const NAME: &str = "nuni/core";
 
-/// What the others are built on, which a program cannot import: how a `Task` is made.
-const HOST: &str = "Host";
+/// What the others are built on, which a program cannot import: how a `Task` is made, and more.
+const INTERNAL: [&str; 3] = ["Descriptor", "Host", "Iso"];
 
 const MODULES: &[(&str, &str)] = modules![
-    "Archive", "Basics", "Bitwise", "Bytes", "Cell", "Char", "Codec", "Compress", "Console", "Crypto", "Debug", "Descriptor", "Dict", "Env", "File", "Host", "Http", "Json", "List", "Maybe",
-    "Process", "Queue", "Random", "Result", "Set", "Sink", "Sqlite", "Stream", "String", "Task", "Tcp", "Tls", "Time", "Tuple", "Udp";
+    "Archive", "Basics", "Bitwise", "Bytes", "Cell", "Char", "Codec", "Compress", "Console", "Crypto", "Date", "Debug", "Descriptor", "Dict", "Duration", "Env", "File", "Host", "Http", "Instant", "Iso", "Json", "List", "Maybe",
+    "Process", "Queue", "Random", "Result", "Set", "Sink", "Sqlite", "Stream", "String", "Task", "Tcp", "Tls", "Time", "Tuple", "Udp", "Zone";
     "Json.Decode": "Json/Decode.nuni", "Json.Encode": "Json/Encode.nuni",
     "Sqlite.Decode": "Sqlite/Decode.nuni", "Sqlite.Encode": "Sqlite/Encode.nuni",
 ];
@@ -56,7 +56,7 @@ pub fn package() -> Package {
         exposed: MODULES
             .iter()
             .map(|&(name, _)| name.to_owned())
-            .filter(|name| name != HOST)
+            .filter(|name| !INTERNAL.contains(&name.as_str()))
             .collect(),
         kernel_modules: kernel_modules(&modules),
         modules,

@@ -2,6 +2,7 @@ module Main exposing (main)
 
 import Bytes
 import Console
+import Duration
 import Env
 import Sink
 import Stream
@@ -29,11 +30,11 @@ once n =
         server =
             Tcp.listen { host = "127.0.0.1", port = port, limit = 1 + modBy 9 n }
                 (\c -> Sink.write (Bytes.fromString (String.join "," (List.take 50 extra))) c.output
-                    |> Task.andThen (\_ -> Task.sleep (toFloat (modBy 4 n)))
+                    |> Task.andThen (\_ -> Task.sleep (Duration.milliseconds (modBy 4 n)))
                     |> Task.onError (\_ -> Task.succeed ()))
                 |> Task.mapError Tcp.errorToString
     in
-    Task.race server [ Task.concurrent (List.map (\_ -> talk port) (List.range 1 12)) |> Task.andThen (\_ -> Task.sleep (toFloat (modBy 3 n))) ]
+    Task.race server [ Task.concurrent (List.map (\_ -> talk port) (List.range 1 12)) |> Task.andThen (\_ -> Task.sleep (Duration.milliseconds (modBy 3 n))) ]
 
 
 loop : Int -> Task String ()

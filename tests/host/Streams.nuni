@@ -6,6 +6,7 @@ module Main exposing (main)
 import Bytes exposing (Bytes)
 import Cell exposing (Cell)
 import Console
+import Duration
 import Sink
 import Stream exposing (Stream)
 import Task exposing (Task)
@@ -53,7 +54,7 @@ pure =
     , ( "take", Stream.take 4 (count 9) )
     , ( "take 0", Stream.take 0 (count 9) )
     , ( "take many", Stream.take 100 (count 4) )
-    , ( "take endless", Stream.take 3 (Stream.every 1) )
+    , ( "take endless", Stream.take 3 (Stream.every (Duration.milliseconds 1)) )
     , ( "drop", Stream.drop 4 (count 9) )
     , ( "drop all", Stream.drop 100 (count 9) )
     , ( "takeWhile", Stream.takeWhile (\n -> n < 5) (count 9) )
@@ -73,8 +74,8 @@ pure =
     , ( "buffer fails", Stream.buffer 4 (Stream.append (count 3) (Stream.fromTask (Task.fail "end"))) )
     , ( "merge", Stream.merge [ after 1 (count 2), after 40 (Stream.fromList [ 3, 4 ]), after 20 (Stream.fromList [ 5 ]) ] )
     , ( "merge none", Stream.merge [] )
-    , ( "timeout", Stream.timeout 20 "late" (Stream.append (count 2) (after 2000 (count 1))) )
-    , ( "in time", Stream.timeout 2000 "late" (count 2) )
+    , ( "timeout", Stream.timeout (Duration.milliseconds 20) "late" (Stream.append (count 2) (after 2000 (count 1))) )
+    , ( "in time", Stream.timeout (Duration.seconds 2) "late" (count 2) )
     , ( "mapError", Stream.mapError String.toUpper (Stream.append (count 2) (Stream.fromTask (Task.fail "bad"))) )
     , ( "onError", Stream.onError (\x -> Stream.fromList [ String.length x ]) (Stream.append (count 2) (Stream.fromTask (Task.fail "bad"))) )
     , ( "lines", Stream.map String.length (Stream.lines (pieces [ "ab", "c\nde\u{000D}\n", "\n", "f", "g" ])) )
@@ -92,12 +93,12 @@ pure =
 
 slowly : Int -> Task x Int
 slowly n =
-    Task.sleep (toFloat (modBy 4 (n * 3))) |> Task.map (\_ -> n)
+    Task.sleep (Duration.milliseconds (modBy 4 (n * 3))) |> Task.map (\_ -> n)
 
 
-after : Float -> Stream x a -> Stream x a
+after : Int -> Stream x a -> Stream x a
 after ms stream =
-    Stream.concatMap (\_ -> stream) (Stream.fromTask (Task.sleep ms))
+    Stream.concatMap (\_ -> stream) (Stream.fromTask (Task.sleep (Duration.milliseconds ms)))
 
 
 pieces : List String -> Stream x Bytes
@@ -140,13 +141,13 @@ closing =
             , logged "failed" (\log -> Stream.toList (noted log "a" (Stream.fromTask (Task.fail "x"))))
             , logged "failed taker" (\log -> Stream.forEach (\_ -> Task.fail "x") (noted log "a" (count 3)))
             , logged "goes on" (\log -> Stream.toList (Stream.onError (\_ -> noted log "b" (count 1)) (noted log "a" (Stream.fromTask (Task.fail "x")))))
-            , logged "cancelled" (\log -> Task.timeout 20 (Stream.toList (noted log "a" (Stream.every 1))))
-            , logged "cancelled while it opens" (\log -> Task.timeout 5 (Stream.toList (Stream.bracket (Task.sleep 30) (\_ -> note log "-late") (\_ -> count 1))))
-            , logged "cancelled buffer" (\log -> Task.timeout 20 (Stream.toList (Stream.buffer 9 (noted log "a" (Stream.every 1)))))
+            , logged "cancelled" (\log -> Task.timeout (Duration.milliseconds 20) (Stream.toList (noted log "a" (Stream.every (Duration.milliseconds 1)))))
+            , logged "cancelled while it opens" (\log -> Task.timeout (Duration.milliseconds 5) (Stream.toList (Stream.bracket (Task.sleep (Duration.milliseconds 30)) (\_ -> note log "-late") (\_ -> count 1))))
+            , logged "cancelled buffer" (\log -> Task.timeout (Duration.milliseconds 20) (Stream.toList (Stream.buffer 9 (noted log "a" (Stream.every (Duration.milliseconds 1))))))
             , logged "early buffer" (\log -> Stream.toList (Stream.take 1 (Stream.buffer 2 (noted log "a" (count 90)))))
             , logged "early mapTask" (\log -> Stream.toList (Stream.take 1 (Stream.mapTask 3 slowly (noted log "a" (count 90)))))
-            , logged "failed merge" (\log -> Stream.toList (Stream.merge [ noted log "a" (Stream.every 1), after 20 (Stream.fromTask (Task.fail "x")) ]))
-            , logged "slow to close" (\log -> Stream.toList (Stream.bracket (Task.succeed ()) (\_ -> Task.andThen (\_ -> note log "-slow") (Task.sleep 10)) (\_ -> count 1)))
+            , logged "failed merge" (\log -> Stream.toList (Stream.merge [ noted log "a" (Stream.every (Duration.milliseconds 1)), after 20 (Stream.fromTask (Task.fail "x")) ]))
+            , logged "slow to close" (\log -> Stream.toList (Stream.bracket (Task.succeed ()) (\_ -> Task.andThen (\_ -> note log "-slow") (Task.sleep (Duration.milliseconds 10))) (\_ -> count 1)))
             ]
         )
 
@@ -187,7 +188,7 @@ atOnce =
                         (\_ ->
                             Stream.unfold (\n -> Task.map (\_ -> Just ( n, n + 1 )) (Cell.update (\k -> ( k + 1, () )) made)) 1
                                 |> Stream.buffer 10
-                                |> Stream.mapTask 1 (\n -> Task.map (\_ -> n) (Task.sleep 30))
+                                |> Stream.mapTask 1 (\n -> Task.map (\_ -> n) (Task.sleep (Duration.milliseconds 30)))
                                 |> Stream.first
                         )
                     |> Task.andThen (\_ -> Cell.read made)

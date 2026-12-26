@@ -2,6 +2,7 @@ module Main exposing (main)
 
 import Bytes
 import Console
+import Duration
 import Process
 import Sink
 import Stream
@@ -20,7 +21,7 @@ main =
             Process.start "/bin/sh" [ "-c", "sleep 0.03; exit 5" ] Process.errorToString
 
         quiet =
-            Stream.every 10000 |> Stream.map (\_ -> Bytes.empty)
+            Stream.every (Duration.seconds 10) |> Stream.map (\_ -> Bytes.empty)
 
         feed source child =
             Stream.into (Sink.mapError Stream.errorToString child.stdin) source
@@ -36,8 +37,8 @@ main =
                 )
             )
         , show "wait twice" (run (\child -> Task.concurrent [ Process.wait child, Process.wait child ]))
-        , show "quiet input" (quiet |> Process.pipe "/bin/sh" [ "-c", "printf done" ] Process.errorToString |> Stream.collect |> Task.map Bytes.toStringLossy |> Task.timeout 300)
-        , show "failed input" (Process.start "cat" [] Process.errorToString (\child -> Task.attempt (feed (Stream.fromTask (Task.fail "bad")) child) |> Task.andThen (\_ -> Task.timeout 200 (Process.wait child))))
-        , show "cancelled input" (Process.start "cat" [] Process.errorToString (\child -> Task.timeout 20 (feed quiet child) |> Task.andThen (\_ -> Task.timeout 200 (Process.wait child))))
+        , show "quiet input" (quiet |> Process.pipe "/bin/sh" [ "-c", "printf done" ] Process.errorToString |> Stream.collect |> Task.map Bytes.toStringLossy |> Task.timeout (Duration.milliseconds 300))
+        , show "failed input" (Process.start "cat" [] Process.errorToString (\child -> Task.attempt (feed (Stream.fromTask (Task.fail "bad")) child) |> Task.andThen (\_ -> Task.timeout (Duration.milliseconds 200) (Process.wait child))))
+        , show "cancelled input" (Process.start "cat" [] Process.errorToString (\child -> Task.timeout (Duration.milliseconds 20) (feed quiet child) |> Task.andThen (\_ -> Task.timeout (Duration.milliseconds 200) (Process.wait child))))
         ]
         |> Task.map (\_ -> ())

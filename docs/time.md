@@ -1,6 +1,6 @@
 # Time, and types that say what a value is
 
-A proposal; nothing of it is built. Two parts: time that is right from the start, and the places in the library where a bare
+Steps 1 and 2 of the order below are built, step 3 is not. Two parts: time that is right from the start, and the places in the library where a bare
 `Int` or `String` can be mistaken for something else.
 
 ## The rule
@@ -57,7 +57,7 @@ fromUnix : Duration -> Instant
 ```
 
 ```nuni
-module Date exposing (Date, Month(..), Weekday(..), from, year, month, day, weekday, addDays, addMonths, addYears, daysFrom, toIso, fromIso)
+module Date exposing (Date, Month(..), Weekday(..), from, year, month, day, weekday, addDays, addMonths, addYears, daysFrom, toUnixDays, fromUnixDays, toIso, fromIso)
 
 from : Int -> Month -> Int -> Maybe Date   -- Nothing for 30 February
 addMonths : Int -> Date -> Date            -- 31 January and a month is 28 or 29 February
@@ -65,7 +65,7 @@ daysFrom : Date -> Date -> Int
 ```
 
 ```nuni
-module Time exposing (Time, from, midnight, hour, minute, second, microsecond, toIso, fromIso)
+module Time exposing (Time, from, midnight, hour, minute, second, microsecond, sinceMidnight, fromMidnight, toIso, fromIso)
 
 from : Int -> Int -> Maybe Time       -- hour and minute
 ```
@@ -108,8 +108,9 @@ tomorrow zone time =
   custom for it: a program says the unit.
 - **Leap seconds** do not exist, as in the system's clock. `fromIso` takes `23:59:60` as the next second.
 - **Not yet**: formats in the languages of people, weeks of the year, other calendars.
-- **Tests**: all days from year 1 to 9999 against Python's `datetime`, and all zones against `zoneinfo`, at each change from 1900
-  to 2100 and a second before and after.
+- **Tests**: `tests/time/compare.py` compares with Python: every day of the years from 1 to 9999, and for each of the 598 zones of the
+  system each change from 1900 to 2100 with a second before and after, from a moment to clocks and back. 695,524 questions, no
+  difference. `tests/host/Times.nuni` has the rest.
 
 ## The rest of the library
 
@@ -127,6 +128,10 @@ tomorrow zone time =
 ```nuni
 Crypto.hashPassword : Password -> Task x PasswordHash
 Crypto.checkPassword : Password -> PasswordHash -> Task x Bool
+
+Crypto.password : String -> Password
+Crypto.hashToString : PasswordHash -> String   -- to store it, and back:
+Crypto.hashFromString : String -> PasswordHash
 ```
 
 `Debug.toString` shows neither. `Console.readSecret` gives a `String`, as not every secret is a password.

@@ -3,8 +3,9 @@ module Main exposing (main)
 {-| Computes without end after its first step, so it cannot be told of a signal. -}
 
 import Console
+import Duration
+import Instant
 import Task exposing (Task)
-import Time
 
 
 spin : Int -> Int
@@ -20,5 +21,5 @@ main : Task String ()
 main =
     do
         Console.print "busy"
-        Task.sleep 1
-        Console.print (String.fromInt (spin (modBy 1000 (Time.posixToMillis (Time.now ())))))
+        Task.sleep (Duration.milliseconds 1)
+        Console.print (String.fromInt (spin (modBy 1000 (Duration.inWholeMilliseconds (Instant.toUnix (Instant.now ()))))))

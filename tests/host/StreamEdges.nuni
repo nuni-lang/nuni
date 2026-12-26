@@ -2,6 +2,7 @@ module Main exposing (main)
 
 import Bytes
 import Console
+import Duration
 import Stream
 import Task exposing (Task)
 
@@ -18,7 +19,7 @@ main =
             Stream.fromList >> Stream.concatMap (Bytes.fromString >> Task.succeed >> Stream.fromTask)
 
         quiet =
-            Stream.every 10000
+            Stream.every (Duration.seconds 10)
 
         busy =
             Stream.unfold (\i -> Task.succeed (Just ( i, i + 1 ))) 1
@@ -31,11 +32,11 @@ main =
             (Stream.append (Stream.fromList [ Bytes.fromList [ 226, 97 ] ]) (Stream.map (always Bytes.empty) quiet)
                 |> Stream.text
                 |> Stream.first
-                |> Task.timeout 100
+                |> Task.timeout (Duration.milliseconds 100)
             )
-        , show "no room" (Stream.merge [ Stream.fromList [ 1 ] ] |> Stream.buffer 0 |> Stream.toList |> Task.timeout 100)
-        , show "merge failure" (Stream.merge [ busy, Stream.fromTask (Task.fail "broken") ] |> Stream.forEach (\_ -> Task.sleep 1) |> Task.timeout 100)
-        , show "zip" (Stream.zip quiet (Stream.fromTask (Task.succeed 1) |> Stream.filter (always False)) |> Stream.toList |> Task.timeout 100)
+        , show "no room" (Stream.merge [ Stream.fromList [ 1 ] ] |> Stream.buffer 0 |> Stream.toList |> Task.timeout (Duration.milliseconds 100))
+        , show "merge failure" (Stream.merge [ busy, Stream.fromTask (Task.fail "broken") ] |> Stream.forEach (\_ -> Task.sleep (Duration.milliseconds 1)) |> Task.timeout (Duration.milliseconds 100))
+        , show "zip" (Stream.zip quiet (Stream.fromTask (Task.succeed 1) |> Stream.filter (always False)) |> Stream.toList |> Task.timeout (Duration.milliseconds 100))
         , show "one task" (Stream.fromList [ 1, 2 ] |> Stream.mapTask 1 (\n -> if n == 1 then Task.succeed n else Debug.todo "second task") |> Stream.first)
         , show "first" (Stream.fromList [ 1, 2 ] |> Stream.concatMap (\n -> if n == 1 then Stream.fromList [ n ] else Debug.todo "pulled twice") |> Stream.first)
         ]

@@ -1,6 +1,7 @@
 module Main exposing (main)
 
 import Console
+import Duration
 import Env
 import Process
 import Task exposing (Task)
@@ -13,13 +14,13 @@ main =
         Console.write "Password: "
         case Env.arguments of
             [ "exit" ] ->
-                Task.map2 (\_ _ -> ()) (Task.succeed ()) (Task.concurrent [ Console.readSecret, Task.sleep 60 |> Task.map (\_ -> Process.exit 3) ])
+                Task.map2 (\_ _ -> ()) (Task.succeed ()) (Task.concurrent [ Console.readSecret, Task.sleep (Duration.milliseconds 60) |> Task.map (\_ -> Process.exit 3) ])
 
             [ "todo" ] ->
-                Task.concurrent [ Console.readSecret, Task.sleep 60 |> Task.map (\_ -> Debug.todo "later") ] |> Task.map (\_ -> ())
+                Task.concurrent [ Console.readSecret, Task.sleep (Duration.milliseconds 60) |> Task.map (\_ -> Debug.todo "later") ] |> Task.map (\_ -> ())
 
             [ "timeout" ] ->
-                Task.timeout 60 Console.readSecret |> Task.map (\_ -> ())
+                Task.timeout (Duration.milliseconds 60) Console.readSecret |> Task.map (\_ -> ())
 
             _ ->
                 do

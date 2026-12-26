@@ -2,16 +2,17 @@ module MainTest exposing (counting, pages, sessions)
 
 import Bytes
 import Counter
+import Duration
 import Expect exposing (Expectation)
 import Hit exposing (Hit)
 import Http exposing (Request, Response)
+import Instant
 import Main exposing (Service)
 import Sqlite
 import Store exposing (Kind(..), Range)
 import Stream
 import Task exposing (Task)
 import Test exposing (Test, describe, task)
-import Time
 
 
 counting : Test
@@ -228,7 +229,7 @@ today : String -> Range
 today path =
     let
         day =
-            Time.posixToMillis (Time.now ()) // 86400000
+            Duration.inWholeSeconds (Instant.toUnix (Instant.now ())) // 86400
     in
     { from = day - 1, to = day, path = path }
 

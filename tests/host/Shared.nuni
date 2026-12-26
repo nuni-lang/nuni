@@ -3,6 +3,7 @@ module Main exposing (main)
 import Bytes exposing (Bytes)
 import Console
 import Dict exposing (Dict)
+import Duration
 import Env
 import File
 import Http
@@ -55,7 +56,7 @@ handle log local more slice request =
             Console.print "a line of a handler" |> Task.map (\_ -> Http.text "ok")
 
         _ ->
-            Task.sleep 3 |> Task.map (\_ -> Http.status 404)
+            Task.sleep (Duration.milliseconds 3) |> Task.map (\_ -> Http.status 404)
 
 
 main : Task String ()

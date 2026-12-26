@@ -8,10 +8,10 @@ module Benchmark.Runner exposing (run)
 
 import Benchmark.Case exposing (Benchmark(..))
 import Console
+import Duration
 import Env
 import Json.Encode as Encode
 import Task exposing (Task)
-import Time
 
 
 {-| Measures the benchmarks in order, those whose names contain the first argument. Each writes a line, which
@@ -79,12 +79,12 @@ time : Int -> (() -> Int) -> Float
 time calls body =
     let
         start =
-            Time.elapsed ()
+            Duration.start ()
 
         _ =
             repeat calls body 0
     in
-    Time.elapsed () - start
+    Duration.inMilliseconds (Duration.elapsed start)
 
 
 repeat : Int -> (() -> Int) -> Int -> Int

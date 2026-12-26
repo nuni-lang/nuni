@@ -2,6 +2,7 @@ module Main exposing (main)
 
 import Bytes
 import Console
+import Duration
 import File
 import Sqlite exposing (Database)
 import Sqlite.Decode as Decode exposing (Decoder)
@@ -191,7 +192,7 @@ transactions database =
         , show "visits" Debug.toString (count "visits where link = 77" database)
         , show "cancelled"
             Debug.toString
-            (Task.timeout 30 (Sqlite.transaction identity (\t -> add "t6" Nothing t |> Task.andThen (\_ -> Task.sleep 10000)) database))
+            (Task.timeout (Duration.milliseconds 30) (Sqlite.transaction identity (\t -> add "t6" Nothing t |> Task.andThen (\_ -> Task.sleep (Duration.seconds 10))) database))
         , show "after" Debug.toString (count "links" database)
         , show "rollback by a statement"
             Debug.toString
@@ -216,16 +217,16 @@ transactions database =
         , show "after" Debug.toString (count "links" database)
         , show "the outer one in the inner one is stopped"
             Debug.toString
-            (Sqlite.transaction identity (\t -> Sqlite.transaction identity (\_ -> Task.timeout 30 (count "links" t)) t) database)
+            (Sqlite.transaction identity (\t -> Sqlite.transaction identity (\_ -> Task.timeout (Duration.milliseconds 30) (count "links" t)) t) database)
         , show "used after its end"
             Debug.toString
             (Sqlite.transaction identity Task.succeed database |> Task.andThen (count "links"))
         , show "a slow one is stopped"
             Debug.toString
-            (Task.timeout 30 (get Decode.int "with recursive n(x) as (values (1) union all select x + 1 from n) select max(x) from n" database))
+            (Task.timeout (Duration.milliseconds 30) (get Decode.int "with recursive n(x) as (values (1) union all select x + 1 from n) select max(x) from n" database))
         , show "one that waits is stopped"
             Debug.toString
-            (Sqlite.transaction identity (\_ -> Task.timeout 30 (add "never" Nothing database)) database)
+            (Sqlite.transaction identity (\_ -> Task.timeout (Duration.milliseconds 30) (add "never" Nothing database)) database)
         ]
 
 
@@ -279,9 +280,9 @@ together database =
                 |> Task.andThen
                     (\_ ->
                         Task.concurrent
-                            [ Sqlite.transaction identity (\_ -> Task.sleep 50 |> Task.map (\_ -> "")) database
-                            , Task.sleep 5 |> Task.andThen (\_ -> pair 1 2 database)
-                            , Task.sleep 5 |> Task.andThen (\_ -> pair 2 1 database)
+                            [ Sqlite.transaction identity (\_ -> Task.sleep (Duration.milliseconds 50) |> Task.map (\_ -> "")) database
+                            , Task.sleep (Duration.milliseconds 5) |> Task.andThen (\_ -> pair 1 2 database)
+                            , Task.sleep (Duration.milliseconds 5) |> Task.andThen (\_ -> pair 2 1 database)
                             ]
                     )
             )
