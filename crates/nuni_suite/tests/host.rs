@@ -11,7 +11,7 @@ use nuni_driver::{Roots, Stages};
 use nuni_suite::backend::{EVERY, binary, build, checked, development, side_by_side};
 
 /// Each program, and what it reads from standard input.
-const PROGRAMS: [(&str, &[u8]); 37] = [
+const PROGRAMS: [(&str, &[u8]); 38] = [
     ("TakeAndMap", b""),
     ("ParallelValues", b""),
     ("ParallelSharing", b""),
@@ -23,6 +23,7 @@ const PROGRAMS: [(&str, &[u8]); 37] = [
     ("JsonNested", b""),
     ("JsonInstances", b""),
     ("JsonTexts", include_bytes!("../../../tests/host/JsonTexts.txt")),
+    ("Archive", b""),
     ("Crypto", b""),
     ("Compress", b""),
     ("Sqlite", b""),

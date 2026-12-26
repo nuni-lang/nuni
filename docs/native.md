@@ -93,10 +93,9 @@ compiling them.
 
 Later: brotli when HTTP needs it, levels, and compressed answers from `Http.serve`.
 
-## 4. `Archive`: a proposal
+## 4. `Archive`: built
 
-Many files in one: tar and ZIP, written in nuni over `Compress`. It is in `nuni/core` as ZIP needs a CRC-32 in C, which nobody else has to
-see.
+Many files in one: tar and ZIP, written in nuni over `Compress`, but for the CRC-32 of a ZIP, which is libdeflate's.
 
 ```nuni
 module Archive exposing (File, file, fromDisk, tar, zip, readTar, Zip, openZip, files, content, Error(..), errorToString)
@@ -104,7 +103,7 @@ module Archive exposing (File, file, fromDisk, tar, zip, readTar, Zip, openZip, 
 type alias File =
     { name : String, size : Int, modified : Time.Posix }
 
--- Writing: each file with its content, as a stream. A tar needs the size first.
+-- Writing: each file with its content, as a stream. A tar needs the size first; a ZIP does not look at it.
 tar : Stream x ( File, Stream x Bytes ) -> Stream x Bytes
 zip : Stream x ( File, Stream x Bytes ) -> Stream x Bytes
 
@@ -125,10 +124,12 @@ type Error = NotOpened File.Error | Damaged String | Unsafe String
 - `readTar` gives each file to a function, not a stream of files: the content is on the way past, so it can be read only then. What the function
   leaves unread is skipped.
 - A name that leads out of where it is unpacked (`/etc/passwd`, `../../x`) is an error, `Unsafe`. So unpacking to a directory is
-  safe without a thought. Links and devices are skipped.
+  safe without a thought. Links, devices and directories are skipped,
+  so an empty directory is not seen, and whether a file is a program is not kept.
 - Every file of a ZIP is checked against its CRC-32, and each is packed with deflate. Files above 4 GB work in both. ZIPs with passwords do not.
-- For reading a ZIP `File` gets `streamFrom : { from : Int, length : Int } -> String -> Stream Error Bytes`, which is of use by itself: a
-  server that answers for a part of a file needs it.
+- The times of a ZIP are in no zone, unless it has them in UTC too, as those made here do. Others are taken to be UTC.
+- For parts of a file there is `File.streamFrom : { from : Int, length : Int } -> String -> Stream Error Bytes`, which a server that answers
+  for a part of one needs too.
 
 ## 5. `Task.compute`
 

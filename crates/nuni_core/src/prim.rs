@@ -181,7 +181,7 @@ impl Prim {
                 | Prim::BytesPush
                 | Prim::HostLater | Prim::HostUnwound | Prim::HostPush | Prim::HostHold | Prim::HostFork | Prim::HostSpread | Prim::HostJoin
                 | Prim::HostOwn | Prim::HostUnwind | Prim::HostAwait | Prim::HostDisband | Prim::HostPutBack
-                | Prim::HostRoom | Prim::HostSettle | Prim::HostSleep | Prim::HostReceive | Prim::HostReceiveInto | Prim::HostLine
+                | Prim::HostRoom | Prim::HostSettle | Prim::HostSleep | Prim::HostReceive | Prim::HostReadAt | Prim::HostReceiveInto | Prim::HostLine
                 | Prim::HostStart | Prim::HostExited | Prim::HostHangup
                 | Prim::HostTransfer | Prim::HostAccept | Prim::HostSend | Prim::HostSendPair | Prim::HostJob | Prim::HostConnect
                 | Prim::HostCellWait | Prim::HostJsonPushString | Prim::HostJsonPushName | Prim::HostJsonPushInt | Prim::HostJsonPushFloat
@@ -563,6 +563,8 @@ prims! {
     HostSleep: "Host.sleep" (Float, Then) -> Int, "nuni_host_sleep";
     /// Some bytes of a descriptor, within so many milliseconds; 0 for no limit.
     HostReceive: "Host.receive" (Int, Int, Float, Then) -> Int, "nuni_host_receive";
+    /// Up to so many bytes of a file from one on, which others may read too.
+    HostReadAt: "Host.readAt" (Int, Int, Int, Then) -> Int, "nuni_host_read_at";
     /// Receives up to a known remaining length, extending a prefix.
     HostReceiveInto: "Host.receiveInto" (Int, String, Int, Float, Then) -> Int, "nuni_host_receive_into";
     /// Start an interactive process.
@@ -689,6 +691,8 @@ prims! {
     HostDeflateBack: "Host.deflateBack" (Int, Int, String) -> String, "nuni_inflate_whole";
     /// The state of a stream that compresses (1) or decompresses (0).
     HostDeflateOpen: "Host.deflateOpen" (Int, Int) -> Int, "nuni_deflate_open";
+    /// The CRC-32 of bytes that come after others with this one.
+    HostDeflateCrc: "Host.deflateCrc" (Int, String) -> Int, "nuni_crc32";
     /// Compresses bytes as zstd.
     HostZstdWhole: "Host.zstdWhole" (String) -> String, "nuni_zstd_whole";
     /// Gets back at most so many bytes, or none.

@@ -287,6 +287,23 @@ MB/s for 30 MB of source code, unpacked size, best of 2, on the Ryzen 9 5900X. T
 The 32.8 million lines of a gzip file of 1.2 GB unpacked counted by `Stream.lines`: 2.15 s in 12 MB of memory; `zcat | wc -l` takes
 3.42 s. Plain zlib, which most programs link, unpacks at 454.
 
+## Archives
+
+Seconds, on the Ryzen 9 5900X, files in memory (tmpfs). The programs in nuni also make a SHA-1 of what they unpack:
+
+| | nuni | others |
+|---|---|---|
+| tar of 70,000 small files | 0.93 | GNU tar 0.38 |
+| ZIP of them | 1.33 | 7-Zip, fastest level 1.44; Python 2.49 |
+| all files of that ZIP | 0.35 | |
+| ZIP of 49 MB of source code | 0.61 | 7-Zip, normal level 4.03, 5% larger |
+| the same back | 0.07 | unzip 0.20 |
+| 5 GB of zeros back, in 12 MB of memory | 2.50 | unzip 16.55 |
+
+Opening a file and asking for its size went to a thread of the pool, which took most of the time for small files (2.24 s for the tar). Now that
+is done at once if the path is in the system's memory (`openat2` with `RESOLVE_CACHED`), as then it waits for no disk. A ZIP is read
+from one descriptor by position, where each of its files was opened twice before (3.10 s).
+
 ## Found on the way
 
 - Function values holding other function values doubled their shape at each level: 118 nodes became 73,912.

@@ -1,0 +1,477 @@
+module Main exposing (main)
+
+{-| Archives that GNU tar, Python, 7-Zip and libarchive made, those made here, and damaged ones. -}
+
+import Archive
+import Bitwise
+import Bytes exposing (Bytes)
+import Cell
+import Compress
+import Console
+import File
+import Stream exposing (Stream)
+import Task exposing (Task)
+import Time
+
+
+say : String -> a -> Task x ()
+say name value =
+    Console.print (name ++ ": " ++ Debug.toString value)
+
+
+{-| Name, time, size, and the content if it is short. -}
+type alias Seen =
+    ( String, Int, String )
+
+
+seen : Archive.File -> Bytes -> Seen
+seen file bytes =
+    ( file.name
+    , Time.posixToMillis file.modified
+    , if Bytes.width bytes /= file.size then
+        "wrong size"
+
+      else if file.size < 40 then
+        Bytes.toStringLossy bytes
+
+      else
+        String.fromInt file.size ++ " " ++ Bytes.toStringLossy (Bytes.slice 0 10 bytes)
+    )
+
+
+{-| All files of a tar that comes in pieces of a size. -}
+untar : Int -> Bytes -> Task x ( List Seen, Maybe Archive.Error )
+untar size bytes =
+    do
+        found <- Cell.new []
+        result <- pieces size bytes
+            |> Archive.readTar identity
+                (\file content ->
+                    do
+                        all <- Stream.collect content
+                        Cell.update (\before -> ( before ++ [ seen file all ], () )) found
+                )
+            |> Task.attempt
+        all <- Cell.read found
+        Task.succeed ( all, errorOf result )
+
+
+errorOf : Result x a -> Maybe x
+errorOf result =
+    case result of
+        Ok _ ->
+            Nothing
+
+        Err why ->
+            Just why
+
+
+pieces : Int -> Bytes -> Stream x Bytes
+pieces size bytes =
+    Stream.fromList (List.map (\i -> Bytes.slice (i * size) ((i + 1) * size) bytes) (List.range 0 (Bytes.width bytes // size)))
+
+
+path : String
+path =
+    "files/archive"
+
+
+unzip : Bytes -> Task x (Result Archive.Error (List (Result Archive.Error Seen)))
+unzip bytes =
+    do
+        _ <- File.writeBytes path bytes |> Task.attempt
+        Archive.openZip path
+            identity
+            (\zip ->
+                Archive.files zip
+                    |> List.map (\file -> Archive.content file zip |> Stream.collect |> Task.map (seen file) |> Task.attempt)
+                    |> Task.concurrent
+            )
+            |> Task.attempt
+
+
+from : String -> Bytes -> Task x ()
+from name bytes =
+    do
+        results <- Task.sequence (List.map (\size -> untar size bytes) [ 1000000, 512, 100, 7 ])
+        say name (List.head results)
+        say (name ++ " in pieces") (List.all (\result -> Just result == List.head results) results)
+
+
+{-| Three files, the second one large, made in pieces. -}
+some : Stream x ( Archive.File, Stream x Bytes )
+some =
+    let
+        at millis name size content =
+            ( { name = name, size = size, modified = Time.millisToPosix millis }, content )
+    in
+    Stream.fromList
+        [ at 1709210096000 "a.txt" 5 (Stream.fromList [ Bytes.fromString "hel", Bytes.empty, Bytes.fromString "lo" ])
+        , at -5000 (String.repeat 30 "dir/ñ/" ++ "x") 700000 (Stream.fromList (List.repeat 700 (Bytes.fromString (String.repeat 100 "0123456789"))))
+        , at 8589934592000 "empty" 0 Stream.empty
+        , at 0 (String.repeat 100 "n") 512 (Stream.fromList [ Bytes.fromString (String.repeat 512 "b") ])
+        ]
+
+
+{-| With one bit of a byte changed. -}
+flipped : Int -> Bytes -> Bytes
+flipped n bytes =
+    Bytes.concat
+        [ Bytes.slice 0 n bytes
+        , Bytes.fromList [ Bitwise.xor (Bitwise.shiftLeftBy (modBy 8 n) 1) (Maybe.withDefault 0 (Bytes.get n bytes)) ]
+        , Bytes.slice (n + 1) (Bytes.width bytes) bytes
+        ]
+
+
+main : Task String ()
+main =
+    do
+        from "GNU" (gunzip gnuTar)
+        from "pax" (gunzip paxTar)
+        from "v7" (gunzip v7Tar)
+        from "unsafe" (gunzip upTar)
+        from "with holes" (gunzip holesTar)
+        from "no tar" (Bytes.fromString (String.repeat 1000 "hello"))
+        from "nothing" Bytes.empty
+        made <- Stream.collect (Archive.tar some)
+        from "made" made
+        again <- Stream.collect (Archive.zip some)
+        zipped <- unzip again
+        say "made, as ZIP" zipped
+        unzip pyZip |> Task.andThen (say "ZIP by Python")
+        unzip sfxZip |> Task.andThen (say "after a script")
+        unzip bsdZip |> Task.andThen (say "by libarchive")
+        unzip z64Zip |> Task.andThen (say "with 64 bits")
+        unzip upZip |> Task.andThen (say "unsafe")
+        unzip lzmaZip |> Task.andThen (say "LZMA")
+        unzip pwZip |> Task.andThen (say "password")
+        unzip noneZip |> Task.andThen (say "empty")
+        unzip (Bytes.fromString (String.repeat 100 "hello")) |> Task.andThen (say "no ZIP")
+        none <- Archive.openZip "files/none" Archive.errorToString (\_ -> Task.succeed ()) |> Task.attempt
+        say "no file" none
+        damage
+        sizes
+        uses
+
+
+damage : Task x ()
+damage =
+    let
+        tar =
+            gunzip v7Tar
+
+        right ( found, error ) want =
+            found == want || (error /= Nothing && found == List.take (List.length found) want)
+    in
+    do
+        ( all, _ ) <- untar 1000 tar
+        changed <- Task.sequence (List.map (\n -> untar 1000 (flipped n tar)) (List.range 0 511))
+        say "tar, header damaged" (List.all (\result -> right result all) changed)
+        cut <- Task.sequence (List.map (\n -> untar 1000 (Bytes.slice 0 (n * 37) tar)) (List.range 0 (Bytes.width tar // 37)))
+        say "tar, cut" (List.all (\( found, _ ) -> found == List.take (List.length found) all) cut)
+        ok <- unzip pyZip
+        let
+            want =
+                Result.withDefault [] ok
+
+            -- The first a.txt and the link, which a change can bring to light.
+            hidden =
+                [ "hello\n", "a.txt" ]
+
+            fine result =
+                case result of
+                    Ok files ->
+                        -- The list has no check of its own: names and times can be wrong, contents cannot.
+                        List.all (\file -> Result.map content file |> Result.map (\is -> List.member is hidden || List.any (\one -> Result.map content one == Ok is) want) |> Result.withDefault True) files
+
+                    Err _ ->
+                        True
+
+            content ( _, _, is ) =
+                is
+        broken <- Task.sequence (List.map (\n -> Task.map fine (unzip (flipped n pyZip))) (List.range 0 (Bytes.width pyZip - 1)))
+        say "ZIP, damaged" (List.all identity broken)
+        short <- Task.sequence (List.map (\n -> unzip (Bytes.slice 0 n pyZip)) (List.range 0 (Bytes.width pyZip - 70)))
+        say "ZIP, cut" (List.all (\result -> errorOf result /= Nothing) short)
+
+
+{-| What is said to have another size than it has. -}
+sizes : Task x ()
+sizes =
+    let
+        wrong size =
+            Stream.fromList
+                [ ( { name = "wrong", size = size, modified = Time.millisToPosix 0 }, Stream.fromList [ Bytes.fromString "0123456789" ] )
+                , Archive.file "next" (Bytes.fromString "next")
+                ]
+
+        contents ( all, error ) =
+            ( List.map (\( name, _, is ) -> ( name, String.length is, String.left 12 is )) all, error )
+    in
+    Task.forEach
+        (\size ->
+            do
+                made <- Stream.collect (Archive.tar (wrong size))
+                got <- untar 512 made
+                say ("tar, " ++ String.fromInt size ++ " for 10") (contents got)
+                again <- Stream.collect (Archive.zip (wrong size))
+                files <- unzip again
+                say "ZIP" (Result.map (List.filterMap Result.toMaybe >> (\all -> contents ( all, Nothing ))) files)
+        )
+        [ 3, 10, 20, -1 ]
+
+
+{-| Contents read in part, not at all, twice, too late, or not to the end as it takes too long. -}
+uses : Task String ()
+uses =
+    let
+        lost =
+            File.errorToString
+    in
+    do
+        made <- Stream.collect (Archive.tar some)
+        kept <- Cell.new Stream.empty
+        pieces 1000 made
+            |> Archive.readTar Archive.errorToString
+                (\file content ->
+                    do
+                        first <- Stream.first content
+                        say "first piece" (Maybe.map Bytes.width first)
+                        second <- if file.name == "a.txt" then Stream.collect content else Task.succeed Bytes.empty
+                        say "then" second
+                        Cell.update (\_ -> ( content, () )) kept
+                )
+        late <- Task.andThen Stream.collect (Cell.read kept)
+        say "too late" late
+        failed <- pieces 1000 made |> Archive.readTar Archive.errorToString (\file _ -> Task.fail ("not " ++ file.name)) |> Task.attempt
+        say "failed" failed
+        slow <- Cell.new 0
+        Stream.append (pieces 1000 made) (Stream.fromTask (Task.sleep 1 |> Task.map (\_ -> Bytes.empty)))
+            |> Stream.mapTask 1 (\piece -> Task.sleep 0.05 |> Task.map (\_ -> piece))
+            |> Archive.readTar Archive.errorToString
+                (\_ content ->
+                    do
+                        _ <- Task.timeout 2 (Stream.collect content)
+                        Cell.update (\n -> ( n + 1, () )) slow
+                )
+        all <- Cell.read slow
+        say "all in spite of timeouts" all
+        File.writeBytes "files/part" (Bytes.fromString "0123456789") |> Task.mapError lost
+        parts <- Task.sequence (List.map (\part -> File.streamFrom part "files/part" |> Stream.collect) [ { from = 0, length = 3 }, { from = 8, length = 5 }, { from = 20, length = 5 }, { from = -3, length = 2 }, { from = 1, length = -1 } ]) |> Task.mapError lost
+        say "parts" parts
+        File.streamFrom { from = 4, length = 3 } "files/part" |> Stream.into (File.sink "files/copy") |> Task.mapError lost
+        copy <- File.read "files/copy" |> Task.mapError lost
+        say "part to a file" copy
+        nowhere <- File.streamFrom { from = 1, length = 1 } "files/none" |> Stream.collect |> Task.attempt
+        say "part of nothing" nowhere
+        Stream.fromList [ "part", "copy" ]
+            |> Stream.mapTask 1 (\name -> Archive.fromDisk ("in/" ++ name) ("files/" ++ name))
+            |> Archive.zip
+            |> Stream.into (File.sink path)
+            |> Task.mapError lost
+        Archive.openZip path
+            Archive.errorToString
+            (\zip ->
+                do
+                    File.remove path |> Task.mapError lost
+                    Task.forEach (\file -> Archive.content file zip |> Stream.collect |> Task.andThen (say file.name)) (Archive.files zip)
+                    gone <- Archive.content { name = "gone", size = 0, modified = Time.millisToPosix 0 } zip |> Stream.collect |> Task.attempt
+                    say "gone" gone
+            )
+
+
+gunzip : Bytes -> Bytes
+gunzip bytes =
+    Compress.decompress Compress.gzip 1000000 bytes |> Result.withDefault Bytes.empty
+
+
+
+unhex : String -> Bytes
+unhex digits =
+    let
+        value i =
+            String.indexes (String.slice i (i + 1) digits) "0123456789abcdef" |> List.sum
+    in
+    Bytes.fromList (List.map (\i -> 16 * value (2 * i) + value (2 * i + 1)) (List.range 0 (String.length digits // 2 - 1)))
+
+gnuTar : Bytes
+gnuTar =
+    unhex (String.concat [ "1f8b08000000000002ffed994d8eda401484bd9e53f804d0d5ffdee5005c82685082422002464a8e35db6cb9583ce3aa8ec68b196581adc85d9b2761"
+        , "e913b8dff7dc6db6abebcf6b73df983ed1fbd7da675c5fae36f02119937c8afde730c1bba635cd0479ba5cb7e7b66dcea7d3bbf7e1a3ebff69beee0e"
+        , "87d34353b3d03ceecfebc3feb8bbcce7bfb3ce8ffc8737d5ff49f2b2f62d1e5e8b1d8a1b8a1f4a184a1c4a1a4a1e4a37141856724010480251200b84"
+        , "81341007f22c7956df8b3c4b9e25cf9267c9b3e459f22c798e3c479ed30f25cf91e7c873e439f21c798e3c4f9e27cf93e775e7c8f3e479f23c799e3c"
+        , "4f5e202f9017c80be4052d057981bc405e202f9017c98be445f2227991bca8b5252f9217c98be425f2127989bc445e222f9197d42ce425f2127999bc"
+        , "4c5e262f9397c9cbe465f2b2ba8fbc4c5e475e475e475e475e475e475e475e475ea7762efdac8636ea68a39636ea69a3a636ea6aa3b636ea6ba3c636"
+        , "22ff5545e4224bb1a5e8527c29c214638a3272069206b65828b2bc81c481cc81d481dc81e481ec81f481fc812b828b2c8520872089208b208d208f20"
+        , "9120932095e0cbec105936413a413e41424146414a414e415241562194b124b2c482cc82d482dc82e482ec82f482fc8204432c134f64390649065906"
+        , "6906790689069906a906b9865486a9c8d20df20d120e320e520e720e920eb20ed20eb9cc6991651ea41ee41e241f641fa41fe41f24206420baf20828"
+        , "cf005377a513edff2e4f9fd7f73effa510de39ff99f1feaf9f234d1beafe6fb2f5df7dff71fd35dbf97fbcfed61a5ff7ff5364b55ead3f6d4ec72f9b"
+        , "fdf1db4cebdf3fccdef442ef7f34b1693775fd27f1ff3853ead37719ebfff1fc1fbdff71c17853e7ff24ef7ffad15f2d58b6ffb7e7edf1f1f67baef7"
+        , "bf7dec78ffe7fb8faaff13e4f65c1d58720ef7dbf6bf3dffa7f42fe77f6ffbf39fdd4ef0e7f4c2fdafa9a9a9a9a9a9595efe0085754b2800280000" ])
+
+
+paxTar : Bytes
+paxTar =
+    unhex (String.concat [ "1f8b08000000000002ffed9acb6e1a41104567edafe00b42df7ece2cbccf32bf3011284621600196c867799b2d3f9681b9b71dcdc2961733289aae4d"
+        , "49800e8faa53fd10ed97d3f9548d1ba68be8fd2d7731ccd7672bf8908c493ec5ee7198685cb530d504f1723cb587eea31cf6fb777f878f9eff4fe369"
+        , "bdddee1faa12338dd5e6b0dc6e76ebe3fdfc77d6f981fff0bef83f495c6bbfc0c32dd93eb93ef93e853ec53ea53ed57d6afa04c34c0e080249200a64"
+        , "81309006e2409e25cfea739167c9b3e459f22c79963c4b9e25cf91e7c873faa2e439f21c798e3c479e23cf91e7c9f3e479f2bc7e39f23c799e3c4f9e"
+        , "27cf9317c80be405f2027941a5202f9017c80be405f2227991bc485e242f9217555bf2227991bc485e222f9197c84be425f2127949cd425e222f9157"
+        , "9357935793579357935793579357abfbc8abc96bc86bc86bc86bc86bc86bc86bc86bc86bd4ceb99fd5d0461d6dd4d2463d6dd4d4465d6dd4d6467d6d"
+        , "d4d846e4375544ceb2645bb22ed9972c4c36262b2367206960b38522cb1b481cc81c481dc81d481ec81e481fc81fb82cb8c8520872089208b208d208"
+        , "f2081209320952093ecf0e916513a413e41324146414a414e41424156415421e4b224b2cc82c482dc82d482ec82e482fc82f4830c43cf14496639064"
+        , "90659066906790689069906a906b4879988a2cdd20df20e120e320e520e720e920eb20ed50e7392db2cc83d483dc83e483ec83f483fc8304840c4493"
+        , "9780bc0698b22b9d68ff777cf9be1cfbfc974278e7fc6786fbbfaebfab4528fbbfc9eabffef57cfa7db7f3ffb0fed6762f2ffbff89eaffad3d7f5db7"
+        , "abf5e1b8dc8d111fd5df0eef7f9cebb60fd5e23c65fd673affbb9ddbe2b93d3d3d5e1b6177a7282bfd5dfd1fbbbc1fcfffc1fd8f0bdd11acccff49ee"
+        , "7ff6bb1fc58279fbffcffa7f796d77abcb9f89f77f7678ff6b53b265fd9f22ac795bfe59fcb21acfccff51a4ffd4f9cf0efdf7de96f57f8ab8bc1607"
+        , "e61cdbcdeee7d8ef71bbff4be933f77f3efa6a61db09fe9c3273ff4b942831dff80b3588c00900280000" ])
+
+
+v7Tar : Bytes
+v7Tar =
+    unhex (String.concat [ "1f8b08000000000002ffedd84b6a1b411485618dbd0aad20ae53cfeee538c41013e741ac80b3fb48eaf357408340069221b9775260c3675b557f3ffc"
+        , "f0eef07ad85d77d2717aade7f53897ebe9bb3bd536521a75f4d3d75b1d75b7dfc55c7d3e3e3e3f7fbd8bcfe17f9d0f4fdfef9f9fbe3cbebc5dff2597"
+        , "7ad17f2f25fabfc99cf67eafbbf392b7a56c4bdd96b62d7d5bc6b62cdbb26e8b92573b32244b32255b32266b32277bd95ee6f7b297ed657bd95eb697"
+        , "ed657bd95eb157ec15fe507bc55eb157ec157bc55eb157ed557bd55ee593b357ed557bd55eb557ed357bcd5eb3d7ec35b6c25eb3d7ec357bcd5eb7d7"
+        , "ed757bdd5eb7d7d95b7bdd5eb7d7ed0d7bc3deb037ec0d7bc3dee0b0d81bf686bdc5de626fb1b7d85bec2df6167b0ba7cfde626fb5b7da5bedadf656"
+        , "7babbdd5de6a6fe538cff3cc814e9ce8c4914e9ce9c4a14e9ceac4b14e9cebc4c14ec8bf53419eb1cc5a662eb39719cc2c66264333221ae5592132dd"
+        , "88704439221dd18e8847d423f211fda8ccc09149483424221215898c4447222451924849755e3b90a949e4247a124189a24452a2291195a84a6d5e96"
+        , "90094b9425d2126d89b8445d222fd197084c7d5ef190694c44262a139989ce4468a234919a684d635e4c91c94df4268213c589e44473223a519dc84e"
+        , "cbbc4e23539e484fb427e213f589fc447f224051a0d6790b98f780144fa5377afe7bf9f1fefedaef7fa3b53fbcffa5cbe7bf63e4bb7d8bedb9d9fe3f"
+        , "7efe76f8f966efff97fb3f8ef79178febfd1f3ffa76bff8c73ff63fc4dfff5b4fff9e106ff9c8a89898989898989898989898989898989898989f947"
+        , "e7173e0f1eaf00280000" ])
+
+
+upTar : Bytes
+upTar =
+    unhex (String.concat [ "1f8b08000000000002ffedd0b10a802018c4f16fee297c02d3b07c1e87a84110cca0c7cf1a1b6a2a08febfe5e06e3baddb90a736e8b2157989a906e7"
+        , "ceacae79ac625def8df1ce0fb5b7b6efbc28231f589712b2529253ba3de069ffa9798c31350200000000000000000000000000f8991d0a7eefa10028"
+        , "0000" ])
+
+
+holesTar : Bytes
+holesTar =
+    unhex (String.concat [ "1f8b08000000000002ffedd04d0a83400c86e11c658e90387f07f1042e0417c2805ae8f13bb8511474212d14de6713f812087c4319fb59be4bab14c2"
+        , "3aabe3ac4c2c7a0bdaf8a85ed462ce495c2b3ff09a976e724ea65296abbbbbfda376d4dba9912db75dae4f1ed879f916000000000000000000000000"
+        , "00c03ffa00ebe2bcd100280000" ])
+
+
+pyZip : Bytes
+pyZip =
+    unhex (String.concat [ "504b03041400000008005c645d58000000000200000000000000040000006469722f0300504b03041400000000005c645d5820303a36060000000600"
+        , "000005000000612e74787468656c6c6f0a504b03041400000008005c645d588b3600338f0100009c060000090000006469722f6c696e657345d5bb6d"
+        , "1c301405d17cab7009bcfcb320070604f51f0a0267e8e865075aed1deed7bfefbf7ff2f9fa3df59e764fbf67dc33ef59f7ec7bce3d295c9c00052950"
+        , "c10a58d00217bc8a57fdbbf02a5ec5ab7815afe255bc8ad7f01a5ef383e235bc86d7f01a5ec36b781dafe375bcee7f0eafe375bc8ed7f13adec01b78"
+        , "036fe00dbf0abc8137f006dec09b78136fe24dbc8937fd6ef126dec49b780b6fe12dbc85b7f016de722c780b6fe16dbc8db7f136dec6db781b6fbb3e"
+        , "bc8d77f00edec13b7807efe01dbc83779cf3dbb3832e2eba38e9e2a68ba32eaeba38ebe2ae8bc32ecaff53517eb1bc5a5e2eaf9717cc2be625633331"
+        , "9ad457a1b2ddc4706239319dd84e8c27d613f389fda4bdc0954d283614238a15c58c624731a458524c29fdbd1dcad614738a3dc5a0625131a9d8548c"
+        , "2a5695f19e2565c38a65c5b4625b31ae5857cc2bf61503cb7c2f9eb28dc5c8626531b3d8590c2d9616538bad65bdc754d9dc626f31b8585c4c2e3617"
+        , "a38bd5c5ecb2df3bad6c7931bdd85e8c2fd617f38bfdc500638139ef27e0fd0694cf0f504b03041400000008005c645d58baf7ebc107000000050000"
+        , "00040000006c696e6b4bd42ba9280100504b03041400000808005c645d586815681d04000000020000000b0000006469722fc3b1616e64c3ba3bbc11"
+        , "00504b03042d00000008005c645d586e66960cffffffffffffffff050014006c6172676501001000e8030000000000000b00000000000000abaa1a05"
+        , "a360140c770000504b03041400000008005c645d5888d0fba0120000001000000005000000612e7478742bc94855284e4dcecf4b5148d42ba9280100"
+        , "504b010214031400000008005c645d58000000000200000000000000040000000000000000000000ed41000000006469722f504b0102140314000000"
+        , "00005c645d5820303a360600000006000000050000000000000000000000a48124000000612e747874504b010214031400000008005c645d588b3600"
+        , "338f0100009c060000090000000000000000000000a4814d0000006469722f6c696e6573504b010214031400000008005c645d58baf7ebc107000000"
+        , "05000000040000000000000000000000ffa1030200006c696e6b504b010214031400000808005c645d586815681d04000000020000000b0000000000"
+        , "000000000000a4812c0200006469722fc3b1616e64c3ba504b01022d032d00000008005c645d586e66960c0b000000e8030000050000000000000000"
+        , "000000a481590200006c61726765504b010214031400000008005c645d5888d0fba01200000010000000050000000000000000000000a4819b020000"
+        , "612e747874504b050600000000070007006d010000d00200002c00504b050620697320696e207468697320636f6d6d656e742c207768696368206973"
+        , "207175697465206c6f6e67" ])
+
+
+sfxZip : Bytes
+sfxZip =
+    unhex (String.concat [ "23212f62696e2f73680a6578697420310a504b03041400000008005c645d58000000000200000000000000040000006469722f0300504b0304140000"
+        , "0000005c645d5820303a36060000000600000005000000612e74787468656c6c6f0a504b03041400000008005c645d588b3600338f0100009c060000"
+        , "090000006469722f6c696e657345d5bb6d1c301405d17cab7009bcfcb320070604f51f0a0267e8e865075aed1deed7bfefbf7ff2f9fa3df59e764fbf"
+        , "67dc33ef59f7ec7bce3d295c9c00052950c10a58d00217bc8a57fdbbf02a5ec5ab7815afe255bc8ad7f01a5ef383e235bc86d7f01a5ec36b781dafe3"
+        , "75bcee7f0eafe375bc8ed7f13adec01b78036fe00dbf0abc8137f006dec09b78136fe24dbc8937fd6ef126dec49b780b6fe12dbc85b7f016de722c78"
+        , "0b6fe16dbc8db7f136dec6db781b6fbb3ebc8d77f00edec13b7807efe01dbc83779cf3dbb3832e2eba38e9e2a68ba32eaeba38ebe2ae8bc32ecaff53"
+        , "517eb1bc5a5e2eaf9717cc2be6256333319ad457a1b2ddc4706239319dd84e8c27d613f389fda4bdc0954d283614238a15c58c624731a458524c29fd"
+        , "bd1dcad614738a3dc5a0625131a9d8548c2a5695f19e2565c38a65c5b4625b31ae5857cc2bf61503cb7c2f9eb28dc5c8626531b3d8590c2d9616538b"
+        , "ad65bdc754d9dc626f31b8585c4c2e3617a38bd5c5ecb2df3bad6c7931bdd85e8c2fd617f38bfdc500638139ef27e0fd0694cf0f504b030414000000"
+        , "08005c645d58baf7ebc10700000005000000040000006c696e6b4bd42ba9280100504b03041400000808005c645d586815681d04000000020000000b"
+        , "0000006469722fc3b1616e64c3ba3bbc1100504b03042d00000008005c645d586e66960cffffffffffffffff050014006c6172676501001000e80300"
+        , "00000000000b00000000000000abaa1a05a360140c770000504b03041400000008005c645d5888d0fba0120000001000000005000000612e7478742b"
+        , "c94855284e4dcecf4b5148d42ba9280100504b010214031400000008005c645d58000000000200000000000000040000000000000000000000ed4100"
+        , "0000006469722f504b010214031400000000005c645d5820303a360600000006000000050000000000000000000000a48124000000612e747874504b"
+        , "010214031400000008005c645d588b3600338f0100009c060000090000000000000000000000a4814d0000006469722f6c696e6573504b0102140314"
+        , "00000008005c645d58baf7ebc10700000005000000040000000000000000000000ffa1030200006c696e6b504b010214031400000808005c645d5868"
+        , "15681d04000000020000000b0000000000000000000000a4812c0200006469722fc3b1616e64c3ba504b01022d032d00000008005c645d586e66960c"
+        , "0b000000e8030000050000000000000000000000a481590200006c61726765504b010214031400000008005c645d5888d0fba0120000001000000005"
+        , "0000000000000000000000a4819b020000612e747874504b050600000000070007006d010000d00200002c00504b050620697320696e207468697320"
+        , "636f6d6d656e742c207768696368206973207175697465206c6f6e67" ])
+
+
+bsdZip : Bytes
+bsdZip =
+    unhex (String.concat [ "504b03041400080008005c645d5800000000000000000000000005002000612e74787475780b000104e803000004e803000055540d0007f079e06543"
+        , "27306b4327306bcb48cdc9c9e70200504b070820303a360800000006000000504b03041400000000005c645d58000000000000000000000000040020"
+        , "006469722f75780b000104e803000004e803000055540d0007f079e065f079e0654327306b504b03041400080808005c645d58000000000000000000"
+        , "0000000b0020006469722fc3b1616e64c3ba75780b000104e803000004e803000055540d0007f079e0654327306b4327306b3bbc1100504b07086815"
+        , "681d0400000002000000504b03041400080008005c645d580000000000000000000000007c0020006469722f6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e"
+        , "6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e"
+        , "6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e75780b000104e803000004e803000055"
+        , "540d0007f079e0654327306b4327306bcbc9cf4b0700504b070868a9973b0600000004000000504b03041400080008005c645d580000000000000000"
+        , "00000000090020006469722f6c696e657375780b000104e803000004e803000055540d0007f079e0654327306b4327306b45d5bb6d1c301405d17cab"
+        , "7009bcfcb320070604f51f0a0267e8e865075aed1deed7bfefbf7ff2f9fa3df59e764fbf67dc33ef59f7ec7bce3d295c9c00052950c10a58d00217bc"
+        , "8a57fdbbf02a5ec5ab7815afe255bc8ad7f01a5ef383e235bc86d7f01a5ec36b781dafe375bcee7f0eafe375bc8ed7f13adec01b78036fe00dbf0abc"
+        , "8137f006dec09b78136fe24dbc8937fd6ef126dec49b780b6fe12dbc85b7f016de722c780b6fe16dbc8db7f136dec6db781b6fbb3ebc8d77f00edec1"
+        , "3b7807efe01dbc83779cf3dbb3832e2eba38e9e2a68ba32eaeba38ebe2ae8bc32ecaff53517eb1bc5a5e2eaf9717cc2be6256333319ad457a1b2ddc4"
+        , "706239319dd84e8c27d613f389fda4bdc0954d283614238a15c58c624731a458524c29fdbd1dcad614738a3dc5a0625131a9d8548c2a5695f19e2565"
+        , "c38a65c5b4625b31ae5857cc2bf61503cb7c2f9eb28dc5c8626531b3d8590c2d9616538bad65bdc754d9dc626f31b8585c4c2e3617a38bd5c5ecb2df"
+        , "3bad6c7931bdd85e8c2fd617f38bfdc500638139ef27e0fd0694cf0f504b07088b3600338f0100009c060000504b03041400000000005c645d580000"
+        , "00000000000000000000080020006469722f7375622f75780b000104e803000004e803000055540d0007f079e0654327306b4327306b504b03041400"
+        , "080008005c645d580000000000000000000000000d0020006469722f7375622f656d70747975780b000104e803000004e803000055540d0007f079e0"
+        , "65f079e0654327306b0300504b0708000000000200000000000000504b03041400000000005c645d58baf7ebc10500000005000000040020006c696e"
+        , "6b75780b000104e803000004e803000055540d0007f079e0654327306b4327306b612e747874504b010214031400080008005c645d5820303a360800"
+        , "000006000000050018000000000000000000a48100000000612e74787475780b000104e803000004e80300005554050001f079e065504b0102140314"
+        , "00000000005c645d58000000000000000000000000040018000000000000000000ed415b0000006469722f75780b000104e803000004e80300005554"
+        , "050001f079e065504b010214031400080808005c645d586815681d04000000020000000b0018000000000000000000a4819d0000006469722fc3b161"
+        , "6e64c3ba75780b000104e803000004e80300005554050001f079e065504b010214031400080008005c645d5868a9973b06000000040000007c001800"
+        , "0000000000000000a481fa0000006469722f6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e"
+        , "6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e"
+        , "6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e75780b000104e803000004e80300005554050001f079e065504b010214031400080008005c645d588b36"
+        , "00338f0100009c060000090018000000000000000000a481ca0100006469722f6c696e657375780b000104e803000004e80300005554050001f079e0"
+        , "65504b010214031400000000005c645d58000000000000000000000000080018000000000000000000ed41b00300006469722f7375622f75780b0001"
+        , "04e803000004e80300005554050001f079e065504b010214031400080008005c645d580000000002000000000000000d0018000000000000000000a4"
+        , "81f60300006469722f7375622f656d70747975780b000104e803000004e80300005554050001f079e065504b010214031400000000005c645d58baf7"
+        , "ebc10500000005000000040018000000000000000000ffa1530400006c696e6b75780b000104e803000004e80300005554050001f079e065504b0506"
+        , "0000000008000800e20200009a0400000000" ])
+
+
+z64Zip : Bytes
+z64Zip =
+    unhex (String.concat [ "504b03041400000008005c645d5848d8e2f4070000002c010000030000006f6e6533341c05c40200504b03041400000008005c645d580dbed51a0300"
+        , "0000010000000300000074776f330200504b010214031400000008005c645d5848d8e2f4070000002c010000030000000000000000000000a4810000"
+        , "00006f6e65504b010214031400000008005c645d580dbed51a0300000001000000030000000000000000000000a4812800000074776f504b06062c00"
+        , "0000000000002d002d0000000000000000000200000000000000020000000000000062000000000000004c00000000000000504b060700000000ae00"
+        , "00000000000001000000504b05060000000002000200620000004c0000000000" ])
+
+
+upZip : Bytes
+upZip =
+    unhex (String.concat [ "504b03041400000008005c645d588316dc8c03000000010000000400000066696e65ab0000504b03041400000008005c645d588316dc8c0300000001"
+        , "000000050000002e2e2f7570ab0000504b010214031400000008005c645d588316dc8c0300000001000000040000000000000000000000a481000000"
+        , "0066696e65504b010214031400000008005c645d588316dc8c0300000001000000050000000000000000000000a481250000002e2e2f7570504b0506"
+        , "0000000002000200650000004b0000000000" ])
+
+
+lzmaZip : Bytes
+lzmaZip =
+    unhex (String.concat [ "504b03043f0002000e005c645d58038a62ac160000003200000005000000612e747874090405005d00008000003c6e3b07ffffffff80000000504b01"
+        , "023f033f0002000e005c645d58038a62ac1600000032000000050000000000000000000000a48100000000612e747874504b05060000000001000100"
+        , "33000000390000000000" ])
+
+
+noneZip : Bytes
+noneZip =
+    unhex (String.concat [ "504b0506000000000000000000000000000000000000" ])
+
+
+pwZip : Bytes
+pwZip =
+    unhex (String.concat [ "504b03041400010000005c645d5820303a36120000000600000005000000612e747874f2fa83555262abefa340c1a4af34bdfacb97504b01023f0314"
+        , "00010000005c645d5820303a361200000006000000050024000000000000002080a48100000000612e7478740a002000000000000100180000186eb3"
+        , "0b6bda0100000000000000000000000000000000504b0506000000000100010057000000350000000000" ])

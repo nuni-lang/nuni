@@ -1,4 +1,4 @@
-module Descriptor exposing (input, output, stdin, printing, drain, pieces)
+module Descriptor exposing (input, output, stdin, printing, drain, pieces, openFile, closeFile, part, partOf)
 
 {-| Streams and sinks of the system's descriptors. A program cannot import it.
 -}
@@ -9,6 +9,7 @@ import Host exposing (Bytes, Sink(..), Step(..), Stream(..), Task(..))
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
 import Stream exposing (Error(..))
+import String exposing (String)
 import Task
 
 
@@ -128,3 +129,96 @@ gather before list =
 send : Int -> (Int -> x) -> Bytes -> Task x ()
 send fd failure (Host.Bytes bytes) =
     Host.ask (Host.send fd bytes) failure (\_ _ -> ())
+
+
+{-| Opens a file to read it from a byte on.
+-}
+openFile : String -> Int -> Task Int Int
+openFile path from =
+    let
+        start =
+            if from <= 0 then
+                ""
+
+            else
+                String.fromInt from ++ "\u{0000}"
+    in
+    Host.ask (Host.job 8 path start) identity (\fd _ -> fd)
+
+
+closeFile : Int -> Task Never ()
+closeFile fd =
+    Task.defer
+        (\_ ->
+            let
+                _ =
+                    Host.close fd
+            in
+            Task.succeed ()
+        )
+
+
+{-| So many bytes of a file from one on.
+-}
+part : (Int -> x) -> String -> Int -> Int -> Stream x Bytes
+part failure path from length =
+    if length <= 0 then
+        Known []
+
+    else
+        Stream
+            (\scope ->
+                Host.acquire scope (openFile path from |> Task.mapError failure) closeFile
+                    |> Task.map
+                        (\fd ->
+                            let
+                                fails code =
+                                    Just (failure code)
+                            in
+                            Bulk { from = fd, most = length, failure = fails, pieces = upTo length (pieces fd fails), whole = Nothing }
+                        )
+            )
+
+
+upTo : Int -> Task x (Step x Bytes) -> Task x (Step x Bytes)
+upTo left from =
+    if left <= 0 then
+        Task.succeed End
+
+    else
+        from
+            |> Task.map
+                (\step ->
+                    case step of
+                        More [ piece ] next ->
+                            if Bytes.width piece > left then
+                                More [ Bytes.slice 0 left piece ] (Task.succeed End)
+
+                            else
+                                More [ piece ] (upTo (left - Bytes.width piece) next)
+
+                        _ ->
+                            step
+                )
+
+
+{-| The same of an open file, which others may read at the same time.
+-}
+partOf : Int -> (Int -> x) -> Int -> Int -> Stream x Bytes
+partOf fd failure from length =
+    Plain (partFrom fd failure from length)
+
+
+partFrom : Int -> (Int -> x) -> Int -> Int -> Task x (Step x Bytes)
+partFrom fd failure from left =
+    if left <= 0 then
+        Task.succeed End
+
+    else
+        Host.ask (Host.readAt fd from (min left 65536)) failure <|
+            \count text ->
+                if count == 0 then
+                    End
+
+                else
+                    More [ Host.Bytes text ] (partFrom fd failure (from + count) (left - count))

@@ -13,6 +13,7 @@
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <linux/openat2.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -24,6 +25,7 @@
 #include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 
@@ -1001,6 +1003,25 @@ static int64_t nuni_host_receive_into(int64_t fd, nuni_w prefix, int64_t left, d
     return 0;
 }
 
+/* Up to `max` bytes of a file on the disk from byte `at` on, wherever others read it. */
+static int64_t nuni_host_read_at(int64_t handle, int64_t at, int64_t max, nuni_w then) {
+    int fd = nuni_fd(handle);
+    if (max > NUNI_CHUNK) max = NUNI_CHUNK;
+    char *to;
+    nuni_w text = nuni_str_new(max, &to);
+    ssize_t n;
+    do n = pread(fd, to, (size_t)max, at);
+    while (n < 0 && errno == EINTR);
+    int64_t code = n < 0 ? -(int64_t)errno : n;
+    if (n < max) {
+        nuni_w less = nuni_str_of(to, n < 0 ? 0 : n);
+        nuni_drop(text);
+        text = less;
+    }
+    nuni_answers(then, code, text);
+    return 0;
+}
+
 static int64_t nuni_host_line(nuni_w then) {
     nuni_operate(0, NUNI_LINE, 0, nuni_no_text(), then);
     return 0;
@@ -1389,7 +1410,14 @@ static int64_t nuni_work(nuni_job *j) {
     }
     int write = j->op == NUNI_OPEN_WRITE;
     int fd = open(j->path, (write ? O_WRONLY | O_CREAT | (j->data[0] ? O_APPEND : O_TRUNC) : O_RDONLY) | O_CLOEXEC, 0666);
-    return fd < 0 ? -(int64_t)errno : fd;
+    if (fd < 0) return -(int64_t)errno;
+    /* One to read may start at a byte. */
+    if (!write && j->size && lseek(fd, strtoll(j->data, NULL, 10), SEEK_SET) < 0) {
+        int64_t error = -(int64_t)errno;
+        close(fd);
+        return error;
+    }
+    return fd;
 }
 
 /* Gives a job back to the thread that waits for it. */
@@ -1440,6 +1468,18 @@ static void nuni_hire(void) {
     else if (nuni_jobs.threads == 0) nuni_out_of_memory();
 }
 
+/* Whether the system has all it needs to know of a path in memory, so that asking for it or opening it, if `regular`
+ * is right, waits for no disk. */
+static int nuni_at_hand(const char *path, int regular) {
+    struct open_how how = {.flags = O_PATH | O_CLOEXEC, .resolve = RESOLVE_CACHED};
+    int fd = (int)syscall(SYS_openat2, AT_FDCWD, path, &how, sizeof how);
+    if (fd < 0) return 0;
+    struct stat s;
+    int fine = !regular || (fstat(fd, &s) == 0 && S_ISREG(s.st_mode));
+    close(fd);
+    return fine;
+}
+
 static int64_t nuni_host_job(int64_t op, nuni_w path, nuni_w data, nuni_w then) {
     char *name = nuni_c_string(path);
     nuni_drop(path);
@@ -1454,6 +1494,18 @@ static int64_t nuni_host_job(int64_t op, nuni_w path, nuni_w data, nuni_w then) 
     if (name == NULL) {
         nuni_drop(data);
         nuni_answers(then, -EINVAL, nuni_no_text());
+        return 0;
+    }
+    if ((op == NUNI_INFO || op == NUNI_OPEN_READ) && nuni_at_hand(name, op == NUNI_OPEN_READ)) {
+        /* Faster than a thread of the pool is told. */
+        nuni_job j = {.op = (int)op, .path = name, .data = nuni_str_bytes(data), .size = (size_t)nuni_str_len(data)};
+        j.code = nuni_work(&j);
+        if (op == NUNI_OPEN_READ && j.code >= 0) j.code = nuni_file_open((int)j.code, 0);
+        nuni_answers(then, j.code, j.len ? nuni_str_of(j.bytes, (int64_t)j.len) : nuni_no_text());
+        nuni_host.now->holds = op == NUNI_OPEN_READ && j.code >= 0;
+        nuni_drop(data);
+        free(j.bytes);
+        free(name);
         return 0;
     }
     nuni_wait(NUNI_WORKS, then);

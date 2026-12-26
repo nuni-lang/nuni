@@ -345,6 +345,11 @@ receiveInto =
     Nuni.Kernel.Host.receiveInto
 
 
+readAt : Int -> Int -> Int -> (Int -> String -> Int) -> Int
+readAt =
+    Nuni.Kernel.Host.readAt
+
+
 {-| The next line of standard input, with 1; 0 at the end.
 -}
 line : (Int -> String -> Int) -> Int

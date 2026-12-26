@@ -243,6 +243,11 @@ static int64_t nuni_pack_why(int64_t format, nuni_w text) {
 #ifdef NUNI_DEFLATE
 static int64_t nuni_deflate_open(int64_t format, int64_t packs) { return (int64_t)(intptr_t)nuni_packer_new(format, packs); }
 
+/* The CRC-32 of a ZIP, going on from that of what came before. */
+static int64_t nuni_crc32(int64_t before, nuni_w text) {
+    return libdeflate_crc32((uint32_t)before, nuni_str_bytes(text), (size_t)nuni_str_len(text));
+}
+
 static nuni_w nuni_deflate_whole(int64_t format, nuni_w text) {
     nuni_presses *with = nuni_presses_here();
     if (with->deflate == NULL) with->deflate = nuni_need(libdeflate_alloc_compressor(6));

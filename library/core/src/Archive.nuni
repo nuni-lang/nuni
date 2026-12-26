@@ -1,0 +1,1499 @@
+module Archive exposing
+    ( File, file, fromDisk, tar, zip
+    , readTar, Zip, openZip, files, content
+    , Error(..), errorToString
+    )
+
+{-| Many files in one: tar and ZIP. For a `.tar.gz` there is `Compress` before or after it.
+
+    Stream.fromList [ Archive.file "hello.txt" hello, Archive.file "data/rows.csv" rows ]
+        |> Archive.tar
+        |> Compress.compressing Compress.gzip
+        |> Stream.into (File.sink "export.tar.gz")
+
+Only files are in it: links, devices and directories without a file are left out when one is read. The directories of a
+file are in its name, with a `/` after each.
+
+
+# Making one
+
+@docs File, file, fromDisk, tar, zip
+
+
+# Reading a tar
+
+@docs readTar
+
+
+# Reading a ZIP
+
+@docs Zip, openZip, files, content
+
+
+# Errors
+
+@docs Error, errorToString
+
+-}
+
+import Basics exposing (..)
+import Bitwise
+import Bytes
+import Cell exposing (Cell)
+import Compress
+import Descriptor
+import Dict exposing (Dict)
+import File
+import Host exposing (Bytes, Step(..), Stream(..), Task)
+import List exposing ((::))
+import Maybe exposing (Maybe(..))
+import Nuni.Kernel.Host
+import Result exposing (Result(..))
+import Stream
+import String exposing (String)
+import Task
+import Time
+import Tuple
+
+
+{-| What an archive says of a file: its name, its size in bytes, and when it was last changed.
+-}
+type alias File =
+    { name : String, size : Int, modified : Time.Posix }
+
+
+{-| Why an archive cannot be read: its file does not open, it is damaged or uses something unusual, or a name in it leads
+out of the directory it is unpacked to, such as `../../etc/passwd`.
+-}
+type Error
+    = NotOpened File.Error
+    | Damaged String
+    | Unsafe String
+
+
+{-| Say what went wrong.
+-}
+errorToString : Error -> String
+errorToString error =
+    case error of
+        NotOpened why ->
+            File.errorToString why
+
+        Damaged why ->
+            "the archive cannot be read: " ++ why
+
+        Unsafe name ->
+            "the archive has a file with an unsafe name: " ++ name
+
+
+
+-- MAKING
+
+
+{-| A file with these bytes in it, changed now.
+-}
+file : String -> Bytes -> ( File, Stream x Bytes )
+file name bytes =
+    ( { name = name, size = Bytes.width bytes, modified = Time.now () }, Stream.fromList [ bytes ] )
+
+
+{-| A file from the disk, under the name that comes first. It is read when its turn comes.
+
+    Stream.fromList [ "a.log", "b.log" ]
+        |> Stream.mapTask 1 (\name -> Archive.fromDisk name ("/var/log/" ++ name))
+        |> Archive.zip
+        |> Stream.into (File.sink "logs.zip")
+
+-}
+fromDisk : String -> String -> Task File.Error ( File, Stream File.Error Bytes )
+fromDisk name path =
+    File.info path
+        |> Task.map (\{ size, modified } -> ( { name = name, size = size, modified = modified }, File.stream path ))
+
+
+{-| Make a tar. The size of a file comes before its content, so it has to be right: what is more is cut off, and what is
+missing is filled up with zeros, as for a file that changes while it is read.
+-}
+tar : Stream x ( File, Stream x Bytes ) -> Stream x Bytes
+tar all =
+    Stream.append
+        (Stream.concatMap
+            (\( about, bytes ) ->
+                Stream.append (Stream.fromList [ tarHeader about ])
+                    (Stream.append (exactly about.size bytes) (Stream.fromList [ zeros (padding (max 0 about.size)) ]))
+            )
+            all
+        )
+        (Stream.fromList [ zeros 1024 ])
+        |> gathered
+
+
+{-| Small pieces go together, as an archive of small files has many.
+-}
+gathered : Stream x Bytes -> Stream x Bytes
+gathered stream =
+    Stream (\scope -> gather Bytes.empty (Host.open stream scope))
+
+
+gather : Bytes -> Task x (Step x Bytes) -> Task x (Step x Bytes)
+gather before from =
+    from
+        |> Task.andThen
+            (\step ->
+                case step of
+                    End ->
+                        if before == Bytes.empty then
+                            Task.succeed End
+
+                        else
+                            Task.succeed (More [ before ] (Task.succeed End))
+
+                    More list next ->
+                        let
+                            some =
+                                together list
+                        in
+                        if Bytes.width before + Bytes.width some < 65536 then
+                            gather (Bytes.append before some) next
+
+                        else if before == Bytes.empty then
+                            Task.succeed (More [ some ] (gather Bytes.empty next))
+
+                        else
+                            Task.succeed (More [ before, some ] (gather Bytes.empty next))
+
+                    Bulk { pieces } ->
+                        gather before pieces
+            )
+
+
+padding : Int -> Int
+padding size =
+    modBy 512 (negate size)
+
+
+zeros : Int -> Bytes
+zeros count =
+    Bytes.fromString (String.repeat count "\u{0000}")
+
+
+{-| So many bytes, whatever there are.
+-}
+exactly : Int -> Stream x Bytes -> Stream x Bytes
+exactly size stream =
+    Stream (\scope -> exactlyFrom size (Host.open stream scope))
+
+
+exactlyFrom : Int -> Task x (Step x Bytes) -> Task x (Step x Bytes)
+exactlyFrom left from =
+    if left <= 0 then
+        Task.succeed End
+
+    else
+        from
+            |> Task.andThen
+                (\step ->
+                    case step of
+                        End ->
+                            Task.succeed (More [ zeros (min left 65536) ] (exactlyFrom (left - 65536) (Task.succeed End)))
+
+                        More list next ->
+                            let
+                                some =
+                                    together list
+
+                                width =
+                                    Bytes.width some
+                            in
+                            if width <= left then
+                                Task.succeed (More [ some ] (exactlyFrom (left - width) next))
+
+                            else
+                                Task.succeed (More [ Bytes.slice 0 left some ] (Task.succeed End))
+
+                        Bulk { pieces } ->
+                            exactlyFrom left pieces
+                )
+
+
+together : List Bytes -> Bytes
+together list =
+    case list of
+        [ one ] ->
+            one
+
+        _ ->
+            Bytes.concat list
+
+
+{-| A block that says what comes, and before it one more if that is not enough: for names that are long or not ASCII, large
+sizes, and times before 1970.
+-}
+tarHeader : File -> Bytes
+tarHeader about =
+    let
+        seconds =
+            floorDiv (Time.posixToMillis about.modified) 1000
+
+        size =
+            max 0 about.size
+
+        long =
+            String.any (\c -> c > '~') about.name || Bytes.width (Bytes.fromString about.name) > 100
+
+        more =
+            (if long then
+                record "path" about.name
+
+             else
+                ""
+            )
+                ++ (if size > 8589934591 then
+                        record "size" (String.fromInt size)
+
+                    else
+                        ""
+                   )
+                ++ (if seconds < 0 || seconds > 8589934591 then
+                        record "mtime" (String.fromInt seconds)
+
+                    else
+                        ""
+                   )
+    in
+    if more == "" then
+        block "0" about.name size seconds
+
+    else
+        let
+            bytes =
+                Bytes.fromString more
+
+            width =
+                Bytes.width bytes
+        in
+        Bytes.concat [ block "x" "PaxHeader" width 0, bytes, zeros (padding width), block "0" about.name size seconds ]
+
+
+{-| Its length counts itself.
+-}
+record : String -> String -> String
+record key value =
+    let
+        rest =
+            " " ++ key ++ "=" ++ value ++ "\n"
+
+        width =
+            Bytes.width (Bytes.fromString rest)
+
+        digits n =
+            String.length (String.fromInt n)
+
+        guess =
+            width + digits width
+    in
+    String.fromInt (width + digits guess) ++ rest
+
+
+block : String -> String -> Int -> Int -> Bytes
+block kind name size seconds =
+    let
+        start =
+            Bytes.concat
+                [ field 100 name
+                , Bytes.fromString "0000644\u{0000}0000000\u{0000}0000000\u{0000}"
+                , octal 11 size
+                , octal 11 seconds
+                ]
+
+        end =
+            Bytes.concat
+                [ Bytes.fromString (kind ++ String.repeat 100 "\u{0000}" ++ "ustar\u{0000}00")
+                , zeros 247
+                ]
+
+        -- Its own place counts as spaces.
+        sum =
+            sumOf start 0 0 + sumOf end 0 0 + 8 * 32
+    in
+    Bytes.concat [ start, octal 6 sum, Bytes.fromString " ", end ]
+
+
+field : Int -> String -> Bytes
+field width text =
+    let
+        some =
+            Bytes.slice 0 width (Bytes.fromString text)
+    in
+    Bytes.append some (zeros (width - Bytes.width some))
+
+
+{-| Digits, and a zero byte after them.
+-}
+octal : Int -> Int -> Bytes
+octal digits n =
+    Bytes.fromString (octalFrom digits n "\u{0000}")
+
+
+octalFrom : Int -> Int -> String -> String
+octalFrom digits n after =
+    if digits == 0 then
+        after
+
+    else
+        octalFrom (digits - 1) (Bitwise.shiftRightBy 3 n) (String.fromInt (Bitwise.and 7 n) ++ after)
+
+
+sumOf : Bytes -> Int -> Int -> Int
+sumOf bytes at sum =
+    case Bytes.get at bytes of
+        Just n ->
+            sumOf bytes (at + 1) (sum + n)
+
+        Nothing ->
+            sum
+
+
+{-| Make a ZIP. Each file is compressed. Its size may be wrong, as when it is not known yet: what comes is what counts.
+-}
+zip : Stream x ( File, Stream x Bytes ) -> Stream x Bytes
+zip all =
+    Stream
+        (\scope ->
+            Cell.new { at = 0, count = 0, entries = [] }
+                |> Task.andThen
+                    (\written ->
+                        Host.open
+                            (gathered (Stream.append (Stream.concatMap (zipFile written) all) (Stream.fromTask (Cell.read written |> Task.map zipEnd))))
+                            scope
+                    )
+        )
+
+
+{-| How much there is so far, and what the end says of each file, the last one first.
+-}
+type alias Written =
+    { at : Int, count : Int, entries : List Bytes }
+
+
+zipFile : Cell Written -> ( File, Stream x Bytes ) -> Stream x Bytes
+zipFile written ( about, bytes ) =
+    let
+        name =
+            Bytes.fromString about.name
+
+        seconds =
+            floorDiv (Time.posixToMillis about.modified) 1000
+
+        -- The time in UTC, as the other one is in no zone.
+        exact =
+            if seconds >= -2147483648 && seconds < 2147483648 then
+                little 2 21589 (little 2 5 [ 1 ] ++ little 4 seconds [])
+
+            else
+                []
+
+        -- Version 2.0, or 4.5 for large files; sizes after the content, names in UTF-8; deflate; the time.
+        start =
+            little 2 2056 (little 2 8 (dosTime seconds))
+
+        header =
+            Bytes.concat
+                [ Bytes.fromList (little 4 67324752 (little 2 20 start) ++ List.repeat 12 0 ++ little 2 (Bytes.width name) (little 2 (List.length exact) []))
+                , name
+                , Bytes.fromList exact
+                ]
+
+        ends crc size packed =
+            Cell.update
+                (\{ at, count, entries } ->
+                    let
+                        large =
+                            size >= 4294967295 || packed >= 4294967295
+
+                        wide =
+                            if large then
+                                8
+
+                            else
+                                4
+
+                        after =
+                            Bytes.fromList (little 4 134695760 (little 4 crc (little wide packed (little wide size []))))
+
+                        entry =
+                            zipEntry { version = start, crc = crc, size = size, packed = packed, at = at, name = Bytes.width name, exact = exact }
+                    in
+                    ( { at = at + Bytes.width header + packed + Bytes.width after
+                      , count = count + 1
+                      , entries = zipNamed entry name :: entries
+                      }
+                    , More [ after ] (Task.succeed End)
+                    )
+                )
+                written
+    in
+    Stream
+        (\scope ->
+            Cell.new ( 0, 0 )
+                |> Task.map
+                    (\seen ->
+                        let
+                            packed =
+                                Stream (\inner -> Task.defer (\_ -> watched seen 0 0 (Host.open bytes inner)))
+                                    |> Compress.compressing Compress.deflate
+                        in
+                        More [ header ]
+                            (counted 0
+                                (Host.open packed scope)
+                                (\n -> Cell.read seen |> Task.andThen (\( crc, size ) -> ends crc size n))
+                            )
+                    )
+        )
+
+
+{-| What the end says of a file, but for its name, which comes after the first 46 bytes.
+-}
+zipEntry : { version : List Int, crc : Int, size : Int, packed : Int, at : Int, name : Int, exact : List Int } -> Bytes
+zipEntry { version, crc, size, packed, at, name, exact } =
+    let
+        most =
+            4294967295
+
+        sizes =
+            List.concatMap
+                (\n ->
+                    if n >= most then
+                        little 8 n []
+
+                    else
+                        []
+                )
+                [ size, packed, at ]
+
+        extra =
+            exact
+                ++ (if List.isEmpty sizes then
+                        []
+
+                    else
+                        little 2 1 (little 2 (List.length sizes) sizes)
+                   )
+
+        needs =
+            if List.isEmpty sizes then
+                20
+
+            else
+                45
+    in
+    -- Made on Unix (3), where it is a file that all may read.
+    little 4 33639248 (little 2 (768 + needs) (little 2 needs version))
+        ++ little 4 crc (little 4 (min most packed) (little 4 (min most size) []))
+        ++ little 2 name (little 2 (List.length extra) (List.repeat 6 0))
+        ++ little 4 2175008768 (little 4 (min most at) extra)
+        |> Bytes.fromList
+
+
+zipNamed : Bytes -> Bytes -> Bytes
+zipNamed entry name =
+    Bytes.concat [ Bytes.slice 0 46 entry, name, Bytes.slice 46 (Bytes.width entry) entry ]
+
+
+zipEnd : Written -> Bytes
+zipEnd { at, count, entries } =
+    let
+        all =
+            Bytes.concat (List.reverse entries)
+
+        size =
+            Bytes.width all
+
+        large =
+            count >= 65535 || size >= 4294967295 || at >= 4294967295
+
+        more =
+            if large then
+                little 4 101075792 (little 8 44 (little 2 813 (little 2 45 (little 8 0 (little 8 count (little 8 count (little 8 size (little 8 at []))))))))
+                    ++ little 4 117853008 (little 4 0 (little 8 (at + size) (little 4 1 [])))
+
+            else
+                []
+
+        few =
+            min 65535 count
+    in
+    Bytes.append all
+        (Bytes.fromList
+            (more ++ little 4 101010256 (little 4 0 (little 2 few (little 2 few (little 4 (min 4294967295 size) (little 4 (min 4294967295 at) (little 2 0 [])))))))
+        )
+
+
+{-| A number in so many bytes, the lowest first, and then others.
+-}
+little : Int -> Int -> List Int -> List Int
+little width n after =
+    if width == 0 then
+        after
+
+    else
+        Bitwise.and 255 n :: little (width - 1) (Bitwise.shiftRightBy 8 n) after
+
+
+{-| The same bytes; the cell has their CRC-32 and how many they are.
+-}
+watched : Cell ( Int, Int ) -> Int -> Int -> Task x (Step x Bytes) -> Task x (Step x Bytes)
+watched seen crc size from =
+    from
+        |> Task.andThen
+            (\step ->
+                case step of
+                    End ->
+                        Cell.update (\_ -> ( ( crc, size ), End )) seen
+
+                    More list next ->
+                        let
+                            some =
+                                together list
+                        in
+                        Task.succeed (More [ some ] (watched seen (crc32 crc some) (size + Bytes.width some) next))
+
+                    Bulk { pieces } ->
+                        watched seen crc size pieces
+            )
+
+
+{-| The same bytes, and what comes after so many.
+-}
+counted : Int -> Task x (Step x Bytes) -> (Int -> Task x (Step x Bytes)) -> Task x (Step x Bytes)
+counted count from after =
+    from
+        |> Task.andThen
+            (\step ->
+                case step of
+                    End ->
+                        after count
+
+                    More list next ->
+                        Task.succeed (More list (counted (List.foldl (\piece n -> n + Bytes.width piece) count list) next after))
+
+                    Bulk { pieces } ->
+                        counted count pieces after
+            )
+
+
+crc32 : Int -> Bytes -> Int
+crc32 before (Host.Bytes bytes) =
+    Nuni.Kernel.Host.deflateCrc before bytes
+
+
+
+-- TIME
+
+
+{-| Division that rounds down.
+-}
+floorDiv : Int -> Int -> Int
+floorDiv a b =
+    (a - modBy b a) // b
+
+
+{-| The time of a ZIP, in bytes: two seconds are one step, and the years go from 1980 to 2107.
+-}
+dosTime : Int -> List Int
+dosTime seconds =
+    let
+        inside =
+            clamp 315532800 4354819198 seconds
+
+        second =
+            modBy 86400 inside
+
+        -- Days since the first of March of year 0, so that a leap day is the last of a year.
+        day =
+            inside // 86400 + 719468
+
+        era =
+            day // 146097
+
+        ofEra =
+            day - era * 146097
+
+        year =
+            (ofEra - ofEra // 1460 + ofEra // 36524 - ofEra // 146096) // 365
+
+        ofYear =
+            ofEra - (365 * year + year // 4 - year // 100)
+
+        month =
+            (5 * ofYear + 2) // 153
+
+        dayOfMonth =
+            ofYear - (153 * month + 2) // 5 + 1
+
+        calendarMonth =
+            if month < 10 then
+                month + 3
+
+            else
+                month - 9
+
+        calendarYear =
+            year
+                + era
+                * 400
+                + (if calendarMonth <= 2 then
+                    1
+
+                   else
+                    0
+                  )
+
+        time =
+            second // 3600 * 2048 + modBy 60 (second // 60) * 32 + modBy 60 second // 2
+
+        date =
+            (calendarYear - 1980) * 512 + calendarMonth * 32 + dayOfMonth
+    in
+    little 2 time (little 2 date [])
+
+
+{-| The seconds since 1970 of such a time.
+-}
+fromDosTime : Int -> Int -> Int
+fromDosTime time date =
+    let
+        month =
+            Bitwise.and 15 (date // 32)
+
+        -- As above.
+        year =
+            1980
+                + date
+                // 512
+                - (if month <= 2 then
+                    1
+
+                   else
+                    0
+                  )
+
+        shifted =
+            if month <= 2 then
+                month + 9
+
+            else
+                month - 3
+
+        day =
+            365 * year + year // 4 - year // 100 + year // 400 + (153 * shifted + 2) // 5 + Bitwise.and 31 date - 1 - 719468
+    in
+    day * 86400 + time // 2048 * 3600 + Bitwise.and 63 (time // 32) * 60 + Bitwise.and 31 time * 2
+
+
+
+-- READING A TAR
+
+
+{-| Read a tar from its first file to its last. The function gets each with its content, which is on its way past: it can be
+read once, and only until the function is done. What is left of it is skipped.
+
+    -- Unpack an upload.
+    unpack : Stream String Bytes -> Task String ()
+    unpack upload =
+        upload
+            |> Compress.decompressing Compress.gzip Compress.errorToString
+            |> Archive.readTar Archive.errorToString
+                (\file content ->
+                    Stream.into (File.sink ("upload/" ++ file.name) |> Sink.mapError File.errorToString) content
+                )
+
+A name never leads out of a directory, as one that does is an error. The directories of a name may have to be made first,
+with `File.makeDirectory`.
+
+-}
+readTar : (Error -> x) -> (File -> Stream x Bytes -> Task x ()) -> Stream x Bytes -> Task x ()
+readTar failure use stream =
+    Host.running stream (\from -> tarFile failure use nothingTold { held = Bytes.empty, at = 0, next = from })
+
+
+{-| Bytes that came, of which those before `at` are used, and what comes after them.
+-}
+type alias Source x =
+    { held : Bytes, at : Int, next : Task x (Step x Bytes) }
+
+
+{-| What blocks before the one of a file say about it.
+-}
+type alias Told =
+    { name : Maybe String, size : Maybe Int, modified : Maybe Int, sparse : Bool }
+
+
+nothingTold : Told
+nothingTold =
+    { name = Nothing, size = Nothing, modified = Nothing, sparse = False }
+
+
+tarFile : (Error -> x) -> (File -> Stream x Bytes -> Task x ()) -> Told -> Source x -> Task x ()
+tarFile failure use more source =
+    let
+        damaged why =
+            Task.fail (failure (Damaged why))
+    in
+    take 512 source
+        |> Task.andThen
+            (\( header, rest ) ->
+                let
+                    sum =
+                        sumOf header 0 0
+                in
+                if sum == 0 && (header == Bytes.empty || Bytes.width header == 512) then
+                    -- What follows may show that the archive is damaged, as the end of a gzip does.
+                    toEnd rest.next
+
+                else if Bytes.width header < 512 then
+                    damaged "it ends too early"
+
+                else if number 148 8 header /= Just (sum - sumOf (Bytes.slice 148 156 header) 0 0 + 256) then
+                    damaged "it is damaged, or not a tar"
+
+                else
+                    case either more.size (number 124 12 header) of
+                        Nothing ->
+                            damaged "the size of a file is damaged"
+
+                        Just size ->
+                            let
+                                kind =
+                                    byte 156 header
+                            in
+                            -- x and L are about the next file, g about all, K about a link.
+                            if kind == 120 || kind == 76 then
+                                if size > 1048576 then
+                                    damaged "the name of a file is too long"
+
+                                else
+                                    take size rest
+                                        |> Task.andThen
+                                            (\( bytes, after ) ->
+                                                if Bytes.width bytes < size then
+                                                    damaged "it ends too early"
+
+                                                else
+                                                    case toldBy kind bytes more of
+                                                        Just known ->
+                                                            skip damaged (padding size) after |> Task.andThen (tarFile failure use known)
+
+                                                        Nothing ->
+                                                            damaged "what it says of a file is damaged"
+                                            )
+
+                            else if kind == 103 || kind == 75 then
+                                skipFile damaged size rest |> Task.andThen (tarFile failure use more)
+
+                            else
+                                let
+                                    name =
+                                        Maybe.withDefault (nameOf header) more.name
+                                in
+                                if kind == 83 || more.sparse then
+                                    damaged (name ++ " is a file with holes, which is not supported")
+
+                                else if (kind == 0 || kind == 48 || kind == 55) && not (String.endsWith "/" name) then
+                                    if unsafe name then
+                                        Task.fail (failure (Unsafe name))
+
+                                    else
+                                        tarContent damaged
+                                            use
+                                            { name = name
+                                            , size = size
+                                            , modified =
+                                                Time.millisToPosix
+                                                    (Maybe.withDefault (1000 * Maybe.withDefault 0 (number 136 12 header)) more.modified)
+                                            }
+                                            rest
+                                            |> Task.andThen (tarFile failure use nothingTold)
+
+                                else
+                                    skipFile damaged size rest |> Task.andThen (tarFile failure use nothingTold)
+            )
+
+
+toEnd : Task x (Step x Bytes) -> Task x ()
+toEnd from =
+    from
+        |> Task.andThen
+            (\step ->
+                case step of
+                    End ->
+                        Task.succeed ()
+
+                    More _ next ->
+                        toEnd next
+
+                    Bulk { pieces } ->
+                        toEnd pieces
+            )
+
+
+{-| Gives a file to the function, and then what comes after it.
+-}
+tarContent : (String -> Task x (Source x)) -> (File -> Stream x Bytes -> Task x ()) -> File -> Source x -> Task x (Source x)
+tarContent damaged use one source =
+    Cell.new ( one.size, source )
+        |> Task.andThen
+            (\cell ->
+                use one (Plain (contentStep (\_ -> damaged "it ends too early" |> Task.map (\_ -> End)) cell))
+                    |> Task.andThen (\_ -> Cell.update (\( left, rest ) -> ( ( 0, rest ), ( left, rest ) )) cell)
+                    |> Task.andThen (\( left, rest ) -> skip damaged left rest)
+                    |> Task.andThen (skip damaged (padding one.size))
+            )
+
+
+{-| The cell has how much is left, and where. A step that was cancelled has changed nothing.
+-}
+contentStep : (() -> Task x (Step x Bytes)) -> Cell ( Int, Source x ) -> Task x (Step x Bytes)
+contentStep short cell =
+    Cell.read cell
+        |> Task.andThen
+            (\( left, source ) ->
+                let
+                    some =
+                        min left (Bytes.width source.held - source.at)
+                in
+                if left == 0 then
+                    Task.succeed End
+
+                else if some > 0 then
+                    let
+                        piece =
+                            if some == Bytes.width source.held then
+                                source.held
+
+                            else
+                                Bytes.slice source.at (source.at + some) source.held
+                    in
+                    Cell.update (\_ -> ( ( left - some, { source | at = source.at + some } ), More [ piece ] (contentStep short cell) )) cell
+
+                else
+                    source.next
+                        |> Task.andThen
+                            (\step ->
+                                case step of
+                                    End ->
+                                        short ()
+
+                                    More list next ->
+                                        Cell.update (\_ -> ( ( left, { held = together list, at = 0, next = next } ), () )) cell
+                                            |> Task.andThen (\_ -> contentStep short cell)
+
+                                    Bulk { pieces } ->
+                                        Cell.update (\_ -> ( ( left, { source | next = pieces } ), () )) cell
+                                            |> Task.andThen (\_ -> contentStep short cell)
+                            )
+            )
+
+
+{-| So many bytes, or fewer at the end.
+-}
+take : Int -> Source x -> Task x ( Bytes, Source x )
+take count source =
+    let
+        there =
+            Bytes.width source.held - source.at
+
+        some =
+            Bytes.slice source.at (source.at + min count there) source.held
+    in
+    if there >= count then
+        Task.succeed ( some, { source | at = source.at + count } )
+
+    else
+        source.next
+            |> Task.andThen
+                (\step ->
+                    case step of
+                        End ->
+                            Task.succeed ( some, { held = Bytes.empty, at = 0, next = Task.succeed End } )
+
+                        More list next ->
+                            take count { held = Bytes.concat (some :: list), at = 0, next = next }
+
+                        Bulk { pieces } ->
+                            take count { source | next = pieces }
+                )
+
+
+skipFile : (String -> Task x (Source x)) -> Int -> Source x -> Task x (Source x)
+skipFile damaged size source =
+    skip damaged size source |> Task.andThen (skip damaged (padding size))
+
+
+skip : (String -> Task x (Source x)) -> Int -> Source x -> Task x (Source x)
+skip damaged count source =
+    let
+        there =
+            Bytes.width source.held - source.at
+    in
+    if there >= count then
+        Task.succeed { source | at = source.at + count }
+
+    else
+        source.next
+            |> Task.andThen
+                (\step ->
+                    case step of
+                        End ->
+                            damaged "it ends too early"
+
+                        More list next ->
+                            skip damaged (count - there) { held = together list, at = 0, next = next }
+
+                        Bulk { pieces } ->
+                            skip damaged count { source | next = pieces }
+                )
+
+
+either : Maybe a -> Maybe a -> Maybe a
+either first second =
+    case first of
+        Just _ ->
+            first
+
+        Nothing ->
+            second
+
+
+byte : Int -> Bytes -> Int
+byte at bytes =
+    Maybe.withDefault 0 (Bytes.get at bytes)
+
+
+{-| A number in octal digits with spaces or zero bytes around them, or in bytes if the first has its highest bit.
+-}
+number : Int -> Int -> Bytes -> Maybe Int
+number at width bytes =
+    if byte at bytes == 128 then
+        let
+            big from n =
+                if from == at + width then
+                    Just n
+
+                else if n >= 18014398509481984 then
+                    Nothing
+
+                else
+                    big (from + 1) (256 * n + byte from bytes)
+        in
+        big (at + 1) 0
+
+    else
+        let
+            digits from n started =
+                let
+                    digit =
+                        byte from bytes
+                in
+                if from == at + width then
+                    Just n
+
+                else if digit >= 48 && digit < 56 then
+                    digits (from + 1) (8 * n + digit - 48) True
+
+                else if digit == 32 || digit == 0 then
+                    if started then
+                        Just n
+
+                    else
+                        digits (from + 1) n False
+
+                else
+                    Nothing
+        in
+        digits at 0 False
+
+
+{-| A text up to its zero byte.
+-}
+textAt : Int -> Int -> Bytes -> String
+textAt from to bytes =
+    let
+        end =
+            case Bytes.indexOf (zeros 1) from bytes of
+                Just at ->
+                    min at to
+
+                Nothing ->
+                    to
+    in
+    Bytes.toStringLossy (Bytes.slice from end bytes)
+
+
+nameOf : Bytes -> String
+nameOf header =
+    let
+        name =
+            textAt 0 100 header
+
+        -- Only what POSIX says has the start of a long name there: GNU has times.
+        before =
+            if Bytes.slice 257 263 header == Bytes.fromString "ustar\u{0000}" then
+                textAt 345 500 header
+
+            else
+                ""
+    in
+    if before == "" then
+        name
+
+    else
+        before ++ "/" ++ name
+
+
+{-| What a block says about the next file: its name, or lines such as `21 path=some/name`.
+-}
+toldBy : Int -> Bytes -> Told -> Maybe Told
+toldBy kind bytes more =
+    if kind == 76 then
+        Just { more | name = Just (textAt 0 (Bytes.width bytes) bytes) }
+
+    else
+        records bytes 0 more
+
+
+records : Bytes -> Int -> Told -> Maybe Told
+records bytes at more =
+    if at >= Bytes.width bytes then
+        Just more
+
+    else
+        case Bytes.indexOf (Bytes.fromString " ") at bytes of
+            Nothing ->
+                Nothing
+
+            Just space ->
+                let
+                    end =
+                        at + Maybe.withDefault 0 (String.toInt (Bytes.toStringLossy (Bytes.slice at (min space (at + 9)) bytes)))
+                in
+                case Bytes.indexOf (Bytes.fromString "=") space bytes of
+                    Nothing ->
+                        Nothing
+
+                    Just equals ->
+                        if end <= equals || end > Bytes.width bytes then
+                            Nothing
+
+                        else
+                            told (Bytes.toStringLossy (Bytes.slice (space + 1) equals bytes))
+                                (Bytes.toStringLossy (Bytes.slice (equals + 1) (end - 1) bytes))
+                                more
+                                |> Maybe.andThen (records bytes end)
+
+
+told : String -> String -> Told -> Maybe Told
+told key value more =
+    if key == "path" then
+        Just { more | name = Just value }
+
+    else if key == "size" then
+        case String.toInt value of
+            Just size ->
+                if size >= 0 && size < 4611686018427387904 then
+                    Just { more | size = Just size }
+
+                else
+                    Nothing
+
+            Nothing ->
+                Nothing
+
+    else if key == "mtime" then
+        String.toFloat value |> Maybe.map (\seconds -> { more | modified = Just (round (1000 * seconds)) })
+
+    else if String.startsWith "GNU.sparse." key then
+        Just { more | sparse = True }
+
+    else
+        Just more
+
+
+{-| Whether a name leads out of the directory it is taken to be in, or nowhere.
+-}
+unsafe : String -> Bool
+unsafe name =
+    name == "" || String.startsWith "/" name || String.contains "\u{0000}" name || List.member ".." (String.split "/" name)
+
+
+
+-- READING A ZIP
+
+
+{-| An open ZIP.
+-}
+type Zip x
+    = Zip { from : Int, lost : Int -> x, failure : Error -> x, files : List File, entries : Dict String Entry }
+
+
+type alias Entry =
+    { crc : Int, packed : Int, size : Int, at : Int, method : Int, secret : Bool }
+
+
+{-| Open a ZIP on the disk, for as long as the task takes.
+
+    Archive.openZip "report.docx"
+        Archive.errorToString
+        (\zip -> Task.forEach (\file -> Console.print file.name) (Archive.files zip))
+
+One that comes from elsewhere has to go to the disk first, as what is in it is said at its end.
+
+-}
+openZip : String -> (Error -> x) -> (Zip x -> Task x a) -> Task x a
+openZip path failure use =
+    let
+        lost code =
+            failure (NotOpened (openError path code))
+    in
+    Task.bracket
+        (Descriptor.openFile path 0 |> Task.mapError lost)
+        Descriptor.closeFile
+        (\fd ->
+            let
+                part from length =
+                    Stream.collect (Descriptor.partOf fd lost from length)
+            in
+            -- The same file, whatever becomes of its name.
+            File.info ("/proc/self/fd/" ++ String.fromInt (Bitwise.and 2147483647 fd))
+                |> Task.mapError (NotOpened >> failure)
+                |> Task.andThen (\{ size } -> directory part size)
+                |> Task.andThen
+                    (\found ->
+                        case found |> Result.andThen (\( bytes, base, count ) -> entriesOf bytes base count 0 0 []) of
+                            Err why ->
+                                Task.fail (failure why)
+
+                            Ok all ->
+                                let
+                                    entries =
+                                        Dict.fromList (List.map (\( one, entry ) -> ( one.name, entry )) all)
+
+                                    -- Of two with a name the last counts.
+                                    isLast ( one, entry ) =
+                                        Maybe.map .at (Dict.get one.name entries) == Just entry.at
+                                in
+                                use
+                                    (Zip
+                                        { from = fd
+                                        , lost = lost
+                                        , failure = failure
+                                        , files = List.map Tuple.first (List.filter isLast all)
+                                        , entries = entries
+                                        }
+                                    )
+                    )
+        )
+
+
+openError : String -> Int -> File.Error
+openError path code =
+    if code == 2 then
+        File.NotFound path
+
+    else if code == 1 || code == 13 then
+        File.PermissionDenied path
+
+    else
+        File.Failed path (Host.message code)
+
+
+{-| Its list of files, where the archive starts, and how many files there are.
+-}
+directory : (Int -> Int -> Task x Bytes) -> Int -> Task x (Result Error ( Bytes, Int, Int ))
+directory part size =
+    let
+        from =
+            max 0 (size - 65557)
+
+        noZip =
+            Err (Damaged "it is damaged, or not a ZIP")
+
+        list end count width at =
+            let
+                base =
+                    end - width - at
+            in
+            if width < 0 || at < 0 || base < 0 then
+                Task.succeed noZip
+
+            else
+                part (base + at) width |> Task.map (\bytes -> Ok ( bytes, base, count ))
+    in
+    part from 65557
+        |> Task.andThen
+            (\tail ->
+                case endOf tail (Bytes.width tail - 22) of
+                    Nothing ->
+                        Task.succeed noZip
+
+                    Just end ->
+                        if end >= 20 && read (end - 20) 4 tail == 117853008 then
+                            let
+                                at =
+                                    read (end - 12) 8 tail
+                            in
+                            part at 56
+                                |> Task.andThen
+                                    (\large ->
+                                        if at < 0 || Bytes.width large < 56 || read 0 4 large /= 101075792 then
+                                            Task.succeed noZip
+
+                                        else
+                                            list at (read 32 8 large) (read 40 8 large) (read 48 8 large)
+                                    )
+
+                        else
+                            list (from + end) (read (end + 10) 2 tail) (read (end + 12) 4 tail) (read (end + 16) 4 tail)
+            )
+
+
+{-| Where the last part starts, which has a comment at its end.
+-}
+endOf : Bytes -> Int -> Maybe Int
+endOf tail at =
+    if at < 0 then
+        Nothing
+
+    else if byte at tail == 80 && read at 4 tail == 101010256 && at + 22 + read (at + 20) 2 tail <= Bytes.width tail then
+        Just at
+
+    else
+        endOf tail (at - 1)
+
+
+{-| A number in so many bytes, the lowest first.
+-}
+read : Int -> Int -> Bytes -> Int
+read at width bytes =
+    if width == 0 then
+        0
+
+    else
+        byte at bytes + 256 * read (at + 1) (width - 1) bytes
+
+
+entriesOf : Bytes -> Int -> Int -> Int -> Int -> List ( File, Entry ) -> Result Error (List ( File, Entry ))
+entriesOf bytes base count at seen before =
+    let
+        size =
+            Bytes.width bytes
+
+        named =
+            read (at + 28) 2 bytes
+
+        more =
+            read (at + 30) 2 bytes
+
+        next =
+            at + 46 + named + more + read (at + 32) 2 bytes
+
+        name =
+            Bytes.toStringLossy (Bytes.slice (at + 46) (at + 46 + named) bytes)
+
+        -- What it is, if it was made on Unix: 8 is a file.
+        kind =
+            if byte (at + 5) bytes == 3 then
+                byte (at + 41) bytes // 16
+
+            else
+                0
+
+        found =
+            extras (at + 46 + named)
+                (at + 46 + named + more)
+                bytes
+                { size = read (at + 24) 4 bytes
+                , packed = read (at + 20) 4 bytes
+                , at = read (at + 42) 4 bytes
+                , seconds = fromDosTime (read (at + 12) 2 bytes) (read (at + 14) 2 bytes)
+                }
+
+        entry =
+            { crc = read (at + 16) 4 bytes
+            , packed = found.packed
+            , size = found.size
+            , at = base + found.at
+            , method = read (at + 10) 2 bytes
+            , secret = Bitwise.and 1 (byte (at + 8) bytes) == 1
+            }
+    in
+    if at == size then
+        -- A small archive has the last 16 bits of the count, whatever it is.
+        if modBy 65536 seen == modBy 65536 count then
+            Ok (List.reverse before)
+
+        else
+            Err (Damaged "its list of files is damaged")
+
+    else if next > size || read at 4 bytes /= 33639248 || entry.size < 0 || entry.packed < 0 || found.at < 0 then
+        Err (Damaged "its list of files is damaged")
+
+    else if String.endsWith "/" name || (kind /= 0 && kind /= 8) then
+        entriesOf bytes base count next (seen + 1) before
+
+    else if unsafe name then
+        Err (Unsafe name)
+
+    else
+        entriesOf bytes
+            base
+            count
+            next
+            (seen + 1)
+            (( { name = name, size = entry.size, modified = Time.millisToPosix (1000 * found.seconds) }, entry ) :: before)
+
+
+type alias Found =
+    { size : Int, packed : Int, at : Int, seconds : Int }
+
+
+{-| What the fields after a name say: large sizes (1), and the time in UTC (21589).
+-}
+extras : Int -> Int -> Bytes -> Found -> Found
+extras from to bytes found =
+    let
+        width =
+            read (from + 2) 2 bytes
+
+        kind =
+            read from 2 bytes
+
+        at =
+            from + 4
+
+        large n ( there, values ) =
+            if n == 4294967295 && there + 8 <= at + width then
+                ( there + 8, read there 8 bytes :: values )
+
+            else
+                ( there, n :: values )
+    in
+    if from + 4 > to || at + width > to then
+        found
+
+    else
+        extras (at + width) to bytes <|
+            if kind == 1 then
+                case List.foldl large ( at, [] ) [ found.size, found.packed, found.at ] of
+                    ( _, [ start, packed, size ] ) ->
+                        { found | size = size, packed = packed, at = start }
+
+                    _ ->
+                        found
+
+            else if kind == 21589 && width >= 5 && Bitwise.and 1 (byte at bytes) == 1 then
+                let
+                    seconds =
+                        read (at + 1) 4 bytes
+                in
+                { found
+                    | seconds =
+                        if seconds >= 2147483648 then
+                            seconds - 4294967296
+
+                        else
+                            seconds
+                }
+
+            else
+                found
+
+
+{-| The files in a ZIP, as it lists them.
+-}
+files : Zip x -> List File
+files (Zip zipped) =
+    zipped.files
+
+
+{-| What is in a file of a ZIP. It is checked: what is damaged fails before its end, and it is never more than `size`.
+-}
+content : File -> Zip x -> Stream x Bytes
+content { name } (Zip zipped) =
+    let
+        fails why =
+            zipped.failure (Damaged (name ++ " " ++ why))
+
+        damaged =
+            fails "is damaged"
+
+        part =
+            Descriptor.partOf zipped.from zipped.lost
+    in
+    case Dict.get name zipped.entries of
+        Nothing ->
+            Stream.fromTask (Task.fail (fails "is not in it"))
+
+        Just entry ->
+            if entry.secret then
+                Stream.fromTask (Task.fail (fails "needs a password, which is not supported"))
+
+            else if entry.method /= 0 && entry.method /= 8 then
+                Stream.fromTask (Task.fail (fails "is compressed in a way that is not supported"))
+
+            else
+                Stream
+                    (\scope ->
+                        Stream.collect (part entry.at 30)
+                            |> Task.andThen
+                                (\header ->
+                                    if Bytes.width header < 30 || read 0 4 header /= 67324752 then
+                                        Task.fail damaged
+
+                                    else
+                                        let
+                                            packed =
+                                                part (entry.at + 30 + read 26 2 header + read 28 2 header) entry.packed
+
+                                            bytes =
+                                                if entry.method == 8 then
+                                                    Compress.decompressing Compress.deflate (\_ -> damaged) packed
+
+                                                else
+                                                    packed
+                                        in
+                                        checked damaged entry 0 0 (Host.open bytes scope)
+                                )
+                    )
+
+
+checked : x -> Entry -> Int -> Int -> Task x (Step x Bytes) -> Task x (Step x Bytes)
+checked damaged entry crc size from =
+    from
+        |> Task.andThen
+            (\step ->
+                case step of
+                    End ->
+                        if size == entry.size && crc == entry.crc then
+                            Task.succeed End
+
+                        else
+                            Task.fail damaged
+
+                    More list next ->
+                        let
+                            some =
+                                together list
+
+                            now =
+                                size + Bytes.width some
+                        in
+                        if now > entry.size then
+                            Task.fail damaged
+
+                        else
+                            Task.succeed (More [ some ] (checked damaged entry (crc32 crc some) now next))
+
+                    Bulk { pieces } ->
+                        checked damaged entry crc size pieces
+            )

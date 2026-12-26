@@ -1,0 +1,56 @@
+GNU: Just ([("a.txt",1709210096000,"hello\n"),("dir/lines",1709210096000,"1692 line 1\nlin"),("dir/sub/empty",1709210096000,""),("dir/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",1709210096000,"long"),("dir/ñandú",1709210096000,"ñ")],Nothing)
+GNU in pieces: True
+pax: Just ([("a.txt",1709210096000,"hello\n"),("dir/lines",1709210096000,"1692 line 1\nlin"),("dir/sub/empty",1709210096000,""),("dir/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",1709210096000,"long"),("dir/ñandú",1709210096000,"ñ")],Nothing)
+pax in pieces: True
+v7: Just ([("a.txt",1709210096000,"hello\n"),("dir/lines",1709210096000,"1692 line 1\nlin"),("dir/sub/empty",1709210096000,"")],Nothing)
+v7 in pieces: True
+unsafe: Just ([],Just (Unsafe "../arg/a.txt"))
+unsafe in pieces: True
+with holes: Just ([],Just (Damaged "holes is a file with holes, which is not supported"))
+with holes in pieces: True
+no tar: Just ([],Just (Damaged "it is damaged, or not a tar"))
+no tar in pieces: True
+nothing: Just ([],Nothing)
+nothing in pieces: True
+made: Just ([("a.txt",1709210096000,"hello"),("dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/x",-5000,"700000 0123456789"),("empty",8589934592000,""),("nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",0,"512 bbbbbbbbbb")],Nothing)
+made in pieces: True
+made, as ZIP: Ok [Ok ("a.txt",1709210096000,"hello"),Ok ("dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/dir/ñ/x",-5000,"700000 0123456789"),Ok ("empty",4354819198000,""),Ok ("nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",0,"512 bbbbbbbbbb")]
+ZIP by Python: Ok [Ok ("dir/lines",1709210096000,"1692 line 1\nlin"),Ok ("dir/ñandú",1709210096000,"ñ"),Ok ("large",1709210096000,"1000 zzzzzzzzzz"),Ok ("a.txt",1709210096000,"the second a.txt")]
+after a script: Ok [Ok ("dir/lines",1709210096000,"1692 line 1\nlin"),Ok ("dir/ñandú",1709210096000,"ñ"),Ok ("large",1709210096000,"1000 zzzzzzzzzz"),Ok ("a.txt",1709210096000,"the second a.txt")]
+by libarchive: Ok [Ok ("a.txt",1709210096000,"hello\n"),Ok ("dir/ñandú",1709210096000,"ñ"),Ok ("dir/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",1709210096000,"long"),Ok ("dir/lines",1709210096000,"1692 line 1\nlin"),Ok ("dir/sub/empty",1709210096000,"")]
+with 64 bits: Ok [Ok ("one",1709210096000,"300 1111111111"),Ok ("two",1709210096000,"2")]
+unsafe: Err (Unsafe "../up")
+LZMA: Ok [Err (Damaged "a.txt is compressed in a way that is not supported")]
+password: Ok [Err (Damaged "a.txt needs a password, which is not supported")]
+empty: Ok []
+no ZIP: Err (Damaged "it is damaged, or not a ZIP")
+no file: Err "files/none: there is no such file or directory"
+tar, header damaged: True
+tar, cut: True
+ZIP, damaged: True
+ZIP, cut: True
+tar, 3 for 10: ([("wrong",3,"012"),("next",4,"next")],Nothing)
+ZIP: Ok ([("wrong",10,"0123456789"),("next",4,"next")],Nothing)
+tar, 10 for 10: ([("wrong",10,"0123456789"),("next",4,"next")],Nothing)
+ZIP: Ok ([("wrong",10,"0123456789"),("next",4,"next")],Nothing)
+tar, 20 for 10: ([("wrong",20,"0123456789\0\0"),("next",4,"next")],Nothing)
+ZIP: Ok ([("wrong",10,"0123456789"),("next",4,"next")],Nothing)
+tar, -1 for 10: ([("wrong",0,""),("next",4,"next")],Nothing)
+ZIP: Ok ([("wrong",10,"0123456789"),("next",4,"next")],Nothing)
+first piece: Just 5
+then: Bytes ""
+first piece: Just 700000
+then: Bytes ""
+first piece: Nothing
+then: Bytes ""
+first piece: Just 512
+then: Bytes ""
+too late: Bytes ""
+failed: Err "not a.txt"
+all in spite of timeouts: 4
+parts: [Bytes "012",Bytes "89",Bytes "",Bytes "01",Bytes ""]
+part to a file: "456"
+part of nothing: Err (NotFound "files/none")
+in/part: Bytes "0123456789"
+in/copy: Bytes "456"
+gone: Err "the archive cannot be read: gone is not in it"

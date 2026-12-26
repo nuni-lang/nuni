@@ -1,7 +1,7 @@
 module File exposing
     ( read, write, append, readBytes, writeBytes
     , list, info, Info, Kind(..), makeDirectory, remove, rename
-    , stream, sink, appending
+    , stream, streamFrom, sink, appending
     , Error(..), errorToString
     )
 
@@ -28,7 +28,7 @@ A file read or written piece by piece takes little memory, however large it is.
         |> Stream.filter (String.contains "ERROR")
         |> Stream.into (Sink.lines (File.sink "errors.log"))
 
-@docs stream, sink, appending
+@docs stream, streamFrom, sink, appending
 
 
 # Errors
@@ -232,6 +232,16 @@ stream path =
                         Bulk { from = fd, most = -1, failure = failure, pieces = Descriptor.pieces fd failure, whole = Nothing }
                     )
         )
+
+
+{-| Part of a file: so many bytes, the first of them at an index, or fewer where the file ends.
+
+    File.streamFrom { from = 1000000, length = 500 } "video.mp4"
+
+-}
+streamFrom : { from : Int, length : Int } -> String -> Stream Error Bytes
+streamFrom { from, length } path =
+    Descriptor.part (errorOf path) path from length
 
 
 {-| Make a file, or replace what is in one.
