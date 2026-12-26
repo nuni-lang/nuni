@@ -451,7 +451,7 @@ serve gentle host port_ limit handler =
                             1
 
                         else
-                            0
+                            2
 
                     _ =
                         serving count

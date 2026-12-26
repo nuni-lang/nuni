@@ -99,7 +99,9 @@ with its error. The runtime (`runtime/src/host.c`) keeps the fibers, timers, des
   text. Rows are read with decoders like those of JSON.
 - `Http.serve` told to stop, by SIGTERM or SIGINT, takes no more connections, closes those that are idle, answers the
   requests that have begun, for at most 8 seconds, and is then cancelled with the rest of the program, which exits with
-  0. `Tcp.listen` does not know what is idle, so it is cancelled at once.
+  0. `Tcp.listen` does not know what is idle, so it is cancelled at once, and the program exits with 0 too: a server ends
+  no other way, and what watches over services takes anything but 0 or the signal itself for a failure. A program that
+  is no server was interrupted, and ends by the signal, as shells expect.
 
 ### Handled by the runtime
 

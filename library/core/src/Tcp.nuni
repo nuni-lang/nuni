@@ -95,7 +95,8 @@ ends. While `limit` are being handled, no more are accepted. Each is handled on 
 different cores.
 
 `host` is an address as numbers, or `localhost`; `0.0.0.0` is every address of the machine. It goes on until it
-is cancelled.
+is cancelled. SIGTERM, or Ctrl-C, cancels the program with all its handlers at once, and it exits with 0: that is how
+a server ends.
 
 -}
 listen : { host : String, port_ : Int, limit : Int } -> (Connection -> Task Never ()) -> Task Error ()

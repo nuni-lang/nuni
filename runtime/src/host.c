@@ -107,8 +107,9 @@ static void nuni_wake(int event) {
     while (write(event, &one, sizeof one) < 0 && errno == EINTR) {}
 }
 
-/* The servers that end what they have begun before the program stops, and whether they do so now. */
-static atomic_int nuni_servers, nuni_draining;
+/* The servers that end what they have begun before the program stops, and whether they do so now;
+ * and those that are cancelled at once. */
+static atomic_int nuni_servers, nuni_draining, nuni_listeners;
 
 static void nuni_cell_leave(nuni_fiber *f);
 static void nuni_latch_leave(nuni_fiber *f);
@@ -1603,7 +1604,9 @@ static int nuni_signal_event;
 /* How long the servers have to end what they have begun, in ms. */
 #define NUNI_DRAIN_TIME 8000
 static double nuni_drain_until;
-static int nuni_drained;
+/* Whether the signal found a server, which only ends by one, and it ended as it should: then the
+ * program exits with 0. Any other was interrupted, and ends by the signal, so that a shell sees it. */
+static int nuni_served;
 
 /* Ends what is idle on this thread, unless something has come for it. */
 static void nuni_drain(void) {
@@ -1636,8 +1639,8 @@ static void nuni_interrupt(void) {
             return;
         }
         if (nuni_clock() < nuni_drain_until) return;
-    } else if (nuni_draining) {
-        nuni_drained = 1;
+    } else if (nuni_draining || nuni_listeners > 0) {
+        nuni_served = 1;
     }
     nuni_cancel(nuni_host.root);
 }
@@ -1649,9 +1652,11 @@ static int64_t nuni_host_idle(int64_t unused) {
     return 0;
 }
 
-/* Counts a server that ends what it has begun (1), or one that has (-1). */
+/* Counts a server that ends what it has begun (1), or one that is cancelled at once (2), or one
+ * less of them (-1, -2). */
 static int64_t nuni_host_serving(int64_t more) {
-    nuni_servers += (int)more;
+    if (more % 2) nuni_servers += (int)more;
+    else nuni_listeners += (int)more / 2;
     return 0;
 }
 
@@ -1832,7 +1837,7 @@ static void nuni_host_run(void) {
     nuni_children_end();
     nuni_flush();
 #ifndef NUNI_CHECK /* It ends as any other, to be checked. */
-    if (nuni_signal && !nuni_drained) {
+    if (nuni_signal && !nuni_served) {
         signal(nuni_signal, SIG_DFL);
         raise(nuni_signal);
     }

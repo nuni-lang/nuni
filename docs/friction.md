@@ -311,11 +311,11 @@ in Go.
 | A list read after the call that gets the rest of it was copied | 2 | done: read before the call where nobody can tell |
 | A program that only computes could not be stopped by SIGTERM | 1 | done: it ends two seconds later |
 | `do` is not for a type that is a function by an alias (`State -> Step a`, the front end's `Infer`) | 1 | a type of its own costs 11 % there; watch |
-| No `List.span`, `List.indexOf`, last element, `Task.forEach` or `List.update` that hands an element out | 6 | open, one decision for all |
+| No `List.span`, `List.indexOf`, `Task.forEach` or `List.update` that hands an element out; `List.last` is there and was not found | 6 | done: added |
 | `Ord Bool` missing | 1 | open |
 | No `fsync`, truncating of a file, or smallest key of a `Dict` | 3 | open; the server's log needs the first |
 | To wait so that it can be cancelled, then write so that it cannot, takes care each time | 1 | open, with the spelling of "do not interrupt" |
-| A TCP server stopped by SIGTERM ends "by the signal", an HTTP server with 0 | 1 | to decide |
+| A TCP server stopped by SIGTERM ends "by the signal", an HTTP server with 0 | 1 | done: both with 0 |
 | `nuni build` prints nothing, also not where the program is | 1 | open |
 | `nuni remove shout` does not suggest `me/shout` | 1 | open |
 | Unused imports are not reported | 1 | open |
@@ -324,3 +324,4 @@ in Go.
 | `Env.args` for `Env.arguments`: "I cannot find", without a hint | 1 | open: a name that begins the same is near |
 | Changing an element of an element (a grid) copied the inner list | 1 | done: see the [perf log](perf-log.md) |
 | `\a b -> a \|\| b` as a value stopped the compiler; `NaN > 1` was True; `"\u{FFFF}"` was two other characters; memory leaked in some loops | 4 | done, found by random programs compared with each other |
+| `port` cannot be a name, though nuni has no ports: `port_` in the records of `Http.serve`, `Tcp.listen` and `Tcp.connect`, and a test that named a variable so did not build | 2 | to decide: give the word back |
