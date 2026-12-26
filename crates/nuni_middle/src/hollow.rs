@@ -4,11 +4,11 @@
 //! leaves `f` with the only reference if no one else held the list. If someone did, the list is
 //! copied then and not at the end.
 
-use nuni_base::hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use nuni_base::hash::FxHashMap as HashMap;
 use nuni_base::NO_NAME;
 use nuni_core::{Core, DefId, Prim, Type};
 
-use crate::look::{All, GIVEN};
+use crate::look::All;
 use crate::term::{Kind, Label, Program, Term, Var, deep};
 
 /// `core`, a monomorphic program, and `roots` in it, with a hole for each element that is changed.
@@ -28,13 +28,90 @@ pub fn hollow(core: &Core, roots: &[DefId]) -> (Core, Vec<DefId>) {
 
 fn term(program: &mut Program, all: &All, t: &mut Term) {
     t.each_child_mut(|x| term(program, all, x));
-    let Kind::Let(x, value, body) = &mut t.kind else { return };
-    let Some((list, at)) = read(value) else { return };
+    if taken_out(program, all, t) {
+        return;
+    }
+    let mut nth = 0;
+    while let Some(x) = bind(program, t, nth) {
+        if taken_out(program, all, t) {
+            return;
+        }
+        unbind(t, x);
+        nth += 1;
+    }
+}
+
+/// Binds the element that `t`, `List.set i (f (List.get i xs)) xs` or `let y = f (List.get i xs) in …`,
+/// reads where it uses it: the `nth` of those it reads so.
+fn bind(program: &mut Program, t: &mut Term, mut nth: usize) -> Option<Var> {
+    let value = match &mut t.kind {
+        Kind::App(f, args) if matches!(f.kind, Kind::Prim(Prim::ListSet)) => args.get_mut(2)?,
+        Kind::Let(_, value, _) => value,
+        _ => return None,
+    };
+    let place = operand(value, &mut nth)?;
+    let x = program.var(NO_NAME, place.ty);
+    let var = Term::new(Kind::Var(x), place.ty, place.span);
+    let read = std::mem::replace(place, var);
+    let rest = std::mem::replace(t, Term::new(Kind::Fail, t.ty, t.span));
+    *t = Term::new(Kind::Let(x, Box::new(read), Box::new(rest)), t.ty, t.span);
+    Some(x)
+}
+
+/// The operand in `t` that is an element read, after `nth` others, if nothing goes before it but
+/// what always ends: a read in an arm may be of an index that the list has only there.
+fn operand<'a>(t: &'a mut Term, nth: &mut usize) -> Option<&'a mut Term> {
+    let (Kind::App(_, xs) | Kind::Con(_, xs) | Kind::Record(xs)) = &mut t.kind else { return None };
+    for x in xs {
+        if read(x).is_some() {
+            if *nth == 0 {
+                return Some(x);
+            }
+            *nth -= 1;
+        } else if !ends(x) {
+            return operand(x, nth);
+        }
+    }
+    None
+}
+
+fn ends(t: &Term) -> bool {
+    match &t.kind {
+        Kind::App(f, xs) => matches!(f.kind, Kind::Prim(p) if p.info().pure) && xs.iter().all(ends),
+        Kind::Con(_, xs) | Kind::Record(xs) => xs.iter().all(ends),
+        Kind::Let(_, value, body) => ends(value) && ends(body),
+        Kind::Field { .. } | Kind::Access { .. } => true,
+        _ => t.is_atom(),
+    }
+}
+
+/// `t`, `let x = read in body`, as it was before [`bind`].
+fn unbind(t: &mut Term, x: Var) {
+    let Kind::Let(_, read, body) = std::mem::replace(&mut t.kind, Kind::Fail) else { unreachable!("bound") };
+    *t = *body;
+    let mut read = Some(*read);
+    put_back(t, x, &mut read);
+}
+
+fn put_back(t: &mut Term, x: Var, read: &mut Option<Term>) {
+    if matches!(t.kind, Kind::Var(v) if v == x)
+        && let Some(read) = read.take()
+    {
+        *t = read;
+    } else {
+        t.each_child_mut(|t| put_back(t, x, read));
+    }
+}
+
+/// Whether `t` binds an element that is changed, which now leaves a hole.
+fn taken_out(program: &mut Program, all: &All, t: &mut Term) -> bool {
+    let Kind::Let(x, value, body) = &mut t.kind else { return false };
+    let Some((list, at)) = read(value) else { return false };
     if matches!(program.core.types[program.type_of(*x)], Type::Int | Type::Float | Type::Char)
         || (Way { list, at, labels: HashMap::default() }).of(body) != Ends::Filled
-        || !is_given(all, *x, body)
+        || !all.changed(body).contains(x)
     {
-        return;
+        return false;
     }
     // let x = at list i in let hollow = (list without x) in body
     let ty = program.type_of(list);
@@ -48,6 +125,7 @@ fn term(program: &mut Program, all: &All, t: &mut Term) {
     let made = Term::new(Kind::App(f, args.clone()), ty, value.span);
     let rest = std::mem::replace(&mut **body, Term::new(Kind::Fail, t.ty, t.span));
     **body = Term::new(Kind::Let(hollow, Box::new(made), Box::new(rest)), t.ty, t.span);
+    true
 }
 
 /// The list and the index `t` reads an element at.
@@ -73,25 +151,6 @@ impl At {
             _ => None,
         }
     }
-}
-
-/// Whether `x`, or a part of it, is given in `t` to what may change it.
-fn is_given(all: &All, x: Var, t: &Term) -> bool {
-    let mut parts: HashSet<Var> = [x].into_iter().collect();
-    parts_of(t, &mut parts);
-    let uses = all.uses(t);
-    parts.iter().any(|p| uses.get(p).is_some_and(|&how| how & GIVEN != 0))
-}
-
-/// Adds to `parts` the variables `t` binds to a part of one of them.
-fn parts_of(t: &Term, parts: &mut HashSet<Var>) {
-    if let Kind::Let(v, value, _) = &t.kind
-        && let Kind::Field { of, .. } | Kind::Access { of, .. } | Kind::Var(of) = value.kind
-        && parts.contains(&of)
-    {
-        parts.insert(*v);
-    }
-    t.each_child(|x| parts_of(x, parts));
 }
 
 /// What becomes of the list on the ways through some code.

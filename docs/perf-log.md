@@ -187,6 +187,10 @@ is 10 % larger, not from this but from `Task.andThen`, whose copies became large
   `List.set i (f x) xs`, where `x` was read of `xs` at `i`, held `x` twice, so `f` copied it. The list gets a hole in its
   place until it has the new one. A cell set in a grid of 100 lists of 1,000: 1,352 → 97 instructions, 154 → 7 ms for a
   million. The 18 programs do not change.
+- **The same where the simplifier has moved the read into the call** (`hollow.rs`), and where what is given the element
+  changes only a part of it (`look.rs`): `Branch (List.set i (add key (List.get i parts)) parts)`, with `add` a function
+  that takes its argument apart, copied a part at each level. Counting 100,000 integer keys in a tree of tables like
+  that: 281 → 39 ns a key. The 18 programs do not change.
 
 ## Rejected
 

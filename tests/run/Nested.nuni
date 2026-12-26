@@ -1,0 +1,68 @@
+module Main exposing (main)
+
+-- Parts of lists in lists changed in place, unless someone else holds them.
+
+
+type Tree
+    = Leaf (List Int) (List Int)
+    | Branch (List Tree)
+
+
+add : Int -> Int -> Tree -> Tree
+add i by tree =
+    case tree of
+        Leaf names values ->
+            Leaf names (List.set (modBy 4 i) (at (modBy 4 i) values + by) values)
+
+        Branch parts ->
+            let
+                k =
+                    modBy 2 i
+            in
+            case List.get k parts of
+                Just part ->
+                    Branch (List.set k (add (i // 2) by part) parts)
+
+                Nothing ->
+                    tree
+
+
+at : Int -> List Int -> Int
+at i xs =
+    Maybe.withDefault 0 (List.get i xs)
+
+
+row : Int -> List Int -> List Int -> List Int
+row i names xs =
+    List.set i (at i xs * 2 + at i names) xs
+
+
+rows : Int -> List (List Int) -> List (List Int)
+rows i table =
+    List.update i (row i (Maybe.withDefault [] (List.get (i + 1) table))) table
+
+
+times : Int -> (Int -> a -> a) -> a -> a
+times n change start =
+    List.foldl change start (List.range 0 (n - 1))
+
+
+main : String
+main =
+    let
+        leaf =
+            Leaf [ 9 ] [ 0, 0, 0, 0 ]
+
+        first =
+            times 64 (\i -> add i 1) (Branch [ Branch [ leaf, leaf ], Branch [ leaf, leaf ] ])
+
+        second =
+            times 16 (\i -> add i i) first
+
+        table =
+            [ [ 1, 2, 3 ], [ 4, 5, 6 ], [ 7, 8, 9 ] ]
+
+        changed =
+            times 5 (\i -> rows (modBy 4 i)) table
+    in
+    String.join "\n" [ Debug.toString first, Debug.toString second, Debug.toString table, Debug.toString changed ]

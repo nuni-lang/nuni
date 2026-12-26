@@ -6,7 +6,7 @@
 //! [`crate::early()`] does this for the reads of an object's fields, of lowered code; what has
 //! decisions in it, as `List.get` does, is blocks there, and one piece here.
 
-use nuni_base::hash::FxHashMap as HashMap;
+use nuni_base::hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use nuni_base::{IndexVec, NO_NAME};
 use nuni_core::{Core, DefId, Type};
 
@@ -24,7 +24,7 @@ const FAR: usize = 16;
 pub(crate) type Uses = u8;
 const LOOKED: Uses = 1;
 const KEPT: Uses = 2;
-pub(crate) const GIVEN: Uses = 4;
+const GIVEN: Uses = 4;
 
 /// `core`, a monomorphic program, and `roots` in it, each look moved before a change.
 pub fn look(core: &Core, roots: &[DefId]) -> (Core, Vec<DefId>) {
@@ -45,6 +45,8 @@ pub fn look(core: &Core, roots: &[DefId]) -> (Core, Vec<DefId>) {
 pub(crate) struct All {
     /// Whether each only looks at each of its parameters.
     looks: IndexVec<DefId, Vec<bool>>,
+    /// Whether each may change each of its parameters, or a part of it.
+    changes: IndexVec<DefId, Vec<bool>>,
     /// Those that end and have no effect, by how many arguments they take.
     pure: IndexVec<DefId, Option<usize>>,
 }
@@ -57,7 +59,7 @@ struct Later {
 
 impl All {
     pub(crate) fn of(program: &Program) -> All {
-        let mut all = All { looks: IndexVec::new(), pure: IndexVec::new() };
+        let mut all = All { looks: IndexVec::new(), changes: IndexVec::new(), pure: IndexVec::new() };
         all.learn(program);
         all
     }
@@ -83,9 +85,71 @@ impl All {
                 }
             }
             if same {
+                break;
+            }
+        }
+        self.changes = self.looks.iter().map(|looks| looks.iter().map(|looks| !looks).collect()).collect();
+        loop {
+            let mut same = true;
+            for (d, f) in program.defs.iter_enumerated() {
+                if self.changes[d].contains(&false) {
+                    let changed = self.changed(&f.body);
+                    for (k, p) in f.params.iter().enumerate() {
+                        if !self.changes[d][k] && changed.contains(p) {
+                            self.changes[d][k] = true;
+                            same = false;
+                        }
+                    }
+                }
+            }
+            if same {
                 return;
             }
         }
+    }
+
+    /// The variables that `t` may change, or give to what may, or that have a part it does that to.
+    pub(crate) fn changed(&self, t: &Term) -> HashSet<Var> {
+        let (mut wholes, mut changed) = (HashMap::default(), HashSet::default());
+        self.find_changed(t, &mut wholes, &mut changed);
+        changed
+    }
+
+    /// `wholes`: what each variable bound to a part, or to all, of another is of.
+    fn find_changed(&self, t: &Term, wholes: &mut HashMap<Var, Var>, changed: &mut HashSet<Var>) {
+        let part = |t: &Term| match t.kind {
+            Kind::Var(v) | Kind::Field { of: v, .. } | Kind::Access { of: v, .. } => Some(v),
+            _ => None,
+        };
+        let mut change = |v: Option<Var>, wholes: &HashMap<Var, Var>| {
+            let mut next = v;
+            while let Some(v) = next {
+                changed.insert(v);
+                next = wholes.get(&v).copied();
+            }
+        };
+        match &t.kind {
+            Kind::Let(v, value, _) => {
+                if let Some(of) = part(value) {
+                    wholes.insert(*v, of);
+                }
+            }
+            Kind::Update { of, .. } => change(Some(*of), wholes),
+            Kind::App(f, args) => {
+                for (k, a) in args.iter().enumerate() {
+                    let changes = match f.kind {
+                        Kind::Prim(p) => k == 0 && (!p.info().pure || p.consumes()),
+                        Kind::Global(d) => self.changes[d].get(k) != Some(&false),
+                        _ => true,
+                    };
+                    if changes {
+                        change(part(a), wholes);
+                    }
+                }
+            }
+            _ => {}
+        }
+        t.each_child(|x| self.find_changed(x, wholes, changed));
     }
 
     /// How `t` uses each variable.
