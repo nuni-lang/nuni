@@ -118,11 +118,12 @@ _Static_assert(sizeof(nuni_block) == (1 + NUNI_BLOCK_FIELDS) * sizeof(nuni_w), "
 typedef nuni_w (*nuni_code)(nuni_w self, const nuni_w *args);
 
 /* What the runtime knows of a closure's code, one static record per function closures are
- * made of: the code, how many arguments it takes, and for each whether it is pointer-like,
- * which a partial application's drop reads. */
+ * made of: the code, how many arguments it takes, how many words it captures, and for each argument
+ * whether it is pointer-like, which a partial application's drop reads. */
 typedef struct {
     nuni_code code;
     uint32_t arity;
+    uint32_t captures;
     const uint8_t *pointer;
 } nuni_info;
 

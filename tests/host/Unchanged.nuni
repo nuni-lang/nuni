@@ -1,0 +1,54 @@
+module Main exposing (main)
+
+{-| Giving back what a cell held is no change, and a change of any part of a small value is one. -}
+
+import Cell exposing (Cell)
+import Console
+import Task exposing (Task)
+
+
+type alias Small =
+    { first : List Int, second : Int, third : Float }
+
+
+look : (Small -> Bool) -> Cell Small -> Task x Small
+look ready =
+    Cell.wait
+        (\now ->
+            if ready now then
+                Just ( now, now )
+
+            else
+                Nothing
+        )
+
+
+main : Task String ()
+main =
+    do
+        cell <- Cell.new { first = [], second = 0, third = 0 }
+        seen <-
+            Task.concurrent
+                [ look (\now -> now.second == 2 && now.third == 0.5) cell
+                , look (\now -> now.second == 1) cell
+                , look (\_ -> True) cell
+                , do
+                    Task.sleep 1
+                    Cell.update (\now -> ( { now | second = 1 }, now )) cell
+                , do
+                    Task.sleep 5
+                    Cell.update (\now -> ( now, now )) cell
+                , do
+                    Task.sleep 10
+                    Cell.update (\now -> ( { now | second = 2 }, now )) cell
+                , do
+                    Task.sleep 15
+                    Cell.update (\now -> ( { now | third = 0.5 }, now )) cell
+                ]
+        Console.print (Debug.toString seen)
+        unit <- Cell.new ()
+        Cell.update (\_ -> ( (), () )) unit
+        flag <- Cell.new True
+        was <- Cell.update (\now -> ( not now, now )) flag
+        is <- Cell.read flag
+        Console.print (Debug.toString ( was, is ))

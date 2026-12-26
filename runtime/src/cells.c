@@ -90,12 +90,27 @@ static void nuni_waiting_link(nuni_waiting *w, nuni_waiting **at) {
     __atomic_store_n(at, w, __ATOMIC_RELAXED);
 }
 
-/* Has `new` for `old` in `cell`, all borrowed, if it still holds that. */
+/* Whether two contents hold the very same value, as when a change gives back what it was given: they
+ * are functions of one code, and what they capture is the value, a small one as its parts. */
+static int nuni_same_content(nuni_w a, nuni_w b) {
+    if (a == b) return 1;
+    if (NUNI_H(a)->kind != NUNI_CLOSURE || NUNI_H(b)->kind != NUNI_CLOSURE) return 0;
+    const nuni_info *info = nuni_info_of(a);
+    size_t captures = info->captures;
+    return info == nuni_info_of(b) && memcmp(NUNI_F(a) + 1, NUNI_F(b) + 1, captures * sizeof(nuni_w)) == 0;
+}
+
+/* Has `new` for `old` in `cell`, all borrowed, if it still holds that. The same value is no change: nobody has to look
+ * at it again. */
 static int64_t nuni_host_cell_put(nuni_w cell, nuni_w old, nuni_w new) {
     nuni_state *s = (nuni_state *)cell;
     int alone = nuni_changing == cell;
     nuni_changing = 0;
     if (!alone && __atomic_load_n(&s->content, __ATOMIC_RELAXED) != old) return NUNI_FALSE;
+    if (nuni_same_content(old, new)) {
+        if (alone) pthread_mutex_unlock(&s->writer);
+        return NUNI_TRUE;
+    }
     /* `old` is held, so that no other content has its address meanwhile. */
     nuni_w content = nuni_copy(new, 1);
     if (!alone) pthread_mutex_lock(&s->writer);

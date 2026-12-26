@@ -95,7 +95,7 @@ updateNow change cell tries =
 
 
 {-| Change the value once it allows that: while the function gives `Nothing`, the task waits, and the function is
-called again after each change.
+called again after each change. Who gives back the value as it was has changed nothing, and wakes nobody.
 
     take : Cell (List a) -> Task x a
     take =

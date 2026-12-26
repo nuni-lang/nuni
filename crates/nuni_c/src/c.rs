@@ -538,8 +538,9 @@ impl<'a> Emitter<'a> {
             .collect();
         writeln!(
             self.out,
-            "{linkage}const nuni_info nu_i{id} = {{nu_c{id}, {}, (const uint8_t[]){{{}}}}};",
+            "{linkage}const nuni_info nu_i{id} = {{nu_c{id}, {}, {}, (const uint8_t[]){{{}}}}};",
             f.arity(),
+            f.captured,
             pointer.join(", ")
         )
         .unwrap();

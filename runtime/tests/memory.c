@@ -96,7 +96,7 @@ static void a_list_of_objects_takes_little_of_the_dead_stack(void) {
  * `List Int`: as compiled closure code, it consumes itself and its arguments. */
 static nuni_w mixed_code(nuni_w self, const nuni_w *a);
 
-static const nuni_info mixed = {mixed_code, 5, (const uint8_t[]){1, 0, 0, 1, 0}};
+static const nuni_info mixed = {mixed_code, 5, 0, (const uint8_t[]){1, 0, 0, 1, 0}};
 
 static nuni_w mixed_code(nuni_w self, const nuni_w *a) {
     const nuni_w k[] = {NUNI_F(self)[1], NUNI_F(self)[2]};
