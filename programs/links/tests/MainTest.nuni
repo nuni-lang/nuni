@@ -89,6 +89,7 @@ ask service method path token body =
         , path = path
         , query = ""
         , headers = [ ( "authorization", "Bearer " ++ token ) ]
+        , client = "127.0.0.1"
         , body = Stream.fromList [ Bytes.fromString body ]
         }
         |> Task.mapError never

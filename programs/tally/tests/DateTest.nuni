@@ -1,0 +1,21 @@
+module DateTest exposing (dates)
+
+import Date
+import Expect
+import Test exposing (Test, describe, test)
+
+
+dates : Test
+dates =
+    describe "dates"
+        [ test "the first is the first of 1970" (\_ -> Date.toIso 0 |> Expect.equal "1970-01-01")
+        , test "leap days" (\_ -> List.map (\day -> Date.toIso (day + 1)) (List.filterMap Date.fromIso [ "2024-02-28", "2023-02-28", "2000-02-28", "2100-02-28" ]) |> Expect.equal [ "2024-02-29", "2023-03-01", "2000-02-29", "2100-03-01" ])
+        , test "every day of 400 years is read as written, one after the other"
+            (\_ ->
+                List.range -73000 73100
+                    |> List.filter (\day -> Date.fromIso (Date.toIso day) /= Just day)
+                    |> Expect.equal []
+            )
+        , test "days there are not"
+            (\_ -> List.filterMap Date.fromIso [ "2026-02-30", "2026-13-01", "2026-1-1", "", "2026-01-01x", "a-b-c" ] |> Expect.equal [])
+        ]

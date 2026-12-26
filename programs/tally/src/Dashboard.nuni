@@ -1,0 +1,560 @@
+module Dashboard exposing (View, load, period, view)
+
+{-| The one page there is: how many came, to what and from where.
+-}
+
+import Bytes
+import Date exposing (Day)
+import Dict
+import Html exposing (Attribute, Html, attribute, element, empty, text)
+import Page
+import Sqlite exposing (Database)
+import Store exposing (Fact, Kind(..), Range, Slot)
+import Task exposing (Task)
+
+
+
+-- WHAT IS ASKED FOR
+
+
+{-| The last so many days, today included, or some of the past.
+-}
+type Period
+    = Last Int
+    | Between
+
+
+{-| What the address of the page says. Without any it is the last 30 days, of all pages.
+-}
+period : Day -> (String -> Maybe String) -> ( Period, Range )
+period today value =
+    let
+        path =
+            Maybe.withDefault "" (value "page")
+
+        date name =
+            Maybe.andThen Date.fromIso (value name)
+    in
+    case ( date "from", date "to" ) of
+        ( Just a, Just b ) ->
+            let
+                first =
+                    min a b
+            in
+            ( Between, { from = first, to = min (max a b) (first + mostDays), path = path } )
+
+        _ ->
+            let
+                days =
+                    value "last" |> Maybe.andThen String.toInt |> Maybe.withDefault 30 |> clamp 1 mostDays
+            in
+            ( Last days, { from = today - days + 1, to = today, path = path } )
+
+
+mostDays : Int
+mostDays =
+    3660
+
+
+
+-- WHAT IS THERE
+
+
+type alias View =
+    { slots : List Slot
+    , pages : List Store.Page
+    , facts : List ( Kind, List Fact )
+    }
+
+
+load : Range -> Database -> Task Sqlite.Error View
+load range database =
+    do
+        slots <- Store.slots (hoursOf range) range database
+        pages <- Store.pages 20 range database
+        facts <-
+            Task.concurrent
+                (List.map
+                    (\kind -> Store.facts 10 range kind database |> Task.map (Tuple.pair kind))
+                    [ Referrer, Browser, System, Screen ]
+                )
+        Task.succeed { slots = slots, pages = pages, facts = facts }
+
+
+{-| How many hours a bar is of: one, or a day's.
+-}
+hoursOf : Range -> Int
+hoursOf range =
+    if range.to - range.from < 2 then
+        1
+
+    else
+        24
+
+
+
+-- PAGE
+
+
+view : String -> ( Period, Range ) -> View -> String
+view host ( chosen, range ) found =
+    let
+        shown =
+            bars range found.slots
+
+        visitors =
+            List.sum (List.map .visitors shown)
+    in
+    Page.page "tally"
+        [ element "main"
+            []
+            [ element "header"
+                []
+                [ element "h1" [] [ text "tally" ]
+                , element "form"
+                    [ attribute "method" "post", attribute "action" "/sign-out" ]
+                    [ element "button" [] [ text "Sign out" ] ]
+                ]
+            , filters chosen range
+            , element "section"
+                []
+                [ element "dl"
+                    [ attribute "class" "totals" ]
+                    [ total "Visitors" visitors
+                    , total "Views" (List.sum (List.map .views shown))
+                    ]
+                , element "p" [ attribute "class" "none" ] [ text "A visitor counts once a day." ]
+                , chart shown
+                , details shown
+                ]
+            , if List.isEmpty found.pages && range.path == "" then
+                install host
+
+              else
+                pagesTable chosen range found.pages
+            , element "div" [ attribute "class" "grid" ] (List.map (factsTable visitors) found.facts)
+            ]
+        ]
+
+
+total : String -> Int -> Html
+total name n =
+    element "div" [] [ element "dt" [] [ text name ], element "dd" [] [ text (count n) ] ]
+
+
+filters : Period -> Range -> Html
+filters chosen range =
+    let
+        preset ( days, name ) =
+            element "a"
+                (attribute "href" (address (Last days) range)
+                    ::
+                        (if chosen == Last days then
+                            [ attribute "aria-current" "page" ]
+
+                         else
+                            []
+                        )
+                )
+                [ text name ]
+
+        date name label day =
+            element "input"
+                [ attribute "type" "date"
+                , attribute "name" name
+                , attribute "aria-label" label
+                , attribute "value" (Date.toIso day)
+                , attribute "required" ""
+                ]
+                []
+    in
+    element "div"
+        [ attribute "class" "filters" ]
+        [ element "nav"
+            [ attribute "aria-label" "Period" ]
+            (List.map preset [ ( 1, "Today" ), ( 7, "7 days" ), ( 30, "30 days" ), ( 90, "90 days" ), ( 365, "Year" ) ])
+        , element "form"
+            []
+            [ date "from" "From" range.from
+            , text "to"
+            , date "to" "To" range.to
+            , if range.path == "" then
+                empty
+
+              else
+                element "input" [ attribute "type" "hidden", attribute "name" "page", attribute "value" range.path ] []
+            , element "button" [] [ text "Show" ]
+            ]
+        , if range.path == "" then
+            empty
+
+          else
+            element "div"
+                [ attribute "class" "page" ]
+                [ text "Only "
+                , element "b" [] [ text range.path ]
+                , text " · "
+                , element "a" [ attribute "href" (address chosen { range | path = "" }) ] [ text "all pages" ]
+                ]
+        ]
+
+
+address : Period -> Range -> String
+address chosen range =
+    (case chosen of
+        Last days ->
+            "/?last=" ++ String.fromInt days
+
+        Between ->
+            "/?from=" ++ Date.toIso range.from ++ "&to=" ++ Date.toIso range.to
+    )
+        ++
+            (if range.path == "" then
+                ""
+
+             else
+                "&page=" ++ percent range.path
+            )
+
+
+{-| A text as a value in an address.
+-}
+percent : String -> String
+percent value =
+    let
+        digit n =
+            String.slice n (n + 1) "0123456789ABCDEF"
+
+        plain byte =
+            (byte >= 97 && byte <= 122) || (byte >= 65 && byte <= 90) || (byte >= 45 && byte <= 57)
+    in
+    Bytes.toList (Bytes.fromString value)
+        |> List.map
+            (\byte ->
+                if plain byte then
+                    String.fromChar (Char.fromCode byte)
+
+                else
+                    "%" ++ digit (byte // 16) ++ digit (modBy 16 byte)
+            )
+        |> String.concat
+
+
+
+-- CHART
+
+
+type alias Bar =
+    { name : String, views : Int, visitors : Int }
+
+
+{-| One for each hour, day or month, also where nobody came.
+-}
+bars : Range -> List Slot -> List Bar
+bars range slots =
+    let
+        hours =
+            hoursOf range
+
+        found =
+            Dict.fromList (List.map (\slot -> ( slot.at, slot )) slots)
+
+        bar at =
+            case Dict.get at found of
+                Just slot ->
+                    { name = name at, views = slot.views, visitors = slot.visitors }
+
+                Nothing ->
+                    { name = name at, views = 0, visitors = 0 }
+
+        name at =
+            if hours == 1 then
+                Date.short (at // 24) ++ ", " ++ String.fromInt (modBy 24 at) ++ ":00"
+
+            else if range.to - range.from >= 366 then
+                Date.short at ++ " " ++ String.fromInt (Date.fromDay at).year
+
+            else
+                Date.short at
+
+        all =
+            List.range (range.from * 24 // hours) ((range.to + 1) * 24 // hours - 1)
+    in
+    if range.to - range.from < maxBars then
+        List.map bar all
+
+    else
+        months range slots
+
+
+maxBars : Int
+maxBars =
+    120
+
+
+months : Range -> List Slot -> List Bar
+months range slots =
+    let
+        monthOf at =
+            let
+                date =
+                    Date.fromDay at
+            in
+            12 * date.year + date.month - 1
+
+        sums =
+            List.foldl
+                (\slot ->
+                    Dict.update (monthOf slot.at)
+                        (\before ->
+                            let
+                                ( views, visitors ) =
+                                    Maybe.withDefault ( 0, 0 ) before
+                            in
+                            Just ( views + slot.views, visitors + slot.visitors )
+                        )
+                )
+                Dict.empty
+                slots
+    in
+    List.range (monthOf range.from) (monthOf range.to)
+        |> List.map
+            (\month ->
+                let
+                    ( views, visitors ) =
+                        Maybe.withDefault ( 0, 0 ) (Dict.get month sums)
+                in
+                { name = Date.monthName (modBy 12 month + 1) ++ " " ++ String.fromInt (month // 12)
+                , views = views
+                , visitors = visitors
+                }
+            )
+
+
+chart : List Bar -> Html
+chart shown =
+    let
+        top =
+            topOf (List.foldl (\bar -> max bar.visitors) 0 shown) 2
+
+        half =
+            List.length shown // 2
+
+        tick kind at n =
+            element "div"
+                [ attribute "class" kind, attribute "style" ("bottom:" ++ at) ]
+                [ element "span" [] [ text (count n) ] ]
+
+        slot i bar =
+            element "div"
+                [ attribute "class" "slot" ]
+                [ element "i"
+                    (if bar.visitors == 0 then
+                        [ attribute "class" "none" ]
+
+                     else
+                        [ attribute "style" ("height:" ++ share bar.visitors top) ]
+                    )
+                    []
+                , element "div"
+                    [ attribute "class"
+                        (if i < half then
+                            "tip"
+
+                         else
+                            "tip end"
+                        )
+                    ]
+                    [ element "b" [] [ text (count bar.visitors) ]
+                    , text (" visitors, " ++ count bar.views ++ " views · " ++ bar.name)
+                    ]
+                ]
+
+        name bar =
+            element "span" [] [ text bar.name ]
+    in
+    Html.body
+        [ element "h2" [] [ text "Visitors" ]
+        , element "div"
+            [ attribute "class" "plot", attribute "aria-hidden" "true" ]
+            [ tick "tick" "100%" top
+            , tick "tick" "50%" (top // 2)
+            , tick "tick base" "0" 0
+            , element "div" [ attribute "class" "slots" ] (List.indexedMap slot shown)
+            ]
+        , element "div"
+            [ attribute "class" "ends", attribute "aria-hidden" "true" ]
+            (List.map name (List.take 1 shown) ++ List.map name (List.drop (max 1 (List.length shown - 1)) shown))
+        ]
+
+
+{-| The first of 2, 4, 6, 8, 10, 20, 40 and so on that is enough. Its half is a whole number.
+-}
+topOf : Int -> Int -> Int
+topOf most step =
+    case List.filter (\n -> n * step >= most) [ 1, 2, 3, 4, 5 ] of
+        enough :: _ ->
+            enough * step
+
+        [] ->
+            topOf most (10 * step)
+
+
+share : Int -> Int -> String
+share part whole =
+    String.fromFloat (toFloat (round (1000 * toFloat part / toFloat (max 1 whole))) / 10) ++ "%"
+
+
+details : List Bar -> Html
+details shown =
+    let
+        row bar =
+            element "tr"
+                []
+                [ element "td" [ attribute "class" "row" ] [ text bar.name ], number bar.visitors, number bar.views ]
+    in
+    element "details"
+        []
+        [ element "summary" [] [ text "As a table" ]
+        , element "table" [] (heads [ "When", "Visitors", "Views" ] :: List.map row shown)
+        ]
+
+
+
+-- TABLES
+
+
+heads : List String -> Html
+heads names =
+    element "tr"
+        []
+        (List.indexedMap
+            (\i name ->
+                element "th"
+                    (attribute "scope" "col"
+                        ::
+                            (if i == 0 then
+                                []
+
+                             else
+                                [ attribute "class" "n" ]
+                            )
+                    )
+                    [ text name ]
+            )
+            names
+        )
+
+
+number : Int -> Html
+number n =
+    element "td" [ attribute "class" "n" ] [ text (count n) ]
+
+
+pagesTable : Period -> Range -> List Store.Page -> Html
+pagesTable chosen range found =
+    let
+        most =
+            List.foldl (\page -> max page.visitors) 1 found
+
+        row page =
+            element "tr"
+                []
+                [ filled page.visitors
+                    most
+                    [ element "a" [ attribute "href" (address chosen { range | path = page.path }) ] [ text page.path ]
+                    , if page.title == "" then
+                        empty
+
+                      else
+                        element "small" [] [ text page.title ]
+                    ]
+                , number page.visitors
+                , number page.views
+                ]
+    in
+    element "section" [] [ table [ "Page", "Visitors", "Views" ] (List.map row found) ]
+
+
+factsTable : Int -> ( Kind, List Fact ) -> Html
+factsTable visitors ( kind, found ) =
+    let
+        ( title, unknown ) =
+            case kind of
+                Referrer ->
+                    ( "Came from", "Directly, or not known" )
+
+                Browser ->
+                    ( "Browser", "Unknown" )
+
+                System ->
+                    ( "System", "Unknown" )
+
+                Screen ->
+                    ( "Screen", "Unknown" )
+
+        row fact =
+            element "tr"
+                []
+                [ filled fact.visitors
+                    visitors
+                    [ element "span"
+                        []
+                        [ text
+                            (if fact.value == "" then
+                                unknown
+
+                             else
+                                fact.value
+                            )
+                        ]
+                    ]
+                , number fact.visitors
+                ]
+    in
+    element "section" [] [ table [ title, "Visitors" ] (List.map row found) ]
+
+
+table : List String -> List Html -> Html
+table names rows =
+    if List.isEmpty rows then
+        Html.body
+            [ element "h2" [] (List.map text (List.take 1 names))
+            , element "p" [ attribute "class" "none" ] [ text "Nothing yet in these days." ]
+            ]
+
+    else
+        element "table" [] (heads names :: rows)
+
+
+{-| A cell filled as far as its part of a whole.
+-}
+filled : Int -> Int -> List Html -> Html
+filled part whole children =
+    element "td"
+        []
+        [ element "div"
+            [ attribute "class" "row" ]
+            (element "i" [ attribute "style" ("width:" ++ share part whole) ] [] :: children)
+        ]
+
+
+install : String -> Html
+install host =
+    element "section"
+        []
+        [ element "h2" [] [ text "Nobody has been counted in these days" ]
+        , element "p" [] [ text "Put this on every page that is to be counted:" ]
+        , element "pre" [] [ element "code" [] [ text ("<script async src=\"//" ++ host ++ "/count.js\"></script>") ] ]
+        ]
+
+
+{-| As in `12,345`.
+-}
+count : Int -> String
+count n =
+    if n < 1000 then
+        String.fromInt n
+
+    else
+        count (n // 1000) ++ "," ++ String.padLeft 3 '0' (String.fromInt (modBy 1000 n))

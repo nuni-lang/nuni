@@ -1,0 +1,74 @@
+module Style exposing (source)
+
+
+source : String
+source =
+    """:root {
+  --plane: #f9f9f9; --surface: #fff; --ink: #191919; --ink-2: #666; --line: #e7e7e7; --axis: #c2c2c2;
+  --series: #257de0; --wash: #cce3fd80;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --plane: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c; --line: #303030; --axis: #474747;
+    --series: #338ced; --wash: #1757ac59;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--plane); color: var(--ink); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+a { color: inherit; }
+main { max-width: 1000px; margin: auto; padding: 20px 16px 60px; }
+h1, h2 { margin: 0; font-size: 15px; font-weight: 600; }
+button, input { font: inherit; }
+header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+header button { border: 0; background: none; color: var(--ink-2); cursor: pointer; padding: 4px; }
+section { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin-bottom: 16px; min-width: 0; }
+
+.filters { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 16px; }
+.filters nav { display: flex; flex-wrap: wrap; gap: 2px; }
+.filters nav a { padding: 4px 10px; border-radius: 6px; text-decoration: none; color: var(--ink-2); }
+.filters nav a:hover { background: var(--line); }
+.filters nav a[aria-current] { background: var(--line); color: var(--ink); font-weight: 600; }
+.filters form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: var(--ink-2); }
+.filters input, .filters form button { padding: 3px 8px; border: 1px solid var(--axis); border-radius: 6px; background: var(--surface); color: var(--ink); }
+.page { overflow-wrap: anywhere; }
+
+.totals { display: flex; gap: 40px; margin: 0; }
+.totals dt { color: var(--ink-2); }
+.totals dd { margin: 0; font-size: 28px; font-weight: 600; line-height: 1.2; }
+
+.plot { position: relative; height: 200px; margin: 22px 0 6px 52px; }
+.tick { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line); }
+.tick span { position: absolute; right: 100%; top: -.75em; padding-right: 8px; color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tick.base { border-color: var(--axis); }
+.slots { position: absolute; inset: 0; display: flex; }
+.slot { position: relative; flex: 1 1 0; min-width: 0; display: flex; justify-content: center; align-items: flex-end; padding: 0 1px; }
+.slot i { width: 100%; max-width: 24px; min-height: 1px; background: var(--series); border-radius: 4px 4px 0 0; }
+.slot i.none { background: none; }
+.slot:hover { background: var(--wash); }
+.tip { display: none; position: absolute; bottom: 100%; left: 0; z-index: 1; padding: 6px 10px; border: 1px solid var(--axis); border-radius: 6px; background: var(--surface); white-space: nowrap; font-size: 13px; color: var(--ink-2); pointer-events: none; }
+.tip.end { left: auto; right: 0; }
+.tip b { color: var(--ink); }
+.slot:hover .tip { display: block; }
+.ends { display: flex; justify-content: space-between; margin-left: 52px; color: var(--ink-2); font-size: 12px; }
+
+details { margin-top: 16px; color: var(--ink-2); }
+summary { cursor: pointer; }
+table { width: 100%; border-collapse: collapse; color: var(--ink); }
+th { color: var(--ink-2); font-weight: 400; font-size: 13px; text-align: left; padding: 4px 8px; }
+td { padding: 1px 0; vertical-align: top; }
+.n { width: 5.5em; text-align: right; font-variant-numeric: tabular-nums; padding: 5px 8px; }
+.row { position: relative; padding: 4px 8px; overflow-wrap: anywhere; }
+.row i { position: absolute; inset: 0 auto 0 0; background: var(--wash); border-radius: 0 4px 4px 0; }
+.row span, .row a { position: relative; }
+.row small { color: var(--ink-2); display: block; position: relative; }
+.none { color: var(--ink-2); margin: 4px 0 20px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 0 16px; }
+pre { overflow-x: auto; padding: 12px; background: var(--plane); border-radius: 6px; }
+
+.sign-in { max-width: 320px; padding-top: 15vh; }
+.sign-in form { display: grid; gap: 8px; margin-top: 16px; }
+.sign-in input, .sign-in button { padding: 8px 10px; border: 1px solid var(--axis); border-radius: 6px; font-size: 16px; }
+.sign-in button { background: var(--ink); color: var(--plane); cursor: pointer; }
+.sign-in p { margin: 0; }
+"""

@@ -1,0 +1,60 @@
+module Page exposing (Problem(..), page, signIn)
+
+{-| What all pages have, and the one to sign in.
+-}
+
+import Html exposing (Html, attribute, element, empty, text)
+
+
+page : String -> List Html -> String
+page title children =
+    "<!doctype html>"
+        ++ Html.toString
+            (element "html"
+                [ attribute "lang" "en" ]
+                [ element "head"
+                    []
+                    [ element "meta" [ attribute "charset" "utf-8" ] []
+                    , element "meta" [ attribute "name" "viewport", attribute "content" "width=device-width" ] []
+                    , element "meta" [ attribute "name" "color-scheme", attribute "content" "light dark" ] []
+                    , element "title" [] [ text title ]
+                    , element "link" [ attribute "rel" "stylesheet", attribute "href" "/style.css" ] []
+                    ]
+                , element "body" [] children
+                ]
+            )
+
+
+type Problem
+    = NoProblem
+    | WrongPassword
+
+
+signIn : Problem -> String
+signIn problem =
+    page "Sign in – tally"
+        [ element "main"
+            [ attribute "class" "sign-in" ]
+            [ element "h1" [] [ text "tally" ]
+            , element "form"
+                [ attribute "method" "post", attribute "action" "/sign-in" ]
+                [ element "label" [ attribute "for" "password" ] [ text "Password" ]
+                , element "input"
+                    [ attribute "type" "password"
+                    , attribute "id" "password"
+                    , attribute "name" "password"
+                    , attribute "autocomplete" "current-password"
+                    , attribute "required" ""
+                    , attribute "autofocus" ""
+                    ]
+                    []
+                , case problem of
+                    WrongPassword ->
+                        element "p" [ attribute "role" "alert" ] [ text "That is not the password." ]
+
+                    NoProblem ->
+                        empty
+                , element "button" [] [ text "Sign in" ]
+                ]
+            ]
+        ]

@@ -1,0 +1,68 @@
+module Html exposing (Attribute, Html, attribute, body, element, empty, text, toString)
+
+{-| Pages. What is not written here as markup is escaped, so no text can become a part of the page's own.
+-}
+
+
+type Html
+    = Html String
+
+
+type Attribute
+    = Attribute String
+
+
+toString : Html -> String
+toString (Html markup) =
+    markup
+
+
+empty : Html
+empty =
+    Html ""
+
+
+text : String -> Html
+text content =
+    Html (escape content)
+
+
+{-| Several one after another, without an element of their own.
+-}
+body : List Html -> Html
+body children =
+    Html (String.concat (List.map toString children))
+
+
+attribute : String -> String -> Attribute
+attribute name value =
+    Attribute (" " ++ name ++ "=\"" ++ escape value ++ "\"")
+
+
+{-| The name is one of ours, never a visitor's.
+-}
+element : String -> List Attribute -> List Html -> Html
+element name attributes children =
+    let
+        start =
+            "<" ++ name ++ String.concat (List.map (\(Attribute a) -> a) attributes) ++ ">"
+    in
+    if List.member name [ "input", "link", "meta" ] then
+        Html start
+
+    else
+        Html (start ++ toString (body children) ++ "</" ++ name ++ ">")
+
+
+escape : String -> String
+escape content =
+    if String.any (\c -> c == '&' || c == '<' || c == '>' || c == '"' || c == '\'') content then
+        content
+            |> String.replace "&" "&amp;"
+            |> String.replace "<" "&lt;"
+            |> String.replace ">" "&gt;"
+            |> String.replace "\"" "&quot;"
+            |> String.replace "'" "&#39;"
+
+    else
+        content

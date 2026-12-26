@@ -2,7 +2,7 @@ usage: nuni COMMAND
 
   new <directory>              a project to begin with
   run [file] [-- argument...]  build the program and run it
-  build [file] [-o OUT]        build the program
+  build [path] [-o OUT]        build the program
   check [directory | file]     find errors; --fix makes the changes they offer
   test [file...]               run the tests in tests/
   bench [file...]              measure the benchmarks in benchmarks/

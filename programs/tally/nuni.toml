@@ -1,0 +1,5 @@
+[project]
+name = "tally"
+
+[dependencies]
+"nuni/token" = { path = "../../packages/token" }

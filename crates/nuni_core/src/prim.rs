@@ -512,6 +512,8 @@ prims! {
     HostHangup: "Host.hangup" (Int, Then) -> Int, "nuni_host_hangup";
     /// Ends what is written to a socket.
     HostFinish: "Host.finish" (Int) -> Int, "nuni_host_finish";
+    /// The address of a connection's other end, or an empty string.
+    HostPeer: "Host.peer" (Int) -> String, "nuni_host_peer";
     /// Keeps a number with a descriptor.
     HostNote: "Host.note" (Int, Int) -> Int, "nuni_host_note";
     /// The number kept.

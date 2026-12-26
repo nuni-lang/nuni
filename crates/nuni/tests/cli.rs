@@ -530,6 +530,18 @@ fn the_links_service_is_right() {
 }
 
 #[test]
+fn tally_is_right() {
+    let tally = concat!(env!("CARGO_MANIFEST_DIR"), "/../../programs/tally");
+    let (out, err, code) = nuni(&["test", tally]);
+    assert!(out.starts_with("16 tests passed") && code == 0, "{out}{err}");
+    // A directory stands for its project. It ends before it listens, as no password is set.
+    let (out, err, code) = nuni(&["run", tally]);
+    assert!(out.is_empty() && err.contains("TALLY_PASSWORD") && code == 1, "{out}{err}");
+    let (_, err, code) = nuni(&["run", concat!(env!("CARGO_MANIFEST_DIR"), "/src")]);
+    assert!(err.contains("no project in ") && code != 0, "{err}");
+}
+
+#[test]
 fn the_programs_are_right() {
     // The front end in nuni has more modules than are worth counting here.
     for (program, modules) in [("grep", 1), ("site", 9), ("compiler", 40)] {

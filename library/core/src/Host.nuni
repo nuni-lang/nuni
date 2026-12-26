@@ -805,6 +805,11 @@ note =
     Elm.Kernel.Host.note
 
 
+peer : Int -> String
+peer =
+    Elm.Kernel.Host.peer
+
+
 noted : Int -> Int
 noted =
     Elm.Kernel.Host.noted

@@ -72,6 +72,7 @@ type alias Request =
     , path : String
     , query : String
     , headers : List ( String, String )
+    , client : String
     , body : Stream Stream.Error Bytes
     }
 
@@ -431,7 +432,7 @@ than 8 seconds; then the task is cancelled, and what it is in, such as `Sqlite.w
 -}
 serve : { host : String, port_ : Int, limit : Int } -> (Request -> Task Never Response) -> Task String ()
 serve config handler =
-    Host.serve True config.host config.port_ config.limit (\fd -> requests handler fd Bytes.empty)
+    Host.serve True config.host config.port_ config.limit (\fd -> requests handler (Host.peer fd) fd Bytes.empty)
         |> Task.mapError
             (\code ->
                 if code == 98 then
@@ -465,9 +466,9 @@ type Body
 
 {-| The requests of a connection, of which `buffer` has come and is not used yet.
 -}
-requests : (Request -> Task Never Response) -> Int -> Bytes -> Task Never ()
-requests handler fd buffer =
-    readHead fd buffer 0
+requests : (Request -> Task Never Response) -> String -> Int -> Bytes -> Task Never ()
+requests handler client fd buffer =
+    readHead client fd buffer 0
         |> Task.attempt
         |> Task.andThen
             (\result ->
@@ -537,8 +538,8 @@ answer handler fd head rest =
             )
                 |> Task.andThen
                     (\sent ->
-                        if head.keep && sent then
-                            requests handler fd (Bytes.slice length come rest)
+                        if sent && head.keep && not (Host.stopping 0) then
+                            requests handler request.client fd (Bytes.slice length come rest)
 
                         else
                             Task.succeed ()
@@ -591,8 +592,8 @@ answer handler fd head rest =
                 )
                 |> Task.andThen
                     (\again ->
-                        if again then
-                            requests handler fd Bytes.empty
+                        if again && not (Host.stopping 0) then
+                            requests handler request.client fd Bytes.empty
 
                         else
                             leave fd 16
@@ -967,15 +968,15 @@ more fd buffer =
 
 {-| The head at the start of `buffer`, whose end is not before `searched`, and what follows it.
 -}
-readHead : Int -> Bytes -> Int -> Task Problem ( Head, Bytes )
-readHead fd buffer searched =
+readHead : String -> Int -> Bytes -> Int -> Task Problem ( Head, Bytes )
+readHead client fd buffer searched =
     case Bytes.indexOf endOfHead searched buffer of
         Just end ->
             if end > maxHead then
                 Task.fail (Refused 431)
 
             else
-                case parseHead (Bytes.toStringLossy (Bytes.slice 0 end buffer)) of
+                case parseHead client (Bytes.toStringLossy (Bytes.slice 0 end buffer)) of
                     Ok head ->
                         Task.succeed ( head, Bytes.slice (end + 4) (Bytes.width buffer) buffer )
 
@@ -993,7 +994,7 @@ readHead fd buffer searched =
                  else
                     more fd buffer
                 )
-                    |> Task.andThen (\longer -> readHead fd longer (max 0 (Bytes.width buffer - 3)))
+                    |> Task.andThen (\longer -> readHead client fd longer (max 0 (Bytes.width buffer - 3)))
 
 
 {-| Between two requests: when the program is to stop, nobody waits for the next one.
@@ -1020,8 +1021,8 @@ endOfLine =
     Bytes.fromString "\u{000D}\n"
 
 
-parseHead : String -> Result Int Head
-parseHead head =
+parseHead : String -> String -> Result Int Head
+parseHead client head =
     case String.split "\u{000D}\n" head of
         [] ->
             Err 400
@@ -1033,24 +1034,24 @@ parseHead head =
                     Err 400
 
                 line :: lines ->
-                    parseLines line lines
+                    parseLines client line lines
 
         line :: lines ->
-            parseLines line lines
+            parseLines client line lines
 
 
-parseLines : String -> List String -> Result Int Head
-parseLines line lines =
+parseLines : String -> String -> List String -> Result Int Head
+parseLines client line lines =
     case ( String.split " " line, parseHeaders lines [] ) of
         ( [ method, target, version ], Just headers ) ->
             if method == "" || not (String.startsWith "/" target || target == "*" || String.startsWith "http://" target) then
                 Err 400
 
             else if version == "HTTP/1.1" then
-                headOf True method target headers
+                headOf client True method target headers
 
             else if version == "HTTP/1.0" then
-                headOf False method target headers
+                headOf client False method target headers
 
             else if String.startsWith "HTTP/" version then
                 Err 505
@@ -1102,8 +1103,8 @@ isToken char =
     code > 32 && code < 127 && char /= '(' && char /= ')' && char /= '"' && char /= ',' && char /= '/'
 
 
-headOf : Bool -> String -> String -> List ( String, String ) -> Result Int Head
-headOf recent method target headers =
+headOf : String -> Bool -> String -> String -> List ( String, String ) -> Result Int Head
+headOf client recent method target headers =
     let
         connection =
             String.toLower (Maybe.withDefault "" (find "connection" headers))
@@ -1119,7 +1120,7 @@ headOf recent method target headers =
             splitTarget (withoutHost target)
 
         request =
-            { method = method, path = path, query = query, headers = headers, body = Known [] }
+            { method = method, path = path, query = query, headers = headers, client = client, body = Known [] }
 
         continues =
             String.toLower (Maybe.withDefault "" (find "expect" headers)) == "100-continue"

@@ -1,0 +1,124 @@
+module Date exposing (Date, Day, day, fromDay, fromIso, monthName, short, toIso)
+
+{-| The days of the calendar.
+-}
+
+
+{-| Days since 1970-01-01.
+-}
+type alias Day =
+    Int
+
+
+type alias Date =
+    { year : Int, month : Int, day : Int }
+
+
+{-| The arithmetic is of years that start in March, so a leap day is a year's last. An era is 400 of them, which are
+146,097 days. Right from the year 0 on.
+-}
+day : Date -> Day
+day date =
+    let
+        year =
+            if date.month <= 2 then
+                date.year - 1
+
+            else
+                date.year
+
+        ofEra =
+            modBy 400 year
+
+        ofYear =
+            (153 * modBy 12 (date.month + 9) + 2) // 5 + date.day - 1
+    in
+    146097 * (year // 400) + 365 * ofEra + ofEra // 4 - ofEra // 100 + ofYear - 719468
+
+
+fromDay : Day -> Date
+fromDay number =
+    let
+        since =
+            number + 719468
+
+        ofEra =
+            modBy 146097 since
+
+        years =
+            (ofEra - ofEra // 1460 + ofEra // 36524 - ofEra // 146096) // 365
+
+        ofYear =
+            ofEra - (365 * years + years // 4 - years // 100)
+
+        fromMarch =
+            (5 * ofYear + 2) // 153
+
+        month =
+            modBy 12 (fromMarch + 2) + 1
+
+        year =
+            400 * (since // 146097) + years
+    in
+    { year =
+        if month <= 2 then
+            year + 1
+
+        else
+            year
+    , month = month
+    , day = ofYear - (153 * fromMarch + 2) // 5 + 1
+    }
+
+
+{-| Only a day there is: not `2026-02-30`.
+-}
+fromIso : String -> Maybe Day
+fromIso text =
+    case List.map String.toInt (String.split "-" text) of
+        [ Just year, Just month, Just ofMonth ] ->
+            let
+                number =
+                    day { year = year, month = month, day = ofMonth }
+            in
+            if String.length text == 10 && year > 0 && toIso number == text then
+                Just number
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+toIso : Day -> String
+toIso number =
+    let
+        date =
+            fromDay number
+    in
+    String.padLeft 4 '0' (String.fromInt date.year) ++ "-" ++ two date.month ++ "-" ++ two date.day
+
+
+two : Int -> String
+two number =
+    String.padLeft 2 '0' (String.fromInt number)
+
+
+{-| As in `25 Dec`.
+-}
+short : Day -> String
+short number =
+    let
+        date =
+            fromDay number
+    in
+    String.fromInt date.day ++ " " ++ monthName date.month
+
+
+monthName : Int -> String
+monthName month =
+    [ "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" ]
+        |> List.drop (month - 1)
+        |> List.head
+        |> Maybe.withDefault ""

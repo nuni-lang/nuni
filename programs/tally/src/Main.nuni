@@ -1,0 +1,354 @@
+module Main exposing (Service, main, respond, start)
+
+{-| Counts who visits a site, and shows it: `tally PORT DATABASE`. How to run it is in README.md.
+-}
+
+import Bytes exposing (Bytes)
+import Cell exposing (Cell)
+import Console
+import Counter exposing (Counter)
+import Dashboard
+import Dict exposing (Dict)
+import Env
+import Hit
+import Http exposing (Request, Response)
+import Page
+import Script
+import Sqlite exposing (Database)
+import Store
+import Style
+import Task exposing (Task)
+import Time
+import Token
+
+
+type alias Settings =
+    { password : String, hoursFromUtc : Int, behindProxy : Bool }
+
+
+{-| Each session has the time it ends. They end with the program too, so a new password ends those of the old one.
+-}
+type alias Service =
+    { settings : Settings, database : Database, counter : Counter, sessions : Cell (Dict String Int) }
+
+
+main : Task String ()
+main =
+    do
+        settings <- Task.fromResult settingsOfEnv
+        case Env.arguments of
+            [ port_, path ] ->
+                case String.toInt port_ of
+                    Just number ->
+                        Store.open path (serve settings number)
+
+                    Nothing ->
+                        Task.fail usage
+
+            _ ->
+                Task.fail usage
+
+
+usage : String
+usage =
+    "usage: TALLY_PASSWORD=... tally PORT DATABASE"
+
+
+settingsOfEnv : Result String Settings
+settingsOfEnv =
+    do
+        password <-
+            Env.get "TALLY_PASSWORD"
+                |> Maybe.andThen (nothingIf String.isEmpty)
+                |> Result.fromMaybe ("TALLY_PASSWORD has to be the password of the dashboard\n" ++ usage)
+        hours <-
+            Env.get "TALLY_UTC_OFFSET"
+                |> Maybe.withDefault "0"
+                |> String.toInt
+                |> Maybe.andThen (nothingIf (\n -> abs n > 14))
+                |> Result.fromMaybe "TALLY_UTC_OFFSET has to be hours, such as -3"
+        Ok { password = password, hoursFromUtc = hours, behindProxy = Env.get "TALLY_BEHIND_PROXY" == Just "1" }
+
+
+nothingIf : (a -> Bool) -> a -> Maybe a
+nothingIf isBad a =
+    if isBad a then
+        Nothing
+
+    else
+        Just a
+
+
+{-| What waits is written also when the program is told to stop, after the last request.
+-}
+serve : Settings -> Int -> Database -> Task String ()
+serve settings port_ database =
+    do
+        service <- start settings database
+        let
+            host =
+                Maybe.withDefault "127.0.0.1" (Env.get "TALLY_HOST")
+        Console.print ("http://" ++ host ++ ":" ++ String.fromInt port_)
+        Task.race (Http.serve { host = host, port_ = port_, limit = 10000 } (respond service))
+            [ Counter.run service.counter ]
+            |> Task.finally (Counter.flush service.counter)
+
+
+start : Settings -> Database -> Task x Service
+start settings database =
+    do
+        counter <- Counter.new database
+        sessions <- Cell.new Dict.empty
+        Task.succeed { settings = settings, database = database, counter = counter, sessions = sessions }
+
+
+{-| Milliseconds since 1970 by the clock of the dashboard.
+-}
+now : Service -> Int
+now service =
+    Time.posixToMillis (Time.now ()) + service.settings.hoursFromUtc * 3600000
+
+
+
+-- REQUESTS
+
+
+respond : Service -> Request -> Task Never Response
+respond service request =
+    case ( request.path, request.method ) of
+        ( "/count", _ ) ->
+            count service request
+
+        ( "/count.js", "GET" ) ->
+            fixed "text/javascript; charset=utf-8" Script.source
+
+        ( "/style.css", "GET" ) ->
+            fixed "text/css; charset=utf-8" Style.source
+
+        ( "/", "GET" ) ->
+            dashboard service request |> orFailure request
+
+        ( "/sign-in", "GET" ) ->
+            Task.succeed (page (Page.signIn Page.NoProblem))
+
+        ( "/sign-in", "POST" ) ->
+            signIn service request
+
+        ( "/sign-out", "POST" ) ->
+            signOut service request
+
+        _ ->
+            Task.succeed (Http.status 404)
+
+
+fixed : String -> String -> Task x Response
+fixed kind content =
+    Http.bytes kind (Bytes.fromString content)
+        |> Http.withHeader "Cache-Control" "public, max-age=3600"
+        |> Http.withHeader "X-Content-Type-Options" "nosniff"
+        |> Task.succeed
+
+
+orFailure : Request -> Task Sqlite.Error Response -> Task Never Response
+orFailure request =
+    Task.onError
+        (\error ->
+            Console.printError (request.method ++ " " ++ request.path ++ ": " ++ Sqlite.errorToString error)
+                |> Task.map (\_ -> Http.status 500)
+        )
+
+
+page : String -> Response
+page content =
+    Http.html content
+        |> Http.withHeader "Cache-Control" "no-store"
+        |> Http.withHeader "Content-Security-Policy" "default-src 'none'; style-src 'self' 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+        |> Http.withHeader "X-Content-Type-Options" "nosniff"
+        |> Http.withHeader "Referrer-Policy" "same-origin"
+
+
+redirect : String -> Response
+redirect to =
+    Http.status 303 |> Http.withHeader "Location" to
+
+
+{-| The page gets its picture also if it is not to be counted.
+-}
+count : Service -> Request -> Task x Response
+count service request =
+    (case Hit.fromRequest request of
+        Just hit ->
+            Counter.count (now service // 3600000) (Hit.visitor service.settings.behindProxy request) hit service.counter
+
+        Nothing ->
+            Task.succeed True
+    )
+        |> Task.map
+            (\hasRoom ->
+                (if hasRoom then
+                    Http.bytes "image/gif" dot
+
+                 else
+                    Http.status 503
+                )
+                    |> Http.withHeader "Cache-Control" "no-store"
+                    |> Http.withHeader "Cross-Origin-Resource-Policy" "cross-origin"
+            )
+
+
+{-| A transparent GIF of one pixel.
+-}
+dot : Bytes
+dot =
+    Bytes.fromList
+        [ 71
+        , 73
+        , 70
+        , 56
+        , 57
+        , 97
+        , 1
+        , 0
+        , 1
+        , 0
+        , 128
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 33
+        , 249
+        , 4
+        , 1
+        , 0
+        , 0
+        , 0
+        , 0
+        , 44
+        , 0
+        , 0
+        , 0
+        , 0
+        , 1
+        , 0
+        , 1
+        , 0
+        , 0
+        , 2
+        , 2
+        , 68
+        , 1
+        , 0
+        , 59
+        ]
+
+
+dashboard : Service -> Request -> Task Sqlite.Error Response
+dashboard service request =
+    do
+        sessions <- Cell.read service.sessions
+        let
+            ends =
+                token request |> Maybe.andThen (\some -> Dict.get some sessions) |> Maybe.withDefault 0
+        if ends > now service then
+            let
+                (( _, range ) as asked) =
+                    Dashboard.period (now service // 86400000) (\name -> Http.queryValue name request)
+
+                host =
+                    Maybe.withDefault "" (Http.header "host" request)
+            in
+            Dashboard.load range service.database
+                |> Task.map (\found -> page (Dashboard.view host asked found))
+
+        else
+            Task.succeed (redirect "/sign-in")
+
+
+
+-- SESSIONS
+
+
+signIn : Service -> Request -> Task x Response
+signIn service request =
+    Http.readText 4096 request
+        |> Task.attempt
+        |> Task.andThen
+            (\result ->
+                case result of
+                    Ok form ->
+                        if Http.queryValue "password" { request | query = form } == Just service.settings.password then
+                            do
+                                new <- Token.new 32
+                                let
+                                    time =
+                                        now service
+                                Cell.update
+                                    (\sessions ->
+                                        ( sessions
+                                            |> Dict.filter (\_ ends -> ends > time)
+                                            |> Dict.insert new (time + 1000 * sessionSeconds)
+                                        , ()
+                                        )
+                                    )
+                                    service.sessions
+                                Task.succeed (redirect "/" |> Http.withHeader "Set-Cookie" (cookie service new sessionSeconds))
+
+                        else
+                            do
+                                -- Guessing is slow.
+                                Task.sleep 1000
+                                Task.succeed (page (Page.signIn Page.WrongPassword) |> Http.withStatus 401)
+
+                    Err response ->
+                        Task.succeed response
+            )
+
+
+signOut : Service -> Request -> Task x Response
+signOut service request =
+    do
+        case token request of
+            Just some ->
+                Cell.update (\sessions -> ( Dict.remove some sessions, () )) service.sessions
+
+            Nothing ->
+                Task.succeed ()
+        Task.succeed (redirect "/sign-in" |> Http.withHeader "Set-Cookie" (cookie service "" 0))
+
+
+{-| 30 days.
+-}
+sessionSeconds : Int
+sessionSeconds =
+    2592000
+
+
+cookie : Service -> String -> Int -> String
+cookie service value seconds =
+    "tally="
+        ++ value
+        ++ "; Path=/; HttpOnly; SameSite=Lax; Max-Age="
+        ++ String.fromInt seconds
+        ++
+            (if service.settings.behindProxy then
+                "; Secure"
+
+             else
+                ""
+            )
+
+
+token : Request -> Maybe String
+token request =
+    Http.header "cookie" request
+        |> Maybe.withDefault ""
+        |> String.split ";"
+        |> List.map String.trim
+        |> List.filter (String.startsWith "tally=")
+        |> List.head
+        |> Maybe.map (String.dropLeft 6)

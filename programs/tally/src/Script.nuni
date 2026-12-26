@@ -1,0 +1,33 @@
+module Script exposing (source)
+
+{-| `count.js`, which a site includes. It tells the program that sent it what page is open, and sets no cookie.
+-}
+
+
+source : String
+source =
+    """(() => {
+  const script = document.currentScript;
+  const to = new URL("count", script.src);
+  const local = /^(localhost|127(\\.\\d+){3}|0\\.0\\.0\\.0|\\[::1\\]|.*\\.local)$/.test(location.hostname) || location.protocol === "file:";
+  const from = () => {
+    const query = new URLSearchParams(location.search);
+    const named = query.get("utm_source") || query.get("ref");
+    if (named) return named;
+    try {
+      return new URL(document.referrer).host === location.host ? "" : document.referrer;
+    } catch {
+      return "";
+    }
+  };
+  const count = (path = location.pathname) => {
+    if (navigator.webdriver || (local && !("local" in script.dataset))) return;
+    to.search = new URLSearchParams({ p: path, t: document.title, r: from(), w: innerWidth });
+    if (!navigator.sendBeacon?.(to)) new Image().src = to;
+  };
+  window.tally = { count };
+  if ("manual" in script.dataset) return;
+  if (document.prerendering) document.addEventListener("prerenderingchange", () => count(), { once: true });
+  else count();
+})();
+"""

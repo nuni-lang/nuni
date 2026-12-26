@@ -16,10 +16,11 @@ COMMANDS
       machine's or its cgroup's.
       NUNI_CORES is how many cores its servers and List.parallelMap use; the default is all it may.
 
-  nuni build [--release] [-o OUT] [--message-format FORMAT] [file]
+  nuni build [--release] [-o OUT] [--message-format FORMAT] [file | directory]
       Compiles a native program that runs its `main`, a `Task String ()` (if it fails, its
       `String` goes to stderr and the exit status is 1), or prints it, a `String`, and a
-      newline. With no file it is the module Main of the project around the current directory.
+      newline. With no file it is the module Main of the project around the current directory, and
+      with a directory of the project there.
       A file in src/ beside the nearest nuni.toml is built with that project's
       modules and dependencies; any other file is a program by itself, with the library.
       The binary goes to OUT, by default .nuni/MODULE in the project (for a file by itself, in

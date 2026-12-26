@@ -547,15 +547,20 @@ fn build_command(command: &str, args: &[&str], o: &mut Output) -> Result<ExitCod
     };
     let (file, out, release) = build_args(command, args)?;
     let load_start = std::time::Instant::now();
-    let owner = match file {
-        Some(file) => nuni_project::project_of(Path::new(file))
+    let directory = match file {
+        Some(file) => Some(Path::new(file)).filter(|f| f.is_dir()),
+        None => Some(Path::new(".")),
+    };
+    let owner = match (directory, file) {
+        (None, Some(file)) => nuni_project::project_of(Path::new(file))
             .map_err(|e| e.to_string())?
             .map(|(dir, entry)| (near(&dir), entry)),
-        None => {
-            let dir = project_at(Path::new(".")).map_err(|e| e.to_string())?;
+        (at, _) => {
+            let dir = project_at(at.unwrap_or(Path::new("."))).map_err(|e| e.to_string())?;
             let dir = dir.filter(|d| d.join(manifest::FILE).exists());
+            let place = file.map_or("here".into(), |f| format!("in {f}"));
             Some((
-                dir.ok_or_else(|| format!("{command}: no project here: which file?\n{USAGE}"))?,
+                dir.ok_or_else(|| format!("{command}: no project {place}: which file?\n{USAGE}"))?,
                 "Main".into(),
             ))
         }

@@ -30,10 +30,12 @@ The server half works: `main : Task String ()`, files, processes, TCP and HTTP, 
   not change: `programs/links` builds in 0.35 s after an edit, 4.4 s with `--release`.
 - Packages from directories and git repositories: `nuni.toml`, `nuni.lock`, `add`, `remove`, `update`, `tree`
   (`nuni help`). `packages/token` is one, which `programs/links` uses.
+- `programs/tally`, a server that counts a site's visits, with its page of statistics: 125,000 hits/s with 20,000 visitors
+  on 12 cores and 48,000 on one, all written to SQLite, none lost when it is stopped at full load.
 - nuni and elmx are one since 2026-12-25; files are `.nuni`, projects have a `nuni.toml`.
 - `programs/compiler`, the front end in nuni: lexer, parser, names, types, patterns and all their messages, the same as the
   Rust ones over the 1,501 test programs (but one with ports, which nuni has not) and all but about one in 300 of those
   damaged at random (`compare.py`). What it was like to write is in [friction](friction.md).
-  On one core it takes 100 ms for its own source (130 before the last changes, Rust about 54).
+  On one core it takes 91 ms for its own source (130 before the last changes, Rust about 54).
 - Next: `Task.compute`, a long computation beside a server's requests; an HTTP client, on streams.
 - Open: TLS, PostgreSQL, large request bodies (hyper is faster), long computations starving other connections of their core.

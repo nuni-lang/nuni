@@ -267,3 +267,29 @@ declaration. A tool that says which list was copied, and who held it, would have
 50,000 times: the fiber could let others go first between the take and the `map`, and the timer win there. The test `Cells`
 hung for it once in 200 to 500 runs. A `map` no longer lets others go first (`tests/host/TakeAndMap`). An `andThen` after
 the take still does, as loops are made of it: nothing tells who writes that but the documentation of `Cell.wait`.
+
+## tally, 2026-12-26
+
+A server that counts visits of a site, with its page of statistics (`programs/tally`, 1,846 lines with the script and the
+style), written by Claude.
+
+| What happened | Times | What comes of it |
+|---|---|---|
+| A queue in a `Cell` as `List.push hit state.waiting`: each push copied the whole list, 5,000 hits/s on 12 cores and fewer than on one. With `::` and a `List.reverse` where it is read: 125,000. The documentation of `Cell` says it; its author wrote it anyway | 1 | open: a queue of the library's, or cells that give their value away while it is changed. The second program with it, after the test `Cells` |
+| `Dict.size` counts, and was asked for at each new visitor | 1 | a counter beside it; a `Dict` could know its size |
+| Written by hand: escaping HTML, `%` codes for an address, a cookie read and one written | 4 | open: `Http.cookie`, `Http.setCookie` and `Http.encode` at least. A form was read with `Http.queryValue name { request \| query = body }`, which works and nobody would guess |
+| The client's address was nowhere | 1 | done: `client` in `Http.Request` |
+| Summing 50,000 hits once a second holds its core for 100 ms, and every request there waits | 1 | open: `Task.compute` |
+| Tuples end at three, so keys of a `Dict` and rows for JSON were nested; the JSON was then not what the SQL read | 2 | records for the rows; a record cannot be a key |
+| A mistake in SQL is only found when it runs (three, all from names `json_each` has too) | 3 | the tests found them; watch |
+| `tick class at = …`: "Expected `=`", not that `class` is a word of the language | 1 | open: the message |
+| A helper named `number` and a parameter `number`: shadowing | 1 | watch |
+| "Do not interrupt this" is written `Task.finally this (Task.succeed ())` | 1 | watch |
+| `nuni build programs/tally` wanted a file, though `check` and `test` take a directory | 1 | done |
+| A server told to stop said `Connection: close` but went on answering a client that did not listen, up to 8 s | 1 | done |
+| A review found that a batch too big for SQLite was put back and tried again whole for ever, and that a client could fill the memory with new names of browsers. Nothing in the language or its library says what is without a bound | 2 | pieces of 5,000, and limits with an answer of 503 |
+| No hash in the library: FNV-1a by hand, which is five lines as `Int` wraps | 1 | open, with the dates and hex already asked for |
+| An error union | 0 | the errors are those of SQLite, and responses |
+
+What did not hurt: `do` (26 blocks), rows as JSON in one statement, `deriving`-free `Json.encode` of records, tests that run
+the whole service on a database in memory. Six modules checked without an error at first writing.

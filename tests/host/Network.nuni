@@ -52,7 +52,7 @@ handler request =
             Task.sleep (Maybe.withDefault 0 (String.toFloat ms)) |> Task.map (\_ -> Http.text ms)
 
         parts ->
-            Task.succeed (Http.text (Debug.toString ( parts, request.query )) |> Http.withHeader "X-A" "b\u{000D}\nc")
+            Task.succeed (Http.text (Debug.toString ( parts, request.query, request.client )) |> Http.withHeader "X-A" "b\u{000D}\nc")
 
 
 show : Task String String -> Task x ()

@@ -175,6 +175,23 @@ static int64_t nuni_host_put_back(int64_t handle, nuni_w text) {
 }
 
 /* A number kept with a descriptor while it is open. */
+/* The address of a connection's other end, without its port. An IPv4 one looks the same on a socket for both. */
+static nuni_w nuni_host_peer(int64_t handle) {
+    int fd = nuni_fd(handle);
+    struct sockaddr_storage peer;
+    socklen_t size = sizeof peer;
+    char text[INET6_ADDRSTRLEN] = "";
+    if (fd < 0 || getpeername(fd, (struct sockaddr *)&peer, &size) < 0) return nuni_no_text();
+    if (peer.ss_family == AF_INET) {
+        inet_ntop(AF_INET, &((struct sockaddr_in *)&peer)->sin_addr, text, sizeof text);
+    } else if (peer.ss_family == AF_INET6) {
+        const struct in6_addr *address = &((struct sockaddr_in6 *)&peer)->sin6_addr;
+        if (IN6_IS_ADDR_V4MAPPED(address)) inet_ntop(AF_INET, address->s6_addr + 12, text, sizeof text);
+        else inet_ntop(AF_INET6, address, text, sizeof text);
+    }
+    return nuni_str_of(text, (int64_t)strlen(text));
+}
+
 static int64_t nuni_host_note(int64_t handle, int64_t n) {
     int fd = nuni_fd(handle);
     if (fd < 0) return -EBADF;
