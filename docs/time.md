@@ -19,41 +19,41 @@ Each question has its type, and there is no way from one to another without sayi
 | Type | What it is | Example |
 | --- | --- | --- |
 | `Duration` | how long | 1.5 seconds |
-| `Time` | a moment, the same everywhere | when a request came |
+| `Instant` | a moment, the same everywhere | when a request came |
 | `Date` | a day in a calendar, nowhere in particular | a birthday |
-| `Clock` | a time of day, nowhere in particular | 09:30 |
+| `Time` | a time of day, nowhere in particular | 09:30 |
 | `Zone` | what clocks show at a place, and when that changes | America/Argentina/Buenos_Aires |
 
 All are whole microseconds or days inside, never a `Float`. A moment so reaches 290,000 years either way. Nanoseconds in 64 bits
 would end in 2262.
 
 ```nuni
-module Duration exposing (Duration, zero, microseconds, milliseconds, seconds, minutes, hours, add, subtract, times, ...)
+module Duration exposing (Duration, zero, microseconds, milliseconds, seconds, minutes, hours, add, subtract, times, Stopwatch, start, elapsed, ...)
 
 seconds : Int -> Duration        -- and so for each unit
 inSeconds : Duration -> Float    -- and so for each unit
 inWholeSeconds : Duration -> Int -- the same, cut off
 toString : Duration -> String    -- "1.5s", "2m 3s"
+
+start : () -> Stopwatch          -- the clock that is never set, for measuring
+elapsed : Stopwatch -> Duration
 ```
 
 There is no `Duration.days`. A day has 23 or 25 hours twice a year, so days are added to a `Date`, and who means 24 hours writes
 `Duration.hours 24`.
 
 ```nuni
-module Time exposing (Time, now, add, subtract, since, toIso, fromIso, toUnix, fromUnix, Stopwatch, start, elapsed)
+module Instant exposing (Instant, now, add, subtract, since, toIso, fromIso, toUnix, fromUnix)
 
-now : () -> Time
-add : Duration -> Time -> Time
-since : Time -> Time -> Duration      -- since earlier later
+now : () -> Instant
+add : Duration -> Instant -> Instant
+since : Instant -> Instant -> Duration      -- since earlier later
 
-toIso : Time -> String                -- "2026-12-26T18:04:05.25Z" (RFC 3339)
-fromIso : String -> Maybe Time        -- needs `Z` or an offset: without one it is no moment
+toIso : Instant -> String             -- "2026-12-26T18:04:05.25Z" (RFC 3339)
+fromIso : String -> Maybe Instant     -- needs `Z` or an offset: without one it is no moment
 
-toUnix : Time -> Duration             -- since the start of 1970; so nobody confuses seconds and milliseconds
-fromUnix : Duration -> Time
-
-start : () -> Stopwatch               -- the clock that is never set, for measuring
-elapsed : Stopwatch -> Duration
+toUnix : Instant -> Duration          -- since the start of 1970; so nobody confuses seconds and milliseconds
+fromUnix : Duration -> Instant
 ```
 
 ```nuni
@@ -65,46 +65,46 @@ daysFrom : Date -> Date -> Int
 ```
 
 ```nuni
-module Clock exposing (Clock, from, midnight, hour, minute, second, microsecond, toIso, fromIso)
+module Time exposing (Time, from, midnight, hour, minute, second, microsecond, toIso, fromIso)
 
-from : Int -> Int -> Maybe Clock      -- hour and minute
+from : Int -> Int -> Maybe Time       -- hour and minute
 ```
 
 ```nuni
-module Zone exposing (Zone, Local, Found(..), utc, local, named, at, find, time, offset, toIso)
+module Zone exposing (Zone, Local, Found(..), utc, local, named, at, find, instant, offset, toIso)
 
 type alias Local =
-    { date : Date, clock : Clock }
+    { date : Date, time : Time }
 
 local : Task x Zone                   -- this machine's
 named : String -> Task Error Zone     -- "Europe/Berlin"
 
-at : Zone -> Time -> Local            -- always has an answer
+at : Zone -> Instant -> Local         -- always has an answer
 find : Zone -> Local -> Found         -- may not:
 
 type Found
-    = Once Time
-    | Twice Time Time                 -- clocks went back: it was 02:30 two times
-    | Never Time                      -- clocks went forward: there was no 02:30, but this moment is as long after the change
+    = Once Instant
+    | Twice Instant Instant           -- clocks went back: it was 02:30 two times
+    | Never Instant                   -- clocks went forward: there was no 02:30, but this moment is as long after the change
 
-time : Zone -> Local -> Time          -- for who does not care: the first of two, or the one after the gap
+instant : Zone -> Local -> Instant    -- for who does not care: the first of two, or the one after the gap
 ```
 
 "Every day at 09:00" is then right across the change of the clocks, as one goes through the calendar and not through 24 hours:
 
 ```nuni
-tomorrow zone clock =
+tomorrow zone time =
     let
         today =
-            Zone.at zone (Time.now ())
+            Zone.at zone (Instant.now ())
     in
-    Zone.time zone { date = Date.addDays 1 today.date, clock = clock }
+    Zone.instant zone { date = Date.addDays 1 today.date, time = time }
 ```
 
 - **Zones come from the system** (`/usr/share/zoneinfo`, or `TZDIR`), which keeps them up to date. That makes them a `Task`. A
   bare container has none: `named` then fails and says so, and `utc` always works. A package may bring its own later. For dates after a
   file's table, the rule at its end counts.
-- **`Encode` and `Decode`**: `Time`, `Date` and `Clock` are ISO texts in JSON. `Duration` has no instance, because JSON has no
+- **`Encode` and `Decode`**: `Instant`, `Date` and `Time` are ISO texts in JSON. `Duration` has no instance, because JSON has no
   custom for it: a program says the unit.
 - **Leap seconds** do not exist, as in the system's clock. `fromIso` takes `23:59:60` as the next second.
 - **Not yet**: formats in the languages of people, weeks of the year, other calendars.
@@ -120,7 +120,7 @@ tomorrow zone clock =
 | `Task.sleep : Float -> …`, `Task.timeout : Float -> …` | `Duration -> …` |
 | `Stream.every : Float -> …`, `Stream.timeout : Float -> …` | `Duration -> …` |
 | `Time.elapsed : () -> Float` | `Stopwatch -> Duration` |
-| `modified : Time.Posix` in `File.Info` and `Archive.File` | `modified : Time` |
+| `modified : Time.Posix` in `File.Info` and `Archive.File` | `modified : Instant` |
 
 **Passwords**: the two of `checkPassword` can be swapped today, and the check then always fails.
 
@@ -183,8 +183,8 @@ So too `Http.readBytes`, `Http.readText`, `Stream.limit`, `Stream.linesUpTo`, `F
 
 ## In which order
 
-1. `Duration`, `Time` and what uses them, `Password`.
-2. `Date`, `Clock`, `Zone`.
+1. `Duration`, `Instant` and what uses them, `Password`.
+2. `Date`, `Time`, `Zone`.
 3. `Path`, `Size`, `Address` and the smaller ones.
 
 Each step changes the programs, tests and documentation that use it. There are no old names left beside the new.
