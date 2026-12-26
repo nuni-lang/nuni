@@ -34,8 +34,8 @@ cargo test --profile gate --workspace    # with the checks between the compiler'
 ## Documents
 
 - [Status](docs/status.md): what works, how fast, and what is next.
-- [Design](docs/design.md): what is settled and why. [Type classes](docs/classes.md), [lists](docs/list.md),
-  [streams](docs/streams.md), [parallel work](docs/parallel.md).
+- [Design](docs/design.md): what is settled and why. [Type classes](docs/classes.md), [`do`](docs/do.md),
+  [lists](docs/list.md), [streams](docs/streams.md), [queues](docs/queue.md), [parallel work](docs/parallel.md).
 - [Friction](docs/friction.md): what writing real programs showed.
 - [Errors](docs/errors.md), [editors](docs/editors.md), [measurements](docs/perf-log.md) and the [specification](docs/spec).
 

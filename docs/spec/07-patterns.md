@@ -35,7 +35,7 @@ keeps them, not when their values are: escapes stay as written, except that `\u{
 `\u` and four upper-case hex digits (two such escapes, a UTF-16 surrogate pair, above
 0xFFFF), a `'` in a string and a `"` in a char gain a backslash, and a raw newline or carriage
 return in a `"""` string becomes `\n` or `\r`. So `"it's"` and `"it\'s"` are one pattern,
-and `'A'` and `'\u{0041}'` are two (an Elm accident, logged in `docs/elm-legacy-decisions.md`).
+and `'A'` and `'\u{0041}'` are two (an accident of Elm's).
 
 ## Checks
 
@@ -56,7 +56,7 @@ MUST be exhaustive on its own (UNSAFE PATTERN, at the pattern).
 A module's diagnostics, pattern errors among them, are listed by position. elm 0.19.1 lists its
 pattern errors in its own order instead (definitions in dependency order, a `case`'s
 scrutinee before the `case`, a record's fields by name), so the error it shows first can be
-another one (logged in `docs/elm-legacy-decisions.md`).
+another one.
 
 ## Missing values (informative)
 

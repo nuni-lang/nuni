@@ -3,8 +3,7 @@
 Every diagnostic nuni reports has a code (`[PHASE CODE]` in `nuni check`'s output), a phase
 and a kind. The phase is the one whose rules it breaks; a module's verdict is its earliest
 phase with an error (chapter 00). The Elm title is the heading elm 0.19.1 prints for the same
-problem (`compiler/src/Reporting/Error/`), the one `nuni_parity` maps to a phase when it
-compares verdicts; nuni's message is its own, and positions are compared as a metric only.
+problem (`compiler/src/Reporting/Error/`); nuni's message is its own.
 This list is informative: the rules are the chapters'.
 
 The kind is one of `error` (the program breaks a rule), `limit` (a resource limit fired; no

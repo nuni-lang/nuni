@@ -1,12 +1,12 @@
 # nuni design
 
-nuni has Elm's syntax and types, with type classes added, and compiles to native C with Perceus reference
-counting, for programs on servers. Its back end began apart from it, as elmx: compile the simple language
-natively and optimize it hard before adding any language feature. Type classes are the only one.
+nuni has Elm's syntax and types, with type classes and `do` added, and compiles to native C with Perceus reference
+counting, for programs on servers. Its back end began apart from it, as elmx.
 
 ## Settled by the owner (2026-12-24)
 
-- **The language is Elm's syntax and types, with [type classes](classes.md).** No `do`.
+- **The language is Elm's syntax and types, with [type classes](classes.md) and [`do`](do.md).**
+  A keyword is one only where the grammar has it.
 - **Compatibility with upstream Elm is not a goal:** not its core library's exact behaviour, its
   packages or its tools. Where native code has a simpler, faster or more correct answer, take it.
 - **No Elm Architecture and no Elm runtime model.** No `Cmd`, `Sub`, `Program`, ports or
@@ -165,3 +165,21 @@ struct, 0.13 s for the same loop written in C.
   the object.
 - A call to an unknown function passes one word per argument: a small record is split into words
   or put in an object there. Open.
+
+## What always holds
+
+Comments, tests and messages name these. The suite checks them, and a build with debug assertions checks those of the
+back end after every pass.
+
+| | |
+|---|---|
+| I1, I2, I3 | Tokens cover a file without gaps; a tree prints as the bytes it was read from; a tree is well formed |
+| I5 | Nesting, the depth of types and the work done are bounded: past a bound there is a `limit` diagnostic, never an overflow |
+| I6 | What is wrong is reported once: its type is the poison type, which agrees with anything |
+| I7 | The types inferred pass a small checker of their own (`nuni_recheck`) |
+| I8, I12 | What nuni prints depends neither on the number of threads nor on how names are numbered |
+| B-I1, B-I2 | Core is well typed; after monomorphization no type has a variable |
+| B-I3 | Low is well formed: variables are bound, layouts agree, jumps are in scope |
+| B-I4 | The interpreters of Core and Low and the compiled program give the same output |
+| B-I5 | The interpreters keep stacks of their own, so a deep program cannot overflow the compiler's |
+| B-I6, B-I7 | Each reference is given away or dropped once and not read after that; a program ends with an empty heap |
