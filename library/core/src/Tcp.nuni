@@ -1,4 +1,4 @@
-module Tcp exposing (Connection, listen, connect, finish, Error(..), errorToString)
+module Tcp exposing (Connection, listen, connect, finish, addresses, Error(..), errorToString)
 
 {-| Connections over TCP.
 
@@ -11,13 +11,14 @@ module Tcp exposing (Connection, listen, connect, finish, Error(..), errorToStri
                     |> Task.onError (\_ -> Task.succeed ())
             )
 
-@docs Connection, listen, connect, finish, Error, errorToString
+@docs Connection, listen, connect, finish, addresses, Error, errorToString
 
 -}
 
 import Basics exposing (..)
 import Descriptor
 import Host exposing (Bytes, Sink, Stream, Task)
+import List exposing ((::))
 import Stream
 import String exposing (String)
 import Task
@@ -105,7 +106,21 @@ listen config handler =
         |> Task.mapError errorOf
 
 
-{-| Connect to a server, use the connection, and close it whatever happens.
+{-| The addresses of a host's name, as numbers, the best to connect to first. An address is its own.
+
+    Tcp.addresses "localhost"
+    -- gives [ "::1", "127.0.0.1" ] or one of them
+
+-}
+addresses : String -> Task Error (List String)
+addresses host =
+    Host.ask (Host.job 10 host "")
+        (\_ -> HostNotFound)
+        (\_ text -> List.filter (\address -> address /= "") (String.split "\u{0000}" text))
+
+
+{-| Connect to a server, use the connection, and close it whatever happens. If the host has several addresses, they are
+tried in turn.
 -}
 connect : { host : String, port : Int } -> (Error -> x) -> (Connection -> Task x a) -> Task x a
 connect { host, port } failure use =
@@ -126,34 +141,30 @@ connect { host, port } failure use =
 
 open : String -> Int -> Task Error Int
 open host port =
-    Host.Task
-        (\ok err ->
-            Host.connect host
-                port
-                (\fd _ ->
-                    if fd == -22 && port >= 0 && port <= 65535 then
-                        -- It is a name, not an address.
-                        Host.job 10
-                            host
-                            ""
-                            (\code address ->
-                                if code < 0 then
-                                    err HostNotFound
+    openAt host port
+        |> Task.onError
+            (\code ->
+                if code == 22 && port >= 0 && port <= 65535 then
+                    -- It is a name, not an address.
+                    addresses host |> Task.andThen (openOne HostNotFound port)
 
-                                else
-                                    Host.connect address port (\other _ -> opened other ok err)
-                            )
-
-                    else
-                        opened fd ok err
-                )
-        )
+                else
+                    Task.fail (errorOf code)
+            )
 
 
-opened : Int -> (Int -> Int) -> (Error -> Int) -> Int
-opened fd ok err =
-    if fd < 0 then
-        err (errorOf (negate fd))
+{-| The first of some addresses that answers, or why the last did not.
+-}
+openOne : Error -> Int -> List String -> Task Error Int
+openOne why port list =
+    case list of
+        [] ->
+            Task.fail why
 
-    else
-        ok fd
+        address :: rest ->
+            openAt address port |> Task.onError (\code -> openOne (errorOf code) port rest)
+
+
+openAt : String -> Int -> Task Int Int
+openAt address port =
+    Host.ask (Host.connect address port) identity (\fd _ -> fd)

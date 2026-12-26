@@ -597,6 +597,16 @@ prims! {
     HostServing: "Host.serving" (Int) -> Int, "nuni_host_serving";
     /// Whether the servers are to do so now.
     HostStopping: "Host.stopping" (Int) -> Bool, "nuni_host_stopping";
+    /// A descriptor that tells of changes in directories.
+    HostWatcher: "Host.watcher" (Int) -> Int, "nuni_host_watcher";
+    /// Has it tell no more of one, by its number.
+    HostUnwatch: "Host.unwatch" (Int, Int) -> Int, "nuni_host_unwatch";
+    /// What it told, as text.
+    HostChanges: "Host.changes" (String) -> String, "nuni_host_changes";
+    /// The size of the terminal at standard output, 0 if it is none.
+    HostTerminal: "Host.terminal" (Int) -> Int, "nuni_host_terminal";
+    /// Whether the terminal hides what is typed from now on (1) or not (0).
+    HostHide: "Host.hide" (Int) -> Int, "nuni_host_hide";
     /// Closes a descriptor.
     HostClose: "Host.close" (Int) -> Int, "nuni_host_close";
     /// Listens at an address: a descriptor, or an error below 0.

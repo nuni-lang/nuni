@@ -393,6 +393,39 @@ tlsSecure =
     Nuni.Kernel.Host.tlsSecure
 
 
+{-| A descriptor that tells of changes in directories, or an error below 0.
+-}
+watcher : Int -> Int
+watcher =
+    Nuni.Kernel.Host.watcher
+
+
+unwatch : Int -> Int -> Int
+unwatch =
+    Nuni.Kernel.Host.unwatch
+
+
+{-| What a watcher told, as text (runtime/src/host.c).
+-}
+changes : String -> String
+changes =
+    Nuni.Kernel.Host.changes
+
+
+{-| The columns of the terminal at standard output, times 65,536, and its rows; 0 if it is none.
+-}
+terminal : Int -> Int
+terminal =
+    Nuni.Kernel.Host.terminal
+
+
+{-| Has the terminal hide what is typed (1), or show it again (0).
+-}
+hide : Int -> Int
+hide =
+    Nuni.Kernel.Host.hide
+
+
 {-| Closes a descriptor.
 -}
 close : Int -> Int

@@ -11,7 +11,7 @@ use nuni_driver::{Roots, Stages};
 use nuni_suite::backend::{EVERY, binary, build, checked, development, side_by_side};
 
 /// Each program, and what it reads from standard input.
-const PROGRAMS: [(&str, &[u8]); 39] = [
+const PROGRAMS: [(&str, &[u8]); 40] = [
     ("TakeAndMap", b""),
     ("ParallelValues", b""),
     ("ParallelSharing", b""),
@@ -42,6 +42,7 @@ const PROGRAMS: [(&str, &[u8]); 39] = [
     ("StepsByHand", b""),
     ("Children", b""),
     ("Files", b"one\r\ntwo\n\nstop\nrest \xff\nend"),
+    ("Watching", b"no terminal\n"),
     ("Closed", b""),
     ("Streams", b""),
     ("StreamEdges", b""),
@@ -175,6 +176,43 @@ impl Drop for TlsServer {
         // It ends when its input does.
         drop(self.process.stdin.take());
         let _ = self.process.wait();
+    }
+}
+
+/// What is typed is hidden only while the program asks for it, however that ends.
+#[test]
+fn a_terminal_hides_what_is_typed() {
+    let (stages, _, dir) = host_program("Terminal");
+    let program = binary(stages.c.as_ref().expect("checked"), &dir, Profile::Normal).unwrap_or_else(|e| panic!("{e}"));
+    let terminal = dir.join("terminal");
+    let made = Command::new("cc")
+        .args(["-O1", "-o"])
+        .arg(&terminal)
+        .arg(repo().join("tests/host/terminal.c"))
+        .arg("-lutil")
+        .status();
+    assert!(made.expect("cc").success());
+    let size = "typing is hidden\nJust { columns = 91, rows = 33 }\r\nPassword: ";
+    for (typed, how, want) in [
+        ("secret\n", "", "\r\nJust \"secret\"\r\nthen it is shown\nexit 0\n"),
+        ("\u{3}", "", "then it is shown\nsignal 2\n"),
+        ("\u{4}", "", "Nothing\r\nthen it is shown\nexit 0\n"),
+        ("half", "exit", "then it is shown\nexit 3\n"),
+        ("half", "timeout", "then it is shown\nexit 0\n"),
+        ("half", "todo", "then it is shown\n"),
+    ] {
+        let mut run = Command::new("timeout");
+        run.arg("10").arg(&terminal).arg(typed).arg(&program);
+        if !how.is_empty() {
+            run.arg(how);
+        }
+        let output = run.output().expect("a run");
+        let said = String::from_utf8_lossy(&output.stdout);
+        let rest = said.strip_prefix(size).unwrap_or_else(|| panic!("{typed:?} {how}: {said:?}"));
+        match how {
+            "todo" => assert!(rest.contains(want), "{rest:?}"),
+            _ => assert_eq!(rest, want, "{typed:?} {how}"),
+        }
     }
 }
 

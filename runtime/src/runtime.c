@@ -973,6 +973,7 @@ static _Noreturn nuni_w nuni_todo(nuni_w message) {
     nuni_turn();
     nuni_flush();
     nuni_say("trap todo: ", nuni_str_bytes(message), (size_t)nuni_str_len(message));
+    nuni_show();
     _exit(12);
 }
 
@@ -1053,6 +1054,7 @@ NUNI_UNINSTRUMENTED static void nuni_on_fault(int sig, siginfo_t *info, void *co
     char *at = info->si_addr;
     if (at >= nuni_guard && at < nuni_guard + NUNI_GUARD) {
         static const char line[] = "nuni: trap stack\n";
+        nuni_show();
         nuni_flush_last();
         nuni_write(2, line, sizeof line - 1);
         _exit(20);

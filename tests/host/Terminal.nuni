@@ -1,0 +1,27 @@
+module Main exposing (main)
+
+import Console
+import Env
+import Process
+import Task exposing (Task)
+
+
+main : Task String ()
+main =
+    do
+        Console.print (Debug.toString (Console.size ()))
+        Console.write "Password: "
+        case Env.arguments of
+            [ "exit" ] ->
+                Task.map2 (\_ _ -> ()) (Task.succeed ()) (Task.concurrent [ Console.readSecret, Task.sleep 60 |> Task.map (\_ -> Process.exit 3) ])
+
+            [ "todo" ] ->
+                Task.concurrent [ Console.readSecret, Task.sleep 60 |> Task.map (\_ -> Debug.todo "later") ] |> Task.map (\_ -> ())
+
+            [ "timeout" ] ->
+                Task.timeout 60 Console.readSecret |> Task.map (\_ -> ())
+
+            _ ->
+                do
+                    secret <- Console.readSecret
+                    Console.print (Debug.toString secret)

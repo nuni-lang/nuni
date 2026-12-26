@@ -143,16 +143,25 @@ A long calculation on another core, while the server's other requests go on.
 
 ## 6. Functions in modules there are
 
+Built.
+
 ```nuni
 File.sync : String -> Task Error ()             -- back when it is on the disk
 File.truncate : Int -> String -> Task Error ()
-File.watch : String -> Stream Error String      -- the path of each change in a directory
+File.watch : String -> Stream Error String      -- the path of each change
 
 Tcp.addresses : String -> Task Error (List String)  -- of a host's name
 
 Console.size : () -> Maybe { columns : Int, rows : Int }  -- Nothing if it is no terminal
 Console.readSecret : Task x (Maybe String)      -- a line that is not shown
 ```
+
+- `File.sync` also puts the file's name on the disk, which is in its directory. Else a new file may be gone after a power cut.
+- `File.watch` watches a directory with all below it, also what is made later, or one file. inotify tells of single
+  directories, so each is asked about; `node_modules` counts too, and the system has a limit on their number. If more changes than the
+  system keeps, it gives the directory's own path.
+- `Tcp.connect` tries all addresses of a name in turn. It knew only the first.
+- What hides the typing is taken back however the program ends, but for SIGKILL.
 
 ## 7. Other sockets
 

@@ -1,10 +1,10 @@
-module Console exposing (print, write, printError, readLine, readAll, stdin, stdout, stderr)
+module Console exposing (print, write, printError, readLine, readSecret, readAll, size, stdin, stdout, stderr)
 
 {-| The terminal, or what stands for it.
 
 If standard output cannot be written, the program ends: quietly if its reader has gone, as in `program | head`.
 
-@docs print, write, printError, readLine, readAll, stdin, stdout, stderr
+@docs print, write, printError, readLine, readSecret, readAll, size, stdin, stdout, stderr
 
 -}
 
@@ -14,6 +14,7 @@ import Descriptor
 import Host exposing (Bytes, Sink, Stream, Task)
 import Maybe exposing (Maybe(..))
 import String exposing (String)
+import Task
 
 
 {-| Write a line to standard output.
@@ -73,6 +74,45 @@ readLine =
                         )
                 )
         )
+
+
+{-| As `readLine`, but a terminal does not show what is typed.
+
+    do
+        Console.write "Password: "
+        password <- Console.readSecret
+
+It shows it again afterwards, also if the task is cancelled or the program is ended by Ctrl-C.
+
+-}
+readSecret : Task x (Maybe String)
+readSecret =
+    Task.bracket (hiding 1) (\_ -> hiding 0) (\_ -> readLine)
+
+
+hiding : Int -> Task x ()
+hiding hides =
+    Host.Task
+        (\ok _ ->
+            let
+                _ =
+                    Host.hide hides
+            in
+            ok ()
+        )
+
+
+{-| How many characters fit in a line of the terminal, and how many lines it has. `Nothing` if standard output goes
+elsewhere, such as to a file. It takes `()` because the window may change.
+-}
+size : () -> Maybe { columns : Int, rows : Int }
+size _ =
+    case Host.terminal 0 of
+        0 ->
+            Nothing
+
+        both ->
+            Just { columns = both // 65536, rows = modBy 65536 both }
 
 
 {-| All of standard input that is left.

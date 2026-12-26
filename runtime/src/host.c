@@ -21,12 +21,14 @@
 #include <spawn.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
+#include <sys/inotify.h>
 #include <sys/ioctl.h>
 #include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <time.h>
 
 extern char **environ;
@@ -170,12 +172,14 @@ static void nuni_put(const char *b, size_t n) {
         }
         if (k < 0) {
             nuni_out.len = 0;
-            if (errno == EPIPE) { /* As any program whose reader has gone. */
+            int error = errno;
+            nuni_show();
+            if (error == EPIPE) { /* As any program whose reader has gone. */
                 signal(SIGPIPE, SIG_DFL);
                 raise(SIGPIPE);
                 _exit(141);
             }
-            const char *why = strerror(errno);
+            const char *why = strerror(error);
             nuni_say("cannot write to standard output: ", why, strlen(why));
             _exit(1);
         }
@@ -252,8 +256,42 @@ static int64_t nuni_host_print_line(int64_t fd, nuni_w s) {
     return 0;
 }
 
+/* The terminal as it was before it hid what is typed. */
+static struct termios nuni_shown;
+static atomic_int nuni_hidden;
+
+/* Has the terminal show what is typed again. A signal handler may call it. */
+static void nuni_show(void) {
+    if (atomic_exchange(&nuni_hidden, 0)) tcsetattr(0, TCSAFLUSH, &nuni_shown);
+}
+
+/* Hides what is typed (1), but for the end of the line, or shows it again (0). Nothing if standard input is no
+ * terminal. */
+static int64_t nuni_host_hide(int64_t hides) {
+    if (!hides) {
+        nuni_show();
+        return 0;
+    }
+    if (nuni_hidden || tcgetattr(0, &nuni_shown) != 0) return 0;
+    struct termios hidden = nuni_shown;
+    hidden.c_lflag &= ~(tcflag_t)ECHO;
+    hidden.c_lflag |= ECHONL;
+    nuni_hidden = 1;
+    if (tcsetattr(0, TCSAFLUSH, &hidden) != 0) nuni_hidden = 0;
+    return 0;
+}
+
+/* The columns of the terminal at standard output, times 65,536, and its rows; 0 if it is none. */
+static int64_t nuni_host_terminal(int64_t unused) {
+    (void)unused;
+    struct winsize size;
+    if (ioctl(1, TIOCGWINSZ, &size) != 0 || size.ws_col == 0 || size.ws_row == 0) return 0;
+    return (int64_t)size.ws_col << 16 | size.ws_row;
+}
+
 static _Noreturn void nuni_quit(int code) {
     nuni_turn();
+    nuni_show();
     nuni_flush();
     _exit(code);
 }
@@ -1158,7 +1196,7 @@ static int64_t nuni_host_port(int64_t fd) {
 
 enum { NUNI_READ_FILE, NUNI_WRITE_FILE, NUNI_APPEND_FILE, NUNI_REMOVE, NUNI_RENAME, NUNI_MAKE_DIRECTORY,
        NUNI_LIST_DIRECTORY, NUNI_INFO, NUNI_OPEN_READ, NUNI_OPEN_WRITE, NUNI_LOOKUP, NUNI_PROCESS, NUNI_SQL, NUNI_START,
-       NUNI_HASH_PASSWORD, NUNI_CHECK_PASSWORD };
+       NUNI_HASH_PASSWORD, NUNI_CHECK_PASSWORD, NUNI_SYNC, NUNI_TRUNCATE, NUNI_WATCH };
 
 struct nuni_job {
     struct nuni_child *child;
@@ -1276,16 +1314,139 @@ static int64_t nuni_file_info(nuni_job *j) {
     return 0;
 }
 
-/* The first address of a host, as numbers; -EHOSTUNREACH if there is none. */
+/* Goes on once what is at the path is on the disk, and its name in its directory. */
+static int64_t nuni_sync(nuni_job *j) {
+    int fd = open(j->path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return -(int64_t)errno;
+    int64_t error = fsync(fd) == 0 ? 0 : -(int64_t)errno;
+    close(fd);
+    if (error) return error;
+    /* `..` of a directory, as its own path may end in one. */
+    size_t len = strlen(j->path);
+    char *above = nuni_need(malloc(len + 4));
+    memcpy(above, j->path, len + 1);
+    struct stat s;
+    char *slash;
+    if (stat(above, &s) == 0 && S_ISDIR(s.st_mode)) strcpy(above + len, "/..");
+    else if ((slash = strrchr(above, '/'))) slash[1] = 0;
+    else strcpy(above, ".");
+    fd = open(above, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    free(above);
+    if (fd < 0) return -(int64_t)errno;
+    /* Some file systems have no such call for directories. */
+    if (fsync(fd) != 0 && errno != EINVAL) error = -(int64_t)errno;
+    close(fd);
+    return error;
+}
+
+/* Watching directories. The system tells of those it is asked about, not of those in them: each is asked about, and
+ * new ones as they come (File.watch). */
+
+#define NUNI_CHANGED (IN_CREATE | IN_MODIFY | IN_CLOSE_WRITE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO)
+
+/* Watches the directory at the path, and if asked to all below it. The data are the descriptor of what watches and
+ * whether to go below. Gives `number path` for each directory and `- path` for all else in them. */
+static int64_t nuni_watch_tree(nuni_job *j) {
+    char *end;
+    int fd = (int)(strtoll(j->data, &end, 10) & INT32_MAX), below = end[1] == '1';
+    char **left = NULL;
+    size_t len = 0, cap = 0;
+    int64_t error = 0;
+    left = nuni_grow(left, &cap, sizeof *left);
+    left[len++] = nuni_need(strdup(j->path));
+    while (len > 0) {
+        char *path = left[--len];
+        /* Before it is read, so that nothing gets lost in between. A link is followed only at the start: it may lead
+         * back up. */
+        int first = j->len == 0;
+        int number = inotify_add_watch(fd, path, NUNI_CHANGED | IN_ONLYDIR | IN_EXCL_UNLINK | (first ? 0 : IN_DONT_FOLLOW));
+        if (number < 0 && (first || errno == ENOSPC || errno == ENOMEM)) error = -(int64_t)errno;
+        DIR *d = number < 0 || !below ? NULL : opendir(path);
+        if (number >= 0) {
+            char text[16];
+            int n = snprintf(text, sizeof text, "%d ", number);
+            nuni_job_add(j, text, (size_t)n);
+            nuni_job_add(j, path, strlen(path) + 1);
+        }
+        size_t at = strlen(path);
+        for (struct dirent *e; d && !error && (e = readdir(d));) {
+            if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+            size_t n = strlen(e->d_name);
+            char *in = nuni_need(malloc(at + n + 2));
+            memcpy(in, path, at);
+            size_t slash = at > 0 && path[at - 1] != '/';
+            if (slash) in[at] = '/';
+            memcpy(in + at + slash, e->d_name, n + 1);
+            struct stat s;
+            if (e->d_type == DT_DIR || (e->d_type == DT_UNKNOWN && lstat(in, &s) == 0 && S_ISDIR(s.st_mode))) {
+                if (len == cap) left = nuni_grow(left, &cap, sizeof *left);
+                left[len++] = in;
+                continue;
+            }
+            nuni_job_add(j, "- ", 2);
+            nuni_job_add(j, in, strlen(in) + 1);
+            free(in);
+        }
+        if (d) closedir(d);
+        free(path);
+        if (error) break;
+    }
+    while (len > 0) free(left[--len]);
+    free(left);
+    if (error) j->len = 0;
+    return error;
+}
+
+static int64_t nuni_host_watcher(int64_t unused) {
+    (void)unused;
+    int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    return fd < 0 ? -(int64_t)errno : nuni_file_open(fd, 0);
+}
+
+static int64_t nuni_host_unwatch(int64_t handle, int64_t number) {
+    int fd = nuni_fd(handle);
+    return fd >= 0 && inotify_rm_watch(fd, (int)number) == 0 ? 0 : -EBADF;
+}
+
+/* What the system told of changes, as text: `what number name` and a zero byte for each. `what` is `d` for a new
+ * directory, `m` for one moved away, `x` for the end of a watch, `o` if some were lost, and `c` for all else. */
+static nuni_w nuni_host_changes(nuni_w told) {
+    const char *b = nuni_str_bytes(told);
+    size_t n = (size_t)nuni_str_len(told);
+    nuni_job j = {0};
+    for (size_t at = 0; at + sizeof(struct inotify_event) <= n;) {
+        struct inotify_event e;
+        memcpy(&e, b + at, sizeof e);
+        const char *name = b + at + sizeof e;
+        at += sizeof e + e.len;
+        int directory = (e.mask & IN_ISDIR) != 0;
+        char what = e.mask & IN_Q_OVERFLOW ? 'o' : e.mask & IN_IGNORED ? 'x' : directory && e.mask & (IN_CREATE | IN_MOVED_TO) ? 'd'
+                    : directory && e.mask & IN_MOVED_FROM ? 'm' : 'c';
+        if (what == 'c' && e.len == 0) continue;
+        char text[24];
+        int k = snprintf(text, sizeof text, "%c %d ", what, e.wd);
+        nuni_job_add(&j, text, (size_t)k);
+        if (e.len) nuni_job_add(&j, name, strnlen(name, e.len));
+        nuni_job_add(&j, "", 1);
+    }
+    nuni_w text = j.len ? nuni_str_mend(j.bytes, (int64_t)j.len) : nuni_no_text();
+    free(j.bytes);
+    return text;
+}
+
+/* The addresses of a host, as numbers, a zero byte after each; -EHOSTUNREACH if there is none. */
 static int64_t nuni_lookup(nuni_job *j) {
     struct addrinfo want = {.ai_socktype = SOCK_STREAM}, *all;
     if (getaddrinfo(j->path, NULL, &want, &all) != 0) return -EHOSTUNREACH;
-    char name[NI_MAXHOST];
-    int failed = getnameinfo(all->ai_addr, all->ai_addrlen, name, sizeof name, NULL, 0, NI_NUMERICHOST);
+    for (struct addrinfo *a = all; a; a = a->ai_next) {
+        char name[NI_MAXHOST];
+        if (getnameinfo(a->ai_addr, a->ai_addrlen, name, sizeof name, NULL, 0, NI_NUMERICHOST) != 0) continue;
+        size_t at = 0;
+        while (at < j->len && strcmp(j->bytes + at, name) != 0) at += strlen(j->bytes + at) + 1;
+        if (at == j->len) nuni_job_add(j, name, strlen(name) + 1);
+    }
     freeaddrinfo(all);
-    if (failed) return -EHOSTUNREACH;
-    nuni_job_add(j, name, strlen(name));
-    return 0;
+    return j->len ? 0 : -EHOSTUNREACH;
 }
 
 /* Both process APIs use the same argument encoding and child environment. */
@@ -1408,6 +1569,9 @@ static int64_t nuni_work(nuni_job *j) {
         case NUNI_LIST_DIRECTORY: return nuni_list_directory(j);
         case NUNI_INFO: return nuni_file_info(j);
         case NUNI_LOOKUP: return nuni_lookup(j);
+        case NUNI_SYNC: return nuni_sync(j);
+        case NUNI_TRUNCATE: return truncate(j->path, strtoll(j->data, NULL, 10)) == 0 ? 0 : -(int64_t)errno;
+        case NUNI_WATCH: return nuni_watch_tree(j);
         case NUNI_PROCESS: return nuni_process(j);
         case NUNI_START: return nuni_spawn_interactive(j);
 #ifdef NUNI_CRYPTO
@@ -1794,6 +1958,7 @@ static int64_t nuni_host_stopping(int64_t unused) {
 
 static void nuni_on_deaf(int alarm_) {
     (void)alarm_;
+    nuni_show();
     signal(nuni_signal, SIG_DFL);
     /* The alarm may come to a thread that others' signals do not. */
     kill(getpid(), nuni_signal);
@@ -1803,6 +1968,7 @@ static void nuni_on_signal(int signal_) {
     int saved = errno;
     int first = 0;
     if (!atomic_compare_exchange_strong(&nuni_signal, &first, signal_)) {
+        nuni_show();
         signal(signal_, SIG_DFL);
         raise(signal_);
         return;
