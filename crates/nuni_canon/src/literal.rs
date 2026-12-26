@@ -22,7 +22,7 @@ pub(crate) fn int_value(token: &[u8]) -> i64 {
 
 /// A `Char`, `String` or `MultiString` token's text as Elm keeps it: what is written between
 /// the quotes, escapes as written, except that `\u{…}` becomes `\uXXXX` (two of them for a
-/// code point of 0xFFFF or more), a `'` in a string and a `"` in a char gain a backslash, and
+/// code point above 0xFFFF), a `'` in a string and a `"` in a char gain a backslash, and
 /// a raw newline or carriage return in a `"""` string becomes `\n` or `\r`. Appended to `out`.
 pub(crate) fn text(token: &[u8], kind: TokenKind, out: &mut Vec<u8>) {
     let quotes = if kind == TokenKind::MultiString { 3 } else { 1 };
@@ -63,9 +63,7 @@ pub(crate) fn text(token: &[u8], kind: TokenKind, out: &mut Vec<u8>) {
     }
 }
 
-/// Elm's `CodePoint` chunk: `\uXXXX` in upper-case hex below 0xFFFF, else a UTF-16 surrogate
-/// pair, computed with a floor division, so 0xFFFF itself becomes `\uD7FF\uDFFF` (logged in
-/// `docs/elm-legacy-decisions.md`).
+/// A code point: `\uXXXX` in upper-case hex up to 0xFFFF, else a UTF-16 surrogate pair.
 fn code_point(out: &mut Vec<u8>, code: i64) {
     let mut unit = |u: i64| {
         out.extend_from_slice(b"\\u");
@@ -73,12 +71,12 @@ fn code_point(out: &mut Vec<u8>, code: i64) {
             out.push(b"0123456789ABCDEF"[((u >> shift) & 0xF) as usize]);
         }
     };
-    if code < 0xFFFF {
+    if code <= 0xFFFF {
         unit(code);
     } else {
         let v = code - 0x10000;
-        unit(v.div_euclid(0x400) + 0xD800);
-        unit(v.rem_euclid(0x400) + 0xDC00);
+        unit(v / 0x400 + 0xD800);
+        unit(v % 0x400 + 0xDC00);
     }
 }
 
@@ -110,7 +108,7 @@ mod tests {
         assert_eq!(t(r#""\u{00041}""#, Str), r"\u0041");
         assert_eq!(t(r#""\u{0041}""#, Str), r"\u0041");
         assert_eq!(t(r#""\u{1F600}""#, Str), r"\uD83D\uDE00");
-        assert_eq!(t(r#""\u{FFFF}""#, Str), r"\uD7FF\uDFFF");
+        assert_eq!(t(r#""\u{FFFF}""#, Str), r"\uFFFF");
         assert_eq!(t(r#""\u{FFFE}""#, Str), r"\uFFFE");
         assert_eq!(t("\"\"\"a\nb\rc\"d'\"\"\"", MultiString), r#"a\nb\rc"d\'"#);
         assert_eq!(t("'\"'", Char), r#"\""#);
@@ -151,11 +149,10 @@ mod tests {
     }
 
     #[test]
-    fn a_lone_surrogate_and_ffff_keep_elms_code_units() {
-        // WTF-8 by hand: U+D800 is ED A0 80. Elm splits U+FFFF into U+D7FF (an ordinary code
-        // point, ED 9F BF) and a lone U+DFFF (ED BF BF) (`code_point`).
+    fn a_lone_surrogate_is_kept_and_ffff_is_itself() {
+        // WTF-8 by hand: U+D800 is ED A0 80.
         assert_eq!(d(r#""\u{D800}""#, TokenKind::String), [0xED, 0xA0, 0x80]);
-        assert_eq!(d(r#""\u{FFFF}""#, TokenKind::String), [0xED, 0x9F, 0xBF, 0xED, 0xBF, 0xBF]);
+        assert_eq!(d(r#""\u{FFFF}""#, TokenKind::String), "\u{FFFF}".as_bytes());
         assert_eq!(d(r#""\u{FFFE}""#, TokenKind::String), "\u{FFFE}".as_bytes());
     }
 }

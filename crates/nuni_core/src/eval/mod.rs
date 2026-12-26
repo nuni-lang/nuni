@@ -504,7 +504,9 @@ impl<'c> Machine<'c> {
                 Code::Compare { by, of } => {
                     let (x, y) = (self.operands[base], self.operands[base + 1]);
                     self.operands.drain(base..base + arity);
-                    self.compare(by, vec![(of, x, y)])
+                    // `x > y` is `y < x`, so that both are false where neither comes first (NaN).
+                    let pair = if matches!(by, Primitive::Gt | Primitive::Ge) { (of, y, x) } else { (of, x, y) };
+                    self.compare(by, vec![pair])
                 }
                 Code::Lam { def, lam, tenv } => {
                     // A call whose value is its caller's: the caller's window is done.
@@ -844,10 +846,8 @@ impl<'c> Machine<'c> {
         let tag = self.heap.tag(v);
         let truth = match by {
             Primitive::NotEqual => tag != TRUE,
-            Primitive::Lt => tag == LT,
-            Primitive::Le => tag != GT,
-            Primitive::Gt => tag == GT,
-            Primitive::Ge => tag != LT,
+            Primitive::Lt | Primitive::Gt => tag == LT,
+            Primitive::Le | Primitive::Ge => tag != GT,
             _ => return Ok(Step::Return(v)),
         };
         let bool = self.core.known.bool.expect("Bool");

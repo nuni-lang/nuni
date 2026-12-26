@@ -74,6 +74,7 @@ impl Primitive {
         let bool = |b| Value::Imm(known.bool.expect("Bool"), if b { TRUE } else { FALSE });
         let truth = |k: usize| args[k] == bool(true);
         let order = || heap.compare(args[0], args[1]);
+        let reversed = || heap.compare(args[1], args[0]);
         let number = |i: fn(i64, i64) -> i64, f: fn(f64, f64) -> f64| {
             if ints {
                 Ok(Value::Int(i(int(0)?, int(1)?)))
@@ -87,8 +88,8 @@ impl Primitive {
             Self::NotEqual => return Ok(bool(!heap.equal(args[0], args[1])?)),
             Self::Lt => return Ok(bool(order().is_lt())),
             Self::Le => return Ok(bool(order().is_le())),
-            Self::Gt => return Ok(bool(order().is_gt())),
-            Self::Ge => return Ok(bool(order().is_ge())),
+            Self::Gt => return Ok(bool(reversed().is_lt())),
+            Self::Ge => return Ok(bool(reversed().is_le())),
             Self::Debug => return heap.string(heap.debug(args[0]).as_bytes()),
         };
         match p {

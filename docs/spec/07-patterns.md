@@ -32,8 +32,8 @@ so a set of them is never exhaustive without a pattern matching anything. Two `I
 are the same pattern when they have the same 64-bit value (`16` and `0x10`). Two `Char` or
 `String` literals are the same pattern when their texts are the same as elm 0.19.1's parser
 keeps them, not when their values are: escapes stay as written, except that `\u{…}` becomes
-`\u` and four upper-case hex digits (two such escapes, a UTF-16 surrogate pair, from 0xFFFF
-on), a `'` in a string and a `"` in a char gain a backslash, and a raw newline or carriage
+`\u` and four upper-case hex digits (two such escapes, a UTF-16 surrogate pair, above
+0xFFFF), a `'` in a string and a `"` in a char gain a backslash, and a raw newline or carriage
 return in a `"""` string becomes `\n` or `\r`. So `"it's"` and `"it\'s"` are one pattern,
 and `'A'` and `'\u{0041}'` are two (an Elm accident, logged in `docs/elm-legacy-decisions.md`).
 

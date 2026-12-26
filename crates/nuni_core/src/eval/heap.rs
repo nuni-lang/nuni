@@ -52,7 +52,7 @@ impl Value {
     }
 }
 
-/// As in native code, unordered comparisons return GT (including NaN vs NaN).
+/// As in native code, what `compare` says where neither comes first (NaN) is GT.
 pub(crate) fn float_order(x: f64, y: f64) -> Ordering {
     x.partial_cmp(&y).unwrap_or(Ordering::Greater)
 }

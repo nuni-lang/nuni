@@ -1,0 +1,5 @@
+([False,False,False,False],[False,False,False,False],[False,False,False,False])
+([False,False,False,False],[False,False,False,False],[False,False,False,False])
+(NaN,[True,False,True,False],[False,True,False,True])
+(GT,GT)
+([65535],65535)

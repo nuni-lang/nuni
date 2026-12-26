@@ -1,0 +1,23 @@
+module Main exposing (main)
+
+{- NaN comes neither before nor after anything, alone or in something else. -}
+
+
+relations : Ord a => a -> a -> List Bool
+relations a b =
+    [ a < b, a > b, a <= b, a >= b ]
+
+
+main : String
+main =
+    let
+        n =
+            String.toFloat "NaN" |> Maybe.withDefault (0 / 0)
+    in
+    String.join "\n"
+        [ Debug.toString ( relations n 1, relations 1 n, relations n n )
+        , Debug.toString ( relations ( n, 1 ) ( 1, 1 ), relations [ n ] [ 1 ], relations { x = n } { x = 1 } )
+        , Debug.toString ( clamp 0 1 n, relations 1.5 2, relations [ 2 ] [ 1 ] )
+        , Debug.toString ( compare n 1, compare 1 n )
+        , Debug.toString ( String.toList "\u{FFFF}" |> List.map Char.toCode, Char.toCode '\u{FFFF}' )
+        ]

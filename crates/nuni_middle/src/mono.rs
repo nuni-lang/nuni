@@ -648,6 +648,14 @@ impl Gen<'_, '_> {
 
     /// Comparison `op` on `t`: its base comparison, then a test of the result.
     fn derived(&mut self, op: Derived, t: TypeId) -> ExprId {
+        // `x > y` is `y < x`, so that both are false where neither comes first (NaN), of which
+        // `compare` says GT. Of two of these one does, and `x` first makes better code.
+        let ordered = matches!(self.m.out.types[t], Type::Int | Type::Char | Type::String);
+        let (op, reversed) = match op {
+            Derived::Gt if !ordered => (Derived::Lt, true),
+            Derived::Ge if !ordered => (Derived::Le, true),
+            _ => (op, false),
+        };
         let rule = op.rule();
         let (base_r, bool) = (self.result(rule.base), self.result(Base::Equal));
         self.lambda2(t, bool, |g, x, y| {
@@ -655,7 +663,8 @@ impl Gen<'_, '_> {
             let base = base.expect("a derived comparison is demanded only where its base exists");
             let base_ty = g.m.out.types.arrows(&[t, t], base_r);
             let (ax, ay) = (g.local(x), g.local(y));
-            let value = g.call(base, base_ty, ax, ay, base_r);
+            let (first, second) = if reversed { (ay, ax) } else { (ax, ay) };
+            let value = g.call(base, base_ty, first, second, base_r);
             let c = g.var(base_r);
             let (pass, fail) = (g.tag(rule.pass, bool), g.tag(rule.fail, bool));
             let arms = vec![
