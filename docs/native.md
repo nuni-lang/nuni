@@ -200,5 +200,4 @@ escaping HTML; `List.find`, `List.unique`, `List.groupBy`; `Ord Bool`.
 As packages of `nuni-lang`: `parser`, `cli`, `csv`, `toml`, `markdown`, `html`, `log`, `uuid`, `websocket`, `redis`, `postgres`,
 `jwt`, `oauth`, `smtp`, `s3`.
 
-`Time` is to be as complete as JavaScript's Temporal: moments, dates and times without a zone, dates and times in a zone, and
-durations are each a type, so that they cannot be confused.
+`Time` is to be right from the start: [the proposal](time.md), which also says where the library gets more specific types.
