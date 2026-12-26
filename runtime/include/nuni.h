@@ -193,17 +193,20 @@ static inline int32_t nuni_rc(nuni_w v) {
 #endif
 }
 
-static inline void nuni_dup(nuni_w v) {
+/* The rare counts: one too high, or an object of several threads. */
+static __attribute__((cold, noinline)) void nuni_dup_rare(nuni_w v) {
+    int32_t rc = nuni_rc(v);
+    if (rc == INT32_MAX) nuni_stick(v);
+    else if (rc < 0 && __atomic_fetch_sub(&NUNI_H(v)->rc, 1, __ATOMIC_RELAXED) < INT32_MIN / 2)
+        nuni_out_of_memory(); /* Far from where it would pass for a plain count. */
+}
+
+/* Always in place: gcc made it a call in large programs, which took 7 % of the time of one. */
+static inline __attribute__((always_inline)) void nuni_dup(nuni_w v) {
     if (v & 1) return;
     int32_t rc = nuni_rc(v);
-    if (__builtin_expect(rc > 0, 1)) {
-        if (__builtin_expect(rc == INT32_MAX, 0)) nuni_stick(v);
-        else NUNI_H(v)->rc = rc + 1;
-    } else if (__builtin_expect(rc < 0, 0)) {
-        /* In place, not in a function: a call would cost registers wherever it is not made. */
-        if (__builtin_expect(__atomic_fetch_sub(&NUNI_H(v)->rc, 1, __ATOMIC_RELAXED) < INT32_MIN / 2, 0))
-            nuni_out_of_memory(); /* Far from where it would pass for a plain count. */
-    }
+    if (NUNI_MOSTLY((uint32_t)rc - 1 < INT32_MAX - 1)) NUNI_H(v)->rc = rc + 1;
+    else if (__builtin_expect(rc != 0, 0)) nuni_dup_rare(v);
 }
 
 /* Takes a reference to `v` away: whether it was the last, and `v` is to be freed. */

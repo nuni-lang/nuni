@@ -97,8 +97,10 @@ static inline nuni_list nuni_list_take(nuni_list l, nuni_w *out, size_t width, s
         nuni_list_pass(l.block, l.at);
     } else {
         nuni_list_dup_words(out, scan);
-        nuni_dup(rest.block);
-        nuni_unshare(l.block);
+        if (rest.block != l.block) {
+            nuni_dup(rest.block);
+            nuni_unshare(l.block);
+        }
     }
     return rest;
 }

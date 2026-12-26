@@ -813,15 +813,18 @@ impl<'a> Emitter<'a> {
         let (mut last, mut shared) = (String::new(), String::new());
         for (i, &a) in kept.iter().enumerate() {
             match a {
+                // What follows is most often in the same block: the reference stays as it is.
+                Atom::Var(k) if i + 1 == kept.len() => {
+                    write!(shared, " if ({0} != {block}) {{ nuni_dup({0}); nuni_unshare({block}); }}", self.var(f, k)).unwrap();
+                }
                 Atom::Var(k) => write!(shared, " nuni_dup({});", self.var(f, k)).unwrap(),
                 _ => write!(last, " nuni_drop(nuni_list_item({block}, {at}, {i}, {width}));").unwrap(),
             }
         }
-        writeln!(
-            self.out,
-            "    if (nuni_unique({block})) {{{last} nuni_list_pass({block}, {at}); }} else {{{shared} \
-             nuni_unshare({block}); }}"
-        )
+        if !matches!(kept.last(), Some(Atom::Var(_))) {
+            write!(shared, " nuni_unshare({block});").unwrap();
+        }
+        writeln!(self.out, "    if (nuni_unique({block})) {{{last} nuni_list_pass({block}, {at}); }} else {{{shared} }}")
         .unwrap();
     }
 
