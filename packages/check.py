@@ -4,7 +4,7 @@
     python3 packages/check.py NUNI
 
 Each is exported, as the last commit has it, to a repository in a temporary directory that git takes for the one at GitHub. Its tests
-are run there, and the example of its README in a new project that got it with `nuni add`.
+are run there, and the example of its README in a new project that got it as the README says.
 """
 
 import os
@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -30,7 +31,6 @@ with tempfile.TemporaryDirectory(dir=NUNI.parent) as scratch:
     scratch = Path(scratch)
     repositories = scratch / "repositories"
     env = os.environ | {
-        "XDG_CACHE_HOME": str(scratch / "cache"),
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_CONFIG_COUNT": "1",
         "GIT_CONFIG_KEY_0": f"url.file://{repositories}/.insteadOf",
@@ -45,16 +45,23 @@ with tempfile.TemporaryDirectory(dir=NUNI.parent) as scratch:
         run("git", "add", "-A", cwd=place, env=env)
         run("git", *who, "commit", "-qm", version, cwd=place, env=env)
         run("git", "tag", f"v{version}", cwd=place, env=env)
-    for name in versions:
+
+    def tried(name):
+        """Its cache is its own, so that all can be tried at the same time."""
+        own = env | {"XDG_CACHE_HOME": str(scratch / "cache" / name)}
         copy = scratch / "tests" / name
-        run("git", "clone", "-q", repositories / name, copy, cwd=scratch, env=env)
-        run(NUNI, "update", "--lock", cwd=copy, env=env)
-        tests = run(NUNI, "test", cwd=copy, env=env).strip().splitlines()[-1]
+        run("git", "clone", "-q", repositories / name, copy, cwd=scratch, env=own)
+        run(NUNI, "update", "--lock", cwd=copy, env=own)
+        tests = run(NUNI, "test", cwd=copy, env=own).strip().splitlines()[-1]
         app = scratch / "apps" / name
-        run(NUNI, "new", app, cwd=scratch, env=env)
-        added = run(NUNI, "add", f"github.com/nuni-lang/{name}", cwd=app, env=env).strip()
-        example = re.search(r"```nuni\n(.*?)```", (HERE / name / "README.md").read_text(), re.S)[1]
-        (app / "src/Main.nuni").write_text(example)
-        run(NUNI, "format", "--check", "src/Main.nuni", cwd=app, env=env)
-        out = run(NUNI, "run", *(["--", "Ana"] if name == "cli" else []), cwd=app, env=env)
-        print(f"{added}\n    {tests}\n    {out.strip()!r}")
+        run(NUNI, "new", app, cwd=scratch, env=own)
+        readme = (HERE / name / "README.md").read_text()
+        added = [run(NUNI, "add", url, cwd=app, env=own).strip() for url in re.findall(r"^nuni add (\S+)", readme, re.M)]
+        (app / "src/Main.nuni").write_text(re.search(r"```nuni\n(.*?)```", readme, re.S)[1])
+        run(NUNI, "format", "--check", "src/Main.nuni", cwd=app, env=own)
+        out = run(NUNI, "run", *(["--", "Ana"] if name == "cli" else []), cwd=app, env=own)
+        return "\n    ".join([*added, tests, repr(out.strip())])
+
+    with ThreadPoolExecutor(3) as pool:
+        for result in pool.map(tried, versions):
+            print(result)

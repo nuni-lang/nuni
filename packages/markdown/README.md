@@ -4,6 +4,7 @@ Reads [CommonMark](https://commonmark.org) 0.31.2, with the tables and the `~~st
 
 ```sh
 nuni add github.com/nuni-lang/markdown
+nuni add github.com/nuni-lang/html          # for `Html`, if the program names it
 ```
 
 ```nuni

@@ -44,3 +44,8 @@ What you contribute is under the licences of the project, MIT and Apache 2.0.
 
 The version is in `Cargo.toml`: `0.1.0-alpha.1`, then `0.1.0-alpha.2`. Once CI has passed on `master`, a tag of that name with a `v` before it
 builds the programs and publishes them (`.github/workflows/release.yml`).
+
+The packages in `packages/published.toml` have repositories of their own, `github.com/nuni-lang/NAME`, which are written from here:
+`python3 packages/export.py NAME DIRECTORY` makes what is in one, and a tag there is its version. Before that, `python3 packages/check.py target/gate/nuni`
+installs each and runs the example of its README. The `nuni` in its `nuni.toml` is the first nuni that it works with: raise it when a package
+uses something new.

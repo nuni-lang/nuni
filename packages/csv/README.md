@@ -20,12 +20,15 @@ main : String
 main =
     case Csv.decode "Name,Unit Price,Note\nTea,2.5,\n\"Cake, big\",12,new\n" of
         Ok products ->
-            products
-                |> List.map (\product -> product.name ++ ": " ++ String.fromFloat product.unitPrice)
-                |> String.join "\n"
+            String.join "\n" (List.map line products)
 
         Err error ->
             Csv.errorToString error
+
+
+line : Product -> String
+line product =
+    product.name ++ ": " ++ String.fromFloat product.unitPrice
 ```
 
 The columns are found by the names in the first row, in any order. What may be large is read row by row from a file or a request with
