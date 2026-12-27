@@ -67,7 +67,8 @@ const LIBDEFLATE: Library = Library {
     name: "libdeflate",
     title: "libdeflate",
     files: files!("libdeflate": "common_defs.h", "lib/adler32.c", "lib/arm/adler32_impl.h", "lib/arm/cpu_features.c", "lib/arm/cpu_features.h", "lib/arm/crc32_impl.h", "lib/arm/crc32_pmull_helpers.h", "lib/arm/crc32_pmull_wide.h", "lib/arm/matchfinder_impl.h", "lib/bt_matchfinder.h", "lib/cpu_features_common.h", "lib/crc32.c", "lib/crc32_multipliers.h", "lib/crc32_tables.h", "lib/decompress_template.h", "lib/deflate_compress.c", "lib/deflate_compress.h", "lib/deflate_constants.h", "lib/deflate_decompress.c", "lib/gzip_compress.c", "lib/gzip_constants.h", "lib/gzip_decompress.c", "lib/hc_matchfinder.h", "lib/ht_matchfinder.h", "lib/lib_common.h", "lib/matchfinder_common.h", "lib/utils.c", "lib/x86/adler32_impl.h", "lib/x86/adler32_template.h", "lib/x86/cpu_features.c", "lib/x86/cpu_features.h", "lib/x86/crc32_impl.h", "lib/x86/crc32_pclmul_template.h", "lib/x86/decompress_impl.h", "lib/x86/matchfinder_impl.h", "lib/zlib_compress.c", "lib/zlib_constants.h", "lib/zlib_decompress.c", "libdeflate.h"),
-    options: &["-ffunction-sections"],
+    // ARM's part asks the system with a name that plain C11 hides.
+    options: &["-ffunction-sections", "-D_GNU_SOURCE"],
     more: no_more,
 };
 
