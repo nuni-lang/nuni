@@ -6,11 +6,12 @@ An expression within an expression gets a name and comes first:
 
     f (a + 1) (g b)             x = a + 1
                                 y = g b
-                                return f x y
+                                z = f x y
+                                return z
 
 A `Switch` that is not the last thing to do ends in several places, and what comes after it has to go on from all of them. That is a block with a parameter, for the value they bring.
 
-If the last thing a function does is to call itself, it goes back to its start with other arguments. nuni promises that this takes no space (`eval.tail`).
+If the last thing a function does is to call itself, it goes back to its start with other arguments. nuni promises that this takes no more of the stack (`eval.tail`).
 
 @docs sequence
 
@@ -27,7 +28,7 @@ type alias Building =
     { next : Int, open : { number : Int, parameters : List Local, steps : List Step }, done : List (Block Step) }
 
 
-{-| Where the value of a term goes: to who called the function, or on to a block that has it as its parameter.
+{-| Where the value of a term goes: to the caller of the function, or on to a block that has it as its parameter.
 -}
 type To
     = Caller
@@ -40,7 +41,8 @@ type alias Here =
     { name : Name, start : Int }
 
 
-{-| -}
+{-| Each function as a list of blocks. A block comes after all that go to it, but for the first one, to which a function goes back that calls itself.
+-}
 sequence : Term.Program -> Program Step
 sequence { functions, values, main } =
     { functions = List.map (\{ name, size, parameters, result, body } -> { name = name, result = result, blocks = blocks name size parameters body }) functions
@@ -79,8 +81,6 @@ add local operation =
         )
 
 
-{-| The open block ends like this.
--}
 end : End -> State Building ()
 end how =
     change
@@ -124,6 +124,7 @@ deliver here to term =
                         (List.map Tuple.second targets ++ rest)
                 succeed ()
 
+        -- What goes to the block comes before it. `Block.Count` goes backwards, and then knows what the block needs when it finds who goes there.
         Term.Join new parameters body rest ->
             do
                 deliver here to rest
@@ -159,7 +160,7 @@ deliver here to term =
                         end (Return value)
 
 
-{-| A new block that does this.
+{-| The number of a block that will do this. The block is written once the one that goes to it has ended.
 -}
 target : Term -> State Building { block : Int, does : Term }
 target term =

@@ -12,9 +12,9 @@ Nobody has to write a type. For `\f -> f 1` it goes like this:
 `expression` is told which type is expected, and learns what has to be so for the expression to have it. If nothing is expected yet, that is an unknown. Then a mistake is found where it is: if a function should give a `String`, and one of
 the branches of its `case` has a number, it is that branch which is wrong, and not the function (Oukseh Lee and Kwangkeun Yi, _Proofs about a folklore let-polymorphic type inference algorithm_, 1998).
 
-The rules of chapter 6 of the specification are above the code that follows them. What stands below a bar is so if what stands above it is.
+The rules of chapter 6 of the specification are above the code that follows them. If all is so that stands above a line, then what stands below it is so too.
 
-`Meaning.Unknown` has what is known so far, `Meaning.Unify` learns more, `Meaning.Scheme` finds what works for every type, and `Meaning.Infer.Given` has the types that nobody has to find.
+`Meaning.Unknown` has what is known so far, `Meaning.Unify` learns more, `Meaning.Scheme` finds what works for every type, and `Meaning.Infer.Given` has the types that nobody has to find. `Meaning.Infer.Open` has the tree while this goes on.
 
 @docs infer
 
@@ -24,9 +24,10 @@ import Dict exposing (Dict)
 import Meaning exposing (..)
 import Meaning.Type as Type exposing (Types)
 import Meaning.Infer.Given as Given exposing (literalType, made)
+import Meaning.Infer.Open as Open
 import Meaning.Scheme as Scheme exposing (Scheme, generalize, instantiate, one)
 import Meaning.Unify exposing (Match(..), poison, unify)
-import Meaning.Unknown as Unknown exposing (Learning, Type(..), deeper, settle, tell, unknown)
+import Meaning.Unknown as Unknown exposing (Learning, Type(..), deeper, describe, tell, unknown)
 import Problem exposing (Kind(..), Problem)
 import Source exposing (Span)
 import State exposing (each, succeed)
@@ -38,10 +39,10 @@ type alias Scope =
     { tops : Dict String Scheme, locals : Dict Int Scheme }
 
 
-{-| A tree while its types are being found.
+{-| A definition whose names have their meaning, and whose types are to be found.
 -}
-type alias Open =
-    Expression { span : Span, type_ : Type } { name : Name, at : List Type } Scheme
+type alias Untyped name =
+    Definition name Span Name (Maybe Annotation)
 
 
 {-| The program with its types, the table that they are in, and the mistakes by their place in the file.
@@ -72,7 +73,7 @@ infer { unions, groups } =
 -- EXPRESSIONS
 
 
-expression : Scope -> Type -> Expression Span Name (Maybe Annotation) -> Learning Open
+expression : Scope -> Type -> Expression Span Name (Maybe Annotation) -> Learning Open.Expression
 expression scope expected (Expression span form) =
     let
         found new =
@@ -141,7 +142,7 @@ expression scope expected (Expression span form) =
                 found Mistake
 
 
-branch : Scope -> Type -> Type -> ( Pattern Span, Expression Span Name (Maybe Annotation) ) -> Learning ( Pattern { span : Span, type_ : Type }, Open )
+branch : Scope -> Type -> Type -> ( Pattern Span, Expression Span Name (Maybe Annotation) ) -> Learning ( Open.Pattern, Open.Expression )
 branch scope asked expected ( wanted, body ) =
     do
         matched <- pattern asked wanted
@@ -188,9 +189,9 @@ expect span expected type_ =
 
             Differs ->
                 do
-                    wanted <- settle expected
-                    is <- settle type_
-                    tell TypeMismatch span ("This is `" ++ Type.toString is ++ "`, and `" ++ Type.toString wanted ++ "` is needed here")
+                    wanted <- describe expected
+                    is <- describe type_
+                    tell TypeMismatch span ("This is `" ++ is ++ "`, and `" ++ wanted ++ "` is needed here")
                     poison expected
 
             Endless ->
@@ -203,7 +204,7 @@ expect span expected type_ =
 -- PATTERNS
 
 
-pattern : Type -> Pattern Span -> Learning (Pattern { span : Span, type_ : Type })
+pattern : Type -> Pattern Span -> Learning Open.Pattern
 pattern expected (Pattern span form) =
     do
         found <-
@@ -269,47 +270,47 @@ addBound patterns scope =
 
 {-| The definitions of a group, and the scope in which their names have a type.
 
-Those without an annotation come first. While we look at them, each has one type, and afterwards they are as general as they can be. The others have their annotation from the start. Within its own body it is a type as any other:
-its variables stand for something that whoever calls it chooses, and that is the same in the whole body.
+Those without an annotation come first. While we look at them, each has one type, and afterwards they are as general as they can be. The others have their annotation from the start, and whoever uses them can choose other types each time. Only in its own body
+each variable of the annotation is one type, which nobody there knows, also where the definition calls itself.
 
 -}
-group : (Definition name Span Name (Maybe Annotation) -> Bool) -> (name -> Scheme -> Scope -> Scope) -> Scope -> List (Definition name Span Name (Maybe Annotation)) -> Learning ( List (Definition name { span : Span, type_ : Type } { name : Name, at : List Type } Scheme), Scope )
+group : (Untyped name -> Bool) -> (name -> Scheme -> Scope -> Scope) -> Scope -> List (Untyped name) -> Learning ( List (Open.Definition name), Scope )
 group canBeGeneral add scope definitions =
     let
-        ( free, annotated ) =
-            List.partition (\member -> member.about == Nothing) definitions
+        annotated =
+            List.filterMap (\member -> Maybe.map (Tuple.pair member) member.about) definitions
 
-        addAll pairs before =
-            List.foldl (\( name, scheme ) -> add name scheme) before pairs
+        unannotated =
+            List.filter (\member -> member.about == Nothing) definitions
 
-        named list =
-            List.map2 Tuple.pair (List.map .name list)
+        addAll members schemes before =
+            List.map2 Tuple.pair members schemes |> List.foldl (\( { name }, scheme ) -> add name scheme) before
     in
     do
-        promised <- each (\{ about } -> Given.promise about) annotated
+        promised <- each (Tuple.second >> Given.promise) annotated
         let
             withPromised =
-                addAll (named annotated promised) scope
+                addAll (List.map Tuple.first annotated) promised scope
         ( types, bodies ) <-
             deeper
                 (do
-                    expected <- each (\_ -> unknown) free
+                    expected <- each (\_ -> unknown) unannotated
                     let
                         inside =
-                            addAll (named free (List.map one expected)) withPromised
-                    found <- each (\( type_, member ) -> definition inside type_ member) (List.map2 Tuple.pair expected free)
+                            addAll unannotated (List.map one expected) withPromised
+                    found <- each (\( type_, member ) -> definition inside type_ member) (List.map2 Tuple.pair expected unannotated)
                     succeed ( expected, found )
                 )
-        variables <- generalize (List.all canBeGeneral free) types
+        variables <- generalize (List.all canBeGeneral unannotated) types
         let
             schemes =
                 List.map (\type_ -> { variables = variables, type_ = type_ }) types
 
             after =
-                addAll (named free schemes) withPromised
+                addAll unannotated schemes withPromised
         checked <-
             each
-                (\( scheme, member ) ->
+                (\( scheme, ( member, _ ) ) ->
                     do
                         found <- deeper (definition (add member.name (one scheme.type_) after) scheme.type_ member)
                         succeed { found | about = scheme }
@@ -318,9 +319,12 @@ group canBeGeneral add scope definitions =
         succeed ( List.map2 (\scheme found -> { found | about = scheme }) schemes bodies ++ checked, after )
 
 
-{-| A function is a function of its parameters' types to that of its body.
--}
-definition : Scope -> Type -> Definition name Span Name (Maybe Annotation) -> Learning (Definition name { span : Span, type_ : Type } { name : Name, at : List Type } Scheme)
+--  p : a  gives  e : b
+-- ─────────────────────
+--  \p -> e : a -> b
+
+
+definition : Scope -> Type -> Untyped name -> Learning (Open.Definition name)
 definition scope expected member =
     do
         types <- each (\_ -> unknown) member.parameters
@@ -360,51 +364,12 @@ callsNothing (Expression _ form) =
 
 {-| Outside of all definitions of the module nothing is left to learn, so here the types get their final form.
 -}
-topGroup : Scope -> List (Definition String Span Name (Maybe Annotation)) -> Learning ( List (Definition String { span : Span, type_ : Type.Type } Used Meaning.Scheme), Scope )
+topGroup : Scope -> List (Untyped String) -> Learning ( List (Definition String { span : Span, type_ : Type.Type } Used Meaning.Scheme), Scope )
 topGroup scope definitions =
     do
         ( found, after ) <- group (\_ -> True) (\name scheme before -> { before | tops = Dict.insert name scheme before.tops }) scope definitions
-        settled <- each (Meaning.walkDefinition { note = settledNote, use = settledUse after, about = settledScheme }) found
+        settled <- each (Open.settle (\name -> Dict.get name after.tops |> Maybe.map .variables |> Maybe.withDefault [])) found
         let
             tops =
-                List.foldl (\member -> Dict.insert member.name { variables = member.about.variables, type_ = Known member.about.type_ }) after.tops settled
+                List.foldl (\member -> Dict.insert member.name { variables = member.about.variables, type_ = Settled member.about.type_ }) after.tops settled
         succeed ( settled, { after | tops = tops } )
-
-
-settledNote : { span : Span, type_ : Type } -> Learning { span : Span, type_ : Type.Type }
-settledNote { span, type_ } =
-    do
-        found <- settle type_
-        succeed { span = span, type_ = found }
-
-
-settledScheme : Scheme -> Learning Meaning.Scheme
-settledScheme { variables, type_ } =
-    do
-        found <- settle type_
-        succeed { variables = variables, type_ = found }
-
-
-{-| Within a group, a definition of the same group was used before it was general. It is used at the variables of the group then.
--}
-settledUse : Scope -> { name : Name, at : List Type } -> Learning Used
-settledUse scope { name, at } =
-    let
-        own =
-            case name of
-                Top text ->
-                    Dict.get text scope.tops |> Maybe.map .variables |> Maybe.withDefault []
-
-                _ ->
-                    []
-    in
-    do
-        found <-
-            each settle
-                (if List.isEmpty at then
-                    List.map Variable own
-
-                 else
-                    at
-                )
-        succeed { name = name, at = found }

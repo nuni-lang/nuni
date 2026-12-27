@@ -1,4 +1,4 @@
-module Term exposing (Program, Function, Value, Name, Term(..), Local, names, layoutOf)
+module Term exposing (Program, Function, Value, Name, Term(..), Local, Numbering, fresh, freshNumber, names, layoutOf)
 
 {-| The third language: what is computed.
 
@@ -24,6 +24,11 @@ right, and `Let` before its body.
 @docs Term, Local
 
 
+# Making names
+
+@docs Numbering, fresh, freshNumber
+
+
 # Looking through a term
 
 @docs names, layoutOf
@@ -32,6 +37,7 @@ right, and `Let` before its body.
 
 import Layout exposing (Layout(..), Shape)
 import Primitive exposing (Primitive)
+import State exposing (State, change, get, succeed)
 
 
 {-| The values are in the order in which they have to be computed, and `main` is one of them.
@@ -145,6 +151,31 @@ within term =
 
         _ ->
             []
+
+
+{-| Steps that need new names. What else they share is their business.
+-}
+type alias Numbering shared a =
+    State { shared | next : Int } a
+
+
+{-| A number that nothing in this function has yet.
+-}
+freshNumber : Numbering shared Int
+freshNumber =
+    do
+        { next } <- get
+        change (\shared -> { shared | next = next + 1 })
+        succeed next
+
+
+{-| A new name.
+-}
+fresh : String -> Layout -> Numbering shared Local
+fresh text layout =
+    do
+        number <- freshNumber
+        succeed { number = number, text = text, layout = layout }
 
 
 {-| How the result of a term is held.

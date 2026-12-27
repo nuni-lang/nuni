@@ -23,8 +23,7 @@ import Meaning exposing (..)
 import Meaning.Type as Type exposing (Type, Types)
 import Source exposing (Span)
 import State exposing (State, change, each, get, succeed)
-import Term
-import Term.Decide exposing (fresh)
+import Term exposing (fresh)
 
 
 {-| Of the program: `names` has a name for each definition and the numbers of the types it is used at, and `waiting` those that are not translated yet.

@@ -17,12 +17,13 @@ nuni has no signs for where a block ends. The column says it:
 The first branch starts at some column, and so does each other one. What is further to the right belongs to the branch, and what is further to the left is no part of the `case`. This is Peter Landin's rule (_The next 700 programming
 languages_, 1966).
 
-Here it takes one line of code. Inside of a block, **a word that is not to the right of the block's column is not seen**. Whoever reads the `n` above finds that `+ 1` goes on, and at `Nothing` that nothing is left, as at the end of the file.
+An item begins with a word at the column of its block. After that, **a word that is not further to the right is not seen**. Whoever reads the `n` above finds that `+ 1` goes on, and at `Nothing` that nothing is left, as at the end of the file. Then `Nothing` is
+the first word of the next item.
 
 
 # Mistakes
 
-A reader never stops. If something else is there than the grammar wants, `fail` tells it and skips what is left of the item, which is all that is seen. After that nothing is told until the next item begins,
+A mistake does not end the reading. If something else is there than the grammar wants, `fail` tells it and skips what is left of the item, which is all that is seen. After that nothing is told until the next item begins,
 as it would only be a consequence. So each branch, each definition and each declaration can have a mistake of its own.
 
 @docs Reader, read, look, lookAfter, isFirst, take, takeSign, column, touches, spanned, block, join, fail, unless
@@ -36,7 +37,8 @@ import Syntax.Token exposing (Token(..))
 import Syntax.Word exposing (Word)
 
 
-{-| -}
+{-| Takes some of the words and makes an `a` of them. It can tell mistakes, and gives an `a` all the same.
+-}
 type alias Reader a =
     State Reading a
 
@@ -78,10 +80,10 @@ lookAfter : Reader (Maybe Token)
 lookAfter =
     do
         { rest } <- get
-        succeed (List.drop 1 rest |> List.head |> Maybe.map .token)
+        succeed (List.get 1 rest |> Maybe.map .token)
 
 
-{-| Whether nothing was read yet.
+{-| Whether the first word of the file is still to come.
 -}
 isFirst : Reader Bool
 isFirst =
@@ -104,7 +106,7 @@ seen { rest, indent, start } =
             Nothing
 
 
-{-| Goes on to the word after the next one, if there is one to see.
+{-| Takes the next word, if there is one to see.
 -}
 take : Reader ()
 take =
@@ -236,7 +238,7 @@ items starts at item =
                 succeed []
 
 
-{-| Has the item that comes next belong to this one: a definition follows its type.
+{-| Makes the next item a part of this one: the type of a definition is followed by the definition.
 -}
 join : Reader ()
 join =
@@ -278,7 +280,7 @@ fail kind message =
                         _ ->
                             { kind = kind, span = span, message = message }
             in
-            -- A word that begins an item and is unreadable is met twice: by who comes before it, and as an item.
+            -- A word that begins an item and is unreadable is met twice: at the end of the item before it, and as the first word of its own.
             if reading.isLost || Maybe.map .span (List.head reading.problems) == Just span then
                 skip { reading | isLost = True }
 

@@ -1,10 +1,10 @@
-module Meaning.Exhaustive exposing (Pattern(..), Literal(..), Union, Constructor, missing, redundant)
+module Meaning.Exhaustive exposing (Pattern(..), Union, Constructor, missing, redundant)
 
 {-| Whether the branches of a `case` cover every value, and whether each of them can be reached.
 
 This is the algorithm of Luc Maranget, _Warnings for pattern matching_ (Journal of Functional Programming, 2007), changed to give several examples for a
 message where the paper looks for one. Its one idea is to look at the
-branches as a table, one row for each branch and one column for each value that is looked at, and to take the first column away until there is none:
+branches as a table, one row for each branch and one column for each value that is looked at, and to say of the first column what the value there can be, and to put in its place what that value is made of, until no column is left:
 
     case ( a, b ) of            Nothing   _
         ( Nothing, _ ) ->       Just _    True
@@ -18,10 +18,12 @@ its own. That leaves one row:
 No row names what `x` is, so any `x` will do. In the last column `False` is absent, and a table without rows is left: here no branch matches. Read
 backwards, the choices were `False`, any `x` and `Just`, so `( Just _, False )` is what the `case` forgets.
 
+The other question, whether a branch can be reached, is the same one asked of a single row: is there a value for it that no row above it matches?
+
 
 # Patterns
 
-@docs Pattern, Literal, Union, Constructor
+@docs Pattern, Union, Constructor
 
 
 # The two questions
@@ -29,6 +31,8 @@ backwards, the choices were `False`, any `x` and `Just`, so `( Just _, False )` 
 @docs missing, redundant
 
 -}
+
+import Meaning exposing (Literal)
 
 
 {-| All that a pattern can say about a value. Names are gone, as `x` and `_` match the same values, and a tuple is the only constructor of its type.
@@ -41,14 +45,6 @@ type Pattern
     = Anything
     | Literal Literal
     | Constructed Union Constructor (List Pattern)
-
-
-{-| A value that is written out. It is the value and not its text: `16` and `0x10` are the same.
--}
-type Literal
-    = Whole Int
-    | Character Char
-    | Text String
 
 
 {-| A type with its constructors, in the order in which they are declared.
@@ -86,7 +82,7 @@ missing limit branches =
     uncovered limit 1 (List.map List.singleton branches) |> List.concat
 
 
-{-| The first branch that is never reached, as those before it handle all it matches.
+{-| The place, counted from 0, of the first branch that is never reached, as those before it handle all it matches.
 -}
 redundant : List Pattern -> Maybe Int
 redundant branches =
@@ -112,6 +108,9 @@ redundant branches =
 
 
 {-| At most so many rows that a table of this width does not cover. The paper calls it `I(P, n)`, and looks for one.
+
+The table can become wider, but it comes to an end: each time, either a constructor that is written in the patterns goes away, or a column does.
+
 -}
 uncovered : Int -> Int -> List Row -> List Row
 uncovered limit width rows =

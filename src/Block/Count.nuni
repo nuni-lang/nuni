@@ -16,10 +16,10 @@ its improvements: a value is let go right after its last use, and never kept to 
 
 # How
 
-A name is _live_ where somebody still needs it. To know that, we go backwards: before a step, what is live after it is, but for the name it makes, and with what it uses. A step that takes over a live name needs a `Share` before it. What it makes and nobody needs is
+A name is _live_ where somebody still needs it. To know that, we go backwards: what is live before a step is what is live after it, without the name that it makes, and with those that it uses. If a step takes over a reference that is still needed after it, there has to be a `Share` before it, and one more for each time that it takes the same one again. What it makes and nobody needs is
 released, and so is what it only looked at for the last time.
 
-Blocks are only reached from blocks before them, so if we go backwards through those as well, we always know what the next ones need. A jump back to the start brings only the parameters, as nothing else is known there.
+But for a jump back to the start, blocks are only reached from blocks before them (`Block.Sequence` sees to that). So if we go backwards through those as well, we always know what the next ones need. A jump back to the start brings only the parameters, as nothing else is known there.
 
 If the ways part, a name may be needed on one way and not on the other. The block that does not need it releases it at its start.
 
@@ -35,7 +35,8 @@ import State exposing (State, change, get, succeed)
 import Term exposing (Local)
 
 
-{-| -}
+{-| The same program, with a `Share` and a `Release` wherever one is needed.
+-}
 count : Program Step -> Program Counted
 count { functions, values, main } =
     { functions = List.map (\{ name, result, blocks } -> { name = name, result = result, blocks = counted blocks }) functions
@@ -123,7 +124,7 @@ before ((Set local operation) as step) ( after, rest ) =
         isNeeded =
             Dict.member local.number after
 
-        -- An operation that only looks at something gives what is held by that, so it has to be shared to be kept.
+        -- A part is held by the whole. If it is needed later, it gets a holder of its own at once, as the whole may go before.
         kept =
             case operation of
                 Part _ _ _ ->

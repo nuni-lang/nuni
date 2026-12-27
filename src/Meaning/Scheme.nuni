@@ -1,6 +1,8 @@
 module Meaning.Scheme exposing (Scheme, one, generalize, instantiate)
 
-{-| Types that hold for every type.
+{-| Which parts of the type of a definition can be another type at each use?
+
+The answer is a _scheme_: a type, and the variables in it that stand for every type. `\x -> x` has the scheme `a -> a` for every `a`. Each use of it gets a new unknown in the place of `a`, so one can learn that it is `Int`, and another that it is `String`.
 
 
 # Which unknowns are general
@@ -16,7 +18,7 @@ After a definition has been looked at, some of its unknowns are nobody else's bu
 `y` has an unknown type too, but it is that of `x`, and what is learned of `x` later has to hold for `y`.
 
 One could look through all that is in scope to find out which is which. It is cheaper to give each unknown a _level_: how many definitions deep it was made (Didier Rémy, _Extension of ML type inference with a sorted equational theory on types_, 1992).
-If an unknown from further out becomes a type, then all in that type is known further out as well, and gets its level. So at the end of a definition, what is general is exactly what still has a deeper level than what is around it.
+If an unknown from further out becomes a type that has others in it, those are known as far out as it is, and get its level. So at the end of a definition, what is general is exactly what still has a deeper level than what is around it.
 
 @docs Scheme, one, generalize, instantiate
 
@@ -24,7 +26,7 @@ If an unknown from further out becomes a type, then all in that type is known fu
 
 import Dict exposing (Dict)
 import Meaning.Type as Type
-import Meaning.Unknown exposing (Cell(..), Learning, Type(..), known, levelOf, lower, opened, set, unknown, variables, within)
+import Meaning.Unknown exposing (Learning, Type(..), bind, known, levelOf, lower, opened, unknown, variables, within)
 import State exposing (each, get, succeed)
 
 
@@ -50,17 +52,17 @@ generalize : Bool -> List Type -> Learning (List Int)
 generalize mayBeGeneral types =
     do
         { level } <- get
-        unknowns <- within (Applied "" types)
+        unknowns <- within types
         if mayBeGeneral then
             do
                 levels <- each levelOf unknowns
                 let
                     general =
                         List.map2 Tuple.pair unknowns levels
-                            |> List.filter (\( _, deep ) -> Maybe.withDefault level deep > level)
+                            |> List.filter (\( _, deep ) -> deep > level)
                             |> List.map Tuple.first
                 made <- variables (List.length general)
-                _ <- each (\( i, n ) -> set i (Is (Variable n))) (List.map2 Tuple.pair general made)
+                _ <- each (\( i, n ) -> bind i (Variable n)) (List.map2 Tuple.pair general made)
                 succeed made
 
         else
@@ -69,7 +71,7 @@ generalize mayBeGeneral types =
                 succeed []
 
 
-{-| The type of a scheme with new unknowns for its variables, and these unknowns.
+{-| The type of a scheme with a new unknown for each variable, and these unknowns in the order of the variables.
 -}
 instantiate : Scheme -> Learning { type_ : Type, at : List Type }
 instantiate scheme =
@@ -96,7 +98,7 @@ replace images type_ =
                     found <- each (replace images) parts
                     succeed (Applied name found)
 
-            Known inner ->
+            Settled inner ->
                 if Type.isClosed inner then
                     succeed outside
 

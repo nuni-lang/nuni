@@ -2,7 +2,7 @@ module Meaning exposing
     ( Program, Definition, Annotation(..), Union, Constructor, Constructed
     , Expression(..), Form(..), Name(..), Local, Pattern(..), PatternForm(..), Literal(..)
     , Resolved, Typed, Used, Scheme
-    , walk, walkDefinition, walkPattern, Steps, uses
+    , walkDefinition, Steps, uses
     )
 
 {-| The second language: what a program means.
@@ -31,7 +31,7 @@ from `Meaning.Infer`. What does not care about the notes works on both.
 
 # Walking through a tree
 
-@docs walk, walkDefinition, walkPattern, Steps, uses
+@docs walkDefinition, Steps, uses
 
 -}
 
@@ -158,8 +158,6 @@ type alias Used =
     { name : Name, at : List Type }
 
 
-{-| Does a step for the note of each node, for each name, and for what is said about each definition of a `let`. The results are in the same tree.
--}
 walk : Steps s a b use used about said -> Expression a use about -> State s (Expression b used said)
 walk steps (Expression a form) =
     let
@@ -219,7 +217,8 @@ type alias Steps s a b use used about said =
     { note : a -> State s b, use : use -> State s used, about : about -> State s said }
 
 
-{-| -}
+{-| Does a step for the note of each node, for each name, and for what is said about each definition of a `let`. The results are in the same tree.
+-}
 walkDefinition : Steps s a b use used about said -> Definition name a use about -> State s (Definition name b used said)
 walkDefinition steps { name, span, about, parameters, body } =
     do

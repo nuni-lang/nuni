@@ -2,13 +2,22 @@ module Block.Check exposing (check)
 
 {-| Follows every reference through a function, and tells if one is lost or used after it is gone.
 
-`Block.Count` finds out where to count by going backwards. This goes forwards and knows nothing of how that was done, so the two do not make the same mistake. It keeps how many references to each name are held, and
+`Block.Count` finds out where to count by going backwards. This goes forwards and does not use what was found there, so a mistake would have to be made twice, in two ways, to go unseen. It keeps how many references to each name are held, and
 
   - who takes one over, or releases it, needs that there is one;
   - who looks at a value needs that somebody holds it;
   - who shares a value needs that too, or that somebody holds what it is a part of;
   - at the end of the function, nothing is held;
   - a block finds the same from wherever it is reached.
+
+For the example of `Block.Count`:
+
+    Share x         two for x
+    a = h x         one for x, one for a
+    b = g x a       one for b
+    return b        none
+
+Without the `Share`, `h` takes the only one, and `g` finds that nobody holds `x`.
 
 It is for tests: the compiler does not run it for each program.
 
@@ -50,7 +59,7 @@ function name blocks =
                 Just books ->
                     let
                         opened =
-                            List.foldl (\parameter -> hold parameter) books one.parameters
+                            List.foldl hold books one.parameters
                     in
                     case all step one.steps opened |> Result.andThen (leave one.end) of
                         Err message ->
@@ -65,11 +74,11 @@ function name blocks =
                     ( Dict.insert target books known, wrong )
 
                 Just other ->
-                    if Dict.toList other.held |> List.sort |> (==) (Dict.toList books.held |> List.sort) then
+                    if other.held == books.held then
                         ( known, wrong )
 
                     else
-                        ( known, (name ++ ", block " ++ String.fromInt target ++ ": another number of references from another way") :: wrong )
+                        ( known, (name ++ ", block " ++ String.fromInt target ++ ": who comes here from elsewhere holds other references") :: wrong )
     in
     List.foldl follow ( start, [] ) blocks |> Tuple.second |> List.reverse
 
@@ -143,7 +152,7 @@ step counted books =
                                 Ok after
 
 
-{-| Takes one reference over.
+{-| Takes one reference over. It has to be there: that the whole is alive is not enough for a part.
 -}
 take : Atom -> Books -> Result String Books
 take atom books =
@@ -181,7 +190,7 @@ look atom books =
             Ok books
 
 
-{-| Whether it is held, or what it is a part of is alive. A part of what lasts as long as the program is a part of nothing here, and is so too.
+{-| Whether it is held, or what it is a part of is alive. `Term.Decide` takes parts only of what has a name, so it is always known what a part belongs to.
 -}
 isAlive : Int -> Books -> Bool
 isAlive number books =
@@ -214,7 +223,7 @@ leave end books =
                     Ok []
 
                 else
-                    Err ("ends and still holds " ++ String.join ", " (List.map String.fromInt (Dict.keys held)))
+                    Err ("ends and still holds " ++ String.join ", " (List.map String.fromInt (List.sort (Dict.keys held))))
 
         Jump target arguments ->
             do

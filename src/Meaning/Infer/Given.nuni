@@ -18,7 +18,8 @@ import State exposing (each, succeed)
 -- THE LANGUAGE
 
 
-{-| -}
+{-| The type of what is written out.
+-}
 literalType : Literal -> Type
 literalType literal =
     case literal of
@@ -29,7 +30,8 @@ literalType literal =
             Applied "String" []
 
 
-{-| -}
+{-| The type of what the language can do by itself.
+-}
 primitiveType : Primitive -> Type
 primitiveType primitive =
     let
@@ -80,20 +82,15 @@ made union constructor =
 
 {-| The scheme that an annotation says.
 -}
-promise : Maybe Annotation -> Learning Scheme
-promise about =
-    case about of
-        Nothing ->
-            succeed { variables = [], type_ = Wrong }
-
-        Just annotation ->
-            let
-                names =
-                    variablesOf annotation |> List.foldl appendNew []
-            in
-            do
-                numbers <- Unknown.variables (List.length names)
-                succeed { variables = numbers, type_ = written (Dict.fromList (List.map2 (\name n -> ( name, Variable n )) names numbers)) annotation }
+promise : Annotation -> Learning Scheme
+promise annotation =
+    let
+        names =
+            variablesOf annotation |> List.foldl appendNew []
+    in
+    do
+        numbers <- Unknown.variables (List.length names)
+        succeed { variables = numbers, type_ = written (Dict.fromList (List.map2 (\name n -> ( name, Variable n )) names numbers)) annotation }
 
 
 variablesOf : Annotation -> List String

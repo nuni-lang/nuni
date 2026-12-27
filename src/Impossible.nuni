@@ -1,0 +1,16 @@
+module Impossible exposing (impossible)
+
+{-| For what cannot be, as an earlier part of the compiler has ruled it out.
+
+@docs impossible
+
+-}
+
+import Debug
+
+
+{-| Stops the compiler and says what was wrong to believe. Something else in its place, such as a 0, would look right, and become a program that is wrong.
+-}
+impossible : String -> a
+impossible belief =
+    Debug.todo ("The compiler is wrong. It relies on this: " ++ belief)

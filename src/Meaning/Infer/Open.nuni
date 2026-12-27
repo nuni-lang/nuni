@@ -1,0 +1,77 @@
+module Meaning.Infer.Open exposing (Expression, Definition, Pattern, Note, Use, settle)
+
+{-| Trees whose types are still being found, and how they get their final types.
+
+While `Meaning.Infer` goes through a group of definitions, the notes in its tree have types with unknowns. When it is done with the group, nothing more can be learned of them, and `settle` puts in their place what was found.
+
+@docs Expression, Definition, Pattern, Note, Use, settle
+
+-}
+
+import Meaning exposing (Name(..), Used)
+import Meaning.Scheme exposing (Scheme)
+import Meaning.Type as Type
+import Meaning.Unknown as Unknown exposing (Learning, Type(..))
+import Source exposing (Span)
+import State exposing (each, succeed)
+
+
+{-| -}
+type alias Expression =
+    Meaning.Expression Note Use Scheme
+
+
+{-| -}
+type alias Definition name =
+    Meaning.Definition name Note Use Scheme
+
+
+{-| -}
+type alias Pattern =
+    Meaning.Pattern Note
+
+
+{-| Where it is, and its type.
+-}
+type alias Note =
+    { span : Span, type_ : Type }
+
+
+{-| A name, and the types it is used at: one for each variable of its scheme.
+-}
+type alias Use =
+    { name : Name, at : List Type }
+
+
+{-| The definition with the types that were found. `variablesOf` gives the variables of a definition of the module.
+
+Within its group, a definition is used before it is general, so such a use has no types yet. It is a use at the variables of the group.
+
+-}
+settle : (String -> List Int) -> Definition name -> Learning (Meaning.Definition name { span : Span, type_ : Type.Type } Used Meaning.Scheme)
+settle variablesOf =
+    let
+        note { span, type_ } =
+            do
+                found <- Unknown.settle type_
+                succeed { span = span, type_ = found }
+
+        scheme { variables, type_ } =
+            do
+                found <- Unknown.settle type_
+                succeed { variables = variables, type_ = found }
+
+        use { name, at } =
+            do
+                found <-
+                    each Unknown.settle
+                        (case ( at, name ) of
+                            ( [], Top text ) ->
+                                List.map Variable (variablesOf text)
+
+                            _ ->
+                                at
+                        )
+                succeed { name = name, at = found }
+    in
+    Meaning.walkDefinition { note = note, use = use, about = scheme }

@@ -24,6 +24,8 @@ taking a =
         succeed a
 
 
+{-| Tells a mistake, and gives this in the place of what should be there.
+-}
 broken : Kind -> String -> a -> Reader a
 broken kind message a =
     do
@@ -35,6 +37,8 @@ broken kind message a =
 -- WORDS AND SIGNS
 
 
+{-| A word or a sign that has to come next, or this is told.
+-}
 mark : Mark -> String -> Reader ()
 mark wanted message =
     do
@@ -66,6 +70,8 @@ sign wanted =
             Nothing
 
 
+{-| The same for a word that is a name elsewhere, such as `exposing`.
+-}
 word : String -> String -> Reader ()
 word wanted message =
     expect (Lower Nothing wanted) message
@@ -86,51 +92,59 @@ expect wanted message =
 -- NAMES
 
 
+{-| -}
 lowerName : Reader Name
 lowerName =
-    called isLower "expected a name with a small letter"
+    called lower "expected a name with a small letter"
 
 
+{-| -}
 upperName : Reader Name
 upperName =
-    called (\token -> not (isLower token)) "expected a name with a capital letter"
+    called upper "expected a name with a capital letter"
 
 
-called : (Token -> Bool) -> String -> Reader Name
-called isWanted message =
+called : (Token -> Maybe String) -> String -> Reader Name
+called textOf message =
     do
         found <- look
         ( span, text ) <-
             spanned
-                (case found of
-                    Just ((Lower Nothing text) as token) ->
-                        if isWanted token then
-                            taking text
+                (case Maybe.andThen textOf found of
+                    Just name ->
+                        taking name
 
-                        else
-                            broken Syntax message ""
-
-                    Just ((Upper Nothing text) as token) ->
-                        if isWanted token then
-                            taking text
-
-                        else
-                            broken Syntax message ""
-
-                    _ ->
+                    Nothing ->
                         broken Syntax message ""
                 )
         succeed { span = span, text = text }
 
 
-isLower : Token -> Bool
-isLower token =
+lower : Token -> Maybe String
+lower token =
     case token of
-        Lower Nothing _ ->
-            True
+        Lower Nothing text ->
+            Just text
 
         _ ->
-            False
+            Nothing
+
+
+upper : Token -> Maybe String
+upper token =
+    case token of
+        Upper Nothing text ->
+            Just text
+
+        _ ->
+            Nothing
+
+
+{-| Whether it is a name with a small letter, without a module in front of it.
+-}
+isLower : Token -> Bool
+isLower token =
+    lower token /= Nothing
 
 
 
@@ -153,6 +167,8 @@ several starts one =
             succeed []
 
 
+{-| One or more, with this between them.
+-}
 separated : Token -> Reader a -> Reader (List a)
 separated separator one =
     do

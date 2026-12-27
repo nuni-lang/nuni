@@ -10,11 +10,11 @@ module Meaning.Unify exposing (Match(..), unify, poison)
 -}
 
 import Meaning.Type as Type
-import Meaning.Unknown exposing (Cell(..), Learning, Type(..), known, levelOf, lower, opened, set, within)
+import Meaning.Unknown exposing (Learning, Type(..), bind, known, levelOf, lower, opened, within)
 import State exposing (each, succeed)
 
 
-{-| `Endless` is for a type that would be a part of itself. No value has such a type.
+{-| `Endless` is for a type that would be a part of itself. `a = a -> b` would need a type without end.
 -}
 type Match
     = Fits
@@ -49,7 +49,7 @@ unify left right =
             ( Variable i, Variable j ) ->
                 succeed (fitsIf (i == j))
 
-            ( Known x, Known y ) ->
+            ( Settled x, Settled y ) ->
                 if Type.number x == Type.number y then
                     succeed Fits
 
@@ -59,10 +59,10 @@ unify left right =
                 else
                     unify (opened x) (opened y)
 
-            ( Known x, _ ) ->
+            ( Settled x, _ ) ->
                 unify (opened x) b
 
-            ( _, Known y ) ->
+            ( _, Settled y ) ->
                 unify a (opened y)
 
             ( Applied name parts, Applied other others ) ->
@@ -101,20 +101,23 @@ fitsIf isSame =
         Differs
 
 
-{-| An unknown that is open is this type from now on.
+{-| An open unknown is this type from now on, unless it is a part of it.
+
+Whoever knows the unknown then knows what is open in the type as well. So that is known as far out as the unknown is, and no definition further in may make it general (`Meaning.Scheme`).
+
 -}
 learn : Int -> Type -> Learning Match
 learn i type_ =
     do
         level <- levelOf i
-        unknowns <- within type_
+        unknowns <- within [ type_ ]
         if List.member i unknowns then
             succeed Endless
 
         else
             do
-                _ <- each (lower (Maybe.withDefault 0 level)) unknowns
-                set i (Is type_)
+                _ <- each (lower level) unknowns
+                bind i type_
                 succeed Fits
 
 
@@ -124,7 +127,7 @@ poison : Type -> Learning ()
 poison type_ =
     case type_ of
         Unknown i ->
-            set i (Is Wrong)
+            bind i Wrong
 
         _ ->
             succeed ()

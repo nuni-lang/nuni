@@ -90,11 +90,8 @@ outline (Pattern _ form) =
         Mistaken _ ->
             Exhaustive.Anything
 
-        Match (Whole n) ->
-            Exhaustive.Literal (Exhaustive.Whole n)
-
-        Match (Text text) ->
-            Exhaustive.Literal (Exhaustive.Text text)
+        Match literal ->
+            Exhaustive.Literal literal
 
         Construct { union, constructor } parts ->
             let
@@ -118,13 +115,10 @@ toString pattern =
         Exhaustive.Constructed _ { name } [] ->
             name
 
-        Exhaustive.Literal (Exhaustive.Whole n) ->
+        Exhaustive.Literal (Whole n) ->
             String.fromInt n
 
-        Exhaustive.Literal (Exhaustive.Character c) ->
-            "'" ++ String.fromChar c ++ "'"
-
-        Exhaustive.Literal (Exhaustive.Text text) ->
+        Exhaustive.Literal (Text text) ->
             "\"" ++ text ++ "\""
 
         Exhaustive.Anything ->

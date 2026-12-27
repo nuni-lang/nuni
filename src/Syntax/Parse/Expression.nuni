@@ -1,8 +1,8 @@
-module Syntax.Parse.Expression exposing (definition, expression)
+module Syntax.Parse.Expression exposing (definition)
 
 {-| The rules for expressions, and for definitions, as a `let` has definitions in it.
 
-@docs definition, expression
+@docs definition
 
 -}
 
