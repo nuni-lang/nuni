@@ -136,7 +136,7 @@ main =
         from "with holes" (gunzip holesTar)
         from "no tar" (Bytes.fromString (String.repeat 1000 "hello"))
         from "nothing" Bytes.empty
-        made <- Stream.collect (Archive.tar some)
+        made <- Stream.collect (Archive.tar Archive.errorToString some)
         from "made" made
         again <- Stream.collect (Archive.zip some)
         zipped <- unzip again
@@ -214,9 +214,8 @@ sizes =
     Task.forEach
         (\size ->
             do
-                made <- Stream.collect (Archive.tar (wrong size))
-                got <- untar 512 made
-                say ("tar, " ++ String.fromInt size ++ " for 10") (contents got)
+                made <- Stream.collect (Archive.tar Archive.errorToString (wrong size)) |> Task.attempt
+                say ("tar, " ++ String.fromInt size ++ " for 10") (Result.map Bytes.width made)
                 again <- Stream.collect (Archive.zip (wrong size))
                 files <- unzip again
                 say "ZIP" (Result.map (List.filterMap Result.toMaybe >> (\all -> contents ( all, Nothing ))) files)
@@ -232,7 +231,7 @@ uses =
             File.errorToString
     in
     do
-        made <- Stream.collect (Archive.tar some)
+        made <- Stream.collect (Archive.tar Archive.errorToString some)
         kept <- Cell.new Stream.empty
         pieces 1000 made
             |> Archive.readTar Archive.errorToString

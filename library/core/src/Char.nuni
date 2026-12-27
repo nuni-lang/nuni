@@ -1,10 +1,10 @@
 module Char exposing
-  ( Char
-  , isUpper, isLower, isAlpha, isAlphaNum
-  , isDigit, isOctDigit, isHexDigit
-  , toUpper, toLower
-  , toCode, fromCode
-  )
+    ( Char
+    , isUpper, isLower, isAlpha, isAlphaNum
+    , isDigit, isOctDigit, isHexDigit
+    , toUpper, toLower
+    , toCode, fromCode
+    )
 
 {-| Functions for working with characters. Character literals are enclosed in
 `'a'` pair of single quotes.
@@ -26,7 +26,7 @@ module Char exposing
 -}
 
 import Nuni.Kernel.Basics
-import Basics exposing (Eq, Ord, Bool, Int, (&&), (||), (>=), (<=))
+import Basics exposing (Eq, Ord, Bool, Int, (&&), (||), (<=))
 import Nuni.Kernel.Char
 
 
@@ -64,13 +64,13 @@ type Char = Char -- NOTE: The compiler provides the real implementation.
 
 
 instance Eq Char where
-  eq =
-    Nuni.Kernel.Basics.eq
+    eq =
+        Nuni.Kernel.Basics.eq
 
 
 instance Ord Char where
-  compare =
-    Nuni.Kernel.Basics.compare
+    compare =
+        Nuni.Kernel.Basics.compare
 
 
 
@@ -91,10 +91,10 @@ instance Ord Char where
 -}
 isUpper : Char -> Bool
 isUpper char =
-  let
-    code =
-      toCode char
-  in
+    let
+        code =
+            toCode char
+    in
     code <= 0x5A && 0x41 <= code
 
 
@@ -112,10 +112,10 @@ isUpper char =
 -}
 isLower : Char -> Bool
 isLower char =
-  let
-    code =
-      toCode char
-  in
+    let
+        code =
+            toCode char
+    in
     0x61 <= code && code <= 0x7A
 
 
@@ -132,7 +132,7 @@ isLower char =
 -}
 isAlpha : Char -> Bool
 isAlpha char =
-  isLower char || isUpper char
+    isLower char || isUpper char
 
 
 {-| Detect upper case and lower case ASCII characters.
@@ -149,7 +149,7 @@ isAlpha char =
 -}
 isAlphaNum : Char -> Bool
 isAlphaNum char =
-  isLower char || isUpper char || isDigit char
+    isLower char || isUpper char || isDigit char
 
 
 {-| Detect digits `0123456789`
@@ -165,10 +165,10 @@ isAlphaNum char =
 -}
 isDigit : Char -> Bool
 isDigit char =
-  let
-    code =
-      toCode char
-  in
+    let
+        code =
+            toCode char
+    in
     code <= 0x39 && 0x30 <= code
 
 
@@ -185,10 +185,10 @@ isDigit char =
 -}
 isOctDigit : Char -> Bool
 isOctDigit char =
-  let
-    code =
-      toCode char
-  in
+    let
+        code =
+            toCode char
+    in
     code <= 0x37 && 0x30 <= code
 
 
@@ -196,13 +196,13 @@ isOctDigit char =
 -}
 isHexDigit : Char -> Bool
 isHexDigit char =
-  let
-    code =
-      toCode char
-  in
+    let
+        code =
+            toCode char
+    in
     (0x30 <= code && code <= 0x39)
-    || (0x41 <= code && code <= 0x46)
-    || (0x61 <= code && code <= 0x66)
+        || (0x41 <= code && code <= 0x46)
+        || (0x61 <= code && code <= 0x66)
 
 
 
@@ -212,13 +212,13 @@ isHexDigit char =
 {-| Convert to upper case. -}
 toUpper : Char -> Char
 toUpper =
-  Nuni.Kernel.Char.toUpper
+    Nuni.Kernel.Char.toUpper
 
 
 {-| Convert to lower case. -}
 toLower : Char -> Char
 toLower =
-  Nuni.Kernel.Char.toLower
+    Nuni.Kernel.Char.toLower
 
 
 {-| Convert to the corresponding Unicode [code point][cp].
@@ -233,7 +233,7 @@ toLower =
 -}
 toCode : Char -> Int
 toCode =
-  Nuni.Kernel.Char.toCode
+    Nuni.Kernel.Char.toCode
 
 
 {-| Convert a Unicode [code point][cp] to a character.
@@ -253,4 +253,4 @@ range, you get [the replacement character][fffd].
 -}
 fromCode : Int -> Char
 fromCode =
-  Nuni.Kernel.Char.fromCode
+    Nuni.Kernel.Char.fromCode

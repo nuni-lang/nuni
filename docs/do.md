@@ -66,10 +66,10 @@ class Chain m where
     andThen : (a -> m b) -> m a -> m b
 ```
 
-The library gets instances for `Task x`, `Result x`, `Maybe` and the decoders of `Json.Decode` and `Sqlite.Decode`. A program
+The library gets instances for `Task x`, `Result x`, `Maybe` and the decoders of `Json.Decode`. A program
 writes one for a type of its own, as `tests/run/do_own_type.nuni` does for a parser.
 
-- `Task.andThen`, `Result.andThen` and the others keep their names and types. `Task` and the two decoders are aliases of
+- `Task.andThen`, `Result.andThen` and the others keep their names and types. `Task` and the decoder are aliases of
   types in the library's hidden `Host`, so their instances, and the code of these three functions, go there.
 - `Basics` exposes `Chain` and not its method, as it does with `Append`: a module may go on having an `andThen` of its own.
 - `List` has no instance. One would make `do` mean "for each of", which is `List.concatMap`.

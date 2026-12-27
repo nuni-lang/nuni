@@ -1,0 +1,8 @@
+([3,1,2],[],["b","a"])
+([1,2,3],[],[1])
+[(0,[3,6]),(1,[1,4,7]),(2,[2,5,8])]
+(Just [1,2],Nothing,False)
+(Ok [1,2],Err "a")
+([False,True,True],[Nothing,Just 1,Just 3],LT)
+Just 2
+Just ("a",True)

@@ -86,7 +86,8 @@ pub fn parts(low: &Low, names: &Interner) -> Parts {
             known.entry(e.results(f)).or_insert_with(|| e.results_struct(f));
         }
         if e.closed[g] != Closed::No {
-            known.insert(format!("nu_c{id}"), format!("nuni_w nu_c{id}(nuni_w, const nuni_w *);\n"));
+            let wrapper = e.wrapper_name(g);
+            known.insert(wrapper.clone(), format!("nuni_w {wrapper}(nuni_w, const nuni_w *);\n"));
             known.insert(format!("nu_i{id}"), format!("extern const nuni_info nu_i{id};\n"));
             known.insert(format!("nu_k{id}"), format!("extern nuni_static_closure nu_k{id};\n"));
         }
@@ -185,7 +186,7 @@ fn again(used: &mut HashMap<String, u32>, key: String) -> String {
 /// The program's names in C text, as often as they are there.
 fn idents(text: &str) -> impl Iterator<Item = &str> {
     text.match_indices("nu_").filter_map(|(at, _)| {
-        let part = |b: u8| b == b'_' || b.is_ascii_alphanumeric();
+        let part = |b: u8| b == b'_' || b == b'$' || b.is_ascii_alphanumeric();
         if at > 0 && part(text.as_bytes()[at - 1]) {
             return None;
         }
@@ -269,8 +270,8 @@ mod tests {
 
     #[test]
     fn names_are_found_whole() {
-        let text = "nu_f1a_map(nu_v0, (nuni_w)&nu_s12); xnu_f3; nu_r";
-        assert_eq!(idents(text).collect::<Vec<_>>(), ["nu_f1a_map", "nu_v0", "nu_s12", "nu_r"]);
+        let text = "nu_f1a$List$map(nu_v0, (nuni_w)&nu_s12); xnu_f3; nu_r";
+        assert_eq!(idents(text).collect::<Vec<_>>(), ["nu_f1a$List$map", "nu_v0", "nu_s12", "nu_r"]);
     }
 
     #[test]

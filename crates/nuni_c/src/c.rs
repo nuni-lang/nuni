@@ -26,13 +26,14 @@ use nuni_base::NO_NAME;
 use nuni_base::hash::FxHashSet as HashSet;
 use nuni_base::{Idx, IndexVec, Interner, Symbol};
 use nuni_core::layout::{MAX_CTORS, MAX_POINTERS};
-use nuni_core::{Layout, LayoutId, Prim, StrId};
+use nuni_core::{Layout, LayoutId, Prim, Site, StrId};
 use nuni_low::{Atom, BlockId, Cell, Const, ConstKind, End, Func, FuncId, GlobalId, Low, Op, Stmt, Top, VarId, pointers};
 
 /// The runtime, its interface first, in the order the translation unit needs it.
-pub const RUNTIME: [&str; 17] = [
+pub const RUNTIME: [&str; 18] = [
     include_str!("../../../runtime/include/nuni.h"),
     include_str!("../../../runtime/src/trap.c"),
+    include_str!("../../../runtime/src/where.c"),
     include_str!("../../../runtime/src/memory.c"),
     include_str!("../../../runtime/src/alloc.c"),
     include_str!("../../../runtime/src/rc.c"),
@@ -78,7 +79,7 @@ pub const ZSTD_MARK: &str = "#define NUNI_ZSTD\n";
 const COMPRESS: &str = include_str!("../../../runtime/src/compress.c");
 
 /// How much of a source name a C name carries.
-const NAME_BYTES: usize = 24;
+const NAME_BYTES: usize = 64;
 
 /// What a program that maps lists on all cores starts with: its counts have a test more.
 const TEAM_MARK: &str = "#define NUNI_TEAM\n";
@@ -391,19 +392,34 @@ impl<'a> Emitter<'a> {
         self.low.layouts[f.vars[v].layout]
     }
 
-    /// A C name: `nu_`, `kind`, `id`, and for reading a bounded part of `name`.
-    fn name(&self, kind: char, id: impl std::fmt::Display, name: Symbol) -> String {
+    /// A C name: `nu_`, `kind`, `id`, and where it is from as `$Module$name`, which a program that stops says
+    /// (runtime/src/where.c).
+    fn name(&self, kind: char, id: impl std::fmt::Display, site: &Site) -> String {
+        self.named(kind, id, &[site.home.module, site.name])
+    }
+
+    /// The same of any `names`.
+    fn named(&self, kind: char, id: impl std::fmt::Display, names: &[Symbol]) -> String {
         let mut s = format!("nu_{kind}{id}");
-        if name != NO_NAME {
-            s.push('_');
+        for &name in names.iter().filter(|&&name| name != NO_NAME) {
+            s.push('$');
             let readable = self.names.resolve(name).bytes().take(NAME_BYTES);
-            s.extend(readable.map(|b| if b.is_ascii_alphanumeric() { b as char } else { '_' }));
+            s.extend(readable.map(|b| match b {
+                b'.' => '$',
+                b if b.is_ascii_alphanumeric() => b as char,
+                _ => '_',
+            }));
         }
         s
     }
 
     pub(crate) fn func_name(&self, g: FuncId) -> String {
-        self.name('f', &self.ids.funcs[g], self.low.funcs[g].site.name)
+        self.name('f', &self.ids.funcs[g], &self.low.funcs[g].site)
+    }
+
+    /// The function that a closure of `g` has: it takes its arguments as words.
+    pub(crate) fn wrapper_name(&self, g: FuncId) -> String {
+        self.name('c', &self.ids.funcs[g], &self.low.funcs[g].site)
     }
 
     /// A call of function `g`.
@@ -412,11 +428,11 @@ impl<'a> Emitter<'a> {
     }
 
     pub(crate) fn global_name(&self, k: GlobalId) -> String {
-        self.name('g', &self.ids.globals[k], self.low.globals[k].site.name)
+        self.name('g', &self.ids.globals[k], &self.low.globals[k].site)
     }
 
     fn var(&self, f: &Func, v: VarId) -> String {
-        self.name('v', v.0, f.vars[v].name)
+        self.named('v', v.0, &[f.vars[v].name])
     }
 
     fn atom(&self, f: &Func, a: Atom) -> String {
@@ -504,7 +520,7 @@ impl<'a> Emitter<'a> {
             let signature = self.signature(g);
             writeln!(self.out, "{signature};").unwrap();
             if self.closed[g] != Closed::No {
-                writeln!(self.out, "static nuni_w nu_c{}(nuni_w, const nuni_w *);", self.ids.funcs[g]).unwrap();
+                writeln!(self.out, "static nuni_w {}(nuni_w, const nuni_w *);", self.wrapper_name(g)).unwrap();
             }
         }
         for k in 0..low.strings.len() {
@@ -607,9 +623,10 @@ impl<'a> Emitter<'a> {
             .iter()
             .map(|&p| if self.layout(f, p) == Layout::Ptr { "1" } else { "0" })
             .collect();
+        let wrapper = self.wrapper_name(g);
         writeln!(
             self.out,
-            "{linkage}const nuni_info nu_i{id} = {{nu_c{id}, {}, {}, (const uint8_t[]){{{}}}}};",
+            "{linkage}const nuni_info nu_i{id} = {{{wrapper}, {}, {}, (const uint8_t[]){{{}}}}};",
             f.arity(),
             f.captured,
             pointer.join(", ")
@@ -1208,7 +1225,7 @@ impl<'a> Emitter<'a> {
                 from_word(self.layout(f, p), &word)
             })
             .collect();
-        writeln!(self.out, "\n{}nuni_w nu_c{}(nuni_w self, const nuni_w *a) {{", self.linkage, self.ids.funcs[g]).unwrap();
+        writeln!(self.out, "\n{}nuni_w {}(nuni_w self, const nuni_w *a) {{", self.linkage, self.wrapper_name(g)).unwrap();
         if captured > 0 {
             let loads: Vec<String> = (1..=captured).map(|i| format!("NUNI_F(self)[{i}]")).collect();
             writeln!(self.out, "    const nuni_w k[] = {{{}}};", loads.join(", ")).unwrap();

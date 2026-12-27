@@ -59,8 +59,9 @@ import Dict exposing (Dict)
 import Nuni.Kernel.Bytes
 import Nuni.Kernel.Host
 import Nuni.Kernel.String
-import Host exposing (Bytes, Json(..), JsonDecoder(..), Problem(..), boolAt, expected, floatAt, intAt, stringAt)
-import List exposing ((::))
+import Host exposing (Bytes, JsonDecoder(..), Problem(..), boolAt, expected, floatAt, intAt, stringAt)
+import Json.Value as Value exposing (Value(..))
+import List
 import Maybe exposing (Maybe(..))
 import Result exposing (Result(..))
 import String exposing (String)
@@ -215,41 +216,41 @@ nullable (JsonDecoder run) =
 
 {-| Any JSON, as it is.
 -}
-value : Decoder Json
+value : Decoder Value
 value =
     JsonDecoder (\text nodes node -> Ok (valueOf text nodes node))
 
 
-valueOf : String -> String -> Int -> Json
+valueOf : String -> String -> Int -> Value
 valueOf text nodes node =
     case kindOf nodes node of
         0 ->
-            JsonNull
+            Value.Null
 
         1 ->
-            JsonBool (boolOf nodes node)
+            Value.Bool (boolOf nodes node)
 
         2 ->
             if fits text nodes node then
-                JsonInt (intOf text nodes node)
+                Value.Int (intOf text nodes node)
 
             else
-                JsonFloat (floatOf text nodes node)
+                Value.Float (floatOf text nodes node)
 
         3 ->
-            JsonFloat (floatOf text nodes node)
+            Value.Float (floatOf text nodes node)
 
         6 ->
-            JsonList (valuesFrom text nodes (node + 1) (after nodes node) [])
+            Value.List (valuesFrom text nodes (node + 1) (after nodes node) [])
 
         7 ->
-            JsonObject (entriesFrom text nodes (node + 1) (after nodes node) [])
+            Value.Object (entriesFrom text nodes (node + 1) (after nodes node) [])
 
         _ ->
-            JsonString (textOf text nodes node)
+            Value.String (textOf text nodes node)
 
 
-valuesFrom : String -> String -> Int -> Int -> List Json -> List Json
+valuesFrom : String -> String -> Int -> Int -> List Value -> List Value
 valuesFrom text nodes node end done =
     if node == end then
         done
@@ -258,7 +259,7 @@ valuesFrom text nodes node end done =
         valuesFrom text nodes (after nodes node) end (List.push (valueOf text nodes node) done)
 
 
-entriesFrom : String -> String -> Int -> Int -> List ( String, Json ) -> List ( String, Json )
+entriesFrom : String -> String -> Int -> Int -> List ( String, Value ) -> List ( String, Value )
 entriesFrom text nodes node end done =
     if node == end then
         done

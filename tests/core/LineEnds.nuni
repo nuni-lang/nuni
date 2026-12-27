@@ -12,12 +12,9 @@ slowHelp : List Char -> String -> List String -> List String
 slowHelp chars line done =
     case chars of
         [] ->
-            List.reverse (line :: done)
+            List.reverse (if line == "" then done else line :: done)
 
         '\u{000D}' :: '\n' :: rest ->
-            slowHelp rest "" (line :: done)
-
-        '\u{000D}' :: rest ->
             slowHelp rest "" (line :: done)
 
         '\n' :: rest ->

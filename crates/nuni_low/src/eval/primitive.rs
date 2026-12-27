@@ -105,7 +105,6 @@ pub(crate) fn call(p: Prim, heap: &mut Heap, args: &[Value]) -> Result<Value, Tr
         Prim::FloatCompare => Ok(order(Prim::order_float(float(0)?, float(1)?))),
         Prim::StrEq => Ok(bool(heap.str(args[0])? == heap.str(args[1])?)),
         Prim::StrCompare => Ok(order(heap.str(args[0])?.cmp(heap.str(args[1])?))),
-        Prim::FnEq => Err(Trap::FunctionEquality),
         Prim::StrAppend | Prim::StrAppendMany => {
             let mut acc = args[0];
             let mut suffix = heap.str(args[1])?.to_vec();
@@ -170,9 +169,9 @@ pub(crate) fn call(p: Prim, heap: &mut Heap, args: &[Value]) -> Result<Value, Tr
             heap.string(t.as_bytes().to_vec())
         }
         Prim::StrLines => {
-            let s = text(heap, args[0])?.replace("\r\n", "\n").replace('\r', "\n");
+            let s = text(heap, args[0])?;
             let lines = s
-                .split('\n')
+                .lines()
                 .map(|line| heap.string(line.as_bytes().to_vec()))
                 .collect::<Result<_, _>>()?;
             list(p, heap, lines)
@@ -296,6 +295,7 @@ pub(crate) fn call(p: Prim, heap: &mut Heap, args: &[Value]) -> Result<Value, Tr
             heap.string(s)
         }
         Prim::Todo => Err(Trap::Todo(heap.str(args[0])?.to_vec())),
+        Prim::ListOutside => Err(Trap::outside(int(0)?, int(1)?)),
         _ => Err(Trap::Internal(format!("the interpreter has no host for {p:?}"))),
     }
 }

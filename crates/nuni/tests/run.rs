@@ -93,7 +93,21 @@ fn build_defaults_to_dot_nuni_and_the_module_name() {
 fn a_trap_is_the_programs_exit() {
     let dir = workdir("trap");
     let ran = nuni(&dir, &["run", &repo().join("tests/run/trap_todo.nuni").to_string_lossy()], &[]);
-    assert_eq!((ran.stderr.as_str(), ran.code), ("nuni: trap todo: not yet\n", 12));
+    assert_eq!((ran.stderr.as_str(), ran.code), ("nuni: trap todo: not yet\n  in Main.main\n", 12));
+}
+
+#[test]
+fn a_program_that_stops_names_its_functions() {
+    let dir = workdir("where");
+    let source = "module Main exposing (main)\n\n\nmain : String\nmain =\n    \
+        [ [ 1 ], [] ] |> List.map (average >> String.fromInt) |> String.concat |> (++) (deep 1 |> String.fromInt)\n\n\n\
+        average : List Int -> Int\naverage list =\n    List.sum list // List.length list\n\n\n\
+        deep : Int -> Int\ndeep n =\n    1 + deep (n + 1)\n";
+    for (lists, first, want, code) in [("[ [ 1 ] ]", "deep 1", "nuni: trap stack\n  in Main.deep\n", 20), ("[ [ 1 ], [] ]", "7", "nuni: trap division-by-zero\n  in Main.average\n  from Main.main\n", 11)] {
+        program(&dir, &source.replacen("[ [ 1 ], [] ]", lists, 1).replacen("deep 1", first, 1));
+        let ran = nuni(&dir, &["run", "Main.nuni"], &[]);
+        assert_eq!((ran.stderr.as_str(), ran.code), (want, code));
+    }
 }
 
 #[test]

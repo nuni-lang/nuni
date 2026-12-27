@@ -8,8 +8,8 @@ with these.
         Tls.connect { host = "example.com", port = 443 }
             Tls.errorToString
             (\connection ->
-                Sink.write (Bytes.fromString "GET / HTTP/1.0\u{000D}\nHost: example.com\u{000D}\n\u{000D}\n") connection.output
-                    |> Task.andThen (\_ -> Stream.collect connection.input)
+                Sink.write (Bytes.fromString "GET / HTTP/1.0\u{000D}\nHost: example.com\u{000D}\n\u{000D}\n") (Tcp.output connection)
+                    |> Task.andThen (\_ -> Stream.collect (Tcp.input connection))
                     |> Task.mapError Stream.errorToString
             )
 
@@ -26,7 +26,6 @@ This is the system's OpenSSL: a program that uses it needs that installed, to bu
 -}
 
 import Basics exposing (..)
-import Descriptor
 import Host exposing (Task)
 import Net
 import String exposing (String)
@@ -71,19 +70,10 @@ From then on all that goes over the connection is in TLS. What came before never
 
 -}
 secure : String -> (Error -> x) -> (Tcp.Connection -> Task x a) -> Tcp.Connection -> Task x a
-secure host failure use { output } =
-    let
-        (Host.Sink start) =
-            output
-    in
-    start 0
-        |> Task.mapError (\_ -> failure (Failed "this is no open connection"))
-        |> Task.andThen
-            (\drain ->
-                begin drain.to host
-                    |> Task.mapError failure
-                    |> Task.andThen (\_ -> use { input = Descriptor.input drain.to, output = Descriptor.output drain.to })
-            )
+secure host failure use ((Host.Connection fd) as connection) =
+    begin fd host
+        |> Task.mapError failure
+        |> Task.andThen (\_ -> use connection)
 
 
 begin : Int -> String -> Task Error ()

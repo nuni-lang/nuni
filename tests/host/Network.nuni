@@ -25,8 +25,8 @@ ask port request =
     Tcp.connect { host = "localhost", port = port }
         Net.errorToString
         (\c ->
-            Sink.write (Bytes.fromString request) c.output
-                |> then_ (Stream.collect c.input)
+            Sink.write (Bytes.fromString request) (Tcp.output c)
+                |> then_ (Stream.collect (Tcp.input c))
                 |> Task.mapError Stream.errorToString
                 |> Task.map Bytes.toStringLossy
         )
@@ -72,8 +72,8 @@ client port =
         |> then_ (show (Task.concurrent (List.map (\n -> ask port (get ("/wait/" ++ String.fromInt (modBy 10 n)))) (List.range 1 300)) |> Task.map (List.map last >> List.filterMap String.toInt >> List.sum >> String.fromInt)))
         |> then_ (show (Tcp.connect { host = "localhost", port = 1 } Net.errorToString (\_ -> Task.succeed "?")))
         |> then_ (show (Tcp.connect { host = "no-such-host.invalid", port = 1 } Net.errorToString (\_ -> Task.succeed "?")))
-        |> then_ (show (Tcp.listen { host = "localhost", port = port, limit = 1 } (\_ -> Task.succeed ()) |> Task.mapError Net.errorToString |> Task.map (\_ -> "?")))
-        |> then_ (show (Tcp.connect { host = "localhost", port = port } Net.errorToString (\c -> Stream.first (Stream.timeout (Duration.milliseconds 10) Stream.TimedOut c.input) |> Task.mapError Stream.errorToString |> Task.map (\_ -> "?"))))
+        |> then_ (show (Tcp.listen (Tcp.config { host = "localhost", port = port } |> Tcp.withLimit 1) (\_ -> Task.succeed ()) |> Task.mapError Net.errorToString |> Task.map (\_ -> "?")))
+        |> then_ (show (Tcp.connect { host = "localhost", port = port } Net.errorToString (\c -> Stream.first (Stream.timeout (Duration.milliseconds 10) Stream.TimedOut (Tcp.input c)) |> Task.mapError Stream.errorToString |> Task.map (\_ -> "?"))))
         |> then_ (show (Task.timeout (Duration.milliseconds 50) (ask port (get "/slow")) |> Task.map Debug.toString))
 
 
@@ -84,5 +84,5 @@ main =
             Env.arguments |> List.head |> Maybe.andThen String.toInt |> Maybe.withDefault 0
     in
     -- The limit is less than the clients that come at once.
-    Task.race (Http.serve { host = "127.0.0.1", port = port, limit = 100 } handler |> Task.mapError Net.errorToString)
+    Task.race (Http.serve (Http.config { host = "127.0.0.1", port = port } |> Http.withLimit 100) handler |> Task.mapError Net.errorToString)
         [ Task.sleep (Duration.milliseconds 5) |> then_ (client port) ]

@@ -136,9 +136,9 @@ ask port parts =
         (\c ->
             Stream.fromList parts
                 |> Stream.mapTask 1 (\part -> Task.map (\_ -> Bytes.fromString part) (Task.sleep (Duration.milliseconds 5)))
-                |> Stream.into c.output
+                |> Stream.into (Tcp.output c)
                 |> Task.onError (\_ -> Task.succeed ())
-                |> Task.andThen (\_ -> Stream.collect c.input)
+                |> Task.andThen (\_ -> Stream.collect (Tcp.input c))
                 |> Task.mapError Stream.errorToString
                 |> Task.map (Bytes.toStringLossy >> String.replace crlf "|")
         )
@@ -185,8 +185,8 @@ leave port path ms =
     Tcp.connect { host = "127.0.0.1", port = port }
         Net.errorToString
         (\c ->
-            Sink.write (Bytes.fromString (if path == "posted" then post "quiet" [ "Content-Length: 6" ] else get path)) c.output
-                |> Task.andThen (\_ -> Stream.first c.input)
+            Sink.write (Bytes.fromString (if path == "posted" then post "quiet" [ "Content-Length: 6" ] else get path)) (Tcp.output c)
+                |> Task.andThen (\_ -> Stream.first (Tcp.input c))
                 |> Task.andThen (\_ -> Task.sleep (Duration.milliseconds ms))
                 |> Task.mapError Stream.errorToString
         )
@@ -254,6 +254,6 @@ main =
         |> Task.mapError File.errorToString
         |> Task.andThen
             (\_ ->
-                Task.race (Http.serve { host = "127.0.0.1", port = port, limit = 100 } handler |> Task.mapError Net.errorToString)
+                Task.race (Http.serve (Http.config { host = "127.0.0.1", port = port } |> Http.withLimit 100) handler |> Task.mapError Net.errorToString)
                     [ Task.sleep (Duration.milliseconds 5) |> Task.andThen (\_ -> client port) ]
             )

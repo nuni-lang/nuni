@@ -231,6 +231,8 @@ pub struct ModuleOutcome {
     pub verdict: Verdict,
     /// Diagnostics, sorted.
     pub diagnostics: Vec<Diagnostic>,
+    /// What is of no use in it, such as an import: no errors, and only of a module that has none in its names.
+    pub warnings: Vec<Diagnostic>,
     /// The modules its imports resolve to, without repeats, in import order (default
     /// imports first). Kernel modules and failed imports are not listed.
     pub imports: Vec<ModuleId>,
@@ -573,6 +575,7 @@ fn outcomes(
             file: m.file,
             verdict: out.verdict.expect("every module gets a verdict"),
             diagnostics,
+            warnings: out.analyzed.warnings,
             imports: m.imports,
             typed: if keep { out.analyzed.typed } else { None },
             source: m.source,

@@ -1,11 +1,11 @@
 module Set exposing
-  ( Set
-  , empty, singleton, insert, remove
-  , isEmpty, member, size
-  , union, intersect, diff
-  , toList, fromList
-  , map, foldl, foldr, filter, partition
-  )
+    ( Set
+    , empty, singleton, insert, remove
+    , isEmpty, member, size
+    , union, intersect, diff
+    , toList, fromList
+    , map, foldl, foldr, filter, partition
+    )
 
 {-| A set of unique values. The values can be of any type with an
 order (`Ord`): `Int`, `Float`, `Char`, `String`, and tuples, records and lists
@@ -37,77 +37,76 @@ are. The values are in no particular order, as the keys of a [`Dict`](Dict) are.
 import Basics exposing (Bool, Int, Ord)
 import Dict
 import List exposing ((::))
-import Maybe exposing (Maybe(..))
 
 
 {-| Represents a set of unique values. So `(Set Int)` is a set of integers and
 `(Set String)` is a set of strings.
 -}
-type Set t =
-  Set_nuni_builtin (Dict.Dict t ())
+type Set t
+    = Set_nuni_builtin (Dict.Dict t ())
 
 
 {-| Create an empty set.
 -}
 empty : Set a
 empty =
-  Set_nuni_builtin Dict.empty
+    Set_nuni_builtin Dict.empty
 
 
 {-| Create a set with one value.
 -}
 singleton : Ord a => a -> Set a
 singleton key =
-  Set_nuni_builtin (Dict.singleton key ())
+    Set_nuni_builtin (Dict.singleton key ())
 
 
 {-| Insert a value into a set.
 -}
 insert : Ord a => a -> Set a -> Set a
 insert key (Set_nuni_builtin dict) =
-  Set_nuni_builtin (Dict.insert key () dict)
+    Set_nuni_builtin (Dict.insert key () dict)
 
 
 {-| Remove a value from a set. If the value is not found, no changes are made.
 -}
 remove : Ord a => a -> Set a -> Set a
 remove key (Set_nuni_builtin dict) =
-  Set_nuni_builtin (Dict.remove key dict)
+    Set_nuni_builtin (Dict.remove key dict)
 
 
 {-| Determine if a set is empty.
 -}
 isEmpty : Set a -> Bool
 isEmpty (Set_nuni_builtin dict) =
-  Dict.isEmpty dict
+    Dict.isEmpty dict
 
 
 {-| Determine if a value is in a set.
 -}
 member : Ord a => a -> Set a -> Bool
 member key (Set_nuni_builtin dict) =
-  Dict.member key dict
+    Dict.member key dict
 
 
 {-| Determine the number of elements in a set.
 -}
 size : Set a -> Int
 size (Set_nuni_builtin dict) =
-  Dict.size dict
+    Dict.size dict
 
 
 {-| Get the union of two sets. Keep all values.
 -}
 union : Ord a => Set a -> Set a -> Set a
 union (Set_nuni_builtin dict1) (Set_nuni_builtin dict2) =
-  Set_nuni_builtin (Dict.union dict1 dict2)
+    Set_nuni_builtin (Dict.union dict1 dict2)
 
 
 {-| Get the intersection of two sets. Keeps values that appear in both sets.
 -}
 intersect : Ord a => Set a -> Set a -> Set a
 intersect (Set_nuni_builtin dict1) (Set_nuni_builtin dict2) =
-  Set_nuni_builtin (Dict.intersect dict1 dict2)
+    Set_nuni_builtin (Dict.intersect dict1 dict2)
 
 
 {-| Get the difference between the first set and the second. Keeps values
@@ -115,42 +114,42 @@ that do not appear in the second set.
 -}
 diff : Ord a => Set a -> Set a -> Set a
 diff (Set_nuni_builtin dict1) (Set_nuni_builtin dict2) =
-  Set_nuni_builtin (Dict.diff dict1 dict2)
+    Set_nuni_builtin (Dict.diff dict1 dict2)
 
 
 {-| Convert a set into a list, in no particular order.
 -}
 toList : Set a -> List a
 toList (Set_nuni_builtin dict) =
-  Dict.keys dict
+    Dict.keys dict
 
 
 {-| Convert a list into a set, removing any duplicates.
 -}
 fromList : Ord a => List a -> Set a
 fromList list =
-  List.foldl insert empty list
+    List.foldl insert empty list
 
 
 {-| Fold over the values in a set, in the order of `toList`.
 -}
 foldl : (a -> b -> b) -> b -> Set a -> b
 foldl func initialState (Set_nuni_builtin dict) =
-  Dict.foldl (\key _ state -> func key state) initialState dict
+    Dict.foldl (\key _ state -> func key state) initialState dict
 
 
 {-| Fold over the values in a set, in the reverse order of `toList`.
 -}
 foldr : (a -> b -> b) -> b -> Set a -> b
 foldr func initialState (Set_nuni_builtin dict) =
-  Dict.foldr (\key _ state -> func key state) initialState dict
+    Dict.foldr (\key _ state -> func key state) initialState dict
 
 
 {-| Map a function onto a set, creating a new set with no duplicates.
 -}
 map : (Ord a, Ord b) => (a -> b) -> Set a -> Set b
 map func set =
-  fromList (foldl (\x xs -> func x :: xs) [] set)
+    fromList (foldl (\x xs -> func x :: xs) [] set)
 
 
 {-| Only keep elements that pass the given test.
@@ -169,16 +168,16 @@ map func set =
 -}
 filter : Ord a => (a -> Bool) -> Set a -> Set a
 filter isGood (Set_nuni_builtin dict) =
-  Set_nuni_builtin (Dict.filter (\key _ -> isGood key) dict)
+    Set_nuni_builtin (Dict.filter (\key _ -> isGood key) dict)
 
 
 {-| Create two new sets. The first contains all the elements that passed the
 given test, and the second contains all the elements that did not.
 -}
-partition : Ord a => (a -> Bool) -> Set a -> (Set a, Set a)
+partition : Ord a => (a -> Bool) -> Set a -> ( Set a, Set a )
 partition isGood (Set_nuni_builtin dict) =
-  let
-    (dict1, dict2) =
-      Dict.partition (\key _ -> isGood key) dict
-  in
-    (Set_nuni_builtin dict1, Set_nuni_builtin dict2)
+    let
+        ( dict1, dict2 ) =
+            Dict.partition (\key _ -> isGood key) dict
+    in
+    ( Set_nuni_builtin dict1, Set_nuni_builtin dict2 )

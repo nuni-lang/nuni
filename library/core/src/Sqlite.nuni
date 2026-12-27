@@ -8,8 +8,6 @@ module Sqlite exposing
 {-| Databases of [SQLite](https://www.sqlite.org), which is part of the program.
 
     import Sqlite exposing (Database)
-    import Sqlite.Decode as Decode
-    import Sqlite.Encode as Encode
 
     main : Task String ()
     main =
@@ -24,10 +22,7 @@ module Sqlite exposing
 
     add : String -> Database -> Task Sqlite.Error Int
     add url database =
-        Sqlite.first Decode.int
-            "insert into links (url) values (:url) returning id"
-            [ ( "url", Encode.string url ) ]
-            database
+        Sqlite.first "insert into links (url) values (:url) returning id" { url = url } database
             |> Task.map (Maybe.withDefault 0)
 
 
@@ -37,6 +32,25 @@ module Sqlite exposing
 
 
 # Statements
+
+The values for a statement are a record, whose fields are the `:names` in it. They are never part of the text, so nothing in them can
+change what the statement does. A statement without values gets `{}`.
+
+A row is read as the type that the function says it gives:
+
+  - A record finds its columns by their names. `createdAt` is also `created_at`. Columns without a field are skipped, but a field without a column
+    is an error, also if it is a `Maybe`.
+  - A tuple or a list has the columns in their order.
+  - Anything else is the value of the only column, as in `select count(*) from links`.
+
+| SQLite | nuni |
+| --- | --- |
+| `integer` | `Int`, `Float`, or `Bool` if it is 0 or 1 |
+| `real` | `Float` |
+| `text` | `String`, and what is a string in JSON, such as `Instant`, `Date` or an enum that derives `Encode` and `Decode` |
+| `blob` | `Bytes` |
+| `text` with JSON | a list, a record, a `Dict` and so on: they are written like that, and read from it |
+| `null` | `Nothing` |
 
 @docs query, stream, first, execute
 
@@ -53,14 +67,15 @@ module Sqlite exposing
 -}
 
 import Basics exposing (..)
+import Codec exposing (Decode, Encode)
 import Nuni.Kernel.Host
-import Host exposing (Sql(..), SqlDecoder(..), SqlMistake(..), Step(..), Stream(..))
-import List exposing ((::))
+import Host exposing (Step(..), Stream(..))
+import List
 import Maybe exposing (Maybe(..))
 import Path exposing (Path)
 import Result exposing (Result(..))
-import Sqlite.Decode as Decode
-import Sqlite.Encode as Encode
+import Sqlite.Rows as Rows
+import Sqlite.Values as Values
 import String exposing (String)
 import Task exposing (Task)
 
@@ -73,12 +88,13 @@ type Database
 
 
 {-| `Conflict` is a rule of the tables that refused a change: something that has to be unique, is there twice, or a
-row that another refers to is not there. `Mismatch` is a row the decoder does not read. `Refused` is a mistake in
+row that another refers to is not there. `Mismatch` is a row that is not what the type says. If the statement was to change something, it
+has. `Refused` is a mistake in
 the statement or its values. `Failed` is all else, such as a full disk, or a file that is no database.
 -}
 type Error
     = Conflict String
-    | Mismatch { column : String, reason : String }
+    | Mismatch String
     | Refused { sql : String, reason : String }
     | Failed String
 
@@ -91,12 +107,8 @@ errorToString error =
         Conflict reason ->
             reason
 
-        Mismatch { column, reason } ->
-            if column == "" then
-                reason
-
-            else
-                "column " ++ column ++ ": " ++ reason
+        Mismatch reason ->
+            reason
 
         Refused { sql, reason } ->
             reason ++ ", in: " ++ sql
@@ -122,11 +134,11 @@ beside it (`links.db-wal`), so that nobody who reads waits for one who writes, a
 -}
 withDatabase : Path -> (Error -> x) -> (Database -> Task x a) -> Task x a
 withDatabase path failure use =
-    if Path.toString path == "" then
+    if Host.pathText path == "" then
         Task.fail (failure (Failed "a database needs a path"))
 
     else
-        with (Path.toString path) failure use
+        with (Host.pathText path) failure use
 
 
 {-| The same with a new database in memory, which is gone at the end: for tests.
@@ -154,38 +166,57 @@ with path failure use =
         use
 
 
-{-| All rows a statement gives.
+{-| All rows of a statement. For what may be large there is `stream`.
 
     byUser : Int -> Database -> Task Sqlite.Error (List Link)
     byUser user =
-        Sqlite.query link
-            "select id, url, note from links where user = :user order by id"
-            [ ( "user", Encode.int user ) ]
+        Sqlite.query "select id, url, note from links where user = :user order by id" { user = user }
 
-The values are never part of the text, so nothing in them can change what the statement does. Each `:name` in the
-text needs one value, and each value its `:name`.
+Many rows are added by one statement if it gets them as JSON:
+
+    Sqlite.execute
+        """
+        insert into hits (page, at)
+        select value ->> 'page', value ->> 'at' from json_each(:hits)
+        """
+        { hits = hits }
 
 A statement on its own may run on any connection to the database, so functions that tell what the last one did, such
 as `last_insert_rowid()`, only work in a `transaction`. Better let the statement itself tell, with `returning`.
 
 -}
-query : Decode.Decoder a -> String -> List ( String, Encode.Value ) -> Database -> Task Error (List a)
-query (SqlDecoder run) sql values database =
-    ask rowsOf database sql (pushAll values "") (\_ rows -> rowsFrom run rows (countOf rows 1) 1 (countOf rows 0) [])
+query : (Encode p, Decode a) => String -> p -> Database -> Task Error (List a)
+query sql values database =
+    with_ sql values (\text -> ask rowsOf database sql text (\_ rows -> rowsFrom rows 0 []))
 
 
-rowsFrom : (String -> Int -> Int -> Result SqlMistake a) -> String -> Int -> Int -> Int -> List a -> Result Error (List a)
-rowsFrom run rows columns row last done =
-    if row > last then
+{-| Goes on with the values as the runtime takes them.
+-}
+with_ : Encode p => String -> p -> (String -> Task Error a) -> Task Error a
+with_ sql values next =
+    Task.defer
+        (\_ ->
+            case Values.toText values of
+                Just text ->
+                    next text
+
+                Nothing ->
+                    Task.fail (Refused { sql = sql, reason = "the values have to be a record, such as { id = 5 }" })
+        )
+
+
+rowsFrom : Decode a => String -> Int -> List a -> Result Error (List a)
+rowsFrom rows i done =
+    if i >= Rows.count rows then
         Ok done
 
     else
-        case run rows (row * columns) -1 of
+        case Codec.decode (Rows.row rows i) of
             Ok a ->
-                rowsFrom run rows columns (row + 1) last (List.push a done)
+                rowsFrom rows (i + 1) (List.push a done)
 
-            Err (SqlMistake column reason) ->
-                Err (Mismatch { column = column, reason = reason })
+            Err problem ->
+                Err (Mismatch (Codec.problemToString problem))
 
 
 {-| The rows of a query as a stream, for results too large for a list. Each run reads one snapshot, a few
@@ -195,59 +226,43 @@ Only read statements on a file database work here. A database in memory, a trans
 seventeenth stream on the same database all give `Failed` without waiting for another stream to end.
 
 -}
-stream : Decode.Decoder a -> String -> List ( String, Encode.Value ) -> Database -> Stream Error a
-stream (SqlDecoder run) sql values ((Database id _) as database) =
+stream : (Encode p, Decode a) => String -> p -> Database -> Stream Error a
+stream sql values ((Database id _) as database) =
     Stream
         (\scope ->
             Host.acquire scope
-                (ask startStream database sql (pushAll values "") (\number _ -> Ok (Database id number)))
+                (with_ sql values (\text -> ask startStream database sql text (\number _ -> Ok (Database id number))))
                 (ending endStream)
-                |> Task.andThen (pull run sql)
+                |> Task.andThen (pull sql)
         )
 
 
-pull : (String -> Int -> Int -> Result SqlMistake a) -> String -> Database -> Task Error (Step Error a)
-pull run sql cursor =
+pull : Decode a => String -> Database -> Task Error (Step Error a)
+pull sql cursor =
     askFor sql moreRows cursor "" ""
         (\done rows ->
-            if countOf rows 0 == 0 then
+            if Rows.count rows == 0 then
                 Ok End
 
             else
-                rowsFrom run rows (countOf rows 1) 1 (countOf rows 0) []
-                    |> Result.map (\list -> More list (if done == 1 then Task.succeed End else pull run sql cursor))
+                rowsFrom rows 0 [] |> Result.map (\list -> More list (if done == 1 then Task.succeed End else pull sql cursor))
         )
 
 
 {-| The first row, if there is any. This is also for a change that tells of itself:
 `insert into links (url) values (:url) returning id`.
 -}
-first : Decode.Decoder a -> String -> List ( String, Encode.Value ) -> Database -> Task Error (Maybe a)
-first (SqlDecoder run) sql values database =
-    ask firstOf
-        database
-        sql
-        (pushAll values "")
-        (\_ rows ->
-            if countOf rows 0 == 0 then
-                Ok Nothing
-
-            else
-                case run rows (countOf rows 1) -1 of
-                    Ok a ->
-                        Ok (Just a)
-
-                    Err (SqlMistake column reason) ->
-                        Err (Mismatch { column = column, reason = reason })
-        )
+first : (Encode p, Decode a) => String -> p -> Database -> Task Error (Maybe a)
+first sql values database =
+    with_ sql values (\text -> ask firstOf database sql text (\_ rows -> rowsFrom rows 0 [] |> Result.map List.head))
 
 
 {-| Run a statement for what it does: how many rows it inserted, updated or deleted. Once the task succeeds, the
 change is on the disk.
 -}
-execute : String -> List ( String, Encode.Value ) -> Database -> Task Error Int
+execute : Encode p => String -> p -> Database -> Task Error Int
 execute sql values database =
-    ask changesOf database sql (pushAll values "") (\n _ -> Ok n)
+    with_ sql values (\text -> ask changesOf database sql text (\n _ -> Ok n))
 
 
 {-| Several statements that all happen, or none. The function gets the database to use in it; if its task fails or
@@ -292,7 +307,7 @@ migrate : List String -> Database -> Task Error ()
 migrate steps =
     transaction identity
         (\database ->
-            first (SqlDecoder (\rows start _ -> Ok (intAt rows start))) "pragma user_version" [] database
+            first "pragma user_version" {} database
                 |> Task.andThen
                     (\found ->
                         let
@@ -435,54 +450,3 @@ ending what (Database id token) =
 sqlite : Int -> Int -> Int -> String -> String -> (Int -> String -> Int) -> Int
 sqlite =
     Nuni.Kernel.Host.sql
-
-
-pushAll : List ( String, Encode.Value ) -> String -> String
-pushAll values text =
-    case values of
-        [] ->
-            text
-
-        ( name, value ) :: rest ->
-            pushAll rest
-                (case value of
-                    SqlNull ->
-                        pushInt text name 0 0
-
-                    SqlInt n ->
-                        pushInt text name 1 n
-
-                    SqlFloat x ->
-                        pushFloat text name x
-
-                    SqlText s ->
-                        pushText text name 3 s
-
-                    SqlBytes s ->
-                        pushText text name 4 s
-                )
-
-
-pushInt : String -> String -> Int -> Int -> String
-pushInt =
-    Nuni.Kernel.Host.sqlPushInt
-
-
-pushFloat : String -> String -> Float -> String
-pushFloat =
-    Nuni.Kernel.Host.sqlPushFloat
-
-
-pushText : String -> String -> Int -> String -> String
-pushText =
-    Nuni.Kernel.Host.sqlPushText
-
-
-countOf : String -> Int -> Int
-countOf =
-    Nuni.Kernel.Host.sqlCount
-
-
-intAt : String -> Int -> Int
-intAt =
-    Nuni.Kernel.Host.sqlInt

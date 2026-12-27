@@ -93,8 +93,8 @@ main =
                 , Tls.connect nowhere say (task "Tls.connect")
                 , Udp.open nowhere say (task "Udp.open")
                 , Http.Client.get url |> Http.Client.open say (task "Client.open")
-                , Http.serve { host = "127.0.0.1", port = 1, limit = 1 } (\_ -> called "Http.serve" (Task.succeed (Http.status 200))) |> Task.mapError say
-                , Tcp.listen { host = "127.0.0.1", port = 1, limit = 1 } (\_ -> called "Tcp.listen" (Task.succeed ())) |> Task.mapError say
+                , Http.serve (Http.config { host = "127.0.0.1", port = 1 } |> Http.withLimit 1) (\_ -> called "Http.serve" (Task.succeed (Http.status 200))) |> Task.mapError say
+                , Tcp.listen (Tcp.config { host = "127.0.0.1", port = 1 } |> Tcp.withLimit 1) (\_ -> called "Tcp.listen" (Task.succeed ())) |> Task.mapError say
                 ]
 
             streams : List (Stream String Int)

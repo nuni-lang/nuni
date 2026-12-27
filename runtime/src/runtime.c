@@ -6,7 +6,7 @@ static int64_t nuni_tag(nuni_w v) {
 /* The tag of a value of a union whose only constructor with fields is `k`: no load. */
 static inline int64_t nuni_tag_or(nuni_w v, int64_t k) { return (v & 1) ? (int64_t)(v >> 1) : k; }
 
-/* A C truth value as a `Bool`: `True` is tag 0. */
+/* A C truth value as a `Bool`. */
 static int64_t nuni_bool(int c) { return c ? NUNI_TRUE : NUNI_FALSE; }
 
 /* Unsigned arithmetic gives the low 64 bits without signed overflow. */
@@ -114,13 +114,6 @@ static int64_t nuni_int_compare(int64_t a, int64_t b) { return a < b ? NUNI_LT :
 /* A value as itself: a `Char` is its scalar value. */
 static int64_t nuni_same(int64_t a) { return a; }
 
-/* Equality on functions traps at runtime. */
-static int64_t nuni_fn_eq(nuni_w a, nuni_w b) {
-    (void)a;
-    (void)b;
-    nuni_trap("function-equality", 14);
-}
-
 /* Strings. */
 
 static int64_t nuni_str_len(nuni_w s) { return (int64_t)NUNI_F(s)[0]; }
@@ -129,7 +122,7 @@ static inline const char *nuni_str_bytes(nuni_w s) {
     return (const char *)(NUNI_F(s) + 1);
 }
 
-static nuni_w nuni_str_new(int64_t len, char **bytes) {
+static inline nuni_w nuni_str_new(int64_t len, char **bytes) {
     nuni_w s = nuni_obj(NUNI_STRING, 0, 0, 1 + ((size_t)len + 7) / 8);
     NUNI_F(s)[0] = (nuni_w)len;
     *bytes = (char *)(NUNI_F(s) + 1);
@@ -507,7 +500,14 @@ static nuni_w nuni_str_slice(int64_t from, int64_t to, nuni_w s) {
 /* A single-byte separator lets us size a block without repeating a substring search. */
 static size_t nuni_byte_count(const char *b, int64_t n, char byte) {
     size_t count = 0;
-    for (int64_t i = 0; i < n; i++) count += b[i] == byte;
+    int64_t i = 0;
+    /* A byte holds the count of so few, so the C compiler counts many at once. */
+    for (; n - i >= 128; i += 128) {
+        uint8_t some = 0;
+        for (int k = 0; k < 128; k++) some += b[i + k] == byte;
+        count += some;
+    }
+    for (; i < n; i++) count += b[i] == byte;
     return count;
 }
 
@@ -702,63 +702,36 @@ static inline uint64_t nuni_bytes_of(uint64_t w, char c) {
     return ~(((w & low) + low) | w | low);
 }
 
-/* The first CR or LF of `b` from `i` on, or `n`. */
+/* The first LF of `b` from `i` on, or `n`. Most lines are short: a call of `memchr` for each would cost more than they do. */
 static inline int64_t nuni_line_end(const char *b, int64_t n, int64_t i) {
 #ifdef __SSE2__
-    for (; n - i >= 16; i += 16) {
-        nuni_v16 v = nuni_load16(b + i);
-        unsigned mask = nuni_bits16((nuni_v16)(v == '\r') | (nuni_v16)(v == '\n'));
+    for (int64_t far = i + 64; n - i >= 16; i += 16) {
+        if (i >= far) break;
+        unsigned mask = nuni_bits16((nuni_v16)(nuni_load16(b + i) == '\n'));
         if (mask) return i + __builtin_ctz(mask);
     }
 #endif
-    for (; n - i >= 8; i += 8) {
+    for (int64_t far = i + 64; n - i >= 8 && i < far; i += 8) {
         uint64_t w;
         memcpy(&w, b + i, 8);
-        uint64_t ends = nuni_bytes_of(w, '\r') | nuni_bytes_of(w, '\n');
+        uint64_t ends = nuni_bytes_of(w, '\n');
         if (ends) return i + __builtin_ctzll(ends) / 8;
     }
-    while (i < n && b[i] != '\r' && b[i] != '\n') i++;
-    return i;
+    const char *at = memchr(b + i, '\n', (size_t)(n - i));
+    return at == NULL ? n : at - b;
 }
 
-/* The line ends of `b`, CRLF being one. */
-static int64_t nuni_line_ends(const char *b, int64_t n) {
-    int64_t ends = 0, i = 0;
-    /* An LF is an end, as is a CR unless an LF follows: the byte after each is read with it. */
-#ifdef __SSE2__
-    /* Count up to 255 ends per lane before adding the lanes together. */
-    while (n - i > 16) {
-        int64_t stop = n - i > 255 * 16 ? i + 255 * 16 : n - 1;
-        nuni_v16 counts = {0};
-        for (; stop - i >= 16; i += 16) {
-            nuni_v16 v = nuni_load16(b + i), after = nuni_load16(b + i + 1);
-            counts -= (nuni_v16)((v == '\n') | ((v == '\r') & (after != '\n')));
-        }
-        for (int k = 0; k < 16; k++) ends += counts[k];
-    }
-#endif
-    for (; n - i >= 9; i += 8) {
-        uint64_t w, after;
-        memcpy(&w, b + i, 8);
-        memcpy(&after, b + i + 1, 8);
-        uint64_t at = nuni_bytes_of(w, '\n') | (nuni_bytes_of(w, '\r') & ~nuni_bytes_of(after, '\n'));
-        ends += (int64_t)(((at >> 7) * UINT64_C(0x0101010101010101)) >> 56);
-    }
-    for (; i < n; i++) ends += b[i] == '\n' || (b[i] == '\r' && (i + 1 == n || b[i + 1] != '\n'));
-    return ends;
-}
-
+/* A line ends with LF or CRLF, the last one also where the text does. */
 static nuni_list nuni_str_lines(nuni_w s) {
     const char *b = nuni_str_bytes(s);
     int64_t n = nuni_str_len(s);
-    nuni_w list = nuni_list_block((size_t)nuni_line_ends(b, n) + 1, 0, 1, 1);
-    for (int64_t i = 0;;) {
-        int64_t start = i;
-        i = nuni_line_end(b, n, i);
+    if (!n) return NUNI_NO_LIST;
+    nuni_w list = nuni_list_block(nuni_byte_count(b, n, '\n') + (b[n - 1] != '\n'), 0, 1, 1);
+    for (int64_t start = 0; start < n;) {
+        int64_t end = nuni_line_end(b, n, start);
         nuni_block *block = NUNI_BLOCK(list);
-        block->at[block->end++] = nuni_str_piece(s, start, i);
-        if (i == n) break;
-        if (b[i++] == '\r' && i < n && b[i] == '\n') i++;
+        block->at[block->end++] = nuni_str_piece(s, start, end - (end < n && end > start && b[end - 1] == '\r'));
+        start = end + 1;
     }
     return nuni_list_end(list, NUNI_NO_LIST);
 }
@@ -915,7 +888,8 @@ static nuni_w nuni_parse_float(nuni_w s) {
         return nuni_just_number(nuni_float_word(NAN));
     double x;
     const char *end = nuni_read_decimal(b, b + n, &x, 0);
-    return end == b + n ? nuni_just_number(nuni_float_word(x)) : NUNI_NOTHING_WORD;
+    /* Digits for more than a Float holds are none. */
+    return end == b + n && !isinf(x) ? nuni_just_number(nuni_float_word(x)) : NUNI_NOTHING_WORD;
 }
 
 static char nuni_escape(char c, char quote) {
@@ -982,8 +956,16 @@ static _Noreturn nuni_w nuni_todo(nuni_w message) {
     nuni_turn();
     nuni_flush();
     nuni_say("trap todo: ", nuni_str_bytes(message), (size_t)nuni_str_len(message));
+    nuni_say_where();
     nuni_show();
     _exit(12);
+}
+
+/* A place outside of a list that is written to. */
+static _Noreturn nuni_list nuni_list_outside(int64_t place, int64_t size) {
+    char kind[80];
+    snprintf(kind, sizeof kind, "out-of-range: place %lld of a list of %lld", (long long)place, (long long)size);
+    nuni_trap(kind, 10);
 }
 
 /* Application of an unknown function to `n` arguments, consuming both: exactly its arity
@@ -1066,6 +1048,7 @@ NUNI_UNINSTRUMENTED static void nuni_on_fault(int sig, siginfo_t *info, void *co
         nuni_show();
         nuni_flush_last();
         nuni_write(2, line, sizeof line - 1);
+        nuni_say_where();
         _exit(20);
     }
     signal(sig, SIG_DFL);

@@ -252,7 +252,7 @@ impl Server {
                 Ok(loaded) => {
                     let result = loaded.check(Retain::InterfacesOnly);
                     for m in &result.modules {
-                        if !loaded.own(m) || m.diagnostics.is_empty() {
+                        if !loaded.own(m) || m.diagnostics.is_empty() && m.warnings.is_empty() {
                             continue;
                         }
                         let Some(file) = loaded.path(m) else { continue };
@@ -260,6 +260,7 @@ impl Server {
                         let open = self.open.contains_key(&file);
                         let shown =
                             m.diagnostics.iter().filter(|d| open || d.code != codes::BLOCKED_BY);
+                        let shown = shown.chain(m.warnings.iter().filter(|_| open));
                         let shown: Vec<String> =
                             shown.map(|d| self.encoding.diagnostic(m, d)).collect();
                         if !shown.is_empty() {
@@ -357,7 +358,12 @@ impl Encoding {
 
     fn diagnostic(self, m: &ModuleOutcome, d: &Diagnostic) -> String {
         let range = self.place(m, ByteRange::new(d.primary.start, d.primary.end));
-        let severity = if d.kind == DiagKind::Note { 3 } else { 1 };
+        // An editor shows what is of no use in gray.
+        let severity = match d.kind {
+            DiagKind::Warning => r#"4,"tags":[1]"#,
+            DiagKind::Note => "3",
+            DiagKind::Error | DiagKind::Limit | DiagKind::Internal => "1",
+        };
         let mut message = d.message.clone();
         if let Some(e) = &d.explained {
             if e.above.starts_with(&message) {

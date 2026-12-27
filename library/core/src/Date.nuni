@@ -39,8 +39,8 @@ import Result
 import String exposing (String)
 
 
-{-| A day from the year -999,999 to 999,999, by the calendar we use now also for the time before it was introduced. Inside it is the number of
-days since 1 January 1970.
+{-| A day by the calendar we use now, also for the time before it was introduced. They go as far as `Instant` does, to about 290,000 years before
+and after now. Inside it is the number of days since 1 January 1970.
 -}
 type Date
     = Date Int
@@ -88,7 +88,7 @@ type Weekday
     deriving (Ord)
 
 
-{-| A year, a month and a day of it, or `Nothing` if the month has no such day.
+{-| A year, a month and a day of it, or `Nothing` if there is no such day.
 
     Date.from 2028 February 29
     -- Just that day
@@ -103,7 +103,15 @@ from y m d =
         Nothing
 
     else
-        Just (Date (daysTo y (monthToInt m) d))
+        let
+            days =
+                daysTo y (monthToInt m) d
+        in
+        if days < first || days > last then
+            Nothing
+
+        else
+            Just (Date days)
 
 
 {-| Read `2026-12-26`.
@@ -342,14 +350,7 @@ addMonths n (Date days) =
         then_ =
             modBy 12 count + 1
     in
-    if there < -999999 then
-        Date first
-
-    else if there > 999999 then
-        Date last
-
-    else
-        Date (daysTo there then_ (min d (daysIn there then_)))
+    Date (clamp first last (daysTo there then_ (min d (daysIn there then_))))
 
 
 {-| The same day so many years later, or 28 February for the 29th if there is none.
@@ -380,14 +381,17 @@ fromUnixDays n =
     Date (clamp first last n)
 
 
+-- The days of the first and the last `Instant`, so that each of those has its day.
+
+
 first : Int
 first =
-    daysTo -999999 1 1
+    -106751992
 
 
 last : Int
 last =
-    daysTo 999999 12 31
+    106751991
 
 
 daysIn : Int -> Int -> Int

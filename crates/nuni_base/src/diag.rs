@@ -64,6 +64,9 @@ pub enum DiagKind {
     /// Why the import graph decided a module's verdict (an import cycle, a failed import).
     /// It decides nothing: no verdict, first-error or exit rule counts it.
     Note,
+    /// Something of a right program that is of no use, such as an import. It decides nothing, and
+    /// is never among a module's diagnostics but beside them.
+    Warning,
 }
 
 /// A stable diagnostic code. The numeric value is part of the spec's diagnostics appendix
@@ -203,6 +206,8 @@ pub mod codes {
     pub const DUPLICATE_INSTANCE: DiagCode = DiagCode(3046);
     /// A class that is its own superclass, directly or not.
     pub const SUPERCLASS_CYCLE: DiagCode = DiagCode(3047);
+    /// An import, or a name of its `exposing` list, that nothing uses: no error.
+    pub const UNUSED_IMPORT: DiagCode = DiagCode(3048);
 
     // 4xxx — types.
     /// Two types that do not unify.
@@ -356,6 +361,11 @@ impl Diagnostic {
     /// A note in `phase` at `primary`: why the import graph decided a verdict.
     pub fn note(phase: Phase, code: DiagCode, primary: Span, message: impl Into<String>) -> Self {
         Diagnostic { kind: DiagKind::Note, ..Diagnostic::error(phase, code, primary, message) }
+    }
+
+    /// What is no error but of no use, in `phase` at `primary`.
+    pub fn warning(phase: Phase, code: DiagCode, primary: Span, message: impl Into<String>) -> Self {
+        Diagnostic { kind: DiagKind::Warning, ..Diagnostic::error(phase, code, primary, message) }
     }
 
     /// An internal compiler error.

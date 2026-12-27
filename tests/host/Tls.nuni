@@ -48,7 +48,7 @@ said =
 
 tell : String -> Tcp.Connection -> Task String ()
 tell what connection =
-    Sink.write (Bytes.fromString (what ++ "\n")) connection.output |> said
+    Sink.write (Bytes.fromString (what ++ "\n")) (Tcp.output connection) |> said
 
 
 {-| What the server answers to a line. -}
@@ -56,7 +56,7 @@ ask : String -> Tcp.Connection -> Task String Bytes
 ask what connection =
     do
         tell what connection
-        Stream.collect connection.input |> said
+        Stream.collect (Tcp.input connection) |> said
 
 
 text : Bytes -> String
@@ -91,10 +91,10 @@ give what piece count connection =
     do
         tell what connection
         Stream.fromList (List.map (\k -> bytes (k * piece) piece) (List.range 0 (count - 1)))
-            |> Stream.into connection.output
+            |> Stream.into (Tcp.output connection)
             |> said
         Tcp.finish connection
-        Stream.collect connection.input |> said
+        Stream.collect (Tcp.input connection) |> said
 
 
 {-| TLS after a line without it. -}
@@ -105,7 +105,7 @@ later kind host use =
         (\connection ->
             do
                 tell "start" connection
-                answer <- Stream.first (Stream.lines connection.input) |> said
+                answer <- Stream.first (Stream.lines (Tcp.input connection)) |> said
                 if answer == Just "go" then
                     Tls.secure host Tls.errorToString use connection
 
@@ -140,10 +140,10 @@ main =
                             Task.concurrent
                                 [ Stream.fromList (List.range 1 5000)
                                     |> Stream.map (\n -> Bytes.fromString (String.fromInt n ++ "\n"))
-                                    |> Stream.into connection.output
+                                    |> Stream.into (Tcp.output connection)
                                     |> said
                                     |> Task.map (\_ -> 0)
-                                , Stream.lines connection.input
+                                , Stream.lines (Tcp.input connection)
                                     |> Stream.take 5000
                                     |> Stream.fold (\line sum -> sum + Maybe.withDefault 0 (String.toInt line)) 0
                                     |> said
@@ -157,7 +157,7 @@ main =
                 (\connection ->
                     do
                         tell "send 300000" connection
-                        Stream.mapError Stream.errorToString connection.input
+                        Stream.mapError Stream.errorToString (Tcp.input connection)
                             |> Stream.into (Sink.mapError File.errorToString (File.sink (Path.from "files/got")))
                         File.readBytes (Path.from "files/got") |> Task.mapError File.errorToString
                 )
@@ -168,7 +168,7 @@ main =
                 (\connection ->
                     do
                         tell "wait " connection
-                        Stream.collect connection.input |> said |> Task.timeout (Duration.milliseconds 50)
+                        Stream.collect (Tcp.input connection) |> said |> Task.timeout (Duration.milliseconds 50)
                 )
             )
             Debug.toString
@@ -177,7 +177,7 @@ main =
                 (\connection ->
                     do
                         tell "take 9" connection
-                        gone <- Sink.write long connection.output |> said |> Task.timeout (Duration.milliseconds 30)
+                        gone <- Sink.write long (Tcp.output connection) |> said |> Task.timeout (Duration.milliseconds 30)
                         after <- tell "more" connection |> Task.attempt
                         Task.succeed ( gone, after )
                 )

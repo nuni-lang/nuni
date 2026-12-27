@@ -160,14 +160,14 @@ No source directory of the project has a module of this name, and no package it 
 import Jsn.Decode
 
 one =
-    1
+    Json.Decode.string
 ```
 
 ```nuni
 import Json.Decode
 
 one =
-    1
+    Json.Decode.string
 ```
 
 ## 2002 AMBIGUOUS IMPORT
@@ -280,14 +280,14 @@ The module does not expose this name: it can have another, or be private to that
 import String exposing (size)
 
 one =
-    1
+    size "a"
 ```
 
 ```nuni
 import String exposing (length)
 
 one =
-    1
+    length "a"
 ```
 
 ## 3013 AMBIGUOUS NAME
@@ -518,6 +518,28 @@ instance Shape Square where
 
     name _ =
         "square"
+```
+
+## 3048 NOT USED
+
+An import, or a name of its `exposing` list, that nothing in the module uses. It is no error: the program is as good with it. `nuni check` says so once there are no errors, and `nuni check --fix` removes it.
+
+```nuni
+module Main exposing (total)
+
+import Dict exposing (Dict)
+
+total : Int
+total =
+    List.sum [ 1, 2, 3 ]
+```
+
+```nuni
+module Main exposing (total)
+
+total : Int
+total =
+    List.sum [ 1, 2, 3 ]
 ```
 
 ## 4001 TYPE MISMATCH

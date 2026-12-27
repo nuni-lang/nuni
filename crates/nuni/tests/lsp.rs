@@ -389,7 +389,13 @@ fn standalone_format_fixes_and_encoding() {
         assert!(at(&e.diagnostics(&u), "diagnostics").as_array().unwrap().is_empty());
         let def = e.query(&u, "definition", 1, col + 1, "");
         pos(at(&def, "result.range.start"), 0, 0);
-        e.change(&u, "hello=42", 5);
+        e.change(&u, "import Dict\n\nhello = 1\n", 5);
+        let d = e.diagnostics(&u);
+        assert_eq!(at(&d, "diagnostics.0.severity"), &Value::Number("4".into()));
+        let actions = e.query(&u, "codeAction", 0, 1, r#","range":{"start":{"line":0,"character":1},"end":{"line":0,"character":1}}"#);
+        let edits = at(&actions, "result.0.edit.changes").get(&u).unwrap();
+        assert_eq!(string(edits, "0.newText"), "");
+        e.change(&u, "hello=42", 6);
         let formatted = e.query(&u, "formatting", 0, 0, "");
         assert!(string(&formatted, "result.0.newText").contains("hello ="));
         pos(at(&formatted, "result.0.range.end"), 0, 8);

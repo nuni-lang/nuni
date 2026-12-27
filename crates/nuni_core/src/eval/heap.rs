@@ -471,7 +471,7 @@ impl<'c> Heap<'c> {
                         return Ok(false);
                     }
                 }
-                (Obj::Closure { .. } | Obj::Pap { .. }, _) => return Err(Trap::FunctionEquality),
+                (Obj::Closure { .. } | Obj::Pap { .. }, _) => return Err(Trap::Internal("functions are compared".into())),
                 _ => return Ok(false),
             }
         }

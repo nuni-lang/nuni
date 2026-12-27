@@ -335,6 +335,7 @@ fn diag_kind(k: DiagKind) -> &'static str {
         DiagKind::Limit => "limit",
         DiagKind::Internal => "internal",
         DiagKind::Note => "note",
+        DiagKind::Warning => "warning",
     }
 }
 

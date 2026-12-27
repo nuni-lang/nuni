@@ -50,20 +50,20 @@ pub struct Module<'a> {
     pub file: FileId,
 }
 
-/// `True`'s tag: `type Bool = True | False` (`Basics`).
-pub const TRUE: u32 = 0;
-/// `False`'s tag.
-pub const FALSE: u32 = 1;
+/// `False`'s tag: `type Bool = False | True` (`Basics`).
+pub const FALSE: u32 = 0;
+/// `True`'s tag.
+pub const TRUE: u32 = 1;
 /// `LT`'s tag: `type Order = LT | EQ | GT` (`Basics`).
 pub const LT: u32 = 0;
 /// `EQ`'s tag.
 pub const EQ: u32 = 1;
 /// `GT`'s tag.
 pub const GT: u32 = 2;
-/// `Just`'s tag: `type Maybe a = Just a | Nothing` (`Maybe`).
-pub const JUST: u32 = 0;
+/// `Just`'s tag: `type Maybe a = Nothing | Just a` (`Maybe`).
+pub const JUST: u32 = 1;
 /// `Nothing`'s tag.
-pub const NOTHING: u32 = 1;
+pub const NOTHING: u32 = 0;
 /// `[]`'s tag ([`UnionId::LIST`]).
 pub const NIL: u32 = 0;
 /// `::`'s tag: its fields are the head and the tail.

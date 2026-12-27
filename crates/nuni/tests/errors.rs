@@ -12,7 +12,8 @@ fn errors(source: &str) -> Vec<u16> {
     let options = Options { through: nuni_base::Phase::Patterns, ..Options::default() };
     let result = check(&nuni_project::load_file(whole.into_bytes()), &options);
     let module = result.modules.iter().find(|m| m.package == 0).expect("the module");
-    module.diagnostics.iter().filter(|d| d.kind == DiagKind::Error).map(|d| d.code.0).collect()
+    let found = module.diagnostics.iter().filter(|d| d.kind == DiagKind::Error);
+    found.chain(&module.warnings).map(|d| d.code.0).collect()
 }
 
 #[test]

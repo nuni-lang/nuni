@@ -19,8 +19,8 @@ module Process exposing (exit, run, Exit(..), pipe, Running, start, wait, stop, 
 import Basics exposing (..)
 import Bytes
 import Descriptor
-import Host exposing (Bytes, Sink(..), Step(..), Stream(..), Task)
-import List exposing ((::))
+import Host exposing (Bytes, Sink(..), Stream(..), Task)
+import List
 import Maybe exposing (Maybe(..))
 import Result exposing (Result(..))
 import Sink

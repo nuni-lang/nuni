@@ -10,6 +10,8 @@
 //! the order rule: an explicitly exposed type or operator (`Map.insert`) replaces the meanings
 //! earlier imports gave the name, and later imports add to it again (`Map.union`).
 
+use std::cell::Cell;
+
 use nuni_base::hash::FxHashMap as HashMap;
 use nuni_base::{ModuleId, Symbol};
 use nuni_ir::{Assoc, GlobalRef, Interface, ItemKind, ItemRef, Visibility};
@@ -206,12 +208,32 @@ enum Act {
 }
 
 /// An explicitly exposed name: (namespace or `None` for operators, name, import index, order
-/// within the import), then what it does.
-type Entry = ((Option<Ns>, Symbol, u32, u32), Act);
+/// within the import), then what it does, and its place in the `exposing` list.
+type Entry = ((Option<Ns>, Symbol, u32, u32), Act, u32);
+
+/// What of an import was used so far: names after its prefix, names of its `exposing (..)`, and each entry of its list.
+#[derive(Default)]
+struct Uses {
+    prefix: Cell<bool>,
+    open: Cell<bool>,
+    list: Vec<Cell<bool>>,
+}
+
+/// What an import that is written brings and nothing uses.
+pub(crate) enum Unused {
+    /// All of it.
+    Import,
+    /// What `exposing (..)` exposes.
+    Open,
+    /// These places of its `exposing` list.
+    Entries(Vec<usize>),
+}
 
 /// What a module's imports bring into scope.
 pub(crate) struct Foreign<'a> {
     imports: Vec<Import<'a>>,
+    /// Of each import.
+    uses: Vec<Uses>,
     /// The explicitly exposed names of every import, sorted by their key once all are added.
     explicit: Vec<Entry>,
     /// The operators of every `exposing (..)` import, by (operator, import index), sorted once
@@ -228,6 +250,7 @@ impl<'a> Foreign<'a> {
     pub(crate) fn new() -> Self {
         Foreign {
             imports: Vec::new(),
+            uses: Vec::new(),
             explicit: Vec::new(),
             open_binops: Vec::new(),
             ops: Vec::new(),
@@ -250,6 +273,7 @@ impl<'a> Foreign<'a> {
         self.interfaces.insert(module, iface);
         let at = self.imports.len() as u32;
         self.imports.push(Import { module, iface, prefix, open, written });
+        self.uses.push(Uses { list: vec![Cell::new(false); exposing.len()], ..Uses::default() });
         if open {
             for (i, b) in iface.binops.iter().enumerate() {
                 self.open_binops.push(((b.name, at), binop(module, iface, i)));
@@ -257,11 +281,49 @@ impl<'a> Foreign<'a> {
         }
         let mut problems = Vec::new();
         for (k, e) in exposing.iter().enumerate() {
+            let from = self.explicit.len();
             if let Err(p) = self.expose(at, module, iface, e) {
                 problems.push((k, p));
             }
+            for entry in &mut self.explicit[from..] {
+                entry.2 = k as u32;
+            }
         }
         problems
+    }
+
+    /// What the `at`th import brings that no lookup found.
+    pub(crate) fn unused(&self, at: usize) -> Option<Unused> {
+        let uses = &self.uses[at];
+        let unused: Vec<usize> = (0..uses.list.len()).filter(|&k| !uses.list[k].get()).collect();
+        let list = unused.len() < uses.list.len();
+        if !uses.prefix.get() && !uses.open.get() && !list {
+            return Some(Unused::Import);
+        }
+        if self.imports[at].open && !uses.open.get() {
+            return Some(Unused::Open);
+        }
+        (!unused.is_empty()).then_some(Unused::Entries(unused))
+    }
+
+    /// How many imports were added.
+    pub(crate) fn len(&self) -> usize {
+        self.imports.len()
+    }
+
+    /// Notes that the entries for `(ns, name)` that mean `is` were used, or else what `exposing (..)` gives it.
+    fn note(&self, ns: Option<Ns>, name: Symbol, is: impl Fn(&Act) -> bool, opens: impl Fn(&Import<'_>) -> bool) {
+        let mut listed = false;
+        for &((.., i, _), ref act, k) in self.explicit(ns, name) {
+            if is(act) && self.imports[i as usize].written {
+                self.uses[i as usize].list[k as usize].set(true);
+                listed = true;
+            }
+        }
+        if !listed {
+            let opened = self.imports.iter().zip(&self.uses).filter(|(i, _)| i.open && opens(i));
+            opened.for_each(|(_, uses)| uses.open.set(true));
+        }
     }
 
     /// Sorts the explicit entries for lookup (stable: within an import, in written order).
@@ -278,7 +340,7 @@ impl<'a> Foreign<'a> {
 
     fn entry(&mut self, ns: Option<Ns>, name: Symbol, import: u32, act: Act) {
         let seq = self.explicit.len() as u32;
-        self.explicit.push(((ns, name, import, seq), act));
+        self.explicit.push(((ns, name, import, seq), act, 0));
     }
 
     fn expose(
@@ -378,7 +440,7 @@ impl<'a> Foreign<'a> {
             return Lookup::Found(GlobalRef::LIST);
         }
         let mut m = Nearest::new();
-        for &((.., i, _), act) in self.explicit(Some(ns), name) {
+        for &((.., i, _), act, _) in self.explicit(Some(ns), name) {
             if let Act::Item(g) = act {
                 m.add(self.imports[i as usize].rank(true), g);
             }
@@ -388,7 +450,12 @@ impl<'a> Foreign<'a> {
                 m.add(imp.rank(false), GlobalRef { module: imp.module, item });
             }
         }
-        m.meanings.lookup()
+        let found = m.meanings.lookup();
+        if let Lookup::Found(g) = found {
+            let same = |act: &Act| matches!(act, Act::Item(x) if *x == g);
+            self.note(Some(ns), name, same, |i| i.module == g.module && named(i.iface, name).any(|r| r == g.item));
+        }
+        found
     }
 
     /// The imports under `prefix`: those that are written, or else those every module has. So a module imported by such a
@@ -406,7 +473,13 @@ impl<'a> Foreign<'a> {
                 m.add(imp.rank(false), GlobalRef { module: imp.module, item });
             }
         }
-        m.meanings.lookup()
+        let found = m.meanings.lookup();
+        if let Lookup::Found(g) = found {
+            for (_, uses) in self.imports.iter().zip(&self.uses).filter(|(i, _)| i.prefix == Some(prefix) && i.module == g.module) {
+                uses.prefix.set(true);
+            }
+        }
+        found
     }
 
     /// Every name of `ns` in scope unqualified, to suggest one.
@@ -435,16 +508,19 @@ impl<'a> Foreign<'a> {
 
     /// What an operator means (resolved by [`Foreign::finish`]).
     pub(crate) fn binop(&self, op: Symbol) -> BinopLookup {
-        match self.ops.binary_search_by_key(&op, |e| e.0) {
-            Ok(k) => self.ops[k].1,
-            Err(_) => BinopLookup::Missing,
+        let Ok(k) = self.ops.binary_search_by_key(&op, |e| e.0) else { return BinopLookup::Missing };
+        let found = self.ops[k].1;
+        if let BinopLookup::Found(b) = found {
+            let same = |act: &Act| matches!(act, Act::Binop(x) if x.module == b.module);
+            self.note(None, op, same, |i| i.module == b.module);
         }
+        found
     }
 
     /// An operator, by the nearest imports that have it.
     fn resolve_binop(&self, op: Symbol) -> BinopLookup {
         let mut m = Nearest::new();
-        for &((.., i, _), act) in self.explicit(None, op) {
+        for &((.., i, _), act, _) in self.explicit(None, op) {
             if let Act::Binop(x) = act {
                 m.add(self.imports[i as usize].rank(true), x);
             }

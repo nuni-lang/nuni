@@ -26,7 +26,7 @@ import Result
 import String exposing (String)
 
 
-{-| A moment, to the microsecond, up to 285,000 years from now. The later one is the greater. As for all computers a day has 86,400 seconds:
+{-| A moment, to the microsecond, up to about 290,000 years from now. The later one is the greater. As for all computers a day has 86,400 seconds:
 seconds that were put between are left out.
 -}
 type Instant

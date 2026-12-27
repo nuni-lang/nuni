@@ -155,14 +155,14 @@ style), written by Claude.
 
 | What happened | Times | What comes of it |
 |---|---|---|
-| A queue in a `Cell` as `List.push hit state.waiting`: each push copied the whole list, 5,000 hits/s on 12 cores and fewer than on one. With `::` and a `List.reverse` where it is read: 125,000. The documentation of `Cell` says it; its author wrote it anyway | 1 | done: `Queue` ([queue.md](queue.md)). The second program with it, after the test `Cells` |
+| A queue in a `Cell` as `List.push hit state.waiting`: each push copied the whole list, 5,000 hits/s on 12 cores and fewer than on one. With `::` and a `List.reverse` where it is read: 125,000. The documentation of `Cell` says it; its author wrote it anyway | 1 | done: `Channel` ([channel.md](channel.md)). The second program with it, after the test `Cells` |
 | `Dict.size` counts, and was asked for at each new visitor | 1 | a counter beside it; done: a `Dict` knows its size |
 | Written by hand: escaping HTML, `%` codes for an address, a cookie read and one written | 4 | done: `Html`, `Http.cookie`, `Http.withCookie`, `Http.readForm`. A form was read with `Http.queryValue name { request \| query = body }`, which works and nobody would guess |
 | The client's address was nowhere | 1 | done: `client` in `Http.Request` |
 | Summing 50,000 hits once a second holds its core for 100 ms, and every request there waits | 1 | done: `Task.compute` |
 | Tuples end at three, so keys of a `Dict` and rows for JSON were nested; the JSON was then not what the SQL read | 2 | records for the rows; a record cannot be a key |
 | A mistake in SQL is only found when it runs (three, all from names `json_each` has too) | 3 | the tests found them; watch |
-| `tick class at = …`: "Expected `=`", not that `class` is a word of the language | 1 | open: the message |
+| `tick class at = …`: "Expected `=`", not that `class` is a word of the language | 1 | done |
 | A helper named `number` and a parameter `number`: shadowing | 1 | watch |
 | "Do not interrupt this" is written `Task.finally this (Task.succeed ())` | 1 | watch |
 | `nuni build programs/tally` wanted a file, though `check` and `test` take a directory | 1 | done |
@@ -192,28 +192,28 @@ in Go.
 | A program that only computes could not be stopped by SIGTERM | 1 | done: it ends two seconds later |
 | `do` is not for a type that is a function by an alias (`State -> Step a`, the front end's `Infer`) | 1 | a type of its own costs 11 % there; watch |
 | No `List.span`, `List.indexOf`, `Task.forEach` or `List.update` that hands an element out; `List.last` is there and was not found | 6 | done: added |
-| `Ord Bool` missing | 1 | open |
+| `Ord Bool` missing | 1 | done: `False < True`, and `Nothing < Just x` |
 | The front ends differ on 3 of 1,497 damaged programs (`compare.py problems --damage 4`: `types/1-76`, `1-283`, `1-292`), on 7 of 1,494 with `--damage 11`: mostly one reports a type mismatch the other leaves out | 10 | open; older than the hashed `Dict` |
 | No `fsync`, truncating of a file, or smallest key of a `Dict` | 3 | the first two are done: `File.sync`, `File.truncate` |
 | The library got a `Date` and a `Url`, and `tally` and `links`, which had modules of those names, did not build any more | 2 | done: a project's own module comes before the library's, but for the nine that every module imports |
 | To wait so that it can be cancelled, then write so that it cannot, takes care each time | 1 | open, with the spelling of "do not interrupt" |
 | A TCP server stopped by SIGTERM ends "by the signal", an HTTP server with 0 | 1 | done: both with 0 |
-| `nuni build` prints nothing, also not where the program is | 1 | open |
-| `nuni remove shout` does not suggest `me/shout` | 1 | open |
-| Unused imports are not reported | 1 | open |
+| `nuni build` prints nothing, also not where the program is | 1 | done |
+| `nuni remove shout` does not suggest `me/shout` | 1 | done |
+| Unused imports are not reported | 1 | done: `nuni check` says so, and `--fix` and the editors remove them |
 | `Debug.toString` takes quadratic time in how deep a value is | 1 | left: it is for debugging |
-| Endless recursion runs for ever with `--release`, and overflows the stack without, where the message does not name the function | 1 | open |
-| `Env.args` for `Env.arguments`: "I cannot find", without a hint | 1 | open: a name that begins the same is near |
+| Endless recursion runs for ever with `--release`, and overflows the stack without, where the message does not name the function | 1 | done: a program that stops names the functions it was in. The C compiler can make a loop of the recursion, which then has no stack to overflow |
+| `Env.args` for `Env.arguments`: "I cannot find", without a hint | 1 | done |
 | Changing an element of an element (a grid) copied the inner list | 1 | done: see the [perf log](perf-log.md) |
 | `\a b -> a \|\| b` as a value stopped the compiler; `NaN > 1` was True; `"\u{FFFF}"` was two other characters; memory leaked in some loops | 4 | done, found by random programs compared with each other |
 | `port` cannot be a name, though nuni has no ports: `port_` in the records of `Http.serve`, `Tcp.listen` and `Tcp.connect`, and a test that named a variable so did not build | 2 | done: `port` is a name, and the fields are `port` |
 | `nuni check` refuses a `main` in any module that is not a program, `nuni run` accepts it: `Html.main` | 1 | done: a `main` that is a function is one like any other, but in the module `Main` |
 | `let otherwise = f state` for a branch that is rarely taken runs each time, and holds what it uses, so that changes copy it. Elm does the same, but copies always | 6 | open: the compiler could move a `let` into the only branches that use it, when it has no effect |
-| No `List.dropLast`: `List.take (List.length xs - 1) xs` copies | 1 | open |
+| No `List.dropLast`: `List.take (List.length xs - 1) xs` copies | 1 | done: `List.dropLast`; it copies too |
 | Keeping the state from before a step for the message of its error makes each step copy: it is not seen while writing | 2 | open: the function that fails reports the error itself |
-| A `Json.Decode.Value` cannot be looked into by pattern, `Toml.Value` can | 1 | open |
+| A `Json.Decode.Value` cannot be looked into by pattern, `Toml.Value` can | 1 | done: `Json.Value` |
 | `String.trim` removes Unicode spaces too, and formats mean those of ASCII | 1 | open |
-| `String.words ""` is `[ "" ]`, as in Elm | 1 | open |
+| `String.words ""` is `[ "" ]`, as in Elm | 1 | done: `[]` |
 | `{ version }` in a pattern is refused in a module with a `version` of its own, so the field of `Cli`'s record is called `release` | 1 | open: shadowing is refused everywhere |
 
 ## Building the tests of `postgres`

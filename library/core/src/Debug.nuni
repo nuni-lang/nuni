@@ -1,15 +1,14 @@
 module Debug exposing
-  ( toString
-  , log
-  , todo
-  )
+    ( toString
+    , log
+    , todo
+    )
 
 {-| Inspect values while developing an application.
 
 # Debugging
 @docs toString, log, todo
 -}
-
 
 import Basics exposing (Bool, always, (++))
 import Dict
@@ -32,7 +31,7 @@ which says nothing about the keys.
 -}
 toString : a -> String
 toString =
-  Nuni.Kernel.Debug.toString
+    Nuni.Kernel.Debug.toString
 
 
 {-| Write a tagged value to standard error, then return the value.
@@ -43,12 +42,12 @@ toString =
 -}
 log : String -> a -> a
 log label value =
-  always value (write label (toString value))
+    always value (write label (toString value))
 
 
 write : String -> String -> Bool
 write =
-  Nuni.Kernel.Debug.log
+    Nuni.Kernel.Debug.log
 
 
 {-| This is a placeholder for code that you will write later.
@@ -74,20 +73,20 @@ Use `Maybe` or `Result` for recoverable errors.
 -}
 todo : String -> a
 todo =
-  Nuni.Kernel.Debug.todo
+    Nuni.Kernel.Debug.todo
 
 
 -- The compiler specializes these for each collection type it prints.
 showList : List a -> String
 showList xs =
-  "[" ++ String.join "," (List.map toString xs) ++ "]"
+    "[" ++ String.join "," (List.map toString xs) ++ "]"
 
 
 showDict : Dict.Dict k v -> String
 showDict dict =
-  "Dict.fromList " ++ showList (Dict.toList dict)
+    "Dict.fromList " ++ showList (Dict.toList dict)
 
 
 showSet : Set.Set a -> String
 showSet set =
-  "Set.fromList " ++ showList (Set.toList set)
+    "Set.fromList " ++ showList (Set.toList set)

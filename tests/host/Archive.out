@@ -29,13 +29,13 @@ tar, header damaged: True
 tar, cut: True
 ZIP, damaged: True
 ZIP, cut: True
-tar, 3 for 10: ([("wrong",3,"012"),("next",4,"next")],Nothing)
+tar, 3 for 10: Err "wrong has more than the 3 bytes it was said to have"
 ZIP: Ok ([("wrong",10,"0123456789"),("next",4,"next")],Nothing)
-tar, 10 for 10: ([("wrong",10,"0123456789"),("next",4,"next")],Nothing)
+tar, 10 for 10: Ok 3072
 ZIP: Ok ([("wrong",10,"0123456789"),("next",4,"next")],Nothing)
-tar, 20 for 10: ([("wrong",20,"0123456789\0\0"),("next",4,"next")],Nothing)
+tar, 20 for 10: Err "wrong has less than the 20 bytes it was said to have"
 ZIP: Ok ([("wrong",10,"0123456789"),("next",4,"next")],Nothing)
-tar, -1 for 10: ([("wrong",0,""),("next",4,"next")],Nothing)
+tar, -1 for 10: Err "wrong has more than the 0 bytes it was said to have"
 ZIP: Ok ([("wrong",10,"0123456789"),("next",4,"next")],Nothing)
 first piece: Just 5
 then: Bytes ""

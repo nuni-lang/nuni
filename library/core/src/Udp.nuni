@@ -1,4 +1,4 @@
-module Udp exposing (Socket, Packet, open)
+module Udp exposing (open, Socket, input, output, Packet)
 
 {-| Packets over UDP. Each is sent on its own, and may get lost, come twice, or come after a later one.
 
@@ -8,12 +8,12 @@ module Udp exposing (Socket, Packet, open)
         Udp.open { host = "0.0.0.0", port = 7000 }
             identity
             (\socket ->
-                socket.input
-                    |> Stream.into socket.output
+                Udp.input socket
+                    |> Stream.into (Udp.output socket)
                     |> Task.mapError (Stream.errorToString >> Net.Failed)
             )
 
-@docs Socket, Packet, open
+@docs open, Socket, input, output, Packet
 
 -}
 
@@ -38,14 +38,25 @@ type alias Packet =
     { address : Net.Address, port : Int, content : Bytes }
 
 
-{-| What comes, and where what is to be sent goes. If the program is slower than what comes, the system drops
-packets.
-
-A packet that went out has not arrived: nobody says so but an answer, so wait for one with `Task.timeout`.
-
+{-| An open socket. It is closed when the task ends that it was given to.
 -}
-type alias Socket =
-    { input : Stream Stream.Error Packet, output : Sink Stream.Error Packet }
+type Socket
+    = Socket Int
+
+
+{-| What comes. If the program is slower than that, the system drops packets.
+-}
+input : Socket -> Stream Stream.Error Packet
+input (Socket fd) =
+    Plain (packets fd)
+
+
+{-| Where what is to be sent goes. A packet that went out has not arrived: nobody says so but an answer, so wait for one with
+`Task.timeout`.
+-}
+output : Socket -> Sink Stream.Error Packet
+output (Socket fd) =
+    Sink (\_ -> Task.succeed (drain fd))
 
 
 {-| Open a socket at an address of this machine, use it, and close it whatever happens.
@@ -57,8 +68,8 @@ too. Port 0 is any free one, for a program that asks first.
         Net.errorToString
         (\socket ->
             do
-                Sink.write { address = server, port = 7000, content = Bytes.fromString "hello" } socket.output
-                Stream.first socket.input
+                Sink.write { address = server, port = 7000, content = Bytes.fromString "hello" } (Udp.output socket)
+                Stream.first (Udp.input socket)
         )
 
 -}
@@ -67,7 +78,7 @@ open { host, port } failure use =
     Task.bracket
         (Task.mapError failure (bind host port))
         Descriptor.closing
-        (\fd -> use { input = Plain (packets fd), output = Sink (\_ -> Task.succeed (drain fd)) })
+        (\fd -> use (Socket fd))
 
 
 bind : String -> Int -> Task Net.Error Int

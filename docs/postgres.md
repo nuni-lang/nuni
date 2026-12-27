@@ -20,7 +20,7 @@ main =
             \database ->
                 do
                     Postgres.migrate migrations database |> Task.mapError Postgres.errorToString
-                    Http.serve { host = "127.0.0.1", port = 8000, limit = 1000 } (respond database)
+                    Http.serve (Http.config { host = "127.0.0.1", port = 8000 }) (respond database)
                         |> Task.mapError Net.errorToString
 
 

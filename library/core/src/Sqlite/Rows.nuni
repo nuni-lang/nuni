@@ -1,0 +1,371 @@
+module Sqlite.Rows exposing (Place, count, row)
+
+{-| Rows as the runtime gives them (runtime/src/sqlite.c), read as the type of the program says.
+-}
+
+import Basics exposing (..)
+import Codec exposing (Problem, Reader(..))
+import Host
+import Json
+import Json.Decode
+import Maybe exposing (Maybe(..))
+import Nuni.Kernel.Host
+import Result exposing (Result(..))
+import String exposing (String)
+
+
+type Place
+    = -- The rows, and the cell that one begins at. The first cells are the names of the columns.
+    Row String Int
+    | Cell String Int
+    -- Text that is an array or an object.
+    | Json String Json.Node
+    | Inside Json.Node
+    | Wrong String
+
+
+{-| How many rows there are.
+-}
+count : String -> Int
+count rows =
+    countOf rows 0
+
+
+{-| One of them, from 0 on.
+-}
+row : String -> Int -> Place
+row rows i =
+    Row rows ((i + 1) * countOf rows 1)
+
+
+cell : String -> Int -> Place
+cell rows at =
+    if isJson rows at then
+        let
+            text =
+                textAt rows at
+        in
+        case Json.Decode.decodeString Json.reader text of
+            Ok node ->
+                Json text node
+
+            Err _ ->
+                Cell rows at
+
+    else
+        Cell rows at
+
+
+{-| Whether it is text that begins as an array or an object does.
+-}
+isJson : String -> Int -> Bool
+isJson rows at =
+    kindOf rows at == 6
+
+
+{-| A row of one column stands for what is in it.
+-}
+only : Place -> Place
+only place =
+    case place of
+        Row rows start ->
+            if countOf rows 1 == 1 then
+                cell rows start
+
+            else
+                place
+
+        _ ->
+            place
+
+
+expected : String -> String -> Result Problem a
+expected what found =
+    Err (Codec.problem ("expected " ++ what ++ ", but this is " ++ found))
+
+
+{-| What a single value is read as, by its kind; else the kinds it could have.
+-}
+single : String -> (String -> Int -> Int -> Maybe a) -> (Json.Node -> Result Problem a) -> Place -> Result Problem a
+single what read inside place =
+    case only place of
+        Cell rows at ->
+            case read rows at (kindOf rows at) of
+                Just a ->
+                    Ok a
+
+                Nothing ->
+                    expected what (nameOf (kindOf rows at))
+
+        Json _ _ ->
+            expected what "text"
+
+        Inside node ->
+            inside node
+
+        Wrong why ->
+            Err (Codec.problem why)
+
+        Row rows _ ->
+            expected what (widthOf rows)
+
+
+widthOf : String -> String
+widthOf rows =
+    case countOf rows 1 of
+        1 ->
+            "a row of one column"
+
+        n ->
+            "a row of " ++ String.fromInt n ++ " columns"
+
+
+nameOf : Int -> String
+nameOf kind =
+    case kind of
+        0 ->
+            "null"
+
+        1 ->
+            "a whole number"
+
+        2 ->
+            "a number with a fraction"
+
+        4 ->
+            "bytes"
+
+        5 ->
+            "text that is not UTF-8"
+
+        _ ->
+            "text"
+
+
+{-| The value for a field of a record.
+-}
+column : String -> Int -> String -> Place
+column rows start name =
+    let
+        found =
+            find rows name
+    in
+    if found >= 0 then
+        cell rows (start + found)
+
+    else if found == -1 then
+        Wrong "there is no column of this name"
+
+    else
+        Wrong "more than one column has this name: give each its own with `as`"
+
+
+{-| A single column with JSON in it: a record may be meant to be in that.
+-}
+alone : Place -> Maybe Json.Node
+alone place =
+    case only place of
+        Json _ node ->
+            Just node
+
+        Inside node ->
+            Just node
+
+        _ ->
+            Nothing
+
+
+instance Reader Place where
+    readNull place =
+        case only place of
+            Cell rows at ->
+                kindOf rows at == 0
+
+            Inside node ->
+                readNull node
+
+            _ ->
+                False
+
+    readBool =
+        single "true or false, which is 1 or 0"
+            (\rows at kind ->
+                if kind == 1 && (intAt rows at == 0 || intAt rows at == 1) then
+                    Just (intAt rows at == 1)
+
+                else
+                    Nothing
+            )
+            readBool
+
+    readInt =
+        single "a whole number"
+            (\rows at kind ->
+                if kind == 1 then
+                    Just (intAt rows at)
+
+                else
+                    Nothing
+            )
+            readInt
+
+    readFloat =
+        single "a number"
+            (\rows at kind ->
+                if kind == 2 then
+                    Just (floatAt rows at)
+
+                else if kind == 1 then
+                    Just (toFloat (intAt rows at))
+
+                else
+                    Nothing
+            )
+            readFloat
+
+    readString place =
+        case only place of
+            Json text _ ->
+                Ok text
+
+            other ->
+                single "text"
+                    (\rows at kind ->
+                        if kind == 3 || kind == 6 then
+                            Just (textAt rows at)
+
+                        else
+                            Nothing
+                    )
+                    readString
+                    other
+
+    readBytes =
+        single "bytes"
+            (\rows at kind ->
+                if kind == 4 || kind == 5 then
+                    Just (Host.Bytes (textAt rows at))
+
+                else
+                    Nothing
+            )
+            readBytes
+
+    foldItems f done place =
+        case ( alone place, place ) of
+            ( Just node, _ ) ->
+                foldItems (\i one -> f i (Inside one)) done node
+
+            ( Nothing, Row rows start ) ->
+                foldColumns (\i -> f i (cell rows (start + i))) 0 (countOf rows 1) done
+
+            _ ->
+                single "an array" (\_ _ _ -> Nothing) (\_ -> Ok done) place
+
+    foldFields f done place =
+        case ( alone place, place ) of
+            ( Just node, _ ) ->
+                foldFields (\name one -> f name (Inside one)) done node
+
+            ( Nothing, Row rows start ) ->
+                foldColumns (\i -> f (textAt rows i) (cell rows (start + i))) 0 (countOf rows 1) done
+
+            _ ->
+                single "a record" (\_ _ _ -> Nothing) (\_ -> Ok done) place
+
+    findField name place =
+        case place of
+            Row rows start ->
+                case ( column rows start name, alone place ) of
+                    ( Wrong _, Just node ) ->
+                        findField name node |> Maybe.map Inside
+
+                    ( found, _ ) ->
+                        Just found
+
+            _ ->
+                alone place |> Maybe.andThen (findField name) |> Maybe.map Inside
+
+    readObject place =
+        case ( place, alone place ) of
+            ( Row _ _, _ ) ->
+                Ok ()
+
+            ( _, Just node ) ->
+                readObject node
+
+            _ ->
+                single "a record" (\_ _ _ -> Nothing) (\_ -> Ok ()) place
+
+    onlyField place =
+        alone place |> Maybe.andThen onlyField |> Maybe.map (\( name, one ) -> ( name, Inside one ))
+
+    itemOf i size place =
+        case ( place, alone place ) of
+            ( Row rows start, found ) ->
+                if countOf rows 1 == size && i >= 0 && i < size then
+                    Ok (cell rows (start + i))
+
+                else
+                    case found of
+                        Just node ->
+                            itemOf i size node |> Result.map Inside
+
+                        Nothing ->
+                            expected (String.fromInt size ++ " columns") (widthOf rows)
+
+            ( _, Just node ) ->
+                itemOf i size node |> Result.map Inside
+
+            _ ->
+                single "an array" (\_ _ _ -> Nothing) (\_ -> Err (Codec.problem "there is no such element")) place
+
+
+foldColumns : (Int -> b -> Result Problem b) -> Int -> Int -> b -> Result Problem b
+foldColumns f i size done =
+    if i >= size then
+        Ok done
+
+    else
+        case f i done of
+            Ok next ->
+                foldColumns f (i + 1) size next
+
+            Err why ->
+                Err why
+
+
+{-| 0 for the number of rows, 1 for that of columns.
+-}
+countOf : String -> Int -> Int
+countOf =
+    Nuni.Kernel.Host.sqlCount
+
+
+{-| The column of this name, written the same or but for `_` and capital letters. -1 if there is none, -2 if there are several.
+-}
+find : String -> String -> Int
+find =
+    Nuni.Kernel.Host.sqlFind
+
+
+{-| 0 null, 1 an Int, 2 a Float, 3 text, 4 bytes, 5 text that is not UTF-8, 6 text that begins as an array or object of JSON does.
+-}
+kindOf : String -> Int -> Int
+kindOf =
+    Nuni.Kernel.Host.sqlKind
+
+
+intAt : String -> Int -> Int
+intAt =
+    Nuni.Kernel.Host.sqlInt
+
+
+floatAt : String -> Int -> Float
+floatAt =
+    Nuni.Kernel.Host.sqlFloat
+
+
+textAt : String -> Int -> String
+textAt =
+    Nuni.Kernel.Host.sqlText

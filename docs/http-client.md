@@ -82,7 +82,7 @@ type Error
     | NotConnected Net.Error
     | Untrusted String                                        -- the certificate
     | TimedOut
-    | Broken String                                           -- the connection ended early, or what came is no HTTP
+    | Failed String                                           -- the connection ended early, or what came is no HTTP
     | BadStatus { status : Int, headers : List ( String, String ), body : Bytes }
     | BadBody String                                          -- the JSON is not what the type says, and where
     | TooLarge Size

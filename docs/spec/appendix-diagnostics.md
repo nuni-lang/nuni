@@ -84,6 +84,7 @@ module a dependency's module shadows has none: it is never read.
 | 3045 | `ORPHAN_INSTANCE` | An instance in neither its class's module nor its type's. |
 | 3046 | `DUPLICATE_INSTANCE` | A second instance of one class for one type constructor. |
 | 3047 | `SUPERCLASS_CYCLE` | A class that is its own superclass, directly or not. |
+| 3048 | `UNUSED_IMPORT` | An import, or a name of its `exposing` list, that nothing in the module uses. A warning, and no error. |
 
 ## Types
 

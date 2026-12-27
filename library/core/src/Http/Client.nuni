@@ -62,7 +62,7 @@ import Http
 import Http.Wire exposing (..)
 import Json
 import Json.Decode
-import List exposing ((::))
+import List
 import Maybe exposing (Maybe(..))
 import Net
 import Percent
@@ -112,7 +112,7 @@ type alias Response =
 
   - `NotHttp`: the address is neither `http` nor `https`.
   - `Untrusted`: why the server's certificate is refused.
-  - `Broken`: the connection ended early, or what came is not HTTP.
+  - `Failed`: the connection ended early, or what came is not HTTP.
   - `BadStatus`: the status is not one from 200 to 299. `body` has the first 64 KB, where servers often say why.
   - `BadBody`: the JSON is not what the type says, and where.
 
@@ -122,7 +122,7 @@ type Error
     | NotConnected Net.Error
     | Untrusted String
     | TimedOut
-    | Broken String
+    | Failed String
     | BadStatus { status : Int, headers : List ( String, String ), body : Bytes }
     | BadBody String
     | TooLarge Size
@@ -145,7 +145,7 @@ errorToString error =
         TimedOut ->
             "the server took too long"
 
-        Broken why ->
+        Failed why ->
             why
 
         BadStatus { status } ->
@@ -421,7 +421,7 @@ open failure use (Request asked) =
 had closed before, so that another may do.
 -}
 type Outcome x
-    = Failed x
+    = GaveUp x
     | Next Asked
     | Stale
 
@@ -463,7 +463,7 @@ follow times failure use redirects anew asked =
                 placeOf asked.url
         in
         Host.holding
-            (connection times.until anew place asked.url |> Task.mapError (failure >> Failed))
+            (connection times.until anew place asked.url |> Task.mapError (failure >> GaveUp))
             (\fd ->
                 Host.Task
                     (\ok _ ->
@@ -482,7 +482,7 @@ follow times failure use redirects anew asked =
             |> Task.onError
                 (\outcome ->
                     case outcome of
-                        Failed x ->
+                        GaveUp x ->
                             Task.fail x
 
                         Next another ->
@@ -561,7 +561,7 @@ exchange times failure use redirects asked fd =
             Host.note fd broken
 
         failed why =
-            Failed (failure why)
+            GaveUp (failure why)
 
         again =
             used && isRepeatable asked
@@ -585,7 +585,7 @@ exchange times failure use redirects asked fd =
                                         Stale
 
                                     else
-                                        failed (Broken "the connection ended before an answer came")
+                                        failed (Failed "the connection ended before an answer came")
 
                                 Wrong why ->
                                     failed why
@@ -634,7 +634,7 @@ exchange times failure use redirects asked fd =
                             , url = asked.url
                             , body = Stream.mapError toError (Plain (Task.defer (\_ -> bodyOf times.wait fd framing)))
                             }
-                            |> Task.mapError Failed
+                            |> Task.mapError GaveUp
                             |> Task.andThen (\a -> Task.map (\_ -> a) ending)
             )
 
@@ -665,7 +665,7 @@ secured until fd host =
                         err (Untrusted why)
 
                     else
-                        err (Broken why)
+                        err (Failed why)
                 )
         )
         |> before until
@@ -709,10 +709,10 @@ toError error =
             TimedOut
 
         Stream.Closed ->
-            Broken "the connection ended before all of the answer came"
+            Failed "the connection ended before all of the answer came"
 
         Stream.Failed why ->
-            Broken why
+            Failed why
 
 
 
@@ -848,7 +848,7 @@ sendRequest until fd asked =
                         Task.succeed ()
 
                     Ended reason ->
-                        Task.fail (Broken reason)
+                        Task.fail (Failed reason)
             )
         |> (if isShort then identity else before until)
 
@@ -1033,7 +1033,7 @@ readHead wait fd buffer =
 
 notHttp : Error
 notHttp =
-    Broken "the answer is not as HTTP has it"
+    Failed "the answer is not as HTTP has it"
 
 
 parseHead : String -> Maybe Head

@@ -12,117 +12,130 @@ These functions look at the text alone; whether there is such a file says `File.
 -}
 
 import Basics exposing (..)
-import Codec exposing (Decode, Encode)
+import Host
 import List
 import Maybe exposing (Maybe(..))
-import Result exposing (Result(..))
 import String exposing (String)
 
 
-{-| Two are equal if they are written the same.
+{-| Two are equal if they are written the same. The system's names need not be text in UTF-8: a path keeps their bytes, so that the file is found again.
 -}
-type Path
-    = Path String
-    deriving (Ord)
-
-
-instance Encode Path where
-    encode (Path text) to =
-        Codec.encode text to
-
-
-instance Decode Path where
-    decode r =
-        Codec.check (\text -> Ok (Path text)) r
+type alias Path =
+    Host.Path
 
 
 {-| -}
 from : String -> Path
 from text =
-    Path text
+    Host.Path text
 
 
-{-| -}
+{-| To show it. What is not UTF-8 in it becomes `\u{FFFD}`, so this may not lead to the file any more.
+-}
 toString : Path -> String
-toString (Path text) =
-    text
+toString (Host.Path path) =
+    Host.toText path
+
+
+-- Below, the text of a path may be no UTF-8: only what looks at its bytes, or goes through it from the start, is safe.
 
 
 {-| What is in a directory by a name, or by several with `/` between.
 
-    File.list folder
-        |> Task.map (List.map (\name -> Path.join name folder))
+    Path.from "/etc" |> Path.join "nginx/nginx.conf"
 
 It always goes on below the directory, also if the name starts with `/`. But `..` leads out of it: check a name that somebody else chose.
 
 -}
 join : String -> Path -> Path
-join more (Path text) =
+join more (Host.Path path) =
     let
         below =
             withoutStart more
     in
-    if text == "" then
-        Path below
+    if path == "" then
+        Host.Path below
 
-    else if String.endsWith "/" text then
-        Path (text ++ below)
+    else if String.endsWith "/" path then
+        Host.Path (path ++ below)
 
     else
-        Path (text ++ "/" ++ below)
+        Host.Path (path ++ "/" ++ below)
 
 
 withoutStart : String -> String
-withoutStart text =
-    if String.startsWith "/" text then
-        withoutStart (String.dropLeft 1 text)
+withoutStart path =
+    if String.startsWith "/" path then
+        withoutStart (String.dropLeft 1 path)
 
     else
-        text
+        path
 
 
-{-| Without `/` at its end, unless there is nothing else.
+{-| Its parts, without what is empty at the end.
 -}
-withoutEnd : String -> String
-withoutEnd text =
-    if String.endsWith "/" text && text /= "/" then
-        withoutEnd (String.dropRight 1 text)
+parts : String -> List String
+parts path =
+    let
+        all =
+            String.split "/" path
+    in
+    withoutLast (\part -> part == "") all
 
-    else
-        text
+
+withoutLast : (String -> Bool) -> List String -> List String
+withoutLast isGone all =
+    case List.last all of
+        Just part ->
+            if isGone part then
+                withoutLast isGone (List.take (List.length all - 1) all)
+
+            else
+                all
+
+        Nothing ->
+            all
+
+
+lastOf : String -> String
+lastOf path =
+    parts path |> List.last |> Maybe.withDefault ""
 
 
 {-| The directory it is in: `/etc` for `/etc/hosts`, `.` for `hosts`, and `/` for `/` itself.
 -}
 parent : Path -> Path
-parent ((Path text) as path) =
+parent ((Host.Path path) as whole) =
     let
-        whole =
-            withoutEnd text
+        all =
+            parts path
 
         last =
-            name path
+            lastOf path
     in
-    if whole == "/" then
-        Path "/"
-
-    else if last == ".." || last == "." || last == "" then
-        join ".." path
+    if last == ".." || last == "." || path == "" then
+        join ".." whole
 
     else
-        case withoutEnd (String.dropRight (String.length last) whole) of
-            "" ->
-                Path "."
+        case withoutLast (\part -> part == "") (List.take (List.length all - 1) all) of
+            [] ->
+                Host.Path
+                    (if String.startsWith "/" path then
+                        "/"
+
+                     else
+                        "."
+                    )
 
             above ->
-                Path above
+                Host.Path (String.join "/" above)
 
 
-{-| Its last part: `hosts` for `/etc/hosts`, and nothing for `/`.
+{-| Its last part: `hosts` for `/etc/hosts`, and nothing for `/`. As text, as `toString` gives it.
 -}
 name : Path -> String
-name (Path text) =
-    String.split "/" (withoutEnd text) |> List.last |> Maybe.withDefault ""
+name (Host.Path path) =
+    Host.toText (lastOf path)
 
 
 {-| What follows the last dot of the name: `gz` for `log.tar.gz`. A name that begins with its only dot, as `.profile`, has none.

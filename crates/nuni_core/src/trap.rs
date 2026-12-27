@@ -5,17 +5,14 @@
 /// Why a run stopped early.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Trap {
-    /// Integer overflow: `+ - * ^`, `negate` and `abs` at the minimum, `minInt // -1`; and a
-    /// `Float` rounded to no `Int` (NaN, an infinity, a value outside `Int`).
-    Overflow,
+    /// `List.set` or `List.update` outside of the list, with where ([`Trap::outside`]).
+    OutOfRange(Vec<u8>),
     /// `//`, `modBy` and `remainderBy` by zero.
     DivisionByZero,
     /// `Debug.todo`, with its message.
     Todo(Vec<u8>),
     /// A `case` no branch matches (a trusted dependency's; a checked root has none).
     IncompleteMatch,
-    /// `==` on functions.
-    FunctionEquality,
     /// The call stack's depth limit (resource).
     Stack,
     /// Live data past the memory limit (resource).
@@ -33,14 +30,18 @@ impl Trap {
         matches!(self, Trap::Stack | Trap::OutOfMemory | Trap::Fuel)
     }
 
+    /// A place outside of a list of `size`, as the runtime says it.
+    pub fn outside(place: i64, size: i64) -> Trap {
+        Trap::OutOfRange(format!("place {place} of a list of {size}").into_bytes())
+    }
+
     /// The line the binary prints on stderr: `nuni: trap <kind>`.
     pub fn line(&self) -> Vec<u8> {
         let kind: &[u8] = match self {
-            Trap::Overflow => b"overflow",
+            Trap::OutOfRange(place) => return [b"nuni: trap out-of-range: ", &place[..]].concat(),
             Trap::DivisionByZero => b"division-by-zero",
             Trap::Todo(message) => return [b"nuni: trap todo: ", &message[..]].concat(),
             Trap::IncompleteMatch => b"incomplete-match",
-            Trap::FunctionEquality => b"function-equality",
             Trap::Stack => b"stack",
             Trap::OutOfMemory => b"out-of-memory",
             Trap::Fuel => b"fuel",
@@ -52,26 +53,23 @@ impl Trap {
     /// The binary's exit status for the trap; the interpreters' own have none.
     pub fn exit_code(&self) -> Option<i32> {
         Some(match self {
-            Trap::Overflow => 10,
+            Trap::OutOfRange(..) => 10,
             Trap::DivisionByZero => 11,
             Trap::Todo(_) => 12,
             Trap::IncompleteMatch => 13,
-            Trap::FunctionEquality => 14,
             Trap::Stack => 20,
             Trap::OutOfMemory => 21,
             Trap::Fuel | Trap::Internal(_) => return None,
         })
     }
 
-    /// The trap whose exit status is `code` ([`Trap::exit_code`] inverted), with `todo` as
-    /// its message if it is `Debug.todo`'s.
-    pub fn from_exit(code: i32, todo: Vec<u8>) -> Option<Trap> {
+    /// The trap whose exit status is `code` ([`Trap::exit_code`] inverted), with `message` if it has one.
+    pub fn from_exit(code: i32, message: Vec<u8>) -> Option<Trap> {
         let binary = [
-            Trap::Overflow,
+            Trap::OutOfRange(message.clone()),
             Trap::DivisionByZero,
-            Trap::Todo(todo),
+            Trap::Todo(message),
             Trap::IncompleteMatch,
-            Trap::FunctionEquality,
             Trap::Stack,
             Trap::OutOfMemory,
         ];
@@ -95,11 +93,10 @@ mod tests {
     #[test]
     fn every_exit_code_names_its_trap_back() {
         let traps = [
-            Trap::Overflow,
+            Trap::OutOfRange(b"later".to_vec()),
             Trap::DivisionByZero,
             Trap::Todo(b"later".to_vec()),
             Trap::IncompleteMatch,
-            Trap::FunctionEquality,
             Trap::Stack,
             Trap::OutOfMemory,
         ];
@@ -107,7 +104,7 @@ mod tests {
             let code = trap.exit_code().expect("a binary's trap");
             assert_eq!(Trap::from_exit(code, b"later".to_vec()), Some(trap));
         }
-        for code in [0, 1, 15, 22, 139] {
+        for code in [0, 1, 14, 15, 22, 139] {
             assert_eq!(Trap::from_exit(code, Vec::new()), None, "{code}");
         }
     }

@@ -60,6 +60,33 @@ type Bytes
     deriving (Ord)
 
 
+{-| `Path`: the text as the system has it, which need not be UTF-8.
+-}
+type Path
+    = Path String
+    deriving (Ord)
+
+
+{-| A path for the system.
+-}
+pathText : Path -> String
+pathText (Path path) =
+    path
+
+
+{-| Text out of bytes that may be no UTF-8: `\u{FFFD}` for what is none.
+-}
+toText : String -> String
+toText =
+    Nuni.Kernel.Bytes.mend
+
+
+{-| `Tcp.Connection`: its descriptor.
+-}
+type Connection
+    = Connection Int
+
+
 instance Append Bytes where
     append (Bytes a) (Bytes b) =
         Bytes (a ++ b)
@@ -70,65 +97,6 @@ instance Append Bytes where
 type Address
     = Address String
     deriving (Ord)
-
-
-{-| JSON, as `Json.Encode.Value`.
--}
-type Json
-    = JsonNull
-    | JsonBool Bool
-    | JsonInt Int
-    | JsonFloat Float
-    | JsonString String
-    | JsonList (List Json)
-    | JsonObject (List ( String, Json ))
-
-
-{-| A value of SQLite, as `Sqlite.Encode.Value`.
--}
-type Sql
-    = SqlNull
-    | SqlInt Int
-    | SqlFloat Float
-    | SqlText String
-    | SqlBytes String
-
-
-{-| How to read a row, as `Sqlite.Decode.Decoder`: the rows, the cell the row starts at, and the column, or -1
-for the whole row.
--}
-type SqlDecoder a
-    = SqlDecoder (String -> Int -> Int -> Result SqlMistake a)
-
-
-instance Chain SqlDecoder where
-    andThen =
-        chainSql
-
-
-{-| `Sqlite.Decode.andThen`.
--}
-chainSql : (a -> SqlDecoder b) -> SqlDecoder a -> SqlDecoder b
-chainSql next (SqlDecoder run) =
-    SqlDecoder
-        (\rows start_ column ->
-            case run rows start_ column of
-                Ok a ->
-                    let
-                        (SqlDecoder then_) =
-                            next a
-                    in
-                    then_ rows start_ column
-
-                Err mistake ->
-                    Err mistake
-        )
-
-
-{-| The column, and what is wrong there.
--}
-type SqlMistake
-    = SqlMistake String String
 
 
 {-| Values that come one after the other, as `Stream.Stream`: those of a list, those of a task that opens nothing, or what

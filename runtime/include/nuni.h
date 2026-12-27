@@ -19,6 +19,7 @@
  *                 or not. */
 
 #define _GNU_SOURCE
+#include <elf.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <malloc.h>
@@ -33,7 +34,9 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <unistd.h>
+#include <unwind.h>
 
 #include <stdatomic.h>
 
@@ -146,8 +149,8 @@ static inline const nuni_info *nuni_info_of(nuni_w closure) {
  * immediate, so an object dropped before it is filled never follows it. */
 #define NUNI_HOLE ((nuni_w)1)
 
-enum { NUNI_TRUE = 0, NUNI_FALSE = 1, NUNI_LT = 0, NUNI_EQ = 1, NUNI_GT = 2 };
-enum { NUNI_JUST = 0, NUNI_NOTHING = 1 };
+enum { NUNI_FALSE = 0, NUNI_TRUE = 1, NUNI_LT = 0, NUNI_EQ = 1, NUNI_GT = 2 };
+enum { NUNI_NOTHING = 0, NUNI_JUST = 1 };
 enum { NUNI_NIL = 0, NUNI_CONS = 1 };
 
 /* Ownership. A reference is owned or borrowed; an

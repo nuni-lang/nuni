@@ -114,7 +114,7 @@ main =
         port <- Env.arguments |> List.head |> Maybe.andThen String.toInt |> Maybe.map Task.succeed |> Maybe.withDefault (Task.fail "no port")
         address <- Url.fromString ("http://127.0.0.1:" ++ String.fromInt port ++ "/") |> Maybe.map Task.succeed |> Maybe.withDefault (Task.fail "no address")
         Task.race
-            (Http.serve { host = "127.0.0.1", port = port, limit = 10 } handler |> Task.mapError Net.errorToString)
+            (Http.serve (Http.config { host = "127.0.0.1", port = port } |> Http.withLimit 10) handler |> Task.mapError Net.errorToString)
             [ do
                 Task.sleep (Duration.milliseconds 50)
                 answer <-

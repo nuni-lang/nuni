@@ -22,8 +22,8 @@ import Char exposing (Char)
 import Dict exposing (Dict)
 import Nuni.Kernel.Host
 import Nuni.Kernel.String
-import Host exposing (Json(..))
-import List exposing ((::))
+import Json.Value as Value
+import List
 import Maybe exposing (Maybe(..))
 import String exposing (String)
 
@@ -31,32 +31,32 @@ import String exposing (String)
 {-| A JSON value.
 -}
 type alias Value =
-    Host.Json
+    Value.Value
 
 
 {-| -}
 string : String -> Value
 string =
-    JsonString
+    Value.String
 
 
 {-| -}
 int : Int -> Value
 int =
-    JsonInt
+    Value.Int
 
 
 {-| JSON has no `NaN` and no infinity: they are written as `null`.
 -}
 float : Float -> Value
 float =
-    JsonFloat
+    Value.Float
 
 
 {-| -}
 bool : Bool -> Value
 bool =
-    JsonBool
+    Value.Bool
 
 
 {-| `Nothing` is `null`.
@@ -71,20 +71,20 @@ maybe encoder a =
             encoder b
 
         Nothing ->
-            JsonNull
+            Value.Null
 
 
 {-| -}
 null : Value
 null =
-    JsonNull
+    Value.Null
 
 
 {-| An array, given how to write one of its elements.
 -}
 list : (a -> Value) -> List a -> Value
 list element elements =
-    JsonList (List.map element elements)
+    Value.List (List.map element elements)
 
 
 {-| An object of these names and values, in this order. Give each name once: this is not checked, and `decodeString`
@@ -92,14 +92,14 @@ refuses an object that has one twice.
 -}
 object : List ( String, Value ) -> Value
 object =
-    JsonObject
+    Value.Object
 
 
 {-| An object whose names are the keys.
 -}
 dict : (a -> Value) -> Dict String a -> Value
 dict element entries =
-    JsonObject (List.map (\( name, value ) -> ( name, element value )) (Dict.toList entries))
+    Value.Object (List.map (\( name, value ) -> ( name, element value )) (Dict.toList entries))
 
 
 {-| The text of a value, each level of it indented by so many spaces; on one line for 0.
@@ -125,34 +125,34 @@ push =
 write : Value -> String -> String
 write value text =
     case value of
-        JsonNull ->
+        Value.Null ->
             text ++ "null"
 
-        JsonBool True ->
+        Value.Bool True ->
             text ++ "true"
 
-        JsonBool False ->
+        Value.Bool False ->
             text ++ "false"
 
-        JsonInt n ->
+        Value.Int n ->
             pushInt text n
 
-        JsonFloat x ->
+        Value.Float x ->
             pushFloat text x
 
-        JsonString s ->
+        Value.String s ->
             pushString text s
 
-        JsonList [] ->
+        Value.List [] ->
             text ++ "[]"
 
-        JsonList (first :: rest) ->
+        Value.List (first :: rest) ->
             writeList rest (write first (push text '['))
 
-        JsonObject [] ->
+        Value.Object [] ->
             text ++ "{}"
 
-        JsonObject (( name, first ) :: rest) ->
+        Value.Object (( name, first ) :: rest) ->
             writeObject rest (write first (pushName (push text '{') True name))
 
 
@@ -198,16 +198,16 @@ writeIndented indent line value text =
                 done ++ "," ++ inner
     in
     case value of
-        JsonList [] ->
+        Value.List [] ->
             text ++ "[]"
 
-        JsonList values ->
+        Value.List values ->
             List.foldl element (text ++ "[") values ++ line ++ "]"
 
-        JsonObject [] ->
+        Value.Object [] ->
             text ++ "{}"
 
-        JsonObject entries ->
+        Value.Object entries ->
             List.foldl entry (text ++ "{") entries ++ line ++ "}"
 
         _ ->

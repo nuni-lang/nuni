@@ -39,7 +39,11 @@ row i names xs =
 
 rows : Int -> List (List Int) -> List (List Int)
 rows i table =
-    List.update i (row i (Maybe.withDefault [] (List.get (i + 1) table))) table
+    if i < List.length table then
+        List.update i (row i (Maybe.withDefault [] (List.get (i + 1) table))) table
+
+    else
+        table
 
 
 times : Int -> (Int -> a -> a) -> a -> a

@@ -1,5 +1,6 @@
 module Json exposing
     ( encode, decode, decodeBytes, Error, errorToString
+    , toValue, fromValue
     , decoder, value
     , Node, reader
     )
@@ -23,6 +24,11 @@ This works for numbers, strings, lists, dictionaries, records and so on, and for
 @docs encode, decode, decodeBytes, Error, errorToString
 
 
+# Of any shape
+
+@docs toValue, fromValue
+
+
 # With decoders and encoders
 
 @docs decoder, value
@@ -37,9 +43,11 @@ This works for numbers, strings, lists, dictionaries, records and so on, and for
 import Basics exposing (..)
 import Codec exposing (Decode, Encode, Reader(..), Writer(..))
 import Nuni.Kernel.Host
-import Host exposing (Bytes, Json(..), JsonDecoder(..), Problem(..), boolAt, expected, floatAt, intAt, stringAt)
+import Host exposing (Bytes, JsonDecoder(..), Problem(..), boolAt, expected, floatAt, intAt, stringAt)
 import Json.Decode as Decode
 import Json.Encode as Encode
+import Json.Text as Text exposing (Text(..))
+import Json.Value as Value exposing (Value(..))
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
 import Result exposing (Result(..))
@@ -53,7 +61,7 @@ encode : Encode a => a -> String
 encode a =
     let
         (Text text) =
-            Codec.encode a (Text (Nuni.Kernel.Host.jsonStart 0))
+            Codec.encode a (Text.start ())
     in
     text
 
@@ -85,6 +93,20 @@ errorToString =
     Decode.errorToString
 
 
+{-| Read a text of any shape.
+-}
+toValue : String -> Result Error Value
+toValue =
+    Decode.decodeString Decode.value
+
+
+{-| The text of a value, on one line.
+-}
+fromValue : Value -> String
+fromValue =
+    Encode.encode 0
+
+
 {-| Reads a value as `decode` does, in a decoder of your own.
 
     Decode.field "links" Json.decoder
@@ -97,65 +119,14 @@ decoder =
 
 {-| Writes a value as `encode` does, in an encoder of your own.
 -}
-value : Encode a => a -> Encode.Value
+value : Encode a => a -> Value
 value a =
     case Codec.encode a (Tree []) of
         Tree (One done :: _) ->
             done
 
         _ ->
-            JsonNull
-
-
-
--- WRITING TEXT
-
-
-type Text
-    = Text String
-
-
-instance Writer Text where
-    writeNull (Text text) =
-        Text (text ++ "null")
-
-    writeBool b (Text text) =
-        if b then
-            Text (text ++ "true")
-
-        else
-            Text (text ++ "false")
-
-    writeInt n (Text text) =
-        Text (Nuni.Kernel.Host.jsonPushInt text n)
-
-    writeFloat x (Text text) =
-        Text (Nuni.Kernel.Host.jsonPushFloat text x)
-
-    writeString s (Text text) =
-        Text (Nuni.Kernel.Host.jsonPushString text s)
-
-    startList _ (Text text) =
-        Text (text ++ "[")
-
-    nextItem first (Text text) =
-        if first then
-            Text text
-
-        else
-            Text (text ++ ",")
-
-    endList (Text text) =
-        Text (text ++ "]")
-
-    startObject _ (Text text) =
-        Text (text ++ "{")
-
-    nextField first name (Text text) =
-        Text (Nuni.Kernel.Host.jsonPushName text first name)
-
-    endObject (Text text) =
-        Text (text ++ "}")
+            Value.Null
 
 
 
@@ -169,13 +140,13 @@ type Tree
 
 
 type Part
-    = One Json
-    | Items (List Json)
-    | Fields (List ( String, Json ))
+    = One Value
+    | Items (List Value)
+    | Fields (List ( String, Value ))
     | Name String
 
 
-put : Json -> Tree -> Tree
+put : Value -> Tree -> Tree
 put json (Tree parts) =
     case parts of
         (Items items) :: rest ->
@@ -197,10 +168,10 @@ end : Tree -> Tree
 end (Tree parts) =
     case parts of
         (Items items) :: rest ->
-            put (JsonList items) (Tree rest)
+            put (Value.List items) (Tree rest)
 
         (Fields fields) :: rest ->
-            put (JsonObject fields) (Tree rest)
+            put (Value.Object fields) (Tree rest)
 
         _ ->
             Tree parts
@@ -208,19 +179,19 @@ end (Tree parts) =
 
 instance Writer Tree where
     writeNull =
-        put JsonNull
+        put Value.Null
 
     writeBool b =
-        put (JsonBool b)
+        put (Value.Bool b)
 
     writeInt n =
-        put (JsonInt n)
+        put (Value.Int n)
 
     writeFloat x =
-        put (JsonFloat x)
+        put (Value.Float x)
 
     writeString s =
-        put (JsonString s)
+        put (Value.String s)
 
     startList _ =
         start (Items [])
@@ -250,7 +221,7 @@ database do, can read that with its own.
 -}
 type Node
     = -- The text, its index and where the value is there: see runtime/src/json.c.
-      Node String String Int
+    Node String String Int
 
 
 {-| Checks a text and gives the value in it, for `Codec.decode` to read.
@@ -334,11 +305,14 @@ instance Reader Node where
                 end_ =
                     after nodes node
             in
-            if itemCount nodes (node + 1) end_ 0 == count then
-                Ok (Node text nodes (itemAt nodes i (node + 1)))
+            if itemCount nodes (node + 1) end_ 0 /= count then
+                Err (Problem "" ("expected " ++ String.fromInt count ++ " elements"))
+
+            else if i < 0 || i >= count then
+                Err (Problem "" "there is no such element")
 
             else
-                Err (Problem "" ("expected " ++ String.fromInt count ++ " elements"))
+                Ok (Node text nodes (itemAt nodes i (node + 1)))
 
         else
             expected "an array" nodes node

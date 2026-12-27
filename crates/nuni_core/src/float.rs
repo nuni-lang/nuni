@@ -95,14 +95,14 @@ fn place(digits: &str, exponent: i32) -> String {
 }
 
 /// Read signed decimals with optional exponents and the library's non-finite
-/// spellings. Decimal overflow rounds to infinity. Whitespace is invalid.
+/// spellings. A number too large for a `Float` is none. Whitespace is invalid.
 pub fn from_text(text: &str) -> Option<f64> {
     match text {
         "NaN" => Some(f64::NAN),
         "Infinity" | "+Infinity" => Some(f64::INFINITY),
         "-Infinity" => Some(f64::NEG_INFINITY),
         _ if text.bytes().all(|c| matches!(c, b'0'..=b'9' | b'e' | b'E' | b'.' | b'+' | b'-')) => {
-            text.parse().ok()
+            text.parse().ok().filter(|x: &f64| x.is_finite())
         }
         _ => None,
     }
@@ -171,8 +171,6 @@ mod tests {
             ("1.5e-7", 1.5e-7),
             ("-0", -0.0),
             ("1e-400", 0.0),
-            ("1e400", f64::INFINITY),
-            ("-1e400", f64::NEG_INFINITY),
             ("Infinity", f64::INFINITY),
             ("+Infinity", f64::INFINITY),
             ("-Infinity", f64::NEG_INFINITY),
@@ -183,6 +181,7 @@ mod tests {
         for text in [
             "", "-", "+", ".", "1e", "1e+", "1e+-5", "1e-", "-NaN", "+NaN", "nan", "inf", "0x1",
             "0B11", "0O77", " 1", "1 ", "1_0", "١", "1\0",
+            "1e400", "-1e400",
         ] {
             assert_eq!(from_text(text), None, "{text:?}");
         }

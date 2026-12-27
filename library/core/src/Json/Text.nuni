@@ -1,0 +1,61 @@
+module Json.Text exposing (Text(..), start)
+
+{-| JSON that is being written. It is for the library alone: `Json` writes with it, and what has JSON in it, as `Sqlite`.
+-}
+
+import Basics exposing (..)
+import Codec exposing (Writer(..))
+import Nuni.Kernel.Host
+import String exposing (String)
+
+
+type Text
+    = Text String
+
+
+start : () -> Text
+start _ =
+    Text (Nuni.Kernel.Host.jsonStart 0)
+
+
+instance Writer Text where
+    writeNull (Text text) =
+        Text (text ++ "null")
+
+    writeBool b (Text text) =
+        if b then
+            Text (text ++ "true")
+
+        else
+            Text (text ++ "false")
+
+    writeInt n (Text text) =
+        Text (Nuni.Kernel.Host.jsonPushInt text n)
+
+    writeFloat x (Text text) =
+        Text (Nuni.Kernel.Host.jsonPushFloat text x)
+
+    writeString s (Text text) =
+        Text (Nuni.Kernel.Host.jsonPushString text s)
+
+    startList _ (Text text) =
+        Text (text ++ "[")
+
+    nextItem first (Text text) =
+        if first then
+            Text text
+
+        else
+            Text (text ++ ",")
+
+    endList (Text text) =
+        Text (text ++ "]")
+
+    startObject _ (Text text) =
+        Text (text ++ "{")
+
+    nextField first name (Text text) =
+        Text (Nuni.Kernel.Host.jsonPushName text first name)
+
+    endObject (Text text) =
+        Text (text ++ "}")

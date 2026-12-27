@@ -4,15 +4,13 @@ import Console
 import Duration
 import Path
 import Sqlite exposing (Database, Error)
-import Sqlite.Decode as Decode
-import Sqlite.Encode as Encode
 import Stream exposing (Stream)
 import Task exposing (Task)
 
 
 rows : Database -> Stream Error Int
 rows =
-    Sqlite.stream Decode.int "select n from numbers where :tag = 'yes' order by n" [ ( "tag", Encode.string "yes" ) ]
+    Sqlite.stream "select n from numbers where :tag = 'yes' order by n" { tag = "yes" }
 
 
 ordered : Int -> Int -> Int
@@ -49,12 +47,13 @@ holding n db task =
 check : Database -> Task Error ()
 check db =
     let
+        first : String -> Task Error (Maybe Int)
         first sql =
-            Sqlite.stream Decode.int sql [] db |> Stream.first
+            Sqlite.stream sql {} db |> Stream.first
 
         change ( a, b ) before =
             (if a == 1 then
-                Sqlite.execute "delete from numbers where n > 50000" [] db
+                Sqlite.execute "delete from numbers where n > 50000" {} db
 
              else
                 Task.succeed 0
@@ -68,9 +67,9 @@ check db =
         [ show (Sqlite.migrate [ "create table numbers(n integer primary key); with recursive t(i) as (values(1) union all select i+1 from t where i<100000) insert into numbers select i from t" ] db)
         , show all
         , show (Task.timeout (Duration.seconds 1) (first "with recursive t(i) as (values(1) union all select i+1 from t) select i from t"))
-        , show (Sqlite.stream Decode.int "select n from numbers order by n limit 512" [] db |> Stream.fold ordered 0)
+        , show (Sqlite.stream "select n from numbers order by n limit 512" {} db |> Stream.fold ordered 0)
         , show (rows db |> Stream.take 3 |> Stream.toList)
-        , show (Sqlite.stream Decode.int "select case n when 1234 then 'bad' else n end from numbers" [] db |> Stream.fold (+) 0)
+        , show (Sqlite.stream "select case n when 1234 then 'bad' else n end from numbers" {} db |> Stream.fold (+) 0)
         , show (first "select absent from numbers")
         , show (first "delete from numbers returning n")
         , show (first "select :missing")
@@ -81,8 +80,8 @@ check db =
         , show
             (holding 16 db
                 (Task.attempt (Stream.first (rows db))
-                    |> Task.andThen (\limit -> Sqlite.execute "create table extra(x)" [] db |> Task.map (\_ -> limit))
-                    |> Task.andThen (\limit -> Sqlite.query Decode.int "select count(*) from numbers" [] db |> Task.map (Tuple.pair limit))
+                    |> Task.andThen (\limit -> Sqlite.execute "create table extra(x)" {} db |> Task.map (\_ -> limit))
+                    |> Task.andThen (\limit -> Sqlite.query "select count(*) from numbers" {} db |> Task.map (\found -> ( limit, List.map ((+) 0) found )))
                 )
             )
         , show (Stream.zip (rows db) (rows db) |> Stream.foldTask change 0)

@@ -1,0 +1,153 @@
+module Sqlite.Values exposing (toText)
+
+{-| The values for a statement, in the form that the runtime takes (runtime/src/sqlite.c): each field of a record. What is a list or a record
+itself is JSON.
+-}
+
+import Basics exposing (..)
+import Codec exposing (Encode, Writer(..))
+import Host
+import Json.Text as Json exposing (Text(..))
+import Maybe exposing (Maybe(..))
+import Nuni.Kernel.Host
+import String exposing (String)
+
+
+{-| `Nothing` if it is no record.
+-}
+toText : Encode a => a -> Maybe String
+toText values =
+    case Codec.encode values Before of
+        Done text ->
+            Just text
+
+        _ ->
+            Nothing
+
+
+type Values
+    = Before
+    -- The values so far, and the name of the one that comes.
+    | Field String String
+    -- In a list or a record of a field: how deep, and its JSON.
+    | Within String String Int Text
+    | Done String
+    | Unfit
+
+
+add : (String -> String -> String) -> (Text -> Text) -> Values -> Values
+add plain nested values =
+    case values of
+        Field text name ->
+            Field (plain text name) ""
+
+        Within text name depth json ->
+            Within text name depth (nested json)
+
+        _ ->
+            Unfit
+
+
+begin : (Text -> Text) -> Values -> Values
+begin start values =
+    case values of
+        Field text name ->
+            Within text name 1 (start (Json.start ()))
+
+        Within text name depth json ->
+            Within text name (depth + 1) (start json)
+
+        _ ->
+            Unfit
+
+
+finish : (Text -> Text) -> Values -> Values
+finish end values =
+    case values of
+        Within text name depth json ->
+            if depth > 1 then
+                Within text name (depth - 1) (end json)
+
+            else
+                let
+                    (Text whole) =
+                        end json
+                in
+                Field (pushText text name 3 whole) ""
+
+        Field text _ ->
+            Done text
+
+        _ ->
+            Unfit
+
+
+instance Writer Values where
+    writeNull =
+        add (\text name -> pushInt text name 0 0) writeNull
+
+    writeBool b =
+        add (\text name -> pushInt text name 1 (if b then 1 else 0)) (writeBool b)
+
+    writeInt n =
+        add (\text name -> pushInt text name 1 n) (writeInt n)
+
+    writeFloat x =
+        add (\text name -> pushFloat text name x) (writeFloat x)
+
+    writeString s =
+        add (\text name -> pushText text name 3 s) (writeString s)
+
+    writeBytes ((Host.Bytes b) as bytes) =
+        add (\text name -> pushText text name 4 b) (writeBytes bytes)
+
+    startList n =
+        begin (startList n)
+
+    nextItem isFirst values =
+        case values of
+            Within text name depth json ->
+                Within text name depth (nextItem isFirst json)
+
+            _ ->
+                Unfit
+
+    endList =
+        finish endList
+
+    startObject n values =
+        case values of
+            Before ->
+                Field "" ""
+
+            _ ->
+                begin (startObject n) values
+
+    nextField isFirst field values =
+        case values of
+            Field text _ ->
+                Field text field
+
+            Within text name depth json ->
+                Within text name depth (nextField isFirst field json)
+
+            _ ->
+                Unfit
+
+    endObject =
+        finish endObject
+
+
+pushInt : String -> String -> Int -> Int -> String
+pushInt =
+    Nuni.Kernel.Host.sqlPushInt
+
+
+pushFloat : String -> String -> Float -> String
+pushFloat =
+    Nuni.Kernel.Host.sqlPushFloat
+
+
+pushText : String -> String -> Int -> String -> String
+pushText =
+    Nuni.Kernel.Host.sqlPushText

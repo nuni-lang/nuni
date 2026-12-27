@@ -69,6 +69,11 @@ run dir =
         |> then_ (file (File.makeDirectory (path (at "c")) |> then_ (File.makeDirectory (path "a/b"))))
         |> then_ (file (File.rename { from = path "raw", to = path (at "raw") }))
         |> then_ (file (File.list (Path.from dir)))
+        -- A name that is no text: it is shown with a sign for that, and its file is found all the same.
+        |> then_ (show Process.errorToString (Process.run "sh" [ "-c", "mkdir \"$1/odd\" && echo found > \"$1/odd/$(printf 'x\\377.txt')\"", "sh", dir ] |> Task.map .exit))
+        |> then_ (file (File.list (path "odd") |> Task.andThen (List.map (\odd -> File.read odd |> Task.map (\text -> ( Path.toString odd, Path.extension odd, text ))) >> Task.sequence)))
+        |> then_ (file (File.list (path "odd") |> Task.map (List.map (Path.parent >> Path.toString))))
+        |> then_ (show Process.errorToString (Process.run "rm" [ "-r", dir ++ "/odd" ] |> Task.map .exit))
         |> then_ (file (File.info (path "a.txt") |> Task.map (\i -> ( i.kind, Size.inBytes i.size ))))
         |> then_ (file (File.info (path "a") |> Task.map .kind))
         |> then_ (file (File.remove (path "empty") |> then_ (File.list (Path.from dir))))

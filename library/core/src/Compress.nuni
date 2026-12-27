@@ -41,8 +41,6 @@ Or as a stream, for what is large. The lines of a compressed log of any size, in
 import Basics exposing (..)
 import Bytes
 import Host exposing (Bytes, Step(..), Stream(..), Task)
-import List exposing ((::))
-import Maybe exposing (Maybe(..))
 import Nuni.Kernel.Host
 import Result exposing (Result(..))
 import Size exposing (Size)

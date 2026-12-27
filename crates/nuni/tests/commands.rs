@@ -101,6 +101,44 @@ fn check_fixes_what_has_one_way_out() {
 }
 
 #[test]
+fn check_says_what_is_not_used_and_removes_it() {
+    let dir = project("unused");
+    let main = dir.join("src/Main.nuni");
+    fs::remove_file(dir.join("tests/MainTest.nuni")).unwrap();
+    let program = |imports: &str, exposed: &str| {
+        format!("module Main exposing (main)\n\n{imports}import Set exposing ({exposed})\n\n\n{BODY}")
+    };
+    const BODY: &str = "main : String\nmain =\n    String.fromInt (Set.size few)\n\n\nfew : Set Int\nfew =\n    Set.fromList [ 1 ]\n";
+    let imports = "import Dict exposing (Dict)\nimport Path exposing (..) -- why\n";
+    fs::write(&main, program(imports, "Set, member, insert")).unwrap();
+    let (out, err, code) = nuni(&dir, &["check", "--message-format=short"]);
+    assert_eq!(code, Some(0), "it is no error: {out}{err}");
+    let said: Vec<_> = (out.lines().chain(err.lines())).filter(|l| l.contains("warning")).collect();
+    assert_eq!(said.len(), 3, "{said:?}");
+    assert!(said[0].contains("Main.nuni:3:1: warning [names 3048]") && said[0].contains("`Dict`"), "{said:?}");
+    assert!(said[1].contains(":4:1:") && said[2].contains(":5:27:"), "{said:?}");
+    let (out, err, code) = nuni(&dir, &["check", "--fix"]);
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert_eq!(fs::read_to_string(&main).unwrap(), program("-- why\n", "Set"));
+    assert!(!nuni(&dir, &["check"]).0.contains("--fix"));
+    // With an error, only that is said.
+    fs::write(&main, program(imports, "Set").replace("few)", "fe)")).unwrap();
+    let (out, err, code) = nuni(&dir, &["check", "--message-format=short"]);
+    assert_eq!((code, format!("{out}{err}").contains("warning")), (Some(1), false));
+}
+
+#[test]
+fn the_library_has_nothing_unused() {
+    for package in ["core", "test"] {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../library").join(package);
+        let (out, err, code) = nuni(&dir, &["check", "--message-format=short"]);
+        assert_eq!(code, Some(0), "{err}");
+        let unused: Vec<_> = out.lines().filter(|l| l.contains("warning")).collect();
+        assert!(unused.is_empty(), "{unused:?}");
+    }
+}
+
+#[test]
 fn doc_tells_of_the_project_and_the_library() {
     let dir = project("doc");
     let (out, _, code) = nuni(&dir, &["doc"]);

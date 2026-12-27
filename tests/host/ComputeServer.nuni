@@ -39,7 +39,7 @@ handle seen connection =
     let
         answer =
             do
-                bytes <- Stream.first connection.input
+                bytes <- Stream.first (Tcp.input connection)
                 let
                     text =
                         Maybe.withDefault "?" (Maybe.andThen Bytes.toString bytes)
@@ -53,7 +53,7 @@ handle seen connection =
                         (Task.compute (\_ -> Dict.union (index lines) before))
                 Cell.update (\old -> ( Dict.union words old, () )) seen
                 _ <- Task.timeout (Duration.milliseconds 1) (Task.compute (\_ -> index (List.concat (List.repeat 60 lines))))
-                Sink.write (Bytes.fromString (String.fromInt primes ++ " " ++ String.fromInt (List.length (Dict.keys words) - Dict.size words))) connection.output
+                Sink.write (Bytes.fromString (String.fromInt primes ++ " " ++ String.fromInt (List.length (Dict.keys words) - Dict.size words))) (Tcp.output connection)
     in
     answer |> Task.onError (\_ -> Task.succeed ())
 
@@ -64,9 +64,9 @@ client port n =
         Net.errorToString
         (\connection ->
             do
-                Sink.write (Bytes.fromString (String.repeat 10 (String.padLeft 9 '0' (String.fromInt (modBy 5 n))))) connection.output
+                Sink.write (Bytes.fromString (String.repeat 10 (String.padLeft 9 '0' (String.fromInt (modBy 5 n))))) (Tcp.output connection)
                     |> Task.mapError Stream.errorToString
-                answer <- Stream.collect connection.input |> Task.mapError Stream.errorToString
+                answer <- Stream.collect (Tcp.input connection) |> Task.mapError Stream.errorToString
                 Task.succeed (Maybe.withDefault "?" (Bytes.toString answer))
         )
 
@@ -75,9 +75,9 @@ client port n =
 endless : Tcp.Connection -> Task Never ()
 endless connection =
     do
-        first <- Stream.first connection.input |> Task.onError (\_ -> Task.succeed Nothing)
+        first <- Stream.first (Tcp.input connection) |> Task.onError (\_ -> Task.succeed Nothing)
         _ <- Task.timeout (Duration.milliseconds 5) (Task.compute (\_ -> forever (Bytes.width (Maybe.withDefault Bytes.empty first))))
-        Sink.write (Bytes.fromString "left") connection.output |> Task.onError (\_ -> Task.succeed ())
+        Sink.write (Bytes.fromString "left") (Tcp.output connection) |> Task.onError (\_ -> Task.succeed ())
 
 
 main : Task String ()
@@ -87,7 +87,7 @@ main =
             Maybe.withDefault 0 (Maybe.andThen String.toInt (List.head Env.arguments))
 
         listening handler =
-            Tcp.listen { host = "127.0.0.1", port = port, limit = 100 } handler |> Task.mapError Net.errorToString |> Task.map (\_ -> [])
+            Tcp.listen (Tcp.config { host = "127.0.0.1", port = port } |> Tcp.withLimit 100) handler |> Task.mapError Net.errorToString |> Task.map (\_ -> [])
     in
     do
         seen <- Cell.new Dict.empty

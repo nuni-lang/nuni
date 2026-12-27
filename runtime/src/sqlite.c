@@ -266,7 +266,7 @@ static sqlite3_stmt *nuni_sql_prepare(nuni_connection *c, nuni_query *q) {
 
 /* Values: for each {uint32 kind, uint32 length of the name, 8 bytes: the value or its size}, the name, and
  * the bytes of a text. Kinds, there and in the rows. */
-enum { NUNI_SQL_NULL, NUNI_SQL_INT, NUNI_SQL_FLOAT, NUNI_SQL_TEXT, NUNI_SQL_BYTES, NUNI_SQL_BAD_TEXT };
+enum { NUNI_SQL_NULL, NUNI_SQL_INT, NUNI_SQL_FLOAT, NUNI_SQL_TEXT, NUNI_SQL_BYTES, NUNI_SQL_BAD_TEXT, NUNI_SQL_JSON };
 
 typedef struct {
     uint32_t kind, name;
@@ -275,6 +275,41 @@ typedef struct {
 
 static size_t nuni_sql_value_end(size_t at, const nuni_sql_value *v) {
     return at + sizeof *v + v->name + (v->kind >= NUNI_SQL_TEXT ? (size_t)v->value.i : 0);
+}
+
+static inline int nuni_sql_sign(char c) {
+    return !((unsigned char)c >= 128 || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'));
+}
+
+static inline char nuni_sql_small(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
+
+/* Whether two names are the same but for signs and capital letters, as createdAt and created_at. */
+static int nuni_sql_like(const char *a, size_t n, const char *b, size_t m) {
+    size_t i = 0, k = 0;
+    for (;; i++, k++) {
+        while (i < n && nuni_sql_sign(a[i])) i++;
+        while (k < m && nuni_sql_sign(b[k])) k++;
+        if (i == n || k == m) return i == n && k == m;
+        if (nuni_sql_small(a[i]) != nuni_sql_small(b[k])) return 0;
+    }
+}
+
+/* Where the value is for a name, looked for from `hint` on, as most often they come in the order of the text: one of exactly
+ * that name, or the only one that is like it. `size` if there is none, and one more if there are several. */
+static size_t nuni_sql_value_of(const char *data, size_t size, size_t hint, const char *name, size_t n) {
+    size_t like = size, at = hint;
+    for (size_t seen = 0; seen < size;) {
+        if (at >= size) at = 0;
+        nuni_sql_value v;
+        memcpy(&v, data + at, sizeof v);
+        const char *own = data + at + sizeof v;
+        if (v.name == n && !memcmp(own, name, n)) return at;
+        if (nuni_sql_like(own, v.name, name, n)) like = like == size ? at : size + 1;
+        size_t end = nuni_sql_value_end(at, &v);
+        seen += end - at;
+        at = end;
+    }
+    return like;
 }
 
 /* Gives each parameter the value of its name, and refuses one without a value and a value without one. */
@@ -291,26 +326,16 @@ static int nuni_sql_bind(nuni_connection *c, nuni_query *q, sqlite3_stmt *s) {
             nuni_sql_fail(q, NUNI_SQL_REFUSED, "a value has a name here, such as :id");
             return 0;
         }
-        size_t n = strlen(++name), at = hint, seen = 0;
-        nuni_sql_value v;
-        /* Most often they come in the order of the text. */
-        for (;;) {
-            if (at >= size) at = 0;
-            if (seen >= size) {
-                snprintf(why, sizeof why, "there is no value for :%.100s", name);
-                nuni_sql_fail(q, NUNI_SQL_REFUSED, why);
-                return 0;
-            }
-            memcpy(&v, data + at, sizeof v);
-            size_t end = nuni_sql_value_end(at, &v);
-            seen += end - at;
-            if (v.name == n && !memcmp(data + at + sizeof v, name, n)) {
-                hint = end;
-                break;
-            }
-            at = end;
-            straight = 0;
+        size_t at = nuni_sql_value_of(data, size, hint, name + 1, strlen(name + 1));
+        if (at >= size) {
+            snprintf(why, sizeof why, at == size ? "there is no value for %.100s" : "there are several values for %.100s", name);
+            nuni_sql_fail(q, NUNI_SQL_REFUSED, why);
+            return 0;
         }
+        nuni_sql_value v;
+        memcpy(&v, data + at, sizeof v);
+        straight &= at == hint;
+        hint = nuni_sql_value_end(at, &v);
         const char *bytes = data + at + sizeof v + v.name;
         int rc = v.kind == NUNI_SQL_INT ? sqlite3_bind_int64(s, i, v.value.i)
                : v.kind == NUNI_SQL_FLOAT ? sqlite3_bind_double(s, i, v.value.f)
@@ -326,21 +351,13 @@ static int nuni_sql_bind(nuni_connection *c, nuni_query *q, sqlite3_stmt *s) {
     for (size_t at = 0; at < size;) {
         nuni_sql_value v;
         memcpy(&v, data + at, sizeof v);
-        const char *name = data + at + sizeof v;
-        int known = 0, twice = 0;
-        for (size_t before = 0; before < at && !twice;) {
-            nuni_sql_value w;
-            memcpy(&w, data + before, sizeof w);
-            twice = w.name == v.name && !memcmp(data + before + sizeof w, name, v.name);
-            before = nuni_sql_value_end(before, &w);
-        }
+        int known = 0;
         for (int i = 1; i <= count && !known; i++) {
-            const char *p = sqlite3_bind_parameter_name(s, i) + 1;
-            known = strlen(p) == v.name && !memcmp(p, name, v.name);
+            const char *name = sqlite3_bind_parameter_name(s, i) + 1;
+            known = nuni_sql_value_of(data, size, 0, name, strlen(name)) == at;
         }
-        if (!known || twice) {
-            snprintf(why, sizeof why, known ? "there are two values for :%.*s" : "the text has no :%.*s",
-                     v.name > 100 ? 100 : (int)v.name, name);
+        if (!known) {
+            snprintf(why, sizeof why, "the text has no :%.*s", v.name > 100 ? 100 : (int)v.name, data + at + sizeof v);
             nuni_sql_fail(q, NUNI_SQL_REFUSED, why);
             return 0;
         }
@@ -1026,7 +1043,13 @@ static int64_t nuni_sql_count(nuni_w rows, int64_t what) {
     if (nuni_str_len(rows) == 0) return 0;
     return what ? (int64_t)nuni_sql_head_of(rows)->columns : (int64_t)nuni_sql_head_of(rows)->rows;
 }
-static int64_t nuni_sql_kind(nuni_w rows, int64_t i) { return nuni_sql_cell_at(rows, i).kind; }
+/* One more kind there is for text that begins as an array or an object of JSON does. */
+static int64_t nuni_sql_kind(nuni_w rows, int64_t i) {
+    nuni_sql_cell c = nuni_sql_cell_at(rows, i);
+    if (c.kind != NUNI_SQL_TEXT || !c.size) return c.kind;
+    char first = nuni_sql_texts(rows)[c.value.i];
+    return first == '{' || first == '[' ? NUNI_SQL_JSON : c.kind;
+}
 static int64_t nuni_sql_int(nuni_w rows, int64_t i) { return nuni_sql_cell_at(rows, i).value.i; }
 static double nuni_sql_float(nuni_w rows, int64_t i) { return nuni_sql_cell_at(rows, i).value.f; }
 static nuni_w nuni_sql_text(nuni_w rows, int64_t i) {
@@ -1034,7 +1057,7 @@ static nuni_w nuni_sql_text(nuni_w rows, int64_t i) {
     return nuni_str_of(nuni_sql_texts(rows) + c.value.i, c.size);
 }
 
-/* The column of a name, -1 if there is none, -2 if there are more. A decoder asks for the same ones row
+/* The column of exactly this name, or the only one like it. -1 if there is none, -2 if there are more. A decoder asks for the same ones row
  * after row, so the next is most often the one after the last. */
 static int64_t nuni_sql_find(nuni_w rows, nuni_w name) {
     nuni_sql_head *h = nuni_sql_head_of(rows);
@@ -1049,5 +1072,10 @@ static int64_t nuni_sql_find(nuni_w rows, nuni_w name) {
             return c.kind ? -2 : (int64_t)at;
         }
     }
-    return -1;
+    int64_t like = -1;
+    for (uint32_t k = 0; k < h->columns; k++) {
+        nuni_sql_cell c = nuni_sql_cell_at(rows, k);
+        if (nuni_sql_like(texts + c.value.i, c.size, p, n)) like = like == -1 && !c.kind ? (int64_t)k : -2;
+    }
+    return like;
 }

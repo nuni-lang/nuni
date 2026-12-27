@@ -12,7 +12,7 @@ import Basics exposing (..)
 import Bytes exposing (Bytes)
 import Char exposing (Char)
 import Host exposing (Step(..), Stream(..))
-import List exposing ((::))
+import List
 import Maybe exposing (Maybe(..))
 import Size
 import Stream

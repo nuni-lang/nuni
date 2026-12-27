@@ -651,8 +651,7 @@ mod tests {
         }),
         ("a primitive at a type it has no case for", |f| {
             let ty = f.arrow(f.int, f.bool);
-            let ty = f.arrow(f.int, ty);
-            f.def(ty, |b, _| node(b, Expr::Prim(Prim::FnEq), ty));
+            f.def(ty, |b, _| node(b, Expr::Prim(Prim::HostHeld), ty));
         }),
         ("a quantifier is not a type variable", |f| {
             let (int, d) = (f.int, f.def(f.int, int_lit));

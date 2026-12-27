@@ -270,7 +270,7 @@ macro_rules! prims {
         /// Every operation's facts, in [`Prim`]'s order.
         pub const PRIMS: &[PrimInfo] = &[$(PrimInfo {
             prim: Prim::$prim,
-            pure: !matches!(Prim::$prim, Prim::DebugLog | Prim::Todo | Prim::FnEq | Prim::Div | Prim::ModBy | Prim::RemainderBy | Prim::ListParts | Prim::ListPart) && !host($name),
+            pure: !matches!(Prim::$prim, Prim::DebugLog | Prim::Todo | Prim::ListOutside | Prim::Div | Prim::ModBy | Prim::RemainderBy | Prim::ListParts | Prim::ListPart) && !host($name),
             name: $name,
             params: &[$(PrimType::$param $((&PrimType::$arg))?),*],
             result: PrimType::$result $((&PrimType::$rarg))?,
@@ -371,8 +371,6 @@ prims! {
     StrEq: "Basics.eq" (String, String) -> Bool, "nuni_str_eq";
     /// `compare` on `String`: bytewise, so by scalar value.
     StrCompare: "Basics.compare" (String, String) -> Order, "nuni_str_compare";
-    /// `==` on functions: the function-equality trap.
-    FnEq: "Basics.eq" (Fn, Fn) -> Bool, "nuni_fn_eq";
     /// `++` on `String`.
     StrAppend: "Basics.append" (String, String) -> String, "nuni_str_append";
     /// A fused string append chain. Three direct operands, then any remaining pieces.
@@ -385,6 +383,8 @@ prims! {
     ListGet: "List.at" (Listed, Int) -> Any, "";
     /// The list without the element at a checked index.
     ListWithout: "List.without" (Listed, Int) -> Listed, "nuni_list_without";
+    /// Stops the program: a place that is not in a list, and the list's length.
+    ListOutside: "List.outside" (Int, Int) -> Listed, "nuni_list_outside";
     /// Replace the element at a checked index.
     ListSet: "List.put" (Listed, Int, Any) -> Listed, "";
     /// The list with nothing at a checked index, which must then be filled before it is read: only
@@ -484,7 +484,7 @@ prims! {
     /// Arithmetic right shift.
     ShiftRight: "Bitwise.shiftRightBy" (Int, Int) -> Int, "nuni_shift_right";
     /// Logical right shift, filling with zeros.
-    ShiftRightLogical: "Bitwise.shiftRightZfBy" (Int, Int) -> Int, "nuni_shift_right_logical";
+    ShiftRightLogical: "Bitwise.shiftRightLogicalBy" (Int, Int) -> Int, "nuni_shift_right_logical";
     /// Unicode scalar value.
     CharToCode: "Char.toCode" (Char) -> Int, "nuni_same";
     /// Invalid code points become U+FFFD.
@@ -953,7 +953,7 @@ mod tests {
 
     #[test]
     fn effects_and_explicit_traps_are_observable() {
-        for p in [Prim::DebugLog, Prim::Todo, Prim::FnEq, Prim::Div, Prim::ModBy, Prim::RemainderBy] {
+        for p in [Prim::DebugLog, Prim::Todo, Prim::ListOutside, Prim::Div, Prim::ModBy, Prim::RemainderBy] {
             assert!(!p.info().pure);
         }
         assert!(Prim::StrPush.info().pure && Prim::DivLiteral.info().pure);

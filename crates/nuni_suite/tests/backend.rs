@@ -1258,7 +1258,7 @@ fn a_do_compiles_to_what_its_steps_do_by_hand() {
     assert!(with == by_hand, "{differ:?}");
 }
 
-/// The program with each string's text for its number, and `nu_v1` for `nu_v1_name`.
+/// The program with each string's text for its number, and `nu_v1` for `nu_v1$name`.
 fn without_names(c: &str) -> String {
     let id = |word: &str| -> Option<String> {
         let rest = word.strip_prefix("nu_")?;
@@ -1275,7 +1275,7 @@ fn without_names(c: &str) -> String {
             None => lines.push(line),
         }
     }
-    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$';
     let mut out = String::new();
     for line in lines {
         let mut rest = line;
@@ -1347,10 +1347,10 @@ fn run_with(binary: &Path, script: &str, memory: Option<&str>) -> (Option<i32>, 
     ended(toolchain::output_within(&mut command, Duration::from_secs(60)).expect("runs"))
 }
 
-/// How a run that gave `out` ended: its exit code, stdout and stderr.
+/// How a run that gave `out` ended: its exit code, stdout and stderr, without the functions a program that stopped names.
 fn ended(out: std::process::Output) -> (Option<i32>, String, String) {
     let text = |b: Vec<u8>| String::from_utf8(b).expect("UTF-8");
-    (out.status.code(), text(out.stdout), text(out.stderr))
+    (out.status.code(), text(out.stdout), text(toolchain::told(&out.stderr).to_vec()))
 }
 
 const RUN: &str = "exec \"$0\"";

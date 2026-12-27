@@ -27,8 +27,6 @@ shared n =
         && grown == List.map row (0 :: (List.range 3 n ++ [ 80 ]))
         && List.set 0 (row 0) left == row 0 :: List.drop 1 original
         && List.set (n - 1) (row 90) left == List.map row (List.range 1 (n - 1) ++ [ 90 ])
-        && List.set -1 (row 91) left == left
-        && List.set n (row 92) left == left
         && left == original
         && right == row 0 :: suffix
         && suffix == List.map row (List.range 3 n)
@@ -69,7 +67,7 @@ main =
         replaced = List.set 2 saved nested
     in
     String.join "\n"
-        [ Debug.toString (List.get 0 empty, List.set 0 7 empty, List.push 7 empty)
+        [ Debug.toString (List.get 0 empty, List.push 7 empty)
         , Debug.toString (List.get 1 [ "a", "b" ], List.get -1 [ "a" ], List.get 1 [ "a" ])
         , Debug.toString (shared 23, unique 67)
         , Debug.toString (List.push saved replaced, nested)

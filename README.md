@@ -20,7 +20,7 @@ type alias Order =
 
 main : Task String ()
 main =
-    Http.serve { host = "127.0.0.1", port = 8000, limit = 10000 } respond
+    Http.serve (Http.config { host = "127.0.0.1", port = 8000 } |> Http.withLimit 10000) respond
         |> Task.mapError Net.errorToString
 
 
@@ -135,7 +135,7 @@ The goal is C and Rust, and never slower than Go. On a Ryzen 9 5900X:
 
 - [Status](docs/status.md): what works and what is next.
 - [Design](docs/design.md): what is settled and why. [Type classes](docs/classes.md), [`do`](docs/do.md), [lists](docs/list.md),
-  [streams](docs/streams.md), [queues](docs/queue.md), [parallel work](docs/parallel.md), [time](docs/time.md).
+  [streams](docs/streams.md), [channels](docs/channel.md), [parallel work](docs/parallel.md), [time](docs/time.md).
 - [Specification](docs/spec) and [errors](docs/errors.md).
 - [Friction](docs/friction.md): what was awkward in real programs.
 

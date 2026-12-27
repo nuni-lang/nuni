@@ -1,25 +1,34 @@
-module Tcp exposing (Connection, listen, connect, finish, listenAt, connectAt)
+module Tcp exposing
+    ( Connection, input, output, finish
+    , listen, Config, config, configAt, withLimit
+    , connect, connectAt
+    )
 
 {-| Connections over TCP.
 
     echo : Task Net.Error ()
     echo =
-        Tcp.listen { host = "127.0.0.1", port = 7000, limit = 1000 }
+        Tcp.listen (Tcp.config { host = "127.0.0.1", port = 7000 })
             (\connection ->
-                connection.input
-                    |> Stream.into connection.output
+                Tcp.input connection
+                    |> Stream.into (Tcp.output connection)
                     |> Task.onError (\_ -> Task.succeed ())
             )
 
-@docs Connection, listen, connect, finish
+Two programs on one machine can also talk over a socket that is a file (a Unix socket). It takes no port, nobody reaches it from elsewhere, and
+the directory's permissions say who may use it. Databases often have one. `configAt` and `connectAt` are for those.
+
+@docs connect, connectAt, listen
 
 
-# On one machine
+# Connections
 
-Two programs can talk over a socket that is a file (a Unix socket). It takes no port, nobody reaches it from elsewhere, and the
-directory's permissions say who may use it. Databases often have one.
+@docs Connection, input, output, finish
 
-@docs listenAt, connectAt
+
+# Where to listen
+
+@docs Config, config, configAt, withLimit
 
 -}
 
@@ -27,7 +36,6 @@ import Basics exposing (..)
 import Descriptor
 import Duration
 import Host exposing (Bytes, Sink, Stream, Task)
-import List exposing ((::))
 import Maybe exposing (Maybe(..))
 import Net
 import Path exposing (Path)
@@ -36,57 +44,91 @@ import String exposing (String)
 import Task
 
 
-{-| Both ways of a connection. What came can be read once: `input` run again goes on where it stopped.
+{-| An open connection. It is closed when the task ends that it was given to.
 -}
 type alias Connection =
-    { input : Stream Stream.Error Bytes, output : Sink Stream.Error Bytes }
+    Host.Connection
 
 
-connection : Int -> Connection
-connection fd =
-    { input = Descriptor.input fd, output = Descriptor.output fd }
+{-| What comes from the other side. It can be read once: run again, it goes on where it stopped.
+-}
+input : Connection -> Stream Stream.Error Bytes
+input (Host.Connection fd) =
+    Descriptor.input fd
+
+
+{-| What goes to the other side.
+-}
+output : Connection -> Sink Stream.Error Bytes
+output (Host.Connection fd) =
+    Descriptor.output fd
 
 
 {-| Tell the other side that nothing more comes from here. What it sends can still be read.
 -}
 finish : Connection -> Task x ()
-finish { output } =
-    let
-        (Host.Sink start) =
-            output
-    in
-    start 0
-        |> Task.map (\drain -> Host.finish drain.to)
-        |> Task.map (\_ -> ())
-        |> Task.onError (\_ -> Task.succeed ())
+finish (Host.Connection fd) =
+    Task.defer (\_ -> Task.succeed (always () (Host.finish fd)))
 
 
-{-| Accept connections, and handle each at the same time as the others. A connection is closed when its handler
-ends. While `limit` are being handled, no more are accepted. Each is handled on one core, and different ones on
-different cores.
-
-`host` is an address as numbers, or `localhost`; `0.0.0.0` is every address of the machine. It goes on until it
-is cancelled. SIGTERM, or Ctrl-C, cancels the program with all its handlers at once, and it exits with 0: that is how
-a server ends.
-
+{-| Where to listen, and how. Make one with `config`, and change it with the functions below.
 -}
-listen : { host : String, port : Int, limit : Int } -> (Connection -> Task Never ()) -> Task Net.Error ()
-listen config handler =
-    Host.serve False (\_ -> Host.listen config.host config.port) config.limit (\fd -> handler (connection fd))
-        |> Task.mapError Descriptor.netErrorOf
+type Config
+    = Config Place Int
 
 
-{-| As `listen`, at a path instead of a port.
+type Place
+    = Port String Int
+    | At Path
 
-    Tcp.listenAt { path = Path.from "/run/echo/socket", limit = 1000 } handler
+
+{-| At a port. `host` is an address as numbers, or `localhost`; `0.0.0.0` is every address of the machine.
+-}
+config : { host : String, port : Int } -> Config
+config { host, port } =
+    Config (Port host port) 1000
+
+
+{-| At a path instead of a port.
+
+    Tcp.listen (Tcp.configAt (Path.from "/run/echo/socket")) handler
 
 The file is made, and removed at the end. One that a server left behind when it was killed is replaced; if a server
 still listens there, it is `Net.AddressInUse`. A path has at most 107 bytes.
 
 -}
-listenAt : { path : Path, limit : Int } -> (Connection -> Task Never ()) -> Task Net.Error ()
-listenAt config handler =
-    Host.serve False (\_ -> Host.listenAt (Path.toString config.path)) config.limit (\fd -> handler (connection fd))
+configAt : Path -> Config
+configAt path =
+    Config (At path) 1000
+
+
+{-| How many connections are open at once. While there are as many, no more are accepted. It is 1000 if nothing else is said.
+-}
+withLimit : Int -> Config -> Config
+withLimit limit (Config place _) =
+    Config place limit
+
+
+{-| Accept connections, and handle each at the same time as the others. A connection is closed when its handler
+ends. Each is handled on one core, and different ones on different cores.
+
+It goes on until it is cancelled. SIGTERM, or Ctrl-C, cancels the program with all its handlers at once, and it exits with 0: that is how
+a server ends.
+
+-}
+listen : Config -> (Connection -> Task Never ()) -> Task Net.Error ()
+listen (Config place limit) handler =
+    Host.serve False
+        (\_ ->
+            case place of
+                Port host port ->
+                    Host.listen host port
+
+                At path ->
+                    Host.listenAt (Host.pathText path)
+        )
+        limit
+        (\fd -> handler (Host.Connection fd))
         |> Task.mapError Descriptor.netErrorOf
 
 
@@ -97,12 +139,12 @@ connectAt path failure use =
     Host.holding
         (Task.mapError failure (openPath path))
         Descriptor.closing
-        (\fd -> use (connection fd))
+        (\fd -> use (Host.Connection fd))
 
 
 openPath : Path -> Task Net.Error Int
 openPath path =
-    Host.ask (Host.connectAt (Path.toString path)) identity (\fd _ -> fd)
+    Host.ask (Host.connectAt (Host.pathText path)) identity (\fd _ -> fd)
         |> Task.onError
             (\code ->
                 if code == 11 then
@@ -122,4 +164,4 @@ connect { host, port } failure use =
     Host.holding
         (Task.mapError failure (Descriptor.dial Nothing host port))
         Descriptor.closing
-        (\fd -> use (connection fd))
+        (\fd -> use (Host.Connection fd))

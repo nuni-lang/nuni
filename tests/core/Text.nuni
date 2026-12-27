@@ -12,14 +12,15 @@ main =
     in
     String.join "\n"
         [ String.fromInt (String.length text)
-        , String.slice -3 -1 text
+        , String.slice 1 3 text
         , String.reverse text
         , String.fromList (String.toList text)
         , String.concat (String.split "" text)
         , pieces (String.split "😃" text)
         , pieces (String.words "\u{FEFF} hi\t\u{2004}there \u{00A0}")
-        , if String.words "   " == [""] then "ok" else "bad"
+        , if String.words "   " == [] then "ok" else "bad"
         , pieces (String.lines "a\r\nb\n\rc\r")
+        , Debug.toString (String.lines "", String.lines "\n", String.lines "a\n\nb\r\n")
         , pieces (List.map String.fromInt (String.indexes "aa" "😃aaaéaa"))
         , pieces (List.map String.fromInt (String.indexes "😃" text))
         , if String.indexes "" text == [] then "ok" else "bad"

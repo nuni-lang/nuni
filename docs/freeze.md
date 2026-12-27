@@ -15,7 +15,7 @@ otherwise is at the end, with the reason.
    a name from an `import` that is written comes before one that every module gets by itself, and a module imported as `X` is all of `X`. The modules that every module gets (`Basics`, `Debug`, `List`, `Maybe`,
    `Result`, `String`, `Char`, `Tuple`, `Codec`) are those nine for good. Only who writes `exposing (..)` takes what comes: a new name can hide one that every module gets, and two such imports may have to name one of
    them later. A package that gains a module the library has too takes its place in who uses it, which is a new second number for that package.
-2. A type that a program can take apart (`Type(..)`) gets no new constructors. Error types therefore have a `Failed`, where anything new goes.
+2. A type that a program can take apart (`Type(..)`) gets no new constructors. Error types therefore have a case with a text where anything new goes, mostly `Failed`; those of formats have `Malformed`, `Mismatch` or `Damaged`.
 3. A record that a function *takes* gets no new fields. What will need more later is a type of its own, made by a function and changed by others
    (`Http.Client.get url |> withTimeout …`, `Postgres.config … |> withConnections …`).
 4. A record that a function *gives* may get fields. Who writes its name (`Http.Request -> …`) does not notice; who writes its fields out does.
@@ -46,34 +46,35 @@ otherwise is at the end, with the reason.
 | ☑ | `Task.bracket` made the task that gives back at once, `Stream.bracket` at the end | At the end, in both |
 | ☑ | `Task.bracket` cannot be cancelled while it waits for what it takes | It can while it still waits for the first thing, as nothing is taken yet |
 | ☑ | Standard input that cannot be read looked like its end | It stops the program, as output that cannot be written does |
-| ☐ | `File.list` gave names as text, with `�` for what is none, so another file or none was meant | `List Path`, as `File.watch` gives, and a `Path` keeps the bytes of the system |
-| ☐ | `Queue` sounds like a collection, and is a channel between tasks | `Channel`: `new`, `send`, `trySend`, `receive`, `receiveAll` |
-| ☐ | `Sqlite` has decoders and lists of values, `postgres` has records | The same functions as in `postgres`. `Sqlite.Decode` and `Sqlite.Encode` go |
-| ☐ | `Codec` writes `Bytes` as base64 before the format can say how | `writeBytes` and `readBytes` in `Writer` and `Reader`, which are base64 if a format does not say otherwise |
-| ☐ | A `Json.Encode.Value` cannot be looked into; `Toml.Value` and `Yaml.Value` can | A module `Json.Value` with the type and its constructors, as they have |
-| ☐ | `Http.serve`, `Tcp.listen` take records, which cannot get a field, as HTTPS and time limits will need | `Http.config { host, port } \|> Http.withLimit n`, and the same for `Tcp` |
-| ☐ | `Tcp.Connection` is a record of two streams, but `finish` and `Tls.secure` need the real ones | A type of its own, with `Tcp.input` and `Tcp.output` |
-| ☐ | `List.set` and `List.update` outside of the list do nothing | They stop the program (rule 5), if that costs nothing |
-| ☐ | A negative place counts from the end in `String.slice`, and is 0 in `Bytes.slice` | It is 0 in both: counting from the end hides a mistake, and `right` and `dropRight` are there |
-| ☐ | `String.lines "a\n"` is `[ "a", "" ]`, `Stream.lines` gives `"a"`; the one takes `\r` alone for an end, the other only sometimes | Lines end with `\n` or `\r\n`, in both, and there is none after the last end |
-| ☐ | `String.words ""` is `[ "" ]` | `[]` |
-| ☐ | `String.toFloat "1e400"` is `Just Infinity`, and JSON refuses it | `Nothing` |
-| ☐ | `Archive.tar` filled a file that is shorter than it was said to be with zeros, and cut one that is longer | It fails, so it takes a function for its error, as `readTar` does |
-| ☐ | A `Date` goes to the year 999999, an `Instant` to about 287000, so `Zone.find` gave a wrong day for the rest | A `Date` ends where an `Instant` does |
-| ☐ | `Json.reader` does not check that a place is in the array | It does |
-| ☐ | `Bitwise.shiftRightZfBy` | `shiftRightLogicalBy` |
+| ☑ | `File.list` gave names as text, with `�` for what is none, so another file or none was meant | `List Path`, as `File.watch` gives, and a `Path` keeps the bytes of the system |
+| ☑ | `Queue` sounds like a collection, and is a channel between tasks | `Channel`: `new`, `send`, `trySend`, `receive`, `receiveAll` |
+| ☑ | `Sqlite` has decoders and lists of values, `postgres` has records | The same functions as in `postgres`. `Sqlite.Decode` and `Sqlite.Encode` go |
+| ☑ | `Codec` writes `Bytes` as base64 before the format can say how | `writeBytes` and `readBytes` in `Writer` and `Reader`, which are base64 if a format does not say otherwise |
+| ☑ | A `Json.Encode.Value` cannot be looked into; `Toml.Value` and `Yaml.Value` can | A module `Json.Value` with the type and its constructors, as they have |
+| ☑ | `Http.serve`, `Tcp.listen` take records, which cannot get a field, as HTTPS and time limits will need | `Http.config { host, port } \|> Http.withLimit n`, and the same for `Tcp`, whose sockets that are files are `Tcp.configAt path` |
+| ☑ | `Tcp.Connection` is a record of two streams, but `finish` and `Tls.secure` need the real ones | A type of its own, with `Tcp.input` and `Tcp.output`; `Udp.Socket` likewise |
+| ☑ | `List.set` and `List.update` outside of the list do nothing | They stop the program (rule 5), if that costs nothing |
+| ☑ | A negative place counts from the end in `String.slice`, and is 0 in `Bytes.slice` | It is 0 in both: counting from the end hides a mistake, and `right` and `dropRight` are there |
+| ☑ | `String.lines "a\n"` is `[ "a", "" ]`, `Stream.lines` gives `"a"`; the one takes `\r` alone for an end, the other only sometimes | Lines end with `\n` or `\r\n`, in both, and there is none after the last end |
+| ☑ | `String.words ""` is `[ "" ]` | `[]` |
+| ☑ | `String.toFloat "1e400"` is `Just Infinity`, and JSON refuses it | `Nothing` |
+| ☑ | `Archive.tar` filled a file that is shorter than it was said to be with zeros, and cut one that is longer | It fails, so it takes a function for its error, as `readTar` does |
+| ☑ | A `Date` goes to the year 999999, an `Instant` to about 287000, so `Zone.find` gave a wrong day for the rest | A `Date` ends where an `Instant` does |
+| ☑ | `Json.reader` does not check that a place is in the array | It does |
+| ☑ | `Bitwise.shiftRightZfBy` | `shiftRightLogicalBy` |
+| ☑ | `True` was declared before `False`, and `Just` before `Nothing`: an order of them would have been the wrong way round | `False < True` and `Nothing < Just x`, and both have `Ord` |
 
 ## Known mistakes and awkward places
 
 | | What | Decision |
 |---|---|---|
-| ☐ | A program that stops does not say in which function | It does |
+| ☑ | A program that stops does not say in which function | It names up to eight, the innermost first |
 | ☑ | `nuni build` does not say where the program is, `nuni test` not that it builds | They do |
 | ☑ | `nuni remove shout` does not suggest `me/shout`; `Env.args` not `Env.arguments`; `tick class at = …` not that `class` is a word of the language | They do |
-| ☐ | Unused imports are not reported | `nuni check` says so, and `--fix` removes them |
-| ☐ | Missing: `Ord Bool`, `List.unique`, `List.groupBy`, `List.dropLast`, `Result` and `Maybe` over a list | Added |
-| ☐ | TOML leaves out what is `null` in a list; YAML and TOML find the place of an error by taking its text apart | They refuse it; the place comes from `Codec.Problem` |
-| ☐ | The documents say that the types refuse a cell in its own value, and that functions can be compared | They say what is so |
+| ☑ | Unused imports are not reported | `nuni check` says so, and `--fix` removes them |
+| ☑ | Missing: `Ord Bool`, `List.unique`, `List.groupBy`, `List.dropLast`, `Result` and `Maybe` over a list | Added; `groupBy` is in `Dict`, which it gives, and the last are `Maybe.sequence` and `Result.sequence`, as `Task` has it |
+| ☑ | TOML left out what is `null` in a list; YAML and TOML found the place of an error by taking its text apart | `Toml.encode` gives a `Result`, and says where it is; the place comes from `Codec.problemParts` |
+| ☑ | The documents say that the types refuse a cell in its own value, and that functions can be compared | They say what is so |
 
 ## Looked at, and left as it is
 

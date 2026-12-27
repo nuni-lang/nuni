@@ -1,7 +1,7 @@
 module Bitwise exposing
-  ( and, or, xor, complement
-  , shiftLeftBy, shiftRightBy, shiftRightZfBy
-  )
+    ( and, or, xor, complement
+    , shiftLeftBy, shiftRightBy, shiftRightLogicalBy
+    )
 
 {-| Library for [bitwise operations](https://en.wikipedia.org/wiki/Bitwise_operation).
 
@@ -13,41 +13,39 @@ modulo 64, so shifting by 64 leaves the input unchanged and shifting by
 @docs and, or, xor, complement
 
 # Bit Shifts
-@docs shiftLeftBy, shiftRightBy, shiftRightZfBy
+@docs shiftLeftBy, shiftRightBy, shiftRightLogicalBy
 -}
-
 
 import Basics exposing (Int)
 import Nuni.Kernel.Bitwise
-
 
 
 {-| Bitwise AND
 -}
 and : Int -> Int -> Int
 and =
-  Nuni.Kernel.Bitwise.and
+    Nuni.Kernel.Bitwise.and
 
 
 {-| Bitwise OR
 -}
 or : Int -> Int -> Int
 or =
-  Nuni.Kernel.Bitwise.or
+    Nuni.Kernel.Bitwise.or
 
 
 {-| Bitwise XOR
 -}
 xor : Int -> Int -> Int
 xor =
-  Nuni.Kernel.Bitwise.xor
+    Nuni.Kernel.Bitwise.xor
 
 
 {-| Flip each bit individually, often called bitwise NOT
 -}
 complement : Int -> Int
 complement =
-  Nuni.Kernel.Bitwise.complement
+    Nuni.Kernel.Bitwise.complement
 
 
 {-| Shift bits to the left by a given offset, filling new bits with zeros.
@@ -58,7 +56,7 @@ This can be used to multiply numbers by powers of two.
 -}
 shiftLeftBy : Int -> Int -> Int
 shiftLeftBy =
-  Nuni.Kernel.Bitwise.shiftLeftBy
+    Nuni.Kernel.Bitwise.shiftLeftBy
 
 
 {-| Shift bits to the right by a given offset, filling new bits with
@@ -76,14 +74,14 @@ with copies of the highest bit.
 -}
 shiftRightBy : Int -> Int -> Int
 shiftRightBy =
-  Nuni.Kernel.Bitwise.shiftRightBy
+    Nuni.Kernel.Bitwise.shiftRightBy
 
 
 {-| Shift bits to the right by a given offset, filling new bits with zeros.
 
-    shiftRightZfBy 1  32 == 16
-    shiftRightZfBy 2  32 == 8
-    shiftRightZfBy 1 -32 == 9223372036854775792
+    shiftRightLogicalBy 1  32 == 16
+    shiftRightLogicalBy 2  32 == 8
+    shiftRightLogicalBy 1 -32 == 9223372036854775792
 
 This is called a [logical right shift][lrs], often written `>>>`, and
 sometimes called a zero-fill right shift because it fills empty spots with
@@ -91,7 +89,6 @@ zeros.
 
 [lrs]: https://en.wikipedia.org/wiki/Bitwise_operation#Logical_shift
 -}
-shiftRightZfBy : Int -> Int -> Int
-shiftRightZfBy =
-  Nuni.Kernel.Bitwise.shiftRightZfBy
-
+shiftRightLogicalBy : Int -> Int -> Int
+shiftRightLogicalBy =
+    Nuni.Kernel.Bitwise.shiftRightLogicalBy

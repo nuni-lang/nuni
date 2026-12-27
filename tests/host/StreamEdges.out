@@ -1,5 +1,5 @@
 split end Ok ["abc"]
-bare CR Ok ["a","b","c"]
+bare CR Ok ["a\rb","c\r"]
 one bad byte Ok ["�"]
 invalid prefix Ok (Just (Just "�a"))
 no room Ok (Just [1])

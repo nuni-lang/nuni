@@ -7,7 +7,7 @@ module Archive exposing
 {-| Many files in one: tar and ZIP. For a `.tar.gz` there is `Compress` before or after it.
 
     Stream.fromList [ Archive.file "hello.txt" hello, Archive.file "data/rows.csv" rows ]
-        |> Archive.tar
+        |> Archive.tar Archive.errorToString
         |> Compress.compressing Compress.gzip
         |> Stream.into (File.sink (Path.from "export.tar.gz"))
 
@@ -66,12 +66,13 @@ type alias File =
 
 
 {-| Why an archive cannot be read: its file does not open, it is damaged or uses something unusual, or a name in it leads
-out of the directory it is unpacked to, such as `../../etc/passwd`.
+out of the directory it is unpacked to, such as `../../etc/passwd`. `Failed` is anything else, also when one is made.
 -}
 type Error
     = NotOpened File.Error
     | Damaged String
     | Unsafe String
+    | Failed String
 
 
 {-| Say what went wrong.
@@ -87,6 +88,9 @@ errorToString error =
 
         Unsafe name ->
             "the archive has a file with an unsafe name: " ++ name
+
+        Failed why ->
+            why
 
 
 
@@ -114,16 +118,16 @@ fromDisk name path =
         |> Task.map (\{ size, modified } -> ( { name = name, size = size, modified = modified }, File.stream path ))
 
 
-{-| Make a tar. The size of a file comes before its content, so it has to be right: what is more is cut off, and what is
-missing is filled up with zeros, as for a file that changes while it is read.
+{-| Make a tar. The size of a file comes before its content, so it has to be right: if there is more or less it is `Failed`, as for a file that
+changes while it is read.
 -}
-tar : Stream x ( File, Stream x Bytes ) -> Stream x Bytes
-tar all =
+tar : (Error -> x) -> Stream x ( File, Stream x Bytes ) -> Stream x Bytes
+tar failure all =
     Stream.append
         (Stream.concatMap
             (\( about, bytes ) ->
                 Stream.append (Stream.fromList [ tarHeader about ])
-                    (Stream.append (exactly (Size.inBytes about.size) bytes) (Stream.fromList [ zeros (padding (Size.inBytes about.size)) ]))
+                    (Stream.append (exactly failure about bytes) (Stream.fromList [ zeros (padding (Size.inBytes about.size)) ]))
             )
             all
         )
@@ -180,43 +184,44 @@ zeros count =
     Bytes.fromString (String.repeat count "\u{0000}")
 
 
-{-| So many bytes, whatever there are.
+{-| The bytes of a file, if they are as many as was said.
 -}
-exactly : Int -> Stream x Bytes -> Stream x Bytes
-exactly size stream =
-    Stream (\scope -> exactlyFrom size (Host.open stream scope))
+exactly : (Error -> x) -> File -> Stream x Bytes -> Stream x Bytes
+exactly failure about stream =
+    Stream (\scope -> exactlyFrom failure about (Size.inBytes about.size) (Host.open stream scope))
 
 
-exactlyFrom : Int -> Task x (Step x Bytes) -> Task x (Step x Bytes)
-exactlyFrom left from =
-    if left <= 0 then
-        Task.succeed End
+exactlyFrom : (Error -> x) -> File -> Int -> Task x (Step x Bytes) -> Task x (Step x Bytes)
+exactlyFrom failure about left from =
+    let
+        wrong what =
+            Task.fail (failure (Failed (about.name ++ " has " ++ what ++ " than the " ++ String.fromInt (Size.inBytes about.size) ++ " bytes it was said to have")))
+    in
+    from
+        |> Task.andThen
+            (\step ->
+                case step of
+                    End ->
+                        if left > 0 then
+                            wrong "less"
 
-    else
-        from
-            |> Task.andThen
-                (\step ->
-                    case step of
-                        End ->
-                            Task.succeed (More [ zeros (min left 65536) ] (exactlyFrom (left - 65536) (Task.succeed End)))
+                        else
+                            Task.succeed End
 
-                        More list next ->
-                            let
-                                some =
-                                    together list
+                    More list next ->
+                        let
+                            some =
+                                together list
+                        in
+                        if Bytes.width some > left then
+                            wrong "more"
 
-                                width =
-                                    Bytes.width some
-                            in
-                            if width <= left then
-                                Task.succeed (More [ some ] (exactlyFrom (left - width) next))
+                        else
+                            Task.succeed (More [ some ] (exactlyFrom failure about (left - Bytes.width some) next))
 
-                            else
-                                Task.succeed (More [ Bytes.slice 0 left some ] (Task.succeed End))
-
-                        Bulk { pieces } ->
-                            exactlyFrom left pieces
-                )
+                    Bulk { pieces } ->
+                        exactlyFrom failure about left pieces
+            )
 
 
 together : List Bytes -> Bytes
@@ -251,18 +256,20 @@ tarHeader about =
              else
                 ""
             )
-                ++ (if size > 8589934591 then
+                ++
+                    (if size > 8589934591 then
                         record "size" (String.fromInt size)
 
-                    else
+                     else
                         ""
-                   )
-                ++ (if seconds < 0 || seconds > 8589934591 then
+                    )
+                ++
+                    (if seconds < 0 || seconds > 8589934591 then
                         record "mtime" (String.fromInt seconds)
 
-                    else
+                     else
                         ""
-                   )
+                    )
     in
     if more == "" then
         block "0" about.name size seconds
@@ -476,12 +483,13 @@ zipEntry { version, crc, size, packed, at, name, exact } =
 
         extra =
             exact
-                ++ (if List.isEmpty sizes then
+                ++
+                    (if List.isEmpty sizes then
                         []
 
-                    else
+                     else
                         little 2 1 (little 2 (List.length sizes) sizes)
-                   )
+                    )
 
         needs =
             if List.isEmpty sizes then
@@ -645,12 +653,13 @@ dosTime seconds =
             year
                 + era
                 * 400
-                + (if calendarMonth <= 2 then
-                    1
+                +
+                    (if calendarMonth <= 2 then
+                        1
 
-                   else
-                    0
-                  )
+                     else
+                        0
+                    )
 
         time =
             second // 3600 * 2048 + modBy 60 (second // 60) * 32 + modBy 60 second // 2
@@ -674,12 +683,13 @@ fromDosTime time date =
             1980
                 + date
                 // 512
-                - (if month <= 2 then
-                    1
+                -
+                    (if month <= 2 then
+                        1
 
-                   else
-                    0
-                  )
+                     else
+                        0
+                    )
 
         shifted =
             if month <= 2 then
@@ -1159,7 +1169,7 @@ openZip path failure use =
             failure (NotOpened (openError path code))
     in
     Task.bracket
-        (Descriptor.openFile (Path.toString path) 0 |> Task.mapError lost)
+        (Descriptor.openFile (Host.pathText path) 0 |> Task.mapError lost)
         Descriptor.closeFile
         (\fd ->
             let

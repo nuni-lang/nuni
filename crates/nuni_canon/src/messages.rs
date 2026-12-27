@@ -87,7 +87,7 @@ pub(crate) fn no_such_prefix(prefix: &str) -> String {
 
 /// What to write, if `name` is the type a module of the library is named after.
 pub(crate) fn type_missing(name: &str) -> Option<String> {
-    let known = ["Bytes", "Cell", "Dict", "Queue", "Set", "Sink", "Stream", "Task"];
+    let known = ["Bytes", "Cell", "Channel", "Dict", "Path", "Set", "Sink", "Stream", "Task"];
     known.contains(&name).then(|| format!("Is `import {name} exposing ({name})` missing?"))
 }
 
@@ -331,6 +331,25 @@ pub(crate) fn infix_conflict(left: &str, right: &str) -> String {
         "`{left}` and `{right}` have the same precedence but cannot be grouped: add parentheses"
     )
 }
+
+/// An import that nothing uses.
+pub(crate) fn unused_import(module: &str) -> String {
+    format!("Nothing here uses the import of `{module}`")
+}
+
+/// An `exposing (..)` of which nothing uses a name.
+pub(crate) fn unused_exposing(module: &str) -> String {
+    format!("Nothing here uses what `{module}` exposes")
+}
+
+/// Some names of an `exposing` list.
+pub(crate) fn unused_names(names: &[String], module: &str) -> String {
+    let names: Vec<_> = names.iter().map(|n| format!("`{n}`")).collect();
+    format!("Nothing here uses {} of `{module}`", names.join(", "))
+}
+
+/// The change that takes an unused import away.
+pub(crate) const REMOVE_UNUSED: &str = "Remove what is not used";
 
 #[cfg(test)]
 mod tests {

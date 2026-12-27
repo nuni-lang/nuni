@@ -344,7 +344,7 @@ fn run(args: &[String], o: &mut Output) -> Result<ExitCode, String> {
             let options = Options { through, threads, ..Options::default() };
             let mut load = load_start.elapsed();
             let mut result = check(&project, &options);
-            let mut fixed = 0;
+            let mut fixed = fix::Fixed::default();
             if fixes {
                 (result, fixed) = fix::apply(&mut project, &paths.root, result, &options)?;
             }
@@ -360,11 +360,15 @@ fn run(args: &[String], o: &mut Output) -> Result<ExitCode, String> {
                 if fixes {
                     let more;
                     (result, more) = fix::apply(&mut project, &paths.root, result, &options)?;
-                    fixed += more;
+                    fixed.errors += more.errors;
+                    fixed.imports += more.imports;
                 }
             }
-            if fixed > 0 && format == Format::Human {
-                outln!(o, "Fixed {}.", count(fixed, "error"));
+            if fixed.errors > 0 && format == Format::Human {
+                outln!(o, "Fixed {}.", count(fixed.errors, "error"));
+            }
+            if fixed.imports > 0 && format == Format::Human {
+                outln!(o, "Removed what was not used of {}.", count(fixed.imports, "import"));
             }
             let output_start = std::time::Instant::now();
             let listing = nuni_driver::listing(&project, &result);
@@ -404,10 +408,22 @@ fn run(args: &[String], o: &mut Output) -> Result<ExitCode, String> {
                     None => {}
                 }
             }
+            // What is of no use is said once all is right, and changes no exit code.
+            let mut unused = 0;
+            if problems == 0 && listing.exit == 0 {
+                for m in result.modules.iter().filter(|m| m.package == project.root) {
+                    unused += m.warnings.len();
+                    let label = paths.of(&project, m);
+                    m.warnings.iter().for_each(|d| print_problem(o, d, m, &label, format));
+                }
+            }
             if format == Format::Human {
                 let modules = count(project.packages[project.root].modules.len(), "module");
                 if problems == 0 && listing.exit == 0 {
                     outln!(o, "No errors in {modules}.");
+                    if unused > 0 {
+                        outln!(o, "`nuni check --fix` removes what is not used.");
+                    }
                 } else if unchecked == 0 {
                     errln!(o, "{} in {modules}.", count(problems, "error"));
                 } else {

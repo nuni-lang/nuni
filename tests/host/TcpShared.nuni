@@ -9,7 +9,7 @@ import Cell exposing (Cell)
 import Console
 import Env
 import Net
-import Queue exposing (Queue)
+import Channel exposing (Channel)
 import Sink
 import Stream
 import Task exposing (Task)
@@ -27,27 +27,27 @@ said =
 
 
 {-| Lines there and back, by whoever has the connection now: how many were right. -}
-turns : Queue Tcp.Connection -> Int -> Int -> Task String Int
+turns : Channel Tcp.Connection -> Int -> Int -> Task String Int
 turns pool left right =
     if left == 0 then
         Task.succeed right
 
     else
         do
-            connection <- Queue.take pool
+            connection <- Channel.receive pool
             let
                 line =
                     String.repeat (if modBy 10 left == 0 then 150000 else left) "line " ++ String.fromInt left
             results <-
                 Task.concurrent
-                    [ Sink.write (Bytes.fromString (line ++ "\n")) connection.output |> said |> Task.map (\_ -> True)
-                    , Stream.first (Stream.lines connection.input) |> said |> Task.map (\got -> got == Just line)
+                    [ Sink.write (Bytes.fromString (line ++ "\n")) (Tcp.output connection) |> said |> Task.map (\_ -> True)
+                    , Stream.first (Stream.lines (Tcp.input connection)) |> said |> Task.map (\got -> got == Just line)
                     ]
-            Queue.put connection pool
+            Channel.send connection pool
             turns pool (left - 1) (right + (if results == [ True, True ] then 1 else 0))
 
 
-handle : Queue Tcp.Connection -> Cell (List (Result String Int)) -> Tcp.Connection -> Task Never ()
+handle : Channel Tcp.Connection -> Cell (List (Result String Int)) -> Tcp.Connection -> Task Never ()
 handle pool done _ =
     do
         result <- turns pool 30 0 |> Task.attempt
@@ -56,11 +56,11 @@ handle pool done _ =
 
 back : Tcp.Connection -> Task Never ()
 back connection =
-    Stream.forEach (\bytes -> Sink.write bytes connection.output) connection.input
+    Stream.forEach (\bytes -> Sink.write bytes (Tcp.output connection)) (Tcp.input connection)
         |> Task.onError (\_ -> Task.succeed ())
 
 
-withAll : Int -> Queue Tcp.Connection -> Task String () -> Task String ()
+withAll : Int -> Channel Tcp.Connection -> Task String () -> Task String ()
 withAll n pool task =
     if n == 0 then
         task
@@ -70,7 +70,7 @@ withAll n pool task =
             Net.errorToString
             (\connection ->
                 do
-                    Queue.put connection pool
+                    Channel.send connection pool
                     withAll (n - 1) pool task
             )
 
@@ -82,7 +82,7 @@ place n =
 
 serve : Int -> (Tcp.Connection -> Task Never ()) -> Task String (List a)
 serve n handler =
-    Tcp.listen { host = "127.0.0.1", port = argument n, limit = 100 } handler
+    Tcp.listen (Tcp.config { host = "127.0.0.1", port = argument n } |> Tcp.withLimit 100) handler
         |> Task.map (\_ -> [])
         |> Task.mapError Net.errorToString
 
@@ -90,7 +90,7 @@ serve n handler =
 main : Task String ()
 main =
     do
-        pool <- Queue.new 10
+        pool <- Channel.new 10
         done <- Cell.new []
         _ <-
             Task.race (serve 1 back)

@@ -394,7 +394,7 @@ got is always given back.
 
     Task.bracket (Cell.wait takeNumber free) (\number -> Cell.update (putBack number) free) serve
 
-Only while it waits with `Cell.wait` or `Queue.take`, and has done nothing before that, it can be cancelled: then there is nothing to give
+Only while it waits with `Cell.wait` or `Channel.receive`, and has done nothing before that, it can be cancelled: then there is nothing to give
 back. Do not wait there for anything else that may take long, or after taking something: until it comes, the task cannot be cancelled, nor
 the program stopped by Ctrl-C or SIGTERM. Wait in the last function, where it can be.
 

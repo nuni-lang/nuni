@@ -2,12 +2,11 @@ module Main exposing (main)
 
 import Bytes
 import Console
+import Dict exposing (Dict)
 import Duration
 import File
 import Path
 import Sqlite exposing (Database)
-import Sqlite.Decode as Decode exposing (Decoder)
-import Sqlite.Encode as Encode
 import Task exposing (Task)
 
 
@@ -15,12 +14,14 @@ type alias Link =
     { id : Int, url : String, note : Maybe String }
 
 
-link : Decoder Link
-link =
-    Decode.succeed Link
-        |> Decode.required "id" Decode.int
-        |> Decode.required "url" Decode.string
-        |> Decode.required "note" (Decode.nullable Decode.string)
+type alias Visit =
+    { link : Int, at : Float }
+
+
+type Color
+    = Red
+    | Green
+    deriving (Encode, Decode)
 
 
 steps : List String
@@ -32,16 +33,13 @@ steps =
 
 add : String -> Maybe String -> Database -> Task Sqlite.Error Int
 add url note database =
-    Sqlite.first Decode.int
-        "insert into links (url, note) values (:url, :note) returning id"
-        [ ( "url", Encode.string url ), ( "note", Encode.maybe Encode.string note ) ]
-        database
+    Sqlite.first "insert into links (url, note) values (:url, :note) returning id" { url = url, note = note } database
         |> Task.map (Maybe.withDefault 0)
 
 
 count : String -> Database -> Task Sqlite.Error Int
 count table database =
-    Sqlite.first Decode.int ("select count(*) from " ++ table) [] database |> Task.map (Maybe.withDefault -1)
+    Sqlite.first ("select count(*) from " ++ table) {} database |> Task.map (Maybe.withDefault -1)
 
 
 show : String -> (a -> String) -> Task Sqlite.Error a -> Task Never ()
@@ -84,9 +82,24 @@ all tasks =
     Task.sequence tasks |> Task.map (\_ -> ())
 
 
-get : Decoder a -> String -> Database -> Task Sqlite.Error (Maybe a)
-get decoder sql =
-    Sqlite.first decoder sql []
+int : Encode p => String -> p -> Database -> Task Sqlite.Error (Maybe Int)
+int =
+    Sqlite.first
+
+
+text : String -> Database -> Task Sqlite.Error (Maybe String)
+text sql =
+    Sqlite.first sql {}
+
+
+links : Encode p => String -> p -> Database -> Task Sqlite.Error (List Link)
+links =
+    Sqlite.query
+
+
+getInt : String -> Database -> Task Sqlite.Error (Maybe Int)
+getInt sql =
+    Sqlite.first sql {}
 
 
 statements : Database -> Task Never ()
@@ -98,71 +111,170 @@ statements database =
         , show "add" Debug.toString (add "a" Nothing database)
         , show "add" Debug.toString (add "b" (Just "it's; \"b\" 💡") database)
         , show "add" Debug.toString (add "a" Nothing database)
-        , show "query" Debug.toString (Sqlite.query link "select * from links order by id" [] database)
-        , show "none" Debug.toString (Sqlite.query link "select * from links where id = :id" [ ( "id", Encode.int 9 ) ] database)
-        , show "first" Debug.toString (Sqlite.first link "select * from links where id = :id" [ ( "id", Encode.int 2 ) ] database)
-        , show "first none" Debug.toString (Sqlite.first link "select * from links where id = :id" [ ( "id", Encode.int 9 ) ] database)
-        , show "update" Debug.toString (Sqlite.execute "update links set note = :n where note is null" [ ( "n", Encode.string "" ) ] database)
-        , show "update none" Debug.toString (Sqlite.execute "update links set note = :n where id = 9" [ ( "n", Encode.null ) ] database)
-        , show "changes nothing" Debug.toString (Sqlite.execute "create table t (x)" [] database)
-        , show "trigger" Debug.toString (Sqlite.query (Decode.map2 Tuple.pair (Decode.field "link" Decode.int) (Decode.field "at" Decode.float)) "select * from visits order by link, at" [] database)
-        , show "foreign key" Debug.toString (Sqlite.execute "insert into visits values (77, 1)" [] database)
-        , show "with that writes" Debug.toString (Sqlite.query Decode.int "with n(x) as (values (5), (6)) insert into t select x from n returning x + 1" [] database)
+        , show "query" Debug.toString (links "select * from links order by id" {} database)
+        , show "none" Debug.toString (links "select * from links where id = :id" { id = 9 } database)
+        , show "first" Debug.toString (links "select * from links where id = :id" { id = 2 } database |> Task.map List.head)
+        , show "first none" Debug.toString (links "select * from links where id = :id" { id = 9 } database |> Task.map List.head)
+        , show "update" Debug.toString (Sqlite.execute "update links set note = :n where note is null" { n = "" } database)
+        , show "update none" Debug.toString (Sqlite.execute "update links set note = :n where id = 9" { n = missing } database)
+        , show "changes nothing" Debug.toString (Sqlite.execute "create table t (x)" {} database)
+        , show "trigger" Debug.toString (visits database)
+        , show "foreign key" Debug.toString (Sqlite.execute "insert into visits values (77, 1)" {} database)
+        , show "with that writes" Debug.toString (ints "with n(x) as (values (5), (6)) insert into t select x from n returning x + 1" {} database)
         , show "values" Debug.toString (values database)
-        , show "one twice" Debug.toString (Sqlite.first (Decode.map2 Tuple.pair (Decode.field "p" Decode.int) (Decode.field "q" Decode.int)) "select :x + 1 as p, :x * :y as q" [ ( "y", Encode.int 3 ), ( "x", Encode.int 5 ) ] database)
-        , show "vacuum" Debug.toString (Sqlite.execute "vacuum" [] database)
+        , show "one twice" Debug.toString (two "select :x + 1 as p, :x * :y as q" { y = 3, x = 5 } database)
+        , show "vacuum" Debug.toString (Sqlite.execute "vacuum" {} database)
         ]
 
 
+missing : Maybe Int
+missing =
+    Nothing
+
+
+visits : Database -> Task Sqlite.Error (List ( Int, Float ))
+visits database =
+    let
+        both : Visit -> ( Int, Float )
+        both { link, at } =
+            ( link, at )
+    in
+    Sqlite.query "select * from visits order by link, at" {} database |> Task.map (List.map both)
+
+
+ints : Encode p => String -> p -> Database -> Task Sqlite.Error (List Int)
+ints =
+    Sqlite.query
+
+
+two : Encode p => String -> p -> Database -> Task Sqlite.Error (Maybe ( Int, Int ))
+two =
+    Sqlite.first
+
+
+{-| What is written and read again.
+-}
 values : Database -> Task Sqlite.Error ( List Int, List Float, List String )
 values database =
     let
-        one decoder value =
-            Sqlite.first decoder "select :v" [ ( "v", value ) ] database |> Task.map (\m -> Maybe.withDefault [] (Maybe.map List.singleton m))
+        one value =
+            Sqlite.query "select :v" { v = value } database
     in
     Task.map3 (\a b c -> ( List.concat a, List.concat b, List.concat c ))
-        (Task.sequence [ one Decode.int (Encode.int 9223372036854775807), one Decode.int (Encode.int -9223372036854775808), one Decode.int (Encode.bool True) ])
-        (Task.sequence [ one Decode.float (Encode.float 0.1), one Decode.float (Encode.int 2), one Decode.float (Encode.float -1.0e300) ])
+        (Task.sequence [ one 9223372036854775807, one -9223372036854775808, ints "select :v" { v = True } database ])
+        (Task.sequence [ one 0.1, Sqlite.query "select :v" { v = 2 |> asInt } database, one -1.0e300 ])
         (Task.sequence
-            [ one Decode.string (Encode.string "")
-            , one Decode.string (Encode.string "a\u{0000}b")
-            , one (Decode.map (\b -> String.fromInt (Bytes.width b)) Decode.bytes) (Encode.bytes (Bytes.fromList [ 0, 255, 7 ]))
-            , one (Decode.map (\b -> if b then "yes" else "no") Decode.bool) (Encode.bool False)
-            , one (Decode.map (Maybe.withDefault "nothing") (Decode.nullable Decode.string)) (Encode.float (0 / 0))
+            [ one ""
+            , one "a\u{0000}b"
+            , one "[ 1"
+            , one "{}"
+            , one (Bytes.fromList [ 0, 255, 7 ]) |> Task.map (List.map (\b -> String.fromInt (Bytes.width b)))
+            , one False |> Task.map (List.map (\b -> if b then "yes" else "no"))
+            , Sqlite.query "select :v" { v = 0 / 0 } database |> Task.map (List.map (Maybe.withDefault "nothing"))
             ]
         )
 
 
+asInt : Int -> Int
+asInt n =
+    n
+
+
+{-| Names that are written differently, and what is JSON in a column.
+-}
+type alias Book =
+    { id : Int, writtenBy : String, tags : List String, color : Color, size : { width : Int, height : Maybe Float }, count : Dict String Int }
+
+
+books : Database -> Task Never ()
+books database =
+    let
+        book =
+            { id = 7, writtenBy = "Ana", tags = [ "a", "b\"c" ], color = Green, size = { width = 3, height = Nothing }, count = Dict.fromList [ ( "x", 1 ) ] }
+
+        read : String -> Task Sqlite.Error (Maybe Book)
+        read sql =
+            Sqlite.first sql {} database
+
+        exact : Task Sqlite.Error (Maybe { writtenBy : String })
+        exact =
+            Sqlite.first "select 'x' as written_by, 'y' as \"writtenBy\"" {} database
+
+        size : String -> Task Sqlite.Error (Maybe { width : Int })
+        size sql =
+            Sqlite.first sql {} database
+    in
+    all
+        [ show "table" Debug.toString (Sqlite.execute "create table books (id integer, written_by text, tags text, color text, size text, count text)" {} database)
+        , show "written" Debug.toString (Sqlite.execute "insert into books values (:id, :written_by, :tags, :color, :size, :count)" book database)
+        , show "as text" Debug.toString (texts "select tags || color || size || count from books" database)
+        , show "the same" Debug.toString (read "select * from books" |> Task.map ((==) (Just book)))
+        , show "many as JSON" Debug.toString (ints "select value ->> 'n' from json_each(:all) order by 1" { all = [ { n = 2 }, { n = 1 } ] } database)
+        , show "a record in one column" Debug.toString (size "select size from books")
+        , show "a row and not its only column" Debug.toString (size "select 5 as width")
+        , show "in JSON" Debug.toString (size "select '{ \"width\": \"wide\" }'")
+        , show "in JSON of a column" Debug.toString (read "select id, written_by, tags, color, '{\"width\":\"wide\"}' as size, count from books")
+        , show "no such color" Debug.toString (read "select id, written_by, tags, 'Blue' as color, size, count from books")
+        , show "no JSON" Debug.toString (read "select id, written_by, '[1' as tags, color, size, count from books")
+        , show "several like it" Debug.toString (read "select *, 1 as writtenby, 2 as WRITTENBY from books")
+        , show "exactly" Debug.toString exact
+        , show "several values like it" Debug.toString (int "select :ab" { a_b = 1, aB = 2 } database)
+        , show "no record" Debug.toString (int "select 1" [ 1 ] database)
+        , show "a number" Debug.toString (int "select 1" 1 database)
+        , show "too few" Debug.toString (two "select 1" {} database)
+        , show "too many" Debug.toString (two "select 1, 2, 3" {} database)
+        , show "a column too many" Debug.toString (getInt "select 1, 2" database)
+        , show "a list" Debug.toString (lists "select 1, 2, 3" database)
+        , show "null for a Maybe" Debug.toString (maybes "select null union all select 3" database)
+        , show "true or false" Debug.toString (Sqlite.query "select 1 union all select 0" {} database |> Task.map (List.map not))
+        ]
+
+
+texts : String -> Database -> Task Sqlite.Error (List String)
+texts sql =
+    Sqlite.query sql {}
+
+
+lists : String -> Database -> Task Sqlite.Error (List (List Int))
+lists sql =
+    Sqlite.query sql {}
+
+
+maybes : String -> Database -> Task Sqlite.Error (List (Maybe Int))
+maybes sql =
+    Sqlite.query sql {}
+
+
 mistakes : Database -> Task Never ()
 mistakes database =
+    let
+        a : String -> Task Sqlite.Error (Maybe { a : Int })
+        a sql =
+            Sqlite.first sql {} database
+    in
     all
-        [ show "syntax" Debug.toString (get Decode.int "selec 1" database)
-        , show "table" Debug.toString (get Decode.int "select * from nowhere" database)
-        , show "double quotes" Debug.toString (get Decode.string "select \"text\"" database)
-        , show "two" Debug.toString (get Decode.int "select 1; select 2" database)
-        , show "one" Debug.toString (get Decode.string "select 'a;b' ; -- and no more\n /* ; */ ;" database)
-        , show "nothing" Debug.toString (Sqlite.execute " -- nothing" [] database)
-        , show "missing" Debug.toString (get Decode.int "select :a" database)
-        , show "too many" Debug.toString (Sqlite.first Decode.int "select 1" [ ( "a", Encode.int 1 ) ] database)
-        , show "wrong name" Debug.toString (Sqlite.first Decode.int "select :a, :b" [ ( "a", Encode.int 1 ), ( "c", Encode.int 1 ), ( "b", Encode.int 1 ) ] database)
-        , show "two values" Debug.toString (Sqlite.first Decode.int "select :a" [ ( "a", Encode.int 1 ), ( "a", Encode.int 2 ) ] database)
-        , show "two values of three" Debug.toString (Sqlite.first Decode.int "select :a, :b" [ ( "a", Encode.int 1 ), ( "a", Encode.int 2 ), ( "b", Encode.int 2 ) ] database)
-        , show "at" Debug.toString (Sqlite.first Decode.int "select :a, @a" [ ( "a", Encode.int 1 ), ( "a", Encode.int 1 ) ] database)
-        , show "no names" Debug.toString (get (Decode.field "" Decode.int) "select 1 as \"\", 2 as \"\"" database)
-        , show "question mark" Debug.toString (Sqlite.first Decode.int "select ?" [ ( "a", Encode.int 1 ) ] database)
-        , show "begin" Debug.toString (Sqlite.execute "begin" [] database)
-        , show "attach" Debug.toString (Sqlite.execute "attach 'x' as y" [] database)
-        , show "character 0" Debug.toString (get Decode.int "select 1\u{0000}" database)
-        , show "null" Debug.toString (get (Decode.field "a" Decode.int) "select null as a" database)
-        , show "text" Debug.toString (get Decode.int "select 'x' as a" database)
-        , show "fraction" Debug.toString (get Decode.int "select 1.5" database)
-        , show "not a bool" Debug.toString (get Decode.bool "select 2" database)
-        , show "bad text" Debug.toString (get Decode.string "select cast(x'41ff' as text) as t" database)
-        , show "bad text as bytes" Debug.toString (get (Decode.map Bytes.toList Decode.bytes) "select cast(x'41ff' as text) as t" database)
-        , show "no column" Debug.toString (get (Decode.field "b" Decode.int) "select 1 as a" database)
-        , show "same name" Debug.toString (get (Decode.field "a" Decode.int) "select 1 as a, 2 as b, 3 as a" database)
-        , show "own error" Debug.toString (get (Decode.field "a" (Decode.string |> Decode.andThen (\_ -> Decode.fail "no such color"))) "select 'x' as a" database)
-        , show "own error of a row" Debug.toString (get (Decode.fail "no") "select 'x' as a" database)
+        [ show "syntax" Debug.toString (getInt "selec 1" database)
+        , show "table" Debug.toString (getInt "select * from nowhere" database)
+        , show "double quotes" Debug.toString (text "select \"text\"" database)
+        , show "two" Debug.toString (getInt "select 1; select 2" database)
+        , show "one" Debug.toString (text "select 'a;b' ; -- and no more\n /* ; */ ;" database)
+        , show "nothing" Debug.toString (Sqlite.execute " -- nothing" {} database)
+        , show "missing" Debug.toString (getInt "select :a" database)
+        , show "too many" Debug.toString (int "select 1" { a = 1 } database)
+        , show "wrong name" Debug.toString (int "select :a, :b" { a = 1, c = 1, b = 1 } database)
+        , show "at" Debug.toString (int "select :a, @a" { a = 1 } database)
+        , show "question mark" Debug.toString (int "select ?" { a = 1 } database)
+        , show "begin" Debug.toString (Sqlite.execute "begin" {} database)
+        , show "attach" Debug.toString (Sqlite.execute "attach 'x' as y" {} database)
+        , show "character 0" Debug.toString (getInt "select 1\u{0000}" database)
+        , show "null" Debug.toString (a "select null as a")
+        , show "text" Debug.toString (getInt "select 'x' as a" database)
+        , show "fraction" Debug.toString (getInt "select 1.5" database)
+        , show "not a bool" Debug.toString (Sqlite.first "select 2" {} database |> Task.map (Maybe.map not))
+        , show "bad text" Debug.toString (text "select cast(x'41ff' as text) as t" database)
+        , show "bad text as bytes" Debug.toString (Sqlite.first "select cast(x'41ff' as text) as t" {} database |> Task.map (Maybe.map Bytes.toList))
+        , show "no column" Debug.toString (a "select 1 as b")
+        , show "same name" Debug.toString (a "select 1 as a, 2 as b, 3 as a")
         ]
 
 
@@ -183,13 +295,13 @@ transactions database =
                     add "t3" Nothing t
                         |> Task.andThen (\_ -> Task.attempt (Sqlite.transaction identity (\u -> add "t4" Nothing u |> Task.andThen (\_ -> add "t3" Nothing u)) t))
                         |> Task.andThen (\_ -> Sqlite.transaction identity (add "t5" Nothing) t)
-                        |> Task.andThen (\_ -> Sqlite.query Decode.string "select url from links order by id" [] t)
+                        |> Task.andThen (\_ -> texts "select url from links order by id" t)
                 )
                 database
             )
         , show "fails at its end"
             Debug.toString
-            (Sqlite.transaction identity (Sqlite.execute "insert into visits values (77, 1)" []) database)
+            (Sqlite.transaction identity (Sqlite.execute "insert into visits values (77, 1)" {}) database)
         , show "visits" Debug.toString (count "visits where link = 77" database)
         , show "cancelled"
             Debug.toString
@@ -200,7 +312,7 @@ transactions database =
             (Sqlite.transaction identity
                 (\t ->
                     add "t7" Nothing t
-                        |> Task.andThen (\_ -> Task.attempt (Sqlite.execute "insert or rollback into links (url) values ('t1')" [] t))
+                        |> Task.andThen (\_ -> Task.attempt (Sqlite.execute "insert or rollback into links (url) values ('t1')" {} t))
                         |> Task.andThen (\_ -> add "t8" Nothing t)
                 )
                 database
@@ -210,7 +322,7 @@ transactions database =
             Debug.toString
             (Sqlite.transaction identity
                 (\t ->
-                    Task.attempt (Sqlite.execute "insert or rollback into links (url) values ('t1')" [] t)
+                    Task.attempt (Sqlite.execute "insert or rollback into links (url) values ('t1')" {} t)
                         |> Task.andThen (\_ -> Sqlite.transaction identity (add "t9" Nothing) t)
                 )
                 database
@@ -224,7 +336,7 @@ transactions database =
             (Sqlite.transaction identity Task.succeed database |> Task.andThen (count "links"))
         , show "a slow one is stopped"
             Debug.toString
-            (Task.timeout (Duration.milliseconds 30) (get Decode.int "with recursive n(x) as (values (1) union all select x + 1 from n) select max(x) from n" database))
+            (Task.timeout (Duration.milliseconds 30) (getInt "with recursive n(x) as (values (1) union all select x + 1 from n) select max(x) from n" database))
         , show "one that waits is stopped"
             Debug.toString
             (Sqlite.transaction identity (\_ -> Task.timeout (Duration.milliseconds 30) (add "never" Nothing database)) database)
@@ -233,7 +345,7 @@ transactions database =
 
 pair : Int -> Int -> Database -> Task Sqlite.Error String
 pair a b database =
-    Sqlite.execute "insert into pairs values (:a, :b)" [ ( "a", Encode.int a ), ( "b", Encode.int b ) ] database
+    Sqlite.execute "insert into pairs values (:a, :b)" { a = a, b = b } database
         |> Task.attempt
         |> Task.map
             (\result ->
@@ -254,10 +366,10 @@ together database =
         one n =
             Task.attempt
                 (if modBy 10 n == 3 then
-                    Sqlite.execute "insert into visits values (77, 1)" [] database
+                    Sqlite.execute "insert into visits values (77, 1)" {} database
 
                  else if modBy 10 n == 4 then
-                    Sqlite.execute "insert or rollback into links (url) values ('a')" [] database
+                    Sqlite.execute "insert or rollback into links (url) values ('a')" {} database
 
                  else
                     add ("n" ++ String.fromInt (modBy 45 n)) Nothing database |> Task.map (\_ -> 1)
@@ -277,7 +389,7 @@ together database =
         , show "after" Debug.toString (count "links where url like 'n%'" database)
         , show "wrong alone, right together"
             Debug.toString
-            (Sqlite.execute "create table pairs (k primary key, p references pairs(k) deferrable initially deferred)" [] database
+            (Sqlite.execute "create table pairs (k primary key, p references pairs(k) deferrable initially deferred)" {} database
                 |> Task.andThen
                     (\_ ->
                         Task.concurrent
@@ -293,12 +405,12 @@ together database =
                 (List.map
                     (\n ->
                         add ("r" ++ String.fromInt n) Nothing database
-                            |> Task.andThen (\id -> Sqlite.first link "select * from links where id = :id" [ ( "id", Encode.int id ) ] database)
-                            |> Task.map (Maybe.map (\l -> l.url == "r" ++ String.fromInt n))
+                            |> Task.andThen (\id -> links "select * from links where id = :id" { id = id } database)
+                            |> Task.map (List.map (\l -> l.url == "r" ++ String.fromInt n))
                     )
                     (List.range 1 100)
                 )
-                |> Task.map (List.all ((==) (Just True)))
+                |> Task.map (List.all ((==) [ True ]))
             )
         ]
 
@@ -312,7 +424,7 @@ main =
         never =
             Task.mapError (\_ -> "")
     in
-    Sqlite.withDatabase file Sqlite.errorToString (\database -> all [ statements database, mistakes database, transactions database, together database ] |> never)
+    Sqlite.withDatabase file Sqlite.errorToString (\database -> all [ statements database, mistakes database, books database, transactions database, together database ] |> never)
         |> Task.andThen (\_ -> Sqlite.withDatabase file Sqlite.errorToString (\database -> all [ show "kept in the file" Debug.toString (count "links" database), show "two of one file" Debug.toString (Sqlite.withDatabase file identity (\other -> add "other" Nothing other |> Task.andThen (\_ -> count "links" database))) ] |> never))
         |> Task.andThen (\_ -> Sqlite.withMemory Sqlite.errorToString (\database -> all [ Console.print "-- in memory", statements database, transactions database, together database ] |> never))
         |> Task.andThen (\_ -> show "closed" Debug.toString (Sqlite.withMemory identity Task.succeed |> Task.andThen (count "links")) |> never)

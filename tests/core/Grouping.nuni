@@ -1,0 +1,17 @@
+module Main exposing (main)
+
+import Dict
+
+
+main : String
+main =
+    String.join "\n"
+        [ Debug.toString ( List.unique [ 3, 1, 3, 2, 1 ], List.unique [], List.unique [ "b", "a", "b" ] )
+        , Debug.toString ( List.dropLast 1 [ 1, 2, 3, 4 ], List.dropLast 9 [ 1, 2 ], List.dropLast -1 [ 1 ] )
+        , Debug.toString (Dict.groupBy (modBy 3) (List.range 1 8) |> Dict.toList |> List.sort)
+        , Debug.toString ( Maybe.sequence [ Just 1, Just 2 ], Maybe.sequence [ Just 1, Nothing ], Maybe.sequence [] == Just [ () ] )
+        , Debug.toString ( Result.sequence [ Ok 1, Ok 2 ], Result.sequence [ Ok 1, Err "a", Err "b" ] )
+        , Debug.toString ( List.sort [ True, False, True ], List.sort [ Just 3, Nothing, Just 1 ], compare (Just False) (Just True) )
+        , Debug.toString (Dict.fromList [ ( ( True, Nothing ), 1 ), ( ( False, Just 2 ), 2 ) ] |> Dict.get ( False, Just 2 ))
+        , Debug.toString (max (Just ( "a", True )) Nothing)
+        ]

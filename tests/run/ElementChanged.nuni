@@ -28,7 +28,7 @@ update i change list =
 
 paint : Int -> Int -> Int -> List (List Int) -> List (List Int)
 paint x y color grid =
-    update y (List.set x color) grid
+    update y (\cells -> if x < List.length cells then List.set x color cells else cells) grid
 
 
 turn : Int -> State -> State

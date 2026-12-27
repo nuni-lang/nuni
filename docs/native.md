@@ -180,24 +180,22 @@ open : { host : String, port : Int } -> (Net.Error -> x) -> (Socket -> Task x a)
 ```
 
 ```nuni
-Tcp.listenAt : { path : Path, limit : Int } -> (Connection -> Task Never ()) -> Task Net.Error ()
+Tcp.configAt : Path -> Config
 Tcp.connectAt : Path -> (Net.Error -> x) -> (Connection -> Task x a) -> Task x a
 ```
 
-The last two are for sockets that are files (Unix sockets), as local databases have. A packet goes to an address, not to a name, which
+These are for sockets that are files (Unix sockets), as local databases have. A packet goes to an address, not to a name, which
 would be looked up for each: `Net.addresses` gives those of a name, and `Net.addressFromString` reads one.
 
 - Packets are received and sent up to 32 with one system call, so an echo keeps up with one in C that takes them singly
   ([numbers](perf-log.md)).
-- `Tcp.listenAt` removes its file at the end, and replaces one whose server was killed. It finds out by connecting to it, with the
+- `Tcp.listen` removes such a file at the end, and replaces one whose server was killed. It finds out by connecting to it, with the
   directory locked, so that of several servers that start at once one gets it.
 
 ## Then, in nuni
 
 Built: [time, paths and other types](time.md); hex and base64 (`Bytes.toHex`, `fromHex`, `toBase64`, `toBase64Url`, `fromBase64`, in
 `runtime/src/text.c`); `Url`, which gives what browsers do but refuses what they guess (`tests/url/compare.py` compares it with Node).
-
-Next in `nuni/core`: `List.unique`, `List.groupBy`; `Ord Bool`.
 
 As packages of `nuni-lang`, beside [those for formats](parsers.md), which are there, and [`cli`](cli.md), which is too: [`parser`](parser-tool.md), `log`, `uuid`, `websocket`, `redis`, `postgres`,
 `jwt`, `oauth`, `smtp`, `s3`.

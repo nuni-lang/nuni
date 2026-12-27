@@ -184,7 +184,7 @@ So too `Http.readBytes`, `Http.readText`, `Stream.limit`, `Stream.linesUpTo`, `F
 - **SQL**: a type around it would be put on by hand each time and stop nobody from gluing text together. Parameters are what helps, and
   there are.
 - **HTTP statuses**: `Http.status 404` is what everybody knows them by.
-- **Counts**: `Stream.take`, `Queue.new`, `limit`.
+- **Counts**: `Stream.take`, `Channel.new`, `withLimit`.
 
 ## In which order
 

@@ -64,8 +64,8 @@ lines n =
 {-| Holds its connection until it has the rest, so that each of the eight has a core. -}
 handle : Sink String Bytes -> Tcp.Connection -> Task Never ()
 handle log connection =
-    Stream.first connection.input
-        |> Task.andThen (\asked -> Sink.write (Bytes.fromString (String.fromInt (used (build (20 + width asked))))) connection.output)
+    Stream.first (Tcp.input connection)
+        |> Task.andThen (\asked -> Sink.write (Bytes.fromString (String.fromInt (used (build (20 + width asked))))) (Tcp.output connection))
         |> Task.onError (\_ -> Task.succeed ())
         |> Task.andThen (\_ -> lines 2000)
         |> Task.andThen (\_ -> Sink.write (Bytes.fromString "one of the eight\n") log |> Task.onError (\_ -> Task.succeed ()))
@@ -78,8 +78,8 @@ width =
 
 ask : Tcp.Connection -> Task String ()
 ask connection =
-    Sink.write (Bytes.fromString "x") connection.output
-        |> Task.andThen (\_ -> Stream.collect connection.input)
+    Sink.write (Bytes.fromString "x") (Tcp.output connection)
+        |> Task.andThen (\_ -> Stream.collect (Tcp.input connection))
         |> Task.map (\_ -> ())
         |> Task.mapError Stream.errorToString
 
@@ -113,7 +113,7 @@ main =
     Sink.open (Sink.mapError File.errorToString (File.sink (Path.from "cores.log")))
         (\log ->
             Task.race
-                (Tcp.listen { host = "127.0.0.1", port = port, limit = 20 } (handle log) |> Task.mapError Net.errorToString)
+                (Tcp.listen (Tcp.config { host = "127.0.0.1", port = port } |> Tcp.withLimit 20) (handle log) |> Task.mapError Net.errorToString)
                 [ clients port 8 ]
                 |> Task.andThen (\_ -> Sink.write (Bytes.fromString "still") log)
         )

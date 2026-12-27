@@ -1,9 +1,9 @@
 module Maybe exposing
-  ( Maybe(..)
-  , andThen
-  , map, map2, map3, map4, map5
-  , withDefault
-  )
+    ( Maybe(..)
+    , andThen, sequence
+    , map, map2, map3, map4, map5
+    , withDefault
+    )
 
 {-| This library fills a bunch of important niches. A `Maybe` can help
 you with optional arguments, error handling, and records with optional fields.
@@ -15,12 +15,11 @@ you with optional arguments, error handling, and records with optional fields.
 @docs withDefault, map, map2, map3, map4, map5
 
 # Chaining Maybes
-@docs andThen
+@docs andThen, sequence
 -}
 
-
-import Basics exposing (Bool(..), Chain)
-
+import Basics exposing (Bool(..), Chain, Ord)
+import Nuni.Kernel.List
 
 
 {-| Represent values that may or may not exist. It can be useful if you have a
@@ -37,8 +36,9 @@ sometimes, but does not absolutely need it.
     sue = { name = "Sue", age = Nothing }
 -}
 type Maybe a
-    = Just a
-    | Nothing
+    = Nothing
+    | Just a
+    deriving (Ord)
 
 
 instance Chain Maybe where
@@ -62,8 +62,9 @@ that a custom type will clean your code up quite a bit!
 withDefault : a -> Maybe a -> a
 withDefault default maybe =
     case maybe of
-      Just value -> value
-      Nothing -> default
+        Just value -> value
+
+        Nothing -> default
 
 
 {-| Transform a `Maybe` value with a given function:
@@ -77,12 +78,12 @@ withDefault default maybe =
 -}
 map : (a -> b) -> Maybe a -> Maybe b
 map f maybe =
-  case maybe of
-    Just value ->
-      Just (f value)
+    case maybe of
+        Just value ->
+            Just (f value)
 
-    Nothing ->
-      Nothing
+        Nothing ->
+            Nothing
 
 
 {-| Apply a function if all the arguments are `Just` a value.
@@ -97,95 +98,95 @@ map f maybe =
 -}
 map2 : (a -> b -> value) -> Maybe a -> Maybe b -> Maybe value
 map2 func ma mb =
-  case ma of
-    Nothing ->
-      Nothing
-
-    Just a ->
-      case mb of
+    case ma of
         Nothing ->
-          Nothing
+            Nothing
 
-        Just b ->
-          Just (func a b)
+        Just a ->
+            case mb of
+                Nothing ->
+                    Nothing
+
+                Just b ->
+                    Just (func a b)
 
 
 {-|-}
 map3 : (a -> b -> c -> value) -> Maybe a -> Maybe b -> Maybe c -> Maybe value
 map3 func ma mb mc =
-  case ma of
-    Nothing ->
-      Nothing
-
-    Just a ->
-      case mb of
+    case ma of
         Nothing ->
-          Nothing
+            Nothing
 
-        Just b ->
-          case mc of
-            Nothing ->
-              Nothing
+        Just a ->
+            case mb of
+                Nothing ->
+                    Nothing
 
-            Just c ->
-              Just (func a b c)
+                Just b ->
+                    case mc of
+                        Nothing ->
+                            Nothing
+
+                        Just c ->
+                            Just (func a b c)
 
 
 {-|-}
 map4 : (a -> b -> c -> d -> value) -> Maybe a -> Maybe b -> Maybe c -> Maybe d -> Maybe value
 map4 func ma mb mc md =
-  case ma of
-    Nothing ->
-      Nothing
-
-    Just a ->
-      case mb of
+    case ma of
         Nothing ->
-          Nothing
+            Nothing
 
-        Just b ->
-          case mc of
-            Nothing ->
-              Nothing
-
-            Just c ->
-              case md of
+        Just a ->
+            case mb of
                 Nothing ->
-                  Nothing
+                    Nothing
 
-                Just d ->
-                  Just (func a b c d)
+                Just b ->
+                    case mc of
+                        Nothing ->
+                            Nothing
+
+                        Just c ->
+                            case md of
+                                Nothing ->
+                                    Nothing
+
+                                Just d ->
+                                    Just (func a b c d)
 
 
 {-|-}
 map5 : (a -> b -> c -> d -> e -> value) -> Maybe a -> Maybe b -> Maybe c -> Maybe d -> Maybe e -> Maybe value
 map5 func ma mb mc md me =
-  case ma of
-    Nothing ->
-      Nothing
-
-    Just a ->
-      case mb of
+    case ma of
         Nothing ->
-          Nothing
+            Nothing
 
-        Just b ->
-          case mc of
-            Nothing ->
-              Nothing
-
-            Just c ->
-              case md of
+        Just a ->
+            case mb of
                 Nothing ->
-                  Nothing
+                    Nothing
 
-                Just d ->
-                  case me of
-                    Nothing ->
-                      Nothing
+                Just b ->
+                    case mc of
+                        Nothing ->
+                            Nothing
 
-                    Just e ->
-                      Just (func a b c d e)
+                        Just c ->
+                            case md of
+                                Nothing ->
+                                    Nothing
+
+                                Just d ->
+                                    case me of
+                                        Nothing ->
+                                            Nothing
+
+                                        Just e ->
+                                            Just (func a b c d e)
 
 
 {-| Chain together many computations that may fail. It is helpful to see its
@@ -232,25 +233,51 @@ andThen callback maybeValue =
 
 
 -- FOR INTERNAL USE ONLY
+
+
 --
 -- Use `case` expressions for this in programs!
 
 
 isJust : Maybe a -> Bool
 isJust maybe =
-  case maybe of
-    Just _ ->
-      True
+    case maybe of
+        Just _ ->
+            True
 
-    Nothing ->
-      False
+        Nothing ->
+            False
 
 
 destruct : b -> (a -> b) -> Maybe a -> b
 destruct default func maybe =
-  case maybe of
-    Just a ->
-      func a
+    case maybe of
+        Just a ->
+            func a
 
-    Nothing ->
-      default
+        Nothing ->
+            default
+
+
+{-| The values of a list, if all are there.
+
+    Maybe.sequence [ Just 1, Just 2 ] == Just [ 1, 2 ]
+    Maybe.sequence [ Just 1, Nothing ] == Nothing
+
+-}
+sequence : List (Maybe a) -> Maybe (List a)
+sequence list =
+    sequenceHelp list []
+
+
+sequenceHelp : List (Maybe a) -> List a -> Maybe (List a)
+sequenceHelp list found =
+    case list of
+        [] ->
+            Just found
+
+        (Just x) :: rest ->
+            sequenceHelp rest (Nuni.Kernel.List.push found x)
+
+        Nothing :: _ ->
+            Nothing

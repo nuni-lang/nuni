@@ -67,7 +67,7 @@ main =
                     Maybe.withDefault 0 (String.toInt other)
 
                 server =
-                    Tcp.listen { host = "127.0.0.1", port = own, limit = 1000 } (\_ -> Task.succeed ())
+                    Tcp.listen (Tcp.config { host = "127.0.0.1", port = own }) (\_ -> Task.succeed ())
                         |> Task.mapError Net.errorToString
             in
             do

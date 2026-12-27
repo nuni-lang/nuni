@@ -1,16 +1,16 @@
 module String exposing
-  ( String
-  , isEmpty, length, reverse, repeat, replace
-  , append, concat, split, join, words, lines
-  , slice, left, right, dropLeft, dropRight
-  , contains, startsWith, endsWith, indexes
-  , toInt, fromInt
-  , toFloat, fromFloat
-  , fromChar, cons, uncons
-  , toList, fromList
-  , toUpper, toLower, pad, padLeft, padRight, trim, trimLeft, trimRight
-  , map, filter, foldl, foldr, any, all
-  )
+    ( String
+    , isEmpty, length, reverse, repeat, replace
+    , append, concat, split, join, words, lines
+    , slice, left, right, dropLeft, dropRight
+    , contains, startsWith, endsWith, indexes
+    , toInt, fromInt
+    , toFloat, fromFloat
+    , fromChar, cons, uncons
+    , toList, fromList
+    , toUpper, toLower, pad, padLeft, padRight, trim, trimLeft, trimRight
+    , map, filter, foldl, foldr, any, all
+    )
 
 {-| A built-in representation for efficient string manipulation. String literals
 are enclosed in `"double quotes"`. Strings are *not* lists of characters.
@@ -90,18 +90,18 @@ type String = String -- NOTE: The compiler provides the real implementation.
 
 
 instance Eq String where
-  eq =
-    Nuni.Kernel.Basics.eq
+    eq =
+        Nuni.Kernel.Basics.eq
 
 
 instance Ord String where
-  compare =
-    Nuni.Kernel.Basics.compare
+    compare =
+        Nuni.Kernel.Basics.compare
 
 
 instance Append String where
-  append =
-    Nuni.Kernel.Basics.append
+    append =
+        Nuni.Kernel.Basics.append
 
 
 {-| Determine if a string is empty.
@@ -111,7 +111,7 @@ instance Append String where
 -}
 isEmpty : String -> Bool
 isEmpty string =
-  string == ""
+    string == ""
 
 
 {-| Get the length of a string.
@@ -122,7 +122,7 @@ isEmpty string =
 -}
 length : String -> Int
 length =
-  Nuni.Kernel.String.length
+    Nuni.Kernel.String.length
 
 
 {-| Reverse a string.
@@ -131,7 +131,7 @@ length =
 -}
 reverse : String -> String
 reverse string =
-  foldr (\c acc -> push acc c) "" string
+    foldr (\c acc -> push acc c) "" string
 
 
 {-| Repeat a string *n* times.
@@ -140,7 +140,7 @@ reverse string =
 -}
 repeat : Int -> String -> String
 repeat =
-  Nuni.Kernel.String.repeat
+    Nuni.Kernel.String.repeat
 
 
 {-| Replace all occurrences of some substring.
@@ -156,7 +156,7 @@ repeat =
 -}
 replace : String -> String -> String -> String
 replace before after string =
-  join after (split before string)
+    join after (split before string)
 
 
 
@@ -170,7 +170,7 @@ to do this.
 -}
 append : String -> String -> String
 append a b =
-  a ++ b
+    a ++ b
 
 
 {-| Concatenate many strings into one.
@@ -179,7 +179,7 @@ append a b =
 -}
 concat : List String -> String
 concat chunks =
-  join "" chunks
+    join "" chunks
 
 
 {-| Split a string using a given separator.
@@ -190,7 +190,7 @@ concat chunks =
 -}
 split : String -> String -> List String
 split =
-  Nuni.Kernel.String.split
+    Nuni.Kernel.String.split
 
 
 {-| Put many strings together with a given separator.
@@ -201,61 +201,68 @@ split =
 -}
 join : String -> List String -> String
 join =
-  Nuni.Kernel.String.join
+    Nuni.Kernel.String.join
 
 
 appendMany : String -> String -> String -> List String -> String
 appendMany =
-  Nuni.Kernel.String.appendMany
+    Nuni.Kernel.String.appendMany
 
 
 {-| Break a string into words, splitting on chunks of whitespace.
 
     words "How are \t you? \n Good?" == ["How","are","you?","Good?"]
+    words " " == []
 -}
 words : String -> List String
 words string =
-  -- Even an empty or whitespace-only string gives one empty word.
-  wordsFrom string (skipSpaces string 0) (byteLength string)
+    wordsFrom string (skipSpaces string 0) (byteLength string)
 
 
 wordsFrom : String -> Int -> Int -> List String
 wordsFrom string start end =
-  let
-    stop = wordEnd string start
-    word = piece string start stop
-    next = skipSpaces string stop
-  in
-  if next == end then
-    [word]
-  else
-    word :: wordsFrom string next end
+    if start == end then
+        []
+
+    else
+        let
+            stop =
+                wordEnd string start
+        in
+        piece string start stop :: wordsFrom string (skipSpaces string stop) end
 
 
-{-| Break a string into lines, splitting on newlines.
+{-| The lines of a text, without their ends. A line ends with `\n` or `\r\n`, the last one also where the text does.
 
-    lines "How are you?\nGood?" == ["How are you?", "Good?"]
+    lines "How are you?\nGood?"   == ["How are you?", "Good?"]
+    lines "How are you?\nGood?\n" == ["How are you?", "Good?"]
+    lines "" == []
 -}
 lines : String -> List String
 lines =
-  Nuni.Kernel.String.lines
+    Nuni.Kernel.String.lines
 
 
 
 -- SUBSTRINGS
 
 
-{-| Take a substring given a start and end index. Negative indexes
-are taken starting from the *end* of the list.
+{-| The characters from one place up to another, which is not included. A place before the start is the start, and one
+after the end is the end. From the end, count with `right` and `dropRight`.
 
-    slice  7  9 "snakes on a plane!" == "on"
-    slice  0  6 "snakes on a plane!" == "snakes"
-    slice  0 -7 "snakes on a plane!" == "snakes on a"
-    slice -6 -1 "snakes on a plane!" == "plane"
+    slice 7 9 "snakes on a plane!" == "on"
+    slice 0 6 "snakes on a plane!" == "snakes"
+    slice 12 99 "snakes on a plane!" == "plane!"
 -}
 slice : Int -> Int -> String -> String
-slice =
-  Nuni.Kernel.String.slice
+slice start end string =
+    sliced (max 0 start) (max 0 end) string
+
+
+-- A place below 0 counts from the end.
+sliced : Int -> Int -> String -> String
+sliced =
+    Nuni.Kernel.String.slice
 
 
 {-| Take *n* characters from the left side of a string.
@@ -264,10 +271,11 @@ slice =
 -}
 left : Int -> String -> String
 left n string =
-  if n < 1 then
-    ""
-  else
-    slice 0 n string
+    if n < 1 then
+        ""
+
+    else
+        sliced 0 n string
 
 
 {-| Take *n* characters from the right side of a string.
@@ -276,10 +284,11 @@ left n string =
 -}
 right : Int -> String -> String
 right n string =
-  if n < 1 then
-    ""
-  else
-    slice -n (byteLength string) string
+    if n < 1 then
+        ""
+
+    else
+        sliced -n (byteLength string) string
 
 
 {-| Drop *n* characters from the left side of a string.
@@ -288,10 +297,11 @@ right n string =
 -}
 dropLeft : Int -> String -> String
 dropLeft n string =
-  if n < 1 then
-    string
-  else
-    slice n (byteLength string) string
+    if n < 1 then
+        string
+
+    else
+        sliced n (byteLength string) string
 
 
 {-| Drop *n* characters from the right side of a string.
@@ -300,10 +310,11 @@ dropLeft n string =
 -}
 dropRight : Int -> String -> String
 dropRight n string =
-  if n < 1 then
-    string
-  else
-    slice 0 -n string
+    if n < 1 then
+        string
+
+    else
+        sliced 0 -n string
 
 
 
@@ -319,7 +330,7 @@ dropRight n string =
 -}
 contains : String -> String -> Bool
 contains =
-  Nuni.Kernel.String.contains
+    Nuni.Kernel.String.contains
 
 
 {-| See if the second string starts with the first one.
@@ -329,7 +340,7 @@ contains =
 -}
 startsWith : String -> String -> Bool
 startsWith =
-  Nuni.Kernel.String.startsWith
+    Nuni.Kernel.String.startsWith
 
 
 {-| See if the second string ends with the first one.
@@ -339,7 +350,7 @@ startsWith =
 -}
 endsWith : String -> String -> Bool
 endsWith =
-  Nuni.Kernel.String.endsWith
+    Nuni.Kernel.String.endsWith
 
 
 {-| Get all of the indexes for a substring in another string.
@@ -350,7 +361,7 @@ endsWith =
 -}
 indexes : String -> String -> List Int
 indexes =
-  Nuni.Kernel.String.indexes
+    Nuni.Kernel.String.indexes
 
 
 
@@ -364,7 +375,7 @@ and VIRTUAL YELLING.
 -}
 toUpper : String -> String
 toUpper =
-  Nuni.Kernel.String.toUpper
+    Nuni.Kernel.String.toUpper
 
 
 {-| Convert a string to all lower case. Useful for case-insensitive comparisons.
@@ -373,7 +384,7 @@ toUpper =
 -}
 toLower : String -> String
 toLower =
-  Nuni.Kernel.String.toLower
+    Nuni.Kernel.String.toLower
 
 
 {-| Pad a string on both sides until it has a given length.
@@ -384,14 +395,15 @@ toLower =
 -}
 pad : Int -> Char -> String -> String
 pad n char string =
-  let
-    extra =
-      max 0 n - length string
-  in
+    let
+        extra =
+            max 0 n - length string
+    in
     if extra <= 0 then
-      string
+        string
+
     else
-      repeat (extra - extra // 2) (fromChar char) ++ string ++ repeat (extra // 2) (fromChar char)
+        repeat (extra - extra // 2) (fromChar char) ++ string ++ repeat (extra // 2) (fromChar char)
 
 
 {-| Pad a string on the left until it has a given length.
@@ -402,7 +414,7 @@ pad n char string =
 -}
 padLeft : Int -> Char -> String -> String
 padLeft n char string =
-  repeat (max 0 n - length string) (fromChar char) ++ string
+    repeat (max 0 n - length string) (fromChar char) ++ string
 
 
 {-| Pad a string on the right until it has a given length.
@@ -413,7 +425,7 @@ padLeft n char string =
 -}
 padRight : Int -> Char -> String -> String
 padRight n char string =
-  string ++ repeat (max 0 n - length string) (fromChar char)
+    string ++ repeat (max 0 n - length string) (fromChar char)
 
 
 {-| Get rid of whitespace on both sides of a string.
@@ -422,7 +434,7 @@ padRight n char string =
 -}
 trim : String -> String
 trim =
-  Nuni.Kernel.String.trim
+    Nuni.Kernel.String.trim
 
 
 {-| Get rid of whitespace on the left of a string.
@@ -431,7 +443,7 @@ trim =
 -}
 trimLeft : String -> String
 trimLeft =
-  Nuni.Kernel.String.trimLeft
+    Nuni.Kernel.String.trimLeft
 
 
 {-| Get rid of whitespace on the right of a string.
@@ -440,7 +452,7 @@ trimLeft =
 -}
 trimRight : String -> String
 trimRight =
-  Nuni.Kernel.String.trimRight
+    Nuni.Kernel.String.trimRight
 
 
 
@@ -465,7 +477,7 @@ want to use [`Maybe.withDefault`](Maybe#withDefault) to handle bad data:
 -}
 toInt : String -> Maybe Int
 toInt =
-  Nuni.Kernel.String.toInt
+    Nuni.Kernel.String.toInt
 
 
 {-| Convert an `Int` to a `String`.
@@ -478,7 +490,7 @@ for debugging purposes.
 -}
 fromInt : Int -> String
 fromInt =
-  Nuni.Kernel.String.fromInt
+    Nuni.Kernel.String.fromInt
 
 
 
@@ -491,9 +503,10 @@ fromInt =
     String.toFloat "-42" == Just -42.0
     String.toFloat "3.1" == Just 3.1
     String.toFloat "31a" == Nothing
+    String.toFloat "1e400" == Nothing
 
 Accepts decimal notation with an optional exponent, plus `Infinity`,
-`+Infinity`, `-Infinity`, and `NaN`.
+`+Infinity`, `-Infinity`, and `NaN`. A number too large for a `Float` is `Nothing`.
 
 If you are extracting a number from some raw user input, you will typically
 want to use [`Maybe.withDefault`](Maybe#withDefault) to handle bad data:
@@ -503,7 +516,7 @@ want to use [`Maybe.withDefault`](Maybe#withDefault) to handle bad data:
 -}
 toFloat : String -> Maybe Float
 toFloat =
-  Nuni.Kernel.String.toFloat
+    Nuni.Kernel.String.toFloat
 
 
 {-| Convert a `Float` to a `String`.
@@ -517,7 +530,7 @@ for debugging purposes.
 -}
 fromFloat : Float -> String
 fromFloat =
-  Nuni.Kernel.String.fromFloat
+    Nuni.Kernel.String.fromFloat
 
 
 
@@ -531,19 +544,19 @@ fromFloat =
 -}
 toList : String -> List Char
 toList string =
-  toListFrom string 0 (byteLength string)
+    toListFrom string 0 (byteLength string)
 
 
 toListFrom : String -> Int -> Int -> List Char
 toListFrom string i end =
-  if i == end then
-    []
+    if i == end then
+        []
 
-  else
-    let
-      c = at string i
-    in
-    c :: toListFrom string (i + width c) end
+    else
+        let
+            c = at string i
+        in
+        c :: toListFrom string (i + width c) end
 
 
 {-| Convert a list of characters into a String. Can be useful if you
@@ -555,7 +568,7 @@ something.
 -}
 fromList : List Char -> String
 fromList chars =
-  List.foldl (\c acc -> push acc c) "" chars
+    List.foldl (\c acc -> push acc c) "" chars
 
 
 
@@ -568,7 +581,7 @@ fromList chars =
 -}
 fromChar : Char -> String
 fromChar char =
-  push "" char
+    push "" char
 
 
 {-| Add a character to the beginning of a string.
@@ -577,7 +590,7 @@ fromChar char =
 -}
 cons : Char -> String -> String
 cons char string =
-  fromChar char ++ string
+    fromChar char ++ string
 
 
 {-| Split a non-empty string into its head and tail. This lets you
@@ -586,54 +599,56 @@ pattern match on strings exactly as you would with lists.
     uncons "abc" == Just ('a',"bc")
     uncons ""    == Nothing
 -}
-uncons : String -> Maybe (Char, String)
+uncons : String -> Maybe ( Char, String )
 uncons string =
-  if isEmpty string then
-    Nothing
-  else
-    Just (at string 0, dropLeft 1 string)
+    if isEmpty string then
+        Nothing
+
+    else
+        Just ( at string 0, dropLeft 1 string )
 
 
 -- Only these private helpers use byte offsets. The loops start at a
 -- boundary and advance or retreat one complete UTF-8 scalar at a time.
 byteLength : String -> Int
 byteLength =
-  Nuni.Kernel.String.byteLength
+    Nuni.Kernel.String.byteLength
 
 
 at : String -> Int -> Char
 at =
-  Nuni.Kernel.String.at
+    Nuni.Kernel.String.at
 
 
 width : Char -> Int
 width =
-  Nuni.Kernel.String.width
+    Nuni.Kernel.String.width
 
 
 previous : String -> Int -> Int
 previous =
-  Nuni.Kernel.String.previous
+    Nuni.Kernel.String.previous
 
 
 skipSpaces : String -> Int -> Int
 skipSpaces =
-  Nuni.Kernel.String.skipSpaces
+    Nuni.Kernel.String.skipSpaces
 
 
 wordEnd : String -> Int -> Int
 wordEnd =
-  Nuni.Kernel.String.wordEnd
+    Nuni.Kernel.String.wordEnd
 
 
 piece : String -> Int -> Int -> String
 piece =
-  Nuni.Kernel.String.piece
+    Nuni.Kernel.String.piece
 
 
 push : String -> Char -> String
 push =
-  Nuni.Kernel.String.push
+    Nuni.Kernel.String.push
+
 
 
 -- HIGHER-ORDER FUNCTIONS
@@ -645,7 +660,7 @@ push =
 -}
 map : (Char -> Char) -> String -> String
 map f string =
-  foldl (\c acc -> push acc (f c)) "" string
+    foldl (\c acc -> push acc (f c)) "" string
 
 
 {-| Keep only the characters that pass the test.
@@ -654,7 +669,7 @@ map f string =
 -}
 filter : (Char -> Bool) -> String -> String
 filter keep string =
-  foldl (\c acc -> if keep c then push acc c else acc) "" string
+    foldl (\c acc -> if keep c then push acc c else acc) "" string
 
 
 {-| Reduce a string from the left.
@@ -663,18 +678,19 @@ filter keep string =
 -}
 foldl : (Char -> b -> b) -> b -> String -> b
 foldl f acc string =
-  foldLeft f string 0 (byteLength string) acc
+    foldLeft f string 0 (byteLength string) acc
 
 
 foldLeft : (Char -> b -> b) -> String -> Int -> Int -> b -> b
 foldLeft f string i end acc =
-  if i == end then
-    acc
-  else
-    let
-      c = at string i
-    in
-    foldLeft f string (i + width c) end (f c acc)
+    if i == end then
+        acc
+
+    else
+        let
+            c = at string i
+        in
+        foldLeft f string (i + width c) end (f c acc)
 
 
 {-| Reduce a string from the right.
@@ -683,18 +699,19 @@ foldLeft f string i end acc =
 -}
 foldr : (Char -> b -> b) -> b -> String -> b
 foldr f acc string =
-  foldRight f string (byteLength string) acc
+    foldRight f string (byteLength string) acc
 
 
 foldRight : (Char -> b -> b) -> String -> Int -> b -> b
 foldRight f string i acc =
-  if i == 0 then
-    acc
-  else
-    let
-      j = previous string i
-    in
-    foldRight f string j (f (at string j) acc)
+    if i == 0 then
+        acc
+
+    else
+        let
+            j = previous string i
+        in
+        foldRight f string j (f (at string j) acc)
 
 
 {-| Determine whether *any* characters pass the test.
@@ -705,21 +722,23 @@ foldRight f string i acc =
 -}
 any : (Char -> Bool) -> String -> Bool
 any f string =
-  search True f string 0 (byteLength string)
+    search True f string 0 (byteLength string)
 
 
 search : Bool -> (Char -> Bool) -> String -> Int -> Int -> Bool
 search wanted f string i end =
-  if i == end then
-    not wanted
-  else
-    let
-      c = at string i
-    in
-    if f c == wanted then
-      wanted
+    if i == end then
+        not wanted
+
     else
-      search wanted f string (i + width c) end
+        let
+            c = at string i
+        in
+        if f c == wanted then
+            wanted
+
+        else
+            search wanted f string (i + width c) end
 
 
 {-| Determine whether *all* characters pass the test.
@@ -730,4 +749,4 @@ search wanted f string i end =
 -}
 all : (Char -> Bool) -> String -> Bool
 all f string =
-  search False f string 0 (byteLength string)
+    search False f string 0 (byteLength string)

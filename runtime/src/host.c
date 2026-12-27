@@ -2551,7 +2551,7 @@ static nuni_w nuni_host_variable(nuni_w name) {
 static nuni_w nuni_host_directory(int64_t unused) {
     (void)unused;
     char *path = getcwd(NULL, 0);
-    nuni_w s = path ? nuni_str_mend(path, (int64_t)strlen(path)) : nuni_no_text();
+    nuni_w s = path ? nuni_str_of(path, strlen(path)) : nuni_no_text();
     free(path);
     return s;
 }

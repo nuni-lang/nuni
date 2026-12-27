@@ -1,7 +1,7 @@
 module Codec exposing
     ( Encode(..), Decode(..)
     , via, check
-    , Writer(..), Reader(..), Problem, problem, problemToString
+    , Writer(..), Reader(..), Problem, problem, problemParts, problemToString
     , writeEntries, readEntries
     , startRecord, writeField, endRecord, startTuple, writePart, endTuple, writeUnit
     , writeTag, startTag, writeArgument, endTag
@@ -24,7 +24,7 @@ What is written has the names of the fields and constructors:
     several values they are in an array.
   - Lists, sets and tuples are arrays. `()` and `Nothing` are `null`, and `Just a` is written as `a`.
   - A `Dict` whose keys are strings is an object, and any other an array of pairs.
-  - `Bytes` are a string in base64, `"aGk="`; what is read may also be in that of `Bytes.toBase64Url`.
+  - `Bytes` are a string in base64, `"aGk="`, unless the format has something better; what is read may also be in that of `Bytes.toBase64Url`.
 
 What is read may have fields that the type does not name. A field that is a `Maybe` may be missing.
 
@@ -38,7 +38,7 @@ What is read may have fields that the type does not name. A field that is a `May
 
 # Formats
 
-@docs Writer, Reader, Problem, problem, problemToString, writeEntries, readEntries
+@docs Writer, Reader, Problem, problem, problemParts, problemToString, writeEntries, readEntries
 
 
 # What `deriving` is made of
@@ -52,8 +52,8 @@ What is read may have fields that the type does not name. A field that is a `May
 import Basics exposing (..)
 import Char exposing (Char)
 import Dict exposing (Dict)
-import Host exposing (Bytes, Problem(..))
-import List exposing ((::))
+import Host exposing (Bytes, Path, Problem(..))
+import List
 import Maybe exposing (Maybe(..))
 import Result exposing (Result(..))
 import Set exposing (Set)
@@ -105,6 +105,11 @@ class Writer w where
 
     writeString : String -> w -> w
 
+    -- A format that has bytes of its own writes those.
+    writeBytes : Bytes -> w -> w
+    writeBytes (Host.Bytes bytes) to =
+        writeString (Host.toBase64 0 bytes) to
+
     startList : Int -> w -> w
 
     nextItem : Bool -> w -> w
@@ -131,6 +136,23 @@ class Reader r where
     readFloat : r -> Result Problem Float
 
     readString : r -> Result Problem String
+
+    readBytes : r -> Result Problem Bytes
+    readBytes from =
+        case readString from of
+            Ok text ->
+                let
+                    bytes =
+                        Host.fromBase64 text
+                in
+                if bytes == "" && text /= "" then
+                    Err (problem "expected bytes in base64")
+
+                else
+                    Ok (Host.Bytes bytes)
+
+            Err why ->
+                Err why
 
     foldItems : (Int -> r -> b -> Result Problem b) -> b -> r -> Result Problem b
 
@@ -161,15 +183,23 @@ problem reason =
     Problem "" reason
 
 
+{-| The way, such as `links[2].url`, which is empty for the value itself, and the reason.
+-}
+problemParts : Problem -> { path : String, reason : String }
+problemParts (Problem path reason) =
+    { path = if String.startsWith "." path then String.dropLeft 1 path else path, reason = reason }
+
+
 {-| The way and the reason: `links[2].url: expected a string`.
 -}
 problemToString : Problem -> String
-problemToString (Problem path reason) =
+problemToString why =
+    let
+        { path, reason } =
+            problemParts why
+    in
     if path == "" then
         reason
-
-    else if String.startsWith "." path then
-        String.dropLeft 1 path ++ ": " ++ reason
 
     else
         path ++ ": " ++ reason
@@ -313,26 +343,24 @@ instance Decode Char where
 
 
 instance Encode Bytes where
-    encode (Host.Bytes bytes) to =
-        writeString (Host.toBase64 0 bytes) to
+    encode =
+        writeBytes
+
+
+-- What is not UTF-8 in it becomes `\u{FFFD}`: a format has only text.
+instance Encode Path where
+    encode (Host.Path path) to =
+        writeString (Host.toText path) to
+
+
+instance Decode Path where
+    decode from =
+        Result.map Host.Path (readString from)
 
 
 instance Decode Bytes where
-    decode from =
-        case readString from of
-            Ok text ->
-                let
-                    bytes =
-                        Host.fromBase64 text
-                in
-                if bytes == "" && text /= "" then
-                    Err (problem "expected bytes in base64")
-
-                else
-                    Ok (Host.Bytes bytes)
-
-            Err why ->
-                Err why
+    decode =
+        readBytes
 
 
 instance Encode a => Encode (Maybe a) where

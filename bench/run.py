@@ -23,7 +23,7 @@ def measure(binary, runs):
 
 def main():
     nuni, runs, names = os.path.abspath(sys.argv[1]), int((sys.argv + ["5"])[2] if len(sys.argv) > 2 else 5), sys.argv[3:]
-    names = names or sorted(f[:-4] for f in os.listdir(os.path.join(root, "programs")))
+    names = names or sorted(f.removesuffix(".nuni") for f in os.listdir(os.path.join(root, "programs")))
     os.makedirs(out, exist_ok=True)
     subprocess.run(["cc", "-O2", os.path.join(root, "peak.c"), "-o", os.path.join(out, "peak")], check=True)
     print(f"load {os.getloadavg()[0]:.1f}; {runs} runs: best (median) seconds, peak MB")

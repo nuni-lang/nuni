@@ -17,7 +17,7 @@ row a =
 rows : Int -> Dict Int Int -> Dict Int Int -> List (Dict Int Row)
 rows start left right =
     Dict.merge
-        (\_ _ _ -> List.set 0 (row start) [])
+        (\_ _ _ -> List.filter Dict.isEmpty [ row start ])
         (\a _ _ _ -> [ row a ])
         (\a _ _ -> List.intersperse (row a) [])
         left

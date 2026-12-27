@@ -1,6 +1,6 @@
 module Main exposing (main)
 
-{-| Queues between the fibers of all cores: each item comes out once, those of one producer in order. -}
+{-| Channels between the fibers of all cores: each item comes out once, those of one producer in order. -}
 
 import Cell exposing (Cell)
 import Console
@@ -8,7 +8,7 @@ import Dict exposing (Dict)
 import Duration
 import Env
 import Net
-import Queue exposing (Queue)
+import Channel exposing (Channel)
 import Stream
 import Task exposing (Task)
 import Tcp
@@ -19,8 +19,8 @@ type alias Item =
 
 
 type alias State =
-    { small : Queue Item
-    , large : Queue Item
+    { small : Channel Item
+    , large : Channel Item
     , producer : Cell Int
     , refused : Cell Int
     , taken : Cell (List (List Item))
@@ -49,15 +49,15 @@ produce state producer number =
                 { producer = producer, number = number, text = String.repeat (modBy 5 number) "item" }
         in
         do
-            Queue.put item state.small
-            there <- Queue.offer item state.large
+            Channel.send item state.small
+            there <- Channel.trySend item state.large
             if there then
                 Task.succeed ()
 
             else
                 do
                     Cell.update (\n -> ( n + 1, () )) state.refused
-                    Queue.put item state.large
+                    Channel.send item state.large
             produce state producer (number + 1)
 
 
@@ -69,7 +69,7 @@ consume state left items =
 
     else
         do
-            got <- Task.timeout (Duration.milliseconds (modBy 3 left)) (Queue.take state.small)
+            got <- Task.timeout (Duration.milliseconds (modBy 3 left)) (Channel.receive state.small)
             case got of
                 Just item ->
                     consume state (left - 1) (List.push item items)
@@ -85,8 +85,8 @@ consumeAll state items =
 
     else
         do
-            first <- Queue.take state.large
-            more <- Queue.takeAll state.large
+            first <- Channel.receive state.large
+            more <- Channel.receiveAll state.large
             consumeAll state (items ++ first :: more)
 
 
@@ -94,7 +94,7 @@ handle : State -> Tcp.Connection -> Task Never ()
 handle state connection =
     do
         producer <- Cell.update (\n -> ( n + 1, n + 1 )) state.producer
-        _ <- Stream.collect connection.input |> Task.attempt
+        _ <- Stream.collect (Tcp.input connection) |> Task.attempt
         done <- Task.concurrent [ produce state producer 1 |> Task.map (\_ -> []), consume state each [] ]
         Cell.update (\lists -> ( done ++ lists, () )) state.taken
 
@@ -151,8 +151,8 @@ main =
             Tcp.connect address Net.errorToString (\_ -> Task.succeed ())
     in
     do
-        small <- Queue.new 7
-        large <- Queue.new 300
+        small <- Channel.new 7
+        large <- Channel.new 300
         producer <- Cell.new 0
         refused <- Cell.new 0
         taken <- Cell.new []
@@ -160,7 +160,7 @@ main =
             state =
                 { small = small, large = large, producer = producer, refused = refused, taken = taken }
         ( all, lists ) <- Task.race
-            (Tcp.listen { host = address.host, port = address.port, limit = 100 } (handle state)
+            (Tcp.listen (Tcp.config { host = address.host, port = address.port } |> Tcp.withLimit 100) (handle state)
                 |> Task.map (\_ -> ( [], [] ))
                 |> Task.mapError Net.errorToString
             )
@@ -170,6 +170,6 @@ main =
             ]
         report "one by one: " lists
         report "all at once: " [ all ]
-        left <- Task.timeout Duration.zero (Queue.take small)
-        none <- Queue.takeAll small
+        left <- Task.timeout Duration.zero (Channel.receive small)
+        none <- Channel.receiveAll small
         Console.print (Debug.toString ( left, none ))

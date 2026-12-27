@@ -406,6 +406,7 @@ fn end(status: ExitStatus) -> String {
     let trap = status.code().and_then(|code| Trap::from_exit(code, Vec::new()));
     match (trap, status.code(), status.signal()) {
         (Some(Trap::Todo(_)), ..) => "It reached a `Debug.todo`, shown above.".into(),
+        (Some(Trap::OutOfRange(_)), ..) => "It changed a place outside of a list, shown above.".into(),
         (Some(Trap::Stack), ..) => "It ran out of stack: a recursion is too deep.".into(),
         (Some(Trap::OutOfMemory), ..) => "It ran out of memory.".into(),
         (Some(trap), ..) => {

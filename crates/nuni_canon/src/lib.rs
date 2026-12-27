@@ -61,6 +61,8 @@ pub(crate) struct Lower<'a> {
     hir: Hir,
     diags: Vec<Diagnostic>,
     foreign: Foreign<'a>,
+    /// The imports that the module writes: the number of each in `foreign`, its node, and its module's name.
+    written: Vec<(usize, NodeId, Symbol)>,
     /// The module's own top-level values (its definitions).
     top: HashMap<Symbol, ItemRef>,
     /// Its own types: `ItemRef(Union, i)` or `ItemRef(Alias, i)`.
@@ -460,12 +462,60 @@ impl<'a> Lower<'a> {
                 Some(e) => self.exposing_entries(e),
             };
             let list: Vec<env::Exposed> = entries.iter().map(|&(e, _)| e).collect();
+            self.written.push((self.foreign.len(), node.syntax().id(), imp.name.unwrap_or(iface.canonical.module)));
             let problems = self.foreign.import(imp.module, iface, prefix, open, true, &list);
             let module = self.text(imp.name.unwrap_or(iface.canonical.module)).to_owned();
             for (k, p) in problems {
                 self.import_problem(p, entries[k].0, entries[k].1, &module);
             }
         }
+    }
+
+    /// The written imports, or parts of them, that nothing in the module uses, each with the change that takes it away.
+    fn unused_imports(&self) -> Vec<Diagnostic> {
+        let t = self.c.tree;
+        let source = std::str::from_utf8(self.c.source).unwrap_or_default();
+        let mut out = Vec::new();
+        for &(at, node, module) in &self.written {
+            let Some(unused) = self.foreign.unused(at) else { continue };
+            let Some(import) = ast::Import::cast(t, node) else { continue };
+            let module = self.text(module);
+            let whole = t.extent(node);
+            let list = import.exposing().map(|e| (t.extent(e.syntax().id()), self.exposing_entries(e).1));
+            let name = |at: ByteRange| source[at.start as usize..at.end as usize].to_owned();
+            let (at, message, from, new) = match (unused, list) {
+                (env::Unused::Entries(unused), Some((list, entries))) if unused.len() < entries.len() => {
+                    let (gone, kept): (Vec<_>, Vec<_>) = entries.iter().enumerate().partition(|(k, _)| unused.contains(k));
+                    let names = |of: Vec<(usize, &ExposedAt)>| of.into_iter().map(|(_, e)| name(e.1)).collect::<Vec<_>>();
+                    let at = gone[0].1.1;
+                    let kept = format!("({})", names(kept).join(", "));
+                    (at, messages::unused_names(&names(gone), module), list, kept)
+                }
+                (env::Unused::Import, _) | (_, None) => {
+                    // With the end of its line, but not a comment there.
+                    let rest = &source[whole.end as usize..];
+                    let line = &rest[..rest.find('\n').map_or(rest.len(), |n| n + 1)];
+                    let blank = line.len() - line.trim_start().len();
+                    let gone = ByteRange::new(whole.start, whole.end + blank as u32);
+                    (whole, messages::unused_import(module), gone, String::new())
+                }
+                (_, Some((list, entries))) => {
+                    // The list begins with its bracket: the word goes too.
+                    let before = source[..list.start as usize].trim_end();
+                    let before = before.strip_suffix("exposing").unwrap_or(before).trim_end().len() as u32;
+                    let names: Vec<_> = entries.iter().map(|e| name(e.1)).collect();
+                    let message = match names[..] {
+                        [] => messages::unused_exposing(module),
+                        _ => messages::unused_names(&names, module),
+                    };
+                    (list, message, ByteRange::new(before, list.end), String::new())
+                }
+            };
+            let mut found = Diagnostic::warning(Phase::Names, codes::UNUSED_IMPORT, self.span(at), message);
+            found.fixes.push(nuni_base::Fix { title: messages::REMOVE_UNUSED.to_owned(), edits: vec![(self.span(from), new)] });
+            out.push(found);
+        }
+        out
     }
 
     fn import_problem(
@@ -740,12 +790,15 @@ pub fn default_imports(package: &str) -> &'static [ImportSpec] {
 type ExposedAt = (env::Exposed, ByteRange);
 
 /// Canonicalizes one module.
-pub fn canonicalize(c: &ModuleInput<'_>) -> (Hir, Vec<Diagnostic>) {
+///
+/// The second list has what is no error: imports that nothing uses, if there are no errors, as those hide uses.
+pub fn canonicalize(c: &ModuleInput<'_>) -> (Hir, Vec<Diagnostic>, Vec<Diagnostic>) {
     let mut l = Lower {
         c,
         hir: Hir::new(c.module),
         diags: Vec::new(),
         foreign: Foreign::new(),
+        written: Vec::new(),
         top: HashMap::default(),
         top_types: HashMap::default(),
         top_ctors: HashMap::default(),
@@ -767,7 +820,8 @@ pub fn canonicalize(c: &ModuleInput<'_>) -> (Hir, Vec<Diagnostic>) {
         nameless_flagged: false,
     };
     l.module();
+    let warnings = if l.diags.is_empty() { l.unused_imports() } else { Vec::new() };
     let Lower { hir, mut diags, .. } = l;
     diags.retain(|d| !inside(&hir.flagged, ByteRange::new(d.primary.start, d.primary.end)));
-    (hir, diags)
+    (hir, diags, warnings)
 }

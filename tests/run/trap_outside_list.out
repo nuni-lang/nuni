@@ -1,0 +1,2 @@
+nuni: trap out-of-range: place 3 of a list of 3
+exit 10

@@ -7,11 +7,10 @@ import Basics exposing (..)
 import Bytes
 import Char exposing (Char)
 import Host
-import List exposing ((::))
+import List
 import Maybe exposing (Maybe(..))
 import Nuni.Kernel.Bytes
 import String exposing (String)
-import Tuple
 
 
 {-| Everything but letters, digits and `-._~`.

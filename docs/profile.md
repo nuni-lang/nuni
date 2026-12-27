@@ -16,7 +16,7 @@ For implementation, see [what to count](#count-one-thing-precisely), [where to a
 ## The two programs that need it
 
 - In `tally`, each request used `List.push` to add a hit to a list in a `Cell`. Each push copied all the previous
-  hits. In the [server experiment](queue.md), 12 cores handled 11,000 requests/s that way and 550,000 with a
+  hits. In the [server experiment](channel.md), 12 cores handled 11,000 requests/s that way and 550,000 with a
   bounded queue drained once a second. The queue also settled what to do when the writer falls behind.
 - In the [compiler](friction.md), a parser sometimes needed a position from the old state after a rule ran. This
   kept the old list of nodes alive, so the rule's first push copied it. Keeping just the position could avoid it.
@@ -74,7 +74,7 @@ The finished list has just 8,000 bytes of elements. Both numbers exclude headers
 
 For this program, change `List.push n xs` to `n :: xs`. The sum is unchanged. For a caller that needs arrival
 order, reverse once when taking the batch. A service also needs a bound and a decision about what happens
-when it fills, which [Queue](queue.md) provides. Keep both versions of this test. The second should lose the
+when it fills, which [`Channel`](channel.md) provides. Keep both versions of this test. The second should lose the
 reported push copies. It still allocates and can copy data in other ways.
 
 ### What was checked

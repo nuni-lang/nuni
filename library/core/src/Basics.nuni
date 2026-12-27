@@ -1,19 +1,19 @@
 module Basics exposing
-  ( Int, Float
-  , (+), (-), (*), (/), (//), (^)
-  , toFloat, round, floor, ceiling, truncate
-  , (==), (/=)
-  , (<), (>), (<=), (>=), max, min, Order(..)
-  , Eq, Ord(..), Num, Power, Append, Chain
-  , Bool(..), not, (&&), (||), xor
-  , (++)
-  , modBy, remainderBy, negate, abs, clamp, sqrt, logBase, e
-  , pi, cos, sin, tan, acos, asin, atan, atan2
-  , degrees, radians, turns
-  , toPolar, fromPolar
-  , isNaN, isInfinite
-  , identity, always, (<|), (|>), (<<), (>>), Never, never
-  )
+    ( Int, Float
+    , (+), (-), (*), (/), (//), (^)
+    , toFloat, round, floor, ceiling, truncate
+    , (==), (/=)
+    , (<), (>), (<=), (>=), max, min, Order(..)
+    , Eq, Ord(..), Num, Power, Append, Chain
+    , Bool(..), not, (&&), (||), xor
+    , (++)
+    , modBy, remainderBy, negate, abs, clamp, sqrt, logBase, e
+    , pi, cos, sin, tan, acos, asin, atan, atan2
+    , degrees, radians, turns
+    , toPolar, fromPolar
+    , isNaN, isInfinite
+    , identity, always, (<|), (|>), (<<), (>>), Never, never
+    )
 
 {-| Tons of useful functions that get imported by default.
 
@@ -63,7 +63,6 @@ derive it.
 
 -}
 
-
 import Nuni.Kernel.Basics
 
 
@@ -72,23 +71,23 @@ import Nuni.Kernel.Basics
 
 
 infix right 0 (<|) = apL
-infix left  0 (|>) = apR
+infix left 0 (|>) = apR
 infix right 2 (||) = or
 infix right 3 (&&) = and
-infix non   4 (==) = eq
-infix non   4 (/=) = neq
-infix non   4 (<)  = lt
-infix non   4 (>)  = gt
-infix non   4 (<=) = le
-infix non   4 (>=) = ge
+infix non 4 (==) = eq
+infix non 4 (/=) = neq
+infix non 4 (<) = lt
+infix non 4 (>) = gt
+infix non 4 (<=) = le
+infix non 4 (>=) = ge
 infix right 5 (++) = append
-infix left  6 (+)  = add
-infix left  6 (-)  = sub
-infix left  7 (*)  = mul
-infix left  7 (/)  = fdiv
-infix left  7 (//) = idiv
-infix right 8 (^)  = pow
-infix left  9 (<<) = composeL
+infix left 6 (+) = add
+infix left 6 (-) = sub
+infix left 7 (*) = mul
+infix left 7 (/) = fdiv
+infix left 7 (//) = idiv
+infix right 8 (^) = pow
+infix left 9 (<<) = composeL
 infix right 9 (>>) = composeR
 
 
@@ -163,51 +162,51 @@ fraction, like `4.2`, is a `Float`. `neg` is what `-x` means, `0 - x` unless an 
 otherwise.
 -}
 class Num a where
-  fromInt : Int -> a
+    fromInt : Int -> a
 
-  add : a -> a -> a
+    add : a -> a -> a
 
-  sub : a -> a -> a
+    sub : a -> a -> a
 
-  mul : a -> a -> a
+    mul : a -> a -> a
 
-  neg : a -> a
-  neg x =
-    sub (fromInt 0) x
+    neg : a -> a
+    neg x =
+        sub (fromInt 0) x
 
 
 instance Num Int where
-  fromInt n =
-    n
+    fromInt n =
+        n
 
-  add =
-    Nuni.Kernel.Basics.add
+    add =
+        Nuni.Kernel.Basics.add
 
-  sub =
-    Nuni.Kernel.Basics.sub
+    sub =
+        Nuni.Kernel.Basics.sub
 
-  mul =
-    Nuni.Kernel.Basics.mul
+    mul =
+        Nuni.Kernel.Basics.mul
 
-  neg =
-    Nuni.Kernel.Basics.negate
+    neg =
+        Nuni.Kernel.Basics.negate
 
 
 instance Num Float where
-  fromInt =
-    Nuni.Kernel.Basics.toFloat
+    fromInt =
+        Nuni.Kernel.Basics.toFloat
 
-  add =
-    Nuni.Kernel.Basics.add
+    add =
+        Nuni.Kernel.Basics.add
 
-  sub =
-    Nuni.Kernel.Basics.sub
+    sub =
+        Nuni.Kernel.Basics.sub
 
-  mul =
-    Nuni.Kernel.Basics.mul
+    mul =
+        Nuni.Kernel.Basics.mul
 
-  neg =
-    Nuni.Kernel.Basics.negate
+    neg =
+        Nuni.Kernel.Basics.negate
 
 
 {-| Floating-point division:
@@ -224,7 +223,7 @@ instance Num Float where
 -}
 fdiv : Float -> Float -> Float
 fdiv =
-  Nuni.Kernel.Basics.fdiv
+    Nuni.Kernel.Basics.fdiv
 
 
 {-| Integer division:
@@ -246,7 +245,7 @@ function.
 -}
 idiv : Int -> Int -> Int
 idiv =
-  Nuni.Kernel.Basics.idiv
+    Nuni.Kernel.Basics.idiv
 
 
 {-| The numbers that `^` raises to a power of their own type.
@@ -255,17 +254,18 @@ idiv =
     3^3 == 27
 -}
 class Num a => Power a where
-  pow : a -> a -> a
+    pow : a -> a -> a
 
 
 instance Power Int where
-  pow =
-    Nuni.Kernel.Basics.pow
+    pow =
+        Nuni.Kernel.Basics.pow
 
 
 instance Power Float where
-  pow =
-    Nuni.Kernel.Basics.pow
+    pow =
+        Nuni.Kernel.Basics.pow
+
 
 
 -- INT TO FLOAT / FLOAT TO INT
@@ -281,7 +281,7 @@ values like this:
 -}
 toFloat : Int -> Float
 toFloat =
-  Nuni.Kernel.Basics.toFloat
+    Nuni.Kernel.Basics.toFloat
 
 
 {-| Round a number to the nearest integer.
@@ -297,7 +297,7 @@ toFloat =
 -}
 round : Float -> Int
 round =
-  Nuni.Kernel.Basics.round
+    Nuni.Kernel.Basics.round
 
 
 {-| Floor function, rounding down.
@@ -313,7 +313,7 @@ round =
 -}
 floor : Float -> Int
 floor =
-  Nuni.Kernel.Basics.floor
+    Nuni.Kernel.Basics.floor
 
 
 {-| Ceiling function, rounding up.
@@ -329,7 +329,7 @@ floor =
 -}
 ceiling : Float -> Int
 ceiling =
-  Nuni.Kernel.Basics.ceiling
+    Nuni.Kernel.Basics.ceiling
 
 
 {-| Truncate a number, rounding towards zero.
@@ -345,7 +345,7 @@ ceiling =
 -}
 truncate : Float -> Int
 truncate =
-  Nuni.Kernel.Basics.truncate
+    Nuni.Kernel.Basics.truncate
 
 
 
@@ -364,17 +364,17 @@ custom type is used in place of that.
             String.toLower a == String.toLower b
 -}
 class Eq a where
-  eq : a -> a -> Bool
+    eq : a -> a -> Bool
 
 
 instance Eq Int where
-  eq =
-    Nuni.Kernel.Basics.eq
+    eq =
+        Nuni.Kernel.Basics.eq
 
 
 instance Eq Float where
-  eq =
-    Nuni.Kernel.Basics.eq
+    eq =
+        Nuni.Kernel.Basics.eq
 
 
 {-| Check if values are not &ldquo;the same&rdquo;.
@@ -383,7 +383,7 @@ So `(a /= b)` is the same as `(not (a == b))`.
 -}
 neq : Eq a => a -> a -> Bool
 neq =
-  Nuni.Kernel.Basics.neq
+    Nuni.Kernel.Basics.neq
 
 
 
@@ -393,25 +393,25 @@ neq =
 {-|-}
 lt : Ord a => a -> a -> Bool
 lt =
-  Nuni.Kernel.Basics.lt
+    Nuni.Kernel.Basics.lt
 
 
 {-|-}
 gt : Ord a => a -> a -> Bool
 gt =
-  Nuni.Kernel.Basics.gt
+    Nuni.Kernel.Basics.gt
 
 
 {-|-}
 le : Ord a => a -> a -> Bool
 le =
-  Nuni.Kernel.Basics.le
+    Nuni.Kernel.Basics.le
 
 
 {-|-}
 ge : Ord a => a -> a -> Bool
 ge =
-  Nuni.Kernel.Basics.ge
+    Nuni.Kernel.Basics.ge
 
 
 {-| Find the smaller of two values.
@@ -421,7 +421,7 @@ ge =
 -}
 min : Ord a => a -> a -> a
 min x y =
-  if lt x y then x else y
+    if lt x y then x else y
 
 
 {-| Find the larger of two values.
@@ -431,10 +431,10 @@ min x y =
 -}
 max : Ord a => a -> a -> a
 max x y =
-  if gt x y then x else y
+    if gt x y then x else y
 
 
-{-| The types whose values have an order: numbers, characters, strings, and the lists, tuples and
+{-| The types whose values have an order: numbers, `Bool`, characters, strings, and the lists, tuples and
 records of such types. They are the types that work as `Dict` keys and `Set` members.
 
     compare 3 4 == LT
@@ -452,17 +452,17 @@ fields:
 The fields of a record are compared in the order of their names.
 -}
 class Eq a => Ord a where
-  compare : a -> a -> Order
+    compare : a -> a -> Order
 
 
 instance Ord Int where
-  compare =
-    Nuni.Kernel.Basics.compare
+    compare =
+        Nuni.Kernel.Basics.compare
 
 
 instance Ord Float where
-  compare =
-    Nuni.Kernel.Basics.compare
+    compare =
+        Nuni.Kernel.Basics.compare
 
 
 {-| Represents the relative ordering of two things.
@@ -475,7 +475,7 @@ type Order = LT | EQ | GT
 -- BOOLEANS
 
 
-{-| A “Boolean” value. It can either be `True` or `False`.
+{-| A “Boolean” value. It can either be `True` or `False`, and `False` is the smaller one.
 
 **Note:** Programmers coming from JavaScript, Java, etc. tend to reach for
 boolean values way too often. Using a custom type is often clearer
@@ -485,7 +485,10 @@ from Richard [here][rt].
 [jf]: https://youtu.be/6TDKHGtAxeg?t=1m25s
 [rt]: https://youtu.be/IcgmSRJHu_8?t=1m14s
 -}
-type Bool = True | False
+type Bool
+    = False
+    | True
+    deriving (Ord)
 
 
 {-| Negate a boolean value.
@@ -495,7 +498,7 @@ type Bool = True | False
 -}
 not : Bool -> Bool
 not =
-  Nuni.Kernel.Basics.not
+    Nuni.Kernel.Basics.not
 
 
 {-| The logical AND operator. `True` if both inputs are `True`.
@@ -511,7 +514,7 @@ and just return `False` overall.
 -}
 and : Bool -> Bool -> Bool
 and =
-  Nuni.Kernel.Basics.and
+    Nuni.Kernel.Basics.and
 
 
 {-| The logical OR operator. `True` if one or both inputs are `True`.
@@ -527,7 +530,7 @@ and just return `True` overall.
 -}
 or : Bool -> Bool -> Bool
 or =
-  Nuni.Kernel.Basics.or
+    Nuni.Kernel.Basics.or
 
 
 {-| The exclusive-or operator. `True` if exactly one input is `True`.
@@ -539,7 +542,7 @@ or =
 -}
 xor : Bool -> Bool -> Bool
 xor =
-  Nuni.Kernel.Basics.xor
+    Nuni.Kernel.Basics.xor
 
 
 
@@ -553,7 +556,7 @@ instance.
     [1,1,2] ++ [3,5,8] == [1,1,2,3,5,8]
 -}
 class Append a where
-  append : a -> a -> a
+    append : a -> a -> a
 
 
 {-| What `do` works on: types whose values are steps that give something to the next one. The class has one method,
@@ -587,7 +590,8 @@ and these two blocks are the same:
                 )
 -}
 class Chain m where
-  andThen : (a -> m b) -> m a -> m b
+    andThen : (a -> m b) -> m a -> m b
+
 
 
 -- FANCIER MATH
@@ -614,7 +618,7 @@ information.
 -}
 modBy : Int -> Int -> Int
 modBy =
-  Nuni.Kernel.Basics.modBy
+    Nuni.Kernel.Basics.modBy
 
 
 {-| Get the remainder after division. The result has the sign of the dividend.
@@ -631,7 +635,7 @@ information.
 -}
 remainderBy : Int -> Int -> Int
 remainderBy =
-  Nuni.Kernel.Basics.remainderBy
+    Nuni.Kernel.Basics.remainderBy
 
 
 {-| Negate a number.
@@ -642,7 +646,7 @@ remainderBy =
 -}
 negate : Num a => a -> a
 negate n =
-  -n
+    -n
 
 
 {-| Get the [absolute value][abs] of a number.
@@ -656,7 +660,7 @@ negate n =
 -}
 abs : (Num a, Ord a) => a -> a
 abs n =
-  if lt n 0 then -n else n
+    if lt n 0 then -n else n
 
 
 {-| Clamps a number within a given range. With the expression
@@ -668,12 +672,14 @@ abs n =
 -}
 clamp : Ord a => a -> a -> a -> a
 clamp low high number =
-  if lt number low then
-    low
-  else if gt number high then
-    high
-  else
-    number
+    if lt number low then
+        low
+
+    else if gt number high then
+        high
+
+    else
+        number
 
 
 {-| Take the square root of a number.
@@ -685,7 +691,7 @@ clamp low high number =
 -}
 sqrt : Float -> Float
 sqrt =
-  Nuni.Kernel.Basics.sqrt
+    Nuni.Kernel.Basics.sqrt
 
 
 {-| Calculate the logarithm of a number with a given base.
@@ -695,16 +701,16 @@ sqrt =
 -}
 logBase : Float -> Float -> Float
 logBase base number =
-  fdiv
-    (Nuni.Kernel.Basics.log number)
-    (Nuni.Kernel.Basics.log base)
+    fdiv
+        (Nuni.Kernel.Basics.log number)
+        (Nuni.Kernel.Basics.log base)
 
 
 {-| An approximation of e.
 -}
 e : Float
 e =
-  2.718281828459045
+    2.718281828459045
 
 
 
@@ -717,7 +723,7 @@ e =
 -}
 radians : Float -> Float
 radians angleInRadians =
-  angleInRadians
+    angleInRadians
 
 
 {-| Convert degrees to standard angles (radians).
@@ -726,7 +732,7 @@ radians angleInRadians =
 -}
 degrees : Float -> Float
 degrees angleInDegrees =
-  fdiv (mul angleInDegrees pi) 180
+    fdiv (mul angleInDegrees pi) 180
 
 
 {-| Convert turns to standard angles (radians). One turn is equal to 360°.
@@ -735,7 +741,7 @@ degrees angleInDegrees =
 -}
 turns : Float -> Float
 turns angleInTurns =
-  mul (mul 2 pi) angleInTurns
+    mul (mul 2 pi) angleInTurns
 
 
 
@@ -746,7 +752,7 @@ turns angleInTurns =
 -}
 pi : Float
 pi =
-  3.141592653589793
+    3.141592653589793
 
 
 {-| Figure out the cosine given an angle in radians.
@@ -759,7 +765,7 @@ pi =
 -}
 cos : Float -> Float
 cos =
-  Nuni.Kernel.Basics.cos
+    Nuni.Kernel.Basics.cos
 
 
 {-| Figure out the sine given an angle in radians.
@@ -772,7 +778,7 @@ cos =
 -}
 sin : Float -> Float
 sin =
-  Nuni.Kernel.Basics.sin
+    Nuni.Kernel.Basics.sin
 
 
 {-| Figure out the tangent given an angle in radians.
@@ -784,7 +790,7 @@ sin =
 -}
 tan : Float -> Float
 tan =
-  Nuni.Kernel.Basics.tan
+    Nuni.Kernel.Basics.tan
 
 
 {-| Figure out the arccosine for `adjacent / hypotenuse` in radians:
@@ -794,7 +800,7 @@ tan =
 -}
 acos : Float -> Float
 acos =
-  Nuni.Kernel.Basics.acos
+    Nuni.Kernel.Basics.acos
 
 
 {-| Figure out the arcsine for `opposite / hypotenuse` in radians:
@@ -804,7 +810,7 @@ acos =
 -}
 asin : Float -> Float
 asin =
-  Nuni.Kernel.Basics.asin
+    Nuni.Kernel.Basics.asin
 
 
 {-| This helps you find the angle (in radians) to an `(x,y)` coordinate, but
@@ -827,7 +833,7 @@ for figuring out angles in any sort of visualization, so again, check out
 -}
 atan : Float -> Float
 atan =
-  Nuni.Kernel.Basics.atan
+    Nuni.Kernel.Basics.atan
 
 
 {-| This helps you find the angle (in radians) to an `(x,y)` coordinate.
@@ -842,7 +848,7 @@ range of angles:
 -}
 atan2 : Float -> Float -> Float
 atan2 =
-  Nuni.Kernel.Basics.atan2
+    Nuni.Kernel.Basics.atan2
 
 
 
@@ -853,11 +859,11 @@ atan2 =
 
     fromPolar (sqrt 2, degrees 45) == (1, 1)
 -}
-fromPolar : (Float,Float) -> (Float,Float)
-fromPolar (radius, theta) =
-  ( mul radius (cos theta)
-  , mul radius (sin theta)
-  )
+fromPolar : ( Float, Float ) -> ( Float, Float )
+fromPolar ( radius, theta ) =
+    ( mul radius (cos theta)
+    , mul radius (sin theta)
+    )
 
 
 {-| Convert Cartesian coordinates (x,y) to polar coordinates (r,&theta;).
@@ -865,11 +871,11 @@ fromPolar (radius, theta) =
     toPolar (3, 4) == ( 5, 0.9272952180016122)
     toPolar (5,12) == (13, 1.1760052070951352)
 -}
-toPolar : (Float,Float) -> (Float,Float)
+toPolar : ( Float, Float ) -> ( Float, Float )
 toPolar ( x, y ) =
-  ( sqrt (add (mul x x) (mul y y))
-  , atan2 y x
-  )
+    ( sqrt (add (mul x x) (mul y y))
+    , atan2 y x
+    )
 
 
 
@@ -887,7 +893,7 @@ numbers](https://en.wikipedia.org/wiki/NaN).
 -}
 isNaN : Float -> Bool
 isNaN =
-  Nuni.Kernel.Basics.isNaN
+    Nuni.Kernel.Basics.isNaN
 
 
 {-| Determine whether a float is positive or negative infinity.
@@ -902,7 +908,7 @@ Notice that NaN is not infinite! For float `n` to be finite implies that
 -}
 isInfinite : Float -> Bool
 isInfinite =
-  Nuni.Kernel.Basics.isInfinite
+    Nuni.Kernel.Basics.isInfinite
 
 
 
@@ -924,7 +930,7 @@ So our example expands out to something like this:
 -}
 composeL : (b -> c) -> (a -> b) -> (a -> c)
 composeL g f x =
-  g (f x)
+    g (f x)
 
 
 {-| Function composition, passing results along in the suggested direction. For
@@ -935,7 +941,7 @@ example, the following code checks if the square root of a number is odd:
 -}
 composeR : (a -> b) -> (b -> c) -> (a -> c)
 composeR f g x =
-  g (f x)
+    g (f x)
 
 
 {-| Saying `x |> f` is exactly the same as `f x`.
@@ -970,7 +976,7 @@ Testing the logic gets easier too. Nice side benefit!
 -}
 apR : a -> (a -> b) -> b
 apR x f =
-  f x
+    f x
 
 
 {-| Saying `f <| x` is exactly the same as `f x`.
@@ -980,7 +986,7 @@ to apply a function to a `case` expression? That sort of thing.
 -}
 apL : (a -> b) -> a -> b
 apL f x =
-  f x
+    f x
 
 
 {-| Given a value, returns exactly the same value. This is called
@@ -988,7 +994,7 @@ apL f x =
 -}
 identity : a -> a
 identity x =
-  x
+    x
 
 
 {-| Create a function that *always* returns the same value. Useful with
@@ -1001,7 +1007,7 @@ functions like `map`:
 -}
 always : a -> b -> a
 always a _ =
-  a
+    a
 
 
 {-| A value that can never happen! For context:
@@ -1044,4 +1050,4 @@ ever calls me!
 -}
 never : Never -> a
 never (JustOneMore nvr) =
-  never nvr
+    never nvr

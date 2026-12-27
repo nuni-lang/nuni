@@ -41,6 +41,9 @@ static void nuni_turn(void);
 static inline void nuni_turn(void) {}
 #endif
 
+/* Names the functions of the program it is in (where.c). */
+static void nuni_say_where(void);
+
 static _Noreturn void nuni_trap_now(const char *kind, int code) {
     /* Several threads may run out of memory together: one says so, and ends the others. */
     static atomic_flag ending = ATOMIC_FLAG_INIT;
@@ -48,6 +51,7 @@ static _Noreturn void nuni_trap_now(const char *kind, int code) {
     nuni_show();
     nuni_flush();
     nuni_say("trap ", kind, strlen(kind));
+    nuni_say_where();
     _exit(code);
 }
 

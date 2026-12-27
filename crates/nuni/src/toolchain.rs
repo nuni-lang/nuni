@@ -70,6 +70,9 @@ impl Profile {
     }
 }
 
+/// Links what walks the stack of a program that stops into it, so that it needs no more than the C library to run.
+const UNWINDER: &str = "-static-libgcc";
+
 /// The C compiler: `$NUNI_CC`, or `cc`.
 pub fn cc() -> OsString {
     std::env::var_os("NUNI_CC").unwrap_or_else(|| "cc".into())
@@ -107,6 +110,7 @@ fn cc_on(c: &str, source: &Path, profile: Profile, args: &[&OsStr]) -> Result<()
     all.extend(linked.includes);
     // An object among the arguments is one to link.
     if args.contains(&"-o".as_ref()) {
+        all.push(UNWINDER.into());
         all.extend(linked.objects);
     }
     all.extend(args.iter().map(OsString::from));
@@ -116,7 +120,7 @@ fn cc_on(c: &str, source: &Path, profile: Profile, args: &[&OsStr]) -> Result<()
 /// Links `objects` to binary `out`.
 fn link(profile: Profile, objects: &[OsString], out: &Path) -> Result<(), CompileError> {
     let mut args = objects.to_vec();
-    args.extend(["-o".into(), out.into(), "-lm".into()]);
+    args.extend(["-o".into(), out.into(), UNWINDER.into(), "-lm".into()]);
     run_cc(profile, &args)
 }
 
@@ -136,7 +140,8 @@ fn run_cc(profile: Profile, args: &[OsString]) -> Result<(), CompileError> {
 
 /// What a run of a compiled program did, from its exit and output: its output and the trap
 /// its exit code and stderr report; or why the exit is no outcome (a signal, an unknown
-/// code, or stderr not matching the code), which is always a failure.
+/// code, or stderr not matching the code), which is always a failure. Where the trap was may differ
+/// from one way of compiling to the other, and is left out.
 pub fn classify(status: ExitStatus, stdout: Vec<u8>, stderr: &[u8]) -> Result<Outcome, String> {
     let Some(code) = status.code() else {
         return Err(format!("killed: {status}; stderr: {}", String::from_utf8_lossy(stderr)));
@@ -144,15 +149,21 @@ pub fn classify(status: ExitStatus, stdout: Vec<u8>, stderr: &[u8]) -> Result<Ou
     if code == 0 {
         return Ok(Outcome { output: stdout, trap: None });
     }
-    let todo = stderr.strip_prefix(b"nuni: trap todo: ").unwrap_or_default();
-    let todo = todo.strip_suffix(b"\n").unwrap_or(todo).to_vec();
-    let Some(trap) = Trap::from_exit(code, todo) else {
+    let message = [&b"nuni: trap todo: "[..], b"nuni: trap out-of-range: "].iter().find_map(|kind| stderr.strip_prefix(*kind));
+    let message = message.map_or(&b""[..], |rest| told(rest).strip_suffix(b"\n").unwrap_or(rest)).to_vec();
+    let Some(trap) = Trap::from_exit(code, message) else {
         return Err(format!("exit {code}; stderr: {}", String::from_utf8_lossy(stderr)));
     };
-    if stderr != [trap.line(), b"\n".to_vec()].concat() {
+    if told(stderr) != [trap.line(), b"\n".to_vec()].concat() {
         return Err(format!("exit {code} with stderr {:?}", String::from_utf8_lossy(stderr)));
     }
     Ok(Outcome { output: stdout, trap: Some(trap) })
+}
+
+/// What a program that stopped says before the functions it was in.
+pub fn told(stderr: &[u8]) -> &[u8] {
+    let at = stderr.windows(6).position(|w| w == b"\n  in ").map_or(stderr.len(), |at| at + 1);
+    &stderr[..at]
 }
 
 /// Runs `program`, a compiled program's command, and classifies how it ended; a run past

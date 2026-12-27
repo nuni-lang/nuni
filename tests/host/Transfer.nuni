@@ -52,13 +52,13 @@ connect port =
 
 received : Tcp.Connection -> Task String Bytes
 received connection =
-    Task.mapError Stream.errorToString (Stream.collect connection.input)
+    Task.mapError Stream.errorToString (Stream.collect (Tcp.input connection))
 
 
 {-| Sends all that comes back. -}
 echo : Tcp.Connection -> Task Never ()
 echo connection =
-    connection.input |> Stream.into connection.output |> Task.onError (\_ -> Task.succeed ())
+    Tcp.input connection |> Stream.into (Tcp.output connection) |> Task.onError (\_ -> Task.succeed ())
 
 
 {-| Sends a file, slowly taken: more than the system keeps for a connection. -}
@@ -66,7 +66,7 @@ give : Tcp.Connection -> Task Never ()
 give connection =
     File.stream (Path.from "from")
         |> Stream.mapError File.errorToString
-        |> Stream.into (Sink.mapError Stream.errorToString connection.output)
+        |> Stream.into (Sink.mapError Stream.errorToString (Tcp.output connection))
         |> Task.onError (\_ -> Task.succeed ())
 
 
@@ -74,14 +74,14 @@ sent : Tcp.Connection -> Task String ()
 sent connection =
     File.stream (Path.from "from")
         |> Stream.mapError File.errorToString
-        |> Stream.into (Sink.mapError Stream.errorToString connection.output)
+        |> Stream.into (Sink.mapError Stream.errorToString (Tcp.output connection))
         |> Task.andThen (\_ -> Tcp.finish connection)
 
 
 serving : Int -> (Tcp.Connection -> Task Never ()) -> Task String a -> Task String a
 serving port handler task =
     Task.race (Task.sleep (Duration.milliseconds 5) |> Task.andThen (\_ -> task))
-        [ Tcp.listen { host = "127.0.0.1", port = port, limit = 9 } handler |> Task.mapError Net.errorToString |> Task.andThen (\_ -> Task.fail "the server ended")
+        [ Tcp.listen (Tcp.config { host = "127.0.0.1", port = port } |> Tcp.withLimit 9) handler |> Task.mapError Net.errorToString |> Task.andThen (\_ -> Task.fail "the server ended")
         ]
 
 
@@ -108,11 +108,11 @@ main =
                     , show "a slow taker"
                         (serving port
                             give
-                            (connect port (\c -> c.input |> Stream.mapTask 1 (\b -> Task.map (\_ -> Bytes.width b) (Task.sleep (Duration.milliseconds 1))) |> Stream.fold (+) 0 |> Task.mapError Stream.errorToString))
+                            (connect port (\c -> Tcp.input c |> Stream.mapTask 1 (\b -> Task.map (\_ -> Bytes.width b) (Task.sleep (Duration.milliseconds 1))) |> Stream.fold (+) 0 |> Task.mapError Stream.errorToString))
                         )
-                    , show "to a file" (serving port give (connect port (\c -> c.input |> Stream.mapError Stream.errorToString |> Stream.into (Sink.mapError File.errorToString (File.sink (Path.from "got"))))) |> Task.andThen (\_ -> same "got" data))
-                    , show "one leaves" (serving port give (Task.sequence (List.map (\_ -> connect port (\c -> Stream.first c.input |> Task.mapError Stream.errorToString)) (List.range 1 20))) |> Task.map List.length)
-                    , show "cancelled" (serving port (\_ -> Task.sleep (Duration.hours 300)) (Task.timeout (Duration.milliseconds 20) (connect port (\c -> c.input |> Stream.into c.output |> Task.mapError Stream.errorToString))))
+                    , show "to a file" (serving port give (connect port (\c -> Tcp.input c |> Stream.mapError Stream.errorToString |> Stream.into (Sink.mapError File.errorToString (File.sink (Path.from "got"))))) |> Task.andThen (\_ -> same "got" data))
+                    , show "one leaves" (serving port give (Task.sequence (List.map (\_ -> connect port (\c -> Stream.first (Tcp.input c) |> Task.mapError Stream.errorToString)) (List.range 1 20))) |> Task.map List.length)
+                    , show "cancelled" (serving port (\_ -> Task.sleep (Duration.hours 300)) (Task.timeout (Duration.milliseconds 20) (connect port (\c -> Tcp.input c |> Stream.into (Tcp.output c) |> Task.mapError Stream.errorToString))))
                     , show "through a program" (file (File.write (Path.from "from") data) |> Task.andThen (\_ -> Process.start "cat" [] Process.errorToString (\cat -> Task.concurrent [ File.stream (Path.from "from") |> Stream.mapError File.errorToString |> Stream.into (Sink.mapError Stream.errorToString cat.stdin), cat.stdout |> Stream.mapError Stream.errorToString |> Stream.into (Sink.mapError File.errorToString (File.sink (Path.from "got2"))) ])) |> Task.andThen (\_ -> same "got2" data))
                     , show "no reader" (Stream.into (File.sink (Path.from "/proc/version")) (File.stream (Path.from "from")) |> file)
                     ]

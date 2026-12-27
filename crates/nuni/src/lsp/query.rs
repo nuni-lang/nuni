@@ -80,7 +80,7 @@ impl Encoding {
         let end = self.offset(input, p.at("range").at("end")).unwrap_or(u32::MAX);
         let uri = quote(&uri_of(path));
         let mut actions = Vec::new();
-        for d in &m.diagnostics {
+        for d in m.diagnostics.iter().chain(&m.warnings) {
             if d.primary.end < start || d.primary.start > end {
                 continue;
             }

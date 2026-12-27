@@ -98,7 +98,7 @@ errorOf path code =
 
 job : Host.Job -> Path -> String -> (Int -> String -> a) -> Task Error a
 job op path data success =
-    Host.ask (Host.job op (Path.toString path) data) (errorOf path) success
+    Host.ask (Host.job op (Host.pathText path) data) (errorOf path) success
 
 
 {-| All of a file's text.
@@ -183,7 +183,7 @@ remove path =
 -}
 rename : { from : Path, to : Path } -> Task Error ()
 rename { from, to } =
-    job Host.Rename from (Path.toString to) (\_ _ -> ())
+    job Host.Rename from (Host.pathText to) (\_ _ -> ())
 
 
 {-| Make a directory and those it is in. One that is there already is fine.
@@ -193,18 +193,14 @@ makeDirectory path =
     job Host.MakeDirectory path "" (\_ _ -> ())
 
 
-{-| The names in a directory, sorted.
+{-| The paths of what is in a directory, sorted.
+
+    File.list (Path.from "src") |> Task.map (List.map Path.name)
+
 -}
-list : Path -> Task Error (List String)
+list : Path -> Task Error (List Path)
 list path =
-    job Host.ListDirectory
-        path
-        ""
-        (\_ text ->
-            String.split "\u{0000}" (Bytes.toStringLossy (Host.Bytes text))
-                |> List.filter (\name -> name /= "")
-                |> List.sort
-        )
+    job Host.ListDirectory path "" (\_ text -> records text |> List.sort |> List.map (\name -> Path.join name path))
 
 
 {-| What a path leads to.
@@ -274,7 +270,7 @@ stream path =
 -}
 streamFrom : { from : Int, length : Int } -> Path -> Stream Error Bytes
 streamFrom { from, length } path =
-    Descriptor.part (errorOf path) (Path.toString path) from length
+    Descriptor.part (errorOf path) (Host.pathText path) from length
 
 
 {-| Make a file, or replace what is in one.
@@ -359,18 +355,18 @@ watch path =
                 |> Task.mapError (watchError path)
                 |> Task.andThen
                     (\fd ->
-                        watchBelow fd (Path.toString path) True
-                            |> Task.map (\found -> changesOf { fd = fd, path = Path.toString path, only = Nothing, places = placesIn found Dict.empty })
+                        watchBelow fd (Host.pathText path) True
+                            |> Task.map (\found -> changesOf { fd = fd, path = Host.pathText path, only = Nothing, places = placesIn found Dict.empty })
                             |> Task.onError
                                 (\code ->
                                     if code == 20 then
                                         -- It is no directory: the one it is in tells of it.
                                         let
                                             ( above, name ) =
-                                                split (Path.toString path)
+                                                split (Host.pathText path)
                                         in
                                         watchBelow fd above False
-                                            |> Task.map (\found -> changesOf { fd = fd, path = Path.toString path, only = Just name, places = placesIn found Dict.empty })
+                                            |> Task.map (\found -> changesOf { fd = fd, path = Host.pathText path, only = Just name, places = placesIn found Dict.empty })
 
                                     else
                                         Task.fail code
@@ -440,12 +436,13 @@ watchBelow fd path below =
         (Host.job Host.Watch
             path
             (String.fromInt fd
-                ++ (if below then
+                ++
+                    (if below then
                         " 1"
 
-                    else
+                     else
                         " 0"
-                   )
+                    )
                 ++ "\u{0000}"
             )
         )
@@ -465,7 +462,7 @@ watchBelow fd path below =
 
 records : String -> List String
 records text =
-    String.split "\u{0000}" (Bytes.toStringLossy (Host.Bytes text)) |> List.filter (\line -> line /= "")
+    String.split "\u{0000}" text |> List.filter (\line -> line /= "")
 
 
 firstWord : String -> ( String, String )
@@ -495,7 +492,7 @@ placesIn found places =
 
 changesOf : Watched -> Task Error (Step Error Path)
 changesOf watched =
-    Host.ask (Host.receive watched.fd 65536 0) (errorOf (Path.from watched.path)) (\_ text -> records (Host.changes text))
+    Host.ask (Host.receive watched.fd 65536 0) (errorOf (Host.Path watched.path)) (\_ text -> records (Host.changes text))
         |> Task.andThen (\told -> follow told watched [])
 
 
@@ -577,7 +574,7 @@ enter path rest watched found =
             |> Task.onError
                 (\code ->
                     if code == 28 || code == 12 then
-                        Task.fail (watchError (Path.from path) code)
+                        Task.fail (watchError (Host.Path path) code)
 
                     else
                         Task.succeed []
@@ -626,6 +623,6 @@ once found =
                         go rest seen paths
 
                     else
-                        go rest (Set.insert path seen) (Path.from path :: paths)
+                        go rest (Set.insert path seen) (Host.Path path :: paths)
     in
     go found Set.empty []

@@ -475,3 +475,16 @@ release builds of before and after (`-0` and NaN never occur in them):
 
 Written plainly it cost 5 % in Mandelbrot and 14 to 40 % in sorting, whichever way gcc laid out the branches. A comparison with a number that is
 known is one test again (`nuni_float_before`), and a list is sorted by the bits of its `Float`s as one of `Int`s is (`nuni_sort_key`).
+
+## Lines end alike, and `False` is 0 (2026-12-27)
+
+`String.lines` takes only `\n` and `\r\n` for an end now, and has none after the last one. The program and Rust's (`str::lines`) print the same. It first took
+0.017 s instead of 0.012: a call of `memchr` for each line costs more than looking at its first 64 bytes, and `nuni_str_new` was no longer inlined. Now it is
+0.012 again. `String.words` gave no word for an empty text through an `if` around the function that makes the list; that hid it from the fold that takes it apart,
+and 16 MB were needed instead of 3. The test is in the recursive function now.
+
+`False` is 0 and `True` is 1 in the C, where it was the other way round, `Nothing` comes before `Just`, and `List.set` outside of the list stops the program. Of the 18
+programs, Lists went from 0.012 to 0.008 s, and the others are as before, within the noise.
+
+`List.unique` of a million, 300,007 of them different, sorts twice: 0.050 s for `Int`, 0.34 s for `String`. Through a `Set` those are 0.055 s and 0.079 s.
+`Dict` is made of lists, so `List` cannot use it; a table of hashes of its own would be the way.

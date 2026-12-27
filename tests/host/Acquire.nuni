@@ -6,7 +6,6 @@ back is made when that is due. -}
 import Cell exposing (Cell)
 import Console
 import Duration
-import Queue
 import Stream
 import Task exposing (Task)
 

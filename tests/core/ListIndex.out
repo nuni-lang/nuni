@@ -1,4 +1,4 @@
-(Nothing,[],[7])
+(Nothing,[7])
 (Just "b",Nothing,Nothing)
 (True,True)
 ([[1,2],[],[1,2],[1,2]],[[1,2],[],[3]])

@@ -145,11 +145,11 @@ impatient state =
 
 handle : State -> Tcp.Connection -> Task Never ()
 handle state connection =
-    Stream.first connection.input
+    Stream.first (Tcp.input connection)
         |> Task.map (Maybe.andThen Bytes.toString >> Maybe.withDefault "?")
         |> Task.onError (\_ -> Task.succeed "!")
         |> Task.andThen (\text -> Task.concurrent [ work state text, takes state 20, impatient state ])
-        |> Task.andThen (\_ -> Sink.write (Bytes.fromString "done") connection.output |> Task.onError (\_ -> Task.succeed ()))
+        |> Task.andThen (\_ -> Sink.write (Bytes.fromString "done") (Tcp.output connection) |> Task.onError (\_ -> Task.succeed ()))
 
 
 client : Int -> Int -> Task String ()
@@ -157,8 +157,8 @@ client port n =
     Tcp.connect { host = "127.0.0.1", port = port }
         Net.errorToString
         (\connection ->
-            Sink.write (Bytes.fromString (String.padLeft 9 '0' (String.fromInt (modBy 10 n)) ++ String.repeat 50 "text")) connection.output
-                |> Task.andThen (\_ -> Stream.collect connection.input)
+            Sink.write (Bytes.fromString (String.padLeft 9 '0' (String.fromInt (modBy 10 n)) ++ String.repeat 50 "text")) (Tcp.output connection)
+                |> Task.andThen (\_ -> Stream.collect (Tcp.input connection))
                 |> Task.mapError Stream.errorToString
                 |> Task.andThen
                     (\answer ->
@@ -220,7 +220,7 @@ main =
         |> Task.andThen
             (\state ->
                 Task.race
-                    (Tcp.listen { host = "127.0.0.1", port = port, limit = 100 } (handle state) |> Task.mapError Net.errorToString)
+                    (Tcp.listen (Tcp.config { host = "127.0.0.1", port = port } |> Tcp.withLimit 100) (handle state) |> Task.mapError Net.errorToString)
                     [ Task.concurrent (List.map (client port) (List.range 1 60)) |> Task.map (\_ -> ()) ]
                     |> Task.andThen (\_ -> report state)
                     |> Task.andThen (\_ -> Console.print ("same " ++ Debug.toString ( state.hits == state.hits, state.hits == state.taken )))

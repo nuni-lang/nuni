@@ -25,7 +25,7 @@ use std::rc::Rc;
 
 use nuni_base::hash::FxHashMap as HashMap;
 use nuni_base::{ByteRange, IndexVec, NO_NAME, Symbol};
-use nuni_core::{Core, DefId, Prim, Shapes, Type, TypeId, UnionId};
+use nuni_core::{Site, Core, DefId, Prim, Shapes, Type, TypeId, UnionId};
 
 use crate::arity::{apply, arity, parameters};
 use crate::term::{Function, Kind, Label, Program, Term, Var, deep};
@@ -291,11 +291,27 @@ impl Specializer {
         self.demand(d, shapes)
     }
 
+    /// The first function in `shapes`, or held by one, that is not of the package of `of`.
+    fn foreign_code(&self, of: Site, shapes: &[Shape]) -> Option<Site> {
+        let package = |site: Site| (site.home.author, site.home.project);
+        shapes.iter().find_map(|s| {
+            let Shape::Fn(head, held, _) = s else { return None };
+            let own = match head {
+                Head::Def(k) => Some(self.from.defs[*k].site),
+                Head::Prim(_) => None,
+            };
+            own.filter(|&own| package(own) != package(of)).or_else(|| self.foreign_code(of, held))
+        })
+    }
+
     fn copy_of(&mut self, d: DefId, shapes: &[Shape]) -> Function {
         self.env.clear();
         self.labels.clear();
         let source = &self.from.defs[d];
-        let (site, rank, params) = (source.site, source.rank, source.params.clone());
+        let (rank, params) = (source.rank, source.params.clone());
+        // A function of another package, such as `List.map`, with a function of the program in it is
+        // that one's code: a program that stops there says so.
+        let site = self.foreign_code(source.site, shapes).unwrap_or(source.site);
         let span = source.body.span;
         let mut copied = Vec::new();
         for (&p, shape) in params.iter().zip(shapes) {

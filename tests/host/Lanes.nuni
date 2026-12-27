@@ -6,17 +6,15 @@ import Http
 import Net
 import Path
 import Sqlite exposing (Database)
-import Sqlite.Decode as D
-import Sqlite.Encode as E
 import Task exposing (Task)
 
 
 run : String -> Int -> Database -> Task Sqlite.Error Int
 run op key db =
     let
-        params = [ ( "k", E.int key ) ]
+        params = { k = key }
         bump = Sqlite.execute "update lanes set n=n+1 where k=:k" params
-        read sql = Sqlite.first D.int sql params db |> Task.map (Maybe.withDefault -1)
+        read sql = Sqlite.first sql params db |> Task.map (Maybe.withDefault -1)
         conflict = Sqlite.execute "insert into lanes values (:k,0)" params
         expectError expected task =
             Task.attempt task
@@ -45,8 +43,8 @@ run op key db =
             Task.timeout (Duration.milliseconds 2) (Sqlite.transaction identity (\t -> bump t |> Task.andThen (\_ -> Task.sleep (Duration.seconds 1))) db)
                 |> Task.map (\r -> if r == Nothing then 0 else -1)
         "scan" ->
-            Task.timeout (Duration.milliseconds 1) (Sqlite.first D.int "with recursive n(x) as (values(1) union all select x+1 from n) select max(x) from n" [] db)
-                |> Task.map (\r -> if r == Nothing then 0 else -1)
+            Task.timeout (Duration.milliseconds 1) (Sqlite.first "with recursive n(x) as (values(1) union all select x+1 from n) select max(x) from n" {} db)
+                |> Task.map (\r -> if r == Nothing || r == Just (Just 0) then 0 else -1)
         _ -> Task.fail (Sqlite.Failed "bad op")
 
 
@@ -66,4 +64,4 @@ main =
             Sqlite.migrate [ "create table lanes(k integer primary key,n integer not null); with recursive l(k) as (values(0) union all select k+1 from l where k<31) insert into lanes select k,0 from l" ] db
                 |> Task.mapError Sqlite.errorToString
                 |> Task.andThen (\_ ->
-                    Http.serve { host = "127.0.0.1", port = Maybe.withDefault 0 (Maybe.andThen String.toInt (List.head Env.arguments)), limit = 64 } (handle db) |> Task.mapError Net.errorToString)
+                    Http.serve (Http.config { host = "127.0.0.1", port = Maybe.withDefault 0 (Maybe.andThen String.toInt (List.head Env.arguments)) } |> Http.withLimit 64) (handle db) |> Task.mapError Net.errorToString)

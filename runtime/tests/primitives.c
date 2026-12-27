@@ -126,7 +126,7 @@ static void list_primitives(void) {
     pieces_are(nuni_str_split(empty, empty), NULL, 0);
     pieces_are(nuni_str_split(empty, s), (const char *[]){",", "é", ",", ",", "🍋", ","}, 6);
     pieces_are(nuni_str_split(comma, s), (const char *[]){"", "é", "", "🍋", ""}, 5);
-    pieces_are(nuni_str_lines(empty), (const char *[]){""}, 1);
+    pieces_are(nuni_str_lines(empty), NULL, 0);
     nuni_list positions = nuni_str_indexes(comma, s);
     expect(positions.at == 0 && nuni_list_length(positions) == 4 &&
            index_at(positions, 0) == 0 && index_at(positions, 3) == 5,
@@ -140,7 +140,7 @@ static void list_primitives(void) {
     s = text("x\r\ny\rz\n\r");
     nuni_list lines = nuni_str_lines(s);
     nuni_drop(s);
-    pieces_are(lines, (const char *[]){"x", "y", "z", "", ""}, 5);
+    pieces_are(lines, (const char *[]){"x", "y\rz", "\r"}, 3);
 
     /* Grow past the initial block and follow two different interior positions. */
     nuni_w sep = text("::");
@@ -270,7 +270,7 @@ static void nuni_program(void) {
     parse_fails("0xFF");
     parse_is("NaN", NAN);
     parse_is("+Infinity", INFINITY);
-    parse_is("1e400", INFINITY);
+    parse_fails("1e400");
     expect(nuni_live_objects() == 0, "primitive results released");
     nuni_write(1, "ok\n", 3);
 }

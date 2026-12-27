@@ -1,0 +1,117 @@
+module Json.Value exposing (Value(..), get)
+
+{-| What is in a JSON whose shape no type has. `Json.toValue` reads it and `Json.fromValue` writes it.
+
+It can also be a part of a type that is read or written:
+
+    type alias Event =
+        { kind : String, data : Json.Value.Value }
+
+@docs Value, get
+
+-}
+
+import Basics exposing (..)
+import Codec exposing (Decode, Encode, Problem, Reader(..), Writer(..))
+import List
+import Maybe exposing (Maybe(..))
+import Result exposing (Result(..))
+import String exposing (String)
+
+
+{-| The entries of an object are in the order of the text, each name once. A number that is whole and fits is an `Int`.
+-}
+type Value
+    = Null
+    | Bool Bool
+    | Int Int
+    | Float Float
+    | String String
+    | List (List Value)
+    | Object (List ( String, Value ))
+
+
+{-| What is at the end of these names, one in the other.
+
+    Json.toValue text |> Result.map (Value.get [ "user", "address", "city" ])
+
+-}
+get : List String -> Value -> Maybe Value
+get names value =
+    case ( names, value ) of
+        ( [], _ ) ->
+            Just value
+
+        ( name :: rest, Object entries ) ->
+            case List.find (\( key, _ ) -> key == name) entries of
+                Just ( _, inner ) ->
+                    get rest inner
+
+                Nothing ->
+                    Nothing
+
+        _ ->
+            Nothing
+
+
+instance Encode Value where
+    encode value to =
+        case value of
+            Null ->
+                writeNull to
+
+            Bool b ->
+                writeBool b to
+
+            Int n ->
+                writeInt n to
+
+            Float x ->
+                writeFloat x to
+
+            String s ->
+                writeString s to
+
+            List items ->
+                Codec.encode items to
+
+            Object entries ->
+                Codec.writeEntries entries to
+
+
+{-| A format is asked for one kind after the other, as it only answers. What is in others comes first: some formats give those as a string
+as well.
+-}
+instance Decode Value where
+    decode from =
+        if readNull from then
+            Ok Null
+
+        else
+            case readObject from of
+                Ok _ ->
+                    Result.map Object (Codec.readEntries from)
+
+                Err _ ->
+                    case Codec.decode from of
+                        Ok items ->
+                            Ok (List items)
+
+                        Err _ ->
+                            decodeOne from
+
+
+decodeOne : Reader r => r -> Result Problem Value
+decodeOne from =
+    case ( readBool from, readInt from, readFloat from ) of
+        ( Ok b, _, _ ) ->
+            Ok (Bool b)
+
+        ( _, Ok n, _ ) ->
+            Ok (Int n)
+
+        ( _, _, Ok x ) ->
+            Ok (Float x)
+
+        _ ->
+            Result.map String (readString from)

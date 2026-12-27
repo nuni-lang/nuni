@@ -1,7 +1,8 @@
 # nuni before self-hosting
 
 A review for discussion, 2026-12-27, against `600c9ea1`. The [design](design.md) records what is settled.
-The recommendations here are open. The most concrete one has its own [proposal for `nuni profile`](profile.md).
+It is kept as it was written, by Codex, for its reasons: what was decided after it is in [Before the freeze](freeze.md), `Queue` is
+[`Channel`](channel.md) since, and the front end in nuni that it speaks of was removed. The proposal for [`nuni profile`](profile.md) is open.
 
 **I would start porting one demanding compiler pass now and keep the Rust compiler as the reference.**
 I would commit to replacing it only after the new implementation has shown that it can represent large
@@ -118,7 +119,7 @@ The compiler can reuse both when nobody still needs the previous values. A later
 can keep the old list alive. Repeating a full copy on every push turns a linear loop into a quadratic one.
 The source still looks reasonable and the result is still correct.
 
-Some historical results in the [performance log](perf-log.md) and [queue experiment](queue.md) show the size
+Some historical results in the [performance log](perf-log.md) and [channel experiment](channel.md) show the size
 of the problem. The first three are compiler improvements on specific loops. The last changed the program.
 
 | Workload | Earlier | Later |

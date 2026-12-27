@@ -288,7 +288,7 @@ forEach f stream =
     download connection =
         File.stream video
             |> Stream.mapError File.errorToString
-            |> Stream.into (Sink.mapError Stream.errorToString connection.output)
+            |> Stream.into (Sink.mapError Stream.errorToString (Tcp.output connection))
 
 From a file or a connection to another, the bytes do not pass through the program if the system can move them itself.
 
@@ -906,7 +906,7 @@ paired part task =
 -- BYTES AND TEXT
 
 
-{-| The lines of a text, without their ends (`\n`, `\r\n` or `\r`). Bytes that are not UTF-8 become `�`.
+{-| The lines of a text, without their ends (`\n` or `\r\n`). Bytes that are not UTF-8 become `�`.
 -}
 lines : Stream x Bytes -> Stream x String
 lines stream =
@@ -957,7 +957,7 @@ linesFrom most tooLong before from =
                         else
                             let
                                 complete =
-                                    Bytes.append before (Bytes.slice 0 end piece)
+                                    Bytes.append before (Bytes.slice 0 (end + 1) piece)
 
                                 after =
                                     Bytes.slice (end + 1) (Bytes.width piece) piece
@@ -999,7 +999,7 @@ lineEnd bytes end =
         end
 
 
-{-| The lines before a `\n`, unless one is too long. That is counted in the bytes that came, before `�` replaces any.
+{-| The lines of whole ones, or of what is after the last end, unless one is too long. That is counted in the bytes that came, before `�` replaces any.
 -}
 linesOf : Int -> Bytes -> Maybe (List String)
 linesOf most bytes =
@@ -1007,14 +1007,14 @@ linesOf most bytes =
         Nothing
 
     else
-        Just (String.lines (Bytes.toStringLossy (Bytes.slice 0 (lineEnd bytes (Bytes.width bytes)) bytes)))
+        Just (String.lines (Bytes.toStringLossy bytes))
 
 
 anyTooWide : Int -> Bytes -> Int -> Bool
 anyTooWide most bytes start =
     case Bytes.indexOf newline start bytes of
         Nothing ->
-            tooWide most (lineEnd bytes (Bytes.width bytes) - start)
+            tooWide most (Bytes.width bytes - start)
 
         Just at ->
             tooWide most (lineEnd bytes at - start) || anyTooWide most bytes (at + 1)

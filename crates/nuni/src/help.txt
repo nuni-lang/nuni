@@ -8,10 +8,11 @@ COMMANDS
   nuni run [--release] [--message-format FORMAT] [file] [ARGUMENT...]
       Builds the program as `build` does and becomes it: what follows the file is its
       arguments, or what follows `--` if there is no file. Its output and its exit status are
-      nuni's. A program that stops writes `nuni: trap KIND` on stderr (for todo, followed by
-      its message as written) and exits with its status: division-by-zero (11), todo (12, `Debug.todo`),
-      incomplete-match (13), function-equality (14: `==` on functions), stack (20: recursion
-      too deep) and out-of-memory (21). `Int` is 64 bits and wraps.
+      nuni's. A program that stops writes `nuni: trap KIND` on stderr, then the functions it was
+      in, the innermost first, and exits with the status of its kind: out-of-range (10: `List.set`
+      outside of the list), division-by-zero (11), todo (12: `Debug.todo`, followed by its message),
+      incomplete-match (13), stack (20: recursion too deep) and out-of-memory (21). `strip` takes
+      the names of the functions away. `Int` is 64 bits and wraps.
       NUNI_MEMORY (a size such as 512M) limits the program's memory; the default is the
       machine's or its cgroup's.
       A program of a project also gets the variables in the .env beside nuni.toml, `NAME=value`
@@ -40,7 +41,8 @@ COMMANDS
       one) or the nearest one above it, and in its tests/ and benchmarks/ once the rest has
       none. A file stands for its project; one in no project is checked alone. Nothing is built.
       --fix makes the changes that errors offer where there is only one to make, if that
-      leaves fewer errors.
+      leaves fewer errors. Once there are none, imports that nothing uses are told of, which
+      changes no exit status, and --fix removes them.
       FORMAT is human (the default: each problem with its source and an explanation, on
       stderr), short or json. json writes an object per problem and line on stdout: kind,
       code, phase, title, file, start and end (byte, line, column), message, often an
@@ -49,7 +51,7 @@ COMMANDS
       `Module: rejected (PHASE)`, `limit`, `blocked`, `import cycle` or `not compiled` for
       each module, and every problem on stderr as
       `FILE:LINE:COLUMN: KIND [PHASE CODE]: MESSAGE`, KIND one of `error`, `limit`,
-      `internal error` or `note`.
+      `internal error`, `note` or `warning`.
       A module in an import cycle, or one that imports a module with problems, is not checked
       further; a note says why (2005, 2006) and counts as no error. A module with a syntax
       error still reports the errors of its other declarations.

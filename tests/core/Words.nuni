@@ -46,6 +46,6 @@ main =
             |> List.sort
             |> (==) [ ("beta", 50), ("α", 50) ]
         , words == ["é","😀","a\u{0085}b"]
-        , String.words "" == [""]
+        , String.words "" == [] && String.words " \n " == []
         , String.words "no space after" == ["no","space","after"]
         ]

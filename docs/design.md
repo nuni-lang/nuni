@@ -61,7 +61,7 @@ with its error. The runtime (`runtime/src/host.c`) keeps the fibers, timers, des
 
 ### Servers
 
-- `Tcp.listen` and `Http.serve` take a `limit`, how many connections are handled at once: when full, the
+- `Tcp.withLimit` and `Http.withLimit` say how many connections are handled at once, 1000 if nothing is said: when full, the
   server stops accepting. A connection closes when its handler ends.
 - A server uses every core the process may (its affinity and its cgroup's `cpu.max`; `NUNI_CORES` sets
   another number). The first thread accepts and gives each connection to the core with the fewest, where it
@@ -81,7 +81,7 @@ with its error. The runtime (`runtime/src/host.c`) keeps the fibers, timers, des
   pure function, and `wait`, which waits until its function allows the change. This is nuni's design, but for two
   things. A cell's value lives outside the cores' heaps, in memory any thread may free, and has negative counts,
   changed atomically; a change copies there only what is new in the value. And nothing stops a cell from being in its
-  own value: that one is never freed. nuni refuses it by the type.
+  own value, by a type that holds a cell of itself or by a function: that one is never freed.
 - A change is tried without a lock, and again if another came first; after four times the others wait for it.
 - JSON is read and written as nuni/json does it (`library/core/src/Json/`), with `required` and `optional` for the
   fields of a record. A text is read once in C, with SIMD (`runtime/src/json.c`), into a flat index of its values, 8 bytes
@@ -99,7 +99,7 @@ with its error. The runtime (`runtime/src/host.c`) keeps the fibers, timers, des
   commit, which is synced before any of them is answered; if it cannot be kept as a whole, or one of them leaves a
   deferred foreign key open, each runs again on its own, so an answer is what it would have been alone. A transaction of
   the program has the writer to itself; one in another is a savepoint. Values are named (`:id`) and never part of the
-  text. Rows are read with decoders like those of JSON.
+  text. A row is a record, or a tuple by the place of its columns, as in the package `postgres`.
 - `Http.serve` told to stop, by SIGTERM or SIGINT, takes no more connections, closes those that are idle, answers the
   requests that have begun, for at most 8 seconds, and is then cancelled with the rest of the program, which exits with
   0. `Tcp.listen` does not know what is idle, so it is cancelled at once, and the program exits with 0 too: a server ends

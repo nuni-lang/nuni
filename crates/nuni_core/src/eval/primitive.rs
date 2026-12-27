@@ -191,7 +191,7 @@ impl Primitive {
             Prim::And => Ok(bool(truth(0) && truth(1))),
             Prim::Or => Ok(bool(truth(0) || truth(1))),
             Prim::Xor => Ok(bool(truth(0) != truth(1))),
-            Prim::IntEq | Prim::FloatEq | Prim::StrEq | Prim::CharEq | Prim::FnEq => {
+            Prim::IntEq | Prim::FloatEq | Prim::StrEq | Prim::CharEq => {
                 Ok(bool(heap.equal(args[0], args[1])?))
             }
             Prim::IntCompare | Prim::FloatCompare | Prim::StrCompare | Prim::CharCompare => {
@@ -276,7 +276,7 @@ impl Primitive {
             Prim::StrLines => {
                 let s = text(heap, args[0])?;
                 let mut pieces = Vec::new();
-                for line in s.replace("\r\n", "\n").split(['\r', '\n']) {
+                for line in s.lines() {
                     pieces.push(heap.string(line.as_bytes())?);
                 }
                 heap.list_onto(pieces, Value::Imm(UnionId::LIST, NIL))
@@ -383,6 +383,7 @@ impl Primitive {
             }
             Prim::BytesPush => heap.push_bytes(args[0], &[int(1)? as u8]),
             Prim::Todo => Err(Trap::Todo(heap.str(args[0]).to_vec())),
+            Prim::ListOutside => Err(Trap::outside(int(0)?, int(1)?)),
             _ => Err(Trap::Internal(format!("the interpreter has no host for {p:?}"))),
         }
     }

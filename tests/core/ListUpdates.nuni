@@ -26,7 +26,7 @@ main =
         , Debug.toString (a, b, c)
         , Debug.toString (d, List.indexedMap Tuple.pair words)
         , Debug.toString (List.get -1 a, List.get 2 b, List.get 4 a)
-        , Debug.toString (List.set 4 8 a == a, List.set -1 8 a == a, a /= c)
+        , Debug.toString (List.set 3 8 a, List.set 0 8 a, a /= c)
         , Debug.toString (List.take 2 (List.drop 1 a), List.take 8 (List.drop -1 a), List.take -1 a)
         , Debug.toString (List.indexedMap (+) a, List.filter (\x -> x > 1) a)
         , Debug.toString (List.foldl (::) [] a, List.foldr (::) [] a)

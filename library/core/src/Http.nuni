@@ -1,5 +1,6 @@
 module Http exposing
-    ( serve, Request, Method(..), methodToString, Response
+    ( serve, Config, config, withLimit
+    , Request, Method(..), methodToString, Response
     , readBytes, readText, readJson, readForm, field, fields
     , text, html, json, bytes, status, redirect, withStatus, withHeader
     , cookie, withCookie, withoutCookie
@@ -11,7 +12,7 @@ module Http exposing
 
     main : Task String ()
     main =
-        Http.serve { host = "127.0.0.1", port = 8000, limit = 1000 }
+        Http.serve (Http.config { host = "127.0.0.1", port = 8000 })
             (\request ->
                 case Http.segments request of
                     [ "hello", name ] ->
@@ -22,7 +23,7 @@ module Http exposing
             )
             |> Task.mapError Net.errorToString
 
-@docs serve, Request, Method, methodToString, Response
+@docs serve, Config, config, withLimit, Request, Method, methodToString, Response
 
 
 # Requests
@@ -62,7 +63,7 @@ import File
 import Host exposing (Step(..), Stream(..))
 import Http.Wire exposing (..)
 import Json
-import List exposing ((::))
+import List
 import Maybe exposing (Maybe(..))
 import Net
 import Path exposing (Path)
@@ -72,7 +73,6 @@ import Size exposing (Size)
 import Stream
 import String exposing (String)
 import Task exposing (Task)
-import Tuple
 
 
 {-| What a client asks for. The names of `headers` are in lower case. `query` is what follows `?` in the
@@ -271,7 +271,8 @@ eventText { name, data } =
          else
             "event: " ++ clean name ++ "\n"
         )
-        (String.lines data)
+        -- Here a `\r` alone ends a line too, and what is empty after the last end counts.
+        (String.split "\n" (String.replace "\r" "\n" (String.replace "\r\n" "\n" data)))
         ++ "\n"
 
 
@@ -541,8 +542,28 @@ queryValue name request =
 -- SERVER
 
 
-{-| Answer requests until the program is stopped. At most `limit` connections are open at once. Each is handled
-at the same time as the others, and its requests one after the other.
+{-| Where to listen, and how. Make one with `config`, and change it with the functions below.
+-}
+type Config
+    = Config String Int Int
+
+
+{-| `host` is an address as numbers, or `localhost`; `0.0.0.0` is every address of the machine.
+-}
+config : { host : String, port : Int } -> Config
+config { host, port } =
+    Config host port 1000
+
+
+{-| How many connections are open at once. While there are as many, no more are accepted. It is 1000 if nothing else is said.
+-}
+withLimit : Int -> Config -> Config
+withLimit limit (Config host port _) =
+    Config host port limit
+
+
+{-| Answer requests until the program is stopped. Each connection is handled at the same time as the others, and its requests one after the
+other.
 
 A request may have a head of 64 KiB. How much of its body is read, and when, is for the handler to say. A connection
 nothing comes from for a minute is closed.
@@ -551,9 +572,9 @@ SIGTERM, or Ctrl-C, stops the program. The requests that have begun are answered
 than 8 seconds; then the task is cancelled, and what it is in, such as `Sqlite.withDatabase`, is closed.
 
 -}
-serve : { host : String, port : Int, limit : Int } -> (Request -> Task Never Response) -> Task Net.Error ()
-serve config handler =
-    Host.serve True (\_ -> Host.listen config.host config.port) config.limit (arrived handler)
+serve : Config -> (Request -> Task Never Response) -> Task Net.Error ()
+serve (Config host port limit) handler =
+    Host.serve True (\_ -> Host.listen host port) limit (arrived handler)
         |> Task.mapError Descriptor.netErrorOf
 
 

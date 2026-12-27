@@ -16,14 +16,14 @@ macro_rules! modules {
 pub const NAME: &str = "nuni/core";
 
 /// What the others are built on, which a program cannot import: how a `Task` is made, and more.
-const INTERNAL: [&str; 5] = ["Descriptor", "Host", "Http.Wire", "Iso", "Percent"];
+const INTERNAL: [&str; 8] = ["Descriptor", "Host", "Http.Wire", "Iso", "Json.Text", "Percent", "Sqlite.Rows", "Sqlite.Values"];
 
 const MODULES: &[(&str, &str)] = modules![
-    "Archive", "Basics", "Bitwise", "Bytes", "Cell", "Char", "Codec", "Compress", "Console", "Crypto", "Date", "Debug", "Descriptor", "Dict", "Duration", "Env", "File", "Host", "Http", "Instant", "Iso", "Json", "List", "Maybe",
-    "Net", "Path", "Percent", "Process", "Queue", "Random", "Result", "Set", "Sink", "Size", "Sqlite", "Stream", "String", "Task", "Tcp", "Tls", "Time", "Tuple", "Udp", "Url", "Zone";
+    "Archive", "Basics", "Bitwise", "Bytes", "Cell", "Channel", "Char", "Codec", "Compress", "Console", "Crypto", "Date", "Debug", "Descriptor", "Dict", "Duration", "Env", "File", "Host", "Http", "Instant", "Iso", "Json", "List", "Maybe",
+    "Net", "Path", "Percent", "Process", "Random", "Result", "Set", "Sink", "Size", "Sqlite", "Stream", "String", "Task", "Tcp", "Tls", "Time", "Tuple", "Udp", "Url", "Zone";
     "Http.Wire": "Http/Wire.nuni", "Http.Client": "Http/Client.nuni",
-    "Json.Decode": "Json/Decode.nuni", "Json.Encode": "Json/Encode.nuni",
-    "Sqlite.Decode": "Sqlite/Decode.nuni", "Sqlite.Encode": "Sqlite/Encode.nuni",
+    "Json.Decode": "Json/Decode.nuni", "Json.Encode": "Json/Encode.nuni", "Json.Text": "Json/Text.nuni", "Json.Value": "Json/Value.nuni",
+    "Sqlite.Rows": "Sqlite/Rows.nuni", "Sqlite.Values": "Sqlite/Values.nuni",
 ];
 
 /// The kernel modules that `modules` import: the backend's primitives, under the names the library

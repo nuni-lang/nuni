@@ -7,7 +7,6 @@ import Basics exposing (..)
 import Bytes
 import Duration
 import Host exposing (Bytes, Sink(..), Step(..), Stream(..), Task(..))
-import List exposing ((::))
 import Maybe exposing (Maybe(..))
 import Net
 import Result

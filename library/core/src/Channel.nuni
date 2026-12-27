@@ -1,24 +1,24 @@
-module Queue exposing (Queue, new, put, offer, take, takeAll)
+module Channel exposing (Channel, new, send, trySend, receive, receiveAll)
 
-{-| What tasks hand to each other, first in, first out, on all cores of a server.
+{-| What tasks hand to each other, first in, first out, on all cores of a server. Each item is received by one of them.
 
     main =
         do
-            jobs <- Queue.new 1000
+            jobs <- Channel.new 1000
             Task.race
-                (Http.serve address (\request -> Queue.put request.path jobs |> Task.map (\_ -> Http.status 202)))
+                (Http.serve address (\request -> Channel.send request.path jobs |> Task.map (\_ -> Http.status 202)))
                 [ work jobs, work jobs ]
 
     work jobs =
         do
-            job <- Queue.take jobs
+            job <- Channel.receive jobs
             run job
             work jobs
 
-A queue has a limit, so that a program whose work comes faster than it is done slows down whoever brings it, or
+A channel has a limit, so that a program whose work comes faster than it is done slows down whoever brings it, or
 says no, and does not run out of memory.
 
-@docs Queue, new, put, offer, take, takeAll
+@docs Channel, new, send, trySend, receive, receiveAll
 
 -}
 
@@ -31,8 +31,8 @@ import Task exposing (Task)
 
 {-| Items on their way from some tasks to others.
 -}
-type Queue a
-    = Queue Int (Cell (Items a))
+type Channel a
+    = Channel Int (Cell (Items a))
 
 
 {-| The first item is that of `front`, and the last that of `back`: a cell's list is shared, and one more at its end would
@@ -47,17 +47,17 @@ none =
     { front = [], back = [], size = 0 }
 
 
-{-| A queue for so many items at most, and at least one.
+{-| A channel that holds so many items at most, and at least one.
 -}
-new : Int -> Task x (Queue a)
+new : Int -> Task x (Channel a)
 new most =
-    Cell.new none |> Task.map (Queue (max 1 most))
+    Cell.new none |> Task.map (Channel (max 1 most))
 
 
-{-| Adds an item. While the queue is full, the task waits.
+{-| Adds an item. While the channel is full, the task waits.
 -}
-put : a -> Queue a -> Task x ()
-put item (Queue most cell) =
+send : a -> Channel a -> Task x ()
+send item (Channel most cell) =
     Cell.wait
         (\items ->
             if items.size >= most then
@@ -71,8 +71,8 @@ put item (Queue most cell) =
 
 {-| Adds an item if there is room for it, and says whether there was.
 -}
-offer : a -> Queue a -> Task x Bool
-offer item (Queue most cell) =
+trySend : a -> Channel a -> Task x Bool
+trySend item (Channel most cell) =
     Cell.update
         (\items ->
             if items.size >= most then
@@ -90,10 +90,10 @@ add item items =
 
 
 {-| Takes the first item. While there is none, the task waits. As with `Cell.wait`, one that is cancelled has taken
-nothing, also in `Task.timeout (Duration.seconds 1) (Queue.take queue)`.
+nothing, also in `Task.timeout (Duration.seconds 1) (Channel.receive channel)`.
 -}
-take : Queue a -> Task x a
-take (Queue _ cell) =
+receive : Channel a -> Task x a
+receive (Channel _ cell) =
     Cell.wait
         (\items ->
             case items.front of
@@ -115,12 +115,12 @@ take (Queue _ cell) =
 
     do
         Task.sleep (Duration.seconds 1)
-        hits <- Queue.takeAll queue
+        hits <- Channel.receiveAll channel
         save hits
 
-To wait for some, `take` one and then all that came with it.
+To wait for some, `receive` one and then all that came with it.
 
 -}
-takeAll : Queue a -> Task x (List a)
-takeAll (Queue _ cell) =
+receiveAll : Channel a -> Task x (List a)
+receiveAll (Channel _ cell) =
     Cell.update (\items -> ( none, items.front ++ List.reverse items.back )) cell

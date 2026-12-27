@@ -88,7 +88,7 @@ run n =
         , String.join " " (List.parallelMap addName (List.take 9 common) |> List.map (String.left 5))
         , Debug.toString (List.take 4 (List.map (\f -> f 3) slices))
         , Debug.toString (List.parallelMap change tail |> List.map change |> List.map (.data >> List.sum) |> List.sum)
-        , Debug.toString (List.parallelMap .data tail |> List.map (List.set 1 0) |> List.map List.sum |> List.sum)
+        , Debug.toString (List.parallelMap .data tail |> List.map (\data -> if List.length data > 1 then List.set 1 0 data else data) |> List.map List.sum |> List.sum)
         , Debug.toString ( List.map (.data >> List.sum) rows |> List.sum, List.sum common )
         ]
 

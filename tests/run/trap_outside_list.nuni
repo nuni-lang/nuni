@@ -1,0 +1,10 @@
+module Main exposing (main)
+
+
+main : String
+main =
+    let
+        counts =
+            List.set 2 9 [ 1, 2, 3 ]
+    in
+    String.fromInt (List.sum (List.update (List.length counts) negate counts))

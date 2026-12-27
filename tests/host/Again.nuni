@@ -19,7 +19,7 @@ names =
 talk : Int -> Task String Int
 talk port =
     Tcp.connect { host = "127.0.0.1", port = port } Net.errorToString
-        (\c -> Sink.write (Bytes.fromString "hi") c.output |> Task.andThen (\_ -> Tcp.finish c |> Task.andThen (\_ -> Task.succeed 1)) |> Task.mapError Stream.errorToString)
+        (\c -> Sink.write (Bytes.fromString "hi") (Tcp.output c) |> Task.andThen (\_ -> Tcp.finish c |> Task.andThen (\_ -> Task.succeed 1)) |> Task.mapError Stream.errorToString)
         |> Task.onError (\_ -> Task.succeed 0)
 
 
@@ -29,8 +29,8 @@ once n =
         port = Maybe.withDefault 0 (Maybe.andThen String.toInt (List.head Env.arguments))
         extra = List.map (\s -> s ++ String.fromInt n) names
         server =
-            Tcp.listen { host = "127.0.0.1", port = port, limit = 1 + modBy 9 n }
-                (\c -> Sink.write (Bytes.fromString (String.join "," (List.take 50 extra))) c.output
+            Tcp.listen (Tcp.config { host = "127.0.0.1", port = port } |> Tcp.withLimit (1 + modBy 9 n))
+                (\c -> Sink.write (Bytes.fromString (String.join "," (List.take 50 extra))) (Tcp.output c)
                     |> Task.andThen (\_ -> Task.sleep (Duration.milliseconds (modBy 4 n)))
                     |> Task.onError (\_ -> Task.succeed ()))
                 |> Task.mapError Net.errorToString

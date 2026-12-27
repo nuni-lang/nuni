@@ -63,6 +63,7 @@ fn kind(d: &Diagnostic) -> &'static str {
         DiagKind::Limit => "limit",
         DiagKind::Internal => "internal error",
         DiagKind::Note => "note",
+        DiagKind::Warning => "warning",
     }
 }
 
@@ -259,7 +260,7 @@ fn title(d: &Diagnostic) -> &'static str {
     match d.kind {
         DiagKind::Limit => return "LIMIT",
         DiagKind::Internal => return "INTERNAL ERROR",
-        DiagKind::Error | DiagKind::Note => {}
+        DiagKind::Error | DiagKind::Note | DiagKind::Warning => {}
     }
     match d.code {
         codes::PARSE_ERROR => "SYNTAX ERROR",
@@ -281,6 +282,7 @@ fn title(d: &Diagnostic) -> &'static str {
         | codes::IMPORT_AMBIGUOUS_LOCAL
         | codes::IMPORT_AMBIGUOUS_FOREIGN => "AMBIGUOUS IMPORT",
         codes::IMPORT_CYCLE => "IMPORT CYCLE",
+        codes::UNUSED_IMPORT => "NOT USED",
         codes::BLOCKED_BY => "NOT CHECKED",
         codes::UNBOUND_VARIABLE
         | codes::UNKNOWN_TYPE

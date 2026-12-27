@@ -1,22 +1,31 @@
 //! `nuni check --fix`: makes the changes that problems offer, where there is one to make.
 
-use nuni_base::{Diagnostic, FileId};
-use nuni_driver::{Options, Project, ProjectResult, check};
+use nuni_base::{DiagKind, Diagnostic, FileId};
+use nuni_driver::{ModuleOutcome, Options, Project, ProjectResult, check};
 
 /// How often it checks again: a change can bring another problem to light.
 const ROUNDS: usize = 20;
 
+/// What was changed.
+#[derive(Default)]
+pub(super) struct Fixed {
+    /// How many errors are gone.
+    pub(super) errors: usize,
+    /// How many imports were removed, or a part of them.
+    pub(super) imports: usize,
+}
+
 /// Changes `project`, whose root package's modules are in `paths` and give `result`, and then the
-/// files. A change that leaves its module with as many errors as before is not made. Returns what is
-/// found of what is left, and how many errors are gone.
+/// files. A change that leaves its module with as many problems as before is not made. What is not used
+/// is removed from a module without errors. Returns what is found of what is left, and what was changed.
 pub(super) fn apply(
     project: &mut Project,
     paths: &[String],
     mut result: ProjectResult,
     options: &Options,
-) -> Result<(ProjectResult, usize), String> {
+) -> Result<(ProjectResult, Fixed), String> {
     let before = project.packages[project.root].modules.clone();
-    let mut problems = 0;
+    let mut fixed = Fixed::default();
     // The modules whose changes did not help.
     let mut given_up: Vec<usize> = Vec::new();
     for _ in 0..ROUNDS {
@@ -31,12 +40,12 @@ pub(super) fn apply(
             if given_up.contains(&i) || module.bytes != m.source.bytes() {
                 continue;
             }
-            let text = edited(&module.bytes, m.file, &m.diagnostics);
+            let text = edited(&module.bytes, m.file, if m.diagnostics.is_empty() { &m.warnings } else { &m.diagnostics });
             if let Some(text) = text {
                 changed.push((
                     i,
                     std::mem::replace(&mut module.bytes, text),
-                    errors(&m.diagnostics),
+                    problems(m),
                 ));
             }
         }
@@ -48,9 +57,10 @@ pub(super) fn apply(
             let module = &mut project.packages[project.root].modules[i];
             let m =
                 after.modules.iter().find(|m| m.package == project.root && m.name == module.name);
-            let has = m.map_or(usize::MAX, |m| errors(&m.diagnostics));
+            let has = m.map_or((usize::MAX, 0), problems);
             if has < had {
-                problems += had - has;
+                fixed.errors += had.0 - has.0;
+                fixed.imports += if had.0 == 0 { had.1 - has.1 } else { 0 };
             } else {
                 module.bytes = text;
                 given_up.push(i);
@@ -64,11 +74,12 @@ pub(super) fn apply(
             std::fs::write(path, &module.bytes).map_err(|e| format!("{path}: {e}"))?;
         }
     }
-    Ok((result, problems))
+    Ok((result, fixed))
 }
 
-fn errors(diagnostics: &[Diagnostic]) -> usize {
-    diagnostics.iter().filter(|d| d.kind != nuni_base::DiagKind::Note).count()
+/// How many errors a module has, and how many warnings.
+fn problems(m: &ModuleOutcome) -> (usize, usize) {
+    (m.diagnostics.iter().filter(|d| d.kind != DiagKind::Note).count(), m.warnings.len())
 }
 
 /// `text` with the only fix of each problem that has just one, or `None` if there are none.

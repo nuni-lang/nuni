@@ -94,7 +94,7 @@ fn parallel_effects_follow_list_order() {
                     .env("NUNI_CORES", cores)
                     .output()
                     .expect("a process");
-                let mut got = String::from_utf8(output.stderr).expect("stderr");
+                let mut got = String::from_utf8(nuni::toolchain::told(&output.stderr).to_vec()).expect("stderr");
                 if !output.status.success() {
                     got += &format!("exit {}\n", output.status.code().expect("exit code"));
                 }
@@ -570,7 +570,7 @@ fn ended_well(server: std::process::Child, what: &str) {
 #[test]
 fn only_a_server_ends_well_by_a_signal() {
     use std::os::unix::process::ExitStatusExt as _;
-    let listen = "    Tcp.listen { host = \"127.0.0.1\", port = Maybe.withDefault 0 port, limit = 9 } (\\_ -> Task.sleep (Duration.minutes 1))\n        \
+    let listen = "    Tcp.listen (Tcp.config { host = \"127.0.0.1\", port = Maybe.withDefault 0 port }) (\\_ -> Task.sleep (Duration.minutes 1))\n        \
                   |> Task.mapError Net.errorToString\n";
     for (name, does, well) in [("Listen", listen, true), ("Wait", "    if port == Nothing then\n        Task.succeed ()\n\n    else\n        Task.sleep (Duration.minutes 1)\n", false)] {
         let source = format!(
@@ -819,8 +819,8 @@ fn servers_begin_and_end_without_a_trace() {
 
 /// Items that tasks on all cores put and take, also if they give up, come out once and in order.
 #[test]
-fn queues_lose_no_item() {
-    agrees_on_six_cores("Queues");
+fn channels_lose_no_item() {
+    agrees_on_six_cores("Channels");
 }
 
 /// Cells changed by many tasks on all cores lose no change, and leave nothing behind.

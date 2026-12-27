@@ -61,6 +61,8 @@ struct Faults {
 pub(crate) struct Analyzed {
     /// Its diagnostics up to `through`, unsorted.
     pub(crate) diagnostics: Vec<Diagnostic>,
+    /// What is no error ([`DiagKind::Warning`]).
+    pub(crate) warnings: Vec<Diagnostic>,
     /// The typed IR, with [`Retain::TypedIr`].
     pub(crate) typed: Option<TypedIr>,
     /// The interface, unless the analysis panicked or did not run.
@@ -125,7 +127,7 @@ fn analyze_module(job: &ModuleJob<'_>) -> Analyzed {
         if job.faults.panic {
             panic!("injected by the robustness test");
         }
-        let (hir, mut diagnostics) = nuni_canon::canonicalize(&input);
+        let (hir, mut diagnostics, warnings) = nuni_canon::canonicalize(&input);
         if !job.debug {
             diagnostics.extend(uses_of_debug(job, &hir));
         }
@@ -138,11 +140,12 @@ fn analyze_module(job: &ModuleJob<'_>) -> Analyzed {
                 "injected by the robustness test".to_owned(),
             ));
         }
-        out
+        (out, warnings)
     };
     match catch_unwind(AssertUnwindSafe(run)) {
-        Ok(out) => Analyzed {
+        Ok((out, warnings)) => Analyzed {
             diagnostics: out.diagnostics.into_iter().filter(|d| d.phase <= job.through).collect(),
+            warnings,
             // Unless kept, the typed IR is freed here, in parallel, not by the caller.
             typed: (job.retain == Retain::TypedIr).then_some(out.typed),
             interface: Some(out.interface),
@@ -153,6 +156,7 @@ fn analyze_module(job: &ModuleJob<'_>) -> Analyzed {
                 Span::new(job.file, 0, 0),
                 format!("internal error: {}", crate::panic_message(&*panic)),
             )],
+            warnings: Vec::new(),
             typed: None,
             interface: None,
         },
@@ -220,7 +224,7 @@ impl Module {
         let (verdict, diagnostics) =
             decide::conclude(a, &self.diagnostics, self.trusted, out.diagnostics);
         let interface = if a == Analysis::Alone { None } else { out.interface };
-        (verdict, Analyzed { diagnostics, typed: out.typed, interface })
+        (verdict, Analyzed { diagnostics, warnings: out.warnings, typed: out.typed, interface })
     }
 }
 

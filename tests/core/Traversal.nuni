@@ -34,7 +34,7 @@ main =
         [ Debug.toString (String.any (first True) view, String.all (first False) view)
         , Debug.toString (String.any (first True) "", String.all (first False) "")
         , Debug.toString (count 0 view, String.length fromView, split == [view,view])
-        , Debug.toString (String.slice -5 -1 view, String.dropRight 75996 view, String.right 3 view)
+        , Debug.toString (String.slice -5 1 view ++ String.slice 3 2 view, String.dropRight 75996 view, String.right 3 view)
         , Debug.toString (String.map (always '𐐀') "xé字🤖", String.filter ((/=) 'é') "xé字🤖")
         , Debug.toString (String.foldl (\_ n -> n + 1) 0 view, String.foldr (\_ n -> n + 1) 0 view)
         , Debug.toString (List.filterMap pick (List.range 1 5), List.intersperse 0 [1,2,3])

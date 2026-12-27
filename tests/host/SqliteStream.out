@@ -3,7 +3,7 @@ Ok 100000
 Ok (Just (Just 1))
 Ok 512
 Ok [1,2,3]
-Err (Mismatch { column = "case n when 1234 then 'bad' else n end", reason = "expected a whole number, but this is text" })
+Err (Mismatch "expected a whole number, but this is text")
 Err (Refused { reason = "no such column: absent", sql = "select absent from numbers" })
 Err (Refused { reason = "a stream needs a read statement", sql = "delete from numbers returning n" })
 Err (Refused { reason = "there is no value for :missing", sql = "select :missing" })

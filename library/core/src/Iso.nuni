@@ -5,7 +5,7 @@ module Iso exposing (digits, pad, sixtieths, fraction, readSixtieths, floorDiv, 
 
 import Basics exposing (..)
 import Char
-import List exposing ((::))
+import List
 import Maybe exposing (Maybe(..))
 import String exposing (String)
 

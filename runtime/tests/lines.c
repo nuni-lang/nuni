@@ -1,19 +1,16 @@
-/* The count determines exactly how many slots lines writes. Exercise CRLF
- * across vector and accumulator boundaries, including a full lane of ends. */
+/* The count determines exactly how many slots lines writes. */
 static void check_lines(const char *b, int64_t n) {
     nuni_w s = nuni_str_of(b, n);
     nuni_list all = nuni_str_lines(s), rest = all;
     nuni_drop(s);
-    for (int64_t i = 0;;) {
+    for (int64_t i = 0; i < n; i++) {
         int64_t start = i;
-        while (i < n && b[i] != '\r' && b[i] != '\n') i++;
+        while (i < n && b[i] != '\n') i++;
+        int64_t size = i - start - (i < n && i > start && b[i - 1] == '\r');
         if (nuni_list_empty(rest)) nuni_internal("missing line");
         nuni_w line = nuni_list_item(rest.block, rest.at, 0, 1);
-        if (nuni_str_len(line) != i - start || memcmp(nuni_str_bytes(line), b + start, (size_t)(i - start)))
-            nuni_internal("line bytes");
+        if (nuni_str_len(line) != size || memcmp(nuni_str_bytes(line), b + start, (size_t)size)) nuni_internal("line bytes");
         rest = nuni_list_rest(rest);
-        if (i == n) break;
-        if (b[i++] == '\r' && i < n && b[i] == '\n') i++;
     }
     if (!nuni_list_empty(rest)) nuni_internal("extra line");
     nuni_drop(all.block);

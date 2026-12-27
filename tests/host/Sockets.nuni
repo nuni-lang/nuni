@@ -38,7 +38,7 @@ echo : Int -> Task String ()
 echo port =
     Udp.open { host = "::", port = port }
         Net.errorToString
-        (\socket -> socket.input |> Stream.into socket.output |> stream)
+        (\socket -> Udp.input socket |> Stream.into (Udp.output socket) |> stream)
 
 
 {-| Sends to a port, and waits for as many answers. -}
@@ -49,9 +49,9 @@ ask address port contents =
         (\socket ->
             do
                 Stream.fromList (List.map (\content -> { address = address, port = port, content = content }) contents)
-                    |> Stream.into socket.output
+                    |> Stream.into (Udp.output socket)
                     |> stream
-                socket.input |> Stream.take (List.length contents) |> Stream.toList |> stream
+                Udp.input socket |> Stream.take (List.length contents) |> Stream.toList |> stream
         )
 
 
@@ -72,12 +72,12 @@ first list =
 
 repeated : Tcp.Connection -> Task Never ()
 repeated connection =
-    connection.input |> Stream.into connection.output |> Task.onError (\_ -> Task.succeed ())
+    Tcp.input connection |> Stream.into (Tcp.output connection) |> Task.onError (\_ -> Task.succeed ())
 
 
 serve : Path -> Task String ()
 serve path =
-    Tcp.listenAt { path = path, limit = 100 } repeated |> Task.mapError Net.errorToString
+    Tcp.listen (Tcp.configAt path |> Tcp.withLimit 100) repeated |> Task.mapError Net.errorToString
 
 
 say : Path -> String -> Task String String
@@ -86,9 +86,9 @@ say path text =
         Net.errorToString
         (\connection ->
             do
-                Sink.write (Bytes.fromString text) connection.output |> stream
+                Sink.write (Bytes.fromString text) (Tcp.output connection) |> stream
                 Tcp.finish connection
-                Stream.collect connection.input |> stream |> Task.map Bytes.toStringLossy
+                Stream.collect (Tcp.input connection) |> stream |> Task.map Bytes.toStringLossy
         )
 
 
@@ -122,7 +122,7 @@ main =
         -- Nobody answers.
         show
             (Udp.open { host = "127.0.0.1", port = 0 } Net.errorToString <|
-                \socket -> Task.timeout (Duration.milliseconds 20) (Stream.first socket.input) |> stream
+                \socket -> Task.timeout (Duration.milliseconds 20) (Stream.first (Udp.input socket)) |> stream
             )
 
         -- Files.
