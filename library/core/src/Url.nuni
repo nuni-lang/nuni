@@ -549,10 +549,7 @@ withQuery values (Url parts) =
                     Nothing
 
                 else
-                    values
-                        |> List.map (\( name, value ) -> Percent.encode name ++ "=" ++ Percent.encode value)
-                        |> String.join "&"
-                        |> Just
+                    Just (Percent.query values)
         }
 
 

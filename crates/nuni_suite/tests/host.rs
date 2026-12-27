@@ -144,6 +144,11 @@ fn bodies_program_agrees_with_its_out_file() {
 }
 
 #[test]
+fn forms_program_agrees_with_its_out_file() {
+    check_programs(&[("Forms", b"")]);
+}
+
+#[test]
 fn client_program_agrees_with_its_out_file() {
     check_programs(&[("Client", b"")]);
 }
@@ -300,7 +305,7 @@ fn check_programs(programs: &[(&str, &[u8])]) {
                 .envs(slow.then_some(("ASAN_OPTIONS", "detect_stack_use_after_return=0")))
                 .args(match name {
                     "Files" => vec!["files".into(), "é".into()],
-                    "Network" | "Sockets" | "Bodies" | "Transfer" => vec![free_port().to_string()],
+                    "Network" | "Sockets" | "Bodies" | "Forms" | "Transfer" => vec![free_port().to_string()],
                     "Tls" | "Client" => servers.iter().flat_map(|s| s.ports.clone()).collect(),
                     _ => Vec::new(),
                 })

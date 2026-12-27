@@ -1,0 +1,126 @@
+module Main exposing (main)
+
+{-| Forms and cookies: what is let in and what is refused, and one sent by `Http.Client` to a server here.
+-}
+
+import Bytes
+import Console
+import Duration
+import Env
+import Http exposing (Method(..), Request, Response)
+import Http.Client as Client
+import Net
+import Size
+import Stream
+import Task exposing (Task)
+import Url
+
+
+local : Net.Address
+local =
+    case Net.addressFromString "127.0.0.1" of
+        Just address ->
+            address
+
+        Nothing ->
+            Debug.todo "an address"
+
+
+sent : List ( String, String ) -> String -> Request
+sent headers body =
+    { method = Post
+    , path = "/"
+    , query = ""
+    , headers = headers
+    , client = local
+    , body = Stream.fromList [ Bytes.fromString body ]
+    }
+
+
+reading : String -> List ( String, String ) -> String -> Task x ()
+reading name headers body =
+    Http.readForm (Size.bytes 60) (sent headers body)
+        |> Task.map Debug.toString
+        |> Task.onError (\refused -> Task.succeed (String.fromInt refused.status))
+        |> Task.andThen (\result -> Console.print (name ++ ": " ++ result))
+
+
+from : List ( String, String ) -> List ( String, String )
+from headers =
+    ( "host", "Example.com:8000" ) :: ( "content-type", "application/x-www-form-urlencoded; charset=UTF-8" ) :: headers
+
+
+setCookie : Response -> String
+setCookie response =
+    Http.header "Set-Cookie" response |> Maybe.withDefault "none"
+
+
+odd : String
+odd =
+    "a; Secure\u{000D}\nX: \"é\", 100% = b+c"
+
+
+cookies : String
+cookies =
+    "a=1; b=x=y;c = 2 ; bad; a=3; odd=" ++ (Http.text "" |> Http.withCookie { name = "odd", value = odd, lasts = Duration.zero, secure = False } |> setCookie |> String.dropLeft 4 |> String.split ";" |> List.head |> Maybe.withDefault "") ++ "; %zz=%zz; empty="
+
+
+handler : Request -> Task Never Response
+handler request =
+    case request.method of
+        Post ->
+            Http.readForm (Size.kilobytes 1) request
+                |> Task.map
+                    (\form ->
+                        Http.redirect ("/?said=" ++ Url.percentEncode (Http.field "words" form |> Maybe.withDefault "nothing"))
+                            |> Http.withCookie { name = "seen", value = "yes", lasts = Duration.hours 1, secure = False }
+                    )
+                |> Task.onError Task.succeed
+
+        _ ->
+            Task.succeed (Http.text ("said " ++ Maybe.withDefault "nothing" (Http.queryValue "said" request)))
+
+
+main : Task String ()
+main =
+    do
+        reading "no browser" [] "a=1&b=x+y%26z&a=2&c&=d"
+        reading "nothing" [] ""
+        reading "this site" (from [ ( "sec-fetch-site", "same-origin" ), ( "origin", "https://other.com" ) ]) "a=1"
+        reading "typed in" (from [ ( "sec-fetch-site", "none" ) ]) "a=1"
+        reading "another site" (from [ ( "sec-fetch-site", "cross-site" ) ]) "a=1"
+        reading "a neighbour" (from [ ( "sec-fetch-site", "same-site" ), ( "origin", "http://example.com:8000" ) ]) "a=1"
+        reading "this origin" (from [ ( "origin", "http://example.com:8000" ) ]) "a=1"
+        reading "another port" (from [ ( "origin", "http://example.com" ) ]) "a=1"
+        reading "another origin" (from [ ( "origin", "https://example.com:8000.evil.com" ) ]) "a=1"
+        reading "a hidden origin" (from [ ( "origin", "null" ) ]) "a=1"
+        reading "no host" [ ( "origin", "http://example.com" ) ] "a=1"
+        reading "with files" [ ( "content-type", "multipart/form-data; boundary=x" ) ] "--x"
+        reading "too large" (from []) (String.repeat 61 "a")
+        Console.print (Debug.toString ( Http.fields "a" [ ( "a", "1" ), ( "b", "2" ), ( "a", "3" ) ], Http.field "a" [ ( "b", "2" ) ] ))
+        [ "a", "b", "c", "bad", "odd", "%zz", "empty", "none" ]
+            |> List.map (\name -> name ++ " " ++ Debug.toString (Http.cookie name (sent [ ( "cookie", cookies ) ] "")))
+            |> String.join ", "
+            |> Console.print
+        Console.print (Debug.toString ( Http.cookie "odd" (sent [ ( "cookie", cookies ) ] "") == Just odd, Http.cookie "a" (sent [] "") ))
+        [ Http.withCookie { name = "session", value = "a-b_c.d~e", lasts = Duration.hours 720, secure = True }
+        , Http.withCookie { name = "x y", value = odd, lasts = Duration.seconds -5, secure = False }
+        , Http.withCookie { name = "__Host-a", value = "1", lasts = Duration.milliseconds 1999, secure = False }
+        , Http.withoutCookie "session"
+        ]
+            |> List.map (\change -> Http.redirect "/a\u{000D}\nb" |> change |> .headers |> Debug.toString)
+            |> String.join "\n"
+            |> Console.print
+        port <- Env.arguments |> List.head |> Maybe.andThen String.toInt |> Maybe.map Task.succeed |> Maybe.withDefault (Task.fail "no port")
+        address <- Url.fromString ("http://127.0.0.1:" ++ String.fromInt port ++ "/") |> Maybe.map Task.succeed |> Maybe.withDefault (Task.fail "no address")
+        Task.race
+            (Http.serve { host = "127.0.0.1", port = port, limit = 10 } handler |> Task.mapError Net.errorToString)
+            [ do
+                Task.sleep (Duration.milliseconds 50)
+                answer <-
+                    Client.post address
+                        |> Client.withForm [ ( "words", "a+b & c = é" ), ( "more", "" ) ]
+                        |> Client.fetchText
+                        |> Task.mapError Client.errorToString
+                Console.print answer
+            ]

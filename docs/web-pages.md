@@ -1,6 +1,7 @@
 # Pages, forms and cookies
 
-A proposal of 2026-12-27. The package `nuni/html` is built, in `packages/html`; `tally` and `site` use it. Forms and cookies are not yet.
+Proposed and built on 2026-12-27: the package `nuni/html` in `packages/html`, forms and cookies in `Http`. `tally` uses all of it, `site` the
+package.
 
 ```nuni
 import Html exposing (Html, text)
@@ -99,7 +100,8 @@ withForm : List ( String, String ) -> Request -> Request
 It is a list of pairs, as `Url.query` gives, in the form's order.
 
 `readForm` **refuses what another site sent** (403): a page elsewhere can post a form with the visitor's cookies. Browsers say
-where a form came from (`Sec-Fetch-Site`, or `Origin` in older ones), so no hidden fields are needed. What is not a browser says neither, and passes.
+where a form came from (`Sec-Fetch-Site`, or `Origin` in older ones and without HTTPS), so no hidden fields are needed. What is not a browser says neither,
+and passes. `Origin` is compared with `Host`, so a proxy has to pass that on. Another part of the same domain counts as another site.
 A form that other sites may send is read with `readText`.
 
 ## Cookies
@@ -114,8 +116,10 @@ Always `HttpOnly`, `SameSite=Lax` and `Path=/`: scripts do not see it, and anoth
 it to HTTPS. It is asked for as neither answer is always right: a server behind a proxy with HTTPS wants it, and one in a home network without
 HTTPS loses all its cookies by it. For others there is `withHeader "Set-Cookie"`.
 
-`withoutCookie` sends an empty one that is over already, without `Secure`. Whether every browser then forgets one that had it is to be tried when
-this is built; if not, it asks for `secure` too.
+`withoutCookie` sends an empty one that is over already, without `Secure`. A browser of the Chromium family then forgets one that had it too, over
+HTTPS and on `localhost`; others have not been tried. A cookie whose name begins with `__` always gets `Secure`, as those names (`__Host-…`) mean that.
+
+Names and values are written with `%` codes where a cookie cannot hold them, and read back so.
 
 ## Left out for now
 

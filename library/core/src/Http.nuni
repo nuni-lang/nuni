@@ -1,7 +1,8 @@
 module Http exposing
     ( serve, Request, Method(..), methodToString, Response
-    , readBytes, readText, readJson
-    , text, html, json, bytes, status, withStatus, withHeader
+    , readBytes, readText, readJson, readForm, field, fields
+    , text, html, json, bytes, status, redirect, withStatus, withHeader
+    , cookie, withCookie, withoutCookie
     , stream, file, events, Event
     , header, segments, queryValue
     )
@@ -29,9 +30,19 @@ module Http exposing
 @docs header, segments, queryValue, readBytes, readText, readJson
 
 
+# Forms
+
+@docs readForm, field, fields
+
+
 # Responses
 
-@docs text, html, json, bytes, status, withStatus, withHeader
+@docs text, html, json, bytes, status, redirect, withStatus, withHeader
+
+
+# Cookies
+
+@docs cookie, withCookie, withoutCookie
 
 
 # Large and endless responses
@@ -46,6 +57,7 @@ import Cell
 import Char
 import Codec exposing (Decode, Encode)
 import Descriptor
+import Duration exposing (Duration)
 import File
 import Host exposing (Step(..), Stream(..))
 import Http.Wire exposing (..)
@@ -270,11 +282,48 @@ status code =
     withStatus code (text (reason code))
 
 
+{-| To another page, which the browser asks for with GET (303). It is what to answer to a form, as then loading the page again does not send it twice.
+-}
+redirect : String -> Response
+redirect address =
+    status 303 |> withHeader "Location" address
+
+
 {-| A response with another status.
 -}
 withStatus : Int -> Response -> Response
 withStatus code response =
     { response | status = code }
+
+
+{-| Has the browser keep a value and send it with each request, here a session's:
+
+    Http.redirect "/"
+        |> Http.withCookie { name = "session", value = token, lasts = Duration.hours 720, secure = True }
+
+`secure` keeps it to HTTPS, also where a proxy does that part. **Without HTTPS browsers drop such a cookie**, but for `localhost` in most of them.
+
+No script sees it (`HttpOnly`), no form of another site sends it (`SameSite=Lax`), and it is for all of the site (`Path=/`). Any text can be the value;
+`cookie` gives it back. The browser keeps 4 KB at most, and its owner can change it: put in what nobody can guess, or sign it.
+
+-}
+withCookie : { name : String, value : String, lasts : Duration, secure : Bool } -> Response -> Response
+withCookie { name, value, lasts, secure } =
+    withHeader "Set-Cookie"
+        (Percent.encode name
+            ++ "="
+            ++ Percent.encode value
+            ++ "; Path=/; HttpOnly; SameSite=Lax; Max-Age="
+            ++ String.fromInt (max 0 (Duration.inWholeSeconds lasts))
+            ++ (if secure || String.startsWith "__" name then "; Secure" else "")
+        )
+
+
+{-| Has the browser forget a cookie of `withCookie`.
+-}
+withoutCookie : String -> Response -> Response
+withoutCookie name =
+    withCookie { name = name, value = "", lasts = Duration.zero, secure = False }
 
 
 {-| A response with one more header.
@@ -362,6 +411,109 @@ readJson most request =
                     Err error ->
                         Task.fail (withStatus 400 (text (Json.errorToString error)))
             )
+
+
+{-| What a form of a page sent, in its order: names and values.
+
+    comment : Http.Request -> Task Never Http.Response
+    comment request =
+        (do
+            form <- Http.readForm (Size.kilobytes 4) request
+            save (Http.field "words" form |> Maybe.withDefault "")
+            Task.succeed (Http.redirect "/")
+        )
+            |> Task.onError Task.succeed
+
+**A form on a page of another site is refused (403)**, as it would come with the visitor's cookies. Browsers say where it came from, in
+`Sec-Fetch-Site` or else in `Origin`, which must be the server's `Host`; behind a proxy, let that pass `Host` on. What says neither, such as `curl`, is no
+browser and is let in. For a form that other sites may send there is `readText`.
+
+A form with files (`multipart/form-data`) is refused too (415).
+
+-}
+readForm : Size -> Request -> Task Response (List ( String, String ))
+readForm most request =
+    if isFromElsewhere request then
+        Task.fail (withStatus 403 (text "the form is from another site"))
+
+    else if not (isForm request) then
+        Task.fail (withStatus 415 (text "the body is not application/x-www-form-urlencoded"))
+
+    else
+        readText most request |> Task.map Percent.pairs
+
+
+isForm : Request -> Bool
+isForm request =
+    case find "content-type" request.headers of
+        Just kind ->
+            String.toLower kind |> String.startsWith "application/x-www-form-urlencoded"
+
+        Nothing ->
+            True
+
+
+isFromElsewhere : Request -> Bool
+isFromElsewhere request =
+    case ( find "sec-fetch-site" request.headers, find "origin" request.headers ) of
+        ( Just site, _ ) ->
+            site /= "same-origin" && site /= "none"
+
+        ( Nothing, Just origin ) ->
+            case find "host" request.headers of
+                Just host ->
+                    not (List.member (String.toLower origin) [ "http://" ++ String.toLower host, "https://" ++ String.toLower host ])
+
+                Nothing ->
+                    True
+
+        ( Nothing, Nothing ) ->
+            False
+
+
+{-| The first value of a name in a form.
+-}
+field : String -> List ( String, String ) -> Maybe String
+field =
+    find
+
+
+{-| All values of a name, such as of checkboxes that share it.
+-}
+fields : String -> List ( String, String ) -> List String
+fields name form =
+    List.filterMap (\( key, value ) -> if key == name then Just value else Nothing) form
+
+
+{-| The value of a cookie the browser sent.
+-}
+cookie : String -> Request -> Maybe String
+cookie name request =
+    case find "cookie" request.headers of
+        Just sent ->
+            String.split ";" sent |> cookieIn name
+
+        Nothing ->
+            Nothing
+
+
+cookieIn : String -> List String -> Maybe String
+cookieIn name parts =
+    case parts of
+        [] ->
+            Nothing
+
+        part :: rest ->
+            case String.indexes "=" part of
+                at :: _ ->
+                    if Percent.decodeLossy False (String.trim (String.left at part)) == name then
+                        Just (Percent.decodeLossy False (String.trim (String.dropLeft (at + 1) part)))
+
+                    else
+                        cookieIn name rest
+
+                [] ->
+                    cookieIn name rest
 
 
 {-| The parts of the path between slashes, `%` codes decoded.

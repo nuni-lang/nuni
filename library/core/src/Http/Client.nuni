@@ -1,6 +1,6 @@
 module Http.Client exposing
     ( Request, get, post, put, patch, delete, request
-    , withHeader, withQuery, withJson, withBody, withStream, withTimeout, withLimit
+    , withHeader, withQuery, withJson, withForm, withBody, withStream, withTimeout, withLimit
     , fetchJson, fetchWith, fetchText, fetchBytes, send
     , open, Response
     , Error(..), errorToString
@@ -32,7 +32,7 @@ Many at once, but not all, are `Stream.mapTask 8 (user api)`.
 
 # More about them
 
-@docs withHeader, withQuery, withJson, withBody, withStream, withTimeout, withLimit
+@docs withHeader, withQuery, withJson, withForm, withBody, withStream, withTimeout, withLimit
 
 
 # Sending one
@@ -65,6 +65,7 @@ import Json.Decode
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
 import Net
+import Percent
 import Result exposing (Result(..))
 import Size exposing (Size)
 import Stream exposing (Stream)
@@ -228,6 +229,13 @@ withQuery values (Request asked) =
 withJson : Encode a => a -> Request -> Request
 withJson value =
     withBody "application/json" (Bytes.fromString (Json.encode value))
+
+
+{-| With names and values as a page's form sends them.
+-}
+withForm : List ( String, String ) -> Request -> Request
+withForm values =
+    withBody "application/x-www-form-urlencoded" (Bytes.fromString (Percent.query values))
 
 
 {-| With a body of some media type.

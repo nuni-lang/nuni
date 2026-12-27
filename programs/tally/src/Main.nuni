@@ -9,7 +9,7 @@ import Console
 import Counter exposing (Counter)
 import Dashboard
 import Dict exposing (Dict)
-import Duration
+import Duration exposing (Duration)
 import Env
 import Hit
 import Http exposing (Request, Response)
@@ -171,11 +171,6 @@ page content =
         |> Http.withHeader "Referrer-Policy" "same-origin"
 
 
-redirect : String -> Response
-redirect to =
-    Http.status 303 |> Http.withHeader "Location" to
-
-
 {-| The page gets its picture also if it is not to be counted.
 -}
 count : Service -> Request -> Task x Response
@@ -270,7 +265,7 @@ dashboard service request =
                 |> Task.map (\found -> page (Dashboard.view host asked found))
 
         else
-            Task.succeed (redirect "/sign-in")
+            Task.succeed (Http.redirect "/sign-in")
 
 
 
@@ -279,13 +274,13 @@ dashboard service request =
 
 signIn : Service -> Request -> Task x Response
 signIn service request =
-    Http.readText (Size.kilobytes 4) request
+    Http.readForm (Size.kilobytes 4) request
         |> Task.attempt
         |> Task.andThen
             (\result ->
                 case result of
                     Ok form ->
-                        if Http.queryValue "password" { request | query = form } == Just service.settings.password then
+                        if Http.field "password" form == Just service.settings.password then
                             do
                                 new <- Token.new 32
                                 let
@@ -295,12 +290,15 @@ signIn service request =
                                     (\sessions ->
                                         ( sessions
                                             |> Dict.filter (\_ ends -> ends > time)
-                                            |> Dict.insert new (time + 1000 * sessionSeconds)
+                                            |> Dict.insert new (time + Duration.inWholeMilliseconds session)
                                         , ()
                                         )
                                     )
                                     service.sessions
-                                Task.succeed (redirect "/" |> Http.withHeader "Set-Cookie" (cookie service new sessionSeconds))
+                                Task.succeed
+                                    (Http.redirect "/"
+                                        |> Http.withCookie { name = "tally", value = new, lasts = session, secure = service.settings.behindProxy }
+                                    )
 
                         else
                             do
@@ -322,36 +320,16 @@ signOut service request =
 
             Nothing ->
                 Task.succeed ()
-        Task.succeed (redirect "/sign-in" |> Http.withHeader "Set-Cookie" (cookie service "" 0))
+        Task.succeed (Http.redirect "/sign-in" |> Http.withoutCookie "tally")
 
 
 {-| 30 days.
 -}
-sessionSeconds : Int
-sessionSeconds =
-    2592000
-
-
-cookie : Service -> String -> Int -> String
-cookie service value seconds =
-    "tally="
-        ++ value
-        ++ "; Path=/; HttpOnly; SameSite=Lax; Max-Age="
-        ++ String.fromInt seconds
-        ++
-            (if service.settings.behindProxy then
-                "; Secure"
-
-             else
-                ""
-            )
+session : Duration
+session =
+    Duration.hours 720
 
 
 token : Request -> Maybe String
-token request =
-    Http.header "cookie" request
-        |> Maybe.withDefault ""
-        |> String.split ";"
-        |> List.map String.trim
-        |> List.find (String.startsWith "tally=")
-        |> Maybe.map (String.dropLeft 6)
+token =
+    Http.cookie "tally"

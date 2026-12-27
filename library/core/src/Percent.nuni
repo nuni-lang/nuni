@@ -1,4 +1,4 @@
-module Percent exposing (decode, decodeLossy, encode, escape, pairs, segments, valid)
+module Percent exposing (decode, decodeLossy, encode, escape, pairs, query, segments, valid)
 
 {-| What addresses and queries are written in: `%` and two digits for a byte.
 -}
@@ -179,11 +179,20 @@ segments path =
         |> List.map (decodeLossy False)
 
 
+{-| Names and values as a query, or as a form's body.
+-}
+query : List ( String, String ) -> String
+query values =
+    values
+        |> List.map (\( name, content ) -> encode name ++ "=" ++ encode content)
+        |> String.join "&"
+
+
 {-| The names and values of a query, decoded.
 -}
 pairs : String -> List ( String, String )
-pairs query =
-    String.split "&" query
+pairs text =
+    String.split "&" text
         |> List.filter (\part -> part /= "")
         |> List.map
             (\part ->

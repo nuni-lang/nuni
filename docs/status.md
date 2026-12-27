@@ -6,7 +6,7 @@ and against what, is in the [performance log](perf-log.md); what was awkward is 
 **Works**
 
 - The language: Elm's syntax and types, [type classes](classes.md) and [`do`](do.md).
-- The library: files, processes, TCP, HTTP servers and [clients](http-client.md), JSON, SQLite, [streams](streams.md), [time](time.md), shared state (`Cell`) and
+- The library: files, processes, TCP, HTTP servers with [forms and cookies](web-pages.md) and [clients](http-client.md), JSON, SQLite, [streams](streams.md), [time](time.md), shared state (`Cell`) and
   [queues](queue.md). `List` is [blocks of elements](list.md), `Dict` and `Set` are found by hashes and in no order.
 - All cores: an HTTP server uses them by itself, a computation with [`List.parallelMap`](parallel.md),
   and a long one beside a server's requests with `Task.compute`.
@@ -32,6 +32,6 @@ and against what, is in the [performance log](perf-log.md); what was awkward is 
 
 **Open**
 
-- Forms and cookies: [proposed](web-pages.md). Files in forms, live events for the client, HTTPS in the server, PostgreSQL.
+- Files in forms, live events for the client, HTTPS in the server, PostgreSQL.
   What needed C is done: [the plan](native.md), and so are [time and specific types](time.md).
 - Endless recursion does not name its function. Unused imports are not reported.

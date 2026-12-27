@@ -1,0 +1,21 @@
+no browser: [("a","1"),("b","x y&z"),("a","2"),("c",""),("","d")]
+nothing: []
+this site: [("a","1")]
+typed in: [("a","1")]
+another site: 403
+a neighbour: 403
+this origin: [("a","1")]
+another port: 403
+another origin: 403
+a hidden origin: 403
+no host: 403
+with files: 415
+too large: 413
+(["1","3"],Nothing)
+a Just "1", b Just "x=y", c Just "2", bad Nothing, odd Just "a; Secure\r\nX: \"é\", 100% = b+c", %zz Just "%zz", empty Just "", none Nothing
+(True,Nothing)
+[("Content-Type","text/plain; charset=utf-8"),("Location","/a\r\nb"),("Set-Cookie","session=a-b_c.d~e; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000; Secure")]
+[("Content-Type","text/plain; charset=utf-8"),("Location","/a\r\nb"),("Set-Cookie","x%20y=a%3B%20Secure%0D%0AX%3A%20%22%C3%A9%22%2C%20100%25%20%3D%20b%2Bc; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")]
+[("Content-Type","text/plain; charset=utf-8"),("Location","/a\r\nb"),("Set-Cookie","__Host-a=1; Path=/; HttpOnly; SameSite=Lax; Max-Age=1; Secure")]
+[("Content-Type","text/plain; charset=utf-8"),("Location","/a\r\nb"),("Set-Cookie","session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")]
+said a+b & c = é
