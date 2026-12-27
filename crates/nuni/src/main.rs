@@ -62,6 +62,7 @@ macro_rules! err { ($o:expr, $($t:tt)*) => { $o.write(true, format_args!($($t)*)
 macro_rules! errln { ($o:expr, $($t:tt)*) => { $o.write(true, format_args!("{}\n", format_args!($($t)*))) } }
 
 mod doc;
+mod dotenv;
 mod explain;
 mod fix;
 mod format;
@@ -566,6 +567,7 @@ fn build_command(command: &str, args: &[&str], o: &mut Output) -> Result<ExitCod
         }
     };
     let kept = owner.as_ref().map_or_else(|| STAGING.into(), |(dir, _)| dir.join(STAGING));
+    let root = owner.as_ref().map(|(dir, _)| dir.clone());
     let (project, paths, entry) = match owner {
         Some((dir, entry)) => {
             let (project, paths) = load_project(&dir, default_threads(), false)?;
@@ -629,7 +631,11 @@ fn build_command(command: &str, args: &[&str], o: &mut Output) -> Result<ExitCod
     // From here on this process is the program: signals reach it, and its exit is its own.
     use std::os::unix::process::CommandExt as _;
     let program = if out.is_absolute() { out } else { Path::new(".").join(out) };
-    let error = std::process::Command::new(&program).args(given).exec();
+    let mut run = std::process::Command::new(&program);
+    if let Some(dir) = &root {
+        dotenv::give(&mut run, dir)?;
+    }
+    let error = run.args(given).exec();
     Err(format!("nuni: cannot run {}: {error}", program.display()))
 }
 

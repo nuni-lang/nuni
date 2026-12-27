@@ -591,7 +591,7 @@ items! {
     EField {
         /// The field name.
         token name = "name";
-        /// The field's value.
+        /// The field's value; without one it is the variable of the field's name.
         node value = "value";
     }
     CaseBranch {

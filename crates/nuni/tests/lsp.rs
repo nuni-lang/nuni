@@ -552,3 +552,19 @@ total shapes =
     }
     e.finish();
 }
+
+/// A variable that is a field's value by its name alone can get another; the field keeps its own.
+#[test]
+fn renaming_leaves_short_fields() {
+    let mut e = Editor::new("short-fields", false);
+    let (u, other) = e.project();
+    e.open(&other, "module B exposing (..)\n\nx =\n    1\n");
+    e.diagnostics(&other);
+    e.open(&u, "module A exposing (..)\n\nf name =\n    { name, both = [ name ] }\n\n\ng =\n    (f 1).name\n");
+    e.diagnostics(&u);
+    let r = e.query(&u, "rename", 2, 3, r#","newName":"title""#);
+    let edits = at(&r, "result.changes").get(&u).unwrap_or_else(|| panic!("{r:?}"));
+    let texts: Vec<_> = (0..3).map(|i| string(edits, &format!("{i}.newText")).to_owned()).collect();
+    assert_eq!(texts, ["title", "name = title", "title"]);
+    e.finish();
+}

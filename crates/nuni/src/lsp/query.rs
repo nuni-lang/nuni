@@ -1,10 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use nuni_base::{ByteRange, FileId, ModuleId, Symbol};
 use nuni_driver::{ModuleOutcome, ProjectResult, Retain, Verdict};
 use nuni_ir::{self as ir, GlobalRef, ItemKind, TypeId, TypeTable, TypeView};
-use nuni_syntax::{NodeId, SourceText, TokenKind, ast, lex, unicode};
+use nuni_syntax::{NodeId, SourceText, SyntaxTree, TokenKind, ast, lex, unicode};
 
 use super::names::{Definition, Names, Target, text};
 use super::{Encoding, Json, Loaded, Reply, Server, Value, array, edit, project, quote, uri_of};
@@ -346,11 +346,18 @@ impl<'a> Index<'a> {
             let mut bytes = Vec::new();
             let mut last = 0;
             let mut edits = Vec::new();
+            let short = m.tree.as_ref().map(short_fields).unwrap_or_default();
             for at in uses {
+                let new = if short.contains(&at.start) {
+                    // The field keeps its name: `{ old }` is `{ old = new }`.
+                    format!("{} = {new}", text(m, at))
+                } else {
+                    new.to_owned()
+                };
                 bytes.extend_from_slice(&source.bytes[last..at.start as usize]);
                 bytes.extend_from_slice(new.as_bytes());
                 last = at.end as usize;
-                edits.push(edit(&self.encoding.place(m, at), new));
+                edits.push(edit(&self.encoding.place(m, at), &new));
             }
             bytes.extend_from_slice(&source.bytes[last..]);
             source.bytes = bytes;
@@ -375,6 +382,13 @@ impl<'a> Index<'a> {
         }
         Ok(format!(r#"{{"changes":{{{}}}}}"#, changes.join(",")))
     }
+}
+
+/// Where the fields without a value start, as in `{ name }`.
+fn short_fields(tree: &SyntaxTree) -> HashSet<u32> {
+    let fields = (0..tree.nodes.len()).filter_map(|i| ast::EField::cast(tree, NodeId(i as u32)));
+    let short = fields.filter(|f| f.value().is_none()).filter_map(|f| f.name());
+    short.map(|name| tree.tokens.range(name).0).collect()
 }
 
 enum Completion {

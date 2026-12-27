@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use nuni_project::{lock, manifest, neighbours};
 
-use super::{Output, project_at};
+use super::{Output, dotenv, project_at};
 
 /// How often the files are looked at.
 const EVERY: Duration = Duration::from_millis(150);
@@ -45,7 +45,7 @@ pub(super) fn command(args: &[&str], o: &mut Output) -> Result<ExitCode, String>
 fn sources(root: &Path) -> BTreeMap<PathBuf, (Option<SystemTime>, u64)> {
     let mut found = BTreeMap::new();
     let mut left = neighbours(root);
-    left.push(root.to_owned());
+    left.extend([root.to_owned(), root.join(dotenv::FILE)]);
     while let Some(path) = left.pop() {
         let Ok(meta) = std::fs::metadata(&path) else { continue };
         if meta.is_dir() {
@@ -57,7 +57,8 @@ fn sources(root: &Path) -> BTreeMap<PathBuf, (Option<SystemTime>, u64)> {
                     .map(|e| e.path()),
             );
         } else if path.extension().is_some_and(|e| e == "nuni")
-            || path.file_name().is_some_and(|n| n == manifest::FILE || n == lock::FILE)
+            || (path.file_name())
+                .is_some_and(|n| n == manifest::FILE || n == lock::FILE || n == dotenv::FILE)
         {
             found.insert(path, (meta.modified().ok(), meta.len()));
         }

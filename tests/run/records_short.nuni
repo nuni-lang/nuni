@@ -1,0 +1,43 @@
+module Main exposing (main)
+
+-- `{ name }` is `{ name = name }`: of an argument, a definition, a top-level value, in an update, beside fields
+-- written out, and on lines of its own. The value is found as any variable is.
+
+
+type alias User =
+    { name : String, age : Int, size : Int }
+
+
+size : Int
+size =
+    7
+
+
+user : String -> Int -> User
+user name age =
+    { name, age, size }
+
+
+renamed : User -> User
+renamed old =
+    let
+        name =
+            old.name ++ "!"
+    in
+    { old | name, age = old.age + 1 }
+
+
+main : String
+main =
+    let
+        ada =
+            user "ada" 36
+
+        f =
+            \{ name, age } ->
+                { age
+                , name
+                , both = ( name, age )
+                }
+    in
+    Debug.toString ( ada, renamed ada, f { name = "x", age = 1.5 } )

@@ -299,6 +299,11 @@ fn expressions_expose_every_item() {
     ast::ERecord::cast(&t, find(&t, ERecord)).unwrap().fields_into(&mut out);
     assert_eq!(kinds(&t, &out), [EField, EField]);
 
+    let (t, src) = one("{ q, r = 3 }");
+    ast::ERecord::cast(&t, find(&t, ERecord)).unwrap().fields_into(&mut out);
+    let short = ast::EField::cast(&t, out[0]).unwrap();
+    assert_eq!((text(&src, &t, short.name()), short.value()), ("q", None));
+
     let (t, src) = one("(+)");
     let mut ops = Vec::new();
     ast::EOperatorRef::cast(&t, find(&t, EOperatorRef)).unwrap().ops_into(&mut ops);

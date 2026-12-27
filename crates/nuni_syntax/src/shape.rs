@@ -601,7 +601,13 @@ pub static SHAPES: [Shape; K::Eof as usize + 1] = [
         ],
     ),
     shape(K::Operator, &[ts(OP).named("op").plus()]),
-    shape(K::EField, &[t(T::LowerName).named("name"), t(T::Equals), ns(EXPR).named("value")]),
+    shape(
+        K::EField,
+        &[
+            t(T::LowerName).named("name"),
+            seq(&[t(T::Equals), ns(EXPR).named("value")]).opt(),
+        ],
+    ),
     shape(
         K::CaseBranch,
         &[ns(PATTERN).named("pattern"), t(T::Minus), t(T::Gt), ns(EXPR).named("body")],

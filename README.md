@@ -51,7 +51,7 @@ No `null`, no exceptions, and the compiler finds the cases you forgot.
 
 ## What it has
 
-- **Elm's core**: type inference, records, custom types, pattern matching and friendly errors. Beyond Elm: type classes and `do`.
+- **Elm's core**: type inference, records, custom types, pattern matching and friendly errors. Beyond Elm: type classes, `do`, and `{ name }` for `{ name = name }`.
 - **Native programs**: memory is managed by reference counting ([Perceus](https://www.microsoft.com/en-us/research/publication/perceus-garbage-free-reference-counting-with-reuse/)),
   and a value that nobody else has is changed in place. No collector stops the program.
 - **A library for real work**: files, processes, TCP, UDP, TLS, HTTP servers, JSON, SQLite, compression, archives, cryptography, dates and

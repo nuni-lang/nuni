@@ -51,7 +51,7 @@ greeting =
         ]
 "#,
     ),
-    (".gitignore", ".nuni/\n"),
+    (".gitignore", ".nuni/\n.env\n"),
     (
         "README.md",
         "```sh\nnuni run -- Ada    # builds and runs src/Main.nuni\nnuni test          # runs tests/\n\

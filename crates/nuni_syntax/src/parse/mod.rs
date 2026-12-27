@@ -482,7 +482,7 @@ impl<'t> Parser<'t> {
     }
 
     /// After `{` of a record or record type: `}`, or `[base |] field, … }` where a field is
-    /// `name sep value`, a `field` node. Returns whether there is a base (an update or an
+    /// `name sep value` (or `name` alone in an expression), a `field` node. Returns whether there is a base (an update or an
     /// extensible record type).
     fn record_fields(
         &mut self,
@@ -511,7 +511,11 @@ impl<'t> Parser<'t> {
             } else {
                 self.expect(TokenKind::LowerName, messages::MISSING_FIELD_NAME)
             };
-            if named && self.expect(sep, sep_msg) {
+            // `{ name }`, which is `{ name = name }`. In a type it would say nothing.
+            let short = sep == TokenKind::Equals
+                && matches!(self.peek(), Some(TokenKind::Comma | TokenKind::RBrace))
+                && self.continues();
+            if named && !short && self.expect(sep, sep_msg) {
                 value(self);
             }
             self.finish(field, f);

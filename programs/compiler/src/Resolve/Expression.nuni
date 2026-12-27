@@ -446,10 +446,14 @@ variable scope name =
 
 field : Scope -> String -> Int -> Check ( String, Expression )
 field scope name node =
-    Tree.children scope.tree node
-        |> List.head
-        |> Maybe.withDefault 0
-        |> expression scope
+    (case Tree.children scope.tree node of
+        value_ :: _ ->
+            expression scope value_
+
+        [] ->
+            -- `{ name }`
+            variable scope (Scope.firstName scope.tree node)
+    )
         |> Check.map (Tuple.pair name)
 
 

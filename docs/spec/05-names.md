@@ -82,7 +82,8 @@ parts.
 
 <a id="names.record"></a>
 **[names.record]** A record expression or update gives each field once, and a tuple expression
-has two or three parts.
+has two or three parts. A field without a value, as in `{ name, age = 3 }`, has the value of the
+variable of its name.
 
 <a id="names.operator.chain"></a>
 **[names.operator.chain]** `a op b op c …` groups by precedence (higher first), then by

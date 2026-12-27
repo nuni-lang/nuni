@@ -527,7 +527,7 @@ impl Lower<'_> {
         }
     }
 
-    /// `f = e, …` of a record or an update (the `EField`s `fill` lists): each field once
+    /// `f = e, …` of a record or an update (the `EField`s `fill` lists), `f` alone being `f = f`: each field once
     /// (`Dups.checkFields`).
     fn fields(&mut self, fill: impl FnOnce(&mut Vec<NodeId>)) -> Range<(Symbol, ExprId)> {
         let t = self.c.tree;
@@ -538,7 +538,10 @@ impl Lower<'_> {
         for f in nodes.iter().filter_map(|&f| ast::EField::cast(t, f)) {
             let Some(k) = f.name() else { continue };
             let Some((_, name)) = self.sym_of(k) else { continue };
-            let value = self.expr_or_error(f.value(), t.extent(f.syntax().id()));
+            let value = match f.value() {
+                Some(value) => self.expr(value),
+                None => self.var(k, self.token_bytes(k)),
+            };
             if !seen.insert(name) {
                 let msg = messages::duplicate_field(self.text(name));
                 self.names(codes::DUPLICATE_FIELD, self.token_bytes(k), msg);

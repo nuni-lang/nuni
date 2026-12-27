@@ -160,7 +160,8 @@ Operand  ::= NegTerm ( Term | NegArg )*
 NegTerm  ::= "-" Term | Term                 /* the "-" touching the term */
 Term     ::= ( Var | Record | Paren ) ( "." field )* | String | Number | Char | List | "." field
 Paren    ::= "()" | "(" Operator ")" | "(" Expr ( "," Expr )* ")"
-Record   ::= "{" "}" | "{" ( lower "|" )? field "=" Expr ( "," field "=" Expr )* "}"
+Record   ::= "{" "}" | "{" ( lower "|" )? Field ( "," Field )* "}"
+Field    ::= field "=" Expr | lower
 Let      ::= "let" ( Def | PatternTerm "=" Expr )+ "in" Expr
 If       ::= "if" Expr "then" Expr "else" Expr
 Case     ::= "case" Expr "of" ( Pattern "->" Expr )+

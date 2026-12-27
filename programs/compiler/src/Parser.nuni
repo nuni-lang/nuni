@@ -934,8 +934,13 @@ recordFields parts parser =
 recordField : Fields -> Parser -> Parser
 recordField parts parser =
     let
-        rest =
-            expectThen parts.separator parts.noSeparator parts.value
+        rest named =
+            if parts.separator == Equals && (kind named == Comma || kind named == RBrace) && continues named then
+                -- `{ name }`, which is `{ name = name }`. In a type it would say nothing.
+                named
+
+            else
+                expectThen parts.separator parts.noSeparator parts.value named
     in
     parser
         |>

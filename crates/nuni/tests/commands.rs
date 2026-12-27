@@ -45,6 +45,41 @@ fn a_new_project_runs_and_passes_its_tests() {
     assert_eq!(fs::read(dir.join("README.md")).unwrap(), readme);
 }
 
+/// `run` and `test` give a program the project's `.env`; one that is built takes none.
+#[test]
+fn a_project_has_its_env() {
+    let dir = project("env");
+    let main = "module Main exposing (main, set)\n\nimport Env\n\n\nset : List (Maybe String)\nset =\n    \
+                List.map Env.get [ \"NUNI_A\", \"NUNI_B\" ]\n\n\nmain : String\nmain =\n    Debug.toString set\n";
+    fs::write(dir.join("src/Main.nuni"), main).unwrap();
+    let test = "module MainTest exposing (env)\n\nimport Expect\nimport Main\nimport Test exposing (Test, test)\n\n\n\
+                env : Test\nenv =\n    test \"env\" (\\_ -> Main.set |> Expect.equal [ Just \"a\", Just \"two words\" ])\n";
+    fs::write(dir.join("tests/MainTest.nuni"), test).unwrap();
+    let none = "[Nothing,Nothing]\n";
+    let both = "[Just \"a\",Just \"two words\"]\n";
+    assert_eq!(nuni(&dir, &["run"]).0, none);
+    fs::write(dir.join(".env"), "NUNI_A=a\nNUNI_B=\"two words\"\n").unwrap();
+    assert_eq!(nuni(&dir, &["run"]).0, both);
+    assert_eq!(nuni(&dir.join("src"), &["run"]).0, both);
+    let (out, err, code) = nuni(&dir, &["test"]);
+    assert_eq!(code, Some(0), "{out}{err}");
+    let ran = |command: &mut Command| {
+        let out = command.current_dir(&dir).env("NUNI_A", "").output().expect("it runs");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    // What the environment has counts, empty or not.
+    let real = ran(Command::new(env!("CARGO_BIN_EXE_nuni")).arg("run"));
+    assert_eq!(real, "[Just \"\",Just \"two words\"]\n");
+    assert_eq!(ran(&mut Command::new(dir.join(".nuni/Main"))), "[Just \"\",Nothing]\n");
+    // What is wrong is said without what is there, which may be secret.
+    fs::write(dir.join(".env"), "NUNI_A=a\nsecret\n").unwrap();
+    for command in ["run", "test"] {
+        let (_, err, code) = nuni(&dir, &[command]);
+        assert_eq!(code, Some(2));
+        assert!(err.contains(".env:2: expected NAME=value") && !err.contains("secret"), "{err}");
+    }
+}
+
 #[test]
 fn check_fixes_what_has_one_way_out() {
     let dir = project("fix");

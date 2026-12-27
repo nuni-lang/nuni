@@ -23,7 +23,7 @@ use nuni_syntax::dump::json_str;
 
 use super::{
     Output, STAGING, USAGE, count, default_threads, load_project, message_format, problems,
-    project_at, stage,
+    dotenv, project_at, stage,
 };
 
 /// The module of the program made here.
@@ -127,7 +127,7 @@ fn made(
     // How long something takes is asked of the program that will be used.
     let parts = stages.parts.as_ref().filter(|_| !release && command != "bench");
     let kept = dir.join(STAGING);
-    let program = Program(stage(c, parts, RUNNER, &kept.join(RUNNER), &kept)?);
+    let program = Program { path: stage(c, parts, RUNNER, &kept.join(RUNNER), &kept)?, dir };
     run(&program, filter, format, o)
 }
 
@@ -248,11 +248,15 @@ fn runner(kind: &Kind, tests: &[String]) -> ModuleSource {
 }
 
 /// A built program, removed when done with.
-struct Program(PathBuf);
+struct Program {
+    path: PathBuf,
+    /// The project it is of.
+    dir: PathBuf,
+}
 
 impl Drop for Program {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_file(&self.path);
     }
 }
 
@@ -278,7 +282,9 @@ fn run(
     let started = Instant::now();
     let (mut passed, mut failed, mut from) = (0, 0, 0);
     loop {
-        let mut child = Command::new(&program.0)
+        let mut child = Command::new(&program.path);
+        dotenv::give(&mut child, &program.dir)?;
+        let mut child = child
             .args([&from.to_string(), filter])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -431,7 +437,7 @@ fn measure(
     format: Format,
     o: &mut Output,
 ) -> Result<ExitCode, String> {
-    let mut child = Command::new(&program.0)
+    let mut child = Command::new(&program.path)
         .arg(filter)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
