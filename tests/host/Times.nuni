@@ -118,7 +118,7 @@ main =
 
         -- The last day there is has an instant, and the next is none.
         show (Date.from 287168 August 24 |> Maybe.map (\day -> Zone.instant Zone.utc { date = day, time = Time.midnight } |> Instant.toIso))
-        show (Date.from 287168 August 25)
+        show (Date.from 287168 August 26)
         show (Date.from -283229 May 11 |> Maybe.map (\day -> Zone.instant Zone.utc { date = day, time = Time.midnight } |> Instant.toIso))
         lines [ Date.toIso (Date.addDays 9223372036854775807 end), Date.toIso (Date.addDays -9223372036854775807 end), Date.toIso (Date.addMonths 9223372036854775807 end) ]
         show ( Date.weekday end, Date.month end, Date.daysFrom end (Date.addYears 1 end) )
@@ -142,6 +142,19 @@ main =
         show (Result.mapError Zone.errorToString (Result.map (\_ -> ()) for))
         for2 <- Task.attempt (Zone.named "../../etc/passwd")
         show (Result.mapError Zone.errorToString (Result.map (\_ -> ()) for2))
+
+        -- The first and the last moment, where it is another day.
+        east <- Zone.named "Etc/GMT-12" |> Task.mapError Zone.errorToString
+        west <- Zone.named "Etc/GMT+12" |> Task.mapError Zone.errorToString
+        let
+            edge zone micros =
+                let
+                    moment =
+                        Instant.fromUnix (Duration.microseconds micros)
+                in
+                ( Zone.toIso zone moment, Instant.fromIso (Zone.toIso zone moment) == Just moment, Zone.instant zone (Zone.at zone moment) == moment )
+        show (edge east 9223372036854775807)
+        show (edge west -9223372036854775807)
 
         -- As JSON.
         let

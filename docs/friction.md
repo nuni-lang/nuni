@@ -210,7 +210,7 @@ in Go.
 | `nuni check` refuses a `main` in any module that is not a program, `nuni run` accepts it: `Html.main` | 1 | done: a `main` that is a function is one like any other, but in the module `Main` |
 | `let otherwise = f state` for a branch that is rarely taken runs each time, and holds what it uses, so that changes copy it. Elm does the same, but copies always | 6 | open: the compiler could move a `let` into the only branches that use it, when it has no effect |
 | No `List.dropLast`: `List.take (List.length xs - 1) xs` copies | 1 | done: `List.dropLast`; it copies too |
-| Keeping the state from before a step for the message of its error makes each step copy: it is not seen while writing | 2 | open: the function that fails reports the error itself |
+| Keeping the state from before a step for the message of its error makes each step copy: it is not seen while writing | 3 | open: the function that fails reports the error itself. A small compiler by Codex kept its state for each line that may fail and added code with `List.push`: 8,000 lines took 412 ms, and 12 ms with `::` and one `List.reverse` |
 | A `Json.Decode.Value` cannot be looked into by pattern, `Toml.Value` can | 1 | done: `Json.Value` |
 | `String.trim` removes Unicode spaces too, and formats mean those of ASCII | 1 | open |
 | `String.words ""` is `[ "" ]`, as in Elm | 1 | done: `[]` |

@@ -381,17 +381,17 @@ fromUnixDays n =
     Date (clamp first last n)
 
 
--- The days of the first and the last `Instant`, so that each of those has its day.
+-- The days of the first and the last `Instant`, and one more, as it may be the day before or after in another zone.
 
 
 first : Int
 first =
-    -(Iso.limit // 86400000000) - 1
+    -(Iso.limit // 86400000000) - 2
 
 
 last : Int
 last =
-    Iso.limit // 86400000000
+    Iso.limit // 86400000000 + 1
 
 
 daysIn : Int -> Int -> Int

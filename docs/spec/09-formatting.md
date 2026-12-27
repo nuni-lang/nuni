@@ -32,7 +32,9 @@ its definition make that choice independently. Indent by four spaces. In a multi
 collection, align leading commas and the closing delimiter with the opening delimiter.
 In a record update or extensible record type, indent the bar and commas one level.
 Keep groups of exposed names and call arguments together. Break before infix operators
-except for `<|`, which ends the line introducing its argument.
+except for `<|`, which ends the line introducing its argument. In a chain on several lines that is before those
+that bind loosest; one that binds tighter, as `*` beside `+`, begins a line only if it was written at the
+beginning of one.
 
 ```nuni
 points =

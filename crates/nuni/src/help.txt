@@ -126,7 +126,7 @@ PROJECTS
 
       [project]
       name = "me/shop"              # a package's name is owner/name
-      nuni = "0.1.0-alpha.2"        # the first nuni it works with; every later one is fine
+      nuni = "0.1.0-alpha.3"        # the first nuni it works with; every later one is fine
       exposed = ["Shop"]            # what others may import; a program leaves it out
 
       [dependencies]

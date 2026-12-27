@@ -111,6 +111,12 @@ class Writer w where
     writeBytes (Host.Bytes bytes) to =
         writeString (Host.toBase64 0 bytes) to
 
+    -- What would be a string, but is not UTF-8, as the name of a file can be: a list of its bytes, or as the format has bytes, if those are not
+    -- taken for a string.
+    writeRawString : Bytes -> w -> w
+    writeRawString bytes to =
+        writeList (Bytes.toList bytes) to
+
     startList : Int -> w -> w
 
     nextItem : Bool -> w -> w
@@ -158,6 +164,11 @@ class Reader r where
     foldItems : (Int -> r -> b -> Result Problem b) -> b -> r -> Result Problem b
 
     foldFields : (String -> r -> b -> Result Problem b) -> b -> r -> Result Problem b
+
+    -- Where a value may be several beside each other, as a row of a table is: the only one of them.
+    oneValue : r -> r
+    oneValue from =
+        from
 
     -- The value of a field, if this is an object that has it.
     findField : String -> r -> Maybe r
@@ -344,14 +355,14 @@ instance Encode Bytes where
         writeBytes
 
 
--- The system allows names that are no text, which a format cannot write as one: such a path is a list of its bytes.
+-- The system allows names that are no text.
 instance Encode Path where
     encode (Host.Path path) to =
         if Host.toText path == path then
             writeString path to
 
         else
-            encode (Bytes.toList (Host.Bytes path)) to
+            writeRawString (Host.Bytes path) to
 
 
 instance Decode Path where
@@ -370,7 +381,12 @@ instance Decode Path where
                         Ok (Host.Path path)
 
                     Err _ ->
-                        Err why
+                        case readBytes from of
+                            Ok (Host.Bytes path) ->
+                                Ok (Host.Path path)
+
+                            Err _ ->
+                                Err why
 
 
 instance Decode Bytes where
@@ -432,7 +448,7 @@ instance (Encode k, Encode v) => Encode (Dict k v) where
 
 instance (Ord k, Decode k, Decode v) => Decode (Dict k v) where
     decode from =
-        Result.map Dict.fromList (decodeEntries from)
+        Result.map Dict.fromList (decodeEntries (oneValue from))
 
 
 writeList : (Encode a, Writer w) => List a -> w -> w

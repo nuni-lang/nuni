@@ -124,7 +124,7 @@ fn check_says_what_is_not_used_and_removes_it() {
     // Comments in a list stay, whatever goes.
     for (before, after) in [
         ("(insert, member, Set)", "(Set)"),
-        ("(insert -- one, two\n    , Set -- three\n    , member {- four, {- five -} -}\n    , remove -- six\n    )", "(-- one, two\n    Set -- three {- four, {- five -} -} -- six\n    )"),
+        ("(insert -- one, two\n    , Set -- three\n    , member {- four, {- five -} -}\n    , remove -- six\n    )", "(-- one, two\n    Set -- three\n     {- four, {- five -} -}\n     -- six\n    )"),
         ("( Set\n    -- all, of these\n    , insert\n    , size\n    )", "( Set\n    -- all, of these\n    )"),
     ] {
         fs::write(&main, program("", "HERE").replace("(HERE)", before)).unwrap();
@@ -133,6 +133,16 @@ fn check_says_what_is_not_used_and_removes_it() {
         assert_eq!(fs::read_to_string(&main).unwrap(), program("", "HERE").replace("(HERE)", after));
         assert_eq!(nuni(&dir, &["check"]).2, Some(0));
     }
+    // Also one before what is still used, and one between a list and its word.
+    let few = |imports: &str| format!("module Main exposing (main)\n\n{imports}\n\n\nmain : String\nmain =\n    String.fromInt (Set.size (fromList [ 1 ]))\n");
+    fs::write(&main, few("import Set exposing -- why\n    ( Set )").replace("(from", "(Set.from")).unwrap();
+    assert_eq!(nuni(&dir, &["check", "--fix"]).2, Some(0));
+    let fixed = fs::read_to_string(&main).unwrap();
+    assert!(fixed.contains("import Set  -- why\n") && nuni(&dir, &["check"]).2 == Some(0), "{fixed}");
+    fs::write(&main, few("import Set exposing (Set -- all\n    , insert, fromList\n    )")).unwrap();
+    assert_eq!(nuni(&dir, &["check", "--fix"]).2, Some(0));
+    let fixed = fs::read_to_string(&main).unwrap();
+    assert!(fixed.contains("fromList\n") && nuni(&dir, &["check"]).2 == Some(0), "{fixed}");
     // With an error, only that is said.
     fs::write(&main, program(imports, "Set").replace("few)", "fe)")).unwrap();
     let (out, err, code) = nuni(&dir, &["check", "--message-format=short"]);

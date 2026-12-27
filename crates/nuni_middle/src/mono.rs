@@ -6,7 +6,8 @@
 //!
 //! Inside a body, a `let` group with quantifiers (`let` is generalized) is copied once per
 //! instantiation its scope uses, all copies bound where the group was; a group nothing uses is
-//! copied once, since a `let` value is evaluated even when unused. A type variable no
+//! copied once, since a `let` value is evaluated even when unused, or if no type resolves it stands
+//! for the top-level values it names, which are evaluated all the same. A type variable no
 //! instantiation fixes defaults by its class (`number` to `Int`…, [`Types::close`]).
 //!
 //! Every primitive is resolved at its type (the interpreter resolves it by its values, so each
@@ -26,9 +27,9 @@
 use std::cmp::Ordering;
 use std::collections::VecDeque;
 
-use nuni_base::hash::FxHashMap as HashMap;
+use nuni_base::hash::{FxHashMap as HashMap, FxHashSet};
 use nuni_base::{ByteRange, Range};
-use nuni_base::{Diagnostic, IndexVec, Interner, Phase, Span, Symbol, codes};
+use nuni_base::{Diagnostic, IndexVec, Interner, NO_NAME, Phase, Span, Symbol, codes};
 
 use nuni_core::{
     Arm, Base, Body, Core, Def, DefId, EQ, Expr, ExprId, FALSE, GT, Head, LT, PRIMS, Prim, Site, TRUE, Test,
@@ -1317,6 +1318,8 @@ impl<'m, 'c> Copier<'m, 'c> {
             self.done.split_off(self.done.len() - group.copies.len() * group.members.len());
         let body = self.done.pop().expect("the body's copy");
         if group.copies.is_empty() {
+            let named = named_values(self.m.src, b, &group.members);
+            let body = named.into_iter().rev().fold(body, |body, g| self.naming(g, body));
             self.done.push(body);
             return;
         }
@@ -1337,6 +1340,47 @@ impl<'m, 'c> Copier<'m, 'c> {
         };
         self.done.push(copy);
     }
+
+    /// `body` with a function around it that nothing calls and that names top-level value `g`.
+    fn naming(&mut self, g: DefId, body: ExprId) -> ExprId {
+        let core: &'c Core = self.m.src;
+        let def = &core.defs[g];
+        let ty = self.close(def.body.types[def.body.root]);
+        let d = self.m.demand(Work::Instance(g, Box::default()), def.site);
+        let (whole, span) = (self.out.types[body], self.out.spans[body]);
+        let value = self.out.push(Expr::Global(d, Range::default()), ty, span);
+        let fun = self.m.out.types.arrows(&[ty], ty);
+        let param = self.out.var(NO_NAME, ty, &[]);
+        let params = self.out.list([param.0]);
+        let value = self.out.push(Expr::Lam { params, body: value }, fun, span);
+        let var = self.out.var(NO_NAME, fun, &[]);
+        self.out.push(Expr::Let { var, value, body }, whole, span)
+    }
+}
+
+/// The top-level definitions of one type that `members` name, also by way of those of several, in the order they are found.
+fn named_values(core: &Core, body: &Body, members: &[(VarId, ExprId)]) -> Vec<DefId> {
+    let globals = |body: &Body, from: ExprId| -> Vec<DefId> {
+        let named = body.walk_from(from).filter_map(|e| match body.exprs[e] {
+            Expr::Global(g, _) => Some(g),
+            _ => None,
+        });
+        named.collect()
+    };
+    let mut pending: VecDeque<DefId> = members.iter().flat_map(|&(_, value)| globals(body, value)).collect();
+    let (mut seen, mut out) = (FxHashSet::default(), Vec::new());
+    while let Some(g) = pending.pop_front() {
+        if !seen.insert(g) {
+            continue;
+        }
+        let def = &core.defs[g];
+        if def.quant.is_empty() {
+            out.push(g);
+        } else {
+            pending.extend(globals(&def.body, def.body.root));
+        }
+    }
+    out
 }
 
 #[cfg(test)]

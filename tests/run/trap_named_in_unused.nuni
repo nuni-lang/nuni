@@ -1,0 +1,22 @@
+module Main exposing (main)
+
+-- What a function names is worked out before `main`, also if nothing calls it and its type stays open.
+
+
+global : String
+global =
+    Debug.todo "global"
+
+
+byWay : a -> ( a, String )
+byWay a =
+    ( a, global )
+
+
+main : String
+main =
+    let
+        unused x =
+            ( x + x, byWay x )
+    in
+    "not reached"

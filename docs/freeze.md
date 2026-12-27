@@ -59,7 +59,7 @@ otherwise is at the end, with the reason.
 | ☑ | `String.words ""` is `[ "" ]` | `[]` |
 | ☑ | `String.toFloat "1e400"` is `Just Infinity`, and JSON refuses it | `Nothing` |
 | ☑ | `Archive.tar` filled a file that is shorter than it was said to be with zeros, and cut one that is longer | It fails, so it takes a function for its error, as `readTar` does |
-| ☑ | A `Date` goes to the year 999999, an `Instant` to about 287000, so `Zone.find` gave a wrong day for the rest | A `Date` ends where an `Instant` does |
+| ☑ | A `Date` goes to the year 999999, an `Instant` to about 287000, so `Zone.find` gave a wrong day for the rest | A `Date` ends where an `Instant` does, but for one more day that another zone may need |
 | ☑ | `Json.reader` does not check that a place is in the array | It does |
 | ☑ | `Bitwise.shiftRightZfBy` | `shiftRightLogicalBy` |
 | ☑ | `True` was declared before `False`, and `Just` before `Nothing`: an order of them would have been the wrong way round | `False < True` and `Nothing < Just x`, and both have `Ord` |
@@ -82,6 +82,10 @@ otherwise is at the end, with the reason.
 | ☑ | `Zone.Error` and `Compress.Error` had no case for what comes later | `Failed String` in both (rule 2) |
 | ☑ | `Sqlite.Error` did not say which rule was broken, but in words | `code` has SQLite's name, as `SQLITE_CONSTRAINT_UNIQUE` |
 | ☑ | A row of SQLite was read by what was in it: the same type could mean a column with JSON or several columns | The type alone decides: a record is columns by their names, a list or tuple columns in order, all else the only column |
+| ☑ | A `Json.Value` from a row was an object of the columns or the only column, by what was in it; a `Dict` was never the only one | Both are the only column, also in `postgres`. Several columns are an error, which can become something later. `Reader` has `oneValue` for it |
+| ☑ | A `Path` that is not UTF-8 was the text `[255]` in a column, which is the name of another file | It is a `blob` in SQLite, raw in Redis, and refused by a `text` of PostgreSQL. `Writer` has `writeRawString` for it |
+| ☑ | The last moment there is was a day early in a zone east of Greenwich | A `Date` goes one day further than an `Instant`, in both directions |
+| ☑ | A top-level value that only an unused function of open type names was not worked out | It is, as the specification says |
 | ☑ | `File.streamFrom` took numbers | `Size`, as everywhere else |
 | ☑ | `Char.toUpper 'ß'` was `S` | A character whose other case is several stays; `String.toUpper` has them all |
 

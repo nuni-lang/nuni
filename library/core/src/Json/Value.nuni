@@ -83,7 +83,11 @@ instance Encode Value where
 as well.
 -}
 instance Decode Value where
-    decode from =
+    decode row =
+        let
+            from =
+                oneValue row
+        in
         if readNull from then
             Ok Null
 

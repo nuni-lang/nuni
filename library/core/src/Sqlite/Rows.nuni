@@ -1,7 +1,7 @@
 module Sqlite.Rows exposing (Place, count, row)
 
 {-| Rows as the runtime gives them (runtime/src/sqlite.c), read as the type of the program says. That alone says what a row is: a record finds its columns
-by name, a list or a tuple has them in order, and all else is the only column. What the columns hold does not change it.
+by name, a list or a tuple has them in order, and all else, a `Dict` too, is the only column. What the columns hold does not change it.
 -}
 
 import Basics exposing (..)
@@ -271,6 +271,14 @@ instance Reader Place where
 
             _ ->
                 single "a record" (\_ _ _ -> Nothing) (\_ -> Ok done) place
+
+    oneValue place =
+        case only place of
+            Row rows _ ->
+                Wrong ("expected one column, but this is " ++ widthOf rows)
+
+            one ->
+                one
 
     findField name place =
         case place of

@@ -495,7 +495,13 @@ impl<'a> Lower<'a> {
                             [ByteRange::new(at.start, blank_after(at.end)), ByteRange::new(comma, blank_after(comma + 1))]
                         } else {
                             let comma = comma(source, entries[k - 1].1.end);
-                            let start = source[..comma as usize].trim_end().len() as u32;
+                            // A comment before the comma ends with its line, which stays if something else follows.
+                            let between = &source[entries[k - 1].1.end as usize..comma as usize];
+                            let line_ends = source[blank_after(at.end) as usize..].starts_with(['\r', '\n']);
+                            let start = match between.trim().is_empty() || line_ends {
+                                true => source[..comma as usize].trim_end().len() as u32,
+                                false => comma,
+                            };
                             [ByteRange::new(start, blank_after(comma + 1)), at]
                         }
                     });
@@ -511,15 +517,21 @@ impl<'a> Lower<'a> {
                     (whole, messages::unused_import(module), vec![gone])
                 }
                 (_, Some((list, entries))) => {
-                    // The list begins with its bracket: the word goes too.
-                    let before = source[..list.start as usize].trim_end();
-                    let before = before.strip_suffix("exposing").unwrap_or(before).trim_end().len() as u32;
+                    // The list begins with its bracket: the word goes too, but not a comment between them.
+                    let word = t.tokens.start.partition_point(|&start| start < list.start);
+                    let word = (0..word).rfind(|&k| t.tokens.kind[k] == TokenKind::KwExposing).expect("a list has its word");
+                    let (word, end) = (t.tokens.start[word], t.tokens.start[word + 1]);
+                    let before = source[..word as usize].trim_end().len() as u32;
+                    let gone = match source[end as usize..list.start as usize].trim() {
+                        "" => vec![ByteRange::new(before, list.end)],
+                        _ => vec![ByteRange::new(word, end), list],
+                    };
                     let names: Vec<_> = entries.iter().map(|e| name(e.1)).collect();
                     let message = match names[..] {
                         [] => messages::unused_exposing(module),
                         _ => messages::unused_names(&names, module),
                     };
-                    (list, message, vec![ByteRange::new(before, list.end)])
+                    (list, message, gone)
                 }
             };
             let edits = gone.into_iter().map(|at| (self.span(at), String::new())).collect();

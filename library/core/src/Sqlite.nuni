@@ -41,7 +41,7 @@ A row is read as the type that the function says it gives:
   - A record finds its columns by their names. `createdAt` is also `created_at`. Columns without a field are skipped, but a field without a column
     is an error, also if it is a `Maybe`.
   - A tuple or a list has the columns in their order.
-  - Anything else is the value of the only column, as in `select count(*) from links`.
+  - Anything else is the value of the only column, as in `select count(*) from links`, also a `Dict` or a `Json.Value`.
 
 What is a list or a record itself, in a column with JSON, is so as a field: `{ tags : List String }`. A `Json.Value` is what the text says, so a
 string in one that is written as JSON, such as `"[1]"`, comes back as that list.
@@ -51,7 +51,7 @@ string in one that is written as JSON, such as `"[1]"`, comes back as that list.
 | `integer` | `Int`, `Float`, or `Bool` if it is 0 or 1 |
 | `real` | `Float` |
 | `text` | `String`, and what is a string in JSON, such as `Instant`, `Date` or an enum that derives `Encode` and `Decode` |
-| `blob` | `Bytes` |
+| `blob` | `Bytes`, and a `Path` that is not UTF-8 |
 | `text` with JSON | a list, a record, a `Dict` and so on: they are written like that, and read from it |
 | `null` | `Nothing` |
 

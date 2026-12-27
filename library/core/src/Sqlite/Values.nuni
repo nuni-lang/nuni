@@ -101,6 +101,10 @@ instance Writer Values where
     writeBytes ((Host.Bytes b) as bytes) =
         add (\text name -> pushText text name 4 b) (writeBytes bytes)
 
+    -- As a list it would be text, which is a string too.
+    writeRawString ((Host.Bytes b) as bytes) =
+        add (\text name -> pushText text name 4 b) (writeRawString bytes)
+
     startList n =
         begin (startList n)
 
