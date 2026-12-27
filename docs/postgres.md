@@ -1,6 +1,6 @@
 # PostgreSQL
 
-Proposed on 2026-12-27 and approved the same day; not built yet. It is for the package `postgres`, in a repository of its own: in nuni alone, on `Tcp`, `Tls` and `Crypto`, without C. What is said
+Proposed and built on 2026-12-27, not published yet. It is the package `postgres`, in a repository of its own: in nuni alone, on `Tcp`, `Tls` and `Crypto`, without C. What is said
 to be tried was tried with a throwaway version against PostgreSQL 19. The examples are type-checked.
 
 ```nuni
@@ -282,7 +282,23 @@ Neither needs C. A certificate authority of one's own is `SSL_CERT_FILE` for now
 channel binding (`SCRAM-SHA-256-PLUS`), which needs the certificate from `Tls`. PgBouncer that shares connections by transaction has to be 1.21 or newer,
 for prepared statements.
 
-## How it would be built
+## Built
+
+As proposed. 62 tests need no server; 38 more passed with PostgreSQL 15 and 19, and with 19 in TLS. Not tried: ARM, PgBouncer. The connections are in one
+module that nothing else looks into, `Postgres.Pool`.
+
+What to beat, on the same computer and with the same server as above, 60 clients, medians of three:
+
+| Cores | Connections | Requests/s |
+| --- | --- | --- |
+| 1 | 10 | 34,900 |
+| 4 | 10 | 67,300 |
+| 10 | 10 | 73,800 |
+| 12 | 64 | 164,100 |
+
+A million rows take 0.44 s, where the throwaway version took 0.34 s. Next is the same server in Go and in Rust.
+
+## The plan was
 
 1. The two additions to nuni, and the example of `Task.bracket`.
 2. Login, statements, values and rows, with tests that need no server: names in SQL, arrays, messages cut at each byte, and the example of SCRAM in
