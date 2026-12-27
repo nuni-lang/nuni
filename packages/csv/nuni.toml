@@ -1,4 +1,0 @@
-[project]
-name = "nuni/csv"
-nuni = "0.1.0-alpha.2"
-exposed = ["Csv"]

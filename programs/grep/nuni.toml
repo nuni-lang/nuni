@@ -2,4 +2,4 @@
 name = "grep"
 
 [dependencies]
-"nuni/cli" = { path = "../../packages/cli" }
+"nuni/cli" = { git = "https://github.com/nuni-lang/cli", version = "0.1.0" }

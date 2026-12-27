@@ -1,6 +1,6 @@
 # PostgreSQL
 
-Proposed on 2026-12-27 and approved the same day; not built yet. It is for the package `postgres`: in nuni alone, on `Tcp`, `Tls` and `Crypto`, without C. What is said
+Proposed on 2026-12-27 and approved the same day; not built yet. It is for the package `postgres`, in a repository of its own: in nuni alone, on `Tcp`, `Tls` and `Crypto`, without C. What is said
 to be tried was tried with a throwaway version against PostgreSQL 19. The examples are type-checked.
 
 ```nuni

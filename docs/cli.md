@@ -1,6 +1,6 @@
 # Command lines
 
-Built as proposed on 2026-12-27, as the package [`nuni/cli`](../packages/cli). It reads a program's arguments into types, and writes its `--help` from the
+Built as proposed on 2026-12-27, as the package [`nuni/cli`](https://github.com/nuni-lang/cli). It reads a program's arguments into types, and writes its `--help` from the
 same description. `nuni doc Cli` has all of it; this says why it is so, and what is left.
 
 ```nuni

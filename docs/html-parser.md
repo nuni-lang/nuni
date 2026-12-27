@@ -1,6 +1,6 @@
 # Reading HTML
 
-Proposed and built on 2026-12-27, in `packages/html`. It gives the tree of browsers in all 1,955 of the test cases they share that need no script, but
+Proposed and built on 2026-12-27, in the package [`html`](https://github.com/nuni-lang/html). It gives the tree of browsers in all 1,955 of the test cases they share that need no script, but
 for four on the copy of the chosen option in `selectedcontent`, which is left out as it would double that text; and the 7,042 for tags and texts alone.
 
 ```nuni
@@ -46,7 +46,7 @@ inside, childOf : List Selector -> Selector    -- in, or directly in, one like t
 **All of the standard, or only what is common?** All: end tags left out, what is out of place in a table, `<b><i></b></i>`, SVG. A parser that does
 most of it gives another tree than a browser for some pages, which nobody notices until something is missing. The tests that browsers
 use (`html5lib-tests`) say whether it is right. The first are in
-`packages/html/tests/browsers`. It is a large module, some 3,000 lines, with a table of 2,231 names such as `&eacute;`.
+`tests/browsers` of the package. It is a large module, some 3,000 lines, with a table of 2,231 names such as `&eacute;`.
 
 **Selectors are functions, not CSS in a text.** `select "main > article.story"` is shorter, and can be copied from a browser. But a mistake in it is
 found only when it runs, and then every use needs an answer to it. Functions cannot be wrong, and can be named and put together. A function that reads

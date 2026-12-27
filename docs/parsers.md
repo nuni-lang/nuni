@@ -1,6 +1,6 @@
 # Formats as packages
 
-Written on 2026-12-27. Each is a package in `packages/`, in nuni alone. `Bytes.indexOfAny` and `indexOfNone` look at 16 bytes at once for them, so none needs C.
+Written on 2026-12-27. Each is a package with a repository of its own in [nuni-lang](https://github.com/nuni-lang), in nuni alone. `Bytes.indexOfAny` and `indexOfNone` look at 16 bytes at once for them, so none needs C.
 
 | Package | Modules | Judged by |
 | --- | --- | --- |

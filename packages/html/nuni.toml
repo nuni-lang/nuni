@@ -1,4 +1,0 @@
-[project]
-name = "nuni/html"
-nuni = "0.1.0-alpha.2"
-exposed = ["Html", "Html.Attributes", "Html.Parser"]

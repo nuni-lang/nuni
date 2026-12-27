@@ -21,6 +21,22 @@ fn sources(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// Where the packages of a project are, once it was checked: those that its lock names, in the cache.
+fn packages(project: &Path) -> Vec<PathBuf> {
+    let cache = match std::env::var_os("XDG_CACHE_HOME") {
+        Some(dir) => PathBuf::from(dir),
+        None => PathBuf::from(std::env::var_os("HOME").unwrap()).join(".cache"),
+    };
+    let lock = std::fs::read_to_string(project.join("nuni.lock")).unwrap_or_default();
+    lock.lines()
+        .filter_map(|line| {
+            let (name, source) = line.strip_prefix('"')?.split_once('"')?;
+            let (_, rev) = source.split_once("rev = \"")?;
+            Some(cache.join("nuni/packages").join(name).join(rev.split('"').next()?))
+        })
+        .collect()
+}
+
 /// What `program` prints, and its problems.
 fn output(program: &Path, args: &[&str], file: &Path) -> (String, String) {
     let out = Command::new(program).args(args).arg(file).output().unwrap();
@@ -79,15 +95,7 @@ fn the_types_in_nuni_agree_with_these() {
         if dir.join("tests").is_dir() {
             files.extend(sources(&dir.join("tests")));
         }
-        if project != "compiler" {
-            files.extend(sources(&root.join("packages/cli/src")));
-        }
-        if ["site", "tally"].contains(&project) {
-            files.extend(sources(&root.join("packages/html/src")));
-        }
-        if project == "site" {
-            files.extend(sources(&root.join("packages/markdown/src")));
-        }
+        files.extend(packages(&dir).iter().flat_map(|package| sources(&package.join("src"))));
         let ours = Command::new(&nuni)
             .args(["types", "--expressions"])
             .arg(root.join("library"))
@@ -113,8 +121,13 @@ fn the_parser_in_nuni_agrees_with_this_one() {
     let root = root();
     let rust = Path::new(env!("CARGO_BIN_EXE_nuni"));
     let mut differ = Vec::new();
-    for dir in ["library", "packages", "programs", "tests/run"] {
-        for file in sources(&root.join(dir)) {
+    let mut dirs: Vec<PathBuf> = ["library", "programs", "tests/run"].iter().map(|dir| root.join(dir)).collect();
+    // The packages of `site` too, which a check fetches if they are not there.
+    let site = root.join("programs/site");
+    assert!(Command::new(rust).arg("check").arg(&site).output().unwrap().status.success());
+    dirs.extend(packages(&site).iter().map(|package| package.join("src")));
+    for dir in dirs {
+        for file in sources(&dir) {
             // Whole, and cut short somewhere, which leaves something open.
             let text = std::fs::read(&file).unwrap();
             let cut = scratch.join("Cut.nuni");

@@ -2,6 +2,6 @@
 name = "site"
 
 [dependencies]
-"nuni/cli" = { path = "../../packages/cli" }
-"nuni/html" = { path = "../../packages/html" }
-"nuni/markdown" = { path = "../../packages/markdown" }
+"nuni/cli" = { git = "https://github.com/nuni-lang/cli", version = "0.1.0" }
+"nuni/html" = { git = "https://github.com/nuni-lang/html", version = "0.1.0" }
+"nuni/markdown" = { git = "https://github.com/nuni-lang/markdown", version = "0.1.0" }

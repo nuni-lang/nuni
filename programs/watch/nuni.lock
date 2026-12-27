@@ -1,0 +1,4 @@
+# `nuni add`, `remove` and `update` write this file.
+
+[packages]
+"nuni/cli" = { git = "https://github.com/nuni-lang/cli", version = "0.1.0", rev = "fe2779610026b74cc2268d4ee70e89dd3c8a5b10", sha256 = "0cbeb48e007de06503eb17a9fda869456a07a97eaa99b15a5110a6526b9fcaa8" }

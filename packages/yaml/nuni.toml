@@ -1,4 +1,0 @@
-[project]
-name = "nuni/yaml"
-nuni = "0.1.0-alpha.2"
-exposed = ["Yaml", "Yaml.Value"]

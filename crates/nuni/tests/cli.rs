@@ -530,18 +530,6 @@ fn tally_is_right() {
 }
 
 #[test]
-fn the_packages_are_right() {
-    // Their tests read files beside them.
-    for (package, tests) in [("cli", 78), ("csv", 29), ("html", 44), ("markdown", 27), ("toml", 16), ("xml", 37), ("yaml", 43)] {
-        let dir = format!("{}/../../packages/{package}", env!("CARGO_MANIFEST_DIR"));
-        let run = Command::new(env!("CARGO_BIN_EXE_nuni")).arg("test").current_dir(dir).output().unwrap();
-        let out = String::from_utf8_lossy(&run.stdout);
-        let passed = out.split(' ').next().and_then(|n| n.parse::<u32>().ok());
-        assert!(passed >= Some(tests) && run.status.success(), "{package}: {out}{}", String::from_utf8_lossy(&run.stderr));
-    }
-}
-
-#[test]
 fn the_programs_are_right() {
     // The front end in nuni has more modules than are worth counting here.
     for (program, modules) in [("grep", 1), ("site", 8), ("compiler", 40)] {

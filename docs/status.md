@@ -21,7 +21,7 @@ and against what, is in the [performance log](perf-log.md); what was awkward is 
 - `watch`: asks addresses whether they are up, and tells a webhook when one is not.
 - `site`: makes a site of `docs/`. `grep`: finds text in files.
 
-**Packages in `packages/`**
+**Packages, each in a repository of its own in [nuni-lang](https://github.com/nuni-lang)**
 
 - `html`: pages, written as in Elm, and [a parser](html-parser.md) that reads HTML as browsers do. `csv`, `toml`, `yaml`, `xml` and `markdown`: see [formats](parsers.md). [`cli`](cli.md): the arguments of a program and its `--help`.
 

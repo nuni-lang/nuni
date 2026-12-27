@@ -46,7 +46,7 @@ The version is in `Cargo.toml`: `0.1.0-alpha.1`, then `0.1.0-alpha.2`. What is n
 tag. Once CI has passed on `master`, a tag of that name with a `v` before it
 builds the programs and publishes them (`.github/workflows/release.yml`).
 
-The packages in `packages/published.toml` have repositories of their own, `github.com/nuni-lang/NAME`, which are written from here:
-`python3 packages/export.py NAME DIRECTORY` makes what is in one, and a tag there is its version. Before that, `python3 packages/check.py target/gate/nuni`
-installs each and runs the example of its README. The `nuni` in its `nuni.toml` is the first nuni that it works with: raise it when a package
-uses something new.
+The packages, such as `github.com/nuni-lang/csv`, are made in repositories of their own, where their issues and changes belong; a tag there is a
+version. `python3 tests/packages/run.py target/gate/nuni DIRECTORY` runs the tests of all of them, and the examples of their READMEs, with the nuni
+that is here; CI does so too. It takes them from `DIRECTORY/NAME`, or clones them there. The `nuni` in a package's `nuni.toml` is the first nuni that it
+works with: raise it when the package uses something new. The programs here use the published versions.

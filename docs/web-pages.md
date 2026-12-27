@@ -1,6 +1,6 @@
 # Pages, forms and cookies
 
-Proposed and built on 2026-12-27: the package `nuni/html` in `packages/html`, forms and cookies in `Http`. `tally` uses all of it, `site` the
+Proposed and built on 2026-12-27: the package [`nuni/html`](https://github.com/nuni-lang/html), forms and cookies in `Http`. `tally` uses all of it, `site` the
 package.
 
 ```nuni
