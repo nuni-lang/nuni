@@ -1,8 +1,7 @@
--- nuni-test: lex.number.form
+-- nuni-test: lex.number.range
 -- expect: reject syntax
--- regress: 4ad9d25
 module Main exposing (..)
 
 
 x =
-    0x8000000000000000
+    0x10000000000000000

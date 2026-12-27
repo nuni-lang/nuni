@@ -1,0 +1,19 @@
+-- nuni-test: types.let.once
+-- expect: accept
+module Main exposing (..)
+
+
+type Box a
+    = Box a
+
+
+x =
+    let
+        nothing =
+            { list = [], box = Box Nothing, same = \a -> a, pair = ( .name, identity ) }
+
+        empty : List a
+        empty =
+            []
+    in
+    ( 1 :: nothing.list, "a" :: nothing.list, ( 1 :: empty, "a" :: empty ) )

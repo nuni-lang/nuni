@@ -36,14 +36,11 @@ fn a_broken_item_is_bound_to_poison_and_adds_nothing() {
 
 #[test]
 fn expression_literals_decode_as_patterns_spelled_alike_do() {
-    // B1 plan, Literal pool: each `case` branch returns its pattern's spelling; an expression
-    // literal's pool entry is the decoding of the pattern pool's text.
+    // Each `case` branch returns its pattern's spelling: both pools hold the same bytes.
     use nuni_ir::{ExprKind, Literal, PatKind, PatLit};
 
     let spellings = [
         r#""\u{1F600}""#,
-        r#""\u{D83D}\u{DE00}""#,
-        r#""\u{D800}""#,
         r#""\u{FFFF}""#,
         r#""it's\t\"\\""#,
         r"'\''",
@@ -55,7 +52,7 @@ fn expression_literals_decode_as_patterns_spelled_alike_do() {
         let branches = format!("        {s} ->\n            {s}\n\n        _ ->\n            {s}");
         src += &format!("f{i} s =\n    case s of\n{branches}\n\n\n");
     }
-    src += "n =\n    [ 0x10, 9223372036854775808 ]\n\n\nx =\n    1.5e3\n";
+    src += "n =\n    [ 0x10, -9223372036854775808, 0xFFFFFFFFFFFFFFFF ]\n\n\nx =\n    1.5e3\n";
     let (out, syntax) = analyze_src(&src, "Main");
     assert!(syntax.is_empty() && out.diagnostics.is_empty(), "{syntax:?} {:?}", out.diagnostics);
     let hir = &typed(&out).hir;
@@ -73,9 +70,7 @@ fn expression_literals_decode_as_patterns_spelled_alike_do() {
             }
             other => panic!("a literal branch: {other:?}"),
         };
-        let mut decoded = Vec::new();
-        nuni_ir::literal::decode(hir.pat_texts.get(id), &mut decoded);
-        assert_eq!(decoded, hir.lit_texts.get(lit), "{}", spellings[alike]);
+        assert_eq!(hir.pat_texts.get(id), hir.lit_texts.get(lit), "{}", spellings[alike]);
         alike += 1;
     }
     assert_eq!(alike, spellings.len());
@@ -88,7 +83,7 @@ fn expression_literals_decode_as_patterns_spelled_alike_do() {
             _ => {}
         }
     }
-    assert_eq!(ints, [16, i64::MIN]);
+    assert_eq!(ints, [16, i64::MIN, -1]);
     assert_eq!(floats, [b"1.5e3"]);
 }
 

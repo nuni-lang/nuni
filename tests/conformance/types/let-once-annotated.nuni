@@ -1,0 +1,13 @@
+-- nuni-test: types.let.once
+-- expect: reject types
+-- expect-region: 6:9-6:14
+module Main exposing (..)
+
+
+x =
+    let
+        empty : List a
+        empty =
+            List.filter (\_ -> True) []
+    in
+    1 :: empty

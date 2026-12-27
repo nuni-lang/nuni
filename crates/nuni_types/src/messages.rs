@@ -291,6 +291,10 @@ pub(crate) const BAD_EXTENSION: &str = "this record is extended by a type that i
 pub(crate) const ESCAPED_TYPE_VARIABLE: &str = "this annotation's type variable stands for a \
      type from outside the definition, so the definition is less general than its annotation";
 
+/// An annotated `let` value of an open type that is not one everywhere.
+pub(crate) const OPEN_LET: &str = "this is evaluated once, so it has one type, and its annotation says it has any. Write \
+     the type it is used at, or give it a parameter, which makes it a function";
+
 /// Inference's work budget is spent (I5).
 pub(crate) const INFERENCE_WORK_LIMIT: &str = "type inference exceeded its work budget";
 

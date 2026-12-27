@@ -1,0 +1,11 @@
+module A exposing (..)
+
+
+size : Int
+size =
+    1
+
+
+clamp : String
+clamp =
+    "A"

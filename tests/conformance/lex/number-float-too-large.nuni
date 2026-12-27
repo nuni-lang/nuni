@@ -1,0 +1,7 @@
+-- nuni-test: lex.number.range
+-- expect: reject syntax
+module Main exposing (..)
+
+
+x =
+    1e400

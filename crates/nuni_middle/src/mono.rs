@@ -677,12 +677,11 @@ impl Gen<'_, '_> {
 
     /// Comparison `op` on `t`: its base comparison, then a test of the result.
     fn derived(&mut self, op: Derived, t: TypeId) -> ExprId {
-        // `x > y` is `y < x`, so that both are false where neither comes first (NaN), of which
-        // `compare` says GT. Of two of these one does, and `x` first makes better code.
-        let ordered = matches!(self.m.out.types[t], Type::Int | Type::Char | Type::String);
+        // Of `Float`s `x > y` is `y < x`: that one comes first takes one test less than that one comes last.
+        let float = matches!(self.m.out.types[t], Type::Float);
         let (op, reversed) = match op {
-            Derived::Gt if !ordered => (Derived::Lt, true),
-            Derived::Ge if !ordered => (Derived::Le, true),
+            Derived::Gt if float => (Derived::Lt, true),
+            Derived::Ge if float => (Derived::Le, true),
             _ => (op, false),
         };
         let rule = op.rule();

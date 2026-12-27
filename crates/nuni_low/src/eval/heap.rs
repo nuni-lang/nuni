@@ -463,17 +463,18 @@ impl Heap {
         Ok((copy, Value::Int(0)))
     }
 
-    /// Sort the consumed list by an integer slot, returning a block starting at zero.
-    pub(crate) fn sort_int(&mut self, v: Value, at: Value, slot: usize) -> Result<Value, Trap> {
+    /// Sort the consumed list by the integer or float in a slot, returning a block starting at zero.
+    pub(crate) fn sort_number(&mut self, v: Value, at: Value, slot: usize) -> Result<Value, Trap> {
         if v == Value::Imm(NIL) {
             return Ok(v);
         }
         let v = self.whole(v, at)?;
         let list = self.building(v)?;
         let mut elements: Vec<_> = list.words.chunks_exact(list.width()).collect();
-        elements.sort_by_key(|words| {
-            let Value::Int(key) = words[slot] else { unreachable!("an integer sort key") };
-            key
+        elements.sort_by(|a, b| match (a[slot], b[slot]) {
+            (Value::Int(a), Value::Int(b)) => a.cmp(&b),
+            (Value::Float(a), Value::Float(b)) => nuni_core::Prim::order_float(f64::from_bits(a), f64::from_bits(b)),
+            _ => unreachable!("a number to sort by"),
         });
         list.words = elements.into_iter().flatten().copied().collect();
         Ok(v)

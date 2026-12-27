@@ -99,6 +99,7 @@ module a dependency's module shadows has none: it is never read.
 | 4010 | `SUPERCLASS_INSTANCE` | An instance without an instance of a superclass at its head, or whose context does not entail that instance's. |
 | 4011 | `KIND_MISMATCH` | A type of one kind where another is needed: a type applied to arguments it does not take or missing some, a class on a variable or an instance head of another kind. |
 | 4012 | `BAD_DERIVING` | A deriving clause naming a class that cannot be derived, or whose instance would need a predicate on something other than one of the type's parameters. |
+| 4013 | `OPEN_LET` | A `let` definition without parameters whose annotation leaves its type open, though it does some work or needs a class (types.let.once). |
 
 ## Patterns
 

@@ -294,7 +294,7 @@ impl Parser<'_> {
         self.bump_as(TokenKind::KwClass);
         self.context();
         if !self.eat(TokenKind::UpperName) {
-            self.error(codes::PARSE_ERROR, messages::MISSING_CLASS_NAME);
+            self.error(codes::PARSE_ERROR, messages::MISSING_CLASS_TO_DECLARE);
         }
         if !(self.at_type_variable() && self.eat(TokenKind::LowerName)) {
             self.error(codes::PARSE_ERROR, messages::MISSING_CLASS_VARIABLE);

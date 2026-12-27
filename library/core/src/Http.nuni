@@ -69,7 +69,7 @@ import Path exposing (Path)
 import Percent
 import Result exposing (Result(..))
 import Size exposing (Size)
-import Stream exposing (Stream)
+import Stream
 import String exposing (String)
 import Task exposing (Task)
 import Tuple
@@ -625,14 +625,14 @@ withBody request from use =
         |> Task.andThen
             (\fresh ->
                 let
-                    claim =
+                    claim () =
                         Cell.update (\first -> ( False, first )) fresh
 
                     body =
-                        Plain (claim |> Task.andThen (\first -> if first then from else Task.succeed End))
+                        Plain (claim () |> Task.andThen (\first -> if first then from else Task.succeed End))
                 in
                 use { request | body = body }
-                    |> Task.finally (Task.map (\_ -> ()) claim)
+                    |> Task.finally (Task.map (\_ -> ()) (claim ()))
             )
 
 

@@ -1158,7 +1158,8 @@ impl<'a> Check<'a> {
         }
     }
 
-    /// Every `let`-bound local's quantifiers are exactly the variables of its type that no
+    /// A `let`-bound local whose definition has no parameters and calls something has no quantifiers: it is
+    /// one value of one type. Every other's quantifiers are exactly the variables of its type that no
     /// binder in scope at its `let` fixes: none of them is fixed (over-generalization), and
     /// every variable not fixed is one (under-generalization). In scope: the types of enclosing
     /// parameters and `case` patterns, an enclosing `let`'s locals outside their own
@@ -1191,6 +1192,12 @@ impl<'a> Check<'a> {
                 let msg =
                     format!("{l:?}: quantifiers {quants:?} are not distinct variables of its type");
                 self.fail(msg);
+                continue;
+            }
+            if works(hir, d) {
+                if !quants.is_empty() {
+                    self.fail(format!("{l:?}: quantifies {quants:?}, though it is evaluated once"));
+                }
                 continue;
             }
             let env = tree.scope_vars(tir, d);
@@ -1270,6 +1277,33 @@ impl<'a> Check<'a> {
             self.fail(msg);
         }
     }
+}
+
+/// Whether evaluating `let` definition `d` calls something: it has no parameters, and its body has a call that is
+/// not under a lambda and not a constructor's, or a node that chooses between such or takes one apart.
+fn works(hir: &nuni_ir::Hir, d: LetDefId) -> bool {
+    let def = &hir.let_defs[d];
+    let mut todo = vec![def.body];
+    while def.params.len == 0
+        && let Some(e) = todo.pop()
+    {
+        match hir.exprs[e] {
+            ExprKind::Call { func, args } => match hir.exprs[func] {
+                ExprKind::Global(g) if matches!(g.item.kind(), ItemKind::Ctor | ItemKind::Alias) => todo.extend(hir.ids(args)),
+                _ => return true,
+            },
+            ExprKind::Negate(_)
+            | ExprKind::If { .. }
+            | ExprKind::Let { .. }
+            | ExprKind::Case { .. }
+            | ExprKind::Access { .. }
+            | ExprKind::Update { .. } => return true,
+            ExprKind::List(parts) | ExprKind::Tuple(parts) => todo.extend(hir.ids(parts)),
+            ExprKind::Record(fields) => todo.extend(hir.pairs(fields).map(|(_, e)| e)),
+            _ => {}
+        }
+    }
+    false
 }
 
 /// The substitution of a declaration's named parameters (`params`, as written in `src`'s

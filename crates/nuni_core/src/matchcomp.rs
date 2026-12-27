@@ -28,7 +28,6 @@
 //! narrow, and the variables a row binds are a list shared with the rows it was split from.
 
 use nuni_base::{ByteRange, Range, Symbol};
-use nuni_ir::literal::decode;
 use nuni_ir::{LocalId, PatId, PatKind, PatLit};
 
 use crate::ir::{Arm, Expr, ExprId, Test, VarId};
@@ -553,11 +552,9 @@ impl Matcher<'_, '_, '_, '_> {
         }
     }
 
-    /// The bytes a pattern literal's text denotes.
+    /// What a pattern's `Char` or `String` stands for.
     fn literal(&self, k: u32) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        decode(self.lw.typed().hir.pat_texts.get(k), &mut bytes);
-        bytes
+        self.lw.typed().hir.pat_texts.get(k).to_vec()
     }
 }
 

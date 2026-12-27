@@ -139,7 +139,8 @@ PROJECTS
   asks for. If two differ in the first number that is not 0, as 1.4.0 and 2.0.0 or 0.1.3 and
   0.2.0 do, that is an error. What the project itself takes
   from a directory or at a commit is used by all. If two packages have a module of one name,
-  `modules` gives one another name in this project.
+  `modules` gives one another name in this project. A module of the project itself comes before
+  one of a package, and that before one of the library.
   add and update take the newest version that works with this nuni.
   nuni.lock says at which commit each package is and what its content was: keep it with the
   sources. Only add, remove and update write it, and only they look for versions. Packages are

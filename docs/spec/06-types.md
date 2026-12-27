@@ -116,6 +116,13 @@ them differently (`let id a = a in ( id 1, id "s" )`). A variable fixed from out
 the type of an enclosing function's parameter, is not generalized. The `let` has the type of
 its body.
 
+<a id="types.let.once"></a>
+**[types.let.once]** A definition without parameters is evaluated once (eval.once), so what its type may be later cannot make
+several of it. It is generalized only if evaluating it calls nothing, and never over a variable a predicate is on. Calling nothing are a
+literal, a name, a lambda and an accessor, and a list, a tuple, a record or a constructor's call made of such. Of any other the
+variables are the enclosing definition's, and what it is used as fixes them: in `let c = Cell.new [] in …` every use of `c` has
+one type. If such a definition has an annotation with a type variable of its own, that is a type error.
+
 <a id="types.let.destructure"></a>
 **[types.let.destructure]** A destructuring `p = e` checks `e` against the pattern's type, and
 generalizes each variable `p` binds on its own:
@@ -220,10 +227,10 @@ anything else is a type error where it is needed. An annotated definition's cont
 annotation's.
 
 <a id="types.restriction"></a>
-**[types.restriction]** A definition by a pattern (`( a, b ) = …`) generalizes no variable a
+**[types.restriction]** A definition in a `let` that has no parameters, by a pattern (`( a, b ) = …`) too, generalizes no variable a
 predicate is on: such a predicate passes to the enclosing definition, which fixes it. Every other
-definition is generalized over them, with or without parameters (`d = describe` is `Describe a =>
-a -> String`).
+definition is generalized over them, and so is one of the module without parameters (`d = describe` is `Describe a =>
+a -> String`), which is evaluated once for each type it is used at.
 
 <a id="types.ambiguity"></a>
 **[types.ambiguity]** A predicate on a variable nothing fixes, one none of its group's types has,

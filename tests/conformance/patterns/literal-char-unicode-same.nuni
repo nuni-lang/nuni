@@ -1,7 +1,6 @@
 -- nuni-test: patterns.literal
--- expect: accept
--- expect-type: f : nuni/core:Char.Char -> t0
--- expect-resolved: f = ;
+-- expect: reject patterns
+-- expect-region: 9:9-9:12
 module Main exposing (..)
 
 

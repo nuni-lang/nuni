@@ -10,16 +10,48 @@ use predicate::Signed;
 
 use super::*;
 
+fn annotated(def: &LetDef) -> bool {
+    def.annotation.is_some() && def.local.is_some()
+}
+
 impl Infer<'_> {
+    /// Whether evaluating `e` calls nothing: it is a function or a name, or made of such with constructors.
+    fn is_value(&self, e: ExprId) -> bool {
+        let hir = self.hir;
+        match hir.exprs[e] {
+            ExprKind::Literal(_)
+            | ExprKind::Local(_)
+            | ExprKind::Global(_)
+            | ExprKind::Kernel(..)
+            | ExprKind::Accessor(_)
+            | ExprKind::Lambda { .. }
+            | ExprKind::Error => true,
+            ExprKind::List(es) | ExprKind::Tuple(es) => hir.ids(es).all(|e| self.is_value(e)),
+            ExprKind::Record(fields) => hir.pairs(fields).all(|(_, e)| self.is_value(e)),
+            ExprKind::Call { func, args } => {
+                let made = matches!(hir.exprs[func], ExprKind::Global(g) if matches!(g.item.kind(), ItemKind::Ctor | ItemKind::Alias));
+                made && hir.ids(args).all(|e| self.is_value(e))
+            }
+            _ => false,
+        }
+    }
+
     /// One group of mutually dependent `let` definitions: binders first (annotated ones from their
     /// annotations, generalized at once; the others monomorphic within the group), then bodies,
     /// then generalization at the `let`'s level. A destructuring generalizes each local it binds on
     /// its own.
+    ///
+    /// A definition without parameters is evaluated once, whatever its uses, so its type is open only where that cannot be
+    /// told from evaluating it for each: if it does no work (`is_value`) and needs no class. (Wright, "Simple Imperative
+    /// Polymorphism", 1995; without it `Cell.new []` would be one cell of every type.)
     pub(super) fn let_group(&mut self, group: Range<LetDefId>) {
         let hir = self.hir;
         let outer = self.cur_level;
-        self.cur_level = outer.inner();
         let defs: Vec<LetDef> = hir.ids(group).map(|d| hir.let_defs[d]).collect();
+        let works: Vec<bool> = defs.iter().map(|d| d.params.len == 0 && !self.is_value(d.body)).collect();
+        // Only functions depend on each other, so one that works is alone: nothing of it is of an inner level.
+        let inner = if defs.iter().zip(&works).any(|(d, &works)| works && !annotated(d)) { outer } else { outer.inner() };
+        self.cur_level = inner;
         // Per definition: its type variable.
         let mut vars = Vec::with_capacity(defs.len());
         for def in &defs {
@@ -54,7 +86,6 @@ impl Infer<'_> {
             (None, Some(p)) => hir.pat_span[p],
             (None, None) => hir.expr_span[def.body],
         };
-        let annotated = |def: &LetDef| def.annotation.is_some() && def.local.is_some();
         // the order (`recDefsHelp`): unannotated definitions and destructurings are solved and
         // generalized first; the annotated bodies, checked last, see them polymorphically.
         let (mark, errors) = (self.pending.len(), self.diags.len());
@@ -69,7 +100,7 @@ impl Infer<'_> {
         }
         self.cur_level = outer;
         let atoms = self.reduce(mark);
-        if defs.iter().any(|d| d.pattern.is_some()) {
+        if defs.iter().any(|d| !annotated(d) && d.params.len == 0) {
             self.restrict(&atoms);
         }
         let on: Vec<(GlobalRef, Var)> = atoms.iter().map(|a| (a.class, a.var)).collect();
@@ -102,7 +133,7 @@ impl Infer<'_> {
         }
         self.pass_out(atoms, self.diags.len() > errors);
         self.cur_level = outer.inner();
-        for (def, &v) in defs.iter().zip(&vars) {
+        for ((def, &v), works) in defs.iter().zip(&vars).zip(works) {
             if !annotated(def) {
                 continue;
             }
@@ -110,6 +141,9 @@ impl Infer<'_> {
             let l = def.local.expect("annotated");
             let vars = self.gen_vars(self.local_gen[l]);
             let context = self.local_context[l].clone();
+            if !vars.is_empty() && (works || def.params.len == 0 && !context.is_empty()) {
+                self.report(codes::OPEN_LET, at, messages::OPEN_LET);
+            }
             let skolems = self.check_annotated(
                 Binder::Local(l),
                 def.annotation,

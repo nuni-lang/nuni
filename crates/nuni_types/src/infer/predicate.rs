@@ -14,10 +14,9 @@
 //! Variants", 1996); one on an annotation's variable must be entailed, through superclasses, by the contexts of the
 //! annotated definitions being checked (THIH's `bySuper`: an annotation states its full
 //! context); one on any other variable is kept, and joins the context of each member that
-//! generalizes the variable, with parameters or without: a value is made once per type it is
-//! used at, whatever its context, so nothing is computed again (as Haskell's monomorphism
-//! restriction prevents). A destructuring names parts of one value, so it generalizes no
-//! constrained variable (`restrict`). A kept predicate on a variable of the enclosing group
+//! generalizes the variable. A module's value is made once per type it is
+//! used at. A `let`'s without parameters is made once, so it generalizes no
+//! constrained variable (`restrict`), as Haskell's monomorphism restriction has it. A kept predicate on a variable of the enclosing group
 //! passes to it, and one nothing fixes is ambiguous (`pass_out`), but for a number's: it
 //! defaults to `Int`, if `Int` has the instances.
 //!

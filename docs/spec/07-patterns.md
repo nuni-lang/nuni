@@ -29,11 +29,8 @@ constructors are those its declaration lists, whatever the importing module may 
 **[patterns.literal]** `Int`, `Char` and `String` literal patterns stand for one value each, so a
 set of them is never exhaustive without a pattern matching anything. Two `Int` literals are the same
 pattern when they have the same 64-bit value (`16` and `0x10`). Two `Char` or `String` literals are
-the same pattern when their texts are the same, not when their values are: escapes stay as written,
-except that `\u{…}` becomes `\u` and four upper-case hex digits (two such escapes, a UTF-16
-surrogate pair, above 0xFFFF), a `'` in a string and a `"` in a char gain a backslash, and a raw
-newline or carriage return in a `"""` string becomes `\n` or `\r`. So `"it's"` and `"it\'s"` are one
-pattern, and `'A'` and `'\u{0041}'` are two.
+the same pattern when they stand for the same characters, however these are written: `"it's"` and `"it\'s"` are one
+pattern, and so are `'A'` and `'\u{0041}'`.
 
 ## Checks
 

@@ -39,4 +39,4 @@ main =
         e x =
             describe x
     in
-    d Red ++ e Green ++ e [ Red ]
+    d Red ++ d Green ++ e Green ++ e [ Red ]

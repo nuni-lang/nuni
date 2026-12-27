@@ -631,6 +631,9 @@ fn build_command(command: &str, args: &[&str], o: &mut Output) -> Result<ExitCod
         format!("nuni: {}: {e}", out.display())
     })?;
     if command == "build" {
+        if format == Format::Human {
+            outln!(o, "Built {}.", out.display());
+        }
         return Ok(ExitCode::SUCCESS);
     }
     // From here on this process is the program: signals reach it, and its exit is its own.

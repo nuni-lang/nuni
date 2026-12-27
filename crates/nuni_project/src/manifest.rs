@@ -357,10 +357,21 @@ pub fn without(text: &str, name: &str) -> Result<String, String> {
     let entries = toml::parse(text)?;
     let ours = |e: &&Entry| [DEPENDENCIES, DEV_DEPENDENCIES].contains(&e.table.as_str());
     let e = entries.iter().filter(ours).find(|e| e.key == name);
-    let e = e.ok_or_else(|| format!("{name} is no dependency of this project"))?;
+    let e = e.ok_or_else(|| no_dependency(name, entries.iter().filter(ours).map(|e| e.key.as_str())))?;
     let start = text[..e.at.start].rfind('\n').map_or(0, |n| n + 1);
     let end = text[e.at.end..].find('\n').map_or(text.len(), |n| e.at.end + n + 1);
     Ok(format!("{}{}", &text[..start], &text[end..]))
+}
+
+/// That `name` is none of the dependencies `known`, and which may be meant: its last part is enough.
+pub fn no_dependency<'a>(name: &str, known: impl Iterator<Item = &'a str>) -> String {
+    let known: Vec<&str> = known.collect();
+    let mut near: Vec<&str> = known.iter().copied().filter(|k| k.rsplit('/').next() == Some(name)).collect();
+    if near.is_empty() {
+        near = nuni_base::similar::similar(name, known);
+    }
+    let hint = nuni_base::similar::did_you_mean(&near).map(|h| format!(". {h}")).unwrap_or_default();
+    format!("{name} is no dependency of this project{hint}")
 }
 
 /// Whether `name` is `owner/name` or one part.

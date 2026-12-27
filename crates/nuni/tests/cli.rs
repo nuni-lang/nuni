@@ -543,6 +543,23 @@ fn a_directory_stands_for_its_project() {
     assert!(err.contains("no project in ") && code != 0, "{err}");
 }
 
+/// What a package or the library gains takes no name away: the module nearest to the program is meant.
+#[test]
+fn a_module_comes_before_one_of_a_package_and_that_before_one_of_the_library() {
+    let app = whole_app("nearest-app");
+    let root = std::path::Path::new(&app);
+    let write = |path: &str, text: &str| std::fs::write(root.join(path), text).unwrap();
+    write("packages/loud/nuni.toml", "[project]\nname = \"me/loud\"\nexposed = [\"Loud\", \"Store\", \"Random\"]\n");
+    write("packages/loud/src/Store.nuni", "module Store exposing (names)\n\n\nnames : Int\nnames =\n    5\n");
+    write("packages/loud/src/Random.nuni", "module Random exposing (dice)\n\n\ndice : String\ndice =\n    \"4\"\n");
+    write(
+        "src/Main.nuni",
+        "module Main exposing (main)\n\nimport Random\nimport Store\n\n\nmain : String\nmain =\n    String.concat (Random.dice :: Store.names)\n",
+    );
+    let (out, err, code) = nuni(&["run", &app]);
+    assert_eq!((out.trim_end(), code), ("4ab", 0), "{err}");
+}
+
 /// The largest program here, which is measured by hand: a change of the library must not leave it behind.
 #[test]
 fn the_large_benchmark_is_right() {

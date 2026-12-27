@@ -862,36 +862,17 @@ impl<'s> Lexer<'s> {
         };
         if src[*i] == b'0' && src.get(*i + 1) == Some(&b'x') {
             *i += 2;
-            // `chompHex` accumulates in a 64-bit `Int`: a digit that wraps the value to -1 ends
-            // the literal before it, and any other negative value is an error, as is a name
-            // character after the digits or no digit at all.
-            let mut acc: i64 = -1;
-            loop {
-                let d = match src.get(*i) {
-                    Some(&c) if c.is_ascii_hexdigit() => {
-                        (c as char).to_digit(16).expect("hex") as i64
-                    }
-                    _ => {
-                        if inner(src, *i) > 0 {
-                            bad(self, *i, messages::NUMBER_RUNS_INTO_NAME);
-                        } else if acc < 0 {
-                            bad(self, *i, messages::MISSING_HEX_DIGITS);
-                        }
-                        return TokenKind::Int;
-                    }
-                };
-                let next = acc.max(0).wrapping_mul(16).wrapping_add(d);
-                if next == -1 {
-                    return TokenKind::Int;
-                }
-                if next < 0 {
-                    bad(self, *i, messages::HEX_TOO_LARGE);
-                    *i = hex_end(src, *i + 1);
-                    return TokenKind::Int;
-                }
-                acc = next;
-                *i += 1;
+            let digits = *i;
+            *i = hex_end(src, digits);
+            // They are the bits of an `Int`, so the first of 16 may be any.
+            if inner(src, *i) > 0 {
+                bad(self, *i, messages::NUMBER_RUNS_INTO_NAME);
+            } else if *i == digits {
+                bad(self, *i, messages::MISSING_HEX_DIGITS);
+            } else if src[digits..*i].iter().skip_while(|&&d| d == b'0').count() > 16 {
+                self.diag(codes::BAD_NUMBER, start, *i, messages::HEX_TOO_LARGE);
             }
+            return TokenKind::Int;
         }
         if src[*i] == b'0' && src.get(*i + 1).is_some_and(u8::is_ascii_digit) {
             bad(self, *i + 1, messages::LEADING_ZERO);
@@ -924,6 +905,7 @@ impl<'s> Lexer<'s> {
             }
             if src.get(j).is_some_and(u8::is_ascii_digit) {
                 *i = digits_end(src, j);
+                self.fits(start, *i, TokenKind::Float);
                 return TokenKind::Float;
             }
             bad(self, *i, messages::MISSING_EXPONENT_DIGITS);
@@ -933,7 +915,23 @@ impl<'s> Lexer<'s> {
         if inner(src, *i) > 0 {
             bad(self, *i, messages::NUMBER_RUNS_INTO_NAME);
         }
+        self.fits(start, *i, kind);
         kind
+    }
+
+    /// Reports a number that no `Int` or `Float` holds. After a `-` an `Int` may be one more, as the smallest is.
+    fn fits(&mut self, start: usize, end: usize, kind: TokenKind) {
+        let digits = std::str::from_utf8(&self.src[start..end]).expect("ASCII");
+        if kind == TokenKind::Float {
+            if digits.parse::<f64>().is_ok_and(f64::is_infinite) {
+                self.diag(codes::BAD_NUMBER, start, end, messages::FLOAT_TOO_LARGE);
+            }
+        } else if end - start >= 19 {
+            let most = i64::MAX as u64 + u64::from(start > 0 && self.src[start - 1] == b'-');
+            if !digits.parse::<u64>().is_ok_and(|n| n <= most) {
+                self.diag(codes::BAD_NUMBER, start, end, messages::INT_TOO_LARGE);
+            }
+        }
     }
 
     /// An escape after the `\` at `at`: returns its end, and reports a bad one. `None` at end of
@@ -943,7 +941,7 @@ impl<'s> Lexer<'s> {
         match src.get(at + 1)? {
             b'n' | b'r' | b't' | b'"' | b'\'' | b'\\' => Some(at + 2),
             b'u' => {
-                // `\u{XXXX}`: 4 to 6 hex digits, at most 0x10FFFF.
+                // `\u{XXXX}`: 4 to 6 hex digits, of a character: at most 0x10FFFF, and no half of a pair of UTF-16.
                 let open = at + 2;
                 if src.get(open) != Some(&b'{') {
                     self.diag(
@@ -960,7 +958,10 @@ impl<'s> Lexer<'s> {
                 let code =
                     u32::from_str_radix(std::str::from_utf8(&src[open + 1..j]).expect("hex"), 16)
                         .unwrap_or(u32::MAX);
-                if !close_ok || !(4..=6).contains(&digits) || code > 0x10FFFF {
+                let is_char = char::from_u32(code).is_some();
+                if close_ok && (4..=6).contains(&digits) && !is_char {
+                    self.diag(codes::BAD_ESCAPE, at, j + 1, messages::NO_CHARACTER);
+                } else if !close_ok || !(4..=6).contains(&digits) {
                     self.diag(
                         codes::BAD_ESCAPE,
                         at,

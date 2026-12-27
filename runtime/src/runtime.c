@@ -91,9 +91,17 @@ static int64_t nuni_floor(double a) { return nuni_int_of(floor(a)); }
 static int64_t nuni_ceiling(double a) { return nuni_int_of(ceil(a)); }
 static int64_t nuni_truncate(double a) { return nuni_int_of(a); }
 
-static int64_t nuni_float_eq(double a, double b) { return nuni_bool(a == b); }
+/* One order of all: that of the numbers, 0 being -0, and NaN itself and after them. Each test is without a branch, and a
+   `switch` on one answer needs only its own. */
+static int64_t nuni_float_eq(double a, double b) { return nuni_bool((a == b) | ((a != a) & (b != b))); }
+static inline int nuni_float_before(double a, double b) {
+    /* Beside a number that is known it is one test. */
+    if (__builtin_constant_p(b) && b == b) return a < b;
+    if (__builtin_constant_p(a) && a == a) return !(a >= b);
+    return (a < b) | ((a == a) & (b != b));
+}
 static int64_t nuni_float_compare(double a, double b) {
-    return a == b ? NUNI_EQ : a < b ? NUNI_LT : NUNI_GT;
+    return nuni_float_before(a, b) ? NUNI_LT : nuni_float_before(b, a) ? NUNI_GT : NUNI_EQ;
 }
 
 static int64_t nuni_not(int64_t a) { return nuni_bool(a != NUNI_TRUE); }
@@ -142,7 +150,7 @@ static inline int64_t nuni_hash_mix(int64_t a, int64_t b) {
 
 static inline int64_t nuni_float_hash(double x) {
     int64_t bits;
-    x += 0.0; /* -0 is equal to 0 */
+    x = x == x ? x + 0.0 : NAN; /* -0 is equal to 0, and all NaNs are */
     memcpy(&bits, &x, 8);
     return nuni_hash_mix(bits, 0);
 }

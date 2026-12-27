@@ -52,11 +52,6 @@ impl Value {
     }
 }
 
-/// As in native code, what `compare` says where neither comes first (NaN) is GT.
-pub(crate) fn float_order(x: f64, y: f64) -> Ordering {
-    x.partial_cmp(&y).unwrap_or(Ordering::Greater)
-}
-
 /// The order of two values that are no objects (numbers, characters, tags); none if they are
 /// not of one kind.
 fn scalar_order(a: Value, b: Value) -> Option<Ordering> {
@@ -64,7 +59,7 @@ fn scalar_order(a: Value, b: Value) -> Option<Ordering> {
         (Value::Int(x), Value::Int(y)) => Some(x.cmp(&y)),
         (Value::Char(x), Value::Char(y)) => Some(x.cmp(&y)),
         (Value::Imm(_, x), Value::Imm(_, y)) => Some(x.cmp(&y)),
-        _ => Some(float_order(a.float()?, b.float()?)),
+        _ => Some(crate::Prim::order_float(a.float()?, b.float()?)),
     }
 }
 

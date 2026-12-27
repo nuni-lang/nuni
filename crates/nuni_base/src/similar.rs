@@ -4,12 +4,20 @@
 const SHOWN: usize = 3;
 
 /// The names among `known` that `name` may be a slip of, the closest first: at most a third of
-/// its letters differ, are missing, are extra or are swapped with the next.
+/// its letters differ, are missing, are extra or are swapped with the next. If there is none, those it may be short for.
 pub fn similar<'a>(name: &str, known: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
     let wanted: Vec<char> = name.chars().take(64).collect();
     let most = (wanted.len() / 3).max(1);
+    // What it may be short for, as `args` for `arguments`: all its letters come there, in this order and from the first.
+    let mut short: Vec<&str> = Vec::new();
     let mut close: Vec<(usize, &str)> = known
         .into_iter()
+        .inspect(|k| {
+            let mut letters = k.chars();
+            if wanted.len() > 2 && k.starts_with(wanted[0]) && wanted.iter().all(|&w| letters.any(|c| c == w)) {
+                short.push(k);
+            }
+        })
         .filter(|k| *k != name && k.len().abs_diff(name.len()) <= 4 * most)
         .filter_map(|k| {
             let d = distance(&wanted, &k.chars().take(64).collect::<Vec<_>>());
@@ -19,6 +27,9 @@ pub fn similar<'a>(name: &str, known: impl IntoIterator<Item = &'a str>) -> Vec<
         .collect();
     close.sort_unstable();
     close.dedup();
+    if close.is_empty() {
+        close = short.into_iter().map(|k| (0, k)).collect();
+    }
     let best = close.first().map_or(0, |c| c.0);
     close.into_iter().filter(|c| c.0 <= best + 1).take(SHOWN).map(|c| c.1).collect()
 }
@@ -66,6 +77,9 @@ mod tests {
         assert_eq!(similar("length", known), ["lenght"]);
         assert_eq!(similar("tostring", known), ["toString"]);
         assert!(similar("x", ["y", "z"]).is_empty());
+        assert_eq!(similar("args", ["arguments", "all", "get"]), ["arguments"]);
+        assert_eq!(similar("usrnam", known), ["username"]);
+        assert!(similar("sr", ["string"]).is_empty());
         assert!(similar("colour", known).is_empty());
     }
 

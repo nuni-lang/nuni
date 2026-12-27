@@ -329,6 +329,8 @@ fn title(d: &Diagnostic) -> &'static str {
         codes::BAD_DERIVING => "BAD DERIVING",
         codes::GROWING_TYPE => "GROWING TYPE",
         codes::INFINITE_TYPE => "INFINITE TYPE",
+        codes::ESCAPED_TYPE_VARIABLE => "TYPE TOO GENERAL",
+        codes::OPEN_LET => "OPEN VALUE",
         codes::REDUNDANT_PATTERN => "REDUNDANT PATTERN",
         codes::MISSING_PATTERNS => "MISSING BRANCHES",
         codes::UNSAFE_PATTERN => "UNSAFE PATTERN",

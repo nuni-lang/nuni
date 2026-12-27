@@ -304,12 +304,12 @@ fn directories_and_names() {
     assert_eq!(packages[0].name_of(2, "Csv"), "Csv");
     p.app(&both.replace("../other\"", "../other\", modules = { Cvs = \"OtherCsv\" }"));
     assert!(p.load(false).unwrap_err().contains("me/other exposes no Cvs"));
-    // One of the project's own.
-    p.app(&renamed);
+    // One of the project's own is meant before both.
+    p.app(both);
     p.write("app/src/Csv.nuni", "module Csv exposing (y)\n\ny = 1\n");
-    assert!(p.load(false).unwrap_err().contains("me/csv has a module Csv as this project does"));
+    assert!(p.load(false).is_ok());
     fs::remove_file(app.join("src/Csv.nuni")).unwrap();
-    // One of the core library's.
+    // One that every module imports.
     p.write("other/nuni.toml", "[project]\nname = \"me/other\"\nexposed = [\"List\"]\n");
     p.write("other/src/List.nuni", "module List exposing (y)\n\ny = 1\n");
     p.app(both);

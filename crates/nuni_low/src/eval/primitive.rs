@@ -39,7 +39,7 @@ pub(crate) fn call(p: Prim, heap: &mut Heap, args: &[Value]) -> Result<Value, Tr
         Prim::IntHash | Prim::CharHash => Ok(Value::Int(Prim::hash_int(int(0)?))),
         Prim::FloatHash => Ok(Value::Int(Prim::hash_float(float(0)?))),
         Prim::HashMix => Ok(Value::Int(Prim::hash_mix(int(0)?, int(1)?))),
-        Prim::ListSortInt => heap.sort_int(args[0], args[1], int(2)? as usize),
+        Prim::ListSortInt | Prim::ListSortFloat => heap.sort_number(args[0], args[1], int(2)? as usize),
         Prim::ListLength => {
             let (mut block, mut at) = (args[0], int(1)?);
             let mut n = 0;
@@ -101,10 +101,8 @@ pub(crate) fn call(p: Prim, heap: &mut Heap, args: &[Value]) -> Result<Value, Tr
         Prim::Xor => Ok(bool(truth(0)? != truth(1)?)),
         Prim::IntEq | Prim::CharEq => Ok(bool(int(0)? == int(1)?)),
         Prim::IntCompare | Prim::CharCompare => Ok(order(int(0)?.cmp(&int(1)?))),
-        Prim::FloatEq => Ok(bool(float(0)? == float(1)?)),
-        Prim::FloatCompare => {
-            Ok(order(float(0)?.partial_cmp(&float(1)?).unwrap_or(Ordering::Greater)))
-        }
+        Prim::FloatEq => Ok(bool(Prim::order_float(float(0)?, float(1)?).is_eq())),
+        Prim::FloatCompare => Ok(order(Prim::order_float(float(0)?, float(1)?))),
         Prim::StrEq => Ok(bool(heap.str(args[0])? == heap.str(args[1])?)),
         Prim::StrCompare => Ok(order(heap.str(args[0])?.cmp(heap.str(args[1])?))),
         Prim::FnEq => Err(Trap::FunctionEquality),
@@ -479,7 +477,7 @@ mod tests {
         ] {
             assert_eq!(call(Prim::Round, &mut heap, &[real(x)]), Ok(Value::Int(n)));
         }
-        assert_eq!(call(Prim::FloatEq, &mut heap, &[real(f64::NAN); 2]), Ok(bool(false)));
+        assert_eq!(call(Prim::FloatEq, &mut heap, &[real(f64::NAN); 2]), Ok(bool(true)));
         assert_eq!(call(Prim::FloatPow, &mut heap, &[real(2.0), real(-1.0)]), Ok(real(0.5)));
     }
 }

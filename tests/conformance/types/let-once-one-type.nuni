@@ -1,0 +1,17 @@
+-- nuni-test: types.let.once
+-- expect: accept
+-- expect-type: x : (nuni/core:List.List nuni/core:Basics.Int, nuni/core:List.List nuni/core:Basics.Int)
+module Main exposing (..)
+
+
+one : Int
+one =
+    1
+
+
+x =
+    let
+        empty =
+            List.filter (\_ -> True) []
+    in
+    ( one :: empty, empty )

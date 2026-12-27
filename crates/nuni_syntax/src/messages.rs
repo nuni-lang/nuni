@@ -37,9 +37,23 @@ pub(crate) fn instead(message: Message, found: TokenKind) -> Option<Message> {
     if !names.contains(&message) {
         return None;
     }
+    macro_rules! word {
+        ($word:literal) => {
+            Message(concat!("`", $word, "` is a word of the language, so it cannot be a name; `", $word, "_` can be one"))
+        };
+    }
+    // Where a definition or a line begins, one of the others is more likely a part of an expression.
+    let line = [MISSING_DECLARATION, EMPTY_LET, MISSING_DEFINITION].contains(&message);
     Some(match found {
-        KwOf => Message("`of` is a word of the language, so it cannot be a name; `of_` can be one"),
-        KwDo => Message("`do` is a word of the language, so it cannot be a name; `do_` can be one"),
+        KwOf => word!("of"),
+        KwDo => word!("do"),
+        _ if line => return None,
+        KwIf => word!("if"),
+        KwThen => word!("then"),
+        KwElse => word!("else"),
+        KwCase => word!("case"),
+        KwLet => word!("let"),
+        KwIn => word!("in"),
         _ => return None,
     })
 }
@@ -59,7 +73,13 @@ pub(crate) const UNCLOSED_BLOCK_COMMENT: Message =
     Message("this block comment is never closed with -}");
 pub(crate) const NUMBER_RUNS_INTO_NAME: Message = Message("a number cannot run into a name");
 pub(crate) const MISSING_HEX_DIGITS: Message = Message("expected hexadecimal digits after 0x");
-pub(crate) const HEX_TOO_LARGE: Message = Message("this hexadecimal number is too large");
+pub(crate) const HEX_TOO_LARGE: Message =
+    Message("this hexadecimal number is too large: an `Int` has 64 bits, which are 16 digits");
+pub(crate) const INT_TOO_LARGE: Message =
+    Message("this number is too large: the largest `Int` is 9223372036854775807. A `Float` is written with a dot, as in `1.0e20`");
+pub(crate) const FLOAT_TOO_LARGE: Message = Message("this number is too large: the largest `Float` is about 1.8e308");
+pub(crate) const NO_CHARACTER: Message =
+    Message("no character has this number: they go up to 10FFFF, and D800 to DFFF are none");
 pub(crate) const LEADING_ZERO: Message = Message("a number cannot start with a leading zero");
 pub(crate) const MISSING_FRACTION_DIGIT: Message = Message("expected a digit after the dot");
 pub(crate) const MISSING_EXPONENT_DIGITS: Message = Message("expected digits in this exponent");
@@ -126,6 +146,8 @@ pub(crate) const UNCLOSED_PAREN: Message = Message("expected `)`");
 
 // Classes, instances and contexts.
 pub(crate) const MISSING_CLASS_NAME: Message = Message("expected a class name, such as `Eq`");
+pub(crate) const MISSING_CLASS_TO_DECLARE: Message =
+    Message("expected a class name, such as `Eq`: a line that begins with `class` declares one, so no definition of a module is called so");
 pub(crate) const MISSING_CLASS_VARIABLE: Message =
     Message("expected the class's type variable, such as `a`");
 pub(crate) const EMPTY_CLASS: Message =

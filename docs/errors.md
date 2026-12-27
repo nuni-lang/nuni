@@ -696,6 +696,32 @@ instance Named Job where
         "cook"
 ```
 
+## 4013 OPEN VALUE
+
+A definition in a `let` that has no parameters is evaluated once, where it stands. If that does some work, or needs a class, the value has the one type that it is used at, and an annotation cannot leave it open. With a parameter it is a function, which can be called at any type, and does its work each time.
+
+```nuni
+total : List Int -> List Float -> String
+total counts prices =
+    let
+        add : Num a => List a -> a
+        add =
+            List.foldl (+) 0
+    in
+    String.fromInt (add counts) ++ ": " ++ String.fromFloat (add prices)
+```
+
+```nuni
+total : List Int -> List Float -> String
+total counts prices =
+    let
+        add : Num a => List a -> a
+        add list =
+            List.foldl (+) 0 list
+    in
+    String.fromInt (add counts) ++ ": " ++ String.fromFloat (add prices)
+```
+
 ## 5001 REDUNDANT PATTERN
 
 No value reaches this branch: those above it take all it would match. Remove it, or put it higher if it is a special case of one of them.

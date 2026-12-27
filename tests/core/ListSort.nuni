@@ -59,6 +59,35 @@ checkIntKeys =
         && List.sortBy (\n -> -n) [ 1, 3, 2 ] == [ 3, 2, 1 ]
 
 
+{-| By a `Float` it is another function that sorts than by a comparison, and both have the same order.
+-}
+checkFloatKeys : Int -> Bool
+checkFloatKeys n =
+    let
+        odd =
+            [ 0 / 0, 1 / 0, -1 / 0, 0, -0.0, 5.0e-324, -5.0e-324, 1.7e308, -1.7e308, 1.5, -1.5 ]
+
+        rows =
+            List.range 1 n
+                |> List.map
+                    (\i ->
+                        { place = i
+                        , key =
+                            if modBy 3 i == 0 then
+                                List.get (modBy 11 (i // 3)) odd |> Maybe.withDefault 0
+
+                            else
+                                toFloat (modBy 1009 (i * 7919) - 500) / 8
+                        }
+                    )
+
+        keys =
+            List.map .key rows
+    in
+    List.sortBy .key rows == List.sortWith (\a b -> compare a.key b.key) rows
+        && List.sort keys == List.sortWith compare keys
+
+
 main : String
 main =
     let
@@ -71,6 +100,7 @@ main =
         [ Debug.toString (List.filter (\n -> not (check n)) lengths)
         , Debug.toString checkSharedRows
         , Debug.toString checkIntKeys
+        , Debug.toString (List.filter (\n -> not (checkFloatKeys n)) (300 :: lengths))
         , Debug.toString (List.sortBy Tuple.first pairs)
         , Debug.toString (List.sortBy Tuple.first [ ( 3, "x" ), ( 2, "a" ), ( 2, "b" ), ( 1, "y" ) ])
         , Debug.toString (List.sort shared, List.take 5 shared, List.take 5 original)

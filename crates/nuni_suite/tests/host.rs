@@ -11,7 +11,7 @@ use nuni_driver::{Roots, Stages};
 use nuni_suite::backend::{EVERY, binary, build, checked, development, side_by_side};
 
 /// Each program, and what it reads from standard input.
-const PROGRAMS: [(&str, &[u8]); 46] = [
+const PROGRAMS: [(&str, &[u8]); 47] = [
     ("TakeAndMap", b""),
     ("ParallelValues", b""),
     ("ParallelSharing", b""),
@@ -33,6 +33,7 @@ const PROGRAMS: [(&str, &[u8]); 46] = [
     ("Taken", b""),
     ("Unchanged", b""),
     ("Nested", b""),
+    ("Order", b""),
     ("Once", b""),
     ("Unfinished", b""),
     ("Repeat", b"one\ntwo\n"),
@@ -333,8 +334,10 @@ fn check_programs(programs: &[(&str, &[u8])]) {
                 Some(code) => got += &format!("exit {code}\n"),
                 None => got += &format!("{}\n", output.status),
             }
-            if name == "Once" && output.stderr != b"made: \"x\"\n" {
-                failures.push(format!("Once ({profile:?}): {:?}", String::from_utf8_lossy(&output.stderr)));
+            if let Ok(want) = std::fs::read(repo().join(format!("tests/host/{name}.err")))
+                && output.stderr != want
+            {
+                failures.push(format!("{name} ({profile:?}) to stderr:\n{}", String::from_utf8_lossy(&output.stderr)));
             }
             if got != want {
                 let stderr = String::from_utf8_lossy(&output.stderr);

@@ -231,6 +231,8 @@ pub mod codes {
     /// A deriving clause naming a class that cannot be derived, or whose instance would need a
     /// predicate on something other than one of the type's parameters.
     pub const BAD_DERIVING: DiagCode = DiagCode(4012);
+    /// A `let` definition without parameters whose annotation leaves its type open, though it does some work or needs a class.
+    pub const OPEN_LET: DiagCode = DiagCode(4013);
 
     // 5xxx — patterns.
     /// A `case` branch no value reaches.

@@ -1,5 +1,5 @@
--- nuni-test: types.restriction
--- expect: accept
+-- nuni-test: types.restriction, types.let.once
+-- expect: reject types
 module Main exposing (..)
 
 

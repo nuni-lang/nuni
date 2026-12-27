@@ -14,7 +14,6 @@ pub mod builder;
 mod display;
 mod hir;
 mod interface;
-pub mod literal;
 mod typed;
 mod types;
 

@@ -125,32 +125,36 @@ fn import_errors_cycles_and_blocking() {
 
 #[test]
 fn ambiguous_shadowed_and_unreachable_modules() {
-    // Root `app` depends on p1 and p2, which both expose `X`; p1 also exposes `Shadow`, which
-    // the root defines too; p2 has a module nothing imports.
+    // Root `app` depends on p1 and p2, which both expose `X`; p1 also exposes `Tuple`, which
+    // the root defines too, though every module imports one of that name; p2 has a module nothing imports.
     let project = Project {
         packages: vec![
             Package {
                 direct_deps: vec![1, 2],
                 ..app(vec![
                     module("Main", &src("Main", &["X"], "1")),
-                    module("Importer", &src("Importer", &["Shadow"], "1")),
+                    module("Importer", &src("Importer", &["Tuple"], "1")),
                     // Never read: its syntax error is not reported.
-                    module("Shadow", "module Shadow exposing (..)\n\n\nx =\n"),
+                    module("Tuple", "module Tuple exposing (..)\n\n\nx =\n"),
                     // Two files of one name, from two source directories.
                     module("Twice", &src("Twice", &[], "1")),
                     module("Twice", &src("Twice", &[], "2")),
                     module("UsesTwice", &src("UsesTwice", &["Twice"], "1")),
+                    // Its own, and not p1's.
+                    module("P1Own", &src("P1Own", &[], "1")),
+                    module("UsesOwn", &src("UsesOwn", &["P1Own"], "1")),
                     module("UsesP1", &src("UsesP1", &["P1"], "1")),
                 ])
             },
             package(
                 "a/p1",
-                &["X", "Shadow", "P1"],
+                &["X", "Tuple", "P1", "P1Own"],
                 vec![
                     module("X", &src("X", &[], "1")),
-                    module("Shadow", &src("Shadow", &[], "1")),
+                    module("Tuple", &src("Tuple", &[], "1")),
                     module("P1", &src("P1", &["Inner"], "1")),
                     module("Inner", &src("Inner", &[], "1")),
+                    module("P1Own", "module P1Own exposing (..)\n\n\nx =\n"),
                 ],
             ),
             package(
@@ -166,12 +170,13 @@ fn ambiguous_shadowed_and_unreachable_modules() {
     assert_eq!(codes_of(&r, "Main"), [codes::IMPORT_AMBIGUOUS_FOREIGN.0]);
     assert_eq!(verdict_of(&r, "Importer"), Verdict::Reject(Phase::Imports));
     assert_eq!(codes_of(&r, "Importer"), [codes::IMPORT_AMBIGUOUS.0]);
-    let shadow = r.modules.iter().find(|m| m.name == "Shadow" && m.package == 0).unwrap();
+    let shadow = r.modules.iter().find(|m| m.name == "Tuple" && m.package == 0).unwrap();
     assert_eq!((shadow.verdict, shadow.diagnostics.len()), (Verdict::Blocked, 0));
     assert_eq!(codes_of(&r, "UsesTwice"), [codes::IMPORT_AMBIGUOUS_LOCAL.0]);
     assert_eq!(verdict_of(&r, "UsesP1"), Verdict::Accept);
+    assert_eq!(verdict_of(&r, "UsesOwn"), Verdict::Accept);
     // Only the dependency modules the root reaches are read: p1's P1 and Inner, not p1's X
-    // and Shadow (the imports of them failed) nor anything of p2.
+    // and Tuple (the imports of them failed) nor anything of p2.
     let deps: Vec<(usize, &str)> =
         r.modules.iter().filter(|m| m.package != 0).map(|m| (m.package, m.name.as_str())).collect();
     assert_eq!(deps, [(1, "Inner"), (1, "P1")]);
@@ -370,10 +375,10 @@ fn through_syntax_ignores_the_import_graph() {
                     module("A", &src("A", &["B"], "1")),
                     module("B", &src("B", &["A"], "1")),
                     module("Broken", "module Broken exposing (..)\n\n\nx =\n"),
-                    module("Dep", "module Dep exposing (..)\n\n\nx =\n"),
+                    module("Tuple", "module Tuple exposing (..)\n\n\nx =\n"),
                 ])
             },
-            package("d/dep", &["Dep"], vec![module("Dep", &src("Dep", &[], "1"))]),
+            package("d/dep", &["Tuple"], vec![module("Tuple", &src("Tuple", &[], "1"))]),
         ],
         root: 0,
     };
@@ -384,8 +389,8 @@ fn through_syntax_ignores_the_import_graph() {
         ("A", Verdict::Accept),
         ("B", Verdict::Accept),
         ("Broken", Verdict::Reject(Phase::Syntax)),
-        ("Dep", Verdict::Accept),
         ("Main", Verdict::Accept),
+        ("Tuple", Verdict::Accept),
     ];
     assert_eq!(root, want.map(|(n, v)| (n.to_owned(), v)));
     assert!(r.modules.iter().all(|m| m.diagnostics.iter().all(|d| d.phase == Phase::Syntax)));

@@ -17,7 +17,7 @@
 use nuni_base::hash::FxHashMap as HashMap;
 use nuni_base::similar::{did_you_mean, similar};
 use nuni_base::{Diagnostic, Phase, Span, codes};
-use nuni_canon::default_imports;
+use crate::is_default_import;
 
 use crate::Project;
 
@@ -83,15 +83,21 @@ impl<'a> Scope<'a> {
             .iter()
             .enumerate()
             .map(|(p, pkg)| {
-                // A module that nuni/core gains takes no name away from a program.
-                let own = |d: usize, name: &str| {
-                    project.packages[d].name == "nuni/core"
-                        && by_name.contains_key(&(p, name))
-                        && !default_imports(&pkg.name).iter().any(|i| i.module == name)
+                // A package's own module hides one of its dependencies, and one of those hides the library's: what
+                // these gain takes no name away. But for those that every module imports.
+                let library = |d: usize| crate::LIBRARIES.contains(&project.packages[d].name.as_str());
+                let others = |name: &str| {
+                    let has = |&d: &usize| project.packages[d].exposed.iter().any(|e| pkg.name_of(d, e) == name);
+                    pkg.direct_deps.iter().filter(|&&d| !library(d)).any(has)
+                };
+                let hidden = |d: usize, e: &str| {
+                    let name = pkg.name_of(d, e);
+                    !is_default_import(&pkg.name, name)
+                        && (by_name.contains_key(&(p, name)) || library(d) && others(name))
                 };
                 let mut f: HashMap<&str, Vec<usize>> = HashMap::default();
                 for &d in &pkg.direct_deps {
-                    for e in project.packages[d].exposed.iter().filter(|e| !own(d, e)) {
+                    for e in project.packages[d].exposed.iter().filter(|e| !hidden(d, e)) {
                         // One may be listed twice.
                         if let Some(slots) = by_name.get(&(d, e.as_str())) {
                             let entry = f.entry(pkg.name_of(d, e)).or_default();

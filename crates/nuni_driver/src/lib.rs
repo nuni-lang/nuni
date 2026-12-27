@@ -364,6 +364,11 @@ pub fn verdict(diags: &[Diagnostic]) -> Verdict {
 /// other package has their names.
 pub const LIBRARIES: [&str; 2] = ["nuni/core", "nuni/test"];
 
+/// Whether every module of `package` imports `module`, so that no other can have its name.
+pub fn is_default_import(package: &str, module: &str) -> bool {
+    nuni_canon::default_imports(package).iter().any(|i| i.module == module)
+}
+
 /// The parser options for a module of package `package_name`.
 pub fn parse_options(package_name: &str) -> nuni_syntax::ParseOptions {
     nuni_syntax::ParseOptions { kernel: LIBRARIES.contains(&package_name) }

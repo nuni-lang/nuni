@@ -68,7 +68,7 @@ import Net
 import Percent
 import Result exposing (Result(..))
 import Size exposing (Size)
-import Stream exposing (Stream)
+import Stream
 import String exposing (String)
 import Task exposing (Task)
 import Tuple

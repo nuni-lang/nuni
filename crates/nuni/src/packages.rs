@@ -236,7 +236,8 @@ pub(super) fn update(args: &[&str], o: &mut Output) -> Result<ExitCode, String> 
     if let Some(name) = name
         && !here.project.all().any(|d| d.name == name)
     {
-        return Err(format!("update: {name} is no dependency of this project"));
+        let known = here.project.all().map(|d| d.name.as_str());
+        return Err(format!("update: {}", manifest::no_dependency(name, known)));
     }
     let mut text = here.text.clone();
     let mut said = String::new();

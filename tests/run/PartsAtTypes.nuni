@@ -30,8 +30,11 @@ both =
 names : List a -> ( Int, List ( a, Int ), List ( String, a ) )
 names list =
     let
-        ( empty, ( size, id ) ) =
-            ( [], ( List.length list, \x -> x ) )
+        size =
+            List.length list
+
+        ( empty, ( many, id ) ) =
+            ( [], ( size, \x -> x ) )
 
         pair x =
             let
@@ -40,7 +43,7 @@ names list =
             in
             List.map (\y -> ( y, x )) list ++ first
     in
-    ( id size, pair 1 |> List.take 1, List.map (\y -> ( id "a", id y )) list ++ empty )
+    ( id many, pair 1 |> List.take 1, List.map (\y -> ( id "a", id y )) list ++ empty )
 
 
 chain : ( Int, String )
@@ -63,8 +66,11 @@ chain =
 big : ( Maybe ( Int, Int ), Maybe Float, Int )
 big =
     let
+        sum =
+            List.sum (List.range 1 100)
+
         ( a, n ) =
-            ( Nothing, List.sum (List.range 1 100) )
+            ( Nothing, sum )
     in
     ( Maybe.map (\x -> ( x, n )) a, Maybe.map (\x -> x + 0.5) a, n )
 

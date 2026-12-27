@@ -5,7 +5,7 @@
 //! (`library/test/src/Test/Runner.nuni`). If one ends the program or takes too long, it has failed,
 //! and another process goes on with the next.
 
-use std::io::{BufRead, BufReader, Write as _};
+use std::io::{BufRead, BufReader, IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -127,7 +127,16 @@ fn made(
     // How long something takes is asked of the program that will be used.
     let parts = stages.parts.as_ref().filter(|_| !release && command != "bench");
     let kept = dir.join(STAGING);
-    let program = Program { path: stage(c, parts, RUNNER, &kept.join(RUNNER), &kept)?, dir };
+    // It can take a while, in which nothing else is said.
+    let waits = format == Format::Human && std::io::stderr().is_terminal();
+    if waits {
+        eprint!("Building the {}s…", kind.what);
+    }
+    let path = stage(c, parts, RUNNER, &kept.join(RUNNER), &kept);
+    if waits {
+        eprint!("\r\x1b[K");
+    }
+    let program = Program { path: path?, dir };
     run(&program, filter, format, o)
 }
 

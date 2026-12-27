@@ -696,9 +696,9 @@ impl<'a, 'm> Lowering<'_, 'a, 'm> {
         }
     }
 
-    /// A string literal's bytes, added to the program's literals as UTF-8.
-    pub(crate) fn string(&mut self, wtf8: &[u8]) -> StrId {
-        self.p.core.strings.push(&utf8(wtf8))
+    /// A string literal's bytes, added to the program's literals.
+    pub(crate) fn string(&mut self, utf8: &[u8]) -> StrId {
+        self.p.core.strings.push(utf8)
     }
 
     /// Constructor `g`: its union and tag.
@@ -1380,25 +1380,9 @@ pub(crate) fn pattern_nodes(hir: &ir::Hir, p: PatId) -> impl Iterator<Item = Pat
     })
 }
 
-/// A literal's WTF-8 bytes as UTF-8: a lone surrogate, which a literal may hold and UTF-8 cannot,
-/// is U+FFFD. (A pair of them is already one character.)
-fn utf8(wtf8: &[u8]) -> Vec<u8> {
-    let mut out = wtf8.to_vec();
-    // A surrogate is ED A0..BF xx, and no other sequence starts so.
-    let mut i = 0;
-    while i + 2 < out.len() {
-        if out[i] == 0xED && out[i + 1] >= 0xA0 {
-            out[i..i + 3].copy_from_slice("\u{FFFD}".as_bytes());
-            i += 2;
-        }
-        i += 1;
-    }
-    out
-}
-
 /// The scalar value of a char literal's bytes (0 for a rejected, empty one).
 pub(crate) fn code_point(bytes: &[u8]) -> u32 {
-    str::from_utf8(&utf8(bytes)).ok().and_then(|s| s.chars().next()).map_or(0, u32::from)
+    str::from_utf8(bytes).ok().and_then(|s| s.chars().next()).map_or(0, u32::from)
 }
 
 #[cfg(test)]
@@ -1410,6 +1394,5 @@ mod tests {
         for c in ['a', 'é', '€', '\u{FFFF}', '😀'] {
             assert_eq!(code_point(c.to_string().as_bytes()), c as u32, "{c}");
         }
-        assert_eq!(code_point(&[0xED, 0xA0, 0xBD]), 0xFFFD, "a lone surrogate");
     }
 }

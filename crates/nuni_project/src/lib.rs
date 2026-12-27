@@ -151,7 +151,7 @@ fn package<'a>(
     p
 }
 
-/// That each package has the modules it says, and no two of the same name to import.
+/// That each package has the modules it says, and that no import could mean the modules of two packages.
 fn agree(project: &Project, dir: &Path) -> Result<(), LoadError> {
     for (i, p) in project.packages.iter().enumerate() {
         if i != project.root && p.origin == Origin::Library {
@@ -179,6 +179,11 @@ fn agree(project: &Project, dir: &Path) -> Result<(), LoadError> {
             let dependency = &project.packages[d];
             for theirs in &dependency.exposed {
                 let ours = p.name_of(d, theirs);
+                // One of the project's own hides it, and it hides one of the library.
+                let given = nuni_driver::is_default_import(&p.name, ours);
+                if !given && (dependency.origin == Origin::Library || p.modules.iter().any(|m| m.name == ours)) {
+                    continue;
+                }
                 let Some((other, _)) = seen.insert(ours, (&dependency.name, theirs)) else {
                     continue;
                 };
@@ -193,19 +198,6 @@ fn agree(project: &Project, dir: &Path) -> Result<(), LoadError> {
                     their.replace('.', "")
                 ));
             }
-        }
-        // One that core has too stays with the driver, which says so where it is imported.
-        let local = p.modules.iter().find_map(|m| {
-            let (package, theirs) = seen.get(m.name.as_str())?;
-            let library = [core_library::NAME, test_library::NAME].contains(package);
-            (!library).then_some((m, package, theirs))
-        });
-        if let Some((m, package, theirs)) = local {
-            return error(format!(
-                "{package} has a module {} as this project does. Another name for it here:\n\n    \"{package}\" = {{ …, modules = {{ {theirs} = \"Other{}\" }} }}\n",
-                m.name,
-                m.name.replace('.', "")
-            ));
         }
     }
     Ok(())

@@ -73,7 +73,7 @@ fn build_writes_the_binary_to_its_output_path() {
     program(&dir, HELLO);
     std::fs::create_dir(dir.join("bin")).expect("a directory");
     let ran = nuni(&dir, &["build", "-o", "bin/hello", "Main.nuni"], &[]);
-    assert_eq!((ran.stdout.as_str(), ran.stderr.as_str(), ran.code), ("", "", 0));
+    assert_eq!((ran.stdout.as_str(), ran.stderr.as_str(), ran.code), ("Built bin/hello.\n", "", 0));
     assert_eq!(files(&dir.join("bin")), ["hello"]);
     assert_eq!(files(&dir.join(".nuni")), ["Main.c", "objects"]);
     let out = Command::new(dir.join("bin/hello")).output().expect("runs");

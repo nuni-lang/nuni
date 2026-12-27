@@ -13,7 +13,7 @@ Main-phase rules, checked after a module's patterns.
 **[imports.default]** Every module outside nuni/core imports, before its own imports, `Basics`
 (exposing everything), `Debug`, `List` (exposing `(::)`), `Maybe` (exposing `Maybe(..)`),
 `Result` (exposing `Result(..)`), `String` (exposing the type `String`), `Char` (the type `Char`),
-`Tuple` and `Codec` (the classes `Encode` and `Decode`). These imports resolve like written ones: a project module
+`Tuple` and `Codec` (the classes `Encode` and `Decode`). No other module is ever added to them. They resolve like written ones: a project module
 named `List` makes every module's default import of `List` ambiguous (`imports.ambiguous`).
 
 <a id="imports.resolve"></a>
@@ -21,18 +21,18 @@ named `List` makes every module's default import of `List` ambiguous (`imports.a
 one of `P`'s *direct* dependencies lists as `exposed`, by the name `P` gives it if it does. Modules
 of indirect dependencies, and unexposed modules of direct ones, cannot be imported. Two files of one
 module name in different source directories make an import of it ambiguous, as do two direct
-dependencies exposing one name.
+dependencies exposing one name, unless one of them is nuni/core.
 
 <a id="imports.not-found"></a>
 **[imports.not-found]** An import that names no such module is an error on the importing module
 (`MODULE NOT FOUND`), at the import's module name.
 
 <a id="imports.ambiguous"></a>
-**[imports.ambiguous]** A module of `P` may have the name of one in nuni/core that is not imported by default. Then an
-import in `P` means that of `P`, and nuni/core still uses its own: what the library gains takes no name away from a
-program. Any other module of `P` whose name a direct dependency of `P` also exposes is
-never read: an import of that name is an error on the importer (`AMBIGUOUS IMPORT`), and the
-module itself is not compiled (blocked), whatever its contents.
+**[imports.ambiguous]** A module of `P` may have the name of one that a direct dependency of `P` exposes. Then an import in `P`
+means that of `P`; if several dependencies have the name, that of a package and not that of nuni/core. Each package still uses its
+own, so what the library or a package gains takes no name away from a program. The modules that are imported by default are the
+exception: a module of `P` with the name of one is never read, an import of that name is an error on the importer
+(`AMBIGUOUS IMPORT`), and the module itself is not compiled (blocked), whatever its contents.
 
 <a id="imports.kernel"></a>
 **[imports.kernel]** `import Nuni.Kernel.X` is allowed only in nuni's own packages, `nuni/core` and

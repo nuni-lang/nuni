@@ -1,7 +1,5 @@
 module Main exposing (main)
 
--- differences: surrogate
-
 
 classify : String -> String
 classify s =
@@ -9,7 +7,7 @@ classify s =
         "😀" ->
             "emoji"
 
-        "\u{FFFF}" ->
+        "\u{0FFFF}" ->
             "ffff"
 
         _ ->
@@ -22,7 +20,7 @@ main =
         ++ " "
         ++ classify "\u{FFFF}"
         ++ " "
-        ++ classify "\u{D83D}\u{DE00}"
+        ++ classify "\u{FFFE}"
         ++ " "
         ++ classify "x"
         ++ " "

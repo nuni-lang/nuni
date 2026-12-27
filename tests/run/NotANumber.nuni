@@ -1,6 +1,8 @@
 module Main exposing (main)
 
-{- NaN comes neither before nor after anything, alone or in something else. -}
+{- NaN is equal to itself and comes after every number, alone or in something else. -}
+
+import Dict
 
 
 relations : Ord a => a -> a -> List Bool
@@ -18,6 +20,11 @@ main =
         [ Debug.toString ( relations n 1, relations 1 n, relations n n )
         , Debug.toString ( relations ( n, 1 ) ( 1, 1 ), relations [ n ] [ 1 ], relations { x = n } { x = 1 } )
         , Debug.toString ( clamp 0 1 n, relations 1.5 2, relations [ 2 ] [ 1 ] )
-        , Debug.toString ( compare n 1, compare 1 n )
+        , Debug.toString ( compare n 1, compare 1 n, compare n n )
+        , Debug.toString ( n == 0 / 0, n /= 1, ( [ n ] == [ n ], { x = n } == { x = 0 / 0 } ) )
+        , Debug.toString ( n > 1 / 0, List.maximum [ 1, n, 2 ], List.minimum [ n, 1, 2 ] )
+        , Debug.toString (List.sort [ 3, n, -1 / 0, 0, 1 / 0, n, -2.5 ])
+        , Debug.toString (Dict.get n (Dict.fromList [ ( n, "found" ), ( 1, "one" ) ]), Dict.size (Dict.fromList [ ( n, 1 ), ( 0 / 0, 2 ), ( -n, 3 ) ]))
+        , Debug.toString ( 0 == -0.0, compare 0 -0.0, Dict.get -0.0 (Dict.fromList [ ( 0.0, "found" ) ]) )
         , Debug.toString ( String.toList "\u{FFFF}" |> List.map Char.toCode, Char.toCode '\u{FFFF}' )
         ]

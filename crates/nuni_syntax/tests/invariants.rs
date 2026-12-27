@@ -231,8 +231,19 @@ fn name_syms_cover_fields_and_operators() {
 fn lexical_errors_by_rule() {
     use nuni_base::codes::*;
     let cases: &[(&str, Option<nuni_base::DiagCode>)] = &[
-        ("x = 0x8000000000000000", Some(BAD_NUMBER)),
-        ("x = 0x7FFFFFFFFFFFFFFF", None),
+        ("x = 0xFFFFFFFFFFFFFFFF", None),
+        ("x = 0x0000FFFFFFFFFFFFFFFF", None),
+        ("x = 0x10000000000000000", Some(BAD_NUMBER)),
+        ("x = 9223372036854775807", None),
+        ("x = 9223372036854775808", Some(BAD_NUMBER)),
+        ("x = -9223372036854775808", None),
+        ("x = -9223372036854775809", Some(BAD_NUMBER)),
+        ("x = 99999999999999999999", Some(BAD_NUMBER)),
+        ("x = 1e308", None),
+        ("x = 1.0e309", Some(BAD_NUMBER)),
+        ("x = \"\\u{D7FF}\"", None),
+        ("x = \"\\u{D800}\"", Some(BAD_ESCAPE)),
+        ("x = '\\u{110000}'", Some(BAD_ESCAPE)),
         ("x = \"a\\\nb\"", Some(BAD_ESCAPE)),
         ("x = §", Some(INVALID_CHARACTER)),
         ("x = Foo. 1", Some(BAD_NAME)),
@@ -288,8 +299,7 @@ fn token_classes() {
     assert_eq!(kinds("x =-- note"), [LowerName, Equals]);
     assert_eq!(kinds("(..-- c\n )"), [LParen, Dot, Dot, RParen]);
     assert_eq!(kinds("x = 1 ::-- c"), [LowerName, Equals, Int, Colon, Colon]);
-    // The hex accumulator wrapping to exactly -1 ends the literal before that digit.
-    assert_eq!(kinds("0xFFFFFFFFFFFFFFFF"), [Int, UpperName]);
+    assert_eq!(kinds("0xFFFFFFFFFFFFFFFF"), [Int]);
     assert_eq!(kinds("a +-- b"), [LowerName, Plus, Minus, Minus, LowerName]);
     assert_eq!(kinds("a -- b"), [LowerName]);
     assert_eq!(

@@ -18,10 +18,9 @@ or an operator. A constructor written as if it were a type (`exposing (Just)`) a
 <a id="names.import.ambiguous"></a>
 **[names.import.ambiguous]** An unqualified or qualified name may mean items of several imported
 modules; that is an error only where the name is used, so two modules may expose a name the
-importer never uses. The module's own declarations override imported names. An explicitly
-exposed type or operator replaces any earlier import of that name instead of adding to it:
-`import A exposing (T)` then `import B exposing (T)` makes `T` mean `B.T`, while both with
-`exposing (..)` make it ambiguous.
+importer never uses. It means the nearest of them, whatever the order of the imports: the module's own declarations, then what an
+`exposing` list names, then what an `exposing (..)` brings, and then what the default imports bring (imports.default). Only
+several items of the nearest kind are ambiguous. Of a qualified name, those of written imports are nearer than those of default ones.
 
 <a id="names.list"></a>
 **[names.list]** The type `List` is built in: every module has it unqualified, and no module

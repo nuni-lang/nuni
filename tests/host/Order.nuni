@@ -1,0 +1,103 @@
+module Main exposing (main)
+
+-- What is evaluated, and when (chapter 8 of the specification): each `say` writes its name to stderr.
+
+
+say : String -> a -> a
+say name value =
+    let
+        () =
+            Debug.log name ()
+    in
+    value
+
+
+top : Int
+top =
+    say "top" (needed + 1)
+
+
+needed : Int
+needed =
+    say "needed" 2
+
+
+notNeeded : Int
+notNeeded =
+    say "not needed" 2
+
+
+add : Int -> Int -> Int
+add a =
+    say "add" (\b -> a + b)
+
+
+sum : Int -> Int -> Int
+sum a b =
+    say "sum" (a + b)
+
+
+main : String
+main =
+    let
+        record =
+            { z = say "z" 1, a = say "a" 2 }
+
+        updated =
+            { record | z = say "new z" 3, a = say "new a" 4 }
+
+        called =
+            say "function" sum (say "one" later) (say "two" 2)
+
+        later =
+            say "later, but needed" 1
+
+        applied =
+            (if say "condition" True then
+                add
+
+             else
+                sum
+            )
+                (say "first" 1)
+                (say "second" 2)
+
+        plus =
+            say "left" 1 + say "right" 2
+
+        piped =
+            say "value" 3 |> say "its function" negate
+
+        given =
+            say "function first" negate <| say "then the value" 3
+
+        list =
+            [ say "e1" 1, say "e2" 2 ]
+
+        pair =
+            ( say "p1" 1, say "p2" 2 )
+
+        partial =
+            sum (say "partial" 1)
+
+        twice =
+            partial 1 + partial 2
+
+        empty =
+            say "empty" (List.filter (\_ -> True) [])
+
+        unused =
+            say "unused" 1
+
+        decided =
+            (say "false" False && say "never" True) || say "or" True || say "never" True
+    in
+    String.join " "
+        [ String.fromInt (top + updated.a + called + applied + plus + piped + given + Tuple.first pair + twice)
+        , String.fromInt (List.length list + List.length ("a" :: empty) + List.length empty)
+        , if decided then
+            "yes"
+
+          else
+            say "never" "no"
+        ]

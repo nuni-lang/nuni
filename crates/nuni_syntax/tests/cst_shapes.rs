@@ -255,7 +255,7 @@ fn a_broken_class_or_instance_says_why() {
             "eq".to_owned()
         )
     );
-    assert_eq!(error("class a where\n"), "expected a class name, such as `Eq`");
+    assert!(error("class a where\n").starts_with("expected a class name, such as `Eq`: a line"));
     assert_eq!(error("class Eq where\n"), "expected the class's type variable, such as `a`");
     assert_eq!(
         error("class Eq a where\n    Foo\n"),

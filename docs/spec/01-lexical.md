@@ -62,6 +62,12 @@ for a literal to have a leading zero (`01`), a dot without a following digit (`1
 exponent without digits (`1e`), `0x` without digits, or to run straight into a name character
 (`1x`, `0e5`). Only `x` and `.` may follow a lone `0`.
 
+<a id="lex.number.range"></a>
+**[lex.number.range]** A number that its type cannot hold is a syntax error: a decimal one without a fraction or an exponent
+above 9223372036854775807, or 9223372036854775808 if it directly follows a `-`, and one with either that rounds to an infinity
+(`1e400`). The digits of a hexadecimal literal are the 64 bits of an `Int`, so `0xFFFFFFFFFFFFFFFF` is −1; more than 16 digits,
+zeros at the start left out, are an error.
+
 ```ebnf
 Number   ::= Decimal ( "." Digit+ )? Exponent? | "0x" HexDigit+
 Decimal  ::= "0" | [1-9] Digit*
@@ -116,8 +122,8 @@ the file, is a syntax error.
 
 <a id="lex.string.escape"></a>
 **[lex.string.escape]** Inside string and character literals, `\` starts an escape: `\n`,
-`\r`, `\t`, `\"`, `\'`, `\\`, or `\u{…}` with 4 to 6 hexadecimal digits naming a code point at
-most `10FFFF`. Any other escape is a syntax error.
+`\r`, `\t`, `\"`, `\'`, `\\`, or `\u{…}` with 4 to 6 hexadecimal digits naming a character: at
+most `10FFFF`, and not one of `D800` to `DFFF`, which are halves of characters in UTF-16. Any other escape is a syntax error.
 
 <a id="lex.char.single"></a>
 **[lex.char.single]** A character literal is `'…'` holding exactly one character or escape;
@@ -135,6 +141,3 @@ header. Anywhere else, such as inside an expression, it is a syntax error.
 no token (any character other than a letter, a digit, `_`, an operator character, a quote, the
 brackets `( ) [ ] { }`, `,`, `\`, a space, a newline or a carriage return) is a syntax error.
 
-For `lex.number.form`, a hexadecimal literal's digits accumulate in a signed 64-bit integer
-that wraps: a digit after which the value is negative is a syntax error (`0x8000000000000000`),
-except that a digit after which it is exactly −1 ends the literal before that digit.

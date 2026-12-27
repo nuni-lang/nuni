@@ -101,7 +101,6 @@ pub(crate) struct Lower<'a> {
     literal_ids: HashMap<(bool, Vec<u8>), u32>,
     /// The `ES.String` text of the expression literal being decoded, reused so that an
     /// expression literal allocates nothing of its own.
-    es_text: Vec<u8>,
     /// Whether such an item has no name the parser could read (an `exposing` entry may name
     /// it, so `EXPORT_NOT_FOUND` is not reported).
     nameless_flagged: bool,
@@ -447,7 +446,7 @@ impl<'a> Lower<'a> {
                     exposing.push(env::Exposed::Operator(op));
                 }
             }
-            for (k, p) in self.foreign.import(imp.module, iface, prefix, spec.open, &exposing) {
+            for (k, p) in self.foreign.import(imp.module, iface, prefix, spec.open, false, &exposing) {
                 self.import_problem(p, exposing[k], ByteRange::default(), spec.module);
             }
         }
@@ -461,7 +460,7 @@ impl<'a> Lower<'a> {
                 Some(e) => self.exposing_entries(e),
             };
             let list: Vec<env::Exposed> = entries.iter().map(|&(e, _)| e).collect();
-            let problems = self.foreign.import(imp.module, iface, prefix, open, &list);
+            let problems = self.foreign.import(imp.module, iface, prefix, open, true, &list);
             let module = self.text(imp.name.unwrap_or(iface.canonical.module)).to_owned();
             for (k, p) in problems {
                 self.import_problem(p, entries[k].0, entries[k].1, &module);
@@ -765,7 +764,6 @@ pub fn canonicalize(c: &ModuleInput<'_>) -> (Hir, Vec<Diagnostic>) {
         let_node_of: HashMap::default(),
         poisoned: Default::default(),
         literal_ids: HashMap::default(),
-        es_text: Vec::new(),
         nameless_flagged: false,
     };
     l.module();

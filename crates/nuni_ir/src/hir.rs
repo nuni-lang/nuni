@@ -514,16 +514,12 @@ pub struct Hir {
     /// Variable-length children.
     extra: Vec<u32>,
     /// The pool of `Char` and `String` pattern literals: each distinct (kind, text) once, in
-    /// first-occurrence order, its text as `nuni_canon::literal` builds it (escapes kept as
-    /// written, `\u{…}` as `\uXXXX`, `'` in a string and `"` in a char escaped, a raw newline or CR
-    /// in `"""` escaped), which exhaustiveness compares; [`literal::decode`] gives the bytes it
-    /// denotes.
+    /// first-occurrence order: the UTF-8 it stands for.
     pub pat_texts: Texts<u32>,
-    /// The values of `Int` expression literals ([`Literal::Int`]), one per occurrence, wrapped to
-    /// 64 bits.
+    /// The values of `Int` expression literals ([`Literal::Int`]), one per occurrence.
     pub lit_ints: IndexVec<LitId, i64>,
-    /// The text of `Float` expression literals as written, and the decoded WTF-8 bytes of
-    /// `String` and `Char` ones ([`literal::decode`]), one entry per occurrence: no interning,
+    /// The text of `Float` expression literals as written, and the UTF-8 of
+    /// `String` and `Char` ones, one entry per occurrence: no interning,
     /// so no hashing on the way.
     pub lit_texts: Texts<LitId>,
 }

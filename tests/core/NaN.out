@@ -1,1 +1,1 @@
-([False,False,True,False],[GT,GT,GT])
+([True,True,False,True],[EQ,EQ,LT])

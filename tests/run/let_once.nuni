@@ -1,0 +1,29 @@
+module Main exposing (main)
+
+{-| A `let` without parameters that calls something has one type, which may be one that nothing decides.
+-}
+
+
+main : String
+main =
+    let
+        undecided =
+            List.filter (\_ -> True) []
+
+        ( pairs, _ ) =
+            ( List.map (\x -> ( x, x )) undecided, List.reverse undecided )
+
+        numbers =
+            List.map negate []
+
+        half =
+            0.5
+
+        texts =
+            List.filter (\_ -> True) []
+    in
+    String.join " "
+        [ String.fromInt (List.length undecided + List.length pairs + List.length numbers)
+        , String.fromFloat (half + 1)
+        , String.concat ("a" :: texts)
+        ]

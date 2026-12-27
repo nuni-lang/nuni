@@ -6,6 +6,8 @@
 //! operands. The others borrow them (`runtime/include/nuni.h`, "Ownership"). Both Rust interpreters
 //! use the text conversion rules below. The C implementation is independent.
 
+use std::cmp::Ordering;
+
 use crate::ir::Known;
 use crate::layout::Layout;
 use crate::types::{Type, TypeId, Types, UnionId};
@@ -177,7 +179,7 @@ impl Prim {
     pub fn consumes(self) -> bool {
         matches!(
             self,
-            Prim::ListSet | Prim::ListHollow | Prim::ListPush | Prim::ListAppend | Prim::ListSortInt | Prim::ListWithout | Prim::StrPush | Prim::StrAppend | Prim::StrAppendMany
+            Prim::ListSet | Prim::ListHollow | Prim::ListPush | Prim::ListAppend | Prim::ListSortInt | Prim::ListSortFloat | Prim::ListWithout | Prim::StrPush | Prim::StrAppend | Prim::StrAppendMany
                 | Prim::BytesPush
                 | Prim::HostLater | Prim::HostUnwound | Prim::HostPush | Prim::HostHold | Prim::HostCompute | Prim::HostFork | Prim::HostSpread | Prim::HostJoin
                 | Prim::HostOwn | Prim::HostUnwind | Prim::HostAwait | Prim::HostDisband | Prim::HostPutBack | Prim::HostPark
@@ -361,7 +363,7 @@ prims! {
     CharEq: "Basics.eq" (Char, Char) -> Bool, "nuni_int_eq";
     /// `compare` on `Char`.
     CharCompare: "Basics.compare" (Char, Char) -> Order, "nuni_int_compare";
-    /// IEEE equality. NaNs are unequal to everything.
+    /// Whether two are one in [`Prim::order_float`].
     FloatEq: "Basics.eq" (Float, Float) -> Bool, "nuni_float_eq";
     /// Compares equal, then less, otherwise greater (including unordered).
     FloatCompare: "Basics.compare" (Float, Float) -> Order, "nuni_float_compare";
@@ -395,6 +397,8 @@ prims! {
     /// Stable sort by a signed integer at a physical slot. Core uses the field rank
     /// instead, or -1 for the element itself.
     ListSortInt: "" (Listed, Int, Int) -> Listed, "nuni_list_sort_int";
+    /// The same by a `Float`.
+    ListSortFloat: "" (Listed, Int, Int) -> Listed, "nuni_list_sort_float";
     /// The bits of a `Float`, held where a sum has room for an integer or a float.
     FloatWord: "" (Float) -> Int, "nuni_float_bits";
     /// A `Float` of such bits.
@@ -826,9 +830,15 @@ impl Prim {
         ((mixed ^ mixed >> 32) << 32) as i64
     }
 
-    /// What [`Prim::FloatHash`] gives, as `nuni_float_hash` in C: `0` and `-0` are equal.
+    /// What [`Prim::FloatHash`] gives, as `nuni_float_hash` in C: `0` and `-0` are equal, and so are all NaNs.
     pub fn hash_float(x: f64) -> i64 {
-        Prim::hash_mix((x + 0.0).to_bits() as i64, 0)
+        let x = if x.is_nan() { f64::NAN } else { x + 0.0 };
+        Prim::hash_mix(x.to_bits() as i64, 0)
+    }
+
+    /// The order of `Float`, for equality too: that of the numbers, in which `0` is `-0`, and NaN is itself and after them all.
+    pub fn order_float(x: f64, y: f64) -> Ordering {
+        x.partial_cmp(&y).unwrap_or_else(|| x.is_nan().cmp(&y.is_nan()))
     }
 
     /// [`Prim::HashMix`], as `nuni_hash_mix` in C: multiplied into 128 bits and folded.

@@ -1,0 +1,13 @@
+-- nuni-test: names.import.ambiguous
+-- expect: reject names
+-- expect-region: 8:5-8:6
+module Main exposing (..)
+
+-- Both name it, and neither is nearer for coming later.
+import A exposing (T)
+import B exposing (T)
+
+
+f : T -> ()
+f t =
+    ()

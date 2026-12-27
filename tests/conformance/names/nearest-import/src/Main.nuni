@@ -1,0 +1,18 @@
+-- nuni-test: names.import.ambiguous
+-- expect: accept
+-- expect-type: x : nuni/core:String.String
+-- expect-type: y : nuni/core:String.String
+module Main exposing (..)
+
+import A exposing (..)
+import B as Tuple exposing (size)
+
+
+-- What a list names is nearer than `A`'s, and `A`'s nearer than what `Basics` brings.
+x =
+    size ++ clamp
+
+
+-- `Tuple` is `B`, which has no `pair`: that is still the library's.
+y =
+    Tuple.size ++ Tuple.first ( "a", 1 )

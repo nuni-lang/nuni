@@ -1,0 +1,6 @@
+module B exposing (..)
+
+
+size : String
+size =
+    "B"

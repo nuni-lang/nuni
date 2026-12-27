@@ -730,7 +730,7 @@ mod tests {
     }
 
     /// A project whose root `Main` imports `Dep`, a dependency with a type error, and has a
-    /// module of the dependency's exposed name `Shadow`.
+    /// module of a name that every module imports, `Tuple`.
     fn with_dependency() -> Project {
         let mut p = project("module Main exposing (..)\n\nimport Dep\n\nmain = Dep.x\n");
         let source = |name: &str, text: &str| nuni_driver::ModuleSource {
@@ -742,18 +742,15 @@ mod tests {
         p.packages.push(nuni_driver::Package {
             name: "author/dep".into(),
             direct_deps: deps,
-            exposed: vec!["Dep".into(), "Shadow".into()],
+            exposed: vec!["Dep".into()],
             kernel_modules: Vec::new(),
-            modules: vec![
-                source("Dep", "module Dep exposing (x)\n\nx : Int\nx = \"one\"\n"),
-                source("Shadow", "module Shadow exposing (y)\n\ny = 1\n"),
-            ],
+            modules: vec![source("Dep", "module Dep exposing (x)\n\nx : Int\nx = \"one\"\n")],
             ..nuni_driver::Package::default()
         });
         let dep = p.packages.len() - 1;
         let root = p.root;
         p.packages[root].direct_deps.push(dep);
-        p.packages[root].modules.push(source("Shadow", "module Shadow exposing (z)\n\nz = 2\n"));
+        p.packages[root].modules.push(source("Tuple", "module Tuple exposing (z)\n\nz = 2\n"));
         p
     }
 
@@ -762,8 +759,8 @@ mod tests {
         let e = record(&with_dependency(), &options(None)).expect("records");
         let of = |module: &'static str| e.iter().filter(move |x| x.module == module);
         assert!(of("author/dep/Dep").any(|x| x.key.starts_with("diag error types ")), "{e:#?}");
-        let shadow = of("app/Shadow").find(|x| x.key == "verdict").expect("verdict");
-        assert_eq!(shadow.value, "blocked shadowed-by author/dep");
+        let shadow = of("app/Tuple").find(|x| x.key == "verdict").expect("verdict");
+        assert_eq!(shadow.value, "blocked shadowed-by nuni/core");
     }
 
     #[test]
@@ -775,7 +772,7 @@ mod tests {
         assert!(unexplained(main));
         // A shadowed module has nothing to say.
         let result = check(&with_dependency(), &options(None));
-        let shadow = result.modules.iter().find(|m| m.shadowed_by.is_some()).expect("Shadow");
+        let shadow = result.modules.iter().find(|m| m.shadowed_by.is_some()).expect("Tuple");
         assert!(shadow.diagnostics.is_empty() && !unexplained(shadow));
     }
 

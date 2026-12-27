@@ -425,21 +425,29 @@ static nuni_list nuni_list_without(nuni_list l, int64_t i) {
     return NUNI_NO_LIST;
 }
 
-/* Stable sort on an Int or an inline Int field. The compiler supplies its word
+/* An integer that comes where the Int or Float in `w` does. The bits of a Float are in its order but for those
+ * below 0, which are the other way round, and what is equal with other bits. */
+static inline int64_t nuni_sort_key(nuni_w w, int is_float) {
+    if (!is_float) return (int64_t)w;
+    double x = nuni_word_float(w);
+    int64_t bits = nuni_float_bits(x == x ? x + 0.0 : NAN);
+    return bits ^ (int64_t)((uint64_t)(bits >> 63) >> 1);
+}
+
+/* Stable sort on an Int or a Float, or an inline field of one. The compiler supplies its word
  * position here and its field rank for Core, whose records still have names.
  * The list is consumed. A sorted list can stay shared, even across blocks. */
-static nuni_list nuni_list_sort_int(nuni_list l, int64_t slot, int64_t rank) {
-    (void)rank;
+static inline __attribute__((always_inline)) nuni_list nuni_list_sort_number(nuni_list l, int64_t slot, int is_float) {
     if (nuni_list_empty(l)) return l;
     const uint8_t width = NUNI_H(l.block)->tag, scan = NUNI_H(l.block)->scan;
-    if (slot < scan || slot >= width) nuni_internal("invalid integer sort key");
+    if (slot < scan || slot >= width) nuni_internal("invalid sort key");
     int ascending = 1, descending = 1;
-    int64_t prev = (int64_t)nuni_list_item(l.block, l.at, slot, width);
+    int64_t prev = nuni_sort_key(nuni_list_item(l.block, l.at, slot, width), is_float);
     uint64_t varying = 0;
     for (nuni_list it = nuni_list_rest(l); !nuni_list_empty(it);) {
         const nuni_block *b = NUNI_BLOCK(it.block);
         for (size_t i = (size_t)it.at; i < b->end; i++) {
-            int64_t key = (int64_t)b->at[i * width + slot];
+            int64_t key = nuni_sort_key(b->at[i * width + slot], is_float);
             ascending &= prev <= key;
             descending &= prev > key;
             varying |= (uint64_t)prev ^ (uint64_t)key;
@@ -470,7 +478,8 @@ static nuni_list nuni_list_sort_int(nuni_list l, int64_t slot, int64_t rank) {
         /* Insertion sort avoids the bucket table and scratch block on short lists. */
         for (size_t i = 1; i < n; i++) {
             nuni_w *x = data + i * width, *to = x;
-            while (to > data && (int64_t)(to - width)[slot] > (int64_t)x[slot]) to -= width;
+            const int64_t key = nuni_sort_key(x[slot], is_float);
+            while (to > data && nuni_sort_key((to - width)[slot], is_float) > key) to -= width;
             if (to != x) {
                 nuni_w item[UINT8_MAX];
                 memcpy(item, x, bytes);
@@ -491,7 +500,7 @@ static nuni_list nuni_list_sort_int(nuni_list l, int64_t slot, int64_t rank) {
         size_t pos[256] = {0};
         unsigned flip = shift == 56 ? 128 : 0;
         for (size_t i = 0; i < n; i++)
-            pos[(uint8_t)(src[i * width + slot] >> shift) ^ flip]++;
+            pos[(uint8_t)(nuni_sort_key(src[i * width + slot], is_float) >> shift) ^ flip]++;
         size_t start = 0;
         for (size_t i = 0; i < 256; i++) {
             size_t count = pos[i];
@@ -500,7 +509,7 @@ static nuni_list nuni_list_sort_int(nuni_list l, int64_t slot, int64_t rank) {
         }
         for (size_t i = 0; i < n; i++) {
             const nuni_w *x = src + i * width;
-            size_t j = pos[(uint8_t)(x[slot] >> shift) ^ flip]++;
+            size_t j = pos[(uint8_t)(nuni_sort_key(x[slot], is_float) >> shift) ^ flip]++;
             memcpy(dst + j * width, x, bytes);
         }
         nuni_w *tmp = src;
@@ -510,4 +519,14 @@ static nuni_list nuni_list_sort_int(nuni_list l, int64_t slot, int64_t rank) {
     if (src != data) memcpy(data, src, n * bytes);
     nuni_free(NUNI_H(scratch));
     return l;
+}
+
+static nuni_list nuni_list_sort_int(nuni_list l, int64_t slot, int64_t rank) {
+    (void)rank;
+    return nuni_list_sort_number(l, slot, 0);
+}
+
+static nuni_list nuni_list_sort_float(nuni_list l, int64_t slot, int64_t rank) {
+    (void)rank;
+    return nuni_list_sort_number(l, slot, 1);
 }

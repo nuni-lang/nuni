@@ -37,5 +37,5 @@ main =
             , Bitwise.shiftRightZfBy 64 smallest
             ]
         , ints (List.map round [ 4 ^ 0.5, sqrt 64, logBase 2 8, cos pi, sin (degrees 90), tan 0, acos -1, asin 1, atan 1, atan2 1 0, e ])
-        , if isInfinite (1 / 0) && isNaN (0 / 0) && (0 / 0 /= 0 / 0) then "ok" else "bad"
+        , if isInfinite (1 / 0) && isNaN (0 / 0) && (0 / 0 == 0 / 0) then "ok" else "bad"
         ]

@@ -28,12 +28,12 @@ otherwise is at the end, with the reason.
 | | What | Decision |
 |---|---|---|
 | ☑ | `x // 0`, `modBy 0`, `remainderBy 0` gave 0 | They stop the program. A wrong number that nobody notices is worse, and from stopping one can go back to something milder, but not the other way |
-| ☐ | A `let` without parameters whose type is open ran once for each type it was used at, and with a class not at all if unused | It runs once, where it stands. If a class is needed, its type is what its uses say, one for all |
-| ☐ | Evaluation was described "informatively" | Rules: the order, what runs once, when values of the top level are worked out |
-| ☐ | NaN is not itself, and is greater than everything and less than nothing at once: a `Dict` loses it, a sort leaves its list unsorted | One order for `==`, `<`, `compare`, sorting and keys: NaN is itself and greater than all numbers, `0` and `-0` are the same. If that costs speed, see the perf log |
-| ☐ | `9223372036854775808` was the smallest number, `0xFFFFFFFFFFFFFFFF` two expressions | A decimal number has to fit (one more for a negative one). A hexadecimal one is up to 64 bits, as written |
-| ☐ | `'A'` and `'\u{0041}'` were two patterns; half characters of UTF-16 could be written | One pattern; a code from D800 to DFFF is an error |
-| ☐ | A module that the library gains could make the one of a package ambiguous | Rule 1 |
+| ☑ | A `let` without parameters whose type is open ran once for each type it was used at, and with a class not at all if unused | It runs once, where it stands. If a class is needed, its type is what its uses say, one for all |
+| ☑ | Evaluation was described "informatively" | Rules: the order, what runs once, when values of the top level are worked out |
+| ☑ | NaN is not itself, and is greater than everything and less than nothing at once: a `Dict` loses it, a sort leaves its list unsorted | One order for `==`, `<`, `compare`, sorting and keys: NaN is itself and greater than all numbers, `0` and `-0` are the same. If that costs speed, see the perf log |
+| ☑ | `9223372036854775808` was the smallest number, `0xFFFFFFFFFFFFFFFF` two expressions | A decimal number has to fit (one more for a negative one). A hexadecimal one is up to 64 bits, as written |
+| ☑ | `'A'` and `'\u{0041}'` were two patterns; half characters of UTF-16 could be written | One pattern; a code from D800 to DFFF is an error |
+| ☑ | A module that the library gains could make the one of a package ambiguous | Rule 1 |
 | ☑ | `Int` past 64 bits; shifts by more than 63; `2 ^ -1` | Stay: it wraps, the shift counts modulo 64, and a negative power is 0 but for 1 and -1. Hashes and random numbers need the first, and checking costs time in every loop |
 | ☑ | A local name may not be one of the module; no negative numbers in patterns; tuples of at most three | Stay: all can be allowed later |
 
@@ -67,8 +67,8 @@ otherwise is at the end, with the reason.
 | | What | Decision |
 |---|---|---|
 | ☐ | A program that stops does not say in which function | It does |
-| ☐ | `nuni build` does not say where the program is, `nuni test` not that it builds | They do |
-| ☐ | `nuni remove shout` does not suggest `me/shout`; `Env.args` not `Env.arguments`; `tick class at = …` not that `class` is a word of the language | They do |
+| ☑ | `nuni build` does not say where the program is, `nuni test` not that it builds | They do |
+| ☑ | `nuni remove shout` does not suggest `me/shout`; `Env.args` not `Env.arguments`; `tick class at = …` not that `class` is a word of the language | They do |
 | ☐ | Unused imports are not reported | `nuni check` says so, and `--fix` removes them |
 | ☐ | Missing: `Ord Bool`, `List.unique`, `List.groupBy`, `List.dropLast`, `Result` and `Maybe` over a list | Added |
 | ☐ | TOML leaves out what is `null` in a list; YAML and TOML find the place of an error by taking its text apart | They refuse it; the place comes from `Codec.Problem` |

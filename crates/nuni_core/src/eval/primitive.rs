@@ -114,15 +114,15 @@ impl Primitive {
                 items.remove(int(1)? as usize);
                 heap.list_onto(items, Value::Imm(UnionId::LIST, NIL))
             }
-            Prim::ListSortInt => {
+            Prim::ListSortInt | Prim::ListSortFloat => {
                 let rank = int(2)?;
                 let field = heap.core.field_ranks.iter()
                     .find_map(|(&name, &r)| (i64::from(r) == rank).then_some(name));
                 let mut items = heap.items(args[0]);
-                items.sort_by_key(|&item| {
-                    let key = field.map_or(item, |name| heap.access(item, name));
-                    let Value::Int(n) = key else { unreachable!("an integer sort key") };
-                    n
+                let key = |item| field.map_or(item, |name| heap.access(item, name));
+                items.sort_by(|&a, &b| match (key(a), key(b)) {
+                    (Value::Int(a), Value::Int(b)) => a.cmp(&b),
+                    (a, b) => Prim::order_float(a.float().expect("a number"), b.float().expect("a number")),
                 });
                 heap.list_onto(items, Value::Imm(UnionId::LIST, NIL))
             }
@@ -484,7 +484,7 @@ mod tests {
         ] {
             assert_eq!(call(Prim::Round, &[real(x)]), Ok(Value::Int(n)));
         }
-        assert_eq!(call(Prim::FloatEq, &[real(f64::NAN); 2]), Ok(Value::Imm(UnionId(2), FALSE)));
+        assert_eq!(call(Prim::FloatEq, &[real(f64::NAN); 2]), Ok(Value::Imm(UnionId(2), TRUE)));
         assert_eq!(call(Prim::Add, &[Value::Int(1), real(0.5)]), Ok(real(1.5)));
         assert_eq!(call(Prim::FloatPow, &[real(4.), real(0.5)]), Ok(real(2.)));
     }

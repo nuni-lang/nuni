@@ -507,9 +507,7 @@ impl<'c> Machine<'c> {
                 Code::Compare { by, of } => {
                     let (x, y) = (self.operands[base], self.operands[base + 1]);
                     self.operands.drain(base..base + arity);
-                    // `x > y` is `y < x`, so that both are false where neither comes first (NaN).
-                    let pair = if matches!(by, Primitive::Gt | Primitive::Ge) { (of, y, x) } else { (of, x, y) };
-                    self.compare(by, vec![pair])
+                    self.compare(by, vec![(of, x, y)])
                 }
                 Code::Key { hash, of } => {
                     let key = self.operands[base];
@@ -899,8 +897,10 @@ impl<'c> Machine<'c> {
         let tag = self.heap.tag(v);
         let truth = match by {
             Primitive::NotEqual => tag != TRUE,
-            Primitive::Lt | Primitive::Gt => tag == LT,
-            Primitive::Le | Primitive::Ge => tag != GT,
+            Primitive::Lt => tag == LT,
+            Primitive::Le => tag != GT,
+            Primitive::Gt => tag == GT,
+            Primitive::Ge => tag != LT,
             _ => return Ok(Step::Return(v)),
         };
         let bool = self.core.known.bool.expect("Bool");

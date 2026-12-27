@@ -98,8 +98,8 @@ main =
         port =
             List.head Env.arguments |> Maybe.andThen String.toInt |> Maybe.withDefault 0
 
-        files =
-            Task.mapError File.errorToString
+        files task =
+            Task.mapError File.errorToString task
 
         asked host contents =
             beside (echo port) (Net.addresses host |> Task.mapError Net.errorToString |> Task.andThen (\found -> ask (first found) port contents))

@@ -459,3 +459,19 @@ Each core that had waited for a connection once was woken by everything that cam
 were for nobody there. Now epoll is asked for one event at a time, from the moment a second core waits for a connection: 72,400 → 83,500 requests/s with 10 cores,
 56,100 → 70,500 with 4, and 67 → 50 and 47 → 37 µs of processor time for each. One core and servers without such connections are as before (719,000 and
 716,000 requests/s). See [postgres](postgres.md).
+
+## One order of all `Float`s (2026-12-27)
+
+NaN is now equal to itself and after every number, for `==`, `<`, `compare`, sorting and keys. Seconds, best of 9, one core,
+release builds of before and after (`-0` and NaN never occur in them):
+
+| Program | Before | After |
+|---|---:|---:|
+| Mandelbrot, 2 million points, up to 200 steps | 0.561 | 0.561 |
+| largest of a million, 200 times | 0.263 | 0.221 |
+| `List.sort` of a million, 10 times | 0.311 | 0.317 |
+| a `Dict` of a million keys | 0.132 | 0.132 |
+| `List.filter (\x -> x < n)` of a million, 200 times | 0.149 | 0.111 |
+
+Written plainly it cost 5 % in Mandelbrot and 14 to 40 % in sorting, whichever way gcc laid out the branches. A comparison with a number that is
+known is one test again (`nuni_float_before`), and a list is sorted by the bits of its `Float`s as one of `Int`s is (`nuni_sort_key`).

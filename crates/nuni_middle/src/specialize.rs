@@ -312,7 +312,7 @@ impl Specializer {
             copied.push(self.from.var(site.name, int));
         }
         if (d.0 as usize) < self.original_defs && self.sort_by_rank == Some(rank)
-            && let Some(body) = self.sort_int(shapes, &copied, span)
+            && let Some(body) = self.sort_number(shapes, &copied, span)
         {
             return Function { site, rank, params: copied, body };
         }
@@ -322,8 +322,8 @@ impl Specializer {
         Function { site, rank, params: copied, body }
     }
 
-    /// Only a projection of an Int can be replaced by reading a slot directly.
-    fn sort_int(&mut self, shapes: &[Shape], params: &[Var], span: ByteRange) -> Option<Term> {
+    /// Only a projection of an `Int` or a `Float` can be replaced by reading a slot directly.
+    fn sort_number(&mut self, shapes: &[Shape], params: &[Var], span: ByteRange) -> Option<Term> {
         let [Shape::Fn(Head::Def(key), held, _), Shape::Any(list)] = shapes else { return None };
         let &[xs] = params else { return None };
         let key = &self.from.defs[*key];
@@ -331,15 +331,20 @@ impl Specializer {
         let core = &self.from.core;
         let Type::Union(UnionId::LIST, args) = &core.types[*list] else { return None };
         let elem = args[0];
-        if !held.is_empty() || self.from.type_of(param) != elem || core.types[key.body.ty] != Type::Int {
+        let prim = match core.types[key.body.ty] {
+            Type::Int => Prim::ListSortInt,
+            Type::Float => Prim::ListSortFloat,
+            _ => return None,
+        };
+        if !held.is_empty() || self.from.type_of(param) != elem {
             return None;
         }
         let (slot, rank) = match key.body.kind {
-            Kind::Var(v) if v == param && core.types[elem] == Type::Int => (0, -1),
+            Kind::Var(v) if v == param => (0, -1),
             Kind::Access { of, field } if of == param => {
                 let Type::Record(names, types) = &core.types[elem] else { return None };
                 let index = names.iter().position(|&name| name == field)?;
-                if core.types[types[index]] != Type::Int {
+                if core.types[types[index]] != core.types[key.body.ty] {
                     return None;
                 }
                 let mut layouts = Shapes::new(core);
@@ -350,14 +355,14 @@ impl Specializer {
             }
             _ => return None,
         };
-        let int = key.body.ty;
+        let int = self.int();
         let args = vec![
             Term::new(Kind::Var(xs), *list, span),
             Term::new(Kind::Int(slot), int, span),
             Term::new(Kind::Int(rank), int, span),
         ];
         let ty = self.from.core.types.arrows(&[*list, int, int], *list);
-        let prim = Term::new(Kind::Prim(Prim::ListSortInt), ty, span);
+        let prim = Term::new(Kind::Prim(prim), ty, span);
         Some(Term::new(Kind::App(Box::new(prim), args), *list, span))
     }
 

@@ -131,11 +131,8 @@ type Int = Int -- NOTE: The compiler provides the real implementation.
     1.602e−19  -- == (1.602 * 10^-19)
     1e3        -- == (1 * 10^3) == 1000
 
-**Historical Note:** The particular details of floats (e.g. `NaN`) are
-specified by [IEEE 754][ieee] which is literally hard-coded into almost all
-CPUs in the world. That means if you think `NaN` is weird, you must
-successfully overtake Intel and AMD with a chip that is not backwards
-compatible with any widely-used assembly language.
+Calculating with them is what [IEEE 754][ieee] says. Comparing them is simpler here: `NaN` is equal
+to itself and greater than every number, so any list can be sorted and any `Float` found again in a `Dict`.
 
 [fp]: https://en.wikipedia.org/wiki/Floating-point_arithmetic
 [ieee]: https://en.wikipedia.org/wiki/IEEE_754

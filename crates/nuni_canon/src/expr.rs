@@ -197,9 +197,8 @@ impl Lower<'_> {
         Some(if is_char { PatLit::Char(id) } else { PatLit::Str(id) })
     }
 
-    /// An expression literal, its value entering the module's expression-literal pool: an `Int` as
-    /// the parser computes it, a `Float` as written, a `String` or `Char` decoded from the text the
-    /// parser keeps, exactly as a pattern spelled alike would be.
+    /// An expression literal, its value entering the module's expression-literal pool: an `Int`'s value,
+    /// a `Float` as written, the bytes of a `String` or `Char`.
     fn expr_literal(&mut self, tok: u32) -> Literal {
         let kind = self.c.tree.token_kind(tok);
         let token = &self.c.source[self.token_bytes(tok).as_usize()];
@@ -213,10 +212,7 @@ impl Lower<'_> {
             TokenKind::String | TokenKind::MultiString => false,
             _ => return Literal::Unit,
         };
-        let es = &mut self.es_text;
-        es.clear();
-        super::literal::text(token, kind, es);
-        let id = hir.lit_texts.push_with(|bytes| nuni_ir::literal::decode(es, bytes));
+        let id = hir.lit_texts.push_with(|bytes| super::literal::text(token, kind, bytes));
         if is_char { Literal::Char(id) } else { Literal::String(id) }
     }
 

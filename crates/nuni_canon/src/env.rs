@@ -76,12 +76,6 @@ impl<T: Copy + PartialEq> Meanings<T> {
             Some(_) => self.rest.push(x),
         }
     }
-
-    /// Replaces every meaning (`Map.insert`).
-    fn set(&mut self, x: T) {
-        self.first = Some(x);
-        self.rest.clear();
-    }
 }
 
 impl Meanings<GlobalRef> {
@@ -157,14 +151,58 @@ struct Import<'a> {
     prefix: Option<Symbol>,
     /// `exposing (..)`.
     open: bool,
+    /// Whether the module writes it, and does not get it as every module does.
+    written: bool,
 }
 
-/// What an explicitly exposed entry does to a name.
+/// How near a name is that means something without its module: one of a nearer import hides the others, so what a module gains
+/// that is imported with `exposing (..)`, or by every module, takes no name away from what is written.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Rank {
+    /// In an `exposing` list.
+    Named,
+    /// Of an `exposing (..)`.
+    Open,
+    /// Of an import that every module gets.
+    Default,
+}
+
+impl Import<'_> {
+    fn rank(&self, named: bool) -> Rank {
+        match (self.written, named) {
+            (false, _) => Rank::Default,
+            (true, true) => Rank::Named,
+            (true, false) => Rank::Open,
+        }
+    }
+}
+
+/// What the nearest imports that have a name give it.
+struct Nearest<T> {
+    rank: Rank,
+    meanings: Meanings<T>,
+}
+
+impl<T: Copy + PartialEq> Nearest<T> {
+    fn new() -> Self {
+        Nearest { rank: Rank::Default, meanings: Meanings::new() }
+    }
+
+    fn add(&mut self, rank: Rank, x: T) {
+        if rank < self.rank {
+            *self = Nearest { rank, meanings: Meanings::new() };
+        }
+        if rank == self.rank {
+            self.meanings.add(x);
+        }
+    }
+}
+
+/// What an explicitly exposed entry is.
 #[derive(Clone, Copy)]
 enum Act {
-    Add(GlobalRef),
-    Set(GlobalRef),
-    SetBinop(Binop),
+    Item(GlobalRef),
+    Binop(Binop),
 }
 
 /// An explicitly exposed name: (namespace or `None` for operators, name, import index, order
@@ -206,11 +244,12 @@ impl<'a> Foreign<'a> {
         iface: &'a Interface,
         prefix: Option<Symbol>,
         open: bool,
+        written: bool,
         exposing: &[Exposed],
     ) -> Vec<(usize, ImportProblem)> {
         self.interfaces.insert(module, iface);
         let at = self.imports.len() as u32;
-        self.imports.push(Import { module, iface, prefix, open });
+        self.imports.push(Import { module, iface, prefix, open, written });
         if open {
             for (i, b) in iface.binops.iter().enumerate() {
                 self.open_binops.push(((b.name, at), binop(module, iface, i)));
@@ -260,7 +299,7 @@ impl<'a> Foreign<'a> {
                     Err(ImportProblem::MethodByName(iface.classes[class as usize].name))
                 }
                 Some(item) => {
-                    self.entry(Some(Ns::Values), name, at, Act::Add(g(item)));
+                    self.entry(Some(Ns::Values), name, at, Act::Item(g(item)));
                     Ok(())
                 }
                 None => Err(ImportProblem::NotFound),
@@ -268,7 +307,7 @@ impl<'a> Foreign<'a> {
             Exposed::Upper { name, open } => {
                 match find(name, &[ItemKind::Union, ItemKind::Alias]) {
                     Some(item) if item.kind() == ItemKind::Union => {
-                        self.entry(Some(Ns::Types), name, at, Act::Set(g(item)));
+                        self.entry(Some(Ns::Types), name, at, Act::Item(g(item)));
                         if open {
                             // A closed union's constructors are not importable: `T(..)` of
                             // one brings none (`I.toPublicUnion`).
@@ -277,7 +316,7 @@ impl<'a> Foreign<'a> {
                                 for &c in &u.ctors {
                                     let ctor = g(ItemRef::new(ItemKind::Ctor, c));
                                     let cname = iface.ctors[c as usize].name;
-                                    self.entry(Some(Ns::Ctors), cname, at, Act::Add(ctor));
+                                    self.entry(Some(Ns::Ctors), cname, at, Act::Item(ctor));
                                 }
                             }
                         }
@@ -285,15 +324,15 @@ impl<'a> Foreign<'a> {
                     }
                     Some(_) if open => Err(ImportProblem::OpenAlias),
                     Some(item) => {
-                        self.entry(Some(Ns::Types), name, at, Act::Set(g(item)));
+                        self.entry(Some(Ns::Types), name, at, Act::Item(g(item)));
                         if iface.aliases[item.index() as usize].record_fields.is_some() {
-                            self.entry(Some(Ns::Ctors), name, at, Act::Add(g(item)));
+                            self.entry(Some(Ns::Ctors), name, at, Act::Item(g(item)));
                         }
                         Ok(())
                     }
                     None => match find(name, &[ItemKind::Class, ItemKind::Ctor]) {
                         Some(item) if item.kind() == ItemKind::Class => {
-                            self.entry(Some(Ns::Classes), name, at, Act::Set(g(item)));
+                            self.entry(Some(Ns::Classes), name, at, Act::Item(g(item)));
                             if !open {
                                 return Ok(());
                             }
@@ -304,7 +343,7 @@ impl<'a> Foreign<'a> {
                             for &m in &c.methods {
                                 let method = g(ItemRef::new(ItemKind::Method, m));
                                 let mname = iface.methods[m as usize].name;
-                                self.entry(Some(Ns::Values), mname, at, Act::Add(method));
+                                self.entry(Some(Ns::Values), mname, at, Act::Item(method));
                             }
                             Ok(())
                         }
@@ -318,7 +357,7 @@ impl<'a> Foreign<'a> {
             }
             Exposed::Operator(op) => match iface.binops.iter().position(|b| b.name == op) {
                 Some(i) => {
-                    self.entry(None, op, at, Act::SetBinop(binop(module, iface, i)));
+                    self.entry(None, op, at, Act::Binop(binop(module, iface, i)));
                     Ok(())
                 }
                 None => Err(ImportProblem::NotFound),
@@ -333,44 +372,34 @@ impl<'a> Foreign<'a> {
         &self.explicit[lo..hi]
     }
 
-    /// An unqualified name: the imports replayed in order, each adding what `exposing (..)`
-    /// brings and then applying its explicit entries.
+    /// An unqualified name, by the nearest imports that have it.
     pub(crate) fn exposed(&self, ns: Ns, name: Symbol) -> Lookup {
-        let mut m = Meanings::new();
         if ns == Ns::Types && name == Symbol::LIST {
-            m.add(GlobalRef::LIST);
+            return Lookup::Found(GlobalRef::LIST);
         }
-        let mut explicit = self.explicit(Some(ns), name).iter().peekable();
-        for (k, imp) in self.imports.iter().enumerate() {
-            if imp.open {
-                for item in named(imp.iface, name).filter(|&r| in_ns(imp.iface, r, ns)) {
-                    m.add(GlobalRef { module: imp.module, item });
-                }
-            }
-            while let Some(&&((.., i, _), act)) = explicit.peek() {
-                if i as usize != k {
-                    break;
-                }
-                match act {
-                    Act::Add(g) => m.add(g),
-                    Act::Set(g) => m.set(g),
-                    Act::SetBinop(_) => {}
-                }
-                explicit.next();
+        let mut m = Nearest::new();
+        for &((.., i, _), act) in self.explicit(Some(ns), name) {
+            if let Act::Item(g) = act {
+                m.add(self.imports[i as usize].rank(true), g);
             }
         }
-        m.lookup()
+        for imp in self.imports.iter().filter(|i| i.open) {
+            for item in named(imp.iface, name).filter(|&r| in_ns(imp.iface, r, ns)) {
+                m.add(imp.rank(false), GlobalRef { module: imp.module, item });
+            }
+        }
+        m.meanings.lookup()
     }
 
-    /// `Prefix.name`: every import under that prefix, whatever it exposes.
+    /// `Prefix.name`: every import under that prefix, whatever it exposes, those that are written first.
     pub(crate) fn qualified(&self, ns: Ns, prefix: Symbol, name: Symbol) -> Lookup {
-        let mut m = Meanings::new();
+        let mut m = Nearest::new();
         for imp in self.imports.iter().filter(|i| i.prefix == Some(prefix)) {
             for item in named(imp.iface, name).filter(|&r| in_ns(imp.iface, r, ns)) {
-                m.add(GlobalRef { module: imp.module, item });
+                m.add(imp.rank(false), GlobalRef { module: imp.module, item });
             }
         }
-        m.lookup()
+        m.meanings.lookup()
     }
 
     /// Every name of `ns` in scope unqualified, to suggest one.
@@ -405,30 +434,19 @@ impl<'a> Foreign<'a> {
         }
     }
 
-    /// An operator: every `exposing (..)` import's, then explicit `(op)` entries replace them.
+    /// An operator, by the nearest imports that have it.
     fn resolve_binop(&self, op: Symbol) -> BinopLookup {
-        let mut m = Meanings::new();
-        // Both lists are in import order; within one import, `exposing (..)` comes first.
-        let lo = self.open_binops.partition_point(|e| e.0.0 < op);
-        let open = &self.open_binops[lo..];
-        let open = &open[..open.partition_point(|e| e.0.0 == op)];
-        let (mut a, mut b) = (open.iter().peekable(), self.explicit(None, op).iter().peekable());
-        loop {
-            match (a.peek(), b.peek()) {
-                (Some(&&((_, i), x)), e) if e.is_none_or(|e| i <= e.0.2) => {
-                    m.add(x);
-                    a.next();
-                }
-                (_, Some(&&(_, act))) => {
-                    if let Act::SetBinop(x) = act {
-                        m.set(x);
-                    }
-                    b.next();
-                }
-                (None, None) => break,
-                (Some(_), None) => unreachable!("the first arm takes it"),
+        let mut m = Nearest::new();
+        for &((.., i, _), act) in self.explicit(None, op) {
+            if let Act::Binop(x) = act {
+                m.add(self.imports[i as usize].rank(true), x);
             }
         }
+        let lo = self.open_binops.partition_point(|e| e.0.0 < op);
+        for &((_, i), x) in self.open_binops[lo..].iter().take_while(|e| e.0.0 == op) {
+            m.add(self.imports[i as usize].rank(false), x);
+        }
+        let m = m.meanings;
         match m.first {
             None => BinopLookup::Missing,
             // One module may export it through several imports.
@@ -440,9 +458,6 @@ impl<'a> Foreign<'a> {
 
 #[cfg(test)]
 mod tests {
-    //! The order rule: `exposing (..)` adds every operator and value by home; an explicit `(op)`
-    //! replaces; an explicit value adds.
-
     use super::*;
     use nuni_ir::{IBinop, IValue, ModuleName, Scheme, TypeId};
 
@@ -485,37 +500,48 @@ mod tests {
     fn exposing_all_of_two_homes_is_ambiguous() {
         let (a, b) = (iface(1), iface(2));
         let mut f = Foreign::new();
-        f.import(a.module, &a, None, true, &[]);
-        f.import(b.module, &b, None, true, &[]);
+        f.import(a.module, &a, None, true, true, &[]);
+        f.import(b.module, &b, None, true, true, &[]);
         f.finish();
         assert_eq!(op_home(&f), Some(None));
         assert!(matches!(f.exposed(Ns::Values, V), Lookup::Ambiguous(_)));
     }
 
     #[test]
-    fn an_explicit_operator_replaces_earlier_imports_only() {
+    fn the_nearest_import_decides_in_any_order() {
         let (a, b) = (iface(1), iface(2));
-        let mut f = Foreign::new();
-        f.import(a.module, &a, None, true, &[]);
-        f.import(b.module, &b, None, false, &[Exposed::Operator(OP), Exposed::Lower(V)]);
-        f.finish();
-        assert_eq!(op_home(&f), Some(Some(2)), "`(op)` replaces");
-        assert!(matches!(f.exposed(Ns::Values, V), Lookup::Ambiguous(_)), "a value adds");
-
-        // A later `exposing (..)` adds to it again.
-        let mut f = Foreign::new();
-        f.import(b.module, &b, None, false, &[Exposed::Operator(OP)]);
-        f.import(a.module, &a, None, true, &[]);
-        f.finish();
-        assert_eq!(op_home(&f), Some(None));
+        let found = |f: &Foreign<'_>| match f.exposed(Ns::Values, V) {
+            Lookup::Found(g) => Some(g.module.0),
+            _ => None,
+        };
+        // Each time `b` is nearer: written in a list, or written at all.
+        for flip in [false, true] {
+            for (a_written, b_open) in [(true, false), (false, false), (false, true)] {
+                let mut f = Foreign::new();
+                let list = [Exposed::Operator(OP), Exposed::Lower(V)];
+                let list = if b_open { &[][..] } else { &list };
+                if flip {
+                    f.import(b.module, &b, Some(V), b_open, true, list);
+                    f.import(a.module, &a, Some(V), true, a_written, &[]);
+                } else {
+                    f.import(a.module, &a, Some(V), true, a_written, &[]);
+                    f.import(b.module, &b, Some(V), b_open, true, list);
+                }
+                f.finish();
+                assert_eq!((op_home(&f), found(&f)), (Some(Some(2)), Some(2)));
+                // Behind one prefix a written import hides what every module gets, and no other.
+                let one = matches!(f.qualified(Ns::Values, V, V), Lookup::Found(g) if g.module == b.module);
+                assert_eq!(one, !a_written);
+            }
+        }
     }
 
     #[test]
     fn one_home_through_two_imports_is_not_ambiguous() {
         let a = iface(1);
         let mut f = Foreign::new();
-        f.import(a.module, &a, None, true, &[]);
-        f.import(a.module, &a, Some(V), false, &[Exposed::Operator(OP)]);
+        f.import(a.module, &a, None, true, true, &[]);
+        f.import(a.module, &a, Some(V), false, true, &[Exposed::Operator(OP)]);
         f.finish();
         assert_eq!(op_home(&f), Some(Some(1)));
         assert!(matches!(f.exposed(Ns::Values, V), Lookup::Found(_)));
