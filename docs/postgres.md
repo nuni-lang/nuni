@@ -282,7 +282,7 @@ for prepared statements.
 
 ## Built
 
-As proposed. 62 tests need no server; 47 more passed with PostgreSQL 19, and with 15 in TLS. Not tried: ARM, PgBouncer. The connections are in one
+As proposed. 62 tests need no server; 50 more passed with PostgreSQL 19, and with 17 in TLS (all but those of `watch` also with 15). Not tried: ARM, PgBouncer. The connections are in one
 module that nothing else looks into, `Postgres.Pool`.
 
 ### Notifications
@@ -297,7 +297,13 @@ All who listen share one connection beside the others, opened for the first of t
 is asked for a sign of life every 30 s, as it may break without a word: a paused server was noticed after 35 s. The streams then fail with `Lost`, and nothing is
 connected again behind the program's back, since notifications may be missing. One that lets 4 MB pile up fails too, and the others go on.
 
-Open: a program that shows a state and follows its changes has to listen first and read the state then, and the stream does not say when it has begun to listen.
+A program that shows a state and follows its changes has to listen first and read the state then, or it misses what comes in between. `watch` does that:
+
+```nuni
+watch : String -> (Database -> Task Error a) -> Database -> Stream Error a
+```
+
+It reads for the first time when the server has said that it tells of the channel, and again after notifications: once for all that came meanwhile.
 
 ### Against Go and Rust
 

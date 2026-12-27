@@ -213,3 +213,9 @@ in Go.
 | `String.trim` removes Unicode spaces too, and formats mean those of ASCII | 1 | open |
 | `String.words ""` is `[ "" ]`, as in Elm | 1 | open |
 | `{ version }` in a pattern is refused in a module with a `version` of its own, so the field of `Cli`'s record is called `release` | 1 | open: shadowing is refused everywhere |
+
+## Building the tests of `postgres`
+
+A new field in a record that much of the package holds has `nuni test` compile nearly all of its C again: 13 s, with 11 C compilers at once and 115 s of processor
+time, where a small change takes 4 to 5 s. Two such builds at once, on a busy computer, did not end in 50 s and looked like tests that hang, as `nuni test` says
+nothing until they have run. It could say that it is building.
