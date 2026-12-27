@@ -260,6 +260,12 @@ fn tls_program_agrees_with_its_out_file() {
     check_programs(&[("Tls", b"")]);
 }
 
+/// Connections that handlers on six cores use in turn, both ways at once.
+#[test]
+fn cores_share_connections() {
+    agrees_on_six_cores_with("TcpShared", &[free_port().to_string()], &[]);
+}
+
 /// Connections in TLS that handlers on six cores use in turn.
 #[test]
 fn cores_share_connections_in_tls() {

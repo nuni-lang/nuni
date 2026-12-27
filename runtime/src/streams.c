@@ -201,7 +201,7 @@ static int64_t nuni_host_noted(int64_t handle) {
 /* The reader may still be taking the request body, or the next request may already be there. */
 static int64_t nuni_host_hangup(int64_t handle, nuni_w then) {
     int fd = nuni_fd(handle);
-    if (fd < 0 || !nuni_watch(fd) || nuni_files[fd].gone) {
+    if (fd < 0 || !nuni_watch(fd, EPOLLRDHUP) || nuni_files[fd].gone) {
         nuni_answers(then, 0, nuni_no_text());
     } else {
         nuni_wait(NUNI_HANGUP, then);

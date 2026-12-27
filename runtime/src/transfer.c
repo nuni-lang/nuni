@@ -113,7 +113,7 @@ static void nuni_transfer_run(nuni_fiber *f) {
             if (error == EINTR) continue;
             if (error == EAGAIN) {
                 int fd = writing ? out : in;
-                if (nuni_watch(fd)) {
+                if (nuni_watch(fd, writing ? NUNI_OUT : NUNI_IN)) {
                     f->waits = writing ? NUNI_WRITES : NUNI_READS;
                     return;
                 }

@@ -452,3 +452,10 @@ Reading takes 1.3 and 1.6 ms of it. Of 60 hostile texts of 50 KB to 1 MB none ta
 
 4.3 MB, 12,000 services with lists, mappings in brackets, quotes and folded texts, as a value of any shape: 81 to 93 ms. Go takes 627 ms (`yaml.v3`) and 653 ms
 (`goccy/go-yaml`). Writing it takes 40 ms. Of 45 hostile texts none takes longer than 27 ms.
+
+## Connections that several cores use
+
+Each core that had waited for a connection once was woken by everything that came on it later. With 10 cores and 10 connections to PostgreSQL 86 % of the events
+were for nobody there. Now epoll is asked for one event at a time, from the moment a second core waits for a connection: 72,400 → 83,500 requests/s with 10 cores,
+56,100 → 70,500 with 4, and 67 → 50 and 47 → 37 µs of processor time for each. One core and servers without such connections are as before (719,000 and
+716,000 requests/s). See [postgres](postgres.md).

@@ -302,8 +302,18 @@ One server that answers with one row by its id, 60 clients, all on one computer,
 A million rows into a list, medians of five: nuni 0.44 s (0.39 s of processor, 107 MB), Go 0.33 s (0.38 s, 166 MB), Rust 0.37 s (0.30 s, 125 MB).
 
 - **What is slow is the package, not the server.** Without a database nuni is as fast as Rust on one core, and faster on ten.
-- **Few connections on many cores:** nuni's threads go to sleep 4.1 times for each request, Go's 0.6 and Rust's 0.8 times (10 cores, 10 connections). The
-  likely reason, not proven yet: a connection belongs to the core that opened it, so a request on another core waits for two of them to wake.
+- **Few connections on many cores** was the worst, and is better since. Each core that had used a connection once was told by the system of everything that came
+  on it from then on: with 10 of each, 86 % of what woke a core was not for it, and nuni's threads went to sleep 4.1 times for a request (Go's 0.6, Rust's 0.8). Now a
+  core asks only while it waits (`nuni_watch` in `runtime/src/host.c`), and they sleep 1.1 times. Measured again, all in one go, medians of three:
+
+  | Cores | Connections | nuni before | nuni now | Go | Rust |
+  | --- | --- | --- | --- | --- | --- |
+  | 1 | 10 | 35,300/s (22 µs) | 35,400/s (22 µs) | 32,500/s (25 µs) | 51,500/s (14 µs) |
+  | 4 | 10 | 56,100/s (47 µs) | 70,500/s (37 µs) | 88,700/s (35 µs) | 133,100/s (21 µs) |
+  | 10 | 10 | 72,400/s (67 µs) | 83,500/s (50 µs) | 105,600/s (54 µs) | 135,000/s (31 µs) |
+  | 12 | 64 | 164,100/s (48 µs) | 169,500/s (44 µs) | 163,600/s (48 µs) | 181,000/s (30 µs) |
+
+  What is left there is probably the wait for a free connection. Several statements at once over one connection would be next.
 - **On one core** a statement costs 16 µs, Go's 13 and Rust's 7. 41 % of nuni's time is in the program itself and 23 % of Rust's; no single function stands out.
 - **Many rows:** nuni needs as much processor time as Go, but takes a third longer. Why was not looked into.
 ## The plan was

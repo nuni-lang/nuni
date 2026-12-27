@@ -608,8 +608,13 @@ typedef struct {
     nuni_fiber *reader, *writer, *hangup;
     /* Watched by epoll; may have something to read; its other end has gone. */
     uint8_t watched, readable, gone, blocks;
-    /* With TLS: reading may wait until it can be written, and writing until it can be read. */
+    /* With TLS: reading may wait until it can be written, and writing until it can be read; and what
+     * of the two it was last. */
     uint8_t both;
+    uint32_t needs;
+    /* Whether epoll tells of it once and only when asked, and what it is asked for now. */
+    uint8_t once_each;
+    uint32_t asked;
     /* Nobody uses it for now, and whether it may come to that (`nuni_host_park`). */
     uint8_t parked, once;
     /* The last read got all it asked for. */
@@ -636,6 +641,8 @@ typedef struct {
     _Atomic(struct nuni_tls *) tls;
 #endif
     uint8_t blocks;
+    /* Whether another thread than that has waited for it (nuni_watch). */
+    atomic_uchar shared;
 } nuni_slot;
 
 #define NUNI_SLOTS 1024
@@ -692,6 +699,7 @@ static int64_t nuni_file_open(int fd, int asks) {
     }
     slot->blocks = asks && nuni_blocks(fd);
     slot->owner = &nuni_host;
+    slot->shared = 0;
     uint64_t use = (slot->use | 1) + 2;
     atomic_store_explicit(&slot->use, use, memory_order_release);
     return nuni_handle(fd, use);
@@ -712,9 +720,31 @@ static int nuni_blocks(int fd) {
     return flags >= 0 && !(flags & O_NONBLOCK) && !(fstat(fd, &s) == 0 && S_ISREG(s.st_mode));
 }
 
-/* Whether epoll will tell when `fd` can be used; if not, it always can. */
-static int nuni_watch(int fd) {
+enum { NUNI_IN = EPOLLIN | EPOLLRDHUP, NUNI_OUT = EPOLLOUT };
+
+/* Has epoll tell this thread once of a descriptor that others use too, if `what` is so or becomes so. */
+static int nuni_ask(int fd, nuni_file *file, uint32_t what) {
+    if (file->both && what & (EPOLLIN | EPOLLOUT)) what = file->needs;
+    what |= file->asked;
+    if (file->once_each && what == file->asked) return 1;
+    struct epoll_event e = {.events = what | EPOLLONESHOT, .data.u64 = (uint64_t)nuni_handle(fd, file->use)};
+    if (epoll_ctl(nuni_host.epoll, file->watched ? EPOLL_CTL_MOD : EPOLL_CTL_ADD, fd, &e) != 0) return 0;
+    file->watched = file->once_each = 1;
+    file->asked = what;
+    return 1;
+}
+
+/* Whether epoll will tell when `fd` can be used, for NUNI_IN or NUNI_OUT; if not, it always can.
+ *
+ * It tells the one thread that uses a descriptor of each change, asked once for all. Of one that several use,
+ * such as a connection to a database, each would be woken by what is for one of them: they ask each time they wait. */
+static int nuni_watch(int fd, uint32_t what) {
     nuni_file *file = nuni_file_of(fd);
+    nuni_slot *slot = nuni_slot_of(fd);
+    nuni_hosting *owner = slot->owner;
+    /* The standard streams are nobody's. */
+    if (owner && owner != &nuni_host && !slot->shared) slot->shared = 1;
+    if (slot->shared) return nuni_ask(fd, file, what);
     if (file->watched) return 1;
     struct epoll_event e = {.events = EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET, .data.u64 = (uint64_t)nuni_handle(fd, file->use)};
     if (epoll_ctl(nuni_host.epoll, EPOLL_CTL_ADD, fd, &e) != 0) return 0;
@@ -743,7 +773,9 @@ NUNI_OWN struct {
 } nuni_in;
 
 /* Waits, if `fd` can be waited for. */
-static int nuni_again(int fd) { return errno == EINTR ? 1 : errno == EAGAIN && nuni_watch(fd) ? 0 : -1; }
+static int nuni_again(int fd, uint32_t what) {
+    return errno == EINTR ? 1 : errno == EAGAIN && nuni_watch(fd, what) ? 0 : -1;
+}
 
 /* A large read, when the bytes are already waiting, can go straight into the result.
  * Do not allocate for bytes that a peer has only promised. */
@@ -799,7 +831,7 @@ static void nuni_try_read(nuni_fiber *f) {
         ssize_t n = -1;
         errno = EAGAIN;
         int last = f->idle && nuni_draining;
-        if (file->blocks ? nuni_can(fd, POLLIN) || !nuni_watch(fd) : file->readable || !file->watched || last || NUNI_HAS_TLS(fd)) {
+        if (file->blocks ? nuni_can(fd, POLLIN) || !nuni_watch(fd, NUNI_IN) : file->readable || !file->watched || last || NUNI_HAS_TLS(fd)) {
             if (f->op == NUNI_ACCEPT) {
                 n = accept4(fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
             } else {
@@ -843,7 +875,7 @@ static void nuni_try_read(nuni_fiber *f) {
             }
         }
         if (n < 0) {
-            int next = nuni_again(fd);
+            int next = nuni_again(fd, NUNI_IN);
             if (next > 0) continue;
             if (next == 0) {
                 if (!file->gone) file->readable = 0;
@@ -912,7 +944,7 @@ static void nuni_try_write(nuni_fiber *f) {
                 {(void *)nuni_str_bytes(body), (size_t)nuni_str_len(body)}
             };
             n = writev(fd, parts, 2);
-        } else if (!file->blocks || nuni_can(fd, POLLOUT) || !nuni_watch(fd)) {
+        } else if (!file->blocks || nuni_can(fd, POLLOUT) || !nuni_watch(fd, NUNI_OUT)) {
             /* A pipe with room has it for this much. */
             if (file->blocks && left > 4096) left = 4096;
             n = nuni_file_write(fd, nuni_str_bytes(body) + (f->code - prefix), left);
@@ -921,7 +953,7 @@ static void nuni_try_write(nuni_fiber *f) {
             f->code += n;
             continue;
         }
-        int next = nuni_again(fd);
+        int next = nuni_again(fd, NUNI_OUT);
         if (next > 0) continue;
         if (next == 0) {
             f->waits = NUNI_WRITES;
@@ -968,13 +1000,13 @@ static void nuni_try_line(nuni_fiber *f) {
         }
         ssize_t n = -1;
         errno = EAGAIN;
-        if (!file->blocks || nuni_can(0, POLLIN) || !nuni_watch(0))
+        if (!file->blocks || nuni_can(0, POLLIN) || !nuni_watch(0, NUNI_IN))
             n = read(0, nuni_in.bytes + nuni_in.len, NUNI_CHUNK);
         if (n > 0) {
             nuni_in.len += (size_t)n;
             continue;
         }
-        int next = n == 0 ? -1 : nuni_again(0);
+        int next = n == 0 ? -1 : nuni_again(0, NUNI_IN);
         if (next == 0) {
             f->waits = NUNI_READS;
             file->reader = f;
@@ -1883,7 +1915,7 @@ static int64_t nuni_connect(int fd, const struct sockaddr *at, socklen_t size, n
         nuni_answers(then, handle, nuni_no_text());
         return 0;
     }
-    nuni_watch(nuni_fd(handle));
+    nuni_watch(nuni_fd(handle), NUNI_OUT);
     nuni_host.now->holds = 1;
     nuni_operate(handle, NUNI_CONNECT, handle, nuni_no_text(), then);
     return 0;
@@ -2210,7 +2242,7 @@ static int64_t nuni_host_once(int64_t handle) {
 static int64_t nuni_host_park(int64_t handle, nuni_w place) {
     int fd = nuni_fd(handle);
     nuni_file *file = fd < 0 ? NULL : nuni_file_of(fd);
-    if (file == NULL || file->once || file->back || file->gone || file->reader || file->writer || !nuni_watch(fd)
+    if (file == NULL || file->once || file->back || file->gone || file->reader || file->writer || !nuni_watch(fd, NUNI_IN) || file->once_each
         || file->use >> 1 >= UINT32_MAX - 1) {
         nuni_drop(place);
         nuni_host_close(handle);
@@ -2261,6 +2293,18 @@ static int64_t nuni_host_unpark(nuni_w place) {
     return found;
 }
 
+/* After an event of a descriptor: if several threads use it, asks again for what fibers still wait for, and
+ * for nothing if none does. */
+static void nuni_ask_again(int64_t handle) {
+    int fd = nuni_fd(handle);
+    if (fd < 0 || !nuni_slot_of(fd)->shared) return;
+    nuni_file *file = nuni_file_of(fd);
+    uint32_t what = file->hangup ? EPOLLRDHUP : 0;
+    if (file->reader && file->reader->waits == NUNI_READS) what |= NUNI_IN;
+    if (file->writer && file->writer->waits == NUNI_WRITES) what |= NUNI_OUT;
+    if (what || !file->once_each) nuni_ask(fd, file, what);
+}
+
 static void nuni_poll(int timeout) {
     struct epoll_event events[256];
     int n = epoll_wait(nuni_host.epoll, events, 256, timeout);
@@ -2285,6 +2329,7 @@ static void nuni_poll(int timeout) {
         int fd = nuni_fd((int64_t)handle);
         if (fd < 0) continue;
         nuni_file *file = nuni_file_of(fd);
+        file->asked = 0;
         if (file->both) {
             file->both = 0;
             what |= EPOLLIN | EPOLLOUT;
@@ -2323,6 +2368,7 @@ static void nuni_poll(int timeout) {
             if (nuni_fd((int64_t)handle) == fd) nuni_tls_finish(fd, 1);
 #endif
         }
+        nuni_ask_again((int64_t)handle);
     }
 }
 

@@ -71,6 +71,8 @@ with its error. The runtime (`runtime/src/host.c`) keeps the fibers, timers, des
   should not read standard input.
 - Each core gives back most of its empty pages before it sleeps, since no other thread can. A file is closed by
   the thread that opened it alone. A process that may open few files or map little gets fewer cores.
+- A connection that several cores use, such as one to a database, tells a core of what comes only while that core waits for it. One that a single
+  core uses is asked for once.
 - `Http` is written in nuni on `Tcp`: HTTP/1.1, connections kept open, and bodies
   that are [streams](streams.md) both ways. A request whose
   length is ambiguous is refused.

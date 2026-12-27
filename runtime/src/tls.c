@@ -119,7 +119,9 @@ static int nuni_tls_waits(struct nuni_tls *t, int result) {
     int why = SSL_get_error(t->ssl, result);
     if (why == SSL_ERROR_WANT_WRITE || why == SSL_ERROR_WANT_READ) {
         /* Which of the two is not always what the fiber does, so either wakes it. */
-        nuni_file_of(t->fd)->both = 1;
+        nuni_file *file = nuni_file_of(t->fd);
+        file->both = 1;
+        file->needs = why == SSL_ERROR_WANT_WRITE ? NUNI_OUT : NUNI_IN;
         return 1;
     }
     t->failed = t->error ? t->error : t->eof ? ECONNRESET : EPROTO;
@@ -185,7 +187,7 @@ static int nuni_tls_finish(int fd, int again) {
     struct nuni_tls *t = nuni_tls_hold(fd, nuni_file_of(fd)->use);
     if (t == NULL) return 0;
     if (!again || t->ending) nuni_tls_say_end(t);
-    if (t->ending) nuni_watch(fd);
+    if (t->ending) nuni_watch(fd, NUNI_OUT);
     pthread_mutex_unlock(&t->lock);
     return 1;
 }
@@ -250,7 +252,7 @@ static void nuni_tls_try(nuni_fiber *f) {
     } else {
         ERR_clear_error();
         int result = SSL_connect(t->ssl);
-        if (result != 1 && nuni_tls_waits(t, result) && nuni_watch(fd)) {
+        if (result != 1 && nuni_tls_waits(t, result) && nuni_watch(fd, NUNI_IN)) {
             pthread_mutex_unlock(&t->lock);
             f->waits = NUNI_READS;
             file->reader = f;

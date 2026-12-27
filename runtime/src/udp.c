@@ -84,7 +84,7 @@ static void nuni_packets_in(nuni_fiber *f) {
                                                   .msg_iov = &parts[i], .msg_iovlen = 1}};
         }
         n = recvmmsg(fd, all, NUNI_PACKETS, 0, NULL);
-    } while (n < 0 && nuni_again(fd) > 0);
+    } while (n < 0 && nuni_again(fd, NUNI_IN) > 0);
     if (n < 0 && errno == EAGAIN && file->watched) {
         file->readable = 0;
         f->waits = NUNI_READS;
@@ -135,7 +135,7 @@ static void nuni_packets_out(nuni_fiber *f) {
         int n = sendmmsg(fd, all, count, MSG_NOSIGNAL);
         for (int i = 0; i < n; i++) f->code += (int64_t)(sizeof(nuni_packet) + parts[i].iov_len);
         if (n >= 0) continue;
-        int next = nuni_again(fd);
+        int next = nuni_again(fd, NUNI_OUT);
         if (next > 0) continue;
         if (next == 0) {
             f->waits = NUNI_WRITES;
