@@ -183,7 +183,12 @@ static int answer(conn *c) {
         if (is_get) many(c, number);
     } else if (strcmp(path, "/forever") == 0) {
         say(c, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n");
-        while (write(c->fd, "10\r\n0123456789abcdef\r\n", 22) == 22) {}
+        // Pieces of 1,000 bytes: with ones of 16, a slow machine needs longer than a client waits.
+        char piece[1007];
+        memcpy(piece, "3e8\r\n", 5);
+        memset(piece + 5, 'x', 1000);
+        memcpy(piece + 1005, "\r\n", 2);
+        while (write(c->fd, piece, sizeof piece) == sizeof piece) {}
         return 0;
     } else if (strcmp(path, "/continue") == 0) {
         say(c, "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: x\r\n\r\n");
