@@ -1,0 +1,76 @@
+module HtmlTest exposing (attributes, pages, scripts, texts)
+
+import Expect
+import Html exposing (Html, text)
+import Html.Attributes as Attr
+import Test exposing (Test, describe, test)
+
+
+is : String -> Html -> String -> Test
+is name html expected =
+    test name <| \_ -> Html.toString html |> Expect.equal expected
+
+
+texts : Test
+texts =
+    describe "text"
+        [ is "is escaped" (Html.p [] [ text "<b>Tom & \"Jerry's\"</b> é" ]) "<p>&lt;b&gt;Tom &amp; &quot;Jerry&#39;s&quot;&lt;/b&gt; é</p>"
+        , is "can be long" (text (String.repeat 100 "0123456789<")) (String.repeat 100 "0123456789&lt;")
+        , is "is not escaped if raw" (Html.div [] [ Html.raw "<b>x</b>", Html.empty ]) "<div><b>x</b></div>"
+        , is "keeps a line break at the start" (Html.pre [] [ text "\na" ]) "<pre>\n\na</pre>"
+        , is "needs no other one" (Html.pre [] [ text "a\n" ]) "<pre>a\n</pre>"
+        ]
+
+
+attributes : Test
+attributes =
+    describe "attributes"
+        [ is "are escaped" (Html.input [ Attr.value "\"><script>" ]) "<input value=\"&quot;&gt;&lt;script&gt;\">"
+        , is "are there or not"
+            (Html.input [ Attr.type "checkbox", Attr.checked True, Attr.disabled False ])
+            "<input type=\"checkbox\" checked>"
+        , is "of numbers" (Html.td [ Attr.colspan 2 ] []) "<td colspan=\"2\"></td>"
+        , is "classes come together"
+            (Html.p [ Attr.class "a", Attr.id "x", Attr.classList [ ( "b", True ), ( "c", False ), ( "d", True ) ] ] [])
+            "<p id=\"x\" class=\"a b d\"></p>"
+        , is "no class is no attribute" (Html.p [ Attr.classList [ ( "b", False ) ] ] []) "<p></p>"
+        , is "styles come together"
+            (Html.p [ Attr.style "width" "4%", Attr.style "color" "red" ] [])
+            "<p style=\"width: 4%; color: red\"></p>"
+        , is "of one's own"
+            (Html.p [ Attr.data "id" "7", Attr.aria "label" "x", Attr.attribute "is" "y" ] [])
+            "<p data-id=\"7\" aria-label=\"x\" is=\"y\"></p>"
+        ]
+
+
+scripts : Test
+scripts =
+    describe "addresses"
+        ([ "javascript:alert(1)"
+         , "JavaScript:alert(1)"
+         , " \u{0001}java\nscript\t:alert(1)"
+         , "vbscript:x"
+         , "data:text/html,<script>"
+         ]
+            |> List.map
+                (\address ->
+                    is ("that run a script are left out: " ++ Debug.toString address)
+                        (Html.div [] [ Html.a [ Attr.href address ] [], Html.form [ Attr.action address ] [], Html.a [ Attr.attribute "HREF" address ] [] ])
+                        "<div><a></a><form></form><a></a></div>"
+                )
+        )
+
+
+pages : Test
+pages =
+    describe "pages"
+        [ test "have what all need" <|
+            \_ ->
+                Html.document { language = "en", title = "A & B", head = [ Html.link [ Attr.rel "stylesheet", Attr.href "/style.css" ] ] }
+                    [ Html.main [] [ Html.a [ Attr.href "/x?a=1&b=javascript:" ] [ text "x" ] ] ]
+                    |> Expect.equal
+                        ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+                            ++ "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>A &amp; B</title>"
+                            ++ "<link rel=\"stylesheet\" href=\"/style.css\"></head><body><main><a href=\"/x?a=1&amp;b=javascript:\">x</a></main></body></html>"
+                        )
+        ]

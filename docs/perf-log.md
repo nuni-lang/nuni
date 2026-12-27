@@ -378,3 +378,19 @@ Packets of 100 bytes sent back, server and client each on a core, against `recvf
 | 64 | 209,000–224,000/s | 207,000/s |
 
 With one at a time, nuni waits in epoll, where the C program waits in `recvfrom` itself. 5 MB of memory at most.
+
+## Pages
+
+The package `nuni/html`, a table of 10 rows (2.7 KB) and one of 1,000 (262 KB), 52 to 55 MB in all, on one core. Go 1.27 makes the
+same bytes:
+
+| | 10 rows | 1,000 rows |
+| --- | --- | --- |
+| `nuni/html` | 238 ms | 218 ms |
+| Go, `html/template` | 1,280 ms | 1,190 ms |
+| Go, strings written by hand | 98 ms | 102 ms |
+
+An element is a value of a type, written at the end when all are there. As functions that write at the end of one buffer they took 250 ms where
+values took 210 (both before the byte searches), and as strings put together, which `tally` did, 370. `Bytes.indexOfAny` for escaping took the
+values to 190. Of the time now, about a third goes to adding short texts such as `<` and `td` to the buffer one by one, and about a tenth to freeing
+the elements. `tally`'s page of statistics takes 0.12 ms, before 0.14.

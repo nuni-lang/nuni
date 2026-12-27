@@ -1,2 +1,5 @@
 [project]
 name = "site"
+
+[dependencies]
+"nuni/html" = { path = "../../packages/html" }

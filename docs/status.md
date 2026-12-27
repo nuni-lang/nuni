@@ -21,6 +21,10 @@ and against what, is in the [performance log](perf-log.md); what was awkward is 
 - `watch`: asks addresses whether they are up, and tells a webhook when one is not.
 - `site`: makes a site of `docs/`. `grep`: finds text in files.
 
+**Packages in `packages/`**
+
+- `html`: pages, written as in Elm. `token`: signed tokens.
+
 **In short**
 
 - The 18 small programs take about as long as their Rust counterparts, `bench/compiler` about 1.6 times as long.
@@ -28,6 +32,6 @@ and against what, is in the [performance log](perf-log.md); what was awkward is 
 
 **Open**
 
-- Pages, forms and cookies: [proposed](web-pages.md). Files in forms, live events for the client, HTTPS in the server, PostgreSQL.
+- Forms and cookies: [proposed](web-pages.md). Files in forms, live events for the client, HTTPS in the server, PostgreSQL.
   What needed C is done: [the plan](native.md), and so are [time and specific types](time.md).
 - Endless recursion does not name its function. Unused imports are not reported.

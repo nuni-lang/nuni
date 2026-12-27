@@ -1,0 +1,706 @@
+module Html.Attributes exposing
+    ( class, classList, style, attribute, aria, data
+    , id, title, lang, dir, role, hidden, tabindex, accesskey, contenteditable, draggable, spellcheck, popover
+    , href, src, target, rel, download, hreflang, media, integrity, crossorigin, referrerpolicy, async, defer, nonce
+    , alt, width, height, srcset, sizes, loading, poster, autoplay, controls, loop, muted, preload, kind, srclang, default, sandbox, allow
+    , action, method, enctype, novalidate, autocomplete, acceptCharset
+    , type, name, value, placeholder, checked, selected, disabled, readonly, required, multiple, autofocus, pattern, min, max, step, minlength, maxlength, size, rows, cols, wrap, accept, inputmode, list, for, form, formaction, formmethod, label
+    , start, reversed, colspan, rowspan, span, scope, headers, datetime, cite, open
+    , content, charset, httpEquiv
+    )
+
+{-| Attributes of `Html`'s elements. Their values are escaped. One that is only there or not takes a `Bool`:
+
+    Html.input [ Attr.type "checkbox", Attr.name "news", Attr.checked wantsNews ]
+
+An address that would run a script (`javascript:`) is left out, with its attribute.
+
+@docs class, classList, style, attribute, aria, data
+
+
+# Any element
+
+@docs id, title, lang, dir, role, hidden, tabindex, accesskey, contenteditable, draggable, spellcheck, popover
+
+
+# Links and other files
+
+@docs href, src, target, rel, download, hreflang, media, integrity, crossorigin, referrerpolicy, async, defer, nonce
+
+
+# Pictures, sound and other pages
+
+@docs alt, width, height, srcset, sizes, loading, poster, autoplay, controls, loop, muted, preload, kind, srclang, default, sandbox, allow
+
+
+# Forms
+
+@docs action, method, enctype, novalidate, autocomplete, acceptCharset
+
+
+# What is filled in
+
+@docs type, name, value, placeholder, checked, selected, disabled, readonly, required, multiple, autofocus, pattern, min, max, step, minlength, maxlength, size, rows, cols, wrap, accept, inputmode, list, for, form, formaction, formmethod, label
+
+
+# Lists, tables and the rest
+
+@docs start, reversed, colspan, rowspan, span, scope, headers, datetime, cite, open
+
+
+# In the head
+
+@docs content, charset, httpEquiv
+
+-}
+
+import Html exposing (Attribute)
+import Html.Writing as Writing
+
+
+{-| One or more, with spaces between. If an element has this several times all of them count.
+-}
+class : String -> Attribute
+class =
+    Writing.Class
+
+
+{-| Those that are `True`.
+
+    Attr.classList [ ( "page", True ), ( "is-chosen", chosen == page ) ]
+
+-}
+classList : List ( String, Bool ) -> Attribute
+classList classes =
+    List.filter Tuple.second classes |> List.map Tuple.first |> String.join " " |> Writing.Class
+
+
+{-| One property of the element's style, and there can be several. The value is the program's, not a visitor's: it could go on to other
+properties.
+
+    Attr.style "width" (String.fromInt percent ++ "%")
+
+-}
+style : String -> String -> Attribute
+style property given =
+    Writing.Style (property ++ ": " ++ given)
+
+
+{-| An attribute of any name. The name is the program's, never a visitor's.
+-}
+attribute : String -> String -> Attribute
+attribute key given =
+    if List.member (String.toLower key) [ "href", "src", "action", "formaction", "poster", "cite", "xlink:href" ] then
+        Writing.address key given
+
+    else
+        Writing.Attribute key given
+
+
+{-| For those who do not see the page: `aria "label" "Close"` is `aria-label="Close"`.
+-}
+aria : String -> String -> Attribute
+aria key =
+    Writing.Attribute ("aria-" ++ key)
+
+
+{-| For a script of the page: `data "id" "7"` is `data-id="7"`.
+-}
+data : String -> String -> Attribute
+data key =
+    Writing.Attribute ("data-" ++ key)
+
+
+flag : String -> Bool -> Attribute
+flag key isThere =
+    if isThere then
+        Writing.Flag key
+
+    else
+        Writing.Absent
+
+
+number : String -> Int -> Attribute
+number key given =
+    Writing.Attribute key (String.fromInt given)
+
+
+{-| Without it these may be on, so `False` is written too.
+-}
+choice : String -> Bool -> Attribute
+choice key isOn =
+    Writing.Attribute key (if isOn then "true" else "false")
+
+
+
+-- ANY ELEMENT
+
+
+{-| -}
+id : String -> Attribute
+id =
+    Writing.Attribute "id"
+
+
+{-| -}
+title : String -> Attribute
+title =
+    Writing.Attribute "title"
+
+
+{-| -}
+lang : String -> Attribute
+lang =
+    Writing.Attribute "lang"
+
+
+{-| -}
+dir : String -> Attribute
+dir =
+    Writing.Attribute "dir"
+
+
+{-| -}
+role : String -> Attribute
+role =
+    Writing.Attribute "role"
+
+
+{-| -}
+hidden : Bool -> Attribute
+hidden =
+    flag "hidden"
+
+
+{-| -}
+tabindex : Int -> Attribute
+tabindex =
+    number "tabindex"
+
+
+{-| -}
+accesskey : String -> Attribute
+accesskey =
+    Writing.Attribute "accesskey"
+
+
+{-| -}
+contenteditable : Bool -> Attribute
+contenteditable =
+    choice "contenteditable"
+
+
+{-| -}
+draggable : Bool -> Attribute
+draggable =
+    choice "draggable"
+
+
+{-| -}
+spellcheck : Bool -> Attribute
+spellcheck =
+    choice "spellcheck"
+
+
+{-| -}
+popover : String -> Attribute
+popover =
+    Writing.Attribute "popover"
+
+
+
+-- LINKS AND OTHER FILES
+
+
+{-| -}
+href : String -> Attribute
+href =
+    Writing.address "href"
+
+
+{-| -}
+src : String -> Attribute
+src =
+    Writing.address "src"
+
+
+{-| -}
+target : String -> Attribute
+target =
+    Writing.Attribute "target"
+
+
+{-| -}
+rel : String -> Attribute
+rel =
+    Writing.Attribute "rel"
+
+
+{-| The file's name for who saves it; empty for the one it has.
+-}
+download : String -> Attribute
+download =
+    Writing.Attribute "download"
+
+
+{-| -}
+hreflang : String -> Attribute
+hreflang =
+    Writing.Attribute "hreflang"
+
+
+{-| -}
+media : String -> Attribute
+media =
+    Writing.Attribute "media"
+
+
+{-| -}
+integrity : String -> Attribute
+integrity =
+    Writing.Attribute "integrity"
+
+
+{-| -}
+crossorigin : String -> Attribute
+crossorigin =
+    Writing.Attribute "crossorigin"
+
+
+{-| -}
+referrerpolicy : String -> Attribute
+referrerpolicy =
+    Writing.Attribute "referrerpolicy"
+
+
+{-| -}
+async : Bool -> Attribute
+async =
+    flag "async"
+
+
+{-| -}
+defer : Bool -> Attribute
+defer =
+    flag "defer"
+
+
+{-| -}
+nonce : String -> Attribute
+nonce =
+    Writing.Attribute "nonce"
+
+
+
+-- PICTURES, SOUND AND OTHER PAGES
+
+
+{-| -}
+alt : String -> Attribute
+alt =
+    Writing.Attribute "alt"
+
+
+{-| -}
+width : Int -> Attribute
+width =
+    number "width"
+
+
+{-| -}
+height : Int -> Attribute
+height =
+    number "height"
+
+
+{-| -}
+srcset : String -> Attribute
+srcset =
+    Writing.Attribute "srcset"
+
+
+{-| -}
+sizes : String -> Attribute
+sizes =
+    Writing.Attribute "sizes"
+
+
+{-| -}
+loading : String -> Attribute
+loading =
+    Writing.Attribute "loading"
+
+
+{-| -}
+poster : String -> Attribute
+poster =
+    Writing.address "poster"
+
+
+{-| -}
+autoplay : Bool -> Attribute
+autoplay =
+    flag "autoplay"
+
+
+{-| -}
+controls : Bool -> Attribute
+controls =
+    flag "controls"
+
+
+{-| -}
+loop : Bool -> Attribute
+loop =
+    flag "loop"
+
+
+{-| -}
+muted : Bool -> Attribute
+muted =
+    flag "muted"
+
+
+{-| -}
+preload : String -> Attribute
+preload =
+    Writing.Attribute "preload"
+
+
+{-| -}
+kind : String -> Attribute
+kind =
+    Writing.Attribute "kind"
+
+
+{-| -}
+srclang : String -> Attribute
+srclang =
+    Writing.Attribute "srclang"
+
+
+{-| -}
+default : Bool -> Attribute
+default =
+    flag "default"
+
+
+{-| -}
+sandbox : String -> Attribute
+sandbox =
+    Writing.Attribute "sandbox"
+
+
+{-| -}
+allow : String -> Attribute
+allow =
+    Writing.Attribute "allow"
+
+
+
+-- FORMS
+
+
+{-| -}
+action : String -> Attribute
+action =
+    Writing.address "action"
+
+
+{-| -}
+method : String -> Attribute
+method =
+    Writing.Attribute "method"
+
+
+{-| -}
+enctype : String -> Attribute
+enctype =
+    Writing.Attribute "enctype"
+
+
+{-| -}
+novalidate : Bool -> Attribute
+novalidate =
+    flag "novalidate"
+
+
+{-| Such as `off`, `email` or `current-password`.
+-}
+autocomplete : String -> Attribute
+autocomplete =
+    Writing.Attribute "autocomplete"
+
+
+{-| -}
+acceptCharset : String -> Attribute
+acceptCharset =
+    Writing.Attribute "accept-charset"
+
+
+
+-- WHAT IS FILLED IN
+
+
+{-| -}
+type : String -> Attribute
+type =
+    Writing.Attribute "type"
+
+
+{-| -}
+name : String -> Attribute
+name =
+    Writing.Attribute "name"
+
+
+{-| -}
+value : String -> Attribute
+value =
+    Writing.Attribute "value"
+
+
+{-| -}
+placeholder : String -> Attribute
+placeholder =
+    Writing.Attribute "placeholder"
+
+
+{-| -}
+checked : Bool -> Attribute
+checked =
+    flag "checked"
+
+
+{-| -}
+selected : Bool -> Attribute
+selected =
+    flag "selected"
+
+
+{-| -}
+disabled : Bool -> Attribute
+disabled =
+    flag "disabled"
+
+
+{-| -}
+readonly : Bool -> Attribute
+readonly =
+    flag "readonly"
+
+
+{-| -}
+required : Bool -> Attribute
+required =
+    flag "required"
+
+
+{-| -}
+multiple : Bool -> Attribute
+multiple =
+    flag "multiple"
+
+
+{-| -}
+autofocus : Bool -> Attribute
+autofocus =
+    flag "autofocus"
+
+
+{-| -}
+pattern : String -> Attribute
+pattern =
+    Writing.Attribute "pattern"
+
+
+{-| The least there may be. It is a text, as it can be of a date.
+-}
+min : String -> Attribute
+min =
+    Writing.Attribute "min"
+
+
+{-| -}
+max : String -> Attribute
+max =
+    Writing.Attribute "max"
+
+
+{-| -}
+step : String -> Attribute
+step =
+    Writing.Attribute "step"
+
+
+{-| -}
+minlength : Int -> Attribute
+minlength =
+    number "minlength"
+
+
+{-| -}
+maxlength : Int -> Attribute
+maxlength =
+    number "maxlength"
+
+
+{-| -}
+size : Int -> Attribute
+size =
+    number "size"
+
+
+{-| -}
+rows : Int -> Attribute
+rows =
+    number "rows"
+
+
+{-| -}
+cols : Int -> Attribute
+cols =
+    number "cols"
+
+
+{-| -}
+wrap : String -> Attribute
+wrap =
+    Writing.Attribute "wrap"
+
+
+{-| -}
+accept : String -> Attribute
+accept =
+    Writing.Attribute "accept"
+
+
+{-| -}
+inputmode : String -> Attribute
+inputmode =
+    Writing.Attribute "inputmode"
+
+
+{-| The `id` of a `datalist`.
+-}
+list : String -> Attribute
+list =
+    Writing.Attribute "list"
+
+
+{-| The `id` of what a `label` is of.
+-}
+for : String -> Attribute
+for =
+    Writing.Attribute "for"
+
+
+{-| The `id` of the `form` it belongs to.
+-}
+form : String -> Attribute
+form =
+    Writing.Attribute "form"
+
+
+{-| -}
+formaction : String -> Attribute
+formaction =
+    Writing.address "formaction"
+
+
+{-| -}
+formmethod : String -> Attribute
+formmethod =
+    Writing.Attribute "formmethod"
+
+
+{-| -}
+label : String -> Attribute
+label =
+    Writing.Attribute "label"
+
+
+
+-- LISTS, TABLES AND THE REST
+
+
+{-| -}
+start : Int -> Attribute
+start =
+    number "start"
+
+
+{-| -}
+reversed : Bool -> Attribute
+reversed =
+    flag "reversed"
+
+
+{-| -}
+colspan : Int -> Attribute
+colspan =
+    number "colspan"
+
+
+{-| -}
+rowspan : Int -> Attribute
+rowspan =
+    number "rowspan"
+
+
+{-| -}
+span : Int -> Attribute
+span =
+    number "span"
+
+
+{-| -}
+scope : String -> Attribute
+scope =
+    Writing.Attribute "scope"
+
+
+{-| -}
+headers : String -> Attribute
+headers =
+    Writing.Attribute "headers"
+
+
+{-| -}
+datetime : String -> Attribute
+datetime =
+    Writing.Attribute "datetime"
+
+
+{-| -}
+cite : String -> Attribute
+cite =
+    Writing.address "cite"
+
+
+{-| -}
+open : Bool -> Attribute
+open =
+    flag "open"
+
+
+
+-- IN THE HEAD
+
+
+{-| -}
+content : String -> Attribute
+content =
+    Writing.Attribute "content"
+
+
+{-| -}
+charset : String -> Attribute
+charset =
+    Writing.Attribute "charset"
+
+
+{-| -}
+httpEquiv : String -> Attribute
+httpEquiv =
+    Writing.Attribute "http-equiv"

@@ -1,0 +1,108 @@
+module Rendered exposing (document)
+
+{-| Markdown as HTML.
+-}
+
+import Html exposing (Html, text)
+import Html.Attributes as Attr
+import Markdown exposing (Block(..), Inline(..))
+
+
+type alias Links =
+    { follow : String -> Maybe String, code : String -> Maybe String }
+
+
+{-| The blocks as HTML, each link leading where the function says; `Nothing` leaves its text.
+-}
+document : Links -> List Block -> List Html
+document links blocks =
+    blocks |> List.map (block links) |> lines
+
+
+lines : List Html -> List Html
+lines parts =
+    List.intersperse (text "\n") parts
+
+
+block : Links -> Block -> Html
+block links one =
+    let
+        inline =
+            spans links
+
+        row cell cells =
+            Html.tr [] (List.map (inline >> cell []) cells)
+    in
+    case one of
+        Heading level title ->
+            Html.element ("h" ++ String.fromInt level) [ Attr.id (Markdown.slug title) ] (inline title)
+
+        Paragraph inside ->
+            Html.p [] (inline inside)
+
+        Code language code ->
+            Html.pre [] [ Html.code [ Attr.class language ] [ text code ] ]
+
+        Quote inside ->
+            Html.blockquote [] (document links inside)
+
+        Items ordered items ->
+            (if ordered then Html.ol else Html.ul) [] (lines (List.map (item links >> Html.li []) items))
+
+        Table header rows ->
+            Html.table [] [ Html.thead [] [ row Html.th header ], Html.tbody [] (lines (List.map (row Html.td) rows)) ]
+
+        Definition name ->
+            Html.h2 [ Attr.id name ] [ Html.code [] [ text name ] ]
+
+        Anchor id ->
+            Html.a [ Attr.id id ] []
+
+        Rule ->
+            Html.hr []
+
+
+{-| An item of one paragraph is only its text; so is the first paragraph of a longer one.
+-}
+item : Links -> List Block -> List Html
+item links blocks =
+    case blocks of
+        (Paragraph inside) :: rest ->
+            spans links inside ++ text "\n" :: document links rest
+
+        _ ->
+            document links blocks
+
+
+spans : Links -> List Inline -> List Html
+spans links =
+    List.concatMap (span links)
+
+
+span : Links -> Inline -> List Html
+span links one =
+    case one of
+        Text inside ->
+            [ text inside ]
+
+        Span code ->
+            linked (links.code code) [ Html.code [] [ text code ] ]
+
+        Strong inside ->
+            [ Html.strong [] (spans links inside) ]
+
+        Emphasis inside ->
+            [ Html.em [] (spans links inside) ]
+
+        Link inside target ->
+            linked (links.follow target) (spans { links | code = always Nothing } inside)
+
+
+linked : Maybe String -> List Html -> List Html
+linked url inside =
+    case url of
+        Just address ->
+            [ Html.a [ Attr.href address ] inside ]
+
+        Nothing ->
+            inside

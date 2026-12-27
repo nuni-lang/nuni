@@ -5,7 +5,8 @@ module Dashboard exposing (View, load, period, view)
 
 import Day exposing (Day)
 import Dict
-import Html exposing (Attribute, Html, attribute, element, empty, text)
+import Html exposing (Html, text)
+import Html.Attributes as Attr
 import Page
 import Sqlite exposing (Database)
 import Store exposing (Fact, Kind(..), Range, Slot)
@@ -106,51 +107,52 @@ view host ( chosen, range ) found =
             List.sum (List.map .visitors shown)
     in
     Page.page "tally"
-        [ element "main"
+        [ Html.main
             []
-            [ element "header"
+            [ Html.header
                 []
-                [ element "h1" [] [ text "tally" ]
-                , element "form"
-                    [ attribute "method" "post", attribute "action" "/sign-out" ]
-                    [ element "button" [] [ text "Sign out" ] ]
+                [ Html.h1 [] [ text "tally" ]
+                , Html.form
+                    [ Attr.method "post", Attr.action "/sign-out" ]
+                    [ Html.button [] [ text "Sign out" ] ]
                 ]
             , filters chosen range
-            , element "section"
+            , Html.section
                 []
-                [ element "dl"
-                    [ attribute "class" "totals" ]
+                ([ Html.dl
+                    [ Attr.class "totals" ]
                     [ total "Visitors" visitors
                     , total "Views" (List.sum (List.map .views shown))
                     ]
-                , element "p" [ attribute "class" "none" ] [ text "A visitor counts once a day." ]
-                , chart shown
-                , details shown
-                ]
+                 , Html.p [ Attr.class "none" ] [ text "A visitor counts once a day." ]
+                 ]
+                    ++ chart shown
+                    ++ [ details shown ]
+                )
             , if List.isEmpty found.pages && range.path == "" then
                 install host
 
               else
                 pagesTable chosen range found.pages
-            , element "div" [ attribute "class" "grid" ] (List.map (factsTable visitors) found.facts)
+            , Html.div [ Attr.class "grid" ] (List.map (factsTable visitors) found.facts)
             ]
         ]
 
 
 total : String -> Int -> Html
 total name n =
-    element "div" [] [ element "dt" [] [ text name ], element "dd" [] [ text (count n) ] ]
+    Html.div [] [ Html.dt [] [ text name ], Html.dd [] [ text (count n) ] ]
 
 
 filters : Period -> Range -> Html
 filters chosen range =
     let
         preset ( days, name ) =
-            element "a"
-                (attribute "href" (address (Last days) range)
+            Html.a
+                (Attr.href (address (Last days) range)
                     ::
                         (if chosen == Last days then
-                            [ attribute "aria-current" "page" ]
+                            [ Attr.aria "current" "page" ]
 
                          else
                             []
@@ -159,42 +161,41 @@ filters chosen range =
                 [ text name ]
 
         date name label day =
-            element "input"
-                [ attribute "type" "date"
-                , attribute "name" name
-                , attribute "aria-label" label
-                , attribute "value" (Day.toIso day)
-                , attribute "required" ""
+            Html.input
+                [ Attr.type "date"
+                , Attr.name name
+                , Attr.aria "label" label
+                , Attr.value (Day.toIso day)
+                , Attr.required True
                 ]
-                []
     in
-    element "div"
-        [ attribute "class" "filters" ]
-        [ element "nav"
-            [ attribute "aria-label" "Period" ]
+    Html.div
+        [ Attr.class "filters" ]
+        [ Html.nav
+            [ Attr.aria "label" "Period" ]
             (List.map preset [ ( 1, "Today" ), ( 7, "7 days" ), ( 30, "30 days" ), ( 90, "90 days" ), ( 365, "Year" ) ])
-        , element "form"
+        , Html.form
             []
             [ date "from" "From" range.from
             , text "to"
             , date "to" "To" range.to
             , if range.path == "" then
-                empty
+                Html.empty
 
               else
-                element "input" [ attribute "type" "hidden", attribute "name" "page", attribute "value" range.path ] []
-            , element "button" [] [ text "Show" ]
+                Html.input [ Attr.type "hidden", Attr.name "page", Attr.value range.path ]
+            , Html.button [] [ text "Show" ]
             ]
         , if range.path == "" then
-            empty
+            Html.empty
 
           else
-            element "div"
-                [ attribute "class" "page" ]
+            Html.div
+                [ Attr.class "page" ]
                 [ text "Only "
-                , element "b" [] [ text range.path ]
+                , Html.b [] [ text range.path ]
                 , text " · "
-                , element "a" [ attribute "href" (address chosen { range | path = "" }) ] [ text "all pages" ]
+                , Html.a [ Attr.href (address chosen { range | path = "" }) ] [ text "all pages" ]
                 ]
         ]
 
@@ -301,7 +302,7 @@ months range slots =
             )
 
 
-chart : List Bar -> Html
+chart : List Bar -> List Html
 chart shown =
     let
         top =
@@ -311,23 +312,23 @@ chart shown =
             List.length shown // 2
 
         tick kind at n =
-            element "div"
-                [ attribute "class" kind, attribute "style" ("bottom:" ++ at) ]
-                [ element "span" [] [ text (count n) ] ]
+            Html.div
+                [ Attr.class kind, Attr.style "bottom" at ]
+                [ Html.span [] [ text (count n) ] ]
 
         slot i bar =
-            element "div"
-                [ attribute "class" "slot" ]
-                [ element "i"
+            Html.div
+                [ Attr.class "slot" ]
+                [ Html.i
                     (if bar.visitors == 0 then
-                        [ attribute "class" "none" ]
+                        [ Attr.class "none" ]
 
                      else
-                        [ attribute "style" ("height:" ++ share bar.visitors top) ]
+                        [ Attr.style "height" (share bar.visitors top) ]
                     )
                     []
-                , element "div"
-                    [ attribute "class"
+                , Html.div
+                    [ Attr.class
                         (if i < half then
                             "tip"
 
@@ -335,27 +336,26 @@ chart shown =
                             "tip end"
                         )
                     ]
-                    [ element "b" [] [ text (count bar.visitors) ]
+                    [ Html.b [] [ text (count bar.visitors) ]
                     , text (" visitors, " ++ count bar.views ++ " views · " ++ bar.name)
                     ]
                 ]
 
         name bar =
-            element "span" [] [ text bar.name ]
+            Html.span [] [ text bar.name ]
     in
-    Html.body
-        [ element "h2" [] [ text "Visitors" ]
-        , element "div"
-            [ attribute "class" "plot", attribute "aria-hidden" "true" ]
-            [ tick "tick" "100%" top
-            , tick "tick" "50%" (top // 2)
-            , tick "tick base" "0" 0
-            , element "div" [ attribute "class" "slots" ] (List.indexedMap slot shown)
-            ]
-        , element "div"
-            [ attribute "class" "ends", attribute "aria-hidden" "true" ]
-            (List.map name (List.take 1 shown) ++ List.map name (List.drop (max 1 (List.length shown - 1)) shown))
+    [ Html.h2 [] [ text "Visitors" ]
+    , Html.div
+        [ Attr.class "plot", Attr.aria "hidden" "true" ]
+        [ tick "tick" "100%" top
+        , tick "tick" "50%" (top // 2)
+        , tick "tick base" "0" 0
+        , Html.div [ Attr.class "slots" ] (List.indexedMap slot shown)
         ]
+    , Html.div
+        [ Attr.class "ends", Attr.aria "hidden" "true" ]
+        (List.map name (List.take 1 shown) ++ List.map name (List.drop (max 1 (List.length shown - 1)) shown))
+    ]
 
 
 {-| The first of 2, 4, 6, 8, 10, 20, 40 and so on that is enough. Its half is a whole number.
@@ -379,14 +379,14 @@ details : List Bar -> Html
 details shown =
     let
         row bar =
-            element "tr"
+            Html.tr
                 []
-                [ element "td" [ attribute "class" "row" ] [ text bar.name ], number bar.visitors, number bar.views ]
+                [ Html.td [ Attr.class "row" ] [ text bar.name ], number bar.visitors, number bar.views ]
     in
-    element "details"
+    Html.details
         []
-        [ element "summary" [] [ text "As a table" ]
-        , element "table" [] (heads [ "When", "Visitors", "Views" ] :: List.map row shown)
+        [ Html.summary [] [ text "As a table" ]
+        , Html.table [] (heads [ "When", "Visitors", "Views" ] :: List.map row shown)
         ]
 
 
@@ -396,18 +396,18 @@ details shown =
 
 heads : List String -> Html
 heads names =
-    element "tr"
+    Html.tr
         []
         (List.indexedMap
             (\i name ->
-                element "th"
-                    (attribute "scope" "col"
+                Html.th
+                    (Attr.scope "col"
                         ::
                             (if i == 0 then
                                 []
 
                              else
-                                [ attribute "class" "n" ]
+                                [ Attr.class "n" ]
                             )
                     )
                     [ text name ]
@@ -418,7 +418,7 @@ heads names =
 
 number : Int -> Html
 number n =
-    element "td" [ attribute "class" "n" ] [ text (count n) ]
+    Html.td [ Attr.class "n" ] [ text (count n) ]
 
 
 pagesTable : Period -> Range -> List Store.Page -> Html
@@ -428,22 +428,22 @@ pagesTable chosen range found =
             List.foldl (\page -> max page.visitors) 1 found
 
         row page =
-            element "tr"
+            Html.tr
                 []
                 [ filled page.visitors
                     most
-                    [ element "a" [ attribute "href" (address chosen { range | path = page.path }) ] [ text page.path ]
+                    [ Html.a [ Attr.href (address chosen { range | path = page.path }) ] [ text page.path ]
                     , if page.title == "" then
-                        empty
+                        Html.empty
 
                       else
-                        element "small" [] [ text page.title ]
+                        Html.small [] [ text page.title ]
                     ]
                 , number page.visitors
                 , number page.views
                 ]
     in
-    element "section" [] [ table [ "Page", "Visitors", "Views" ] (List.map row found) ]
+    Html.section [] (table [ "Page", "Visitors", "Views" ] (List.map row found))
 
 
 factsTable : Int -> ( Kind, List Fact ) -> Html
@@ -464,11 +464,11 @@ factsTable visitors ( kind, found ) =
                     ( "Screen", "Unknown" )
 
         row fact =
-            element "tr"
+            Html.tr
                 []
                 [ filled fact.visitors
                     visitors
-                    [ element "span"
+                    [ Html.span
                         []
                         [ text
                             (if fact.value == "" then
@@ -482,40 +482,39 @@ factsTable visitors ( kind, found ) =
                 , number fact.visitors
                 ]
     in
-    element "section" [] [ table [ title, "Visitors" ] (List.map row found) ]
+    Html.section [] (table [ title, "Visitors" ] (List.map row found))
 
 
-table : List String -> List Html -> Html
+table : List String -> List Html -> List Html
 table names rows =
     if List.isEmpty rows then
-        Html.body
-            [ element "h2" [] (List.map text (List.take 1 names))
-            , element "p" [ attribute "class" "none" ] [ text "Nothing yet in these days." ]
-            ]
+        [ Html.h2 [] (List.map text (List.take 1 names))
+        , Html.p [ Attr.class "none" ] [ text "Nothing yet in these days." ]
+        ]
 
     else
-        element "table" [] (heads names :: rows)
+        [ Html.table [] (heads names :: rows) ]
 
 
 {-| A cell filled as far as its part of a whole.
 -}
 filled : Int -> Int -> List Html -> Html
 filled part whole children =
-    element "td"
+    Html.td
         []
-        [ element "div"
-            [ attribute "class" "row" ]
-            (element "i" [ attribute "style" ("width:" ++ share part whole) ] [] :: children)
+        [ Html.div
+            [ Attr.class "row" ]
+            (Html.i [ Attr.style "width" (share part whole) ] [] :: children)
         ]
 
 
 install : String -> Html
 install host =
-    element "section"
+    Html.section
         []
-        [ element "h2" [] [ text "Nobody has been counted in these days" ]
-        , element "p" [] [ text "Put this on every page that is to be counted:" ]
-        , element "pre" [] [ element "code" [] [ text ("<script async src=\"//" ++ host ++ "/count.js\"></script>") ] ]
+        [ Html.h2 [] [ text "Nobody has been counted in these days" ]
+        , Html.p [] [ text "Put this on every page that is to be counted:" ]
+        , Html.pre [] [ Html.code [] [ text ("<script async src=\"//" ++ host ++ "/count.js\"></script>") ] ]
         ]
 
 

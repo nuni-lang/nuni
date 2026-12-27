@@ -1,7 +1,6 @@
 # Pages, forms and cookies
 
-A proposal of 2026-12-27, not built yet. The signatures of `Http` and a small part of `Html` have been checked by the compiler, with
-empty functions or simple ones. `tally` wrote all of this by hand, `site` a second `Html`.
+A proposal of 2026-12-27. The package `nuni/html` is built, in `packages/html`; `tally` and `site` use it. Forms and cookies are not yet.
 
 ```nuni
 import Html exposing (Html, text)
@@ -69,12 +68,12 @@ Where it differs from Elm:
 - `input` and its like take no children, as they cannot have any.
 - `document` writes the doctype, the character set and the viewport, which all forget once.
 
-**What is safe.** Text and values of attributes are escaped. `href`, `src`, `action` and `formaction` leave out an address that
+**What is safe.** Text and values of attributes are escaped. `href`, `src`, `action` and the like leave out an address that
 begins with `javascript:`, as Elm does, since escaping does not help there. `Html.script` and `Html.style` do not exist, as their text follows other
 rules: a file does, or `raw`.
 
-**How it is built.** `Html` is a function that writes at the end of one buffer. A page is written once, however deep it is, instead of
-being joined again at each level. It will be measured against `tally`'s pages and Go's `html/template`.
+**How it is built.** `Html` is a value of a type, written at the end of one buffer when a page is done, however deep it is. That was
+faster than functions that write, and five times as fast as Go's `html/template` ([numbers](perf-log.md)).
 
 **Where it lives.** In a package, `nuni/html`, as [planned](native.md): it needs no C, has some 150 small functions, and grows at its own
 pace. `Http.html` takes a `String` already, so other ways to make a page are as good.

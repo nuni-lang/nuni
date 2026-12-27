@@ -530,6 +530,16 @@ fn tally_is_right() {
 }
 
 #[test]
+fn the_packages_are_right() {
+    for (package, tests) in [("html", 18), ("token", 1)] {
+        let dir = format!("{}/../../packages/{package}", env!("CARGO_MANIFEST_DIR"));
+        let (out, err, code) = nuni(&["test", &dir]);
+        let passed = out.split(' ').next().and_then(|n| n.parse::<u32>().ok());
+        assert!(passed >= Some(tests) && code == 0, "{package}: {out}{err}");
+    }
+}
+
+#[test]
 fn the_programs_are_right() {
     // The front end in nuni has more modules than are worth counting here.
     for (program, modules) in [("grep", 1), ("site", 9), ("compiler", 40)] {

@@ -3,7 +3,8 @@ module Layout exposing (Entry, page)
 {-| The page around a document. It is the owner's to design: this one only works.
 -}
 
-import Html
+import Html exposing (Html, text)
+import Html.Attributes as Attr
 
 
 {-| A page in the menu: its title and its address from the page being written.
@@ -12,26 +13,16 @@ type alias Entry =
     { title : String, url : String }
 
 
-{-| A whole page: its title, the menu and the document as HTML.
+{-| A whole page: its title, the menu and the document.
 -}
-page : String -> List Entry -> String -> String
-page title menu body =
+page : String -> List Entry -> List Html -> String
+page title menu inside =
     let
-        entries =
-            menu |> List.map (\entry -> "<li><a href=\"" ++ Html.escape entry.url ++ "\">" ++ Html.escape entry.title ++ "</a></li>") |> String.join "\n"
+        entry one =
+            Html.li [] [ Html.a [ Attr.href one.url ] [ text one.title ] ]
     in
-    String.join "\n"
-        [ "<!doctype html>"
-        , "<html lang=\"en\">"
-        , "<meta charset=\"utf-8\">"
-        , "<meta name=\"viewport\" content=\"width=device-width\">"
-        , "<title>" ++ Html.escape title ++ "</title>"
-        , "<nav><ul>"
-        , entries
-        , "</ul></nav>"
-        , "<main>"
-        , body
-        , "</main>"
-        , "</html>"
-        , ""
+    Html.document { language = "en", title, head = [] }
+        [ Html.nav [] [ Html.ul [] (List.map entry menu) ]
+        , Html.main [] inside
         ]
+        ++ "\n"

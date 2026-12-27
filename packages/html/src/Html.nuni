@@ -1,0 +1,794 @@
+module Html exposing
+    ( Html, Attribute, text, element, raw, empty, document, toString
+    , h1, h2, h3, h4, h5, h6, main, header, footer, nav, section, article, aside, address, hgroup, search
+    , div, p, pre, blockquote, ol, ul, li, dl, dt, dd, figure, figcaption, hr
+    , span, a, em, strong, small, s, cite, q, dfn, abbr, ruby, rt, rp, data, time, code, var, samp, kbd, sub, sup, i, b, u, mark, bdi, bdo, br, wbr, ins, del
+    , img, picture, source, video, audio, track, iframe, canvas
+    , table, caption, colgroup, col, thead, tbody, tfoot, tr, th, td
+    , form, label, input, button, select, datalist, optgroup, option, textarea, output, progress, meter, fieldset, legend
+    , details, summary, dialog, menu
+    , link, meta, noscript, template, slot
+    )
+
+{-| Pages, written as in Elm. An element takes its attributes and what is in it, and any part of a page is a value:
+
+    import Html exposing (Html, text)
+    import Html.Attributes as Attr
+
+    comments : List Comment -> Html
+    comments all =
+        Html.ul [ Attr.class "comments" ] (List.map comment all)
+
+    comment : Comment -> Html
+    comment { author, words } =
+        Html.li [] [ Html.b [] [ text author ], text (": " ++ words) ]
+
+All text is escaped, so what a visitor wrote stays text. `Http.html` sends what `document` makes.
+
+@docs Html, Attribute, text, document, toString
+
+
+# Other elements
+
+@docs element, raw, empty
+
+
+# Headings and parts of a page
+
+@docs h1, h2, h3, h4, h5, h6, main, header, footer, nav, section, article, aside, address, hgroup, search
+
+
+# Text in blocks
+
+@docs div, p, pre, blockquote, ol, ul, li, dl, dt, dd, figure, figcaption, hr
+
+
+# Text in lines
+
+@docs span, a, em, strong, small, s, cite, q, dfn, abbr, ruby, rt, rp, data, time, code, var, samp, kbd, sub, sup, i, b, u, mark, bdi, bdo, br, wbr, ins, del
+
+
+# Pictures, sound and other pages
+
+@docs img, picture, source, video, audio, track, iframe, canvas
+
+
+# Tables
+
+@docs table, caption, colgroup, col, thead, tbody, tfoot, tr, th, td
+
+
+# Forms
+
+@docs form, label, input, button, select, datalist, optgroup, option, textarea, output, progress, meter, fieldset, legend
+
+
+# What opens
+
+@docs details, summary, dialog, menu
+
+
+# The head, and scripts
+
+@docs link, meta, noscript, template, slot
+
+-}
+
+import Html.Writing as Writing exposing (Html(..))
+
+
+{-| A part of a page.
+-}
+type alias Html =
+    Writing.Html
+
+
+{-| Such as `Attr.class "wide"`: see `Html.Attributes`.
+-}
+type alias Attribute =
+    Writing.Attribute
+
+
+{-| Text, escaped: `text "a < b"` shows as it is written here.
+-}
+text : String -> Html
+text =
+    Text
+
+
+{-| An element of any name, such as one of SVG or one of a page's own. The name is the program's, never a visitor's.
+
+    element "my-chart" [ Attr.data "points" "1,2,3" ] []
+
+-}
+element : String -> List Attribute -> List Html -> Html
+element =
+    Element
+
+
+{-| HTML as it is, not escaped, such as what a Markdown parser made or the text of a script. **Never give it what a visitor wrote:** that could
+run scripts on the page of another.
+-}
+raw : String -> Html
+raw =
+    Raw
+
+
+{-| Nothing, for where there is sometimes something.
+
+    if isWrong then
+        Html.p [ Attr.role "alert" ] [ text "That is not the password." ]
+
+    else
+        Html.empty
+
+-}
+empty : Html
+empty =
+    Raw ""
+
+
+{-| A whole page. `language` is such as `en`, and `head` has what else belongs there, such as `Html.link` for a style sheet. That the page is
+UTF-8, and as wide as the device, is said already.
+-}
+document : { language : String, title : String, head : List Html } -> List Html -> String
+document page children =
+    "<!doctype html>"
+        ++ toString
+            (Element "html"
+                [ Writing.Attribute "lang" page.language ]
+                [ Element "head"
+                    []
+                    (Void "meta" [ Writing.Attribute "charset" "utf-8" ]
+                        :: Void "meta" [ Writing.Attribute "name" "viewport", Writing.Attribute "content" "width=device-width, initial-scale=1" ]
+                        :: Element "title" [] [ Text page.title ]
+                        :: page.head
+                    )
+                , Element "body" [] children
+                ]
+            )
+
+
+{-| A part of a page as HTML, such as for a script that puts it in one.
+-}
+toString : Html -> String
+toString =
+    Writing.toString
+
+
+
+-- HEADINGS AND PARTS OF A PAGE
+
+
+{-| -}
+h1 : List Attribute -> List Html -> Html
+h1 =
+    Element "h1"
+
+
+{-| -}
+h2 : List Attribute -> List Html -> Html
+h2 =
+    Element "h2"
+
+
+{-| -}
+h3 : List Attribute -> List Html -> Html
+h3 =
+    Element "h3"
+
+
+{-| -}
+h4 : List Attribute -> List Html -> Html
+h4 =
+    Element "h4"
+
+
+{-| -}
+h5 : List Attribute -> List Html -> Html
+h5 =
+    Element "h5"
+
+
+{-| -}
+h6 : List Attribute -> List Html -> Html
+h6 =
+    Element "h6"
+
+
+{-| -}
+main : List Attribute -> List Html -> Html
+main =
+    Element "main"
+
+
+{-| -}
+header : List Attribute -> List Html -> Html
+header =
+    Element "header"
+
+
+{-| -}
+footer : List Attribute -> List Html -> Html
+footer =
+    Element "footer"
+
+
+{-| -}
+nav : List Attribute -> List Html -> Html
+nav =
+    Element "nav"
+
+
+{-| -}
+section : List Attribute -> List Html -> Html
+section =
+    Element "section"
+
+
+{-| -}
+article : List Attribute -> List Html -> Html
+article =
+    Element "article"
+
+
+{-| -}
+aside : List Attribute -> List Html -> Html
+aside =
+    Element "aside"
+
+
+{-| -}
+address : List Attribute -> List Html -> Html
+address =
+    Element "address"
+
+
+{-| -}
+hgroup : List Attribute -> List Html -> Html
+hgroup =
+    Element "hgroup"
+
+
+{-| -}
+search : List Attribute -> List Html -> Html
+search =
+    Element "search"
+
+
+
+-- TEXT IN BLOCKS
+
+
+{-| -}
+div : List Attribute -> List Html -> Html
+div =
+    Element "div"
+
+
+{-| -}
+p : List Attribute -> List Html -> Html
+p =
+    Element "p"
+
+
+{-| -}
+pre : List Attribute -> List Html -> Html
+pre =
+    Element "pre"
+
+
+{-| -}
+blockquote : List Attribute -> List Html -> Html
+blockquote =
+    Element "blockquote"
+
+
+{-| -}
+ol : List Attribute -> List Html -> Html
+ol =
+    Element "ol"
+
+
+{-| -}
+ul : List Attribute -> List Html -> Html
+ul =
+    Element "ul"
+
+
+{-| -}
+li : List Attribute -> List Html -> Html
+li =
+    Element "li"
+
+
+{-| -}
+dl : List Attribute -> List Html -> Html
+dl =
+    Element "dl"
+
+
+{-| -}
+dt : List Attribute -> List Html -> Html
+dt =
+    Element "dt"
+
+
+{-| -}
+dd : List Attribute -> List Html -> Html
+dd =
+    Element "dd"
+
+
+{-| -}
+figure : List Attribute -> List Html -> Html
+figure =
+    Element "figure"
+
+
+{-| -}
+figcaption : List Attribute -> List Html -> Html
+figcaption =
+    Element "figcaption"
+
+
+{-| -}
+hr : List Attribute -> Html
+hr =
+    Void "hr"
+
+
+
+-- TEXT IN LINES
+
+
+{-| -}
+span : List Attribute -> List Html -> Html
+span =
+    Element "span"
+
+
+{-| -}
+a : List Attribute -> List Html -> Html
+a =
+    Element "a"
+
+
+{-| -}
+em : List Attribute -> List Html -> Html
+em =
+    Element "em"
+
+
+{-| -}
+strong : List Attribute -> List Html -> Html
+strong =
+    Element "strong"
+
+
+{-| -}
+small : List Attribute -> List Html -> Html
+small =
+    Element "small"
+
+
+{-| -}
+s : List Attribute -> List Html -> Html
+s =
+    Element "s"
+
+
+{-| -}
+cite : List Attribute -> List Html -> Html
+cite =
+    Element "cite"
+
+
+{-| -}
+q : List Attribute -> List Html -> Html
+q =
+    Element "q"
+
+
+{-| -}
+dfn : List Attribute -> List Html -> Html
+dfn =
+    Element "dfn"
+
+
+{-| -}
+abbr : List Attribute -> List Html -> Html
+abbr =
+    Element "abbr"
+
+
+{-| -}
+ruby : List Attribute -> List Html -> Html
+ruby =
+    Element "ruby"
+
+
+{-| -}
+rt : List Attribute -> List Html -> Html
+rt =
+    Element "rt"
+
+
+{-| -}
+rp : List Attribute -> List Html -> Html
+rp =
+    Element "rp"
+
+
+{-| -}
+data : List Attribute -> List Html -> Html
+data =
+    Element "data"
+
+
+{-| -}
+time : List Attribute -> List Html -> Html
+time =
+    Element "time"
+
+
+{-| -}
+code : List Attribute -> List Html -> Html
+code =
+    Element "code"
+
+
+{-| -}
+var : List Attribute -> List Html -> Html
+var =
+    Element "var"
+
+
+{-| -}
+samp : List Attribute -> List Html -> Html
+samp =
+    Element "samp"
+
+
+{-| -}
+kbd : List Attribute -> List Html -> Html
+kbd =
+    Element "kbd"
+
+
+{-| -}
+sub : List Attribute -> List Html -> Html
+sub =
+    Element "sub"
+
+
+{-| -}
+sup : List Attribute -> List Html -> Html
+sup =
+    Element "sup"
+
+
+{-| -}
+i : List Attribute -> List Html -> Html
+i =
+    Element "i"
+
+
+{-| -}
+b : List Attribute -> List Html -> Html
+b =
+    Element "b"
+
+
+{-| -}
+u : List Attribute -> List Html -> Html
+u =
+    Element "u"
+
+
+{-| -}
+mark : List Attribute -> List Html -> Html
+mark =
+    Element "mark"
+
+
+{-| -}
+bdi : List Attribute -> List Html -> Html
+bdi =
+    Element "bdi"
+
+
+{-| -}
+bdo : List Attribute -> List Html -> Html
+bdo =
+    Element "bdo"
+
+
+{-| -}
+br : List Attribute -> Html
+br =
+    Void "br"
+
+
+{-| -}
+wbr : List Attribute -> Html
+wbr =
+    Void "wbr"
+
+
+{-| -}
+ins : List Attribute -> List Html -> Html
+ins =
+    Element "ins"
+
+
+{-| -}
+del : List Attribute -> List Html -> Html
+del =
+    Element "del"
+
+
+
+-- PICTURES, SOUND AND OTHER PAGES
+
+
+{-| -}
+img : List Attribute -> Html
+img =
+    Void "img"
+
+
+{-| -}
+picture : List Attribute -> List Html -> Html
+picture =
+    Element "picture"
+
+
+{-| -}
+source : List Attribute -> Html
+source =
+    Void "source"
+
+
+{-| -}
+video : List Attribute -> List Html -> Html
+video =
+    Element "video"
+
+
+{-| -}
+audio : List Attribute -> List Html -> Html
+audio =
+    Element "audio"
+
+
+{-| -}
+track : List Attribute -> Html
+track =
+    Void "track"
+
+
+{-| -}
+iframe : List Attribute -> List Html -> Html
+iframe =
+    Element "iframe"
+
+
+{-| -}
+canvas : List Attribute -> List Html -> Html
+canvas =
+    Element "canvas"
+
+
+
+-- TABLES
+
+
+{-| -}
+table : List Attribute -> List Html -> Html
+table =
+    Element "table"
+
+
+{-| -}
+caption : List Attribute -> List Html -> Html
+caption =
+    Element "caption"
+
+
+{-| -}
+colgroup : List Attribute -> List Html -> Html
+colgroup =
+    Element "colgroup"
+
+
+{-| -}
+col : List Attribute -> Html
+col =
+    Void "col"
+
+
+{-| -}
+thead : List Attribute -> List Html -> Html
+thead =
+    Element "thead"
+
+
+{-| -}
+tbody : List Attribute -> List Html -> Html
+tbody =
+    Element "tbody"
+
+
+{-| -}
+tfoot : List Attribute -> List Html -> Html
+tfoot =
+    Element "tfoot"
+
+
+{-| -}
+tr : List Attribute -> List Html -> Html
+tr =
+    Element "tr"
+
+
+{-| -}
+th : List Attribute -> List Html -> Html
+th =
+    Element "th"
+
+
+{-| -}
+td : List Attribute -> List Html -> Html
+td =
+    Element "td"
+
+
+
+-- FORMS
+
+
+{-| -}
+form : List Attribute -> List Html -> Html
+form =
+    Element "form"
+
+
+{-| -}
+label : List Attribute -> List Html -> Html
+label =
+    Element "label"
+
+
+{-| -}
+input : List Attribute -> Html
+input =
+    Void "input"
+
+
+{-| -}
+button : List Attribute -> List Html -> Html
+button =
+    Element "button"
+
+
+{-| -}
+select : List Attribute -> List Html -> Html
+select =
+    Element "select"
+
+
+{-| -}
+datalist : List Attribute -> List Html -> Html
+datalist =
+    Element "datalist"
+
+
+{-| -}
+optgroup : List Attribute -> List Html -> Html
+optgroup =
+    Element "optgroup"
+
+
+{-| -}
+option : List Attribute -> List Html -> Html
+option =
+    Element "option"
+
+
+{-| -}
+textarea : List Attribute -> List Html -> Html
+textarea =
+    Element "textarea"
+
+
+{-| -}
+output : List Attribute -> List Html -> Html
+output =
+    Element "output"
+
+
+{-| -}
+progress : List Attribute -> List Html -> Html
+progress =
+    Element "progress"
+
+
+{-| -}
+meter : List Attribute -> List Html -> Html
+meter =
+    Element "meter"
+
+
+{-| -}
+fieldset : List Attribute -> List Html -> Html
+fieldset =
+    Element "fieldset"
+
+
+{-| -}
+legend : List Attribute -> List Html -> Html
+legend =
+    Element "legend"
+
+
+
+-- WHAT OPENS
+
+
+{-| -}
+details : List Attribute -> List Html -> Html
+details =
+    Element "details"
+
+
+{-| -}
+summary : List Attribute -> List Html -> Html
+summary =
+    Element "summary"
+
+
+{-| -}
+dialog : List Attribute -> List Html -> Html
+dialog =
+    Element "dialog"
+
+
+{-| -}
+menu : List Attribute -> List Html -> Html
+menu =
+    Element "menu"
+
+
+
+-- THE HEAD, AND SCRIPTS
+
+
+{-| -}
+link : List Attribute -> Html
+link =
+    Void "link"
+
+
+{-| -}
+meta : List Attribute -> Html
+meta =
+    Void "meta"
+
+
+{-| -}
+noscript : List Attribute -> List Html -> Html
+noscript =
+    Element "noscript"
+
+
+{-| -}
+template : List Attribute -> List Html -> Html
+template =
+    Element "template"
+
+
+{-| -}
+slot : List Attribute -> List Html -> Html
+slot =
+    Element "slot"

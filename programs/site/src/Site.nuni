@@ -4,10 +4,11 @@ module Site exposing (Page, isDocument, problems, read, render)
 -}
 
 import Dict exposing (Dict)
-import Html
+import Html exposing (Html)
 import Layout
 import Markdown exposing (Block(..), Inline(..))
 import Reference
+import Rendered
 import Set exposing (Set)
 
 
@@ -262,7 +263,7 @@ renderPage pages definitions page =
             Dict.get name definitions |> Maybe.map (\url -> up ++ url)
 
         body =
-            Html.document { follow = follow, code = code } page.blocks
+            Rendered.document { follow = follow, code = code } page.blocks
     in
     Layout.page page.title
         (menu up pages)
@@ -292,7 +293,7 @@ definitionsOf pages =
         |> Dict.fromList
 
 
-moduleIndex : List Page -> String
+moduleIndex : List Page -> List Html
 moduleIndex pages =
     let
         entry page =
@@ -319,10 +320,10 @@ moduleIndex pages =
     in
     case List.filterMap entry pages of
         [] ->
-            ""
+            []
 
         items ->
-            Html.document { follow = follow, code = \_ -> Nothing }
+            Rendered.document { follow = follow, code = \_ -> Nothing }
                 [ Heading 1 [ Text "Modules" ], Items False items ]
 
 

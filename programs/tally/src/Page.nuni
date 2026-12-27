@@ -3,26 +3,20 @@ module Page exposing (Problem(..), page, signIn)
 {-| What all pages have, and the one to sign in.
 -}
 
-import Html exposing (Html, attribute, element, empty, text)
+import Html exposing (Html, text)
+import Html.Attributes as Attr
 
 
 page : String -> List Html -> String
-page title children =
-    "<!doctype html>"
-        ++ Html.toString
-            (element "html"
-                [ attribute "lang" "en" ]
-                [ element "head"
-                    []
-                    [ element "meta" [ attribute "charset" "utf-8" ] []
-                    , element "meta" [ attribute "name" "viewport", attribute "content" "width=device-width" ] []
-                    , element "meta" [ attribute "name" "color-scheme", attribute "content" "light dark" ] []
-                    , element "title" [] [ text title ]
-                    , element "link" [ attribute "rel" "stylesheet", attribute "href" "/style.css" ] []
-                    ]
-                , element "body" [] children
-                ]
-            )
+page title =
+    Html.document
+        { language = "en"
+        , title = title
+        , head =
+            [ Html.meta [ Attr.name "color-scheme", Attr.content "light dark" ]
+            , Html.link [ Attr.rel "stylesheet", Attr.href "/style.css" ]
+            ]
+        }
 
 
 type Problem
@@ -33,28 +27,27 @@ type Problem
 signIn : Problem -> String
 signIn problem =
     page "Sign in – tally"
-        [ element "main"
-            [ attribute "class" "sign-in" ]
-            [ element "h1" [] [ text "tally" ]
-            , element "form"
-                [ attribute "method" "post", attribute "action" "/sign-in" ]
-                [ element "label" [ attribute "for" "password" ] [ text "Password" ]
-                , element "input"
-                    [ attribute "type" "password"
-                    , attribute "id" "password"
-                    , attribute "name" "password"
-                    , attribute "autocomplete" "current-password"
-                    , attribute "required" ""
-                    , attribute "autofocus" ""
+        [ Html.main
+            [ Attr.class "sign-in" ]
+            [ Html.h1 [] [ text "tally" ]
+            , Html.form
+                [ Attr.method "post", Attr.action "/sign-in" ]
+                [ Html.label [ Attr.for "password" ] [ text "Password" ]
+                , Html.input
+                    [ Attr.type "password"
+                    , Attr.id "password"
+                    , Attr.name "password"
+                    , Attr.autocomplete "current-password"
+                    , Attr.required True
+                    , Attr.autofocus True
                     ]
-                    []
                 , case problem of
                     WrongPassword ->
-                        element "p" [ attribute "role" "alert" ] [ text "That is not the password." ]
+                        Html.p [ Attr.role "alert" ] [ text "That is not the password." ]
 
                     NoProblem ->
-                        empty
-                , element "button" [] [ text "Sign in" ]
+                        Html.empty
+                , Html.button [] [ text "Sign in" ]
                 ]
             ]
         ]
