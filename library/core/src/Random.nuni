@@ -48,7 +48,20 @@ anyInt _ =
 -}
 float : Float -> Float -> Float
 float a b =
-    a + (b - a) * (toFloat (modBy 9007199254740992 (anyInt ())) / 9007199254740992)
+    let
+        part =
+            toFloat (modBy 9007199254740992 (anyInt ())) / 9007199254740992
+
+        -- Not `a + (b - a) * part`, whose difference may be too large.
+        n =
+            a * (1 - part) + b * part
+    in
+    -- Between two that are next to each other it may be rounded up to the second.
+    if n == b then
+        a
+
+    else
+        n
 
 
 {-| So many random bytes.

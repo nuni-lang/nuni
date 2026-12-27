@@ -1,0 +1,17 @@
+path: (Ok [Path "files/é",Path "ra\xff"],Ok "[\"files/é\",[114,97,255]]")
+bytes shown: (Bytes "raw\xff\"",Bytes "\xe2\x82","é\"")
+floats: "[1000000000000000128,-9007199254740994,0.5,5,1e+300,9223372036854775808]"
+the same: True
+as a value: Ok "[[1,0,true,1000000000000000128],1000000000000000128]"
+keys: ["[\"a.\\\"][\\\"b.\"].c","[\"a.\"][\"b.\"]"]
+upper: ('ß','É','İ')
+sizes: [0,9000000000000000000,9000000000000000000]
+random: True
+lines: [(["a"],False),(["a"],False),(["a"],False),(["a"],False),(["a"],False)]
+links: [Ok (Just "link"),Ok Nothing,Err (NotFound (Path "files/none"))]
+valid: [3,0,2]
+measured: (15000000,True)
+zip: Err "the name of a file is too long for a ZIP"
+compress: "a dictionary"
+zone: Err (Unknown "No/Where")
+sqlite: Ok ["0","1","conflict SQLITE_CONSTRAINT_PRIMARYKEY: UNIQUE constraint failed: t.id","conflict SQLITE_CONSTRAINT_UNIQUE: UNIQUE constraint failed: t.a","conflict SQLITE_CONSTRAINT_NOTNULL: NOT NULL constraint failed: t.a","conflict SQLITE_CONSTRAINT_CHECK: CHECK constraint failed: b > 0","refused SQLITE_ERROR: near \"nothing\": syntax error","refused : this is more than one statement"]

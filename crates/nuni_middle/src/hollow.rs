@@ -261,7 +261,7 @@ impl At {
 enum Ends {
     /// Nothing but that its length is asked for.
     Waits,
-    /// On each way it gets another element at the index, and is not used after.
+    /// On each way it gets another element at the index, or none in its place, and is not used after.
     Filled,
     /// Something else.
     Used,
@@ -293,6 +293,7 @@ impl Way {
                 let is_list = |a: &Term| matches!(a.kind, Kind::Var(v) if v == self.list);
                 match (&f.kind, &args[..]) {
                     (Kind::Prim(Prim::ListLength), [list]) if is_list(list) => Ends::Waits,
+                    (Kind::Prim(Prim::ListWithout), [list, at]) if is_list(list) && At::of(at) == Some(self.at) => Ends::Filled,
                     (Kind::Prim(Prim::ListSet), [list, at, value]) if is_list(list) && At::of(at) == Some(self.at) => {
                         if self.of(value) == Ends::Waits { Ends::Filled } else { Ends::Used }
                     }

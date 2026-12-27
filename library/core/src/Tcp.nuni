@@ -15,6 +15,9 @@ module Tcp exposing
                     |> Task.onError (\_ -> Task.succeed ())
             )
 
+A connection ends about a minute after the other side is gone without a word, as when a network is cut. Until then a program that waits for an answer
+waits, so give it a time with `Task.timeout`.
+
 Two programs on one machine can also talk over a socket that is a file (a Unix socket). It takes no port, nobody reaches it from elsewhere, and
 the directory's permissions say who may use it. Databases often have one. `configAt` and `connectAt` are for those.
 

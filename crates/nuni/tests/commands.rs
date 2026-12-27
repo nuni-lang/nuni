@@ -121,10 +121,34 @@ fn check_says_what_is_not_used_and_removes_it() {
     assert_eq!(code, Some(0), "{out}{err}");
     assert_eq!(fs::read_to_string(&main).unwrap(), program("-- why\n", "Set"));
     assert!(!nuni(&dir, &["check"]).0.contains("--fix"));
+    // Comments in a list stay, whatever goes.
+    for (before, after) in [
+        ("(insert, member, Set)", "(Set)"),
+        ("(insert -- one, two\n    , Set -- three\n    , member {- four, {- five -} -}\n    , remove -- six\n    )", "(-- one, two\n    Set -- three {- four, {- five -} -} -- six\n    )"),
+        ("( Set\n    -- all, of these\n    , insert\n    , size\n    )", "( Set\n    -- all, of these\n    )"),
+    ] {
+        fs::write(&main, program("", "HERE").replace("(HERE)", before)).unwrap();
+        let (out, err, code) = nuni(&dir, &["check", "--fix"]);
+        assert_eq!(code, Some(0), "{out}{err}");
+        assert_eq!(fs::read_to_string(&main).unwrap(), program("", "HERE").replace("(HERE)", after));
+        assert_eq!(nuni(&dir, &["check"]).2, Some(0));
+    }
     // With an error, only that is said.
     fs::write(&main, program(imports, "Set").replace("few)", "fe)")).unwrap();
     let (out, err, code) = nuni(&dir, &["check", "--message-format=short"]);
     assert_eq!((code, format!("{out}{err}").contains("warning")), (Some(1), false));
+}
+
+#[test]
+fn a_mismatch_tells_types_of_one_name_apart() {
+    let dir = project("apart");
+    let main = "module Main exposing (main)\n\nimport Archive\nimport Console\nimport File\n\n\nfirst : File.Error -> String\n\
+                first =\n    Archive.errorToString\n\n\nmain =\n    Console.print (first File.NotFound)\n";
+    std::fs::write(dir.join("src/Main.nuni"), main).expect("a module");
+    let (out, err, code) = nuni(&dir, &["check"]);
+    assert_eq!(code, Some(1), "{out}{err}");
+    let said = out + &err;
+    assert!(said.contains("File.Error") && said.contains("Archive.Error"), "{said}");
 }
 
 #[test]

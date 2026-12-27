@@ -42,7 +42,8 @@ pub fn simplify(core: &Core, roots: &[DefId]) -> (Core, Vec<DefId>) {
 }
 
 /// [`simplify`], and what makes an object moved into the decisions that follow it: each way that has a use for
-/// it makes its own, and where another is changed for it, that may be done with by then.
+/// it makes its own, and where another is changed for it, that may be done with by then. So `let more = List.push x xs in if done then
+/// xs else go more` need not copy the list.
 pub fn simplify_last(core: &Core, roots: &[DefId]) -> (Core, Vec<DefId>) {
     with(core, roots, true)
 }
@@ -297,7 +298,7 @@ impl Simplifier {
             Kind::Let(w, x, body) if !uses(&x, v) && (changes_nothing(&x) || matches!(value.kind, Kind::Field { .. } | Kind::Access { .. })) => {
                 Kind::Let(w, x, Box::new(self.place(v, value, *body)))
             }
-            Kind::Switch(on, arms) if on != v => {
+            Kind::Switch(on, arms) if on != v && gains(&value, v, &arms) => {
                 let mut out = Vec::with_capacity(arms.len());
                 let mut first = true;
                 for (test, mut arm) in arms {
@@ -328,11 +329,11 @@ impl Simplifier {
         Term { kind, ty, span }
     }
 
-    /// Whether `t` makes a record or a union's value, but not of a list, of what is there.
+    /// Whether `t` makes a record or a union's value, but not of a list, of what is there, or changes a list or a text by it.
     fn makes(&self, t: &Term) -> bool {
         let list = matches!(self.program.core.types[t.ty], Type::Union(UnionId::LIST, _));
         let made = matches!(&t.kind, Kind::Record(_) | Kind::Update { .. }) || matches!(&t.kind, Kind::Con(_, xs) if !xs.is_empty());
-        let mut still = made && !list;
+        let mut still = made && !list || changes(t);
         t.each_child(|x| still = still && is_still(x));
         still
     }
@@ -932,15 +933,42 @@ pub(crate) fn wrap(lets: Vec<(Var, Term)>, body: Term) -> Term {
     })
 }
 
-/// Whether evaluating `t` has no effect and gives nothing away that could be changed.
+/// Whether evaluating `t` gives nothing away that could be changed. It may end the program.
 fn changes_nothing(t: &Term) -> bool {
     let mut nothing = match &t.kind {
-        Kind::App(f, _) => matches!(f.kind, Kind::Prim(p) if p.info().pure && !p.consumes()),
+        Kind::App(f, _) => matches!(f.kind, Kind::Prim(p) if !p.consumes()),
         Kind::Lam(..) | Kind::LetRec(..) | Kind::Fail => false,
         _ => true,
     };
     t.each_child(|x| nothing = nothing && changes_nothing(x));
     nothing
+}
+
+/// Whether `t` is a list or a text that was changed, in place if nobody else has the old one.
+fn changes(t: &Term) -> bool {
+    matches!(&t.kind, Kind::App(f, _) if matches!(f.kind, Kind::Prim(p) if p.info().pure && p.consumes()))
+}
+
+/// Whether `value`, for `v`, is better made in `arms` than before. A change of a list or a text is if a way does without it, or still looks at the
+/// old one.
+fn gains(value: &Term, v: Var, arms: &[(Test, Term)]) -> bool {
+    let Kind::App(_, args) = &value.kind else { return true };
+    let old = match args[0].kind {
+        Kind::Var(old) => Some(old),
+        _ => None,
+    };
+    !changes(value) || arms.iter().any(|(_, arm)| !always(arm, v) || old.is_some_and(|old| uses(arm, old)))
+}
+
+/// Whether `t` uses `v` on each way through it, but for those that go to a join point, of which that is not found out.
+fn always(t: &Term, v: Var) -> bool {
+    match &t.kind {
+        Kind::Fail => true,
+        Kind::Let(_, x, body) => uses(x, v) || always(body, v),
+        Kind::Switch(on, arms) => *on == v || arms.iter().all(|(_, arm)| always(arm, v)),
+        Kind::Join { rhs, body, .. } => always(body, v) || always(rhs, v) && !uses(body, v),
+        _ => uses(t, v),
+    }
 }
 
 /// Whether `t` is there, or is found in little time and is no object.

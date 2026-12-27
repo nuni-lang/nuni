@@ -653,6 +653,17 @@ static nuni_w nuni_json_push_int(nuni_w s, int64_t x) {
 }
 
 /* JSON has no NaN and no infinity. */
+/* A whole number is written as it is, and not as the shortest that a Float is read from: `1000000000000000128` for `1000000000000000100`,
+ * which would be another Int. */
+static size_t nuni_json_write_float(char *out, double x) {
+    if (!(fabs(x) > 0x1p53 && fabs(x) <= 0x1p63)) return nuni_double_write(out, x);
+    char *at = out, buf[20], *end = buf + sizeof buf;
+    if (x < 0) *at++ = '-';
+    char *digits = nuni_dec_digits(end, (uint64_t)fabs(x));
+    memcpy(at, digits, (size_t)(end - digits));
+    return (size_t)(at - out) + (size_t)(end - digits);
+}
+
 static nuni_w nuni_json_push_float(nuni_w s, double x) {
     /* Write directly when the full scratch allowance already fits. Near
      * the end, reserve only the actual length to avoid premature growth. */
@@ -660,11 +671,11 @@ static nuni_w nuni_json_push_float(nuni_w s, double x) {
     unsigned shift = NUNI_H(s)->tag;
     if (shift && used + 32 <= ((size_t)1 << shift) && nuni_unique(s)) {
         char *out = (char *)(NUNI_F(s) + 1) + used;
-        NUNI_F(s)[0] = used + nuni_double_write(out, x);
+        NUNI_F(s)[0] = used + nuni_json_write_float(out, x);
         return s;
     }
     char text[32];
-    size_t n = nuni_double_write(text, x);
+    size_t n = nuni_json_write_float(text, x);
     nuni_w length = (nuni_w)nuni_str_len(s) + n;
     memcpy(nuni_json_end(&s, n), text, n);
     NUNI_F(s)[0] = length;

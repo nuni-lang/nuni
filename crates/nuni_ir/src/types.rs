@@ -411,6 +411,20 @@ impl TypeTable {
         self.intern(node)
     }
 
+    /// The names that types of several modules have, such as `Error`.
+    pub fn shared_names(&self) -> HashSet<Symbol> {
+        let mut first: HashMap<Symbol, TyCon> = HashMap::default();
+        self.nodes
+            .iter_enumerated()
+            .filter_map(|(id, _)| match self.view(id) {
+                TypeView::App(con, _) | TypeView::Alias { con, .. } => Some(con),
+                _ => None,
+            })
+            .filter(|con| *first.entry(con.name).or_insert(*con) != *con)
+            .map(|con| con.name)
+            .collect()
+    }
+
     /// The variables `t` mentions, each once, in order of first appearance.
     pub fn vars(&self, t: TypeId) -> Vec<TypeId> {
         let (mut out, mut seen, mut stack) = (Vec::new(), HashSet::default(), vec![t]);

@@ -57,6 +57,22 @@ jobs:
   packages:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:19
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: secret
+          POSTGRES_DB: shop
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U app shop" --health-interval 2s --health-retries 30
+      redis:
+        image: redis:alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-retries 30
+    env:
+      POSTGRES_TEST_URL: postgres://app:secret@127.0.0.1:5432/shop
+      REDIS_TEST_URL: redis://127.0.0.1:6379/3
     steps:
       - uses: actions/checkout@v7
       - name: Install what is needed

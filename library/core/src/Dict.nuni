@@ -636,11 +636,11 @@ map func dict =
 
     import Dict exposing (Dict)
 
-    getAges : Dict String User -> List String
+    getAges : Dict String User -> List Int
     getAges users =
       Dict.foldl addAge [] users
 
-    addAge : String -> User -> List String -> List String
+    addAge : String -> User -> List Int -> List Int
     addAge _ user ages =
       user.age :: ages
 
@@ -669,11 +669,11 @@ foldl func acc dict =
 
     import Dict exposing (Dict)
 
-    getAges : Dict String User -> List String
+    getAges : Dict String User -> List Int
     getAges users =
       Dict.foldr addAge [] users
 
-    addAge : String -> User -> List String -> List String
+    addAge : String -> User -> List Int -> List Int
     addAge _ user ages =
       user.age :: ages
 
@@ -787,7 +787,7 @@ fromList assocs =
 
 {-| The elements of a list by what a function says of each. Each list has its elements in the order they had.
 
-    Dict.groupBy String.length [ "to", "be", "or", "not" ] |> Dict.get 2 == Just [ "to", "be", "or" ]
+    Dict.get 2 (Dict.groupBy String.length [ "to", "be", "or", "not" ]) == Just [ "to", "be", "or" ]
 -}
 groupBy : Ord k => (a -> k) -> List a -> Dict k (List a)
 groupBy key list =
@@ -1093,9 +1093,14 @@ updateFew key alter list =
                 Few_nuni_builtin list
 
     else
-        case alter (Just (valueAt list e)) of
+        let
+            -- Read once, so that the list need not hold it while it is changed (crates/nuni_middle/src/hollow.rs).
+            ( own, old ) =
+                at list e
+        in
+        case alter (Just old) of
             Just value ->
-                Few_nuni_builtin (setValue e value list)
+                Few_nuni_builtin (put list e ( own, value ))
 
             Nothing ->
                 Few_nuni_builtin (without list e)
@@ -1121,9 +1126,13 @@ updateHashed key alter hash shift dict =
                         dict
 
             else
-                case alter (Just (valueAt list e)) of
+                let
+                    ( own, old ) =
+                        at list e
+                in
+                case alter (Just old) of
                     Just value ->
-                        Table_nuni_builtin index (setValue e value list)
+                        Table_nuni_builtin index (put list e ( own, value ))
 
                     Nothing ->
                         takeOut e hash index list

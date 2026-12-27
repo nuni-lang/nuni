@@ -1,12 +1,12 @@
 module Bytes exposing
-    ( Bytes, empty, fromString, toString, toStringLossy
+    ( Bytes, empty, fromString, toString, toStringLossy, validWidth
     , width, get, slice, indexOf, indexOfAny, indexOfNone, append, concat, fromList, toList
     , toHex, fromHex, toBase64, toBase64Url, fromBase64
     )
 
 {-| Raw bytes, as a file or a connection has them.
 
-@docs Bytes, empty, fromString, toString, toStringLossy, width, get, slice, append, concat, fromList, toList
+@docs Bytes, empty, fromString, toString, toStringLossy, validWidth, width, get, slice, append, concat, fromList, toList
 
 
 # Searching
@@ -66,6 +66,16 @@ toString (Host.Bytes s) =
 toStringLossy : Bytes -> String
 toStringLossy (Host.Bytes s) =
     Nuni.Kernel.Bytes.mend s
+
+
+{-| How many bytes at the start are UTF-8: all of them, or as many as come before the first that is not. That is for a message that says where.
+
+    Bytes.validWidth (Bytes.fromList [ 97, 255, 98 ]) == 1
+
+-}
+validWidth : Bytes -> Int
+validWidth (Host.Bytes s) =
+    Nuni.Kernel.Bytes.valid s
 
 
 size : String -> Int

@@ -922,6 +922,16 @@ impl Prim {
         c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())
     }
 
+    /// The upper case of a character, if that is one character, else itself.
+    pub fn upper(c: char) -> char {
+        single(c, c.to_uppercase())
+    }
+
+    /// The lower case of a character, if that is one character, else itself.
+    pub fn lower(c: char) -> char {
+        single(c, c.to_lowercase())
+    }
+
     /// `Debug`'s quoting of Char and String values.
     pub fn quoted(s: &str, quote: char) -> String {
         let mut out = String::from(quote);
@@ -944,6 +954,13 @@ impl Prim {
         }
         out.push(quote);
         out
+    }
+}
+
+fn single(c: char, mut mapped: impl Iterator<Item = char>) -> char {
+    match (mapped.next(), mapped.next()) {
+        (Some(one), None) => one,
+        _ => c,
     }
 }
 

@@ -22,7 +22,7 @@ run op key db =
                     case r of
                         Err (Sqlite.Conflict _) -> Task.succeed expected
                         Err other -> Task.fail other
-                        Ok _ -> Task.fail (Sqlite.Failed "missing conflict")
+                        Ok _ -> Task.fail (Sqlite.Failed { code = "", reason = "missing conflict" })
                    )
     in
     case op of
@@ -45,7 +45,7 @@ run op key db =
         "scan" ->
             Task.timeout (Duration.milliseconds 1) (Sqlite.first "with recursive n(x) as (values(1) union all select x+1 from n) select max(x) from n" {} db)
                 |> Task.map (\r -> if r == Nothing || r == Just (Just 0) then 0 else -1)
-        _ -> Task.fail (Sqlite.Failed "bad op")
+        _ -> Task.fail (Sqlite.Failed { code = "", reason = "bad op" })
 
 
 handle db request =

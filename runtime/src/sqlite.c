@@ -113,10 +113,36 @@ static nuni_query *nuni_sql_take_of(nuni_queries *l, int64_t token) {
 
 static int nuni_sql_stopped(nuni_query *q) { return __atomic_load_n(&q->job.stop, __ATOMIC_RELAXED); }
 
-static void nuni_sql_fail(nuni_query *q, int64_t code, const char *why) {
+/* With SQLite's name for it, a space, and the reason. */
+static void nuni_sql_fail_as(nuni_query *q, int64_t code, const char *name, const char *why) {
     q->job.code = code;
     q->job.len = 0;
+    nuni_job_add(&q->job, name, strlen(name));
+    nuni_job_add(&q->job, " ", 1);
     nuni_job_add(&q->job, why, strlen(why));
+}
+
+/* What SQLite has no name for. */
+static void nuni_sql_fail(nuni_query *q, int64_t code, const char *why) { nuni_sql_fail_as(q, code, "", why); }
+
+/* The name of SQLite's result code `rc`: of an extended one if it says which rule refused a change, else of its kind. */
+static const char *nuni_sql_name(int rc) {
+#define NUNI_NAME(name) case name: return #name;
+    switch (rc) {
+        NUNI_NAME(SQLITE_CONSTRAINT_CHECK) NUNI_NAME(SQLITE_CONSTRAINT_FOREIGNKEY) NUNI_NAME(SQLITE_CONSTRAINT_NOTNULL)
+        NUNI_NAME(SQLITE_CONSTRAINT_PRIMARYKEY) NUNI_NAME(SQLITE_CONSTRAINT_TRIGGER) NUNI_NAME(SQLITE_CONSTRAINT_UNIQUE)
+        NUNI_NAME(SQLITE_CONSTRAINT_ROWID) NUNI_NAME(SQLITE_CONSTRAINT_DATATYPE)
+        default: break;
+    }
+    switch (rc & 255) {
+        NUNI_NAME(SQLITE_ERROR) NUNI_NAME(SQLITE_INTERNAL) NUNI_NAME(SQLITE_PERM) NUNI_NAME(SQLITE_ABORT) NUNI_NAME(SQLITE_BUSY)
+        NUNI_NAME(SQLITE_LOCKED) NUNI_NAME(SQLITE_NOMEM) NUNI_NAME(SQLITE_READONLY) NUNI_NAME(SQLITE_INTERRUPT) NUNI_NAME(SQLITE_IOERR)
+        NUNI_NAME(SQLITE_CORRUPT) NUNI_NAME(SQLITE_FULL) NUNI_NAME(SQLITE_CANTOPEN) NUNI_NAME(SQLITE_PROTOCOL) NUNI_NAME(SQLITE_SCHEMA)
+        NUNI_NAME(SQLITE_TOOBIG) NUNI_NAME(SQLITE_CONSTRAINT) NUNI_NAME(SQLITE_MISMATCH) NUNI_NAME(SQLITE_MISUSE) NUNI_NAME(SQLITE_AUTH)
+        NUNI_NAME(SQLITE_RANGE) NUNI_NAME(SQLITE_NOTADB)
+        default: return "";
+    }
+#undef NUNI_NAME
 }
 
 /* Why the connection's last call failed. */
@@ -130,7 +156,8 @@ static void nuni_sql_error(nuni_connection *c, nuni_query *q, int rc) {
             code = NUNI_SQL_REFUSED; break;
         default: break;
     }
-    nuni_sql_fail(q, code, why);
+    int extended = c->db ? sqlite3_extended_errcode(c->db) : rc;
+    nuni_sql_fail_as(q, code, nuni_sql_name((extended & 255) == (rc & 255) ? extended : rc), why);
 }
 
 /* A connection. */
@@ -860,7 +887,7 @@ static nuni_query *nuni_sql_job(int op, char *text, nuni_w values, nuni_w then) 
 
 static void nuni_sql_refuse(nuni_w values, nuni_w then, int64_t code, const char *why) {
     nuni_drop(values);
-    nuni_answers(then, code, nuni_str_of(why, (int64_t)strlen(why)));
+    nuni_answers(then, code, nuni_str_append(nuni_str_of(" ", 1), nuni_str_of(why, (int64_t)strlen(why))));
 }
 
 /* Opens `path`, or for "" a database in memory: its number. */

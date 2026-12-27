@@ -50,6 +50,7 @@ What is read may have fields that the type does not name. A field that is a `May
 -}
 
 import Basics exposing (..)
+import Bytes
 import Char exposing (Char)
 import Dict exposing (Dict)
 import Host exposing (Bytes, Path, Problem(..))
@@ -217,11 +218,7 @@ atItem i =
 
 atField : String -> Problem -> Problem
 atField name =
-    if name /= "" && String.all (\c -> Char.isAlphaNum c || c == '_' || c == '-' || c == '$') name then
-        inside ("." ++ name)
-
-    else
-        inside ("[\"" ++ name ++ "\"]")
+    inside (Host.wayTo name)
 
 
 
@@ -347,15 +344,33 @@ instance Encode Bytes where
         writeBytes
 
 
--- What is not UTF-8 in it becomes `\u{FFFD}`: a format has only text.
+-- The system allows names that are no text, which a format cannot write as one: such a path is a list of its bytes.
 instance Encode Path where
     encode (Host.Path path) to =
-        writeString (Host.toText path) to
+        if Host.toText path == path then
+            writeString path to
+
+        else
+            encode (Bytes.toList (Host.Bytes path)) to
 
 
 instance Decode Path where
     decode from =
-        Result.map Host.Path (readString from)
+        case readString from of
+            Ok path ->
+                Ok (Host.Path path)
+
+            Err why ->
+                case decode from of
+                    Ok bytes ->
+                        let
+                            (Host.Bytes path) =
+                                Bytes.fromList bytes
+                        in
+                        Ok (Host.Path path)
+
+                    Err _ ->
+                        Err why
 
 
 instance Decode Bytes where

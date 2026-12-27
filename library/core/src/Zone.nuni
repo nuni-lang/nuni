@@ -152,12 +152,13 @@ named name =
 
 
 {-| Why there is no such zone: the name is none, the system has no zones where they should be, or the file is not what it should
-be.
+be. All else is `Failed`.
 -}
 type Error
     = Unknown String
     | NoZones String
     | Damaged String
+    | Failed String
 
 
 {-| Say what went wrong.
@@ -174,11 +175,22 @@ errorToString error =
         Damaged name ->
             "the file of the time zone " ++ name ++ " is damaged"
 
+        Failed reason ->
+            reason
+
 
 load : String -> Path -> Task Error Zone
 load name path =
     File.readBytes path
-        |> Task.mapError (\_ -> Unknown name)
+        |> Task.mapError
+            (\error ->
+                case error of
+                    File.NotFound _ ->
+                        Unknown name
+
+                    _ ->
+                        Failed ("the time zone " ++ name ++ " cannot be read: " ++ File.errorToString error)
+            )
         |> Task.andThen
             (\bytes ->
                 case read bytes of
@@ -220,7 +232,8 @@ offset zone moment =
     Duration.seconds (offsetAt zone (secondOf moment))
 
 
-{-| As `2026-12-26T15:04:05-03:00`: the time there, and its difference to UTC, so `Instant.fromIso` gives the same moment.
+{-| As `2026-12-26T15:04:05-03:00`: the time there, and its difference to UTC, so `Instant.fromIso` gives the same moment. Before about 1900 the differences had
+seconds in them, which this has no place for: they are left out of both.
 -}
 toIso : Zone -> Instant -> String
 toIso zone moment =
@@ -278,7 +291,7 @@ type Found
     | Never Instant
 
 
-{-| When clocks there show a time, and whether they do.
+{-| When clocks there show a time, and whether they do. A time that no `Instant` can be, some 287,000 years from now, is the nearest one.
 -}
 find : Zone -> Local -> Found
 find zone { date, time } =

@@ -843,6 +843,18 @@ static ssize_t nuni_file_write(int fd, const char *from, size_t size) {
     return write(fd, from, size);
 }
 
+/* What is written goes out at once. A connection on which nothing comes is asked after 30 seconds whether the other side is still there, and
+ * fails a minute after it was gone: a network that is cut says nothing, and whoever only waits would wait forever. A socket that listens
+ * gives this to each that it accepts. */
+static void nuni_tcp_options(int fd) {
+    const int one = 1, idle = 30, between = 10, times = 3;
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof idle);
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &between, sizeof between);
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &times, sizeof times);
+    setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof one);
+}
+
 /* Where a read goes that may get little. */
 NUNI_OWN char nuni_input[NUNI_CHUNK];
 
@@ -917,8 +929,6 @@ static void nuni_try_read(nuni_fiber *f) {
             return;
         }
         if (f->op == NUNI_ACCEPT) {
-            int one = 1;
-            setsockopt((int)n, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
             int64_t handle = nuni_file_open((int)n, 0);
             f->holds = handle >= 0;
             nuni_answer(f, handle, nuni_no_text());
@@ -1281,6 +1291,7 @@ static int64_t nuni_listen_at(const char *host, int64_t port) {
     if (fd < 0) return -(int64_t)errno;
     int one = 1;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    nuni_tcp_options(fd);
     if (bind(fd, (struct sockaddr *)&at, size) != 0 || listen(fd, 4096) != 0) {
         int64_t error = errno;
         close(fd);
@@ -1379,7 +1390,7 @@ enum { NUNI_READ_FILE = 0, NUNI_WRITE_FILE = 1, NUNI_APPEND_FILE = 2, NUNI_REMOV
        NUNI_MAKE_DIRECTORY = 5, NUNI_LIST_DIRECTORY = 6, NUNI_INFO = 7, NUNI_OPEN_READ = 8,
        NUNI_OPEN_WRITE = 9, NUNI_LOOKUP = 10, NUNI_PROCESS = 11, NUNI_SQL = 12, NUNI_START = 13,
        NUNI_HASH_PASSWORD = 14, NUNI_CHECK_PASSWORD = 15, NUNI_SYNC = 16, NUNI_TRUNCATE = 17,
-       NUNI_WATCH = 18 };
+       NUNI_WATCH = 18, NUNI_READ_LINK = 19 };
 
 struct nuni_job {
     struct nuni_child *child;
@@ -1419,6 +1430,7 @@ static void nuni_job_room(nuni_job *j, size_t more) {
 }
 
 static void nuni_job_add(nuni_job *j, const char *b, size_t n) {
+    if (n == 0) return;
     nuni_job_room(j, n);
     memcpy(j->bytes + j->len, b, n);
     j->len += n;
@@ -1494,6 +1506,15 @@ static int64_t nuni_file_info(nuni_job *j) {
     int n = snprintf(line, sizeof line, "%d %lld %lld", S_ISREG(s.st_mode) ? 0 : S_ISDIR(s.st_mode) ? 1 : 2,
                      (long long)s.st_size, (long long)s.st_mtim.tv_sec * 1000000 + s.st_mtim.tv_nsec / 1000);
     nuni_job_add(j, line, (size_t)n);
+    return 0;
+}
+
+/* Where a symbolic link leads, or 1 if it is none. */
+static int64_t nuni_read_link(nuni_job *j) {
+    char to[PATH_MAX];
+    ssize_t n = readlink(j->path, to, sizeof to);
+    if (n < 0) return errno == EINVAL ? 1 : -(int64_t)errno;
+    nuni_job_add(j, to, (size_t)n);
     return 0;
 }
 
@@ -1592,7 +1613,8 @@ static int64_t nuni_host_unwatch(int64_t handle, int64_t number) {
 }
 
 /* What the system told of changes, as text: `what number name` and a zero byte for each. `what` is `d` for a new
- * directory, `m` for one moved away, `x` for the end of a watch, `o` if some were lost, and `c` for all else. */
+ * directory, `m` for one moved away, `x` for the end of a watch, `o` if some were lost, and `c` for all else. A name
+ * is as the system has it, which need not be UTF-8. */
 static nuni_w nuni_host_changes(nuni_w told) {
     const char *b = nuni_str_bytes(told);
     size_t n = (size_t)nuni_str_len(told);
@@ -1612,7 +1634,7 @@ static nuni_w nuni_host_changes(nuni_w told) {
         if (e.len) nuni_job_add(&j, name, strnlen(name, e.len));
         nuni_job_add(&j, "", 1);
     }
-    nuni_w text = j.len ? nuni_str_mend(j.bytes, (int64_t)j.len) : nuni_no_text();
+    nuni_w text = j.len ? nuni_str_of(j.bytes, (int64_t)j.len) : nuni_no_text();
     free(j.bytes);
     return text;
 }
@@ -1755,6 +1777,7 @@ static int64_t nuni_work(nuni_job *j) {
         case NUNI_LIST_DIRECTORY: return nuni_list_directory(j);
         case NUNI_INFO: return nuni_file_info(j);
         case NUNI_LOOKUP: return nuni_lookup(j);
+        case NUNI_READ_LINK: return nuni_read_link(j);
         case NUNI_SYNC: return nuni_sync(j);
         case NUNI_TRUNCATE: return truncate(j->path, strtoll(j->data, NULL, 10)) == 0 ? 0 : -(int64_t)errno;
         case NUNI_WATCH: return nuni_watch_tree(j);
@@ -1968,8 +1991,7 @@ static int64_t nuni_host_connect(nuni_w host, int64_t port, double ms, nuni_w th
         nuni_answers(then, size == 0 ? -EINVAL : -(int64_t)errno, nuni_no_text());
         return 0;
     }
-    int one = 1;
-    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+    nuni_tcp_options(fd);
     nuni_connect(fd, (struct sockaddr *)&at, size, then);
     if (ms > 0 && nuni_host.now->waits == NUNI_WRITES) nuni_timer_set(nuni_host.now, ms);
     return 0;
@@ -2715,36 +2737,6 @@ static int64_t nuni_bytes_find_any(nuni_w any, nuni_w s, int64_t from, int64_t n
     for (; i < n; i++)
         if (nuni_in_set(set, b[i])) return i;
     return -1;
-}
-
-/* The length of the character at `b`, of `n` bytes; 0 if they are not UTF-8. */
-static int64_t nuni_utf8_width(const unsigned char *b, int64_t n) {
-    if (b[0] < 0x80) return 1;
-    int64_t w = b[0] >= 0xC2 && b[0] <= 0xDF ? 2 : (b[0] & 0xF0) == 0xE0 ? 3 : b[0] >= 0xF0 && b[0] <= 0xF4 ? 4 : 0;
-    if (w == 0 || w > n) return 0;
-    for (int64_t i = 1; i < w; i++)
-        if ((b[i] & 0xC0) != 0x80) return 0;
-    if (b[0] == 0xE0 && b[1] < 0xA0) return 0;
-    if (b[0] == 0xED && b[1] > 0x9F) return 0;
-    if (b[0] == 0xF0 && b[1] < 0x90) return 0;
-    if (b[0] == 0xF4 && b[1] > 0x8F) return 0;
-    return w;
-}
-
-/* The bytes before the first that are not UTF-8. */
-static int64_t nuni_utf8_valid(const char *b, int64_t n) {
-    int64_t i = 0;
-    while (i < n) {
-        uint64_t w;
-        if (i + 8 <= n && (memcpy(&w, b + i, 8), (w & UINT64_C(0x8080808080808080)) == 0)) {
-            i += 8;
-            continue;
-        }
-        int64_t k = nuni_utf8_width((const unsigned char *)b + i, n - i);
-        if (k == 0) break;
-        i += k;
-    }
-    return i;
 }
 
 static int64_t nuni_bytes_valid(nuni_w s) { return nuni_utf8_valid(nuni_str_bytes(s), nuni_str_len(s)); }

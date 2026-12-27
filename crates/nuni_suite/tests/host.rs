@@ -11,7 +11,7 @@ use nuni_driver::{Roots, Stages};
 use nuni_suite::backend::{EVERY, binary, build, checked, development, side_by_side};
 
 /// Each program, and what it reads from standard input.
-const PROGRAMS: [(&str, &[u8]); 49] = [
+const PROGRAMS: [(&str, &[u8]); 51] = [
     ("TakeAndMap", b""),
     ("ParallelValues", b""),
     ("ParallelSharing", b""),
@@ -32,6 +32,8 @@ const PROGRAMS: [(&str, &[u8]); 49] = [
     ("SqliteStream", b""),
     ("Taken", b""),
     ("Unchanged", b""),
+    ("Moved", b""),
+    ("Exact", b""),
     ("Nested", b""),
     ("Order", b""),
     ("Unrun", b""),
@@ -287,6 +289,12 @@ fn tls_program_agrees_with_its_out_file() {
 #[test]
 fn cores_share_connections() {
     agrees_on_six_cores_with("TcpShared", &[free_port().to_string()], &[]);
+}
+
+/// Tasks on six cores that wait for one item, and are cancelled while they do.
+#[test]
+fn a_wait_that_came_too_late_is_cancelled() {
+    agrees_on_six_cores_with("Contended", &[free_port().to_string()], &[]);
 }
 
 /// Connections in TLS that handlers on six cores use in turn.

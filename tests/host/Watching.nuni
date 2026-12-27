@@ -86,6 +86,9 @@ main =
         show (during (Path.from "files/") (Path.from "files/signal") (shell "mv new old; sleep 0.05; echo 3 > old/deep/er/two; ln -s /etc link"))
         show (during (Path.from "files") (Path.from "files/signal") (shell "mv old ../outside; sleep 0.05; echo 4 > ../outside/deep/er/two; echo 5 > a/b/one; rm -r a ../outside"))
 
+        -- A name that is no UTF-8 is that of the file.
+        show (during (Path.from "files") (Path.from "files/signal") (shell "echo 6 > \"$(printf 'raw\\377')\"") |> Task.andThen (List.map File.read >> Task.sequence))
+
         -- One that ends: the directory is removed.
         show (File.makeDirectory (Path.from "files/short"))
         ended <-

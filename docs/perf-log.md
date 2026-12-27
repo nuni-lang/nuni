@@ -204,6 +204,11 @@ is 10 % larger, not from this but from `Task.andThen`, whose copies became large
   Parts of 512 made that 1,426 and of 128 488, with the rest slightly better and worse. A table with a key 128 slots
   from its own becomes a tree: 200,000 integers chosen to collide took over 15 s without that, and 0.09 s with it.
 
+**Changes moved to the branch that needs them; `Dict.update` reads once** (`simplify.rs`, `hollow.rs`), 2026-12-27. A list or text that was added to in a
+`let` before a branch was held by both sides, so each step copied it. The change now stands in the branch that uses it. `Dict.update` took the
+entry out while the table still held it. A loop that pushes before a branch 380 → 10 ms; `Dict.groupBy` of 400,000 elements 26 s → 6 ms. The 18
+programs and `bench/compiler` (60 ms) are as before, but Lists, 7 → 9 ms: the same instructions, of which one loop now lies across two lines of the cache.
+
 ## Rejected
 
 - **A `Dict` as a B-tree**: up to 16 entries a node, side by side in a list, integer and string keys

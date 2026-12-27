@@ -60,7 +60,7 @@ shiftLeftBy =
 
 
 {-| Shift bits to the right by a given offset, filling new bits with
-whatever is the topmost bit. This can be used to divide numbers by powers of two.
+whatever is the topmost bit. This divides by powers of two and rounds down, where `//` rounds towards zero.
 
     shiftRightBy 1  32 == 16
     shiftRightBy 2  32 == 8

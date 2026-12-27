@@ -771,14 +771,12 @@ static int nuni_case_map(int64_t c, int upper, int64_t out[3]) {
 
 static int64_t nuni_char_upper(int64_t c) {
     int64_t out[3];
-    nuni_case_map(c, 1, out);
-    return out[0];
+    return nuni_case_map(c, 1, out) == 1 ? out[0] : c;
 }
 
 static int64_t nuni_char_lower(int64_t c) {
     int64_t out[3];
-    nuni_case_map(c, 0, out);
-    return out[0];
+    return nuni_case_map(c, 0, out) == 1 ? out[0] : c;
 }
 
 /* Skip case-ignorable neighbors of a capital sigma in either direction. */
@@ -892,6 +890,36 @@ static nuni_w nuni_parse_float(nuni_w s) {
     return end == b + n && !isinf(x) ? nuni_just_number(nuni_float_word(x)) : NUNI_NOTHING_WORD;
 }
 
+/* The length of the character at `b`, of `n` bytes; 0 if they are not UTF-8. */
+static int64_t nuni_utf8_width(const unsigned char *b, int64_t n) {
+    if (b[0] < 0x80) return 1;
+    int64_t w = b[0] >= 0xC2 && b[0] <= 0xDF ? 2 : (b[0] & 0xF0) == 0xE0 ? 3 : b[0] >= 0xF0 && b[0] <= 0xF4 ? 4 : 0;
+    if (w == 0 || w > n) return 0;
+    for (int64_t i = 1; i < w; i++)
+        if ((b[i] & 0xC0) != 0x80) return 0;
+    if (b[0] == 0xE0 && b[1] < 0xA0) return 0;
+    if (b[0] == 0xED && b[1] > 0x9F) return 0;
+    if (b[0] == 0xF0 && b[1] < 0x90) return 0;
+    if (b[0] == 0xF4 && b[1] > 0x8F) return 0;
+    return w;
+}
+
+/* The bytes before the first that are not UTF-8. */
+static int64_t nuni_utf8_valid(const char *b, int64_t n) {
+    int64_t i = 0;
+    while (i < n) {
+        uint64_t w;
+        if (i + 8 <= n && (memcpy(&w, b + i, 8), (w & UINT64_C(0x8080808080808080)) == 0)) {
+            i += 8;
+            continue;
+        }
+        int64_t k = nuni_utf8_width((const unsigned char *)b + i, n - i);
+        if (k == 0) break;
+        i += k;
+    }
+    return i;
+}
+
 static char nuni_escape(char c, char quote) {
     if (c == quote || c == '\\') return c;
     switch (c) {
@@ -906,12 +934,22 @@ static char nuni_escape(char c, char quote) {
 
 static nuni_w nuni_quote(const char *b, int64_t n, char quote) {
     if (n > (INT64_MAX - 2) / 2) nuni_out_of_memory();
-    int64_t size = n + 2;
+    int64_t size = n + 2, good = nuni_utf8_valid(b, n);
     for (int64_t i = 0; i < n; i++) size += nuni_escape(b[i], quote) != 0;
+    for (int64_t i = good; i < n; i += 1 + nuni_utf8_valid(b + i + 1, n - i - 1)) size += 3;
     char *out;
     nuni_w result = nuni_str_new(size, &out);
     *out++ = quote;
     for (int64_t i = 0; i < n; i++) {
+        if (i == good) {
+            /* `Bytes` and a `Path` need not be text, but what is shown of them is. */
+            static const char digits[] = "0123456789abcdef";
+            unsigned char byte = (unsigned char)b[i];
+            memcpy(out, (char[]){'\\', 'x', digits[byte >> 4], digits[byte & 15]}, 4);
+            out += 4;
+            good = i + 1 + nuni_utf8_valid(b + i + 1, n - i - 1);
+            continue;
+        }
         char escaped = nuni_escape(b[i], quote);
         if (escaped) *out++ = '\\';
         *out++ = escaped ? escaped : b[i];

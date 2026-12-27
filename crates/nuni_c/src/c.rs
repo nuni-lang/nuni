@@ -79,7 +79,12 @@ pub const ZSTD_MARK: &str = "#define NUNI_ZSTD\n";
 const COMPRESS: &str = include_str!("../../../runtime/src/compress.c");
 
 /// How much of a source name a C name carries.
-const NAME_BYTES: usize = 64;
+const NAME_CHARS: usize = 64;
+
+/// Whether a C name may have this character of a source name: the letters of ASCII and of the alphabets that every C compiler knows, and digits.
+fn in_c(c: char) -> bool {
+    c.is_ascii_alphanumeric() || (c.is_alphabetic() && matches!(c, 'À'..='ɏ' | 'Ά'..='ԯ'))
+}
 
 /// What a program that maps lists on all cores starts with: its counts have a test more.
 const TEAM_MARK: &str = "#define NUNI_TEAM\n";
@@ -291,6 +296,8 @@ pub(crate) struct Emitter<'a> {
     pub(crate) ids: Ids,
     /// `static `, or nothing if other translation units see the names.
     linkage: &'static str,
+    /// The functions that make the top-level values.
+    once: HashSet<FuncId>,
     pub(crate) closed: IndexVec<FuncId, Closed>,
     /// The groups of functions that are one C function, and each function's ([`circles`]).
     pub(crate) circles: Vec<Vec<FuncId>>,
@@ -377,6 +384,7 @@ impl<'a> Emitter<'a> {
             out: String::new(),
             ids: Ids::dense(low, &pool),
             linkage,
+            once: low.globals.iter().map(|g| g.init).collect(),
             closed,
             pool,
             circles,
@@ -403,10 +411,9 @@ impl<'a> Emitter<'a> {
         let mut s = format!("nu_{kind}{id}");
         for &name in names.iter().filter(|&&name| name != NO_NAME) {
             s.push('$');
-            let readable = self.names.resolve(name).bytes().take(NAME_BYTES);
-            s.extend(readable.map(|b| match b {
-                b'.' => '$',
-                b if b.is_ascii_alphanumeric() => b as char,
+            s.extend(self.names.resolve(name).chars().take(NAME_CHARS).map(|c| match c {
+                '.' => '$',
+                c if in_c(c) => c,
                 _ => '_',
             }));
         }
@@ -473,7 +480,8 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// `T name(params)`, the function's C signature.
+    /// `T name(params)`, the function's C signature. What makes a top-level value, `main` too, stays a function of its own, called once:
+    /// without that a small program may be one function of the runtime, and could not say where it stopped.
     pub(crate) fn signature(&self, g: FuncId) -> String {
         let f = &self.low.funcs[g];
         let params: Vec<String> = f
@@ -482,7 +490,8 @@ impl<'a> Emitter<'a> {
             .map(|&v| format!("{} {}", ty(self.layout(f, v)), self.var(f, v)))
             .collect();
         let params = if params.is_empty() { "void".into() } else { params.join(", ") };
-        format!("{}{} {}({params})", self.linkage, self.returned(f), self.func_name(g))
+        let once = if self.once.contains(&g) { "__attribute__((noinline)) " } else { "" };
+        format!("{}{once}{} {}({params})", self.linkage, self.returned(f), self.func_name(g))
     }
 
     /// The C type `f` returns.

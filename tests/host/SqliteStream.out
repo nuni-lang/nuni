@@ -4,15 +4,15 @@ Ok (Just (Just 1))
 Ok 512
 Ok [1,2,3]
 Err (Mismatch "expected a whole number, but this is text")
-Err (Refused { reason = "no such column: absent", sql = "select absent from numbers" })
-Err (Refused { reason = "a stream needs a read statement", sql = "delete from numbers returning n" })
-Err (Refused { reason = "there is no value for :missing", sql = "select :missing" })
+Err (Refused { code = "SQLITE_ERROR", reason = "no such column: absent", sql = "select absent from numbers" })
+Err (Refused { code = "", reason = "a stream needs a read statement", sql = "delete from numbers returning n" })
+Err (Refused { code = "", reason = "there is no value for :missing", sql = "select :missing" })
 Ok Nothing
-Err (Failed "cannot stream in a transaction")
+Err (Failed { code = "", reason = "cannot stream in a transaction" })
 Ok Nothing
 Ok Nothing
-Ok (Err (Failed "too many open streams on this database"),[100000])
+Ok (Err (Failed { code = "", reason = "too many open streams on this database" }),[100000])
 Ok 100000
 Ok 50000
 Ok (Just 1)
-Err (Failed "cannot stream a database in memory")
+Err (Failed { code = "", reason = "cannot stream a database in memory" })

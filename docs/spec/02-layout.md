@@ -23,10 +23,9 @@ and every later branch must start at exactly that column; a branch's other token
 A token at that column that does not start a pattern, or any token left of it, ends the `case`.
 
 <a id="layout.let"></a>
-**[layout.let]** In `let`, the indent is first the column of the `let` keyword itself: the first
-definition must be right of it. That definition's column becomes the indent: every later
-definition starts at exactly that column, and `in` may be anywhere right of the enclosing
-indent.
+**[layout.let]** The first definition of a `let` must be right of the `let` keyword itself. Its
+column becomes the indent: every later definition starts at exactly that column, and `in` may
+be anywhere right of the enclosing indent.
 
 ```text
 x =
@@ -35,6 +34,16 @@ x =
         b = 2      -- aligned with a
     in
     a + b
+
+
+y = let a = 1
+        b = 2 in a + b
+
+
+z =
+    if x == 3 then let
+        a = 1          -- an error: left of its `let`
+    in a else 0
 ```
 
 <a id="layout.do"></a>
@@ -50,4 +59,5 @@ construct (`layout.indent`); its column becomes the indent. Every later item sta
 that column, and an item's other tokens are past it. A token at that column that does not start
 an item (a pattern, or a definition), or any token left of it, ends the block and restores the
 enclosing indent; so `in`, which follows a `let`'s block, may be anywhere right of the enclosing
-indent. Where the keyword itself stands plays no part: a `let` may sit right of its definitions.
+indent. Where the keyword itself stands plays a part only for `let` (`layout.let`): `of`, `do` and
+`where` may sit right of their items.

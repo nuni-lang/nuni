@@ -192,6 +192,44 @@ a =
 }
 
 #[test]
+fn a_chain_breaks_before_its_loosest_operators() {
+    example(
+        r"f c d =
+    c == 1 && d
+    || c + 2 == 2
+g c =
+    '0' <= c && c <= '9'
+      || String.contains x ('a' :: c
+         ++ b)
+h x = x ++ 1
+  ++ 2 |> i <| x
+  == 2 && y",
+        r"f c d =
+    c == 1 && d
+        || c + 2 == 2
+
+
+g c =
+    '0' <= c && c <= '9'
+        || String.contains x
+            ('a'
+                :: c
+                ++ b
+            )
+
+
+h x =
+    x ++ 1
+        ++ 2
+        |> i <|
+        x
+            == 2
+            && y
+",
+    );
+}
+
+#[test]
 fn module_and_section_comments() {
     example(
         "module A exposing(..)\n-- About A.\n\nimport B\nx=1\n-- NEXT\ny=2",

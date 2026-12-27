@@ -14,7 +14,7 @@ import Basics exposing (..)
 import String exposing (String)
 
 
-{-| Never below zero: what would be is zero. They can be compared.
+{-| Never below zero: what would be is zero. The most is 9,000,000,000 gigabytes. They can be compared.
 -}
 type Size
     = Size Int
@@ -24,7 +24,7 @@ type Size
 {-| -}
 bytes : Int -> Size
 bytes n =
-    Size (max 0 n)
+    of_ 1 n
 
 
 {-| -}

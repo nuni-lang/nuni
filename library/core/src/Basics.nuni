@@ -127,7 +127,7 @@ type Int = Int -- NOTE: The compiler provides the real implementation.
     0.1234
     6.022e23   -- == (6.022 * 10^23)
     6.022e+23  -- == (6.022 * 10^23)
-    1.602e−19  -- == (1.602 * 10^-19)
+    1.602e-19  -- == (1.602 * 10^-19)
     1e3        -- == (1 * 10^3) == 1000
 
 Calculating with them is what [IEEE 754][ieee] says. Comparing them is simpler here: `NaN` is equal
@@ -563,13 +563,13 @@ class Append a where
 
     andThen : (a -> m b) -> m a -> m b
 
-and these two blocks are the same:
+and these two blocks are the same, of which the second has the `andThen` of the type, as `Task.andThen`:
 
     do
         name <- readName
         greet name
 
-    readName |> andThen (\name -> greet name)
+    readName |> Task.andThen (\name -> greet name)
 
 `Task`, `Result`, `Maybe` and the decoders have an instance. A type of your own gets one like this:
 
@@ -857,7 +857,7 @@ atan2 =
 
 {-| Convert polar coordinates (r,&theta;) to Cartesian coordinates (x,y).
 
-    fromPolar (sqrt 2, degrees 45) == (1, 1)
+    fromPolar (sqrt 2, degrees 45) -- (1, 1), or as near as a Float gets
 -}
 fromPolar : ( Float, Float ) -> ( Float, Float )
 fromPolar ( radius, theta ) =
@@ -868,8 +868,8 @@ fromPolar ( radius, theta ) =
 
 {-| Convert Cartesian coordinates (x,y) to polar coordinates (r,&theta;).
 
-    toPolar (3, 4) == ( 5, 0.9272952180016122)
-    toPolar (5,12) == (13, 1.1760052070951352)
+    toPolar (3, 4)  -- (5, 0.927…)
+    toPolar (5, 12) -- (13, 1.176…)
 -}
 toPolar : ( Float, Float ) -> ( Float, Float )
 toPolar ( x, y ) =
@@ -916,17 +916,13 @@ isInfinite =
 
 
 {-| Function composition, passing results along in the suggested direction. For
-example, the following code checks if the square root of a number is odd:
+example, the following code checks if a text has an odd length:
 
-    not << isEven << sqrt
+    not << isEven << String.length
 
-You can think of this operator as equivalent to the following:
+You can think of `g << f` as `\x -> g (f x)`, so our example expands out to something like this:
 
-    (g << f)  ==  (\x -> g (f x))
-
-So our example expands out to something like this:
-
-    \n -> not (isEven (sqrt n))
+    \text -> not (isEven (String.length text))
 -}
 composeL : (b -> c) -> (a -> b) -> (a -> c)
 composeL g f x =
@@ -934,9 +930,9 @@ composeL g f x =
 
 
 {-| Function composition, passing results along in the suggested direction. For
-example, the following code checks if the square root of a number is odd:
+example, the following code checks if a text has an odd length:
 
-    sqrt >> isEven >> not
+    String.length >> isEven >> not
 
 -}
 composeR : (a -> b) -> (b -> c) -> (a -> c)
@@ -944,7 +940,7 @@ composeR f g x =
     g (f x)
 
 
-{-| Saying `x |> f` is exactly the same as `f x`.
+{-| Saying `x |> f` is the same as `f x`, and `x` is worked out first.
 
 It is called the “pipe” operator because it lets you write “pipelined” code.
 For example, say we have a `sanitize` function for turning user input into

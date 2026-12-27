@@ -8,8 +8,9 @@ module Cell exposing (Cell, new, read, update, wait)
             |> Task.map (\n -> Http.text (String.fromInt n))
 
     main =
-        Cell.new 0
-            |> Task.andThen (\visits -> Http.serve address (count visits))
+        do
+            visits <- Cell.new 0
+            Http.serve address (count visits) |> Task.mapError Net.errorToString
 
 A change is a function from the old value to the new one, which takes effect at once and as a whole: nobody
 sees half of it, and none gets lost. The function may run more than once, when another task changes the cell
@@ -95,7 +96,7 @@ updateNow change cell tries =
 
 
 {-| Change the value once it allows that: while the function gives `Nothing`, the task waits, and the function is
-called again after each change. Who gives back the value as it was has changed nothing, and wakes nobody.
+called again when the value has changed. Of several changes shortly after each other it may see only the last. Who gives back the value as it was has changed nothing, and wakes nobody.
 
     take : Cell (List a) -> Task x a
     take =

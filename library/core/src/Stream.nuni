@@ -690,7 +690,7 @@ pushAll some before =
             pushAll rest (List.push a before)
 
 
-{-| Lists of `n` values, the last maybe shorter: to insert rows a thousand at a time, for example.
+{-| Lists of `n` values, and at least of one, the last maybe shorter: to insert rows a thousand at a time, for example.
 -}
 groupsOf : Int -> Stream x a -> Stream x (List a)
 groupsOf n stream =
@@ -916,7 +916,7 @@ lines stream =
         )
 
 
-{-| The same, but fails if a line is longer than that. For a text from somebody you do not trust: one line
+{-| The same, but fails at the first line that is longer than that. For a text from somebody you do not trust: one line
 without an end would take all memory.
 -}
 linesUpTo : Size -> x -> Stream x Bytes -> Stream x String
@@ -941,7 +941,7 @@ linesFrom most tooLong before from =
                             tooLong ()
 
                         else
-                            Task.succeed (Host.known (Maybe.withDefault [] (linesOf -1 before)))
+                            Task.succeed (Host.known (linesOf before))
 
                     More pieces next ->
                         let
@@ -961,13 +961,15 @@ linesFrom most tooLong before from =
 
                                 after =
                                     Bytes.slice (end + 1) (Bytes.width piece) piece
-                            in
-                            case linesOf most complete of
-                                Nothing ->
-                                    tooLong ()
 
-                                Just some ->
-                                    pending most tooLong after next some
+                                wide =
+                                    firstTooWide most complete 0
+                            in
+                            if wide >= 0 then
+                                beforeFailure tooLong (linesOf (Bytes.slice 0 wide complete))
+
+                            else
+                                pending most tooLong after next (linesOf complete)
 
                     Bulk { pieces } ->
                         linesFrom most tooLong before pieces
@@ -979,7 +981,7 @@ linesFrom most tooLong before from =
 pending : Int -> (() -> Task x (Step x String)) -> Bytes -> Task x (Step x Bytes) -> List String -> Task x (Step x String)
 pending most tooLong after next some =
     if tooWide most (lineEnd after (Bytes.width after)) then
-        tooLong ()
+        beforeFailure tooLong some
 
     else
         case some of
@@ -988,6 +990,18 @@ pending most tooLong after next some =
 
             _ ->
                 Task.succeed (More some (linesFrom most tooLong after next))
+
+
+{-| The lines before one that is too long are given, however the bytes came.
+-}
+beforeFailure : (() -> Task x (Step x String)) -> List String -> Task x (Step x String)
+beforeFailure tooLong some =
+    case some of
+        [] ->
+            tooLong ()
+
+        _ ->
+            Task.succeed (More some (Task.defer tooLong))
 
 
 lineEnd : Bytes -> Int -> Int
@@ -999,25 +1013,29 @@ lineEnd bytes end =
         end
 
 
-{-| The lines of whole ones, or of what is after the last end, unless one is too long. That is counted in the bytes that came, before `�` replaces any.
+linesOf : Bytes -> List String
+linesOf bytes =
+    String.lines (Bytes.toStringLossy bytes)
+
+
+{-| Where the first line begins that is too long, or -1. That is counted in the bytes that came, before `�` replaces any.
 -}
-linesOf : Int -> Bytes -> Maybe (List String)
-linesOf most bytes =
-    if most >= 0 && anyTooWide most bytes 0 then
-        Nothing
+firstTooWide : Int -> Bytes -> Int -> Int
+firstTooWide most bytes start =
+    if most < 0 then
+        -1
 
     else
-        Just (String.lines (Bytes.toStringLossy bytes))
+        case Bytes.indexOf newline start bytes of
+            Nothing ->
+                -1
 
+            Just at ->
+                if tooWide most (lineEnd bytes at - start) then
+                    start
 
-anyTooWide : Int -> Bytes -> Int -> Bool
-anyTooWide most bytes start =
-    case Bytes.indexOf newline start bytes of
-        Nothing ->
-            tooWide most (Bytes.width bytes - start)
-
-        Just at ->
-            tooWide most (lineEnd bytes at - start) || anyTooWide most bytes (at + 1)
+                else
+                    firstTooWide most bytes (at + 1)
 
 
 newline : Bytes
@@ -1179,7 +1197,7 @@ limitFrom left tooMany from =
 -- AT THE SAME TIME
 
 
-{-| Run a task for each value, at most `n` at the same time, and give the results in the order of the values.
+{-| Run a task for each value, at most `n` at the same time, or one if that is less, and give the results in the order of the values.
 
     Stream.fromList urls
         |> Stream.mapTask 8 fetch

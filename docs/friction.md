@@ -19,7 +19,7 @@ error lists, by Claude. Both worked on their first run after they type-checked.
 | A parameter may not have the name of a top-level function (`search`), so one of them needs a worse name | 1 | watch: it is Elm's rule |
 | `Task.andThen (\_ -> …)` where the first result is of no use | 3 | done: [`do`](do.md) |
 | Text put together with `++` instead of `\(…)` in a string | 45 lines | watch |
-| `File.info` follows links, so a program that walks directories goes round in a loop of links until the system stops it | 2 programs | to decide: a kind for links |
+| `File.info` follows links, so a program that walks directories goes round in a loop of links until the system stops it | 2 programs | done: `File.info` follows them still, and `File.readLink` says whether a path is a link and where it leads |
 | No reading with a check for UTF-8 line by line: `Stream.lines` puts `�` for what is not text | 1 | watch |
 | Standard output that cannot be written ends the program with status 1, which for `grep` says "no match" | 1 | watch |
 | Links in the library's comments are Elm's, `Basics#++`: `nuni doc` knows them, `programs/site` does not | 9 links | to do when the library is on the site |
@@ -220,4 +220,13 @@ in Go.
 
 A new field in a record that much of the package holds has `nuni test` compile nearly all of its C again: 13 s, with 11 C compilers at once and 115 s of processor
 time, where a small change takes 4 to 5 s. Two such builds at once, on a busy computer, did not end in 50 s and looked like tests that hang, as `nuni test` says
-nothing until they have run. It could say that it is building.
+nothing until they have run. It says now that it is building.
+
+## Making the library ready to stay
+
+| What happened | Times | What comes of it |
+|---|---|---|
+| Code that goes through text by bytes uses `String.slice`, which counts characters; the functions that count bytes are only inside of the library | 1 | open: they can be added |
+| A name that is missing because an `import` with the same name took the place of the module meant: the message does not say so | 1 | open: a hint can be added |
+| `File.Error` and `Archive.Error` in one message were both `Error` | 1 | done: the message names the module when two types share a name |
+| A connection to a server that is gone without a word waited for ever | 2 | done: TCP asks after 30 seconds, and the connection fails about a minute after |

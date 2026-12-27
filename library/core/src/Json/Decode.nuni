@@ -54,7 +54,6 @@ module Json.Decode exposing
 -}
 
 import Basics exposing (..)
-import Char
 import Dict exposing (Dict)
 import Nuni.Kernel.Bytes
 import Nuni.Kernel.Host
@@ -301,17 +300,6 @@ inside way (Problem path reason) =
     Problem (way ++ path) reason
 
 
-{-| The way into a field: in quotes and brackets if its name could be taken for something else.
--}
-step : String -> String
-step name =
-    if name /= "" && String.all (\c -> Char.isAlphaNum c || c == '_' || c == '-' || c == '$') name then
-        "." ++ name
-
-    else
-        "[" ++ pushString "" name ++ "]"
-
-
 {-| An object of any names, whose values are all alike.
 -}
 dict : Decoder a -> Decoder (Dict String a)
@@ -344,7 +332,7 @@ pairsFrom run text nodes node end done =
                 pairsFrom run text nodes (after nodes (node + 1)) end (List.push ( textOf text nodes node, element ) done)
 
             Err problem ->
-                Err (inside (step (textOf text nodes node)) problem)
+                Err (inside (Host.wayTo (textOf text nodes node)) problem)
 
 
 {-| One element of an array, the first being 0.
@@ -423,7 +411,7 @@ optional name (JsonDecoder run) default (JsonDecoder function) =
                                     Ok (f a)
 
                                 Err problem ->
-                                    Err (inside (step name) problem)
+                                    Err (inside (Host.wayTo name) problem)
 
                     else
                         expected "an object" nodes node
@@ -456,7 +444,7 @@ runField name run text nodes node =
                     Ok a
 
                 Err problem ->
-                    Err (inside (step name) problem)
+                    Err (inside (Host.wayTo name) problem)
 
     else
         expected "an object" nodes node

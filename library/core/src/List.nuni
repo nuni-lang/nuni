@@ -760,7 +760,7 @@ equal keep their original order.
           GT -> LT
 
 This is also the most general sort function, allowing you
-to define any other: `sort == sortWith compare`
+to define any other: `sort` is `sortWith compare`
 -}
 sortWith : (a -> a -> Order) -> List a -> List a
 sortWith cmp xs =

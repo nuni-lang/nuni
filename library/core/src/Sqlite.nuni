@@ -43,6 +43,9 @@ A row is read as the type that the function says it gives:
   - A tuple or a list has the columns in their order.
   - Anything else is the value of the only column, as in `select count(*) from links`.
 
+What is a list or a record itself, in a column with JSON, is so as a field: `{ tags : List String }`. A `Json.Value` is what the text says, so a
+string in one that is written as JSON, such as `"[1]"`, comes back as that list.
+
 | SQLite | nuni |
 | --- | --- |
 | `integer` | `Int`, `Float`, or `Bool` if it is 0 or 1 |
@@ -91,12 +94,16 @@ type Database
 row that another refers to is not there. `Mismatch` is a row that is not what the type says. If the statement was to change something, it
 has. `Refused` is a mistake in
 the statement or its values. `Failed` is all else, such as a full disk, or a file that is no database.
+
+`code` is SQLite's [name for it](https://www.sqlite.org/rescode.html), such as `SQLITE_CONSTRAINT_UNIQUE` or `SQLITE_FULL`, for a program that
+goes by it. It is empty for what SQLite does not say itself.
+
 -}
 type Error
-    = Conflict String
+    = Conflict { code : String, reason : String }
     | Mismatch String
-    | Refused { sql : String, reason : String }
-    | Failed String
+    | Refused { sql : String, code : String, reason : String }
+    | Failed { code : String, reason : String }
 
 
 {-| An error in words.
@@ -104,7 +111,7 @@ type Error
 errorToString : Error -> String
 errorToString error =
     case error of
-        Conflict reason ->
+        Conflict { reason } ->
             reason
 
         Mismatch reason ->
@@ -113,20 +120,34 @@ errorToString error =
         Refused { sql, reason } ->
             reason ++ ", in: " ++ sql
 
-        Failed reason ->
+        Failed { reason } ->
             reason
 
 
+{-| The text has the name first, which may be empty, and then the reason.
+-}
 errorOf : String -> Int -> String -> Error
-errorOf sql code reason =
-    if code == -1 then
-        Conflict reason
+errorOf sql kind text =
+    let
+        code =
+            String.split " " text |> List.head |> Maybe.withDefault ""
 
-    else if code == -2 then
-        Refused { sql = sql, reason = reason }
+        reason =
+            String.dropLeft (String.length code + 1) text
+    in
+    if kind == -1 then
+        Conflict { code = code, reason = reason }
+
+    else if kind == -2 then
+        Refused { sql = sql, code = code, reason = reason }
 
     else
-        Failed reason
+        Failed { code = code, reason = reason }
+
+
+failed : String -> Error
+failed reason =
+    Failed { code = "", reason = reason }
 
 
 {-| Open the database in a file, which is made if there is none, and close it whatever happens. It keeps a log
@@ -135,7 +156,7 @@ beside it (`links.db-wal`), so that nobody who reads waits for one who writes, a
 withDatabase : Path -> (Error -> x) -> (Database -> Task x a) -> Task x a
 withDatabase path failure use =
     if Host.pathText path == "" then
-        Task.fail (failure (Failed "a database needs a path"))
+        Task.fail (failed "a database needs a path") |> Task.mapError failure
 
     else
         with (Host.pathText path) failure use
@@ -155,8 +176,8 @@ with path failure use =
             |> Task.mapError
                 (\error ->
                     case error of
-                        Failed reason ->
-                            failure (Failed ("cannot open " ++ path ++ ": " ++ reason))
+                        Failed { code, reason } ->
+                            failure (Failed { code = code, reason = "cannot open " ++ path ++ ": " ++ reason })
 
                         _ ->
                             failure error
@@ -201,7 +222,7 @@ with_ sql values next =
                     next text
 
                 Nothing ->
-                    Task.fail (Refused { sql = sql, reason = "the values have to be a record, such as { id = 5 }" })
+                    Task.fail (Refused { sql = sql, code = "", reason = "the values have to be a record, such as { id = 5 }" })
         )
 
 
@@ -258,7 +279,7 @@ first sql values database =
 
 
 {-| Run a statement for what it does: how many rows it inserted, updated or deleted. Once the task succeeds, the
-change is on the disk.
+change is on the disk, or will be with the transaction that it is in.
 -}
 execute : Encode p => String -> p -> Database -> Task Error Int
 execute sql values database =
@@ -316,7 +337,7 @@ migrate steps =
                         in
                         if had > List.length steps then
                             Task.fail
-                                (Failed
+                                (failed
                                     ("the database has had "
                                         ++ String.fromInt had
                                         ++ " migrations, and this program knows "

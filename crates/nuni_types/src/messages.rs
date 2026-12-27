@@ -19,9 +19,10 @@ pub(crate) const MESSAGE_TYPE_NODES: usize = 60;
 pub(crate) const MESSAGE_TYPE_BYTES: usize = 400;
 
 /// `ty` as a message prints it: within [`MESSAGE_TYPE_NODES`] and [`MESSAGE_TYPE_BYTES`] (I5:
-/// a message's size grows with neither the type nor its names), then `…`.
+/// a message's size grows with neither the type nor its names), then `…`. Two types of the same name
+/// are told apart by their modules.
 pub(crate) fn show_type(table: &TypeTable, ty: TypeId, interner: &Interner) -> String {
-    nuni_ir::display_type_within(table, ty, interner, MESSAGE_TYPE_NODES, MESSAGE_TYPE_BYTES)
+    nuni_ir::display_type_apart(table, ty, interner, MESSAGE_TYPE_NODES, MESSAGE_TYPE_BYTES)
 }
 
 // Types.

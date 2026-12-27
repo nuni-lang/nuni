@@ -318,8 +318,8 @@ impl Primitive {
                     .and_then(char::from_u32)
                     .unwrap_or(char::REPLACEMENT_CHARACTER) as u32,
             )),
-            Prim::CharUpper => Ok(Value::Char(character()?.to_uppercase().next().unwrap() as u32)),
-            Prim::CharLower => Ok(Value::Char(character()?.to_lowercase().next().unwrap() as u32)),
+            Prim::CharUpper => Ok(Value::Char(Prim::upper(character()?) as u32)),
+            Prim::CharLower => Ok(Value::Char(Prim::lower(character()?) as u32)),
             Prim::BitAnd => Ok(Value::Int(int(0)? & int(1)?)),
             Prim::BitOr => Ok(Value::Int(int(0)? | int(1)?)),
             Prim::BitXor => Ok(Value::Int(int(0)? ^ int(1)?)),

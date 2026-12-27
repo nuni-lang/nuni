@@ -20,7 +20,7 @@ module Http.Client exposing
 
 Connections are used again, and closed once nobody has wanted them for some seconds. Certificates are always checked, as
 `Tls` does. A request is never sent twice, but for a `get`, `put` or `delete` on such a connection that the server had
-closed meanwhile.
+closed meanwhile, and where a redirect asks for it (307 and 308).
 
 Many at once, but not all, are `Stream.mapTask 8 (user api)`.
 

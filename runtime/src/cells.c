@@ -101,15 +101,15 @@ static int nuni_same_content(nuni_w a, nuni_w b) {
 }
 
 /* Has `new` for `old` in `cell`, all borrowed, if it still holds that. The same value is no change: nobody has to look
- * at it again. */
+ * at it again. Only what succeeds has taken something: after a failure the task may still have to wait, and be cancelled. */
 static int64_t nuni_host_cell_put(nuni_w cell, nuni_w old, nuni_w new) {
     nuni_state *s = (nuni_state *)cell;
     int alone = nuni_changing == cell;
     nuni_changing = 0;
-    nuni_host.now->untaken = 0;
     if (!alone && __atomic_load_n(&s->content, __ATOMIC_RELAXED) != old) return NUNI_FALSE;
     if (nuni_same_content(old, new)) {
         if (alone) pthread_mutex_unlock(&s->writer);
+        nuni_host.now->untaken = 0;
         return NUNI_TRUE;
     }
     /* `old` is held, so that no other content has its address meanwhile. */
@@ -135,6 +135,7 @@ static int64_t nuni_host_cell_put(nuni_w cell, nuni_w old, nuni_w new) {
     }
     pthread_mutex_unlock(&s->writer);
     nuni_drop(old);
+    nuni_host.now->untaken = 0;
     return NUNI_TRUE;
 }
 

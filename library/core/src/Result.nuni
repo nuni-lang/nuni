@@ -268,7 +268,7 @@ uses `Results`.
 
     resultParseInt : String -> Result String Int
     resultParseInt string =
-        fromMaybe ("error parsing string: " ++ toString string) (parseInt string)
+        fromMaybe ("error parsing string: " ++ string) (parseInt string)
 -}
 fromMaybe : x -> Maybe a -> Result x a
 fromMaybe err maybe =

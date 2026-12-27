@@ -515,7 +515,8 @@ user (Url parts) =
             )
 
 
-{-| The parts of the path between slashes, decoded: `[ "users", "Ada L" ]` for `/users/Ada%20L`.
+{-| The parts of the path between slashes, decoded: `[ "users", "Ada L" ]` for `/users/Ada%20L`. Empty ones are left out, so
+`/users/` and `//users` are both `[ "users" ]`.
 -}
 segments : Url -> List String
 segments (Url parts) =
@@ -531,7 +532,8 @@ queryValue name url =
         |> Maybe.map Tuple.second
 
 
-{-| With another path, of these parts. Each is encoded, so none can lead elsewhere; `.` and `..` cannot be parts of a path at all, and are left out.
+{-| With another path, of these parts. Each is encoded, so none can lead elsewhere; `.` and `..` cannot be parts of a path at all, and are left out. An empty
+one at the end gives the slash there: `/users/` of `[ "users", "" ]`.
 -}
 withPath : List String -> Url -> Url
 withPath names (Url parts) =

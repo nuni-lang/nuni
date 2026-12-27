@@ -124,12 +124,14 @@ decompress (Format format) most (Host.Bytes bytes) =
             Err TooLarge
 
 
-{-| Why there is nothing to get back: it is damaged or of another format, it ends too early, or it is larger than the limit.
+{-| Why there is nothing to get back: it is damaged or of another format, it ends too early, or it is larger than the limit. `Failed` is
+anything else, such as a kind of compression in it that is not known here.
 -}
 type Error
     = Damaged
     | CutShort
     | TooLarge
+    | Failed String
 
 
 {-| Say what went wrong.
@@ -145,6 +147,9 @@ errorToString error =
 
         TooLarge ->
             "the data is larger than allowed"
+
+        Failed reason ->
+            reason
 
 
 {-| Compress what goes through a stream.

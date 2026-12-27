@@ -2,7 +2,7 @@ module Duration exposing
     ( Duration, zero, microseconds, milliseconds, seconds, minutes, hours
     , add, subtract, times
     , inMilliseconds, inSeconds, inMinutes, inHours, inWholeMicroseconds, inWholeMilliseconds, inWholeSeconds, toString
-    , Stopwatch, start, elapsed
+    , measure, Stopwatch, start, elapsed
     )
 
 {-| How long something takes.
@@ -31,7 +31,7 @@ They can be compared, and one may be negative.
 
 # Measuring
 
-@docs Stopwatch, start, elapsed
+@docs measure, Stopwatch, start, elapsed
 
 -}
 
@@ -39,6 +39,7 @@ import Basics exposing (..)
 import Iso
 import List
 import Host
+import Nuni.Kernel.Host
 import String exposing (String)
 
 
@@ -226,22 +227,43 @@ toString (Duration n) =
             |> String.join " "
 
 
+{-| What a function gives, and how long it took.
+
+    ( found, time ) =
+        Duration.measure (\_ -> search everything)
+
+-}
+measure : (() -> a) -> ( a, Duration )
+measure work =
+    let
+        from =
+            Host.elapsed 0
+
+        value =
+            work ()
+
+        to =
+            -- After a use of it, which is 0: else it could be worked out later, where it is needed.
+            Host.elapsed (Nuni.Kernel.Host.use (\_ -> value))
+    in
+    ( value, between from to )
+
+
 {-| When it was started, by a clock that nobody sets, so it never goes back.
 -}
 type Stopwatch
     = Stopwatch Float
 
 
-{-| Start one.
+{-| Start one, for the time that tasks take. How long a calculation takes says `measure`: without it, one may be made later than it is written, where
+its result is needed.
 
-    let
-        watch =
-            Duration.start ()
-
-        found =
-            search everything
-    in
-    Console.print (Duration.toString (Duration.elapsed watch))
+    do
+        let
+            watch =
+                Duration.start ()
+        page <- fetch url
+        Console.print (Duration.toString (Duration.elapsed watch))
 
 -}
 start : () -> Stopwatch
@@ -253,4 +275,11 @@ start _ =
 -}
 elapsed : Stopwatch -> Duration
 elapsed (Stopwatch from) =
-    Duration (round (1000 * (Host.elapsed 0 - from)))
+    between from (Host.elapsed 0)
+
+
+{-| Of milliseconds.
+-}
+between : Float -> Float -> Duration
+between from to =
+    Duration (round (1000 * (to - from)))

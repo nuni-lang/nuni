@@ -483,13 +483,24 @@ impl<'a> Lower<'a> {
             let whole = t.extent(node);
             let list = import.exposing().map(|e| (t.extent(e.syntax().id()), self.exposing_entries(e).1));
             let name = |at: ByteRange| source[at.start as usize..at.end as usize].to_owned();
-            let (at, message, from, new) = match (unused, list) {
-                (env::Unused::Entries(unused), Some((list, entries))) if unused.len() < entries.len() => {
-                    let (gone, kept): (Vec<_>, Vec<_>) = entries.iter().enumerate().partition(|(k, _)| unused.contains(k));
-                    let names = |of: Vec<(usize, &ExposedAt)>| of.into_iter().map(|(_, e)| name(e.1)).collect::<Vec<_>>();
-                    let at = gone[0].1.1;
-                    let kept = format!("({})", names(kept).join(", "));
-                    (at, messages::unused_names(&names(gone), module), list, kept)
+            let (at, message, gone) = match (unused, list) {
+                (env::Unused::Entries(unused), Some((_, entries))) if unused.len() < entries.len() => {
+                    let first_kept = (0..entries.len()).find(|k| !unused.contains(k)).expect("one is used");
+                    // Each with the comma that it leaves over, and nothing else: there may be comments.
+                    let blank_after = |at: u32| at + source[at as usize..].bytes().take_while(|&b| b == b' ').count() as u32;
+                    let gone = unused.iter().flat_map(|&k| {
+                        let at = entries[k].1;
+                        if k < first_kept {
+                            let comma = comma(source, at.end);
+                            [ByteRange::new(at.start, blank_after(at.end)), ByteRange::new(comma, blank_after(comma + 1))]
+                        } else {
+                            let comma = comma(source, entries[k - 1].1.end);
+                            let start = source[..comma as usize].trim_end().len() as u32;
+                            [ByteRange::new(start, blank_after(comma + 1)), at]
+                        }
+                    });
+                    let names: Vec<_> = unused.iter().map(|&k| name(entries[k].1)).collect();
+                    (entries[unused[0]].1, messages::unused_names(&names, module), gone.collect())
                 }
                 (env::Unused::Import, _) | (_, None) => {
                     // With the end of its line, but not a comment there.
@@ -497,7 +508,7 @@ impl<'a> Lower<'a> {
                     let line = &rest[..rest.find('\n').map_or(rest.len(), |n| n + 1)];
                     let blank = line.len() - line.trim_start().len();
                     let gone = ByteRange::new(whole.start, whole.end + blank as u32);
-                    (whole, messages::unused_import(module), gone, String::new())
+                    (whole, messages::unused_import(module), vec![gone])
                 }
                 (_, Some((list, entries))) => {
                     // The list begins with its bracket: the word goes too.
@@ -508,11 +519,12 @@ impl<'a> Lower<'a> {
                         [] => messages::unused_exposing(module),
                         _ => messages::unused_names(&names, module),
                     };
-                    (list, message, ByteRange::new(before, list.end), String::new())
+                    (list, message, vec![ByteRange::new(before, list.end)])
                 }
             };
+            let edits = gone.into_iter().map(|at| (self.span(at), String::new())).collect();
             let mut found = Diagnostic::warning(Phase::Names, codes::UNUSED_IMPORT, self.span(at), message);
-            found.fixes.push(nuni_base::Fix { title: messages::REMOVE_UNUSED.to_owned(), edits: vec![(self.span(from), new)] });
+            found.fixes.push(nuni_base::Fix { title: messages::REMOVE_UNUSED.to_owned(), edits });
             out.push(found);
         }
         out
@@ -824,4 +836,22 @@ pub fn canonicalize(c: &ModuleInput<'_>) -> (Hir, Vec<Diagnostic>, Vec<Diagnosti
     let Lower { hir, mut diags, .. } = l;
     diags.retain(|d| !inside(&hir.flagged, ByteRange::new(d.primary.start, d.primary.end)));
     (hir, diags, warnings)
+}
+
+/// Where the comma is that comes after `at` in a list, maybe after comments.
+fn comma(source: &str, mut at: u32) -> u32 {
+    let bytes = source.as_bytes();
+    let mut depth = 0;
+    loop {
+        match &bytes[at as usize..] {
+            [b'{', b'-', ..] => (depth, at) = (depth + 1, at + 1),
+            [b'-', b'}', ..] => (depth, at) = (depth - 1, at + 1),
+            [b'-', b'-', rest @ ..] if depth == 0 => {
+                at += rest.iter().position(|&b| b == b'\n').expect("the list goes on") as u32;
+            }
+            [b',', ..] if depth == 0 => return at,
+            _ => {}
+        }
+        at += 1;
+    }
 }

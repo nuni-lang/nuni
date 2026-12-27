@@ -76,6 +76,15 @@ otherwise is at the end, with the reason.
 | ☑ | TOML left out what is `null` in a list; YAML and TOML found the place of an error by taking its text apart | `Toml.encode` gives a `Result`, and says where it is; the place comes from `Codec.problemParts` |
 | ☑ | The documents say that the types refuse a cell in its own value, and that functions can be compared | They say what is so |
 
+| ☑ | A connection whose other side is gone without a word stayed open for ever | The system asks after 30 seconds without a word, and the connection fails about a minute after |
+| ☑ | `File.info` follows links, so a walk through directories may go round for ever | It still does, and `File.Kind` stays as it is; `File.readLink` says whether a path is a link |
+| ☑ | `Archive.fromDisk` gave another error than what it is used with; `Archive.zip` could not say that a name is too long | Both have `Archive.Error`, and `zip` takes a function for it, as `tar` does |
+| ☑ | `Zone.Error` and `Compress.Error` had no case for what comes later | `Failed String` in both (rule 2) |
+| ☑ | `Sqlite.Error` did not say which rule was broken, but in words | `code` has SQLite's name, as `SQLITE_CONSTRAINT_UNIQUE` |
+| ☑ | A row of SQLite was read by what was in it: the same type could mean a column with JSON or several columns | The type alone decides: a record is columns by their names, a list or tuple columns in order, all else the only column |
+| ☑ | `File.streamFrom` took numbers | `Size`, as everywhere else |
+| ☑ | `Char.toUpper 'ß'` was `S` | A character whose other case is several stays; `String.toUpper` has them all |
+
 ## Looked at, and left as it is
 
 - **Records that the library gives** (`Http.Request`, `File.Info`) stay records and are not hidden behind functions, as Codex would have it: `request.path` is worth more

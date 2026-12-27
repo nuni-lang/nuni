@@ -6,7 +6,7 @@ module Channel exposing (Channel, new, send, trySend, receive, receiveAll)
         do
             jobs <- Channel.new 1000
             Task.race
-                (Http.serve address (\request -> Channel.send request.path jobs |> Task.map (\_ -> Http.status 202)))
+                (Http.serve address (\request -> Channel.send request.path jobs |> Task.map (\_ -> Http.status 202)) |> Task.mapError Net.errorToString)
                 [ work jobs, work jobs ]
 
     work jobs =

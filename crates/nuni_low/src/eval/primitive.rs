@@ -230,8 +230,8 @@ pub(crate) fn call(p: Prim, heap: &mut Heap, args: &[Value]) -> Result<Value, Tr
         Prim::ShiftRightLogical => Ok(Value::Int(((int(1)? as u64) >> (int(0)? & 63)) as i64)),
         Prim::CharToCode => Ok(Value::Int(int(0)?)),
         Prim::CharFromCode => Ok(Value::Int(character()? as i64)),
-        Prim::CharUpper => Ok(Value::Int(character()?.to_uppercase().next().unwrap() as i64)),
-        Prim::CharLower => Ok(Value::Int(character()?.to_lowercase().next().unwrap() as i64)),
+        Prim::CharUpper => Ok(Value::Int(Prim::upper(character()?) as i64)),
+        Prim::CharLower => Ok(Value::Int(Prim::lower(character()?) as i64)),
         Prim::DebugChar => heap.string(Prim::quoted(&character()?.to_string(), '\'').into_bytes()),
         Prim::DebugString => heap.string(Prim::quoted(&text(heap, args[0])?, '"').into_bytes()),
         Prim::DebugBool => {

@@ -1,0 +1,51 @@
+module Main exposing (main)
+
+{-| What a dictionary holds is taken out while it is changed, so that adding to a list in one does not copy the list. With a copy each time these
+would take minutes.
+-}
+
+import Console
+import Dict exposing (Dict)
+import Task exposing (Task)
+
+
+many : Int
+many =
+    400000
+
+
+{-| Adds to a list, and takes it out when it is full.
+-}
+add : Int -> Maybe (List Int) -> Maybe (List Int)
+add x found =
+    case found of
+        Nothing ->
+            Just [ x ]
+
+        Just xs ->
+            if List.length xs == 150000 then
+                Nothing
+
+            else
+                Just (List.push x xs)
+
+
+by : Ord k => (Int -> k) -> Dict k (List Int)
+by key =
+    List.foldl (\x dict -> Dict.update (key x) (add x) dict) Dict.empty (List.range 1 many)
+
+
+sizes : Dict k (List a) -> List Int
+sizes dict =
+    Dict.values dict |> List.map List.length |> List.sort
+
+
+main : Task String ()
+main =
+    [ Dict.groupBy (\_ -> "all") (List.range 1 many) |> sizes
+    , Dict.groupBy (modBy 3) (List.range 1 many) |> sizes
+    , by (\_ -> 'a') |> sizes
+    , by (modBy 20) |> sizes |> List.take 2
+    , by (\x -> ( modBy 3 x, "tree" )) |> sizes
+    ]
+        |> Task.forEach (Debug.toString >> Console.print)

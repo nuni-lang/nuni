@@ -209,13 +209,15 @@ isHexDigit char =
 -- CONVERSIONS
 
 
-{-| Convert to upper case. -}
+{-| Convert to upper case. A letter whose capital is more than one character stays as it is, such as `ß`; `String.toUpper` makes `SS` of it.
+-}
 toUpper : Char -> Char
 toUpper =
     Nuni.Kernel.Char.toUpper
 
 
-{-| Convert to lower case. -}
+{-| Convert to lower case, or leave it as it is if that is more than one character.
+-}
 toLower : Char -> Char
 toLower =
     Nuni.Kernel.Char.toLower

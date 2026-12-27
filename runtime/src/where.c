@@ -53,7 +53,7 @@ static void nuni_say_where(void) {
     while (part->p_type != PT_LOAD) part++;
     uintptr_t base = (uintptr_t)__ehdr_start - part->p_vaddr;
     const char *texts = file + all[symbols->sh_link].sh_offset;
-    char names[NUNI_PLACES][100], out[NUNI_PLACES * 128];
+    char names[NUNI_PLACES][260], out[NUNI_PLACES * 270];
     size_t sizes[NUNI_PLACES], used = 0;
     for (int i = 0, told = 0; i < frames.count && told < NUNI_PLACES; i++) {
         char *name = names[told];

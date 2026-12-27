@@ -12,6 +12,7 @@ import Duration
 import File
 import Instant
 import Path exposing (Path)
+import Sink
 import Size
 import Stream exposing (Stream)
 import Task exposing (Task)
@@ -138,7 +139,7 @@ main =
         from "nothing" Bytes.empty
         made <- Stream.collect (Archive.tar Archive.errorToString some)
         from "made" made
-        again <- Stream.collect (Archive.zip some)
+        again <- Stream.collect (Archive.zip Archive.errorToString some)
         zipped <- unzip again
         say "made, as ZIP" zipped
         unzip pyZip |> Task.andThen (say "ZIP by Python")
@@ -199,7 +200,7 @@ damage =
 
 
 {-| What is said to have another size than it has. -}
-sizes : Task x ()
+sizes : Task String ()
 sizes =
     let
         wrong size =
@@ -216,7 +217,7 @@ sizes =
             do
                 made <- Stream.collect (Archive.tar Archive.errorToString (wrong size)) |> Task.attempt
                 say ("tar, " ++ String.fromInt size ++ " for 10") (Result.map Bytes.width made)
-                again <- Stream.collect (Archive.zip (wrong size))
+                again <- Stream.collect (Archive.zip Archive.errorToString (wrong size))
                 files <- unzip again
                 say "ZIP" (Result.map (List.filterMap Result.toMaybe >> (\all -> contents ( all, Nothing ))) files)
         )
@@ -259,18 +260,18 @@ uses =
         all <- Cell.read slow
         say "all in spite of timeouts" all
         File.writeBytes (Path.from "files/part") (Bytes.fromString "0123456789") |> Task.mapError lost
-        parts <- Task.sequence (List.map (\part -> File.streamFrom part (Path.from "files/part") |> Stream.collect) [ { from = 0, length = 3 }, { from = 8, length = 5 }, { from = 20, length = 5 }, { from = -3, length = 2 }, { from = 1, length = -1 } ]) |> Task.mapError lost
+        parts <- Task.sequence (List.map (\part -> File.streamFrom part (Path.from "files/part") |> Stream.collect) [ { from = Size.bytes 0, length = Size.bytes 3 }, { from = Size.bytes 8, length = Size.bytes 5 }, { from = Size.bytes 20, length = Size.bytes 5 }, { from = Size.bytes -3, length = Size.bytes 2 }, { from = Size.bytes 1, length = Size.bytes -1 } ]) |> Task.mapError lost
         say "parts" parts
-        File.streamFrom { from = 4, length = 3 } (Path.from "files/part") |> Stream.into (File.sink (Path.from "files/copy")) |> Task.mapError lost
+        File.streamFrom { from = Size.bytes 4, length = Size.bytes 3 } (Path.from "files/part") |> Stream.into (File.sink (Path.from "files/copy")) |> Task.mapError lost
         copy <- File.read (Path.from "files/copy") |> Task.mapError lost
         say "part to a file" copy
-        nowhere <- File.streamFrom { from = 1, length = 1 } (Path.from "files/none") |> Stream.collect |> Task.attempt
+        nowhere <- File.streamFrom { from = Size.bytes 1, length = Size.bytes 1 } (Path.from "files/none") |> Stream.collect |> Task.attempt
         say "part of nothing" nowhere
         Stream.fromList [ "part", "copy" ]
             |> Stream.mapTask 1 (\name -> Archive.fromDisk ("in/" ++ name) (Path.from ("files/" ++ name)))
-            |> Archive.zip
-            |> Stream.into (File.sink path)
-            |> Task.mapError lost
+            |> Archive.zip identity
+            |> Stream.mapError Archive.errorToString
+            |> Stream.into (Sink.mapError File.errorToString (File.sink path))
         Archive.openZip path
             Archive.errorToString
             (\zip ->

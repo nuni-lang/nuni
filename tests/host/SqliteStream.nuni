@@ -40,7 +40,7 @@ holding n db task =
                             Task.succeed a
 
                         Nothing ->
-                            Task.fail (Sqlite.Failed "no rows")
+                            Task.fail (Sqlite.Failed { code = "", reason = "no rows" })
                 )
 
 

@@ -1,7 +1,7 @@
 module File exposing
     ( read, write, append, readBytes, writeBytes
     , sync, truncate
-    , list, info, Info, Kind(..), makeDirectory, remove, rename, watch
+    , list, info, Info, Kind(..), readLink, makeDirectory, remove, rename, watch
     , stream, streamFrom, sink, appending
     , Error(..), errorToString
     )
@@ -18,7 +18,7 @@ module File exposing
 
 # Directories
 
-@docs list, info, Info, Kind, makeDirectory, remove, rename, watch
+@docs list, info, Info, Kind, readLink, makeDirectory, remove, rename, watch
 
 
 # Large files
@@ -217,7 +217,7 @@ type alias Info =
     { kind : Kind, size : Size, modified : Instant }
 
 
-{-| What is known of a file or directory.
+{-| What is known of a file or directory. For a symbolic link that is what it leads to; whether it is one says `readLink`.
 -}
 info : Path -> Task Error Info
 info path =
@@ -245,6 +245,23 @@ info path =
         )
 
 
+{-| Where a symbolic link leads, as it is written in it, or `Nothing` if the path is something else. A program that goes through directories
+leaves links alone by this, as one may lead back to where it has been.
+-}
+readLink : Path -> Task Error (Maybe Path)
+readLink path =
+    job Host.ReadLink
+        path
+        ""
+        (\code to ->
+            if code == 0 then
+                Just (Host.Path to)
+
+            else
+                Nothing
+        )
+
+
 {-| The bytes of a file.
 -}
 stream : Path -> Stream Error Bytes
@@ -263,14 +280,14 @@ stream path =
         )
 
 
-{-| Part of a file: so many bytes, the first of them at an index, or fewer where the file ends.
+{-| Part of a file: what comes after so many bytes, and so much of it, or less where the file ends.
 
-    File.streamFrom { from = 1000000, length = 500 } video
+    File.streamFrom { from = Size.megabytes 1, length = Size.bytes 500 } video
 
 -}
-streamFrom : { from : Int, length : Int } -> Path -> Stream Error Bytes
+streamFrom : { from : Size, length : Size } -> Path -> Stream Error Bytes
 streamFrom { from, length } path =
-    Descriptor.part (errorOf path) (Host.pathText path) from length
+    Descriptor.part (errorOf path) (Host.pathText path) (Size.inBytes from) (Size.inBytes length)
 
 
 {-| Make a file, or replace what is in one.

@@ -285,7 +285,7 @@ stop running =
         |> Process.pipe "gzip" [ "-9" ] Process.errorToString
         |> Stream.into (Sink.mapError File.errorToString (File.sink (Path.from "access.log.gz")))
 
-It fails if the program ends with an exit code other than 0, with the last line of what it wrote to standard error. A
+It fails if the program ends with an exit code other than 0, with the last line that is not empty of what it wrote to standard error. A
 program may leave some of its input unread, as `head` does.
 
 -}

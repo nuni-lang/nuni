@@ -196,6 +196,8 @@ pub(crate) const MISSING_OF: Message = Message("expected `of`");
 pub(crate) const MISSING_CASE_PATTERN: Message = Message("expected a pattern after `of`");
 pub(crate) const MISSING_BRANCH_ARROW: Message = Message("expected `->` after this pattern");
 pub(crate) const EMPTY_LET: Message = Message("expected a definition after `let`");
+pub(crate) const LEFT_OF_LET: Message =
+    Message("indent this definition more than its `let`: it has to be right of that word");
 pub(crate) const MISSING_IN: Message = Message(
     "expected `in` after the `let` definitions; each definition starts in the same column as the first",
 );

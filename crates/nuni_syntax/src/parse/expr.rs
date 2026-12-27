@@ -402,6 +402,12 @@ impl Parser<'_> {
         // `withBacksetIndent 3`: the `let` keyword's own column.
         self.indent = self.col_at(0).expect("a token");
         self.bump(); // let
+        if !self.continues() {
+            self.indent = outer;
+            if self.continues() && self.starts_pattern_term() {
+                self.error(codes::PARSE_ERROR, messages::LEFT_OF_LET);
+            }
+        }
         self.aligned_block(Self::let_def, Self::starts_pattern_term, messages::EMPTY_LET);
         self.first_ok = None;
         self.indent = outer;

@@ -1,0 +1,141 @@
+module Main exposing (main)
+
+-- What nothing may be lost of, and what does not depend on how the bytes came.
+
+import Archive
+import Bytes
+import Compress
+import Console
+import Dict exposing (Dict)
+import Duration
+import File
+import Json
+import Json.Decode as Decode
+import Json.Value
+import Path exposing (Path)
+import Random
+import Size
+import Sqlite
+import Stream exposing (Stream)
+import Task exposing (Task)
+import Zone
+
+
+say : String -> a -> Task x ()
+say name value =
+    Console.print (name ++ ": " ++ Debug.toString value)
+
+
+main : Task String ()
+main =
+    do
+        -- A path that is no text goes through JSON.
+        let
+            odd =
+                Bytes.fromList [ 114, 97, 119, 255, 34 ]
+
+            paths : Result Json.Error (List Path)
+            paths =
+                Json.decode "[\"files/é\",[114,97,255]]"
+        say "path" ( paths, Result.map Json.encode paths )
+        say "bytes shown" ( odd, Bytes.fromList [ 226, 130 ], "é\"" )
+
+        -- A whole number is the same one, whether it is read as an Int or as a Float.
+        let
+            floats =
+                [ 1000000000000000128.0, -9007199254740994.0, 0.5, 5, 1.0e300, 9223372036854775807.0 ]
+        say "floats" (Json.encode floats)
+        say "the same" (Json.decode (Json.encode floats) == Ok floats)
+        say "as a value" (Result.map Json.encode (Json.decode "[1,0,true,1000000000000000128]" |> Result.map (\v -> [ v, Json.Value.Float 1000000000000000128.0 ])))
+
+        -- Two fields that differ have two ways.
+        say "keys" (List.map wrongAt [ "{\"a.\\\"][\\\"b.\":{\"c\":\"x\"}}", "{\"a.\":{\"b.\":\"x\"}}" ])
+        say "upper" ( Char.toUpper 'ß', Char.toUpper 'é', Char.toLower 'İ' )
+        say "sizes" (List.map Size.inBytes [ Size.bytes -1, Size.bytes 9223372036854775807, Size.gigabytes 9223372036854775807 ])
+        say "random" (List.all (\_ -> Random.float 1 2 < 2 && not (isInfinite (Random.float -1.7e308 1.7e308))) (List.range 1 1000))
+
+        -- The lines before a long one come, however the bytes are cut.
+        lines <- Task.sequence (List.map before [ [ "a\nbb\n" ], [ "a\n", "bb\n" ], [ "a\nb", "b\n" ], [ "a\nbb" ], [ "a", "\nbb\n" ] ])
+        say "lines" lines
+
+        -- Links.
+        File.makeDirectory (Path.from "files/dir") |> Task.mapError File.errorToString
+        links <- Task.sequence (List.map (Path.from >> File.readLink >> Task.map (Maybe.map (\_ -> "link")) >> Task.attempt) [ "/proc/self/cwd", "files/dir", "files/none" ])
+        say "links" links
+        say "valid" (List.map Bytes.validWidth [ odd, Bytes.empty, Bytes.fromString "é" ])
+        let
+            ( total, time ) =
+                Duration.measure (\_ -> List.sum (List.map (\n -> modBy 7 n) (List.range 1 5000000)))
+        say "measured" ( total, Duration.inWholeMicroseconds time > 100 )
+
+        -- Errors that say which.
+        long <- Stream.fromList [ Archive.file (String.repeat 65536 "n") Bytes.empty ] |> Archive.zip Archive.errorToString |> Stream.collect |> Task.attempt
+        say "zip" (Result.map Bytes.width long)
+        say "compress" (Compress.errorToString (Compress.Failed "a dictionary"))
+        zone <- Zone.named "No/Where" |> Task.attempt
+        say "zone" (Result.map (\_ -> ()) zone)
+        found <- Sqlite.withMemory identity codes |> Task.attempt
+        say "sqlite" found
+
+
+wrongAt : String -> String
+wrongAt text =
+    let
+        read : Result Json.Error (Dict String (Dict String Int))
+        read =
+            Json.decode text
+    in
+    case read of
+        Err (Decode.Mismatch { path }) ->
+            path
+
+        _ ->
+            "?"
+
+
+before : List String -> Task x ( List String, Bool )
+before parts =
+    Stream.fromList (List.map Bytes.fromString parts)
+        |> Stream.linesUpTo (Size.bytes 1) "long"
+        |> Stream.take 1
+        |> Stream.toList
+        |> Task.attempt
+        |> Task.map (\got -> ( Result.withDefault [] got, Result.toMaybe got == Nothing ))
+
+
+codes : Sqlite.Database -> Task Sqlite.Error (List String)
+codes database =
+    let
+        code sql =
+            Sqlite.execute sql {} database
+                |> Task.attempt
+                |> Task.map
+                    (\result ->
+                        case result of
+                            Err (Sqlite.Conflict why) ->
+                                "conflict " ++ why.code ++ ": " ++ why.reason
+
+                            Err (Sqlite.Refused why) ->
+                                "refused " ++ why.code ++ ": " ++ why.reason
+
+                            Err (Sqlite.Failed why) ->
+                                "failed " ++ why.code ++ ": " ++ why.reason
+
+                            Err (Sqlite.Mismatch why) ->
+                                why
+
+                            Ok n ->
+                                String.fromInt n
+                    )
+    in
+    [ "create table t (id integer primary key, a text not null unique, b integer check (b > 0))"
+    , "insert into t values (1, 'x', 1)"
+    , "insert into t values (1, 'y', 1)"
+    , "insert into t values (2, 'x', 1)"
+    , "insert into t values (2, null, 1)"
+    , "insert into t values (2, 'y', 0)"
+    , "nothing"
+    , "select 1; select 2"
+    ]
+        |> List.map code
+        |> Task.sequence

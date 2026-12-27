@@ -353,7 +353,7 @@ endsWith =
     Nuni.Kernel.String.endsWith
 
 
-{-| Get all of the indexes for a substring in another string.
+{-| Get all of the indexes for a substring in another string. After one that is found the next is looked for behind it, so `"aa"` is once in `"aaa"`.
 
     indexes "i" "Mississippi"   == [1,4,7,10]
     indexes "ss" "Mississippi"  == [2,5]

@@ -30,7 +30,7 @@ type alias Sink x a =
 
 {-| Give one value to a sink: a message to a connection, for example.
 
-    connection.output |> Sink.write (Bytes.fromString "hello\n")
+    Tcp.output connection |> Sink.write (Bytes.fromString "hello\n")
 
 -}
 write : a -> Sink x a -> Task x ()

@@ -14,7 +14,9 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-NAMES = ["cli", "csv", "html", "markdown", "toml", "xml", "yaml"]
+NAMES = ["cli", "csv", "html", "markdown", "postgres", "redis", "toml", "xml", "yaml"]
+# The examples of these need a server, so they are only built.
+SERVERS = ["postgres", "redis"]
 NUNI, PLACE = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
 
 
@@ -41,7 +43,7 @@ def tried(name):
             run(NUNI, "add", PLACE / used, cwd=app)
         (app / "src/Main.nuni").write_text(re.search(r"```nuni\n(.*?)```", readme, re.S)[1])
         run(NUNI, "format", "--check", "src/Main.nuni", cwd=app)
-        run(NUNI, "run", *(["--", "Ana"] if name == "cli" else []), cwd=app)
+        run(NUNI, *(["build"] if name in SERVERS else ["run", "--", "Ana"] if name == "cli" else ["run"]), cwd=app)
     return tests
 
 

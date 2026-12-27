@@ -343,7 +343,7 @@ impl SyntaxTree {
     }
 
     /// The children of `id`, in source order.
-    pub(crate) fn children(&self, id: NodeId) -> Vec<NodeId> {
+    pub fn children(&self, id: NodeId) -> Vec<NodeId> {
         let mut out: Vec<NodeId> = self.children_rev(id).collect();
         out.reverse();
         out

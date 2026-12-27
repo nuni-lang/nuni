@@ -16,6 +16,7 @@ and against what, is in the [performance log](perf-log.md); what was awkward is 
 **Packages, each in a repository of its own in [nuni-lang](https://github.com/nuni-lang)**
 
 - `html`: pages, written as in Elm, and [a parser](html-parser.md) that reads HTML as browsers do. `csv`, `toml`, `yaml`, `xml` and `markdown`: see [formats](parsers.md). [`cli`](cli.md): the arguments of a program and its `--help`.
+- [`postgres`](postgres.md) and `redis`: clients of the two databases, written in nuni alone.
 
 **In short**
 
@@ -29,5 +30,5 @@ and against what, is in the [performance log](perf-log.md); what was awkward is 
 
 **Open**
 
-- Files in forms, live events for the client, HTTPS in the server, PostgreSQL ([built](postgres.md), not published).
+- Files in forms, live events for the client, HTTPS in the server.
   What needed C is done: [the plan](native.md), and so are [time and specific types](time.md).

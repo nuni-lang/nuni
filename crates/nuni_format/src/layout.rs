@@ -1,7 +1,7 @@
 //! A box for each syntax node. The parent chooses the break and indentation
 //! before each child, the child chooses its own internal breaks.
 
-use nuni_syntax::{Event, SyntaxKind as S, SyntaxTree, TokenKind as T};
+use nuni_syntax::{Event, NodeId, SyntaxKind as S, SyntaxTree, TokenKind as T};
 
 #[derive(Clone, Copy)]
 pub(super) struct Gap {
@@ -42,6 +42,8 @@ enum Item {
     Node(S),
     Token(T),
     ApplyLeft,
+    /// An operator that binds tighter than another of its chain, and was not at the start of a line.
+    Tighter,
 }
 
 struct Frame {
@@ -52,6 +54,8 @@ struct Frame {
     end_line: usize,
     extended: bool,
     split_test: bool,
+    /// Of a chain, for each operator to come how strongly the loosest binds.
+    loosest: std::vec::IntoIter<u8>,
     continuation: usize,
     /// The least indent of a closing bracket or a comma, which the lines of a `do` may have too.
     closing: usize,
@@ -153,13 +157,14 @@ impl Frame {
                 deeper
             }
             (S::EBinOps, _, Node(S::Operator)) if multi => deeper,
-            (S::EBinOps, Node(S::Operator), Node(kind))
+            (S::EBinOps, _, Item::Tighter) => Gap::space(nested),
+            (S::EBinOps, Node(S::Operator) | Item::Tighter, Node(kind))
                 if (child_multi && !matches!(kind, S::ECall | S::ELambda))
                     || (new_line && kind == S::EParen) =>
             {
                 Gap::line(nested + 4, 1)
             }
-            (S::EBinOps, Node(S::Operator), _) if multi => Gap::space(nested),
+            (S::EBinOps, Node(S::Operator) | Item::Tighter, _) if multi => Gap::space(nested),
             (S::TArrow, _, Token(T::Minus)) if multi => line,
             (S::TArrow, Token(T::Gt), _) if multi => Gap::space(base + 3),
             (S::PCons, Node(_), Token(T::Colon)) if multi => deeper,
@@ -204,6 +209,41 @@ fn tight(parent: S, left: Item, right: Item, multi: bool) -> bool {
     }
 }
 
+/// How strongly an operator binds, as the library declares it, with `<|` below all others.
+fn strength(operator: &[T]) -> u8 {
+    match operator {
+        [T::Lt, T::Bar] => 0,
+        [T::Bar, T::Gt] => 1,
+        [T::Bar, T::Bar] => 2,
+        [T::Amp, T::Amp] => 3,
+        [T::Plus, T::Plus] | [T::Colon, T::Colon] => 5,
+        [T::Plus] | [T::Minus] => 6,
+        [T::Star] | [T::Slash] | [T::Slash, T::Slash] => 7,
+        [T::Caret] => 8,
+        [T::Lt, T::Lt] | [T::Gt, T::Gt] => 9,
+        // They compare.
+        _ => 4,
+    }
+}
+
+/// For each operator of the chain `id`, the least of those between the same two `<|`.
+fn loosest(tree: &SyntaxTree, id: NodeId) -> std::vec::IntoIter<u8> {
+    let operators = tree.children(id).into_iter().filter(|&child| tree.node(child).kind == S::Operator);
+    let mut strengths: Vec<u8> = operators
+        .map(|child| {
+            let node = tree.node(child);
+            let tokens = &tree.tokens.kind[node.first_token as usize..node.end_token as usize];
+            let first = tokens.iter().position(|kind| !kind.is_trivia()).unwrap_or(0);
+            strength(&tokens[first..])
+        })
+        .collect();
+    for part in strengths.split_mut(|&s| s == 0) {
+        let least = part.iter().copied().min().unwrap_or(0);
+        part.fill(least);
+    }
+    strengths.into_iter()
+}
+
 /// Direct parts arrive once in source order. Entering the first child
 /// passes on the gap before its parent, down to the first token.
 pub(super) fn walk(tree: &SyntaxTree, mut emit: impl FnMut(u32, Gap)) {
@@ -235,13 +275,16 @@ pub(super) fn walk(tree: &SyntaxTree, mut emit: impl FnMut(u32, Gap)) {
                 let multi = lines[head as usize] != end_line;
                 let mut start = frames.last_mut().map_or(Gap::space(0), |parent| {
                     let starts_line = previous != lines[first as usize];
-                    let item = if node.kind == S::Operator
-                        && tree.tokens.kind[first as usize..node.end_token as usize]
-                            == [T::Lt, T::Bar]
-                    {
-                        Item::ApplyLeft
-                    } else {
-                        Node(node.kind)
+                    let item = match node.kind {
+                        S::Operator => {
+                            let loosest = parent.loosest.next().unwrap_or(0);
+                            match strength(&tree.tokens.kind[first as usize..node.end_token as usize]) {
+                                0 => Item::ApplyLeft,
+                                own if own > loosest && !starts_line => Item::Tighter,
+                                _ => Node(S::Operator),
+                            }
+                        }
+                        kind => Node(kind),
                     };
                     parent.place(item, starts_line, multi)
                 });
@@ -267,7 +310,12 @@ pub(super) fn walk(tree: &SyntaxTree, mut emit: impl FnMut(u32, Gap)) {
                     Some(parent) if parent.continuation == continuation => parent.closing,
                     _ => continuation,
                 };
+                let loosest = match node.kind {
+                    S::EBinOps => loosest(tree, id),
+                    _ => Vec::new().into_iter(),
+                };
                 frames.push(Frame {
+                    loosest,
                     continuation,
                     closing,
                     kind: node.kind,

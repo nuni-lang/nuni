@@ -1,0 +1,71 @@
+module Main exposing (main)
+
+{-| Tasks on many cores wait for one item in a `Task.bracket`: who comes too late still waits, and can be cancelled. The function is slow, so that
+others change the cell meanwhile. The argument is the port to listen at.
+-}
+
+import Cell exposing (Cell)
+import Console
+import Duration
+import Env
+import Net
+import Stream
+import Task exposing (Task)
+import Tcp
+
+
+slow : Int -> Int
+slow n =
+    List.foldl (\x sum -> modBy 1000003 (sum * 31 + x)) n (List.range 1 200000)
+
+
+take : Cell Int -> Task x Int
+take =
+    Cell.wait
+        (\n ->
+            if slow n >= 0 && n > 0 then
+                Just ( n - 1, n )
+
+            else
+                Nothing
+        )
+
+
+worker : Cell Int -> Cell ( Int, Int ) -> Task Never ()
+worker cell seen =
+    Task.timeout (Duration.milliseconds 600) (Task.bracket (take cell) (\_ -> Task.succeed ()) Task.succeed)
+        |> Task.andThen
+            (\item ->
+                Cell.update
+                    (\( got, late ) ->
+                        if item == Nothing then
+                            ( ( got, late + 1 ), () )
+
+                        else
+                            ( ( got + 1, late ), () )
+                    )
+                    seen
+            )
+
+
+main : Task String ()
+main =
+    do
+        cell <- Cell.new 0
+        seen <- Cell.new ( 0, 0 )
+        let
+            address =
+                { host = "127.0.0.1", port = List.drop 1 Env.arguments |> List.head |> Maybe.andThen String.toInt |> Maybe.withDefault 0 }
+
+            client : Int -> Task String ()
+            client _ =
+                Tcp.connect address Net.errorToString (Tcp.input >> Stream.mapError Stream.errorToString >> Stream.forEach (\_ -> Task.succeed ()))
+        Task.race
+            (Tcp.listen (Tcp.config address) (\_ -> worker cell seen) |> Task.mapError Net.errorToString)
+            [ Task.sleep (Duration.milliseconds 100) |> Task.andThen (\_ -> Task.concurrent (List.map client (List.range 1 8))) |> Task.map (\_ -> ())
+            , Task.sleep (Duration.milliseconds 400)
+                |> Task.andThen (\_ -> Cell.update (\n -> ( n + 1, () )) cell)
+                |> Task.andThen (\_ -> Task.sleep (Duration.seconds 30))
+            ]
+        counts <- Cell.read seen
+        Console.print (Debug.toString counts)

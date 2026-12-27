@@ -87,6 +87,7 @@ main =
                 , Archive.readTar say (\_ _ -> task "Archive.readTar" ()) bytes
                 , Archive.openZip path say (task "Archive.openZip")
                 , Sqlite.withMemory say (task "Sqlite.withMemory")
+                , Sqlite.withDatabase (Path.from "") say (task "Sqlite.withDatabase")
                 , Process.start "true" [] say (task "Process.start")
                 , Tcp.connect nowhere say (task "Tcp.connect")
                 , Tcp.connectAt path say (task "Tcp.connectAt")

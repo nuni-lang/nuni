@@ -386,12 +386,12 @@ fromUnixDays n =
 
 first : Int
 first =
-    -106751992
+    -(Iso.limit // 86400000000) - 1
 
 
 last : Int
 last =
-    106751991
+    Iso.limit // 86400000000
 
 
 daysIn : Int -> Int -> Int

@@ -67,9 +67,10 @@ too. Port 0 is any free one, for a program that asks first.
     Udp.open { host = "0.0.0.0", port = 0 }
         Net.errorToString
         (\socket ->
-            do
-                Sink.write { address = server, port = 7000, content = Bytes.fromString "hello" } (Udp.output socket)
-                Stream.first (Udp.input socket)
+            Task.mapError Stream.errorToString <|
+                do
+                    Sink.write { address = server, port = 7000, content = Bytes.fromString "hello" } (Udp.output socket)
+                    Stream.first (Udp.input socket)
         )
 
 -}

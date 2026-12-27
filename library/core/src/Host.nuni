@@ -7,6 +7,7 @@ which step comes then (`Nuni.Kernel.Host`), or nothing, and the fiber ends.
 -}
 
 import Basics exposing (..)
+import Char
 import Nuni.Kernel.Host
 import Maybe exposing (Maybe(..))
 import Result exposing (Result(..))
@@ -79,6 +80,17 @@ pathText (Path path) =
 toText : String -> String
 toText =
     Nuni.Kernel.Bytes.mend
+
+
+{-| The way into a field, as an error says it: in quotes and brackets if its name could be taken for something else.
+-}
+wayTo : String -> String
+wayTo name =
+    if name /= "" && String.all (\c -> Char.isAlphaNum c || c == '_' || c == '-' || c == '$') name then
+        "." ++ name
+
+    else
+        "[\"" ++ (name |> String.replace "\\" "\\\\" |> String.replace "\"" "\\\"") ++ "\"]"
 
 
 {-| `Tcp.Connection`: its descriptor.
@@ -540,6 +552,7 @@ type Job
     | Sync
     | Truncate
     | Watch
+    | ReadLink
 
 
 {-| The number of an operation in runtime/src/host.c.
@@ -591,6 +604,9 @@ numberOf what =
 
         Watch ->
             18
+
+        ReadLink ->
+            19
 
 
 {-| Has another thread do something to a path, with some more data.

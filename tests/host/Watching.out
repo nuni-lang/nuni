@@ -3,6 +3,7 @@
 [Path "files/a/b/one",Path "files/kept",Path "files/new",Path "files/new/deep",Path "files/new/deep/er",Path "files/new/deep/er/two"]
 [Path "files/link",Path "files/new",Path "files/old",Path "files/old/deep",Path "files/old/deep/er",Path "files/old/deep/er/two"]
 [Path "files/a",Path "files/a/b",Path "files/a/b/one",Path "files/old"]
+["6\n"]
 ()
 [[],[]]
 ()

@@ -103,12 +103,12 @@ instance Decode Value where
 
 decodeOne : Reader r => r -> Result Problem Value
 decodeOne from =
-    case ( readBool from, readInt from, readFloat from ) of
-        ( Ok b, _, _ ) ->
-            Ok (Bool b)
-
-        ( _, Ok n, _ ) ->
+    case ( readInt from, readBool from, readFloat from ) of
+        ( Ok n, _, _ ) ->
             Ok (Int n)
+
+        ( _, Ok b, _ ) ->
+            Ok (Bool b)
 
         ( _, _, Ok x ) ->
             Ok (Float x)

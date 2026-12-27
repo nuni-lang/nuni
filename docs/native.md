@@ -104,11 +104,11 @@ type alias File =
     { name : String, size : Size, modified : Instant }
 
 -- Writing: each file with its content, as a stream. A tar needs the size first; a ZIP does not look at it.
-tar : Stream x ( File, Stream x Bytes ) -> Stream x Bytes
-zip : Stream x ( File, Stream x Bytes ) -> Stream x Bytes
+tar : (Error -> x) -> Stream x ( File, Stream x Bytes ) -> Stream x Bytes
+zip : (Error -> x) -> Stream x ( File, Stream x Bytes ) -> Stream x Bytes
 
 file : String -> Bytes -> ( File, Stream x Bytes )
-fromDisk : String -> Path -> Task File.Error ( File, Stream File.Error Bytes )   -- its name, then its path
+fromDisk : String -> Path -> Task Error ( File, Stream Error Bytes )   -- its name, then its path
 
 -- Reading a tar: from the first file to the last, as it comes.
 readTar : (Error -> x) -> (File -> Stream x Bytes -> Task x ()) -> Stream x Bytes -> Task x ()
@@ -118,7 +118,7 @@ openZip : Path -> (Error -> x) -> (Zip x -> Task x a) -> Task x a
 files : Zip x -> List File
 content : File -> Zip x -> Stream x Bytes
 
-type Error = NotOpened File.Error | Damaged String | Unsafe String
+type Error = NotOpened File.Error | Damaged String | Unsafe String | Failed String
 ```
 
 - `readTar` gives each file to a function, not a stream of files: the content is on the way past, so it can be read only then. What the function
@@ -128,7 +128,7 @@ type Error = NotOpened File.Error | Damaged String | Unsafe String
   so an empty directory is not seen, and whether a file is a program is not kept.
 - Every file of a ZIP is checked against its CRC-32, and each is packed with deflate. Files above 4 GB work in both. ZIPs with passwords do not.
 - The times of a ZIP are in no zone, unless it has them in UTC too, as those made here do. Others are taken to be UTC.
-- For parts of a file there is `File.streamFrom : { from : Int, length : Int } -> Path -> Stream Error Bytes`, which a server that answers
+- For parts of a file there is `File.streamFrom : { from : Size, length : Size } -> Path -> Stream Error Bytes`, which a server that answers
   for a part of one needs too.
 
 ## 5. `Task.compute`

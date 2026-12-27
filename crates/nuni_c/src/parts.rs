@@ -186,7 +186,7 @@ fn again(used: &mut HashMap<String, u32>, key: String) -> String {
 /// The program's names in C text, as often as they are there.
 fn idents(text: &str) -> impl Iterator<Item = &str> {
     text.match_indices("nu_").filter_map(|(at, _)| {
-        let part = |b: u8| b == b'_' || b == b'$' || b.is_ascii_alphanumeric();
+        let part = |b: u8| b == b'_' || b == b'$' || b.is_ascii_alphanumeric() || !b.is_ascii();
         if at > 0 && part(text.as_bytes()[at - 1]) {
             return None;
         }

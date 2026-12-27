@@ -9,7 +9,7 @@ module Archive exposing
     Stream.fromList [ Archive.file "hello.txt" hello, Archive.file "data/rows.csv" rows ]
         |> Archive.tar Archive.errorToString
         |> Compress.compressing Compress.gzip
-        |> Stream.into (File.sink (Path.from "export.tar.gz"))
+        |> Stream.into (Sink.mapError File.errorToString (File.sink (Path.from "export.tar.gz")))
 
 Only files are in it: links, devices and directories without a file are left out when one is read. The directories of a
 file are in its name, with a `/` after each.
@@ -65,7 +65,7 @@ type alias File =
     { name : String, size : Size, modified : Instant }
 
 
-{-| Why an archive cannot be read: its file does not open, it is damaged or uses something unusual, or a name in it leads
+{-| Why an archive cannot be read: its file, or one for it, does not open, it is damaged or uses something unusual, or a name in it leads
 out of the directory it is unpacked to, such as `../../etc/passwd`. `Failed` is anything else, also when one is made.
 -}
 type Error
@@ -108,14 +108,16 @@ file name bytes =
 
     Stream.fromList [ "a.log", "b.log" ]
         |> Stream.mapTask 1 (\name -> Archive.fromDisk name (Path.join name (Path.from "/var/log")))
-        |> Archive.zip
-        |> Stream.into (File.sink (Path.from "logs.zip"))
+        |> Archive.zip identity
+        |> Stream.mapError Archive.errorToString
+        |> Stream.into (Sink.mapError File.errorToString (File.sink (Path.from "logs.zip")))
 
 -}
-fromDisk : String -> Path -> Task File.Error ( File, Stream File.Error Bytes )
+fromDisk : String -> Path -> Task Error ( File, Stream Error Bytes )
 fromDisk name path =
     File.info path
-        |> Task.map (\{ size, modified } -> ( { name = name, size = size, modified = modified }, File.stream path ))
+        |> Task.map (\{ size, modified } -> ( { name = name, size = size, modified = modified }, File.stream path |> Stream.mapError NotOpened ))
+        |> Task.mapError NotOpened
 
 
 {-| Make a tar. The size of a file comes before its content, so it has to be right: if there is more or less it is `Failed`, as for a file that
@@ -364,17 +366,18 @@ sumOf bytes at sum =
             sum
 
 
-{-| Make a ZIP. Each file is compressed. Its size may be wrong, as when it is not known yet: what comes is what counts.
+{-| Make a ZIP. Each file is compressed. Its size may be wrong, as when it is not known yet: what comes is what counts. A name of more than
+65,535 bytes is `Failed`.
 -}
-zip : Stream x ( File, Stream x Bytes ) -> Stream x Bytes
-zip all =
+zip : (Error -> x) -> Stream x ( File, Stream x Bytes ) -> Stream x Bytes
+zip failure all =
     Stream
         (\scope ->
             Cell.new { at = 0, count = 0, entries = [] }
                 |> Task.andThen
                     (\written ->
                         Host.open
-                            (gathered (Stream.append (Stream.concatMap (zipFile written) all) (Stream.fromTask (Cell.read written |> Task.map zipEnd))))
+                            (gathered (Stream.append (Stream.concatMap (withFittingName failure (zipFile written)) all) (Stream.fromTask (Cell.read written |> Task.map zipEnd))))
                             scope
                     )
         )
@@ -384,6 +387,17 @@ zip all =
 -}
 type alias Written =
     { at : Int, count : Int, entries : List Bytes }
+
+
+{-| A name has two bytes for its length.
+-}
+withFittingName : (Error -> x) -> (( File, Stream x Bytes ) -> Stream x Bytes) -> ( File, Stream x Bytes ) -> Stream x Bytes
+withFittingName failure make ( about, bytes ) =
+    if Bytes.width (Bytes.fromString about.name) > 65535 then
+        Stream.fromTask (Task.fail (Failed "the name of a file is too long for a ZIP") |> Task.mapError failure)
+
+    else
+        make ( about, bytes )
 
 
 zipFile : Cell Written -> ( File, Stream x Bytes ) -> Stream x Bytes
@@ -1435,24 +1449,24 @@ content : File -> Zip x -> Stream x Bytes
 content { name } (Zip zipped) =
     let
         fails why =
-            zipped.failure (Damaged (name ++ " " ++ why))
+            Task.fail (Damaged (name ++ " " ++ why)) |> Task.mapError zipped.failure
 
-        damaged =
-            fails "is damaged"
+        damaged () =
+            zipped.failure (Damaged (name ++ " is damaged"))
 
         part =
             Descriptor.partOf zipped.from zipped.lost
     in
     case Dict.get name zipped.entries of
         Nothing ->
-            Stream.fromTask (Task.fail (fails "is not in it"))
+            Stream.fromTask (fails "is not in it")
 
         Just entry ->
             if entry.secret then
-                Stream.fromTask (Task.fail (fails "needs a password, which is not supported"))
+                Stream.fromTask (fails "needs a password, which is not supported")
 
             else if entry.method /= 0 && entry.method /= 8 then
-                Stream.fromTask (Task.fail (fails "is compressed in a way that is not supported"))
+                Stream.fromTask (fails "is compressed in a way that is not supported")
 
             else
                 Stream
@@ -1461,7 +1475,7 @@ content { name } (Zip zipped) =
                             |> Task.andThen
                                 (\header ->
                                     if Bytes.width header < 30 || read 0 4 header /= 67324752 then
-                                        Task.fail damaged
+                                        Task.fail (damaged ())
 
                                     else
                                         let
@@ -1470,7 +1484,7 @@ content { name } (Zip zipped) =
 
                                             bytes =
                                                 if entry.method == 8 then
-                                                    Compress.decompressing Compress.deflate (\_ -> damaged) packed
+                                                    Compress.decompressing Compress.deflate (\_ -> damaged ()) packed
 
                                                 else
                                                     packed
@@ -1480,7 +1494,7 @@ content { name } (Zip zipped) =
                     )
 
 
-checked : x -> Entry -> Int -> Int -> Task x (Step x Bytes) -> Task x (Step x Bytes)
+checked : (() -> x) -> Entry -> Int -> Int -> Task x (Step x Bytes) -> Task x (Step x Bytes)
 checked damaged entry crc size from =
     from
         |> Task.andThen
@@ -1491,7 +1505,7 @@ checked damaged entry crc size from =
                             Task.succeed End
 
                         else
-                            Task.fail damaged
+                            Task.fail (damaged ())
 
                     More list next ->
                         let
@@ -1502,7 +1516,7 @@ checked damaged entry crc size from =
                                 size + Bytes.width some
                         in
                         if now > entry.size then
-                            Task.fail damaged
+                            Task.fail (damaged ())
 
                         else
                             Task.succeed (More [ some ] (checked damaged entry (crc32 crc some) now next))

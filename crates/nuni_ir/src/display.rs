@@ -2,7 +2,7 @@
 //! grow with a shared type's tree.
 
 use nuni_base::Symbol;
-use nuni_base::hash::FxHashMap as HashMap;
+use nuni_base::hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use crate::*;
 
@@ -27,7 +27,19 @@ pub fn display_type_within(
     limit: usize,
     max_bytes: usize,
 ) -> String {
-    display_scheme(table, ty, &[], interner, limit, max_bytes)
+    display(table, ty, &[], interner, limit, max_bytes, &HashSet::default())
+}
+
+/// [`display_type_within`] for one of a few types that are shown together, in a table of their
+/// own: of names that several have, the module too, `File.Error` and `Archive.Error`.
+pub fn display_type_apart(
+    table: &TypeTable,
+    ty: TypeId,
+    interner: &nuni_base::Interner,
+    limit: usize,
+    max_bytes: usize,
+) -> String {
+    display(table, ty, &[], interner, limit, max_bytes, &table.shared_names())
 }
 
 /// [`display_type_within`] with a context in front, each class by its name with the variable
@@ -40,8 +52,21 @@ pub fn display_scheme(
     limit: usize,
     max_bytes: usize,
 ) -> String {
+    display(table, ty, context, interner, limit, max_bytes, &HashSet::default())
+}
+
+fn display(
+    table: &TypeTable,
+    ty: TypeId,
+    context: &[(Symbol, TypeId)],
+    interner: &nuni_base::Interner,
+    limit: usize,
+    max_bytes: usize,
+    shared: &HashSet<Symbol>,
+) -> String {
     struct Names<'a> {
         interner: &'a nuni_base::Interner,
+        shared: &'a HashSet<Symbol>,
         given: HashMap<u32, String>,
         limit: usize,
         max_bytes: usize,
@@ -140,9 +165,13 @@ pub fn display_scheme(
                 let n = names.of(id, name, number);
                 names.put(out, &n);
             }
-            TypeView::App(TyCon { name, .. }, args)
-            | TypeView::Alias { con: TyCon { name, .. }, args, .. } => {
+            TypeView::App(TyCon { module, name, .. }, args)
+            | TypeView::Alias { con: TyCon { module, name, .. }, args, .. } => {
                 let interner = names.interner;
+                if names.shared.contains(&name) {
+                    names.put(out, interner.resolve(module));
+                    out.push('.');
+                }
                 applied(t, interner.resolve(name), args, names, out, depth)
             }
             TypeView::VarApp(f, args) => {
@@ -207,8 +236,16 @@ pub fn display_scheme(
             TypeView::Error => out.push('?'),
         }
     }
-    let mut names =
-        Names { interner, given: HashMap::default(), limit, max_bytes, nodes: 0, plain: 0, numbers: 0 };
+    let mut names = Names {
+        interner,
+        shared,
+        given: HashMap::default(),
+        limit,
+        max_bytes,
+        nodes: 0,
+        plain: 0,
+        numbers: 0,
+    };
     let mut out = String::new();
     go(table, ty, &mut names, &mut out, 0);
     if context.is_empty() {
