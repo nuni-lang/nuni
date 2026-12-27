@@ -206,3 +206,5 @@ in Go.
 | `\a b -> a \|\| b` as a value stopped the compiler; `NaN > 1` was True; `"\u{FFFF}"` was two other characters; memory leaked in some loops | 4 | done, found by random programs compared with each other |
 | `port` cannot be a name, though nuni has no ports: `port_` in the records of `Http.serve`, `Tcp.listen` and `Tcp.connect`, and a test that named a variable so did not build | 2 | done: `port` is a name, and the fields are `port` |
 | `nuni check` refuses a `main` in any module that is not a program, `nuni run` accepts it: `Html.main` | 1 | done: a `main` that is a function is one like any other, but in the module `Main` |
+| `let otherwise = f state` for a branch that is rarely taken runs each time, and holds what it uses, so that changes copy it. Elm does the same, but copies always | 6 | open: the compiler could move a `let` into the only branches that use it, when it has no effect |
+| No `List.dropLast`: `List.take (List.length xs - 1) xs` copies | 1 | open |

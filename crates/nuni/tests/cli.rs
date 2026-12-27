@@ -531,11 +531,13 @@ fn tally_is_right() {
 
 #[test]
 fn the_packages_are_right() {
-    for (package, tests) in [("html", 18), ("token", 1)] {
+    // Their tests read files beside them.
+    for (package, tests) in [("html", 44), ("token", 1)] {
         let dir = format!("{}/../../packages/{package}", env!("CARGO_MANIFEST_DIR"));
-        let (out, err, code) = nuni(&["test", &dir]);
+        let run = Command::new(env!("CARGO_BIN_EXE_nuni")).arg("test").current_dir(dir).output().unwrap();
+        let out = String::from_utf8_lossy(&run.stdout);
         let passed = out.split(' ').next().and_then(|n| n.parse::<u32>().ok());
-        assert!(passed >= Some(tests) && code == 0, "{package}: {out}{err}");
+        assert!(passed >= Some(tests) && run.status.success(), "{package}: {out}{}", String::from_utf8_lossy(&run.stderr));
     }
 }
 

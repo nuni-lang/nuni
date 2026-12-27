@@ -394,3 +394,18 @@ An element is a value of a type, written at the end when all are there. As funct
 values took 210 (both before the byte searches), and as strings put together, which `tally` did, 370. `Bytes.indexOfAny` for escaping took the
 values to 190. Of the time now, about a third goes to adding short texts such as `<` and `td` to the buffer one by one, and about a tenth to freeing
 the elements. `tally`'s page of statistics takes 0.12 ms, before 0.14.
+
+## Reading HTML
+
+`Html.Parser.page` against Go's `golang.org/x/net/html` 0.44, the best of 20, both without freeing the tree in Go's time:
+
+| | nodes | nuni | Go |
+| --- | --- | --- | --- |
+| An article of Wikipedia, 806 KB | 15,477 | 8.0 ms | 7.0 ms |
+| The chapter on this in the standard, 884 KB | 35,013 | 11.0 ms | 9.6–10.3 ms |
+
+Text made to be slow, such as 20,000 times `<table><b>x`, took 16 s at first and now a few ms. The reason was `let otherwise = …`: a `let` runs at once in
+nuni, so each token did the work of all branches, and as those held the tree, each change copied it. As functions, `otherwise ()`, they cost nothing.
+Children are inserted from the end of the list, and one that is moved leaves a gap, as `List.filter` was the next to grow with the square.
+
+`Bytes.indexOfAny` remembers 8 sets now, not 4: the parser has seven, and making them took 3%.

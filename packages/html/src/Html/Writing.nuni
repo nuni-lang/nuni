@@ -83,7 +83,7 @@ firstLine : String -> List Html -> Bytes -> Bytes
 firstLine name children out =
     case children of
         (Text content) :: _ ->
-            if (name == "pre" || name == "textarea") && String.startsWith "\n" content then
+            if (name == "pre" || name == "textarea" || name == "listing") && String.startsWith "\n" content then
                 out ++ bytes "\n"
 
             else

@@ -1,0 +1,179 @@
+module Cases exposing (Case, cases, show)
+
+{-| The test cases that browsers share, in the form of
+<https://github.com/web-platform-tests/wpt/tree/master/html/syntax/parsing/resources>, and a tree as they write it.
+-}
+
+import Html.Tree as Tree exposing (Kind(..), Space(..), Tree)
+
+
+{-| `context` is the element that a part of a page is in.
+-}
+type alias Case =
+    { source : String, context : Maybe ( Space, String ), withScripts : Bool, expected : String }
+
+
+cases : String -> List Case
+cases file =
+    ("\n" ++ file) |> String.split "\n#data\n" |> List.drop 1 |> List.map withoutDescription |> List.filterMap case_
+
+
+{-| That of the next case stands at the end of one.
+-}
+withoutDescription : String -> String
+withoutDescription text =
+    String.split "\n#description\n" text |> List.head |> Maybe.withDefault ""
+
+
+case_ : String -> Maybe Case
+case_ text =
+    case String.split "\n#document\n" ("\n" ++ text) of
+        before :: expected ->
+            let
+                ( source, heads ) =
+                    case String.split "\n#errors\n" (before ++ "\n") of
+                        first :: rest ->
+                            ( String.dropLeft 1 first, "\n" ++ String.join "\n" rest )
+
+                        [] ->
+                            ( "", "" )
+
+                context =
+                    case String.split "\n#document-fragment\n" heads of
+                        [ _, after ] ->
+                            String.lines after |> List.head |> Maybe.map contextOf
+
+                        _ ->
+                            Nothing
+            in
+            Just
+                { source = source
+                , context = context
+                , withScripts = String.contains "\n#script-on" heads
+                , expected = String.join "\n#document\n" expected |> trimmedEnd
+                }
+
+        [] ->
+            Nothing
+
+
+trimmedEnd : String -> String
+trimmedEnd text =
+    if String.endsWith "\n" text then
+        trimmedEnd (String.dropRight 1 text)
+
+    else
+        text
+
+
+contextOf : String -> ( Space, String )
+contextOf text =
+    case String.split " " text of
+        [ "svg", name ] ->
+            ( Svg, name )
+
+        [ "math", name ] ->
+            ( MathMl, name )
+
+        _ ->
+            ( Html, text )
+
+
+{-| The tree of a case.
+-}
+show : Case -> String
+show { source, context } =
+    case context of
+        Nothing ->
+            let
+                tree =
+                    Tree.document source
+            in
+            lines tree 0 0 |> String.join "\n"
+
+        Just ( space, name ) ->
+            lines (Tree.inside space name [] source) 0 1 |> String.join "\n"
+
+
+{-| What is in a node.
+-}
+lines : Tree -> Int -> Int -> List String
+lines tree depth id =
+    (Tree.get id tree).children |> List.concatMap (node tree depth)
+
+
+node : Tree -> Int -> Int -> List String
+node tree depth id =
+    let
+        line text =
+            "| " ++ String.repeat depth "  " ++ text
+    in
+    case (Tree.get id tree).kind of
+        Document ->
+            []
+
+        Element space name attributes ->
+            let
+                attribute ( key, value ) =
+                    "| " ++ String.repeat (depth + 1) "  " ++ (if space == Html then key else spaced key) ++ "=\"" ++ value ++ "\""
+            in
+            line ("<" ++ prefix space ++ name ++ ">")
+                :: List.map attribute (List.sortBy (\( key, _ ) -> if space == Html then key else spaced key) attributes)
+                ++
+                    (if space == Html && name == "template" then
+                        ("| " ++ String.repeat (depth + 1) "  " ++ "content") :: lines tree (depth + 2) id
+
+                     else
+                        lines tree (depth + 1) id
+                    )
+
+        Words text ->
+            [ line ("\"" ++ text ++ "\"") ]
+
+        Remark text ->
+            [ line ("<!-- " ++ text ++ " -->") ]
+
+        Processing target text ->
+            [ line ("<?" ++ target ++ " " ++ text ++ "?>") ]
+
+        Declaration { name, public, system } ->
+            [ line
+                ("<!DOCTYPE "
+                    ++ name
+                    ++
+                        (if Maybe.withDefault "" public == "" && Maybe.withDefault "" system == "" then
+                            ""
+
+                         else
+                            " \"" ++ Maybe.withDefault "" public ++ "\" \"" ++ Maybe.withDefault "" system ++ "\""
+                        )
+                    ++ ">"
+                )
+            ]
+
+
+prefix : Space -> String
+prefix space =
+    case space of
+        Html ->
+            ""
+
+        Svg ->
+            "svg "
+
+        MathMl ->
+            "math "
+
+
+{-| The attributes that have a name space of their own in SVG and MathML.
+-}
+spaced : String -> String
+spaced name =
+    if List.member name [ "xlink:actuate", "xlink:arcrole", "xlink:href", "xlink:role", "xlink:show", "xlink:title", "xlink:type", "xml:lang", "xml:space", "xmlns:xlink" ] then
+        String.replace ":" " " name
+
+    else if name == "xmlns" then
+        "xmlns xmlns"
+
+    else
+        name
