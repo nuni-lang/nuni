@@ -230,3 +230,12 @@ nothing until they have run. It says now that it is building.
 | A name that is missing because an `import` with the same name took the place of the module meant: the message does not say so | 1 | open: a hint can be added |
 | `File.Error` and `Archive.Error` in one message were both `Error` | 1 | done: the message names the module when two types share a name |
 | A connection to a server that is gone without a word waited for ever | 2 | done: TCP asks after 30 seconds, and the connection fails about a minute after |
+
+## The compiler in nuni
+
+| What happened | Times | What comes of it |
+|---|---|---|
+| A recursion that wraps the function it is given in another one at each step, as in `List.foldr step (\inside -> body) definitions`, is copied for each function: 77 copies of one function, some with 28 parameters, all in one C function of 9,560 lines. gcc did not end in two minutes, and without it takes 37 s | 2 | open: written as a plain recursion over the list. The compiler could stop after a few copies that are each deeper than the one before |
+| `nuni build --release` of 8,500 lines takes 37 s, nearly all of it in gcc, for 6.3 MB of C in one file | 1 | open: a development build takes a few seconds |
+| No `List.uniqueBy` | 1 | open |
+| A comment cannot speak of the sign that begins one, as comments nest | 2 | open: only the message could say so |

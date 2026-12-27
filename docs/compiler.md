@@ -1,6 +1,6 @@
 # The compiler in nuni
 
-A proposal, not built. The owner's words: no port of the compiler in Rust, but one in idiomatic nuni, "very elegant and academic", tightly organized and well commented
+Agreed on 2026-12-27. The repository `compiler` has the first slice. The owner's words: no port of the compiler in Rust, but one in idiomatic nuni, "very elegant and academic", tightly organized and well commented
 throughout. Codex (Astra 6.3) made a design of its own before it saw this one, and then reviewed this one. Where it changed something is said at the end.
 
 ## The idea
