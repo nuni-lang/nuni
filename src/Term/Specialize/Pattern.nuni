@@ -1,0 +1,66 @@
+module Term.Specialize.Pattern exposing (bound, wish)
+
+{-| What a pattern says, for types that are all known: which names it has, and what it wants of a value.
+
+`Just n` has the name `n`, and wants the constructor `Just`, whatever is in it. Which numbers a constructor and its parts have is decided here, and `Term.Decide` makes the questions of it.
+
+@docs bound, wish
+
+-}
+
+import Impossible exposing (impossible)
+import Meaning exposing (..)
+import Meaning.Type exposing (Type)
+import State exposing (State, each, succeed)
+import Term.Decide exposing (Question(..), Wish(..))
+import Term.Specialize.Copy exposing (Inside, Making, Node, isInteger, layout)
+
+
+{-| The names in a pattern, from left to right, with their types.
+-}
+bound : Pattern Node -> List ( Local, Type )
+bound (Pattern { type_ } form) =
+    case form of
+        Bind local ->
+            [ ( local, type_ ) ]
+
+        Construct _ parts ->
+            List.concatMap bound parts
+
+        _ ->
+            []
+
+
+{-| What a pattern wants of its value.
+-}
+wish : Inside -> Pattern Node -> State Making Wish
+wish inside (Pattern _ form) =
+    case form of
+        Anything ->
+            succeed Whatever
+
+        Mistaken _ ->
+            impossible "a program with a mistake is not translated"
+
+        Bind { number } ->
+            succeed (Named number)
+
+        Match (Whole n) ->
+            succeed (Asks (IsNumber { number = n, among = Nothing }))
+
+        Match (Text text) ->
+            succeed (Asks (IsText text))
+
+        Construct { union, tag } parts ->
+            let
+                among =
+                    List.length union.constructors
+            in
+            if isInteger union then
+                succeed (Asks (IsNumber { number = tag, among = Just among }))
+
+            else
+                do
+                    layouts <- each (\(Pattern { type_ } _) -> layout inside type_) parts
+                    inner <- each (wish inside) parts
+                    succeed (Asks (IsMade { shape = { tag = tag, parts = layouts }, among = among } inner))

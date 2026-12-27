@@ -28,8 +28,9 @@ import Meaning.Type as Type exposing (Type, Types)
 import Primitive exposing (Primitive(..))
 import State exposing (State, change, each, get, succeed)
 import Term exposing (Term, fresh, freshNumber)
-import Term.Decide as Decide exposing (Question(..), Row, Wish(..))
-import Term.Specialize.Copy exposing (Copy, Inside, Known, Making, Meant(..), Node, concrete, demand, isInteger, layout, layoutOf, made, named)
+import Term.Decide as Decide exposing (Row)
+import Term.Specialize.Pattern exposing (bound, wish)
+import Term.Specialize.Copy exposing (Copy, Inside, Known, Making, Meant(..), Node, concrete, demand, isInteger, layoutOf, made, named)
 
 
 {-| The program with all copies. `types` is the table its types are in.
@@ -362,49 +363,3 @@ prepare inside ( wanted, body ) =
                 List.foldl (\( ( local, _ ), parameter ) -> Dict.insert local.number (Held parameter)) inside.locals (List.map2 Tuple.pair names parameters)
         term <- expression { inside | locals = locals } body
         succeed { row = Decide.row branch (List.map (\( local, _ ) -> local.number) names) wishes, parameters = parameters, body = term }
-
-
-bound : Pattern Node -> List ( Local, Type )
-bound (Pattern { type_ } form) =
-    case form of
-        Bind local ->
-            [ ( local, type_ ) ]
-
-        Construct _ parts ->
-            List.concatMap bound parts
-
-        _ ->
-            []
-
-
-wish : Inside -> Pattern Node -> State Making Wish
-wish inside (Pattern _ form) =
-    case form of
-        Anything ->
-            succeed Whatever
-
-        Mistaken _ ->
-            impossible "a program with a mistake is not translated"
-
-        Bind { number } ->
-            succeed (Named number)
-
-        Match (Whole n) ->
-            succeed (Asks (IsNumber { number = n, among = Nothing }))
-
-        Match (Text text) ->
-            succeed (Asks (IsText text))
-
-        Construct { union, tag } parts ->
-            let
-                among =
-                    List.length union.constructors
-            in
-            if isInteger union then
-                succeed (Asks (IsNumber { number = tag, among = Just among }))
-
-            else
-                do
-                    layouts <- each (\(Pattern { type_ } _) -> layout inside type_) parts
-                    inner <- each (wish inside) parts
-                    succeed (Asks (IsMade { shape = { tag = tag, parts = layouts }, among = among } inner))
