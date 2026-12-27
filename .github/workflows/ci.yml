@@ -65,7 +65,7 @@ jobs:
           POSTGRES_PASSWORD: secret
           POSTGRES_DB: shop
         ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -U app shop" --health-interval 2s --health-retries 30
+        options: --health-cmd "pg_isready -U app" --health-interval 2s --health-retries 30
       redis:
         image: redis:alpine
         ports: ["6379:6379"]
