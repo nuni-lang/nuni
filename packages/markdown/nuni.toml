@@ -1,5 +1,6 @@
 [project]
 name = "nuni/markdown"
+nuni = "0.1.0-alpha.2"
 exposed = ["Markdown"]
 
 [dependencies]

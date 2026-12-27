@@ -73,7 +73,8 @@ pub(super) fn command(args: &[&str], o: &mut Output) -> Result<ExitCode, String>
     {
         return Err(format!("new: {} is there already", dir.join(name).display()));
     }
-    let manifest = format!("[project]\nname = \"{}\"\n", name(dir));
+    let manifest =
+        format!("[project]\nname = \"{}\"\nnuni = \"{}\"\n", name(dir), manifest::Release::this());
     for (name, text) in [(manifest::FILE, manifest.as_str())].into_iter().chain(FILES) {
         let path = dir.join(name);
         let error = |e: std::io::Error| format!("new: {}: {e}", path.display());

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use nuni_project::git::{self, Store};
-use nuni_project::manifest::{self, Dependency, Source, Wanted};
+use nuni_project::manifest::{self, Dependency, Source, TooNew, Wanted};
 use nuni_project::resolve::{self, Found, Resolved};
 use nuni_project::{Manifest, Version, lock};
 
@@ -124,6 +124,7 @@ pub(super) fn add(args: &[&str], o: &mut Output) -> Result<ExitCode, String> {
         _ => return Err(format!("add: the directory or the address of a package\n{USAGE}")),
     };
     let here = Here::new()?;
+    let mut later = String::new();
     let (source, dir) = if Path::new(place).is_dir() {
         if version.is_some() {
             return Err("add: a directory has no versions".into());
@@ -142,22 +143,26 @@ pub(super) fn add(args: &[&str], o: &mut Output) -> Result<ExitCode, String> {
         };
         manifest::check_url(&url).map_err(|e| format!("add: {place} is no directory, and {e}"))?;
         let versions = git::versions(&url)?;
-        let found = match version {
-            Some(v) => {
-                let found = versions.into_iter().find(|f| f.0 == v);
-                Some(found.ok_or_else(|| format!("add: {url} has no version {v}"))?)
-            }
-            None => versions.into_iter().next_back(),
-        };
-        let (wanted, rev, version) = match found {
-            Some((v, _, rev)) => (Wanted::Version(v), rev, Some(v)),
-            None => {
-                let rev = git::head(&url)?;
-                (Wanted::Rev(rev.clone()), rev, None)
-            }
-        };
         // Its name is in it.
-        let dir = here.store.look(&url, &rev, version)?;
+        let look = |rev: &str, version| here.store.look(&url, rev, version);
+        let (wanted, dir) = match version {
+            Some(v) => {
+                let found = versions.iter().find(|f| f.0 == v);
+                let found = found.ok_or_else(|| format!("add: {url} has no version {v}"))?;
+                (Wanted::Version(v), look(&found.2, version)?)
+            }
+            None if versions.is_empty() => {
+                let rev = git::head(&url)?;
+                let dir = look(&rev, None)?;
+                (Wanted::Rev(rev), dir)
+            }
+            None => {
+                let newest = versions.iter().rev().map(|f| (f.0, f.2.as_str()));
+                let (v, dir) = fitting(newest, &mut later, |v, rev| look(rev, Some(v)))?
+                    .map_err(|e| format!("add: {e}"))?;
+                (Wanted::Version(v), dir)
+            }
+        };
         (Source::Git { url, wanted }, dir)
     };
     let package = Manifest::read(&dir).map_err(|e| e.0)?;
@@ -181,7 +186,33 @@ pub(super) fn add(args: &[&str], o: &mut Output) -> Result<ExitCode, String> {
     };
     let modules = package.manifest.exposed.join(", ");
     outln!(o, "Added {} {asked}{now}. Its modules: {modules}.", d.name);
+    out!(o, "{later}");
     Ok(ExitCode::SUCCESS)
+}
+
+/// The first of `versions` that works with this nuni, and where `get` puts it. `later` is told of
+/// those before it. There is at least one.
+fn fitting<'a>(
+    versions: impl Iterator<Item = (Version, &'a str)>,
+    later: &mut String,
+    get: impl Fn(Version, &str) -> Result<PathBuf, String>,
+) -> Result<Result<(Version, PathBuf), TooNew>, String> {
+    let mut newest = None;
+    for (v, rev) in versions {
+        let dir = get(v, rev)?;
+        let Some(package) = manifest::too_new(&manifest::text(&dir).map_err(|e| e.0)?) else {
+            return Ok(Ok((v, dir)));
+        };
+        if newest.is_none() {
+            let _ = writeln!(
+                later,
+                "{} {v} is there too, and needs nuni {} or later.",
+                package.name, package.needs
+            );
+            newest = Some(package);
+        }
+    }
+    Ok(Err(newest.expect("at least one version")))
 }
 
 pub(super) fn remove(args: &[&str], o: &mut Output) -> Result<ExitCode, String> {
@@ -216,13 +247,20 @@ pub(super) fn update(args: &[&str], o: &mut Output) -> Result<ExitCode, String> 
     for (i, d) in wanted {
         let Source::Git { url, wanted: Wanted::Version(now) } = &d.source else { continue };
         let versions = git::versions(url)?;
-        let newest = versions.iter().rev().map(|f| f.0);
-        if let Some(v) = newest.clone().find(|v| v.0 == now.0 && v > now) {
+        let newest = versions.iter().rev().map(|f| (f.0, f.2.as_str()));
+        let mut like = newest.clone().filter(|(v, _)| v.is_like(*now) && v > now).peekable();
+        // If all of those are for a later nuni, it stays.
+        if like.peek().is_some()
+            && let Ok((v, _)) = fitting(like, &mut later, |v, rev| {
+                Ok(here.store.get(&d.name, url, rev, Some(v), None)?.0)
+            })?
+        {
             let source = Source::Git { url: url.clone(), wanted: Wanted::Version(v) };
             text = manifest::with(&text, &Dependency { source, ..d.clone() }, i >= dev)?;
             let _ = writeln!(said, "{} {now} -> {v}", d.name);
         }
-        if let Some(v) = newest.clone().next().filter(|v| v.0 > now.0) {
+        if let Some(v) = newest.clone().next().map(|f| f.0).filter(|v| v > now && !v.is_like(*now))
+        {
             let _ = writeln!(
                 later,
                 "{} {v} is there too: `nuni add {}{url}` takes it. It may not work as {now} does.",

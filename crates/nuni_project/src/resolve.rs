@@ -1,7 +1,7 @@
 //! Which packages a project needs, and which state of each.
 //!
 //! A program has one version of a package: the highest that anything in it asks for. A package
-//! states the least version it works with, and any later one before the next major version does
+//! states the least version it works with, and any later one that is like it does
 //! too; so there is nothing to search (R. Cox, "Minimal Version Selection", 2018). What the project
 //! itself takes from a directory or at a commit stands for that package everywhere.
 
@@ -285,6 +285,7 @@ fn state(
 fn nothing(name: &str) -> Found {
     let manifest = Manifest {
         name: name.to_owned(),
+        nuni: None,
         exposed: Vec::new(),
         dependencies: Vec::new(),
         dev_dependencies: Vec::new(),
@@ -318,9 +319,9 @@ fn agreed(name: &str, asks: &[Ask]) -> Result<(), LoadError> {
             (a, b) if a == b => return None,
             (Source::Git { url: a, wanted: v }, Source::Git { url: b, wanted: w }) if a == b => {
                 match (v, w) {
-                    (Wanted::Version(v), Wanted::Version(w)) if v.0 == w.0 => return None,
+                    (Wanted::Version(v), Wanted::Version(w)) if v.is_like(*w) => return None,
                     (Wanted::Version(_), Wanted::Version(_)) => {
-                        "different major versions do not work alike"
+                        "versions work alike only if the first number that is not 0 is the same"
                     }
                     _ => "these are different states of it",
                 }

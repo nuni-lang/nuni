@@ -90,9 +90,14 @@ impl Store {
                 let e = e.replace(&own.display().to_string(), url);
                 format!("{} is no package of nuni: {e}", name.unwrap_or(url))
             };
-            let manifest = crate::Manifest::read(&own).map_err(|e| bad(e.0))?;
+            let text = crate::manifest::text(&own).map_err(|e| bad(e.0))?;
+            // One for a later nuni is kept too: whoever reads it says so.
+            let its_name = match crate::manifest::too_new(&text) {
+                Some(package) => package.name,
+                None => crate::Manifest::read(&own).map_err(|e| bad(e.0))?.name,
+            };
             let found = hash::package(&own).map_err(|e| bad(e.to_string()))?;
-            let place = self.place(name.unwrap_or(&manifest.name), rev);
+            let place = self.place(name.unwrap_or(&its_name), rev);
             let error = |e: std::io::Error| format!("{}: {e}", place.display());
             std::fs::create_dir_all(place.parent().expect("in the store")).map_err(error)?;
             if kept(&place).is_none() {

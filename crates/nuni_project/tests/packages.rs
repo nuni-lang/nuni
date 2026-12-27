@@ -188,7 +188,7 @@ fn a_program_has_one_of_each() {
     p.publish("left", "1.0.0", &p.at("data", "2.0.0"));
     p.app(&(p.at("data", "1.0.0") + &p.at("left", "1.0.0")));
     let e = p.update().unwrap_err();
-    assert!(e.contains("different major versions"), "{e}");
+    assert!(e.contains("versions work alike only if"), "{e}");
     assert!(e.contains("app wants 1.0.0") && e.contains("me/left wants 2.0.0"), "{e}");
     // What the project takes at a commit or from a directory is everybody's.
     let pinned = format!("\"me/data\" = {{ git = \"{}\", rev = \"{rev}\" }}\n", p.url("data"));

@@ -146,6 +146,10 @@ All are commands of `nuni`; `nuni help` says what each does.
 - One version of a package is in a program, so its types are the same everywhere. It is the highest anyone asks for, and
   not the newest there is: nothing is searched for, and a new release changes nothing until somebody asks for it
   (`resolve.rs`). Go chooses the same way.
+- Versions work alike if the first number that is not 0 is the same: 1.2.0 and 1.3.0, but not 0.1.0 and 0.2.0, as with Cargo.
+- `nuni = "0.1.0-alpha.2"` in `nuni.toml` is the first nuni a project works with. It is looked at before everything else in
+  the file, so that a key of a later nuni is not what an earlier one complains about. There is no last one: nobody
+  knows what a later nuni will break. `add` and `update` go back to the newest version of a package that fits.
 - A lock holds the commit and a hash of `nuni.toml` and `src/`. The hash is checked each time: a
   damaged copy in the cache is fetched again.
 - git runs without hooks, and links in a repository become plain files. A package has no scripts and no C.

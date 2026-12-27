@@ -132,6 +132,55 @@ fn a_package_from_its_first_version_to_the_last() {
 }
 
 #[test]
+fn a_package_says_which_nuni_it_needs() {
+    let p = Place::new("needs");
+    let url = p.hello("0.1.0", "\"one\"");
+    let later = |version: &str| {
+        p.write(
+            "hello/nuni.toml",
+            "[project]\nname = \"me/hello\"\nnuni = \"99.0.0\"\nexposed = [\"Hello\"]\nnew-key = 1\n",
+        );
+        p.git("hello", &["commit", "-qam", "for a later nuni"]);
+        p.git("hello", &["tag", version]);
+    };
+    p.hello("0.1.1", "\"two\"");
+    later("0.1.2");
+    let needs = "needs nuni 99.0.0 or later";
+    let out = p.ok(&["add", &url]);
+    let there = format!("me/hello 0.1.2 is there too, and {needs}.\n");
+    assert_eq!(out, format!("Added me/hello 0.1.1. Its modules: Hello.\n{there}"));
+    assert!(p.fails(&["add", &url, "0.1.2"]).contains(needs));
+    p.ok(&["add", &url, "0.1.0"]);
+    assert_eq!(p.ok(&["update"]), format!("me/hello 0.1.0 -> 0.1.1\n{there}"));
+    assert_eq!(p.ok(&["update"]), format!("Everything is up to date.\n{there}"));
+    // Before 1.0.0 the second number is what the first is later.
+    p.hello("0.2.0", "\"three\"");
+    let out = p.ok(&["update"]);
+    assert!(
+        out.starts_with("Everything is up to date.\n")
+            && out.contains("me/hello 0.2.0 is there too: `nuni add"),
+        "{out}"
+    );
+    // Whoever wrote the manifest by hand is told too, and so is one with a project for a later one.
+    let manifest = p.read("app/nuni.toml");
+    p.write("app/nuni.toml", &manifest.replace("0.1.1", "0.1.2"));
+    let err = p.fails(&["update", "--lock"]);
+    assert!(
+        err.contains(&format!("me/hello {needs}, and this is 0.")) && !err.contains("nuni.toml"),
+        "{err}"
+    );
+    p.write("app/nuni.toml", "[project]\nname = \"app\"\nnuni = \"99.0.0\"\nnew-key = 1\n");
+    p.write("app/tests/HelloTest.nuni", "");
+    for command in ["check", "run", "test", "build"] {
+        let err = p.fails(&[command]);
+        assert!(
+            err.contains(&format!("app {needs}")) && !err.contains("new-key"),
+            "{command}: {err}"
+        );
+    }
+}
+
+#[test]
 fn what_goes_wrong_leaves_things_as_they_were() {
     let p = Place::new("wrong");
     let url = p.hello("1.0.0", "\"one\"");

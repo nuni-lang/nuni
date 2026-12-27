@@ -3,6 +3,7 @@
 //! ```toml
 //! [project]
 //! name = "brielov/router"
+//! nuni = "0.1.0-alpha.2"           # the first nuni it works with
 //! exposed = ["Router"]             # for a package others use
 //!
 //! [dependencies]
@@ -38,6 +39,17 @@ impl Version {
         let v = Version(parts.next()??, parts.next()??, parts.next()??);
         parts.next().is_none().then_some(v)
     }
+
+    /// Whether what works with one of these works with the later one: no number changed up to the
+    /// first that is not 0. So 1.2.0 and 1.3.0 are alike, and 0.1.0 and 0.2.0 are not.
+    pub fn is_like(self, other: Version) -> bool {
+        let line = |v: Version| match v {
+            Version(0, 0, patch) => (0, 0, patch),
+            Version(0, minor, _) => (0, minor, 0),
+            Version(major, ..) => (major, 0, 0),
+        };
+        line(self) == line(other)
+    }
 }
 
 impl std::fmt::Display for Version {
@@ -46,10 +58,83 @@ impl std::fmt::Display for Version {
     }
 }
 
+/// A version of nuni itself, `0.1.0` or one before it, `0.1.0-alpha.2`.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct Release(Version, Stage);
+
+/// In their order.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Stage {
+    Before(String, u32),
+    Final,
+}
+
+impl Release {
+    /// This one.
+    pub fn this() -> Release {
+        Release::parse(env!("CARGO_PKG_VERSION")).expect("the version in Cargo.toml")
+    }
+
+    /// Parses `0.1.0` or `0.1.0-alpha.2`.
+    pub fn parse(s: &str) -> Option<Release> {
+        let Some((version, stage)) = s.split_once('-') else {
+            return Some(Release(Version::parse(s)?, Stage::Final));
+        };
+        let (name, number) = stage.split_once('.')?;
+        let n = number.parse::<u32>().ok().filter(|n| n.to_string() == number)?;
+        let named = !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase());
+        named.then_some(Release(Version::parse(version)?, Stage::Before(name.to_owned(), n)))
+    }
+}
+
+impl std::fmt::Display for Release {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.1 {
+            Stage::Before(name, n) => write!(f, "{}-{name}.{n}", self.0),
+            Stage::Final => self.0.fmt(f),
+        }
+    }
+}
+
+/// A project that is for a later nuni than this. Nothing else of it can be judged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TooNew {
+    /// Its name.
+    pub name: String,
+    /// The first nuni it works with.
+    pub needs: Release,
+}
+
+impl std::fmt::Display for TooNew {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} needs nuni {} or later, and this is {}",
+            self.name,
+            self.needs,
+            Release::this()
+        )
+    }
+}
+
+/// Whether the project whose manifest is `text` is for a later nuni.
+pub fn too_new(text: &str) -> Option<TooNew> {
+    let entries = toml::parse(text).ok()?;
+    let own = |key: &str| {
+        entries.iter().find(|e| e.table == "project" && e.key == key).and_then(|e| match &e.value {
+            Value::String(s) => Some(s.clone()),
+            _ => None,
+        })
+    };
+    let needs = Release::parse(&own("nuni")?).filter(|r| *r > Release::this())?;
+    let name = own("name").filter(|n| project_name(n))?;
+    Some(TooNew { name, needs })
+}
+
 /// What a project wants of a repository.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Wanted {
-    /// This version, or a later one before the next major version.
+    /// This version, or a later one that [is like](Version::is_like) it.
     Version(Version),
     /// This commit, by its full name.
     Rev(String),
@@ -120,6 +205,8 @@ impl Dependency {
 pub struct Manifest {
     /// `owner/name` for a package, any one part for a program.
     pub name: String,
+    /// The first nuni it works with, if it says so.
+    pub nuni: Option<Release>,
     /// The modules others may import.
     pub exposed: Vec<String>,
     /// What its modules use, in order.
@@ -131,13 +218,18 @@ pub struct Manifest {
 impl Manifest {
     /// The project in `dir`.
     pub fn read(dir: &Path) -> Result<Manifest, LoadError> {
-        Self::parse(&text(dir)?).map_err(|e| at_file(dir, &e))
+        let text = text(dir)?;
+        if let Some(e) = too_new(&text) {
+            return Err(LoadError(e.to_string()));
+        }
+        Self::parse(&text).map_err(|e| at_file(dir, &e))
     }
 
     /// The manifest `text` is.
     pub fn parse(text: &str) -> Result<Manifest, String> {
         let mut m = Manifest {
             name: String::new(),
+            nuni: None,
             exposed: Vec::new(),
             dependencies: Vec::new(),
             dev_dependencies: Vec::new(),
@@ -160,8 +252,7 @@ impl Manifest {
     fn take(&mut self, e: Entry) -> Result<(), String> {
         match (e.table.as_str(), e.key.as_str(), e.value) {
             ("project", "name", Value::String(name)) => {
-                let (owner, last) = name.split_once('/').unwrap_or(("a", &name));
-                if !name_part(owner) || !name_part(last) {
+                if !project_name(&name) {
                     return Err(format!(
                         "`{name}` is no name: a part or `owner/name`, of lowercase letters, digits and `-`"
                     ));
@@ -169,6 +260,15 @@ impl Manifest {
                 self.name = name;
             }
             ("project", "name", _) => return Err("`name` is a string".into()),
+            ("project", "nuni", value) => {
+                let Value::String(s) = value else {
+                    return Err("`nuni` is a string, such as \"0.1.0\"".into());
+                };
+                let release = Release::parse(&s);
+                self.nuni = Some(release.ok_or_else(|| {
+                    format!("`{s}` is no version of nuni, such as 0.1.0 or 0.1.0-alpha.2")
+                })?);
+            }
             ("project", "exposed", value) => {
                 let names = match value {
                     Value::Array(items) => items
@@ -183,7 +283,7 @@ impl Manifest {
                 }
             }
             ("project", key, _) => {
-                return Err(format!("unknown key `{key}`: there are `name` and `exposed`"));
+                return Err(format!("unknown key `{key}`: there are `name`, `nuni` and `exposed`"));
             }
             (DEPENDENCIES, name, value) => self.dependencies.push(dependency(name, value)?),
             (DEV_DEPENDENCIES, name, value) => self.dev_dependencies.push(dependency(name, value)?),
@@ -261,6 +361,12 @@ pub fn without(text: &str, name: &str) -> Result<String, String> {
     let start = text[..e.at.start].rfind('\n').map_or(0, |n| n + 1);
     let end = text[e.at.end..].find('\n').map_or(text.len(), |n| e.at.end + n + 1);
     Ok(format!("{}{}", &text[..start], &text[end..]))
+}
+
+/// Whether `name` is `owner/name` or one part.
+fn project_name(name: &str) -> bool {
+    let (owner, last) = name.split_once('/').unwrap_or(("a", name));
+    name_part(owner) && name_part(last)
 }
 
 fn dependency(name: &str, value: Value) -> Result<Dependency, String> {
@@ -415,12 +521,64 @@ mod tests {
     }
 
     #[test]
+    fn versions_have_an_order() {
+        let release = |s| Release::parse(s).unwrap();
+        let all = [
+            "0.1.0-alpha.2",
+            "0.1.0-alpha.10",
+            "0.1.0-beta.1",
+            "0.1.0-rc.1",
+            "0.1.0",
+            "0.1.1-alpha.1",
+            "1.0.0",
+        ];
+        assert!(all.map(release).is_sorted());
+        assert_eq!(all.map(|s| release(s).to_string()), all);
+        for wrong in [
+            "0.1",
+            "0.1.0-",
+            "0.1.0-alpha",
+            "0.1.0-alpha.01",
+            "0.1.0-.1",
+            "0.1.0-Alpha.1",
+            "v0.1.0",
+            ">=0.1.0",
+        ] {
+            assert_eq!(Release::parse(wrong), None, "{wrong}");
+        }
+        let like = |a, b| Version::parse(a).unwrap().is_like(Version::parse(b).unwrap());
+        assert!(like("1.2.0", "1.10.3") && like("0.1.0", "0.1.9") && like("0.0.3", "0.0.3"));
+        assert!(
+            !like("1.0.0", "2.0.0")
+                && !like("0.1.0", "0.2.0")
+                && !like("0.0.3", "0.0.4")
+                && !like("0.1.0", "1.1.0")
+        );
+    }
+
+    #[test]
+    fn a_later_nuni_is_said_before_all_else() {
+        let text = |needs: &str| {
+            format!("[project]\nname = \"me/a\"\nnuni = \"{needs}\"\n[new-table]\nx = 1\n")
+        };
+        let found = too_new(&text("99.0.0")).unwrap().to_string();
+        assert_eq!(
+            found,
+            format!("me/a needs nuni 99.0.0 or later, and this is {}", Release::this())
+        );
+        assert_eq!(too_new(&text(&Release::this().to_string())), None);
+        // A name that is none could lead anywhere.
+        assert_eq!(too_new(&text("99.0.0").replace("me/a", "../a")), None);
+    }
+
+    #[test]
     fn refuses_what_it_does_not_know() {
         let app = "[project]\nname = \"a\"\n";
         let dep = |s: &str| format!("{app}[dependencies]\n{s}\n");
         for (text, error) in [
             ("[project]\n".into(), "`[project]` has no `name`"),
             (format!("{app}nmae = \"b\"\n"), "line 3: unknown key `nmae`"),
+            (format!("{app}nuni = \">=0.1.0\"\n"), "line 3: `>=0.1.0` is no version of nuni"),
             ("[project]\nname = \"A\"\n".into(), "line 2: `A` is no name"),
             (format!("{app}exposed = [\"a\"]\n"), "line 3: `a` is no name of a module"),
             ("name = \"a\"\n".into(), "line 1: `name` is in no table"),
