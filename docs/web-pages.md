@@ -80,6 +80,11 @@ being joined again at each level. It will be measured against `tally`'s pages an
 **Where it lives.** In a package, `nuni/html`, as [planned](native.md): it needs no C, has some 150 small functions, and grows at its own
 pace. `Http.html` takes a `String` already, so other ways to make a page are as good.
 
+**What it is called beside parsers.** Those are packages too, unless they need C. Formats for data (JSON, TOML, CSV) have `decode` and `encode`, to
+types of the program. Those for documents (XML, Markdown) have `parse`, to a tree. HTML has elements named `select`, `map`, `object` and `data`,
+so reading it is a module of its own, `Html.Parser`, whose `Node` is a tree and whose `toHtml` makes `Html` of one. `Parser` alone is
+kept for writing one's own.
+
 ## Forms
 
 ```nuni

@@ -289,16 +289,29 @@ The 32.8 million lines of a gzip file of 1.2 GB unpacked counted by `Stream.line
 
 ## HTTP client
 
-Against nuni's server on four other cores, `Client.fetchText` and Go 1.27's `http.Client`, median of three; processor time in brackets:
+Against nuni's server on four other cores, `Client.fetchText` and Go 1.27's `http.Client`, both built with `--release`, median of three; processor time in brackets:
 
 | | nuni | Go |
 |---|---|---|
-| 40,000 requests, one after the other | 1.20 s (0.67) | 2.05 s (1.82) |
-| 320,000 over 64 connections | 4.02 s (3.23) | 2.92 s (8.56) |
-| 1 GB, read and dropped | 0.29 s (0.11) | 0.41 s (0.25) |
+| 40,000 requests, one after the other | 1.03 s (0.58) | 1.87 s (1.70) |
+| 320,000 over 64 connections | 3.49 s (2.72) | 2.77 s (7.83) |
+| 1 GB, read and dropped | 0.29 s (0.12) | 0.39 s (0.23) |
 
-curl gets the 1 GB in 0.28 to 0.31 s. A request takes 10 µs of a core, three quarters of it the system's, and Go's 27. Go is sooner done over 64 connections as it
+curl gets the 1 GB in 0.28 to 0.31 s. A request takes 8.5 µs of a core, most of it the system's, and Go's 24. Go is sooner done over 64 connections as it
 uses all four cores it has: tasks of one nuni program run on one core, except the handlers of a server.
+
+## Looking for bytes
+
+Counting `<`, `>`, `&` and `"` in 100 MB, ms: a loop over `Bytes.get`, the same in C, and in C a call for each that looks at 16 bytes at once:
+
+| one of them every | nuni | C | C, 16 at once |
+|---|---|---|---|
+| 3 bytes | 67 | 55 | 97 |
+| 10 bytes | 66 | 55 | 37 |
+| 30 bytes | 65 | 55 | 14 |
+| 100 bytes | 71 | 56 | 7 |
+
+Without `--release` the loop takes 700: additions are calls there. Measure with it.
 
 ## Archives
 
