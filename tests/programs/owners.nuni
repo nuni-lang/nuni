@@ -83,6 +83,9 @@ main =
         pair =
             Pair (made ++ "x") 5
 
+        forgotten =
+            made ++ "z"
+
         nested =
             Pair 3 (Pair "deep" pair)
     in

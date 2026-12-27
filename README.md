@@ -48,7 +48,7 @@ nuni test                                   # each part by itself
 python3 tests/compare.py NUNI .nuni/Main    # against the compiler in Rust
 ```
 
-`tests/programs` are programs, which have to do the same as when the compiler in Rust makes them; they also run once with checks for memory that is used too late or never freed. `tests/mistakes` are programs with mistakes, where both have to
+`tests/programs` are programs, which have to print what is in the file `.txt` beside them, and to end as when the compiler in Rust makes them; they also run once with checks for memory that is used too late or never freed. `tests/mistakes` are programs with mistakes, where both have to
 find the same ones. If they differ and this one is right, the file says why.
 
 Two modules are only for tests. `Term.Evaluate` says what a term means, so that all that comes after can be compared with it. `Block.Check` finds a value that is let go too early, twice or never, without running anything.

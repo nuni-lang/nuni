@@ -3,7 +3,7 @@
 
     tests/compare.py NUNI COMPILER [NAME...]
 
-tests/programs: both have to give the same output and the same exit code. The program that is made here runs once as it is, and once with
+tests/programs: both have to print what is in the file `.txt` beside the program, and end with the same exit code. The program that is made here runs once as it is, and once with
 the checks of the compiler of C and of the runtime, which find an object that is used after it is freed, or never freed.
 
 tests/mistakes: both have to find the same mistakes: the same number, and a place within what is underlined here. If they rightly
@@ -44,6 +44,7 @@ def ended(result):
 
 def program(file, directory):
     out = f"{directory}/{file.stem}"
+    expected = file.with_suffix(".txt").read_text()
     file = outside(file, directory)
     code, said, err = run(compiler, "build", str(file), out)
     if code != 0:
@@ -52,6 +53,8 @@ def program(file, directory):
     if wanted[0] != 0:
         return "the other did not build it: " + wanted[2]
     wanted = ended(run(out + ".other"))
+    if wanted[1] != expected:
+        return f"the other prints {wanted[1]!r}"
     code, said, err = run("cc", *CHECKED, "-I", str(RUNTIME), out + ".c", "-o", out + ".checked", "-lm")
     if code != 0:
         return "not built with checks: " + err

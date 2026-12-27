@@ -56,12 +56,14 @@ local scope span definitions body =
 
         value inside ( ( place, made ), written ) =
             do
-                if List.isEmpty written.parameters && written.annotation == Nothing then
-                    succeed ()
+                found <-
+                    if List.isEmpty written.parameters && written.annotation == Nothing then
+                        expression inside written.body
 
-                else
-                    tell NotYet place "I do not know functions and types in a `let` yet"
-                found <- expression inside written.body
+                    else
+                        do
+                            tell NotYet place "I do not know functions and types in a `let` yet"
+                            succeed (Expression place Mistake)
                 succeed { name = made, span = place, about = Nothing, parameters = [], body = found }
 
         wrap found inner =

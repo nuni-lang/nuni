@@ -1,0 +1,37 @@
+module CTest exposing (jumps, numbers)
+
+import Block exposing (Atom(..), End(..))
+import C.Function
+import C.Value
+import Dict
+import Expect
+import Layout exposing (Layout(..))
+import Test exposing (Test, test)
+
+
+numbers : Test
+numbers =
+    test "the smallest number has a name, as C cannot write it" <| \_ -> C.Value.integer -9223372036854775808 |> Expect.equal "INT64_MIN"
+
+
+{-| `f a b` goes on as `f b a`. After `a = b`, the old `a` would be gone.
+-}
+jumps : Test
+jumps =
+    test "a jump reads all before it writes" <|
+        \_ ->
+            let
+                a =
+                    { number = 1, text = "a", layout = Integer }
+
+                b =
+                    { number = 2, text = "b", layout = Integer }
+
+                name =
+                    { number = 0, text = "f" }
+            in
+            C.Function.function { home = "Main", texts = Dict.empty }
+                'f'
+                { name = name, result = Integer, blocks = [ { number = 3, parameters = [ a, b ], steps = [], end = Jump 3 [ Held b, Held a ] } ] }
+                |> List.filter (String.contains "goto")
+                |> Expect.equal [ "    { int64_t n1 = v2$b; int64_t n2 = v1$a; v1$a = n1; v2$b = n2; goto b3; }" ]

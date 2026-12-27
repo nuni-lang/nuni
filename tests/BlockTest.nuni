@@ -54,24 +54,37 @@ counting =
         ]
 
 
-{-| A program means the same before and after, and each reference is let go once.
+{-| What a program prints, which is in a file beside it. The interpreter has to find the same, and the count of references has to be right.
 -}
-isRight : String -> Expectation
-isRight source =
+isRight : String -> String -> Expectation
+isRight expected source =
     case Compile.stages source of
         Err problems ->
             Expect.fail (String.join "\n" (List.map .message problems))
 
         Ok { term, block } ->
-            case Evaluate.evaluate term of
-                Err (Evaluate.Broken message) ->
-                    Expect.fail message
+            Expect.all
+                [ \_ -> printed (Evaluate.evaluate term) |> Expect.equal expected
+                , \_ -> Check.check block |> Expect.equal []
+                ]
+                ()
 
-                Ok (Integer _) ->
-                    Expect.fail "the result is a number"
 
-                _ ->
-                    Check.check block |> Expect.equal []
+printed : Result Evaluate.Stop Value -> String
+printed result =
+    case result of
+        Ok (Characters text) ->
+            text ++ "\n"
+
+        Ok _ ->
+            "This is no text"
+
+        -- It ends before it prints anything.
+        Err Evaluate.DivisionByZero ->
+            ""
+
+        Err (Evaluate.Broken message) ->
+            message
 
 
 programs : Test
@@ -80,9 +93,13 @@ programs =
         (List.map
             (\name ->
                 Test.task name
-                    (File.read (Path.from ("tests/programs/" ++ name ++ ".nuni")) |> Task.map isRight)
+                    (do
+                        source <- File.read (Path.from ("tests/programs/" ++ name ++ ".nuni"))
+                        expected <- File.read (Path.from ("tests/programs/" ++ name ++ ".txt"))
+                        Task.succeed (isRight expected source)
+                    )
             )
-            [ "general", "numbers", "owners", "patterns", "stops", "tree" ]
+            [ "general", "numbers", "owners", "patterns", "stops", "texts", "tree" ]
         )
 
 

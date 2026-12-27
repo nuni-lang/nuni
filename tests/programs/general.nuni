@@ -25,6 +25,18 @@ limit =
     length texts * 100
 
 
+early =
+    readsLate 1
+
+
+readsLate n =
+    n + late
+
+
+late =
+    length texts
+
+
 texts =
     Cons "a" (Cons "b" (Cons "" Empty))
 
@@ -145,6 +157,7 @@ main =
     join (reverse some)
         ++ String.fromInt (identity sum)
         ++ identity " "
+        ++ String.fromInt early
         ++ join (append nobody (append nobody texts))
         ++ String.fromInt (length (Cons 1 nobody))
         ++
