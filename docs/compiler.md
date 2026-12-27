@@ -1,0 +1,185 @@
+# The compiler in nuni
+
+A proposal, not built. The owner's words: no port of the compiler in Rust, but one in idiomatic nuni, "very elegant and academic", tightly organized and well commented
+throughout. Codex (Astra 6.3) made a design of its own before it saw this one, and then reviewed this one. Where it changed something is said at the end.
+
+## The idea
+
+A compiler is a chain of translations. A text becomes a tree, the names and types in it are found, and step by step it becomes something a processor can do. The program should read
+like that: **four small languages, and functions from one to the next.** Whoever opens it can read it from front to back, like a book on compilers that happens to run.
+
+The [specification](spec/00-introduction.md), the library, the runtime in C and all tests stay. How the Rust compiler is built does not: most of its trees are tables of numbers that
+point into other tables. In nuni a tree is a tree.
+
+## The four languages, with one example
+
+```nuni
+orZero : Maybe Int -> Int
+orZero m =
+    case m of
+        Just n -> n
+        Nothing -> 0
+```
+
+| Language | Says | The example | Cannot say |
+|---|---|---|---|
+| **Syntax** | what was written, comments and mistakes too | a `case` with two branches | what a name means |
+| **Meaning** | what each name is, and later the type of everything | `m` is the parameter, a `Maybe Int`; `Just` is that of `Maybe` | a name that nobody defined |
+| **Term** | what is computed, for types that are all known | is `m` the second constructor? then its first part, else 0 | a pattern, a class, an open type |
+| **Blocks** | in which order it runs, and who holds which value | test `m`, go to block 1 or 2; `m` is let go in both | a call inside of a call |
+
+The last column is the point: what a language cannot say, no later part has to think about.
+
+A tree has what belongs to it as a note, so that `Meaning` is one language before and after its types are known, and a function that does not care works on both:
+
+```nuni
+type Expression note use
+    = Use note use
+    | Apply note (Expression note use) (List (Expression note use))
+    | Choose note (Expression note use) (List ( Pattern note, Expression note use ))
+
+
+type alias Resolved =
+    Expression Span Name
+
+
+type alias Typed =
+    Expression { span : Span, tipe : Type } { name : Name, at : List Type }
+```
+
+In the same way a `Block` has plain steps before references are counted, and counted steps after: the one cannot be taken for the other. Only a program without mistakes becomes a `Typed` one;
+an editor gets what is known of a program with some.
+
+`Syntax` keeps every byte of the file, also comments and what nobody understands. So the formatter and the editor use the same tree as the compiler, and there is no second one.
+
+A type can be small and still endless to write out: a pair of a pair of a pair, thirty deep, has a billion parts, but only thirty different ones. So a finished type has a number, and
+equal types have the same one:
+
+```nuni
+type Type
+    = Type Int Shape
+```
+
+Reading one is an ordinary `case` on its shape. Whoever compares two, or remembers what is done, uses the number.
+
+## The translations
+
+Each is one idea with a name in the literature, and its module says which.
+
+| From, to | What happens | After |
+|---|---|---|
+| text → Syntax | words, then a tree; goes on after a mistake | recursive descent; Landin's rule for indentation |
+| Syntax → Meaning | which definition each name means | lexical scope; Tarjan for what depends on what |
+| Meaning | types, records, classes | Damas and Milner; Rémy; Gaster and Jones; Jones |
+| | does a `case` forget a value? | Maranget, *Warnings for pattern matching* |
+| Meaning → Term | a copy of each function for each type it is used at | Weeks, *Whole-program compilation in MLton* |
+| | patterns become questions | Maranget, *Compiling pattern matching to good decision trees* |
+| Term | copy small functions, simplify, join loops | Peyton Jones and Marlow, *Secrets of the Glasgow Haskell Compiler inliner*; Wadler, *Deforestation* |
+| Term → Blocks | one step after the other | Flanagan and others, *The essence of compiling with continuations* |
+| Blocks | who counts, what is only borrowed, what is used again | Reinking and others, *Perceus*; Ullrich and de Moura, *Counting immutable beans* |
+| Blocks → C | written out | |
+
+**What they all owe.** An optimization may not change what a program does, nor in which order. In
+
+```nuni
+let
+    x =
+        Debug.log "here" 1
+in
+2
+```
+
+the answer is 2, and the message must still appear. This is the hardest promise of the whole compiler. So which top-level values have to run is decided before anything is simplified, and one table says of each
+primitive whether it does something, can stop the program, or neither.
+
+The optimizations of today are not dropped for beauty: what nuni makes must stay as fast and small as it is. But one short module says in which order they run, and why each stands where it does.
+
+## How the code reads
+
+Two pieces are written, as a [small project](compiler) with tests that pass. **They are what this plan should be judged by.**
+
+- **[Exhaustive.nuni](compiler/src/Exhaustive.nuni)**: which values a `case` forgets. The header explains the idea of the paper with a small table, step by step, and the code is that idea. A test
+  compares it with trying all values, for every `case` on two `Bool`s with up to three branches.
+- **[Infer.nuni](compiler/src/Infer.nuni)**: the types of a small language. The rule from the textbook stands above the code that follows it:
+
+  ```nuni
+          --  f : a -> b    x : a
+          -- ─────────────────────
+          --  f x : b
+          Call function argument ->
+              do
+                  called <- infer scope function
+                  ( parameter, result ) <- asFunction called
+                  given <- infer scope argument
+                  fits <- unify given parameter
+                  succeed (if fits then result else Wrong)
+  ```
+
+Its benchmark (`nuni bench` there) types 295,000 expressions in about 22 ms, so this style is not slow. But 1,000 definitions, one after the other, take 85 ms: the textbook looks through all of them again for
+each. Rémy's levels do without that, and the compiler has them.
+
+## Rules for the code
+
+1. **A module answers one question**, and its header begins with it. 100 to 300 lines; one of more than 400 needs a reason.
+2. **The header explains the idea** to somebody who knows nuni but not compilers: with a small example, what has to be so before, what is so after, and the paper.
+3. **Everything exposed is documented, and so is every decision that is not obvious**: why a check is needed, why an order matters, what goes wrong without it. A comment never repeats the code.
+4. **Each such check has a test that fails without it.**
+5. **Idiomatic nuni**: types that leave no room for wrong states, small pure functions, `do` where one step follows another. No clever operators, no framework for passes, no module called `Utils`.
+6. **Fast and ugly needs proof.** The clear version comes first. If a measurement shows it to be too slow, the faster one stands in one module behind the same functions, says what was measured, and the clear one
+   stays as its test.
+7. **Imports go one way**, from the back of the book to the front, and the compiler knows nothing of the editor or the command line. CI checks this, the format, and that what is exposed is documented.
+8. **Large programs are thought of**: what gets smaller at each step, and whether a list with a million parts needs a million places on the stack.
+
+A machine cannot check whether something reads well. So each part goes to Astra, which gets the module alone and has to explain the idea and follow an example through it. What it cannot explain is not done. Then it
+goes to you.
+
+## How we know that it is right
+
+The Rust compiler is asked for answers, and its code is not a model. For the same program both must agree on: accepted or not, which error and where, the types, and what the program prints and how it ends.
+The words of a message may be better. If the two disagree, the specification decides; it has been Rust that was wrong before.
+
+- All programs of this repository, the same damaged at random, and the packages.
+- Each translation has examples that can be read: a small program, and what becomes of it.
+- Each language has a checker: that names are bound, types fit, and each reference that is owned is given away or let go exactly once on every way through.
+- `Term` has a small interpreter, which says what the language means. The compiled program must agree with it.
+- Last, it compiles itself: the one built by Rust builds a second, that a third, and the C of the last two is the same byte for byte.
+
+It takes the place of the Rust compiler when nothing of this is open, on both processors, and no program it makes is slower or larger than today beyond noise.
+
+## The order
+
+| | What | What there is then |
+|---|---|---|
+| 1 | The two examples | the style, to be judged now |
+| 2 | **One thread through everything**: functions, whole numbers, text, `if` and `case`, from the file to the running program | a tiny compiler that shows the whole order |
+| 3 | Text → Syntax, all of it | `format` |
+| 4 | Projects and imports, names, types, classes, patterns, all messages | `check`, and the server for editors |
+| 5 | Term and Blocks for the whole language, simply counted | `build`, `run`, `test`; the programs are still slow |
+| 6 | One optimization after the other, each with its measurement | programs as fast as today |
+| 7 | Installing and publishing packages, `doc`, `bench`; it compiles itself | the replacement |
+
+Step 2 is not a sketch to throw away: it has the final four languages, the real runtime and the real way of counting, and only knows fewer words. It comes this early because after it you see the whole
+organization, while changing it still costs little.
+
+## To decide on the way
+
+- **Where the library is.** Rust puts the library and the runtime into the program `nuni`; nuni has nothing for that. I recommend a directory beside the program, as Go has it.
+  Until then `compiler` reads both from `nuni` next to it, so that nothing is there twice.
+
+## What can be promised, and what not
+
+Promised: it is written new, by these rules, and a part is not done before it reads well.
+
+Not promised:
+
+- That all of it is equally beautiful. The reader of words, the unifier and the counting of references do most of the work, and speed will ask for something there. Rule 6 keeps that small and explained.
+- How long it becomes and how fast it is itself. The Rust compiler has about 63,000 lines without its test tools; the earlier front end in nuni had 19,800, and was a port.
+
+## What the review changed
+
+Astra came to the same four languages, to trees in the place of tables, and to Rust as a source of answers only. It also
+
+- wanted equal types to be shared and not just trees, and was right: a test that passes today would have a billion parts to walk through. The form with a number is its;
+- first wanted the front end nearly complete before the rest, and now finds one thread through everything better;
+- found that the first version of `Infer` hid some mistakes and told others twice, and `Exhaustive` gave its answers in another order than nuni does. Both are fixed and tested;
+- asked for the paragraph on what optimizations owe, for the two forms of `Block`, and for a checker for each language.

@@ -1,0 +1,303 @@
+module Exhaustive exposing (Pattern(..), Literal(..), Union, Constructor, missing, redundant)
+
+{-| Whether the branches of a `case` cover every value, and whether each of them can be reached.
+
+This is the algorithm of Luc Maranget, _Warnings for pattern matching_ (Journal of Functional Programming, 2007), changed to give several examples for a
+message where the paper looks for one. Its one idea is to look at the
+branches as a table, one row for each branch and one column for each value that is looked at, and to take the first column away until there is none:
+
+    case ( a, b ) of            Nothing   _
+        ( Nothing, _ ) ->       Just _    True
+        ( Just _, True ) ->
+
+To take a column away is to ask what the value there can be. If it is `Just x`, only the rows stay that allow a `Just`, and `x` becomes a column of
+its own. That leaves one row:
+
+    _    True
+
+No row names what `x` is, so any `x` will do. In the last column `False` is absent, and a table without rows is left: here no branch matches. Read
+backwards, the choices were `False`, any `x` and `Just`, so `( Just _, False )` is what the `case` forgets.
+
+
+# Patterns
+
+@docs Pattern, Literal, Union, Constructor
+
+
+# The two questions
+
+@docs missing, redundant
+
+-}
+
+
+{-| All that a pattern can say about a value. Names are gone, as `x` and `_` match the same values, and a tuple is the only constructor of its type.
+
+The patterns of one `case` have been given a type before. So all constructors in a column belong to one union, and each has as many arguments as its
+arity says. Nothing here checks that again.
+
+-}
+type Pattern
+    = Anything
+    | Literal Literal
+    | Constructed Union Constructor (List Pattern)
+
+
+{-| A value that is written out. It is the value and not its text: `16` and `0x10` are the same.
+-}
+type Literal
+    = Whole Int
+    | Character Char
+    | Text String
+
+
+{-| A type with its constructors, in the order in which they are declared.
+-}
+type alias Union =
+    { constructors : List Constructor }
+
+
+{-| `arity` is the number of its arguments.
+-}
+type alias Constructor =
+    { name : String, arity : Int }
+
+
+{-| What one branch asks of the columns that are left.
+-}
+type alias Row =
+    List Pattern
+
+
+
+-- THE TWO QUESTIONS
+
+
+{-| At most so many values that no branch handles, written as patterns. There are none if the `case` is complete.
+
+They are examples for a message. Where the branches name numbers or texts, `_` stands for all others, and what is absent within a constructor is only
+listed once every constructor is there:
+
+    missing 4 [ just true ] == [ nothing ]
+
+-}
+missing : Int -> List Pattern -> List Pattern
+missing limit branches =
+    uncovered limit 1 (List.map List.singleton branches) |> List.concat
+
+
+{-| The first branch that is never reached, as those before it handle all it matches.
+-}
+redundant : List Pattern -> Maybe Int
+redundant branches =
+    let
+        search i above below =
+            case below of
+                [] ->
+                    Nothing
+
+                branch :: rest ->
+                    if isUseful above [ branch ] then
+                        search (i + 1) ([ branch ] :: above) rest
+
+                    else
+                        Just i
+    in
+    -- The branches above are in the wrong order, which does not matter: a value is taken if any of them matches.
+    search 0 [] branches
+
+
+
+-- TAKING COLUMNS AWAY
+
+
+{-| At most so many rows that a table of this width does not cover. The paper calls it `I(P, n)`, and looks for one.
+-}
+uncovered : Int -> Int -> List Row -> List Row
+uncovered limit width rows =
+    if width == 0 then
+        if List.isEmpty rows then
+            [ [] ]
+
+        else
+            []
+
+    else
+        case firstColumn rows of
+            Complete union ->
+                union.constructors
+                    |> collect limit
+                        (\wanted constructor ->
+                            uncovered wanted (constructor.arity + width - 1) (List.filterMap (assume constructor) rows)
+                                |> List.map (rebuild union constructor)
+                        )
+
+            Partial absent ->
+                -- Only the rows that take anything handle a value that no row names.
+                let
+                    others =
+                        uncovered limit (width - 1) (List.filterMap assumeOther rows)
+                in
+                absent |> collect limit (\wanted head -> List.take wanted others |> List.map (\rest -> head :: rest))
+
+
+{-| Whether some value matches this row and none of those above it: `U(P, q)` in the paper.
+-}
+isUseful : List Row -> Row -> Bool
+isUseful above row =
+    case row of
+        [] ->
+            List.isEmpty above
+
+        Constructed _ constructor _ :: _ ->
+            isUsefulFor (assume constructor) above row
+
+        Literal literal :: _ ->
+            isUsefulFor (assumeLiteral literal) above row
+
+        Anything :: rest ->
+            case firstColumn above of
+                Complete union ->
+                    List.any (\constructor -> isUsefulFor (assume constructor) above row) union.constructors
+
+                Partial _ ->
+                    isUseful (List.filterMap assumeOther above) rest
+
+
+isUsefulFor : (Row -> Maybe Row) -> List Row -> Row -> Bool
+isUsefulFor assumed above row =
+    case assumed row of
+        Just narrowed ->
+            isUseful (List.filterMap assumed above) narrowed
+
+        Nothing ->
+            False
+
+
+
+-- THE FIRST COLUMN
+
+
+{-| Whether the first column names every constructor of its type. If not, these are values that it leaves out.
+-}
+type Column
+    = Complete Union
+    | Partial (List Pattern)
+
+
+firstColumn : List Row -> Column
+firstColumn rows =
+    case List.filterMap constructorOf rows of
+        [] ->
+            -- Nobody writes out all numbers or characters, so a column of literals always leaves something out.
+            Partial [ Anything ]
+
+        (( union, _ ) :: _) as found ->
+            let
+                names =
+                    List.map (\( _, constructor ) -> constructor.name) found
+            in
+            case List.filter (\constructor -> not (List.member constructor.name names)) union.constructors of
+                [] ->
+                    Complete union
+
+                absent ->
+                    Partial (List.map (\constructor -> Constructed union constructor (anythings constructor)) absent)
+
+
+constructorOf : Row -> Maybe ( Union, Constructor )
+constructorOf row =
+    case row of
+        Constructed union constructor _ :: _ ->
+            Just ( union, constructor )
+
+        _ ->
+            Nothing
+
+
+
+-- WHAT A ROW SAYS ONCE THE FIRST VALUE IS KNOWN
+
+
+--
+-- Each of these takes the first column from a row. `Nothing` means that the row does not match such a value.
+
+
+{-| It is made with this constructor, whose arguments become the first columns.
+-}
+assume : Constructor -> Row -> Maybe Row
+assume constructor row =
+    case row of
+        Anything :: rest ->
+            Just (anythings constructor ++ rest)
+
+        Constructed _ other arguments :: rest ->
+            if other.name == constructor.name then
+                Just (arguments ++ rest)
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+{-| It is this literal.
+-}
+assumeLiteral : Literal -> Row -> Maybe Row
+assumeLiteral literal row =
+    case row of
+        Literal other :: rest ->
+            if other == literal then
+                Just rest
+
+            else
+                Nothing
+
+        _ ->
+            assumeOther row
+
+
+{-| It is something that no row names.
+-}
+assumeOther : Row -> Maybe Row
+assumeOther row =
+    case row of
+        Anything :: rest ->
+            Just rest
+
+        _ ->
+            Nothing
+
+
+{-| The way back from `assume`: the first columns are the arguments of one value again.
+-}
+rebuild : Union -> Constructor -> Row -> Row
+rebuild union constructor row =
+    Constructed union constructor (List.take constructor.arity row) :: List.drop constructor.arity row
+
+
+anythings : Constructor -> List Pattern
+anythings constructor =
+    List.repeat constructor.arity Anything
+
+
+{-| What a function finds for each element, up to a limit. It is told how many are still wanted and is not asked again once there are enough: five
+columns that each lack nine constructors have 59,049 answers, and a message shows four.
+-}
+collect : Int -> (Int -> a -> List b) -> List a -> List b
+collect limit find list =
+    case list of
+        [] ->
+            []
+
+        a :: rest ->
+            let
+                found =
+                    find limit a
+            in
+            if List.length found >= limit then
+                found
+
+            else
+                found ++ collect (limit - List.length found) find rest

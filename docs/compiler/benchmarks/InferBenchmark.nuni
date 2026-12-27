@@ -1,0 +1,45 @@
+module InferBenchmark exposing (inference)
+
+import Benchmark exposing (Benchmark, benchmark, describe)
+import Infer exposing (..)
+
+
+{-| A program in which each of so many definitions uses the one before it twice.
+-}
+definitions : Int -> Expression
+definitions n =
+    let
+        name i =
+            "f" ++ String.fromInt i
+
+        body i =
+            Lambda "x" (Call (Variable (name (i - 1))) (Call (Variable (name (i - 1))) (Variable "x")))
+    in
+    List.foldr (\i rest -> Let (name i) (body i) rest) (Call (Variable (name n)) (Whole 1)) (List.range 1 n)
+        |> Let (name 0) (Lambda "x" (Variable "x"))
+
+
+{-| Calls within calls, with 9 * 2^n - 5 expressions.
+-}
+calls : Int -> Expression
+calls n =
+    if n == 0 then
+        Call (Lambda "x" (Variable "x")) (Whole 1)
+
+    else
+        Call (Call (Lambda "a" (Lambda "b" (Variable "a"))) (calls (n - 1))) (calls (n - 1))
+
+
+inference : Benchmark
+inference =
+    let
+        some =
+            definitions 1000
+
+        deep =
+            calls 15
+    in
+    describe "typeOf"
+        [ benchmark "1,000 definitions" (\_ -> typeOf some)
+        , benchmark "295,000 expressions in calls" (\_ -> typeOf deep)
+        ]

@@ -1,0 +1,376 @@
+module Infer exposing (Expression(..), Type(..), typeOf)
+
+{-| The type of an expression, after Luis Damas and Robin Milner, _Principal type-schemes for functional programs_ (1982).
+
+Nobody has to write a type here. Each expression gets one, with unknowns where nothing is known yet, and each use of a value says a little more about them.
+For `\f -> f 1` this is, step by step:
+
+    f       : a
+    f 1     : so a is a function, a = b -> c
+    1       : a whole number, so b = Int
+    all     : (Int -> c) -> c
+
+This is the language of the textbook. nuni has records and classes besides, and there a `let` whose value has to be worked out first, as `identity identity`,
+has one type and not several.
+
+The rules are above the code that follows them. If what stands above a bar is so, then what stands below it is as well.
+
+@docs Expression, Type, typeOf
+
+-}
+
+import Dict exposing (Dict)
+
+
+{-| `Lambda "x" e` is `\x -> e`, and `Let "x" e r` is `let x = e in r`.
+-}
+type Expression
+    = Variable String
+    | Whole Int
+    | Call Expression Expression
+    | Lambda String Expression
+    | Let String Expression Expression
+
+
+{-| `Wrong` is the type of what has a mistake in it. It agrees with every other, so that one mistake gives one message.
+-}
+type Type
+    = Unknown Int
+    | IntType
+    | Function Type Type
+    | Wrong
+
+
+{-| A type that holds for every type in the place of these unknowns: `∀a. a -> a` for `\x -> x`.
+-}
+type Scheme
+    = Forall (List Int) Type
+
+
+type alias Scope =
+    Dict String Scheme
+
+
+{-| The type of an expression, and the mistakes in it, the first one first.
+-}
+typeOf : Expression -> ( Type, List String )
+typeOf expression =
+    let
+        (Infer run) =
+            do
+                found <- infer Dict.empty expression
+                resolved found
+
+        ( type_, { problems } ) =
+            run { types = [], problems = [] }
+    in
+    ( type_, List.reverse problems )
+
+
+
+-- THE RULES
+
+
+infer : Scope -> Expression -> Infer Type
+infer scope expression =
+    case expression of
+        --  x : ∀a. t  in scope
+        -- ─────────────────────
+        --  x : t, with new a
+        Variable name ->
+            case Dict.get name scope of
+                Just scheme ->
+                    instantiate scheme
+
+                Nothing ->
+                    mistake ("I cannot find `" ++ name ++ "`")
+
+        Whole _ ->
+            succeed IntType
+
+        --  f : a -> b    x : a
+        -- ─────────────────────
+        --  f x : b
+        Call function argument ->
+            do
+                called <- infer scope function
+                ( parameter, result ) <- asFunction called
+                given <- infer scope argument
+                fits <- unify given parameter
+                succeed (if fits then result else Wrong)
+
+        --  x : a  gives  e : b
+        -- ─────────────────────
+        --  \x -> e : a -> b
+        Lambda name body ->
+            do
+                parameter <- unknown
+                result <- infer (Dict.insert name (Forall [] parameter) scope) body
+                succeed (Function parameter result)
+
+        --  e : t    x : ∀a. t  gives  r : u
+        -- ─────────────────────────────────    a = free(t) − free(scope)
+        --  let x = e in r : u
+        Let name value body ->
+            do
+                found <- infer scope value
+                scheme <- generalize scope found
+                infer (Dict.insert name scheme scope) body
+
+
+{-| The two sides of a function's type. What is unknown becomes a function; of what is none, both sides are `Wrong`, so that nothing is said about the
+argument and the result as well.
+-}
+asFunction : Type -> Infer ( Type, Type )
+asFunction called =
+    do
+        outside <- known called
+        case outside of
+            Function parameter result ->
+                succeed ( parameter, result )
+
+            Unknown i ->
+                do
+                    parameter <- unknown
+                    result <- unknown
+                    _ <- learn i (Function parameter result)
+                    succeed ( parameter, result )
+
+            Wrong ->
+                succeed ( Wrong, Wrong )
+
+            IntType ->
+                do
+                    _ <- mistake "This is a number, and is used as a function"
+                    succeed ( Wrong, Wrong )
+
+
+
+-- MAKING TWO TYPES ONE
+
+
+{-| Learns what has to be so for the two to be the same type (Robinson, 1965). It is `False` if they cannot be, which has been said then, and what was
+made with them is `Wrong`.
+-}
+unify : Type -> Type -> Infer Bool
+unify left right =
+    do
+        a <- known left
+        b <- known right
+        case ( a, b ) of
+            ( Wrong, _ ) ->
+                succeed True
+
+            ( _, Wrong ) ->
+                succeed True
+
+            ( Unknown i, _ ) ->
+                learn i b
+
+            ( _, Unknown i ) ->
+                learn i a
+
+            ( IntType, IntType ) ->
+                succeed True
+
+            ( Function from to, Function otherFrom otherTo ) ->
+                do
+                    parameters <- unify from otherFrom
+                    results <- unify to otherTo
+                    succeed (parameters && results)
+
+            _ ->
+                do
+                    _ <- mistake "This is a number where a function is needed, or the other way round"
+                    succeed False
+
+
+{-| An unknown is this type from now on, and whether it can be.
+
+If the type has the unknown in itself, as for `\x -> x x`, it would have no end, and whoever walks through it would never come back. No value has such a
+type, so it is a mistake, and the unknown is `Wrong`.
+
+-}
+learn : Int -> Type -> Infer Bool
+learn i type_ =
+    do
+        whole <- resolved type_
+        if whole == Unknown i then
+            succeed True
+
+        else if List.member i (unknownsIn whole) then
+            do
+                wrong <- mistake "This type would be a part of itself"
+                set i wrong
+                succeed False
+
+        else
+            do
+                set i whole
+                succeed True
+
+
+
+-- TYPES THAT HOLD FOR ALL
+
+
+{-| What is unknown in a type and nowhere in the scope is nobody's business but this value's, so it can be another type at each use. What the scope has is
+still going to be learned: in `\x -> let y = x in …`, `y` has the one type of `x`.
+
+An unknown that a scheme in the scope holds for all is counted there too. That does no harm, as numbers are never used again and it cannot be in this type.
+
+-}
+generalize : Scope -> Type -> Infer Scheme
+generalize scope type_ =
+    do
+        whole <- resolved type_
+        others <- each (\(Forall _ other) -> resolved other) (Dict.values scope)
+        let
+            inScope =
+                List.concatMap unknownsIn others
+        succeed (Forall (unknownsIn whole |> List.unique |> List.filter (\i -> not (List.member i inScope))) whole)
+
+
+instantiate : Scheme -> Infer Type
+instantiate (Forall names type_) =
+    let
+        renamed name =
+            do
+                new <- unknown
+                succeed ( name, new )
+    in
+    do
+        images <- each renamed names
+        succeed (replace (Dict.fromList images) type_)
+
+
+replace : Dict Int Type -> Type -> Type
+replace images type_ =
+    case type_ of
+        Unknown i ->
+            Dict.get i images |> Maybe.withDefault type_
+
+        Function from to ->
+            Function (replace images from) (replace images to)
+
+        _ ->
+            type_
+
+
+unknownsIn : Type -> List Int
+unknownsIn type_ =
+    case type_ of
+        Unknown i ->
+            [ i ]
+
+        Function from to ->
+            unknownsIn from ++ unknownsIn to
+
+        _ ->
+            []
+
+
+
+-- STEPS
+
+
+--
+-- What is known grows with every step, and a step never fails: it notes the mistake and goes on. `do` hands what is known from one line to the next, so
+-- that the rules above do not have to speak of it.
+
+
+type Infer a
+    = Infer (Knowledge -> ( a, Knowledge ))
+
+
+{-| `types` has what is known of each unknown, at the place of its number. The last mistake is the first in `problems`.
+-}
+type alias Knowledge =
+    { types : List (Maybe Type), problems : List String }
+
+
+instance Chain Infer where
+    andThen next (Infer step) =
+        Infer
+            (\before ->
+                let
+                    ( a, after ) =
+                        step before
+
+                    (Infer rest) =
+                        next a
+                in
+                rest after
+            )
+
+
+succeed : a -> Infer a
+succeed a =
+    Infer (\knowledge -> ( a, knowledge ))
+
+
+each : (a -> Infer b) -> List a -> Infer (List b)
+each f list =
+    case list of
+        [] ->
+            succeed []
+
+        a :: rest ->
+            do
+                b <- f a
+                others <- each f rest
+                succeed (b :: others)
+
+
+mistake : String -> Infer Type
+mistake text =
+    Infer (\knowledge -> ( Wrong, { knowledge | problems = text :: knowledge.problems } ))
+
+
+{-| A new one, of which nothing is known.
+-}
+unknown : Infer Type
+unknown =
+    Infer (\knowledge -> ( Unknown (List.length knowledge.types), { knowledge | types = List.push Nothing knowledge.types } ))
+
+
+set : Int -> Type -> Infer ()
+set i type_ =
+    Infer (\knowledge -> ( (), { knowledge | types = List.set i (Just type_) knowledge.types } ))
+
+
+{-| What is known of the outside of a type, which is all that a rule needs to choose its case. If `a` is `b -> Int` and `b` is `Int`, then this gives
+`b -> Int` for `a`, and `resolved` gives `Int -> Int`.
+-}
+known : Type -> Infer Type
+known type_ =
+    case type_ of
+        Unknown i ->
+            do
+                found <- Infer (\knowledge -> ( List.get i knowledge.types |> Maybe.andThen identity, knowledge ))
+                case found of
+                    Just other ->
+                        known other
+
+                    Nothing ->
+                        succeed type_
+
+        _ ->
+            succeed type_
+
+
+{-| All that is known of a type.
+-}
+resolved : Type -> Infer Type
+resolved type_ =
+    do
+        outside <- known type_
+        case outside of
+            Function from to ->
+                do
+                    a <- resolved from
+                    b <- resolved to
+                    succeed (Function a b)
+
+            _ ->
+                succeed outside

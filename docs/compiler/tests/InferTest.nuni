@@ -1,0 +1,55 @@
+module InferTest exposing (right, wrong)
+
+import Expect exposing (Expectation)
+import Infer exposing (..)
+import Test exposing (Test, describe, test)
+
+
+x : Expression
+x =
+    Variable "x"
+
+
+self : Expression
+self =
+    Lambda "x" x
+
+
+right : Test
+right =
+    describe "without a mistake"
+        [ test "a call" <| \_ -> typeOf (Call self (Whole 1)) |> Expect.equal ( IntType, [] )
+        , test "the example of the header" <|
+            \_ ->
+                case typeOf (Lambda "f" (Call (Variable "f") (Whole 1))) of
+                    ( Function (Function IntType (Unknown a)) (Unknown b), [] ) ->
+                        Expect.equal a b
+
+                    other ->
+                        Expect.fail (Debug.toString other)
+        , test "a let of two types" <| \_ -> typeOf (Let "id" self (Call (Call (Variable "id") (Variable "id")) (Whole 1))) |> Expect.equal ( IntType, [] )
+        ]
+
+
+wrong : Test
+wrong =
+    let
+        endless =
+            "This type would be a part of itself"
+
+        notFound =
+            "I cannot find `y`"
+
+        says : List String -> Expression -> (() -> Expectation)
+        says problems expression _ =
+            typeOf expression |> Tuple.second |> Expect.equal problems
+    in
+    describe "with one"
+        [ test "a parameter has one type" <| says [ endless ] (Lambda "x" (Call x x))
+        , test "a let of a parameter has it too" <| says [ endless ] (Lambda "x" (Let "y" x (Call (Variable "y") (Variable "y"))))
+        , test "what comes of a mistake is not told" <| \_ -> typeOf (Call (Call (Variable "y") (Whole 1)) (Whole 2)) |> Expect.equal ( Wrong, [ notFound ] )
+        , test "but another one is" <| says [ notFound, endless ] (Lambda "x" (Let "a" (Call (Variable "y") x) (Call x x)))
+        , test "nor is it in the types it was found in" <| says [ endless ] (Lambda "x" (Let "bad" (Call x x) (Call (Variable "bad") (Variable "bad"))))
+        , test "an argument that does not fit" <| \_ -> typeOf (Let "bad" (Call (Lambda "f" (Call (Variable "f") (Whole 1))) (Whole 2)) (Variable "bad")) |> Tuple.first |> Expect.equal Wrong
+        , test "a number that is called" <| \_ -> typeOf (Call (Whole 1) (Whole 2)) |> Tuple.first |> Expect.equal Wrong
+        ]
