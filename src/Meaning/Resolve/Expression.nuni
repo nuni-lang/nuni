@@ -20,6 +20,7 @@ import Problem exposing (Kind(..))
 import Source exposing (Span)
 import State exposing (State, each, succeed)
 import Syntax
+import Syntax.Operator exposing (strength)
 
 
 {-| An expression whose names have their meaning. Nothing is known of its type.
@@ -36,12 +37,16 @@ type alias Named =
 -}
 definition : Arities -> Scope -> Syntax.Definition -> State Naming (Definition String Span Name (Maybe Annotation))
 definition arities scope written =
+    let
+        { name, parameters, body } =
+            written.equation
+    in
     do
         about <- annotated arities written
-        parameters <- each (pattern scope) written.parameters
-        inside <- enter scope (List.concatMap bound parameters)
-        body <- expression inside written.body
-        succeed { name = written.name.text, span = written.name.span, about = about, parameters = parameters, body = body }
+        taken <- each (pattern scope) parameters
+        inside <- enter scope (List.concatMap bound taken)
+        found <- expression inside body
+        succeed { name = name.text, span = name.span, about = about, parameters = taken, body = found }
 
 
 {-| The definitions of a `let` are computed in the order they are written, but one that another needs comes right before it. So they become one `Let` in another, in that order.
@@ -49,16 +54,16 @@ definition arities scope written =
 local : Scope -> Span -> List Syntax.Definition -> Syntax.Expression -> State Naming Named
 local scope span definitions body =
     let
-        new { name } =
+        new { equation } =
             do
-                made <- fresh name.text
-                succeed ( name.span, made )
+                made <- fresh equation.name.text
+                succeed ( equation.name.span, made )
 
         value inside ( ( place, made ), written ) =
             do
                 found <-
-                    if List.isEmpty written.parameters && written.annotation == Nothing then
-                        expression inside written.body
+                    if List.isEmpty written.equation.parameters && written.annotation == Nothing then
+                        expression inside written.equation.body
 
                     else
                         do
@@ -89,6 +94,16 @@ local scope span definitions body =
         wrap (Graph.groups (\one -> one.name.number) locals values) inner
 
 
+defined : Syntax.Binding -> Maybe Syntax.Definition
+defined binding =
+    case binding of
+        Syntax.Defined found ->
+            Just found
+
+        Syntax.Taken _ _ _ ->
+            Nothing
+
+
 {-| The numbers of the names within its definition that this one needs. The names of a `let` are numbered in the order they are written, and those it needs come in that order too.
 -}
 locals : Definition name note Name about -> List Int
@@ -112,6 +127,17 @@ locals { body } =
 
 pattern : Scope -> Syntax.Pattern -> State Naming (Pattern Span)
 pattern scope (Syntax.Pattern span form) =
+    let
+        -- The names in it are known nevertheless.
+        notYet what parts =
+            do
+                tell NotYet span ("I do not know " ++ what ++ " yet")
+                inner <- each (pattern scope) parts
+                succeed (Mistaken inner)
+
+        named name =
+            Syntax.Pattern name.span (Syntax.Bind name.text)
+    in
     do
         found <-
             case form of
@@ -151,8 +177,34 @@ pattern scope (Syntax.Pattern span form) =
                                     tell UnknownConstructor span ("I cannot find a constructor `" ++ qualified home name ++ "`")
                                     succeed (Mistaken inner)
 
+                Syntax.ParenthesesPattern inner ->
+                    do
+                        (Pattern _ found) <- pattern scope inner
+                        succeed found
+
                 Syntax.BrokenPattern ->
                     succeed Anything
+
+                Syntax.As inner name ->
+                    notYet "`as`" [ inner, named name ]
+
+                Syntax.CharacterPattern _ ->
+                    notYet "single characters" []
+
+                Syntax.UnitPattern ->
+                    notYet "`()`" []
+
+                Syntax.TuplePattern parts ->
+                    notYet "tuples" parts
+
+                Syntax.ListPattern parts ->
+                    notYet "lists" parts
+
+                Syntax.Conses parts ->
+                    notYet "lists" parts
+
+                Syntax.RecordPattern names ->
+                    notYet "records" (List.map named names)
         succeed (Pattern span found)
 
 
@@ -168,6 +220,11 @@ expression scope (Syntax.Expression span form) =
 
         make found =
             succeed (Expression span found)
+
+        notYet what =
+            do
+                tell NotYet span ("I do not know " ++ what ++ " yet")
+                make Mistake
     in
     case form of
         Syntax.Whole n ->
@@ -211,11 +268,58 @@ expression scope (Syntax.Expression span form) =
                 found <- each (branch scope) branches
                 make (Choose asked found)
 
-        Syntax.Let definitions body ->
-            local scope span definitions body
+        Syntax.Let bindings body ->
+            let
+                definitions =
+                    List.filterMap defined bindings
+            in
+            if List.length definitions == List.length bindings then
+                local scope span definitions body
+
+            else
+                notYet "patterns in a `let`"
+
+        Syntax.Parentheses inner ->
+            again inner
 
         Syntax.Broken ->
             make Mistake
+
+        Syntax.Fraction _ ->
+            notYet "numbers with a fraction or an exponent"
+
+        Syntax.Character _ ->
+            notYet "single characters"
+
+        Syntax.OperatorName _ ->
+            notYet "operators as functions"
+
+        Syntax.Accessor _ ->
+            notYet "records"
+
+        Syntax.Access _ _ ->
+            notYet "records"
+
+        Syntax.Do _ _ ->
+            notYet "`do`"
+
+        Syntax.Lambda _ _ ->
+            notYet "functions without a name"
+
+        Syntax.Unit ->
+            notYet "`()`"
+
+        Syntax.Tuple _ ->
+            notYet "tuples"
+
+        Syntax.ListOf _ ->
+            notYet "lists"
+
+        Syntax.Record _ ->
+            notYet "records"
+
+        Syntax.Update _ _ ->
+            notYet "records"
 
 
 branch : Scope -> ( Syntax.Pattern, Syntax.Expression ) -> State Naming ( Pattern Span, Named )
@@ -283,7 +387,7 @@ operators scope span first others =
 
                     Nothing ->
                         do
-                            if Operator.isInLanguage name.text then
+                            if strength name.text /= Nothing then
                                 tell NotYet name.span ("I do not know the operator `" ++ name.text ++ "` yet")
 
                             else
@@ -301,14 +405,14 @@ operators scope span first others =
             succeed (Expression span Mistake)
 
         else
-            case Operator.clash Tuple.second (List.map Tuple.first row) of
+            case Operator.clash (Tuple.second >> .strength) (List.map Tuple.first row) of
                 Just ( ( left, _ ), ( right, _ ) ) ->
                     do
                         tell ParenthesesMissing span ("I do not know whether `" ++ left.text ++ "` or `" ++ right.text ++ "` comes first here. Parentheses say it")
                         succeed (Expression span Mistake)
 
                 Nothing ->
-                    succeed (combined (Operator.tree Tuple.second start row))
+                    succeed (combined (Operator.tree (Tuple.second >> .strength) start row))
 
 
 combined : Tree ( Syntax.Name, Operator ) Named -> Named

@@ -30,12 +30,71 @@ import Syntax
 {-| What the names of a module mean, and what is wrong with them, by the place in the file.
 -}
 resolve : Syntax.Module -> ( Resolved, List Problem )
-resolve { declarations } =
+resolve written =
     let
         ( program, { problems } ) =
-            State.run { next = 0, problems = [] } (inModule declarations)
+            State.run { next = 0, problems = [] }
+                (do
+                    alone written
+                    inModule written.declarations
+                )
     in
     ( program, List.reverse problems |> List.sortBy (\problem -> problem.span.from) )
+
+
+{-| A file is a program by itself so far.
+-}
+alone : Syntax.Module -> State Naming ()
+alone { header, imports, infixes, declarations } =
+    let
+        exposes names =
+            case names of
+                Syntax.Only _ [ Syntax.ExposedValue { text } ] ->
+                    text == "main"
+
+                Syntax.Only _ _ ->
+                    False
+
+                Syntax.Everything _ ->
+                    True
+
+        other { span, form } =
+            case form of
+                Syntax.DeclareAlias _ ->
+                    tell NotYet span "I do not know `type alias` yet"
+
+                Syntax.DeclareClass _ ->
+                    tell NotYet span "I do not know classes yet"
+
+                Syntax.DeclareInstance _ ->
+                    tell NotYet span "I do not know instances yet"
+
+                Syntax.DeclareUnion { deriving } ->
+                    case deriving of
+                        Just found ->
+                            tell NotYet found.span "I do not know `deriving` yet"
+
+                        Nothing ->
+                            succeed ()
+
+                _ ->
+                    succeed ()
+    in
+    do
+        case header of
+            Just { name, exposed } ->
+                if name.text == "Main" && exposes exposed then
+                    succeed ()
+
+                else
+                    tell NotYet name.span "I only know a module `Main` that exposes `main` or `..` yet"
+
+            Nothing ->
+                succeed ()
+        _ <- each (\{ span } -> tell NotYet span "I do not know imports yet") imports
+        _ <- each (\{ span } -> tell Syntax span "Only the library says what an operator is") infixes
+        _ <- each other declarations
+        succeed ()
 
 
 inModule : List Syntax.Declaration -> State Naming Resolved
@@ -53,7 +112,7 @@ inModule declarations =
     do
         once NameClash "type" (List.map .name written)
         once ConstructorClash "constructor" (List.concatMap (\{ constructors } -> List.map .name constructors) written)
-        once NameClash "value" (List.map .name defined)
+        once NameClash "value" (List.map (.equation >> .name) defined)
         unions <- each (Type.union arities) written
         let
             all =
@@ -61,7 +120,7 @@ inModule declarations =
 
             scope =
                 { constructors = Dict.fromList (List.concatMap constructorsOf all)
-                , tops = Dict.fromList (List.map (\{ name } -> ( name.text, name.span )) defined)
+                , tops = Dict.fromList (List.map (\{ equation } -> ( equation.name.text, equation.name.span )) defined)
                 , locals = Dict.empty
                 }
         definitions <- each (Expression.definition arities scope) defined
@@ -71,9 +130,9 @@ inModule declarations =
 
 
 unionOf : Syntax.Declaration -> Maybe Syntax.Union
-unionOf declaration =
-    case declaration of
-        Syntax.Declare declared ->
+unionOf { form } =
+    case form of
+        Syntax.DeclareUnion declared ->
             Just declared
 
         _ ->
@@ -81,8 +140,8 @@ unionOf declaration =
 
 
 definitionOf : Syntax.Declaration -> Maybe Syntax.Definition
-definitionOf declaration =
-    case declaration of
+definitionOf { form } =
+    case form of
         Syntax.Define defined ->
             Just defined
 

@@ -1,12 +1,13 @@
-module Syntax.Token exposing (Mark(..), Token(..))
+module Syntax.Token exposing (Mark(..), Token(..), signs, unreadable)
 
 {-| What a word of the language can be.
 
-@docs Token, Mark
+@docs Token, Mark, signs, unreadable
 
 -}
 
-import Problem exposing (Kind)
+import Problem exposing (Kind, Problem)
+import Source exposing (Span)
 
 
 {-| A name has the modules in front of it: `Lower (Just "Json.Decode") "string"`.
@@ -14,6 +15,8 @@ import Problem exposing (Kind)
 `Smallest` is 9223372036854775808. An `Int` can be that with a `-` in front of it, and not without.
 
 `Documentation` is a comment that describes what comes after it, such as this one. It belongs to the declaration after it, so it is a word of the grammar.
+
+`Return` is a carriage return by itself. The language takes no notice of it, so what stands before and after it touches.
 
 `Unreadable` is no word of nuni, and says why.
 
@@ -23,13 +26,47 @@ type Token
     | Upper (Maybe String) String
     | Number Int
     | Smallest
+    | Fraction Float
     | Quoted String
+    | Character Char
     | Mark Mark
     | Operator String
     | Blank
+    | Return
     | Comment
     | Documentation
-    | Unreadable Kind String
+    | Unreadable Problem
+
+
+{-| A word that is wrong. The span is that of the mistake, and counts from the start of the word.
+-}
+unreadable : Kind -> Span -> String -> Token
+unreadable kind span message =
+    Unreadable { kind = kind, span = span, message = message }
+
+
+{-| What a row of signs is, such as `=` or `|>`.
+-}
+signs : String -> Token
+signs text =
+    case text of
+        "=" ->
+            Mark Equals
+
+        "|" ->
+            Mark Bar
+
+        "->" ->
+            Mark Arrow
+
+        ":" ->
+            Mark Colon
+
+        "." ->
+            Mark Dot
+
+        _ ->
+            Operator text
 
 
 {-| The words and signs that hold the others together. None of them can be a name or an operator.

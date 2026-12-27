@@ -1,4 +1,4 @@
-module Meaning.Operator exposing (Operator, Side(..), Effect(..), find, isInLanguage, tree, Tree(..), clash)
+module Meaning.Operator exposing (Operator, Effect(..), find, tree, Tree(..), clash)
 
 {-| Which operands belong to which operator.
 
@@ -8,24 +8,19 @@ module Meaning.Operator exposing (Operator, Side(..), Effect(..), find, isInLang
     a ++ b ++ c     a ++ (b ++ c)       right
     a == b == c     nobody knows        neither
 
-@docs Operator, Side, Effect, find, isInLanguage, tree, Tree, clash
+@docs Operator, Effect, find, tree, Tree, clash
 
 -}
 
 import Meaning exposing (Name(..))
 import Primitive exposing (Primitive(..), Relation(..))
+import Syntax exposing (Side(..))
+import Syntax.Operator exposing (Strength, strength)
 
 
 {-| -}
 type alias Operator =
-    { precedence : Int, side : Side, effect : Effect }
-
-
-{-| -}
-type Side
-    = Left
-    | Right
-    | Neither
+    { strength : Strength, effect : Effect }
 
 
 {-| Most operators are calls of a function. `&&` and `||` are none: they leave out the right operand if the left one decides.
@@ -36,66 +31,57 @@ type Effect
     | Or
 
 
-{-| The library will say this once there are imports.
+{-| The library will say what an operator does once there are imports.
 -}
 find : String -> Maybe Operator
 find text =
-    let
-        relation which =
-            Just { precedence = 4, side = Neither, effect = Function (Compared which) }
+    Maybe.map2 (\binds does -> { strength = binds, effect = does }) (strength text) (effectOf text)
 
-        primitive precedence side which =
-            Just { precedence = precedence, side = side, effect = Function (Primitive which) }
-    in
+
+effectOf : String -> Maybe Effect
+effectOf text =
     case text of
         "||" ->
-            Just { precedence = 2, side = Right, effect = Or }
+            Just Or
 
         "&&" ->
-            Just { precedence = 3, side = Right, effect = And }
+            Just And
 
         "==" ->
-            relation Equal
+            Just (Function (Compared Equal))
 
         "/=" ->
-            relation Unequal
+            Just (Function (Compared Unequal))
 
         "<" ->
-            relation Less
+            Just (Function (Compared Less))
 
         "<=" ->
-            relation AtMost
+            Just (Function (Compared AtMost))
 
         ">" ->
-            relation Greater
+            Just (Function (Compared Greater))
 
         ">=" ->
-            relation AtLeast
+            Just (Function (Compared AtLeast))
 
         "++" ->
-            primitive 5 Right Append
+            Just (Function (Primitive Append))
 
         "+" ->
-            primitive 6 Left Add
+            Just (Function (Primitive Add))
 
         "-" ->
-            primitive 6 Left Subtract
+            Just (Function (Primitive Subtract))
 
         "*" ->
-            primitive 7 Left Multiply
+            Just (Function (Primitive Multiply))
 
         "//" ->
-            primitive 7 Left Quotient
+            Just (Function (Primitive Quotient))
 
         _ ->
             Nothing
-
-
-{-| Whether the language has an operator of which nothing is known here yet.
--}
-isInLanguage : String -> Bool
-isInLanguage text =
-    List.member text [ "<|", "|>", "::", "/", "^", "<<", ">>" ]
 
 
 {-| -}
@@ -109,7 +95,7 @@ type Tree operator operand
 This is _precedence climbing_ (Keith Clarke, _The top-down parsing of expressions_, 1986): after an operator, all that binds tighter is its right operand, and the rest goes on with the two as the left one.
 
 -}
-tree : (operator -> Operator) -> operand -> List ( operator, operand ) -> Tree operator operand
+tree : (operator -> Strength) -> operand -> List ( operator, operand ) -> Tree operator operand
 tree about first others =
     let
         -- The operand that starts with `left`, as far as the operators have at least this precedence, and what is left after it.
@@ -127,7 +113,7 @@ tree about first others =
                         let
                             ( right, after ) =
                                 climb
-                                    (if side == Right then
+                                    (if side == ToTheRight then
                                         precedence
 
                                      else
@@ -146,7 +132,7 @@ tree about first others =
 
 {-| Two operators of a row that both want the operand between them, with no rule for who gets it, if there are any.
 -}
-clash : (operator -> Operator) -> List operator -> Maybe ( operator, operator )
+clash : (operator -> Strength) -> List operator -> Maybe ( operator, operator )
 clash about row =
     case row of
         [] ->
@@ -162,7 +148,7 @@ clash about row =
             in
             case rival of
                 Just other ->
-                    if (about other).precedence == here.precedence && (here.side == Neither || (about other).side /= here.side) then
+                    if (about other).precedence == here.precedence && (here.side == ToNeither || (about other).side /= here.side) then
                         Just ( first, other )
 
                     else

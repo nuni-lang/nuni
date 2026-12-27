@@ -76,22 +76,22 @@ syntax has to be right before we ask for names, and the types before we ask what
 check : String -> Result (List Problem) { program : Typed, types : Types }
 check source =
     let
-        ( tree, syntax ) =
+        { tree, problems } =
             Syntax.Parse.parse source
 
         ( resolved, names ) =
             Meaning.Resolve.resolve tree
 
-        { program, types, problems } =
+        inferred =
             Meaning.Infer.infer resolved
     in
     do
-        without syntax
-        without (List.sortBy (\problem -> problem.span.from) (names ++ problems))
-        without (Meaning.Cover.check program)
-        without (Meaning.Limits.check program)
-        without (mainProblem program)
-        Ok { program = program, types = types }
+        without problems
+        without (List.sortBy (\problem -> problem.span.from) (names ++ inferred.problems))
+        without (Meaning.Cover.check inferred.program)
+        without (Meaning.Limits.check inferred.program)
+        without (mainProblem inferred.program)
+        Ok { program = inferred.program, types = inferred.types }
 
 
 without : List Problem -> Result (List Problem) ()

@@ -1,0 +1,315 @@
+module Syntax.Parse.Declaration exposing (declaration, infix)
+
+{-| The rules for what a module declares: definitions, types, classes and instances.
+
+@docs declaration, infix
+
+-}
+
+import Problem exposing (Kind(..))
+import Source exposing (Span)
+import State exposing (succeed)
+import Syntax exposing (..)
+import Syntax.Parse.Expression exposing (annotation, definition, equation)
+import Syntax.Parse.Type exposing (constraint, context, isVariable, startsType, typeTerm, type_)
+import Syntax.Reader as Reader exposing (Reader, block, isAtEnd, join, look, lookAfter, spanned, take, unless)
+import Syntax.Rule exposing (broken, isLower, lowerName, mark, operatorName, separated, several, taking, upperName)
+import Syntax.Token as Token exposing (Mark(..), Token(..))
+
+
+{-| Declaration = [ documentation ] ( "type" "alias" Alias | "type" Union | "class" Class | "instance" Instance | Definition )
+-}
+declaration : Reader Declaration
+declaration =
+    do
+        before <- documentation
+        ( span, form ) <- spanned undocumented
+        isDone <- isAtEnd
+        unless isDone Syntax "I got stuck here: this does not continue the declaration"
+        succeed { span = span, documentation = before, form = form }
+
+
+{-| What describes a declaration is an item of its own by its column, and so has to be joined.
+-}
+documentation : Reader (Maybe Span)
+documentation =
+    do
+        found <- look
+        if found == Just Documentation then
+            do
+                ( span, _ ) <- spanned take
+                isAlone <- isAtEnd
+                unless isAlone Syntax "expected this on a line of its own, after what describes it"
+                isFollowed <- join (\token -> token /= Documentation)
+                unless isFollowed Syntax "expected the declaration that the comment above describes"
+                succeed (Just span)
+
+        else
+            succeed Nothing
+
+
+undocumented : Reader DeclarationForm
+undocumented =
+    do
+        found <- look
+        second <- lookAfter
+        let
+            -- `type = 1` and `type : Int` say what a value named `type` is.
+            isName =
+                second == Just (Mark Equals) || second == Just (Mark Colon)
+        case ( isName, found ) of
+            ( False, Just (Lower Nothing "type") ) ->
+                do
+                    take
+                    if second == Just (Lower Nothing "alias") then
+                        do
+                            take
+                            alias
+
+                    else
+                        union
+
+            ( False, Just (Lower Nothing "class") ) ->
+                do
+                    take
+                    class_
+
+            ( False, Just (Lower Nothing "instance") ) ->
+                do
+                    take
+                    instance_
+
+            ( False, Just (Lower Nothing "module") ) ->
+                broken Syntax "The header has to be the first in a file" BrokenDeclaration
+
+            ( False, Just (Lower Nothing "import") ) ->
+                broken Syntax "Imports come before all declarations and what describes them" BrokenDeclaration
+
+            ( False, Just (Lower Nothing "deriving") ) ->
+                broken Syntax "`deriving` belongs to the type before it, and so has to be further to the right" BrokenDeclaration
+
+            ( _, Just (Lower Nothing _) ) ->
+                do
+                    defining <- definition
+                    succeed (Define defining)
+
+            _ ->
+                broken Syntax "expected a declaration, such as `name = …`" BrokenDeclaration
+
+
+
+-- TYPES
+
+
+{-| Alias = upper { lower } "=" Type
+-}
+alias : Reader DeclarationForm
+alias =
+    do
+        name <- upperName
+        parameters <- several isVariable lowerName
+        mark Equals "expected `=` and a type"
+        found <- type_
+        next <- look
+        unless (next /= Just (Lower Nothing "deriving")) Syntax "A `type alias` needs no `deriving`: it has the instances of the type it stands for"
+        succeed (DeclareAlias { name = name, parameters = parameters, type_ = found })
+
+
+{-| Union = upper { lower } "=" Constructor { "|" Constructor } [ Deriving ]
+-}
+union : Reader DeclarationForm
+union =
+    do
+        name <- upperName
+        parameters <- several isVariable lowerName
+        mark Equals "expected `=` and the constructors of the type"
+        constructors <- separated (Mark Bar) constructor
+        classes <- deriving_
+        succeed (DeclareUnion { name = name, parameters = parameters, constructors = constructors, deriving = classes })
+
+
+{-| Constructor = upper { TypeTerm }
+-}
+constructor : Reader Constructor
+constructor =
+    do
+        ( span, ( name, fields ) ) <-
+            spanned
+                (do
+                    first <- upperName
+                    others <- several startsType typeTerm
+                    succeed ( first, others )
+                )
+        succeed { span = span, name = name, fields = fields }
+
+
+{-| Deriving = "deriving" "(" upper { "," upper } ")"
+-}
+deriving_ : Reader (Maybe Deriving)
+deriving_ =
+    do
+        next <- look
+        if next == Just (Lower Nothing "deriving") then
+            do
+                ( span, classes ) <-
+                    spanned
+                        (do
+                            take
+                            mark Open "expected `(` and the names of classes"
+                            found <- separated (Mark Comma) className
+                            mark Close "expected `)`, or `,` and another class"
+                            succeed found
+                        )
+                succeed (Just { span = span, classes = classes })
+
+        else
+            succeed Nothing
+
+
+className : Reader ClassName
+className =
+    do
+        found <- look
+        ( span, ( home, text ) ) <-
+            spanned
+                (case found of
+                    Just (Upper before name) ->
+                        taking ( before, name )
+
+                    _ ->
+                        broken Syntax "expected the name of a class, such as `Ord`" ( Nothing, "" )
+                )
+        succeed { span = span, home = home, text = text }
+
+
+
+-- CLASSES
+
+
+{-| Class = [ Context "=>" ] upper lower [ "where" block of Method ]
+-}
+class_ : Reader DeclarationForm
+class_ =
+    do
+        required <- context
+        name <- upperName
+        next <- look
+        parameter <-
+            if Maybe.map isVariable next == Just True then
+                lowerName
+
+            else
+                broken Syntax "expected the variable for the type that is in the class, such as `a`" { span = name.span, text = "" }
+        methods <- whereBlock "A class without methods has no `where`" method
+        succeed (DeclareClass { context = required, name = name, parameter = parameter, methods = methods })
+
+
+{-| Method = Annotation [ Equation ], where the equation is on a line of its own.
+-}
+method : Reader Method
+method =
+    do
+        second <- lookAfter
+        unless (second == Just (Mark Colon)) Syntax "A method begins with its type, and may have a definition after that"
+        above <- annotation
+        hasDefault <- join ((==) (Lower Nothing above.name.text))
+        default <-
+            if hasDefault then
+                State.map Just equation
+
+            else
+                succeed Nothing
+        succeed { annotation = above, default = default }
+
+
+{-| Instance = [ Context "=>" ] Constraint [ "where" block of Equation ]
+-}
+instance_ : Reader DeclarationForm
+instance_ =
+    do
+        required <- context
+        head <- constraint
+        methods <- whereBlock "An instance that defines nothing has no `where`" untyped
+        succeed (DeclareInstance { context = required, head = head, methods = methods })
+
+
+untyped : Reader Equation
+untyped =
+    do
+        second <- lookAfter
+        unless (second /= Just (Mark Colon)) Syntax "The type of this is in the class, and not written again in an instance"
+        equation
+
+
+whereBlock : String -> Reader a -> Reader (List a)
+whereBlock message one =
+    do
+        next <- look
+        if next == Just (Lower Nothing "where") then
+            do
+                take
+                found <-
+                    block isLower
+                        (do
+                            a <- one
+                            isDone <- isAtEnd
+                            unless isDone Syntax "I got stuck here: this does not continue the definition"
+                            succeed a
+                        )
+                unless (not (List.isEmpty found)) Syntax message
+                succeed found
+
+        else
+            succeed []
+
+
+
+-- OPERATORS
+
+
+{-| Infix = "infix" ( "left" | "right" | "non" ) digit "(" operator ")" "=" lower
+-}
+infix : Reader Infix
+infix =
+    do
+        ( span, new ) <-
+            spanned
+                (do
+                    take
+                    side <- look
+                    take
+                    digit <- look
+                    precedence <-
+                        case digit of
+                            Just (Number n) ->
+                                do
+                                    unless (n < 10) Syntax "expected a digit"
+                                    taking n
+
+                            _ ->
+                                broken Syntax "expected a digit, which says how tightly it binds" 0
+                    mark Open "expected an operator in parentheses"
+                    operator <- operatorName
+                    mark Equals "expected `=` and the name of a function"
+                    function <- lowerName
+                    succeed
+                        (\place ->
+                            { span = place
+                            , side =
+                                if side == Just (Lower Nothing "left") then
+                                    ToTheLeft
+
+                                else if side == Just (Lower Nothing "right") then
+                                    ToTheRight
+
+                                else
+                                    ToNeither
+                            , precedence = precedence
+                            , operator = operator
+                            , function = function
+                            }
+                        )
+                )
+        isDone <- isAtEnd
+        unless isDone Syntax "I got stuck here: this does not continue the declaration"
+        succeed (new span)

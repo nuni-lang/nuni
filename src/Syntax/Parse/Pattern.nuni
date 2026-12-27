@@ -1,45 +1,93 @@
-module Syntax.Parse.Pattern exposing (pattern, patternTerm, startsPattern)
+module Syntax.Parse.Pattern exposing (pattern, patternTerm, startsPattern, isInPattern)
 
 {-| The rules for patterns, such as `Just n`.
 
-@docs pattern, patternTerm, startsPattern
+@docs pattern, patternTerm, startsPattern, isInPattern
 
 -}
 
 import Problem exposing (Kind(..))
 import State exposing (succeed)
-import Syntax exposing (Pattern(..), PatternForm(..))
-import Syntax.Reader exposing (Reader, look, spanned, take, unless)
-import Syntax.Rule exposing (broken, inParentheses, several, taking)
+import Syntax exposing (Name, Pattern(..), PatternForm(..))
+import Syntax.Reader exposing (Reader, look, spanned, take)
+import Syntax.Rule exposing (broken, enclosed, lowerName, separated, several, taking)
 import Syntax.Token exposing (Mark(..), Token(..))
 
 
-{-| Pattern = upper { PatternTerm } | PatternTerm
+{-| Pattern = PatternPart { "::" PatternPart } [ "as" lower ]
 -}
 pattern : Reader Pattern
 pattern =
     do
-        found <- look
-        whole <-
-            case found of
-                Just (Upper home name) ->
-                    do
-                        ( span, parts ) <-
-                            spanned
-                                (do
-                                    take
-                                    several (\token -> startsPattern token && token /= Lower Nothing "as") patternTerm
-                                )
-                        succeed (Pattern span (Construct home name parts))
+        ( span, ( whole, name ) ) <-
+            spanned
+                (do
+                    inner <- conses
+                    after <- alias
+                    succeed ( inner, after )
+                )
+        succeed
+            (case name of
+                Just found ->
+                    Pattern span (As whole found)
 
-                _ ->
-                    patternTerm
+                Nothing ->
+                    whole
+            )
+
+
+alias : Reader (Maybe Name)
+alias =
+    do
         next <- look
-        unless (next /= Just (Lower Nothing "as")) NotYet "I do not know `as` yet"
-        succeed whole
+        if next == Just (Lower Nothing "as") then
+            do
+                take
+                name <- lowerName
+                succeed (Just name)
+
+        else
+            succeed Nothing
 
 
-{-| PatternTerm = "\_" | lower | upper | number | text | "(" Pattern ")"
+conses : Reader Pattern
+conses =
+    do
+        ( span, found ) <- spanned (separated (Operator "::") patternPart)
+        case found of
+            [ only ] ->
+                succeed only
+
+            _ ->
+                succeed (Pattern span (Conses found))
+
+
+{-| PatternPart = upper { PatternTerm } | PatternTerm
+
+A part of a constructor cannot have the name `as`, as that would name the whole.
+
+-}
+patternPart : Reader Pattern
+patternPart =
+    do
+        found <- look
+        case found of
+            Just (Upper home name) ->
+                do
+                    ( span, parts ) <-
+                        spanned
+                            (do
+                                take
+                                several (\token -> startsPattern token && token /= Lower Nothing "as") patternTerm
+                            )
+                    succeed (Pattern span (Construct home name parts))
+
+            _ ->
+                patternTerm
+
+
+{-| PatternTerm = "\_" | lower | upper | whole number | text | character
+| "(" [ Pattern { "," Pattern } ] ")" | "[" [ Pattern { "," Pattern } ] "]" | "{" [ lower { "," lower } ] "}"
 -}
 patternTerm : Reader Pattern
 patternTerm =
@@ -63,17 +111,42 @@ patternTerm =
                     Just (Quoted text) ->
                         taking (TextPattern text)
 
+                    Just (Character c) ->
+                        taking (CharacterPattern c)
+
                     Just (Mark Open) ->
                         do
-                            (Pattern _ inner) <- inParentheses "tuples" pattern
-                            succeed inner
+                            take
+                            parts <- enclosed Close "expected `)`" pattern
+                            succeed
+                                (case parts of
+                                    [] ->
+                                        UnitPattern
 
-                    Just (Mark other) ->
-                        if other == OpenList || other == OpenRecord then
-                            broken NotYet "I do not know patterns of lists and records yet" BrokenPattern
+                                    [ only ] ->
+                                        ParenthesesPattern only
 
-                        else
-                            broken Syntax "expected a pattern" BrokenPattern
+                                    _ ->
+                                        TuplePattern parts
+                                )
+
+                    Just (Mark OpenList) ->
+                        do
+                            take
+                            parts <- enclosed CloseList "expected `]`, or `,` and another pattern" pattern
+                            succeed (ListPattern parts)
+
+                    Just (Mark OpenRecord) ->
+                        do
+                            take
+                            names <- enclosed CloseRecord "expected `}`, or `,` and another field" lowerName
+                            succeed (RecordPattern names)
+
+                    Just (Fraction _) ->
+                        broken Syntax "A `Float` cannot be a pattern, as two of them that look the same may not be" BrokenPattern
+
+                    Just Smallest ->
+                        broken BadNumber "This number is too large for an `Int`, which has 64 bits" BrokenPattern
 
                     _ ->
                         broken Syntax "expected a pattern" BrokenPattern
@@ -97,8 +170,24 @@ startsPattern token =
         Number _ ->
             True
 
+        Smallest ->
+            True
+
+        Fraction _ ->
+            True
+
         Quoted _ ->
+            True
+
+        Character _ ->
             True
 
         _ ->
             False
+
+
+{-| What can stand anywhere in one, and a `-`, which cannot but which somebody may try.
+-}
+isInPattern : Token -> Bool
+isInPattern token =
+    startsPattern token || List.member token [ Mark Comma, Mark Close, Mark CloseList, Mark CloseRecord, Operator "::", Operator "-" ]

@@ -1,0 +1,360 @@
+module Syntax.Outline exposing (outline)
+
+{-| The tree of a file as text, to look at and to compare: a line for each node, with its kind and its span, and what is in it further to the right.
+
+    x = 1 + y           Definition 0 9
+                          Equation 0 9
+                            Operators 4 9
+                              Literal 4 5
+                              Operator 6 7
+                              Variable 8 9
+
+@docs outline
+
+-}
+
+import Source exposing (Span)
+import Syntax exposing (..)
+
+
+type Outline
+    = Node String Span (List Outline)
+
+
+{-| -}
+outline : Module -> String
+outline { header, imports, infixes, declarations } =
+    [ optional headerOf header
+    , List.map importOf imports
+    , List.map (\{ span } -> leaf "Infix" span) infixes
+    , List.map declarationOf declarations
+    ]
+        |> List.concat
+        |> List.map (lines "")
+        |> List.concat
+        |> String.join "\n"
+
+
+lines : String -> Outline -> List String
+lines indent (Node kind { from, to } inner) =
+    (indent ++ kind ++ " " ++ String.fromInt from ++ " " ++ String.fromInt to)
+        :: List.concatMap (lines (indent ++ "  ")) inner
+
+
+leaf : String -> Span -> Outline
+leaf kind span =
+    Node kind span []
+
+
+optional : (a -> b) -> Maybe a -> List b
+optional f a =
+    case a of
+        Just found ->
+            [ f found ]
+
+        Nothing ->
+            []
+
+
+
+-- A FILE
+
+
+headerOf : Header -> Outline
+headerOf { span, name, exposed, documentation } =
+    Node "Header" span ([ leaf "ModuleName" name.span, exposingOf exposed ] ++ optional (leaf "Documentation") documentation)
+
+
+importOf : Import -> Outline
+importOf { span, name, alias, exposed } =
+    Node "Import" span (leaf "ModuleName" name.span :: optional (.span >> leaf "Alias") alias ++ optional exposingOf exposed)
+
+
+exposingOf : Exposing -> Outline
+exposingOf exposed =
+    case exposed of
+        Everything span ->
+            leaf "Everything" span
+
+        Only span names ->
+            Node "Only" span (List.map exposedOf names)
+
+
+exposedOf : Exposed -> Outline
+exposedOf exposed =
+    case exposed of
+        ExposedValue { span } ->
+            leaf "ExposedValue" span
+
+        ExposedOperator { span } ->
+            leaf "ExposedOperator" span
+
+        ExposedType { span } ->
+            leaf "ExposedType" span
+
+        ExposedUnion { span } ->
+            leaf "ExposedUnion" span
+
+
+
+-- DECLARATIONS
+
+
+declarationOf : Declaration -> Outline
+declarationOf { span, documentation, form } =
+    let
+        node kind inner =
+            Node kind span (optional (leaf "Documentation") documentation ++ inner)
+    in
+    case form of
+        Define { annotation, equation } ->
+            node "Definition" (optional annotationOf annotation ++ [ equationOf equation ])
+
+        DeclareAlias { type_ } ->
+            node "TypeAlias" [ typeOf type_ ]
+
+        DeclareUnion { constructors, deriving } ->
+            node "Union" (List.map (\one -> Node "Constructor" one.span (List.map typeOf one.fields)) constructors ++ optional (.span >> leaf "Deriving") deriving)
+
+        DeclareClass { context, methods } ->
+            node "Class" (contextOf context ++ List.map methodOf methods)
+
+        DeclareInstance { context, head, methods } ->
+            node "Instance" (contextOf context ++ constraintOf head :: List.map (\method -> Node "Definition" method.span [ equationOf method ]) methods)
+
+        BrokenDeclaration ->
+            node "Broken" []
+
+
+methodOf : Method -> Outline
+methodOf { annotation, default } =
+    Node (if default == Nothing then "Method" else "Definition") (Source.around annotation.span (Maybe.map .span default |> Maybe.withDefault annotation.span)) (annotationOf annotation :: optional equationOf default)
+
+
+annotationOf : Annotation -> Outline
+annotationOf { span, type_ } =
+    Node "Annotation" span (contextOf type_.context ++ [ typeOf type_.type_ ])
+
+
+equationOf : Equation -> Outline
+equationOf { span, parameters, body } =
+    Node "Equation" span (List.map patternOf parameters ++ [ expressionOf body ])
+
+
+contextOf : Maybe Context -> List Outline
+contextOf context =
+    case context of
+        Just { constraints } ->
+            List.map constraintOf constraints
+
+        Nothing ->
+            []
+
+
+constraintOf : Constraint -> Outline
+constraintOf { span, type_ } =
+    Node "Constraint" span [ typeOf type_ ]
+
+
+
+-- EXPRESSIONS
+
+
+expressionOf : Expression -> Outline
+expressionOf (Expression span form) =
+    let
+        node kind inner =
+            Node kind span (List.map expressionOf inner)
+    in
+    case form of
+        Whole _ ->
+            node "Literal" []
+
+        Fraction _ ->
+            node "Literal" []
+
+        Text _ ->
+            node "Literal" []
+
+        Character _ ->
+            node "Literal" []
+
+        Variable _ _ ->
+            node "Variable" []
+
+        OperatorName _ ->
+            node "OperatorName" []
+
+        Accessor _ ->
+            node "Accessor" []
+
+        Access inner _ ->
+            node "Access" [ inner ]
+
+        Call function arguments ->
+            node "Call" (function :: arguments)
+
+        Negate inner ->
+            node "Negate" [ inner ]
+
+        Operators first others ->
+            Node "Operators" span (expressionOf first :: List.concatMap (\( name, operand ) -> [ leaf "Operator" name.span, expressionOf operand ]) others)
+
+        If condition yes no ->
+            node "If" [ condition, yes, no ]
+
+        Case value branches ->
+            Node "Case" span (expressionOf value :: List.concatMap (\( wanted, body ) -> [ patternOf wanted, expressionOf body ]) branches)
+
+        Let bindings body ->
+            Node "Let" span (List.map bindingOf bindings ++ [ expressionOf body ])
+
+        Do steps last ->
+            Node "Do" span (List.map stepOf steps ++ [ expressionOf last ])
+
+        Lambda parameters body ->
+            Node "Lambda" span (List.map patternOf parameters ++ [ expressionOf body ])
+
+        Unit ->
+            node "Unit" []
+
+        Parentheses inner ->
+            node "Parentheses" [ inner ]
+
+        Tuple parts ->
+            node "Tuple" parts
+
+        ListOf parts ->
+            node "List" parts
+
+        Record fields ->
+            Node "Record" span (List.map fieldOf fields)
+
+        Update _ fields ->
+            Node "Update" span (List.map fieldOf fields)
+
+        Broken ->
+            node "Broken" []
+
+
+bindingOf : Binding -> Outline
+bindingOf binding =
+    case binding of
+        Defined { annotation, equation } ->
+            Node "Definition" (Source.around (Maybe.map .span annotation |> Maybe.withDefault equation.span) equation.span) (optional annotationOf annotation ++ [ equationOf equation ])
+
+        Taken span wanted value ->
+            Node "Taken" span [ patternOf wanted, expressionOf value ]
+
+
+stepOf : Step -> Outline
+stepOf step =
+    case step of
+        BindStep span wanted value ->
+            Node "BindStep" span [ patternOf wanted, expressionOf value ]
+
+        LetStep span bindings ->
+            Node "LetStep" span (List.map bindingOf bindings)
+
+        RunStep value ->
+            expressionOf value
+
+
+fieldOf : Field -> Outline
+fieldOf field =
+    case field of
+        Assigned name ((Expression end _) as value) ->
+            Node "Field" (Source.around name.span end) [ expressionOf value ]
+
+        Shared name ->
+            leaf "Field" name.span
+
+
+
+-- PATTERNS
+
+
+patternOf : Pattern -> Outline
+patternOf (Pattern span form) =
+    let
+        node kind inner =
+            Node kind span (List.map patternOf inner)
+    in
+    case form of
+        Anything ->
+            node "Anything" []
+
+        Bind _ ->
+            node "Bind" []
+
+        As inner _ ->
+            node "As" [ inner ]
+
+        Construct _ _ parts ->
+            node "Construct" parts
+
+        WholePattern _ ->
+            node "LiteralPattern" []
+
+        TextPattern _ ->
+            node "LiteralPattern" []
+
+        CharacterPattern _ ->
+            node "LiteralPattern" []
+
+        UnitPattern ->
+            node "UnitPattern" []
+
+        ParenthesesPattern inner ->
+            node "ParenthesesPattern" [ inner ]
+
+        TuplePattern parts ->
+            node "TuplePattern" parts
+
+        ListPattern parts ->
+            node "ListPattern" parts
+
+        Conses parts ->
+            node "Conses" parts
+
+        RecordPattern _ ->
+            node "RecordPattern" []
+
+        BrokenPattern ->
+            node "Broken" []
+
+
+
+-- TYPES
+
+
+typeOf : Type -> Outline
+typeOf (Type span form) =
+    let
+        node kind inner =
+            Node kind span (List.map typeOf inner)
+    in
+    case form of
+        TypeVariable _ arguments ->
+            node "TypeVariable" arguments
+
+        Named _ _ arguments ->
+            node "Named" arguments
+
+        Arrows parts ->
+            node "Arrows" parts
+
+        UnitType ->
+            node "UnitType" []
+
+        ParenthesesType inner ->
+            node "ParenthesesType" [ inner ]
+
+        TupleType parts ->
+            node "TupleType" parts
+
+        RecordType _ fields ->
+            Node "RecordType" span (List.map (\( name, (Type end _) as about ) -> Node "TypeField" (Source.around name.span end) [ typeOf about ]) fields)
+
+        BrokenType ->
+            node "Broken" []

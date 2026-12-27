@@ -26,7 +26,8 @@ tokens =
                 Word.words source |> List.map (\{ span } -> String.slice span.from span.to source) |> String.concat |> Expect.equal source
         , test "a name has its module" <| \_ -> solid "Json.Decode.string A.B" |> Expect.equal [ Lower (Just "Json.Decode") "string", Upper (Just "A") "B" ]
         , test "are as long as they can be" <| \_ -> solid "->|>" |> Expect.equal [ Operator "->|>" ]
-        , test "a comment can touch what is before it" <| \_ -> solid "=--a\n+-- b" |> Expect.equal [ Mark Token.Equals, Comment, Operator "+", Comment ]
+        , test "a comment can touch what holds others together" <| \_ -> solid "=--a\n->-- b" |> Expect.equal [ Mark Token.Equals, Comment, Mark Token.Arrow, Comment ]
+        , test "but not an operator, which has the signs" <| \_ -> solid "::-- b" |> Expect.equal [ Operator "::--", Lower Nothing "b" ]
         , test "comments have comments in them" <| \_ -> solid "{- {- -} x -} 1" |> Expect.equal [ Comment, Number 1 ]
         , test "the digits of 0x are bits" <| \_ -> solid "0xFFFFFFFFFFFFFFFF 0x10" |> Expect.equal [ Number -1, Number 16 ]
         ]
@@ -42,7 +43,7 @@ texts =
 outline : String -> ( List ( String, Int ), List Kind )
 outline source =
     let
-        ( { declarations }, problems ) =
+        { tree, problems } =
             parse source
 
         size (Expression _ form) =
@@ -59,15 +60,15 @@ outline source =
                 _ ->
                     0
 
-        named declaration =
-            case declaration of
-                Define { name, body } ->
-                    Just ( name.text, size body )
+        named { form } =
+            case form of
+                Define { equation } ->
+                    Just ( equation.name.text, size equation.body )
 
                 _ ->
                     Nothing
     in
-    ( List.filterMap named declarations, List.map .kind problems )
+    ( List.filterMap named tree.declarations, List.map .kind problems )
 
 
 layout : Test

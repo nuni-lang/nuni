@@ -1,0 +1,244 @@
+module GrammarTest exposing (grammar)
+
+import Expect
+import Source
+import Syntax.Parse exposing (parse)
+import Test exposing (Test, describe, test)
+
+
+{-| Where the first mistake is, as `line:column`, or nothing if there is none. What a mistake is was found out by asking the Rust compiler, and by the specification.
+-}
+mistake : String -> String
+mistake source =
+    case List.head (parse source).problems of
+        Just { span } ->
+            let
+                { line, column } =
+                    Source.position source span.from
+            in
+            String.fromInt line ++ ":" ++ String.fromInt column
+
+        Nothing ->
+            ""
+
+
+rules : String -> List String -> List ( String, String ) -> Test
+rules name right wrong =
+    describe name
+        [ test "what is right" <| \_ -> List.filter (\source -> mistake source /= "") right |> Expect.equal []
+        , test "what is wrong, and where" <| \_ -> List.map (\( source, _ ) -> ( source, mistake source )) wrong |> Expect.equal wrong
+        ]
+
+
+grammar : Test
+grammar =
+    describe "the grammar"
+        [ rules "numbers, characters and texts"
+            [ "f = 1e+5"
+            , "f = 1.5E-3"
+            , "f = '\\''"
+            , "f = \"\"\"a\n  b\"c\"\"d\\\"\"\"e\"\"\""
+            , "f = \"\"\"\"a\"\"\""
+            , "f = \"a\t\""
+            , "f = \"\"\"\na\u{000D}b\"\"\""
+            , "f = '\t'"
+            ]
+            [ ( "f = 0x", "1:5" )
+            , ( "f = 0xG", "1:5" )
+            , ( "f = 1.", "1:6" )
+            , ( "f = 1..2", "1:6" )
+            , ( "f = 1.a", "1:6" )
+            , ( "f = 1e", "1:6" )
+            , ( "f = 00", "1:5" )
+            , ( "f = 0e5", "1:5" )
+            , ( "f = 1é", "1:5" )
+            , ( "f = 1e400", "1:5" )
+            , ( "f = ''", "1:5" )
+            , ( "f = 'ab'", "1:5" )
+            , ( "f = 'a", "1:5" )
+            , ( "f = '''", "1:5" )
+            , ( "f = '\\q'", "1:6" )
+            , ( "f = '\\u{41}'", "1:6" )
+            , ( "f = \"\"\"a\"\"\"\"", "1:12" )
+            ]
+        , rules "signs"
+            [ "f = 1 ::-- c\n []"
+            , "f = 1 +-- c\n 2"
+            , "f = 1 +--+ c"
+            , "f = [(+)-- c\n ]"
+            , "f = a |-1"
+            , "f = a <-1"
+            , "f = \\x->-x"
+            , "f = \\x-> x"
+            , "f = (-1)"
+            , "f = (-)"
+            , "f = -9223372036854775808"
+            ]
+            [ ( "f = (+-- c\n )", "1:6" )
+            , ( "f = - 1", "1:5" )
+            , ( "f = (- 1)", "1:6" )
+            , ( "f = ( -)", "1:8" )
+            , ( "f = (+ 1)", "1:6" )
+            , ( "f = --1", "1:4" )
+            , ( "f = 1 - 9223372036854775808", "1:9" )
+            , ( "f = -(9223372036854775808)", "1:7" )
+            , ( "f = case a of\n  -1 -> 1", "2:3" )
+            , ( "f = case a of\n  9223372036854775808 -> 1", "2:3" )
+            ]
+        , rules "records and their fields"
+            [ "f = r .x"
+            , "f = (r).x.y.if"
+            , "f = { a }"
+            , "f = { r | a }"
+            , "f = [ if a then b else c, \\x -> x, do a, let a = 1 in 2 ]"
+            , "f = a.b.c d.e -f.g .h"
+            , "f = a .b"
+            , "f = (a).b"
+            , "f = .if"
+            ]
+            [ ( "f = r.X", "1:7" )
+            , ( "f = r. x", "1:8" )
+            , ( "f = Foo.(x)", "1:8" )
+            , ( "f = Foo._x", "1:8" )
+            , ( "f = Foo..x", "1:8" )
+            , ( "f = { a = 1, }", "1:14" )
+            , ( "f = { r | }", "1:11" )
+            , ( "f = { r.x | a = 1 }", "1:8" )
+            , ( "f = a.b.C", "1:9" )
+            , ( "f = { r | a.b = 1 }", "1:12" )
+            , ( "f = { if = 1, then }", "1:20" )
+            , ( "f = .A", "1:6" )
+            , ( "f = . a", "1:5" )
+            , ( "f = f.1", "1:7" )
+            ]
+        , rules "brackets"
+            [ "f = (\u{000D})"
+            , "f = a\"b\"'c'[d]{}"
+            , "f = (..)"
+            , "f = (.|)"
+            , "f = (::)"
+            ]
+            [ ( "f = (,)", "1:6" )
+            , ( "f = (a,)", "1:8" )
+            , ( "f = [1,]", "1:8" )
+            , ( "f = ( )", "1:7" )
+            , ( "f = a .| b", "1:7" )
+            , ( "f = (|)", "1:6" )
+            ]
+        , rules "statements"
+            [ "f = g <| do\n  x"
+            , "f = g <| \\x -> do\n  x"
+            , "f = a + if x then y else z + 1"
+            , "f = \\1 \"a\" -> 1"
+            , "f = \\A b -> 1"
+            , "f = \\(A b) -> 1"
+            , "f = if a then b else if c then d else e"
+            ]
+            [ ( "f = g do\n    x", "1:7" )
+            , ( "f = f if x then y else z", "1:7" )
+            , ( "f = f -if x then y else z", "1:8" )
+            , ( "f = \\-> 1", "1:6" )
+            , ( "f = if a then b", "1:16" )
+            ]
+        , rules "`do`"
+            [ "f = do\n    a.b <- x\n    y"
+            , "f = do\n    x <-.y z\n    x"
+            , "f = do\n    let\n      a = 1\n    in\n    a"
+            , "f = do\n    let a = 1\n    in a\n    b"
+            , "f = do\n    case x of\n      1 -> 2\n    2"
+            , "f = do x <- y\n       x"
+            , "f = (do\n  a\n  b)"
+            , "f = do\n  ()\n  -- c\n  a <- b\n  (c, d) :: x as y <- b\n  { a, b } <- c\n  [ 1, x ] <- d\n  Just 'a' <- b\n  \"a\" <- b\n  _ <- b\n  () <- b\n  x"
+            , "f = do\n  as <- b\n  x"
+            ]
+            [ ( "f = do\n    1.5 <- x\n    y", "2:5" )
+            , ( "f = do\n    -1 <- x\n    y", "2:5" )
+            , ( "f = do\n    x <- 1", "2:5" )
+            , ( "f = do\n    let a = 1", "2:5" )
+            , ( "f = do\n    x <- 1\n    in x", "2:5" )
+            , ( "f = do\n    g (do\n    1)", "3:5" )
+            , ( "f = do\n    case x of\n    1 -> 2\n    2", "3:5" )
+            , ( "f = do\n  Just as <- b\n  x", "2:11" )
+            ]
+        , rules "`let` and `case`"
+            [ "f = case a of\n  a :: b as c -> 1\n  A b :: c :: d -> 1\n  (a) -> 2\n  ( ) -> 2\n  [] -> 2\n  {} -> 2"
+            , "f = let (a, b) = 1\n        x : Int\n        x = 1\n        y a = 1 in 1"
+            , "f = let _ = 1 in 1"
+            , "f = let {a} = 1 in 1"
+            , "f = case a of\n  as -> 1\n  (as, b) -> 1\n  x as as -> 2"
+            ]
+            [ ( "f = case a of\n  a as b as c -> 1", "2:10" )
+            , ( "f = case a of", "1:14" )
+            , ( "f = let in 1", "1:9" )
+            , ( "f = let (a, b) c = 1 in 1", "1:16" )
+            , ( "f = let A b = 1 in 1", "1:11" )
+            , ( "f = let a :: b = 1 in 1", "1:11" )
+            , ( "f = case a of\n  Just as -> 1", "2:11" )
+            ]
+        , rules "types"
+            [ "f : ()\nf = 1"
+            , "f : f a -> m (List b)\nf x = x"
+            , "f : { r | x : Int }\nf = 1"
+            , "f : { x : Int, if : Int }\nf = 1"
+            , "f : Eq a => a\nf = 1"
+            , "f : (Eq a, Ord b) => a\nf = 1"
+            ]
+            [ ( "f : ( )\nf = 1", "1:7" )
+            , ( "f : { r | }\nf = 1", "1:11" )
+            , ( "f : (Int, Int,)\nf = 1", "1:15" )
+            , ( "f : (Eq a) => a\nf = 1", "1:5" )
+            , ( "f : a => a\nf = 1", "1:5" )
+            , ( "f : Eq a b => a\nf = 1", "1:10" )
+            , ( "f : Eq => a\nf = 1", "1:8" )
+            , ( "f : Eq a => Ord a => a\nf = 1", "1:19" )
+            , ( "f : a -> Eq a => a\nf = 1", "1:5" )
+            ]
+        , rules "types that are declared"
+            [ "type A = A\n  deriving (Eq)"
+            , "type A = A deriving (Eq, A.B)"
+            , "type = 1"
+            , "type : Int\ntype n = 1"
+            ]
+            [ ( "type A = A deriving Eq", "1:21" )
+            , ( "type A = A deriving ()", "1:22" )
+            , ( "type A = A | B {} () (a, b) (f a) [c]", "1:35" )
+            , ( "type alias C = Int deriving (Eq)", "1:20" )
+            , ( "type A", "1:7" )
+            , ( "type A B = Int", "1:8" )
+            , ( "type n = 1", "1:6" )
+            ]
+        , rules "classes and instances"
+            [ "class Foo a"
+            , "class Eq a => Foo a where\n  x : a\n  x = 1\n  y : b"
+            , "instance Foo Int"
+            , "instance A.Foo (List a) where\n  x = 1"
+            ]
+            [ ( "class Foo a where", "1:18" )
+            , ( "class Foo a b where\n  x : a", "1:13" )
+            , ( "class Foo (f a) where\n  x : a", "1:11" )
+            , ( "class Eq a => Foo a where\n  x : a\n  y = 1", "3:3" )
+            , ( "instance Foo Int where", "1:23" )
+            , ( "instance Foo Int where\n  x = 1\n  y : Int\n  y = 1", "3:3" )
+            , ( "instance Eq a => Foo (List a) where\n  x = 1\n  (a, b) = 2", "3:3" )
+            ]
+        , rules "the start of a file"
+            [ "module A exposing (..)\n{-| d -}\n{-| e -}\nf = 1"
+            , "import A as B exposing (c, D, E(..), (+), F ( .. ))\nf = 1"
+            , "infix left 5 (+) = add\nf = 1"
+            ]
+            [ ( "{-| d -}\nmodule A exposing (..)\n\nf = 1", "2:1" )
+            , ( "module A exposing (..)\n{-| d -}\n{-| e -}\n{-| g -}\nf = 1", "4:1" )
+            , ( "module A exposing (..)\n{-| d -}", "2:9" )
+            , ( "module A exposing (..)", "1:23" )
+            , ( "module A exposing (..) {-| d -}\nf = 1", "1:24" )
+            , ( "f = 1\nimport A", "2:1" )
+            , ( "import A\n{-| d -}\nimport B\nf = 1", "3:1" )
+            , ( "import A as B.C\nf = 1", "1:13" )
+            , ( "import A exposing ()\nf = 1", "1:20" )
+            , ( "import A exposing (A.b)\nf = 1", "1:20" )
+            , ( "import A exposing (( + ))\nf = 1", "1:22" )
+            , ( "f : Int", "1:8" )
+            , ( "f : Int\n\n{-| d -}\nf = 1", "3:1" )
+            , ( "f : Int\nf : Int\nf = 1", "2:3" )
+            ]
+        ]

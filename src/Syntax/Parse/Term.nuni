@@ -1,0 +1,309 @@
+module Syntax.Parse.Term exposing (application, expressionSpan)
+
+{-| The rules for what stands between two operators: the smallest expressions, such as `1`, `( a, b )`, `{ x = 1 }` or `point.x`, and calls of one with others.
+
+They have others in them, whose rules are in `Syntax.Parse.Expression`. As that module needs this one, the rule for an expression is given to each function here.
+
+@docs application, expressionSpan
+
+-}
+
+import Problem exposing (Kind(..))
+import Source exposing (Span)
+import State exposing (succeed)
+import Syntax exposing (Expression(..), Field(..), Form(..), Name)
+import Syntax.Reader as Reader exposing (Reader, fail, look, lookAfter, spanned, take)
+import Syntax.Rule exposing (broken, enclosed, fieldName, isLower, isOperator, lowerName, mark, operatorName, separated, taking)
+import Syntax.Token exposing (Mark(..), Token(..))
+
+
+
+-- APPLICATIONS
+
+
+{-| Application = Negated { Term | Negated }
+
+`f -1` gives -1 to `f`, and `f - 1` and `f-1` subtract. So a `-` begins an argument if it touches what follows it and not what is before it.
+
+-}
+application : Reader Expression -> Reader Expression
+application expression =
+    do
+        function <- negated expression
+        given <- arguments expression
+        case List.last given of
+            Nothing ->
+                succeed function
+
+            Just last ->
+                succeed (Expression (Source.around (expressionSpan function) (expressionSpan last)) (Call function given))
+
+
+arguments : Reader Expression -> Reader (List Expression)
+arguments expression =
+    do
+        next <- look
+        ( touchesBefore, touchesAfter ) <- Reader.touches
+        let
+            isArgument =
+                case next of
+                    Just (Operator "-") ->
+                        not touchesBefore && touchesAfter
+
+                    Just token ->
+                        startsTerm token
+
+                    Nothing ->
+                        False
+        if isArgument then
+            do
+                argument <- negated expression
+                others <- arguments expression
+                succeed (argument :: others)
+
+        else
+            succeed []
+
+
+{-| Negated = [ "-" ] Term, where the "-" touches the term.
+-}
+negated : Reader Expression -> Reader Expression
+negated expression =
+    do
+        next <- look
+        ( _, touchesAfter ) <- Reader.touches
+        if next == Just (Operator "-") && touchesAfter then
+            do
+                ( span, inner ) <-
+                    spanned
+                        (do
+                            take
+                            number <- look
+                            if number == Just Smallest then
+                                -- The number that is its own negation.
+                                do
+                                    ( place, form ) <- spanned (taking (Whole 0x8000000000000000))
+                                    succeed (Expression place form)
+
+                            else
+                                term expression
+                        )
+                succeed (Expression span (Negate inner))
+
+        else
+            term expression
+
+
+
+-- TERMS
+
+
+{-| Term = Simple { "." field }, where nothing stands before and after the "."
+-}
+term : Reader Expression -> Reader Expression
+term expression =
+    do
+        ( span, form ) <- spanned (simple expression)
+        case form of
+            Accessor _ ->
+                succeed (Expression span form)
+
+            _ ->
+                access (Expression span form)
+
+
+access : Expression -> Reader Expression
+access ((Expression span _) as whole) =
+    do
+        next <- look
+        ( isTight, _ ) <- Reader.touches
+        if next == Just (Mark Dot) && isTight then
+            do
+                name <- fieldAfterDot
+                access (Expression (Source.around span name.span) (Access whole name))
+
+        else
+            succeed whole
+
+
+fieldAfterDot : Reader Name
+fieldAfterDot =
+    do
+        ( _, isTight ) <- Reader.touches
+        take
+        if isTight then
+            fieldName
+
+        else
+            do
+                fail Syntax "expected the name of a field right after this `.`"
+                fieldName
+
+
+{-| Simple = lower | upper | number | text | character | "." field | Parentheses | "[" [ Expression { "," Expression } ] "]" | "{" Record "}"
+-}
+simple : Reader Expression -> Reader Form
+simple expression =
+    do
+        found <- look
+        case found of
+            Just (Lower home name) ->
+                taking (Variable home name)
+
+            Just (Upper home name) ->
+                taking (Variable home name)
+
+            Just (Number n) ->
+                taking (Whole n)
+
+            Just (Syntax.Token.Fraction float) ->
+                taking (Syntax.Fraction float)
+
+            Just Smallest ->
+                broken BadNumber "This number is too large for an `Int`, which has 64 bits" Broken
+
+            Just (Quoted text) ->
+                taking (Text text)
+
+            Just (Syntax.Token.Character c) ->
+                taking (Syntax.Character c)
+
+            Just (Mark Dot) ->
+                accessor
+
+            Just (Mark Open) ->
+                inParentheses expression
+
+            Just (Mark OpenList) ->
+                do
+                    take
+                    parts <- enclosed CloseList "expected `]`, or `,` and another element" expression
+                    succeed (ListOf parts)
+
+            Just (Mark OpenRecord) ->
+                do
+                    take
+                    record expression
+
+            _ ->
+                broken Syntax "expected an expression" Broken
+
+
+accessor : Reader Form
+accessor =
+    do
+        ( _, isTight ) <- Reader.touches
+        if isTight then
+            do
+                take
+                name <- fieldName
+                succeed (Accessor name)
+
+        else
+            broken Syntax "expected an expression" Broken
+
+
+{-| Parentheses = "()" | "(" operator ")" | "(" Expression { "," Expression } ")", where nothing stands between the parts of the first two.
+-}
+inParentheses : Reader Expression -> Reader Form
+inParentheses expression =
+    do
+        take
+        next <- look
+        ( isTight, _ ) <- Reader.touches
+        isName <- isOperator
+        if isName then
+            do
+                name <- operatorName
+                succeed (OperatorName name.text)
+
+        else if next == Just (Mark Close) && isTight then
+            taking Unit
+
+        else
+            do
+                parts <- separated (Mark Comma) expression
+                mark Close "expected `)`, or an operator"
+                succeed
+                    (case parts of
+                        [ only ] ->
+                            Parentheses only
+
+                        _ ->
+                            Tuple parts
+                    )
+
+
+{-| Record = [ [ lower "|" ] Field { "," Field } ]
+-}
+record : Reader Expression -> Reader Form
+record expression =
+    do
+        second <- lookAfter
+        if second == Just (Mark Bar) then
+            do
+                name <- lowerName
+                take
+                fields <- separated (Mark Comma) (field expression)
+                mark CloseRecord "expected `}`, or `,` and another field"
+                succeed (Update name fields)
+
+        else
+            do
+                fields <- enclosed CloseRecord "expected `}`, or `,` and another field" (field expression)
+                succeed (Record fields)
+
+
+{-| Field = field "=" Expression | lower
+-}
+field : Reader Expression -> Reader Field
+field expression =
+    do
+        first <- look
+        name <- fieldName
+        next <- look
+        if Maybe.map isLower first == Just True && List.member next [ Just (Mark Comma), Just (Mark CloseRecord) ] then
+            succeed (Shared name)
+
+        else
+            do
+                mark Equals "expected `=` after the name of the field"
+                value <- expression
+                succeed (Assigned name value)
+
+
+startsTerm : Token -> Bool
+startsTerm token =
+    case token of
+        Lower _ _ ->
+            True
+
+        Upper _ _ ->
+            True
+
+        Number _ ->
+            True
+
+        Smallest ->
+            True
+
+        Syntax.Token.Fraction _ ->
+            True
+
+        Quoted _ ->
+            True
+
+        Syntax.Token.Character _ ->
+            True
+
+        Mark other ->
+            List.member other [ Open, OpenList, OpenRecord, Dot ]
+
+        _ ->
+            False
+
+
+{-| -}
+expressionSpan : Expression -> Span
+expressionSpan (Expression span _) =
+    span

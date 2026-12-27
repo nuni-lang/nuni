@@ -1,69 +1,183 @@
 module Syntax exposing
-    ( Module, Declaration(..), Definition, Union, Constructor, Name
-    , Expression(..), Form(..), Pattern(..), PatternForm(..)
-    , Type(..), TypeForm(..)
+    ( Module, Header, Import, Exposing(..), Exposed(..), Name
+    , Declaration, DeclarationForm(..), Definition, Annotation, Equation, Union, Deriving, Constructor, Alias, Class, Method, Instance, Infix, Side(..)
+    , Expression(..), Form(..), Binding(..), Step(..), Field(..), Pattern(..), PatternForm(..)
+    , Qualified, Context, Constraint, ClassName, Type(..), TypeForm(..)
     )
 
 {-| The first language: what is written in a file.
 
-It is a tree of the file, before anybody asked what a name means. `a + b * c` is still a row of operands, and `foo` may be anything or nothing. A node has its span, and all else that is in the
-file, such as comments, is in the words between the spans (`Syntax.Word`).
+It is a tree of the file, before anybody asked what a name means. `a + b * c` is still a row of operands, and `foo` may be anything or nothing.
+
+A node has its span. What means nothing is not in the tree: commas, comments, or that somebody began a new line. All that is in the words between the spans (`Syntax.Word`), and whoever needs it, as the formatter does, goes through both at once. Only parentheses are in the tree, as they
+say what belongs together.
 
 Where the text makes no sense the tree says so and goes on: `Broken` stands for what should be there. So one mistake does not hide the next, and an editor has a tree while somebody types.
 
 
 # A file
 
-@docs Module, Declaration, Definition, Union, Constructor, Name
+@docs Module, Header, Import, Exposing, Exposed, Name
+
+
+# Declarations
+
+@docs Declaration, DeclarationForm, Definition, Annotation, Equation, Union, Deriving, Constructor, Alias, Class, Method, Instance, Infix, Side
 
 
 # Expressions and patterns
 
-@docs Expression, Form, Pattern, PatternForm
+@docs Expression, Form, Binding, Step, Field, Pattern, PatternForm
 
 
 # Types
 
-@docs Type, TypeForm
+@docs Qualified, Context, Constraint, ClassName, Type, TypeForm
 
 -}
 
 import Source exposing (Span)
 
 
-{-| -}
+
+-- A FILE
+
+
+{-| `infixes` are only for the library: there an operator gets its function.
+-}
 type alias Module =
-    { name : String, declarations : List Declaration }
+    { header : Maybe Header, imports : List Import, infixes : List Infix, declarations : List Declaration }
 
 
-{-| -}
-type Declaration
-    = Define Definition
-    | Declare Union
-    | BrokenDeclaration
+{-| `module Json.Decode exposing (…)`, and the comment that describes the module.
+-}
+type alias Header =
+    { span : Span, name : Name, exposed : Exposing, documentation : Maybe Span }
 
 
-{-| A name where it is made, or an operator where it is used.
+{-| `import Json.Decode as Decode exposing (Decoder, int)`
+-}
+type alias Import =
+    { span : Span, name : Name, alias : Maybe Name, exposed : Maybe Exposing }
+
+
+{-| `(..)`, or the names that others may use.
+-}
+type Exposing
+    = Everything Span
+    | Only Span (List Exposed)
+
+
+{-| `ExposedUnion` is a type with its constructors: `Maybe(..)`.
+-}
+type Exposed
+    = ExposedValue Name
+    | ExposedOperator Name
+    | ExposedType Name
+    | ExposedUnion Name
+
+
+{-| A name where it is made, or an operator where it is used. The name of a module is one text, `Json.Decode`.
 -}
 type alias Name =
     { span : Span, text : String }
 
 
-{-| `name : annotation` and `name parameters = body`, at the top of a file or in a `let`.
+
+-- DECLARATIONS
+
+
+{-| `documentation` is the comment `{-| … -}` that stands before it.
+-}
+type alias Declaration =
+    { span : Span, documentation : Maybe Span, form : DeclarationForm }
+
+
+{-| -}
+type DeclarationForm
+    = Define Definition
+    | DeclareUnion Union
+    | DeclareAlias Alias
+    | DeclareClass Class
+    | DeclareInstance Instance
+    | BrokenDeclaration
+
+
+{-| What it is, and above that its type, if that is written. They have the same name.
 -}
 type alias Definition =
-    { annotation : Maybe Type, name : Name, parameters : List Pattern, body : Expression }
+    { annotation : Maybe Annotation, equation : Equation }
 
 
-{-| `type Name parameters = Constructor …`
+{-| `name : type`
+-}
+type alias Annotation =
+    { span : Span, name : Name, type_ : Qualified }
+
+
+{-| `name parameters = body`
+-}
+type alias Equation =
+    { span : Span, name : Name, parameters : List Pattern, body : Expression }
+
+
+{-| `type Name parameters = Constructor … | …`
 -}
 type alias Union =
-    { name : Name, parameters : List Name, constructors : List Constructor }
+    { name : Name, parameters : List Name, constructors : List Constructor, deriving : Maybe Deriving }
+
+
+{-| `deriving (Eq, Ord)`
+-}
+type alias Deriving =
+    { span : Span, classes : List ClassName }
 
 
 {-| -}
 type alias Constructor =
-    { name : Name, fields : List Type }
+    { span : Span, name : Name, fields : List Type }
+
+
+{-| `type alias Name parameters = type`
+-}
+type alias Alias =
+    { name : Name, parameters : List Name, type_ : Type }
+
+
+{-| `class context => Name parameter where …`
+-}
+type alias Class =
+    { context : Maybe Context, name : Name, parameter : Name, methods : List Method }
+
+
+{-| The type of a method, and what it is where an instance does not say it.
+-}
+type alias Method =
+    { annotation : Annotation, default : Maybe Equation }
+
+
+{-| `instance context => Class type where …`
+-}
+type alias Instance =
+    { context : Maybe Context, head : Constraint, methods : List Equation }
+
+
+{-| `infix left 6 (+) = add`
+-}
+type alias Infix =
+    { span : Span, side : Side, precedence : Int, operator : Name, function : Name }
+
+
+{-| Whether `a - b - c` is `(a - b) - c`, or `a - (b - c)`, or neither may be written.
+-}
+type Side
+    = ToTheLeft
+    | ToTheRight
+    | ToNeither
+
+
+
+-- EXPRESSIONS
 
 
 {-| -}
@@ -71,22 +185,59 @@ type Expression
     = Expression Span Form
 
 
-{-| A name has the module it is said to be from, as in `String.fromInt`.
+{-| A name has the module it is said to be from, as in `String.fromInt`. `OperatorName` is `(+)`, `Accessor` is `.x`, and `Access` is `point.x`.
 
-`Operators` has the first operand, and then each operator with the operand after it. Which of them belong together is a question of what the operators mean.
+`Operators` has the first operand, and then each operator with the operand after it. Which of them belong together is a question of what the operators mean. A `Tuple` has two parts or more.
+
+What a `do` comes to is its last line, which is an expression, and so it stands apart from the others.
 
 -}
 type Form
     = Whole Int
+    | Fraction Float
     | Text String
+    | Character Char
     | Variable (Maybe String) String
+    | OperatorName String
+    | Accessor Name
+    | Access Expression Name
     | Call Expression (List Expression)
     | Negate Expression
     | Operators Expression (List ( Name, Expression ))
     | If Expression Expression Expression
     | Case Expression (List ( Pattern, Expression ))
-    | Let (List Definition) Expression
+    | Let (List Binding) Expression
+    | Do (List Step) Expression
+    | Lambda (List Pattern) Expression
+    | Unit
+    | Parentheses Expression
+    | Tuple (List Expression)
+    | ListOf (List Expression)
+    | Record (List Field)
+    | Update Name (List Field)
     | Broken
+
+
+{-| What a `let` has: `x = 1`, or `( a, b ) = pair`.
+-}
+type Binding
+    = Defined Definition
+    | Taken Span Pattern Expression
+
+
+{-| A line of a `do` before the last one: `x <- e`, `let …`, or an expression by itself.
+-}
+type Step
+    = BindStep Span Pattern Expression
+    | LetStep Span (List Binding)
+    | RunStep Expression
+
+
+{-| `Shared` is `{ name }`, which is short for `{ name = name }`.
+-}
+type Field
+    = Assigned Name Expression
+    | Shared Name
 
 
 {-| -}
@@ -94,14 +245,51 @@ type Pattern
     = Pattern Span PatternForm
 
 
-{-| -}
+{-| `Conses` is `a :: b :: rest` with all its parts, two or more, and a `TuplePattern` has that many too.
+-}
 type PatternForm
     = Anything
     | Bind String
+    | As Pattern Name
     | Construct (Maybe String) String (List Pattern)
     | WholePattern Int
     | TextPattern String
+    | CharacterPattern Char
+    | UnitPattern
+    | ParenthesesPattern Pattern
+    | TuplePattern (List Pattern)
+    | ListPattern (List Pattern)
+    | Conses (List Pattern)
+    | RecordPattern (List Name)
     | BrokenPattern
+
+
+
+-- TYPES
+
+
+{-| `(Eq a, Ord b) => type`, or only the type.
+-}
+type alias Qualified =
+    { context : Maybe Context, type_ : Type }
+
+
+{-| What has to be so for the types in what follows. There is one constraint at least.
+-}
+type alias Context =
+    { span : Span, constraints : List Constraint }
+
+
+{-| `Eq a`: the type has an instance of the class.
+-}
+type alias Constraint =
+    { span : Span, class : ClassName, type_ : Type }
+
+
+{-| A class as it is named where it is used, with its module if that is said.
+-}
+type alias ClassName =
+    { span : Span, home : Maybe String, text : String }
 
 
 {-| -}
@@ -109,9 +297,14 @@ type Type
     = Type Span TypeForm
 
 
-{-| -}
+{-| A variable can have arguments too: `f a`. `Arrows` is `a -> b -> c` with all its parts, two or more. A record may say that it is another one with more fields: `{ r | x : Int }`.
+-}
 type TypeForm
-    = TypeVariable String
+    = TypeVariable String (List Type)
     | Named (Maybe String) String (List Type)
-    | Arrow Type Type
+    | Arrows (List Type)
+    | UnitType
+    | ParenthesesType Type
+    | TupleType (List Type)
+    | RecordType (Maybe Name) (List ( Name, Type ))
     | BrokenType

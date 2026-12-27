@@ -27,6 +27,7 @@ type Kind
     | BadName
     | BadNumber
     | UnknownEscape
+    | BadCharacter
     | UnknownName
     | UnknownType
     | UnknownConstructor
@@ -94,6 +95,9 @@ describe kind =
 
         UnknownEscape ->
             ( 1013, "UNKNOWN ESCAPE" )
+
+        BadCharacter ->
+            ( 1014, "BAD CHARACTER" )
 
         UnknownName ->
             ( 3001, "UNKNOWN NAME" )

@@ -1,237 +1,223 @@
-module Syntax.Parse exposing (parse)
+module Syntax.Parse exposing (File, parse)
 
 {-| Makes a tree of the words, by the grammar of chapter 3 of the specification.
 
 Each rule of the grammar is a function here, which looks at the next word to choose, and calls the functions of the rules it is made of: this is _recursive descent_. The rule stands above it in the notation of the
 specification, where `[ ]` is what may be missing, `{ }` what may be there several times, and a word in quotes stands for itself.
 
-Here are the rules for a file and what is declared in it. Those for types, patterns and expressions are in modules of their own, below this one, and `Syntax.Rule` has what they share.
+Here are the rules for a file. Those for declarations, types, patterns and expressions are in modules of their own, below this one, and `Syntax.Rule` has what they share.
 
 Columns and mistakes are the business of `Syntax.Reader`. Where the grammar and the words do not fit, a function calls `fail` and gives something `Broken`.
 
-@docs parse
+@docs File, parse
 
 -}
 
 import Problem exposing (Kind(..), Problem)
 import State exposing (succeed)
 import Syntax exposing (..)
-import Syntax.Parse.Expression exposing (definition)
-import Syntax.Parse.Type exposing (isVariable, startsType, typeTerm)
-import Syntax.Reader as Reader exposing (Reader, block, fail, isFirst, look, lookAfter, take, unless)
-import Syntax.Rule exposing (lowerName, mark, separated, several, upperName, word)
+import Syntax.Parse.Declaration exposing (declaration, infix)
+import Syntax.Reader as Reader exposing (Reader, isAhead, isAtEnd, items, join, look, lookAfter, spanned, take, unless)
+import Syntax.Rule exposing (broken, lowerName, mark, moduleName, operatorName, separated, upperName, word)
 import Syntax.Token exposing (Mark(..), Token(..))
-import Syntax.Word as Word
+import Syntax.Word as Word exposing (Word)
 
 
-{-| The tree of a file, and its mistakes.
+{-| All that is known of a file by reading it. The words, one after the other, are the text, and what the tree does not say is in them.
 -}
-parse : String -> ( Module, List Problem )
+type alias File =
+    { source : String, words : List Word, tree : Module, problems : List Problem }
+
+
+{-| Reads the text of a file.
+-}
+parse : String -> File
 parse source =
-    Reader.read file (Word.words source)
+    let
+        words =
+            Word.words source
+
+        ( tree, problems ) =
+            Reader.read file words
+    in
+    { source = source, words = words, tree = tree, problems = problems }
 
 
 
 -- A FILE
 
 
-{-| File = [ Header ] { Declaration }. Everything in a file is an item of one block at the first column.
+{-| File = [ Header ] { Import } { Infix } Declaration { Declaration }. Each of them begins at the first column.
 -}
 file : Reader Module
 file =
     do
-        parts <- block 1 (\_ -> True) part
-        left <- look
-        unless (left == Nothing) Syntax "expected this at the start of the line, as everything before it"
-        case parts of
-            (Header name) :: rest ->
-                succeed { name = name, declarations = List.filterMap declared rest }
-
-            _ ->
-                succeed { name = "Main", declarations = List.filterMap declared parts }
-
-
-type Part
-    = Header String
-    | Declaration Declaration
+        isAtStart <- isAtEnd
+        unless isAtStart Indentation "expected this at the start of the line"
+        headers <- items 1 (begins "module") header
+        imports <- items 1 (begins "import") importing
+        infixes <- items 1 isInfix infix
+        declarations <- items 1 (succeed True) declaration
+        unless (not (List.isEmpty declarations)) Syntax "expected a declaration, such as `name = …`"
+        succeed { header = List.head headers, imports = imports, infixes = infixes, declarations = declarations }
 
 
-part : Reader Part
-part =
-    do
-        at <- Reader.column
-        unless (at == 1) Indentation "expected this at the start of the line"
-        documentation
-        beginning <- keyword
-        found <-
-            if beginning == Just "module" then
-                header
-
-            else
-                do
-                    one <- declaration beginning
-                    succeed (Declaration one)
-        left <- look
-        unless (left == Nothing) Syntax "I got stuck here: this does not continue the declaration"
-        succeed found
-
-
-{-| What describes a declaration stands before it. The first one after the header can be that of the module, and another one follows.
+{-| `module`, `import` and others are only something else than a name if they begin a declaration, and are not what is defined there: `import = 1` is fine.
 -}
-documentation : Reader ()
-documentation =
-    do
-        found <- look
-        if found == Just Documentation then
-            do
-                take
-                left <- look
-                unless (left == Nothing) Syntax "expected this on a line of its own, after what describes it"
-                Reader.join
-                documentation
-
-        else
-            succeed ()
-
-
-{-| `type`, `module` and others are only something else than a name if they begin a declaration, and are not what is defined there: `type = 1` is fine.
--}
-keyword : Reader (Maybe String)
-keyword =
+begins : String -> Reader Bool
+begins wanted =
     do
         first <- look
         second <- lookAfter
-        case ( first, second ) of
-            ( _, Just (Mark Equals) ) ->
-                succeed Nothing
-
-            ( _, Just (Mark Colon) ) ->
-                succeed Nothing
-
-            ( Just (Lower Nothing name), _ ) ->
-                succeed
-                    (if List.member name [ "type", "class", "instance", "module", "import", "deriving" ] then
-                        Just name
-
-                     else
-                        Nothing
-                    )
-
-            _ ->
-                succeed Nothing
+        succeed (first == Just (Lower Nothing wanted) && second /= Just (Mark Equals) && second /= Just (Mark Colon))
 
 
-declared : Part -> Maybe Declaration
-declared one =
-    case one of
-        Declaration found ->
-            Just found
-
-        Header _ ->
-            Nothing
-
-
-{-| Header = "module" upper "exposing" "(" ( ".." | lower ) ")"
+{-| `infix left 5 (+) = add` says how an operator is read, and `infix left right = …` defines a function.
 -}
-header : Reader Part
+isInfix : Reader Bool
+isInfix =
+    do
+        isDeclaration <- begins "infix"
+        hasOperator <-
+            isAhead (Mark Open)
+                (\token ->
+                    case token of
+                        Lower Nothing name ->
+                            List.member name [ "infix", "left", "right", "non" ]
+
+                        Number _ ->
+                            True
+
+                        _ ->
+                            False
+                )
+        succeed (isDeclaration && hasOperator)
+
+
+{-| Header = "module" ModuleName "exposing" Exposing [ documentation ], where the last one begins a line.
+-}
+header : Reader Header
 header =
     do
-        isAtStart <- isFirst
-        unless isAtStart Syntax "The header has to be the first in a file"
-        take
-        found <- look
-        case found of
-            Just (Upper home name) ->
-                do
-                    unless (home == Nothing && name == "Main") NotYet "I only know a module `Main` yet"
+        ( span, ( name, names ) ) <-
+            spanned
+                (do
                     take
+                    first <- moduleName
                     word "exposing" "expected `exposing` after the name of the module"
+                    second <- exposing_
+                    succeed ( first, second )
+                )
+        isDone
+        isDocumented <- join ((==) Documentation)
+        describes <-
+            if isDocumented then
+                do
+                    ( place, _ ) <- spanned take
+                    isDone
+                    succeed (Just place)
+
+            else
+                succeed Nothing
+        succeed { span = span, name = name, exposed = names, documentation = describes }
+
+
+isDone : Reader ()
+isDone =
+    do
+        isAlone <- isAtEnd
+        unless isAlone Syntax "I got stuck here: this does not belong to the line"
+
+
+{-| Import = "import" ModuleName [ "as" upper ] [ "exposing" Exposing ]
+-}
+importing : Reader Import
+importing =
+    do
+        ( span, new ) <-
+            spanned
+                (do
+                    take
+                    name <- moduleName
+                    next <- look
+                    alias <-
+                        if next == Just (Lower Nothing "as") then
+                            do
+                                take
+                                State.map Just upperName
+
+                        else
+                            succeed Nothing
+                    after <- look
+                    names <-
+                        if after == Just (Lower Nothing "exposing") then
+                            do
+                                take
+                                State.map Just exposing_
+
+                        else
+                            succeed Nothing
+                    succeed (\place -> { span = place, name = name, alias = alias, exposed = names })
+                )
+        isDone
+        succeed (new span)
+
+
+{-| Exposing = "(" ( ".." | Exposed { "," Exposed } ) ")"
+-}
+exposing_ : Reader Exposing
+exposing_ =
+    do
+        ( span, found ) <-
+            spanned
+                (do
                     mark Open "expected `(` and the names that others may use"
-                    exposed <- look
-                    unless (exposed == Just (Operator "..") || exposed == Just (Lower Nothing "main")) NotYet "I only know a module that exposes `main` or `..` yet"
-                    take
-                    others <- look
-                    unless (others /= Just (Mark Comma)) NotYet "I only know a module that exposes `main` or `..` yet"
-                    mark Close "expected `)`"
-                    succeed (Header name)
+                    next <- look
+                    if next == Just (Operator "..") then
+                        do
+                            take
+                            mark Close "expected `)`"
+                            succeed Nothing
 
-            _ ->
-                do
-                    fail Syntax "expected the name of the module"
-                    succeed (Header "Main")
-
-
-
--- DECLARATIONS
+                    else
+                        do
+                            names <- separated (Mark Comma) exposed
+                            mark Close "expected `)`, or `,` and another name"
+                            succeed (Just names)
+                )
+        succeed (Maybe.map (Only span) found |> Maybe.withDefault (Everything span))
 
 
-{-| Declaration = "type" Union | Definition
+{-| Exposed = lower | "(" operator ")" | upper [ "(" ".." ")" ]
 -}
-declaration : Maybe String -> Reader Declaration
-declaration beginning =
+exposed : Reader Exposed
+exposed =
     do
-        found <- look
-        case ( beginning, found ) of
-            ( Just "type", _ ) ->
+        next <- look
+        case next of
+            Just (Lower Nothing _) ->
+                State.map ExposedValue lowerName
+
+            Just (Mark Open) ->
                 do
                     take
-                    declaring <- union
-                    succeed (Maybe.map Declare declaring |> Maybe.withDefault BrokenDeclaration)
+                    State.map ExposedOperator operatorName
 
-            ( Just "deriving", _ ) ->
-                do
-                    fail Syntax "`deriving` belongs to the type before it, and so has to be further to the right"
-                    succeed BrokenDeclaration
-
-            ( Just name, _ ) ->
-                do
-                    fail NotYet ("I do not know `" ++ name ++ "` yet")
-                    succeed BrokenDeclaration
-
-            ( Nothing, Just (Lower Nothing _) ) ->
-                do
-                    defining <- definition
-                    succeed (Define defining)
-
-            _ ->
-                do
-                    fail Syntax "expected a declaration, such as `name = …`"
-                    succeed BrokenDeclaration
-
-
-{-| Union = upper { lower } "=" Constructor { "|" Constructor }
--}
-union : Reader (Maybe Union)
-union =
-    do
-        found <- look
-        case found of
             Just (Upper Nothing _) ->
                 do
                     name <- upperName
-                    parameters <- several isVariable lowerName
-                    mark Equals "expected `=` and the constructors of the type"
-                    constructors <- separated (Mark Bar) constructor
                     after <- look
-                    unless (after /= Just (Lower Nothing "deriving")) NotYet "I do not know `deriving` yet"
-                    succeed (Just { name = name, parameters = parameters, constructors = constructors })
+                    if after == Just (Mark Open) then
+                        do
+                            take
+                            dots <- look
+                            unless (dots == Just (Operator "..")) Syntax "expected `..`, for all constructors of the type"
+                            take
+                            mark Close "expected `)`"
+                            succeed (ExposedUnion name)
 
-            Just (Lower Nothing "alias") ->
-                do
-                    fail NotYet "I do not know `type alias` yet"
-                    succeed Nothing
+                    else
+                        succeed (ExposedType name)
 
             _ ->
-                do
-                    fail Syntax "expected the name of the type, which begins with a capital letter"
-                    succeed Nothing
-
-
-{-| Constructor = upper { TypeTerm }
--}
-constructor : Reader Constructor
-constructor =
-    do
-        name <- upperName
-        fields <- several startsType typeTerm
-        succeed { name = name, fields = fields }
+                broken Syntax "expected a name that others may use" (ExposedValue { span = { from = 0, to = 0 }, text = "" })

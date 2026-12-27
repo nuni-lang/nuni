@@ -7,6 +7,7 @@ module Meaning.Resolve.Type exposing (Arities, union, annotated)
 -}
 
 import Dict exposing (Dict)
+import Impossible exposing (impossible)
 import Meaning exposing (..)
 import Meaning.Resolve.Naming exposing (Naming, once, plural, qualified, tell)
 import Problem exposing (Kind(..))
@@ -65,7 +66,7 @@ annotation known variables (Syntax.Type span form) =
             annotation known variables
     in
     case form of
-        Syntax.TypeVariable name ->
+        Syntax.TypeVariable name [] ->
             do
                 if Maybe.map (List.member name) variables == Just False then
                     tell UnknownVariable span ("The type has no parameter `" ++ name ++ "`")
@@ -74,11 +75,18 @@ annotation known variables (Syntax.Type span form) =
                     succeed ()
                 succeed (Variable name)
 
-        Syntax.Arrow from to ->
+        Syntax.Arrows parts ->
             do
-                left <- again from
-                right <- again to
-                succeed (Applied "->" [ left, right ])
+                found <- each again parts
+                case List.reverse found of
+                    result :: before ->
+                        succeed (List.foldl (\from to -> Applied "->" [ from, to ]) result before)
+
+                    [] ->
+                        impossible "an arrow has two sides"
+
+        Syntax.ParenthesesType inner ->
+            again inner
 
         Syntax.Named home name arguments ->
             do
@@ -97,6 +105,18 @@ annotation known variables (Syntax.Type span form) =
         Syntax.BrokenType ->
             succeed Unclear
 
+        Syntax.TypeVariable _ _ ->
+            mistaken NotYet span "I do not know variables that take types yet"
+
+        Syntax.UnitType ->
+            mistaken NotYet span "I do not know `()` yet"
+
+        Syntax.TupleType _ ->
+            mistaken NotYet span "I do not know tuples yet"
+
+        Syntax.RecordType _ _ ->
+            mistaken NotYet span "I do not know records yet"
+
 
 mistaken : Kind -> Span -> String -> State Naming Annotation
 mistaken kind span message =
@@ -109,21 +129,30 @@ mistaken kind span message =
 -}
 annotated : Arities -> Syntax.Definition -> State Naming (Maybe Annotation)
 annotated known written =
+    let
+        { name, parameters } =
+            written.equation
+    in
     case written.annotation of
         Nothing ->
             succeed Nothing
 
-        Just type_ ->
+        Just { type_ } ->
             do
-                found <- annotation known Nothing type_
-                if not (allows (List.length written.parameters) found) then
-                    do
-                        tell BadAnnotation written.name.span ("The type of `" ++ written.name.text ++ "` has fewer parameters than the " ++ String.fromInt (List.length written.parameters) ++ " it is defined with")
+                case type_.context of
+                    Just { span } ->
+                        tell NotYet span "I do not know classes yet"
 
-                        succeed Nothing
+                    Nothing ->
+                        succeed ()
+                found <- annotation known Nothing type_.type_
+                if allows (List.length parameters) found then
+                    succeed (Just found)
 
                 else
-                    succeed (Just found)
+                    do
+                        tell BadAnnotation name.span ("The type of `" ++ name.text ++ "` has fewer parameters than the " ++ String.fromInt (List.length parameters) ++ " it is defined with")
+                        succeed Nothing
 
 
 {-| Whether a definition with so many parameters can have this type. Who does not know a part of it does not know what it would take.

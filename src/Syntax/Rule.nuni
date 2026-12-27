@@ -1,10 +1,27 @@
-module Syntax.Rule exposing (taking, broken, mark, word, several, separated, inParentheses, lowerName, upperName, isLower)
+module Syntax.Rule exposing
+    ( taking, broken, mark, word, several, separated, enclosed
+    , lowerName, upperName, moduleName, fieldName, operatorName
+    , isLower, isOperator
+    )
 
 {-| What many rules of the grammar are made of.
 
-A rule is a `Reader`. These are the small ones, and the ways to make a larger one of another: `several`, `separated` and `inParentheses` are the `{ }`, the lists and the parentheses in the notation of the specification.
+A rule is a `Reader`. These are the small ones, and the ways to make a larger one of another: `several`, `separated` and `enclosed` are the `{ }`, the lists and the brackets in the notation of the specification.
 
-@docs taking, broken, mark, word, several, separated, inParentheses, lowerName, upperName, isLower
+
+# Words and signs
+
+@docs taking, broken, mark, word
+
+
+# Names
+
+@docs lowerName, upperName, moduleName, fieldName, operatorName, isLower, isOperator
+
+
+# Rules made of rules
+
+@docs several, separated, enclosed
 
 -}
 
@@ -92,6 +109,10 @@ expect wanted message =
 -- NAMES
 
 
+
+-- NAMES
+
+
 {-| -}
 lowerName : Reader Name
 lowerName =
@@ -102,6 +123,97 @@ lowerName =
 upperName : Reader Name
 upperName =
     called upper "expected a name with a capital letter"
+
+
+{-| `Json.Decode`, as one text.
+-}
+moduleName : Reader Name
+moduleName =
+    called
+        (\token ->
+            case token of
+                Upper home text ->
+                    Just (Maybe.map (\before -> before ++ "." ++ text) home |> Maybe.withDefault text)
+
+                _ ->
+                    Nothing
+        )
+        "expected the name of a module"
+
+
+{-| The name of a field, which may be a word such as `if` as well.
+-}
+fieldName : Reader Name
+fieldName =
+    called
+        (\token ->
+            case token of
+                Mark If ->
+                    Just "if"
+
+                Mark Then ->
+                    Just "then"
+
+                Mark Else ->
+                    Just "else"
+
+                Mark Case ->
+                    Just "case"
+
+                Mark Of ->
+                    Just "of"
+
+                Mark Let ->
+                    Just "let"
+
+                Mark In ->
+                    Just "in"
+
+                Mark Do ->
+                    Just "do"
+
+                _ ->
+                    lower token
+        )
+        "expected the name of a field"
+
+
+{-| An operator in parentheses, with nothing between them: `(+)`. The `(` is taken already.
+-}
+operatorName : Reader Name
+operatorName =
+    do
+        found <- look
+        isWhole <- isOperator
+        case ( isWhole, found ) of
+            ( True, Just (Operator text) ) ->
+                do
+                    ( span, _ ) <- spanned take
+                    take
+                    succeed { span = span, text = text }
+
+            _ ->
+                do
+                    fail Syntax "expected an operator and `)` right after `(`"
+                    succeed { span = { from = 0, to = 0 }, text = "" }
+
+
+{-| Whether right after a `(` there is an operator and a `)`.
+-}
+isOperator : Reader Bool
+isOperator =
+    do
+        first <- look
+        second <- lookAfter
+        isTight <- Reader.touches
+        succeed
+            (case ( first, second, isTight ) of
+                ( Just (Operator _), Just (Mark Close), ( True, True ) ) ->
+                    True
+
+                _ ->
+                    False
+            )
 
 
 called : (Token -> Maybe String) -> String -> Reader Name
@@ -184,28 +296,17 @@ separated separator one =
             succeed [ first ]
 
 
-{-| "(" … ")". What has a comma or nothing in it is something else, which this compiler does not know.
+{-| What stands between brackets, with commas: none, one or more. The bracket that opens is taken already.
 -}
-inParentheses : String -> Reader a -> Reader a
-inParentheses others one =
+enclosed : Mark -> String -> Reader a -> Reader (List a)
+enclosed close message one =
     do
-        take
-        first <- look
-        second <- lookAfter
-        case ( first, second ) of
-            ( Just (Mark Close), _ ) ->
-                fail NotYet "I do not know `()` yet"
-
-            ( Just (Operator _), Just (Mark Close) ) ->
-                fail NotYet "I do not know operators as functions yet"
-
-            _ ->
-                succeed ()
-        inner <- one
         next <- look
-        if next == Just (Mark Comma) then
-            fail NotYet ("I do not know " ++ others ++ " yet")
+        found <-
+            if next == Just (Mark close) then
+                succeed []
 
-        else
-            mark Close "expected `)`, or an operator"
-        succeed inner
+            else
+                separated (Mark Comma) one
+        mark close message
+        succeed found

@@ -5,6 +5,7 @@ module Main exposing (main)
     compiler check FILE             tells what is wrong
     compiler check --short FILE     the same, a line for each: CODE LINE:COLUMN-LINE:COLUMN
     compiler build FILE OUT         makes a program
+    compiler syntax FILE            shows the tree of a file, for our own tests
 
 -}
 
@@ -16,6 +17,8 @@ import Path exposing (Path)
 import Problem exposing (Problem)
 import Process
 import Source
+import Syntax.Outline
+import Syntax.Parse
 import Task exposing (Task)
 
 
@@ -40,6 +43,15 @@ main =
                         Compile.compile source
                 tell (Problem.toString { path = file, source = source }) result
                 build (Result.withDefault "" result) out
+
+        [ "syntax", file ] ->
+            do
+                source <- read file
+                let
+                    { tree, problems } =
+                        Syntax.Parse.parse source
+                tell (short source) (if List.isEmpty problems then Ok () else Err problems)
+                Console.print (Syntax.Outline.outline tree)
 
         _ ->
             Task.fail "compiler check [--short] FILE\ncompiler build FILE OUT"
