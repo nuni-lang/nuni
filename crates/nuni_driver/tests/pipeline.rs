@@ -216,8 +216,8 @@ fn a_long_wrong_main_type_is_shown_within_the_message_bounds() {
     // E6-D5: `main`'s wrong type prints within the bounds of every printed type (60 nodes,
     // 400 bytes), not whole: here 400 variables, over 2,000 bytes unbounded.
     let params: Vec<String> = (0..400).map(|i| format!("x{i}")).collect();
-    let src = format!("module M exposing (..)\n\n\nmain =\n    \\{} -> ()\n", params.join(" "));
-    let (out, _) = analyze_src(&src, "M");
+    let src = format!("module Main exposing (..)\n\n\nmain =\n    \\{} -> ()\n", params.join(" "));
+    let (out, _) = analyze_src(&src, "Main");
     let main: Vec<_> = out.diagnostics.iter().filter(|d| d.phase == Phase::Main).collect();
     assert_eq!(main.len(), 1, "{:?}", out.diagnostics);
     assert_eq!(main[0].code, codes::BAD_MAIN_TYPE);
@@ -257,6 +257,9 @@ fn main_is_checked_for_its_type_and_its_recursion() {
     // A clean `main` after a broken one (S3) is checked, the broken one passes.
     let broken_first = "main : Int\nmain =\n    (\n\n\nmain =\n    ()\n";
     assert_eq!(main("M", broken_first).0, vec![codes::BAD_MAIN_TYPE]);
+    // A function is one like any other, but in `Main`; elsewhere what is no function is checked.
+    assert_eq!(main("M", "main x =\n    x\n"), (vec![], 0));
+    assert_eq!(main("Main", "main x =\n    x\n"), (vec![codes::BAD_MAIN_TYPE], 1));
     // Another name is not checked.
     assert_eq!(main("M", "mains =\n    ()\n"), (vec![], 0));
 }

@@ -13,14 +13,14 @@ import Tree exposing (Tree)
 import Type exposing (Scheme, Type(..))
 
 
-{-| A task may repeat itself. For any other main, report recursion before
+{-| A function named `main` is one like any other, but in the module `Main`. A task may repeat itself. For any other main, report recursion before
 looking at the type, even when its annotation did not resolve.
 -}
 check : Tree -> Module -> Typed -> List Report -> List Report
 check tree resolved typed earlier =
     let
         one definition ( _, scheme ) =
-            if definition.name /= "main" || runnable scheme then
+            if definition.name /= "main" || runnable scheme || resolved.name /= "Main" && isFunction scheme.tipe then
                 Nothing
 
             else if recursive resolved definition then
@@ -41,6 +41,16 @@ isAnything : Type v -> Bool
 isAnything tipe =
     case tipe of
         Variable _ ->
+            True
+
+        _ ->
+            False
+
+
+isFunction : Type v -> Bool
+isFunction tipe =
+    case tipe of
+        Function _ _ ->
             True
 
         _ ->

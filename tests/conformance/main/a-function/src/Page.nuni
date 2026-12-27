@@ -1,0 +1,9 @@
+-- nuni-test: main.type
+-- expect: accept
+-- expect-type: main : nuni/core:String.String -> nuni/core:String.String
+module Page exposing (..)
+
+
+main : String -> String
+main text =
+    text

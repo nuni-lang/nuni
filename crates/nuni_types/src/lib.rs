@@ -118,6 +118,7 @@ pub fn check(hir: Hir, canon: Vec<Diagnostic>, input: &TypesInput<'_>) -> Module
                 &tainted,
                 infer::core_class(&ifaces, CoreClass::Num),
                 earlier_errors || !typed.hir.flagged.is_empty(),
+                input.interner.resolve(input.canonical.module) == "Main",
             ));
         }
     }

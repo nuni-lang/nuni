@@ -65,8 +65,7 @@ attribute : String -> String -> Attribute
 Where it differs from Elm:
 
 - No events, `map`, `lazy` or `keyed`: they are for a page that changes while it is open.
-- `Attr.type`, not `type_`, as keywords are words where they mean nothing. `Html.main` too, once `nuni check` lets a module other than the
-  one that is run have a `main` of any type: a rule of the [language](spec/04-modules.md) to be changed in both compilers.
+- `Attr.type`, not `type_`, as keywords are words where they mean nothing. `Html.main` too.
 - `input` and its like take no children, as they cannot have any.
 - `document` writes the doctype, the character set and the viewport, which all forget once.
 

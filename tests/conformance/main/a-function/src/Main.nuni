@@ -1,0 +1,10 @@
+-- nuni-test: main.type
+-- expect: accept
+-- expect-type: main : nuni/core:String.String
+module Main exposing (..)
+
+import Page
+
+
+main =
+    Page.main "a"

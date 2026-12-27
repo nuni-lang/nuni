@@ -9,7 +9,8 @@ use crate::messages;
 /// The `main` diagnostics of a module: one per definition named `main` that is not one
 /// (more than one only beside a Names error, as when a broken file repeats it). A `main`
 /// whose type holds the poison type passes: its error is reported where it arose. `num` is the
-/// class of numbers, if the module sees it.
+/// class of numbers, if the module sees it, and `named` whether the module is `Main`: elsewhere a
+/// function is one like any other.
 pub(crate) fn check_main(
     typed: &TypedIr,
     file: FileId,
@@ -17,9 +18,12 @@ pub(crate) fn check_main(
     tainted: &[bool],
     num: Option<GlobalRef>,
     earlier_errors: bool,
+    named: bool,
 ) -> Vec<Diagnostic> {
     let hir = &typed.hir;
-    let mains = hir.defs.iter_enumerated().filter(|(_, d)| d.name == Symbol::MAIN);
+    let is_function = |d| matches!(typed.types.view(typed.types.unalias(typed.def_scheme[d].ty)), TypeView::Fn(..));
+    let mains = (hir.defs.iter_enumerated())
+        .filter(|&(d, def)| def.name == Symbol::MAIN && (named || !is_function(d)));
     mains.filter_map(|(d, _)| check(typed, d, file, interner, tainted, num, earlier_errors)).collect()
 }
 

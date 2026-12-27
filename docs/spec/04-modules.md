@@ -59,8 +59,9 @@ dependency's module shadows has no note, and a module with syntax errors is deci
 
 ## `main`
 
-A module that defines a top-level `main`, whatever the module's name, is checked as a program entry
-point. Each error is at `main`'s name. A `main` whose type has an error elsewhere is not checked for
+A module that defines a top-level `main` is checked as a program entry point, whatever the module's name. Only a `main`
+that is a function is one like any other, such as an element of a page, unless the module is named `Main`; a program cannot
+begin with it. Each error is at `main`'s name. A `main` whose type has an error elsewhere is not checked for
 its type.
 
 <a id="main.type"></a>
