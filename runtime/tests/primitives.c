@@ -232,8 +232,6 @@ static void nuni_program(void) {
            "minimum signed integer divided by -1");
     expect(nuni_mod_by(INT64_MIN, 1) == INT64_MIN + 1, "minimum modulus");
     expect(nuni_pow(-1, INT64_MIN) == 1 && nuni_pow(2, INT64_MAX) == 0, "large exponents");
-    expect(nuni_div(INT64_MIN, 0) == 0 && nuni_mod_by(0, -7) == 0 &&
-           nuni_remainder_by(0, 7) == 0, "zero divisors");
     expect(nuni_shift_left(-1, 1) == INT64_MIN && nuni_shift_right_logical(32, -1) == UINT32_MAX &&
            nuni_shift_right_logical(65, -1) == INT64_MAX && nuni_shift_right(63, INT64_MIN) == -1 &&
            nuni_shift_left(64, INT64_MIN) == INT64_MIN, "masked 64-bit shifts");

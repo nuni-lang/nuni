@@ -25,7 +25,8 @@ drop a call that can reach an impure host function. It works that out itself; ty
 
 - `main` is a `Task String ()`, or a `String` to print. A failure prints its `String` to stderr and
   exits with 1.
-- `Int` is 64-bit and wraps; `Bitwise` works on all 64 bits. Division and remainder by zero give 0.
+- `Int` is 64-bit and wraps; `Bitwise` works on all 64 bits. Division and remainder by zero stop the program: a
+  0 would be a wrong number that nobody notices.
 - A value belongs to one thread, so counts are not atomic. A program has one that runs the program, and a
   server more (see *Servers*). I/O overlaps through each one's event loop.
   Blocking calls (files, names, processes) go to a small pool that never touches its values.

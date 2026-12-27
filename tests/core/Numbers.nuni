@@ -19,7 +19,7 @@ main =
     in
     String.join "\n"
         [ ints [ largest + 1, negate smallest, abs smallest, smallest // -1, 2 ^ 64, 3 ^ -2 ]
-        , ints [ -7 // 2, 7 // -2, 4 // 0, modBy 4 -7, modBy -4 7, modBy 0 -7, remainderBy 4 -7, remainderBy -4 7, remainderBy 0 7 ]
+        , ints [ -7 // 2, 7 // -2, modBy 4 -7, modBy -4 7, remainderBy 4 -7, remainderBy -4 7 ]
         , ints [ round -2.5, round 2.5, floor -2.1, ceiling -2.1, truncate -2.9, round (0 / 0), truncate (1 / 0), floor (-1 / 0) ]
         , ints
             [ Bitwise.and -1 4294967295

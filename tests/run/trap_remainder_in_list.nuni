@@ -1,0 +1,10 @@
+module Main exposing (main)
+
+
+main : String
+main =
+    [ 3, 2, 1, 0 ]
+        |> List.map (\n -> remainderBy n 7)
+        |> List.map (\n -> n // 2)
+        |> List.length
+        |> String.fromInt

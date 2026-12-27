@@ -56,14 +56,17 @@ pub(crate) fn call(p: Prim, heap: &mut Heap, args: &[Value]) -> Result<Value, Tr
         Prim::Add => Ok(Value::Int(int(0)?.wrapping_add(int(1)?))),
         Prim::Sub => Ok(Value::Int(int(0)?.wrapping_sub(int(1)?))),
         Prim::Mul => Ok(Value::Int(int(0)?.wrapping_mul(int(1)?))),
-        Prim::Div => {
+        Prim::Div | Prim::DivLiteral => {
             let (a, b) = (int(0)?, int(1)?);
-            Ok(Value::Int(if b == 0 { 0 } else { a.wrapping_div(b) }))
+            if b == 0 { Err(Trap::DivisionByZero) } else { Ok(Value::Int(a.wrapping_div(b))) }
         }
-        Prim::ModBy | Prim::RemainderBy => {
+        Prim::ModBy | Prim::RemainderBy | Prim::ModByLiteral | Prim::RemainderByLiteral => {
             let (m, x) = (int(0)?, int(1)?);
-            let r = if m == 0 { 0 } else { x.wrapping_rem(m) };
-            Ok(Value::Int(if p == Prim::ModBy && r != 0 && (r < 0) != (m < 0) { r + m } else { r }))
+            if m == 0 {
+                return Err(Trap::DivisionByZero);
+            }
+            let r = x.wrapping_rem(m);
+            Ok(Value::Int(if matches!(p, Prim::ModBy | Prim::ModByLiteral) && r != 0 && (r < 0) != (m < 0) { r + m } else { r }))
         }
         Prim::Negate => Ok(Value::Int(int(0)?.wrapping_neg())),
         Prim::Pow => Ok(Value::Int(pow(int(0)?, int(1)?))),
@@ -440,15 +443,12 @@ mod tests {
             (Prim::Mul, max, 2, -2),
             (Prim::Div, min, -1, min),
             (Prim::Div, -7, 2, -3),
-            (Prim::Div, 3, 0, 0),
             (Prim::RemainderBy, -1, min, 0),
             (Prim::RemainderBy, -4, 5, 1),
             (Prim::ModBy, -4, 5, -3),
             (Prim::Pow, 2, 64, 0),
             (Prim::Pow, -1, max, -1),
             (Prim::Pow, 3, -1, 0),
-            (Prim::ModBy, 0, 7, 0),
-            (Prim::RemainderBy, 0, min, 0),
             (Prim::BitAnd, max, 1 << 40, 1 << 40),
             (Prim::BitOr, min, 3, min + 3),
             (Prim::BitXor, min, max, -1),
@@ -460,6 +460,9 @@ mod tests {
             (Prim::ShiftRightLogical, 65, min, 1 << 62),
         ] {
             assert_eq!(int(op, a, b), Ok(Value::Int(expected)), "{op:?}");
+        }
+        for (op, a, b) in [(Prim::Div, 3, 0), (Prim::ModBy, 0, 7), (Prim::RemainderBy, 0, min)] {
+            assert_eq!(int(op, a, b), Err(Trap::DivisionByZero), "{op:?}");
         }
     }
 

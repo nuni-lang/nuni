@@ -1,0 +1,29 @@
+module Main exposing (main)
+
+
+{-| Only the branch that divides may stop the program, wherever the compiler moves what is in it.
+-}
+left : Int -> Int -> Int
+left by n =
+    if by == 0 && n < 4 then
+        n
+
+    else
+        modBy by n
+
+
+average : List Int -> Int
+average numbers =
+    case List.length numbers of
+        0 ->
+            0
+
+        count ->
+            List.sum numbers // count
+
+
+main : String
+main =
+    [ List.map (left 0) [ 1, 2, 3 ], List.map (left 3) [ 4, 5, 6 ], List.map average [ [], [ 4, 6 ] ] ]
+        |> List.map (List.map String.fromInt >> String.join " ")
+        |> String.join "\n"

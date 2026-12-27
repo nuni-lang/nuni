@@ -150,17 +150,17 @@ impl Primitive {
                     },
                 )
             }
-            Prim::Div => {
+            Prim::Div | Prim::DivLiteral => {
                 let (a, b) = (int(0)?, int(1)?);
-                Ok(Value::Int(if b == 0 { 0 } else { a.wrapping_div(b) }))
+                if b == 0 { Err(Trap::DivisionByZero) } else { Ok(Value::Int(a.wrapping_div(b))) }
             }
-            Prim::ModBy | Prim::RemainderBy => {
+            Prim::ModBy | Prim::RemainderBy | Prim::ModByLiteral | Prim::RemainderByLiteral => {
                 let (m, x) = (int(0)?, int(1)?);
                 if m == 0 {
-                    return Ok(Value::Int(0));
+                    return Err(Trap::DivisionByZero);
                 }
                 let r = x.wrapping_rem(m);
-                Ok(Value::Int(if p == Prim::ModBy && r != 0 && (r < 0) != (m < 0) {
+                Ok(Value::Int(if matches!(p, Prim::ModBy | Prim::ModByLiteral) && r != 0 && (r < 0) != (m < 0) {
                     r + m
                 } else {
                     r
@@ -449,13 +449,10 @@ mod tests {
             (Prim::Mul, i64::MAX, 2, -2),
             (Prim::Div, i64::MIN, -1, i64::MIN),
             (Prim::Div, -7, 2, -3),
-            (Prim::Div, 7, 0, 0),
             (Prim::RemainderBy, 3, -7, -1),
             (Prim::ModBy, 3, -7, 2),
             (Prim::Pow, -1, i64::MIN, 1),
             (Prim::Pow, 2, 63, i64::MIN),
-            (Prim::ModBy, 0, i64::MIN, 0),
-            (Prim::RemainderBy, 0, 1, 0),
             (Prim::BitAnd, -1, 1 << 48, 1 << 48),
             (Prim::BitOr, 1 << 32, 1, (1 << 32) + 1),
             (Prim::BitXor, i64::MIN, -1, i64::MAX),
@@ -466,6 +463,9 @@ mod tests {
             (Prim::ShiftRightLogical, 1, -1, i64::MAX),
         ] {
             assert_eq!(op(p, a, b), Ok(Value::Int(want)), "{p:?}");
+        }
+        for (p, a, b) in [(Prim::Div, 7, 0), (Prim::ModBy, 0, i64::MIN), (Prim::RemainderBy, 0, 1)] {
+            assert_eq!(op(p, a, b), Err(Trap::DivisionByZero), "{p:?}");
         }
     }
 

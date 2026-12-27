@@ -1,0 +1,15 @@
+module Main exposing (main)
+
+
+{-| Nobody uses what is divided, and it stops the program all the same: a `let` runs where it stands.
+-}
+main : String
+main =
+    let
+        none =
+            List.length (List.filter (\n -> n > 9) [ 1, 2 ])
+
+        unused =
+            12 // none
+    in
+    "never printed"

@@ -9,9 +9,9 @@ COMMANDS
       Builds the program as `build` does and becomes it: what follows the file is its
       arguments, or what follows `--` if there is no file. Its output and its exit status are
       nuni's. A program that stops writes `nuni: trap KIND` on stderr (for todo, followed by
-      its message as written) and exits with its status: todo (12, `Debug.todo`),
+      its message as written) and exits with its status: division-by-zero (11), todo (12, `Debug.todo`),
       incomplete-match (13), function-equality (14: `==` on functions), stack (20: recursion
-      too deep) and out-of-memory (21). `Int` is 64 bits and wraps; dividing by zero gives 0.
+      too deep) and out-of-memory (21). `Int` is 64 bits and wraps.
       NUNI_MEMORY (a size such as 512M) limits the program's memory; the default is the
       machine's or its cgroup's.
       A program of a project also gets the variables in the .env beside nuni.toml, `NAME=value`

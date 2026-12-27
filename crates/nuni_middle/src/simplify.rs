@@ -827,6 +827,10 @@ impl Simplifier {
                 self.changed = true;
                 wrap(params.into_iter().zip(args).collect(), *body)
             }
+            Kind::Prim(p) if let Some((sure, k)) = p.by_literal() && matches!(args.get(k), Some(Term { kind: Kind::Int(n), .. }) if *n != 0) => {
+                self.changed = true;
+                Term::new(Kind::App(Box::new(Term { kind: Kind::Prim(sure), ..f }), args), ty, span)
+            }
             // What works out which function it is, and then calls it: each end is the call.
             Kind::Let(..) | Kind::Switch(..) | Kind::Join { .. } if args.iter().all(Term::is_atom) => {
                 self.changed = true;

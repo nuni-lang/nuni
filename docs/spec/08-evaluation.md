@@ -22,8 +22,7 @@ value the runtime knows how to start (main.type).
 
 Some operations can still fail or surprise at run time:
 
-- `Debug.todo` stops the program, and so does `==` on two functions, which the types accept.
-- `Int` has 64 bits: arithmetic past them wraps, and `Bitwise` works on all of them. `x // 0`, `modBy 0 x` and
-  `remainderBy 0 x` are `0`.
+- `Debug.todo` stops the program, and so do `x // 0`, `modBy 0 x` and `remainderBy 0 x`, also where nothing uses their result.
+- `Int` has 64 bits: arithmetic past them wraps, and `Bitwise` works on all of them.
 - Recursion that is not a tail self-call can exhaust the stack, which stops the program.
 - A `Dict` and a `Set` have their keys in no particular order.

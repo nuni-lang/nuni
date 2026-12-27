@@ -17,12 +17,13 @@ static int64_t nuni_negate(int64_t a) { return nuni_sub(0, a); }
 
 /* C truncates toward zero. Both division and remainder must avoid INT64_MIN / -1. */
 static int64_t nuni_div(int64_t a, int64_t b) {
-    if (b == 0) return 0;
+    if (__builtin_expect(b == 0, 0)) nuni_trap("division-by-zero", 11);
     return b == -1 ? nuni_negate(a) : a / b;
 }
 
 static int64_t nuni_remainder_by(int64_t m, int64_t x) {
-    return m == 0 || m == -1 ? 0 : x % m;
+    if (__builtin_expect(m == 0, 0)) nuni_trap("division-by-zero", 11);
+    return m == -1 ? 0 : x % m;
 }
 
 static int64_t nuni_mod_by(int64_t m, int64_t x) {

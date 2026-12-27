@@ -8,7 +8,7 @@ pub enum Trap {
     /// Integer overflow: `+ - * ^`, `negate` and `abs` at the minimum, `minInt // -1`; and a
     /// `Float` rounded to no `Int` (NaN, an infinity, a value outside `Int`).
     Overflow,
-    /// `//` or `modBy` by zero, and `0 ^ n` for a negative `n`.
+    /// `//`, `modBy` and `remainderBy` by zero.
     DivisionByZero,
     /// `Debug.todo`, with its message.
     Todo(Vec<u8>),

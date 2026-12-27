@@ -222,6 +222,16 @@ impl Prim {
         self.info().name.starts_with("Host.zstd")
     }
 
+    /// The operation, and which of its arguments divides, if that is a literal other than zero.
+    pub fn by_literal(self) -> Option<(Prim, usize)> {
+        match self {
+            Prim::Div => Some((Prim::DivLiteral, 1)),
+            Prim::ModBy => Some((Prim::ModByLiteral, 0)),
+            Prim::RemainderBy => Some((Prim::RemainderByLiteral, 0)),
+            _ => None,
+        }
+    }
+
     /// Its facts.
     pub fn info(self) -> &'static PrimInfo {
         &PRIMS[self as usize]
@@ -258,7 +268,7 @@ macro_rules! prims {
         /// Every operation's facts, in [`Prim`]'s order.
         pub const PRIMS: &[PrimInfo] = &[$(PrimInfo {
             prim: Prim::$prim,
-            pure: !matches!(Prim::$prim, Prim::DebugLog | Prim::Todo | Prim::FnEq | Prim::ListParts | Prim::ListPart) && !host($name),
+            pure: !matches!(Prim::$prim, Prim::DebugLog | Prim::Todo | Prim::FnEq | Prim::Div | Prim::ModBy | Prim::RemainderBy | Prim::ListParts | Prim::ListPart) && !host($name),
             name: $name,
             params: &[$(PrimType::$param $((&PrimType::$arg))?),*],
             result: PrimType::$result $((&PrimType::$rarg))?,
@@ -274,14 +284,21 @@ prims! {
     Sub: "Basics.sub" (Int, Int) -> Int, "nuni_sub";
     /// `Int` multiplication.
     Mul: "Basics.mul" (Int, Int) -> Int, "nuni_mul";
-    /// `//`: `Int` division truncating toward zero, returning zero for a zero divisor.
+    /// `//`: `Int` division truncating toward zero. By zero it stops the program, as the next two.
     Div: "Basics.idiv" (Int, Int) -> Int, "nuni_div";
-    /// `modBy`, returning zero for a zero modulus.
+    /// `modBy`.
     ModBy: "Basics.modBy" (Int, Int) -> Int, "nuni_mod_by";
     /// `Int` negation.
     Negate: "Basics.negate" (Int) -> Int, "nuni_negate";
-    /// Remainder with dividend's sign, zero for a zero divisor.
+    /// Remainder with dividend's sign.
     RemainderBy: "Basics.remainderBy" (Int, Int) -> Int, "nuni_remainder_by";
+    /// [`Prim::Div`] by a literal other than zero, which cannot stop the program: it may be moved and dropped. So for
+    /// the next two ([`Prim::by_literal`]).
+    DivLiteral: "" (Int, Int) -> Int, "nuni_div";
+    /// [`Prim::ModBy`] a literal other than zero.
+    ModByLiteral: "" (Int, Int) -> Int, "nuni_mod_by";
+    /// [`Prim::RemainderBy`] a literal other than zero.
+    RemainderByLiteral: "" (Int, Int) -> Int, "nuni_remainder_by";
     /// Integer powers wrap, with fractional results truncated to zero.
     Pow: "Basics.pow" (Int, Int) -> Int, "nuni_pow";
     /// `Float` addition, IEEE 754 binary64.
@@ -926,10 +943,10 @@ mod tests {
 
     #[test]
     fn effects_and_explicit_traps_are_observable() {
-        for p in [Prim::DebugLog, Prim::Todo, Prim::FnEq] {
+        for p in [Prim::DebugLog, Prim::Todo, Prim::FnEq, Prim::Div, Prim::ModBy, Prim::RemainderBy] {
             assert!(!p.info().pure);
         }
-        assert!(Prim::StrPush.info().pure);
+        assert!(Prim::StrPush.info().pure && Prim::DivLiteral.info().pure);
     }
 
     #[test]
@@ -971,7 +988,7 @@ mod tests {
 
     #[test]
     fn no_two_operations_share_a_primitive_at_one_type() {
-        for (k, a) in PRIMS.iter().enumerate() {
+        for (k, a) in PRIMS.iter().enumerate().filter(|(_, a)| !a.name.is_empty()) {
             for b in &PRIMS[k + 1..] {
                 let overlap =
                     a.params[0] == b.params[0] || a.params[0].is_var() && b.params[0].is_var();
