@@ -3,13 +3,14 @@ module Store exposing (Link, NewLink, User, create, inMemory, list, open, remove
 {-| What the service keeps in its database.
 -}
 
+import Bytes
 import Path exposing (Path)
+import Random
 import Sqlite exposing (Database)
 import Sqlite.Decode as Decode exposing (Decoder)
 import Sqlite.Encode as Encode
 import Target exposing (Target)
 import Task exposing (Task)
-import Token
 
 
 type alias User =
@@ -110,8 +111,7 @@ create owner new database =
                 |> Task.map (\_ -> { code = code, url = url, note = new.note, visits = 0 })
 
         try left =
-            Token.new 4
-                |> Task.andThen insert
+            insert (Bytes.toHex (Random.bytes 4))
                 |> Task.onError
                     (\error ->
                         case error of

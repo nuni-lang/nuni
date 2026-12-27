@@ -1,4 +1,0 @@
-[project]
-name = "nuni/token"
-nuni = "0.1.0-alpha.2"
-exposed = ["Token"]

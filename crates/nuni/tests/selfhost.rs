@@ -82,9 +82,6 @@ fn the_types_in_nuni_agree_with_these() {
         if project != "compiler" {
             files.extend(sources(&root.join("packages/cli/src")));
         }
-        if ["links", "tally"].contains(&project) {
-            files.extend(sources(&root.join("packages/token/src")));
-        }
         if ["site", "tally"].contains(&project) {
             files.extend(sources(&root.join("packages/html/src")));
         }

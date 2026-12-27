@@ -13,12 +13,12 @@ import Http exposing (Request, Response)
 import Json
 import Net
 import Path
+import Random
 import Size
 import Sqlite exposing (Database)
 import Store exposing (Link, NewLink, User)
 import Stream
 import Task exposing (Task)
-import Token
 
 
 type alias Service =
@@ -149,7 +149,9 @@ signIn service request =
     do
         { name } <- login
         user <- ask service (Store.user (nameToString name))
-        token <- Token.new 16
+        let
+            token =
+                Bytes.toHex (Random.bytes 16)
         Cell.update (\sessions -> ( Dict.insert token user sessions, () )) service.sessions
         Task.succeed (answer 201 { token = token })
 

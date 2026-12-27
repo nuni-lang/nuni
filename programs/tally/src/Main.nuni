@@ -19,12 +19,12 @@ import Net
 import Page
 import Path exposing (Path)
 import Script
+import Random
 import Size
 import Sqlite exposing (Database)
 import Store
 import Style
 import Task exposing (Task)
-import Token
 
 
 type alias Settings =
@@ -274,8 +274,10 @@ signIn service request =
                     Ok form ->
                         if Http.field "password" form == Just service.settings.password then
                             do
-                                new <- Token.new 32
                                 let
+                                    new =
+                                        Bytes.toHex (Random.bytes 32)
+
                                     time =
                                         now service
                                 Cell.update

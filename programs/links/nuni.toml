@@ -3,4 +3,3 @@ name = "links"
 
 [dependencies]
 "nuni/cli" = { path = "../../packages/cli" }
-"nuni/token" = { path = "../../packages/token" }

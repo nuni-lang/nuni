@@ -489,7 +489,7 @@ fn dump_types_of_a_project_has_every_module() {
     let (out, err, code) = nuni(&["dump", "types", links]);
     assert_eq!((err.as_str(), code), ("", 0));
     // Its own, one of a package and one of the library.
-    for module in ["Store", "Token", "List"] {
+    for module in ["Store", "Cli", "List"] {
         assert_eq!(out.lines().filter(|l| *l == format!("module {module}")).count(), 1, "{module}");
     }
     assert!(out.contains("\nmain : Task String ()\n"), "{out}");
@@ -532,7 +532,7 @@ fn tally_is_right() {
 #[test]
 fn the_packages_are_right() {
     // Their tests read files beside them.
-    for (package, tests) in [("cli", 78), ("csv", 29), ("html", 44), ("markdown", 27), ("toml", 16), ("token", 1), ("xml", 37), ("yaml", 43)] {
+    for (package, tests) in [("cli", 78), ("csv", 29), ("html", 44), ("markdown", 27), ("toml", 16), ("xml", 37), ("yaml", 43)] {
         let dir = format!("{}/../../packages/{package}", env!("CARGO_MANIFEST_DIR"));
         let run = Command::new(env!("CARGO_BIN_EXE_nuni")).arg("test").current_dir(dir).output().unwrap();
         let out = String::from_utf8_lossy(&run.stdout);
