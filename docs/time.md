@@ -1,6 +1,6 @@
 # Time, and types that say what a value is
 
-Steps 1 and 2 of the order below are built, step 3 is not. Two parts: time that is right from the start, and the places in the library where a bare
+Built. Two parts: time that is right from the start, and the places in the library where a bare
 `Int` or `String` can be mistaken for something else.
 
 ## The rule
@@ -116,14 +116,14 @@ tomorrow zone time =
 
 **Durations and moments**
 
-| Now | Then |
+| Before | Now |
 | --- | --- |
 | `Task.sleep : Float -> …`, `Task.timeout : Float -> …` | `Duration -> …` |
 | `Stream.every : Float -> …`, `Stream.timeout : Float -> …` | `Duration -> …` |
 | `Time.elapsed : () -> Float` | `Stopwatch -> Duration` |
 | `modified : Time.Posix` in `File.Info` and `Archive.File` | `modified : Instant` |
 
-**Passwords**: the two of `checkPassword` can be swapped today, and the check then always fails.
+**Passwords**: the two of `checkPassword` could be swapped, and the check then always failed.
 
 ```nuni
 Crypto.hashPassword : Password -> Task x PasswordHash
@@ -136,11 +136,10 @@ Crypto.hashFromString : String -> PasswordHash
 
 `Debug.toString` shows neither. `Console.readSecret` gives a `String`, as not every secret is a password.
 
-**Paths**: `File.write path text` and `File.rename from to` take two strings each. With `Path`, a module that was planned anyway, the first
-cannot be swapped any more.
+**Paths**: `File.write path text` and `File.rename from to` took two strings each.
 
 ```nuni
-module Path exposing (Path, from, toString, join, parent, name, extension, ...)
+module Path exposing (Path, from, toString, join, parent, name, extension)
 
 File.write : Path -> String -> Task Error ()
 File.rename : { from : Path, to : Path } -> Task Error ()
@@ -149,34 +148,35 @@ File.watch : Path -> Stream Error Path
 File.read (Path.from "notes.txt")
 ```
 
-**Addresses**: `Tcp.addresses` gives them, and `Udp` needs them. A name in a packet is looked up for each one today; then that cannot
-happen by accident.
+**Addresses**: `Tcp.addresses` gives them, and `Udp` needs them. A name in a packet was looked up for each one.
 
 ```nuni
 Tcp.addresses : String -> Task Error (List Address)
+Tcp.addressFromString : String -> Maybe Address     -- "::ffff:1.2.3.4" and "1.2.3.4" are the same
+Tcp.addressToString : Address -> String
 type alias Packet = { address : Address, port : Int, content : Bytes }
 ```
 
 `Tcp.connect` still takes a `String`, which may be a name.
 
-**Sizes**: limits in bytes, which are easy to get wrong by a factor of 1,000.
+**Sizes**: limits in bytes, which were easy to get wrong by a factor of 1,000.
 
 ```nuni
 Http.readJson (Size.megabytes 1) request
 Compress.decompress Compress.gzip (Size.megabytes 100) bytes
 ```
 
-So too `Http.readBytes`, `Http.readText`, `Stream.limit`, `Stream.linesUpTo`, `File.truncate`, and `size` in `File.Info`. Indexes into bytes and
+So too `Http.readBytes`, `Http.readText`, `Stream.limit`, `Stream.linesUpTo`, `File.truncate`, and `size` in `File.Info` and `Archive.File`. Indexes into bytes and
 `Bytes.width` stay `Int`: one counts with them.
 
 **Smaller ones**
 
-| Now | Then | Why |
+| Before | Now | Why |
 | --- | --- | --- |
-| `exitCode : Int`, 128 + n for a signal | `Exited Int \| Killed Int` | a program can exit with 137 itself |
+| `exitCode : Int`, 128 + n for a signal | `exit : Exit`, `Exited Int \| Killed Int` | a program can exit with 137 itself |
 | `Http.serve … -> Task String ()` | `Task Tcp.Error ()` | as `Tcp.listen` |
-| `Http.json : String -> Response` | `Encode a => a -> Response` | takes any text today, JSON or not |
-| `method : String` in `Http.Request` | `Get \| Post \| … \| Other String` | `"get"` never matches |
+| `Http.json : String -> Response` | `Encode a => a -> Response` | took any text, JSON or not |
+| `method : String` in `Http.Request` | `Get \| Post \| … \| Other String` | `"get"` never matched |
 
 **What stays bare, and why**
 

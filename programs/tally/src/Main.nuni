@@ -15,11 +15,14 @@ import Hit
 import Http exposing (Request, Response)
 import Instant
 import Page
+import Path
 import Script
+import Size
 import Sqlite exposing (Database)
 import Store
 import Style
 import Task exposing (Task)
+import Tcp
 import Token
 
 
@@ -41,7 +44,7 @@ main =
             [ port, path ] ->
                 case String.toInt port of
                     Just number ->
-                        Store.open path (serve settings number)
+                        Store.open (Path.from path) (serve settings number)
 
                     Nothing ->
                         Task.fail usage
@@ -90,7 +93,7 @@ serve settings port database =
             host =
                 Maybe.withDefault "127.0.0.1" (Env.get "TALLY_HOST")
         Console.print ("http://" ++ host ++ ":" ++ String.fromInt port)
-        Task.race (Http.serve { host = host, port = port, limit = 10000 } (respond service))
+        Task.race (Http.serve { host = host, port = port, limit = 10000 } (respond service) |> Task.mapError Tcp.errorToString)
             [ Counter.run service.counter ]
             |> Task.finally (Counter.flush service.counter)
 
@@ -120,22 +123,22 @@ respond service request =
         ( "/count", _ ) ->
             count service request
 
-        ( "/count.js", "GET" ) ->
+        ( "/count.js", Http.Get ) ->
             fixed "text/javascript; charset=utf-8" Script.source
 
-        ( "/style.css", "GET" ) ->
+        ( "/style.css", Http.Get ) ->
             fixed "text/css; charset=utf-8" Style.source
 
-        ( "/", "GET" ) ->
+        ( "/", Http.Get ) ->
             dashboard service request |> orFailure request
 
-        ( "/sign-in", "GET" ) ->
+        ( "/sign-in", Http.Get ) ->
             Task.succeed (page (Page.signIn Page.NoProblem))
 
-        ( "/sign-in", "POST" ) ->
+        ( "/sign-in", Http.Post ) ->
             signIn service request
 
-        ( "/sign-out", "POST" ) ->
+        ( "/sign-out", Http.Post ) ->
             signOut service request
 
         _ ->
@@ -154,7 +157,7 @@ orFailure : Request -> Task Sqlite.Error Response -> Task Never Response
 orFailure request =
     Task.onError
         (\error ->
-            Console.printError (request.method ++ " " ++ request.path ++ ": " ++ Sqlite.errorToString error)
+            Console.printError (Http.methodToString request.method ++ " " ++ request.path ++ ": " ++ Sqlite.errorToString error)
                 |> Task.map (\_ -> Http.status 500)
         )
 
@@ -276,7 +279,7 @@ dashboard service request =
 
 signIn : Service -> Request -> Task x Response
 signIn service request =
-    Http.readText 4096 request
+    Http.readText (Size.kilobytes 4) request
         |> Task.attempt
         |> Task.andThen
             (\result ->

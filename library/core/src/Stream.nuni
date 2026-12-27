@@ -13,7 +13,7 @@ module Stream exposing
 
     total : Task File.Error Int
     total =
-        File.stream "sales.csv"
+        File.stream (Path.from "sales.csv")
             |> Stream.lines
             |> Stream.filterMap amount
             |> Stream.fold (+) 0
@@ -73,6 +73,7 @@ import Host exposing (Bytes, Sink(..), Step(..), Stream(..), Task)
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
 import Result exposing (Result(..))
+import Size exposing (Size)
 import String exposing (String)
 import Task
 import Tuple
@@ -272,7 +273,7 @@ forEach f stream =
 
     download : Tcp.Connection -> Task String ()
     download connection =
-        File.stream "video.mp4"
+        File.stream video
             |> Stream.mapError File.errorToString
             |> Stream.into (Sink.mapError Stream.errorToString connection.output)
 
@@ -902,14 +903,14 @@ lines stream =
         )
 
 
-{-| The same, but fails if a line is longer than so many bytes. For a text from somebody you do not trust: one line
+{-| The same, but fails if a line is longer than that. For a text from somebody you do not trust: one line
 without an end would take all memory.
 -}
-linesUpTo : Int -> x -> Stream x Bytes -> Stream x String
+linesUpTo : Size -> x -> Stream x Bytes -> Stream x String
 linesUpTo most tooLong stream =
     Stream
         (\scope ->
-            linesFrom (max 0 most) (\_ -> Task.fail tooLong) Bytes.empty (Host.open stream scope)
+            linesFrom (Size.inBytes most) (\_ -> Task.fail tooLong) Bytes.empty (Host.open stream scope)
         )
 
 
@@ -1104,10 +1105,14 @@ wholeCharacters bytes =
     start 1
 
 
-{-| Fails once there are more than so many bytes.
+{-| Fails once there is more than that.
 -}
-limit : Int -> x -> Stream x Bytes -> Stream x Bytes
-limit most tooMany stream =
+limit : Size -> x -> Stream x Bytes -> Stream x Bytes
+limit size tooMany stream =
+    let
+        most =
+            Size.inBytes size
+    in
     case stream of
         Known pieces ->
             if remaining most pieces < 0 then

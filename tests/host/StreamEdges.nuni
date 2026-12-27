@@ -3,6 +3,7 @@ module Main exposing (main)
 import Bytes
 import Console
 import Duration
+import Size
 import Stream
 import Task exposing (Task)
 
@@ -25,9 +26,9 @@ main =
             Stream.unfold (\i -> Task.succeed (Just ( i, i + 1 ))) 1
     in
     Task.sequence
-        [ show "split end" (pieces [ "abc\u{000D}", "\n" ] |> Stream.linesUpTo 3 "long" |> Stream.toList)
+        [ show "split end" (pieces [ "abc\u{000D}", "\n" ] |> Stream.linesUpTo (Size.bytes 3) "long" |> Stream.toList)
         , show "bare CR" (pieces [ "a\u{000D}b\nc\u{000D}" ] |> Stream.lines |> Stream.toList)
-        , show "one bad byte" (Stream.fromList [ Bytes.fromList [ 255, 10 ] ] |> Stream.linesUpTo 1 "long" |> Stream.toList)
+        , show "one bad byte" (Stream.fromList [ Bytes.fromList [ 255, 10 ] ] |> Stream.linesUpTo (Size.bytes 1) "long" |> Stream.toList)
         , show "invalid prefix"
             (Stream.append (Stream.fromList [ Bytes.fromList [ 226, 97 ] ]) (Stream.map (always Bytes.empty) quiet)
                 |> Stream.text

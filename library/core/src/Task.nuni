@@ -106,7 +106,7 @@ map3 f first second third =
 
 {-| Go on with a task made from what the first gives.
 
-    File.read "name.txt"
+    File.read (Path.from "name.txt")
         |> Task.andThen Console.print
 
 -}
@@ -169,7 +169,7 @@ onError f (Host.Task run) =
 
 {-| Change what a task fails with.
 
-    File.read "name.txt"
+    File.read (Path.from "name.txt")
         |> Task.mapError File.errorToString
 
 -}

@@ -76,7 +76,7 @@ static void nuni_child_ready(int64_t number) {
     pid_t got;
     do got = waitpid(c->pid, &status, WNOHANG); while (got < 0 && errno == EINTR);
     if (!got) return;
-    c->status = got < 0 ? -errno : WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
+    c->status = got < 0 ? -errno : WIFSIGNALED(status) ? 256 + WTERMSIG(status) : WEXITSTATUS(status);
     close(c->pidfd);
     c->pidfd = -1;
     c->pid = 0;

@@ -15,6 +15,7 @@ import Env
 import File
 import Lexer
 import Parse.Module
+import Path exposing (Path)
 import Process
 import Program exposing (Source)
 import Report
@@ -33,7 +34,7 @@ main =
 
         "parse" :: rounds :: paths ->
             paths
-                |> List.map (\path -> File.readBytes path |> Task.mapError File.errorToString)
+                |> List.map (\path -> File.readBytes (Path.from path) |> Task.mapError File.errorToString)
                 |> Task.sequence
                 |> Task.andThen (\sources -> Console.print (parseAll (String.toInt rounds |> Maybe.withDefault 1) sources))
 
@@ -72,9 +73,9 @@ main =
 readProgram : String -> List String -> Task String (List Source)
 readProgram library paths =
     Task.map2 (++)
-        (modulesIn (library ++ "/core/src") |> Task.andThen (read { isLibrary = True, isCore = True }))
+        (modulesIn (Path.from (library ++ "/core/src")) |> Task.andThen (read { isLibrary = True, isCore = True }))
         (Task.map2 (++)
-            (modulesIn (library ++ "/test/src") |> Task.andThen (read { isLibrary = True, isCore = False }))
+            (modulesIn (Path.from (library ++ "/test/src")) |> Task.andThen (read { isLibrary = True, isCore = False }))
             (read { isLibrary = False, isCore = False } paths)
         )
 
@@ -84,7 +85,7 @@ read { isLibrary, isCore } paths =
     paths
         |> List.map
             (\path ->
-                File.readBytes path
+                File.readBytes (Path.from path)
                     |> Task.mapError File.errorToString
                     |> Task.map (\text -> { path = path, text = text, isLibrary = isLibrary, isCore = isCore })
             )
@@ -93,7 +94,7 @@ read { isLibrary, isCore } paths =
 
 {-| The paths of all modules in a folder and those in it.
 -}
-modulesIn : String -> Task String (List String)
+modulesIn : Path -> Task String (List String)
 modulesIn folder =
     File.list folder
         |> Task.mapError File.errorToString
@@ -102,11 +103,15 @@ modulesIn folder =
                 names
                     |> List.map
                         (\name ->
-                            if String.endsWith ".nuni" name then
-                                Task.succeed [ folder ++ "/" ++ name ]
+                            let
+                                path =
+                                    Path.join name folder
+                            in
+                            if Path.extension path == Just "nuni" then
+                                Task.succeed [ Path.toString path ]
 
                             else
-                                modulesIn (folder ++ "/" ++ name)
+                                modulesIn path
                         )
                     |> Task.sequence
             )
@@ -295,7 +300,7 @@ add one total =
 each : (String -> Bytes -> Task String ()) -> List String -> Task String ()
 each show paths =
     paths
-        |> List.map (\path -> File.readBytes path |> Task.mapError File.errorToString |> Task.andThen (show path))
+        |> List.map (\path -> File.readBytes (Path.from path) |> Task.mapError File.errorToString |> Task.andThen (show path))
         |> Task.sequence
         |> Task.map (\_ -> ())
 

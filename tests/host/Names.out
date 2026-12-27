@@ -1,0 +1,28 @@
+("",["..","","x","x/y"],Nothing)
+(".",["./..",".","./x","./x/y"],Nothing)
+("..",["../..","..","../x","../x/y"],Nothing)
+("/",["/","","/x","/x/y"],Nothing)
+("//",["/","","//x","//x/y"],Nothing)
+("a",[".","a","a/x","a/x/y"],Nothing)
+("a/",[".","a","a/x","a/x/y"],Nothing)
+("a/b",["a","b","a/b/x","a/b/x/y"],Nothing)
+("/a",["/","a","/a/x","/a/x/y"],Nothing)
+("/a//",["/","a","/a//x","/a//x/y"],Nothing)
+("/a/b/",["/a","b","/a/b/x","/a/b/x/y"],Nothing)
+("a//b",["a","b","a//b/x","a//b/x/y"],Nothing)
+("../..",["../../..","..","../../x","../../x/y"],Nothing)
+("/etc/log.tar.gz",["/etc","log.tar.gz","/etc/log.tar.gz/x","/etc/log.tar.gz/x/y"],Just "gz")
+(".profile",[".",".profile",".profile/x",".profile/x/y"],Nothing)
+("a.",[".","a.","a./x","a./x/y"],Nothing)
+("x/.a.b",["x",".a.b","x/.a.b/x","x/.a.b/x/y"],Just "b")
+("é/ü.ñ",["é","ü.ñ","é/ü.ñ/x","é/ü.ñ/x/y"],Just "ñ")
+a path as JSON: "[\"a/b\"]"
+and back: Ok ["a/b"]
+in order: [Path "a",Path "a/c",Path "b"]
+sizes: ["0 bytes","0 bytes","1 byte","999 bytes","1 kB","1.9 kB","1 MB","1.5 MB","2.5 TB","9000000 TB","0 bytes"]
+at most: 999000
+addresses: [Just "127.0.0.1",Just "::1",Just "::1",Just "1.2.3.4",Just "2001:db8::1",Just "fe80::1%1",Nothing,Nothing,Nothing,Nothing,Nothing,Nothing]
+the same one: True
+methods: ["GET","HEAD","POST","PUT","PATCH","DELETE","OPTIONS","PURGE"]
+a response: [("Content-Type","application/json")]
+ends: [Exited 0,Exited 137,Killed 9,Killed 15]

@@ -28,6 +28,5 @@ and against what, is in the [performance log](perf-log.md); what was awkward is 
 **Open**
 
 - An HTTP client, PostgreSQL.
-  What needed C is done: [the plan](native.md). Of [time and specific types](time.md)
-  `Path`, `Size` and `Address` are next.
+  What needed C is done: [the plan](native.md), and so are [time and specific types](time.md).
 - Endless recursion does not name its function. Unused imports are not reported.

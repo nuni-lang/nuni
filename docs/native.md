@@ -75,7 +75,7 @@ Later: `Tls.listen` and HTTPS in `Http.serve`. Until then a server stands behind
 module Compress exposing (Format, gzip, deflate, zlib, zstd, compress, decompress, compressing, decompressing, Error(..), errorToString)
 
 compress : Format -> Bytes -> Bytes
-decompress : Format -> Int -> Bytes -> Result Error Bytes    -- at most so many bytes
+decompress : Format -> Size -> Bytes -> Result Error Bytes    -- at most so much
 
 compressing : Format -> Stream x Bytes -> Stream x Bytes
 decompressing : Format -> (Error -> x) -> Stream x Bytes -> Stream x Bytes
@@ -101,20 +101,20 @@ Many files in one: tar and ZIP, written in nuni over `Compress`, but for the CRC
 module Archive exposing (File, file, fromDisk, tar, zip, readTar, Zip, openZip, files, content, Error(..), errorToString)
 
 type alias File =
-    { name : String, size : Int, modified : Instant }
+    { name : String, size : Size, modified : Instant }
 
 -- Writing: each file with its content, as a stream. A tar needs the size first; a ZIP does not look at it.
 tar : Stream x ( File, Stream x Bytes ) -> Stream x Bytes
 zip : Stream x ( File, Stream x Bytes ) -> Stream x Bytes
 
 file : String -> Bytes -> ( File, Stream x Bytes )
-fromDisk : String -> String -> Task File.Error ( File, Stream File.Error Bytes )   -- its name, then its path
+fromDisk : String -> Path -> Task File.Error ( File, Stream File.Error Bytes )   -- its name, then its path
 
 -- Reading a tar: from the first file to the last, as it comes.
 readTar : (Error -> x) -> (File -> Stream x Bytes -> Task x ()) -> Stream x Bytes -> Task x ()
 
 -- Reading a ZIP: any file, in any order, from one on the disk.
-openZip : String -> (Error -> x) -> (Zip x -> Task x a) -> Task x a
+openZip : Path -> (Error -> x) -> (Zip x -> Task x a) -> Task x a
 files : Zip x -> List File
 content : File -> Zip x -> Stream x Bytes
 
@@ -128,7 +128,7 @@ type Error = NotOpened File.Error | Damaged String | Unsafe String
   so an empty directory is not seen, and whether a file is a program is not kept.
 - Every file of a ZIP is checked against its CRC-32, and each is packed with deflate. Files above 4 GB work in both. ZIPs with passwords do not.
 - The times of a ZIP are in no zone, unless it has them in UTC too, as those made here do. Others are taken to be UTC.
-- For parts of a file there is `File.streamFrom : { from : Int, length : Int } -> String -> Stream Error Bytes`, which a server that answers
+- For parts of a file there is `File.streamFrom : { from : Int, length : Int } -> Path -> Stream Error Bytes`, which a server that answers
   for a part of one needs too.
 
 ## 5. `Task.compute`
@@ -146,11 +146,11 @@ A long calculation on another core, while the server's other requests go on.
 Built.
 
 ```nuni
-File.sync : String -> Task Error ()             -- back when it is on the disk
-File.truncate : Int -> String -> Task Error ()
-File.watch : String -> Stream Error String      -- the path of each change
+File.sync : Path -> Task Error ()               -- back when it is on the disk
+File.truncate : Size -> Path -> Task Error ()
+File.watch : Path -> Stream Error Path          -- the path of each change
 
-Tcp.addresses : String -> Task Error (List String)  -- of a host's name
+Tcp.addresses : String -> Task Error (List Address)  -- of a host's name
 
 Console.size : () -> Maybe { columns : Int, rows : Int }  -- Nothing if it is no terminal
 Console.readSecret : Task x (Maybe String)      -- a line that is not shown
@@ -171,7 +171,7 @@ Built.
 module Udp exposing (Socket, Packet, open)
 
 type alias Packet =
-    { host : String, port : Int, content : Bytes }
+    { address : Tcp.Address, port : Int, content : Bytes }
 
 type alias Socket =
     { input : Stream Stream.Error Packet, output : Sink Stream.Error Packet }
@@ -180,11 +180,12 @@ open : { host : String, port : Int } -> (Tcp.Error -> x) -> (Socket -> Task x a)
 ```
 
 ```nuni
-Tcp.listenAt : { path : String, limit : Int } -> (Connection -> Task Never ()) -> Task Error ()
-Tcp.connectAt : String -> (Error -> x) -> (Connection -> Task x a) -> Task x a
+Tcp.listenAt : { path : Path, limit : Int } -> (Connection -> Task Never ()) -> Task Error ()
+Tcp.connectAt : Path -> (Error -> x) -> (Connection -> Task x a) -> Task x a
 ```
 
-The last two are for sockets that are files (Unix sockets), as local databases have.
+The last two are for sockets that are files (Unix sockets), as local databases have. A packet goes to an address, not to a name, which
+would be looked up for each: `Tcp.addresses` gives those of a name, and `Tcp.addressFromString` reads one.
 
 - Packets are received and sent up to 32 with one system call, so an echo keeps up with one in C that takes them singly
   ([numbers](perf-log.md)).

@@ -1,4 +1,4 @@
-module Tcp exposing (Connection, listen, connect, finish, addresses, listenAt, connectAt, Error(..), errorToString)
+module Tcp exposing (Connection, listen, connect, finish, Address, addresses, addressFromString, addressToString, listenAt, connectAt, Error(..), errorToString)
 
 {-| Connections over TCP.
 
@@ -11,7 +11,12 @@ module Tcp exposing (Connection, listen, connect, finish, addresses, listenAt, c
                     |> Task.onError (\_ -> Task.succeed ())
             )
 
-@docs Connection, listen, connect, finish, addresses, Error, errorToString
+@docs Connection, listen, connect, finish, Error, errorToString
+
+
+# Addresses
+
+@docs Address, addresses, addressFromString, addressToString
 
 
 # On one machine
@@ -28,6 +33,8 @@ import Descriptor
 import Duration
 import Host exposing (Bytes, Sink, Stream, Task)
 import List exposing ((::))
+import Maybe exposing (Maybe(..))
+import Path exposing (Path)
 import Stream
 import String exposing (String)
 import Task
@@ -117,21 +124,21 @@ listen config handler =
 
 {-| As `listen`, at a path instead of a port.
 
-    Tcp.listenAt { path = "/run/echo/socket", limit = 1000 } handler
+    Tcp.listenAt { path = Path.from "/run/echo/socket", limit = 1000 } handler
 
 The file is made, and removed at the end. One that a server left behind when it was killed is replaced; if a server
 still listens there, it is `AddressInUse`. A path has at most 107 bytes.
 
 -}
-listenAt : { path : String, limit : Int } -> (Connection -> Task Never ()) -> Task Error ()
+listenAt : { path : Path, limit : Int } -> (Connection -> Task Never ()) -> Task Error ()
 listenAt config handler =
-    Host.serve False (\_ -> Host.listenAt config.path) config.limit (\fd -> handler (connection fd))
+    Host.serve False (\_ -> Host.listenAt (Path.toString config.path)) config.limit (\fd -> handler (connection fd))
         |> Task.mapError errorOf
 
 
 {-| As `connect`, at a path instead of a host and port. If a file is there but no server, it is `ConnectionRefused`.
 -}
-connectAt : String -> (Error -> x) -> (Connection -> Task x a) -> Task x a
+connectAt : Path -> (Error -> x) -> (Connection -> Task x a) -> Task x a
 connectAt path failure use =
     Task.bracket
         (Task.mapError failure (openPath path))
@@ -139,9 +146,9 @@ connectAt path failure use =
         (\fd -> use (connection fd))
 
 
-openPath : String -> Task Error Int
+openPath : Path -> Task Error Int
 openPath path =
-    Host.ask (Host.connectAt path) identity (\fd _ -> fd)
+    Host.ask (Host.connectAt (Path.toString path)) identity (\fd _ -> fd)
         |> Task.onError
             (\code ->
                 if code == 11 then
@@ -153,17 +160,42 @@ openPath path =
             )
 
 
-{-| The addresses of a host's name, as numbers, the best to connect to first. An address is its own.
+{-| A machine's address, of IPv4 or IPv6. Two that are written in different ways are equal.
+-}
+type alias Address =
+    Host.Address
+
+
+{-| Read an address, such as `192.168.1.9` or `2001:db8::1`. A name is `Nothing`: ask `addresses` for it.
+-}
+addressFromString : String -> Maybe Address
+addressFromString text =
+    case Host.address text of
+        "" ->
+            Nothing
+
+        known ->
+            Just (Host.Address known)
+
+
+{-| -}
+addressToString : Address -> String
+addressToString (Host.Address text) =
+    text
+
+
+{-| The addresses of a host's name, the best to connect to first. An address is its own.
 
     Tcp.addresses "localhost"
+        |> Task.map (List.map Tcp.addressToString)
     -- gives [ "::1", "127.0.0.1" ] or one of them
 
 -}
-addresses : String -> Task Error (List String)
+addresses : String -> Task Error (List Address)
 addresses host =
     Host.ask (Host.job 10 host "")
         (\_ -> HostNotFound)
-        (\_ text -> List.filter (\address -> address /= "") (String.split "\u{0000}" text))
+        (\_ text -> List.filter (\address -> address /= "") (String.split "\u{0000}" text) |> List.map Host.Address)
 
 
 {-| Connect to a server, use the connection, and close it whatever happens. If the host has several addresses, they are
@@ -193,13 +225,13 @@ open host port =
 
 {-| The first of some addresses that answers, or why the last did not.
 -}
-openOne : Error -> Int -> List String -> Task Error Int
+openOne : Error -> Int -> List Address -> Task Error Int
 openOne why port list =
     case list of
         [] ->
             Task.fail why
 
-        address :: rest ->
+        (Host.Address address) :: rest ->
             openAt address port |> Task.onError (\code -> openOne (errorOf code) port rest)
 
 

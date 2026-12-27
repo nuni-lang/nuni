@@ -6,14 +6,16 @@ import Cell
 import Console
 import Duration
 import File
+import Path exposing (Path)
 import Process
 import Set
+import Size
 import Stream
 import Task exposing (Task)
 import Tcp
 
 
-knock : String -> Cell.Cell Bool -> Task File.Error ()
+knock : Path -> Cell.Cell Bool -> Task File.Error ()
 knock signal begun =
     do
         File.write signal "x"
@@ -27,13 +29,13 @@ knock signal begun =
 
 
 {-| The paths `File.watch` gives while `change` runs, sorted and each once. It begins once the watch does. -}
-during : String -> String -> Task File.Error () -> Task File.Error (List String)
+during : Path -> Path -> Task File.Error () -> Task File.Error (List Path)
 during path signal change =
     do
         begun <- Cell.new False
         let
             last =
-                signal ++ ".last"
+                Path.from (Path.toString signal ++ ".last")
 
             watching =
                 File.watch path
@@ -70,56 +72,55 @@ show task =
 
 shell : String -> Task File.Error ()
 shell script =
-    Process.run "sh" [ "-c", "cd files && " ++ script ] |> Task.map (\_ -> ()) |> Task.mapError (\_ -> File.NotFound "sh")
+    Process.run "sh" [ "-c", "cd files && " ++ script ] |> Task.map (\_ -> ()) |> Task.mapError (\_ -> File.NotFound (Path.from "sh"))
 
 
 main : Task String ()
 main =
     do
-        show (File.makeDirectory "files/a/b")
-        show (File.write "files/kept" "1234567890")
+        show (File.makeDirectory (Path.from "files/a/b"))
+        show (File.write (Path.from "files/kept") "1234567890")
 
         -- Below, too, and in directories that are new, moved and gone.
-        show (during "files" "files/signal" (shell "echo 1 > a/b/one; mkdir -p new/deep/er; echo 2 > new/deep/er/two; rm kept"))
-        show (during "files/" "files/signal" (shell "mv new old; sleep 0.05; echo 3 > old/deep/er/two; ln -s /etc link"))
-        show (during "files" "files/signal" (shell "mv old ../outside; sleep 0.05; echo 4 > ../outside/deep/er/two; echo 5 > a/b/one; rm -r a ../outside"))
+        show (during (Path.from "files") (Path.from "files/signal") (shell "echo 1 > a/b/one; mkdir -p new/deep/er; echo 2 > new/deep/er/two; rm kept"))
+        show (during (Path.from "files/") (Path.from "files/signal") (shell "mv new old; sleep 0.05; echo 3 > old/deep/er/two; ln -s /etc link"))
+        show (during (Path.from "files") (Path.from "files/signal") (shell "mv old ../outside; sleep 0.05; echo 4 > ../outside/deep/er/two; echo 5 > a/b/one; rm -r a ../outside"))
 
         -- One that ends: the directory is removed.
-        show (File.makeDirectory "files/short")
+        show (File.makeDirectory (Path.from "files/short"))
         ended <-
             Task.concurrent
-                [ File.watch "files/short" |> Stream.toList |> Task.map (List.drop 1000000) |> Task.mapError File.errorToString
-                , Task.sleep (Duration.milliseconds 100) |> Task.andThen (\_ -> File.remove "files/short") |> Task.map (\_ -> []) |> Task.mapError File.errorToString
+                [ File.watch (Path.from "files/short") |> Stream.toList |> Task.map (List.drop 1000000) |> Task.mapError File.errorToString
+                , Task.sleep (Duration.milliseconds 100) |> Task.andThen (\_ -> File.remove (Path.from "files/short")) |> Task.map (\_ -> []) |> Task.mapError File.errorToString
                 ]
         Console.print (Debug.toString ended)
 
         -- A file, also when another takes its place.
-        show (File.write "files/config" "1")
+        show (File.write (Path.from "files/config") "1")
         config <-
             Task.map2 (\list _ -> list)
                 (Task.concurrent
-                    [ File.watch "files/config" |> Stream.take 1 |> Stream.toList
+                    [ File.watch (Path.from "files/config") |> Stream.take 1 |> Stream.toList
                     , Task.sleep (Duration.milliseconds 100) |> Task.andThen (\_ -> shell "echo 2 > other; mv other config") |> Task.map (\_ -> [])
                     ]
                     |> Task.mapError File.errorToString
                 )
                 (Task.succeed ())
         Console.print (Debug.toString config)
-        show (File.watch "files/none" |> Stream.toList)
-        nothing <- Task.timeout (Duration.milliseconds 30) (File.watch "files" |> Stream.toList) |> Task.mapError File.errorToString
+        show (File.watch (Path.from "files/none") |> Stream.toList)
+        nothing <- Task.timeout (Duration.milliseconds 30) (File.watch (Path.from "files") |> Stream.toList) |> Task.mapError File.errorToString
         Console.print (Debug.toString nothing)
 
         -- On the disk, and of a size.
-        show (File.write "files/data" "1234567890")
-        show (File.sync "files/data")
-        show (File.sync "files")
-        show (File.sync "files/none")
-        show (File.truncate 4 "files/data")
-        show (File.read "files/data")
-        show (File.truncate 6 "files/data")
-        show (File.readBytes "files/data")
-        show (File.truncate -1 "files/data")
-        show (File.truncate 0 "files/none")
+        show (File.write (Path.from "files/data") "1234567890")
+        show (File.sync (Path.from "files/data"))
+        show (File.sync (Path.from "files"))
+        show (File.sync (Path.from "files/none"))
+        show (File.truncate (Size.bytes 4) (Path.from "files/data"))
+        show (File.read (Path.from "files/data"))
+        show (File.truncate (Size.bytes 6) (Path.from "files/data"))
+        show (File.readBytes (Path.from "files/data"))
+        show (File.truncate (Size.bytes 0) (Path.from "files/none"))
         own <- Tcp.addresses "127.0.0.1" |> Task.mapError Tcp.errorToString
         Console.print (Debug.toString own)
         none <- Task.attempt (Tcp.addresses "no.such.invalid")

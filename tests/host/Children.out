@@ -1,8 +1,8 @@
-echo Ok ([0,400000,7],(17,17))
-talk Ok ([Just "<one>\n",Just "<two>\n",Just "<three>\n"],0)
+echo Ok ([0,400000,7],(Exited 17,Exited 17))
+talk Ok ([Just "<one>\n",Just "<two>\n",Just "<three>\n"],Exited 0)
 left running Ok ()
 timeout Ok Nothing
-stopped Ok 143
+stopped Ok (Killed 15)
 told Ok "bye\n"
 gone Err "the stream is closed"
 none Err "nuni-no-such-program: there is no such program"
@@ -15,4 +15,4 @@ its input fails Err "early"
 reads some Ok "1\n2\n"
 some is read Ok (Just "1\n2\n")
 from a file Ok "400000\n"
-to a file Ok 300000
+to a file Ok (Size 300000)

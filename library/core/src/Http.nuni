@@ -1,5 +1,5 @@
 module Http exposing
-    ( serve, Request, Response
+    ( serve, Request, Method(..), methodToString, Response
     , readBytes, readText, readJson
     , text, html, json, bytes, status, withStatus, withHeader
     , stream, file, events, Event
@@ -19,8 +19,9 @@ module Http exposing
                     _ ->
                         Task.succeed (Http.status 404)
             )
+            |> Task.mapError Tcp.errorToString
 
-@docs serve, Request, Response
+@docs serve, Request, Method, methodToString, Response
 
 
 # Requests
@@ -43,16 +44,19 @@ import Basics exposing (..)
 import Bytes exposing (Bytes)
 import Cell
 import Char exposing (Char)
-import Codec exposing (Decode)
+import Codec exposing (Decode, Encode)
 import File
 import Host exposing (Step(..), Stream(..))
 import Json
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
+import Path exposing (Path)
 import Result exposing (Result(..))
+import Size exposing (Size)
 import Stream exposing (Stream)
 import String exposing (String)
 import Task exposing (Task)
+import Tcp
 import Tuple
 
 
@@ -64,17 +68,87 @@ The body comes as the client sends it, and is read once: a second reader gets an
 
     request.body
         |> Stream.mapError Stream.errorToString
-        |> Stream.into (Sink.mapError File.errorToString (File.sink "upload"))
+        |> Stream.into (Sink.mapError File.errorToString (File.sink (Path.from "upload")))
 
 -}
 type alias Request =
-    { method : String
+    { method : Method
     , path : String
     , query : String
     , headers : List ( String, String )
     , client : String
     , body : Stream Stream.Error Bytes
     }
+
+
+{-| What is to be done. A method is written in capital letters, so `get` is `Other "get"`.
+-}
+type Method
+    = Get
+    | Head
+    | Post
+    | Put
+    | Patch
+    | Delete
+    | Options
+    | Other String
+
+
+{-| -}
+methodToString : Method -> String
+methodToString method =
+    case method of
+        Get ->
+            "GET"
+
+        Head ->
+            "HEAD"
+
+        Post ->
+            "POST"
+
+        Put ->
+            "PUT"
+
+        Patch ->
+            "PATCH"
+
+        Delete ->
+            "DELETE"
+
+        Options ->
+            "OPTIONS"
+
+        Other name ->
+            name
+
+
+methodFrom : String -> Method
+methodFrom name =
+    case name of
+        "GET" ->
+            Get
+
+        "HEAD" ->
+            Head
+
+        "POST" ->
+            Post
+
+        "PUT" ->
+            Put
+
+        "PATCH" ->
+            Patch
+
+        "DELETE" ->
+            Delete
+
+        "OPTIONS" ->
+            Options
+
+        _ ->
+            Other name
 
 
 {-| What it gets. The server adds `Connection`, and `Content-Length` if all of the body is there already
@@ -106,11 +180,16 @@ html =
     typed "text/html; charset=utf-8"
 
 
-{-| JSON, already written as a string.
+{-| A value as JSON.
+
+    Http.json { id = 7, name = "Ada" }
+
+For JSON that is written already there is `Http.bytes "application/json"`.
+
 -}
-json : String -> Response
-json =
-    typed "application/json"
+json : Encode a => a -> Response
+json value =
+    typed "application/json" (Json.encode value)
 
 
 typed : String -> String -> Response
@@ -140,13 +219,13 @@ stream kind content =
 
 {-| A file of some media type. The system moves it to the connection, so its size does not matter.
 -}
-file : String -> String -> Task File.Error Response
+file : String -> Path -> Task File.Error Response
 file kind path =
     File.info path
         |> Task.map
             (\info ->
                 { status = 200
-                , headers = [ ( "Content-Type", kind ), ( "Content-Length", String.fromInt info.size ) ]
+                , headers = [ ( "Content-Type", kind ), ( "Content-Length", String.fromInt (Size.inBytes info.size) ) ]
                 , body = Stream.mapError File.errorToString (File.stream path)
                 }
             )
@@ -243,10 +322,10 @@ find name pairs =
                 find name rest
 
 
-{-| All of a request's body, if it has at most so many bytes. If it has more, or does not come, the task fails with a
+{-| All of a request's body, if it is no larger than that. If it has more, or does not come, the task fails with a
 response that says so.
 -}
-readBytes : Int -> Request -> Task Response Bytes
+readBytes : Size -> Request -> Task Response Bytes
 readBytes most request =
     let
         refused error =
@@ -259,7 +338,7 @@ readBytes most request =
     in
     case Maybe.andThen String.toInt (find "content-length" request.headers) of
         Just length ->
-            if length > most then
+            if length > Size.inBytes most then
                 Task.fail (status 413)
 
             else
@@ -274,7 +353,7 @@ readBytes most request =
 
 {-| The same as text. A body that is not UTF-8 is refused.
 -}
-readText : Int -> Request -> Task Response String
+readText : Size -> Request -> Task Response String
 readText most request =
     readBytes most request
         |> Task.andThen
@@ -292,13 +371,13 @@ readText most request =
 
     create : Http.Request -> Task Never Http.Response
     create request =
-        Http.readJson 65536 request
+        Http.readJson (Size.kilobytes 64) request
             |> Task.andThen (\order -> save order)
             |> Task.map (\_ -> Http.status 201)
             |> Task.onError Task.succeed
 
 -}
-readJson : Decode a => Int -> Request -> Task Response a
+readJson : Decode a => Size -> Request -> Task Response a
 readJson most request =
     readBytes most request
         |> Task.andThen
@@ -430,16 +509,16 @@ SIGTERM, or Ctrl-C, stops the program. The requests that have begun are answered
 than 8 seconds; then the task is cancelled, and what it is in, such as `Sqlite.withDatabase`, is closed.
 
 -}
-serve : { host : String, port : Int, limit : Int } -> (Request -> Task Never Response) -> Task String ()
+serve : { host : String, port : Int, limit : Int } -> (Request -> Task Never Response) -> Task Tcp.Error ()
 serve config handler =
     Host.serve True (\_ -> Host.listen config.host config.port) config.limit (\fd -> requests handler (Host.peer fd) fd Bytes.empty)
         |> Task.mapError
             (\code ->
                 if code == 98 then
-                    "the address is in use"
+                    Tcp.AddressInUse
 
                 else
-                    Host.message code
+                    Tcp.Failed (Host.message code)
             )
 
 
@@ -455,7 +534,7 @@ type Problem
     | Refused Int
 
 
-type alias Head =
+type alias Heading =
     { request : Request, body : Body, keep : Bool, continues : Bool, recent : Bool }
 
 
@@ -507,7 +586,7 @@ withBody request from use =
 {-| A body that has come with the head is given as it is. The number kept with the descriptor says what is left of
 another (`bodyStep`).
 -}
-answer : (Request -> Task Never Response) -> Int -> Head -> Bytes -> Task Never ()
+answer : (Request -> Task Never Response) -> Int -> Heading -> Bytes -> Task Never ()
 answer handler fd head rest =
     let
         request =
@@ -907,7 +986,7 @@ skipBody fd chunked keep =
 
     else
         Plain (bodyStep fd chunked)
-            |> Stream.limit skipped Stream.Closed
+            |> Stream.limit (Size.bytes skipped) Stream.Closed
             |> Stream.fold (\_ _ -> True) True
             |> Task.onError (\_ -> Task.succeed False)
 
@@ -952,9 +1031,9 @@ leave fd times =
             )
 
 
-respondTo : Int -> Head -> Response -> Task Never Bool
+respondTo : Int -> Heading -> Response -> Task Never Bool
 respondTo fd head response =
-    respond fd (head.keep && not (Host.stopping 0)) (head.request.method == "HEAD") head.recent response
+    respond fd (head.keep && not (Host.stopping 0)) (head.request.method == Head) head.recent response
 
 
 {-| More bytes after `buffer`.
@@ -968,7 +1047,7 @@ more fd buffer =
 
 {-| The head at the start of `buffer`, whose end is not before `searched`, and what follows it.
 -}
-readHead : String -> Int -> Bytes -> Int -> Task Problem ( Head, Bytes )
+readHead : String -> Int -> Bytes -> Int -> Task Problem ( Heading, Bytes )
 readHead client fd buffer searched =
     case Bytes.indexOf endOfHead searched buffer of
         Just end ->
@@ -1021,7 +1100,7 @@ endOfLine =
     Bytes.fromString "\u{000D}\n"
 
 
-parseHead : String -> String -> Result Int Head
+parseHead : String -> String -> Result Int Heading
 parseHead client head =
     case String.split "\u{000D}\n" head of
         [] ->
@@ -1040,7 +1119,7 @@ parseHead client head =
             parseLines client line lines
 
 
-parseLines : String -> String -> List String -> Result Int Head
+parseLines : String -> String -> List String -> Result Int Heading
 parseLines client line lines =
     case ( String.split " " line, parseHeaders lines [] ) of
         ( [ method, target, version ], Just headers ) ->
@@ -1103,7 +1182,7 @@ isToken char =
     code > 32 && code < 127 && char /= '(' && char /= ')' && char /= '"' && char /= ',' && char /= '/'
 
 
-headOf : String -> Bool -> String -> String -> List ( String, String ) -> Result Int Head
+headOf : String -> Bool -> String -> String -> List ( String, String ) -> Result Int Heading
 headOf client recent method target headers =
     let
         connection =
@@ -1120,7 +1199,7 @@ headOf client recent method target headers =
             splitTarget (withoutHost target)
 
         request =
-            { method = method, path = path, query = query, headers = headers, client = client, body = Known [] }
+            { method = methodFrom method, path = path, query = query, headers = headers, client = client, body = Known [] }
 
         continues =
             String.toLower (Maybe.withDefault "" (find "expect" headers)) == "100-continue"

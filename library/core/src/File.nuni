@@ -6,7 +6,9 @@ module File exposing
     , Error(..), errorToString
     )
 
-{-| Files and directories. A path is relative to the working directory or starts with `/`.
+{-| Files and directories.
+
+    File.read (Path.from "notes.txt")
 
 
 # Whole files
@@ -24,10 +26,10 @@ module File exposing
 A file read or written piece by piece takes little memory, however large it is.
 
     -- Keep the lines with an error.
-    File.stream "server.log"
+    File.stream (Path.from "server.log")
         |> Stream.lines
         |> Stream.filter (String.contains "ERROR")
-        |> Stream.into (Sink.lines (File.sink "errors.log"))
+        |> Stream.into (Sink.lines (File.sink (Path.from "errors.log")))
 
 @docs stream, streamFrom, sink, appending
 
@@ -47,7 +49,9 @@ import Host exposing (Bytes, Sink(..), Step(..), Stream(..), Task)
 import Instant exposing (Instant)
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
+import Path exposing (Path)
 import Set exposing (Set)
+import Size exposing (Size)
 import String exposing (String)
 import Task
 import Tuple
@@ -56,10 +60,10 @@ import Tuple
 {-| What went wrong, and with which path.
 -}
 type Error
-    = NotFound String
-    | PermissionDenied String
-    | NotText String
-    | Failed String String
+    = NotFound Path
+    | PermissionDenied Path
+    | NotText Path
+    | Failed Path String
 
 
 {-| Say what went wrong.
@@ -68,19 +72,19 @@ errorToString : Error -> String
 errorToString error =
     case error of
         NotFound path ->
-            path ++ ": there is no such file or directory"
+            Path.toString path ++ ": there is no such file or directory"
 
         PermissionDenied path ->
-            path ++ ": permission denied"
+            Path.toString path ++ ": permission denied"
 
         NotText path ->
-            path ++ ": it is not UTF-8 text"
+            Path.toString path ++ ": it is not UTF-8 text"
 
         Failed path why ->
-            path ++ ": " ++ why
+            Path.toString path ++ ": " ++ why
 
 
-errorOf : String -> Int -> Error
+errorOf : Path -> Int -> Error
 errorOf path code =
     if code == 2 then
         NotFound path
@@ -92,14 +96,14 @@ errorOf path code =
         Failed path (Host.message code)
 
 
-job : Int -> String -> String -> (Int -> String -> a) -> Task Error a
+job : Int -> Path -> String -> (Int -> String -> a) -> Task Error a
 job op path data success =
-    Host.ask (Host.job op path data) (errorOf path) success
+    Host.ask (Host.job op (Path.toString path) data) (errorOf path) success
 
 
 {-| All of a file's text.
 -}
-read : String -> Task Error String
+read : Path -> Task Error String
 read path =
     readBytes path
         |> Task.andThen
@@ -115,28 +119,28 @@ read path =
 
 {-| All of a file's bytes.
 -}
-readBytes : String -> Task Error Bytes
+readBytes : Path -> Task Error Bytes
 readBytes path =
     job 0 path "" (\_ text -> Host.Bytes text)
 
 
 {-| Make a file of a text, or replace all of one.
 -}
-write : String -> String -> Task Error ()
+write : Path -> String -> Task Error ()
 write path text =
     job 1 path text (\_ _ -> ())
 
 
 {-| Make a file of bytes, or replace all of one.
 -}
-writeBytes : String -> Bytes -> Task Error ()
+writeBytes : Path -> Bytes -> Task Error ()
 writeBytes path (Host.Bytes bytes) =
     write path bytes
 
 
 {-| Add a text to the end of a file, which is made if there is none.
 -}
-append : String -> String -> Task Error ()
+append : Path -> String -> Task Error ()
 append path text =
     job 2 path text (\_ _ -> ())
 
@@ -145,53 +149,53 @@ append path text =
 directory. What is written is otherwise in memory for some seconds. It takes a few milliseconds.
 
     do
-        File.write "state.new" state
-        File.sync "state.new"
-        File.rename "state.new" "state"
-        File.sync "state"
+        File.write new state
+        File.sync new
+        File.rename { from = new, to = old }
+        File.sync old
 
 That replaces a file so that there is always either the old one or the new one, and never half of it.
 
 -}
-sync : String -> Task Error ()
+sync : Path -> Task Error ()
 sync path =
     job 16 path "" (\_ _ -> ())
 
 
-{-| Give a file a size in bytes: what is after it is removed. A shorter file is filled up with zeros.
+{-| Give a file a size: what is after it is removed. A shorter file is filled up with zeros.
 -}
-truncate : Int -> String -> Task Error ()
+truncate : Size -> Path -> Task Error ()
 truncate size path =
-    job 17 path (String.fromInt size ++ "\u{0000}") (\_ _ -> ())
+    job 17 path (String.fromInt (Size.inBytes size) ++ "\u{0000}") (\_ _ -> ())
 
 
 {-| Remove a file or an empty directory.
 -}
-remove : String -> Task Error ()
+remove : Path -> Task Error ()
 remove path =
     job 3 path "" (\_ _ -> ())
 
 
 {-| Give a file another path, replacing what is there.
 
-    rename "from.txt" "to.txt"
+    File.rename { from = Path.from "draft.txt", to = Path.from "letter.txt" }
 
 -}
-rename : String -> String -> Task Error ()
-rename from to =
-    job 4 from to (\_ _ -> ())
+rename : { from : Path, to : Path } -> Task Error ()
+rename { from, to } =
+    job 4 from (Path.toString to) (\_ _ -> ())
 
 
 {-| Make a directory and those it is in. One that is there already is fine.
 -}
-makeDirectory : String -> Task Error ()
+makeDirectory : Path -> Task Error ()
 makeDirectory path =
     job 5 path "" (\_ _ -> ())
 
 
 {-| The names in a directory, sorted.
 -}
-list : String -> Task Error (List String)
+list : Path -> Task Error (List String)
 list path =
     job 6
         path
@@ -211,15 +215,15 @@ type Kind
     | Other
 
 
-{-| What is known of a file: its kind, its size in bytes, and when it was last changed.
+{-| What is known of a file: its kind, its size, and when it was last changed.
 -}
 type alias Info =
-    { kind : Kind, size : Int, modified : Instant }
+    { kind : Kind, size : Size, modified : Instant }
 
 
 {-| What is known of a file or directory.
 -}
-info : String -> Task Error Info
+info : Path -> Task Error Info
 info path =
     job 7
         path
@@ -236,18 +240,18 @@ info path =
 
                         else
                             Other
-                    , size = size
+                    , size = Size.bytes size
                     , modified = Instant.fromUnix (Duration.microseconds modified)
                     }
 
                 _ ->
-                    { kind = Other, size = 0, modified = Instant.fromUnix Duration.zero }
+                    { kind = Other, size = Size.bytes 0, modified = Instant.fromUnix Duration.zero }
         )
 
 
 {-| The bytes of a file.
 -}
-stream : String -> Stream Error Bytes
+stream : Path -> Stream Error Bytes
 stream path =
     Stream
         (\scope ->
@@ -265,29 +269,29 @@ stream path =
 
 {-| Part of a file: so many bytes, the first of them at an index, or fewer where the file ends.
 
-    File.streamFrom { from = 1000000, length = 500 } "video.mp4"
+    File.streamFrom { from = 1000000, length = 500 } video
 
 -}
-streamFrom : { from : Int, length : Int } -> String -> Stream Error Bytes
+streamFrom : { from : Int, length : Int } -> Path -> Stream Error Bytes
 streamFrom { from, length } path =
-    Descriptor.part (errorOf path) path from length
+    Descriptor.part (errorOf path) (Path.toString path) from length
 
 
 {-| Make a file, or replace what is in one.
 -}
-sink : String -> Sink Error Bytes
+sink : Path -> Sink Error Bytes
 sink path =
     writing "" path
 
 
 {-| Add to the end of a file, which is made if there is none.
 -}
-appending : String -> Sink Error Bytes
+appending : Path -> Sink Error Bytes
 appending path =
     writing "a" path
 
 
-writing : String -> String -> Sink Error Bytes
+writing : String -> Path -> Sink Error Bytes
 writing how path =
     Sink
         (\scope ->
@@ -312,8 +316,8 @@ close fd =
 It goes on until it is cancelled or the directory is removed.
 
     -- Build again after each change of a source file.
-    File.watch "src"
-        |> Stream.filter (String.endsWith ".nuni")
+    File.watch (Path.from "src")
+        |> Stream.filter (\path -> Path.extension path == Just "nuni")
         |> Stream.forEach (\_ -> build)
 
 A path may come more than once for one change, as when a program writes a file in pieces. The last time is after
@@ -321,7 +325,7 @@ the last piece. The directory's own path means that something changed and it is 
 Links to directories are not followed. The path of a single file is fine too.
 
 -}
-watch : String -> Stream Error String
+watch : Path -> Stream Error Path
 watch path =
     Stream
         (\scope ->
@@ -329,18 +333,18 @@ watch path =
                 |> Task.mapError (watchError path)
                 |> Task.andThen
                     (\fd ->
-                        watchBelow fd path True
-                            |> Task.map (\found -> changesOf { fd = fd, path = path, only = Nothing, places = placesIn found Dict.empty })
+                        watchBelow fd (Path.toString path) True
+                            |> Task.map (\found -> changesOf { fd = fd, path = Path.toString path, only = Nothing, places = placesIn found Dict.empty })
                             |> Task.onError
                                 (\code ->
                                     if code == 20 then
                                         -- It is no directory: the one it is in tells of it.
                                         let
                                             ( above, name ) =
-                                                split path
+                                                split (Path.toString path)
                                         in
                                         watchBelow fd above False
-                                            |> Task.map (\found -> changesOf { fd = fd, path = path, only = Just name, places = placesIn found Dict.empty })
+                                            |> Task.map (\found -> changesOf { fd = fd, path = Path.toString path, only = Just name, places = placesIn found Dict.empty })
 
                                     else
                                         Task.fail code
@@ -374,7 +378,7 @@ opened =
         )
 
 
-watchError : String -> Int -> Error
+watchError : Path -> Int -> Error
 watchError path code =
     if code == 28 then
         Failed path "there are more directories than the system watches (fs.inotify.max_user_watches)"
@@ -463,15 +467,15 @@ placesIn found places =
         found
 
 
-changesOf : Watched -> Task Error (Step Error String)
+changesOf : Watched -> Task Error (Step Error Path)
 changesOf watched =
-    Host.ask (Host.receive watched.fd 65536 0) (errorOf watched.path) (\_ text -> records (Host.changes text))
+    Host.ask (Host.receive watched.fd 65536 0) (errorOf (Path.from watched.path)) (\_ text -> records (Host.changes text))
         |> Task.andThen (\told -> follow told watched [])
 
 
 {-| Goes through what was told. `found` has the paths, the last first.
 -}
-follow : List String -> Watched -> List String -> Task Error (Step Error String)
+follow : List String -> Watched -> List String -> Task Error (Step Error Path)
 follow told watched found =
     case told of
         [] ->
@@ -537,7 +541,7 @@ follow told watched found =
 
 {-| A new directory: all in it is new, and it may be gone again already.
 -}
-enter : String -> List String -> Watched -> List String -> Task Error (Step Error String)
+enter : String -> List String -> Watched -> List String -> Task Error (Step Error Path)
 enter path rest watched found =
     if watched.only /= Nothing then
         follow rest watched found
@@ -547,7 +551,7 @@ enter path rest watched found =
             |> Task.onError
                 (\code ->
                     if code == 28 || code == 12 then
-                        Task.fail (watchError path code)
+                        Task.fail (watchError (Path.from path) code)
 
                     else
                         Task.succeed []
@@ -582,10 +586,10 @@ leave path watched =
 
 {-| The paths, the first first, each where it came last.
 -}
-once : List String -> List String
+once : List String -> List Path
 once found =
     let
-        go : List String -> Set String -> List String -> List String
+        go : List String -> Set String -> List Path -> List Path
         go left seen paths =
             case left of
                 [] ->
@@ -596,6 +600,6 @@ once found =
                         go rest seen paths
 
                     else
-                        go rest (Set.insert path seen) (path :: paths)
+                        go rest (Set.insert path seen) (Path.from path :: paths)
     in
     go found Set.empty []

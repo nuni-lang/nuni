@@ -38,6 +38,7 @@ import Instant exposing (Instant)
 import Iso
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
+import Path exposing (Path)
 import String exposing (String)
 import Task exposing (Task)
 import Time exposing (Time)
@@ -91,7 +92,7 @@ local =
     in
     case Env.get "TZ" of
         Nothing ->
-            load "/etc/localtime" "/etc/localtime" |> orUtc
+            load "/etc/localtime" (Path.from "/etc/localtime") |> orUtc
 
         Just "" ->
             Task.succeed utc
@@ -106,7 +107,7 @@ local =
                         text
             in
             (if String.startsWith "/" name then
-                load name name
+                load name (Path.from name)
 
              else
                 named name
@@ -141,10 +142,10 @@ named name =
         Task.fail (Unknown name)
 
     else
-        load name (dir ++ "/" ++ name)
+        load name (Path.join name (Path.from dir))
             |> Task.onError
                 (\error ->
-                    File.info dir
+                    File.info (Path.from dir)
                         |> Task.mapError (\_ -> NoZones dir)
                         |> Task.andThen (\_ -> Task.fail error)
                 )
@@ -174,7 +175,7 @@ errorToString error =
             "the file of the time zone " ++ name ++ " is damaged"
 
 
-load : String -> String -> Task Error Zone
+load : String -> Path -> Task Error Zone
 load name path =
     File.readBytes path
         |> Task.mapError (\_ -> Unknown name)

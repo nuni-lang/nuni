@@ -31,12 +31,11 @@ import Tcp
 {-| What was sent at once, up to 65,507 bytes. Those of more than about 1,200 are cut on their way through most networks, and
 then get lost more often.
 
-`host` and `port` are where it came from, or where it is to go: an address as numbers, or a name, which is looked up for
-each packet. For many to one host, ask `Tcp.addresses` once.
+`address` and `port` are where it came from, or where it is to go. For those of a name ask `Tcp.addresses`.
 
 -}
 type alias Packet =
-    { host : String, port : Int, content : Bytes }
+    { address : Tcp.Address, port : Int, content : Bytes }
 
 
 {-| What comes, and where what is to be sent goes. If the program is slower than what comes, the system drops
@@ -58,7 +57,7 @@ too. Port 0 is any free one, for a program that asks first.
         Tcp.errorToString
         (\socket ->
             do
-                Sink.write { host = "192.168.1.9", port = 7000, content = Bytes.fromString "hello" } socket.output
+                Sink.write { address = server, port = 7000, content = Bytes.fromString "hello" } socket.output
                 Stream.first socket.input
         )
 
@@ -107,7 +106,7 @@ read some count at =
             end =
                 at + 28 + Host.packetSize some at
         in
-        { host = Host.packetHost some at
+        { address = Host.Address (Host.packetHost some at)
         , port = Host.packetPort some at
         , content = Bytes.slice (at + 28) end (Host.Bytes some)
         }
@@ -127,31 +126,21 @@ put fd some list =
         [] ->
             send fd some
 
-        { host, port, content } :: rest ->
+        { address, port, content } :: rest ->
             let
+                (Host.Address host) =
+                    address
+
                 (Host.Bytes bytes) =
                     content
 
-                before =
-                    Bytes.width (Host.Bytes some)
-
                 more =
                     Host.packetAdd some host port bytes
-
-                after =
-                    Bytes.width (Host.Bytes more)
             in
             if port < 1 || port > 65535 then
                 Task.fail (Stream.Failed ("there is no port " ++ String.fromInt port))
 
-            else if after == before then
-                -- It is a name, not an address.
-                send fd more
-                    |> Task.andThen (\_ -> Tcp.addresses host |> Task.mapError (Tcp.errorToString >> Stream.Failed))
-                    |> Task.andThen (toOne fd port bytes)
-                    |> Task.andThen (\_ -> put fd "" rest)
-
-            else if after >= 65536 then
+            else if Bytes.width (Host.Bytes more) >= 65536 then
                 send fd more |> Task.andThen (\_ -> put fd "" rest)
 
             else
@@ -165,23 +154,3 @@ send fd some =
 
     else
         Host.ask (Host.packetsSend fd some) Descriptor.errorOf (\_ _ -> ())
-
-
-{-| To the first address the socket can send to: one for IPv4 cannot to those of IPv6.
--}
-toOne : Int -> Int -> String -> List String -> Task Stream.Error ()
-toOne fd port bytes list =
-    case list of
-        [] ->
-            Task.succeed ()
-
-        address :: rest ->
-            send fd (Host.packetAdd "" address port bytes)
-                |> Task.onError
-                    (\error ->
-                        if rest == [] then
-                            Task.fail error
-
-                        else
-                            toOne fd port bytes rest
-                    )

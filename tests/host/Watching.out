@@ -1,12 +1,12 @@
 ()
 ()
-["files/a/b/one","files/kept","files/new","files/new/deep","files/new/deep/er","files/new/deep/er/two"]
-["files/link","files/new","files/old","files/old/deep","files/old/deep/er","files/old/deep/er/two"]
-["files/a","files/a/b","files/a/b/one","files/old"]
+[Path "files/a/b/one",Path "files/kept",Path "files/new",Path "files/new/deep",Path "files/new/deep/er",Path "files/new/deep/er/two"]
+[Path "files/link",Path "files/new",Path "files/old",Path "files/old/deep",Path "files/old/deep/er",Path "files/old/deep/er/two"]
+[Path "files/a",Path "files/a/b",Path "files/a/b/one",Path "files/old"]
 ()
 [[],[]]
 ()
-[["files/config"],[]]
+[[Path "files/config"],[]]
 files/none: there is no such file or directory
 Nothing
 ()
@@ -17,9 +17,8 @@ files/none: there is no such file or directory
 "1234"
 ()
 Bytes "1234\0\0"
-files/data: Invalid argument
 files/none: there is no such file or directory
-["127.0.0.1"]
+[Address "127.0.0.1"]
 Err HostNotFound
 Nothing
 Just "no terminal"

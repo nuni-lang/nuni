@@ -201,10 +201,9 @@ static int64_t nuni_host_packet_port(nuni_w packets, int64_t at) { return nuni_p
 
 static nuni_w nuni_host_packet_host(nuni_w packets, int64_t at) {
     nuni_packet p = nuni_packet_at(packets, at);
-    char text[INET6_ADDRSTRLEN + 12];
-    if (IN6_IS_ADDR_V4MAPPED((struct in6_addr *)p.address)) inet_ntop(AF_INET, p.address + 12, text, sizeof text);
-    else inet_ntop(AF_INET6, p.address, text, sizeof text);
-    size_t n = strlen(text);
-    if (p.scope) n += (size_t)snprintf(text + n, sizeof text - n, "%%%u", p.scope);
-    return nuni_str_of(text, (int64_t)n);
+    struct sockaddr_storage from;
+    nuni_packet_to(&p, AF_INET6, &from);
+    char text[NUNI_ADDRESS];
+    nuni_address_text(&from, text);
+    return nuni_str_of(text, (int64_t)strlen(text));
 }

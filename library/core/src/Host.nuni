@@ -65,6 +65,13 @@ instance Append Bytes where
         Bytes (a ++ b)
 
 
+{-| An address of IPv4 or IPv6, as `Tcp.Address`, written the way the runtime does.
+-}
+type Address
+    = Address String
+    deriving (Ord)
+
+
 {-| JSON, as `Json.Encode.Value`.
 -}
 type Json
@@ -508,6 +515,13 @@ packetPort =
 packetHost : String -> Int -> String
 packetHost =
     Nuni.Kernel.Host.packetHost
+
+
+{-| An address the way the runtime writes it, or nothing if a text is none.
+-}
+address : String -> String
+address =
+    Nuni.Kernel.Host.address
 
 
 {-| Does operation `op` (runtime/src/host.c) on another thread.

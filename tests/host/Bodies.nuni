@@ -10,7 +10,9 @@ import Duration
 import Env
 import File
 import Http exposing (Request, Response)
+import Path
 import Sink
+import Size
 import Stream exposing (Stream)
 import Task exposing (Task)
 import Tcp
@@ -28,7 +30,7 @@ handler request =
             order request |> Task.map (\n -> Http.text ("ordered " ++ String.fromInt n)) |> Task.onError Task.succeed
 
         [ "text" ] ->
-            Http.readText 10 request |> Task.map Http.text |> Task.onError Task.succeed
+            Http.readText (Size.bytes 10) request |> Task.map Http.text |> Task.onError Task.succeed
 
         [ "lines" ] ->
             Stream.lines request.body
@@ -50,12 +52,12 @@ handler request =
                 |> Task.onError (\_ -> Task.succeed (Http.status 400))
 
         [ "twice" ] ->
-            Task.sequence (List.repeat 2 (Http.readText 10 request))
+            Task.sequence (List.repeat 2 (Http.readText (Size.bytes 10) request))
                 |> Task.map (String.join "/" >> Http.text)
                 |> Task.onError Task.succeed
 
         [ "both" ] ->
-            Task.concurrent (List.repeat 2 (Http.readText 10 request))
+            Task.concurrent (List.repeat 2 (Http.readText (Size.bytes 10) request))
                 |> Task.map (List.sort >> String.join "/" >> Http.text)
                 |> Task.onError Task.succeed
 
@@ -97,7 +99,7 @@ handler request =
                 |> Task.succeed
 
         [ "file" ] ->
-            Http.file "text/plain" "bodies.txt" |> Task.onError (\_ -> Task.succeed (Http.status 404))
+            Http.file "text/plain" (Path.from "bodies.txt") |> Task.onError (\_ -> Task.succeed (Http.status 404))
 
         [ "short" ] ->
             Task.succeed (Http.stream "text/plain" (numbers 2) |> Http.withHeader "Content-Length" "100")
@@ -116,7 +118,7 @@ order request =
         ordered { amount } =
             amount + 1
     in
-    Http.readJson 40 request |> Task.map ordered
+    Http.readJson (Size.bytes 40) request |> Task.map ordered
 
 
 numbers : Int -> Stream x Bytes
@@ -247,10 +249,10 @@ main =
         port =
             Env.arguments |> List.head |> Maybe.andThen String.toInt |> Maybe.withDefault 0
     in
-    File.write "bodies.txt" "some text\n"
+    File.write (Path.from "bodies.txt") "some text\n"
         |> Task.mapError File.errorToString
         |> Task.andThen
             (\_ ->
-                Task.race (Http.serve { host = "127.0.0.1", port = port, limit = 100 } handler)
+                Task.race (Http.serve { host = "127.0.0.1", port = port, limit = 100 } handler |> Task.mapError Tcp.errorToString)
                     [ Task.sleep (Duration.milliseconds 5) |> Task.andThen (\_ -> client port) ]
             )

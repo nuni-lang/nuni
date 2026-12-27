@@ -11,7 +11,7 @@ module Compress exposing
 
 Or as a stream, for what is large. The lines of a compressed log of any size, in little memory:
 
-    File.stream "access.log.gz"
+    File.stream (Path.from "access.log.gz")
         |> Stream.mapError File.errorToString
         |> Compress.decompressing Compress.gzip Compress.errorToString
         |> Stream.lines
@@ -45,6 +45,7 @@ import List exposing ((::))
 import Maybe exposing (Maybe(..))
 import Nuni.Kernel.Host
 import Result exposing (Result(..))
+import Size exposing (Size)
 import String exposing (String)
 import Task
 
@@ -99,17 +100,17 @@ compress (Format format) (Host.Bytes bytes) =
     Host.Bytes (format.whole bytes)
 
 
-{-| Get the bytes back, at most so many. The limit is there as a small text can become one that fills the memory: give
+{-| Get the bytes back, at most so much. The limit is there as a small text can become one that fills the memory: give
 as much as you are ready to hold.
 
-    Compress.decompress Compress.gzip 10000000 upload
+    Compress.decompress Compress.gzip (Size.megabytes 10) upload
 
 -}
-decompress : Format -> Int -> Bytes -> Result Error Bytes
+decompress : Format -> Size -> Bytes -> Result Error Bytes
 decompress (Format format) most (Host.Bytes bytes) =
     let
         got =
-            format.back most bytes
+            format.back (Size.inBytes most) bytes
     in
     case problem 0 of
         0 ->
@@ -150,9 +151,9 @@ errorToString error =
 
 {-| Compress what goes through a stream.
 
-    File.stream "access.log"
+    File.stream (Path.from "access.log")
         |> Compress.compressing Compress.zstd
-        |> Stream.into (File.sink "access.log.zst")
+        |> Stream.into (File.sink (Path.from "access.log.zst"))
 
 It comes out in larger pieces than it goes in, as compressing needs much at once.
 

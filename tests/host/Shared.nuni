@@ -7,8 +7,10 @@ import Duration
 import Env
 import File
 import Http
+import Path
 import Sink exposing (Sink)
 import Task exposing (Task)
+import Tcp
 
 
 {-| Top-level values of every shape, which all cores read. -}
@@ -48,7 +50,7 @@ handle log local more slice request =
                 |> Task.map (\_ -> Http.text text)
 
         [ "file" ] ->
-            Task.concurrent [ File.read "shared.log", File.read "/nope" |> Task.onError (\_ -> Task.succeed "none") ]
+            Task.concurrent [ File.read (Path.from "shared.log"), File.read (Path.from "/nope") |> Task.onError (\_ -> Task.succeed "none") ]
                 |> Task.map (\all -> Http.text (String.fromInt (List.length all)))
                 |> Task.onError (\_ -> Task.succeed (Http.status 500))
 
@@ -66,5 +68,5 @@ main =
         local = Dict.fromList (List.map (\i -> ( String.fromInt i, i )) (List.range 1 (port // 20)))
         slice = String.slice 5 90 (String.repeat port "ab")
     in
-    Sink.open (Sink.mapError File.errorToString (File.sink "shared.log"))
-        (\log -> Http.serve { host = "127.0.0.1", port = port, limit = 40 } (handle log local (List.map (\n -> (*) n) (List.range 1 3)) slice))
+    Sink.open (Sink.mapError File.errorToString (File.sink (Path.from "shared.log")))
+        (\log -> Http.serve { host = "127.0.0.1", port = port, limit = 40 } (handle log local (List.map (\n -> (*) n) (List.range 1 3)) slice) |> Task.mapError Tcp.errorToString)

@@ -8,6 +8,7 @@ import Cell exposing (Cell)
 import Console
 import Duration
 import Sink
+import Size
 import Stream exposing (Stream)
 import Task exposing (Task)
 
@@ -82,10 +83,10 @@ pure =
     , ( "lines none", Stream.map String.length (Stream.lines (pieces [])) )
     , ( "lines ended", Stream.map String.length (Stream.lines (pieces [ "a\n\n" ])) )
     , ( "lines cut", Stream.map String.length (Stream.lines (pieces [ "a\u{000D}", "\nb" ])) )
-    , ( "lines short", Stream.map String.length (Stream.linesUpTo 3 "long" (pieces [ "abc\nab", "c" ])) )
-    , ( "lines long", Stream.map String.length (Stream.linesUpTo 3 "long" (pieces [ "abc\nab", "cd" ])) )
-    , ( "limit", Stream.map Bytes.width (Stream.limit 4 "much" (pieces [ "ab", "cd" ])) )
-    , ( "over limit", Stream.map Bytes.width (Stream.limit 3 "much" (pieces [ "ab", "cd" ])) )
+    , ( "lines short", Stream.map String.length (Stream.linesUpTo (Size.bytes 3) "long" (pieces [ "abc\nab", "c" ])) )
+    , ( "lines long", Stream.map String.length (Stream.linesUpTo (Size.bytes 3) "long" (pieces [ "abc\nab", "cd" ])) )
+    , ( "limit", Stream.map Bytes.width (Stream.limit (Size.bytes 4) "much" (pieces [ "ab", "cd" ])) )
+    , ( "over limit", Stream.map Bytes.width (Stream.limit (Size.bytes 3) "much" (pieces [ "ab", "cd" ])) )
     , ( "text", Stream.map String.length (Stream.text (cut (Bytes.toList (Bytes.fromString "aé€😀z")))) )
     , ( "text broken", Stream.map String.length (Stream.text (cut [ 97, 0xE2, 0x82 ])) )
     ]

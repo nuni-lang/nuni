@@ -1178,6 +1178,23 @@ static socklen_t nuni_address(const char *host, int64_t port, struct sockaddr_st
     return 0;
 }
 
+/* An address as text, always in the same way: one of IPv4 as such, also if it is written as one of IPv6. */
+enum { NUNI_ADDRESS = INET6_ADDRSTRLEN + 12 };
+static void nuni_address_text(const struct sockaddr_storage *at, char text[NUNI_ADDRESS]) {
+    if (at->ss_family == AF_INET) {
+        inet_ntop(AF_INET, &((const struct sockaddr_in *)at)->sin_addr, text, NUNI_ADDRESS);
+        return;
+    }
+    const struct sockaddr_in6 *v6 = (const struct sockaddr_in6 *)at;
+    if (IN6_IS_ADDR_V4MAPPED(&v6->sin6_addr)) {
+        inet_ntop(AF_INET, v6->sin6_addr.s6_addr + 12, text, NUNI_ADDRESS);
+        return;
+    }
+    inet_ntop(AF_INET6, &v6->sin6_addr, text, NUNI_ADDRESS);
+    size_t n = strlen(text);
+    if (v6->sin6_scope_id) snprintf(text + n, NUNI_ADDRESS - n, "%%%u", v6->sin6_scope_id);
+}
+
 /* A C string of `s`, or NULL if a zero byte would end it early. */
 static char *nuni_c_string(nuni_w s) {
     size_t n = (size_t)nuni_str_len(s);
@@ -1186,6 +1203,15 @@ static char *nuni_c_string(nuni_w s) {
     memcpy(c, nuni_str_bytes(s), n);
     c[n] = 0;
     return c;
+}
+
+/* An address as `nuni_address_text` writes it, or no text if `s` is none. */
+static nuni_w nuni_host_address(nuni_w s) {
+    char *name = nuni_c_string(s), text[NUNI_ADDRESS] = "";
+    struct sockaddr_storage at;
+    if (name && strcmp(name, "localhost") != 0 && nuni_address(name, 0, &at) != 0) nuni_address_text(&at, text);
+    free(name);
+    return *text ? nuni_str_of(text, (int64_t)strlen(text)) : nuni_no_text();
 }
 
 static int64_t nuni_listen_at(const char *host, int64_t port) {
@@ -1534,8 +1560,11 @@ static int64_t nuni_lookup(nuni_job *j) {
     struct addrinfo want = {.ai_socktype = SOCK_STREAM}, *all;
     if (getaddrinfo(j->path, NULL, &want, &all) != 0) return -EHOSTUNREACH;
     for (struct addrinfo *a = all; a; a = a->ai_next) {
-        char name[NI_MAXHOST];
-        if (getnameinfo(a->ai_addr, a->ai_addrlen, name, sizeof name, NULL, 0, NI_NUMERICHOST) != 0) continue;
+        if (a->ai_family != AF_INET && a->ai_family != AF_INET6) continue;
+        struct sockaddr_storage one = {0};
+        memcpy(&one, a->ai_addr, a->ai_addrlen);
+        char name[NUNI_ADDRESS];
+        nuni_address_text(&one, name);
         size_t at = 0;
         while (at < j->len && strcmp(j->bytes + at, name) != 0) at += strlen(j->bytes + at) + 1;
         if (at == j->len) nuni_job_add(j, name, strlen(name) + 1);
@@ -1642,7 +1671,7 @@ static int64_t nuni_process(nuni_job *j) {
     j->len += k;
     if (errors.len) nuni_job_add(j, errors.bytes, errors.len);
     free(errors.bytes);
-    return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
+    return WIFSIGNALED(status) ? 256 + WTERMSIG(status) : WEXITSTATUS(status);
 }
 
 static int64_t nuni_spawn_interactive(nuni_job *j);

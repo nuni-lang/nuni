@@ -6,6 +6,7 @@ import Bytes exposing (Bytes)
 import Console
 import Duration
 import File
+import Path
 import Process
 import Sink
 import Stream exposing (Stream)
@@ -57,6 +58,16 @@ numbers =
     Stream.unfold (\n -> Task.succeed (Just ( Bytes.fromString (String.fromInt n ++ "\n"), n + 1 ))) 1
 
 
+codeOf : Process.Exit -> Int
+codeOf how =
+    case how of
+        Process.Exited n ->
+            n
+
+        Process.Killed n ->
+            -n
+
+
 main : Task String ()
 main =
     Task.sequence
@@ -89,7 +100,7 @@ main =
         , show "told" (sh "trap 'echo bye; exit 3' TERM; echo up; while :; do sleep 0.01; done" (\child -> Stream.first child.stdout |> Task.andThen (\_ -> Process.stop child) |> Task.mapError Stream.errorToString |> Task.andThen (\_ -> text child.stdout)))
         , show "gone" (sh "exit 0" (\child -> Process.wait child |> Task.andThen (\_ -> write long child)))
         , show "none" (Process.start "nuni-no-such-program" [] Process.errorToString (\_ -> Task.succeed ()))
-        , show "many" (Task.concurrent (List.map (\n -> sh ("exit " ++ String.fromInt n) Process.wait) (List.range 1 32)) |> Task.map List.sum)
+        , show "many" (Task.concurrent (List.map (\n -> sh ("exit " ++ String.fromInt n) Process.wait) (List.range 1 32)) |> Task.map (List.map codeOf >> List.sum))
         , show "pipe" (collected (from "b\na\n" |> pipe "sort"))
         , show "pipes" (from long |> pipe "cat" |> pipe "tr a-h A-H" |> pipe "wc -c" |> collected)
         , show "pipe fails" (collected (from "x" |> pipe "cat; echo no >&2; echo really not >&2; exit 4"))
@@ -98,14 +109,14 @@ main =
         , show "reads some" (collected (numbers |> pipe "head -n 2"))
         , show "some is read" (Stream.first (numbers |> pipe "cat") |> Task.map (Maybe.map (Bytes.slice 0 4 >> Bytes.toStringLossy)))
         , show "from a file"
-            (File.write "children.txt" long
-                |> Task.andThen (\_ -> File.stream "children.txt" |> Stream.fold (\b n -> n + Bytes.width b) 0)
+            (File.write (Path.from "children.txt") long
+                |> Task.andThen (\_ -> File.stream (Path.from "children.txt") |> Stream.fold (\b n -> n + Bytes.width b) 0)
                 |> Task.mapError File.errorToString
-                |> Task.andThen (\_ -> sh "wc -c" (\child -> File.stream "children.txt" |> Stream.mapError File.errorToString |> Stream.into (Sink.mapError Stream.errorToString child.stdin) |> Task.andThen (\_ -> text child.stdout)))
+                |> Task.andThen (\_ -> sh "wc -c" (\child -> File.stream (Path.from "children.txt") |> Stream.mapError File.errorToString |> Stream.into (Sink.mapError Stream.errorToString child.stdin) |> Task.andThen (\_ -> text child.stdout)))
             )
         , show "to a file"
-            (sh "head -c 300000 /dev/zero" (\child -> child.stdout |> Stream.mapError Stream.errorToString |> Stream.into (Sink.mapError File.errorToString (File.sink "zeros")))
-                |> Task.andThen (\_ -> File.info "zeros" |> Task.mapError File.errorToString)
+            (sh "head -c 300000 /dev/zero" (\child -> child.stdout |> Stream.mapError Stream.errorToString |> Stream.into (Sink.mapError File.errorToString (File.sink (Path.from "zeros"))))
+                |> Task.andThen (\_ -> File.info (Path.from "zeros") |> Task.mapError File.errorToString)
                 |> Task.map .size
             )
         ]

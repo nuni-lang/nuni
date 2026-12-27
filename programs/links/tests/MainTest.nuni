@@ -15,11 +15,11 @@ sessions : Test
 sessions =
     describe "sessions"
         [ onService "a name gives a token"
-            (\service -> ask service "POST" "/sessions" "" "{\"name\":\"Ada\"}" |> Task.map (status 201))
+            (\service -> ask service Http.Post "/sessions" "" "{\"name\":\"Ada\"}" |> Task.map (status 201))
         , onService "an empty name is refused"
-            (\service -> ask service "POST" "/sessions" "" "{\"name\":\"\"}" |> Task.map (status 400))
+            (\service -> ask service Http.Post "/sessions" "" "{\"name\":\"\"}" |> Task.map (status 400))
         , onService "links are for those signed in"
-            (\service -> ask service "GET" "/links" "nobody" "" |> Task.map (status 401))
+            (\service -> ask service Http.Get "/links" "nobody" "" |> Task.map (status 401))
         ]
 
 
@@ -32,10 +32,10 @@ links =
                     |> Task.andThen
                         (\token ->
                             create service token "https://example.org"
-                                |> Task.andThen (\code -> ask service "GET" ("/" ++ code) "" "")
+                                |> Task.andThen (\code -> ask service Http.Get ("/" ++ code) "" "")
                                 |> Task.andThen
                                     (\followed ->
-                                        ask service "GET" "/links" token ""
+                                        ask service Http.Get "/links" token ""
                                             |> Task.andThen visits
                                             |> Task.map
                                                 (Expect.all
@@ -52,10 +52,10 @@ links =
                     |> Task.andThen
                         (\( ada, grace ) ->
                             create service ada "https://example.org"
-                                |> Task.andThen (\code -> ask service "DELETE" ("/links/" ++ code) grace "")
+                                |> Task.andThen (\code -> ask service Http.Delete ("/links/" ++ code) grace "")
                                 |> Task.andThen
                                     (\removed ->
-                                        ask service "GET" "/links" grace ""
+                                        ask service Http.Get "/links" grace ""
                                             |> Task.andThen visits
                                             |> Task.map
                                                 (Expect.all
@@ -69,7 +69,7 @@ links =
         , onService "an address has to be of the web"
             (\service ->
                 signIn service "Ada"
-                    |> Task.andThen (\token -> ask service "POST" "/links" token "{\"url\":\"javascript:alert(1)\"}")
+                    |> Task.andThen (\token -> ask service Http.Post "/links" token "{\"url\":\"javascript:alert(1)\"}")
                     |> Task.map (status 400)
             )
         ]
@@ -82,7 +82,7 @@ onService name body =
     task name (Store.inMemory (\database -> Main.start database |> Task.andThen body))
 
 
-ask : Service -> String -> String -> String -> String -> Task x Response
+ask : Service -> Http.Method -> String -> String -> String -> Task x Response
 ask service method path token body =
     Main.respond service
         { method = method
@@ -97,13 +97,13 @@ ask service method path token body =
 
 signIn : Service -> String -> Task String String
 signIn service name =
-    ask service "POST" "/sessions" "" ("{\"name\":\"" ++ name ++ "\"}")
+    ask service Http.Post "/sessions" "" ("{\"name\":\"" ++ name ++ "\"}")
         |> Task.andThen (field "token" Decode.string)
 
 
 create : Service -> String -> String -> Task String String
 create service token url =
-    ask service "POST" "/links" token ("{\"url\":\"" ++ url ++ "\"}")
+    ask service Http.Post "/links" token ("{\"url\":\"" ++ url ++ "\"}")
         |> Task.andThen (field "code" Decode.string)
 
 

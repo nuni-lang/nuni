@@ -10,13 +10,14 @@ import Day exposing (Day)
 import Dict exposing (Dict)
 import Hit exposing (Hit)
 import Json
+import Path exposing (Path)
 import Sqlite exposing (Database)
 import Sqlite.Decode as Decode exposing (Decoder)
 import Sqlite.Encode as Encode
 import Task exposing (Task)
 
 
-open : String -> (Database -> Task String a) -> Task String a
+open : Path -> (Database -> Task String a) -> Task String a
 open path use =
     Sqlite.withDatabase path Sqlite.errorToString (prepared use)
 

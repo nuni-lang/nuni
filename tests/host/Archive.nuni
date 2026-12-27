@@ -11,6 +11,8 @@ import Console
 import Duration
 import File
 import Instant
+import Path exposing (Path)
+import Size
 import Stream exposing (Stream)
 import Task exposing (Task)
 
@@ -29,14 +31,14 @@ seen : Archive.File -> Bytes -> Seen
 seen file bytes =
     ( file.name
     , Duration.inWholeMilliseconds (Instant.toUnix file.modified)
-    , if Bytes.width bytes /= file.size then
+    , if Bytes.width bytes /= Size.inBytes file.size then
         "wrong size"
 
-      else if file.size < 40 then
+      else if Size.inBytes file.size < 40 then
         Bytes.toStringLossy bytes
 
       else
-        String.fromInt file.size ++ " " ++ Bytes.toStringLossy (Bytes.slice 0 10 bytes)
+        String.fromInt (Size.inBytes file.size) ++ " " ++ Bytes.toStringLossy (Bytes.slice 0 10 bytes)
     )
 
 
@@ -72,9 +74,9 @@ pieces size bytes =
     Stream.fromList (List.map (\i -> Bytes.slice (i * size) ((i + 1) * size) bytes) (List.range 0 (Bytes.width bytes // size)))
 
 
-path : String
+path : Path
 path =
-    "files/archive"
+    Path.from "files/archive"
 
 
 unzip : Bytes -> Task x (Result Archive.Error (List (Result Archive.Error Seen)))
@@ -104,7 +106,7 @@ some : Stream x ( Archive.File, Stream x Bytes )
 some =
     let
         at millis name size content =
-            ( { name = name, size = size, modified = Instant.fromUnix (Duration.milliseconds millis) }, content )
+            ( { name = name, size = Size.bytes size, modified = Instant.fromUnix (Duration.milliseconds millis) }, content )
     in
     Stream.fromList
         [ at 1709210096000 "a.txt" 5 (Stream.fromList [ Bytes.fromString "hel", Bytes.empty, Bytes.fromString "lo" ])
@@ -148,7 +150,7 @@ main =
         unzip pwZip |> Task.andThen (say "password")
         unzip noneZip |> Task.andThen (say "empty")
         unzip (Bytes.fromString (String.repeat 100 "hello")) |> Task.andThen (say "no ZIP")
-        none <- Archive.openZip "files/none" Archive.errorToString (\_ -> Task.succeed ()) |> Task.attempt
+        none <- Archive.openZip (Path.from "files/none") Archive.errorToString (\_ -> Task.succeed ()) |> Task.attempt
         say "no file" none
         damage
         sizes
@@ -202,7 +204,7 @@ sizes =
     let
         wrong size =
             Stream.fromList
-                [ ( { name = "wrong", size = size, modified = Instant.fromUnix Duration.zero }, Stream.fromList [ Bytes.fromString "0123456789" ] )
+                [ ( { name = "wrong", size = Size.bytes size, modified = Instant.fromUnix Duration.zero }, Stream.fromList [ Bytes.fromString "0123456789" ] )
                 , Archive.file "next" (Bytes.fromString "next")
                 ]
 
@@ -257,16 +259,16 @@ uses =
                 )
         all <- Cell.read slow
         say "all in spite of timeouts" all
-        File.writeBytes "files/part" (Bytes.fromString "0123456789") |> Task.mapError lost
-        parts <- Task.sequence (List.map (\part -> File.streamFrom part "files/part" |> Stream.collect) [ { from = 0, length = 3 }, { from = 8, length = 5 }, { from = 20, length = 5 }, { from = -3, length = 2 }, { from = 1, length = -1 } ]) |> Task.mapError lost
+        File.writeBytes (Path.from "files/part") (Bytes.fromString "0123456789") |> Task.mapError lost
+        parts <- Task.sequence (List.map (\part -> File.streamFrom part (Path.from "files/part") |> Stream.collect) [ { from = 0, length = 3 }, { from = 8, length = 5 }, { from = 20, length = 5 }, { from = -3, length = 2 }, { from = 1, length = -1 } ]) |> Task.mapError lost
         say "parts" parts
-        File.streamFrom { from = 4, length = 3 } "files/part" |> Stream.into (File.sink "files/copy") |> Task.mapError lost
-        copy <- File.read "files/copy" |> Task.mapError lost
+        File.streamFrom { from = 4, length = 3 } (Path.from "files/part") |> Stream.into (File.sink (Path.from "files/copy")) |> Task.mapError lost
+        copy <- File.read (Path.from "files/copy") |> Task.mapError lost
         say "part to a file" copy
-        nowhere <- File.streamFrom { from = 1, length = 1 } "files/none" |> Stream.collect |> Task.attempt
+        nowhere <- File.streamFrom { from = 1, length = 1 } (Path.from "files/none") |> Stream.collect |> Task.attempt
         say "part of nothing" nowhere
         Stream.fromList [ "part", "copy" ]
-            |> Stream.mapTask 1 (\name -> Archive.fromDisk ("in/" ++ name) ("files/" ++ name))
+            |> Stream.mapTask 1 (\name -> Archive.fromDisk ("in/" ++ name) (Path.from ("files/" ++ name)))
             |> Archive.zip
             |> Stream.into (File.sink path)
             |> Task.mapError lost
@@ -276,14 +278,14 @@ uses =
                 do
                     File.remove path |> Task.mapError lost
                     Task.forEach (\file -> Archive.content file zip |> Stream.collect |> Task.andThen (say file.name)) (Archive.files zip)
-                    gone <- Archive.content { name = "gone", size = 0, modified = Instant.fromUnix Duration.zero } zip |> Stream.collect |> Task.attempt
+                    gone <- Archive.content { name = "gone", size = Size.bytes 0, modified = Instant.fromUnix Duration.zero } zip |> Stream.collect |> Task.attempt
                     say "gone" gone
             )
 
 
 gunzip : Bytes -> Bytes
 gunzip bytes =
-    Compress.decompress Compress.gzip 1000000 bytes |> Result.withDefault Bytes.empty
+    Compress.decompress Compress.gzip (Size.bytes 1000000) bytes |> Result.withDefault Bytes.empty
 
 
 

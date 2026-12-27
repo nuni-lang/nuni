@@ -45,7 +45,7 @@ write a (Sink start) =
 {-| Keep a sink open while a task uses it, any number of times and from several tasks at once. Without this, a file is
 opened and closed for each use.
 
-    Sink.open (File.appending "requests.log")
+    Sink.open (File.appending (Path.from "requests.log"))
         (\log -> serve (\request -> log |> Sink.lines |> Sink.write request.path))
 
 -}

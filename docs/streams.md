@@ -7,7 +7,7 @@ the bodies of HTTP are streams and sinks, so what works on one works on all.
 ```nuni
 total : Task File.Error Int
 total =
-    File.stream "sales.csv"
+    File.stream (Path.from "sales.csv")
         |> Stream.lines
         |> Stream.filterMap amount
         |> Stream.fold (+) 0
@@ -15,10 +15,10 @@ total =
 
 backup : Task String ()
 backup =
-    File.stream "access.log"
+    File.stream (Path.from "access.log")
         |> Stream.mapError File.errorToString
         |> Process.pipe "gzip" [] Process.errorToString
-        |> Stream.into (Sink.mapError File.errorToString (File.sink "access.log.gz"))
+        |> Stream.into (Sink.mapError File.errorToString (File.sink (Path.from "access.log.gz")))
 
 
 fetchAll : List Url -> Task Error ()
@@ -55,13 +55,13 @@ A million rows take 0.20 s, and 0.16 s with `Sqlite.query`, which keeps them all
 
 ## HTTP
 
-A request's `body` is a stream, which can be read once: a second reader gets nothing. `Http.readJson`, `readText` and `readBytes` take the most bytes they accept and fail with
+A request's `body` is a stream, which can be read once: a second reader gets nothing. `Http.readJson`, `readText` and `readBytes` take the `Size` they accept at most and fail with
 the response to send, so a handler says what is too much; there is no limit for all requests any more.
 
 ```nuni
 create : Request -> Task Never Response
 create request =
-    Http.readJson 65536 request
+    Http.readJson (Size.kilobytes 64) request
         |> Task.andThen save
         |> Task.map (\_ -> Http.status 201)
         |> Task.onError Task.succeed

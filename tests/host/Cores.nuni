@@ -4,6 +4,7 @@ import Bytes exposing (Bytes)
 import Console
 import Env
 import File
+import Path
 import Sink exposing (Sink)
 import Stream
 import Task exposing (Task)
@@ -108,12 +109,12 @@ main =
         port =
             Maybe.withDefault 0 (Maybe.andThen String.toInt (List.head Env.arguments))
     in
-    Sink.open (Sink.mapError File.errorToString (File.sink "cores.log"))
+    Sink.open (Sink.mapError File.errorToString (File.sink (Path.from "cores.log")))
         (\log ->
             Task.race
                 (Tcp.listen { host = "127.0.0.1", port = port, limit = 20 } (handle log) |> Task.mapError Tcp.errorToString)
                 [ clients port 8 ]
                 |> Task.andThen (\_ -> Sink.write (Bytes.fromString "still") log)
         )
-        |> Task.andThen (\_ -> File.read "/proc/self/status" |> Task.mapError File.errorToString)
+        |> Task.andThen (\_ -> File.read (Path.from "/proc/self/status") |> Task.mapError File.errorToString)
         |> Task.andThen (\status -> Console.print ("open " ++ peak status))

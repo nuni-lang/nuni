@@ -1,5 +1,5 @@
 shared writes Ok "600000\n"
-wait twice Ok [5,5]
+wait twice Ok [Exited 5,Exited 5]
 quiet input Ok (Just "done")
-failed input Ok (Just 0)
-cancelled input Ok (Just 0)
+failed input Ok (Just (Exited 0))
+cancelled input Ok (Just (Exited 0))

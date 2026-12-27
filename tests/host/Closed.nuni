@@ -6,6 +6,7 @@ import Bytes exposing (Bytes)
 import Cell
 import Console
 import File
+import Path
 import Sink exposing (Sink)
 import Task exposing (Task)
 
@@ -15,15 +16,15 @@ main =
     Cell.new Nothing
         |> Task.andThen
             (\kept ->
-                Sink.open (File.sink "first") (\sink -> Cell.update (\_ -> ( Just sink, () )) kept)
+                Sink.open (File.sink (Path.from "first")) (\sink -> Cell.update (\_ -> ( Just sink, () )) kept)
                     |> Task.mapError File.errorToString
                     |> Task.andThen (\_ -> Cell.read kept)
                     |> Task.andThen
                         (\old ->
-                            Sink.mapError File.errorToString (File.sink "second") |> (\second -> Sink.open second (check old))
+                            Sink.mapError File.errorToString (File.sink (Path.from "second")) |> (\second -> Sink.open second (check old))
                         )
             )
-        |> Task.andThen (\_ -> File.read "second" |> Task.mapError File.errorToString)
+        |> Task.andThen (\_ -> File.read (Path.from "second") |> Task.mapError File.errorToString)
         |> Task.andThen Console.print
 
 

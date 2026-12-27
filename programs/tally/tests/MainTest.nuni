@@ -110,7 +110,7 @@ counting =
                         ]
                 in
                 do
-                    _ <- Task.sequence (List.map (\i -> send behind "GET" "/count" "p=/" (from i) "127.0.0.1" "") (List.range 1 5))
+                    _ <- Task.sequence (List.map (\i -> send behind Http.Get "/count" "p=/" (from i) "127.0.0.1" "") (List.range 1 5))
                     Counter.flush service.counter
                     site <- read (Store.slots 24 (today "") service.database)
                     Task.succeed (List.map .visitors site |> Expect.equal [ 1 ])
@@ -138,19 +138,19 @@ sessions : Test
 sessions =
     describe "sessions"
         [ onService "the dashboard needs one"
-            (\service -> ask service "GET" "/" "" "" "" |> Task.map (Expect.all [ status 303, header "Location" "/sign-in" ]))
+            (\service -> ask service Http.Get "/" "" "" "" |> Task.map (Expect.all [ status 303, header "Location" "/sign-in" ]))
         , onService "a wrong password gives none"
             (\service ->
-                ask service "POST" "/sign-in" "" "" "password=wrong"
+                ask service Http.Post "/sign-in" "" "" "password=wrong"
                     |> Task.map (Expect.all [ status 401, \response -> Http.header "Set-Cookie" response |> Expect.equal Nothing ])
             )
         , onService "signing out ends it"
             (\service ->
                 do
                     session <- signIn service
-                    before <- ask service "GET" "/" "" session ""
-                    _ <- ask service "POST" "/sign-out" "" session ""
-                    after <- ask service "GET" "/" "" session ""
+                    before <- ask service Http.Get "/" "" session ""
+                    _ <- ask service Http.Post "/sign-out" "" session ""
+                    after <- ask service Http.Get "/" "" session ""
                     Task.succeed (( before.status, after.status ) |> Expect.equal ( 200, 303 ))
             )
         ]
@@ -165,8 +165,8 @@ pages =
                     visit service "1.1.1.1" firefox "p=/%22%3E%3Cscript%3E&t=%3Cscript%3Ealert(1)%3C/script%3E&r=%3Cb%3E"
                     Counter.flush service.counter
                     session <- signIn service
-                    all <- ask service "GET" "/" "" session "" |> Task.andThen text
-                    one <- ask service "GET" "/" "page=/%22%3E%3Cscript%3E&last=1" session "" |> Task.andThen text
+                    all <- ask service Http.Get "/" "" session "" |> Task.andThen text
+                    one <- ask service Http.Get "/" "page=/%22%3E%3Cscript%3E&last=1" session "" |> Task.andThen text
                     Task.succeed
                         (Expect.all
                             [ String.contains "<script>" >> Expect.equal False
@@ -184,7 +184,7 @@ pages =
                     session <- signIn service
                     found <-
                         Task.concurrent
-                            (List.map (\query -> ask service "GET" "/" query session "" |> Task.map .status)
+                            (List.map (\query -> ask service Http.Get "/" query session "" |> Task.map .status)
                                 [ "last=1"
                                 , "last=0"
                                 , "last=-5"
@@ -236,15 +236,15 @@ today path =
 
 visit : Service -> String -> String -> String -> Task x ()
 visit service client agent query =
-    send service "GET" "/count" query [ ( "user-agent", agent ) ] client "" |> Task.map (\_ -> ())
+    send service Http.Get "/count" query [ ( "user-agent", agent ) ] client "" |> Task.map (\_ -> ())
 
 
-ask : Service -> String -> String -> String -> String -> String -> Task x Response
+ask : Service -> Http.Method -> String -> String -> String -> String -> Task x Response
 ask service method path query session body =
     send service method path query [ ( "cookie", "other=1; " ++ session ) ] "127.0.0.1" body
 
 
-send : Service -> String -> String -> String -> List ( String, String ) -> String -> String -> Task x Response
+send : Service -> Http.Method -> String -> String -> List ( String, String ) -> String -> String -> Task x Response
 send service method path query headers client body =
     Main.respond service
         { method = method
@@ -259,7 +259,7 @@ send service method path query headers client body =
 
 signIn : Service -> Task String String
 signIn service =
-    ask service "POST" "/sign-in" "" "" "password=a+b%2Bc"
+    ask service Http.Post "/sign-in" "" "" "password=a+b%2Bc"
         |> Task.map (Http.header "Set-Cookie" >> Maybe.withDefault "" >> String.split ";" >> List.head >> Maybe.withDefault "")
 
 

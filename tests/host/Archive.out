@@ -50,7 +50,7 @@ failed: Err "not a.txt"
 all in spite of timeouts: 4
 parts: [Bytes "012",Bytes "89",Bytes "",Bytes "01",Bytes ""]
 part to a file: "456"
-part of nothing: Err (NotFound "files/none")
+part of nothing: Err (NotFound (Path "files/none"))
 in/part: Bytes "0123456789"
 in/copy: Bytes "456"
 gone: Err "the archive cannot be read: gone is not in it"

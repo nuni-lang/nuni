@@ -7,6 +7,7 @@ import Console
 import Duration
 import Env
 import File
+import Path exposing (Path)
 import Sink
 import Stream
 import Task exposing (Task)
@@ -40,17 +41,32 @@ echo port =
 
 
 {-| Sends to a port, and waits for as many answers. -}
-ask : String -> Int -> List Bytes.Bytes -> Task String (List Udp.Packet)
-ask host port contents =
+ask : Tcp.Address -> Int -> List Bytes.Bytes -> Task String (List Udp.Packet)
+ask address port contents =
     Udp.open { host = "127.0.0.1", port = 0 }
         Tcp.errorToString
         (\socket ->
             do
-                Stream.fromList (List.map (\content -> { host = host, port = port, content = content }) contents)
+                Stream.fromList (List.map (\content -> { address = address, port = port, content = content }) contents)
                     |> Stream.into socket.output
                     |> stream
                 socket.input |> Stream.take (List.length contents) |> Stream.toList |> stream
         )
+
+
+here : Tcp.Address
+here =
+    first (List.filterMap Tcp.addressFromString [ "127.0.0.1" ])
+
+
+first : List a -> a
+first list =
+    case list of
+        a :: _ ->
+            a
+
+        [] ->
+            Debug.todo "none"
 
 
 repeated : Tcp.Connection -> Task Never ()
@@ -58,12 +74,12 @@ repeated connection =
     connection.input |> Stream.into connection.output |> Task.onError (\_ -> Task.succeed ())
 
 
-serve : String -> Task String ()
+serve : Path -> Task String ()
 serve path =
     Tcp.listenAt { path = path, limit = 100 } repeated |> Task.mapError Tcp.errorToString
 
 
-say : String -> String -> Task String String
+say : Path -> String -> Task String String
 say path text =
     Tcp.connectAt path
         Tcp.errorToString
@@ -85,20 +101,20 @@ main =
             Task.mapError File.errorToString
 
         asked host contents =
-            beside (echo port) (ask host port contents)
-                |> Task.map (Maybe.map (List.map (\p -> ( p.host, p.port == port, Bytes.width p.content ))))
+            beside (echo port) (Tcp.addresses host |> Task.mapError Tcp.errorToString |> Task.andThen (\found -> ask (first found) port contents))
+                |> Task.map (Maybe.map (List.map (\p -> ( Tcp.addressToString p.address, p.port == port, Bytes.width p.content ))))
 
         numbers =
             List.range 1 60 |> List.map (\n -> Bytes.fromString (String.repeat n (String.fromInt n)))
     in
     do
         show (asked "127.0.0.1" [ Bytes.fromString "hello", Bytes.empty ])
-        show (asked "localhost" [ Bytes.fromString (String.repeat 65507 "x") ])
+        show (asked "::ffff:127.0.0.1" [ Bytes.fromString (String.repeat 65507 "x") ])
         show (asked "127.0.0.1" [ Bytes.fromString (String.repeat 65508 "x") ])
         show (asked "no.such.invalid" [ Bytes.empty ])
         show (asked "::1" [ Bytes.empty ])
-        show (beside (echo port) (ask "127.0.0.1" port numbers) |> Task.map (Maybe.map (List.map .content >> (==) numbers)))
-        show (ask "127.0.0.1" 0 [ Bytes.empty ])
+        show (beside (echo port) (ask here port numbers) |> Task.map (Maybe.map (List.map .content >> (==) numbers)))
+        show (ask here 0 [ Bytes.empty ])
         show (beside (echo port) (echo port))
         show (Udp.open { host = "here", port = 0 } Tcp.errorToString (\_ -> Task.succeed ()))
 
@@ -111,20 +127,23 @@ main =
         -- Files.
         let
             path =
-                "files/socket"
+                Path.from "files/socket"
+
+            left =
+                Path.from "files/left"
         show (say path "nobody")
         show (beside (serve path) (Task.concurrent (List.map (\n -> say path (String.fromInt n)) (List.range 1 300))) |> Task.map (Maybe.map (List.filterMap String.toInt >> List.sum)))
-        show (File.list "files" |> files)
+        show (File.list (Path.from "files") |> files)
         show (beside (serve path) (serve path))
-        show (File.list "files" |> files)
+        show (File.list (Path.from "files") |> files)
 
         -- One left behind is replaced, and no other file.
-        show (beside (serve path) (File.rename path "files/left" |> files))
-        show (say "files/left" "nobody")
-        show (beside (serve "files/left") (say "files/left" "again"))
+        show (beside (serve path) (File.rename { from = path, to = left } |> files))
+        show (say left "nobody")
+        show (beside (serve left) (say left "again"))
         show (File.write path "mine" |> files)
         show (serve path)
         show (File.read path |> files)
-        show (serve (String.repeat 108 "x"))
-        show (serve "")
-        show (serve "no/such")
+        show (serve (Path.from (String.repeat 108 "x")))
+        show (serve (Path.from ""))
+        show (serve (Path.from "no/such"))

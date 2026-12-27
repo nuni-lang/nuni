@@ -11,10 +11,13 @@ import Dict exposing (Dict)
 import Env
 import Http exposing (Request, Response)
 import Json
+import Path
+import Size
 import Sqlite exposing (Database)
 import Store exposing (Link, NewLink, User)
 import Stream
 import Task exposing (Task)
+import Tcp
 import Token
 
 
@@ -30,7 +33,7 @@ main =
         [ port, path ] ->
             case String.toInt port of
                 Just number ->
-                    Store.open path (serve number)
+                    Store.open (Path.from path) (serve number)
 
                 Nothing ->
                     Task.fail usage
@@ -49,6 +52,7 @@ serve port database =
     do
         service <- start database
         Http.serve { host = "127.0.0.1", port = port, limit = 10000 } (respond service)
+            |> Task.mapError Tcp.errorToString
 
 
 {-| The service on a database, with nobody signed in.
@@ -73,7 +77,7 @@ respond service request =
                         Task.succeed response
 
                     Broken error ->
-                        Console.printError (request.method ++ " " ++ request.path ++ ": " ++ Sqlite.errorToString error)
+                        Console.printError (Http.methodToString request.method ++ " " ++ request.path ++ ": " ++ Sqlite.errorToString error)
                             |> Task.map (\_ -> failure 500 "something went wrong")
             )
 
@@ -88,23 +92,23 @@ type Problem
 route : Service -> Request -> Task Problem Response
 route service request =
     case ( Http.segments request, request.method ) of
-        ( [ "sessions" ], "POST" ) ->
+        ( [ "sessions" ], Http.Post ) ->
             signIn service request
 
-        ( [ "links" ], "GET" ) ->
+        ( [ "links" ], Http.Get ) ->
             do
                 user <- signedIn service request
                 links <- ask service (Store.list user)
                 Task.succeed (answer 200 { links = links })
 
-        ( [ "links" ], "POST" ) ->
+        ( [ "links" ], Http.Post ) ->
             do
                 user <- signedIn service request
                 new <- body request
                 link <- ask service (Store.create user new)
                 Task.succeed (answer 201 link)
 
-        ( [ "links", code ], "DELETE" ) ->
+        ( [ "links", code ], Http.Delete ) ->
             do
                 user <- signedIn service request
                 was <- ask service (Store.remove user code)
@@ -116,7 +120,7 @@ route service request =
                         failure 404 "no such link"
                     )
 
-        ( [ code ], "GET" ) ->
+        ( [ code ], Http.Get ) ->
             if code == "sessions" then
                 notAllowed
 
@@ -192,7 +196,7 @@ ask service query =
 body : Decode a => Request -> Task Problem a
 body request =
     do
-        content <- Http.readBytes 65536 request |> Task.mapError Answer
+        content <- Http.readBytes (Size.kilobytes 64) request |> Task.mapError Answer
         Json.decode content
             |> Result.mapError (\error -> Answer (failure 400 (Json.errorToString error)))
             |> Task.fromResult
@@ -227,7 +231,7 @@ nameToString (Name text) =
 
 answer : Encode a => Int -> a -> Response
 answer status value =
-    Http.withStatus status (Http.json (Json.encode value))
+    Http.withStatus status (Http.json value)
 
 
 failure : Int -> String -> Response

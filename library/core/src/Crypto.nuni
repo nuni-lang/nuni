@@ -71,7 +71,7 @@ hmacSha256 (Host.Bytes key) =
 
 {-| The hash of all that comes from a stream, in little memory however much that is.
 
-    File.stream "backup.tar"
+    File.stream (Path.from "backup.tar")
         |> Crypto.hashing Crypto.sha256
 
 -}

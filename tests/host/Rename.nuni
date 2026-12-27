@@ -1,13 +1,14 @@
 module Main exposing (main)
+import Path
 import Task exposing (Task)
 import File
 import Console
 
 main : Task String ()
 main =
-    File.write "source" "new"
-        |> Task.andThen (\_ -> File.write "dest" "old")
-        |> Task.andThen (\_ -> Task.attempt (File.rename "source" "dest\u{0000}other"))
-        |> Task.andThen (\_ -> File.read "dest")
+    File.write (Path.from "source") "new"
+        |> Task.andThen (\_ -> File.write (Path.from "dest") "old")
+        |> Task.andThen (\_ -> Task.attempt (File.rename { from = Path.from "source", to = Path.from "dest\u{0000}other" }))
+        |> Task.andThen (\_ -> File.read (Path.from "dest"))
         |> Task.mapError File.errorToString
         |> Task.andThen Console.print

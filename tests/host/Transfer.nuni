@@ -8,8 +8,10 @@ import Console
 import Duration
 import Env
 import File
+import Path
 import Process
 import Sink
+import Size
 import Stream exposing (Stream)
 import Task exposing (Task)
 import Tcp
@@ -32,13 +34,13 @@ show name task =
 
 same : String -> String -> Task String Bool
 same path text =
-    file (File.read path) |> Task.map ((==) text)
+    file (File.read (Path.from path)) |> Task.map ((==) text)
 
 
 copy : String -> Task String Bool
 copy text =
-    file (File.write "from" text)
-        |> Task.andThen (\_ -> file (File.stream "from" |> Stream.into (File.sink "to")))
+    file (File.write (Path.from "from") text)
+        |> Task.andThen (\_ -> file (File.stream (Path.from "from") |> Stream.into (File.sink (Path.from "to"))))
         |> Task.andThen (\_ -> same "to" text)
 
 
@@ -61,7 +63,7 @@ echo connection =
 {-| Sends a file, slowly taken: more than the system keeps for a connection. -}
 give : Tcp.Connection -> Task Never ()
 give connection =
-    File.stream "from"
+    File.stream (Path.from "from")
         |> Stream.mapError File.errorToString
         |> Stream.into (Sink.mapError Stream.errorToString connection.output)
         |> Task.onError (\_ -> Task.succeed ())
@@ -69,7 +71,7 @@ give connection =
 
 sent : Tcp.Connection -> Task String ()
 sent connection =
-    File.stream "from"
+    File.stream (Path.from "from")
         |> Stream.mapError File.errorToString
         |> Stream.into (Sink.mapError Stream.errorToString connection.output)
         |> Task.andThen (\_ -> Tcp.finish connection)
@@ -97,9 +99,9 @@ main =
                 Task.sequence
                     [ show "empty" (copy "")
                     , show "long" (copy data)
-                    , show "of the kernel" (file (File.stream "/proc/self/status" |> Stream.into (File.sink "status")) |> Task.andThen (\_ -> file (File.info "status")) |> Task.map (\info -> info.size > 100))
+                    , show "of the kernel" (file (File.stream (Path.from "/proc/self/status") |> Stream.into (File.sink (Path.from "status"))) |> Task.andThen (\_ -> file (File.info (Path.from "status"))) |> Task.map (\info -> Size.inBytes info.size > 100))
                     , show "to the end of one"
-                        (file (File.stream "from" |> Stream.into (File.appending "to")) |> Task.andThen (\_ -> same "to" (data ++ data)))
+                        (file (File.stream (Path.from "from") |> Stream.into (File.appending (Path.from "to"))) |> Task.andThen (\_ -> same "to" (data ++ data)))
                     , show "both ways at once"
                         (serving port echo (connect port (\c -> Task.concurrent [ Task.map (\_ -> Bytes.empty) (sent c), received c ] |> Task.map (\all -> List.map (\b -> Bytes.toString b == Just data) all))))
                     , show "a slow taker"
@@ -107,11 +109,11 @@ main =
                             give
                             (connect port (\c -> c.input |> Stream.mapTask 1 (\b -> Task.map (\_ -> Bytes.width b) (Task.sleep (Duration.milliseconds 1))) |> Stream.fold (+) 0 |> Task.mapError Stream.errorToString))
                         )
-                    , show "to a file" (serving port give (connect port (\c -> c.input |> Stream.mapError Stream.errorToString |> Stream.into (Sink.mapError File.errorToString (File.sink "got")))) |> Task.andThen (\_ -> same "got" data))
+                    , show "to a file" (serving port give (connect port (\c -> c.input |> Stream.mapError Stream.errorToString |> Stream.into (Sink.mapError File.errorToString (File.sink (Path.from "got"))))) |> Task.andThen (\_ -> same "got" data))
                     , show "one leaves" (serving port give (Task.sequence (List.map (\_ -> connect port (\c -> Stream.first c.input |> Task.mapError Stream.errorToString)) (List.range 1 20))) |> Task.map List.length)
                     , show "cancelled" (serving port (\_ -> Task.sleep (Duration.hours 300)) (Task.timeout (Duration.milliseconds 20) (connect port (\c -> c.input |> Stream.into c.output |> Task.mapError Stream.errorToString))))
-                    , show "through a program" (file (File.write "from" data) |> Task.andThen (\_ -> Process.start "cat" [] Process.errorToString (\cat -> Task.concurrent [ File.stream "from" |> Stream.mapError File.errorToString |> Stream.into (Sink.mapError Stream.errorToString cat.stdin), cat.stdout |> Stream.mapError Stream.errorToString |> Stream.into (Sink.mapError File.errorToString (File.sink "got2")) ])) |> Task.andThen (\_ -> same "got2" data))
-                    , show "no reader" (Stream.into (File.sink "/proc/version") (File.stream "from") |> file)
+                    , show "through a program" (file (File.write (Path.from "from") data) |> Task.andThen (\_ -> Process.start "cat" [] Process.errorToString (\cat -> Task.concurrent [ File.stream (Path.from "from") |> Stream.mapError File.errorToString |> Stream.into (Sink.mapError Stream.errorToString cat.stdin), cat.stdout |> Stream.mapError Stream.errorToString |> Stream.into (Sink.mapError File.errorToString (File.sink (Path.from "got2"))) ])) |> Task.andThen (\_ -> same "got2" data))
+                    , show "no reader" (Stream.into (File.sink (Path.from "/proc/version")) (File.stream (Path.from "from")) |> file)
                     ]
             )
         |> Task.map (\_ -> ())

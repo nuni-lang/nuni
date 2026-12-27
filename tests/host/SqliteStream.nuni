@@ -2,6 +2,7 @@ module Main exposing (main)
 
 import Console
 import Duration
+import Path
 import Sqlite exposing (Database, Error)
 import Sqlite.Decode as Decode
 import Sqlite.Encode as Encode
@@ -93,6 +94,6 @@ check db =
 
 main : Task String ()
 main =
-    Sqlite.withDatabase "files/stream.db" identity check
+    Sqlite.withDatabase (Path.from "files/stream.db") identity check
         |> Task.andThen (\_ -> Sqlite.withMemory identity (rows >> Stream.first >> show))
         |> Task.mapError Sqlite.errorToString

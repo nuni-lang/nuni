@@ -8,7 +8,9 @@ import Compress exposing (Format)
 import Console
 import Crypto
 import File
+import Path
 import Sink
+import Size
 import Stream exposing (Stream)
 import Task exposing (Task)
 
@@ -98,10 +100,10 @@ known name format from want =
         streams <- Task.sequence (List.map (\size -> streamed format size from) [ 1, 7, 100000 ])
         let
             exactly =
-                Compress.decompress format (Bytes.width want) from
+                Compress.decompress format (Size.bytes (Bytes.width want)) from
 
             tooMany =
-                Compress.decompress format (Bytes.width want - 1) from
+                Compress.decompress format (Size.bytes (Bytes.width want - 1)) from
         say name ( exactly == Ok want, List.all (\got -> got == Ok want) streams, tooMany )
 
 
@@ -116,7 +118,7 @@ cut name format from =
                         part =
                             Bytes.slice 0 n from
                     in
-                    Task.map (\got -> ( n, Compress.decompress format 100000 part, got )) (streamed format 5 part)
+                    Task.map (\got -> ( n, Compress.decompress format (Size.bytes 100000) part, got )) (streamed format 5 part)
                 )
                 (List.range 0 (Bytes.width from - 1))
             )
@@ -145,7 +147,7 @@ damaged name format from want =
     do
         results <- Task.sequence
             (List.map
-                (\n -> Task.map (\got -> ( n, Compress.decompress format 100000 (change n), got )) (streamed format 9 (change n)))
+                (\n -> Task.map (\got -> ( n, Compress.decompress format (Size.bytes 100000) (change n), got )) (streamed format 9 (change n)))
                 (List.range 0 (8 * Bytes.width from - 1))
             )
         say (name ++ " damaged") (List.filter (\( _, a, b ) -> wrong a || wrong b) results)
@@ -165,7 +167,7 @@ turn name format bytes =
             Compress.compress format bytes
 
         back =
-            Compress.decompress format (Bytes.width bytes)
+            Compress.decompress format (Size.bytes (Bytes.width bytes))
     in
     do
         streams <- Task.sequence
@@ -194,21 +196,21 @@ files format =
                 Task.mapError File.errorToString
         Stream.fromList (List.repeat 200 (Bytes.fromString (String.repeat 5000 "a line of a log\n")))
             |> Compress.compressing format
-            |> Stream.into (File.sink "files/log")
+            |> Stream.into (File.sink (Path.from "files/log"))
             |> fine
-        lines <- File.stream "files/log"
+        lines <- File.stream (Path.from "files/log")
             |> Stream.mapError File.errorToString
             |> Compress.decompressing format Compress.errorToString
             |> Stream.lines
             |> Stream.fold (\line n -> if line == "a line of a log" then n + 1 else n) 0
-        limited <- File.stream "files/log"
+        limited <- File.stream (Path.from "files/log")
             |> Stream.mapError File.errorToString
             |> Compress.decompressing format Compress.errorToString
-            |> Stream.limit 1000000 "too much"
+            |> Stream.limit (Size.bytes 1000000) "too much"
             |> Stream.collect
             |> Task.map Bytes.width
             |> Task.attempt
-        first <- File.stream "files/log"
+        first <- File.stream (Path.from "files/log")
             |> Stream.mapError File.errorToString
             |> Compress.decompressing format Compress.errorToString
             |> Stream.lines
@@ -239,8 +241,8 @@ main =
                 do
                     after <- streamed format 3 (Bytes.append (Compress.compress format text) (Bytes.fromString "rest of it"))
                     say (name ++ " and then something else")
-                        ( Compress.decompress format 1000 (Bytes.append (Compress.compress format text) (Bytes.fromString "rest of it")), after )
-                    say (name ++ " of another") (Compress.decompress format 1000 text)
+                        ( Compress.decompress format (Size.bytes 1000) (Bytes.append (Compress.compress format text) (Bytes.fromString "rest of it")), after )
+                    say (name ++ " of another") (Compress.decompress format (Size.bytes 1000) text)
                     turn (name ++ ", nothing") format Bytes.empty
                     turn (name ++ ", a byte") format (Bytes.fromList [ 0 ])
                     turn (name ++ ", zeros") format (Bytes.fromString (String.repeat 3000000 "0"))

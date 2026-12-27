@@ -8,6 +8,7 @@ import Console
 import Duration
 import Env
 import File
+import Path
 import Sink
 import Stream
 import Task exposing (Task)
@@ -156,8 +157,8 @@ main =
                     do
                         tell "send 300000" connection
                         Stream.mapError Stream.errorToString connection.input
-                            |> Stream.into (Sink.mapError File.errorToString (File.sink "files/got"))
-                        File.readBytes "files/got" |> Task.mapError File.errorToString
+                            |> Stream.into (Sink.mapError File.errorToString (File.sink (Path.from "files/got")))
+                        File.readBytes (Path.from "files/got") |> Task.mapError File.errorToString
                 )
             )
             (check 300000)

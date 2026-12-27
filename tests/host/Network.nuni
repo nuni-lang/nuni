@@ -8,6 +8,7 @@ import Duration
 import Env
 import Http
 import Sink
+import Size
 import Stream
 import Task exposing (Task)
 import Tcp
@@ -47,7 +48,7 @@ handler request =
             Task.sleep (Duration.seconds 5) |> Task.map (\_ -> Http.text "slow") |> Task.finally (Console.print "cancelled")
 
         [ "echo" ] ->
-            Http.readBytes 100 request |> Task.map (Http.bytes "text/plain") |> Task.onError Task.succeed
+            Http.readBytes (Size.bytes 100) request |> Task.map (Http.bytes "text/plain") |> Task.onError Task.succeed
 
         [ "wait", ms ] ->
             Task.sleep (Duration.milliseconds (Maybe.withDefault 0 (String.toInt ms))) |> Task.map (\_ -> Http.text ms)
@@ -82,5 +83,5 @@ main =
             Env.arguments |> List.head |> Maybe.andThen String.toInt |> Maybe.withDefault 0
     in
     -- The limit is less than the clients that come at once.
-    Task.race (Http.serve { host = "127.0.0.1", port = port, limit = 100 } handler)
+    Task.race (Http.serve { host = "127.0.0.1", port = port, limit = 100 } handler |> Task.mapError Tcp.errorToString)
         [ Task.sleep (Duration.milliseconds 5) |> then_ (client port) ]

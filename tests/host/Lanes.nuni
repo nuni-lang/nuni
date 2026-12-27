@@ -3,10 +3,12 @@ module Main exposing (main)
 import Duration
 import Env
 import Http
+import Path
 import Sqlite exposing (Database)
 import Sqlite.Decode as D
 import Sqlite.Encode as E
 import Task exposing (Task)
+import Tcp
 
 
 run : String -> Int -> Database -> Task Sqlite.Error Int
@@ -59,9 +61,9 @@ handle db request =
 
 main : Task String ()
 main =
-    Sqlite.withDatabase "model.db" Sqlite.errorToString <|
+    Sqlite.withDatabase (Path.from "model.db") Sqlite.errorToString <|
         \db ->
             Sqlite.migrate [ "create table lanes(k integer primary key,n integer not null); with recursive l(k) as (values(0) union all select k+1 from l where k<31) insert into lanes select k,0 from l" ] db
                 |> Task.mapError Sqlite.errorToString
                 |> Task.andThen (\_ ->
-                    Http.serve { host = "127.0.0.1", port = Maybe.withDefault 0 (Maybe.andThen String.toInt (List.head Env.arguments)), limit = 64 } (handle db))
+                    Http.serve { host = "127.0.0.1", port = Maybe.withDefault 0 (Maybe.andThen String.toInt (List.head Env.arguments)), limit = 64 } (handle db) |> Task.mapError Tcp.errorToString)

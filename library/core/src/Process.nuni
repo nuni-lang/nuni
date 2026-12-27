@@ -1,8 +1,8 @@
-module Process exposing (exit, run, pipe, Running, start, wait, stop, Error(..), errorToString)
+module Process exposing (exit, run, Exit(..), pipe, Running, start, wait, stop, Error(..), errorToString)
 
 {-| This program and others.
 
-@docs exit, run
+@docs exit, run, Exit
 
 
 # Programs and streams
@@ -56,15 +56,30 @@ errorToString error =
             program ++ ": " ++ why
 
 
-{-| Run a program with arguments to its end, with no input. An exit code other than 0 is not an error here. A
-program ended by a signal has 128 plus the signal's number.
+{-| Run a program with arguments to its end, with no input. An exit code other than 0 is not an error here.
 
     Process.run "git" [ "status", "--short" ]
 
 -}
-run : String -> List String -> Task Error { exitCode : Int, stdout : String, stderr : String }
+run : String -> List String -> Task Error { exit : Exit, stdout : String, stderr : String }
 run program arguments =
     withArguments program arguments (\all -> Host.ask (Host.job 11 program all) (errorOf program) result)
+
+
+{-| How a program ended: with a code, which is 0 if all went well, or by a signal, such as 9 for `kill -9`.
+-}
+type Exit
+    = Exited Int
+    | Killed Int
+
+
+exitOf : Int -> Exit
+exitOf code =
+    if code >= 256 then
+        Killed (code - 256)
+
+    else
+        Exited code
 
 
 {-| Arguments as the runtime takes them, each with a zero byte after it.
@@ -89,7 +104,7 @@ errorOf program code =
 
 {-| The length of what went to standard output, a space, that, and what went to standard error.
 -}
-result : Int -> String -> { exitCode : Int, stdout : String, stderr : String }
+result : Int -> String -> { exit : Exit, stdout : String, stderr : String }
 result code text =
     let
         all =
@@ -101,7 +116,7 @@ result code text =
         middle =
             space + 1 + Maybe.withDefault 0 (String.toInt (Bytes.toStringLossy (Bytes.slice 0 space all)))
     in
-    { exitCode = code
+    { exit = exitOf code
     , stdout = Bytes.toStringLossy (Bytes.slice (space + 1) middle all)
     , stderr = Bytes.toStringLossy (Bytes.slice middle (Bytes.width all) all)
     }
@@ -234,15 +249,15 @@ closeAll handles =
         handles
 
 
-{-| Wait until a program has ended, for its exit code: 128 plus the signal's number if a signal ended it.
+{-| Wait until a program has ended.
 -}
-wait : Running -> Task x Int
+wait : Running -> Task x Exit
 wait running =
     let
         (Program id) =
             running.program
     in
-    Host.Task (\ok _ -> Host.exited id (\code _ -> ok code))
+    Host.Task (\ok _ -> Host.exited id (\code _ -> ok (exitOf code)))
 
 
 {-| Ask a program to end (`SIGTERM`), as a service manager does. It may take its time: `wait` tells when it has.
@@ -265,10 +280,10 @@ stop running =
 
 {-| A stream after it has gone through a program.
 
-    File.stream "access.log"
+    File.stream (Path.from "access.log")
         |> Stream.mapError File.errorToString
         |> Process.pipe "gzip" [ "-9" ] Process.errorToString
-        |> Stream.into (Sink.mapError File.errorToString (File.sink "access.log.gz"))
+        |> Stream.into (Sink.mapError File.errorToString (File.sink (Path.from "access.log.gz")))
 
 It fails if the program ends with an exit code other than 0, with the last line of what it wrote to standard error. A
 program may leave some of its input unread, as `head` does.
@@ -290,7 +305,7 @@ pipe program arguments toError stream =
                             , Stream.map Complaint (Stream.mapError broken (Descriptor.input stderr))
                             , Stream.fromTask (feedUntilExit id stdin stream)
                             ]
-                            |> Stream.scan part (ended program) { code = 0, complaint = Bytes.empty }
+                            |> Stream.scan part (ended program) { exit = Exited 0, complaint = Bytes.empty }
                             |> Stream.concatMap
                                 (\some ->
                                     case some of
@@ -311,7 +326,7 @@ feedUntilExit : Int -> Int -> Stream x Bytes -> Task x Part
 feedUntilExit id stdin stream =
     let
         exited =
-            Host.Task (\ok _ -> Host.exited id (\code _ -> ok (Ended code)))
+            Host.Task (\ok _ -> Host.exited id (\code _ -> ok (Ended (exitOf code))))
     in
     Task.race (feed stdin stream |> Task.andThen (\_ -> exited)) [ exited ]
 
@@ -336,11 +351,11 @@ feed stdin stream =
 type Part
     = Output Bytes
     | Complaint Bytes
-    | Ended Int
+    | Ended Exit
 
 
 type alias Ending =
-    { code : Int, complaint : Bytes }
+    { exit : Exit, complaint : Bytes }
 
 
 part : Part -> Ending -> ( Ending, List (Result Error Bytes) )
@@ -356,21 +371,25 @@ part some ending =
             in
             ( { ending | complaint = Bytes.slice (max 0 (Bytes.width all - 1000)) (Bytes.width all) all }, [] )
 
-        Ended code ->
-            ( { ending | code = code }, [] )
+        Ended how ->
+            ( { ending | exit = how }, [] )
 
 
 ended : String -> Ending -> List (Result Error Bytes)
-ended program { code, complaint } =
-    if code == 0 then
-        []
+ended program ending =
+    let
+        last =
+            Bytes.toStringLossy ending.complaint
+                |> String.lines
+                |> List.filter (\line -> String.trim line /= "")
+                |> List.foldl (\line _ -> ": " ++ line) ""
+    in
+    case ending.exit of
+        Exited 0 ->
+            []
 
-    else
-        let
-            last =
-                Bytes.toStringLossy complaint
-                    |> String.lines
-                    |> List.filter (\line -> String.trim line /= "")
-                    |> List.foldl (\line _ -> ": " ++ line) ""
-        in
-        [ Err (Failed program ("exit code " ++ String.fromInt code ++ last)) ]
+        Exited code ->
+            [ Err (Failed program ("exit code " ++ String.fromInt code ++ last)) ]
+
+        Killed signal ->
+            [ Err (Failed program ("ended by signal " ++ String.fromInt signal ++ last)) ]

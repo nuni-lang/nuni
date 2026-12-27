@@ -8,6 +8,7 @@ import Bytes exposing (Bytes)
 import Console
 import Env
 import File
+import Path exposing (Path)
 import Process
 import Stream exposing (Stream)
 import Task exposing (Task)
@@ -31,7 +32,7 @@ main =
                 |> Task.map leave
 
         pattern :: paths ->
-            searchAll (search True pattern) paths
+            searchAll (search True pattern) (List.map Path.from paths)
                 |> Task.map leave
 
 
@@ -49,7 +50,7 @@ leave outcome =
 
 {-| Searches every path in order. A problem with one is written, and the others are still searched.
 -}
-searchAll : (String -> Task File.Error Outcome) -> List String -> Task x Outcome
+searchAll : (Path -> Task File.Error Outcome) -> List Path -> Task x Outcome
 searchAll visit paths =
     paths
         |> List.map (visit >> Task.onError report)
@@ -70,7 +71,7 @@ report problem =
 
 {-| A path the user names is read whatever it is, a pipe too; inside a directory only regular files are.
 -}
-search : Bool -> String -> String -> Task File.Error Outcome
+search : Bool -> String -> Path -> Task File.Error Outcome
 search named pattern path =
     File.info path
         |> Task.andThen
@@ -78,23 +79,14 @@ search named pattern path =
                 if info.kind == File.Directory then
                     File.list path
                         |> Task.andThen
-                            (List.map (inside path) >> searchAll (search False pattern))
+                            (List.map (\name -> Path.join name path) >> searchAll (search False pattern))
 
                 else if named || info.kind == File.RegularFile then
-                    searchLines pattern path (File.stream path)
+                    searchLines pattern (Path.toString path) (File.stream path)
 
                 else
                     Task.succeed { found = False, failed = False }
             )
-
-
-inside : String -> String -> String
-inside directory name =
-    if String.endsWith "/" directory then
-        directory ++ name
-
-    else
-        directory ++ "/" ++ name
 
 
 searchLines : String -> String -> Stream x Bytes -> Task x Outcome

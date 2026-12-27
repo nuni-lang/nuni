@@ -4,6 +4,7 @@ import Bytes
 import Console
 import Duration
 import File
+import Path
 import Sqlite exposing (Database)
 import Sqlite.Decode as Decode exposing (Decoder)
 import Sqlite.Encode as Encode
@@ -306,7 +307,7 @@ main : Task String ()
 main =
     let
         file =
-            "files/links.db"
+            Path.from "files/links.db"
 
         never =
             Task.mapError (\_ -> "")
@@ -315,6 +316,6 @@ main =
         |> Task.andThen (\_ -> Sqlite.withDatabase file Sqlite.errorToString (\database -> all [ show "kept in the file" Debug.toString (count "links" database), show "two of one file" Debug.toString (Sqlite.withDatabase file identity (\other -> add "other" Nothing other |> Task.andThen (\_ -> count "links" database))) ] |> never))
         |> Task.andThen (\_ -> Sqlite.withMemory Sqlite.errorToString (\database -> all [ Console.print "-- in memory", statements database, transactions database, together database ] |> never))
         |> Task.andThen (\_ -> show "closed" Debug.toString (Sqlite.withMemory identity Task.succeed |> Task.andThen (count "links")) |> never)
-        |> Task.andThen (\_ -> show "no directory" Debug.toString (Sqlite.withDatabase "nowhere/x.db" identity (count "links")) |> never)
-        |> Task.andThen (\_ -> File.write "files/text" "this is no database, only a text that is a bit longer than its header would be: more than a hundred bytes of it" |> Task.mapError File.errorToString)
-        |> Task.andThen (\_ -> show "no database" Debug.toString (Sqlite.withDatabase "files/text" identity (count "links")) |> never)
+        |> Task.andThen (\_ -> show "no directory" Debug.toString (Sqlite.withDatabase (Path.from "nowhere/x.db") identity (count "links")) |> never)
+        |> Task.andThen (\_ -> File.write (Path.from "files/text") "this is no database, only a text that is a bit longer than its header would be: more than a hundred bytes of it" |> Task.mapError File.errorToString)
+        |> Task.andThen (\_ -> show "no database" Debug.toString (Sqlite.withDatabase (Path.from "files/text") identity (count "links")) |> never)

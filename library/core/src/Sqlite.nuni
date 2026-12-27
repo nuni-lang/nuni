@@ -13,7 +13,7 @@ module Sqlite exposing
 
     main : Task String ()
     main =
-        Sqlite.withDatabase "links.db" Sqlite.errorToString <|
+        Sqlite.withDatabase (Path.from "links.db") Sqlite.errorToString <|
             \database ->
                 Sqlite.migrate
                     [ "create table links (id integer primary key, url text not null)" ]
@@ -57,6 +57,7 @@ import Nuni.Kernel.Host
 import Host exposing (Sql(..), SqlDecoder(..), SqlMistake(..), Step(..), Stream(..))
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
+import Path exposing (Path)
 import Result exposing (Result(..))
 import String exposing (String)
 import Task exposing (Task)
@@ -117,13 +118,13 @@ errorOf sql code reason =
 {-| Open the database in a file, which is made if there is none, and close it whatever happens. It keeps a log
 beside it (`links.db-wal`), so that nobody who reads waits for one who writes, and foreign keys are checked.
 -}
-withDatabase : String -> (Error -> x) -> (Database -> Task x a) -> Task x a
+withDatabase : Path -> (Error -> x) -> (Database -> Task x a) -> Task x a
 withDatabase path failure use =
-    if path == "" then
+    if Path.toString path == "" then
         Task.fail (failure (Failed "a database needs a path"))
 
     else
-        with path failure use
+        with (Path.toString path) failure use
 
 
 {-| The same with a new database in memory, which is gone at the end: for tests.

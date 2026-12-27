@@ -9,7 +9,7 @@ module Archive exposing
     Stream.fromList [ Archive.file "hello.txt" hello, Archive.file "data/rows.csv" rows ]
         |> Archive.tar
         |> Compress.compressing Compress.gzip
-        |> Stream.into (File.sink "export.tar.gz")
+        |> Stream.into (File.sink (Path.from "export.tar.gz"))
 
 Only files are in it: links, devices and directories without a file are left out when one is read. The directories of a
 file are in its name, with a `/` after each.
@@ -50,17 +50,19 @@ import Instant exposing (Instant)
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
 import Nuni.Kernel.Host
+import Path exposing (Path)
 import Result exposing (Result(..))
+import Size exposing (Size)
 import Stream
 import String exposing (String)
 import Task
 import Tuple
 
 
-{-| What an archive says of a file: its name, its size in bytes, and when it was last changed.
+{-| What an archive says of a file: its name, its size, and when it was last changed.
 -}
 type alias File =
-    { name : String, size : Int, modified : Instant }
+    { name : String, size : Size, modified : Instant }
 
 
 {-| Why an archive cannot be read: its file does not open, it is damaged or uses something unusual, or a name in it leads
@@ -95,18 +97,18 @@ errorToString error =
 -}
 file : String -> Bytes -> ( File, Stream x Bytes )
 file name bytes =
-    ( { name = name, size = Bytes.width bytes, modified = Instant.now () }, Stream.fromList [ bytes ] )
+    ( { name = name, size = Size.bytes (Bytes.width bytes), modified = Instant.now () }, Stream.fromList [ bytes ] )
 
 
 {-| A file from the disk, under the name that comes first. It is read when its turn comes.
 
     Stream.fromList [ "a.log", "b.log" ]
-        |> Stream.mapTask 1 (\name -> Archive.fromDisk name ("/var/log/" ++ name))
+        |> Stream.mapTask 1 (\name -> Archive.fromDisk name (Path.join name (Path.from "/var/log")))
         |> Archive.zip
-        |> Stream.into (File.sink "logs.zip")
+        |> Stream.into (File.sink (Path.from "logs.zip"))
 
 -}
-fromDisk : String -> String -> Task File.Error ( File, Stream File.Error Bytes )
+fromDisk : String -> Path -> Task File.Error ( File, Stream File.Error Bytes )
 fromDisk name path =
     File.info path
         |> Task.map (\{ size, modified } -> ( { name = name, size = size, modified = modified }, File.stream path ))
@@ -121,7 +123,7 @@ tar all =
         (Stream.concatMap
             (\( about, bytes ) ->
                 Stream.append (Stream.fromList [ tarHeader about ])
-                    (Stream.append (exactly about.size bytes) (Stream.fromList [ zeros (padding (max 0 about.size)) ]))
+                    (Stream.append (exactly (Size.inBytes about.size) bytes) (Stream.fromList [ zeros (padding (Size.inBytes about.size)) ]))
             )
             all
         )
@@ -237,7 +239,7 @@ tarHeader about =
             floorDiv (Duration.inWholeMicroseconds (Instant.toUnix about.modified)) 1000000
 
         size =
-            max 0 about.size
+            Size.inBytes about.size
 
         long =
             String.any (\c -> c > '~') about.name || Bytes.width (Bytes.fromString about.name) > 100
@@ -706,7 +708,7 @@ read once, and only until the function is done. What is left of it is skipped.
             |> Compress.decompressing Compress.gzip Compress.errorToString
             |> Archive.readTar Archive.errorToString
                 (\file content ->
-                    Stream.into (File.sink ("upload/" ++ file.name) |> Sink.mapError File.errorToString) content
+                    Stream.into (File.sink (Path.join file.name upload) |> Sink.mapError File.errorToString) content
                 )
 
 A name never leads out of a directory, as one that does is an error. The directories of a name may have to be made first,
@@ -808,7 +810,7 @@ tarFile failure use more source =
                                         tarContent damaged
                                             use
                                             { name = name
-                                            , size = size
+                                            , size = Size.bytes size
                                             , modified =
                                                 Instant.fromUnix
                                                     (Duration.microseconds (Maybe.withDefault (1000000 * Maybe.withDefault 0 (number 136 12 header)) more.modified))
@@ -842,13 +844,13 @@ toEnd from =
 -}
 tarContent : (String -> Task x (Source x)) -> (File -> Stream x Bytes -> Task x ()) -> File -> Source x -> Task x (Source x)
 tarContent damaged use one source =
-    Cell.new ( one.size, source )
+    Cell.new ( Size.inBytes one.size, source )
         |> Task.andThen
             (\cell ->
                 use one (Plain (contentStep (\_ -> damaged "it ends too early" |> Task.map (\_ -> End)) cell))
                     |> Task.andThen (\_ -> Cell.update (\( left, rest ) -> ( ( 0, rest ), ( left, rest ) )) cell)
                     |> Task.andThen (\( left, rest ) -> skip damaged left rest)
-                    |> Task.andThen (skip damaged (padding one.size))
+                    |> Task.andThen (skip damaged (padding (Size.inBytes one.size)))
             )
 
 
@@ -1143,21 +1145,21 @@ type alias Entry =
 
 {-| Open a ZIP on the disk, for as long as the task takes.
 
-    Archive.openZip "report.docx"
+    Archive.openZip (Path.from "report.docx")
         Archive.errorToString
         (\zip -> Task.forEach (\file -> Console.print file.name) (Archive.files zip))
 
 One that comes from elsewhere has to go to the disk first, as what is in it is said at its end.
 
 -}
-openZip : String -> (Error -> x) -> (Zip x -> Task x a) -> Task x a
+openZip : Path -> (Error -> x) -> (Zip x -> Task x a) -> Task x a
 openZip path failure use =
     let
         lost code =
             failure (NotOpened (openError path code))
     in
     Task.bracket
-        (Descriptor.openFile path 0 |> Task.mapError lost)
+        (Descriptor.openFile (Path.toString path) 0 |> Task.mapError lost)
         Descriptor.closeFile
         (\fd ->
             let
@@ -1165,9 +1167,9 @@ openZip path failure use =
                     Stream.collect (Descriptor.partOf fd lost from length)
             in
             -- The same file, whatever becomes of its name.
-            File.info ("/proc/self/fd/" ++ String.fromInt (Bitwise.and 2147483647 fd))
+            File.info (Path.from ("/proc/self/fd/" ++ String.fromInt (Bitwise.and 2147483647 fd)))
                 |> Task.mapError (NotOpened >> failure)
-                |> Task.andThen (\{ size } -> directory part size)
+                |> Task.andThen (\{ size } -> directory part (Size.inBytes size))
                 |> Task.andThen
                     (\found ->
                         case found |> Result.andThen (\( bytes, base, count ) -> entriesOf bytes base count 0 0 []) of
@@ -1196,7 +1198,7 @@ openZip path failure use =
         )
 
 
-openError : String -> Int -> File.Error
+openError : Path -> Int -> File.Error
 openError path code =
     if code == 2 then
         File.NotFound path
@@ -1351,7 +1353,7 @@ entriesOf bytes base count at seen before =
             count
             next
             (seen + 1)
-            (( { name = name, size = entry.size, modified = Instant.fromUnix (Duration.seconds found.seconds) }, entry ) :: before)
+            (( { name = name, size = Size.bytes entry.size, modified = Instant.fromUnix (Duration.seconds found.seconds) }, entry ) :: before)
 
 
 type alias Found =

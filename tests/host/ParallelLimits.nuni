@@ -2,6 +2,7 @@ module Main exposing (main)
 
 import Console
 import File
+import Path
 import Task exposing (Task)
 
 
@@ -52,7 +53,7 @@ twice t =
 -- The most memory the program has had, in MB.
 peak : Task String Int
 peak =
-    File.read "/proc/self/status"
+    File.read (Path.from "/proc/self/status")
         |> Task.mapError (\_ -> "no status")
         |> Task.map
             (String.lines

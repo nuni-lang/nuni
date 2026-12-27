@@ -1,0 +1,145 @@
+module Path exposing (Path, from, toString, join, parent, name, extension)
+
+{-| Where a file or directory is. A path starts with `/`, or is relative to the directory the program was started in.
+
+    config =
+        Path.from "/etc/app" |> Path.join "app.toml"
+
+These functions look at the text alone; whether there is such a file says `File.info`.
+
+@docs Path, from, toString, join, parent, name, extension
+
+-}
+
+import Basics exposing (..)
+import Codec exposing (Decode, Encode)
+import List
+import Maybe exposing (Maybe(..))
+import Result exposing (Result(..))
+import String exposing (String)
+
+
+{-| Two are equal if they are written the same.
+-}
+type Path
+    = Path String
+    deriving (Ord)
+
+
+instance Encode Path where
+    encode (Path text) to =
+        Codec.encode text to
+
+
+instance Decode Path where
+    decode r =
+        Codec.check (\text -> Ok (Path text)) r
+
+
+{-| -}
+from : String -> Path
+from text =
+    Path text
+
+
+{-| -}
+toString : Path -> String
+toString (Path text) =
+    text
+
+
+{-| What is in a directory by a name, or by several with `/` between.
+
+    File.list folder
+        |> Task.map (List.map (\name -> Path.join name folder))
+
+It always goes on below the directory, also if the name starts with `/`. But `..` leads out of it: check a name that somebody else chose.
+
+-}
+join : String -> Path -> Path
+join more (Path text) =
+    let
+        below =
+            withoutStart more
+    in
+    if text == "" then
+        Path below
+
+    else if String.endsWith "/" text then
+        Path (text ++ below)
+
+    else
+        Path (text ++ "/" ++ below)
+
+
+withoutStart : String -> String
+withoutStart text =
+    if String.startsWith "/" text then
+        withoutStart (String.dropLeft 1 text)
+
+    else
+        text
+
+
+{-| Without `/` at its end, unless there is nothing else.
+-}
+withoutEnd : String -> String
+withoutEnd text =
+    if String.endsWith "/" text && text /= "/" then
+        withoutEnd (String.dropRight 1 text)
+
+    else
+        text
+
+
+{-| The directory it is in: `/etc` for `/etc/hosts`, `.` for `hosts`, and `/` for `/` itself.
+-}
+parent : Path -> Path
+parent ((Path text) as path) =
+    let
+        whole =
+            withoutEnd text
+
+        last =
+            name path
+    in
+    if whole == "/" then
+        Path "/"
+
+    else if last == ".." || last == "." || last == "" then
+        join ".." path
+
+    else
+        case withoutEnd (String.dropRight (String.length last) whole) of
+            "" ->
+                Path "."
+
+            above ->
+                Path above
+
+
+{-| Its last part: `hosts` for `/etc/hosts`, and nothing for `/`.
+-}
+name : Path -> String
+name (Path text) =
+    String.split "/" (withoutEnd text) |> List.last |> Maybe.withDefault ""
+
+
+{-| What follows the last dot of the name: `gz` for `log.tar.gz`. A name that begins with its only dot, as `.profile`, has none.
+-}
+extension : Path -> Maybe String
+extension path =
+    let
+        last =
+            name path
+    in
+    case String.indexes "." last |> List.last of
+        Just at ->
+            if at == 0 || last == ".." || at == String.length last - 1 then
+                Nothing
+
+            else
+                Just (String.dropLeft (at + 1) last)
+
+        Nothing ->
+            Nothing

@@ -7,6 +7,7 @@ A link that leads nowhere stops it before anything is written: it lists all of t
 import Console
 import Env
 import File
+import Path exposing (Path)
 import Process
 import Site
 import Stream
@@ -21,14 +22,14 @@ main =
                 Task.fail (output ++ ": the site cannot be made inside its source")
 
             else
-                build source output |> Task.mapError File.errorToString
+                build (Path.from source) (Path.from output) |> Task.mapError File.errorToString
 
         _ ->
             Console.printError "usage: site SOURCE OUTPUT"
                 |> Task.map (\_ -> Process.exit 2)
 
 
-build : String -> String -> Task File.Error ()
+build : Path -> Path -> Task File.Error ()
 build source output =
     filesIn source ""
         |> Task.andThen
@@ -38,13 +39,13 @@ build source output =
                         List.partition Site.isDocument names
                 in
                 documents
-                    |> List.map (\name -> File.read (source ++ "/" ++ name) |> Task.map (Tuple.pair name))
+                    |> List.map (\name -> File.read (Path.join name source) |> Task.map (Tuple.pair name))
                     |> Task.concurrent
                     |> Task.andThen (List.parallelMap Site.read >> make source output others)
             )
 
 
-make : String -> String -> List String -> List Site.Page -> Task File.Error ()
+make : Path -> Path -> List String -> List Site.Page -> Task File.Error ()
 make source output others pages =
     case Site.problems pages others of
         [] ->
@@ -66,16 +67,16 @@ make source output others pages =
 
 {-| The files under a directory of the source, by their names from the source.
 -}
-filesIn : String -> String -> Task File.Error (List String)
+filesIn : Path -> String -> Task File.Error (List String)
 filesIn source below =
-    File.list (source ++ "/" ++ below)
+    File.list (Path.join below source)
         |> Task.andThen (List.map (\name -> filesAt source (below ++ name)) >> Task.sequence)
         |> Task.map List.concat
 
 
-filesAt : String -> String -> Task File.Error (List String)
+filesAt : Path -> String -> Task File.Error (List String)
 filesAt source name =
-    File.info (source ++ "/" ++ name)
+    File.info (Path.join name source)
         |> Task.andThen
             (\info ->
                 case info.kind of
@@ -90,27 +91,26 @@ filesAt source name =
             )
 
 
-write : String -> ( String, String ) -> Task File.Error ()
+write : Path -> ( String, String ) -> Task File.Error ()
 write output ( name, text ) =
-    File.makeDirectory (directoryOf (output ++ "/" ++ name))
-        |> Task.andThen (\_ -> File.write (output ++ "/" ++ name) text)
+    do
+        path <- placeFor name output
+        File.write path text
 
 
-copy : String -> String -> String -> Task File.Error ()
+copy : Path -> Path -> String -> Task File.Error ()
 copy source output name =
-    File.makeDirectory (directoryOf (output ++ "/" ++ name))
-        |> Task.andThen
-            (\_ ->
-                File.stream (source ++ "/" ++ name)
-                    |> Stream.into (File.sink (output ++ "/" ++ name))
-            )
+    do
+        path <- placeFor name output
+        File.stream (Path.join name source) |> Stream.into (File.sink path)
 
 
-directoryOf : String -> String
-directoryOf path =
-    case String.split "/" path |> List.reverse of
-        _ :: outer ->
-            outer |> List.reverse |> String.join "/"
-
-        [] ->
-            ""
+{-| Where a file goes, in a directory that is there.
+-}
+placeFor : String -> Path -> Task File.Error Path
+placeFor name output =
+    let
+        path =
+            Path.join name output
+    in
+    File.makeDirectory (Path.parent path) |> Task.map (\_ -> path)

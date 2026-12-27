@@ -1,0 +1,54 @@
+module Main exposing (main)
+
+{-| Types that stand for a text or a number: paths, sizes, addresses, HTTP's methods and how a program ended.
+-}
+
+import Console
+import Http
+import Json
+import Path exposing (Path)
+import Process
+import Size
+import Task exposing (Task)
+import Tcp
+
+
+main : Task String ()
+main =
+    do
+        Task.forEach (\text -> Console.print (Debug.toString ( text, parts (Path.from text), Path.extension (Path.from text) )))
+            [ "", ".", "..", "/", "//", "a", "a/", "a/b", "/a", "/a//", "/a/b/", "a//b", "../..", "/etc/log.tar.gz", ".profile", "a.", "x/.a.b", "é/ü.ñ" ]
+        show "a path as JSON" (Json.encode [ Path.from "a/b" ])
+        show "and back" (Result.map (List.map Path.toString) (Json.decodeString "[\"a/b\"]"))
+        show "in order" (List.sort [ Path.from "b", Path.from "a/c", Path.from "a" ])
+        show "sizes"
+            (List.map Size.toString
+                [ Size.bytes -1, Size.bytes 0, Size.bytes 1, Size.bytes 999, Size.kilobytes 1, Size.bytes 1999, Size.megabytes 1, Size.bytes 1550000, Size.gigabytes 2500, Size.gigabytes 9999999999999, Size.megabytes -3 ]
+            )
+        show "at most" (min (Size.megabytes 1) (Size.kilobytes 999) |> Size.inBytes)
+        show "addresses"
+            (List.map (Tcp.addressFromString >> Maybe.map Tcp.addressToString)
+                [ "127.0.0.1", "::1", "0:0:0:0:0:0:0:1", "::ffff:1.2.3.4", "2001:DB8::1", "fe80::1%1", "localhost", "", "1.2.3", "a\u{0000}", "1.2.3.4%1", "example.org" ]
+            )
+        show "the same one" (Tcp.addressFromString "::ffff:7f00:1" == Tcp.addressFromString "127.0.0.1")
+        show "methods" (List.map Http.methodToString [ Http.Get, Http.Head, Http.Post, Http.Put, Http.Patch, Http.Delete, Http.Options, Http.Other "PURGE" ])
+        show "a response" (Http.json { id = 7, name = "Ada" }).headers
+        exits <- Task.concurrent (List.map ended [ "exit 0", "exit 137", "kill -9 $$", "kill -15 $$" ])
+        show "ends" exits
+
+
+{-| The directory it is in, its name, and what is in it by a name.
+-}
+parts : Path -> List String
+parts path =
+    [ Path.toString (Path.parent path), Path.name path, Path.toString (Path.join "x" path), Path.toString (Path.join "/x/y" path) ]
+
+
+ended : String -> Task String Process.Exit
+ended script =
+    Process.run "sh" [ "-c", script ] |> Task.map .exit |> Task.mapError Process.errorToString
+
+
+show : String -> a -> Task x ()
+show what a =
+    Console.print (what ++ ": " ++ Debug.toString a)

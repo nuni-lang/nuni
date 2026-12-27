@@ -1,0 +1,96 @@
+module Size exposing (Size, bytes, kilobytes, megabytes, gigabytes, inBytes, toString)
+
+{-| How much data there is, or may be.
+
+    Http.readJson (Size.megabytes 1) request
+
+A kilobyte is 1,000 bytes, as for disks and networks.
+
+@docs Size, bytes, kilobytes, megabytes, gigabytes, inBytes, toString
+
+-}
+
+import Basics exposing (..)
+import String exposing (String)
+
+
+{-| Never below zero: what would be is zero. They can be compared.
+-}
+type Size
+    = Size Int
+    deriving (Ord)
+
+
+{-| -}
+bytes : Int -> Size
+bytes n =
+    Size (max 0 n)
+
+
+{-| -}
+kilobytes : Int -> Size
+kilobytes n =
+    of_ 1000 n
+
+
+{-| -}
+megabytes : Int -> Size
+megabytes n =
+    of_ 1000000 n
+
+
+{-| -}
+gigabytes : Int -> Size
+gigabytes n =
+    of_ 1000000000 n
+
+
+of_ : Int -> Int -> Size
+of_ unit n =
+    Size (unit * clamp 0 (9000000000000000000 // unit) n)
+
+
+{-| -}
+inBytes : Size -> Int
+inBytes (Size n) =
+    n
+
+
+{-| For people to read: `512 bytes`, `1.5 MB`.
+-}
+toString : Size -> String
+toString (Size n) =
+    let
+        in_ unit name =
+            let
+                tenths =
+                    -- Without a sum that may be too large.
+                    n // (unit // 10)
+            in
+            String.fromInt (tenths // 10)
+                ++
+                    (if modBy 10 tenths == 0 then
+                        ""
+
+                     else
+                        "." ++ String.fromInt (modBy 10 tenths)
+                    )
+                ++ name
+    in
+    if n == 1 then
+        "1 byte"
+
+    else if n < 1000 then
+        String.fromInt n ++ " bytes"
+
+    else if n < 1000000 then
+        in_ 1000 " kB"
+
+    else if n < 1000000000 then
+        in_ 1000000 " MB"
+
+    else if n < 1000000000000 then
+        in_ 1000000000 " GB"
+
+    else
+        in_ 1000000000000 " TB"

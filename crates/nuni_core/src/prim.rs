@@ -618,6 +618,8 @@ prims! {
     HostUnlisten: "Host.unlisten" (Int) -> Int, "nuni_host_unlisten";
     /// Connects to a socket that is a file.
     HostConnectAt: "Host.connectAt" (String, Then) -> Int, "nuni_host_connect_at";
+    /// An address the way the runtime writes it, or nothing if a text is none.
+    HostAddress: "Host.address" (String) -> String, "nuni_host_address";
     /// A socket for packets at an address: a descriptor, or an error below 0.
     HostBind: "Host.bind" (String, Int) -> Int, "nuni_host_bind";
     /// The next packets of one, together.
