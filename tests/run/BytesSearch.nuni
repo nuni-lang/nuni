@@ -1,0 +1,104 @@
+module Main exposing (main)
+
+{-| `Bytes.indexOfAny` and `indexOfNone` against a search byte by byte: sets of all sizes, any start, and any length, as those
+found in blocks of 16 and those at the ends are found by different code. -}
+
+import Bytes exposing (Bytes)
+
+
+slow : Bool -> Bytes -> Int -> Bytes -> Maybe Int
+slow wanted set from all =
+    case Bytes.get from all of
+        Nothing ->
+            Nothing
+
+        Just byte ->
+            if List.member byte (Bytes.toList set) == wanted then
+                Just from
+
+            else
+                slow wanted set (from + 1) all
+
+
+next : Int -> Int
+next seed =
+    modBy 2147483648 (seed * 1103515245 + 12345)
+
+
+random : Int -> Int -> Int -> ( Bytes, Int )
+random count range seed =
+    let
+        go n state soFar =
+            if n == 0 then
+                ( Bytes.fromList soFar, state )
+
+            else
+                go (n - 1) (next state) (List.push (modBy range (state // 1024)) soFar)
+    in
+    go count seed []
+
+
+wrong : Int -> Int -> List String -> List String
+wrong round seed before =
+    if round == 0 then
+        before
+
+    else
+        let
+            range =
+                if modBy 2 round == 0 then
+                    256
+
+                else
+                    40
+
+            ( set, seed1 ) =
+                random (modBy 70 round) range seed
+
+            ( all, seed2 ) =
+                random (modBy 83 round) range seed1
+
+            from =
+                modBy 30 (seed2 // 1024) - 2
+
+            start =
+                max 0 from
+
+            isRight =
+                Bytes.indexOfAny set from all == slow True set start all && Bytes.indexOfNone set from all == slow False set start all
+        in
+        wrong (round - 1)
+            seed2
+            (if isRight then
+                before
+
+             else
+                List.push (String.fromInt round) before
+            )
+
+
+find : (Bytes -> Int -> Bytes -> Maybe Int) -> String -> Int -> String -> String
+find search set from all =
+    Debug.toString (search (Bytes.fromString set) from (Bytes.fromString all))
+
+
+main : String
+main =
+    let
+        far =
+            String.repeat 100 "x"
+    in
+    String.join "\n"
+        [ find Bytes.indexOfAny "<&" 0 "a < b & c"
+        , find Bytes.indexOfAny "<&" 3 "a < b & c"
+        , find Bytes.indexOfAny "<&" 7 "a < b & c"
+        , find Bytes.indexOfAny "" 0 "abc"
+        , find Bytes.indexOfNone "" 0 "abc"
+        , find Bytes.indexOfNone "" 0 ""
+        , find Bytes.indexOfAny "é" 0 (far ++ "é")
+        , find Bytes.indexOfNone "x" 0 (far ++ "é")
+        , find Bytes.indexOfNone "0123456789" 1 "x42;"
+        , find Bytes.indexOfAny "a" 50 "aaa"
+        , find Bytes.indexOfAny "a" -5 "aaa"
+        , String.join "," (wrong 400 7 [])
+        ]

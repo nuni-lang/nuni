@@ -180,7 +180,7 @@ static int answer(conn *c) {
         }
     } else if (strncmp(path, "/big/", 5) == 0) {
         say(c, "HTTP/1.1 200 OK\r\nContent-Length: %ld\r\n\r\n", number);
-        many(c, number);
+        if (is_get) many(c, number);
     } else if (strcmp(path, "/forever") == 0) {
         say(c, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n");
         while (write(c->fd, "10\r\n0123456789abcdef\r\n", 22) == 22) {}

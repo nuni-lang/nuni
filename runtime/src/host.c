@@ -2560,6 +2560,92 @@ static int64_t nuni_bytes_find(nuni_w sub, nuni_w s, int64_t from) {
     return at ? at - b : -1;
 }
 
+/* A set of bytes as a bit for each and, if they are few, as ranges to compare 16 bytes with at once. A
+ * thread keeps the last ones, as a parser asks for the same few again and again. */
+typedef unsigned char nuni_v16 __attribute__((vector_size(16)));
+
+enum { NUNI_SETS = 4, NUNI_SET_NAME = 64, NUNI_RANGES = 8 };
+
+typedef struct {
+    nuni_v16 from[NUNI_RANGES], span[NUNI_RANGES];
+    uint64_t bits[4];
+    int ranges; /* -1 if they are too many. */
+    int64_t none, size; /* What it was made of; no size, -1. */
+    char name[NUNI_SET_NAME];
+} nuni_byte_set;
+
+NUNI_OWN struct {
+    nuni_byte_set sets[NUNI_SETS];
+    int next;
+} nuni_sets;
+
+static inline int nuni_in_set(const nuni_byte_set *set, unsigned char c) { return set->bits[c >> 6] >> (c & 63) & 1; }
+
+/* The set of the bytes in `b`, or with `none` of all others. */
+static __attribute__((noinline)) const nuni_byte_set *nuni_set_make(const char *b, int64_t n, int64_t none) {
+    nuni_byte_set *set = &nuni_sets.sets[nuni_sets.next];
+    nuni_sets.next = (nuni_sets.next + 1) % NUNI_SETS;
+    uint64_t flip = none ? UINT64_MAX : 0;
+    for (int i = 0; i < 4; i++) set->bits[i] = flip;
+    for (int64_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)b[i];
+        uint64_t bit = UINT64_C(1) << (c & 63);
+        set->bits[c >> 6] = none ? set->bits[c >> 6] & ~bit : set->bits[c >> 6] | bit;
+    }
+    set->ranges = 0;
+    for (int c = 0; c < 256; c++) {
+        if (!nuni_in_set(set, (unsigned char)c)) continue;
+        int first = c;
+        while (c < 255 && nuni_in_set(set, (unsigned char)(c + 1))) c++;
+        if (set->ranges == NUNI_RANGES) {
+            set->ranges = -1;
+            break;
+        }
+        for (int i = 0; i < 16; i++) {
+            set->from[set->ranges][i] = (unsigned char)first;
+            set->span[set->ranges][i] = (unsigned char)(c - first);
+        }
+        set->ranges++;
+    }
+    set->none = none;
+    set->size = n <= NUNI_SET_NAME ? n : -1;
+    if (n <= NUNI_SET_NAME) memcpy(set->name, b, (size_t)n);
+    return set;
+}
+
+/* Where the first of `any` is in `s` at `from` or after, or with `none` the first byte that is not of them; or -1. */
+static int64_t nuni_bytes_find_any(nuni_w any, nuni_w s, int64_t from, int64_t none) {
+    int64_t n = nuni_str_len(s), size = nuni_str_len(any);
+    const unsigned char *b = (const unsigned char *)nuni_str_bytes(s);
+    const char *name = nuni_str_bytes(any);
+    if (from < 0) from = 0;
+    const nuni_byte_set *set = NULL;
+    for (int i = 0; i < NUNI_SETS && set == NULL; i++) {
+        const nuni_byte_set *it = &nuni_sets.sets[i];
+        /* One never made has no ranges, as the empty set, which it is then. */
+        if (it->size == size && it->none == none && memcmp(it->name, name, (size_t)size) == 0) set = it;
+    }
+    if (set == NULL) set = nuni_set_make(name, size, none);
+    int64_t i = from;
+    /* Often it is near. */
+    for (int64_t near = n - i < 4 ? n : i + 4; i < near; i++)
+        if (nuni_in_set(set, b[i])) return i;
+    if (set->ranges >= 0) {
+        for (; i + 16 <= n; i += 16) {
+            nuni_v16 x, found = {0};
+            uint64_t half[2];
+            memcpy(&x, b + i, 16);
+            for (int k = 0; k < set->ranges; k++) found |= (nuni_v16)((nuni_v16)(x - set->from[k]) <= set->span[k]);
+            memcpy(half, &found, 16);
+            if (half[0]) return i + __builtin_ctzll(half[0]) / 8;
+            if (half[1]) return i + 8 + __builtin_ctzll(half[1]) / 8;
+        }
+    }
+    for (; i < n; i++)
+        if (nuni_in_set(set, b[i])) return i;
+    return -1;
+}
+
 /* The length of the character at `b`, of `n` bytes; 0 if they are not UTF-8. */
 static int64_t nuni_utf8_width(const unsigned char *b, int64_t n) {
     if (b[0] < 0x80) return 1;

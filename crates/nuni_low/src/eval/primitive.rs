@@ -267,6 +267,12 @@ pub(crate) fn call(p: Prim, heap: &mut Heap, args: &[Value]) -> Result<Value, Tr
             let at = (from..=s.len()).find(|&i| s[i..].starts_with(sub));
             Ok(Value::Int(at.map_or(-1, |i| i as i64)))
         }
+        Prim::BytesFindAny => {
+            let (any, s, from) = (heap.str(args[0])?, heap.str(args[1])?, int(2)?.max(0) as usize);
+            let none = int(3)? != 0;
+            let at = (from..s.len()).find(|&i| any.contains(&s[i]) != none);
+            Ok(Value::Int(at.map_or(-1, |i| i as i64)))
+        }
         Prim::BytesValid => {
             let s = heap.str(args[0])?;
             let n = std::str::from_utf8(s).map_or_else(|e| e.valid_up_to(), |_| s.len());

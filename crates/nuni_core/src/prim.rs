@@ -496,6 +496,9 @@ prims! {
     BytesSlice: "Bytes.slice" (String, Int, Int) -> String, "nuni_bytes_slice";
     /// Where some bytes first are in others, from an index on, or -1.
     BytesFind: "Bytes.find" (String, String, Int) -> Int, "nuni_bytes_find";
+    /// Where the first of the bytes of the first is in the second, from an index on, or -1; the first that is
+    /// not of them, if the last is not 0.
+    BytesFindAny: "Bytes.findAny" (String, String, Int, Int) -> Int, "nuni_bytes_find_any";
     /// How many bytes come before the first that is not UTF-8.
     BytesValid: "Bytes.valid" (String) -> Int, "nuni_bytes_valid";
     /// UTF-8, with U+FFFD for each byte that is not.

@@ -311,6 +311,10 @@ Counting `<`, `>`, `&` and `"` in 100 MB, ms: a loop over `Bytes.get`, the same 
 | 30 bytes | 65 | 55 | 14 |
 | 100 bytes | 71 | 56 | 7 |
 
+`Bytes.indexOfAny` and `indexOfNone`, called for each: 150, 82, 36 and 20 ms, the same with a set of 64 letters and digits, and 13 ms with
+1,000 bytes between two. They compare 16 bytes at once with the set's ranges, in C that gcc makes SSE2 or NEON of. A call takes some 6 ns, so for
+what comes every few bytes the loop is better. Written out for each number of ranges they were no faster.
+
 Without `--release` the loop takes 700: additions are calls there. Measure with it.
 
 ## Archives

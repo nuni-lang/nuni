@@ -1,12 +1,17 @@
 module Bytes exposing
     ( Bytes, empty, fromString, toString, toStringLossy
-    , width, get, slice, indexOf, append, concat, fromList, toList
+    , width, get, slice, indexOf, indexOfAny, indexOfNone, append, concat, fromList, toList
     , toHex, fromHex, toBase64, toBase64Url, fromBase64
     )
 
 {-| Raw bytes, as a file or a connection has them.
 
-@docs Bytes, empty, fromString, toString, toStringLossy, width, get, slice, indexOf, append, concat, fromList, toList
+@docs Bytes, empty, fromString, toString, toStringLossy, width, get, slice, append, concat, fromList, toList
+
+
+# Searching
+
+@docs indexOf, indexOfAny, indexOfNone
 
 
 # As text
@@ -107,6 +112,42 @@ indexOf (Host.Bytes sub) from (Host.Bytes s) =
     let
         at =
             Nuni.Kernel.Bytes.find sub s from
+    in
+    if at < 0 then
+        Nothing
+
+    else
+        Just at
+
+
+{-| Where the first byte is that is one of some, at an index or after it. The order of those does not matter.
+
+    indexOfAny (fromString "<&") 0 (fromString "a < b") == Just 2
+
+It looks at many bytes at once, so a parser written with this and `indexOfNone` passes what it does not care about, such as the text
+between two tags, many times faster than byte by byte.
+
+-}
+indexOfAny : Bytes -> Int -> Bytes -> Maybe Int
+indexOfAny =
+    indexOfSet 0
+
+
+{-| Where the first byte is that is none of some, at an index or after it: the end of a name, a number or spaces.
+
+    indexOfNone (fromString "0123456789") 1 (fromString "x42;") == Just 3
+
+-}
+indexOfNone : Bytes -> Int -> Bytes -> Maybe Int
+indexOfNone =
+    indexOfSet 1
+
+
+indexOfSet : Int -> Bytes -> Int -> Bytes -> Maybe Int
+indexOfSet none (Host.Bytes some) from (Host.Bytes s) =
+    let
+        at =
+            Nuni.Kernel.Bytes.findAny some s from none
     in
     if at < 0 then
         Nothing
