@@ -447,3 +447,8 @@ Read and written as HTML, best of 8 and more:
 | CommonMark's own text, 205 KB | 2.6 ms | 1.7 ms | 2.7 ms |
 
 Reading takes 1.3 and 1.6 ms of it. Of 60 hostile texts of 50 KB to 1 MB none takes longer than 106 ms.
+
+## YAML
+
+4.3 MB, 12,000 services with lists, mappings in brackets, quotes and folded texts, as a value of any shape: 81 to 93 ms. Go takes 627 ms (`yaml.v3`) and 653 ms
+(`goccy/go-yaml`). Writing it takes 40 ms. Of 45 hostile texts none takes longer than 27 ms.

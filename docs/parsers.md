@@ -7,6 +7,7 @@ Written on 2026-12-27. Each is a package in `packages/`, in nuni alone. `Bytes.i
 | `nuni/html` | [`Html`](web-pages.md), [`Html.Parser`](html-parser.md) | the cases browsers share |
 | `nuni/csv` | `Csv` | 300 random tables read by Python's `csv` too |
 | `nuni/toml` | `Toml`, `Toml.Value` | [toml-test](https://github.com/toml-lang/toml-test) for 1.1, all 711 cases that are UTF-8, and each valid one written and read again |
+| `nuni/yaml` | `Yaml`, `Yaml.Value` | the 402 cases of the [YAML test suite](https://github.com/yaml/yaml-test-suite), and Go's `yaml.v3` on random texts and real files |
 | `nuni/xml` | `Xml` | expat, on the 2,628 files of the W3C's test suite, also cut into pieces |
 | `nuni/markdown` | `Markdown` | the 652 examples of [CommonMark](https://commonmark.org) 0.31.2, GitHub's for tables and `~~struck~~` text, and `cmark` on 260,000 random texts |
 
@@ -16,7 +17,7 @@ What they have in common:
   `servers[0].host: expected a string, but this is a number`. For a shape no type has there are `toValue` and `fromValue`, and for tables of texts
   `toRows` and `fromRows`.
 - **Documents have `parse`,** which gives a tree to look into. For Markdown it never fails.
-- **What can be large is a stream.** That is CSV and XML. A file of settings is not, so TOML has none.
+- **What can be large is a stream.** That is CSV and XML. A file of settings is not, so TOML and YAML have none.
 - **No text does harm.** It takes time in proportion to its length, and lists, tables and elements are at most 500 deep in each other, as in JSON.
 
 ## CSV
@@ -42,6 +43,16 @@ total path =
 `encode` puts tables last, as TOML needs it, and leaves out what is `Nothing`. Comments and the way it was written are lost, so it is for files a program
 owns, not for changing one a person wrote. A date is read as `Date`, `Time` or `Instant`, or as a `String`; from a type it is written as a string,
 as `Codec` knows no dates.
+
+## YAML
+
+- It is YAML 1.2, where `no` and `1:20` are texts. And the type decides first: a field that is a `String` gets what was written, so `version: 1.10` is `"1.10"`.
+- `decodeAll` and `toValues` read a text of many documents, as those for Kubernetes.
+- `<<` adds a mapping to another. That is not in 1.2, but files have it.
+- A key is a text or a number, and none can be there twice. The tag of a program's own, as `!Ref`, is read over.
+- Aliases may stand for about a million values in all, so a few lines cannot become billions.
+- `encode` puts what another reader could take for something else in quotes, also `no` and `1:20`, which are not texts in YAML 1.1.
+- It is as strict as the suite, but for a `]` or `}` below the key it belongs to, which most programs write and read.
 
 ## XML
 
