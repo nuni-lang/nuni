@@ -392,7 +392,10 @@ finally last (Host.Task run) =
 {-| Get something, use it, and give it back whatever happens. Getting it is not interrupted, so what was
 got is always given back.
 
-    Task.bracket (Cell.wait takeOne free) (\seat -> Cell.update (putBack seat) free) serve
+    Task.bracket (Cell.update takeNumber free) (\number -> Cell.update (putBack number) free) serve
+
+So do not wait there for what may take long, as with `Cell.wait` or `Queue.take`: until it comes, the task cannot be cancelled, nor the
+program stopped by Ctrl-C or SIGTERM. Wait in the last function, where it can be.
 
 -}
 bracket : Task x r -> (r -> Task Never ()) -> (r -> Task x a) -> Task x a

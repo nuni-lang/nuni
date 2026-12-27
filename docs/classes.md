@@ -114,6 +114,7 @@ are those of the data:
 | `Rect 2 3` | `{"Rect":[2,3]}` |
 | `Nothing`, `Just 1`, `()` | `null`, `1`, `null` |
 | lists, sets, tuples | arrays |
+| `Bytes` | base64, `"aGk="` |
 | `Dict String v` | an object |
 | any other `Dict` | an array of pairs |
 | `NaN` and the infinities | `null` |

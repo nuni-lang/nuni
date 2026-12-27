@@ -24,6 +24,7 @@ What is written has the names of the fields and constructors:
     several values they are in an array.
   - Lists, sets and tuples are arrays. `()` and `Nothing` are `null`, and `Just a` is written as `a`.
   - A `Dict` whose keys are strings is an object, and any other an array of pairs.
+  - `Bytes` are a string in base64, `"aGk="`; what is read may also be in that of `Bytes.toBase64Url`.
 
 What is read may have fields that the type does not name. A field that is a `Maybe` may be missing.
 
@@ -51,7 +52,7 @@ What is read may have fields that the type does not name. A field that is a `May
 import Basics exposing (..)
 import Char exposing (Char)
 import Dict exposing (Dict)
-import Host exposing (Problem(..))
+import Host exposing (Bytes, Problem(..))
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
 import Result exposing (Result(..))
@@ -306,6 +307,29 @@ instance Decode Char where
 
                     _ ->
                         Err (problem "expected a string of one character")
+
+            Err why ->
+                Err why
+
+
+instance Encode Bytes where
+    encode (Host.Bytes bytes) to =
+        writeString (Host.toBase64 0 bytes) to
+
+
+instance Decode Bytes where
+    decode from =
+        case readString from of
+            Ok text ->
+                let
+                    bytes =
+                        Host.fromBase64 text
+                in
+                if bytes == "" && text /= "" then
+                    Err (problem "expected bytes in base64")
+
+                else
+                    Ok (Host.Bytes bytes)
 
             Err why ->
                 Err why

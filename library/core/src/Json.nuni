@@ -1,6 +1,7 @@
 module Json exposing
     ( encode, decode, decodeBytes, Error, errorToString
     , decoder, value
+    , Node, reader
     )
 
 {-| Write values as JSON and read them.
@@ -25,6 +26,11 @@ This works for numbers, strings, lists, dictionaries, records and so on, and for
 # With decoders and encoders
 
 @docs decoder, value
+
+
+# In another format
+
+@docs Node, reader
 
 -}
 
@@ -239,10 +245,24 @@ instance Writer Tree where
 -- READING
 
 
-{-| A text, its index and the node of a value there: see runtime/src/json.c.
+{-| A value in a JSON text that is not turned into a type yet. It is a `Codec.Reader`, so a format that has JSON in it, as the columns of a
+database do, can read that with its own.
 -}
 type Node
-    = Node String String Int
+    = -- The text, its index and where the value is there: see runtime/src/json.c.
+      Node String String Int
+
+
+{-| Checks a text and gives the value in it, for `Codec.decode` to read.
+
+    Decode.decodeBytes Json.reader column
+        |> Result.mapError Json.errorToString
+        |> Result.andThen (Codec.decode >> Result.mapError Codec.problemToString)
+
+-}
+reader : Decode.Decoder Node
+reader =
+    JsonDecoder (\text nodes at -> Ok (Node text nodes at))
 
 
 instance Reader Node where

@@ -1,0 +1,49 @@
+module Main exposing (main)
+
+import Bytes exposing (Bytes)
+import Codec
+import Json
+import Json.Decode as Decode
+
+
+type alias File =
+    { name : String, content : Bytes, more : Maybe Bytes }
+
+
+read : String -> Result Json.Error File
+read =
+    Json.decode
+
+
+{-| As a format with JSON in it reads that: its text is checked once, and then read with the format's own way.
+-}
+through : Decode a => String -> Result String a
+through text =
+    Decode.decodeString Json.reader text
+        |> Result.mapError Json.errorToString
+        |> Result.andThen (Codec.decode >> Result.mapError Codec.problemToString)
+
+
+sizes : String -> Result String { sizes : List Int, name : Maybe String }
+sizes =
+    through
+
+
+main : String
+main =
+    let
+        file =
+            { name = "a", content = Bytes.fromList [ 0, 255, 62, 63 ], more = Nothing }
+    in
+    String.join "\n"
+        [ Json.encode file
+        , Json.encode { hi = Bytes.fromString "hi", none = Bytes.empty }
+        , Debug.toString (read (Json.encode file) == Ok file)
+        , Debug.toString (Result.map .content (read """{"name":"","content":"AP8-Pw"}""") == Ok file.content)
+        , Debug.toString (Result.map .content (read """{"name":"","content":""}""") == Ok Bytes.empty)
+        , Debug.toString (Result.mapError Json.errorToString (read """{"name":"","content":"a b"}"""))
+        , Debug.toString (Result.mapError Json.errorToString (read """{"name":"","content":1}"""))
+        , Debug.toString (sizes """{"sizes":[1,2,3]}""")
+        , Debug.toString (sizes """{"sizes":[1,"x"],"name":"n"}""")
+        , Debug.toString (sizes """{"sizes":""")
+        ]

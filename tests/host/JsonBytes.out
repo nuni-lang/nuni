@@ -1,0 +1,10 @@
+{"content":"AP8+Pw==","more":null,"name":"a"}
+{"hi":"aGk=","none":""}
+True
+True
+True
+Err "content: expected bytes in base64"
+Err "content: expected a string, but this is a number"
+Ok { name = Nothing, sizes = [1,2,3] }
+Err "sizes[1]: expected a whole number, but this is a string"
+Err "line 1, column 10: the text ends where a value is expected"
