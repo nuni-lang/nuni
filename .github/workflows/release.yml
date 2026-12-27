@@ -63,17 +63,19 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           merge-multiple: true
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        # Not marked as a pre-release, as `latest`, which install.sh takes, leaves those out.
+        # What docs/releases says of it, and how to install it. Not marked as a pre-release, as `latest`, which install.sh takes, leaves those out.
         run: |
+          {
+            cat "docs/releases/$GITHUB_REF_NAME.md"
+            printf '\n## Install it, or bring an older one up to date\n\n```sh\n%s\n```\n' \
+              "curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/master/install.sh | bash"
+          } > notes.md
           gh release create "$GITHUB_REF_NAME" nuni-linux-* --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
-            --title "nuni ${GITHUB_REF_NAME#v}" --generate-notes --notes "Install it, or bring an older one up to date:
-
-          \`\`\`sh
-          curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/master/install.sh | bash
-          \`\`\`"
+            --title "nuni ${GITHUB_REF_NAME#v}" --generate-notes --notes-file notes.md

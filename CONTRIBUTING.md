@@ -42,7 +42,8 @@ What you contribute is under the licences of the project, MIT and Apache 2.0.
 
 ## Releases
 
-The version is in `Cargo.toml`: `0.1.0-alpha.1`, then `0.1.0-alpha.2`. Once CI has passed on `master`, a tag of that name with a `v` before it
+The version is in `Cargo.toml`: `0.1.0-alpha.1`, then `0.1.0-alpha.2`. What is new in it is in `docs/releases`, in a file named as its
+tag. Once CI has passed on `master`, a tag of that name with a `v` before it
 builds the programs and publishes them (`.github/workflows/release.yml`).
 
 The packages in `packages/published.toml` have repositories of their own, `github.com/nuni-lang/NAME`, which are written from here:
