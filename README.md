@@ -1,5 +1,7 @@
 # nuni
 
+[![CI](https://github.com/nuni-lang/nuni/actions/workflows/ci.yml/badge.svg)](https://github.com/nuni-lang/nuni/actions/workflows/ci.yml)
+
 A small functional language for servers and command-line programs. It has [Elm](https://elm-lang.org)'s syntax and types, and compiles to
 native code through C, without a garbage collector.
 
@@ -45,7 +47,7 @@ confirm order =
 `Order` is a plain record: its JSON is read and written from its type, and a body that does not fit is answered with a 400 that says why.
 No `null`, no exceptions, and the compiler finds the cases you forgot.
 
-> **nuni is young.** It runs on Linux (tested on x86-64), there are no releases yet, and the language and its library still change without notice.
+> **nuni is in alpha.** It runs on Linux only, and the language and its library still change from one version to the next.
 
 ## What it has
 
@@ -76,13 +78,26 @@ main =
 
 ## Install
 
-You need Linux, a C compiler (gcc is what it is tested with) and [Rust](https://rustup.rs), which fetches the right version by itself.
+```sh
+curl -fsSL https://raw.githubusercontent.com/nuni-lang/nuni/master/install.sh | bash
+```
+
+This puts the newest `nuni` in `~/.local/bin`; run it again for a newer one. It needs a C compiler to build programs (gcc is what it is
+tested with), and a Linux with glibc 2.34 or newer, such as Ubuntu 22.04, Debian 12 or Fedora 35, on x86-64 or ARM.
+
+<details>
+<summary>From source</summary>
+
+With [Rust](https://rustup.rs); `rust-toolchain.toml` says which version, and rustup fetches it.
 
 ```sh
 git clone https://github.com/nuni-lang/nuni
 cd nuni
+rustup toolchain install
 cargo install --path crates/nuni --locked
 ```
+
+</details>
 
 Then:
 

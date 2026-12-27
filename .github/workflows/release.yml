@@ -1,0 +1,79 @@
+# Builds the programs people install, and with a tag such as v0.1.0-alpha.1 publishes them. Started by hand it only builds them.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: nuni-linux-${{ matrix.arch }}
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      TARGET: ${{ matrix.arch }}-unknown-linux-gnu
+      NAME: nuni-linux-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      # With all of the C library inside, so that it runs on any Linux.
+      - name: Build
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+          CARGO_PROFILE_RELEASE_STRIP: "true"
+        run: cargo build --locked --release -p nuni --target "$TARGET"
+      - name: Pack
+        run: |
+          mkdir "$NAME"
+          cp "target/$TARGET/release/nuni" LICENSE-MIT LICENSE-APACHE "$NAME"
+          cp library/core/LICENSE "$NAME/LICENSE-ELM"
+          tar -czf "$NAME.tar.gz" "$NAME"
+          sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256"
+      - name: Try it
+        run: |
+          nuni="$PWD/$NAME/nuni"
+          cd "$RUNNER_TEMP"
+          "$nuni" new hello
+          cd hello
+          test "$("$nuni" run)" = "Hello!"
+          "$nuni" test
+          "$nuni" build --release
+      - name: Compare its version with the tag
+        if: github.ref_type == 'tag'
+        run: test "v$("$NAME/nuni" --version | cut -d' ' -f2)" = "$GITHUB_REF_NAME"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.NAME }}
+          path: nuni-linux-*.tar.gz*
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Not marked as a pre-release, as `latest`, which install.sh takes, leaves those out.
+        run: |
+          gh release create "$GITHUB_REF_NAME" nuni-linux-* --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+            --title "nuni ${GITHUB_REF_NAME#v}" --generate-notes --notes "Install it, or bring an older one up to date:
+
+          \`\`\`sh
+          curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/master/install.sh | bash
+          \`\`\`"

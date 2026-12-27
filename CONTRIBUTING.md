@@ -39,3 +39,8 @@ change in `library/` or `runtime/`.
 - For speed, say what you measured before and after.
 
 What you contribute is under the licences of the project, MIT and Apache 2.0.
+
+## Releases
+
+The version is in `Cargo.toml`: `0.1.0-alpha.1`, then `0.1.0-alpha.2`. Once CI has passed on `master`, a tag of that name with a `v` before it
+builds the programs and publishes them (`.github/workflows/release.yml`).

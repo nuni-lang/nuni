@@ -1,6 +1,6 @@
 static objects and immediates are not counted
 the last drop frees what only it held
-a list of 10^7 is freed on a stack of 64 KiB
+a list of 10^7 is freed on a small stack
 a list of objects is freed
 a partial application's drop frees its pointer-like arguments only
 applying a shared partial application consumes its reference

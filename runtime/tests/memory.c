@@ -65,7 +65,7 @@ static void *make_and_drop_list(void *unused) {
     (void)unused;
     nuni_heap_start();
     nuni_drop((nuni_w)int_list(10000000).block);
-    expect_empty("a list of 10^7 is freed on a stack of 64 KiB");
+    expect_empty("a list of 10^7 is freed on a small stack");
     free(nuni_dead.items);
     nuni_heap_end();
     return NULL;
@@ -74,9 +74,11 @@ static void *make_and_drop_list(void *unused) {
 static void a_long_list_is_freed_on_a_small_stack(void) {
     pthread_attr_t attr;
     pthread_t thread;
-    if (pthread_attr_init(&attr) != 0 || pthread_attr_setstacksize(&attr, (size_t)1 << 16) != 0 ||
+    /* ARM wants 128 KiB. */
+    size_t least = (size_t)PTHREAD_STACK_MIN, stack = least > (size_t)1 << 16 ? least : (size_t)1 << 16;
+    if (pthread_attr_init(&attr) != 0 || pthread_attr_setstacksize(&attr, stack) != 0 ||
         pthread_create(&thread, &attr, make_and_drop_list, NULL) != 0 || pthread_join(thread, NULL) != 0)
-        nuni_internal("a thread of 64 KiB");
+        nuni_internal("a thread with a small stack");
 }
 
 /* What elements leave to be freed goes before the list, which else would be under it all until its end. */

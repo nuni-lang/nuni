@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "nuni"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "nuni_base",
  "nuni_c",
@@ -18,11 +18,11 @@ dependencies = [
 
 [[package]]
 name = "nuni_base"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 
 [[package]]
 name = "nuni_c"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "nuni_base",
  "nuni_core",
@@ -31,7 +31,7 @@ dependencies = [
 
 [[package]]
 name = "nuni_canon"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "nuni_base",
  "nuni_ir",
@@ -40,7 +40,7 @@ dependencies = [
 
 [[package]]
 name = "nuni_core"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "nuni_base",
  "nuni_ir",
@@ -48,7 +48,7 @@ dependencies = [
 
 [[package]]
 name = "nuni_driver"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "nuni_base",
  "nuni_c",
@@ -63,7 +63,7 @@ dependencies = [
 
 [[package]]
 name = "nuni_format"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "nuni_base",
  "nuni_syntax",
@@ -71,14 +71,14 @@ dependencies = [
 
 [[package]]
 name = "nuni_ir"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "nuni_base",
 ]
 
 [[package]]
 name = "nuni_low"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "nuni_base",
  "nuni_core",
@@ -87,7 +87,7 @@ dependencies = [
 
 [[package]]
 name = "nuni_middle"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "nuni_base",
  "nuni_core",
@@ -97,7 +97,7 @@ dependencies = [
 
 [[package]]
 name = "nuni_project"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "nuni_base",
  "nuni_driver",
@@ -106,7 +106,7 @@ dependencies = [
 
 [[package]]
 name = "nuni_recheck"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "nuni_base",
  "nuni_driver",
@@ -115,7 +115,7 @@ dependencies = [
 
 [[package]]
 name = "nuni_suite"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "nuni",
  "nuni_base",
@@ -133,14 +133,14 @@ dependencies = [
 
 [[package]]
 name = "nuni_syntax"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "nuni_base",
 ]
 
 [[package]]
 name = "nuni_types"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "nuni_base",
  "nuni_ir",
