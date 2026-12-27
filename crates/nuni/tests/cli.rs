@@ -618,6 +618,21 @@ fn version_names_the_build() {
     assert_eq!((out, code), (format!("nuni {} ({build})\n", env!("CARGO_PKG_VERSION")), 0));
 }
 
+/// Linux grants no more address space at once than a machine has memory, which a limit stands for here.
+#[test]
+fn a_machine_with_little_memory_is_enough() {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("little-memory");
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = dir.join("Main.nuni");
+    std::fs::write(&program, "module Main exposing (main)\n\nimport Console\n\nmain =\n    Console.print \"small\"\n").unwrap();
+    let out = Command::new("sh")
+        .args(["-c", "ulimit -v 3000000; exec \"$0\" run \"$1\"", env!("CARGO_BIN_EXE_nuni")])
+        .arg(&program)
+        .output()
+        .expect("running nuni");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "small\n", "{}", String::from_utf8_lossy(&out.stderr));
+}
+
 #[test]
 fn every_thread_count_prints_the_same_bytes() {
     // I8 at the CLI: the output is identical at every thread count, stdout and

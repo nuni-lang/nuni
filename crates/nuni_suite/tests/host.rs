@@ -260,9 +260,12 @@ fn check_programs(programs: &[(&str, &[u8])]) {
             let files = dir.join("files");
             let _ = std::fs::remove_dir_all(&files);
             std::fs::create_dir_all(&files).expect("a directory");
+            // On ARM its search for a free frame takes a string of 9 million pushes 3 minutes.
+            let slow = cfg!(target_arch = "aarch64") && name == "Tls" && profile == Profile::Sanitize;
             let mut child = Command::new("timeout")
                 .arg("60")
                 .arg(program)
+                .envs(slow.then_some(("ASAN_OPTIONS", "detect_stack_use_after_return=0")))
                 .args(match name {
                     "Files" => vec!["files".into(), "é".into()],
                     "Network" | "Sockets" | "Bodies" | "Transfer" => vec![free_port().to_string()],

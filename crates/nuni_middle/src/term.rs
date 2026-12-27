@@ -468,10 +468,25 @@ impl Writer<'_> {
 /// The stack [`deep`] gives: address space, of which a program touches what its nesting needs.
 const STACK: usize = 16 << 30;
 
-/// `run`'s result, on a thread whose stack holds a recursion as deep as any source nests.
+/// `run`'s result, on a thread whose stack holds a recursion as deep as any source nests. Linux grants no more at
+/// once than the memory of the machine, so with less than [`STACK`] it is the most that halving finds.
 pub(crate) fn deep<T: Send>(run: impl FnOnce() -> T + Send) -> T {
-    std::thread::scope(|s| {
-        let thread = std::thread::Builder::new().stack_size(STACK).spawn_scoped(s, run);
-        thread.expect("a thread").join().unwrap_or_else(|e| std::panic::resume_unwind(e))
-    })
+    let mut run = Some(run);
+    let mut stack = STACK;
+    loop {
+        let done = std::thread::scope(|s| {
+            let thread = std::thread::Builder::new()
+                .stack_size(stack)
+                .spawn_scoped(s, || run.take().expect("no thread before had it")());
+            match thread {
+                Ok(thread) => Some(thread.join().unwrap_or_else(|e| std::panic::resume_unwind(e))),
+                Err(_) if stack > nuni_base::STACK_SIZE => None,
+                Err(e) => panic!("a thread: {e:?}"),
+            }
+        });
+        if let Some(done) = done {
+            return done;
+        }
+        stack /= 2;
+    }
 }
