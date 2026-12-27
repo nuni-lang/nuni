@@ -1323,7 +1323,7 @@ struct nuni_job {
     struct nuni_child *child;
     nuni_job *next;
     nuni_fiber *fiber;
-    nuni_hosting *host; /* The thread that waits for it. */
+    nuni_hosting *host; /* The thread that waits for it, or NULL if it no longer does. */
     int op;
     /* What it is given: a path (a host, a program), and bytes the fiber keeps. */
     char *path;
@@ -1716,8 +1716,18 @@ static int64_t nuni_work(nuni_job *j) {
     return fd;
 }
 
-/* Gives a job back to the thread that waits for it. */
+static void nuni_job_free(nuni_job *j) {
+    free(j->bytes);
+    free(j->path);
+    free(j);
+}
+
+/* Gives a job back to the thread that waits for it, under the pool's lock. */
 static void nuni_job_give(nuni_job *j) {
+    if (j->host == NULL) {
+        nuni_job_free(j);
+        return;
+    }
     j->next = j->host->done;
     j->host->done = j;
     nuni_wake(j->host->event);
@@ -1735,9 +1745,11 @@ static void *nuni_pool_thread(void *unused) {
         nuni_job *j = nuni_jobs.first;
         nuni_jobs.first = j->next;
         if (j->next == NULL) nuni_jobs.last = NULL;
-        pthread_mutex_unlock(&nuni_jobs.lock);
-        j->code = nuni_work(j);
-        pthread_mutex_lock(&nuni_jobs.lock);
+        if (j->host) {
+            pthread_mutex_unlock(&nuni_jobs.lock);
+            j->code = nuni_work(j);
+            pthread_mutex_lock(&nuni_jobs.lock);
+        }
         nuni_job_give(j);
     }
     return NULL;
@@ -1833,6 +1845,10 @@ static void nuni_jobs_done(void) {
     for (; j; j = next) {
         next = j->next;
         nuni_fiber *f = j->fiber;
+        if (j->host == NULL) {
+            nuni_job_free(j);
+            continue;
+        }
         nuni_drop(f->text);
         if (j->child) nuni_child_give(j);
         if ((j->op == NUNI_OPEN_READ || j->op == NUNI_OPEN_WRITE) && j->code >= 0) {
@@ -1842,9 +1858,7 @@ static void nuni_jobs_done(void) {
         nuni_answer(f, j->code, j->len == 0 ? nuni_no_text()
                               : j->op == NUNI_SQL && j->code < 0 ? nuni_str_mend(j->bytes, (int64_t)j->len)
                               : nuni_str_of(j->bytes, (int64_t)j->len));
-        free(j->bytes);
-        free(j->path);
-        free(j);
+        nuni_job_free(j);
     }
 }
 
@@ -1909,6 +1923,12 @@ static void nuni_cancel(nuni_fiber *f) {
         case NUNI_WORKS: { /* It ends by itself, but for a process. */
             nuni_job *j = (nuni_job *)(intptr_t)f->code;
             pthread_mutex_lock(&nuni_jobs.lock);
+            if (j->op == NUNI_LOOKUP) {
+                /* It can take many seconds and changes nothing, so it is left to itself. */
+                j->host = NULL;
+                pthread_mutex_unlock(&nuni_jobs.lock);
+                break;
+            }
             __atomic_store_n(&j->stop, 1, __ATOMIC_RELAXED);
             if (j->stopped) j->stopped(j);
             if (j->pid > 0) {

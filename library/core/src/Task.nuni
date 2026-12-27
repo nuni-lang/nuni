@@ -386,35 +386,7 @@ cancelled.
 -}
 finally : Task Never () -> Task x a -> Task x a
 finally last (Host.Task run) =
-    Host.Task (\ok err -> guarded last run ok err)
-
-
-guarded : Task Never () -> ((a -> Int) -> (x -> Int) -> Int) -> (a -> Int) -> (x -> Int) -> Int
-guarded (Host.Task last) run ok err =
-    let
-        end : (() -> Int) -> Int
-        end next =
-            let
-                _ =
-                    Host.pop 0
-
-                _ =
-                    Host.mask 1
-            in
-            last
-                (\_ ->
-                    if Host.mask -1 == 0 then
-                        next ()
-
-                    else
-                        0
-                )
-                never
-
-        _ =
-            Host.push (\_ _ -> last (\_ -> 0) never)
-    in
-    run (\a -> end (\_ -> ok a)) (\x -> end (\_ -> err x))
+    Host.Task (\ok err -> Host.guarded last run ok err)
 
 
 {-| Get something, use it, and give it back whatever happens. Getting it is not interrupted, so what was
@@ -437,7 +409,7 @@ bracket (Host.Task get) giveBack use =
                         cancelled =
                             Host.mask -1
                     in
-                    guarded (giveBack r)
+                    Host.guarded (giveBack r)
                         (\done failed ->
                             -- Install the release even if cancellation arrived during acquisition.
                             if cancelled /= 0 then

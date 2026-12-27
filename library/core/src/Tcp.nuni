@@ -140,7 +140,7 @@ listenAt config handler =
 -}
 connectAt : Path -> (Error -> x) -> (Connection -> Task x a) -> Task x a
 connectAt path failure use =
-    Task.bracket
+    Host.holding
         (Task.mapError failure (openPath path))
         Descriptor.closing
         (\fd -> use (connection fd))
@@ -203,7 +203,7 @@ tried in turn.
 -}
 connect : { host : String, port : Int } -> (Error -> x) -> (Connection -> Task x a) -> Task x a
 connect { host, port } failure use =
-    Task.bracket
+    Host.holding
         (Task.mapError failure (open host port))
         Descriptor.closing
         (\fd -> use (connection fd))

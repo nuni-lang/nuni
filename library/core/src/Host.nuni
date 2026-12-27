@@ -887,6 +887,60 @@ acquire all (Task get) giveBack =
         )
 
 
+{-| Runs something, then a last task, exactly once and not interrupted.
+-}
+guarded : Task Never () -> ((a -> Int) -> (x -> Int) -> Int) -> (a -> Int) -> (x -> Int) -> Int
+guarded (Task last) run ok err =
+    let
+        end : (() -> Int) -> Int
+        end next =
+            let
+                _ =
+                    pop 0
+
+                _ =
+                    mask 1
+            in
+            last
+                (\_ ->
+                    if mask -1 == 0 then
+                        next ()
+
+                    else
+                        0
+                )
+                never
+
+        _ =
+            push (\_ _ -> last (\_ -> 0) never)
+    in
+    run (\a -> end (\_ -> ok a)) (\x -> end (\_ -> err x))
+
+
+{-| `Task.bracket` for what can be interrupted while it is got. The last step of `get` has to be the one the system
+answers: what it holds for the fiber is let go there, and between that and the push nothing may come.
+-}
+holding : Task x r -> (r -> Task Never ()) -> (r -> Task x a) -> Task x a
+holding (Task get) giveBack use =
+    Task
+        (\ok err ->
+            get
+                (\r ->
+                    guarded (giveBack r)
+                        (\done failed ->
+                            let
+                                (Task run) =
+                                    use r
+                            in
+                            run done failed
+                        )
+                        ok
+                        err
+                )
+                err
+        )
+
+
 {-| A new scope in another, or in none (0).
 -}
 scope : Int -> Int

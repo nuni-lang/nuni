@@ -221,6 +221,29 @@ fn a_terminal_hides_what_is_typed() {
     }
 }
 
+/// A task that connects ends when it is cancelled, though nobody answers.
+#[test]
+fn connecting_can_be_cancelled() {
+    let (stages, want, dir) = host_program("Silent");
+    let program = binary(stages.c.as_ref().expect("checked"), &dir, Profile::Normal).unwrap_or_else(|e| panic!("{e}"));
+    let [silent, names] = ["silent", "names.so"].map(|name| dir.join(name));
+    for (to, how) in [(&silent, &[][..]), (&names, &["-shared", "-fPIC", "-DNAMES"])] {
+        let made = Command::new("cc").args(["-O1", "-o"]).arg(to).args(how).arg(repo().join("tests/host/silent.c")).status();
+        assert!(made.expect("cc").success());
+    }
+    let output = Command::new("timeout")
+        .arg("20")
+        .args([&silent, &program])
+        // A relative path, as that of a socket is short.
+        .arg("socket")
+        .current_dir(&dir)
+        .env("LD_PRELOAD", &names)
+        .output()
+        .expect("a run");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!((&*String::from_utf8_lossy(&output.stdout), &*said), (&*want, ""));
+}
+
 #[test]
 fn tls_program_agrees_with_its_out_file() {
     check_programs(&[("Tls", b"")]);
