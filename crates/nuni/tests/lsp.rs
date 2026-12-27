@@ -400,7 +400,7 @@ fn standalone_format_fixes_and_encoding() {
 #[test]
 #[ignore = "measures edit to diagnostics over stdio"]
 fn edit_latency() {
-    for project in ["programs/links", "bench/compiler/nuni"] {
+    for project in ["bench/compiler/nuni"] {
         let mut e = Editor::new("latency", false);
         let file = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")

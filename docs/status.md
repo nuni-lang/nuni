@@ -13,14 +13,6 @@ and against what, is in the [performance log](perf-log.md); what was awkward is 
 - The tools, all in `nuni` (`nuni help`): `new`, `run`, `build`, `check --fix`, `test`, `bench`, `format`, `doc`, `explain`,
   `lsp` ([editors](editors.md)), and packages from directories and git.
 
-**Programs in `programs/`**
-
-- `compiler`: nuni's own front end in nuni, with the same messages as the Rust one on every test program, and on all but
-  about one in 200 of those damaged at random (`compare.py`).
-- `tally`: counts a site's visits, with a page of statistics. `links`: a service with sessions, on SQLite.
-- `watch`: asks addresses whether they are up, and tells a webhook when one is not.
-- `site`: makes a site of `docs/`. `grep`: finds text in files.
-
 **Packages, each in a repository of its own in [nuni-lang](https://github.com/nuni-lang)**
 
 - `html`: pages, written as in Elm, and [a parser](html-parser.md) that reads HTML as browsers do. `csv`, `toml`, `yaml`, `xml` and `markdown`: see [formats](parsers.md). [`cli`](cli.md): the arguments of a program and its `--help`.
@@ -29,6 +21,11 @@ and against what, is in the [performance log](perf-log.md); what was awkward is 
 
 - The 18 small programs take about as long as their Rust counterparts, `bench/compiler` about 1.6 times as long.
 - An HTTP server answers about 126,000 requests/s on one core and 750,000 on 12.
+
+**What comes after the language is settled**
+
+- The compiler written in nuni, in a repository of its own, `compiler`, beside this one until it is stable. Then this one goes, and with it Rust. A front end in
+  nuni was written before to try the language; it and the other example programs were removed, and `22e13c7f` is the last commit that has them.
 
 **Open**
 

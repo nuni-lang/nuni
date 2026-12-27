@@ -3,6 +3,8 @@
 Built on 2026-12-26 (`library/core/src/Queue.nuni`). It is about what `programs/tally` ran into: hits collected in a `Cell` with
 `List.push` made the server 25 times slower.
 
+(The programs in `programs/` were removed on 2026-12-27; `22e13c7f` is the last commit that has them.)
+
 ## Why it is slow
 
 A cell's value is shared: whoever reads it keeps it while others change the cell. `List.push` can write in place only in a

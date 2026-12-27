@@ -1,5 +1,0 @@
-[project]
-name = "links"
-
-[dependencies]
-"nuni/cli" = { git = "https://github.com/nuni-lang/cli", version = "0.1.0" }

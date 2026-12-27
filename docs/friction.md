@@ -5,6 +5,8 @@ happened, how often, and what came of it. A new language feature needs two entri
 programs and a library attempt that fell short; a missing function,
 a poor message or a bug needs one. Whoever writes the program adds the line, the owner's by hand.
 
+The programs in `programs/` that this is about were there to try the language. They were removed on 2026-12-27; `22e13c7f` is the last commit that has them.
+
 ## The move to today's nuni, 2026-12-25
 `programs/grep` (117 lines, was 194) and `programs/site` (1,750 with its tests), written again without `do`, needs or
 error lists, by Claude. Both worked on their first run after they type-checked.
@@ -193,7 +195,7 @@ in Go.
 | `Ord Bool` missing | 1 | open |
 | The front ends differ on 3 of 1,497 damaged programs (`compare.py problems --damage 4`: `types/1-76`, `1-283`, `1-292`), on 7 of 1,494 with `--damage 11`: mostly one reports a type mismatch the other leaves out | 10 | open; older than the hashed `Dict` |
 | No `fsync`, truncating of a file, or smallest key of a `Dict` | 3 | the first two are done: `File.sync`, `File.truncate` |
-| The library got a `Date` and a `Url`, and `tally` and `links`, which had modules of those names, did not build any more | 2 | open: a new library module may break any program |
+| The library got a `Date` and a `Url`, and `tally` and `links`, which had modules of those names, did not build any more | 2 | done: a project's own module comes before the library's, but for the nine that every module imports |
 | To wait so that it can be cancelled, then write so that it cannot, takes care each time | 1 | open, with the spelling of "do not interrupt" |
 | A TCP server stopped by SIGTERM ends "by the signal", an HTTP server with 0 | 1 | done: both with 0 |
 | `nuni build` prints nothing, also not where the program is | 1 | open |

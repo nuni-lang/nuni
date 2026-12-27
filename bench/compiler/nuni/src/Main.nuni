@@ -4,6 +4,7 @@ import Compiler
 import Console
 import Env
 import File
+import Path
 import Process
 import Task exposing (Task)
 import Workload
@@ -30,7 +31,7 @@ main =
             Console.write (Workload.source 4000)
 
         [ path ] ->
-            File.read path
+            File.read (Path.from path)
                 |> Task.mapError File.errorToString
                 |> Task.andThen emit
 

@@ -483,17 +483,37 @@ fn an_unknown_name_offers_those_like_it() {
     }
 }
 
+/// An app with a module of its own, a package and a test.
+fn whole_app(name: &str) -> String {
+    let dir = app_dir(name);
+    let root = std::path::Path::new(&dir);
+    for (path, text) in [
+        ("nuni.toml", "[project]\nname = \"app\"\n\n[dependencies]\n\"me/loud\" = { path = \"packages/loud\" }\n"),
+        ("packages/loud/nuni.toml", "[project]\nname = \"me/loud\"\nexposed = [\"Loud\"]\n"),
+        ("packages/loud/src/Loud.nuni", "module Loud exposing (loud)\n\n\nloud : String -> String\nloud text =\n    text ++ \"!\"\n"),
+        ("src/Store.nuni", "module Store exposing (names)\n\n\nnames : List String\nnames =\n    [ \"a\", \"b\" ]\n"),
+        ("src/Main.nuni", "module Main exposing (main)\n\nimport Console\nimport Loud\nimport Store\nimport Task exposing (Task)\n\n\n\
+            main : Task String ()\nmain =\n    Task.forEach (\\name -> Console.print (Loud.loud name)) Store.names\n"),
+        ("tests/StoreTest.nuni", "module StoreTest exposing (two)\n\nimport Expect\nimport Store\nimport Test exposing (Test)\n\n\n\
+            two : Test\ntwo =\n    Test.test \"two\" (\\_ -> Expect.equal 2 (List.length Store.names))\n"),
+    ] {
+        std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        std::fs::write(root.join(path), text).unwrap();
+    }
+    dir
+}
+
 #[test]
 fn dump_types_of_a_project_has_every_module() {
-    let links = concat!(env!("CARGO_MANIFEST_DIR"), "/../../programs/links");
-    let (out, err, code) = nuni(&["dump", "types", links]);
+    let app = whole_app("dump-whole-app");
+    let (out, err, code) = nuni(&["dump", "types", &app]);
     assert_eq!((err.as_str(), code), ("", 0));
     // Its own, one of a package and one of the library.
-    for module in ["Store", "Cli", "List"] {
+    for module in ["Store", "Loud", "List"] {
         assert_eq!(out.lines().filter(|l| *l == format!("module {module}")).count(), 1, "{module}");
     }
     assert!(out.contains("\nmain : Task String ()\n"), "{out}");
-    assert_eq!(nuni(&["dump", "types", links, "--json"]).2, 2);
+    assert_eq!(nuni(&["dump", "types", &app, "--json"]).2, 2);
     // Problems go where a file's do.
     let dir = app_with_a_broken_package(
         "dump-app",
@@ -505,40 +525,29 @@ fn dump_types_of_a_project_has_every_module() {
 
 #[test]
 fn check_finds_the_project_around_it() {
-    let store = concat!(env!("CARGO_MANIFEST_DIR"), "/../../programs/links/src/Store.nuni");
-    let (out, err, code) = nuni_as_is(&["check", store]);
-    assert_eq!((out.as_str(), err.as_str(), code), ("No errors in 4 modules.\n", "", 0));
+    let app = whole_app("found-app");
+    let (out, err, code) = nuni_as_is(&["check", &format!("{app}/src/Store.nuni")]);
+    assert_eq!((out.as_str(), err.as_str(), code), ("No errors in 3 modules.\n", "", 0));
+    let (out, err, code) = nuni(&["check", &app]);
+    assert_eq!((out.as_str(), err.as_str(), code), ("Main: ok\nStore: ok\nStoreTest: ok\n", "", 0));
 }
 
 #[test]
-fn the_links_service_is_right() {
-    let links = concat!(env!("CARGO_MANIFEST_DIR"), "/../../programs/links");
-    let (out, err, code) = nuni(&["check", links]);
-    assert_eq!((out.as_str(), err.as_str(), code), ("Main: ok\nMainTest: ok\nStore: ok\nTarget: ok\n", "", 0));
-}
-
-#[test]
-fn tally_is_right() {
-    let tally = concat!(env!("CARGO_MANIFEST_DIR"), "/../../programs/tally");
-    let (out, err, code) = nuni(&["test", tally]);
-    assert!(out.starts_with("12 tests passed") && code == 0, "{out}{err}");
-    // A directory stands for its project. It ends before it listens, as it is told no port.
-    let (out, err, code) = nuni(&["run", tally]);
-    assert!(out.is_empty() && err.contains("<port> is missing") && code == 2, "{out}{err}");
+fn a_directory_stands_for_its_project() {
+    let app = whole_app("directory-app");
+    let (out, err, code) = nuni(&["test", &app]);
+    assert!(out.starts_with("1 test passed") && code == 0, "{out}{err}");
+    let (out, err, code) = nuni(&["run", &app]);
+    assert_eq!((out.as_str(), err.as_str(), code), ("a!\nb!\n", "", 0));
     let (_, err, code) = nuni(&["run", concat!(env!("CARGO_MANIFEST_DIR"), "/src")]);
     assert!(err.contains("no project in ") && code != 0, "{err}");
 }
 
+/// The largest program here, which is measured by hand: a change of the library must not leave it behind.
 #[test]
-fn the_programs_are_right() {
-    // The front end in nuni has more modules than are worth counting here.
-    for (program, modules) in [("grep", 1), ("site", 8), ("compiler", 40)] {
-        let dir = format!("{}/../../programs/{program}", env!("CARGO_MANIFEST_DIR"));
-        let (out, err, code) = nuni(&["check", &dir]);
-        assert_eq!((err.as_str(), code), ("", 0), "{program}: {out}");
-        assert!(out.lines().count() >= modules, "{program}: {out}");
-        assert!(out.lines().all(|line| line.ends_with(": ok")), "{program}: {out}");
-    }
+fn the_large_benchmark_is_right() {
+    let (out, err, code) = nuni(&["check", concat!(env!("CARGO_MANIFEST_DIR"), "/../../bench/compiler/nuni")]);
+    assert_eq!((err.as_str(), code), ("", 0), "{out}");
 }
 
 #[test]

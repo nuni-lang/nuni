@@ -5,7 +5,7 @@ Built on 2026-12-25. The rules are those of the earlier nuni, less what the libr
 
 ## What it looks like
 
-From `programs/links`, today:
+From `programs/links`, a program that was removed since (`22e13c7f` has it), as it was before:
 
 ```nuni
 signIn service request =

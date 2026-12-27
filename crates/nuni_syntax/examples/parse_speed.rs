@@ -1,5 +1,4 @@
-//! Lexes and parses files a number of times and prints the time of the best round, on one core and on several:
-//! the counterpart of `programs/compiler`'s `parse`.
+//! Lexes and parses files a number of times and prints the time of the best round, on one core and on several.
 use std::time::Instant;
 fn main() {
     let mut args = std::env::args().skip(1);

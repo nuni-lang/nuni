@@ -119,8 +119,6 @@ is slow), one in TLS, and by hand against real sites. How fast it is, beside Go'
 An idle connection belongs to its core's event loop, which closes it when the server does or its time is over. Its number changes when it
 is given back, so a body that outlives its request reads nothing of the next one's.
 
-[`watch`](../programs/watch) uses it: it asks a list of addresses whether they are up, and tells a webhook when one is not.
-
 ## Left out for now
 
 - **Compressed answers.** They need zlib in every program with a client. Until then: `withHeader "Accept-Encoding" "gzip"`, and
