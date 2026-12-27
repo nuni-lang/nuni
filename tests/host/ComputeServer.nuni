@@ -8,6 +8,7 @@ import Console
 import Dict exposing (Dict)
 import Duration
 import Env
+import Net
 import Sink
 import Stream
 import Task exposing (Task)
@@ -60,7 +61,7 @@ handle seen connection =
 client : Int -> Int -> Task String String
 client port n =
     Tcp.connect { host = "127.0.0.1", port = port }
-        Tcp.errorToString
+        Net.errorToString
         (\connection ->
             do
                 Sink.write (Bytes.fromString (String.repeat 10 (String.padLeft 9 '0' (String.fromInt (modBy 5 n))))) connection.output
@@ -86,7 +87,7 @@ main =
             Maybe.withDefault 0 (Maybe.andThen String.toInt (List.head Env.arguments))
 
         listening handler =
-            Tcp.listen { host = "127.0.0.1", port = port, limit = 100 } handler |> Task.mapError Tcp.errorToString |> Task.map (\_ -> [])
+            Tcp.listen { host = "127.0.0.1", port = port, limit = 100 } handler |> Task.mapError Net.errorToString |> Task.map (\_ -> [])
     in
     do
         seen <- Cell.new Dict.empty

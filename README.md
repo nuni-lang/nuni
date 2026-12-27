@@ -9,9 +9,9 @@ native code through C, without a garbage collector.
 module Main exposing (main)
 
 import Http exposing (Request, Response)
+import Net
 import Size
 import Task exposing (Task)
-import Tcp
 
 
 type alias Order =
@@ -21,7 +21,7 @@ type alias Order =
 main : Task String ()
 main =
     Http.serve { host = "127.0.0.1", port = 8000, limit = 10000 } respond
-        |> Task.mapError Tcp.errorToString
+        |> Task.mapError Net.errorToString
 
 
 respond : Request -> Task Never Response
@@ -152,6 +152,6 @@ Bug reports are welcome, best with a program that shows the bug: [CONTRIBUTING.m
 ## Licence
 
 [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), as you like. The syntax, the types and part of the library come from Elm, whose
-licence is in [`library/core/LICENSE`](library/core/LICENSE); the C libraries in [`runtime/vendor`](runtime/vendor) have their own.
+licence is in [`library/core/LICENSE`](library/core/LICENSE); the C libraries in [`runtime/vendor`](runtime/vendor) have their own. `nuni licenses` prints them all.
 
 nuni is not part of the Elm project, and being compatible with it is not a goal.

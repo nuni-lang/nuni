@@ -4,6 +4,7 @@ import Bytes exposing (Bytes)
 import Console
 import Env
 import File
+import Net
 import Path
 import Sink exposing (Sink)
 import Stream
@@ -91,7 +92,7 @@ clients port n =
 
     else
         Tcp.connect { host = "127.0.0.1", port = port }
-            Tcp.errorToString
+            Net.errorToString
             (\connection -> clients port (n - 1) |> Task.andThen (\_ -> ask connection))
 
 
@@ -112,7 +113,7 @@ main =
     Sink.open (Sink.mapError File.errorToString (File.sink (Path.from "cores.log")))
         (\log ->
             Task.race
-                (Tcp.listen { host = "127.0.0.1", port = port, limit = 20 } (handle log) |> Task.mapError Tcp.errorToString)
+                (Tcp.listen { host = "127.0.0.1", port = port, limit = 20 } (handle log) |> Task.mapError Net.errorToString)
                 [ clients port 8 ]
                 |> Task.andThen (\_ -> Sink.write (Bytes.fromString "still") log)
         )

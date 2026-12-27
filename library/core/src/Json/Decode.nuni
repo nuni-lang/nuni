@@ -59,7 +59,7 @@ import Dict exposing (Dict)
 import Nuni.Kernel.Bytes
 import Nuni.Kernel.Host
 import Nuni.Kernel.String
-import Host exposing (Json(..), JsonDecoder(..), Problem(..), boolAt, expected, floatAt, intAt, stringAt)
+import Host exposing (Bytes, Json(..), JsonDecoder(..), Problem(..), boolAt, expected, floatAt, intAt, stringAt)
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
 import Result exposing (Result(..))
@@ -106,7 +106,7 @@ decodeString (JsonDecoder run) text =
 
 {-| Read bytes, such as the body of a request, which have to be UTF-8.
 -}
-decodeBytes : Decoder a -> Host.Bytes -> Result Error a
+decodeBytes : Decoder a -> Bytes -> Result Error a
 decodeBytes decoder (Host.Bytes text) =
     let
         valid =
@@ -486,12 +486,12 @@ maybe (JsonDecoder run) =
 
 {-| The first of some decoders that does not fail.
 -}
-oneOf : List (JsonDecoder a) -> Decoder a
+oneOf : List (Decoder a) -> Decoder a
 oneOf decoders =
     JsonDecoder (\text nodes node -> tryAll decoders [] text nodes node)
 
 
-tryAll : List (JsonDecoder a) -> List String -> String -> String -> Int -> Result Problem a
+tryAll : List (Decoder a) -> List String -> String -> String -> Int -> Result Problem a
 tryAll decoders failed text nodes node =
     case decoders of
         [] ->

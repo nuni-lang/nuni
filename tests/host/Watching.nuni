@@ -6,13 +6,13 @@ import Cell
 import Console
 import Duration
 import File
+import Net
 import Path exposing (Path)
 import Process
 import Set
 import Size
 import Stream
 import Task exposing (Task)
-import Tcp
 
 
 knock : Path -> Cell.Cell Bool -> Task File.Error ()
@@ -121,9 +121,9 @@ main =
         show (File.truncate (Size.bytes 6) (Path.from "files/data"))
         show (File.readBytes (Path.from "files/data"))
         show (File.truncate (Size.bytes 0) (Path.from "files/none"))
-        own <- Tcp.addresses "127.0.0.1" |> Task.mapError Tcp.errorToString
+        own <- Net.addresses "127.0.0.1" |> Task.mapError Net.errorToString
         Console.print (Debug.toString own)
-        none <- Task.attempt (Tcp.addresses "no.such.invalid")
+        none <- Task.attempt (Net.addresses "no.such.invalid")
         Console.print (Debug.toString none)
         Console.print (Debug.toString (Console.size ()))
         text <- Console.readSecret

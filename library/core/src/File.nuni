@@ -96,7 +96,7 @@ errorOf path code =
         Failed path (Host.message code)
 
 
-job : Int -> Path -> String -> (Int -> String -> a) -> Task Error a
+job : Host.Job -> Path -> String -> (Int -> String -> a) -> Task Error a
 job op path data success =
     Host.ask (Host.job op (Path.toString path) data) (errorOf path) success
 
@@ -121,14 +121,14 @@ read path =
 -}
 readBytes : Path -> Task Error Bytes
 readBytes path =
-    job 0 path "" (\_ text -> Host.Bytes text)
+    job Host.ReadFile path "" (\_ text -> Host.Bytes text)
 
 
 {-| Make a file of a text, or replace all of one.
 -}
 write : Path -> String -> Task Error ()
 write path text =
-    job 1 path text (\_ _ -> ())
+    job Host.WriteFile path text (\_ _ -> ())
 
 
 {-| Make a file of bytes, or replace all of one.
@@ -142,7 +142,7 @@ writeBytes path (Host.Bytes bytes) =
 -}
 append : Path -> String -> Task Error ()
 append path text =
-    job 2 path text (\_ _ -> ())
+    job Host.AppendFile path text (\_ _ -> ())
 
 
 {-| Wait until a file is on the disk, so that it is still there after a power cut: its content, and its name in its
@@ -159,21 +159,21 @@ That replaces a file so that there is always either the old one or the new one, 
 -}
 sync : Path -> Task Error ()
 sync path =
-    job 16 path "" (\_ _ -> ())
+    job Host.Sync path "" (\_ _ -> ())
 
 
 {-| Give a file a size: what is after it is removed. A shorter file is filled up with zeros.
 -}
 truncate : Size -> Path -> Task Error ()
 truncate size path =
-    job 17 path (String.fromInt (Size.inBytes size) ++ "\u{0000}") (\_ _ -> ())
+    job Host.Truncate path (String.fromInt (Size.inBytes size) ++ "\u{0000}") (\_ _ -> ())
 
 
 {-| Remove a file or an empty directory.
 -}
 remove : Path -> Task Error ()
 remove path =
-    job 3 path "" (\_ _ -> ())
+    job Host.Remove path "" (\_ _ -> ())
 
 
 {-| Give a file another path, replacing what is there.
@@ -183,21 +183,21 @@ remove path =
 -}
 rename : { from : Path, to : Path } -> Task Error ()
 rename { from, to } =
-    job 4 from (Path.toString to) (\_ _ -> ())
+    job Host.Rename from (Path.toString to) (\_ _ -> ())
 
 
 {-| Make a directory and those it is in. One that is there already is fine.
 -}
 makeDirectory : Path -> Task Error ()
 makeDirectory path =
-    job 5 path "" (\_ _ -> ())
+    job Host.MakeDirectory path "" (\_ _ -> ())
 
 
 {-| The names in a directory, sorted.
 -}
 list : Path -> Task Error (List String)
 list path =
-    job 6
+    job Host.ListDirectory
         path
         ""
         (\_ text ->
@@ -225,7 +225,7 @@ type alias Info =
 -}
 info : Path -> Task Error Info
 info path =
-    job 7
+    job Host.Info
         path
         ""
         (\_ text ->
@@ -255,7 +255,7 @@ stream : Path -> Stream Error Bytes
 stream path =
     Stream
         (\scope ->
-            Host.acquire scope (job 8 path "" (\fd _ -> fd)) close
+            Host.acquire scope (job Host.OpenRead path "" (\fd _ -> fd)) close
                 |> Task.map
                     (\fd ->
                         let
@@ -295,8 +295,34 @@ writing : String -> Path -> Sink Error Bytes
 writing how path =
     Sink
         (\scope ->
-            Host.acquire scope (job 9 path how (\fd _ -> fd)) close
-                |> Task.map (\fd -> Descriptor.drain fd (errorOf path))
+            Host.acquire scope (job Host.OpenWrite path how (\fd _ -> fd)) close
+                |> Task.map
+                    (\fd ->
+                        let
+                            drain =
+                                Descriptor.drain fd (errorOf path)
+                        in
+                        { drain | end = ended path fd }
+                    )
+        )
+
+
+{-| Some systems say only when a file is closed that it could not be written. Closed here, there is nothing left for
+the scope to close.
+-}
+ended : Path -> Int -> Task Error ()
+ended path fd =
+    Task.defer
+        (\_ ->
+            let
+                code =
+                    Host.close fd
+            in
+            if code < 0 then
+                Task.fail (errorOf path (negate code))
+
+            else
+                Task.succeed ()
         )
 
 
@@ -411,7 +437,7 @@ for all else.
 watchBelow : Int -> String -> Bool -> Task Int (List ( Maybe Int, String ))
 watchBelow fd path below =
     Host.ask
-        (Host.job 18
+        (Host.job Host.Watch
             path
             (String.fromInt fd
                 ++ (if below then

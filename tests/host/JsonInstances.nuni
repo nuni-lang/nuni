@@ -70,9 +70,9 @@ main : String
 main =
     Debug.toString (Vector 1 2 + 3)
         ++ Json.encode [ Url "https://a" ]
-        ++ Debug.toString (Json.decodeString """{"links":[{"url":"https://x"},{"url":"y"}]}""" == Ok { links = [ { url = Url "" } ] })
+        ++ Debug.toString (Json.decode """{"links":[{"url":"https://x"},{"url":"y"}]}""" == Ok { links = [ { url = Url "" } ] })
         ++
-            (case Json.decodeString """{"links":[{"url":"https://x"},{"url":"y"}]}""" of
+            (case Json.decode """{"links":[{"url":"https://x"},{"url":"y"}]}""" of
                 Ok r ->
                     String.join "," (List.map (\{ url } -> show url) (same { links = [ { url = Url "" } ] } r).links)
 

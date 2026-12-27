@@ -8,11 +8,11 @@ import Hit exposing (Hit)
 import Http exposing (Request, Response)
 import Instant
 import Main exposing (Service)
+import Net
 import Sqlite
 import Store exposing (Kind(..), Range)
 import Stream
 import Task exposing (Task)
-import Tcp
 import Test exposing (Test, describe, task)
 
 
@@ -284,9 +284,9 @@ header name value response =
     Http.header name response |> Expect.equal (Just value)
 
 
-addressOf : String -> Tcp.Address
+addressOf : String -> Net.Address
 addressOf written =
-    case Tcp.addressFromString written of
+    case Net.addressFromString written of
         Just address ->
             address
 

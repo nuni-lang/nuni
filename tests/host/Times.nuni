@@ -41,6 +41,7 @@ durations =
     , Duration.milliseconds -100 |> Duration.times 3
     , Duration.hours 1 |> Duration.times -9223372036854775807
     , Duration.hours -1 |> Duration.times 9223372036854775807
+    , Duration.microseconds -1 |> Duration.times (-9223372036854775807 - 1)
     ]
 
 
@@ -87,6 +88,12 @@ main =
                 , "0000-01-01T00:00:00+00:01"
                 , "+012026-01-01T00:00Z"
                 , "2026-12-26T18:04:05.1234567Z"
+
+                -- The last and the first there are, and those after and before them.
+                , "+287168-08-24T16:00:00Z"
+                , "+287168-08-24T16:00:00.000001Z"
+                , Instant.toIso (Instant.fromUnix (Duration.microseconds -9000000000000000000))
+                , "+287168-08-24T17:00:00+01:00"
                 ]
             )
         show
@@ -135,10 +142,10 @@ main =
         let
             meeting : Result Json.Error Meeting
             meeting =
-                Json.decodeString "{\"day\":\"2026-12-26\",\"at\":\"09:30\",\"made\":\"2026-12-26T15:04:05-03:00\"}"
+                Json.decode "{\"day\":\"2026-12-26\",\"at\":\"09:30\",\"made\":\"2026-12-26T15:04:05-03:00\"}"
         show (Result.map (\m -> Json.encode { m | day = Date.addDays 1 m.day }) meeting |> Result.mapError Json.errorToString)
         let
             wrong : Result Json.Error Meeting
             wrong =
-                Json.decodeString "{\"day\":\"2026-02-30\",\"at\":\"09:30\",\"made\":\"2026-12-26T15:04:05-03:00\"}"
+                Json.decode "{\"day\":\"2026-02-30\",\"at\":\"09:30\",\"made\":\"2026-12-26T15:04:05-03:00\"}"
         show (Result.mapError Json.errorToString (Result.map (\_ -> ()) wrong))

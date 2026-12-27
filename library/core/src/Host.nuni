@@ -65,7 +65,7 @@ instance Append Bytes where
         Bytes (a ++ b)
 
 
-{-| An address of IPv4 or IPv6, as `Tcp.Address`, written the way the runtime does.
+{-| An address of IPv4 or IPv6, as `Net.Address`, written the way the runtime does.
 -}
 type Address
     = Address String
@@ -546,11 +546,82 @@ address =
     Nuni.Kernel.Host.address
 
 
-{-| Does operation `op` (runtime/src/host.c) on another thread.
+{-| What another thread can do. The rest of its operations are asked for in other ways.
 -}
-job : Int -> String -> String -> (Int -> String -> Int) -> Int
-job =
-    Nuni.Kernel.Host.job
+type Job
+    = ReadFile
+    | WriteFile
+    | AppendFile
+    | Remove
+    | Rename
+    | MakeDirectory
+    | ListDirectory
+    | Info
+    | OpenRead
+    | OpenWrite
+    | Lookup
+    | Process
+    | Sync
+    | Truncate
+    | Watch
+
+
+{-| The number of an operation in runtime/src/host.c.
+-}
+numberOf : Job -> Int
+numberOf what =
+    case what of
+        ReadFile ->
+            0
+
+        WriteFile ->
+            1
+
+        AppendFile ->
+            2
+
+        Remove ->
+            3
+
+        Rename ->
+            4
+
+        MakeDirectory ->
+            5
+
+        ListDirectory ->
+            6
+
+        Info ->
+            7
+
+        OpenRead ->
+            8
+
+        OpenWrite ->
+            9
+
+        Lookup ->
+            10
+
+        Process ->
+            11
+
+        Sync ->
+            16
+
+        Truncate ->
+            17
+
+        Watch ->
+            18
+
+
+{-| Has another thread do something to a path, with some more data.
+-}
+job : Job -> String -> String -> (Int -> String -> Int) -> Int
+job what =
+    Nuni.Kernel.Host.job (numberOf what)
 
 
 {-| Ends the program.

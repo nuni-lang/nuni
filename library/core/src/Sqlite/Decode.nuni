@@ -43,7 +43,7 @@ A row of one column needs no name: `int` reads that of `select count(*) from lin
 
 import Basics exposing (..)
 import Nuni.Kernel.Host
-import Host exposing (SqlDecoder(..), SqlMistake(..))
+import Host exposing (Bytes, SqlDecoder(..), SqlMistake(..))
 import Maybe exposing (Maybe(..))
 import Result exposing (Result(..))
 import String exposing (String)
@@ -52,7 +52,7 @@ import String exposing (String)
 {-| How to read a row, or one value of it.
 -}
 type alias Decoder a =
-    SqlDecoder a
+    Host.SqlDecoder a
 
 
 
@@ -164,7 +164,7 @@ bool =
 
 
 {-| -}
-bytes : Decoder Host.Bytes
+bytes : Decoder Bytes
 bytes =
     SqlDecoder
         (\rows start column ->

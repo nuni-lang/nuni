@@ -35,7 +35,7 @@ jobs:
         run: |
           mkdir "$NAME"
           cp "target/$TARGET/release/nuni" LICENSE-MIT LICENSE-APACHE "$NAME"
-          cp library/core/LICENSE "$NAME/LICENSE-ELM"
+          "$NAME/nuni" licenses > "$NAME/LICENSES.txt"
           tar -czf "$NAME.tar.gz" "$NAME"
           sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256"
       - name: Try it

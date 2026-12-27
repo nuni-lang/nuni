@@ -59,6 +59,8 @@ import List exposing ((::))
 import Maybe exposing (Maybe(..))
 import Path exposing (Path)
 import Result exposing (Result(..))
+import Sqlite.Decode as Decode
+import Sqlite.Encode as Encode
 import String exposing (String)
 import Task exposing (Task)
 
@@ -167,7 +169,7 @@ A statement on its own may run on any connection to the database, so functions t
 as `last_insert_rowid()`, only work in a `transaction`. Better let the statement itself tell, with `returning`.
 
 -}
-query : SqlDecoder a -> String -> List ( String, Sql ) -> Database -> Task Error (List a)
+query : Decode.Decoder a -> String -> List ( String, Encode.Value ) -> Database -> Task Error (List a)
 query (SqlDecoder run) sql values database =
     ask rowsOf database sql (pushAll values "") (\_ rows -> rowsFrom run rows (countOf rows 1) 1 (countOf rows 0) [])
 
@@ -193,7 +195,7 @@ Only read statements on a file database work here. A database in memory, a trans
 seventeenth stream on the same database all give `Failed` without waiting for another stream to end.
 
 -}
-stream : SqlDecoder a -> String -> List ( String, Sql ) -> Database -> Stream Error a
+stream : Decode.Decoder a -> String -> List ( String, Encode.Value ) -> Database -> Stream Error a
 stream (SqlDecoder run) sql values ((Database id _) as database) =
     Stream
         (\scope ->
@@ -220,7 +222,7 @@ pull run sql cursor =
 {-| The first row, if there is any. This is also for a change that tells of itself:
 `insert into links (url) values (:url) returning id`.
 -}
-first : SqlDecoder a -> String -> List ( String, Sql ) -> Database -> Task Error (Maybe a)
+first : Decode.Decoder a -> String -> List ( String, Encode.Value ) -> Database -> Task Error (Maybe a)
 first (SqlDecoder run) sql values database =
     ask firstOf
         database
@@ -243,7 +245,7 @@ first (SqlDecoder run) sql values database =
 {-| Run a statement for what it does: how many rows it inserted, updated or deleted. Once the task succeeds, the
 change is on the disk.
 -}
-execute : String -> List ( String, Sql ) -> Database -> Task Error Int
+execute : String -> List ( String, Encode.Value ) -> Database -> Task Error Int
 execute sql values database =
     ask changesOf database sql (pushAll values "") (\n _ -> Ok n)
 
@@ -435,7 +437,7 @@ sqlite =
     Nuni.Kernel.Host.sql
 
 
-pushAll : List ( String, Sql ) -> String -> String
+pushAll : List ( String, Encode.Value ) -> String -> String
 pushAll values text =
     case values of
         [] ->

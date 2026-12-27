@@ -98,14 +98,14 @@ main =
         show "equal, longer" (Crypto.equal (text "secret") (text "secret2"))
         show "equal, none" (Crypto.equal Bytes.empty Bytes.empty)
         made <- Task.concurrent (List.map (Crypto.password >> Crypto.hashPassword) [ "correct horse", "correct horse", "", "a\u{0000}b", "ñandú" ])
-        Console.print (String.left 31 (String.concat (List.take 1 (List.map Crypto.hashToString made))))
-        Console.print (String.join " " (List.map (\m -> String.fromInt (String.length (Crypto.hashToString m))) made))
-        show "the same twice" (List.length (Set.toList (Set.fromList (List.map Crypto.hashToString made))) < List.length made)
+        Console.print (String.left 31 (String.concat (List.take 1 (List.map Crypto.passwordHashToString made))))
+        Console.print (String.join " " (List.map (\m -> String.fromInt (String.length (Crypto.passwordHashToString m))) made))
+        show "the same twice" (List.length (Set.toList (Set.fromList (List.map Crypto.passwordHashToString made))) < List.length made)
         right <- Task.concurrent (List.map2 (\hash given -> Crypto.checkPassword (Crypto.password given) hash) made [ "correct horse", "correct horse", "", "a\u{0000}b", "ñandú" ])
         wrong <- Task.concurrent (List.map2 (\hash given -> Crypto.checkPassword (Crypto.password given) hash) made [ "correct horsE", "", " ", "a", "nandu" ])
         Console.print (Debug.toString ( Crypto.password "secret", List.take 1 made ))
         show "all right" (List.all identity right)
         show "any wrong" (List.any identity wrong)
         Task.forEach
-            (\( name, hash ) -> Task.andThen (show name) (Crypto.checkPassword (Crypto.password "password") (Crypto.hashFromString hash)))
+            (\( name, hash ) -> Task.andThen (show name) (Crypto.checkPassword (Crypto.password "password") (Crypto.passwordHashFromString hash)))
             foreign

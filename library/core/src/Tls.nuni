@@ -28,6 +28,7 @@ This is the system's OpenSSL: a program that uses it needs that installed, to bu
 import Basics exposing (..)
 import Descriptor
 import Host exposing (Task)
+import Net
 import String exposing (String)
 import Task
 import Tcp
@@ -36,7 +37,7 @@ import Tcp
 {-| What went wrong. `Untrusted` says why the certificate is refused: it is too old, of another host, or of nobody known.
 -}
 type Error
-    = NotConnected Tcp.Error
+    = NotConnected Net.Error
     | Untrusted String
     | Failed String
 
@@ -47,7 +48,7 @@ errorToString : Error -> String
 errorToString error =
     case error of
         NotConnected why ->
-            Tcp.errorToString why
+            Net.errorToString why
 
         Untrusted why ->
             "the server's certificate is not to be trusted: " ++ why

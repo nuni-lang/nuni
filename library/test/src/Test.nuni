@@ -45,7 +45,7 @@ test name body =
 {-| A test of a task, such as the handler of an HTTP server. It fails if the task does.
 
     task "greets"
-        (respond { method = "GET", path = "/", query = "", headers = [], body = Bytes.empty }
+        (respond { method = Http.Get, path = "/", query = "", headers = [], client = client, body = Stream.empty }
             |> Task.map (\response -> response.status |> Expect.equal 200)
         )
 

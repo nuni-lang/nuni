@@ -25,7 +25,8 @@ and a first run that ended early may have read more than it gave: see `splitAt`.
 
 Nothing is read before it is asked for, so a stream of any length takes little memory, and one who is slow to take
 values slows down where they come from. Values travel in groups, as many as there are: a read of a file gives all lines
-in it at once. A group never waits to become larger.
+in it at once. A group never waits to become larger. So a function given to `map` is called when values are asked for, and
+may be for a few more than are used: all of their group.
 
 @docs Stream
 
@@ -118,13 +119,25 @@ groups : (List a -> List b) -> Stream x a -> Stream x b
 groups f stream =
     case stream of
         Known list ->
-            Known (f list)
+            Plain (Task.defer (\_ -> groupsFrom f (growing 1 list)))
 
         Plain from ->
             Plain (groupsFrom f from)
 
         Stream start ->
             Stream (\scope -> groupsFrom f (start scope))
+
+
+{-| A list in groups, each twice as long as the one before, so that who wants only the first values has not much more made
+than those.
+-}
+growing : Int -> List a -> Task x (Step x a)
+growing size list =
+    if size >= 1024 || List.length list <= size then
+        Task.succeed (Host.known list)
+
+    else
+        Task.succeed (More (List.take size list) (Task.defer (\_ -> growing (2 * size) (List.drop size list))))
 
 
 groupsFrom : (List a -> List b) -> Task x (Step x a) -> Task x (Step x b)
@@ -204,7 +217,7 @@ fold : (a -> b -> b) -> b -> Stream x a -> Task x b
 fold f start stream =
     case stream of
         Known list ->
-            Task.succeed (List.foldl f start list)
+            Task.defer (\_ -> Task.succeed (List.foldl f start list))
 
         _ ->
             Host.running stream (foldFrom f start)
@@ -372,7 +385,7 @@ once.
 -}
 splitAt : Int -> (List a -> Stream x a -> Task x b) -> Stream x a -> Task x b
 splitAt n use stream =
-    Host.running stream (splitFrom (max 0 n) use [])
+    Task.defer (\_ -> Host.running stream (splitFrom (max 0 n) use []))
 
 
 splitFrom : Int -> (List a -> Stream x a -> Task x b) -> List a -> Task x (Step x a) -> Task x b

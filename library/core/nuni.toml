@@ -2,8 +2,9 @@
 [project]
 name = "nuni/core"
 exposed = [
-    "Basics", "String", "Char", "Bitwise", "Tuple", "List", "Dict", "Set", "Maybe",
-    "Result", "Debug", "Task", "Console", "Env", "File", "Process", "Stream", "Sink", "Tcp", "Tls", "Http", "Compress", "Archive",
-    "Codec", "Json", "Json.Decode", "Json.Encode", "Sqlite", "Sqlite.Decode", "Sqlite.Encode", "Bytes",
-    "Cell", "Queue", "Time", "Random", "Crypto",
+    "Archive", "Basics", "Bitwise", "Bytes", "Cell", "Char", "Codec", "Compress", "Console",
+    "Crypto", "Date", "Debug", "Dict", "Duration", "Env", "File", "Http", "Instant", "Json",
+    "Json.Decode", "Json.Encode", "List", "Maybe", "Net", "Path", "Process", "Queue", "Random",
+    "Result", "Set", "Sink", "Size", "Sqlite", "Sqlite.Decode", "Sqlite.Encode", "Stream", "String",
+    "Task", "Tcp", "Time", "Tls", "Tuple", "Udp", "Url", "Zone",
 ]

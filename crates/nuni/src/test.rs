@@ -239,8 +239,8 @@ fn runner(kind: &Kind, tests: &[String]) -> ModuleSource {
         .map(|t| format!("( {}, {t} )", json_str(t.rsplit_once('.').map_or("", |t| t.0))))
         .collect();
     let source = format!(
-        "module {RUNNER} exposing (main)\n\nimport Task\nimport {0}\n{imports}\n\n\
-         main : Task.Task String ()\nmain =\n    {0}.run\n        [ {1}\n        ]\n",
+        "module {RUNNER} exposing (main)\n\nimport {0}\n{imports}\n\n\
+         main =\n    {0}.run\n        [ {1}\n        ]\n",
         kind.runner,
         list.join("\n        , ")
     );

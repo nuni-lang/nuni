@@ -38,7 +38,7 @@ posts =
 
 again : String -> Result Json.Error (List Post)
 again =
-    Json.decodeString
+    Json.decode
 
 
 try : String -> String
@@ -53,7 +53,7 @@ try text =
 
 tree : Result Json.Error (Tree Int)
 tree =
-    Json.decodeString (Json.encode (Node (Node Leaf 1 Leaf) 2 Leaf))
+    Json.decode (Json.encode (Node (Node Leaf 1 Leaf) 2 Leaf))
 
 
 main : String
@@ -64,7 +64,7 @@ main =
         , Debug.toString tree
         , Json.encode (Dict.fromList [ ( "a", [ Just 1, Nothing ] ), ( "b", [] ) ])
         , Json.encode ( Dict.fromList [ ( 1, 'x' ) ], Set.fromList [ 2, 1 ], () )
-        , Debug.toString (Result.map Dict.toList (Json.decodeString """{"x":[1,2],"y":[]}""" |> Result.map (Dict.map (\k v -> k ++ String.fromInt (List.sum v)))))
+        , Debug.toString (Result.map Dict.toList (Json.decode """{"x":[1,2],"y":[]}""" |> Result.map (Dict.map (\k v -> k ++ String.fromInt (List.sum v)))))
         , try """[{"title":"t"}]"""
         , try """[{"title":"t","tags":[1],"status":"Draft","size":[1,2]}]"""
         , try """[{"title":"t","tags":[],"status":"Drafty","size":[1,2]}]"""
@@ -77,5 +77,5 @@ main =
         , try """[3]"""
         , try """[{"title":"t","tags":[],"status":"Draft","size":[1,2,3]}]"""
         , Json.encode {}
-        , Debug.toString (Result.map (\r -> r == { a = 1 }) (Json.decodeString "{\"a\":1}"))
+        , Debug.toString (Result.map (\r -> r == { a = 1 }) (Json.decode "{\"a\":1}"))
         ]

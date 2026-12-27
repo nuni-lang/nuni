@@ -46,7 +46,7 @@ label a =
 - A class may need another: `class Eq a => Ord a where`. Who has `Ord a` then has `Eq a`.
 - A type has at most one instance of a class, in the module of the class or in that of the type, so it does not matter
   what a module imports. An instance is on a type and its parameters, `List a` or `Dict k v`, not on `List Int`.
-- An annotation is needed where nothing says which type is meant, as in `Json.decodeString text |> Result.map f` with
+- An annotation is needed where nothing says which type is meant, as in `Json.decode text |> Result.map f` with
   an `f` that takes anything.
 
 A class costs nothing when the program runs: every function is compiled for each type it is used at, and the method
@@ -100,7 +100,7 @@ save post =
 
 load : Bytes -> Result Json.Error Post
 load bytes =
-    Json.decode bytes
+    Json.decodeBytes bytes
 ```
 
 Records and tuples can be written and read if their parts can, without saying so. The names of fields and constructors

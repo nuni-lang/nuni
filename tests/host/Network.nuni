@@ -7,6 +7,7 @@ import Console
 import Duration
 import Env
 import Http
+import Net
 import Sink
 import Size
 import Stream
@@ -22,7 +23,7 @@ then_ next =
 ask : Int -> String -> Task String String
 ask port request =
     Tcp.connect { host = "localhost", port = port }
-        Tcp.errorToString
+        Net.errorToString
         (\c ->
             Sink.write (Bytes.fromString request) c.output
                 |> then_ (Stream.collect c.input)
@@ -54,7 +55,7 @@ handler request =
             Task.sleep (Duration.milliseconds (Maybe.withDefault 0 (String.toInt ms))) |> Task.map (\_ -> Http.text ms)
 
         parts ->
-            Task.succeed (Http.text (Debug.toString ( parts, request.query, Tcp.addressToString request.client )) |> Http.withHeader "X-A" "b\u{000D}\nc")
+            Task.succeed (Http.text (Debug.toString ( parts, request.query, Net.addressToString request.client )) |> Http.withHeader "X-A" "b\u{000D}\nc")
 
 
 show : Task String String -> Task x ()
@@ -69,10 +70,10 @@ client port =
         |> then_ (show (ask port "POST /echo HTTP/1.1\u{000D}\nHost: x\u{000D}\nContent-Length: 3\u{000D}\n\u{000D}\nabcGET / HTTP/1.0\u{000D}\n\u{000D}\n" |> Task.map (String.lines >> List.filter (String.startsWith "HTTP") >> String.join ",")))
         |> then_ (show (ask port "nonsense\u{000D}\n\u{000D}\n" |> Task.map last))
         |> then_ (show (Task.concurrent (List.map (\n -> ask port (get ("/wait/" ++ String.fromInt (modBy 10 n)))) (List.range 1 300)) |> Task.map (List.map last >> List.filterMap String.toInt >> List.sum >> String.fromInt)))
-        |> then_ (show (Tcp.connect { host = "localhost", port = 1 } Tcp.errorToString (\_ -> Task.succeed "?")))
-        |> then_ (show (Tcp.connect { host = "no-such-host.invalid", port = 1 } Tcp.errorToString (\_ -> Task.succeed "?")))
-        |> then_ (show (Tcp.listen { host = "localhost", port = port, limit = 1 } (\_ -> Task.succeed ()) |> Task.mapError Tcp.errorToString |> Task.map (\_ -> "?")))
-        |> then_ (show (Tcp.connect { host = "localhost", port = port } Tcp.errorToString (\c -> Stream.first (Stream.timeout (Duration.milliseconds 10) Stream.TimedOut c.input) |> Task.mapError Stream.errorToString |> Task.map (\_ -> "?"))))
+        |> then_ (show (Tcp.connect { host = "localhost", port = 1 } Net.errorToString (\_ -> Task.succeed "?")))
+        |> then_ (show (Tcp.connect { host = "no-such-host.invalid", port = 1 } Net.errorToString (\_ -> Task.succeed "?")))
+        |> then_ (show (Tcp.listen { host = "localhost", port = port, limit = 1 } (\_ -> Task.succeed ()) |> Task.mapError Net.errorToString |> Task.map (\_ -> "?")))
+        |> then_ (show (Tcp.connect { host = "localhost", port = port } Net.errorToString (\c -> Stream.first (Stream.timeout (Duration.milliseconds 10) Stream.TimedOut c.input) |> Task.mapError Stream.errorToString |> Task.map (\_ -> "?"))))
         |> then_ (show (Task.timeout (Duration.milliseconds 50) (ask port (get "/slow")) |> Task.map Debug.toString))
 
 
@@ -83,5 +84,5 @@ main =
             Env.arguments |> List.head |> Maybe.andThen String.toInt |> Maybe.withDefault 0
     in
     -- The limit is less than the clients that come at once.
-    Task.race (Http.serve { host = "127.0.0.1", port = port, limit = 100 } handler |> Task.mapError Tcp.errorToString)
+    Task.race (Http.serve { host = "127.0.0.1", port = port, limit = 100 } handler |> Task.mapError Net.errorToString)
         [ Task.sleep (Duration.milliseconds 5) |> then_ (client port) ]

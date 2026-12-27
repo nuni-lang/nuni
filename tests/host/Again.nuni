@@ -4,6 +4,7 @@ import Bytes
 import Console
 import Duration
 import Env
+import Net
 import Sink
 import Stream
 import Task exposing (Task)
@@ -17,7 +18,7 @@ names =
 
 talk : Int -> Task String Int
 talk port =
-    Tcp.connect { host = "127.0.0.1", port = port } Tcp.errorToString
+    Tcp.connect { host = "127.0.0.1", port = port } Net.errorToString
         (\c -> Sink.write (Bytes.fromString "hi") c.output |> Task.andThen (\_ -> Tcp.finish c |> Task.andThen (\_ -> Task.succeed 1)) |> Task.mapError Stream.errorToString)
         |> Task.onError (\_ -> Task.succeed 0)
 
@@ -32,7 +33,7 @@ once n =
                 (\c -> Sink.write (Bytes.fromString (String.join "," (List.take 50 extra))) c.output
                     |> Task.andThen (\_ -> Task.sleep (Duration.milliseconds (modBy 4 n)))
                     |> Task.onError (\_ -> Task.succeed ()))
-                |> Task.mapError Tcp.errorToString
+                |> Task.mapError Net.errorToString
     in
     Task.race server [ Task.concurrent (List.map (\_ -> talk port) (List.range 1 12)) |> Task.andThen (\_ -> Task.sleep (Duration.milliseconds (modBy 3 n))) ]
 

@@ -7,6 +7,7 @@ import Bytes
 import Cell exposing (Cell)
 import Console
 import Env
+import Net
 import Queue exposing (Queue)
 import Sink
 import Stream
@@ -81,10 +82,10 @@ main =
                     Task.race
                         (Tcp.listen { host = address.host, port = address.port, limit = 100 } (handle pool done)
                             |> Task.map (\_ -> [])
-                            |> Task.mapError Tcp.errorToString
+                            |> Task.mapError Net.errorToString
                         )
                         [ do
-                            _ <- Task.concurrent (List.repeat 24 (Tcp.connect address Tcp.errorToString (\_ -> Task.succeed ())))
+                            _ <- Task.concurrent (List.repeat 24 (Tcp.connect address Net.errorToString (\_ -> Task.succeed ())))
                             Cell.wait (\all -> if List.length all == 24 then Just ( all, all ) else Nothing) done
                         ]
                 Console.print (Debug.toString results)

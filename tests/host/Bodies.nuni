@@ -10,6 +10,7 @@ import Duration
 import Env
 import File
 import Http exposing (Request, Response)
+import Net
 import Path
 import Sink
 import Size
@@ -131,7 +132,7 @@ numbers n =
 ask : Int -> List String -> Task String String
 ask port parts =
     Tcp.connect { host = "127.0.0.1", port = port }
-        Tcp.errorToString
+        Net.errorToString
         (\c ->
             Stream.fromList parts
                 |> Stream.mapTask 1 (\part -> Task.map (\_ -> Bytes.fromString part) (Task.sleep (Duration.milliseconds 5)))
@@ -182,7 +183,7 @@ chunked =
 leave : Int -> String -> Int -> Task String String
 leave port path ms =
     Tcp.connect { host = "127.0.0.1", port = port }
-        Tcp.errorToString
+        Net.errorToString
         (\c ->
             Sink.write (Bytes.fromString (if path == "posted" then post "quiet" [ "Content-Length: 6" ] else get path)) c.output
                 |> Task.andThen (\_ -> Stream.first c.input)
@@ -253,6 +254,6 @@ main =
         |> Task.mapError File.errorToString
         |> Task.andThen
             (\_ ->
-                Task.race (Http.serve { host = "127.0.0.1", port = port, limit = 100 } handler |> Task.mapError Tcp.errorToString)
+                Task.race (Http.serve { host = "127.0.0.1", port = port, limit = 100 } handler |> Task.mapError Net.errorToString)
                     [ Task.sleep (Duration.milliseconds 5) |> Task.andThen (\_ -> client port) ]
             )

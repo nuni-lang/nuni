@@ -7,10 +7,10 @@ import Duration
 import Env
 import File
 import Http
+import Net
 import Path
 import Sink exposing (Sink)
 import Task exposing (Task)
-import Tcp
 
 
 {-| Top-level values of every shape, which all cores read. -}
@@ -69,4 +69,4 @@ main =
         slice = String.slice 5 90 (String.repeat port "ab")
     in
     Sink.open (Sink.mapError File.errorToString (File.sink (Path.from "shared.log")))
-        (\log -> Http.serve { host = "127.0.0.1", port = port, limit = 40 } (handle log local (List.map (\n -> (*) n) (List.range 1 3)) slice) |> Task.mapError Tcp.errorToString)
+        (\log -> Http.serve { host = "127.0.0.1", port = port, limit = 40 } (handle log local (List.map (\n -> (*) n) (List.range 1 3)) slice) |> Task.mapError Net.errorToString)

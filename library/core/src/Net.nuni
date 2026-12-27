@@ -1,0 +1,87 @@
+module Net exposing (Address, addresses, addressFromString, addressToString, Error(..), errorToString)
+
+{-| What everything on a network has in common: the addresses of machines, and why a connection or a server does not come
+about. The rest is in `Tcp`, `Udp`, `Tls` and `Http`.
+
+
+# Addresses
+
+@docs Address, addresses, addressFromString, addressToString
+
+
+# Errors
+
+@docs Error, errorToString
+
+-}
+
+import Basics exposing (..)
+import Host exposing (Task)
+import List
+import Maybe exposing (Maybe(..))
+import String exposing (String)
+
+
+{-| A machine's address, of IPv4 or IPv6. Two that are written in different ways are equal.
+-}
+type alias Address =
+    Host.Address
+
+
+{-| Read an address, such as `192.168.1.9` or `2001:db8::1`. A name is `Nothing`: ask `addresses` for it.
+-}
+addressFromString : String -> Maybe Address
+addressFromString text =
+    case Host.address text of
+        "" ->
+            Nothing
+
+        known ->
+            Just (Host.Address known)
+
+
+{-| -}
+addressToString : Address -> String
+addressToString (Host.Address text) =
+    text
+
+
+{-| The addresses of a host's name, the best to connect to first. An address is its own.
+
+    Net.addresses "localhost"
+        |> Task.map (List.map Net.addressToString)
+    -- gives [ "::1", "127.0.0.1" ] or one of them
+
+-}
+addresses : String -> Task Error (List Address)
+addresses host =
+    Host.ask (Host.job Host.Lookup host "")
+        (\_ -> HostNotFound)
+        (\_ text -> List.filter (\address -> address /= "") (String.split "\u{0000}" text) |> List.map Host.Address)
+
+
+{-| Why nothing listens or connects. What goes wrong later, as data comes and goes, is a `Stream.Error`.
+-}
+type Error
+    = AddressInUse
+    | ConnectionRefused
+    | HostNotFound
+    | Failed String
+
+
+{-| Say what went wrong.
+-}
+errorToString : Error -> String
+errorToString error =
+    case error of
+        AddressInUse ->
+            "the address is in use"
+
+        ConnectionRefused ->
+            "the connection was refused"
+
+        HostNotFound ->
+            "there is no such host"
+
+        Failed why ->
+            why

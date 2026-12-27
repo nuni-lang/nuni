@@ -14,6 +14,7 @@ import Env
 import Hit
 import Http exposing (Request, Response)
 import Instant
+import Net
 import Page
 import Path
 import Script
@@ -22,7 +23,6 @@ import Sqlite exposing (Database)
 import Store
 import Style
 import Task exposing (Task)
-import Tcp
 import Token
 
 
@@ -93,7 +93,7 @@ serve settings port database =
             host =
                 Maybe.withDefault "127.0.0.1" (Env.get "TALLY_HOST")
         Console.print ("http://" ++ host ++ ":" ++ String.fromInt port)
-        Task.race (Http.serve { host = host, port = port, limit = 10000 } (respond service) |> Task.mapError Tcp.errorToString)
+        Task.race (Http.serve { host = host, port = port, limit = 10000 } (respond service) |> Task.mapError Net.errorToString)
             [ Counter.run service.counter ]
             |> Task.finally (Counter.flush service.counter)
 
@@ -353,6 +353,5 @@ token request =
         |> Maybe.withDefault ""
         |> String.split ";"
         |> List.map String.trim
-        |> List.filter (String.startsWith "tally=")
-        |> List.head
+        |> List.find (String.startsWith "tally=")
         |> Maybe.map (String.dropLeft 6)

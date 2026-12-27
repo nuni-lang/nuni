@@ -132,7 +132,13 @@ times n (Duration a) =
         of_ a n
 
     else
-        of_ (negate a) (negate n)
+        -- Not `negate n`, which the smallest number does not have.
+        of_ (negate a) n |> negated
+
+
+negated : Duration -> Duration
+negated (Duration n) =
+    Duration (negate n)
 
 
 {-| In milliseconds, with what is left as a fraction.

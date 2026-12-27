@@ -19,7 +19,7 @@ module Http exposing
                     _ ->
                         Task.succeed (Http.status 404)
             )
-            |> Task.mapError Tcp.errorToString
+            |> Task.mapError Net.errorToString
 
 @docs serve, Request, Method, methodToString, Response
 
@@ -45,11 +45,13 @@ import Bytes exposing (Bytes)
 import Cell
 import Char exposing (Char)
 import Codec exposing (Decode, Encode)
+import Descriptor
 import File
 import Host exposing (Step(..), Stream(..))
 import Json
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
+import Net
 import Path exposing (Path)
 import Percent
 import Result exposing (Result(..))
@@ -57,7 +59,6 @@ import Size exposing (Size)
 import Stream exposing (Stream)
 import String exposing (String)
 import Task exposing (Task)
-import Tcp
 import Tuple
 
 
@@ -77,7 +78,7 @@ type alias Request =
     , path : String
     , query : String
     , headers : List ( String, String )
-    , client : Tcp.Address
+    , client : Net.Address
     , body : Stream Stream.Error Bytes
     }
 
@@ -368,7 +369,7 @@ readText most request =
             )
 
 
-{-| A request's body from JSON, as `Json.decode` reads it.
+{-| A request's body from JSON, as `Json.decodeBytes` reads it.
 
     create : Http.Request -> Task Never Http.Response
     create request =
@@ -383,7 +384,7 @@ readJson most request =
     readBytes most request
         |> Task.andThen
             (\content ->
-                case Json.decode content of
+                case Json.decodeBytes content of
                     Ok a ->
                         Task.succeed a
 
@@ -454,17 +455,10 @@ SIGTERM, or Ctrl-C, stops the program. The requests that have begun are answered
 than 8 seconds; then the task is cancelled, and what it is in, such as `Sqlite.withDatabase`, is closed.
 
 -}
-serve : { host : String, port : Int, limit : Int } -> (Request -> Task Never Response) -> Task Tcp.Error ()
+serve : { host : String, port : Int, limit : Int } -> (Request -> Task Never Response) -> Task Net.Error ()
 serve config handler =
     Host.serve True (\_ -> Host.listen config.host config.port) config.limit (arrived handler)
-        |> Task.mapError
-            (\code ->
-                if code == 98 then
-                    Tcp.AddressInUse
-
-                else
-                    Tcp.Failed (Host.message code)
-            )
+        |> Task.mapError Descriptor.netErrorOf
 
 
 arrived : (Request -> Task Never Response) -> Int -> Task Never ()
@@ -501,7 +495,7 @@ type Body
 
 {-| The requests of a connection, of which `buffer` has come and is not used yet.
 -}
-requests : (Request -> Task Never Response) -> Tcp.Address -> Int -> Bytes -> Task Never ()
+requests : (Request -> Task Never Response) -> Net.Address -> Int -> Bytes -> Task Never ()
 requests handler client fd buffer =
     readHead client fd buffer 0
         |> Task.attempt
@@ -1003,7 +997,7 @@ more fd buffer =
 
 {-| The head at the start of `buffer`, whose end is not before `searched`, and what follows it.
 -}
-readHead : Tcp.Address -> Int -> Bytes -> Int -> Task Problem ( Heading, Bytes )
+readHead : Net.Address -> Int -> Bytes -> Int -> Task Problem ( Heading, Bytes )
 readHead client fd buffer searched =
     case Bytes.indexOf endOfHead searched buffer of
         Just end ->
@@ -1056,7 +1050,7 @@ endOfLine =
     Bytes.fromString "\u{000D}\n"
 
 
-parseHead : Tcp.Address -> String -> Result Int Heading
+parseHead : Net.Address -> String -> Result Int Heading
 parseHead client head =
     case String.split "\u{000D}\n" head of
         [] ->
@@ -1075,7 +1069,7 @@ parseHead client head =
             parseLines client line lines
 
 
-parseLines : Tcp.Address -> String -> List String -> Result Int Heading
+parseLines : Net.Address -> String -> List String -> Result Int Heading
 parseLines client line lines =
     case ( String.split " " line, parseHeaders lines [] ) of
         ( [ method, target, version ], Just headers ) ->
@@ -1138,7 +1132,7 @@ isToken char =
     code > 32 && code < 127 && char /= '(' && char /= ')' && char /= '"' && char /= ',' && char /= '/'
 
 
-headOf : Tcp.Address -> Bool -> String -> String -> List ( String, String ) -> Result Int Heading
+headOf : Net.Address -> Bool -> String -> String -> List ( String, String ) -> Result Int Heading
 headOf client recent method target headers =
     let
         connection =

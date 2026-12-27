@@ -1,7 +1,7 @@
 module Crypto exposing
     ( Hash, sha256, sha512, sha1, hmacSha256
     , hashing, hash, equal
-    , Password, password, PasswordHash, hashPassword, checkPassword, hashToString, hashFromString, pbkdf2Sha256
+    , Password, password, PasswordHash, hashPassword, checkPassword, passwordHashToString, passwordHashFromString, pbkdf2Sha256
     )
 
 {-| Hashes of bytes, and passwords kept so that nobody can read them. `Random.bytes` gives bytes fit for keys and
@@ -17,7 +17,7 @@ tokens.
 
 # Passwords
 
-@docs Password, password, PasswordHash, hashPassword, checkPassword, hashToString, hashFromString, pbkdf2Sha256
+@docs Password, password, PasswordHash, hashPassword, checkPassword, passwordHashToString, passwordHashFromString, pbkdf2Sha256
 
 -}
 
@@ -128,20 +128,20 @@ thread of its own, so nothing else waits.
 -}
 hashPassword : Password -> Task x PasswordHash
 hashPassword (Password given) =
-    ask "" (given ()) (\_ made -> hashFromString made)
+    ask "" (given ()) (\_ made -> passwordHashFromString made)
 
 
 {-| The text to store, in a database for example.
 -}
-hashToString : PasswordHash -> String
-hashToString (PasswordHash made) =
+passwordHashToString : PasswordHash -> String
+passwordHashToString (PasswordHash made) =
     made ()
 
 
 {-| What was stored. It may also be what another program made with Argon2id, if that takes no more than 1 GB.
 -}
-hashFromString : String -> PasswordHash
-hashFromString text =
+passwordHashFromString : String -> PasswordHash
+passwordHashFromString text =
     PasswordHash (\_ -> text)
 
 
@@ -159,7 +159,7 @@ checkPassword : Password -> PasswordHash -> Task x Bool
 checkPassword (Password given) hashed =
     let
         made =
-            hashToString hashed
+            passwordHashToString hashed
     in
     if made == "" then
         Task.succeed False

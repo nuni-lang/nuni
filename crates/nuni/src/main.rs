@@ -66,6 +66,7 @@ mod dotenv;
 mod explain;
 mod fix;
 mod format;
+mod licenses;
 mod lsp;
 mod new;
 mod packages;
@@ -249,6 +250,10 @@ fn run(args: &[String], o: &mut Output) -> Result<ExitCode, String> {
             // A release build has no debug assertions.
             let build = if cfg!(debug_assertions) { "debug" } else { "release" };
             outln!(o, "nuni {} ({build})", env!("CARGO_PKG_VERSION"));
+            Ok(ExitCode::SUCCESS)
+        }
+        ["licenses"] => {
+            out!(o, "{}", licenses::text());
             Ok(ExitCode::SUCCESS)
         }
         ["--help" | "-h" | "help"] => {

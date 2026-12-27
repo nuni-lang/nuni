@@ -64,11 +64,17 @@ not looked at.
 check : { isNoting : Bool } -> List Source -> Result (List Found) (List Checked)
 check options sources =
     let
-        parsed =
+        read =
             List.parallelMap parse sources
 
+        named =
+            List.map (\{ header, source } -> ( header.name, source.isLibrary, source.isCore )) >> Imports.modules
+
+        parsed =
+            List.map (\each -> { each | header = Imports.apart (named read) each.source each.header }) read
+
         known =
-            Imports.modules (List.map (\{ header, source } -> ( header.name, source.isLibrary, source.isCore )) parsed)
+            named parsed
 
         visible =
             List.filter (\{ source, header } -> source.isLibrary || not (Imports.shadowed known header.name)) parsed

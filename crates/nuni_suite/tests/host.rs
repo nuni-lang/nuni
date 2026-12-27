@@ -525,10 +525,10 @@ fn ended_well(server: std::process::Child, what: &str) {
 fn only_a_server_ends_well_by_a_signal() {
     use std::os::unix::process::ExitStatusExt as _;
     let listen = "    Tcp.listen { host = \"127.0.0.1\", port = Maybe.withDefault 0 port, limit = 9 } (\\_ -> Task.sleep (Duration.minutes 1))\n        \
-                  |> Task.mapError Tcp.errorToString\n";
+                  |> Task.mapError Net.errorToString\n";
     for (name, does, well) in [("Listen", listen, true), ("Wait", "    if port == Nothing then\n        Task.succeed ()\n\n    else\n        Task.sleep (Duration.minutes 1)\n", false)] {
         let source = format!(
-            "module Main exposing (main)\n\nimport Duration\nimport Env\nimport Task exposing (Task)\nimport Tcp\n\n\n\
+            "module Main exposing (main)\n\nimport Duration\nimport Env\nimport Net\nimport Task exposing (Task)\nimport Tcp\n\n\n\
              main : Task String ()\nmain =\n    let\n        port =\n            List.head Env.arguments |> Maybe.andThen String.toInt\n    in\n{does}"
         );
         let built = build(&nuni_suite::load::file(source.into_bytes()), Roots::Main);

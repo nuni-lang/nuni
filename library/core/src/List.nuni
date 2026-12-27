@@ -1,7 +1,7 @@
 module List exposing
   ( singleton, repeat, range, (::)
   , map, parallelMap, indexedMap, foldl, foldr, filter, filterMap
-  , get, set, update, push, indexOf
+  , get, set, update, push, find, indexOf
   , length, reverse, member, all, any, maximum, minimum, sum, product
   , append, concat, concatMap, intersperse, map2, map3, map4, map5
   , sort, sortBy, sortWith
@@ -19,7 +19,7 @@ with them!
 @docs map, parallelMap, indexedMap, foldl, foldr, filter, filterMap
 
 # Indexing
-@docs get, set, update, push, indexOf
+@docs get, set, update, push, find, indexOf
 
 # Utilities
 @docs length, reverse, member, all, any, maximum, minimum, sum, product
@@ -433,6 +433,24 @@ reverse list =
 member : Eq a => a -> List a -> Bool
 member x xs =
   any (\a -> a == x) xs
+
+
+{-| The first element that passes a test. Those after it are not looked at.
+
+    find (\n -> n > 2) [1,2,3,4] == Just 3
+-}
+find : (a -> Bool) -> List a -> Maybe a
+find isWanted list =
+  case list of
+    [] ->
+      Nothing
+
+    x :: xs ->
+      if isWanted x then
+        Just x
+
+      else
+        find isWanted xs
 
 
 {-| Determine if all elements satisfy some test.

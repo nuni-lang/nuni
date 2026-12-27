@@ -17,7 +17,7 @@ check interfaces modules =
 ```
 
 It is `List.map` and gives the same list; only the time differs. It is no `Task`: nothing waits for the outside, and
-the language is pure, so no function can tell in what order the others ran. A program that calls `List.map` changes one
+values do not change, so no function can tell in what order the others ran. A program that calls `List.map` changes one
 word.
 
 In a server a long computation also keeps the other requests of its core waiting. For that there is

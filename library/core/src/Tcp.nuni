@@ -1,8 +1,8 @@
-module Tcp exposing (Connection, listen, connect, finish, Address, addresses, addressFromString, addressToString, listenAt, connectAt, Error(..), errorToString)
+module Tcp exposing (Connection, listen, connect, finish, listenAt, connectAt)
 
 {-| Connections over TCP.
 
-    echo : Task Tcp.Error ()
+    echo : Task Net.Error ()
     echo =
         Tcp.listen { host = "127.0.0.1", port = 7000, limit = 1000 }
             (\connection ->
@@ -11,12 +11,7 @@ module Tcp exposing (Connection, listen, connect, finish, Address, addresses, ad
                     |> Task.onError (\_ -> Task.succeed ())
             )
 
-@docs Connection, listen, connect, finish, Error, errorToString
-
-
-# Addresses
-
-@docs Address, addresses, addressFromString, addressToString
+@docs Connection, listen, connect, finish
 
 
 # On one machine
@@ -34,6 +29,7 @@ import Duration
 import Host exposing (Bytes, Sink, Stream, Task)
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
+import Net
 import Path exposing (Path)
 import Stream
 import String exposing (String)
@@ -65,48 +61,6 @@ finish { output } =
         |> Task.onError (\_ -> Task.succeed ())
 
 
-{-| What went wrong.
--}
-type Error
-    = AddressInUse
-    | ConnectionRefused
-    | HostNotFound
-    | Failed String
-
-
-{-| Say what went wrong.
--}
-errorToString : Error -> String
-errorToString error =
-    case error of
-        AddressInUse ->
-            "the address is in use"
-
-        ConnectionRefused ->
-            "the connection was refused"
-
-        HostNotFound ->
-            "there is no such host"
-
-        Failed why ->
-            why
-
-
-errorOf : Int -> Error
-errorOf code =
-    if code == 98 then
-        AddressInUse
-
-    else if code == 111 then
-        ConnectionRefused
-
-    else if code == 113 then
-        HostNotFound
-
-    else
-        Failed (Host.message code)
-
-
 {-| Accept connections, and handle each at the same time as the others. A connection is closed when its handler
 ends. While `limit` are being handled, no more are accepted. Each is handled on one core, and different ones on
 different cores.
@@ -116,10 +70,10 @@ is cancelled. SIGTERM, or Ctrl-C, cancels the program with all its handlers at o
 a server ends.
 
 -}
-listen : { host : String, port : Int, limit : Int } -> (Connection -> Task Never ()) -> Task Error ()
+listen : { host : String, port : Int, limit : Int } -> (Connection -> Task Never ()) -> Task Net.Error ()
 listen config handler =
     Host.serve False (\_ -> Host.listen config.host config.port) config.limit (\fd -> handler (connection fd))
-        |> Task.mapError errorOf
+        |> Task.mapError Descriptor.netErrorOf
 
 
 {-| As `listen`, at a path instead of a port.
@@ -127,18 +81,18 @@ listen config handler =
     Tcp.listenAt { path = Path.from "/run/echo/socket", limit = 1000 } handler
 
 The file is made, and removed at the end. One that a server left behind when it was killed is replaced; if a server
-still listens there, it is `AddressInUse`. A path has at most 107 bytes.
+still listens there, it is `Net.AddressInUse`. A path has at most 107 bytes.
 
 -}
-listenAt : { path : Path, limit : Int } -> (Connection -> Task Never ()) -> Task Error ()
+listenAt : { path : Path, limit : Int } -> (Connection -> Task Never ()) -> Task Net.Error ()
 listenAt config handler =
     Host.serve False (\_ -> Host.listenAt (Path.toString config.path)) config.limit (\fd -> handler (connection fd))
-        |> Task.mapError errorOf
+        |> Task.mapError Descriptor.netErrorOf
 
 
-{-| As `connect`, at a path instead of a host and port. If a file is there but no server, it is `ConnectionRefused`.
+{-| As `connect`, at a path instead of a host and port. If a file is there but no server, it is `Net.ConnectionRefused`.
 -}
-connectAt : Path -> (Error -> x) -> (Connection -> Task x a) -> Task x a
+connectAt : Path -> (Net.Error -> x) -> (Connection -> Task x a) -> Task x a
 connectAt path failure use =
     Host.holding
         (Task.mapError failure (openPath path))
@@ -146,7 +100,7 @@ connectAt path failure use =
         (\fd -> use (connection fd))
 
 
-openPath : Path -> Task Error Int
+openPath : Path -> Task Net.Error Int
 openPath path =
     Host.ask (Host.connectAt (Path.toString path)) identity (\fd _ -> fd)
         |> Task.onError
@@ -156,52 +110,14 @@ openPath path =
                     Task.sleep (Duration.milliseconds 1) |> Task.andThen (\_ -> openPath path)
 
                 else
-                    Task.fail (errorOf code)
+                    Task.fail (Descriptor.netErrorOf code)
             )
-
-
-{-| A machine's address, of IPv4 or IPv6. Two that are written in different ways are equal.
--}
-type alias Address =
-    Host.Address
-
-
-{-| Read an address, such as `192.168.1.9` or `2001:db8::1`. A name is `Nothing`: ask `addresses` for it.
--}
-addressFromString : String -> Maybe Address
-addressFromString text =
-    case Host.address text of
-        "" ->
-            Nothing
-
-        known ->
-            Just (Host.Address known)
-
-
-{-| -}
-addressToString : Address -> String
-addressToString (Host.Address text) =
-    text
-
-
-{-| The addresses of a host's name, the best to connect to first. An address is its own.
-
-    Tcp.addresses "localhost"
-        |> Task.map (List.map Tcp.addressToString)
-    -- gives [ "::1", "127.0.0.1" ] or one of them
-
--}
-addresses : String -> Task Error (List Address)
-addresses host =
-    Host.ask (Host.job 10 host "")
-        (\_ -> HostNotFound)
-        (\_ text -> List.filter (\address -> address /= "") (String.split "\u{0000}" text) |> List.map Host.Address)
 
 
 {-| Connect to a server, use the connection, and close it whatever happens. If the host has several addresses, they are
 tried in turn.
 -}
-connect : { host : String, port : Int } -> (Error -> x) -> (Connection -> Task x a) -> Task x a
+connect : { host : String, port : Int } -> (Net.Error -> x) -> (Connection -> Task x a) -> Task x a
 connect { host, port } failure use =
     Host.holding
         (Task.mapError failure (open host port))
@@ -209,30 +125,30 @@ connect { host, port } failure use =
         (\fd -> use (connection fd))
 
 
-open : String -> Int -> Task Error Int
+open : String -> Int -> Task Net.Error Int
 open host port =
     openAt host port
         |> Task.onError
             (\code ->
                 if code == 22 && port >= 0 && port <= 65535 then
                     -- It is a name, not an address.
-                    addresses host |> Task.andThen (openOne HostNotFound port)
+                    Net.addresses host |> Task.andThen (openOne Net.HostNotFound port)
 
                 else
-                    Task.fail (errorOf code)
+                    Task.fail (Descriptor.netErrorOf code)
             )
 
 
 {-| The first of some addresses that answers, or why the last did not.
 -}
-openOne : Error -> Int -> List Address -> Task Error Int
+openOne : Net.Error -> Int -> List Net.Address -> Task Net.Error Int
 openOne why port list =
     case list of
         [] ->
             Task.fail why
 
         (Host.Address address) :: rest ->
-            openAt address port |> Task.onError (\code -> openOne (errorOf code) port rest)
+            openAt address port |> Task.onError (\code -> openOne (Descriptor.netErrorOf code) port rest)
 
 
 openAt : String -> Int -> Task Int Int

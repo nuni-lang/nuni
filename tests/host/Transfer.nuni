@@ -8,6 +8,7 @@ import Console
 import Duration
 import Env
 import File
+import Net
 import Path
 import Process
 import Sink
@@ -46,7 +47,7 @@ copy text =
 
 connect : Int -> (Tcp.Connection -> Task String a) -> Task String a
 connect port =
-    Tcp.connect { host = "127.0.0.1", port = port } Tcp.errorToString
+    Tcp.connect { host = "127.0.0.1", port = port } Net.errorToString
 
 
 received : Tcp.Connection -> Task String Bytes
@@ -80,7 +81,7 @@ sent connection =
 serving : Int -> (Tcp.Connection -> Task Never ()) -> Task String a -> Task String a
 serving port handler task =
     Task.race (Task.sleep (Duration.milliseconds 5) |> Task.andThen (\_ -> task))
-        [ Tcp.listen { host = "127.0.0.1", port = port, limit = 9 } handler |> Task.mapError Tcp.errorToString |> Task.andThen (\_ -> Task.fail "the server ended")
+        [ Tcp.listen { host = "127.0.0.1", port = port, limit = 9 } handler |> Task.mapError Net.errorToString |> Task.andThen (\_ -> Task.fail "the server ended")
         ]
 
 

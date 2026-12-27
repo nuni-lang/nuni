@@ -7,6 +7,7 @@ import Console
 import Duration
 import Env
 import File
+import Net
 import Path exposing (Path)
 import Sink
 import Stream
@@ -36,15 +37,15 @@ beside server task =
 echo : Int -> Task String ()
 echo port =
     Udp.open { host = "::", port = port }
-        Tcp.errorToString
+        Net.errorToString
         (\socket -> socket.input |> Stream.into socket.output |> stream)
 
 
 {-| Sends to a port, and waits for as many answers. -}
-ask : Tcp.Address -> Int -> List Bytes.Bytes -> Task String (List Udp.Packet)
+ask : Net.Address -> Int -> List Bytes.Bytes -> Task String (List Udp.Packet)
 ask address port contents =
     Udp.open { host = "127.0.0.1", port = 0 }
-        Tcp.errorToString
+        Net.errorToString
         (\socket ->
             do
                 Stream.fromList (List.map (\content -> { address = address, port = port, content = content }) contents)
@@ -54,9 +55,9 @@ ask address port contents =
         )
 
 
-here : Tcp.Address
+here : Net.Address
 here =
-    first (List.filterMap Tcp.addressFromString [ "127.0.0.1" ])
+    first (List.filterMap Net.addressFromString [ "127.0.0.1" ])
 
 
 first : List a -> a
@@ -76,13 +77,13 @@ repeated connection =
 
 serve : Path -> Task String ()
 serve path =
-    Tcp.listenAt { path = path, limit = 100 } repeated |> Task.mapError Tcp.errorToString
+    Tcp.listenAt { path = path, limit = 100 } repeated |> Task.mapError Net.errorToString
 
 
 say : Path -> String -> Task String String
 say path text =
     Tcp.connectAt path
-        Tcp.errorToString
+        Net.errorToString
         (\connection ->
             do
                 Sink.write (Bytes.fromString text) connection.output |> stream
@@ -101,8 +102,8 @@ main =
             Task.mapError File.errorToString
 
         asked host contents =
-            beside (echo port) (Tcp.addresses host |> Task.mapError Tcp.errorToString |> Task.andThen (\found -> ask (first found) port contents))
-                |> Task.map (Maybe.map (List.map (\p -> ( Tcp.addressToString p.address, p.port == port, Bytes.width p.content ))))
+            beside (echo port) (Net.addresses host |> Task.mapError Net.errorToString |> Task.andThen (\found -> ask (first found) port contents))
+                |> Task.map (Maybe.map (List.map (\p -> ( Net.addressToString p.address, p.port == port, Bytes.width p.content ))))
 
         numbers =
             List.range 1 60 |> List.map (\n -> Bytes.fromString (String.repeat n (String.fromInt n)))
@@ -116,11 +117,11 @@ main =
         show (beside (echo port) (ask here port numbers) |> Task.map (Maybe.map (List.map .content >> (==) numbers)))
         show (ask here 0 [ Bytes.empty ])
         show (beside (echo port) (echo port))
-        show (Udp.open { host = "here", port = 0 } Tcp.errorToString (\_ -> Task.succeed ()))
+        show (Udp.open { host = "here", port = 0 } Net.errorToString (\_ -> Task.succeed ()))
 
         -- Nobody answers.
         show
-            (Udp.open { host = "127.0.0.1", port = 0 } Tcp.errorToString <|
+            (Udp.open { host = "127.0.0.1", port = 0 } Net.errorToString <|
                 \socket -> Task.timeout (Duration.milliseconds 20) (Stream.first socket.input) |> stream
             )
 

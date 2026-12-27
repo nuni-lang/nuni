@@ -130,8 +130,8 @@ Crypto.hashPassword : Password -> Task x PasswordHash
 Crypto.checkPassword : Password -> PasswordHash -> Task x Bool
 
 Crypto.password : String -> Password
-Crypto.hashToString : PasswordHash -> String   -- to store it, and back:
-Crypto.hashFromString : String -> PasswordHash
+Crypto.passwordHashToString : PasswordHash -> String   -- to store it, and back:
+Crypto.passwordHashFromString : String -> PasswordHash
 ```
 
 `Debug.toString` shows neither. `Console.readSecret` gives a `String`, as not every secret is a password.
@@ -148,12 +148,12 @@ File.watch : Path -> Stream Error Path
 File.read (Path.from "notes.txt")
 ```
 
-**Addresses**: `Tcp.addresses` gives them, and `Udp` needs them. A name in a packet was looked up for each one.
+**Addresses**: `Net.addresses` gives them, and `Udp` needs them. A name in a packet was looked up for each one.
 
 ```nuni
-Tcp.addresses : String -> Task Error (List Address)
-Tcp.addressFromString : String -> Maybe Address     -- "::ffff:1.2.3.4" and "1.2.3.4" are the same
-Tcp.addressToString : Address -> String
+Net.addresses : String -> Task Error (List Address)
+Net.addressFromString : String -> Maybe Address     -- "::ffff:1.2.3.4" and "1.2.3.4" are the same
+Net.addressToString : Address -> String
 type alias Packet = { address : Address, port : Int, content : Bytes }
 ```
 
@@ -174,7 +174,7 @@ So too `Http.readBytes`, `Http.readText`, `Stream.limit`, `Stream.linesUpTo`, `F
 | Before | Now | Why |
 | --- | --- | --- |
 | `exitCode : Int`, 128 + n for a signal | `exit : Exit`, `Exited Int \| Killed Int` | a program can exit with 137 itself |
-| `Http.serve … -> Task String ()` | `Task Tcp.Error ()` | as `Tcp.listen` |
+| `Http.serve … -> Task String ()` | `Task Net.Error ()` | as `Tcp.listen` |
 | `Http.json : String -> Response` | `Encode a => a -> Response` | took any text, JSON or not |
 | `method : String` in `Http.Request` | `Get \| Post \| … \| Other String` | `"get"` never matched |
 

@@ -148,7 +148,7 @@ paragraphs parts =
 
 
 {-| An opaque type stops at its name and parameters. A type alias
-always gives its definition.
+always gives its definition, but for one of `Host`, which nobody can import.
 -}
 opaque : String -> String
 opaque signature =
@@ -156,7 +156,16 @@ opaque signature =
         String.split "=" signature |> List.head |> Maybe.withDefault "" |> String.trim
 
     else
-        signature
+        case String.split "=" signature of
+            [ name, definition ] ->
+                if String.startsWith "type alias " name && String.startsWith "Host." (String.trim definition) then
+                    "type " ++ String.trim (String.dropLeft 11 name)
+
+                else
+                    signature
+
+            _ ->
+                signature
 
 
 {-| An infix declaration gives a spelling and a precedence. Its type is

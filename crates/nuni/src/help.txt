@@ -109,6 +109,9 @@ COMMANDS
       their fixes, types and documentation, definitions, references, renaming, symbols,
       completion and formatting. docs/editors.md says how to set up some editors.
 
+  nuni licenses
+      The licences of what nuni is made of, and which of it is in the programs it builds.
+
   --watch, with check, run, build, test or bench, does it again each time a source changes; a
   program still running is told to end first.
 

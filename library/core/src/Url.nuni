@@ -460,7 +460,7 @@ scheme (Url parts) =
     parts.scheme
 
 
-{-| A name in lower case, or an address as `Tcp.addressFromString` reads it.
+{-| A name in lower case, or an address as `Net.addressFromString` reads it.
 -}
 host : Url -> String
 host (Url parts) =
@@ -527,8 +527,7 @@ segments (Url parts) =
 queryValue : String -> Url -> Maybe String
 queryValue name url =
     query url
-        |> List.filter (\( one, _ ) -> one == name)
-        |> List.head
+        |> List.find (\( one, _ ) -> one == name)
         |> Maybe.map Tuple.second
 
 

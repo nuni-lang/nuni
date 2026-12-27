@@ -8,6 +8,7 @@ import Console
 import Dict exposing (Dict)
 import Duration
 import Env
+import Net
 import Sink
 import Stream
 import Task exposing (Task)
@@ -154,7 +155,7 @@ handle state connection =
 client : Int -> Int -> Task String ()
 client port n =
     Tcp.connect { host = "127.0.0.1", port = port }
-        Tcp.errorToString
+        Net.errorToString
         (\connection ->
             Sink.write (Bytes.fromString (String.padLeft 9 '0' (String.fromInt (modBy 10 n)) ++ String.repeat 50 "text")) connection.output
                 |> Task.andThen (\_ -> Stream.collect connection.input)
@@ -219,7 +220,7 @@ main =
         |> Task.andThen
             (\state ->
                 Task.race
-                    (Tcp.listen { host = "127.0.0.1", port = port, limit = 100 } (handle state) |> Task.mapError Tcp.errorToString)
+                    (Tcp.listen { host = "127.0.0.1", port = port, limit = 100 } (handle state) |> Task.mapError Net.errorToString)
                     [ Task.concurrent (List.map (client port) (List.range 1 60)) |> Task.map (\_ -> ()) ]
                     |> Task.andThen (\_ -> report state)
                     |> Task.andThen (\_ -> Console.print ("same " ++ Debug.toString ( state.hits == state.hits, state.hits == state.taken )))

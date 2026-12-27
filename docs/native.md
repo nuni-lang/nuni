@@ -55,7 +55,7 @@ connect : { host : String, port : Int } -> (Error -> x) -> (Tcp.Connection -> Ta
 secure : String -> (Error -> x) -> (Tcp.Connection -> Task x a) -> Tcp.Connection -> Task x a
 
 type Error
-    = NotConnected Tcp.Error
+    = NotConnected Net.Error
     | Untrusted String   -- the certificate: expired, of another host, of nobody known
     | Failed String
 ```
@@ -150,7 +150,7 @@ File.sync : Path -> Task Error ()               -- back when it is on the disk
 File.truncate : Size -> Path -> Task Error ()
 File.watch : Path -> Stream Error Path          -- the path of each change
 
-Tcp.addresses : String -> Task Error (List Address)  -- of a host's name
+Net.addresses : String -> Task Error (List Address)  -- of a host's name
 
 Console.size : () -> Maybe { columns : Int, rows : Int }  -- Nothing if it is no terminal
 Console.readSecret : Task x (Maybe String)      -- a line that is not shown
@@ -171,25 +171,24 @@ Built.
 module Udp exposing (Socket, Packet, open)
 
 type alias Packet =
-    { address : Tcp.Address, port : Int, content : Bytes }
+    { address : Net.Address, port : Int, content : Bytes }
 
 type alias Socket =
     { input : Stream Stream.Error Packet, output : Sink Stream.Error Packet }
 
-open : { host : String, port : Int } -> (Tcp.Error -> x) -> (Socket -> Task x a) -> Task x a
+open : { host : String, port : Int } -> (Net.Error -> x) -> (Socket -> Task x a) -> Task x a
 ```
 
 ```nuni
-Tcp.listenAt : { path : Path, limit : Int } -> (Connection -> Task Never ()) -> Task Error ()
-Tcp.connectAt : Path -> (Error -> x) -> (Connection -> Task x a) -> Task x a
+Tcp.listenAt : { path : Path, limit : Int } -> (Connection -> Task Never ()) -> Task Net.Error ()
+Tcp.connectAt : Path -> (Net.Error -> x) -> (Connection -> Task x a) -> Task x a
 ```
 
 The last two are for sockets that are files (Unix sockets), as local databases have. A packet goes to an address, not to a name, which
-would be looked up for each: `Tcp.addresses` gives those of a name, and `Tcp.addressFromString` reads one.
+would be looked up for each: `Net.addresses` gives those of a name, and `Net.addressFromString` reads one.
 
 - Packets are received and sent up to 32 with one system call, so an echo keeps up with one in C that takes them singly
   ([numbers](perf-log.md)).
-- A packet's host may be a name, which is looked up for each. It goes to the first address the socket can send to.
 - `Tcp.listenAt` removes its file at the end, and replaces one whose server was killed. It finds out by connecting to it, with the
   directory locked, so that of several servers that start at once one gets it.
 

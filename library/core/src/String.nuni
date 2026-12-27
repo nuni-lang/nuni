@@ -3,7 +3,7 @@ module String exposing
   , isEmpty, length, reverse, repeat, replace
   , append, concat, split, join, words, lines
   , slice, left, right, dropLeft, dropRight
-  , contains, startsWith, endsWith, indexes, indices
+  , contains, startsWith, endsWith, indexes
   , toInt, fromInt
   , toFloat, fromFloat
   , fromChar, cons, uncons
@@ -25,7 +25,7 @@ are enclosed in `"double quotes"`. Strings are *not* lists of characters.
 @docs slice, left, right, dropLeft, dropRight
 
 # Check for Substrings
-@docs contains, startsWith, endsWith, indexes, indices
+@docs contains, startsWith, endsWith, indexes
 
 # Int Conversions
 @docs toInt, fromInt
@@ -350,12 +350,6 @@ endsWith =
 -}
 indexes : String -> String -> List Int
 indexes =
-  Nuni.Kernel.String.indexes
-
-
-{-| Alias for `indexes`. -}
-indices : String -> String -> List Int
-indices =
   Nuni.Kernel.String.indexes
 
 

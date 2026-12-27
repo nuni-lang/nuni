@@ -1,6 +1,6 @@
 # An HTTP client
 
-A proposal of 2026-12-26; nothing is built. The types and the examples have been checked by the compiler, with empty functions.
+A proposal of 2026-12-26; agreed to, and not built yet. The types and the examples have been checked by the compiler, with empty functions.
 
 ```nuni
 import Http.Client as Client
@@ -67,18 +67,19 @@ type alias Response =
     , body : Stream Error Bytes
     }
 
-header : String -> { message | headers : List ( String, String ) } -> Maybe String
+-- `Http.header "etag" response` reads a header, as it does of a request.
 
 -- Short names over `open`, for what fits in memory. A status other than 2xx is an error.
 
 fetchJson : Decode a => Request -> Task Error a
+fetchWith : Json.Decode.Decoder a -> Request -> Task Error a  -- for JSON of another shape than the type
 fetchText : Request -> Task Error String
 fetchBytes : Request -> Task Error Bytes
 send : Request -> Task Error ()
 
 type Error
     = NotHttp Url                                             -- neither http nor https
-    | NotConnected Tcp.Error
+    | NotConnected Net.Error
     | Untrusted String                                        -- the certificate
     | TimedOut
     | Broken String                                           -- the connection ended early, or what came is no HTTP
@@ -100,9 +101,11 @@ which may have secrets.
   after 301 and 302 to a `post`, it is a `get`, as browsers do. A body sent from a stream comes once, so 307 and 308 are then given as they are.
 - **Certificates are always checked**, as `Tls` does.
 - **Nothing is sent twice**, with one exception: if a connection used before turns out to be closed, and not a byte of an answer has come,
-  a `get`, `put` or `delete` is sent again on a new one. Those do the same if done twice. A `post` never is.
+  a `get`, `put` or `delete` is sent again on a new one. Those do the same if done twice. A `post` never is, nor anything
+  with a body from `withStream`, which comes once.
 - **The time** is for all of a `fetch`. For `open` it is until the headers are there, and then for each wait for more, so a long download is no
   error and one that stands still is.
+- **The limit** is for `fetch`; `open` has none. `send` reads what is little of a body it drops, and else closes the connection.
 - **Cancelling** the task, as `Task.race` does, closes the connection.
 
 ## How it is built
@@ -125,20 +128,8 @@ webhook when one is not.
 - Reading live events (`text/event-stream`), which servers of language models send: soon, and `Stream.lines` does until then.
 - Cookies kept between requests, proxies, HTTP/2.
 
-## To decide
+## Decided
 
-**Whether a request takes a `Url` or a `String`.** Above it is a `Url`, as the library prefers the specific type. What is wrong with an address
-is found where it comes in, and `withPath` escapes what goes into one: with `"https://api.example.com/users/" ++ name`, a name such as
-`../admin` asks for something else. The price is that an address written in the program has to be read too:
-
-```nuni
-main =
-    case Env.get "API_URL" |> Maybe.andThen Url.fromString of
-        Nothing ->
-            Task.fail "API_URL has to be an address, as https://api.example.com"
-
-        Just api ->
-            ...
-```
-
-With a `String`, `Client.get "https://example.com"` is one line, and `Error` has a `BadUrl` for later.
+**A request takes a `Url`**, not a `String`: what is wrong with an address is found where it comes in, and `withPath` escapes what goes
+into one. With `"https://api.example.com/users/" ++ name`, a name such as `../admin` asks for something else. An address written
+in the program has to go through `Url.fromString` too.

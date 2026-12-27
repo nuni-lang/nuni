@@ -7,14 +7,14 @@ module Sqlite.Encode exposing (Value, string, int, float, bool, bytes, null, may
 -}
 
 import Basics exposing (..)
-import Host exposing (Sql(..))
+import Host exposing (Bytes, Sql(..))
 import Maybe exposing (Maybe(..))
 import String exposing (String)
 
 
 {-| -}
 type alias Value =
-    Sql
+    Host.Sql
 
 
 {-| -}
@@ -50,7 +50,7 @@ bool b =
 
 
 {-| -}
-bytes : Host.Bytes -> Value
+bytes : Bytes -> Value
 bytes (Host.Bytes text) =
     SqlBytes text
 

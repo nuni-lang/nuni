@@ -7,6 +7,7 @@ import Duration
 import Env
 import File
 import Instant
+import Net
 import Path
 import Task exposing (Task)
 import Tcp
@@ -37,7 +38,7 @@ inTime name task =
 
 connect : String -> Int -> Task String ()
 connect host port =
-    Tcp.connect { host = host, port = port } Tcp.errorToString (\_ -> Task.succeed ())
+    Tcp.connect { host = host, port = port } Net.errorToString (\_ -> Task.succeed ())
 
 
 open : Task String Int
@@ -50,7 +51,7 @@ open =
 race : Int -> Int -> Task String ()
 race port n =
     Task.race
-        (Tcp.connect { host = "127.0.0.1", port = port } Tcp.errorToString (\_ -> Task.sleep (Duration.microseconds 20)))
+        (Tcp.connect { host = "127.0.0.1", port = port } Net.errorToString (\_ -> Task.sleep (Duration.microseconds 20)))
         [ Task.sleep (Duration.microseconds (modBy 200 n)) ]
 
 
@@ -67,11 +68,11 @@ main =
 
                 server =
                     Tcp.listen { host = "127.0.0.1", port = own, limit = 1000 } (\_ -> Task.succeed ())
-                        |> Task.mapError Tcp.errorToString
+                        |> Task.mapError Net.errorToString
             in
             do
                 inTime "a port" (connect "127.0.0.1" silent)
-                inTime "a socket" (Tcp.connectAt (Path.from path) Tcp.errorToString (\_ -> Task.succeed ()))
+                inTime "a socket" (Tcp.connectAt (Path.from path) Net.errorToString (\_ -> Task.succeed ()))
                 inTime "a name" (connect "slow.invalid" 80)
                 before <- open
                 Task.race server [ Task.sequence (List.map (race own) (List.range 1 3000)) |> Task.map (\_ -> ()) ]

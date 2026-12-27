@@ -11,6 +11,7 @@ main =
         [ Debug.toString ( List.update 1 negate [ 1, 2, 3 ], List.update 3 negate [ 1, 2, 3 ], List.update -1 negate [ 1 ] )
         , Debug.toString ( List.update 1 (List.update 0 ((*) 10)) grid, grid )
         , Debug.toString ( List.indexOf "b" [ "a", "b", "b" ], List.indexOf "c" [ "a" ], List.indexOf [ 1 ] [ [], [ 1 ] ] )
+        , Debug.toString ( List.find (\n -> n > 1) [ 1, 2, 3 ], List.find (\n -> n > 3) [ 1, 2, 3 ], List.find (\n -> n < 3 || Debug.todo "past it") [ 2, 3 ] )
         , Debug.toString ( List.span (\x -> x < 3) [ 1, 2, 3, 1 ], List.span (\_ -> True) [ 'a', 'b' ], List.span (\_ -> False) [ "x" ] )
         , Debug.toString ( List.span (\x -> x < 1000) (List.range 1 2000) |> Tuple.mapBoth List.sum List.sum, List.span identity [] )
         ]

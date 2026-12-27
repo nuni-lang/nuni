@@ -5,7 +5,7 @@ module Hit exposing (Hit, fromRequest, visitor)
 
 import Agent
 import Http exposing (Request)
-import Tcp
+import Net
 import Url
 
 
@@ -53,7 +53,7 @@ visitor : Bool -> Request -> String
 visitor behindProxy request =
     let
         client =
-            Tcp.addressToString request.client
+            Net.addressToString request.client
 
         address =
             if behindProxy then

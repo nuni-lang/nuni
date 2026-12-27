@@ -56,7 +56,7 @@ type alias Task x a =
     readPort : String -> Task String Int
     readPort path =
         do
-            text <- File.read path |> Task.mapError File.errorToString
+            text <- File.read (Path.from path) |> Task.mapError File.errorToString
             Task.fromResult (String.toInt (String.trim text) |> Result.fromMaybe "not a number")
 -}
 fromResult : Result x a -> Task x a
@@ -392,7 +392,7 @@ finally last (Host.Task run) =
 {-| Get something, use it, and give it back whatever happens. Getting it is not interrupted, so what was
 got is always given back.
 
-    Task.bracket (File.openRead path) closeIt readIt
+    Task.bracket (Cell.wait takeOne free) (\seat -> Cell.update (putBack seat) free) serve
 
 -}
 bracket : Task x r -> (r -> Task Never ()) -> (r -> Task x a) -> Task x a

@@ -1,4 +1,4 @@
-module Resolve.Imports exposing (Modules, modules, shadowed, problems)
+module Resolve.Imports exposing (Modules, modules, shadowed, apart, problems)
 
 {-| Resolve imports before checking any bodies. A missing import matters
 even when another import would prevent checking the module.
@@ -8,6 +8,7 @@ import Dict exposing (Dict)
 import Report exposing (Report)
 import Resolve.Check as Check
 import Resolve.ImportMessages as Message
+import Resolve.Module as Module
 import Resolve.Scope exposing (Import)
 import Set exposing (Set)
 import Tree exposing (Tree)
@@ -38,7 +39,48 @@ modules sources =
 
 shadowed : Modules -> String -> Bool
 shadowed known name =
-    name /= "Host" && Set.member name known.core
+    Set.member name known.core && List.member name implied
+
+
+{-| The modules of the core library that every file imports. A program cannot have others of these names.
+-}
+implied : List String
+implied =
+    List.map (.name >> .text) Module.defaults
+
+
+{-| What the core library is made of, which a program cannot import.
+-}
+isHidden : String -> Bool
+isHidden name =
+    String.contains ":" name || List.member name [ "Descriptor", "Host", "Iso", "Percent" ]
+
+
+{-| A program may have a module of its own that is named as one of the core library. The library's then has a name that
+nobody can write, for itself and for those of the library that import it.
+-}
+apart : Modules -> { a | isLibrary : Bool } -> Module.Header -> Module.Header
+apart known { isLibrary } header =
+    let
+        other name =
+            if Set.member name known.core && Dict.member name known.local && not (shadowed known name) then
+                "nuni/core:" ++ name
+
+            else
+                name
+
+        renamed one =
+            let
+                name =
+                    one.name
+            in
+            { one | name = { name | text = other name.text } }
+    in
+    if isLibrary then
+        { name = other header.name, imports = List.map renamed header.imports }
+
+    else
+        header
 
 
 problems : Modules -> { a | isCore : Bool, isLibrary : Bool, path : String } -> Tree -> List Import -> List Report
@@ -48,8 +90,7 @@ problems known source tree imports =
             List.any (\folder -> String.contains ("/" ++ folder ++ "/") ("/" ++ source.path)) [ "tests", "benchmarks" ]
 
         visible name =
-            shadowed known name
-                || (source.isCore && Set.member name known.core)
+            (Set.member name known.core && (source.isLibrary || not (isHidden name)))
                 || (not source.isCore && Set.member name known.tests && (source.isLibrary || (testing && exposedForTests name)))
 
         available () =

@@ -27,7 +27,8 @@ import String exposing (String)
     toString "he said, \"hi\"" == "\"he said, \\\"hi\\\"\""
 
 Strings and characters are quoted and escaped. Records show their field
-names. Dictionaries and sets show entries in key order.
+names. Dictionaries and sets show their entries in the order of `Dict.toList`,
+which says nothing about the keys.
 -}
 toString : a -> String
 toString =

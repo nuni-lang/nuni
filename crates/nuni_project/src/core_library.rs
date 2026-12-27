@@ -20,7 +20,7 @@ const INTERNAL: [&str; 4] = ["Descriptor", "Host", "Iso", "Percent"];
 
 const MODULES: &[(&str, &str)] = modules![
     "Archive", "Basics", "Bitwise", "Bytes", "Cell", "Char", "Codec", "Compress", "Console", "Crypto", "Date", "Debug", "Descriptor", "Dict", "Duration", "Env", "File", "Host", "Http", "Instant", "Iso", "Json", "List", "Maybe",
-    "Path", "Percent", "Process", "Queue", "Random", "Result", "Set", "Sink", "Size", "Sqlite", "Stream", "String", "Task", "Tcp", "Tls", "Time", "Tuple", "Udp", "Url", "Zone";
+    "Net", "Path", "Percent", "Process", "Queue", "Random", "Result", "Set", "Sink", "Size", "Sqlite", "Stream", "String", "Task", "Tcp", "Tls", "Time", "Tuple", "Udp", "Url", "Zone";
     "Json.Decode": "Json/Decode.nuni", "Json.Encode": "Json/Encode.nuni",
     "Sqlite.Decode": "Sqlite/Decode.nuni", "Sqlite.Encode": "Sqlite/Encode.nuni",
 ];
@@ -61,5 +61,58 @@ pub fn package() -> Package {
         kernel_modules: kernel_modules(&modules),
         modules,
         ..Package::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    /// What the library asks another thread for is what the runtime does.
+    #[test]
+    fn jobs_have_the_runtimes_numbers() {
+        let host = MODULES.iter().find(|m| m.0 == "Host").expect("it is there").1;
+        let runtime = include_str!("../../../runtime/src/host.c");
+        let cases = host.split_once("numberOf what =").expect("the numbers").1.split("\n\n\n").next().unwrap();
+        let mut words = cases.split_whitespace().skip(3);
+        let mut count = 0;
+        while let (Some(name), Some("->"), Some(number)) = (words.next(), words.next(), words.next()) {
+            let mut there = String::from("NUNI");
+            for c in name.chars() {
+                if c.is_uppercase() {
+                    there.push('_');
+                }
+                there.push(c.to_ascii_uppercase());
+            }
+            let there = format!("{there} = {number}");
+            assert!(runtime.contains(&format!("{there},")) || runtime.contains(&format!("{there} }}")), "{there}");
+            count += 1;
+        }
+        assert!(count > 10, "{count} jobs");
+    }
+
+    /// The library's own nuni.toml and its files say the same as the list here.
+    #[test]
+    fn its_manifest_has_every_module() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../library/core");
+        let mut exposed = crate::manifest::Manifest::read(&dir).expect("its nuni.toml").exposed;
+        let mut here = package().exposed;
+        exposed.sort();
+        here.sort();
+        assert_eq!(exposed, here);
+        let mut files = Vec::new();
+        for (within, dir) in [("", dir.join("src")), ("Json.", dir.join("src/Json")), ("Sqlite.", dir.join("src/Sqlite"))] {
+            for file in std::fs::read_dir(dir).expect("its sources") {
+                let path = file.expect("a file").path();
+                if path.is_file() {
+                    files.push(format!("{within}{}", path.file_stem().expect("a name").to_string_lossy()));
+                }
+            }
+        }
+        let mut all: Vec<&str> = MODULES.iter().map(|m| m.0).collect();
+        files.sort();
+        all.sort_unstable();
+        assert_eq!(files, all);
     }
 }

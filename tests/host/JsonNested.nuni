@@ -15,4 +15,4 @@ type Big = Big { a : Maybe Int, b : { c : List ( Int, Rose Int ) } } deriving (E
 
 main : String
 main =
-    save 1 ++ save "x" ++ save (Just (Rose 1 [ Rose 2 [] ])) ++ Debug.toString (Json.decodeString (Json.encode (Big { a = Nothing, b = { c = [ ( 1, Rose 5 [ Rose 6 [] ] ) ] } })) == Ok (Big { a = Nothing, b = { c = [ ( 1, Rose 5 [ Rose 6 [] ] ) ] } }))
+    save 1 ++ save "x" ++ save (Just (Rose 1 [ Rose 2 [] ])) ++ Debug.toString (Json.decode (Json.encode (Big { a = Nothing, b = { c = [ ( 1, Rose 5 [ Rose 6 [] ] ) ] } })) == Ok (Big { a = Nothing, b = { c = [ ( 1, Rose 5 [ Rose 6 [] ] ) ] } }))

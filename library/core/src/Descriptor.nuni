@@ -1,4 +1,4 @@
-module Descriptor exposing (errorOf, closing, input, output, stdin, printing, drain, pieces, openFile, closeFile, part, partOf)
+module Descriptor exposing (errorOf, netErrorOf, closing, input, output, stdin, printing, drain, pieces, openFile, closeFile, part, partOf)
 
 {-| Streams and sinks of the system's descriptors. A program cannot import it.
 -}
@@ -8,6 +8,7 @@ import Bytes
 import Host exposing (Bytes, Sink(..), Step(..), Stream(..), Task(..))
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
+import Net
 import Stream exposing (Error(..))
 import String exposing (String)
 import Task
@@ -24,6 +25,22 @@ errorOf code =
 
     else
         Failed (Host.message code)
+
+
+netErrorOf : Int -> Net.Error
+netErrorOf code =
+    -- EADDRINUSE, ECONNREFUSED, EHOSTUNREACH
+    if code == 98 then
+        Net.AddressInUse
+
+    else if code == 111 then
+        Net.ConnectionRefused
+
+    else if code == 113 then
+        Net.HostNotFound
+
+    else
+        Net.Failed (Host.message code)
 
 
 {-| What comes from a descriptor, which stays open.
@@ -143,7 +160,7 @@ openFile path from =
             else
                 String.fromInt from ++ "\u{0000}"
     in
-    Host.ask (Host.job 8 path start) identity (\fd _ -> fd)
+    Host.ask (Host.job Host.OpenRead path start) identity (\fd _ -> fd)
 
 
 closeFile : Int -> Task Never ()

@@ -1315,9 +1315,12 @@ static int64_t nuni_host_port(int64_t fd) {
 
 /* The pool. */
 
-enum { NUNI_READ_FILE, NUNI_WRITE_FILE, NUNI_APPEND_FILE, NUNI_REMOVE, NUNI_RENAME, NUNI_MAKE_DIRECTORY,
-       NUNI_LIST_DIRECTORY, NUNI_INFO, NUNI_OPEN_READ, NUNI_OPEN_WRITE, NUNI_LOOKUP, NUNI_PROCESS, NUNI_SQL, NUNI_START,
-       NUNI_HASH_PASSWORD, NUNI_CHECK_PASSWORD, NUNI_SYNC, NUNI_TRUNCATE, NUNI_WATCH };
+/* The numbers are those of `Host.numberOf`. */
+enum { NUNI_READ_FILE = 0, NUNI_WRITE_FILE = 1, NUNI_APPEND_FILE = 2, NUNI_REMOVE = 3, NUNI_RENAME = 4,
+       NUNI_MAKE_DIRECTORY = 5, NUNI_LIST_DIRECTORY = 6, NUNI_INFO = 7, NUNI_OPEN_READ = 8,
+       NUNI_OPEN_WRITE = 9, NUNI_LOOKUP = 10, NUNI_PROCESS = 11, NUNI_SQL = 12, NUNI_START = 13,
+       NUNI_HASH_PASSWORD = 14, NUNI_CHECK_PASSWORD = 15, NUNI_SYNC = 16, NUNI_TRUNCATE = 17,
+       NUNI_WATCH = 18 };
 
 struct nuni_job {
     struct nuni_child *child;
@@ -1702,7 +1705,9 @@ static int64_t nuni_work(nuni_job *j) {
         case NUNI_HASH_PASSWORD: return nuni_hash_password(j);
         case NUNI_CHECK_PASSWORD: return nuni_check_password(j);
 #endif
-        default: break;
+        case NUNI_OPEN_READ:
+        case NUNI_OPEN_WRITE: break;
+        default: nuni_internal("no such job");
     }
     int write = j->op == NUNI_OPEN_WRITE;
     int fd = open(j->path, (write ? O_WRONLY | O_CREAT | (j->data[0] ? O_APPEND : O_TRUNC) : O_RDONLY) | O_CLOEXEC, 0666);

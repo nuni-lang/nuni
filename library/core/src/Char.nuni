@@ -2,7 +2,7 @@ module Char exposing
   ( Char
   , isUpper, isLower, isAlpha, isAlphaNum
   , isDigit, isOctDigit, isHexDigit
-  , toUpper, toLower, toLocaleUpper, toLocaleLower
+  , toUpper, toLower
   , toCode, fromCode
   )
 
@@ -19,7 +19,7 @@ module Char exposing
 @docs isDigit, isOctDigit, isHexDigit
 
 # Conversion
-@docs toUpper, toLower, toLocaleUpper, toLocaleLower
+@docs toUpper, toLower
 
 # Unicode Code Points
 @docs toCode, fromCode
@@ -219,18 +219,6 @@ toUpper =
 toLower : Char -> Char
 toLower =
   Nuni.Kernel.Char.toLower
-
-
-{-| Convert to upper case, according to any locale-specific case mappings. -}
-toLocaleUpper : Char -> Char
-toLocaleUpper =
-  toUpper
-
-
-{-| Convert to lower case, according to any locale-specific case mappings. -}
-toLocaleLower : Char -> Char
-toLocaleLower =
-  toLower
 
 
 {-| Convert to the corresponding Unicode [code point][cp].

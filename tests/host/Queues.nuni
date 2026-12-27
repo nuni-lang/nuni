@@ -7,6 +7,7 @@ import Console
 import Dict exposing (Dict)
 import Duration
 import Env
+import Net
 import Queue exposing (Queue)
 import Stream
 import Task exposing (Task)
@@ -147,7 +148,7 @@ main =
             { host = "127.0.0.1", port = Maybe.withDefault 0 (Maybe.andThen String.toInt (List.head Env.arguments)) }
 
         client =
-            Tcp.connect address Tcp.errorToString (\_ -> Task.succeed ())
+            Tcp.connect address Net.errorToString (\_ -> Task.succeed ())
     in
     do
         small <- Queue.new 7
@@ -161,7 +162,7 @@ main =
         ( all, lists ) <- Task.race
             (Tcp.listen { host = address.host, port = address.port, limit = 100 } (handle state)
                 |> Task.map (\_ -> ( [], [] ))
-                |> Task.mapError Tcp.errorToString
+                |> Task.mapError Net.errorToString
             )
             [ do
                 _ <- Task.concurrent (List.repeat producers client)

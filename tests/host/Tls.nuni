@@ -8,6 +8,7 @@ import Console
 import Duration
 import Env
 import File
+import Net
 import Path
 import Sink
 import Stream
@@ -100,7 +101,7 @@ give what piece count connection =
 later : Int -> String -> (Tcp.Connection -> Task String a) -> Task String a
 later kind host use =
     Tcp.connect { host = "localhost", port = port_ kind }
-        Tcp.errorToString
+        Net.errorToString
         (\connection ->
             do
                 tell "start" connection

@@ -2,7 +2,8 @@
 //!
 //! Resolution, for a name imported by a module of package `P`:
 //! 1. one module of `P` has the name: it, unless a direct dependency of `P` also exposes the
-//!    name (ambiguous);
+//!    name (ambiguous). nuni/core exposes to `P` only what `P` has not itself, but for the modules
+//!    every file imports;
 //! 2. several modules of `P` have it (from different source directories): ambiguous-local;
 //! 3. otherwise the direct dependencies that expose it: one is the module, several are
 //!    ambiguous-foreign;
@@ -16,6 +17,7 @@
 use nuni_base::hash::FxHashMap as HashMap;
 use nuni_base::similar::{did_you_mean, similar};
 use nuni_base::{Diagnostic, Phase, Span, codes};
+use nuni_canon::default_imports;
 
 use crate::Project;
 
@@ -79,10 +81,17 @@ impl<'a> Scope<'a> {
         let foreign = project
             .packages
             .iter()
-            .map(|pkg| {
+            .enumerate()
+            .map(|(p, pkg)| {
+                // A module that nuni/core gains takes no name away from a program.
+                let own = |d: usize, name: &str| {
+                    project.packages[d].name == "nuni/core"
+                        && by_name.contains_key(&(p, name))
+                        && !default_imports(&pkg.name).iter().any(|i| i.module == name)
+                };
                 let mut f: HashMap<&str, Vec<usize>> = HashMap::default();
                 for &d in &pkg.direct_deps {
-                    for e in &project.packages[d].exposed {
+                    for e in project.packages[d].exposed.iter().filter(|e| !own(d, e)) {
                         // One may be listed twice.
                         if let Some(slots) = by_name.get(&(d, e.as_str())) {
                             let entry = f.entry(pkg.name_of(d, e)).or_default();

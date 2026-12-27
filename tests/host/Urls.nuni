@@ -34,8 +34,8 @@ main =
         show "equal" (Url.fromString "http://A:80" == Url.fromString "http://a/")
         show "encoded" (Url.percentEncode "aZ09-._~ /?é日%+")
         show "decoded" (List.map Url.percentDecode [ "%C3%a9+%2B", "%", "%2", "%zz", "%2g", "%ff", "é", "" ])
-        show "JSON" (Json.decodeString "[\"http://a\"]" |> Result.map (List.map Url.toString))
-        show "no JSON" (Json.decodeString "[\"a\"]" |> Result.map (List.map Url.toString) |> Result.mapError Json.errorToString)
+        show "JSON" (Json.decode "[\"http://a\"]" |> Result.map (List.map Url.toString))
+        show "no JSON" (Json.decode "[\"a\"]" |> Result.map (List.map Url.toString) |> Result.mapError Json.errorToString)
         show "to JSON" (Url.fromString "http://a/b" |> Maybe.map Json.encode)
 
 

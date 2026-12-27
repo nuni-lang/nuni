@@ -1,11 +1,17 @@
--- nuni-test: imports.ambiguous
--- expect: reject imports
--- expect-region: 3:8-3:19
--- regress: ce73ad6
+-- nuni-test: imports.ambiguous, imports.resolve
+-- expect: accept
+-- expect-type: x : nuni/core:Basics.Int
+-- expect-type: z : nuni/core:String.String
 module Main exposing (..)
 
+import Json
 import Json.Decode
 
 
 x =
-    1
+    Json.Decode.y
+
+
+-- nuni/core's `Json` still has its own.
+z =
+    Json.encode 1

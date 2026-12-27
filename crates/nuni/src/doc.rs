@@ -102,12 +102,30 @@ fn modules() -> Result<Vec<Module>, String> {
             .modules
             .iter()
             .filter(|m| i == project.root || package.exposed.contains(&m.name))
-            .map(|m| read(root.name_of(i, &m.name), m.bytes.clone()))
+            // One of the project's own is what an import of the name gives.
+            .filter(|m| i == project.root || !root.modules.iter().any(|own| own.name == root.name_of(i, &m.name)))
+            .map(|m| {
+                let mut module = read(root.name_of(i, &m.name), m.bytes.clone());
+                if package.name == nuni_project::core_library::NAME {
+                    module.items.iter_mut().for_each(opaque);
+                }
+                module
+            })
             .collect();
         modules.sort_by(|a, b| a.name.cmp(&b.name));
         all.append(&mut modules);
     }
     Ok(all)
+}
+
+/// A type of the core library that stands for one of `Host`, which nobody can import, says only its name.
+fn opaque(item: &mut Item) {
+    let alias = item.declaration.strip_prefix("type alias ").and_then(|d| d.split_once('='));
+    if let Some((name, of)) = alias
+        && of.trim_start().starts_with("Host.")
+    {
+        item.declaration = format!("type {}", name.trim_end());
+    }
 }
 
 /// The first sentence of a comment.

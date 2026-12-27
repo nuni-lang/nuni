@@ -5,10 +5,10 @@ import Expect exposing (Expectation)
 import Http exposing (Response)
 import Json.Decode as Decode exposing (Decoder)
 import Main exposing (Service)
+import Net
 import Store
 import Stream
 import Task exposing (Task)
-import Tcp
 import Test exposing (Test, describe, task)
 
 
@@ -132,9 +132,9 @@ visits response =
     field "links" (Decode.list (Decode.field "visits" Decode.int)) response
 
 
-addressOf : String -> Tcp.Address
+addressOf : String -> Net.Address
 addressOf text =
-    case Tcp.addressFromString text of
+    case Net.addressFromString text of
         Just address ->
             address
 

@@ -89,7 +89,7 @@ with its error. The runtime (`runtime/src/host.c`) keeps the fibers, timers, des
   do, but nothing stands between: 0.68 times the time to write a list of records, and 0.60 to read it.
 - A call of a kernel function whose types are not all written is refused (`mono.rs`, `fits`): what it gave used to be
   taken for whatever its variable defaults to.
-- TLS and the drivers of databases that are servers are left out.
+- The drivers of databases that are servers are left out.
 - SQLite is part of the runtime (`runtime/vendor/sqlite`, `runtime/src/sqlite.c`), linked only into a program that uses
   `Sqlite`; it is compiled once and kept in `~/.cache/nuni`. A database has a thread that writes and up to eight that
   read, each with its connection, so no core waits for the disk. Writes that come while the disk is busy share the next

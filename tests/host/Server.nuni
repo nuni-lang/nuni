@@ -3,10 +3,10 @@ module Main exposing (main)
 import Duration
 import Env
 import Http
+import Net
 import Size
 import Stream
 import Task exposing (Task)
-import Tcp
 
 
 handle : Http.Request -> Task Never Http.Response
@@ -38,4 +38,4 @@ handle request =
 
 main : Task String ()
 main =
-    Http.serve { host = "127.0.0.1", port = Maybe.withDefault 8123 (Maybe.andThen String.toInt (List.head Env.arguments)), limit = 20000 } handle |> Task.mapError Tcp.errorToString
+    Http.serve { host = "127.0.0.1", port = Maybe.withDefault 8123 (Maybe.andThen String.toInt (List.head Env.arguments)), limit = 20000 } handle |> Task.mapError Net.errorToString

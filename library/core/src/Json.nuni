@@ -1,5 +1,5 @@
 module Json exposing
-    ( encode, decode, decodeString, Error, errorToString
+    ( encode, decode, decodeBytes, Error, errorToString
     , decoder, value
     )
 
@@ -13,13 +13,13 @@ module Json exposing
 
     link : Result Json.Error Link
     link =
-        Json.decodeString """{ "url": "https://example.org", "tags": [] }"""
+        Json.decode """{ "url": "https://example.org", "tags": [] }"""
 
 This works for numbers, strings, lists, dictionaries, records and so on, and for the types of your own that say so with
 `deriving (Encode, Decode)`; `Codec` tells what they look like. For JSON of another shape there are `Json.Decode` and
 `Json.Encode`, and both ways can be used together.
 
-@docs encode, decode, decodeString, Error, errorToString
+@docs encode, decode, decodeBytes, Error, errorToString
 
 
 # With decoders and encoders
@@ -31,7 +31,7 @@ This works for numbers, strings, lists, dictionaries, records and so on, and for
 import Basics exposing (..)
 import Codec exposing (Decode, Encode, Reader(..), Writer(..))
 import Nuni.Kernel.Host
-import Host exposing (Json(..), JsonDecoder(..), Problem(..), boolAt, expected, floatAt, intAt, stringAt)
+import Host exposing (Bytes, Json(..), JsonDecoder(..), Problem(..), boolAt, expected, floatAt, intAt, stringAt)
 import Json.Decode as Decode
 import Json.Encode as Encode
 import List exposing ((::))
@@ -52,18 +52,18 @@ encode a =
     text
 
 
-{-| Read bytes, such as the body of a request, which have to be UTF-8.
--}
-decode : Decode a => Host.Bytes -> Result Error a
-decode bytes =
-    Decode.decodeBytes decoder bytes
-
-
 {-| Read a text.
 -}
-decodeString : Decode a => String -> Result Error a
-decodeString text =
+decode : Decode a => String -> Result Error a
+decode text =
     Decode.decodeString decoder text
+
+
+{-| Read bytes, such as the body of a request, which have to be UTF-8.
+-}
+decodeBytes : Decode a => Bytes -> Result Error a
+decodeBytes bytes =
+    Decode.decodeBytes decoder bytes
 
 
 {-| What is wrong, and where.

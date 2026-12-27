@@ -28,7 +28,9 @@ dependencies exposing one name.
 (`MODULE NOT FOUND`), at the import's module name.
 
 <a id="imports.ambiguous"></a>
-**[imports.ambiguous]** A module of `P` whose name a direct dependency of `P` also exposes is
+**[imports.ambiguous]** A module of `P` may have the name of one in nuni/core that is not imported by default. Then an
+import in `P` means that of `P`, and nuni/core still uses its own: what the library gains takes no name away from a
+program. Any other module of `P` whose name a direct dependency of `P` also exposes is
 never read: an import of that name is an error on the importer (`AMBIGUOUS IMPORT`), and the
 module itself is not compiled (blocked), whatever its contents.
 

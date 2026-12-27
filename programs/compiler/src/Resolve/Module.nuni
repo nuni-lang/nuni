@@ -1,4 +1,4 @@
-module Resolve.Module exposing (Header, header, module_, validHeader)
+module Resolve.Module exposing (Header, defaults, header, module_, validHeader)
 
 {-| A whole module in which every name is known.
 
@@ -116,6 +116,8 @@ entry tree node =
             Nothing
 
 
+{-| What every module outside the core library imports without writing it.
+-}
 defaults : List Scope.Import
 defaults =
     [ { name = unwritten "Basics", alias_ = "Basics", isOpen = True, entries = [] }

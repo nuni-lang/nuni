@@ -63,7 +63,7 @@ errorToString error =
 -}
 run : String -> List String -> Task Error { exit : Exit, stdout : String, stderr : String }
 run program arguments =
-    withArguments program arguments (\all -> Host.ask (Host.job 11 program all) (errorOf program) result)
+    withArguments program arguments (\all -> Host.ask (Host.job Host.Process program all) (errorOf program) result)
 
 
 {-| How a program ended: with a code, which is 0 if all went well, or by a signal, such as 9 for `kill -9`.

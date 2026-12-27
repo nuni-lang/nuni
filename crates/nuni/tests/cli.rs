@@ -553,27 +553,24 @@ fn check_hides_a_dependency_only_a_broken_module_reaches() {
 }
 
 #[test]
-fn check_explains_a_module_the_core_library_shadows() {
-    // regress: ce73ad6
-    // The core library's module of this name is the one that is imported, so the project is fine.
+fn a_module_named_as_one_of_the_core_library_is_the_projects_own() {
     let _ = std::fs::remove_dir_all(
-        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("shadowed-app"),
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("own-names-app"),
     );
-    let dir = app_dir("shadowed-app");
-    let src = std::path::Path::new(&dir).join("src");
-    std::fs::write(src.join("Main.nuni"), "module Main exposing (..)\n\n\nx =\n    1\n").unwrap();
-    std::fs::create_dir_all(src.join("Json")).unwrap();
-    std::fs::write(
-        src.join("Json/Decode.nuni"),
-        "module Json.Decode exposing (y)\n\n\ny =\n    nope\n",
-    )
-    .unwrap();
-    let (out, err, code) = nuni(&["check", &dir]);
-    assert_eq!(
-        out, "Json.Decode: not compiled (nuni/core exposes a module of this name)\nMain: ok\n",
-        "{err}"
-    );
-    assert_eq!((err.as_str(), code), ("", 0));
+    let dir = app_dir("own-names-app");
+    let at = |path: &str| std::path::Path::new(&dir).join(path);
+    // `Time` of the library uses its own `Date`, and the module that runs the tests needs no `Task`.
+    std::fs::write(at("src/Main.nuni"), "module Main exposing (main)\n\nimport Date\nimport Task\nimport Time\n\n\n\
+        main : String\nmain =\n    Date.today ++ Task.name ++ Debug.toString (Time.fromIso \"10:00\" == Nothing)\n").unwrap();
+    std::fs::write(at("src/Date.nuni"), "module Date exposing (today)\n\n\ntoday : String\ntoday =\n    \"now \"\n").unwrap();
+    std::fs::write(at("src/Task.nuni"), "module Task exposing (name)\n\n\nname : String\nname =\n    \"todo \"\n").unwrap();
+    std::fs::create_dir_all(at("tests")).unwrap();
+    std::fs::write(at("tests/OwnTest.nuni"), "module OwnTest exposing (own)\n\nimport Date\nimport Expect\nimport Test exposing (Test)\n\n\n\
+        own : Test\nown =\n    Test.test \"own\" (\\_ -> Expect.equal \"now \" Date.today)\n").unwrap();
+    let (out, err, code) = nuni(&["run", &dir]);
+    assert_eq!((out.trim_end(), code), ("now todo False", 0), "{err}");
+    let (out, err, code) = nuni(&["test", &dir]);
+    assert_eq!(code, 0, "{out}{err}");
 }
 
 #[test]

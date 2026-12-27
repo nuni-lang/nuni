@@ -3,14 +3,14 @@ module Udp exposing (Socket, Packet, open)
 {-| Packets over UDP. Each is sent on its own, and may get lost, come twice, or come after a later one.
 
     -- Send back all that comes.
-    echo : Task Tcp.Error ()
+    echo : Task Net.Error ()
     echo =
         Udp.open { host = "0.0.0.0", port = 7000 }
             identity
             (\socket ->
                 socket.input
                     |> Stream.into socket.output
-                    |> Task.mapError (Stream.errorToString >> Tcp.Failed)
+                    |> Task.mapError (Stream.errorToString >> Net.Failed)
             )
 
 @docs Socket, Packet, open
@@ -22,20 +22,20 @@ import Bytes
 import Descriptor
 import Host exposing (Bytes, Sink(..), Step(..), Stream(..), Task)
 import List exposing ((::))
+import Net
 import Stream
 import String exposing (String)
 import Task
-import Tcp
 
 
 {-| What was sent at once, up to 65,507 bytes. Those of more than about 1,200 are cut on their way through most networks, and
 then get lost more often.
 
-`address` and `port` are where it came from, or where it is to go. For those of a name ask `Tcp.addresses`.
+`address` and `port` are where it came from, or where it is to go. For those of a name ask `Net.addresses`.
 
 -}
 type alias Packet =
-    { address : Tcp.Address, port : Int, content : Bytes }
+    { address : Net.Address, port : Int, content : Bytes }
 
 
 {-| What comes, and where what is to be sent goes. If the program is slower than what comes, the system drops
@@ -54,7 +54,7 @@ type alias Socket =
 too. Port 0 is any free one, for a program that asks first.
 
     Udp.open { host = "0.0.0.0", port = 0 }
-        Tcp.errorToString
+        Net.errorToString
         (\socket ->
             do
                 Sink.write { address = server, port = 7000, content = Bytes.fromString "hello" } socket.output
@@ -62,7 +62,7 @@ too. Port 0 is any free one, for a program that asks first.
         )
 
 -}
-open : { host : String, port : Int } -> (Tcp.Error -> x) -> (Socket -> Task x a) -> Task x a
+open : { host : String, port : Int } -> (Net.Error -> x) -> (Socket -> Task x a) -> Task x a
 open { host, port } failure use =
     Task.bracket
         (Task.mapError failure (bind host port))
@@ -70,7 +70,7 @@ open { host, port } failure use =
         (\fd -> use { input = Plain (packets fd), output = Sink (\_ -> Task.succeed (drain fd)) })
 
 
-bind : String -> Int -> Task Tcp.Error Int
+bind : String -> Int -> Task Net.Error Int
 bind host port =
     Task.defer
         (\_ ->
@@ -78,11 +78,8 @@ bind host port =
                 fd =
                     Host.bind host port
             in
-            if fd == -98 then
-                Task.fail Tcp.AddressInUse
-
-            else if fd < 0 then
-                Task.fail (Tcp.Failed (Host.message (negate fd)))
+            if fd < 0 then
+                Task.fail (Descriptor.netErrorOf (negate fd))
 
             else
                 Task.succeed fd

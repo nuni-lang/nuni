@@ -11,13 +11,13 @@ import Dict exposing (Dict)
 import Env
 import Http exposing (Request, Response)
 import Json
+import Net
 import Path
 import Size
 import Sqlite exposing (Database)
 import Store exposing (Link, NewLink, User)
 import Stream
 import Task exposing (Task)
-import Tcp
 import Token
 
 
@@ -52,7 +52,7 @@ serve port database =
     do
         service <- start database
         Http.serve { host = "127.0.0.1", port = port, limit = 10000 } (respond service)
-            |> Task.mapError Tcp.errorToString
+            |> Task.mapError Net.errorToString
 
 
 {-| The service on a database, with nobody signed in.
@@ -197,7 +197,7 @@ body : Decode a => Request -> Task Problem a
 body request =
     do
         content <- Http.readBytes (Size.kilobytes 64) request |> Task.mapError Answer
-        Json.decode content
+        Json.decodeBytes content
             |> Result.mapError (\error -> Answer (failure 400 (Json.errorToString error)))
             |> Task.fromResult
 
