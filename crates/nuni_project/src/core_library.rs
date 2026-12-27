@@ -16,11 +16,12 @@ macro_rules! modules {
 pub const NAME: &str = "nuni/core";
 
 /// What the others are built on, which a program cannot import: how a `Task` is made, and more.
-const INTERNAL: [&str; 4] = ["Descriptor", "Host", "Iso", "Percent"];
+const INTERNAL: [&str; 5] = ["Descriptor", "Host", "Http.Wire", "Iso", "Percent"];
 
 const MODULES: &[(&str, &str)] = modules![
     "Archive", "Basics", "Bitwise", "Bytes", "Cell", "Char", "Codec", "Compress", "Console", "Crypto", "Date", "Debug", "Descriptor", "Dict", "Duration", "Env", "File", "Host", "Http", "Instant", "Iso", "Json", "List", "Maybe",
     "Net", "Path", "Percent", "Process", "Queue", "Random", "Result", "Set", "Sink", "Size", "Sqlite", "Stream", "String", "Task", "Tcp", "Tls", "Time", "Tuple", "Udp", "Url", "Zone";
+    "Http.Wire": "Http/Wire.nuni", "Http.Client": "Http/Client.nuni",
     "Json.Decode": "Json/Decode.nuni", "Json.Encode": "Json/Encode.nuni",
     "Sqlite.Decode": "Sqlite/Decode.nuni", "Sqlite.Encode": "Sqlite/Encode.nuni",
 ];
@@ -102,7 +103,7 @@ mod tests {
         here.sort();
         assert_eq!(exposed, here);
         let mut files = Vec::new();
-        for (within, dir) in [("", dir.join("src")), ("Json.", dir.join("src/Json")), ("Sqlite.", dir.join("src/Sqlite"))] {
+        for (within, dir) in [("", dir.join("src")), ("Http.", dir.join("src/Http")), ("Json.", dir.join("src/Json")), ("Sqlite.", dir.join("src/Sqlite"))] {
             for file in std::fs::read_dir(dir).expect("its sources") {
                 let path = file.expect("a file").path();
                 if path.is_file() {

@@ -190,6 +190,15 @@ static int nuni_tls_finish(int fd, int again) {
     return 1;
 }
 
+/* `fd` goes on under another use. */
+static void nuni_tls_move(int fd, uint64_t use) {
+    struct nuni_tls *t = atomic_load_explicit(&nuni_slot_of(fd)->tls, memory_order_acquire);
+    if (t == NULL) return;
+    pthread_mutex_lock(&t->lock);
+    t->use = use;
+    pthread_mutex_unlock(&t->lock);
+}
+
 /* Before `fd` is closed, its use ended. */
 static void nuni_tls_close(int fd) {
     nuni_slot *slot = nuni_slot_of(fd);

@@ -38,7 +38,7 @@ They can be compared, and one may be negative.
 import Basics exposing (..)
 import Iso
 import List
-import Nuni.Kernel.Host
+import Host
 import String exposing (String)
 
 
@@ -246,11 +246,11 @@ type Stopwatch
 -}
 start : () -> Stopwatch
 start _ =
-    Stopwatch (Nuni.Kernel.Host.elapsed 0)
+    Stopwatch (Host.elapsed 0)
 
 
 {-| How long ago it was started.
 -}
 elapsed : Stopwatch -> Duration
 elapsed (Stopwatch from) =
-    Duration (round (1000 * (Nuni.Kernel.Host.elapsed 0 - from)))
+    Duration (round (1000 * (Host.elapsed 0 - from)))

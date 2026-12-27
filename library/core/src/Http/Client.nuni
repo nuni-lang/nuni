@@ -1,0 +1,1150 @@
+module Http.Client exposing
+    ( Request, get, post, put, patch, delete, request
+    , withHeader, withQuery, withJson, withBody, withStream, withTimeout, withLimit
+    , fetchJson, fetchWith, fetchText, fetchBytes, send
+    , open, Response
+    , Error(..), errorToString
+    )
+
+{-| Asks servers over HTTP/1.1.
+
+    import Http.Client as Client
+
+    type alias User =
+        { id : Int, name : String }
+
+    user : Url -> Int -> Task Client.Error User
+    user api id =
+        Client.get (Url.withPath [ "users", String.fromInt id ] api)
+            |> Client.fetchJson
+
+Connections are used again, and closed once nobody has wanted them for some seconds. Certificates are always checked, as
+`Tls` does. A request is never sent twice, but for a `get`, `put` or `delete` on such a connection that the server had
+closed meanwhile.
+
+Many at once, but not all, are `Stream.mapTask 8 (user api)`.
+
+
+# Requests
+
+@docs Request, get, post, put, patch, delete, request
+
+
+# More about them
+
+@docs withHeader, withQuery, withJson, withBody, withStream, withTimeout, withLimit
+
+
+# Sending one
+
+@docs fetchJson, fetchWith, fetchText, fetchBytes, send
+
+
+# Large and endless responses
+
+@docs open, Response
+
+
+# What goes wrong
+
+@docs Error, errorToString
+
+-}
+
+import Basics exposing (..)
+import Bytes exposing (Bytes)
+import Char
+import Codec exposing (Decode, Encode)
+import Descriptor
+import Duration exposing (Duration)
+import Host exposing (Step(..), Stream(..))
+import Http
+import Http.Wire exposing (..)
+import Json
+import Json.Decode
+import List exposing ((::))
+import Maybe exposing (Maybe(..))
+import Net
+import Result exposing (Result(..))
+import Size exposing (Size)
+import Stream exposing (Stream)
+import String exposing (String)
+import Task exposing (Task)
+import Tuple
+import Url exposing (Url)
+
+
+{-| What to ask. It is only a value: nothing happens until it is sent, and it can be sent often.
+-}
+type Request
+    = Request Asked
+
+
+type alias Asked =
+    { method : Http.Method
+    , url : Url
+    , headers : List ( String, String )
+    , content : Content
+    , timeout : Duration
+    , limit : Size
+    }
+
+
+type Content
+    = Empty
+    | Whole String Bytes
+    | Streamed String (Stream String Bytes)
+
+
+{-| What came. The names of `headers` are in lower case, and `Http.header` finds one. `url` is where it came from in the
+end, after redirects.
+-}
+type alias Response =
+    { status : Int
+    , headers : List ( String, String )
+    , url : Url
+    , body : Stream Error Bytes
+    }
+
+
+{-| What went wrong.
+
+  - `NotHttp`: the address is neither `http` nor `https`.
+  - `Untrusted`: why the server's certificate is refused.
+  - `Broken`: the connection ended early, or what came is not HTTP.
+  - `BadStatus`: the status is not one from 200 to 299. `body` has the first 64 KB, where servers often say why.
+  - `BadBody`: the JSON is not what the type says, and where.
+
+-}
+type Error
+    = NotHttp Url
+    | NotConnected Net.Error
+    | Untrusted String
+    | TimedOut
+    | Broken String
+    | BadStatus { status : Int, headers : List ( String, String ), body : Bytes }
+    | BadBody String
+    | TooLarge Size
+
+
+{-| Say what went wrong. Of a `BadStatus` that is the status alone, as the body may have secrets.
+-}
+errorToString : Error -> String
+errorToString error =
+    case error of
+        NotHttp url ->
+            "an address that begins with " ++ Url.scheme url ++ ": is not for HTTP"
+
+        NotConnected why ->
+            Net.errorToString why
+
+        Untrusted why ->
+            "the server's certificate is not to be trusted: " ++ why
+
+        TimedOut ->
+            "the server took too long"
+
+        Broken why ->
+            why
+
+        BadStatus { status } ->
+            "the server answered with status " ++ String.fromInt status
+
+        BadBody why ->
+            "the server's answer is not as expected: " ++ why
+
+        TooLarge most ->
+            "the server's answer has more than " ++ String.fromInt (Size.inBytes most) ++ " bytes"
+
+
+
+-- REQUESTS
+
+
+{-| -}
+get : Url -> Request
+get =
+    request Http.Get
+
+
+{-| -}
+post : Url -> Request
+post =
+    request Http.Post
+
+
+{-| -}
+put : Url -> Request
+put =
+    request Http.Put
+
+
+{-| -}
+patch : Url -> Request
+patch =
+    request Http.Patch
+
+
+{-| -}
+delete : Url -> Request
+delete =
+    request Http.Delete
+
+
+{-| A request with any method. If the address says who logs in, as in `https://ada:secret@example.com`, that is sent as
+`Authorization`.
+-}
+request : Http.Method -> Url -> Request
+request method url =
+    Request
+        { method = method
+        , url = url
+        , headers = []
+        , content = Empty
+        , timeout = Duration.seconds 30
+        , limit = Size.megabytes 10
+        }
+
+
+{-| With one more header.
+
+    Client.withHeader "Authorization" ("Bearer " ++ token)
+
+-}
+withHeader : String -> String -> Request -> Request
+withHeader name value (Request asked) =
+    Request { asked | headers = List.push ( name, value ) asked.headers }
+
+
+{-| With another query, as `Url.withQuery`.
+-}
+withQuery : List ( String, String ) -> Request -> Request
+withQuery values (Request asked) =
+    Request { asked | url = Url.withQuery values asked.url }
+
+
+{-| With a value as JSON.
+-}
+withJson : Encode a => a -> Request -> Request
+withJson value =
+    withBody "application/json" (Bytes.fromString (Json.encode value))
+
+
+{-| With a body of some media type.
+-}
+withBody : String -> Bytes -> Request -> Request
+withBody kind content (Request asked) =
+    Request { asked | content = Whole kind content }
+
+
+{-| With a body of some media type, sent as it comes. A header `Content-Length` says how long it is, if the server wants
+to know. Give it time enough with `withTimeout`.
+
+    Client.put url
+        |> Client.withStream "video/mp4" (File.stream path |> Stream.mapError File.errorToString)
+        |> Client.withTimeout (Duration.minutes 10)
+
+A redirect that asks for the body once more is not followed.
+
+-}
+withStream : String -> Stream String Bytes -> Request -> Request
+withStream kind content (Request asked) =
+    Request { asked | content = Streamed kind content }
+
+
+{-| How long it may take, which is 30 seconds without. For `open` that is until the headers have come, and then again
+for each wait for more of the body.
+-}
+withTimeout : Duration -> Request -> Request
+withTimeout duration (Request asked) =
+    Request { asked | timeout = duration }
+
+
+{-| How large the body of a response may be for `fetchJson` and the others. It is 10 MB without.
+-}
+withLimit : Size -> Request -> Request
+withLimit size_ (Request asked) =
+    Request { asked | limit = size_ }
+
+
+
+-- SENDING
+
+
+{-| A value from JSON, as its type says.
+-}
+fetchJson : Decode a => Request -> Task Error a
+fetchJson asked =
+    fetchBytes asked
+        |> Task.andThen
+            (\content ->
+                Json.decodeBytes content
+                    |> Result.mapError (Json.errorToString >> BadBody)
+                    |> Task.fromResult
+            )
+
+
+{-| A value from JSON of another shape than the type.
+-}
+fetchWith : Json.Decode.Decoder a -> Request -> Task Error a
+fetchWith decoder asked =
+    fetchBytes asked
+        |> Task.andThen
+            (\content ->
+                Json.Decode.decodeBytes decoder content
+                    |> Result.mapError (Json.Decode.errorToString >> BadBody)
+                    |> Task.fromResult
+            )
+
+
+{-| A text, which has to be UTF-8.
+-}
+fetchText : Request -> Task Error String
+fetchText asked =
+    fetchBytes asked
+        |> Task.andThen
+            (Bytes.toString
+                >> Result.fromMaybe (BadBody "it is not UTF-8")
+                >> Task.fromResult
+            )
+
+
+{-| -}
+fetchBytes : Request -> Task Error Bytes
+fetchBytes (Request asked) =
+    fetch
+        (\response ->
+            if tooLong asked.limit response then
+                Task.fail (TooLarge asked.limit)
+
+            else
+                response.body
+                    |> Stream.limit asked.limit (TooLarge asked.limit)
+                    |> Stream.collect
+        )
+        asked
+
+
+{-| Whether the server says so itself, which saves getting it.
+-}
+tooLong : Size -> Response -> Bool
+tooLong most response =
+    case named "content-length" response.headers |> Maybe.andThen String.toInt of
+        Just length ->
+            length > Size.inBytes most
+
+        Nothing ->
+            False
+
+
+{-| Only whether it went well. The body of the response is dropped.
+-}
+send : Request -> Task Error ()
+send (Request asked) =
+    fetch (\_ -> Task.succeed ()) asked
+
+
+fetch : (Response -> Task Error a) -> Asked -> Task Error a
+fetch use asked =
+    start True
+        identity
+        (\response ->
+            if response.status >= 200 && response.status <= 299 then
+                use response
+
+            else
+                firstOf 65536 [] (Host.open response.body 0)
+                    |> Task.andThen
+                        (\body ->
+                            Task.fail (BadStatus { status = response.status, headers = response.headers, body = body })
+                        )
+        )
+        asked
+
+
+{-| So many bytes of a body, or what there is if it does not all come.
+-}
+firstOf : Int -> List Bytes -> Task x (Step x Bytes) -> Task y Bytes
+firstOf left soFar from =
+    Task.attempt from
+        |> Task.andThen
+            (\step ->
+                case step of
+                    Ok (More pieces next) ->
+                        let
+                            some =
+                                Bytes.concat pieces
+                        in
+                        if Bytes.width some >= left then
+                            Task.succeed (Bytes.concat (List.push (Bytes.slice 0 left some) soFar))
+
+                        else
+                            firstOf (left - Bytes.width some) (List.push some soFar) next
+
+                    Ok (Bulk { pieces }) ->
+                        firstOf left soFar pieces
+
+                    _ ->
+                        Task.succeed (Bytes.concat soFar)
+            )
+
+
+{-| The response as it comes, whatever its status, for as long as the task takes. There is no limit to its size.
+
+    download : Url -> Path -> Task String ()
+    download url path =
+        Client.get url
+            |> Client.open Client.errorToString
+                (\response ->
+                    response.body
+                        |> Stream.mapError Client.errorToString
+                        |> Stream.into (Sink.mapError File.errorToString (File.sink path))
+                )
+
+The body comes once, and is gone when the task ends.
+
+-}
+open : (Error -> x) -> (Response -> Task x a) -> Request -> Task x a
+open failure use (Request asked) =
+    start False failure use asked
+
+
+{-| What one use of a connection came to: the program's failure, another request to make, or a connection that the server
+had closed before, so that another may do.
+-}
+type Outcome x
+    = Failed x
+    | Next Asked
+    | Stale
+
+
+start : Bool -> (Error -> x) -> (Response -> Task x a) -> Asked -> Task x a
+start strict failure use asked =
+    Task.defer
+        (\_ ->
+            let
+                time =
+                    Duration.inMilliseconds asked.timeout
+
+                until =
+                    Host.elapsed 0 + time
+
+                wait =
+                    if strict then
+                        Until until
+
+                    else
+                        Each time
+            in
+            follow { until = until, wait = wait } failure use 0 False asked
+        )
+
+
+type alias Times =
+    { until : Float, wait : Wait }
+
+
+follow : Times -> (Error -> x) -> (Response -> Task x a) -> Int -> Bool -> Asked -> Task x a
+follow times failure use redirects anew asked =
+    if not (isHttp asked.url) then
+        Task.fail (failure (NotHttp asked.url))
+
+    else
+        let
+            place =
+                placeOf asked.url
+        in
+        Host.holding
+            (connection times.until anew place asked.url |> Task.mapError (failure >> Failed))
+            (\fd ->
+                Host.Task
+                    (\ok _ ->
+                        let
+                            _ =
+                                if Host.noted fd == 0 then
+                                    Host.park fd place
+
+                                else
+                                    Host.close fd
+                        in
+                        ok ()
+                    )
+            )
+            (exchange times failure use redirects asked)
+            |> Task.onError
+                (\outcome ->
+                    case outcome of
+                        Failed x ->
+                            Task.fail x
+
+                        Next another ->
+                            follow times failure use (redirects + 1) False another
+
+                        Stale ->
+                            follow times failure use redirects True asked
+                )
+
+
+isHttp : Url -> Bool
+isHttp url =
+    Url.scheme url == "http" || Url.scheme url == "https"
+
+
+{-| Connections to the same are as good as each other.
+-}
+placeOf : Url -> String
+placeOf url =
+    Url.scheme url ++ "://" ++ hostOf url ++ ":" ++ String.fromInt (portOf url)
+
+
+hostOf : Url -> String
+hostOf url =
+    if String.contains ":" (Url.host url) then
+        "[" ++ Url.host url ++ "]"
+
+    else
+        Url.host url
+
+
+portOf : Url -> Int
+portOf url =
+    Maybe.withDefault 80 (Url.port url)
+
+
+{-| One that was kept, which is noted 1, or a new one, noted 0. The last step is the one that gets it, for `Host.holding`.
+-}
+connection : Float -> Bool -> String -> Url -> Task Error Int
+connection until anew place url =
+    Task.defer
+        (\_ ->
+            let
+                kept =
+                    if anew then
+                        -1
+
+                    else
+                        Host.unpark place
+            in
+            if kept >= 0 then
+                Task.succeed kept
+
+            else
+                Descriptor.dial (Just until) (Url.host url) (portOf url)
+                    |> Task.mapError
+                        (\why ->
+                            if why == Net.TimedOut then
+                                TimedOut
+
+                            else
+                                NotConnected why
+                        )
+        )
+
+
+{-| One request and its response. The number kept with the connection is not 0 until all of the response has been read.
+-}
+exchange : Times -> (Error -> x) -> (Response -> Task x a) -> Int -> Asked -> Int -> Task (Outcome x) a
+exchange times failure use redirects asked fd =
+    let
+        used =
+            Host.noted fd == 1
+
+        _ =
+            Host.note fd broken
+
+        failed why =
+            Failed (failure why)
+
+        again =
+            used && isRepeatable asked
+    in
+    (if used || Url.scheme asked.url == "http" then
+        Task.succeed ()
+
+     else
+        secured times.until fd (Url.host asked.url)
+    )
+        |> Task.andThen (\_ -> sendRequest times.until fd asked)
+        |> Task.mapError failed
+        |> Task.andThen
+            (\_ ->
+                readHead (Until times.until) fd Bytes.empty
+                    |> Task.mapError
+                        (\problem ->
+                            case problem of
+                                Silent ->
+                                    if again then
+                                        Stale
+
+                                    else
+                                        failed (Broken "the connection ended before an answer came")
+
+                                Wrong why ->
+                                    failed why
+                        )
+            )
+        |> Task.andThen
+            (\head ->
+                let
+                    bare =
+                        asked.method == Http.Head || head.status == 204 || head.status == 304
+
+                    framing =
+                        if bare then
+                            Length 0
+
+                        else
+                            head.framing
+
+                    _ =
+                        if head.keeps && framing /= Endless then 0 else Host.once fd
+
+                    _ =
+                        Host.note fd
+                            (case framing of
+                                Length length ->
+                                    length
+
+                                Chunked ->
+                                    sizeNext
+
+                                Endless ->
+                                    endless
+                            )
+
+                    ending =
+                        leftover times.until fd (framing == Chunked)
+                in
+                case redirect redirects head asked of
+                    Just another ->
+                        ending |> Task.andThen (\_ -> Task.fail (Next another))
+
+                    Nothing ->
+                        use
+                            { status = head.status
+                            , headers = head.headers
+                            , url = asked.url
+                            , body = Stream.mapError toError (Plain (Task.defer (\_ -> bodyOf times.wait fd framing)))
+                            }
+                            |> Task.mapError Failed
+                            |> Task.andThen (\a -> Task.map (\_ -> a) ending)
+            )
+
+
+{-| Whether doing it twice does the same.
+-}
+isRepeatable : Asked -> Bool
+isRepeatable asked =
+    case asked.content of
+        Streamed _ _ ->
+            False
+
+        _ ->
+            List.member asked.method [ Http.Get, Http.Head, Http.Put, Http.Delete, Http.Options ]
+
+
+secured : Float -> Int -> String -> Task Error ()
+secured until fd host =
+    Host.Task
+        (\ok err ->
+            Host.tlsSecure fd
+                host
+                (\code why ->
+                    if code == 0 then
+                        ok ()
+
+                    else if code == -1 then
+                        err (Untrusted why)
+
+                    else
+                        err (Broken why)
+                )
+        )
+        |> before until
+
+
+{-| Runs something that may take until then.
+-}
+before : Float -> Task Error a -> Task Error a
+before until task =
+    Task.defer
+        (\_ ->
+            Task.timeout (Duration.milliseconds (max 0 (ceiling (until - Host.elapsed 0)))) task
+                |> Task.andThen (Result.fromMaybe TimedOut >> Task.fromResult)
+        )
+
+
+{-| What little is left of a body and comes at once, so that the connection can be used again.
+-}
+leftover : Float -> Int -> Bool -> Task x ()
+leftover until fd chunked =
+    Task.defer
+        (\_ ->
+            let
+                left =
+                    Host.noted fd
+            in
+            if left == 0 || left > 65536 || left <= broken then
+                Task.succeed ()
+
+            else
+                skipBody (Until (min until (Host.elapsed 0 + 50))) fd chunked True
+                    |> Task.mapError never
+                    |> Task.map (\_ -> ())
+        )
+
+
+toError : Stream.Error -> Error
+toError error =
+    case error of
+        Stream.TimedOut ->
+            TimedOut
+
+        Stream.Closed ->
+            Broken "the connection ended before all of the answer came"
+
+        Stream.Failed why ->
+            Broken why
+
+
+
+-- REDIRECTS
+
+
+{-| Where to go on instead. What is not followed is a response like any other.
+-}
+redirect : Int -> Head -> Asked -> Maybe Asked
+redirect redirects head asked =
+    if redirects >= 10 || not (List.member head.status [ 301, 302, 303, 307, 308 ]) then
+        Nothing
+
+    else
+        case named "location" head.headers |> Maybe.andThen (\link -> Url.resolve link asked.url) of
+            Just url ->
+                if not (isHttp url) || Url.scheme asked.url == "https" && Url.scheme url == "http" then
+                    Nothing
+
+                else
+                    goTo url head.status asked
+
+            Nothing ->
+                Nothing
+
+
+goTo : Url -> Int -> Asked -> Maybe Asked
+goTo url status asked =
+    let
+        there =
+            { asked | url = url, headers = headersFor url asked }
+
+        becomesGet =
+            status == 303 && asked.method /= Http.Head || (status == 301 || status == 302) && asked.method == Http.Post
+    in
+    if becomesGet then
+        Just
+            { there
+                | method = Http.Get
+                , content = Empty
+                , headers = List.filter (\( name, _ ) -> not (String.startsWith "content-" (String.toLower name))) there.headers
+            }
+
+    else
+        case asked.content of
+            Streamed _ _ ->
+                Nothing
+
+            _ ->
+                Just there
+
+
+{-| Another host gets no secrets, and is not told that it is the first.
+-}
+headersFor : Url -> Asked -> List ( String, String )
+headersFor url asked =
+    if placeOf url == placeOf asked.url || Url.host url == Url.host asked.url && portOf asked.url == 80 && portOf url == 443 then
+        asked.headers
+
+    else
+        List.filter
+            (\( name, _ ) -> not (List.member (String.toLower name) [ "authorization", "cookie", "proxy-authorization", "host" ]))
+            asked.headers
+
+
+
+-- THE REQUEST AS IT IS SENT
+
+
+type Sending
+    = Gone
+    | Ended String
+
+
+{-| If the server closes the connection meanwhile it may have answered already, so only the answer can tell.
+-}
+sendRequest : Float -> Int -> Asked -> Task Error ()
+sendRequest until fd asked =
+    let
+        given =
+            named "content-length" asked.headers
+                |> Maybe.andThen (\digits -> if digits /= "" && String.all Char.isDigit digits then String.toInt digits else Nothing)
+
+        sized n =
+            "Content-Length: " ++ String.fromInt n ++ "\u{000D}\n\u{000D}\n"
+
+        sending =
+            case asked.content of
+                Empty ->
+                    if List.member asked.method [ Http.Post, Http.Put, Http.Patch ] then
+                        sendText Gone fd (headOf asked Nothing ++ sized 0)
+
+                    else
+                        sendText Gone fd (headOf asked Nothing ++ "\u{000D}\n")
+
+                Whole kind content ->
+                    sendPair Gone fd (headOf asked (Just kind) ++ sized (Bytes.width content)) content
+
+                Streamed kind content ->
+                    let
+                        ( ending, sender ) =
+                            case given of
+                                Just length ->
+                                    ( sized length, sendExactly { gone = Gone, short = Ended "the request's body is shorter than its Content-Length" } fd length )
+
+                                Nothing ->
+                                    ( "Transfer-Encoding: chunked\u{000D}\n\u{000D}\n", sendChunks Gone fd "" )
+                    in
+                    sendText Gone fd (headOf asked (Just kind) ++ ending)
+                        |> Task.andThen (\_ -> Host.running (Stream.mapError Ended content) sender)
+
+        isShort =
+            case asked.content of
+                Empty ->
+                    True
+
+                Whole _ content ->
+                    -- The system takes that at once.
+                    Bytes.width content <= 8192
+
+                Streamed _ _ ->
+                    False
+    in
+    sending
+        |> Task.onError
+            (\why ->
+                case why of
+                    Gone ->
+                        let
+                            _ =
+                                Host.once fd
+                        in
+                        Task.succeed ()
+
+                    Ended reason ->
+                        Task.fail (Broken reason)
+            )
+        |> (if isShort then identity else before until)
+
+
+{-| All but how long the body is, and the end.
+-}
+headOf : Asked -> Maybe String -> String
+headOf asked kind =
+    let
+        url =
+            asked.url
+
+        has name =
+            named name asked.headers /= Nothing
+
+        line name value =
+            name ++ ": " ++ clean value ++ "\u{000D}\n"
+
+        target =
+            targetOf url
+
+        port_ =
+            if Url.scheme url == "http" && portOf url == 80 || Url.scheme url == "https" && portOf url == 443 then
+                ""
+
+            else
+                ":" ++ String.fromInt (portOf url)
+
+        logsIn =
+            case Url.user url of
+                Just { name, password } ->
+                    if has "authorization" then
+                        ""
+
+                    else
+                        line "Authorization" ("Basic " ++ Bytes.toBase64 (Bytes.fromString (name ++ ":" ++ password)))
+
+                Nothing ->
+                    ""
+
+        ofKind =
+            case kind of
+                Just its ->
+                    if has "content-type" then
+                        ""
+
+                    else
+                        line "Content-Type" its
+
+                Nothing ->
+                    ""
+
+        start_ =
+            String.filter isToken (Http.methodToString asked.method)
+                ++ " "
+                ++ target
+                ++ " HTTP/1.1\u{000D}\n"
+                ++ (if has "host" then "" else line "Host" (hostOf url ++ port_))
+                ++ (if has "user-agent" then "" else "User-Agent: nuni\u{000D}\n")
+                ++ logsIn
+                ++ ofKind
+    in
+    List.foldl
+        (\( name, value ) soFar ->
+            if isFraming name then
+                soFar
+
+            else
+                soFar ++ line (String.filter isToken name) value
+        )
+        start_
+        asked.headers
+
+
+{-| Its path and query, as they are sent.
+-}
+targetOf : Url -> String
+targetOf url =
+    let
+        content =
+            Bytes.fromString (Url.toString url)
+
+        find_ mark from =
+            Bytes.indexOf (Bytes.fromString mark) from content
+
+        from_ =
+            Maybe.withDefault 0 (find_ "/" (size (Url.scheme url) + 3))
+    in
+    Bytes.toStringLossy (Bytes.slice from_ (Maybe.withDefault (Bytes.width content) (find_ "#" from_)) content)
+
+
+
+-- THE RESPONSE AS IT COMES
+
+
+type alias Head =
+    { status : Int, headers : List ( String, String ), framing : Framing, keeps : Bool }
+
+
+{-| How the end of a body is known. `Endless` is by the connection's.
+-}
+type Framing
+    = Length Int
+    | Chunked
+    | Endless
+
+
+{-| What is noted for `Endless`.
+-}
+endless : Int
+endless =
+    -4
+
+
+{-| Not a byte came, or something else is wrong.
+-}
+type Problem
+    = Silent
+    | Wrong Error
+
+
+{-| What follows the head is given back.
+-}
+readHead : Wait -> Int -> Bytes -> Task Problem Head
+readHead wait fd buffer =
+    receive wait fd 65536
+        |> Task.mapError
+            (\error ->
+                if error == Stream.TimedOut then
+                    Wrong TimedOut
+
+                else if Bytes.width buffer == 0 then
+                    Silent
+
+                else
+                    Wrong (toError error)
+            )
+        |> Task.andThen
+            (\come ->
+                let
+                    all =
+                        Bytes.append buffer come
+                in
+                case Bytes.indexOf endOfHead (max 0 (Bytes.width buffer - 3)) all of
+                    Just end ->
+                        case parseHead (Bytes.toStringLossy (Bytes.slice 0 end all)) of
+                            Just head ->
+                                let
+                                    _ =
+                                        if end + 4 < Bytes.width all then
+                                            giveBack fd (Bytes.slice (end + 4) (Bytes.width all) all)
+
+                                        else
+                                            0
+                                in
+                                if head.status >= 100 && head.status < 200 && head.status /= 101 then
+                                    -- The answer is still to come.
+                                    readHead wait fd Bytes.empty
+                                        |> Task.mapError
+                                            (\problem ->
+                                                if problem == Silent then
+                                                    Wrong (toError Stream.Closed)
+
+                                                else
+                                                    problem
+                                            )
+
+                                else
+                                    Task.succeed head
+
+                            Nothing ->
+                                Task.fail (Wrong notHttp)
+
+                    Nothing ->
+                        if Bytes.width all > 262144 then
+                            Task.fail (Wrong notHttp)
+
+                        else
+                            readHead wait fd all
+            )
+
+
+notHttp : Error
+notHttp =
+    Broken "the answer is not as HTTP has it"
+
+
+parseHead : String -> Maybe Head
+parseHead text =
+    case String.split "\u{000D}\n" text of
+        [] ->
+            Nothing
+
+        line :: lines ->
+            Maybe.map2 Tuple.pair (statusOf line) (parseHeaders lines [])
+                |> Maybe.andThen (\( ( recent, status ), headers ) -> framed recent status headers)
+
+
+{-| Whether it is HTTP/1.1, and the status, of `HTTP/1.1 200 OK`.
+-}
+statusOf : String -> Maybe ( Bool, Int )
+statusOf line =
+    let
+        digits =
+            piece 9 12 line
+
+        recent =
+            String.startsWith "HTTP/1.1 " line
+    in
+    if
+        (recent || String.startsWith "HTTP/1.0 " line)
+            && size digits
+            == 3
+            && String.all Char.isDigit digits
+            && (size line == 12 || piece 12 13 line == " ")
+            && not (String.startsWith "0" digits)
+    then
+        Maybe.map (\status -> ( recent, status )) (String.toInt digits)
+
+    else
+        Nothing
+
+
+framed : Bool -> Int -> List ( String, String ) -> Maybe Head
+framed recent status headers =
+    let
+        said =
+            String.toLower (Maybe.withDefault "" (find "connection" headers))
+
+        keeps =
+            if status == 101 then
+                False
+
+            else if recent then
+                not (String.contains "close" said)
+
+            else
+                String.contains "keep-alive" said
+
+        lengths =
+            List.filter (\( name, _ ) -> name == "content-length") headers |> List.map Tuple.second
+
+        with framing sure =
+            Just { status = status, headers = headers, framing = framing, keeps = keeps && sure }
+    in
+    case ( find "transfer-encoding" headers, lengths ) of
+        ( Just coding, _ ) ->
+            if String.toLower coding == "chunked" then
+                -- With a length too, somebody between may see it otherwise.
+                with Chunked (lengths == [])
+
+            else
+                Nothing
+
+        ( Nothing, [] ) ->
+            with Endless False
+
+        ( Nothing, digits :: others ) ->
+            if digits == "" || not (String.all Char.isDigit digits) || List.any (\other -> other /= digits) others then
+                Nothing
+
+            else
+                String.toInt digits |> Maybe.andThen (\length -> with (Length length) True)
+
+
+bodyOf : Wait -> Int -> Framing -> Task Stream.Error (Step Stream.Error Bytes)
+bodyOf wait fd framing =
+    case framing of
+        Length _ ->
+            bodyStart wait fd False
+
+        Chunked ->
+            bodyStart wait fd True
+
+        Endless ->
+            untilClosed wait fd
+
+
+untilClosed : Wait -> Int -> Task Stream.Error (Step Stream.Error Bytes)
+untilClosed wait fd =
+    Host.Task
+        (\ok err ->
+            let
+                ms =
+                    timeOf wait
+            in
+            if ms <= 0 then
+                err Stream.TimedOut
+
+            else
+                Host.receive fd
+                    262144
+                    ms
+                    (\count come ->
+                        if count > 0 then
+                            ok (More [ Host.Bytes come ] (untilClosed wait fd))
+
+                        else if count == 0 then
+                            ok End
+
+                        else if count == -110 then
+                            err Stream.TimedOut
+
+                        else
+                            err Stream.Closed
+                    )
+        )

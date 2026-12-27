@@ -287,6 +287,19 @@ MB/s for 30 MB of source code, unpacked size, best of 2, on the Ryzen 9 5900X. T
 The 32.8 million lines of a gzip file of 1.2 GB unpacked counted by `Stream.lines`: 2.15 s in 12 MB of memory; `zcat | wc -l` takes
 3.42 s. Plain zlib, which most programs link, unpacks at 454.
 
+## HTTP client
+
+Against nuni's server on four other cores, `Client.fetchText` and Go 1.27's `http.Client`, median of three; processor time in brackets:
+
+| | nuni | Go |
+|---|---|---|
+| 40,000 requests, one after the other | 1.20 s (0.67) | 2.05 s (1.82) |
+| 320,000 over 64 connections | 4.02 s (3.23) | 2.92 s (8.56) |
+| 1 GB, read and dropped | 0.29 s (0.11) | 0.41 s (0.25) |
+
+curl gets the 1 GB in 0.28 to 0.31 s. A request takes 10 µs of a core, three quarters of it the system's, and Go's 27. Go is sooner done over 64 connections as it
+uses all four cores it has: tasks of one nuni program run on one core, except the handlers of a server.
+
 ## Archives
 
 Seconds, on the Ryzen 9 5900X, files in memory (tmpfs). The programs in nuni also make a SHA-1 of what they unpack:

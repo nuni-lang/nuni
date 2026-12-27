@@ -180,7 +180,7 @@ impl Prim {
             Prim::ListSet | Prim::ListHollow | Prim::ListPush | Prim::ListAppend | Prim::ListSortInt | Prim::ListWithout | Prim::StrPush | Prim::StrAppend | Prim::StrAppendMany
                 | Prim::BytesPush
                 | Prim::HostLater | Prim::HostUnwound | Prim::HostPush | Prim::HostHold | Prim::HostCompute | Prim::HostFork | Prim::HostSpread | Prim::HostJoin
-                | Prim::HostOwn | Prim::HostUnwind | Prim::HostAwait | Prim::HostDisband | Prim::HostPutBack
+                | Prim::HostOwn | Prim::HostUnwind | Prim::HostAwait | Prim::HostDisband | Prim::HostPutBack | Prim::HostPark
                 | Prim::HostRoom | Prim::HostSettle | Prim::HostSleep | Prim::HostReceive | Prim::HostReadAt | Prim::HostReceiveInto | Prim::HostLine
                 | Prim::HostStart | Prim::HostExited | Prim::HostHangup
                 | Prim::HostTransfer | Prim::HostAccept | Prim::HostSend | Prim::HostSendPair | Prim::HostJob | Prim::HostConnect
@@ -556,6 +556,12 @@ prims! {
     HostFinish: "Host.finish" (Int) -> Int, "nuni_host_finish";
     /// The address of a connection's other end, or an empty string.
     HostPeer: "Host.peer" (Int) -> String, "nuni_host_peer";
+    /// Keeps a connection for the next who wants one to the same place.
+    HostPark: "Host.park" (Int, String) -> Int, "nuni_host_park";
+    /// The connection is not to be kept.
+    HostOnce: "Host.once" (Int) -> Int, "nuni_host_once";
+    /// One that was kept, or -1.
+    HostUnpark: "Host.unpark" (String) -> Int, "nuni_host_unpark";
     /// Keeps a number with a descriptor.
     HostNote: "Host.note" (Int, Int) -> Int, "nuni_host_note";
     /// The number kept.
@@ -591,7 +597,7 @@ prims! {
     /// Something a thread of the pool does.
     HostJob: "Host.job" (Int, String, String, Then) -> Int, "nuni_host_job";
     /// Connects to an address.
-    HostConnect: "Host.connect" (String, Int, Then) -> Int, "nuni_host_connect";
+    HostConnect: "Host.connect" (String, Int, Float, Then) -> Int, "nuni_host_connect";
     /// What the fiber waits for next ends when the program is to stop.
     HostIdle: "Host.idle" (Int) -> Int, "nuni_host_idle";
     /// Counts a server that ends what it has begun before the program stops (1), or one that has (-1).

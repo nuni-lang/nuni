@@ -67,7 +67,7 @@ fn the_types_in_nuni_agree_with_these() {
     let (nuni, _) = build("selfhost-types");
     let root = root();
     let mut same = 0;
-    for project in ["compiler", "grep", "site", "links", "tally"] {
+    for project in ["compiler", "grep", "site", "links", "tally", "watch"] {
         let dir = root.join("programs").join(project);
         let rust = Command::new(env!("CARGO_BIN_EXE_nuni"))
             .args(["dump", "types", "--expressions"])

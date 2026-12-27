@@ -1,0 +1,167 @@
+get: GET /echo?q=a%20b%26c HTTP/1.1
+Host: 127.0.0.1:PORT
+User-Agent: nuni
+X-One: 1Evil: yes
+0 bytes: 
+post: POST /echo HTTP/1.1
+Host: 127.0.0.1:PORT
+User-Agent: nuni
+Content-Type: text/plain
+Content-Length: 5
+5 bytes: hello
+json: PUT /echo HTTP/1.1
+Host: 127.0.0.1:PORT
+User-Agent: nuni
+Content-Type: application/json
+Content-Length: 20
+20 bytes: {"id":1,"name":"é"}
+nothing: POST /echo HTTP/1.1
+Host: 127.0.0.1:PORT
+User-Agent: nuni
+Content-Length: 0
+0 bytes: 
+other: PURGE /echo HTTP/1.1
+Host: 127.0.0.1:PORT
+User-Agent: me
+0 bytes: 
+user: GET /echo HTTP/1.1
+Host: 127.0.0.1:PORT
+User-Agent: nuni
+Authorization: Basic YWRhOnNlIGNyZXQ=
+0 bytes: 
+stream: POST /echo HTTP/1.1
+Host: 127.0.0.1:PORT
+User-Agent: nuni
+Content-Type: text/plain
+Transfer-Encoding: chunked
+1000000 bytes: 0123456789012345678901234567890123456789
+sized: POST /echo HTTP/1.1
+Host: 127.0.0.1:PORT
+User-Agent: nuni
+Content-Type: text/plain
+Content-Length: 1000000
+1000000 bytes: 0123456789012345678901234567890123456789
+too short: the request's body is shorter than its Content-Length
+failing: no more tea
+early: status 413, 1 headers, 3 bytes
+large: POST /echo HTTP/1.1
+Host: 127.0.0.1:PORT
+User-Agent: nuni
+Content-Type: text/plain
+Content-Length: 9000000
+9000000 bytes: abcabcabcabcabcabcabcabcabcabcabcabcabca
+chunks: Wikipedia in chunks
+
+once: hi
+old: until it ends
+continue: at last
+empty: 
+head: 
+missing: status 404, 1 headers, 13 bytes
+error: status 500, 2 headers, 65536 bytes
+sent: yes
+user: Ada7
+with: Ada
+not that: the server's answer is not as expected: name: expected a whole number, but this is a string
+no json: the server's answer is not as expected: expected an object, but this is a number
+latin: the server's answer is not as expected: it is not UTF-8
+short: the connection ended before all of the answer came
+short chunk: the connection ended before all of the answer came
+bad chunk: the body is not as HTTP has it
+garbage: the answer is not as HTTP has it
+lengths: the answer is not as HTTP has it
+minus: the answer is not as HTTP has it
+long head: the answer is not as HTTP has it
+nothing: the connection ended before an answer came
+limit: the server's answer has more than 4999 bytes
+at the limit: 5000
+forever: the server's answer has more than 10000000 bytes
+not HTTP: an address that begins with ftp: is not for HTTP
+nobody: the connection was refused
+get 301: GET /echo?from=301 HTTP/1.1
+Host: 127.0.0.1:PORT
+User-Agent: nuni
+0 bytes: 
+post 301: GET /echo?from=301 HTTP/1.1
+Host: 127.0.0.1:PORT
+User-Agent: nuni
+Authorization: me
+0 bytes: 
+get 302: GET /echo?from=302 HTTP/1.1
+Host: 127.0.0.1:PORT
+User-Agent: nuni
+0 bytes: 
+post 302: GET /echo?from=302 HTTP/1.1
+Host: 127.0.0.1:PORT
+User-Agent: nuni
+Authorization: me
+0 bytes: 
+get 303: GET /echo?from=303 HTTP/1.1
+Host: 127.0.0.1:PORT
+User-Agent: nuni
+0 bytes: 
+post 303: GET /echo?from=303 HTTP/1.1
+Host: 127.0.0.1:PORT
+User-Agent: nuni
+Authorization: me
+0 bytes: 
+get 307: GET /echo?from=307 HTTP/1.1
+Host: 127.0.0.1:PORT
+User-Agent: nuni
+0 bytes: 
+post 307: POST /echo?from=307 HTTP/1.1
+Host: 127.0.0.1:PORT
+User-Agent: nuni
+Content-Type: text/plain
+Authorization: me
+Content-Length: 5
+5 bytes: hello
+get 308: GET /echo?from=308 HTTP/1.1
+Host: 127.0.0.1:PORT
+User-Agent: nuni
+0 bytes: 
+post 308: POST /echo?from=308 HTTP/1.1
+Host: 127.0.0.1:PORT
+User-Agent: nuni
+Content-Type: text/plain
+Authorization: me
+Content-Length: 5
+5 bytes: hello
+stream 307: status 307, 2 headers, 5 bytes
+head 303: http://127.0.0.1:PORT/echo?from=303
+away: GET /echo HTTP/1.1
+Host: localhost:PORT
+User-Agent: nuni
+X-One: 1
+0 bytes: 
+file: status 302, 2 headers, 0 bytes
+loop: status 302, 2 headers, 0 bytes
+hang: the server took too long
+stall: the server took too long
+slow: the server took too long
+slow but moving: 01234567
+standing still: the server took too long
+cancelled: Nothing
+after json: the same
+after chunks: the same
+after 404: the same
+after a redirect: the same
+after little left: the same
+after much left: another
+after close: another
+after once: another
+after too much: another
+after a timeout: another
+trap, get: {"id":7,"name":"Ada"}
+trap, post: the connection ended before an answer came
+trap, stream: the connection ended before an answer came
+the body after its end: the connection ended before all of the answer came
+twice: {"id":7,"name":"Ada"}, then 0 bytes
+many: 200
+https: request 1
+again: request 2
+expired: the server's certificate is not to be trusted: certificate has expired
+other host: the server's certificate is not to be trusted: hostname mismatch
+nobody known: the server's certificate is not to be trusted: unable to get local issuer certificate
+no TLS: the server does not speak TLS
+by number: request 1

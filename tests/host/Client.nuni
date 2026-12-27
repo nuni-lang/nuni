@@ -1,0 +1,302 @@
+module Main exposing (main)
+
+{-| `Http.Client` against a server that does much wrong (http_server.c) and one in TLS (tls_server.c). The arguments
+are their ports: that of the first, then those of the second. -}
+
+import Bytes exposing (Bytes)
+import Console
+import Duration exposing (Duration)
+import Env
+import Http
+import Http.Client as Client
+import Json.Decode
+import Path
+import Size
+import Stream exposing (Stream)
+import Task exposing (Task)
+import Url exposing (Url)
+
+
+type alias User =
+    { id : Int, name : String }
+
+
+port_ : Int -> String
+port_ n =
+    List.drop n Env.arguments |> List.head |> Maybe.withDefault "1"
+
+
+address : String -> Url
+address name =
+    case Url.fromString name of
+        Just url ->
+            url
+
+        Nothing ->
+            Debug.todo ("an address: " ++ name)
+
+
+at : String -> Url
+at path =
+    address ("http://127.0.0.1:" ++ port_ 0 ++ path)
+
+
+hidden : String -> String
+hidden =
+    String.replace (port_ 0) "PORT"
+
+
+{-| In turn. They are a list, so that `say` is one function and not one for each. -}
+all : List ( String, Task Client.Error String ) -> Task String ()
+all cases =
+    Stream.fromList cases |> Stream.forEach (\( name, task ) -> say name task)
+
+
+say : String -> Task Client.Error String -> Task String ()
+say name task =
+    Task.attempt task
+        |> Task.andThen
+            (\result ->
+                Console.print
+                    (hidden
+                        (name
+                            ++ ": "
+                            ++
+                                (case result of
+                                    Ok answer ->
+                                        answer
+
+                                    Err (Client.BadStatus { status, headers, body }) ->
+                                        "status " ++ String.fromInt status ++ ", " ++ String.fromInt (List.length headers) ++ " headers, " ++ String.fromInt (Bytes.width body) ++ " bytes"
+
+                                    Err error ->
+                                        Client.errorToString error
+                                )
+                        )
+                    )
+            )
+
+
+text : String -> Task Client.Error String
+text path =
+    Client.fetchText (Client.get (at path))
+
+
+short : String -> Task Client.Error String
+short path =
+    Client.fetchText (Client.get (at path) |> Client.withTimeout (Duration.milliseconds 200))
+
+
+large : Int -> Stream String Bytes
+large n =
+    Stream.fromList (List.range 1 n) |> Stream.map (\_ -> Bytes.fromString (String.repeat 1000 "0123456789"))
+
+
+requests : Task String ()
+requests =
+    all
+        [ ( "get", (Client.get (at "/echo") |> Client.withQuery [ ( "q", "a b&c" ) ] |> Client.withHeader "X-One" "1\u{000D}\nEvil: yes" |> Client.fetchText) )
+        , ( "post", (Client.post (at "/echo") |> Client.withBody "text/plain" (Bytes.fromString "hello") |> Client.fetchText) )
+        , ( "json", (Client.put (at "/echo") |> Client.withJson { id = 1, name = "é" } |> Client.withHeader "Content-Length" "3" |> Client.fetchText) )
+        , ( "nothing", (Client.post (at "/echo") |> Client.fetchText) )
+        , ( "other", (Client.request (Http.Other "PURGE") (at "/echo") |> Client.withHeader "User-Agent" "me" |> Client.fetchText) )
+        , ( "user", (Client.get (address ("http://ada:se%20cret@127.0.0.1:" ++ port_ 0 ++ "/echo#part")) |> Client.fetchText) )
+        , ( "stream", (Client.post (at "/echo") |> Client.withStream "text/plain" (large 100) |> Client.fetchText) )
+        , ( "sized", (Client.post (at "/echo") |> Client.withStream "text/plain" (large 100) |> Client.withHeader "Content-Length" "1000000" |> Client.fetchText) )
+        , ( "too short", (Client.post (at "/echo") |> Client.withStream "text/plain" (large 1) |> Client.withHeader "Content-Length" "1000000" |> Client.fetchText) )
+        , ( "failing", (Client.post (at "/echo") |> Client.withStream "text/plain" (Stream.fromTask (Task.fail "no more tea")) |> Client.fetchText) )
+        , ( "early", (Client.post (at "/early") |> Client.withStream "text/plain" (large 3000) |> Client.fetchText) )
+        , ( "large", (Client.post (at "/echo") |> Client.withBody "text/plain" (Bytes.fromString (String.repeat 3000000 "abc")) |> Client.fetchText) )
+        ]
+
+
+responses : Task String ()
+responses =
+    all
+        [ ( "chunks", (text "/chunks") )
+        , ( "once", (text "/once") )
+        , ( "old", (text "/old") )
+        , ( "continue", (text "/continue") )
+        , ( "empty", (text "/empty") )
+        , ( "head", (Client.request Http.Head (at "/big/5000") |> Client.fetchText) )
+        , ( "missing", (text "/missing") )
+        , ( "error", (text "/error") )
+        , ( "sent", (Client.get (at "/big/5000") |> Client.send |> Task.map (\_ -> "yes")) )
+        , ( "user", (Client.get (at "/json") |> Client.fetchJson |> Task.map userToString) )
+        , ( "with", (Client.get (at "/json") |> Client.fetchWith (Json.Decode.field "name" Json.Decode.string)) )
+        , ( "not that", (Client.get (at "/json") |> Client.fetchWith (Json.Decode.field "name" Json.Decode.int) |> Task.map String.fromInt) )
+        , ( "no json", (Client.get (at "/which") |> Client.fetchJson |> Task.map userToString) )
+        , ( "latin", (text "/latin") )
+        , ( "short", (text "/short") )
+        , ( "short chunk", (text "/shortchunk") )
+        , ( "bad chunk", (text "/badchunk") )
+        , ( "garbage", (text "/garbage") )
+        , ( "lengths", (text "/lengths") )
+        , ( "minus", (text "/minus") )
+        , ( "long head", (text "/head") )
+        , ( "nothing", (text "/nothing") )
+        , ( "limit", (Client.get (at "/big/5000") |> Client.withLimit (Size.bytes 4999) |> Client.fetchText) )
+        , ( "at the limit", (Client.get (at "/big/5000") |> Client.withLimit (Size.bytes 5000) |> Client.fetchText |> Task.map (String.length >> String.fromInt)) )
+        , ( "forever", (text "/forever") )
+        , ( "not HTTP", (Client.get (address "ftp://127.0.0.1/x") |> Client.fetchText) )
+        , ( "nobody", (Client.get (address "http://127.0.0.1:1/") |> Client.fetchText) )
+        ]
+
+
+userToString : User -> String
+userToString user =
+    user.name ++ String.fromInt user.id
+
+
+redirects : Task String ()
+redirects =
+    all
+        (List.concatMap
+            (\code ->
+                [ ( "get " ++ code, text ("/to/" ++ code) )
+                , ( "post " ++ code
+                  , Client.post (at ("/to/" ++ code))
+                        |> Client.withBody "text/plain" (Bytes.fromString "hello")
+                        |> Client.withHeader "Authorization" "me"
+                        |> Client.fetchText
+                  )
+                ]
+            )
+            [ "301", "302", "303", "307", "308" ]
+            ++
+                [ ( "stream 307", Client.post (at "/to/307") |> Client.withStream "text/plain" (large 1) |> Client.fetchText )
+                , ( "head 303", Client.request Http.Head (at "/to/303") |> Client.open identity (\response -> Task.succeed (Url.toString response.url)) )
+                , ( "away", Client.get (at "/away") |> Client.withHeader "Authorization" "me" |> Client.withHeader "cookie" "a=b" |> Client.withHeader "X-One" "1" |> Client.fetchText )
+                , ( "file", text "/file" )
+                , ( "loop", text "/loop" )
+                ]
+        )
+
+
+times : Task String ()
+times =
+    all
+        [ ( "hang", (short "/hang") )
+        , ( "stall", (short "/stall") )
+        , ( "slow", (short "/slow") )
+        , ( "slow but moving"
+          , (Client.get (at "/slow")
+                |> Client.withTimeout (Duration.milliseconds 200)
+                |> Client.open identity (\response -> Stream.collect response.body |> Task.map Bytes.toStringLossy)
+            )
+          )
+        , ( "standing still"
+          , (Client.get (at "/stall")
+                |> Client.withTimeout (Duration.milliseconds 200)
+                |> Client.open identity (\response -> Stream.collect response.body |> Task.map Bytes.toStringLossy)
+            )
+          )
+        , ( "cancelled", (Task.timeout (Duration.milliseconds 100) (text "/hang") |> Task.map Debug.toString) )
+        ]
+
+
+{-| Which connection it was, and the how manieth request of it: the numbers less those of the first. -}
+which : Task Client.Error ( Int, Int )
+which =
+    text "/which"
+        |> Task.map
+            (\answer ->
+                case String.split "." answer |> List.filterMap String.toInt of
+                    [ connection, request ] ->
+                        ( connection, request )
+
+                    _ ->
+                        ( 0, 0 )
+            )
+
+
+{-| Whether something leaves the connection to the next request. -}
+keeps : Task Client.Error a -> Task Client.Error String
+keeps task =
+    do
+        ( before, first ) <- which
+        _ <- Task.attempt task
+        ( after, second ) <- which
+        Task.succeed
+            (if before == after && second > first then
+                "the same"
+
+             else
+                "another"
+            )
+
+
+reuse : Task String ()
+reuse =
+    all
+        [ ( "after json", keeps (text "/json") )
+        , ( "after chunks", keeps (text "/chunks") )
+        , ( "after 404", keeps (text "/missing") )
+        , ( "after a redirect", keeps (text "/to/302") )
+        , ( "after little left", keeps (Client.send (Client.get (at "/big/5000"))) )
+        , ( "after much left", keeps (Client.send (Client.get (at "/big/5000000"))) )
+        , ( "after close", keeps (text "/close") )
+        , ( "after once", keeps (text "/once") )
+        , ( "after too much", keeps (text "/more") )
+        , ( "after a timeout", keeps (short "/stall") )
+        , ( "trap, get", (text "/trap" |> Task.andThen (\_ -> text "/json")) )
+        , ( "trap, post", (text "/trap" |> Task.andThen (\_ -> Client.post (at "/echo") |> Client.fetchText)) )
+        , ( "trap, stream"
+          , (text "/trap"
+                |> Task.andThen (\_ -> Client.put (at "/echo") |> Client.withStream "text/plain" (large 1) |> Client.fetchText)
+            )
+          )
+        , ( "the body after its end"
+          , (Client.get (at "/json")
+                |> Client.open identity (\response -> Task.succeed response.body)
+                |> Task.andThen Stream.collect
+                |> Task.map Bytes.toStringLossy
+            )
+          )
+        , ( "twice"
+          , (Client.get (at "/json")
+                |> Client.open identity
+                    (\response ->
+                        do
+                            first <- Stream.collect response.body
+                            second <- Stream.collect response.body
+                            Task.succeed (Bytes.toStringLossy first ++ ", then " ++ String.fromInt (Bytes.width second) ++ " bytes")
+                    )
+            )
+          )
+        , ( "many"
+          , (Stream.fromList (List.range 1 200)
+                |> Stream.mapTask 16 (\_ -> text "/json")
+                |> Stream.fold (\_ n -> n + 1) 0
+                |> Task.map String.fromInt
+            )
+          )
+        ]
+
+
+secure : Task String ()
+secure =
+    let
+        tls n path =
+            Client.fetchText (Client.get (address ("https://localhost:" ++ port_ n ++ path)))
+    in
+    all
+        [ ( "https", (tls 1 "/") )
+        , ( "again", (tls 1 "/") )
+        , ( "expired", (tls 2 "/") )
+        , ( "other host", (tls 3 "/") )
+        , ( "nobody known", (tls 4 "/") )
+        , ( "no TLS", (tls 6 "/") )
+        , ( "by number", (Client.fetchText (Client.get (address ("https://127.0.0.1:" ++ port_ 1 ++ "/")))) )
+        ]
+
+
+main : Task String ()
+main =
+    do
+        requests
+        responses
+        redirects
+        times
+        reuse
+        secure

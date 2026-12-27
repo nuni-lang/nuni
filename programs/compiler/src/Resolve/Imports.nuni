@@ -53,7 +53,7 @@ implied =
 -}
 isHidden : String -> Bool
 isHidden name =
-    String.contains ":" name || List.member name [ "Descriptor", "Host", "Iso", "Percent" ]
+    String.contains ":" name || List.member name [ "Descriptor", "Host", "Http.Wire", "Iso", "Percent" ]
 
 
 {-| A program may have a module of its own that is named as one of the core library. The library's then has a name that

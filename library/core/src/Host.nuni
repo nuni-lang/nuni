@@ -385,9 +385,9 @@ sendPair =
     Nuni.Kernel.Host.sendPair
 
 
-{-| Connects to an address written as numbers, and a port.
+{-| Connects to an address written as numbers, and a port, within so many milliseconds (0: whenever).
 -}
-connect : String -> Int -> (Int -> String -> Int) -> Int
+connect : String -> Int -> Float -> (Int -> String -> Int) -> Int
 connect =
     Nuni.Kernel.Host.connect
 
@@ -431,6 +431,13 @@ terminal =
 hide : Int -> Int
 hide =
     Nuni.Kernel.Host.hide
+
+
+{-| Milliseconds since some moment, never going back.
+-}
+elapsed : Int -> Float
+elapsed =
+    Nuni.Kernel.Host.elapsed
 
 
 {-| Closes a descriptor.
@@ -1091,6 +1098,28 @@ note =
 peer : Int -> String
 peer =
     Nuni.Kernel.Host.peer
+
+
+{-| A connection is never to be kept by `park`.
+-}
+once : Int -> Int
+once =
+    Nuni.Kernel.Host.once
+
+
+{-| Keeps a connection for the next who wants one to the same place, for some seconds, or closes it if it is no good.
+Its number then changes, so who still has this one can do nothing with it.
+-}
+park : Int -> String -> Int
+park =
+    Nuni.Kernel.Host.park
+
+
+{-| One that was kept for a place and is still open, noted 1, or -1.
+-}
+unpark : String -> Int
+unpark =
+    Nuni.Kernel.Host.unpark
 
 
 noted : Int -> Int

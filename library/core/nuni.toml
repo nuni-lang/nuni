@@ -3,7 +3,7 @@
 name = "nuni/core"
 exposed = [
     "Archive", "Basics", "Bitwise", "Bytes", "Cell", "Char", "Codec", "Compress", "Console",
-    "Crypto", "Date", "Debug", "Dict", "Duration", "Env", "File", "Http", "Instant", "Json",
+    "Crypto", "Date", "Debug", "Dict", "Duration", "Env", "File", "Http", "Http.Client", "Instant", "Json",
     "Json.Decode", "Json.Encode", "List", "Maybe", "Net", "Path", "Process", "Queue", "Random",
     "Result", "Set", "Sink", "Size", "Sqlite", "Sqlite.Decode", "Sqlite.Encode", "Stream", "String",
     "Task", "Tcp", "Time", "Tls", "Tuple", "Udp", "Url", "Zone",

@@ -134,8 +134,8 @@ The goal is C and Rust, and never slower than Go. On a Ryzen 9 5900X:
 ## Written in nuni
 
 In [`programs`](programs): [`compiler`](programs/compiler), nuni's own front end in nuni; [`tally`](programs/tally), a self-hosted counter
-of a site's visits; [`links`](programs/links), a service with sessions on SQLite; [`site`](programs/site), which makes a site of these documents;
-and [`grep`](programs/grep).
+of a site's visits; [`links`](programs/links), a service with sessions on SQLite; [`watch`](programs/watch), which tells a webhook when a site is down;
+[`site`](programs/site), which makes a site of these documents; and [`grep`](programs/grep).
 
 ## Documents
 

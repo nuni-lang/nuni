@@ -1,14 +1,16 @@
-module Descriptor exposing (errorOf, netErrorOf, closing, input, output, stdin, printing, drain, pieces, openFile, closeFile, part, partOf)
+module Descriptor exposing (errorOf, netErrorOf, dial, closing, input, output, stdin, printing, drain, pieces, openFile, closeFile, part, partOf)
 
 {-| Streams and sinks of the system's descriptors. A program cannot import it.
 -}
 
 import Basics exposing (..)
 import Bytes
+import Duration
 import Host exposing (Bytes, Sink(..), Step(..), Stream(..), Task(..))
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
 import Net
+import Result
 import Stream exposing (Error(..))
 import String exposing (String)
 import Task
@@ -29,7 +31,7 @@ errorOf code =
 
 netErrorOf : Int -> Net.Error
 netErrorOf code =
-    -- EADDRINUSE, ECONNREFUSED, EHOSTUNREACH
+    -- EADDRINUSE, ECONNREFUSED, EHOSTUNREACH, ETIMEDOUT
     if code == 98 then
         Net.AddressInUse
 
@@ -39,8 +41,68 @@ netErrorOf code =
     else if code == 113 then
         Net.HostNotFound
 
+    else if code == 110 then
+        Net.TimedOut
+
     else
         Net.Failed (Host.message code)
+
+
+{-| A connection to a host, whose addresses are tried in turn, until a time on the clock of `Host.elapsed` if there is
+one. It is for `Host.holding`: the system's answer is the last step.
+-}
+dial : Maybe Float -> String -> Int -> Task Net.Error Int
+dial until host port =
+    dialAt until host port
+        |> Task.onError
+            (\code ->
+                if code == 22 && port >= 0 && port <= 65535 then
+                    -- It is a name, not an address.
+                    lookUp until host |> Task.andThen (dialOne Net.HostNotFound until port)
+
+                else
+                    Task.fail (netErrorOf code)
+            )
+
+
+lookUp : Maybe Float -> String -> Task Net.Error (List Net.Address)
+lookUp until host =
+    case until of
+        Nothing ->
+            Net.addresses host
+
+        Just time ->
+            Net.addresses host
+                |> Task.timeout (Duration.milliseconds (ceiling (time - Host.elapsed 0)))
+                |> Task.andThen (Result.fromMaybe Net.TimedOut >> Task.fromResult)
+
+
+{-| The first of some addresses that answers, or why the last did not.
+-}
+dialOne : Net.Error -> Maybe Float -> Int -> List Net.Address -> Task Net.Error Int
+dialOne why until port list =
+    case list of
+        [] ->
+            Task.fail why
+
+        (Host.Address address) :: rest ->
+            dialAt until address port |> Task.onError (\code -> dialOne (netErrorOf code) until port rest)
+
+
+dialAt : Maybe Float -> String -> Int -> Task Int Int
+dialAt until address port =
+    Task.defer
+        (\_ ->
+            let
+                ms =
+                    Maybe.map (\time -> time - Host.elapsed 0) until
+            in
+            if Maybe.withDefault 1 ms <= 0 then
+                Task.fail 110
+
+            else
+                Host.ask (Host.connect address port (Maybe.withDefault 0 ms)) identity (\fd _ -> fd)
+        )
 
 
 {-| What comes from a descriptor, which stays open.

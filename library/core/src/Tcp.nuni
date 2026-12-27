@@ -120,37 +120,6 @@ tried in turn.
 connect : { host : String, port : Int } -> (Net.Error -> x) -> (Connection -> Task x a) -> Task x a
 connect { host, port } failure use =
     Host.holding
-        (Task.mapError failure (open host port))
+        (Task.mapError failure (Descriptor.dial Nothing host port))
         Descriptor.closing
         (\fd -> use (connection fd))
-
-
-open : String -> Int -> Task Net.Error Int
-open host port =
-    openAt host port
-        |> Task.onError
-            (\code ->
-                if code == 22 && port >= 0 && port <= 65535 then
-                    -- It is a name, not an address.
-                    Net.addresses host |> Task.andThen (openOne Net.HostNotFound port)
-
-                else
-                    Task.fail (Descriptor.netErrorOf code)
-            )
-
-
-{-| The first of some addresses that answers, or why the last did not.
--}
-openOne : Net.Error -> Int -> List Net.Address -> Task Net.Error Int
-openOne why port list =
-    case list of
-        [] ->
-            Task.fail why
-
-        (Host.Address address) :: rest ->
-            openAt address port |> Task.onError (\code -> openOne (Descriptor.netErrorOf code) port rest)
-
-
-openAt : String -> Int -> Task Int Int
-openAt address port =
-    Host.ask (Host.connect address port) identity (\fd _ -> fd)

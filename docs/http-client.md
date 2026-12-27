@@ -1,6 +1,6 @@
 # An HTTP client
 
-A proposal of 2026-12-26; agreed to, and not built yet. The types and the examples have been checked by the compiler, with empty functions.
+Built as proposed on 2026-12-26. The library's own page is `nuni doc Http.Client`; this says how it came to be so, and what is left.
 
 ```nuni
 import Http.Client as Client
@@ -95,7 +95,7 @@ which may have secrets.
 
 ## What it does by itself
 
-- **Connections are used again**, for the same scheme, host and port. Each core has its own, and closes those unused for some seconds.
+- **Connections are used again**, for the same scheme, host and port. Each core has its own, and closes those unused for 15 seconds.
   A body that is not read to its end closes its connection, unless little is left.
 - **Redirects** are followed, 10 at most. `Authorization` and `Cookie` do not go to another host, and https never leads to http. After 303, and
   after 301 and 302 to a `post`, it is a `get`, as browsers do. A body sent from a stream comes once, so 307 and 308 are then given as they are.
@@ -113,12 +113,13 @@ which may have secrets.
 In nuni, over `Tcp` and `Tls`, and with the parts of `Http` that read heads and chunks; both sides share them in a hidden module. A program
 that uses it is linked with OpenSSL, also if it only asks http addresses, as an address is not known before it runs.
 
-It will be tested against our own server, against one in C that does all that can go wrong (ends early, lies about lengths, sends forever, is
-slow), and against real sites by hand. For speed it is compared with Go's client and with curl: requests per second over 1 and 64
-connections, and a download of 1 GB.
+It is tested against a server in C that does what can go wrong (`tests/host/http_server.c`: ends early, lies about lengths, sends forever,
+is slow), one in TLS, and by hand against real sites. How fast it is, beside Go's and curl, is in the [log](perf-log.md).
 
-A program goes with it, as with everything here: `watch`, which asks a list of addresses whether they are up, on a schedule, and tells a
-webhook when one is not.
+An idle connection belongs to its core's event loop, which closes it when the server does or its time is over. Its number changes when it
+is given back, so a body that outlives its request reads nothing of the next one's.
+
+[`watch`](../programs/watch) uses it: it asks a list of addresses whether they are up, and tells a webhook when one is not.
 
 ## Left out for now
 

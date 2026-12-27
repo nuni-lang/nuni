@@ -610,6 +610,8 @@ typedef struct {
     uint8_t watched, readable, gone, blocks;
     /* With TLS: reading may wait until it can be written, and writing until it can be read. */
     uint8_t both;
+    /* Nobody uses it for now, and whether it may come to that (`nuni_host_park`). */
+    uint8_t parked, once;
     /* The last read got all it asked for. */
     uint8_t filled;
     /* Bytes given back, received before others, and a number for whoever reads it (streams.c). */
@@ -762,6 +764,7 @@ static void nuni_tls_give_up(int fd);
 static int nuni_tls_finish(int fd, int again);
 static void nuni_tls_close(int fd);
 static void nuni_tls_try(nuni_fiber *f);
+static void nuni_tls_move(int fd, uint64_t use);
 #define NUNI_HAS_TLS(fd) (atomic_load_explicit(&nuni_slot_of(fd)->tls, memory_order_acquire) != NULL)
 #else
 #define NUNI_HAS_TLS(fd) 0
@@ -1897,8 +1900,8 @@ static int64_t nuni_host_connect_at(nuni_w path, nuni_w then) {
     return 0;
 }
 
-/* Connects to an address written as numbers. */
-static int64_t nuni_host_connect(nuni_w host, int64_t port, nuni_w then) {
+/* Connects to an address written as numbers, within so many milliseconds; 0 for no limit. */
+static int64_t nuni_host_connect(nuni_w host, int64_t port, double ms, nuni_w then) {
     char *name = nuni_c_string(host);
     nuni_drop(host);
     struct sockaddr_storage at;
@@ -1911,7 +1914,9 @@ static int64_t nuni_host_connect(nuni_w host, int64_t port, nuni_w then) {
     }
     int one = 1;
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-    return nuni_connect(fd, (struct sockaddr *)&at, size, then);
+    nuni_connect(fd, (struct sockaddr *)&at, size, then);
+    if (ms > 0 && nuni_host.now->waits == NUNI_WRITES) nuni_timer_set(nuni_host.now, ms);
+    return 0;
 }
 
 /* Cancelling. */
@@ -2143,6 +2148,119 @@ static void nuni_on_signal(int signal_) {
     errno = saved;
 }
 
+/* Connections nobody uses for now, for the next who wants one to the same place: the last to be used first. */
+typedef struct nuni_park {
+    struct nuni_park *next;
+    int64_t handle;
+    double until;
+    nuni_w place;
+} nuni_park;
+
+NUNI_OWN struct {
+    nuni_park *first;
+    int count;
+} nuni_parked;
+
+#define NUNI_PARKED 128
+#define NUNI_PARK_TIME 15000
+
+/* Takes one out, and closes it if so told. */
+static void nuni_unpark_at(nuni_park **at, int closes) {
+    nuni_park *p = *at;
+    *at = p->next;
+    nuni_parked.count--;
+    int fd = nuni_fd(p->handle);
+    if (fd >= 0) nuni_file_of(fd)->parked = 0;
+    if (closes) nuni_host_close(p->handle);
+    nuni_drop(p->place);
+    free(p);
+}
+
+static void nuni_unpark_gone(int64_t handle) {
+    for (nuni_park **at = &nuni_parked.first; *at; at = &(*at)->next) {
+        if ((*at)->handle != handle) continue;
+        nuni_unpark_at(at, 1);
+        return;
+    }
+}
+
+/* Closes those that nobody wanted for long, and says how long it is until the next, or -1. */
+static double nuni_unpark_old(void) {
+    double now = nuni_clock(), next = -1;
+    for (nuni_park **at = &nuni_parked.first; *at;) {
+        if ((*at)->until <= now) {
+            nuni_unpark_at(at, 1);
+        } else {
+            next = ceil((*at)->until - now);
+            at = &(*at)->next;
+        }
+    }
+    return next;
+}
+
+/* It is not to be kept: its other end will close it. */
+static int64_t nuni_host_once(int64_t handle) {
+    int fd = nuni_fd(handle);
+    if (fd >= 0) nuni_file_of(fd)->once = 1;
+    return 0;
+}
+
+/* Keeps a connection to `place`, or closes it if something came that nobody asked for. Its handle
+ * is another from then on: who still has the old one gets nothing of what the next user does. */
+static int64_t nuni_host_park(int64_t handle, nuni_w place) {
+    int fd = nuni_fd(handle);
+    nuni_file *file = fd < 0 ? NULL : nuni_file_of(fd);
+    if (file == NULL || file->once || file->back || file->gone || file->reader || file->writer || !nuni_watch(fd)
+        || file->use >> 1 >= UINT32_MAX - 1) {
+        nuni_drop(place);
+        nuni_host_close(handle);
+        return 0;
+    }
+    if (nuni_parked.count == NUNI_PARKED) {
+        nuni_park **last = &nuni_parked.first;
+        while ((*last)->next) last = &(*last)->next;
+        nuni_unpark_at(last, 1);
+    }
+    file->use += 2;
+    atomic_store_explicit(&nuni_slot_of(fd)->use, file->use, memory_order_release);
+#ifdef NUNI_TLS
+    nuni_tls_move(fd, file->use);
+#endif
+    handle = nuni_handle(fd, file->use);
+    struct epoll_event e = {.events = EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET, .data.u64 = (uint64_t)handle};
+    if (epoll_ctl(nuni_host.epoll, EPOLL_CTL_MOD, fd, &e) != 0) nuni_internal("epoll");
+    nuni_park *p = nuni_need(malloc(sizeof *p));
+    *p = (nuni_park){nuni_parked.first, handle, nuni_clock() + NUNI_PARK_TIME, place};
+    nuni_parked.first = p;
+    nuni_parked.count++;
+    file->parked = 1;
+    return 0;
+}
+
+/* A connection to `place` that was kept and is still open, its number then 1; or -1. */
+static int64_t nuni_host_unpark(nuni_w place) {
+    int64_t found = -1;
+    nuni_unpark_old();
+    for (nuni_park **at = &nuni_parked.first; *at && found < 0;) {
+        nuni_park *p = *at;
+        int64_t size = nuni_str_len(place);
+        if (nuni_str_len(p->place) != size || memcmp(nuni_str_bytes(p->place), nuni_str_bytes(place), (size_t)size) != 0) {
+            at = &p->next;
+            continue;
+        }
+        int64_t handle = p->handle;
+        /* It has nothing to say but its end, or a word of TLS's own. */
+        char byte;
+        int fd = nuni_fd(handle);
+        int fine = nuni_file_read(fd, &byte, 1) < 0 && errno == EAGAIN;
+        nuni_unpark_at(at, !fine);
+        if (!fine) continue;
+        nuni_file_of(fd)->note = 1;
+        found = handle;
+    }
+    return found;
+}
+
 static void nuni_poll(int timeout) {
     struct epoll_event events[256];
     int n = epoll_wait(nuni_host.epoll, events, 256, timeout);
@@ -2173,6 +2291,10 @@ static void nuni_poll(int timeout) {
         }
         if (what & (EPOLLRDHUP | EPOLLHUP | EPOLLERR)) {
             file->gone = 1;
+            if (file->parked) {
+                nuni_unpark_gone((int64_t)handle);
+                continue;
+            }
             if (file->hangup) {
                 nuni_answer(file->hangup, 0, nuni_no_text());
                 file->hangup = NULL;
@@ -2263,6 +2385,10 @@ static void nuni_wait_more(void) {
             left = left < 0 ? 0 : left > 1e9 ? 1e9 : ceil(left);
         }
     }
+    if (nuni_parked.first && left != 0) {
+        double end = nuni_unpark_old();
+        if (end >= 0 && (left < 0 || end < left)) left = end;
+    }
     if (nuni_draining && nuni_host.root && nuni_servers > 0) {
         double end = nuni_drain_until - nuni_clock();
         end = end < 0 ? 0 : ceil(end);
@@ -2273,12 +2399,16 @@ static void nuni_wait_more(void) {
         double now = nuni_clock();
         while (nuni_host.ntimers && nuni_host.timers[0]->wakes <= now) {
             nuni_fiber *f = nuni_host.timers[0];
-            int reads = f->waits == NUNI_READS;
+            int reads = f->waits == NUNI_READS, connects = f->waits == NUNI_WRITES;
             if (reads) {
                 nuni_files[f->fd].reader = NULL;
                 nuni_drop(f->text);
+            } else if (connects) {
+                nuni_files[f->fd].writer = NULL;
+                nuni_host_close(f->code);
+                f->holds = 0;
             }
-            nuni_answer(f, reads ? -ETIMEDOUT : 0, nuni_no_text());
+            nuni_answer(f, reads || connects ? -ETIMEDOUT : 0, nuni_no_text());
         }
     }
 }
@@ -2286,6 +2416,7 @@ static void nuni_wait_more(void) {
 /* What this thread waited with, but its event: others may be about to wake it. */
 static void nuni_loop_end(void) {
     nuni_children_end();
+    while (nuni_parked.first) nuni_unpark_at(&nuni_parked.first, 1);
     close(nuni_host.epoll);
     free(nuni_files);
     free(nuni_host.timers);
@@ -2305,6 +2436,7 @@ static void nuni_host_run(void) {
         nuni_run_ready();
         if (nuni_host.root) nuni_wait_more();
     }
+    while (nuni_parked.first) nuni_unpark_at(&nuni_parked.first, 1);
     nuni_children_end();
     nuni_flush();
 #ifndef NUNI_CHECK /* It ends as any other, to be checked. */

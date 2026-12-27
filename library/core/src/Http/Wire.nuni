@@ -1,0 +1,604 @@
+module Http.Wire exposing
+    ( sendText, sendBytes, sendPair, sendExactly, sendChunks, clean, isFraming
+    , parseHeaders, isToken, endOfHead, named, find, piece, size
+    , Wait(..), timeOf, receive, giveBack
+    , sizeNext, broken, bodyStart, skipBody, lineNext, skipped
+    )
+
+{-| Messages of HTTP/1.1 as they go over a connection, for both of its ends. A program cannot import it.
+-}
+
+import Basics exposing (..)
+import Bytes exposing (Bytes)
+import Char exposing (Char)
+import Host exposing (Step(..), Stream(..))
+import List exposing ((::))
+import Maybe exposing (Maybe(..))
+import Size
+import Stream
+import String exposing (String)
+import Task exposing (Task)
+
+
+
+-- SENDING
+
+
+sendText : x -> Int -> String -> Task x ()
+sendText gone fd content =
+    Host.ask (Host.send fd content) (\_ -> gone) (\_ _ -> ())
+
+
+sendBytes : x -> Int -> Bytes -> Task x ()
+sendBytes gone fd (Host.Bytes content) =
+    sendText gone fd content
+
+
+sendPair : x -> Int -> String -> Bytes -> Task x ()
+sendPair gone fd head (Host.Bytes body) =
+    Host.ask (Host.sendPair fd head body) (\_ -> gone) (\_ _ -> ())
+
+
+{-| As many bytes as the header says, neither more nor fewer: `short` if the stream has not so many.
+-}
+sendExactly : { gone : x, short : x } -> Int -> Int -> Task x (Step x Bytes) -> Task x ()
+sendExactly why fd left from =
+    if left <= 0 then
+        Task.succeed ()
+
+    else
+        from
+            |> Task.andThen
+                (\step ->
+                    case step of
+                        End ->
+                            Task.fail why.short
+
+                        More pieces next ->
+                            let
+                                some =
+                                    Bytes.slice 0 left (Bytes.concat pieces)
+                            in
+                            sendBytes why.gone fd some
+                                |> Task.andThen (\_ -> sendExactly why fd (left - Bytes.width some) next)
+
+                        Bulk bulk ->
+                            Host.Task
+                                (\ok err ->
+                                    Host.transfer bulk.from
+                                        fd
+                                        left
+                                        (\n _ ->
+                                            if n == -38 then
+                                                let
+                                                    (Host.Task run) =
+                                                        sendExactly why fd left bulk.pieces
+                                                in
+                                                run ok err
+
+                                            else if n == left then
+                                                ok ()
+
+                                            else if n < -1000 then
+                                                err why.gone
+
+                                            else
+                                                err (Maybe.withDefault why.short (if n < 0 then bulk.failure (negate n) else Nothing))
+                                        )
+                                )
+                )
+
+
+{-| `before` ends the last chunk.
+-}
+sendChunks : x -> Int -> String -> Task x (Step x Bytes) -> Task x ()
+sendChunks gone fd before from =
+    from
+        |> Task.andThen
+            (\step ->
+                case step of
+                    End ->
+                        sendText gone fd (before ++ "0\u{000D}\n\u{000D}\n")
+
+                    More pieces next ->
+                        let
+                            content =
+                                case pieces of
+                                    [ one ] ->
+                                        one
+
+                                    _ ->
+                                        Bytes.concat pieces
+                        in
+                        if Bytes.width content == 0 then
+                            sendChunks gone fd before next
+
+                        else
+                            sendPair gone fd (before ++ hex (Bytes.width content) "" ++ "\u{000D}\n") content
+                                |> Task.andThen (\_ -> sendText gone fd "\u{000D}\n")
+                                |> Task.andThen (\_ -> sendChunks gone fd "" next)
+
+                    Bulk { pieces } ->
+                        sendChunks gone fd before pieces
+            )
+
+
+hex : Int -> String -> String
+hex n after =
+    if n < 16 then
+        hexOf n ++ after
+
+    else
+        hex (n // 16) (hexOf (modBy 16 n) ++ after)
+
+
+hexOf : Int -> String
+hexOf n =
+    piece n (n + 1) "0123456789abcdef"
+
+
+{-| A header without line breaks: a value from a client must not start another header.
+-}
+clean : String -> String
+clean value =
+    if String.contains "\u{000D}" value || String.contains "\n" value then
+        String.filter (\c -> c /= '\u{000D}' && c /= '\n') value
+
+    else
+        value
+
+
+{-| Whether a header says where the message ends, which is for the server to say.
+-}
+isFraming : String -> Bool
+isFraming name =
+    let
+        length =
+            size name
+    in
+    (length == 14 || length == 17 || length == 10)
+        && List.member (String.toLower name) [ "content-length", "transfer-encoding", "connection" ]
+
+
+
+-- HEADERS
+
+
+parseHeaders : List String -> List ( String, String ) -> Maybe (List ( String, String ))
+parseHeaders lines headers =
+    case lines of
+        [] ->
+            Just headers
+
+        line :: rest ->
+            case Bytes.indexOf colon 0 (Bytes.fromString line) of
+                Nothing ->
+                    Nothing
+
+                Just i ->
+                    let
+                        name =
+                            piece 0 i line
+                    in
+                    if i == 0 || not (String.all isToken name) then
+                        Nothing
+
+                    else
+                        parseHeaders rest
+                            (List.push ( String.toLower name, String.trim (piece (i + 1) (size line) line) ) headers)
+
+
+colon : Bytes
+colon =
+    Bytes.fromString ":"
+
+
+{-| Whether a header's name may have a character. A space or a control in one is how requests are smuggled.
+-}
+isToken : Char -> Bool
+isToken char =
+    let
+        code =
+            Char.toCode char
+    in
+    code > 32 && code < 127 && char /= '(' && char /= ')' && char /= '"' && char /= ',' && char /= '/'
+
+
+endOfHead : Bytes
+endOfHead =
+    Bytes.fromString "\u{000D}\n\u{000D}\n"
+
+
+endOfLine : Bytes
+endOfLine =
+    Bytes.fromString "\u{000D}\n"
+
+
+{-| A request's names are in lower case, a response's as its maker wrote them.
+-}
+named : String -> List ( String, String ) -> Maybe String
+named name headers =
+    case headers of
+        [] ->
+            Nothing
+
+        ( key, value ) :: rest ->
+            if key == name || String.length key == String.length name && String.toLower key == name then
+                Just value
+
+            else
+                named name rest
+
+
+find : String -> List ( String, String ) -> Maybe String
+find name pairs =
+    case pairs of
+        [] ->
+            Nothing
+
+        ( key, value ) :: rest ->
+            if key == name then
+                Just value
+
+            else
+                find name rest
+
+
+
+-- BODIES
+
+
+{-| What the number kept with a descriptor says of the request's body, if it is not the bytes left of it, or of its
+chunk: a chunk's size comes next, or the end of a line and then that, or what came is not a body.
+-}
+sizeNext : Int
+sizeNext =
+    -1
+
+
+lineNext : Int
+lineNext =
+    -2
+
+
+broken : Int
+broken =
+    -3
+
+
+{-| The rest of a body with a length can be read into one string.
+-}
+bodyStart : Wait -> Int -> Bool -> Task Stream.Error (Step Stream.Error Bytes)
+bodyStart wait fd chunked =
+    if chunked then
+        bodyStep wait fd True
+
+    else
+        Task.succeed
+            (Bulk
+                { from = -1
+                , most = max 0 (Host.noted fd)
+                , failure = \_ -> Just Stream.Closed
+                , pieces = bodyStep wait fd False
+                , whole = Just (restOf wait fd Bytes.empty)
+                }
+            )
+
+
+restOf : Wait -> Int -> Bytes -> Task Stream.Error (List Bytes)
+restOf wait fd before =
+    Task.defer
+        (\_ ->
+            let
+                left =
+                    Host.noted fd
+
+                -- As in `bodyStep`: what a cancelled read got is lost.
+                _ =
+                    if left > 0 then Host.note fd broken else 0
+
+                goOn come =
+                    let
+                        _ =
+                            Host.note fd (left - (Bytes.width come - Bytes.width before))
+                    in
+                    restOf wait fd come
+            in
+            if left == 0 then
+                Task.succeed [ before ]
+
+            else if left < 0 then
+                Task.fail Stream.Closed
+
+            else if Bytes.width before == 0 then
+                -- What came with the head, or some more.
+                receive wait fd (min left 65536) |> Task.andThen goOn
+
+            else
+                receiveInto wait fd before (min left 16777216) |> Task.andThen goOn
+        )
+
+
+bodyStep : Wait -> Int -> Bool -> Task Stream.Error (Step Stream.Error Bytes)
+bodyStep wait fd chunked =
+    Task.defer
+        (\_ ->
+            let
+                left =
+                    Host.noted fd
+
+                -- A cancelled read can lose part of a chunk line. Only reuse the connection
+                -- once a complete step has recorded where to resume.
+                _ =
+                    if left /= 0 then Host.note fd broken else 0
+            in
+            if left == 0 then
+                Task.succeed End
+
+            else if left > 0 then
+                receive wait fd (min left 262144)
+                    |> Task.andThen
+                        (\piece_ ->
+                            let
+                                after =
+                                    left - Bytes.width piece_
+
+                                _ =
+                                    Host.note fd
+                                        (if after == 0 && chunked then
+                                            lineNext
+
+                                         else
+                                            after
+                                        )
+                            in
+                            Task.succeed (More [ piece_ ] (bodyStep wait fd chunked))
+                        )
+
+            else if left == lineNext then
+                lineOf wait fd Bytes.empty
+                    |> Task.andThen
+                        (\line ->
+                            if line == "" then
+                                chunkFrom wait fd
+
+                            else
+                                refuse fd
+                        )
+
+            else if left == sizeNext then
+                chunkFrom wait fd
+
+            else
+                -- A read was cancelled in it, or the connection is not this body's any more.
+                Task.fail Stream.Closed
+        )
+
+
+chunkFrom : Wait -> Int -> Task Stream.Error (Step Stream.Error Bytes)
+chunkFrom wait fd =
+    lineOf wait fd Bytes.empty
+        |> Task.andThen
+            (\line ->
+                case chunkSize line of
+                    Nothing ->
+                        refuse fd
+
+                    Just 0 ->
+                        trailers wait fd 0
+
+                    Just length ->
+                        let
+                            _ =
+                                Host.note fd length
+                        in
+                        bodyStep wait fd True
+            )
+
+
+trailers : Wait -> Int -> Int -> Task Stream.Error (Step Stream.Error Bytes)
+trailers wait fd count =
+    lineOf wait fd Bytes.empty
+        |> Task.andThen
+            (\line ->
+                if line == "" then
+                    let
+                        _ =
+                            Host.note fd 0
+                    in
+                    Task.succeed End
+
+                else if count > 100 then
+                    refuse fd
+
+                else
+                    trailers wait fd (count + 1)
+            )
+
+
+refuse : Int -> Task Stream.Error a
+refuse fd =
+    let
+        _ =
+            Host.note fd broken
+    in
+    Task.fail notABody
+
+
+notABody : Stream.Error
+notABody =
+    Stream.Failed "the body is not as HTTP has it"
+
+
+{-| A short line. What comes after it is given back.
+-}
+lineOf : Wait -> Int -> Bytes -> Task Stream.Error String
+lineOf wait fd before =
+    receive wait fd 65536
+        |> Task.andThen
+            (\come ->
+                let
+                    all =
+                        Bytes.append before come
+                in
+                case Bytes.indexOf endOfLine 0 all of
+                    Just end ->
+                        let
+                            _ =
+                                giveBack fd (Bytes.slice (end + 2) (Bytes.width all) all)
+                        in
+                        Task.succeed (Bytes.toStringLossy (Bytes.slice 0 end all))
+
+                    Nothing ->
+                        if Bytes.width all > 4096 then
+                            refuse fd
+
+                        else
+                            lineOf wait fd all
+            )
+
+
+{-| The digits of a chunk's length, before any extension.
+-}
+chunkSize : String -> Maybe Int
+chunkSize line =
+    let
+        digits =
+            case Bytes.indexOf (Bytes.fromString ";") 0 (Bytes.fromString line) of
+                Just i ->
+                    String.trim (piece 0 i line)
+
+                Nothing ->
+                    String.trim line
+    in
+    if digits == "" || size digits > 8 then
+        Nothing
+
+    else
+        List.foldl
+            (\byte total -> Maybe.map2 (\digit sum -> 16 * sum + digit) (hexDigit byte) total)
+            (Just 0)
+            (Bytes.toList (Bytes.fromString digits))
+
+
+hexDigit : Int -> Maybe Int
+hexDigit byte =
+    if byte >= 48 && byte <= 57 then
+        Just (byte - 48)
+
+    else if byte >= 97 && byte <= 102 then
+        Just (byte - 87)
+
+    else if byte >= 65 && byte <= 70 then
+        Just (byte - 55)
+
+    else
+        Nothing
+
+
+{-| Whether the next request can come, after what the handler left of a body, if that is little.
+-}
+skipBody : Wait -> Int -> Bool -> Bool -> Task Never Bool
+skipBody wait fd chunked keep =
+    if not keep then
+        Task.succeed False
+
+    else if Host.noted fd == 0 then
+        Task.succeed True
+
+    else
+        Plain (bodyStep wait fd chunked)
+            |> Stream.limit (Size.bytes skipped) Stream.Closed
+            |> Stream.fold (\_ _ -> True) True
+            |> Task.onError (\_ -> Task.succeed False)
+
+
+
+-- RECEIVING
+
+
+{-| How long to wait for more, in milliseconds: so long each time, or until a time on the clock of `Host.elapsed`.
+-}
+type Wait
+    = Each Float
+    | Until Float
+
+
+timeOf : Wait -> Float
+timeOf wait =
+    case wait of
+        Each ms ->
+            ms
+
+        Until time ->
+            time - Host.elapsed 0
+
+
+skipped : Int
+skipped =
+    262144
+
+
+{-| Some bytes, if they come in time.
+-}
+receive : Wait -> Int -> Int -> Task Stream.Error Bytes
+receive wait fd most =
+    Host.Task
+        (\ok err ->
+            let
+                ms =
+                    timeOf wait
+            in
+            if ms > 0 then
+                Host.receive fd most ms (received ok err)
+
+            else
+                err Stream.TimedOut
+        )
+
+
+{-| `before` and some bytes after it.
+-}
+receiveInto : Wait -> Int -> Bytes -> Int -> Task Stream.Error Bytes
+receiveInto wait fd (Host.Bytes before) most =
+    Host.Task
+        (\ok err ->
+            let
+                ms =
+                    timeOf wait
+            in
+            if ms > 0 then
+                Host.receiveInto fd before most ms (received ok err)
+
+            else
+                err Stream.TimedOut
+        )
+
+
+received : (Bytes -> Int) -> (Stream.Error -> Int) -> Int -> String -> Int
+received ok err count come =
+    if count > 0 then
+        ok (Host.Bytes come)
+
+    else if count == -110 then
+        err Stream.TimedOut
+
+    else
+        err Stream.Closed
+
+
+giveBack : Int -> Bytes -> Int
+giveBack fd (Host.Bytes rest) =
+    Host.putBack fd rest
+
+
+{-| Part of a string between two bytes, where characters start.
+-}
+piece : Int -> Int -> String -> String
+piece from to string =
+    Bytes.toStringLossy (Bytes.slice from to (Bytes.fromString string))
+
+
+size : String -> Int
+size string =
+    Bytes.width (Bytes.fromString string)

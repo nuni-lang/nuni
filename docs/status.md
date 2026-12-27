@@ -6,7 +6,7 @@ and against what, is in the [performance log](perf-log.md); what was awkward is 
 **Works**
 
 - The language: Elm's syntax and types, [type classes](classes.md) and [`do`](do.md).
-- The library: files, processes, TCP, HTTP servers, JSON, SQLite, [streams](streams.md), [time](time.md), shared state (`Cell`) and
+- The library: files, processes, TCP, HTTP servers and [clients](http-client.md), JSON, SQLite, [streams](streams.md), [time](time.md), shared state (`Cell`) and
   [queues](queue.md). `List` is [blocks of elements](list.md), `Dict` and `Set` are found by hashes and in no order.
 - All cores: an HTTP server uses them by itself, a computation with [`List.parallelMap`](parallel.md),
   and a long one beside a server's requests with `Task.compute`.
@@ -18,6 +18,7 @@ and against what, is in the [performance log](perf-log.md); what was awkward is 
 - `compiler`: nuni's own front end in nuni, with the same messages as the Rust one on every test program, and on all but
   about one in 200 of those damaged at random (`compare.py`).
 - `tally`: counts a site's visits, with a page of statistics. `links`: a service with sessions, on SQLite.
+- `watch`: asks addresses whether they are up, and tells a webhook when one is not.
 - `site`: makes a site of `docs/`. `grep`: finds text in files.
 
 **In short**
@@ -27,6 +28,6 @@ and against what, is in the [performance log](perf-log.md); what was awkward is 
 
 **Open**
 
-- An HTTP client, PostgreSQL.
+- PostgreSQL; forms, cookies and live events over HTTP; HTTPS in the server.
   What needed C is done: [the plan](native.md), and so are [time and specific types](time.md).
 - Endless recursion does not name its function. Unused imports are not reported.

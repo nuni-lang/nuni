@@ -66,6 +66,7 @@ type Error
     = AddressInUse
     | ConnectionRefused
     | HostNotFound
+    | TimedOut
     | Failed String
 
 
@@ -82,6 +83,9 @@ errorToString error =
 
         HostNotFound ->
             "there is no such host"
+
+        TimedOut ->
+            "nobody answered in time"
 
         Failed why ->
             why

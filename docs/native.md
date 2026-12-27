@@ -197,7 +197,7 @@ would be looked up for each: `Net.addresses` gives those of a name, and `Net.add
 Built: [time, paths and other types](time.md); hex and base64 (`Bytes.toHex`, `fromHex`, `toBase64`, `toBase64Url`, `fromBase64`, in
 `runtime/src/text.c`); `Url`, which gives what browsers do but refuses what they guess (`tests/url/compare.py` compares it with Node).
 
-Next in `nuni/core`: [the HTTP client](http-client.md), proposed; cookies, forms and escaping HTML; `List.find`, `List.unique`, `List.groupBy`; `Ord Bool`.
+Next in `nuni/core`: cookies, forms and escaping HTML; `List.unique`, `List.groupBy`; `Ord Bool`.
 
 As packages of `nuni-lang`: `parser`, `cli`, `csv`, `toml`, `markdown`, `html`, `log`, `uuid`, `websocket`, `redis`, `postgres`,
 `jwt`, `oauth`, `smtp`, `s3`.

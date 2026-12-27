@@ -105,6 +105,15 @@ static void converse(SSL *ssl) {
             said[got] = '\n';
             SSL_write(ssl, said, got + 1);
         }
+    } else if (strncmp(what, "GET ", 4) == 0) {
+        /* HTTP, for `Client.nuni`: which request of this connection it is. */
+        for (int n = 1;; n++) {
+            while (line(ssl, said, sizeof said) > 1) {}
+            if (n > 1 && strncmp(what, "GET ", 4) != 0) break;
+            snprintf(said, sizeof said, "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nrequest %d", n);
+            SSL_write(ssl, said, (int)strlen(said));
+            line(ssl, what, sizeof what);
+        }
     }
     SSL_shutdown(ssl);
 }

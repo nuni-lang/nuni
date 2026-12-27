@@ -1,0 +1,122 @@
+module Main exposing (Config, Health(..), News, after, main, watch)
+
+{-| Asks addresses whether they are up, again and again, and tells a webhook when one is not, and when it is back:
+`watch CONFIG`, where that is a file such as
+
+    { "every": 60
+    , "tell": "https://hooks.example.com/services/1234"
+    , "pages": [ "https://example.com/", "https://api.example.com/health" ]
+    }
+
+What is told is JSON with a `text`, as Slack and others like it take it. Without `tell` it is only printed.
+-}
+
+import Console
+import Duration exposing (Duration)
+import Env
+import File
+import Http.Client as Client
+import Json
+import Path
+import Task exposing (Task)
+import Url exposing (Url)
+
+
+type alias Config =
+    { every : Int, tell : Maybe Url, pages : List Url }
+
+
+{-| One failure can be a hiccup, so a page is down after two.
+-}
+type Health
+    = Up
+    | Failed
+    | Down
+
+
+type alias News =
+    { text : String }
+
+
+main : Task String ()
+main =
+    case Env.arguments of
+        [ path ] ->
+            do
+                content <- File.read (Path.from path) |> Task.mapError File.errorToString
+                config <- Json.decode content |> Result.mapError Json.errorToString |> Task.fromResult
+                watch config
+
+        _ ->
+            Task.fail "usage: watch CONFIG"
+
+
+{-| All pages at the same time, for ever.
+-}
+watch : Config -> Task String ()
+watch config =
+    List.map (\page -> turns config page Up) config.pages
+        |> Task.concurrent
+        |> Task.map (\_ -> ())
+
+
+turns : Config -> Url -> Health -> Task x ()
+turns config page health =
+    do
+        result <- ask page |> Task.attempt
+        let
+            ( now, news ) =
+                after page result health
+        case news of
+            Just some ->
+                tell config.tell some
+
+            Nothing ->
+                Task.succeed ()
+        Task.sleep (Duration.seconds (max 1 config.every))
+        turns config page now
+
+
+ask : Url -> Task Client.Error ()
+ask page =
+    Client.get page
+        |> Client.withTimeout (Duration.seconds 10)
+        |> Client.send
+
+
+{-| How a page is after one more answer, and what there is to tell of it.
+-}
+after : Url -> Result Client.Error () -> Health -> ( Health, Maybe News )
+after page result health =
+    case ( result, health ) of
+        ( Ok (), Down ) ->
+            ( Up, Just { text = Url.toString page ++ " is back" } )
+
+        ( Ok (), _ ) ->
+            ( Up, Nothing )
+
+        ( Err _, Up ) ->
+            ( Failed, Nothing )
+
+        ( Err error, Failed ) ->
+            ( Down, Just { text = Url.toString page ++ " is down: " ++ Client.errorToString error } )
+
+        ( Err _, Down ) ->
+            ( Down, Nothing )
+
+
+{-| A webhook that does not answer is no reason to stop watching.
+-}
+tell : Maybe Url -> News -> Task x ()
+tell hook news =
+    do
+        Console.print news.text
+        case hook of
+            Nothing ->
+                Task.succeed ()
+
+            Just url ->
+                Client.post url
+                    |> Client.withJson news
+                    |> Client.send
+                    |> Task.onError (\error -> Console.printError ("the webhook: " ++ Client.errorToString error))
