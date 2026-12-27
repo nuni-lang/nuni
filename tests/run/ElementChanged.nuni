@@ -103,6 +103,41 @@ maybe i grid =
             [] :: grid
 
 
+{-| It is given on in something new. With a copy for each, many of these would take minutes.
+-}
+add : List String -> Int -> List ( String, Tree ) -> List ( String, Tree )
+add path n entries =
+    case path of
+        [] ->
+            entries
+
+        name :: rest ->
+            changeOr
+                (\found ->
+                    case found of
+                        Just (Leaf xs) ->
+                            Leaf (List.push n xs)
+
+                        Just (Node children) ->
+                            Node (List.update (List.length rest) (\child -> add [ name ] n [ ( name, child ) ] |> List.map Tuple.second |> Node) children)
+
+                        Nothing ->
+                            Leaf [ n ]
+                )
+                name
+                entries
+
+
+changeOr : (Maybe Tree -> Tree) -> String -> List ( String, Tree ) -> List ( String, Tree )
+changeOr f name entries =
+    case List.indexOf name (List.map Tuple.first entries) of
+        Just i ->
+            List.update i (\( key, tree ) -> ( key, f (Just tree) )) entries
+
+        Nothing ->
+            List.push ( name, f Nothing ) entries
+
+
 main : String
 main =
     let
@@ -121,4 +156,11 @@ main =
         , Debug.toString (swap 2 2 grid)
         , Debug.toString (List.foldl maybe grid [ 0, 1, 2, 3, 4, -1, 0, 3 ])
         , Debug.toString grid
+        , Debug.toString (add [ "a", "b" ] 3 [ ( "b", Leaf [] ), ( "a", Node [ Leaf [ 1 ], Leaf [ 2 ] ] ) ])
+        , case List.foldl (add [ "a" ]) [ ( "b", Leaf [ 1 ] ) ] (List.range 1 2000) of
+            [ _, ( _, Leaf xs ) ] ->
+                String.fromInt (List.length xs)
+
+            _ ->
+                "?"
         ]

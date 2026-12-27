@@ -2564,7 +2564,7 @@ static int64_t nuni_bytes_find(nuni_w sub, nuni_w s, int64_t from) {
  * thread keeps the last ones, as a parser asks for the same few again and again. */
 typedef unsigned char nuni_v16 __attribute__((vector_size(16)));
 
-enum { NUNI_SETS = 8, NUNI_SET_NAME = 64, NUNI_RANGES = 8 };
+enum { NUNI_SETS = 8, NUNI_SET_NAME = 128, NUNI_RANGES = 8 };
 
 typedef struct {
     nuni_v16 from[NUNI_RANGES], span[NUNI_RANGES];

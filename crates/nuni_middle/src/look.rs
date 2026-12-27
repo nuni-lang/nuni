@@ -143,7 +143,8 @@ impl All {
                         _ => true,
                     };
                     if changes {
-                        change(part(a), wholes);
+                        // Also in something new, as `f (Just x)` gives it.
+                        each_operand(a, &mut |a| change(part(a), wholes));
                     }
                 }
             }
@@ -336,6 +337,14 @@ impl All {
 /// Whether `v` holds nothing that could be changed in place.
 fn is_plain(program: &Program, v: Var) -> bool {
     matches!(program.core.types[program.type_of(v)], Type::Int | Type::Float | Type::Char)
+}
+
+/// `t`, or what it is made of.
+fn each_operand(t: &Term, f: &mut impl FnMut(&Term)) {
+    match &t.kind {
+        Kind::Con(_, xs) | Kind::Record(xs) => xs.iter().for_each(|x| each_operand(x, f)),
+        _ => f(t),
+    }
 }
 
 /// What is evaluated for `t`, in order, before it is made or called.

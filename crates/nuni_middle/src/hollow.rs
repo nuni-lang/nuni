@@ -3,9 +3,14 @@
 //! Nobody reads the list before it has the new element: it is given a hole in its place, which
 //! leaves `f` with the only reference if no one else held the list. If someone did, the list is
 //! copied then and not at the end.
+//!
+//! The same for a field: `{ r | x = … r.x … }` reads the fields it keeps when the new one is there, so
+//! `r` holds the old one until then. Code without decisions reads them early by itself
+//! ([`crate::early()`]); else they are read here first, and the record is made anew of them, in its
+//! old place.
 
 use nuni_base::hash::FxHashMap as HashMap;
-use nuni_base::NO_NAME;
+use nuni_base::{NO_NAME, Symbol};
 use nuni_core::{Core, DefId, Prim, Type};
 
 use crate::look::All;
@@ -19,11 +24,94 @@ pub fn hollow(core: &Core, roots: &[DefId]) -> (Core, Vec<DefId>) {
         for d in 0..program.defs.len() {
             let d = DefId(d as u32);
             let mut body = std::mem::replace(&mut program.defs[d].body, Term::new(Kind::Fail, core.defs[d].ty, Default::default()));
+            fields(&mut program, &mut body);
             term(&mut program, &all, &mut body);
             program.defs[d].body = body;
         }
         (program.core(), roots.to_vec())
     })
+}
+
+/// Reads all fields of a record before what decides on a new one and looks at the old.
+fn fields(program: &mut Program, t: &mut Term) {
+    if let Some(of) = changed_after_choice(t) {
+        let ty = program.type_of(of);
+        let Type::Record(names, _) = &program.core.types[ty] else {
+            unreachable!("a checked update")
+        };
+        let names = names.clone();
+        let read: Vec<(Symbol, Var, Term)> = names
+            .iter()
+            .map(|&name| {
+                let (_, field) = program.core.types.field(ty, name).expect("a field");
+                (
+                    name,
+                    program.var(NO_NAME, field),
+                    Term::new(Kind::Access { of, field: name }, field, t.span),
+                )
+            })
+            .collect();
+        apart(t, of, &read);
+        for (_, x, value) in read.into_iter().rev() {
+            let rest = std::mem::replace(t, Term::new(Kind::Fail, t.ty, t.span));
+            *t = Term::new(Kind::Let(x, Box::new(value), Box::new(rest)), t.ty, t.span);
+        }
+    }
+    t.each_child_mut(|x| fields(program, x));
+}
+
+/// The record that `t`, `let … in { r | … }`, changes, if there is a decision before that and `t` uses
+/// `r` for nothing but its fields, one that is changed among them.
+fn changed_after_choice(t: &Term) -> Option<Var> {
+    let mut last = t;
+    while let Kind::Let(_, _, body) = &last.kind {
+        last = body;
+    }
+    let Kind::Update { of, fields } = &last.kind else { return None };
+    let (mut whole, mut old, mut decides) = (0, false, false);
+    each(t, &mut |x| match &x.kind {
+        Kind::Access { of: v, field } if v == of => {
+            old |= fields.iter().any(|(name, _)| name == field)
+        }
+        Kind::Let(v, ..) if v == of => whole += 2,
+        Kind::Var(v) | Kind::Field { of: v, .. } | Kind::Update { of: v, .. } if v == of => {
+            whole += 1
+        }
+        Kind::Switch(v, _) => {
+            decides = true;
+            whole += usize::from(v == of);
+        }
+        _ => {}
+    });
+    (whole == 1 && old && decides).then_some(*of)
+}
+
+fn each(t: &Term, f: &mut impl FnMut(&Term)) {
+    f(t);
+    t.each_child(|x| each(x, f));
+}
+
+/// `t` with the fields of `of` that were read before.
+fn apart(t: &mut Term, of: Var, read: &[(Symbol, Var, Term)]) {
+    t.each_child_mut(|x| apart(x, of, read));
+    let span = t.span;
+    match &mut t.kind {
+        Kind::Access { of: v, field } if *v == of => {
+            let (_, x, _) = read.iter().find(|(name, ..)| name == field).expect("a field");
+            t.kind = Kind::Var(*x);
+        }
+        Kind::Update { of: v, fields } if *v == of => {
+            let mut new = std::mem::take(fields);
+            let all = read.iter().map(|(name, x, value)| {
+                match new.iter().position(|(field, _)| field == name) {
+                    Some(k) => new.swap_remove(k).1,
+                    None => Term::new(Kind::Var(*x), value.ty, span),
+                }
+            });
+            t.kind = Kind::Record(all.collect());
+        }
+        _ => {}
+    }
 }
 
 fn term(program: &mut Program, all: &All, t: &mut Term) {

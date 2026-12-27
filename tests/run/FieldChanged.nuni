@@ -1,0 +1,123 @@
+module Main exposing (main)
+
+{- A field is changed in its record, with a decision on the way: it is taken out while that is done, unless someone else can see. With a copy for each
+change many of these would take minutes.
+-}
+
+
+type alias State =
+    { stack : List { name : String, inner : List Int }, done : List Int, count : Int, note : Maybe String }
+
+
+type Step
+    = Open String
+    | Add Int
+    | Close
+    | Note String
+
+
+start : State
+start =
+    { stack = [], done = [], count = 0, note = Nothing }
+
+
+step : Step -> State -> State
+step what state =
+    case what of
+        Open name ->
+            { state | stack = { name, inner = [] } :: state.stack, count = state.count + 1 }
+
+        Add n ->
+            { state
+                | stack =
+                    case state.stack of
+                        top :: rest ->
+                            if n < 0 then
+                                rest
+
+                            else
+                                { top | inner = List.push n top.inner } :: rest
+
+                        [] ->
+                            []
+                , count =
+                    if n > 5 then
+                        state.count + 1
+
+                    else
+                        state.count
+            }
+
+        Close ->
+            { state
+                | done =
+                    case state.stack of
+                        top :: _ ->
+                            List.push (List.sum top.inner) state.done
+
+                        [] ->
+                            state.done
+                , stack = List.drop 1 state.stack
+            }
+
+        Note text ->
+            if text == "" then
+                state
+
+            else
+                { state | note = Just (Maybe.withDefault "" state.note ++ text) }
+
+
+{-| The record as it was is still wanted. -}
+both : State -> ( State, State )
+both state =
+    ( { state
+        | done =
+            if state.count > 2 then
+                List.push state.count state.done
+
+            else
+                []
+      }
+    , state
+    )
+
+
+{-| All fields but one, and one that looks at another that changes. -}
+swap : State -> State
+swap state =
+    { state
+        | done =
+            case state.stack of
+                top :: _ ->
+                    top.inner
+
+                [] ->
+                    [ 0 ]
+        , stack =
+            case state.done of
+                n :: _ ->
+                    [ { name = String.fromInt n, inner = state.done } ]
+
+                [] ->
+                    state.stack
+    }
+
+
+main : String
+main =
+    let
+        steps =
+            [ Open "a", Add 1, Open "b", Note "x", Add 7, Add 2, Note "", Close, Add 3, Note "y", Open "c", Add 4, Add -1, Add 5, Close, Open "d" ]
+
+        last =
+            List.foldl step start steps
+    in
+    String.join "\n"
+        [ Debug.toString last
+        , Debug.toString (both last)
+        , Debug.toString (swap last)
+        , Debug.toString (swap (swap last))
+        , List.foldl (\n -> step (Add n)) (step (Open "many") start) (List.range 1 2000) |> step Close |> Debug.toString
+        , Debug.toString start
+        ]

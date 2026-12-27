@@ -1,0 +1,6 @@
+{ count = 5, done = [9,9], note = Just "xy", stack = [{ inner = [], name = "d" }] }
+({ count = 5, done = [9,9,5], note = Just "xy", stack = [{ inner = [], name = "d" }] },{ count = 5, done = [9,9], note = Just "xy", stack = [{ inner = [], name = "d" }] })
+{ count = 5, done = [], note = Just "xy", stack = [{ inner = [9,9], name = "9" }] }
+{ count = 5, done = [9,9], note = Just "xy", stack = [{ inner = [9,9], name = "9" }] }
+{ count = 1996, done = [2001000], note = Nothing, stack = [] }
+{ count = 0, done = [], note = Nothing, stack = [] }
