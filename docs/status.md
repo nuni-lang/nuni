@@ -28,6 +28,6 @@ and against what, is in the [performance log](perf-log.md); what was awkward is 
 
 **Open**
 
-- PostgreSQL; forms, cookies and live events over HTTP; HTTPS in the server.
+- Pages, forms and cookies: [proposed](web-pages.md). Files in forms, live events for the client, HTTPS in the server, PostgreSQL.
   What needed C is done: [the plan](native.md), and so are [time and specific types](time.md).
 - Endless recursion does not name its function. Unused imports are not reported.

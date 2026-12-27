@@ -1,0 +1,127 @@
+# Pages, forms and cookies
+
+A proposal of 2026-12-27, not built yet. The signatures of `Http` and a small part of `Html` have been checked by the compiler, with
+empty functions or simple ones. `tally` wrote all of this by hand, `site` a second `Html`.
+
+```nuni
+import Html exposing (Html, text)
+import Html.Attributes as Attr
+
+
+page : List Comment -> String
+page comments =
+    Html.document { language = "en", title = "Guests", head = [] }
+        [ Html.main []
+            [ Html.h1 [] [ text "Guests" ]
+            , Html.ul [ Attr.class "comments" ] (List.map comment comments)
+            , Html.form [ Attr.method "post", Attr.action "/comments" ]
+                [ Html.input [ Attr.type "text", Attr.name "words", Attr.required True ]
+                , Html.button [] [ text "Send" ]
+                ]
+            ]
+        ]
+
+
+comment : Comment -> Html
+comment { author, words } =
+    Html.li [] [ text (author ++ ": " ++ words) ]
+
+
+create : Request -> Task Never Response
+create request =
+    (do
+        form <- Http.readForm (Size.kilobytes 4) request
+        save (Http.field "words" form |> Maybe.withDefault "")
+        Task.succeed (Http.redirect "/")
+    )
+        |> Task.onError Task.succeed
+```
+
+## Html: Elm's, without the virtual DOM
+
+What a page looks like in code is one of the best things in Elm, and nothing in it needs a browser: elements are functions, a part of a
+page is a value, and all text is escaped. So the names and the shape are Elm's, and what comes out is HTML.
+
+```nuni
+type Html                                             -- Elm's `Html msg` without `msg`: nothing here gets messages
+
+text : String -> Html                                 -- escaped
+div, p, form, label, … : List Attribute -> List Html -> Html
+input, br, img, … : List Attribute -> Html            -- those that hold nothing take no children
+element : String -> List Attribute -> List Html -> Html
+raw : String -> Html                                  -- markup as it is: from Markdown, or an SVG. Never a visitor's text
+empty : Html
+document : { language : String, title : String, head : List Html } -> List Html -> String
+toString : Html -> String                             -- a part, for a script that puts it in a page
+
+-- Html.Attributes
+
+class, id, href, name, value, … : String -> Attribute
+checked, disabled, required, … : Bool -> Attribute    -- absent if False
+classList : List ( String, Bool ) -> Attribute
+attribute : String -> String -> Attribute
+```
+
+Where it differs from Elm:
+
+- No events, `map`, `lazy` or `keyed`: they are for a page that changes while it is open.
+- `Attr.type`, not `type_`, as keywords are words where they mean nothing. `Html.main` too, once `nuni check` lets a module other than the
+  program's first have a `main`; today it refuses what `nuni run` accepts.
+- `input` and its like take no children, as they cannot have any.
+- `document` writes the doctype, the character set and the viewport, which all forget once.
+
+**What is safe.** Text and values of attributes are escaped. `href`, `src`, `action` and `formaction` leave out an address that
+begins with `javascript:`, as Elm does, since escaping does not help there. `Html.script` and `Html.style` do not exist, as their text follows other
+rules: a file does, or `raw`.
+
+**How it is built.** `Html` is a function that writes at the end of one buffer. A page is written once, however deep it is, instead of
+being joined again at each level. It will be measured against `tally`'s pages and Go's `html/template`.
+
+**Where it lives.** In a package, `nuni/html`, as [planned](native.md): it needs no C, has some 150 small functions, and grows at its own
+pace. `Http.html` takes a `String` already, so other ways to make a page are as good.
+
+## Forms
+
+```nuni
+readForm : Size -> Request -> Task Response (List ( String, String ))
+field : String -> List ( String, String ) -> Maybe String           -- the first of a name
+fields : String -> List ( String, String ) -> List String           -- all, as of checkboxes
+redirect : String -> Response                                       -- 303: what to answer to a form
+
+-- Http.Client
+
+withForm : List ( String, String ) -> Request -> Request
+```
+
+It is a list of pairs, as `Url.query` gives, in the form's order.
+
+`readForm` **refuses what another site sent** (403): a page elsewhere can post a form with the visitor's cookies. Browsers say
+where a form came from (`Sec-Fetch-Site`, or `Origin` in older ones), so no hidden fields are needed. What is not a browser says neither, and passes.
+A form that other sites may send is read with `readText`.
+
+## Cookies
+
+```nuni
+cookie : String -> Request -> Maybe String
+withCookie : { name : String, value : String, lasts : Duration, secure : Bool } -> Response -> Response
+withoutCookie : String -> Response -> Response
+```
+
+Always `HttpOnly`, `SameSite=Lax` and `Path=/`: scripts do not see it, and another site's form does not send it. `secure = True` keeps
+it to HTTPS. It is asked for as neither answer is always right: a server behind a proxy with HTTPS wants it, and one in a home network without
+HTTPS loses all its cookies by it. For others there is `withHeader "Set-Cookie"`.
+
+`withoutCookie` sends an empty one that is over already, without `Secure`. Whether every browser then forgets one that had it is to be tried when
+this is built; if not, it asks for `secure` too.
+
+## Left out for now
+
+- **Files in forms** (`multipart/form-data`). They can be large, so they come as a stream of parts, which is a design of its own. Next after this.
+- Sessions: a random name in a cookie and a table, 20 lines in `tally`. Wait for a third program.
+- Forms read into records, with what is wrong at each field: classes could do it as for JSON. First see what programs write.
+- Pages sent while they are made. One in memory is small; `Http.stream` is there for the exception.
+- Cookies the client keeps between requests.
+
+## Programs
+
+`tally` and `site` lose their own `Html`, and `tally` its cookies and its form read as a query.
