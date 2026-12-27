@@ -276,14 +276,28 @@ Neither needs C. A certificate authority of one's own is `SSL_CERT_FILE` for now
 
 ## Left out for now
 
-`listen` (sending works: `select pg_notify('news', :text)`); `copy`; several statements in one round trip; intervals, ranges and composite types, but as `String`; several hosts;
+`copy`; several statements in one round trip; intervals, ranges and composite types, but as `String`; several hosts;
 channel binding (`SCRAM-SHA-256-PLUS`), which needs the certificate from `Tls`. PgBouncer that shares connections by transaction has to be 1.21 or newer,
 for prepared statements.
 
 ## Built
 
-As proposed. 62 tests need no server; 38 more passed with PostgreSQL 15 and 19, and with 19 in TLS. Not tried: ARM, PgBouncer. The connections are in one
+As proposed. 62 tests need no server; 47 more passed with PostgreSQL 19, and with 15 in TLS. Not tried: ARM, PgBouncer. The connections are in one
 module that nothing else looks into, `Postgres.Pool`.
+
+### Notifications
+
+Added after the proposal, and also approved:
+
+```nuni
+listen : String -> Database -> Stream Error String
+```
+
+All who listen share one connection beside the others, opened for the first of them and closed 30 s after the last; 400 clients of a server on 8 cores were tried. It
+is asked for a sign of life every 30 s, as it may break without a word: a paused server was noticed after 35 s. The streams then fail with `Lost`, and nothing is
+connected again behind the program's back, since notifications may be missing. One that lets 4 MB pile up fails too, and the others go on.
+
+Open: a program that shows a state and follows its changes has to listen first and read the state then, and the stream does not say when it has begun to listen.
 
 ### Against Go and Rust
 
