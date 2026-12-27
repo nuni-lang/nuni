@@ -16,11 +16,11 @@ macro_rules! modules {
 pub const NAME: &str = "nuni/core";
 
 /// What the others are built on, which a program cannot import: how a `Task` is made, and more.
-const INTERNAL: [&str; 3] = ["Descriptor", "Host", "Iso"];
+const INTERNAL: [&str; 4] = ["Descriptor", "Host", "Iso", "Percent"];
 
 const MODULES: &[(&str, &str)] = modules![
     "Archive", "Basics", "Bitwise", "Bytes", "Cell", "Char", "Codec", "Compress", "Console", "Crypto", "Date", "Debug", "Descriptor", "Dict", "Duration", "Env", "File", "Host", "Http", "Instant", "Iso", "Json", "List", "Maybe",
-    "Path", "Process", "Queue", "Random", "Result", "Set", "Sink", "Size", "Sqlite", "Stream", "String", "Task", "Tcp", "Tls", "Time", "Tuple", "Udp", "Zone";
+    "Path", "Percent", "Process", "Queue", "Random", "Result", "Set", "Sink", "Size", "Sqlite", "Stream", "String", "Task", "Tcp", "Tls", "Time", "Tuple", "Udp", "Url", "Zone";
     "Json.Decode": "Json/Decode.nuni", "Json.Encode": "Json/Encode.nuni",
     "Sqlite.Decode": "Sqlite/Decode.nuni", "Sqlite.Encode": "Sqlite/Encode.nuni",
 ];

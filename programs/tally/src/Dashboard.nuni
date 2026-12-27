@@ -3,7 +3,6 @@ module Dashboard exposing (View, load, period, view)
 {-| The one page there is: how many came, to what and from where.
 -}
 
-import Bytes
 import Day exposing (Day)
 import Dict
 import Html exposing (Attribute, Html, attribute, element, empty, text)
@@ -11,6 +10,7 @@ import Page
 import Sqlite exposing (Database)
 import Store exposing (Fact, Kind(..), Range, Slot)
 import Task exposing (Task)
+import Url
 
 
 
@@ -213,31 +213,8 @@ address chosen range =
                 ""
 
              else
-                "&page=" ++ percent range.path
+                "&page=" ++ Url.percentEncode range.path
             )
-
-
-{-| A text as a value in an address.
--}
-percent : String -> String
-percent value =
-    let
-        digit n =
-            String.slice n (n + 1) "0123456789ABCDEF"
-
-        plain byte =
-            (byte >= 97 && byte <= 122) || (byte >= 65 && byte <= 90) || (byte >= 45 && byte <= 57)
-    in
-    Bytes.toList (Bytes.fromString value)
-        |> List.map
-            (\byte ->
-                if plain byte then
-                    String.fromChar (Char.fromCode byte)
-
-                else
-                    "%" ++ digit (byte // 16) ++ digit (modBy 16 byte)
-            )
-        |> String.concat
 
 
 

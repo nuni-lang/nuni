@@ -195,10 +195,10 @@ would be looked up for each: `Tcp.addresses` gives those of a name, and `Tcp.add
 
 ## Then, in nuni
 
-In `nuni/core`: `Time`, which gets a proposal of its own; hex and base64; URLs; paths; the HTTP client; cookies, forms and
-escaping HTML; `List.find`, `List.unique`, `List.groupBy`; `Ord Bool`.
+Built: [time, paths and other types](time.md); hex and base64 (`Bytes.toHex`, `fromHex`, `toBase64`, `toBase64Url`, `fromBase64`, in
+`runtime/src/text.c`); `Url`, which gives what browsers do but refuses what they guess (`tests/url/compare.py` compares it with Node).
+
+Next in `nuni/core`: the HTTP client; cookies, forms and escaping HTML; `List.find`, `List.unique`, `List.groupBy`; `Ord Bool`.
 
 As packages of `nuni-lang`: `parser`, `cli`, `csv`, `toml`, `markdown`, `html`, `log`, `uuid`, `websocket`, `redis`, `postgres`,
 `jwt`, `oauth`, `smtp`, `s3`.
-
-`Time` is to be right from the start: [the proposal](time.md), which also says where the library gets more specific types.

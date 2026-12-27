@@ -618,6 +618,14 @@ prims! {
     HostUnlisten: "Host.unlisten" (Int) -> Int, "nuni_host_unlisten";
     /// Connects to a socket that is a file.
     HostConnectAt: "Host.connectAt" (String, Then) -> Int, "nuni_host_connect_at";
+    /// Bytes in base 16.
+    HostToHex: "Host.toHex" (String) -> String, "nuni_bytes_to_hex";
+    /// And back, or nothing.
+    HostFromHex: "Host.fromHex" (String) -> String, "nuni_bytes_from_hex";
+    /// Bytes in base 64, for URLs (1) or not (0).
+    HostToBase64: "Host.toBase64" (Int, String) -> String, "nuni_bytes_to_base64";
+    /// And back, or nothing.
+    HostFromBase64: "Host.fromBase64" (String) -> String, "nuni_bytes_from_base64";
     /// An address the way the runtime writes it, or nothing if a text is none.
     HostAddress: "Host.address" (String) -> String, "nuni_host_address";
     /// A socket for packets at an address: a descriptor, or an error below 0.

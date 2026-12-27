@@ -1,0 +1,49 @@
+module Main exposing (main)
+
+import Console
+import Json
+import Task exposing (Task)
+import Url exposing (Url)
+
+
+main : Task String ()
+main =
+    do
+        Task.forEach (\text -> Console.print (Debug.toString text ++ " " ++ shown (Url.fromString text)))
+            [ "https://example.org", "HTTP://Example.org:80/a/../b c?q=é#x", "https://ada:p%40ss@h:8443", "postgres://ada:secret@localhost/shop", "postgres://h", "http://[::1]:80/", "http://[::ffff:1.2.3.4]", "http://a/%zz", "http://a?b://c" ]
+        show "none"
+            (List.filterMap Url.fromString
+                [ "", "a", "/a", "//a", "http:/a", "http://", "http:///a", "://a", "1a://b", "mailto:a@b", "http://a b", "http://é.de", "http://127.1", "http://0x7f.1", "http://1.2.3.4.5", "http://01.2.3.4", "http://a:b", "http://a:65536", "http://a:99999999999999999999", "http://a/\n", "http://[1]", "http://[::1", "http://[::1]a", "http://[fe80::1%251]", "http://a@", "http://.", "http://a%2eb" ]
+            )
+        case Url.fromString "https://ada%20l:a:b@example.org:444/shop//caf%C3%A9/a%2Fb/%zz/?q=green+tea%21&q=2&=x&empty&a=b=c&%ff#top" of
+            Nothing ->
+                Console.print "?"
+
+            Just url ->
+                do
+                    show "parts" ( [ Url.scheme url, Url.host url, Url.path url ], Url.port url, Url.fragment url )
+                    show "user" (Url.user url)
+                    show "segments" (Url.segments url)
+                    show "query" (Url.query url)
+                    show "values" (List.map (\name -> Url.queryValue name url) [ "q", "empty", "none" ])
+                    Task.forEach (\link -> Console.print (Debug.toString link ++ " " ++ shown (Url.resolve link url)))
+                        [ "", "#", "x", "../x", "../../../../../../x", "/x", "//b/x", "?x", "?", "#y", "http://b", "mailto:a@b", "a:b", "./a:b", "x y", "/\\b", "\\\\b", "//", "//a b" ]
+                    show "new path" (List.map (\names -> Url.withPath names url |> Url.withQuery [] |> Url.path) [ [], [ "a/b", "c d", "é?#" ], [ "..", ".", "...", "%2e" ], [ "", "" ] ])
+                    show "new query" (Url.withQuery [ ( "a&b", "c=d+e" ), ( "é", "" ) ] url |> Url.query)
+        show "ports" (List.map (Url.fromString >> Maybe.andThen Url.port) [ "http://a", "https://a", "ws://a", "wss://a", "http://a:0", "redis://a", "redis://a:1" ])
+        show "equal" (Url.fromString "http://A:80" == Url.fromString "http://a/")
+        show "encoded" (Url.percentEncode "aZ09-._~ /?é日%+")
+        show "decoded" (List.map Url.percentDecode [ "%C3%a9+%2B", "%", "%2", "%zz", "%2g", "%ff", "é", "" ])
+        show "JSON" (Json.decodeString "[\"http://a\"]" |> Result.map (List.map Url.toString))
+        show "no JSON" (Json.decodeString "[\"a\"]" |> Result.map (List.map Url.toString) |> Result.mapError Json.errorToString)
+        show "to JSON" (Url.fromString "http://a/b" |> Maybe.map Json.encode)
+
+
+shown : Maybe Url -> String
+shown =
+    Maybe.map Url.toString >> Maybe.withDefault "none"
+
+
+show : String -> a -> Task x ()
+show what a =
+    Console.print (what ++ ": " ++ Debug.toString a)

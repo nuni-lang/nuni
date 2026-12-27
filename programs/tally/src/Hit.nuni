@@ -5,6 +5,8 @@ module Hit exposing (Hit, fromRequest, visitor)
 
 import Agent
 import Http exposing (Request)
+import Tcp
+import Url
 
 
 type alias Hit =
@@ -50,6 +52,9 @@ fromRequest request =
 visitor : Bool -> Request -> String
 visitor behindProxy request =
     let
+        client =
+            Tcp.addressToString request.client
+
         address =
             if behindProxy then
                 -- The last is the proxy's own word, in a header of its own or not. Those before it are what the client says.
@@ -59,10 +64,10 @@ visitor behindProxy request =
                     |> List.reverse
                     |> List.head
                     |> Maybe.map String.trim
-                    |> Maybe.withDefault request.client
+                    |> Maybe.withDefault client
 
             else
-                request.client
+                client
     in
     address ++ " " ++ String.left 300 (userAgent request)
 
@@ -79,12 +84,7 @@ site : String -> String
 site referrer =
     let
         host =
-            case String.split "://" referrer of
-                _ :: rest :: _ ->
-                    String.split "/" rest |> List.head |> Maybe.withDefault ""
-
-                _ ->
-                    referrer
+            Url.fromString referrer |> Maybe.map Url.host |> Maybe.withDefault referrer
 
         name =
             String.toLower (String.left 100 host)

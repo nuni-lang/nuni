@@ -1,11 +1,17 @@
 module Bytes exposing
     ( Bytes, empty, fromString, toString, toStringLossy
     , width, get, slice, indexOf, append, concat, fromList, toList
+    , toHex, fromHex, toBase64, toBase64Url, fromBase64
     )
 
 {-| Raw bytes, as a file or a connection has them.
 
 @docs Bytes, empty, fromString, toString, toStringLossy, width, get, slice, indexOf, append, concat, fromList, toList
+
+
+# As text
+
+@docs toHex, fromHex, toBase64, toBase64Url, fromBase64
 
 -}
 
@@ -149,3 +155,53 @@ toListFrom s i end =
 
     else
         Nuni.Kernel.Bytes.at s i :: toListFrom s (i + 1) end
+
+
+{-| Two digits for each byte.
+
+    Bytes.toHex (Bytes.fromList [ 0, 255 ]) == "00ff"
+
+-}
+toHex : Bytes -> String
+toHex (Host.Bytes s) =
+    Host.toHex s
+
+
+{-| The digits may be of either case. Anything else among them, or one too few, is `Nothing`.
+-}
+fromHex : String -> Maybe Bytes
+fromHex text =
+    read (Host.fromHex text) text
+
+
+{-| Four characters for three bytes, as mail and `data:` addresses have them.
+
+    Bytes.toBase64 (Bytes.fromString "hi") == "aGk="
+
+-}
+toBase64 : Bytes -> String
+toBase64 (Host.Bytes s) =
+    Host.toBase64 0 s
+
+
+{-| The same with `-` and `_` for `+` and `/`, and no `=` at the end: for tokens, and what goes into an address or a file's name.
+-}
+toBase64Url : Bytes -> String
+toBase64Url (Host.Bytes s) =
+    Host.toBase64 1 s
+
+
+{-| Reads what either of the two gives, with `=` at the end or without. Anything else in it is `Nothing`, also a space or a new line.
+-}
+fromBase64 : String -> Maybe Bytes
+fromBase64 text =
+    read (Host.fromBase64 text) text
+
+
+read : String -> String -> Maybe Bytes
+read found text =
+    if found == "" && text /= "" then
+        Nothing
+
+    else
+        Just (Host.Bytes found)

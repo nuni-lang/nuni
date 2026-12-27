@@ -1,0 +1,37 @@
+module Main exposing (main)
+
+{-| Reads lines of a base and a link with a tab between, and writes where the link leads, or `-`.
+-}
+
+import Console
+import Stream
+import Task exposing (Task)
+import Url
+
+
+main : Task String ()
+main =
+    Console.stdin
+        |> Stream.mapError Stream.errorToString
+        |> Stream.lines
+        |> Stream.map answer
+        |> Stream.map (\line -> line ++ "\n")
+        |> Stream.foldTask (\line _ -> Console.write line) ()
+
+
+answer : String -> String
+answer line =
+    case String.split "\t" line of
+        [ "", text ] ->
+            Url.fromString text |> shown
+
+        [ base, link ] ->
+            Url.fromString base |> Maybe.andThen (Url.resolve link) |> shown
+
+        _ ->
+            "?"
+
+
+shown : Maybe Url.Url -> String
+shown =
+    Maybe.map Url.toString >> Maybe.withDefault "-"

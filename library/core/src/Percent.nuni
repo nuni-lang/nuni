@@ -1,0 +1,196 @@
+module Percent exposing (decode, decodeLossy, encode, escape, pairs, segments, valid)
+
+{-| What addresses and queries are written in: `%` and two digits for a byte.
+-}
+
+import Basics exposing (..)
+import Bytes
+import Char exposing (Char)
+import Host
+import List exposing ((::))
+import Maybe exposing (Maybe(..))
+import Nuni.Kernel.Bytes
+import String exposing (String)
+import Tuple
+
+
+{-| Everything but letters, digits and `-._~`.
+-}
+encode : String -> String
+encode text =
+    if String.all isPlain text then
+        text
+
+    else
+        String.foldl
+            (\char done ->
+                if isPlain char then
+                    done ++ String.fromChar char
+
+                else
+                    done ++ codes char
+            )
+            ""
+            text
+
+
+isPlain : Char -> Bool
+isPlain char =
+    Char.isAlphaNum char || char == '-' || char == '.' || char == '_' || char == '~'
+
+
+codes : Char -> String
+codes char =
+    codesFrom (String.fromChar char) 0 ""
+
+
+codesFrom : String -> Int -> String -> String
+codesFrom bytes at done =
+    let
+        byte =
+            Nuni.Kernel.Bytes.at bytes at
+    in
+    if byte < 0 then
+        done
+
+    else
+        codesFrom bytes (at + 1) (done ++ "%" ++ digit (byte // 16) ++ digit (modBy 16 byte))
+
+
+digit : Int -> String
+digit n =
+    String.slice n (n + 1) "0123456789ABCDEF"
+
+
+{-| Only what is not allowed: spaces, what is not ASCII, and the given characters. What is encoded already stays.
+-}
+escape : String -> String -> String
+escape others text =
+    let
+        isBad char =
+            Char.toCode char <= 32 || Char.toCode char >= 127 || String.contains (String.fromChar char) others
+    in
+    if String.any isBad text then
+        String.foldl
+            (\char done ->
+                if isBad char then
+                    done ++ codes char
+
+                else
+                    done ++ String.fromChar char
+            )
+            ""
+            text
+
+    else
+        text
+
+
+{-| Nothing if a `%` is no code, or the bytes are not UTF-8.
+-}
+decode : String -> Maybe String
+decode text =
+    if valid text then
+        Bytes.toString (Host.Bytes (decoded False text))
+
+    else
+        Nothing
+
+
+{-| Whether two digits follow each `%`.
+-}
+valid : String -> Bool
+valid text =
+    case String.split "%" text of
+        _ :: after ->
+            List.all (\part -> value part 0 >= 0 && value part 1 >= 0) after
+
+        [] ->
+            True
+
+
+{-| What is no code stays as it is, and what is no UTF-8 becomes `�`. In a query, `+` is a space.
+-}
+decodeLossy : Bool -> String -> String
+decodeLossy inQuery text =
+    if String.contains "%" text || inQuery && String.contains "+" text then
+        Bytes.toStringLossy (Host.Bytes (decoded inQuery text))
+
+    else
+        text
+
+
+decoded : Bool -> String -> String
+decoded inQuery text =
+    decodedFrom inQuery text 0 ""
+
+
+decodedFrom : Bool -> String -> Int -> String -> String
+decodedFrom inQuery text at done =
+    let
+        byte =
+            Nuni.Kernel.Bytes.at text at
+    in
+    if byte < 0 then
+        done
+
+    else if byte == 37 && value text (at + 1) >= 0 && value text (at + 2) >= 0 then
+        decodedFrom inQuery text (at + 3) (push done (16 * value text (at + 1) + value text (at + 2)))
+
+    else if byte == 43 && inQuery then
+        decodedFrom inQuery text (at + 1) (push done 32)
+
+    else
+        decodedFrom inQuery text (at + 1) (push done byte)
+
+
+push : String -> Int -> String
+push =
+    Nuni.Kernel.Bytes.push
+
+
+{-| Of the digit at a byte, or below 0 if it is none.
+-}
+value : String -> Int -> Int
+value text at =
+    let
+        byte =
+            Nuni.Kernel.Bytes.at text at
+    in
+    if byte >= 48 && byte <= 57 then
+        byte - 48
+
+    else if byte >= 97 && byte <= 102 then
+        byte - 87
+
+    else if byte >= 65 && byte <= 70 then
+        byte - 55
+
+    else
+        -1
+
+
+{-| The parts of a path between slashes, decoded.
+-}
+segments : String -> List String
+segments path =
+    String.split "/" path
+        |> List.filter (\part -> part /= "")
+        |> List.map (decodeLossy False)
+
+
+{-| The names and values of a query, decoded.
+-}
+pairs : String -> List ( String, String )
+pairs query =
+    String.split "&" query
+        |> List.filter (\part -> part /= "")
+        |> List.map
+            (\part ->
+                case String.split "=" part of
+                    name :: ((_ :: _) as after) ->
+                        ( decodeLossy True name, decodeLossy True (String.join "=" after) )
+
+                    _ ->
+                        ( decodeLossy True part, "" )
+            )

@@ -30,7 +30,7 @@ use nuni_core::{Layout, LayoutId, Prim, StrId};
 use nuni_low::{Atom, BlockId, Cell, Const, ConstKind, End, Func, FuncId, GlobalId, Low, Op, Stmt, Top, VarId, pointers};
 
 /// The runtime, its interface first, in the order the translation unit needs it.
-pub const RUNTIME: [&str; 16] = [
+pub const RUNTIME: [&str; 17] = [
     include_str!("../../../runtime/include/nuni.h"),
     include_str!("../../../runtime/src/trap.c"),
     include_str!("../../../runtime/src/memory.c"),
@@ -40,6 +40,7 @@ pub const RUNTIME: [&str; 16] = [
     include_str!("../../../runtime/src/double.c"),
     include_str!("../../../runtime/src/runtime.c"),
     include_str!("../../../runtime/src/host.c"),
+    include_str!("../../../runtime/src/text.c"),
     include_str!("../../../runtime/src/transfer.c"),
     include_str!("../../../runtime/src/process.c"),
     include_str!("../../../runtime/src/json.c"),

@@ -514,7 +514,7 @@ fn check_finds_the_project_around_it() {
 fn the_links_service_is_right() {
     let links = concat!(env!("CARGO_MANIFEST_DIR"), "/../../programs/links");
     let (out, err, code) = nuni(&["check", links]);
-    assert_eq!((out.as_str(), err.as_str(), code), ("Main: ok\nMainTest: ok\nStore: ok\nUrl: ok\n", "", 0));
+    assert_eq!((out.as_str(), err.as_str(), code), ("Main: ok\nMainTest: ok\nStore: ok\nTarget: ok\n", "", 0));
 }
 
 #[test]

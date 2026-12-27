@@ -1,0 +1,43 @@
+"https://example.org" https://example.org/
+"HTTP://Example.org:80/a/../b c?q=é#x" http://example.org/b%20c?q=%C3%A9#x
+"https://ada:p%40ss@h:8443" https://ada:p%40ss@h:8443/
+"postgres://ada:secret@localhost/shop" postgres://ada:secret@localhost/shop
+"postgres://h" postgres://h
+"http://[::1]:80/" http://[::1]/
+"http://[::ffff:1.2.3.4]" http://1.2.3.4/
+"http://a/%zz" http://a/%zz
+"http://a?b://c" http://a/?b://c
+none: []
+parts: (["https","example.org","/shop//caf%C3%A9/a%2Fb/%zz/"],Just 444,Just "top")
+user: Just { name = "ada l", password = "a:b" }
+segments: ["shop","café","a/b","%zz"]
+query: [("q","green tea!"),("q","2"),("","x"),("empty",""),("a","b=c"),("�","")]
+values: [Just "green tea!",Just "",Nothing]
+"" https://ada%20l:a%3Ab@example.org:444/shop//caf%C3%A9/a%2Fb/%zz/?q=green+tea%21&q=2&=x&empty&a=b=c&%ff
+"#" https://ada%20l:a%3Ab@example.org:444/shop//caf%C3%A9/a%2Fb/%zz/?q=green+tea%21&q=2&=x&empty&a=b=c&%ff#
+"x" https://ada%20l:a%3Ab@example.org:444/shop//caf%C3%A9/a%2Fb/%zz/x
+"../x" https://ada%20l:a%3Ab@example.org:444/shop//caf%C3%A9/a%2Fb/x
+"../../../../../../x" https://ada%20l:a%3Ab@example.org:444/x
+"/x" https://ada%20l:a%3Ab@example.org:444/x
+"//b/x" https://b/x
+"?x" https://ada%20l:a%3Ab@example.org:444/shop//caf%C3%A9/a%2Fb/%zz/?x
+"?" https://ada%20l:a%3Ab@example.org:444/shop//caf%C3%A9/a%2Fb/%zz/?
+"#y" https://ada%20l:a%3Ab@example.org:444/shop//caf%C3%A9/a%2Fb/%zz/?q=green+tea%21&q=2&=x&empty&a=b=c&%ff#y
+"http://b" http://b/
+"mailto:a@b" none
+"a:b" none
+"./a:b" https://ada%20l:a%3Ab@example.org:444/shop//caf%C3%A9/a%2Fb/%zz/a:b
+"x y" https://ada%20l:a%3Ab@example.org:444/shop//caf%C3%A9/a%2Fb/%zz/x%20y
+"/\\b" https://ada%20l:a%3Ab@example.org:444/%5Cb
+"\\\\b" https://ada%20l:a%3Ab@example.org:444/shop//caf%C3%A9/a%2Fb/%zz/%5C%5Cb
+"//" none
+"//a b" none
+new path: ["/","/a%2Fb/c%20d/%C3%A9%3F%23","/.../%252e","//"]
+new query: [("a&b","c=d+e"),("é","")]
+ports: [Just 80,Just 443,Just 80,Just 443,Just 0,Nothing,Just 1]
+equal: True
+encoded: "aZ09-._~%20%2F%3F%C3%A9%E6%97%A5%25%2B"
+decoded: [Just "é++",Nothing,Nothing,Nothing,Nothing,Nothing,Just "é",Just ""]
+JSON: Ok ["http://a/"]
+no JSON: Err "[0]: expected an address, as https://example.org"
+to JSON: Just "\"http://a/b\""

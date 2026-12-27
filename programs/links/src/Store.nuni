@@ -7,9 +7,9 @@ import Path exposing (Path)
 import Sqlite exposing (Database)
 import Sqlite.Decode as Decode exposing (Decoder)
 import Sqlite.Encode as Encode
+import Target exposing (Target)
 import Task exposing (Task)
 import Token
-import Url exposing (Url)
 
 
 type alias User =
@@ -21,7 +21,7 @@ type alias Link =
 
 
 type alias NewLink =
-    { url : Url, note : Maybe String }
+    { url : Target, note : Maybe String }
 
 
 open : Path -> (Database -> Task String a) -> Task String a
@@ -96,7 +96,7 @@ create : User -> NewLink -> Database -> Task Sqlite.Error Link
 create owner new database =
     let
         url =
-            Url.toString new.url
+            Target.toString new.url
 
         insert code =
             Sqlite.execute

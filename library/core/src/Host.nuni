@@ -517,6 +517,28 @@ packetHost =
     Nuni.Kernel.Host.packetHost
 
 
+{-| Bytes in base 16 and 64 and back, which gives nothing if a text is none.
+-}
+toHex : String -> String
+toHex =
+    Nuni.Kernel.Host.toHex
+
+
+fromHex : String -> String
+fromHex =
+    Nuni.Kernel.Host.fromHex
+
+
+toBase64 : Int -> String -> String
+toBase64 =
+    Nuni.Kernel.Host.toBase64
+
+
+fromBase64 : String -> String
+fromBase64 =
+    Nuni.Kernel.Host.fromBase64
+
+
 {-| An address the way the runtime writes it, or nothing if a text is none.
 -}
 address : String -> String

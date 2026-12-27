@@ -51,6 +51,7 @@ import Json
 import List exposing ((::))
 import Maybe exposing (Maybe(..))
 import Path exposing (Path)
+import Percent
 import Result exposing (Result(..))
 import Size exposing (Size)
 import Stream exposing (Stream)
@@ -76,7 +77,7 @@ type alias Request =
     , path : String
     , query : String
     , headers : List ( String, String )
-    , client : String
+    , client : Tcp.Address
     , body : Stream Stream.Error Bytes
     }
 
@@ -398,9 +399,7 @@ readJson most request =
 -}
 segments : Request -> List String
 segments request =
-    String.split "/" request.path
-        |> List.filter (\part -> part /= "")
-        |> List.map (decode False)
+    Percent.segments request.path
 
 
 {-| The first value of a name in the query, decoded.
@@ -411,61 +410,7 @@ queryValue name request =
         Nothing
 
     else
-        String.split "&" request.query
-            |> List.map pair
-            |> find name
-
-
-pair : String -> ( String, String )
-pair part =
-    case Bytes.indexOf (Bytes.fromString "=") 0 (Bytes.fromString part) of
-        Nothing ->
-            ( decode True part, "" )
-
-        Just i ->
-            ( decode True (piece 0 i part), decode True (piece (i + 1) (size part) part) )
-
-
-{-| `%` codes decoded, and `+` as a space where it is one.
--}
-decode : Bool -> String -> String
-decode plus part =
-    if String.contains "%" part || plus && String.contains "+" part then
-        Bytes.toList (Bytes.fromString part)
-            |> decodeBytes plus []
-            |> Bytes.fromList
-            |> Bytes.toStringLossy
-
-    else
-        part
-
-
-decodeBytes : Bool -> List Int -> List Int -> List Int
-decodeBytes plus done rest =
-    case rest of
-        [] ->
-            done
-
-        37 :: a :: b :: after ->
-            case ( hexDigit a, hexDigit b ) of
-                ( Just high, Just low ) ->
-                    decodeBytes plus (List.push (16 * high + low) done) after
-
-                _ ->
-                    decodeBytes plus (List.push 37 done) (a :: b :: after)
-
-        byte :: after ->
-            decodeBytes plus
-                (List.push
-                    (if plus && byte == 43 then
-                        32
-
-                     else
-                        byte
-                    )
-                    done
-                )
-                after
+        Percent.pairs request.query |> find name
 
 
 hexDigit : Int -> Maybe Int
@@ -511,7 +456,7 @@ than 8 seconds; then the task is cancelled, and what it is in, such as `Sqlite.w
 -}
 serve : { host : String, port : Int, limit : Int } -> (Request -> Task Never Response) -> Task Tcp.Error ()
 serve config handler =
-    Host.serve True (\_ -> Host.listen config.host config.port) config.limit (\fd -> requests handler (Host.peer fd) fd Bytes.empty)
+    Host.serve True (\_ -> Host.listen config.host config.port) config.limit (arrived handler)
         |> Task.mapError
             (\code ->
                 if code == 98 then
@@ -520,6 +465,17 @@ serve config handler =
                 else
                     Tcp.Failed (Host.message code)
             )
+
+
+arrived : (Request -> Task Never Response) -> Int -> Task Never ()
+arrived handler fd =
+    case Host.peer fd of
+        "" ->
+            -- It has gone already.
+            Task.succeed ()
+
+        client ->
+            requests handler (Host.Address client) fd Bytes.empty
 
 
 maxHead : Int
@@ -545,7 +501,7 @@ type Body
 
 {-| The requests of a connection, of which `buffer` has come and is not used yet.
 -}
-requests : (Request -> Task Never Response) -> String -> Int -> Bytes -> Task Never ()
+requests : (Request -> Task Never Response) -> Tcp.Address -> Int -> Bytes -> Task Never ()
 requests handler client fd buffer =
     readHead client fd buffer 0
         |> Task.attempt
@@ -1047,7 +1003,7 @@ more fd buffer =
 
 {-| The head at the start of `buffer`, whose end is not before `searched`, and what follows it.
 -}
-readHead : String -> Int -> Bytes -> Int -> Task Problem ( Heading, Bytes )
+readHead : Tcp.Address -> Int -> Bytes -> Int -> Task Problem ( Heading, Bytes )
 readHead client fd buffer searched =
     case Bytes.indexOf endOfHead searched buffer of
         Just end ->
@@ -1100,7 +1056,7 @@ endOfLine =
     Bytes.fromString "\u{000D}\n"
 
 
-parseHead : String -> String -> Result Int Heading
+parseHead : Tcp.Address -> String -> Result Int Heading
 parseHead client head =
     case String.split "\u{000D}\n" head of
         [] ->
@@ -1119,7 +1075,7 @@ parseHead client head =
             parseLines client line lines
 
 
-parseLines : String -> String -> List String -> Result Int Heading
+parseLines : Tcp.Address -> String -> List String -> Result Int Heading
 parseLines client line lines =
     case ( String.split " " line, parseHeaders lines [] ) of
         ( [ method, target, version ], Just headers ) ->
@@ -1182,7 +1138,7 @@ isToken char =
     code > 32 && code < 127 && char /= '(' && char /= ')' && char /= '"' && char /= ',' && char /= '/'
 
 
-headOf : String -> Bool -> String -> String -> List ( String, String ) -> Result Int Heading
+headOf : Tcp.Address -> Bool -> String -> String -> List ( String, String ) -> Result Int Heading
 headOf client recent method target headers =
     let
         connection =

@@ -12,6 +12,7 @@ import Sqlite
 import Store exposing (Kind(..), Range)
 import Stream
 import Task exposing (Task)
+import Tcp
 import Test exposing (Test, describe, task)
 
 
@@ -251,7 +252,7 @@ send service method path query headers client body =
         , path = path
         , query = query
         , headers = headers
-        , client = client
+        , client = addressOf client
         , body = Stream.fromList [ Bytes.fromString body ]
         }
         |> Task.mapError never
@@ -281,3 +282,13 @@ status expected response =
 header : String -> String -> Response -> Expectation
 header name value response =
     Http.header name response |> Expect.equal (Just value)
+
+
+addressOf : String -> Tcp.Address
+addressOf written =
+    case Tcp.addressFromString written of
+        Just address ->
+            address
+
+        Nothing ->
+            Debug.todo (written ++ " is no address")

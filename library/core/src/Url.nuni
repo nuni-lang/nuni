@@ -1,0 +1,574 @@
+module Url exposing
+    ( Url, fromString, toString, resolve
+    , scheme, host, port, path, query, fragment, user
+    , segments, queryValue
+    , withPath, withQuery
+    , percentEncode, percentDecode
+    )
+
+{-| Addresses such as `https://example.org/search?q=tea`.
+
+    Url.fromString "https://example.org"
+        |> Maybe.map (Url.withPath [ "users", name ] >> Url.withQuery [ ( "q", "green tea" ) ])
+
+A name with a slash or a space in it is no danger there: it is encoded.
+
+@docs Url, fromString, toString, resolve
+
+
+# What is in one
+
+@docs scheme, host, port, path, query, fragment, user
+
+
+# Decoded
+
+@docs segments, queryValue
+
+
+# Making one
+
+@docs withPath, withQuery
+
+
+# Single texts
+
+@docs percentEncode, percentDecode
+
+-}
+
+import Basics exposing (..)
+import Char
+import Codec exposing (Decode, Encode)
+import Host
+import List exposing ((::))
+import Maybe exposing (Maybe(..))
+import Percent
+import Result
+import String exposing (String)
+import Tuple
+
+
+{-| An address with a scheme and a host. It is kept in the usual form, so two that lead to the same place are most often equal:
+`HTTP://Example.org:80/a/../b` is `http://example.org/b`.
+-}
+type Url
+    = Url Parts
+
+
+type alias Parts =
+    { scheme : String
+    , host : String
+    , port : Maybe Int
+    , path : String
+    , query : Maybe String
+    , fragment : Maybe String
+    , user : Maybe String
+    }
+
+
+instance Ord Url where
+    compare a b =
+        compare (toString a) (toString b)
+
+
+instance Encode Url where
+    encode url to =
+        Codec.encode (toString url) to
+
+
+instance Decode Url where
+    decode r =
+        Codec.check (\text -> Result.fromMaybe "expected an address, as https://example.org" (fromString text)) r
+
+
+{-| Read an address. It has to be whole, with `://` and a host, also `postgres://` and others. What browsers encode in it, as spaces and
+`é`, is encoded here too. Anything they would have to guess is `Nothing`: a line break, a host that is no name, such as `127.1`, or one with other
+letters than ASCII, which has to be given as it is looked up (`xn--mnchen-3ya.de`).
+-}
+fromString : String -> Maybe Url
+fromString text =
+    case String.split "://" text of
+        name :: ((_ :: _) as after) ->
+            if isScheme name && not (hasControls text) then
+                let
+                    ( beforeFragment, itsFragment ) =
+                        cut "#" (String.join "://" after)
+
+                    ( beforeQuery, itsQuery ) =
+                        cut "?" beforeFragment
+
+                    ( authority, itsPath ) =
+                        cut "/" beforeQuery
+                in
+                withAuthority (String.toLower name) authority
+                    |> Maybe.map
+                        (\parts ->
+                            Url
+                                { parts
+                                    | path = cleanPath parts.scheme (Maybe.withDefault "" (Maybe.map ((++) "/") itsPath))
+                                    , query = Maybe.map (Percent.escape (if usualPort parts.scheme == Nothing then "\"#<>" else "\"#<>'")) itsQuery
+                                    , fragment = Maybe.map (Percent.escape "\"<>`") itsFragment
+                                }
+                        )
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+hasControls : String -> Bool
+hasControls text =
+    String.any (\char -> Char.toCode char < 32 || Char.toCode char == 127) text
+
+
+{-| What is before a text and, if it is there, after it.
+-}
+cut : String -> String -> ( String, Maybe String )
+cut mark text =
+    case String.split mark text of
+        before :: ((_ :: _) as after) ->
+            ( before, Just (String.join mark after) )
+
+        _ ->
+            ( text, Nothing )
+
+
+isScheme : String -> Bool
+isScheme name =
+    case String.uncons name of
+        Just ( first, rest ) ->
+            Char.isAlpha first && String.all (\char -> Char.isAlphaNum char || char == '+' || char == '-' || char == '.') rest
+
+        Nothing ->
+            False
+
+
+withAuthority : String -> String -> Maybe Parts
+withAuthority itsScheme authority =
+    let
+        ( itsUser, place ) =
+            case List.reverse (String.split "@" authority) of
+                last :: ((_ :: _) as before) ->
+                    ( cleanUser (String.join "@" (List.reverse before)), last )
+
+                _ ->
+                    ( Nothing, authority )
+
+        ( name, number ) =
+            if String.startsWith "[" place then
+                case cut "]" (String.dropLeft 1 place) of
+                    ( inside, Just "" ) ->
+                        ( numericHost inside, Just "" )
+
+                    ( inside, Just after ) ->
+                        if String.startsWith ":" after then
+                            ( numericHost inside, Just (String.dropLeft 1 after) )
+
+                        else
+                            ( Nothing, Nothing )
+
+                    _ ->
+                        ( Nothing, Nothing )
+
+            else
+                case cut ":" place of
+                    ( before, Just after ) ->
+                        ( namedHost (String.toLower before), Just after )
+
+                    ( before, Nothing ) ->
+                        ( namedHost (String.toLower before), Just "" )
+    in
+    Maybe.map2
+        (\itsHost itsPort ->
+            { scheme = itsScheme
+            , host = itsHost
+            , port =
+                if itsPort == usualPort itsScheme then
+                    Nothing
+
+                else
+                    itsPort
+            , path = ""
+            , query = Nothing
+            , fragment = Nothing
+            , user = itsUser
+            }
+        )
+        name
+        (Maybe.andThen portFrom number)
+
+
+{-| Nothing if it is wrong, and `Just Nothing` if there is none.
+-}
+portFrom : String -> Maybe (Maybe Int)
+portFrom text =
+    if text == "" then
+        Just Nothing
+
+    else if String.all Char.isDigit text then
+        case String.toInt text of
+            Just number ->
+                if number <= 65535 then
+                    Just (Just number)
+
+                else
+                    Nothing
+
+            Nothing ->
+                Nothing
+
+    else
+        Nothing
+
+
+usualPort : String -> Maybe Int
+usualPort itsScheme =
+    case itsScheme of
+        "http" ->
+            Just 80
+
+        "https" ->
+            Just 443
+
+        "ws" ->
+            Just 80
+
+        "wss" ->
+            Just 443
+
+        _ ->
+            Nothing
+
+
+{-| An address of IPv6, which is in brackets.
+-}
+numericHost : String -> Maybe String
+numericHost inside =
+    if String.contains ":" inside && not (String.contains "%" inside) then
+        known (Host.address inside)
+
+    else
+        Nothing
+
+
+known : String -> Maybe String
+known address =
+    if address == "" then
+        Nothing
+
+    else
+        Just address
+
+
+{-| A name, or an address of IPv4. What ends in a number has to be one: systems read `127.1` and `0x7f000001` as `127.0.0.1`, and
+who looks at the text only would not know.
+-}
+namedHost : String -> Maybe String
+namedHost name =
+    if name == "" || not (String.all (\char -> Char.isAlphaNum char || char == '-' || char == '.' || char == '_') name) then
+        Nothing
+
+    else if endsInNumber (String.split "." name |> List.reverse) then
+        known (Host.address name)
+
+    else
+        Just name
+
+
+endsInNumber : List String -> Bool
+endsInNumber labels =
+    case labels of
+        [ "", "" ] ->
+            True
+
+        "" :: rest ->
+            endsInNumber rest
+
+        last :: _ ->
+            String.all Char.isDigit last || String.startsWith "0x" last && String.all Char.isHexDigit (String.dropLeft 2 last)
+
+        [] ->
+            True
+
+
+{-| `name:password`, with neither if both are empty.
+-}
+cleanUser : String -> Maybe String
+cleanUser text =
+    let
+        clean =
+            Percent.escape "\"#<>?`{}/:;=@[\\]^|"
+    in
+    case cut ":" text of
+        ( name, Just "" ) ->
+            clean name |> known
+
+        ( name, Just password ) ->
+            Just (clean name ++ ":" ++ clean password)
+
+        ( name, Nothing ) ->
+            clean name |> known
+
+
+{-| The path encoded, without `.` and `..`. Only the web has one that is never empty.
+-}
+cleanPath : String -> String -> String
+cleanPath itsScheme text =
+    if text == "" then
+        if usualPort itsScheme == Nothing then
+            ""
+
+        else
+            "/"
+
+    else
+        "/" ++ String.join "/" (withoutDots [] (String.split "/" (String.dropLeft 1 (Percent.escape "\"#<>?`{}^\\" text))))
+
+
+withoutDots : List String -> List String -> List String
+withoutDots done rest =
+    case rest of
+        [] ->
+            List.reverse done
+
+        part :: after ->
+            case dots part of
+                0 ->
+                    withoutDots (part :: done) after
+
+                n ->
+                    let
+                        kept =
+                            List.drop (n - 1) done
+                    in
+                    if after == [] then
+                        List.reverse ("" :: kept)
+
+                    else
+                        withoutDots kept after
+
+
+{-| 1 for `.`, 2 for `..`, also if they are encoded, and 0 for anything else.
+-}
+dots : String -> Int
+dots part =
+    if String.startsWith "." part || String.startsWith "%2" part then
+        case String.toLower part |> String.replace "%2e" "." of
+            "." ->
+                1
+
+            ".." ->
+                2
+
+            _ ->
+                0
+
+    else
+        0
+
+
+{-| The whole address, with a password if there is one: do not show it to everybody then.
+-}
+toString : Url -> String
+toString (Url parts) =
+    String.concat
+        [ parts.scheme
+        , "://"
+        , parts.user |> Maybe.map (\its -> its ++ "@") |> Maybe.withDefault ""
+        , if String.contains ":" parts.host then
+            "[" ++ parts.host ++ "]"
+
+          else
+            parts.host
+        , parts.port |> Maybe.map (\number -> ":" ++ String.fromInt number) |> Maybe.withDefault ""
+        , parts.path
+        , parts.query |> Maybe.map ((++) "?") |> Maybe.withDefault ""
+        , parts.fragment |> Maybe.map ((++) "#") |> Maybe.withDefault ""
+        ]
+
+
+{-| Where a link leads that is on the page of an address, as a browser finds it.
+
+    -- on https://example.org/shop/tea
+    Url.resolve "../about"      -- https://example.org/about
+    Url.resolve "?page=2"       -- https://example.org/shop/tea?page=2
+    Url.resolve "//cdn.net/x"   -- https://cdn.net/x
+
+-}
+resolve : String -> Url -> Maybe Url
+resolve link (Url base) =
+    let
+        ( beforeFragment, itsFragment ) =
+            cut "#" link
+
+        ( itsPath, itsQuery ) =
+            cut "?" beforeFragment
+
+        start =
+            { base | fragment = Nothing } |> Url |> toString
+
+        whole =
+            { base | path = "", query = Nothing, fragment = Nothing } |> Url |> toString
+
+        after mark =
+            Maybe.map ((++) mark) >> Maybe.withDefault ""
+
+        withFragment text =
+            fromString (text ++ after "#" itsFragment)
+
+        folder =
+            String.split "/" base.path |> List.reverse |> List.drop 1 |> List.reverse |> String.join "/"
+    in
+    case cut ":" itsPath of
+        ( before, Just _ ) ->
+            if isScheme before then
+                fromString link
+
+            else
+                relative link base.scheme whole folder (itsPath ++ after "?" itsQuery) withFragment
+
+        _ ->
+            if itsPath == "" && itsQuery == Nothing then
+                withFragment start
+
+            else if itsPath == "" then
+                withFragment (whole ++ base.path ++ after "?" itsQuery)
+
+            else
+                relative link base.scheme whole folder (itsPath ++ after "?" itsQuery) withFragment
+
+
+relative : String -> String -> String -> String -> String -> (String -> Maybe Url) -> Maybe Url
+relative link itsScheme whole folder rest withFragment =
+    if String.startsWith "//" link then
+        fromString (itsScheme ++ ":" ++ link)
+
+    else if String.startsWith "/" rest then
+        withFragment (whole ++ rest)
+
+    else
+        withFragment (whole ++ folder ++ "/" ++ rest)
+
+
+{-| Such as `https`, in lower case.
+-}
+scheme : Url -> String
+scheme (Url parts) =
+    parts.scheme
+
+
+{-| A name in lower case, or an address as `Tcp.addressFromString` reads it.
+-}
+host : Url -> String
+host (Url parts) =
+    parts.host
+
+
+{-| The one it says, or else the usual one of HTTP and HTTPS. For other schemes that say none it is `Nothing`.
+-}
+port : Url -> Maybe Int
+port (Url parts) =
+    case parts.port of
+        Nothing ->
+            usualPort parts.scheme
+
+        its ->
+            its
+
+
+{-| As it is sent, encoded.
+-}
+path : Url -> String
+path (Url parts) =
+    parts.path
+
+
+{-| The names and values after `?`, decoded, in their order. A name can be there more than once.
+-}
+query : Url -> List ( String, String )
+query (Url parts) =
+    Maybe.withDefault "" parts.query |> Percent.pairs
+
+
+{-| What follows `#`, encoded. It is for browsers, and is not sent to a server.
+-}
+fragment : Url -> Maybe String
+fragment (Url parts) =
+    parts.fragment
+
+
+{-| Who logs in, decoded, as in `postgres://ada:secret@localhost/shop`. Without a password that is empty.
+-}
+user : Url -> Maybe { name : String, password : String }
+user (Url parts) =
+    parts.user
+        |> Maybe.map
+            (\its ->
+                let
+                    ( name, password ) =
+                        cut ":" its
+                in
+                { name = Percent.decodeLossy False name, password = Percent.decodeLossy False (Maybe.withDefault "" password) }
+            )
+
+
+{-| The parts of the path between slashes, decoded: `[ "users", "Ada L" ]` for `/users/Ada%20L`.
+-}
+segments : Url -> List String
+segments (Url parts) =
+    Percent.segments parts.path
+
+
+{-| The first value of a name in the query, decoded.
+-}
+queryValue : String -> Url -> Maybe String
+queryValue name url =
+    query url
+        |> List.filter (\( one, _ ) -> one == name)
+        |> List.head
+        |> Maybe.map Tuple.second
+
+
+{-| With another path, of these parts. Each is encoded, so none can lead elsewhere; `.` and `..` cannot be parts of a path at all, and are left out.
+-}
+withPath : List String -> Url -> Url
+withPath names (Url parts) =
+    Url { parts | path = names |> List.filter (\name -> name /= "." && name /= "..") |> List.map Percent.encode |> String.join "/" |> (++) "/" }
+
+
+{-| With another query. An empty list is none.
+-}
+withQuery : List ( String, String ) -> Url -> Url
+withQuery values (Url parts) =
+    Url
+        { parts
+            | query =
+                if values == [] then
+                    Nothing
+
+                else
+                    values
+                        |> List.map (\( name, value ) -> Percent.encode name ++ "=" ++ Percent.encode value)
+                        |> String.join "&"
+                        |> Just
+        }
+
+
+{-| A text so that it can be a part of an address.
+
+    Url.percentEncode "1/2 é" == "1%2F2%20%C3%A9"
+
+-}
+percentEncode : String -> String
+percentEncode =
+    Percent.encode
+
+
+{-| And back. `Nothing` if a `%` is no code, or what comes out is not UTF-8.
+-}
+percentDecode : String -> Maybe String
+percentDecode =
+    Percent.decode
