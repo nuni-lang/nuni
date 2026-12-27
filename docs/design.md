@@ -16,6 +16,10 @@ counting, for programs on servers.
 - **The end goal is speed and memory use comparable to C, Rust and Zig,** and at worst to Go. Every
   optimization that pays is in scope.
 - **The primitives must feel like the rest of the language,** not foreign or injected.
+- **No error unions** (2026-12-27), that is, no `Task (File.Error | Json.Error) a` whose cases the compiler collects by itself. A program names
+  its errors in a `type` and says `Task.mapError NoConfig` at each step. That tells which step failed, where a union of two `File.Error` could not;
+  they were hardly missed in the programs we counted ([friction](friction.md)), and they would be a second kind of type. If the `mapError` becomes too much, a function of
+  the library comes before new syntax. Not measured: a large service with files, a network and a database at once.
 
 It follows that an ordinary call can be impure. Such calls run exactly where they are written:
 `let` definitions in source order, an unused one included. The optimizer may not merge, move or
