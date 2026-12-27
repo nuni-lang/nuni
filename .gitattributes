@@ -1,0 +1,3 @@
+# GitHub: colors for nuni's code, and languages counted without what others wrote.
+*.nuni linguist-language=Elm
+runtime/vendor/** linguist-vendored

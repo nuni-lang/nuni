@@ -34,7 +34,7 @@ fun prev{i}(n) =
 
 def build(nuni):
     out.mkdir(parents=True, exist_ok=True)
-    go = os.environ.get("GO") or shutil.which("go") or "/home/brielov/Work/nuni/target/tools/go/bin/go"
+    go = os.environ.get("GO") or shutil.which("go") or "go"
     env = dict(os.environ, CARGO_TARGET_DIR=str(out / "cargo"), GOCACHE=str(out / "gocache"))
 
     def run(*args, cwd=out):

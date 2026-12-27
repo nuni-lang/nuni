@@ -17,7 +17,7 @@ from gen import data, generate
 
 here = Path(__file__).resolve().parent
 out = data.parent / "streams"
-go = os.environ.get("GO", "/home/brielov/Work/nuni/target/tools/go/bin/go")
+go = os.environ.get("GO", "go")
 
 
 def references(name):
