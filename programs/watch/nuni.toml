@@ -1,2 +1,5 @@
 [project]
 name = "watch"
+
+[dependencies]
+"nuni/cli" = { path = "../../packages/cli" }

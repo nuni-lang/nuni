@@ -79,6 +79,9 @@ fn the_types_in_nuni_agree_with_these() {
         if dir.join("tests").is_dir() {
             files.extend(sources(&dir.join("tests")));
         }
+        if project != "compiler" {
+            files.extend(sources(&root.join("packages/cli/src")));
+        }
         if ["links", "tally"].contains(&project) {
             files.extend(sources(&root.join("packages/token/src")));
         }

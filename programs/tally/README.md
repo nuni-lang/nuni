@@ -22,9 +22,9 @@ nginx.
 | Setting | Means |
 |---|---|
 | `TALLY_PASSWORD` | the password of the dashboard; needed. Whoever is signed in has to do so again when the program starts anew |
-| `TALLY_HOST` | the address to listen on, `127.0.0.1` if not given |
-| `TALLY_BEHIND_PROXY` | `1` behind a proxy with TLS: visitors' addresses come from the last of `X-Forwarded-For`, and the session's cookie is only sent over TLS. Without a proxy anybody could write that header, so leave it out |
-| `TALLY_UTC_OFFSET` | where a day starts, in hours: `-3`. A change is for what comes, not for what was counted. No summer time |
+| `--host` or `TALLY_HOST` | the address to listen on, `127.0.0.1` if not given |
+| `--behind-proxy` or `TALLY_BEHIND_PROXY` (`1`) | behind a proxy with TLS: visitors' addresses come from the last of `X-Forwarded-For`, and the session's cookie is only sent over TLS. Without a proxy anybody could write that header, so leave it out |
+| `--utc-offset` or `TALLY_UTC_OFFSET` | where a day starts, in hours: `-3`. A change is for what comes, not for what was counted. No summer time |
 
 It writes what it has once a second, and when it is stopped with Ctrl-C or SIGTERM. A crash loses the last second.
 

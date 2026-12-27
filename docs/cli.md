@@ -1,7 +1,7 @@
-# Command lines: a proposal
+# Command lines
 
-Written on 2026-12-27. Not built. `nuni/cli` would be a package that reads a program's arguments into types, and writes its `--help` from the same
-description. Today a program matches on `Env.arguments`, which is right for `grep PATTERN [PATH...]` and becomes work with the first option.
+Built as proposed on 2026-12-27, as the package [`nuni/cli`](../packages/cli). It reads a program's arguments into types, and writes its `--help` from the
+same description. `nuni doc Cli` has all of it; this says why it is so, and what is left.
 
 ```nuni
 type alias Options =
@@ -36,16 +36,18 @@ Options:
   -p, --port <int>     The port to listen on [default: 8080, or PORT]
       --host <string>  The address to listen on [default: 127.0.0.1]
   -v, --verbose        Write every request
-      --help           Write this
+  -h, --help           Write this
 ```
 
 and a mistake, on standard error with exit code 2:
 
 ```
-serve: --port expects an int, and got "abc"
-serve: there is no option --prot. Did you mean --port?
+serve: --port cannot be "abc": expected a whole number
 serve: <directory> is missing
+Usage: serve [OPTIONS] <directory>
 ```
+
+All mistakes are told at once, but for an unknown option, which leaves unclear what the words after it are: `there is no option --prot. Did you mean --port?`
 
 ## Programs with several commands
 
@@ -103,6 +105,12 @@ value : String -> (String -> Result String a) -> (a -> String) -> Value a
 - **The usual rules**: options and arguments in any order, `-vq` for two flags, `--` ends the options, `-5` is a number where one is expected.
 - **The order matters**: `with` fills the function's arguments from first to last, so two of the same type can be exchanged by mistake. A function with
   names, `\port host -> { port, host }`, makes that easier to see.
-- **Left for later**: completions for shells, options shared by all commands, options given more than once, colours, questions to the user.
+- **An option twice is a mistake**, and a flag twice is not. The value of an option is the next word, unless that is an option of the same command;
+  `--host=--port` says it is meant.
+- **`arguments` takes what the others do not need**, so `copy [from]... <to>` works.
+- **An empty environment variable is none.** What is wrong in one is told with its name.
+- **`with` on `commands`** gives the argument to each of them; it is written after the command's name.
+- **Left for later**: completions for shells, options given more than once, colours, questions to the user, and settings that are only read from the
+  environment, such as a password.
 
-It would be tried on the programs in this repository: `grep`, `links`, `site`, `tally`, `watch` and `compiler`.
+`grep`, `links`, `site`, `tally` and `watch` use it. `compiler` does not, so that the front end in nuni needs no package.

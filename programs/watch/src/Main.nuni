@@ -11,13 +11,13 @@ module Main exposing (Config, Health(..), News, after, main, watch)
 What is told is JSON with a `text`, as Slack and others like it take it. Without `tell` it is only printed.
 -}
 
+import Cli
 import Console
 import Duration exposing (Duration)
-import Env
 import File
 import Http.Client as Client
 import Json
-import Path
+import Path exposing (Path)
 import Task exposing (Task)
 import Url exposing (Url)
 
@@ -40,15 +40,17 @@ type alias News =
 
 main : Task String ()
 main =
-    case Env.arguments of
-        [ path ] ->
-            do
-                content <- File.read (Path.from path) |> Task.mapError File.errorToString
-                config <- Json.decode content |> Result.mapError Json.errorToString |> Task.fromResult
-                watch config
+    Cli.command "watch" "Tells a webhook when a page is down, and when it is back." start
+        |> Cli.with (Cli.argument "config" Cli.path |> Cli.help "A JSON file with every (seconds), tell (an address) and pages")
+        |> Cli.run
 
-        _ ->
-            Task.fail "usage: watch CONFIG"
+
+start : Path -> Task String ()
+start path =
+    do
+        content <- File.read path |> Task.mapError File.errorToString
+        config <- Json.decode content |> Result.mapError Json.errorToString |> Task.fromResult
+        watch config
 
 
 {-| All pages at the same time, for ever.

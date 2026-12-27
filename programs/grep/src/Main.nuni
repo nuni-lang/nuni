@@ -5,8 +5,8 @@ searched through; with no path, standard input is. The status is 0 if a line mat
 -}
 
 import Bytes exposing (Bytes)
+import Cli
 import Console
-import Env
 import File
 import Path exposing (Path)
 import Process
@@ -22,18 +22,21 @@ type alias Outcome =
 
 main : Task String ()
 main =
-    case Env.arguments of
-        [] ->
-            Console.printError "usage: grep PATTERN [PATH...]"
-                |> Task.map (\_ -> Process.exit 2)
+    Cli.command "grep" "Writes the lines that hold a plain text, as path:number:line." grep
+        |> Cli.with (Cli.argument "pattern" Cli.string |> Cli.help "The text to find")
+        |> Cli.with (Cli.arguments "paths" Cli.path |> Cli.help "Files, and directories to search through; standard input without any")
+        |> Cli.run
 
-        [ pattern ] ->
-            searchLines pattern "(standard input)" Console.stdin
-                |> Task.map leave
 
-        pattern :: paths ->
-            searchAll (search True pattern) (List.map Path.from paths)
-                |> Task.map leave
+grep : String -> List Path -> Task x ()
+grep pattern paths =
+    (if List.isEmpty paths then
+        searchLines pattern "(standard input)" Console.stdin
+
+     else
+        searchAll (search True pattern) paths
+    )
+        |> Task.map leave
 
 
 leave : Outcome -> ()

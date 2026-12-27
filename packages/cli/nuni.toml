@@ -1,0 +1,3 @@
+[project]
+name = "nuni/cli"
+exposed = ["Cli"]

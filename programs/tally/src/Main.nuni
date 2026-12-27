@@ -5,6 +5,7 @@ module Main exposing (Service, main, respond, start)
 
 import Bytes exposing (Bytes)
 import Cell exposing (Cell)
+import Cli
 import Console
 import Counter exposing (Counter)
 import Dashboard
@@ -16,7 +17,7 @@ import Http exposing (Request, Response)
 import Instant
 import Net
 import Page
-import Path
+import Path exposing (Path)
 import Script
 import Size
 import Sqlite exposing (Database)
@@ -38,60 +39,51 @@ type alias Service =
 
 main : Task String ()
 main =
-    do
-        settings <- Task.fromResult settingsOfEnv
-        case Env.arguments of
-            [ port, path ] ->
-                case String.toInt port of
-                    Just number ->
-                        Store.open (Path.from path) (serve settings number)
-
-                    Nothing ->
-                        Task.fail usage
-
-            _ ->
-                Task.fail usage
+    Cli.command "tally" "Counts who visits a site, and shows it." run
+        |> Cli.with (Cli.argument "port" Cli.int |> Cli.help "The port to listen on")
+        |> Cli.with (Cli.argument "database" Cli.path |> Cli.help "The file to count in, which is made if it is not there")
+        |> Cli.with (Cli.option "host" Cli.string |> Cli.default "127.0.0.1" |> Cli.orEnv "TALLY_HOST" |> Cli.help "The address to listen on")
+        |> Cli.with (Cli.option "utc-offset" hours |> Cli.default 0 |> Cli.orEnv "TALLY_UTC_OFFSET" |> Cli.help "Where a day starts, such as -3")
+        |> Cli.with (Cli.flag "behind-proxy" |> Cli.orEnv "TALLY_BEHIND_PROXY" |> Cli.help "There is a proxy with TLS in front")
+        |> Cli.run
 
 
-usage : String
-usage =
-    "usage: TALLY_PASSWORD=... tally PORT DATABASE"
+hours : Cli.Value Int
+hours =
+    Cli.value "hours"
+        (\text ->
+            case String.toInt text of
+                Just number ->
+                    if abs number <= 14 then
+                        Ok number
+
+                    else
+                        Err "expected 14 hours at most"
+
+                Nothing ->
+                    Err "expected hours, such as -3"
+        )
+        String.fromInt
 
 
-settingsOfEnv : Result String Settings
-settingsOfEnv =
-    do
-        password <-
-            Env.get "TALLY_PASSWORD"
-                |> Maybe.andThen (nothingIf String.isEmpty)
-                |> Result.fromMaybe ("TALLY_PASSWORD has to be the password of the dashboard\n" ++ usage)
-        hours <-
-            Env.get "TALLY_UTC_OFFSET"
-                |> Maybe.withDefault "0"
-                |> String.toInt
-                |> Maybe.andThen (nothingIf (\n -> abs n > 14))
-                |> Result.fromMaybe "TALLY_UTC_OFFSET has to be hours, such as -3"
-        Ok { password = password, hoursFromUtc = hours, behindProxy = Env.get "TALLY_BEHIND_PROXY" == Just "1" }
+{-| The password is no option, as everybody on the computer can see those.
+-}
+run : Int -> Path -> String -> Int -> Bool -> Task String ()
+run port path host hoursFromUtc behindProxy =
+    case Env.get "TALLY_PASSWORD" |> Maybe.withDefault "" of
+        "" ->
+            Task.fail "TALLY_PASSWORD has to be the password of the dashboard"
 
-
-nothingIf : (a -> Bool) -> a -> Maybe a
-nothingIf isBad a =
-    if isBad a then
-        Nothing
-
-    else
-        Just a
+        password ->
+            Store.open path (serve { password, hoursFromUtc, behindProxy } host port)
 
 
 {-| What waits is written also when the program is told to stop, after the last request.
 -}
-serve : Settings -> Int -> Database -> Task String ()
-serve settings port database =
+serve : Settings -> String -> Int -> Database -> Task String ()
+serve settings host port database =
     do
         service <- start settings database
-        let
-            host =
-                Maybe.withDefault "127.0.0.1" (Env.get "TALLY_HOST")
         Console.print ("http://" ++ host ++ ":" ++ String.fromInt port)
         Task.race (Http.serve { host = host, port = port, limit = 10000 } (respond service) |> Task.mapError Net.errorToString)
             [ Counter.run service.counter ]

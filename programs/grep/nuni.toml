@@ -1,2 +1,5 @@
 [project]
 name = "grep"
+
+[dependencies]
+"nuni/cli" = { path = "../../packages/cli" }

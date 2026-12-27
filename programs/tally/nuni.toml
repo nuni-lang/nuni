@@ -2,5 +2,6 @@
 name = "tally"
 
 [dependencies]
+"nuni/cli" = { path = "../../packages/cli" }
 "nuni/token" = { path = "../../packages/token" }
 "nuni/html" = { path = "../../packages/html" }

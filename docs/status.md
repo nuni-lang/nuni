@@ -23,7 +23,7 @@ and against what, is in the [performance log](perf-log.md); what was awkward is 
 
 **Packages in `packages/`**
 
-- `html`: pages, written as in Elm, and [a parser](html-parser.md) that reads HTML as browsers do. `csv`, `toml`, `yaml`, `xml` and `markdown`: see [formats](parsers.md). `token`: signed tokens.
+- `html`: pages, written as in Elm, and [a parser](html-parser.md) that reads HTML as browsers do. `csv`, `toml`, `yaml`, `xml` and `markdown`: see [formats](parsers.md). [`cli`](cli.md): the arguments of a program and its `--help`. `token`: signed tokens.
 
 **In short**
 

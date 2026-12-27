@@ -4,8 +4,8 @@ module Main exposing (main)
 A link that leads nowhere stops it before anything is written: it lists all of them and exits with status 1.
 -}
 
+import Cli
 import Console
-import Env
 import File
 import Path exposing (Path)
 import Process
@@ -16,17 +16,19 @@ import Task exposing (Task)
 
 main : Task String ()
 main =
-    case Env.arguments of
-        [ source, output ] ->
-            if String.startsWith (source ++ "/") (output ++ "/") then
-                Task.fail (output ++ ": the site cannot be made inside its source")
+    Cli.command "site" "Makes a page of each Markdown file and nuni module, and copies the other files." start
+        |> Cli.with (Cli.argument "source" Cli.path |> Cli.help "The directory they are in")
+        |> Cli.with (Cli.argument "output" Cli.path |> Cli.help "The directory to write to, outside of the source")
+        |> Cli.run
 
-            else
-                build (Path.from source) (Path.from output) |> Task.mapError File.errorToString
 
-        _ ->
-            Console.printError "usage: site SOURCE OUTPUT"
-                |> Task.map (\_ -> Process.exit 2)
+start : Path -> Path -> Task String ()
+start source output =
+    if String.startsWith (Path.toString source ++ "/") (Path.toString output ++ "/") then
+        Task.fail (Path.toString output ++ ": the site cannot be made inside its source")
+
+    else
+        build source output |> Task.mapError File.errorToString
 
 
 build : Path -> Path -> Task File.Error ()

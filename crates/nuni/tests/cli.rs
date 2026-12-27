@@ -522,9 +522,9 @@ fn tally_is_right() {
     let tally = concat!(env!("CARGO_MANIFEST_DIR"), "/../../programs/tally");
     let (out, err, code) = nuni(&["test", tally]);
     assert!(out.starts_with("12 tests passed") && code == 0, "{out}{err}");
-    // A directory stands for its project. It ends before it listens, as no password is set.
+    // A directory stands for its project. It ends before it listens, as it is told no port.
     let (out, err, code) = nuni(&["run", tally]);
-    assert!(out.is_empty() && err.contains("TALLY_PASSWORD") && code == 1, "{out}{err}");
+    assert!(out.is_empty() && err.contains("<port> is missing") && code == 2, "{out}{err}");
     let (_, err, code) = nuni(&["run", concat!(env!("CARGO_MANIFEST_DIR"), "/src")]);
     assert!(err.contains("no project in ") && code != 0, "{err}");
 }
@@ -532,7 +532,7 @@ fn tally_is_right() {
 #[test]
 fn the_packages_are_right() {
     // Their tests read files beside them.
-    for (package, tests) in [("csv", 29), ("html", 44), ("markdown", 27), ("toml", 16), ("token", 1), ("xml", 37), ("yaml", 43)] {
+    for (package, tests) in [("cli", 78), ("csv", 29), ("html", 44), ("markdown", 27), ("toml", 16), ("token", 1), ("xml", 37), ("yaml", 43)] {
         let dir = format!("{}/../../packages/{package}", env!("CARGO_MANIFEST_DIR"));
         let run = Command::new(env!("CARGO_BIN_EXE_nuni")).arg("test").current_dir(dir).output().unwrap();
         let out = String::from_utf8_lossy(&run.stdout);

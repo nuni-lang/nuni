@@ -5,10 +5,10 @@ module Main exposing (Service, main, respond, start)
 
 import Bytes
 import Cell exposing (Cell)
+import Cli
 import Codec
 import Console
 import Dict exposing (Dict)
-import Env
 import Http exposing (Request, Response)
 import Json
 import Net
@@ -29,22 +29,10 @@ type alias Service =
 
 main : Task String ()
 main =
-    case Env.arguments of
-        [ port, path ] ->
-            case String.toInt port of
-                Just number ->
-                    Store.open (Path.from path) (serve number)
-
-                Nothing ->
-                    Task.fail usage
-
-        _ ->
-            Task.fail usage
-
-
-usage : String
-usage =
-    "usage: links PORT DATABASE"
+    Cli.command "links" "Keeps links and counts who follows them." (\port path -> Store.open path (serve port))
+        |> Cli.with (Cli.argument "port" Cli.int |> Cli.help "The port to listen on")
+        |> Cli.with (Cli.argument "database" Cli.path |> Cli.help "The file to keep them in, which is made if it is not there")
+        |> Cli.run
 
 
 serve : Int -> Database -> Task String ()
