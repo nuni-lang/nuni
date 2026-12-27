@@ -266,8 +266,6 @@ The throwaway version has about 1,300 lines and is not kept. It logs in with SCR
 - **A finding in nuni:** `Task.bracket` cannot be interrupted while it gets something, and its documentation shows it waiting for a free seat. A
   program that waits so ignores SIGTERM. The package waits inside instead; the example should be changed.
 
-Not tried: TLS, streams, transactions, cancelling on the server, `bytea`, arrays with quotes in them, a server that is restarted, ARM.
-
 ## What nuni itself needs
 
 1. `Encode` and `Decode` for `Bytes`, as base64 in JSON, which is the custom. Without them there is no `bytea`.
@@ -278,7 +276,7 @@ Neither needs C. A certificate authority of one's own is `SSL_CERT_FILE` for now
 
 ## Left out for now
 
-`listen` and `notify`; `copy`; several statements in one round trip; intervals, ranges and composite types, but as `String`; several hosts;
+`listen` (sending works: `select pg_notify('news', :text)`); `copy`; several statements in one round trip; intervals, ranges and composite types, but as `String`; several hosts;
 channel binding (`SCRAM-SHA-256-PLUS`), which needs the certificate from `Tls`. PgBouncer that shares connections by transaction has to be 1.21 or newer,
 for prepared statements.
 
@@ -287,17 +285,27 @@ for prepared statements.
 As proposed. 62 tests need no server; 38 more passed with PostgreSQL 15 and 19, and with 19 in TLS. Not tried: ARM, PgBouncer. The connections are in one
 module that nothing else looks into, `Postgres.Pool`.
 
-What to beat, on the same computer and with the same server as above, 60 clients, medians of three:
+### Against Go and Rust
 
-| Cores | Connections | Requests/s |
-| --- | --- | --- |
-| 1 | 10 | 34,900 |
-| 4 | 10 | 67,300 |
-| 10 | 10 | 73,800 |
-| 12 | 64 | 164,100 |
+One server that answers with one row by its id, 60 clients, all on one computer, medians of three runs of 1.2 s. Go 1.27.5 with `pgx` 5.14.1 and `net/http`; Rust
+1.100 with `tokio-postgres` 0.7.19, `deadpool-postgres` and `axum`. In brackets the processor time of the server for one request.
 
-A million rows take 0.44 s, where the throwaway version took 0.34 s. Next is the same server in Go and in Rust.
+| Cores | Connections | nuni | Go | Rust |
+| --- | --- | --- | --- | --- |
+| 1 | 10 | 36,700/s (22 µs) | 35,300/s (23 µs) | 56,500/s (13 µs) |
+| 4 | 10 | 70,500/s (43 µs) | 91,400/s (34 µs) | 138,300/s (19 µs) |
+| 10 | 10 | 73,700/s (67 µs) | 110,000/s (52 µs) | 140,600/s (31 µs) |
+| 12 | 64 | 171,400/s (47 µs) | 172,400/s (47 µs) | 191,400/s (29 µs) |
+| 1, no database | | 130,600/s (5.4 µs) | 79,300/s (10 µs) | 131,200/s (5.3 µs) |
+| 10, no database | | 735,600/s (8.5 µs) | 382,200/s (20 µs) | 529,900/s (11 µs) |
 
+A million rows into a list, medians of five: nuni 0.44 s (0.39 s of processor, 107 MB), Go 0.33 s (0.38 s, 166 MB), Rust 0.37 s (0.30 s, 125 MB).
+
+- **What is slow is the package, not the server.** Without a database nuni is as fast as Rust on one core, and faster on ten.
+- **Few connections on many cores:** nuni's threads go to sleep 4.1 times for each request, Go's 0.6 and Rust's 0.8 times (10 cores, 10 connections). The
+  likely reason, not proven yet: a connection belongs to the core that opened it, so a request on another core waits for two of them to wake.
+- **On one core** a statement costs 16 µs, Go's 13 and Rust's 7. 41 % of nuni's time is in the program itself and 23 % of Rust's; no single function stands out.
+- **Many rows:** nuni needs as much processor time as Go, but takes a third longer. Why was not looked into.
 ## The plan was
 
 1. The two additions to nuni, and the example of `Task.bracket`.
